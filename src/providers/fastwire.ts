@@ -1,4 +1,5 @@
 import { boundedServiceTier } from "../lib/response-service-tier";
+import { isOfficialFlexModel } from "./openai-flex";
 import type {
   AttemptTierOutcome,
   FastWire,
@@ -9,6 +10,7 @@ import type {
 import { MODEL_ADAPTER_OVERRIDE_ALLOWED } from "../types";
 import { sanitizeLogMetadataString } from "../lib/redact";
 import type { InboundWire, ModelWireDefault, ProviderAuthKind } from "./registry";
+import { createInferenceProviderObserver, type InferenceProviderObserver } from "../usage/inference-provider";
 
 const SERVICE_TIER_ADAPTERS = new Set(["openai-chat", "openai-responses"]);
 const FAST_WIRE_ADAPTERS: Readonly<Record<FastWire["kind"], ReadonlySet<string>>> = {
@@ -38,6 +40,7 @@ export type FastPolicyAuthTransport =
 
 export interface FastPolicyAuthority {
   readonly providerAdapter: string;
+  readonly officialOpenAiFlex?: true;
   readonly providerAuthMode?: ProviderAuthKind;
   readonly fastWireDeclaration: FastWire | null | undefined;
   readonly fastTierDescription?: string;
@@ -55,6 +58,8 @@ export interface FastPolicyAuthority {
 }
 
 export interface ResolvedFastPolicy {
+  /** A public API model has a known Flex contract; a gateway uses its own wire declaration. */
+  readonly officialOpenAiFlex?: boolean;
   readonly capability: boolean | undefined;
   readonly eligibility:
     | "eligible"
@@ -69,7 +74,7 @@ export interface ResolvedFastPolicy {
 }
 
 /** Adapter-owned response observer paired with the exact body that adapter serialized. */
-export interface AdapterTierMetadata {
+export interface AdapterTierMetadata extends Partial<InferenceProviderObserver> {
   readonly outcome: AttemptTierOutcome;
   observeResponseServiceTier(value: unknown): void;
   markResponseUnparseable(): void;
@@ -249,6 +254,10 @@ export function resolveFastPolicy(
     eligibility,
     adapter,
     fastWire,
+    ...(authority.officialOpenAiFlex === true && adapter === "openai-responses" ? {
+      officialOpenAiFlex: isOfficialFlexModel(modelId)
+        && (authority.fastWireDeclaration === undefined || fastWire?.canonicalToWire.flex === "flex"),
+    } : {}),
     ...(authority.fastTierDescription !== undefined
       ? { fastTierDescription: authority.fastTierDescription }
       : {}),
@@ -322,6 +331,7 @@ export function createAdapterTierMetadata(
   wireValue: string | null,
 ): AdapterTierMetadata | undefined {
   if (!context || !decision) return undefined;
+  const inferenceProvider = createInferenceProviderObserver();
 
   const callerMarker = canonicalFastTierMarker(context.callerTier);
   // Two different questions, and conflating them mislabels the record.
@@ -362,6 +372,7 @@ export function createAdapterTierMetadata(
     delete outcome.callerFastSuppressedByConfig;
     return {
       outcome,
+      ...inferenceProvider,
       observeResponseServiceTier(value: unknown) {
         const sanitized = boundedServiceTier(value);
         if (sanitized) outcome.responseServiceTier = sanitized;
@@ -370,10 +381,15 @@ export function createAdapterTierMetadata(
     };
   }
 
+  // A non-Fast family tier (native ultrafast) was requested effectively only when that tier is what
+  // was serialized. Any other wire is still a downgrade of the caller's request (#9985).
+  const sentCallerFamilyTier = callerFastFamilyIntent && !callerCanonicalFast && wireValue !== null
+    && (canonicalFastTierMarker(wireValue) === callerMarker
+      || context.fastWire?.canonicalToWire[callerMarker] === wireValue);
   const effectiveFastRequested = context.capability === true
     && context.fastWire !== null
     && (context.demandDecision === "force-fast"
-      || (context.demandDecision === "inherit" && callerCanonicalFast));
+      || (context.demandDecision === "inherit" && (callerCanonicalFast || sentCallerFamilyTier)));
   // Known-unsupported routes still need a downgrade when the caller/config expressed Fast intent,
   // but they are deliberately outside the effective-demand calculation above.
   const fastIntent = context.demandDecision === "force-fast"
@@ -405,6 +421,7 @@ export function createAdapterTierMetadata(
     && context.responseTierAuthoritative !== false;
   return {
     outcome,
+    ...inferenceProvider,
     observeResponseServiceTier(value: unknown) {
       if (typeof value !== "string" || !value.trim()) {
         if (value !== undefined && responseCanConfirmFast) {
@@ -418,6 +435,8 @@ export function createAdapterTierMetadata(
       const sanitized = boundedServiceTier(value);
       if (sanitized) outcome.responseServiceTier = sanitized;
       if (!responseCanConfirmFast) return;
+      // An echo of the family tier that was sent declines nothing, and it is not proof of Fast.
+      if (sentCallerFamilyTier && value === wireValue) return;
       if (canonicalFromWire(context.fastWire, value) === "priority") {
         outcome.canonical = "priority";
         delete outcome.fastDowngradeReason;
@@ -459,6 +478,13 @@ export function emittedFastWire(
   }
   const tier = typeof record?.service_tier === "string" ? record.service_tier : null;
   return [tier === null ? null : "service-tier", tier];
+}
+
+/** Bind a scalar to the serialized text. A later rebuild replaces both, an unproven edit returns null. */
+export function captureServiceTier(text: string, body: unknown): (sent: BodyInit | null | undefined) => string | undefined | null {
+  const value = isPlainRecord(body) ? body.service_tier : null;
+  const tier = value === undefined || typeof value === "string" ? value : null;
+  return sent => sent === text ? tier : null;
 }
 
 /** Pure tier state machine. B1 normalizes canonical Fast on classified inherit routes. */

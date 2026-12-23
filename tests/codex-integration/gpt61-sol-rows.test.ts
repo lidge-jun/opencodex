@@ -230,7 +230,7 @@ describe("GPT-6.1 Sol pricing and defaults", () => {
   });
 
   test("the newer roster retains support for earlier Sol models", () => {
-    expect(DEFAULT_SUBAGENT_MODELS).toEqual(["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"]);
+    expect(DEFAULT_SUBAGENT_MODELS).toEqual(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]);
     expect(NATIVE_OPENAI_MODELS).toContain(NATIVE_GPT6_SOL_MODEL);
   });
 });

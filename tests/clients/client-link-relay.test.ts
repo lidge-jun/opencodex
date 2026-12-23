@@ -1,4 +1,5 @@
 import { createLinkRelaySessions } from "../../src/server/index/link-relay-sessions";
+import { USAGE_APP_ACCEPT } from "../../src/usage/app-breakdown";
 import { relayLinkManagementRead } from "../../src/client/link-management-relay";
 import type { LinkIngress } from "../../src/client/link-ingress";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -19,11 +20,20 @@ import {
   type LinkTunnelGate,
   type LinkAdmissionResult,
 } from "../../src/client/link-relay";
-import { LinkRelayAuthenticationError, LinkRelayAuthTimeoutError } from "../../src/client/link-relay-transport";
+import { LinkRelayAuthTimeoutError } from "../../src/client/link-relay-transport";
 import type { LinkDiagnosticRecord } from "../../src/link/diagnostics";
 import { LINK_RELAY_AUTH_PATH } from "../../src/link/relay-auth";
 import { HUB_RELAY_REQUEST_BODY_MAX_BYTES, HUB_RELAY_RESPONSE_BODY_MAX_BYTES } from "../../src/client/hub-relay";
 import { HOME_UNREACHABLE_MESSAGE } from "../../src/client/home-unreachable";
+import { formatErrorResponse } from "../../src/bridge/errors";
+import {
+  isNonReplayableResponse,
+  isNonReplayableUpstreamCode,
+  REPLAY_REFUSAL_NO_RETRY_HEADER,
+  REPLAY_REFUSED_STATUS,
+  UPSTREAM_RESPONSE_REFUSED_CODE,
+  UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+} from "../../src/lib/upstream-retry";
 import { startMachineListener } from "../../src/client/machine-listener";
 import { serviceApiTokenFingerprint } from "../../src/lib/service-secrets";
 import type { OcxClientConnectionConfig } from "../../src/types";
@@ -124,9 +134,16 @@ describe("client link HTTP relay", () => {
     let payload: unknown = {};
     const ingress: LinkIngress = { tunnelPort: 12000, apiKeyId: "Key-A", linkId: "lnk_aaaaaaaaaaaaaaaa",
       policy: {}, linkKey: () => LINK_KEY, relay: { tunnel: connectedTunnel,
-        fetchImpl: (async () => { calls++; return Response.json(payload); }) as typeof fetch } };
+        fetchImpl: (async (input, init) => {
+          calls++;
+          const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+          expect(headers.get("accept")).toBe(USAGE_APP_ACCEPT);
+          return Response.json(payload);
+        }) as typeof fetch } };
     const call = (query: string, method = "GET") => relayLinkManagementRead(
-      new Request("http://127.0.0.1/api/machine/hub-relay/api/usage", { method }), `/api/usage?${query}`, ingress, "Home");
+      new Request("http://127.0.0.1/api/machine/hub-relay/api/usage", {
+        method, headers: { accept: `text/plain, ${USAGE_APP_ACCEPT.replace("; ", "; charset=utf-8; ")}|future-app` },
+      }), `/api/usage?${query}`, ingress, "Home");
     const own = "client=codex&device=key&apiKeyId=Key-A";
     expect((await call("client=codex&device=all")).status).toBe(403);
     expect((await call("client=codex&device=key&apiKeyId=Key-B")).status).toBe(403);
@@ -376,8 +393,12 @@ describe("client link HTTP relay", () => {
         return Response.json({ unreachable: true });
       }) as typeof fetch,
     });
-    expect(refused.status).toBe(503);
-    expect(refused.headers.get("retry-after")).toBe("1");
+    // The deadline fired while the dispatch was in flight: the turn may already run on Home,
+    // so the abort settles as the non-replayable refusal, never a hop-authorizing unreachable.
+    expect(refused.status).toBe(REPLAY_REFUSED_STATUS);
+    expect(refused.headers.get("retry-after")).toBeNull();
+    expect(refused.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe("false");
+    expect(isNonReplayableResponse(refused)).toBe(true);
   });
 
   test("returns a retryable JSON 503 when the tunnel is refused, without echoing the key", async () => {
@@ -386,14 +407,34 @@ describe("client link HTTP relay", () => {
       headers: { "X-OpenCodex-API-Key": "ocx_data_caller", "Content-Type": "application/json" },
       body: JSON.stringify({ input: "private" }),
     }), target, {
-      fetchImpl: (async () => { throw new Error(`connection refused ${LINK_KEY}`); }) as typeof fetch,
+      fetchImpl: (async () => { throw Object.assign(new Error(`connection refused ${LINK_KEY}`), { code: "ECONNREFUSED" }); }) as typeof fetch,
     });
     expect(response.status).toBe(503);
     expect(response.headers.get("retry-after")).toBe("1");
+    expect((await response.clone().json()).code).toBe("home_unreachable");
     const body = await response.text();
     expect(body).not.toContain(LINK_KEY);
     expect(body).not.toContain("ocx_data_caller");
     expect(body).not.toContain("private");
+  });
+
+  test("a refused connection keeps home_unreachable when the streamed body was already consumed", async () => {
+    let calls = 0;
+    const response = await relayLinkDataRequest(relayRequest({ method: "POST", body: "{}" }), target, {
+      fetchImpl: (async (_input, init) => {
+        calls += 1;
+        // The transport may already hold the body reader when the socket answers refused.
+        // Nothing left the device, so the verdict stays home_unreachable even though this
+        // relay can no longer stream the same body again itself.
+        await init!.body!.getReader().read();
+        throw Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
+      }) as typeof fetch,
+    });
+    expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe("1");
+    expect((await response.clone().json()).code).toBe("home_unreachable");
+    expect(isNonReplayableResponse(response)).toBe(false);
+    expect(calls).toBe(1);
   });
 
   test("applies the response byte cap to non-SSE responses", async () => {
@@ -403,7 +444,30 @@ describe("client link HTTP relay", () => {
         headers: { "Content-Length": "1025" },
       })) as typeof fetch,
     });
-    expect(response.status).toBe(502);
+    // The Home already ran the turn: a retryable 5xx would send it again, so the refused
+    // answer settles as the shared non-replayable refusal.
+    expect(response.status).toBe(REPLAY_REFUSED_STATUS);
+    expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe("false");
+    expect(response.headers.get("x-opencodex-link-request-id")).not.toBeNull();
+    expect(isNonReplayableResponse(response)).toBe(true);
+    const code = ((await response.json()) as { error?: { code?: string } }).error?.code;
+    expect(code).toBe(UPSTREAM_RESPONSE_REFUSED_CODE);
+    expect(isNonReplayableUpstreamCode(code)).toBe(true);
+  });
+
+  test("refuses a Home answer whose headers exceed the relay limit without inviting replay", async () => {
+    const response = await relayLinkDataRequest(relayRequest({ method: "POST" }), target, {
+      fetchImpl: (async () => new Response("ok", {
+        headers: { "x-pad": "x".repeat(100 * 1024) },
+      })) as typeof fetch,
+    });
+    expect(response.status).toBe(REPLAY_REFUSED_STATUS);
+    expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe("false");
+    expect(response.headers.get("x-opencodex-link-request-id")).not.toBeNull();
+    expect(isNonReplayableResponse(response)).toBe(true);
+    const code = ((await response.json()) as { error?: { code?: string } }).error?.code;
+    expect(code).toBe(UPSTREAM_RESPONSE_REFUSED_CODE);
+    expect(isNonReplayableUpstreamCode(code)).toBe(true);
   });
 
   test("propagates caller abort to the upstream SSE and cancels its body", async () => {
@@ -575,7 +639,7 @@ describe("client link relay while the tunnel reconnects", () => {
     expect(sends).toBe(1);
     const refused = await relayLinkDataRequestImpl(relayRequest({ method: "POST", body: "{}" }), target, {
       tunnel: HOME_INITIATED_LINK_TUNNEL,
-      fetchImpl: (async () => { sends += 1; throw new Error("connection refused"); }) as typeof fetch,
+      fetchImpl: (async () => { sends += 1; throw Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" }); }) as typeof fetch,
     });
     expect(refused.status).toBe(503);
     expect(sends).toBe(2);
@@ -677,10 +741,70 @@ describe("client link relay while the tunnel reconnects", () => {
         throw Object.assign(new Error("socket reset"), { code: "ECONNRESET" });
       }) as typeof fetch,
     });
-    expect(response.status).toBe(503);
-    expect(response.headers.get("retry-after")).toBe("1");
+    // The reset is ambiguous: the send may already have run on Home. A home_unreachable verdict
+    // would authorize a second dispatch to another target, so the relay answers the shared
+    // non-replayable refusal instead — no wait, no SDK resend, and the code survives re-wrapping.
+    expect(response.status).toBe(REPLAY_REFUSED_STATUS);
+    expect(response.headers.get("retry-after")).toBeNull();
+    expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe("false");
+    expect(response.headers.get("x-opencodex-link-request-id")).not.toBeNull();
+    expect(isNonReplayableResponse(response)).toBe(true);
+    const code = ((await response.json()) as { error?: { code?: string } }).error?.code;
+    expect(code).toBe(UPSTREAM_RESET_REPLAY_REFUSED_CODE);
+    expect(isNonReplayableUpstreamCode(code)).toBe(true);
     expect(calls).toBe(1);
     expect(waited).toBe(0);
+  });
+
+  test("a GET that fails after the data request started keeps home_unreachable", async () => {
+    let calls = 0;
+    const response = await relayLinkDataRequest(new Request("http://127.0.0.1:10100/v1/models", { method: "GET" }), target, {
+      tunnel: { connected: () => ({ kind: "match" }), pending: () => false, waitForConnected: async () => true },
+      fetchImpl: (async () => { calls += 1; throw Object.assign(new Error("socket reset"), { code: "ECONNRESET" }); }) as typeof fetch,
+    });
+    // A safe method carries no turn, so the reset must not settle as an already-dispatched refusal.
+    expect(calls).toBe(1);
+    expect(response.status).toBe(503);
+    expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBeNull();
+    expect(isNonReplayableResponse(response)).toBe(false);
+  });
+
+  test("a GET answer over the relay limit keeps its plain 502", async () => {
+    const response = await relayLinkDataRequest(new Request("http://127.0.0.1:10100/v1/models", { method: "GET" }), target, {
+      tunnel: { connected: () => ({ kind: "match" }), pending: () => false, waitForConnected: async () => true },
+      fetchImpl: (async () => new Response("{}", { headers: { "content-type": "application/json", "content-length": String(1024 ** 4) } })) as typeof fetch,
+    });
+    // A safe method carried no turn, so an oversized answer is not an already-run refusal.
+    expect(response.status).toBe(502);
+    expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBeNull();
+    expect(isNonReplayableResponse(response)).toBe(false);
+  });
+
+  test("marks the answer non-replayable when the caller vanishes after upstream resolved", async () => {
+    const caller = new AbortController();
+    let calls = 0;
+    const response = await relayLinkDataRequest(new Request("http://127.0.0.1:10100/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}", signal: caller.signal,
+    }), target, {
+      fetchImpl: (async () => {
+        calls += 1;
+        caller.abort(new Error("caller gone"));
+        return new Response("data: {}\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+      }) as typeof fetch,
+    });
+    // The dispatch resolved, so nothing may claim the Home was unreachable: the abort only
+    // closed the caller-facing exchange of a turn that may already be running.
+    expect(response.status).toBe(REPLAY_REFUSED_STATUS);
+    expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe("false");
+    expect(isNonReplayableResponse(response)).toBe(true);
+    const code = ((await response.json()) as { error?: { code?: string } }).error?.code;
+    expect(code).toBe(UPSTREAM_RESPONSE_REFUSED_CODE);
+    expect(isNonReplayableUpstreamCode(code)).toBe(true);
+    const rewrapped = formatErrorResponse(response.status, "upstream_error", "relay refused delivery", { code });
+    expect(rewrapped.status).toBe(REPLAY_REFUSED_STATUS);
+    expect(rewrapped.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe("false");
+    expect(rewrapped.headers.get("retry-after")).toBeNull();
+    expect(calls).toBe(1);
   });
 
   test("resends a refused request once the tunnel is back, inside the same hold window", async () => {
@@ -783,6 +907,7 @@ describe("client link relay while the tunnel reconnects", () => {
     const pending = fetch(new URL("/v1/responses", machine.url), {
       method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
     }).then(response => { settled = true; return response; });
+    for (let i = 0; i < 1_000 && gate.waits.length === 0; i++) await Bun.sleep(10);
     await Bun.sleep(50);
     expect(settled).toBe(false);
     expect(gate.waits).toEqual([LINK_RELAY_HOLD_MS]);
@@ -895,17 +1020,37 @@ test.each([false, true])("owner and auth deadlines share a single recovery budge
   expect(attempts).toBe(1);
 });
 
-test.each([new LinkRelayAuthenticationError(), new Error("socket reset after dispatch")])(
-  "never retries authentication refusal or ambiguous transport failure: %s", async failure => {
+test("never retries an ambiguous post-dispatch transport failure", async () => {
     const { gate, checks } = observedGate(["match"]);
     let attempts = 0;
     const response = await relayLinkDataRequestImpl(relayRequest({ method: "POST" }), target, {
-      tunnel: gate, fetchImpl: (async () => { attempts++; throw failure; }) as typeof fetch,
+      tunnel: gate, fetchImpl: (async () => { attempts++; throw new Error("socket reset after dispatch"); }) as typeof fetch,
     });
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(REPLAY_REFUSED_STATUS);
     expect(checks()).toBe(1);
     expect(attempts).toBe(1);
-  });
+});
+
+test("a failed credential-free proof refuses authentication before data dispatch", async () => {
+  let challenges = 0, dispatches = 0;
+  const home = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+    if (new URL(request.url).pathname === LINK_RELAY_AUTH_PATH) {
+      challenges++;
+      expect(request.headers.has("authorization")).toBe(false);
+      return new Response(null, { status: 204, headers: { "x-opencodex-link-proof": "0".repeat(64) } });
+    }
+    dispatches++;
+    return new Response("unexpected data request");
+  } });
+  servers.push(home);
+  const { gate, checks } = observedGate(["match"]);
+  const response = await relayLinkDataRequestImpl(relayRequest({ method: "POST", body: "must remain unsent" }), {
+    ...target, tunnelPort: home.port!, linkId: `lnk_${"a".repeat(16)}`, apiKeyId: "ocx_data_fixture",
+  }, { tunnel: gate });
+  expect(response.status).toBe(503);
+  expect((await response.json()).code).toBe("link_relay_auth_failed");
+  expect({ challenges, dispatches, checks: checks() }).toEqual({ challenges: 1, dispatches: 0, checks: 1 });
+});
 
 test("caller cancellation during an owner deadline prevents both recovery and dispatch", async () => {
   const abort = new AbortController();
@@ -1015,4 +1160,94 @@ test("an oversized streamed body remains a 413 when the credential-free auth dea
   expect(await response.json()).toEqual({ error: "link relay request body too large" });
   expect(attempts).toBe(1);
   expect(records.some(row => row.event === "relay_retry")).toBe(false);
+});
+
+/** One raw HTTP/1.1 exchange, so a test can send a request target no URL parser has normalized. */
+async function rawExchange(port: number, head: string, body = ""): Promise<number> {
+  return await new Promise<number>((resolve, reject) => {
+    let data = "";
+    Bun.connect({ hostname: "127.0.0.1", port, socket: {
+      open(socket) { socket.write(head + "\r\n" + body); },
+      data(_socket, chunk) { data += new TextDecoder().decode(chunk); },
+      close() { resolve(Number(/^HTTP\/1\.1 (\d{3})/.exec(data)?.[1] ?? 0)); },
+      error(_socket, error) { reject(error); },
+    } }).catch(reject);
+  });
+}
+
+describe("a link Child's local admin token reads only the Home's quota pool (#8999)", () => {
+  const ADMIN = "child-admin-token-fixture-8999";
+  const POOL = "/v1/link-management/api/quota-pool";
+  let previousAdmin: string | undefined;
+  beforeEach(() => { previousAdmin = process.env.OPENCODEX_ADMIN_AUTH_TOKEN; process.env.OPENCODEX_ADMIN_AUTH_TOKEN = ADMIN; });
+  afterEach(() => {
+    if (previousAdmin === undefined) delete process.env.OPENCODEX_ADMIN_AUTH_TOKEN;
+    else process.env.OPENCODEX_ADMIN_AUTH_TOKEN = previousAdmin;
+  });
+
+  function child() {
+    const seen: { method: string; path: string; headers: Record<string, string>; body: string }[] = [];
+    const hub = authenticatedHome(async req => {
+      const url = new URL(req.url);
+      seen.push({ method: req.method, path: url.pathname + url.search, headers: Object.fromEntries(req.headers), body: await req.text() });
+      return Response.json({ schema: "ocx.quota-pool/1" }, { headers: { "cache-control": "no-store" } });
+    });
+    servers.push(hub);
+    // The key arrives through the runtime's own seam, so the case does not depend on the key file's ACL.
+    const machine = startMachineListener(0, { state: linkConnection(hub.port!), linkTunnel: connectedTunnel, linkKeySource: () => LINK_KEY });
+    servers.push(machine);
+    const get = (target: string, init: RequestInit = {}) => fetch(new URL("/api/machine/hub-relay" + target, machine.url), init);
+    return { seen, get, port: machine.port! };
+  }
+
+  test("GET and HEAD /api/quota-pool reach the Home with the admin token, as Bearer or x-opencodex-api-key", async () => {
+    const h = child();
+    const bearer = await h.get("/api/quota-pool", { headers: { authorization: "Bearer " + ADMIN } });
+    expect(bearer.status).toBe(200);
+    expect(await bearer.json()).toEqual({ schema: "ocx.quota-pool/1" });
+    expect((await h.get("/api/quota-pool?view=1", { headers: { "x-opencodex-api-key": ADMIN } })).status).toBe(200);
+    expect((await h.get("/api/quota-pool", { method: "HEAD", headers: { authorization: "Bearer " + ADMIN } })).status).toBe(200);
+    expect(h.seen.map(entry => [entry.method, entry.path])).toEqual([["GET", POOL], ["GET", POOL + "?view=1"], ["HEAD", POOL]]);
+    // The Home sees the link key the relay attached, never the Child's admin token.
+    for (const entry of h.seen) expect(JSON.stringify(entry.headers)).not.toContain(ADMIN);
+  });
+
+  test("every other path, method and refresh query stays closed to the admin token", async () => {
+    const h = child();
+    const admin = { authorization: "Bearer " + ADMIN };
+    for (const target of ["/api/usage", "/api/providers", "/api/settings", "/api/quota-pool/", "/api/Quota-Pool", "/api/quota-pool%2F", "/api%2Fquota-pool", "/api/quota%2Dpool"]) {
+      const response = await h.get(target, { headers: admin });
+      expect({ target, status: response.status }).toEqual({ target, status: 401 });
+    }
+    for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+      const response = await h.get("/api/quota-pool", { method, headers: { ...admin, "content-type": "application/json" }, body: "{}" });
+      expect({ method, status: response.status }).toEqual({ method, status: 401 });
+    }
+    for (const query of ["?refresh=1", "?%72efresh=1", "?view=1&refresh=1&refresh=2", "?reload=1", "?force=true", "?quota=1"]) {
+      const response = await h.get("/api/quota-pool" + query, { headers: admin });
+      expect({ query, status: response.status }).toEqual({ query, status: 403 });
+      expect((await response.json()).code).toBe("link_child_read_only");
+    }
+    expect((await h.get("/api/quota-pool")).status).toBe(401);
+    expect((await h.get("/api/quota-pool", { headers: { authorization: "Bearer not-the-admin-token" } })).status).toBe(401);
+    expect((await h.get("/api/quota-pool", { headers: { ...admin, origin: "http://evil.example" } })).status).toBe(403);
+    expect(h.seen).toEqual([]);
+  });
+
+  test("raw request targets resolve to the quota pool or are refused, and nothing the caller adds reaches the Home", async () => {
+    const h = child();
+    const head = (target: string, extra = "") => "GET " + target + " HTTP/1.1\r\nHost: 127.0.0.1:" + h.port + "\r\nAuthorization: Bearer " + ADMIN + "\r\nConnection: close\r\n" + extra;
+    for (const target of ["/api/machine/hub-relay/api/quota-pool%2F..%2Fusage", "/api/machine/hub-relay/api/quota-pool%252F", "/api/machine/hub-relay//api/quota-pool",
+      "/api/machine/hub-relay/api/%71uota-pool"]) {
+      expect({ target, status: await rawExchange(h.port, head(target)) }).toEqual({ target, status: 401 });
+    }
+    // Dot segments normalize before the check, so they can only ever name the admitted read.
+    expect(await rawExchange(h.port, head("/api/machine/hub-relay/api/usage/../quota-pool"))).toBe(200);
+    const injected = "Cookie: ocx_session=fixture\r\nX-Forwarded-Host: evil.example\r\nForwarded: for=203.0.113.9\r\nX-Opencodex-Link-Id: lnk_ffffffffffffffff\r\nContent-Length: 7\r\n";
+    expect(await rawExchange(h.port, head("/api/machine/hub-relay/api/quota-pool", injected), "smuggle")).toBe(200);
+    expect(h.seen.map(entry => entry.path)).toEqual([POOL, POOL]);
+    const last = h.seen.at(-1)!;
+    expect(last.body).toBe("");
+    for (const value of ["ocx_session", "evil.example", "203.0.113.9", "lnk_ffffffffffffffff", ADMIN]) expect(JSON.stringify(last.headers)).not.toContain(value);
+  });
 });

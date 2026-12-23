@@ -31,6 +31,8 @@ The provider reads available model choices directly from your account's Microsof
 
 Existing installs must sign in again once to capture the web session and enable Live models. Old request aliases still work, but discovery lists Microsoft's native selector IDs. Discovery requires a valid Copilot web session independently of the chat access token. If Microsoft expires that session, OpenCodex retains the last successfully fetched list and requires sign-in again to refresh it. No static alias list is presented as account discovery. Microsoft does not publish context windows in this picker metadata.
 
+If the chat page identifies the account but no longer includes its picker metadata, OpenCodex may display a snapshot captured during sign-in and reports live discovery as unavailable. That snapshot cannot include models added after sign-in. If the web account cannot be independently identified, sign-in remains pending instead of assuming it matches the OAuth account.
+
 Use the provider namespace when selecting a model:
 
 ```text
@@ -40,6 +42,8 @@ m365-copilot/Gpt_61_Sol_Reasoning
 ```
 
 Text streams and client-executed tools travel through OpenCodex's existing request interfaces. Tool calls are prompt-emulated: the model emits a fenced call, OpenCodex translates it into the client's tool format, and the client executes it under its own permissions. OpenCodex reuses a conversation only for the same Microsoft account, model, authenticated OpenCodex caller, resolved client conversation and tool set. A request without an authenticated caller or resolved conversation starts a fresh ChatHub conversation using the supplied history. Temporary chats keep their live conversation context without adding a persistent Copilot history entry.
+
+OpenCodex reads tool calls from the completed answer. When it returns a named tool call, it preserves surrounding prose, including an identical example inside a documentation fence.
 
 Every ChatHub turn also includes Microsoft's built-in `BingWebSearch` tool in the upstream request. It is sent regardless of whether client tools are enabled, and the model may use web search on its own; OpenCodex does not control that server-side capability.
 

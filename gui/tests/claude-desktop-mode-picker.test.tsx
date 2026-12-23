@@ -277,3 +277,31 @@ test("an unknown mode in /status is rejected as malformed", async () => {
   await mount();
   expect(container.textContent ?? "").toContain("Failed to load Claude Desktop profile.");
 });
+
+test("ca_unverified picker reason in /status is accepted and rendered", async () => {
+  installFetch(statusPayload({
+    firstParty: {
+      applied: true,
+      stale: false,
+      interceptEnabled: true,
+      interceptRunning: true,
+      proxyPort: 10200,
+      caCertPath: "/tmp/ocx/claude-intercept/ca.pem",
+      picker: {
+        desired: true,
+        supported: true,
+        trust: "untrusted",
+        profile: "absent",
+        listenerReady: true,
+        effective: false,
+        reason: "ca_unverified",
+        models: 2,
+        snapshotAt: null,
+        lastBootstrapAt: null,
+      },
+    },
+  }));
+  await mount();
+  expect(container.textContent ?? "").not.toContain("Failed to load Claude Desktop profile.");
+  expect(container.querySelector(".claude-picker-state-ca_unverified")?.textContent).toContain("Picker certificate could not be verified");
+});

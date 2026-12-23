@@ -63,7 +63,7 @@ import type { CodexNativeRestoreResult } from "../../codex/inject";
 import type { OcxConfig } from "../../types";
 import { getConfigDir } from "../../config/paths";
 import { jsonResponse } from "../auth-cors";
-import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
+import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import { managementInferencePort, type ManagementContext } from "./context";
 
 export type NativeIntegrationClientId = "claude" | "grok" | "codex" | "claude-desktop";
@@ -112,6 +112,8 @@ export interface NativeToggleEnvelope {
   reason?: string;
   interceptReason?: string | null;
   artifacts?: CodexNativeRestoreResult["artifacts"];
+  /** Where the read-only Connections view explains this client's state (Codex only). */
+  connections?: "/api/connections";
 }
 
 export interface NativeRefusalEnvelope {
@@ -410,7 +412,7 @@ async function handleCodexToggle(ctx: NativeDecisionContext): Promise<Response> 
   codexToggleFlight = (async (): Promise<Response> => {
     let body: { enabled?: unknown };
     try {
-      body = await readManagementJsonBody(req);
+      body = await readManagementJsonObject(req);
     } catch (error) {
       rethrowManagementBodyTooLarge(error);
       return jsonResponse({ error: "invalid JSON body" }, 400);
@@ -454,7 +456,7 @@ async function handleCodexToggle(ctx: NativeDecisionContext): Promise<Response> 
       const applied = await syncModelsToCodex(port);
       if (applied.status === "skipped") {
         return jsonResponse({
-          ok: true, clientId: "codex", changed: durable && persisted.status === "committed",
+          ok: true, clientId: "codex", connections: "/api/connections", changed: durable && persisted.status === "committed",
           state: rememberCodexToggle(true, "absent"),
           desiredEnabled: enabled,
           message: "Codex integration is OFF; enable did not change Codex.",
@@ -462,7 +464,7 @@ async function handleCodexToggle(ctx: NativeDecisionContext): Promise<Response> 
         } satisfies NativeToggleEnvelope);
       }
       return jsonResponse({
-        ok: true, clientId: "codex", changed: durable && persisted.status === "committed",
+        ok: true, clientId: "codex", connections: "/api/connections", changed: durable && persisted.status === "committed",
         state: rememberCodexToggle(true, applied.ok ? "current" : "absent"),
         desiredEnabled: enabled,
         message: applied.ok
@@ -480,7 +482,7 @@ async function handleCodexToggle(ctx: NativeDecisionContext): Promise<Response> 
       if (classifyNativeRoutedResidue().kind === "clean") {
         rememberCodexToggle(false, "absent");
         return jsonResponse({
-          ok: true, clientId: "codex", changed: false, state: "absent", desiredEnabled: false,
+          ok: true, clientId: "codex", connections: "/api/connections", changed: false, state: "absent", desiredEnabled: false,
           message: "Codex integration is already OFF and native; no Codex files changed.",
         } satisfies NativeToggleEnvelope);
       }
@@ -489,7 +491,7 @@ async function handleCodexToggle(ctx: NativeDecisionContext): Promise<Response> 
     const { OCX_NATIVE_REPLAY_RECOVERY_NOTE } = await import("../../responses/compaction");
     const restored = await restoreNativeCodexAsync({ revalidateDesiredState: true });
     return jsonResponse({
-      ok: true, clientId: "codex", changed: durable && persisted.status === "committed",
+      ok: true, clientId: "codex", connections: "/api/connections", changed: durable && persisted.status === "committed",
       state: rememberCodexToggle(false, restored.success ? "absent" : "unsafe"),
       desiredEnabled: enabled,
       message: restored.success
@@ -522,7 +524,7 @@ async function handleGrokToggle(ctx: NativeDecisionContext): Promise<Response> {
   grokToggleFlight = (async (): Promise<Response> => {
     let body: { enabled?: unknown };
     try {
-      body = await readManagementJsonBody(req);
+      body = await readManagementJsonObject(req);
     } catch (error) {
       rethrowManagementBodyTooLarge(error);
       return jsonResponse({ error: "invalid JSON body" }, 400);
@@ -789,7 +791,7 @@ async function handleClaudeDesktopToggle(ctx: NativeDecisionContext): Promise<Re
   claudeDesktopToggleFlight = (async (): Promise<Response> => {
     let body: { enabled?: unknown };
     try {
-      body = await readManagementJsonBody(ctx.req);
+      body = await readManagementJsonObject(ctx.req);
     } catch (error) {
       rethrowManagementBodyTooLarge(error);
       return jsonResponse({ error: "invalid JSON body" }, 400);
@@ -898,6 +900,7 @@ async function handleClaudeDesktopToggle(ctx: NativeDecisionContext): Promise<Re
           : null;
         return jsonResponse({
           ok: true, clientId: "claude-desktop", changed, state: "current", desiredEnabled,
+          ...(!modeSaved ? { reason: "first_party_mode_unsaved" } : {}),
           message: [
             changed
               ? "Claude Desktop integration enabled (first-party). Fully quit and reopen Claude Desktop."
@@ -950,6 +953,7 @@ async function handleClaudeDesktopToggle(ctx: NativeDecisionContext): Promise<Re
         if (!removed.ok) return postCommitRefusal(500, "claude-desktop", "write_failed", "Gateway applied, but first-party settings cleanup did not complete." + stateWarning, { desiredEnabled: latestDesiredEnabled });
         return jsonResponse({
           ok: true, clientId: "claude-desktop", changed: true, state: "current", desiredEnabled: latestDesiredEnabled,
+          ...(!committed.ok ? { reason: "gateway_state_unsaved" } : {}),
           message: [
             "Claude Desktop integration enabled.",
             stateWarning,

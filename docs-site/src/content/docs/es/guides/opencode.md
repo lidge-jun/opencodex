@@ -22,6 +22,8 @@ opencodex/kiro/glm-5
 opencodex/gpt-5.6-sol      # native slugs stay unprefixed
 ```
 
+Las filas `gpt-*` nativas de OpenAI sin prefijo aparecen solo mientras el proveedor canónico `openai` esté activado y no esté en modo Codex Direct; las filas `<namespace>/gpt-*` calificadas por cuenta que siguen siendo utilizables permanecen en la exportación aunque el modo Codex Direct esté activo. El modo Direct reenvía la credencial de OpenAI de cada invocador, mientras que opencode envía la clave del proxy, y un proveedor `openai` desactivado hace que el proxy rechace todos los selectores `gpt-*` sin prefijo; en ambos estados, el lanzador, la integración administrada y `ocx export` omiten las filas `gpt-*` sin prefijo en lugar de ofrecer un modelo que no puede ejecutarse.
+
 <a id="protocol-per-model"></a>
 
 ## Protocolo por modelo
@@ -97,7 +99,13 @@ Solo para ese inicio, opencodex añade los dos bloques generados, `provider.open
 | Configuración en línea (`OPENCODE_CONFIG_CONTENT`) | Recibe los bloques generados `provider.opencodex` y `providers.opencodex`, combinados con la configuración en línea heredada |
 | Rutas relativas `{file:…}` | Se resuelven respecto del archivo de configuración que las definió |
 
-Si la configuración global o del proyecto ya define `provider.opencodex` o `providers.opencodex`, el lanzador muestra una nota informativa: la capa de `ocx opencode` tiene prioridad durante ese inicio.
+Si la configuración global o del proyecto ya define `provider.opencodex` o `providers.opencodex`, el lanzador muestra, junto con la línea de conexión, una nota informativa: la capa de `ocx opencode` tiene prioridad durante ese inicio.
+
+<a id="when-an-opencode-background-service-is-running"></a>
+
+### Cuando hay un servicio de opencode en segundo plano
+
+Un cliente de opencode v2 suele conectarse a un servicio en segundo plano que ya está en ejecución. Ese servicio leyó su configuración al iniciarse, así que nunca ve la capa en línea. Antes de iniciar, `ocx opencode` consulta `opencode service status`. Si hay un servicio en ejecución y abres una sesión interactiva, `run`, `mini`, `debug config` o `debug agents`, el lanzador añade `--standalone` (un servidor privado que sí lee la capa en línea) y lo indica en una línea. Si ya indicaste `--standalone`, el inicio no cambia. Con cualquier otro comando, o con `--server`, el lanzador mantiene tus argumentos y, solo mientras haya un servicio en ejecución, muestra un aviso en lugar de la línea de conexión, porque ese servicio no cargará el proveedor. Usa `ocx export --client opencode` para un bloque que el servicio sí lea. Si la consulta falla o agota el tiempo (opencode v1 no tiene servicio), el inicio no cambia.
 
 <a id="putting-the-block-into-your-own-config"></a>
 
@@ -121,7 +129,7 @@ ocx export --client opencode --out ~/opencodex-opencode.json
 
 El bloque añadido manualmente es una instantánea estática: no sigue los cambios del catálogo como el bloque del lanzador. Vuelve a ejecutar `ocx export` después de añadir un proveedor o cambiar la visibilidad o los metadatos de un modelo. También puedes [activar la integración administrada](/es/guides/integrations/): `ocx sync` actualiza los bloques que ya administra, conservando los editados o eliminados manualmente.
 
-Después de combinar los bloques, exporta la clave de acceso antes de abrir OpenCode si el listener de inferencia exige autenticación. Un listener vinculado únicamente a loopback no la requiere:
+Después de combinar los bloques, exporta la clave de acceso antes de abrir OpenCode. Un listener vinculado únicamente a loopback no la comprueba, pero OpenCode rechaza una clave sin establecer, así que allí sirve cualquier valor no vacío:
 
 ```bash
 export OPENCODEX_OPENCODE_API_KEY=<your key>
@@ -157,7 +165,7 @@ Este ejemplo se configura manualmente en el cliente remoto. Prepara primero un f
 
 El valor real solo se transmite mediante el entorno del proceso hijo. `OPENCODEX_API_AUTH_TOKEN` tiene prioridad, seguido del archivo protegido de token del servicio y de una clave API configurada. Un listener vinculado fuera de loopback exige una credencial aceptada.
 
-Un listener vinculado a loopback (`127.0.0.1`, el valor predeterminado) no exige una clave del plano de datos, aunque haya claves de cliente configuradas. Para ese listener puedes dejar sin establecer la variable de la referencia `{env:…}`. La URL local por sí sola no basta: un listener público vinculado a `0.0.0.0` sigue exigiendo una clave aceptada aunque se acceda por `127.0.0.1`. Exporta la clave cuando `hostname` esté configurado fuera de loopback; consulta [Acceso remoto](/es/reference/configuration/server/#remote-access). Esta clave pertenece a opencodex y es distinta de las claves de los [proveedores de origen](/es/guides/providers/).
+Un listener vinculado a loopback (`127.0.0.1`, el valor predeterminado) no exige una clave del plano de datos, aunque haya claves de cliente configuradas. Aun así, OpenCode necesita un `apiKey` no vacío: rechaza una referencia `{env:…}` sin establecer con `Missing auth credential: apiKey` antes de enviar la solicitud. Cuando la [integración gestionada](/es/guides/integrations/) o la configuración de cliente del panel apuntan al [listener de loopback sin autenticación](/es/reference/configuration/server/), escriben como `apiKey` el marcador no secreto `opencodex-loopback`, así que no hace falta exportar nada. Las demás rutas, incluidas `ocx export` y un enlace a loopback sin ese listener, conservan la referencia: exporta `OPENCODEX_OPENCODE_API_KEY` con la clave de acceso donde se exija, o con cualquier valor no vacío en un enlace a loopback, que no la comprueba. La URL local por sí sola no basta para saber que no se comprueba ninguna clave: un listener público vinculado a `0.0.0.0` sigue exigiendo una clave aceptada aunque se acceda por `127.0.0.1`, y lo mismo ocurre con un listener autenticado al que se llega mediante un reenvío SSH. Exporta la clave siempre que el destino la compruebe, por ejemplo cuando `hostname` esté configurado fuera de loopback y el cliente no apunte al listener de loopback sin autenticación; consulta [Acceso remoto](/es/reference/configuration/server/#remote-access). Esta clave pertenece a opencodex y es distinta de las claves de los [proveedores de origen](/es/guides/providers/).
 
 <a id="reverting"></a>
 
@@ -201,6 +209,63 @@ El proveedor `opencodex` generado reúne todos los proveedores enrutados en un s
 | `timeoutMs` | `settings.timeout` | Límite para la solicitud completa. Un número de milisegundos, o `false`. opencode no aplica un valor predeterminado. |
 
 Cada valor se emite sin cambios tanto en el bloque `provider.opencodex` (`options`) como en `providers.opencodex` (`settings`). Desactivar `headerTimeout` elimina la protección de opencode frente a un proxy bloqueado para todos los modelos enrutados a través de él; por eso conviene usar un valor explícito amplio (por ejemplo, `1800000` para treinta minutos), salvo que quieras expresamente quitar el límite. Un valor mal formado se descarta y opencode conserva su valor nativo predeterminado, en lugar de fallar al cargar.
+
+## Flujos de GPT interrumpidos
+
+Un error `upstream_reset` que contiene `codex websocket stopped answering after the response started`
+procede del WebSocket de ChatGPT. Un par que antes respondía a los ping dejó de enviar tanto tramas
+de respuesta como pongs. Las tramas de respuesta cuentan como actividad aunque falten pongs
+posteriores, así que una respuesta que sigue transmitiéndose no debería activar este control.
+
+Este control es independiente de los tiempos de espera de cabeceras y fragmentos de OpenCode
+descritos arriba. Aumentar esos valores no cambia la comprobación de actividad de OCX hacia el
+servicio remoto.
+
+OCX termina el flujo fallido y deja que el cliente decida si reintenta. No reenvía en silencio una
+solicitud dentro de una respuesta ya iniciada. Se ha verificado que OpenCode 2.4.3 nativo reintenta
+este fallo a través del proveedor Responses. Envía la misma entrada principal en un intento nuevo,
+y el texto parcial pertenece al mensaje del asistente interrumpido. El resultado de una herramienta
+completada permanece en el historial del cliente cuando se reintenta una respuesta posterior.
+
+Si ocurre con frecuencia, revisa la ruta de red entre OCX y ChatGPT. También puedes usar HTTP/SSE
+para el proveedor canónico `openai`. Añade este campo al proveedor `openai` existente en
+`~/.opencodex/config.json` (o `$OPENCODEX_HOME/config.json` si defines `OPENCODEX_HOME`; es la configuración de OCX, no la de OpenCode) y reinicia el proxy:
+
+```json
+{
+  "providers": {
+    "openai": {
+      "upstreamWebsocket": false
+    }
+  }
+}
+```
+
+Esto cambia el transporte hacia el servicio remoto sin cambiar la cuenta ni el endpoint. La
+dirección y la inyección nativas a mitad de turno necesitan el WebSocket remoto y no están
+disponibles con este ajuste. El ajuste `websockets` del lado del cliente es independiente.
+Consulta la [configuración de proveedores](/es/reference/configuration/providers/).
+
+Al informar de un fallo de flujo, incluye las versiones de OCX y OpenCode, el modelo y el transporte,
+y los campos de diagnóstico `cause`, `frames`, `relayed`, `elapsed`, `pings` y `pongs`.
+Los totales de tramas no indican cuándo llegó la última trama, así que no prueban que siguieran
+llegando datos cuando falló la conexión.
+
+### Reproducir con el cliente nativo
+
+Desde una copia del código fuente con las dependencias instaladas (`bun install`) y la CLI de Bun disponible, el arnés de regresión opcional ejecuta un binario de OpenCode instalado contra un listener real de
+OCX y un servidor WebSocket local controlable. Cubre texto interrumpido, argumentos de herramienta
+incompletos, una herramienta inofensiva completada seguida de una respuesta fallida, la cancelación
+y un flujo activo sin pongs. El modelo remoto es un fixture determinista; no se usa ninguna cuenta real.
+
+```bash
+OCX_TEST_OPENCODE_BIN=/absolute/path/to/opencode \
+  bun test tests/clients/opencode-interrupted-stream.test.ts
+```
+
+Define `OCX_TEST_STREAM_AUDIT` con un directorio para conservar la salida nativa, los hashes de
+las solicitudes y los tiempos. Los casos del control usan temporizadores reales, así que la ejecución
+opcional completa tarda varios minutos.
 
 <a id="requirements"></a>
 

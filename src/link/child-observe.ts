@@ -1,5 +1,6 @@
 import { classifyUpdatePlanProbe, remoteUpdatePlanArgv, type SshResult } from "./child-gated-ocx";
-import type { PlanClassification } from "./child-update-contract";
+import { classifyDesktopCheck, DESKTOP_CHECK_TIMEOUT_MS, DEB_UNCHANGED, DESKTOP_OUTPUT_MAX_BYTES, DESKTOP_UNCHANGED, remoteDesktopCheckArgv } from "./child-desktop-update";
+import type { PlanClassification, UpdateRoute } from "./child-update-contract";
 import type { ChildObservation } from "./child-observations";
 import type { LinkPeerEntry } from "./peer-report";
 import type { inspectRemoteChildRuntime } from "./remote-plant";
@@ -31,7 +32,7 @@ export interface ObserveOutcome {
 }
 
 type ObservedFields = Pick<ChildObservation, "source" | "installedVersion" | "installKind" | "runtimeOwner" | "updateRoute" | "updateReason"
-  | "targetVersion" | "updateInFlight">;
+  | "targetVersion" | "updateInFlight"> & Pick<Partial<ChildObservation>, "platform" | "homeVersion">;
 
 function observation(fields: ObservedFields, now: Date): ChildObservation {
   return {
@@ -41,6 +42,17 @@ function observation(fields: ObservedFields, now: Date): ChildObservation {
   };
 }
 
+/**
+ * The Home never applies an orchestrated update on Windows (runUpdateItem refuses windows-apply, D20), so the dashboard
+ * must not offer one (#9172): a Windows Child with that route is told to update locally. Applied when observing and
+ * again when projecting status, so an observation cached before this rule existed reads the same way. When neither the
+ * link record nor the observation names the platform, a cached orchestrated route may be a Windows Child: it is
+ * withheld until a fresh check records the platform (`recheck-required`).
+ */
+export function windowsLocalUpdateRoute(platform: "posix" | "windows" | null | undefined, updateRoute: UpdateRoute, updateReason: string | null): { updateRoute: UpdateRoute; updateReason: string | null } {
+  if (updateRoute !== "orchestrated" || platform === "posix") return { updateRoute, updateReason };
+  return { updateRoute: "owner-action", updateReason: platform === "windows" ? "windows-apply" : "recheck-required" };
+}
 const strictVersion = (value: string | null | undefined): string | null => typeof value === "string" && parseStrictSemver(value) ? value : null;
 const peerVersion = (deps: ObserveDeps, record: LinkRecord): string | null => strictVersion(deps.peer(record.id).observed?.version);
 const outcome = (state: ObserveOutcome["state"], reason: string | null, value: ChildObservation | null = null): ObserveOutcome =>
@@ -56,6 +68,25 @@ function runnerFailure(error: unknown): ObserveOutcome {
   if (error instanceof SshRunnerError && error.code === "output_limit") return outcome("failed", "ssh-output-limit");
   if (error instanceof SshRunnerError && error.code === "decode") return outcome("failed", "ssh-output-decode");
   return outcome("offline", "ssh-error");
+}
+
+/**
+ * #9395: a POSIX plan that says only "the Desktop app owns this install" is followed by the Child's own read-only
+ * `update --desktop --check --json --version <home>`, which says whether this install can take a Home-requested update.
+ * A failed or unreadable check leaves the plan's row (owner-action, desktop-app-owned).
+ */
+async function desktopRoute(record: LinkRecord, deps: ObserveDeps, classification: PlanClassification): Promise<PlanClassification> {
+  // A Debian-package Desktop install reads as deb-managed (an unknown installer at /usr/bin/ocx) or, while the app owns
+  // the runtime, as desktop-app-owned; its own check says whether non-interactive root can install the Home's version.
+  const unchanged = classification.updateReason === "deb-managed" ? DEB_UNCHANGED : DESKTOP_UNCHANGED;
+  if (classification.updateRoute !== "owner-action" || classification.updateReason !== unchanged.updateReason) return classification;
+  let result: SshResult | null;
+  try {
+    const argv = buildExecArgv({ alias: record.alias, knownHostsFile: deps.knownHostsFile, argv: remoteDesktopCheckArgv(deps.homeVersion), route: record.explicitRoute ?? null });
+    result = await deps.runner.run(argv, { timeoutMs: DESKTOP_CHECK_TIMEOUT_MS, maxOutputBytes: DESKTOP_OUTPUT_MAX_BYTES });
+  } catch { result = null; }
+  const route = result ? classifyDesktopCheck(result, deps.homeVersion, unchanged) : unchanged;
+  return { ...classification, ...route };
 }
 
 /**
@@ -85,17 +116,19 @@ export async function observeChild(record: LinkRecord, deps: ObserveDeps): Promi
   try {
     result = await deps.runner.run(argv, { timeoutMs: OBSERVE_TIMEOUT_MS, maxOutputBytes: OBSERVE_MAX_OUTPUT_BYTES });
   } catch (error) { return runnerFailure(error); }
-  const peerFeatures = deps.peer(record.id).observed?.features ?? [];
   // Always pass the platform: the Windows script prints no entry marker and only this lets the classifier infer binary.
-  const verdict = classifyUpdatePlanProbe(result, { homeVersion: deps.homeVersion, desktopUpdateRequest: peerFeatures.includes("desktop-update-request/1"), platform });
+  // desktop-request comes only from the Child's own Desktop check below, never from a peer feature (#9395).
+  const verdict = classifyUpdatePlanProbe(result, { homeVersion: deps.homeVersion, desktopUpdateRequest: false, platform });
   switch (verdict.kind) {
     case "plan": {
-      const { classification } = verdict;
+      const classification = platform === "posix" ? await desktopRoute(record, deps, verdict.classification) : verdict.classification;
+      // The probe keeps the plan's own route for the runner; the observation the dashboard reads gets the local route.
+      const route = windowsLocalUpdateRoute(platform, classification.updateRoute, classification.updateReason);
       return { state: "succeeded", reason: null, probe: { classification, childNowMs: verdict.childNowMs, startedAt, platform },
         observation: observation({ source: "plan", installedVersion: strictVersion(classification.installedVersion),
-          installKind: classification.installKind, runtimeOwner: classification.runtimeOwner, updateRoute: classification.updateRoute,
-          updateReason: classification.updateReason, targetVersion: strictVersion(classification.targetVersion),
-          updateInFlight: classification.updateInFlight }, deps.now()) };
+          installKind: classification.installKind, runtimeOwner: classification.runtimeOwner,
+          updateRoute: route.updateRoute, updateReason: route.updateReason, targetVersion: strictVersion(classification.targetVersion),
+          updateInFlight: classification.updateInFlight, platform, homeVersion: deps.homeVersion }, deps.now()) };
     }
     case "ephemeral": return ephemeral(deps.now());
     case "legacy": {
@@ -113,7 +146,7 @@ export async function observeChild(record: LinkRecord, deps: ObserveDeps): Promi
         installedVersion = peerVersion(deps, record);
       }
       return outcome("owner-action", "legacy-ocx", observation({ source, installedVersion, installKind: "unknown", runtimeOwner: null,
-        updateRoute: "owner-action", updateReason: "legacy-ocx", targetVersion: null, updateInFlight: null }, deps.now()));
+        updateRoute: "owner-action", updateReason: "legacy-ocx", targetVersion: null, updateInFlight: null, homeVersion: deps.homeVersion }, deps.now()));
     }
     case "offline": return outcome("offline", "ssh-failed");
     case "failed": return outcome("failed", verdict.reason);

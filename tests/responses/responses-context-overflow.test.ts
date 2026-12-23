@@ -122,6 +122,39 @@ function request(serverUrl: string, model: string, stream: boolean, input?: unkn
   });
 }
 
+/** Anthropic's own wording for an input larger than the model window (HTTP 400, not 413). */
+const ANTHROPIC_PROMPT_TOO_LONG = "prompt is too long: 1103502 tokens > 1000000 maximum";
+
+function upstreamError(status: number, body: Record<string, unknown>, onHit?: () => void): ReturnType<typeof Bun.serve> {
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      onHit?.();
+      return Response.json(body, { status });
+    },
+  });
+  upstreams.push(upstream);
+  return upstream;
+}
+
+function anthropicError(error: Record<string, unknown>, onHit?: () => void): ReturnType<typeof Bun.serve> {
+  return upstreamError(400, { type: "error", error, request_id: "req_fixture" }, onHit);
+}
+
+function anthropicPromptTooLong(onHit?: () => void, message = ANTHROPIC_PROMPT_TOO_LONG): ReturnType<typeof Bun.serve> {
+  return anthropicError({ type: "invalid_request_error", message }, onHit);
+}
+
+/** A plain HTTP error body whose classification must not become context_length_exceeded. */
+async function ordinaryFailure(response: Response): Promise<{ message: string; type: string; code?: string }> {
+  expect(response.status).toBe(400);
+  expect(response.headers.get("content-type")).toContain("application/json");
+  const body = await response.json() as { error: { message: string; type: string; code?: string } };
+  expect(body.error.code).not.toBe("context_length_exceeded");
+  return body.error;
+}
+
 async function responseFailed(response: Response): Promise<Record<string, unknown>> {
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toContain("text/event-stream");
@@ -267,7 +300,150 @@ describe("Responses provider input overflow", () => {
     }
   });
 
-  test.each([true, false])("a combo stops on 413 without dispatching a second target (stream=%s)", async stream => {
+  // A direct Anthropic route answers an oversized history with HTTP 400 and its own wording.
+  // Codex only marks the context full (and compacts next turn) on context_length_exceeded.
+  test("a streaming Anthropic 400 prompt-too-long ends as a terminal context failure with the provider wording", async () => {
+    let hits = 0;
+    const upstream = anthropicPromptTooLong(() => { hits += 1; });
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const failed = await responseFailed(await request(String(server.url), "target/kimi-k3", true));
+      expect(failed.status).toBe("failed");
+      expect(failed.retryable).toBe(false);
+      expect(failed.error).toEqual({
+        message: ANTHROPIC_PROMPT_TOO_LONG,
+        type: "invalid_request_error",
+        code: "context_length_exceeded",
+      });
+      expect(hits).toBe(1);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("a non-streaming Anthropic 400 prompt-too-long keeps HTTP 400 with the context code", async () => {
+    const upstream = anthropicPromptTooLong();
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const response = await request(String(server.url), "target/kimi-k3", false);
+      expect(response.status).toBe(400);
+      const body = await response.json() as { error: { message: string; type: string; code: string } };
+      expect(body.error.code).toBe("context_length_exceeded");
+      expect(body.error.type).toBe("invalid_request_error");
+      expect(body.error.message).toContain(ANTHROPIC_PROMPT_TOO_LONG);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("an Anthropic 400 that only quotes the overflow wording keeps its ordinary classification", async () => {
+    const upstream = anthropicPromptTooLong(undefined, "Invalid 'tools[0].function.name': 'prompt is too long: 1 tokens > 0 maximum'");
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const response = await request(String(server.url), "target/kimi-k3", true);
+      expect(response.status).toBe(400);
+      const body = await response.json() as { error: { code: string } };
+      expect(body.error.code).not.toBe("context_length_exceeded");
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  // The leaf message is itself a definite verdict, so only the parameter validation record
+  // (param + invalid_value) keeps it from reading as an overflow.
+  test("a 400 parameter validation record whose message is an overflow verdict stays ordinary", async () => {
+    const upstream = anthropicError({
+      type: "invalid_request_error",
+      message: "prompt is too long: 1 tokens > 0 maximum",
+      param: "tools[0].function.name",
+      code: "invalid_value",
+    });
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      await ordinaryFailure(await request(String(server.url), "target/kimi-k3", true));
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  // "too many tokens" is a definite overflow phrase; the per-minute window makes it a throughput
+  // limit, which compacting cannot fix, so a streaming client keeps the ordinary JSON relay instead
+  // of the terminal context failure.
+  test("a 400 per-minute token limit keeps the ordinary relay", async () => {
+    const wording = "too many tokens per minute: limit 40000, requested 52000";
+    const upstream = anthropicPromptTooLong(undefined, wording);
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const response = await request(String(server.url), "target/kimi-k3", true);
+      expect(response.status).toBe(400);
+      expect(response.headers.get("content-type")).toContain("application/json");
+      expect((await response.json() as { error: { message: string } }).error.message).toContain(wording);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test.each([true, false])("an unrelated Anthropic 400 keeps its status and wording (stream=%s)", async stream => {
+    const wording = "max_tokens: 999999 > 64000, which is the maximum allowed number of output tokens for kimi-k3";
+    const upstream = anthropicPromptTooLong(undefined, wording);
+    saveConfig(config({ target: provider("anthropic", upstream) }));
+    const server = startServer(0);
+    try {
+      const error = await ordinaryFailure(await request(String(server.url), "target/kimi-k3", stream));
+      expect(error.type).toBe("invalid_request_error");
+      expect(error.message).toContain(wording);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("a translated route's 422 worded overflow is reported as a context failure on HTTP 400", async () => {
+    const wording = "This model's maximum context length is 8192 tokens. However, your messages resulted in 9000 tokens. Please reduce the length of the messages.";
+    const upstream = upstreamError(422, { error: { message: wording, type: "invalid_request_error", code: null } });
+    saveConfig(config({ target: provider("openai-chat", upstream) }));
+    const server = startServer(0);
+    try {
+      const response = await request(String(server.url), "target/kimi-k3", false);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: { message: wording, type: "invalid_request_error", code: "context_length_exceeded" },
+      });
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("compaction recovery observes the worded overflow with the upstream status", async () => {
+    const upstream = anthropicPromptTooLong();
+    const next = config({ target: provider("anthropic", upstream) });
+    saveConfig(next);
+    const events: Array<Record<string, unknown>> = [];
+    const release = acquireOwnedSpendHome();
+    try {
+      const response = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "target/kimi-k3", stream: false, input: "oversized turn" }),
+      }), next, { model: "", provider: "" } as RequestLogContext, {
+        onCompactionRecoveryAdapterEvent: event => { events.push({ ...event }); },
+      });
+      expect(response.status).toBe(400);
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "error", status: 400, code: "context_length_exceeded", message: ANTHROPIC_PROMPT_TOO_LONG,
+      }));
+    } finally {
+      release();
+    }
+  });
+
+  // #9017: a provider 413 is that target's intake limit, so the combo tries the next untried
+  // target; when the last one refuses too, the client gets the classified 413.
+  test.each([true, false])("a provider 413 advances the combo and the last target's 413 reaches the client (stream=%s)", async stream => {
     let firstHits = 0;
     let secondHits = 0;
     const first = upstream413(() => { firstHits += 1; });
@@ -301,6 +477,36 @@ describe("Responses provider input overflow", () => {
           code: "context_length_exceeded",
         } });
       }
+      expect(firstHits).toBe(1);
+      expect(secondHits).toBe(1);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  // The proxy's own 413 says nothing about the next target, so it still ends the chain.
+  test.each([
+    [true, "request translation buffer exceeded the safe limit"],
+    [false, "request translation buffer exceeded the safe limit"],
+    // Context-overflow wording does not turn a proxy-owned 413 into a size hop on either transport.
+    [true, "Your input exceeds the context window of this model. Please adjust your input and try again."],
+    [false, "Your input exceeds the context window of this model. Please adjust your input and try again."],
+  ] as const)("a proxy-owned 413 stops the combo without dispatching a second target (stream=%s, %s)", async (stream, message) => {
+    let firstHits = 0;
+    let secondHits = 0;
+    const buffer = { message, type: "request_too_large", code: "translation_buffer_limit" };
+    const next = config({
+      first: provider("openai-chat", upstreamEnvelope(buffer, () => { firstHits += 1; })),
+      second: provider("openai-chat", upstream413(() => { secondHits += 1; })),
+    });
+    next.combos = { fallback: { strategy: "failover", targets: [
+      { provider: "first", model: "kimi-k3" }, { provider: "second", model: "kimi-k3" },
+    ] } };
+    saveConfig(next);
+    const server = startServer(0);
+    try {
+      const response = await request(String(server.url), "combo/fallback", stream);
+      await response.text();
       expect(firstHits).toBe(1);
       expect(secondHits).toBe(0);
     } finally {
@@ -352,6 +558,34 @@ describe("Responses provider input overflow", () => {
       await server.stop(true);
     }
   });
+
+  // #9017: Groq answers a turn above its tokens-per-minute tier with HTTP 413 and a structured
+  // `rate_limit_exceeded` code. That is this target's cap, so the combo must reach the next one.
+  test.each([true, false])("a 413 with a structured per-minute token cap advances the combo (stream=%s)", async stream => {
+    let firstHits = 0;
+    let secondHits = 0;
+    const tpmCap = { message: "Request too large for model `kimi-k3` on tokens per minute (TPM): Limit 8000, Requested 9611",
+      type: "tokens", code: "rate_limit_exceeded" };
+    const next = config({
+      first: provider("openai-chat", upstreamEnvelope(tpmCap, () => { firstHits += 1; })),
+      second: provider("openai-chat", upstream413(() => { secondHits += 1; })),
+    });
+    next.combos = { fallback: { strategy: "failover", targets: [
+      { provider: "first", model: "kimi-k3" }, { provider: "second", model: "kimi-k3" },
+    ] } };
+    saveConfig(next);
+    const server = startServer(0);
+    try {
+      const response = await request(String(server.url), "combo/fallback", stream);
+      const text = await response.text();
+      expect(text).not.toContain("should-not-reach-client");
+      expect(text).toContain("context_length_exceeded");
+      expect(firstHits).toBe(1);
+      expect(secondHits).toBe(1);
+    } finally {
+      await server.stop(true);
+    }
+  });
 });
 
 describe("combo handling of the Ollama late-attribution refusal", () => {
@@ -378,7 +612,7 @@ describe("combo handling of the Ollama late-attribution refusal", () => {
     }
   }
 
-  // comboFailureDecision stops on a plain 413 (only a target-local cap marker hops), so the
+  // comboFailureDecision stops on this proxy-owned 413 (a provider 413 hops, #9017), so the
   // late-attribution refusal reaches the stop site; the exhaustion and child-stop sites are
   // unreachable for it and keep their existing overflow mapping.
   test.each([false, true])("the refusal reaches the client only as the literal constant envelope (stream=%s)", async stream => {
@@ -390,12 +624,12 @@ describe("combo handling of the Ollama late-attribution refusal", () => {
     expect(result.secondHits).toBe(0);
   });
 
-  test.each([false, true])("a suffixed message is not the constant and keeps the generic overflow mapping (stream=%s)", async stream => {
+  test.each([false, true])("a suffixed message is not the constant: it hops like a provider 413 and keeps the generic overflow mapping (stream=%s)", async stream => {
     const result = await runCombo({ ...localShape, message: `${OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE} private suffix should-not-reach-client` }, stream);
     expect(result.text).not.toContain("should-not-reach-client");
     expect(result.text).not.toContain(OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE);
     expect(result.text).toContain("context_length_exceeded");
-    expect(result.secondHits).toBe(0);
+    expect(result.secondHits).toBe(1);
   });
 
   test("a conflicting envelope with the constant but another code is not replaced and keeps dev's handling", async () => {

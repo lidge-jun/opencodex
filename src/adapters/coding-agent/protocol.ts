@@ -282,6 +282,60 @@ export interface StreamParseState {
   emittedToolCalls?: Map<string, { name: string; argumentsJson: string; budgetCallIds: string[] }>;
   /** Highest-seen usage snapshot from `message_delta`/assistant frames before a terminal result. */
   partialUsage?: OcxUsage;
+  /** Structured `error` tag carried by a `<synthetic>` assistant error frame. */
+  assistantError?: string;
+  /** Error text carried by a `<synthetic>` assistant error frame (suppressed from client text deltas). */
+  syntheticErrorText?: string;
+  /** Observed `rate_limit_event` rejection for this turn. */
+  rateLimitRejected?: boolean;
+  /** Structured reset epoch (ms) extracted from a rejected `rate_limit_event`. */
+  rateLimitResetAt?: number;
+  /** Most recent stop_reason observed on `message_delta` or `assistant` frames. */
+  lastStopReason?: string;
+}
+
+const TERMINAL_REASON_MESSAGES: Readonly<Record<string, string>> = {
+  api_error: "Claude gave up after repeated API errors.",
+  malformed_tool_use_exhausted: "Claude gave up after repeated malformed tool calls.",
+  budget_exhausted: "Claude stopped: the turn's token budget was exhausted.",
+  structured_output_retry_exhausted: "Claude could not produce the requested structured output.",
+  tool_deferred_unavailable: "Claude could not resume a deferred tool call: the tool is no longer available.",
+  turn_setup_failed: "Claude could not start the turn.",
+  blocking_limit: "Claude stopped: the prompt exceeds the model's context window.",
+  prompt_too_long: "Claude stopped: the prompt exceeds the model's context window.",
+  rapid_refill_breaker: "Claude stopped: the context refilled too quickly after compaction.",
+  image_error: "Claude stopped: an image in the conversation could not be processed.",
+  model_error: "Claude stopped: the model returned an error.",
+};
+
+function parseEpochOrIsoMs(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    // Claude Code emits epoch seconds on `rate_limit_info.resetsAt`; guard against ms values too.
+    return value > 1e12 ? Math.round(value) : Math.round(value * 1000);
+  }
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
+}
+
+function hasParentToolUseId(message: StreamMessage): boolean {
+  const parent = asString(message.parent_tool_use_id);
+  return parent !== undefined && parent.length > 0;
+}
+
+function firstAssistantText(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const parts: string[] = [];
+  for (const block of content) {
+    const part = asRecord(block);
+    if (part && asString(part.type) === "text") {
+      const text = asString(part.text);
+      if (text && text.trim().length > 0) parts.push(text.trim());
+    }
+  }
+  return parts.length > 0 ? parts.join("\n") : undefined;
 }
 
 /**
@@ -295,17 +349,64 @@ export function mapStreamMessageToEvents(message: StreamMessage, state: StreamPa
   const type = asString(message.type);
   const events: AdapterEvent[] = [];
 
+  if (type === "keep_alive") {
+    events.push({ type: "heartbeat" });
+    return events;
+  }
+
+  if (type === "control_request" || type === "control_response" || type === "control_cancel_request") {
+    return events;
+  }
+
+  if (type === "rate_limit_event") {
+    const info = asRecord(message.rate_limit_info);
+    if (info) {
+      const status = asString(info.status);
+      const overageStatus = asString(info.overageStatus) ?? asString(info.overage_status);
+      if (status === "rejected" || overageStatus === "rejected") {
+        state.rateLimitRejected = true;
+        const primaryReset = parseEpochOrIsoMs(info.resetsAt ?? info.resets_at);
+        const overageReset = parseEpochOrIsoMs(info.overageResetsAt ?? info.overage_resets_at);
+        const resetAt = primaryReset !== undefined && overageReset !== undefined
+          ? Math.min(primaryReset, overageReset)
+          : (primaryReset ?? overageReset);
+        if (resetAt !== undefined) {
+          state.rateLimitResetAt = state.rateLimitResetAt !== undefined
+            ? Math.max(state.rateLimitResetAt, resetAt)
+            : resetAt;
+        }
+      }
+    }
+    return events;
+  }
+
   if (type === "stream_event") {
+    if (hasParentToolUseId(message)) return events;
     const event = asRecord(message.event);
     if (event) events.push(...mapRawStreamEvent(event, state));
     return events;
   }
 
   if (type === "assistant") {
+    if (hasParentToolUseId(message)) return events;
     // Fallback path: a complete assistant message. Surface text and thinking independently
     // only when the partial delta stream did not already carry them (§十二).
     const messageRecord = asRecord(message.message);
-    if (messageRecord?.stop_reason === "tool_use") state.sawAssistantToolUseStop = true;
+    const assistantError = asString(message.error);
+    if (assistantError) {
+      state.assistantError = assistantError;
+    }
+    // Claude Code's synthetic error frames (`model: "<synthetic>"` or `is_api_error_message: true`
+    // with an `error` tag) carry CLI error banners rather than model output. Suppress them so they
+    // never leak as client-visible text_delta before the terminal result error.
+    if (assistantError && (asString(messageRecord?.model) === "<synthetic>" || message.is_api_error_message === true)) {
+      const text = firstAssistantText(messageRecord?.content);
+      if (text) state.syntheticErrorText = text;
+      return events;
+    }
+    const stopReason = asString(messageRecord?.stop_reason);
+    if (stopReason) state.lastStopReason = stopReason;
+    if (stopReason === "tool_use") state.sawAssistantToolUseStop = true;
     const content = messageRecord?.content;
     if (Array.isArray(content)) {
       for (const block of content) {
@@ -367,51 +468,117 @@ export function mapStreamMessageToEvents(message: StreamMessage, state: StreamPa
   }
 
   if (type === "result") {
-    const isError = message.is_error === true || asString(message.subtype) === "error_during_execution";
-    const usage = usageFromResult(message);
+    const subtype = asString(message.subtype);
+    const terminalReason = asString(message.terminal_reason);
+    const terminalReasonMessage = terminalReason ? TERMINAL_REASON_MESSAGES[terminalReason] : undefined;
+    const apiErrorStatus = typeof message.api_error_status === "number" && Number.isFinite(message.api_error_status)
+      ? message.api_error_status
+      : undefined;
+    const apiErrorType = asString(message.api_error_type);
+    const isError = message.is_error === true
+      || (subtype !== undefined && subtype !== "success")
+      || apiErrorStatus === 529
+      || apiErrorStatus === 429
+      || terminalReasonMessage !== undefined;
+    const usage = usageFromResult(message) ?? state.partialUsage;
     if (isError) {
       const errors = Array.isArray(message.errors)
         ? message.errors.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
         : [];
-      const detail = asString(message.result) || errors[0] || "Coding-agent CLI ended the turn with an execution error";
+      const primaryError = errors.find(entry => !entry.startsWith("[ede_diagnostic]")) ?? errors[0];
+      const detail = asString(message.result)
+        || primaryError
+        || state.syntheticErrorText
+        || terminalReasonMessage
+        || (apiErrorStatus === 529
+          ? "Claude API is overloaded (529). Try again shortly."
+          : apiErrorStatus === 429
+            ? "Rate limit reached. Try again later."
+            : "Coding-agent CLI ended the turn with an execution error");
       const vendorCode = typeof message.error_code === "number" ? message.error_code : undefined;
       // Qoder documents code 118 and emits the "credit usage limit" wording. Keep the
       // match deliberately narrow so other coding-agent CLIs retain their established
       // generic-upstream handling for ambiguous text such as "insufficient credits".
       const insufficientQuota = vendorCode === 118 || /credit usage limit/i.test(detail);
+      const contextLengthExceeded = terminalReason === "prompt_too_long"
+        || terminalReason === "blocking_limit"
+        || apiErrorStatus === 413
+        || apiErrorType === "request_too_large"
+        || /prompt is too long|input is too long for requested model|context_length_exceeded|exceeds.*context window/i.test(detail);
+      const overloaded = apiErrorStatus === 529
+        || apiErrorType === "overloaded_error"
+        || state.assistantError === "overloaded"
+        || /overloaded_error|api is overloaded/i.test(detail);
       // Anchor to credential verdicts. A bare "authentication" substring also matches upstream
       // service-degradation text, and a false 401 drives reauth messaging and key-pool rotation.
-      const authentication = /not logged in|invalid (?:personal access )?token|authentication (?:failed|error|required)|unauthorized/i.test(detail);
-      const rateLimited = !insufficientQuota && /rate limit|too many requests/i.test(detail);
-      const modelUnavailable = /model (?:is )?(?:not found|unavailable|unsupported)|invalid model/i.test(detail);
+      const authentication = state.assistantError === "authentication_failed"
+        || apiErrorStatus === 401
+        || /not logged in|invalid (?:personal access )?token|authentication (?:failed|error|required)|failed to authenticate|unauthorized/i.test(detail);
+      const subscriptionExhausted = !insufficientQuota && (
+        state.rateLimitRejected === true
+        || state.assistantError === "rate_limit"
+      );
+      const rateLimited = !insufficientQuota && !subscriptionExhausted && (
+        apiErrorStatus === 429
+        || apiErrorType === "rate_limit_error"
+        || /rate limit|too many requests/i.test(detail)
+      );
+      const modelUnavailable = state.assistantError === "model_not_found"
+        || /model (?:is )?(?:not found|unavailable|unsupported)|invalid model/i.test(detail);
+      const imageError = terminalReason === "image_error";
       events.push({
         type: "error",
         message: detail,
-        status: insufficientQuota || rateLimited ? 429 : authentication ? 401 : modelUnavailable ? 400 : 502,
+        status: insufficientQuota || subscriptionExhausted || rateLimited
+          ? 429
+          : overloaded
+            ? 503
+            : authentication
+              ? 401
+              : contextLengthExceeded || modelUnavailable || imageError
+                ? 400
+                : 502,
         errorType: insufficientQuota
           ? "insufficient_quota"
-          : rateLimited
+          : subscriptionExhausted || rateLimited
             ? "rate_limit_error"
-            : authentication
-              ? "authentication_error"
-              : modelUnavailable
-                ? "invalid_request_error"
-                : "upstream_error",
+            : overloaded
+              ? "server_error"
+              : authentication
+                ? "authentication_error"
+                : contextLengthExceeded || modelUnavailable || imageError
+                  ? "invalid_request_error"
+                  : "upstream_error",
         code: insufficientQuota
           ? "insufficient_quota"
-          : rateLimited
+          : subscriptionExhausted || rateLimited
             ? "rate_limit_exceeded"
-            : authentication
-              ? "invalid_api_key"
-              : modelUnavailable
-                ? "model_not_found"
-                : "upstream_error",
-        retryable: rateLimited,
+            : overloaded
+              ? "server_is_overloaded"
+              : authentication
+                ? "invalid_api_key"
+                : contextLengthExceeded
+                  ? "context_length_exceeded"
+                  : modelUnavailable
+                    ? "model_not_found"
+                    : imageError
+                      ? "invalid_request_error"
+                      : "upstream_error",
+        retryable: rateLimited || overloaded,
         ...(usage ? { usage } : {}),
       });
       return events;
     }
     state.sawTerminalResult = true;
+    const stopReason = asString(message.stop_reason) ?? state.lastStopReason;
+    if (stopReason === "refusal" || stopReason === "content_filter") {
+      events.push({ type: "incomplete", reason: "content_filter", retryable: false, ...(usage ? { usage } : {}) });
+      return events;
+    }
+    if (stopReason === "max_tokens" || stopReason === "model_context_window_exceeded" || stopReason === "pause_turn") {
+      events.push({ type: "done", ...(usage ? { usage } : {}), stopReason });
+      return events;
+    }
     events.push({ type: "done", ...(usage ? { usage } : {}), stopReason: "stop" });
     return events;
   }
@@ -687,6 +854,9 @@ function mapRawStreamEvent(event: StreamMessage, state: StreamParseState): Adapt
   }
 
   if (eventType === "message_delta") {
+    const delta = asRecord(event.delta);
+    const stopReason = asString(delta?.stop_reason);
+    if (stopReason) state.lastStopReason = stopReason;
     // Pre-result usage snapshots: a capture-only tool-bridge turn ends at message_stop with no
     // result frame, so these snapshots are the only token accounting that leg will ever see.
     observePartialUsage(state, event.usage);
@@ -730,8 +900,12 @@ function textPart(text: string): WireContentPart {
 
 /** Encode an OpenCodex image content part as an Anthropic base64/url image block; never drop it. */
 export function imagePart(imageUrl: string): WireContentPart | undefined {
-  const match = /^data:([^;]+);base64,(.+)$/s.exec(imageUrl);
-  if (match) return { type: "image", source: { type: "base64", media_type: match[1], data: match[2] } };
+  const match = /^data:([^;,\s]+)(?:;[^;,=]+=[^;,]+)*;base64,(.+)$/is.exec(imageUrl);
+  if (match) {
+    const data = match[2]!.replace(/\s+/g, "");
+    if (!data) return undefined;
+    return { type: "image", source: { type: "base64", media_type: match[1]!, data } };
+  }
   if (/^https?:\/\//i.test(imageUrl)) return { type: "image", source: { type: "url", url: imageUrl } };
   return undefined;
 }

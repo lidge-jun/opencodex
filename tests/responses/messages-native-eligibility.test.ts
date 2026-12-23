@@ -69,6 +69,31 @@ const IMAGE_BODY = {
 };
 
 describe("native Messages decline reasons", () => {
+  test("Advisor self-route is limited to its resolved provider and model", () => {
+    const cfg = config({ ...ON, defaultProvider: "expert", advisor: { enabled: true, model: "shared" }, providers: {
+      expert: { adapter: "anthropic", baseUrl: "https://expert.invalid", apiKey: "x", models: ["shared"] },
+      anth: { adapter: "anthropic", baseUrl: "https://worker.invalid", apiKey: "x", models: ["shared"] },
+    } });
+    expect(nativeMessagesDeclineReason(route({ modelId: "shared" }), TEXT_BODY, cfg)).toBe("bridge-only-policy");
+    expect(nativeMessagesDeclineReason(route({ providerName: "expert", modelId: "shared" }), TEXT_BODY, cfg)).toBeUndefined();
+  });
+  test.each([
+    { label: "different fallback", fallbackModel: "custom/bar", reason: "bridge-only-policy" },
+    { label: "no fallback", fallbackModel: undefined, reason: undefined },
+    { label: "fallback is also the worker", fallbackModel: "custom/foo", reason: undefined },
+  ])("a same-model Advisor selects the Messages lane using its $label", ({ fallbackModel, reason }) => {
+    const cfg = config({ ...ON, defaultProvider: "custom",
+      providers: { custom: { adapter: "anthropic", baseUrl: "https://worker.invalid/v1", authMode: "key", apiKey: "fixture", models: ["foo", "bar"] } },
+      advisor: { enabled: true, model: "custom/foo", fallbackModel, policy: "manual", contextSharingConsent: "v1" },
+    });
+    const worker = route({ providerName: "custom", modelId: "foo", provider: cfg.providers.custom! });
+    expect(nativeMessagesDeclineReason(worker, TEXT_BODY, cfg)).toBe(reason);
+    expect(isNativeMessagesRouteEligible(worker, TEXT_BODY, cfg)).toBe(reason === undefined);
+    const snapshot = buildProtocolPlanSnapshot(cfg, { model: "custom/foo", inbound: "messages", features: [] });
+    expect(snapshot.candidates[0]).toMatchObject({ nativeEligible: reason === undefined, declineReasons: reason ? [reason] : [] });
+    expect(previewProtocolPlan(cfg, { model: "custom/foo", inbound: "messages", features: [] }).mode)
+      .toBe(reason ? "legacy-bridge" : "native");
+  });
   test("the switch is checked first and defaults off", () => {
     expect(nativeMessagesDeclineReason(route(), TEXT_BODY, config())).toBe("rollout-disabled");
     expect(isNativeMessagesRouteEligible(route(), TEXT_BODY, config())).toBe(false);
@@ -184,4 +209,26 @@ test("pool default, explicit opt-out, preview and actual count ingress agree wit
     expect(body).toEqual(source);
   } finally { globalThis.fetch = originalFetch; }
   expect(calls).toBe(0);
+});
+
+test("native count keeps a message output_config only with a beta that admits it", async () => {
+  const { nativeMessagesCountBody } = await import("../../src/server/messages-native");
+  const { captureAnthropicClientIdentity } = await import("../../src/adapters/anthropic/client-identity");
+  const beta = "per-turn-control-2026-07-01";
+  const user = { role: "user", content: "fixture" };
+  const messages = [user, { role: "system", content: [], output_config: { effort: "high" } }];
+  const observed = captureAnthropicClientIdentity(new Headers({
+    "User-Agent": "claude-cli/2.1.296 (external, cli)", "X-App": "cli",
+    "X-Claude-Code-Session-Id": "11111111-1111-4111-8111-111111111111",
+    "X-Stainless-Lang": "js", "X-Stainless-Runtime": "node",
+  }));
+  const count = (headers?: Record<string, string>, identity?: typeof observed) => {
+    const conf = config(ON);
+    // No apiKey: counting needs no credential.
+    conf.providers.anth = { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "key", models: ["claude-x"], ...(headers ? { headers } : {}) };
+    return nativeMessagesCountBody(conf, undefined, { model: "anth/claude-x", messages }, {}, identity, beta)?.messages;
+  };
+  expect(count()).toEqual([user]);
+  expect(count(undefined, observed)).toEqual(messages);
+  expect(count({ "Anthropic-Beta": beta })).toEqual(messages);
 });

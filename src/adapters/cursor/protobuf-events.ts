@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { OcxUsage } from "../../types";
 import type { AgentServerMessage, McpArgs, ToolCall } from "./gen/agent_pb";
 import { decodeCursorArgsMap } from "./arg-codec";
@@ -25,6 +26,13 @@ import { recordObservedCursorContextWindow } from "./discovery";
 import type { CursorServerMessage } from "./types";
 import type { TranslatorBudget } from "../../lib/translator-budget";
 import { CURSOR_INCOMPLETE_TOOL_CALL_MESSAGE_PREFIX } from "./cursor-errors";
+import {
+  addCursorWireTokenUsage,
+  decodeInteractionUpdateExtension,
+  decodeTurnEndedUsage,
+  hasAnyCursorWireTokenUsage,
+  type CursorWireTokenUsage,
+} from "./wire-extensions";
 
 const DEFAULT_CONTEXT_USAGE_MAX_ENTRIES = 200;
 const DEFAULT_CONTEXT_USAGE_TTL_MS = 60 * 60 * 1_000;
@@ -194,12 +202,14 @@ export interface CursorProtobufEventState {
   bufferedTextToolCalls?: Array<DrainedTextToolCall & { callId: string }>;
   /** True once this turn carries any real client-tool frame, including an incomplete one. */
   sawRealClientToolCall?: boolean;
-  /** Monotonic id suffix for tool calls promoted from text markers. */
-  textToolCallSeq?: number;
   /** Wire model id used to record checkpoint `maxTokens` for the next turn. */
   wireModelId?: string;
   /** Normalized Cursor identity scope that owns the observed checkpoint ceiling. */
   identityScope: string;
+  /** Authoritative turn totals reported on TurnEndedUpdate (fields 1..5). */
+  turnEndedUsage?: CursorWireTokenUsage;
+  /** Accumulated authoritative per-call totals from ModelCallCompletedUpdate (field 31). */
+  modelCallUsage?: CursorWireTokenUsage;
 }
 
 
@@ -1089,7 +1099,7 @@ export function translateStructuredEditCall(
 
 export function mapSyntheticMcpExecToToolEvents(
   args: McpArgs,
-  fallbackCallId = "cursor_mcp_exec",
+  fallbackCallId?: string,
   options: { allowEmptyArgs?: boolean; state?: CursorProtobufEventState } = {},
 ): CursorServerMessage[] {
   if (args.providerIdentifier !== OCX_RESPONSES_TOOL_PROVIDER) return [];
@@ -1101,7 +1111,9 @@ export function mapSyntheticMcpExecToToolEvents(
   if (options.allowEmptyArgs !== true && !hasMcpArgBytes(args)) return [];
   const cursorWireName = mcpWireNameFromArgs(args);
   if (!cursorWireName) return [{ type: "error", message: "Cursor requested a Responses tool without a tool name" }];
-  const callId = args.toolCallId || fallbackCallId;
+  // Explicit server toolCallIds and caller-supplied protocol fallback identities (exec_<id>,
+  // shared with held-run matching) are relayed verbatim; only a generated default is minted fresh.
+  const callId = args.toolCallId || fallbackCallId || `cursor_mcp_exec_${randomUUID().replace(/-/g, "")}`;
   if (options.state?.completedToolCalls.has(callId)) return [];
   if (options.state) {
     // Native-exec delivers the whole client tool call at once. Record it (no-op if already opened by
@@ -1336,8 +1348,10 @@ export function mapCursorProtobufServerMessage(
           || (state.bufferedTextToolCalls?.length ?? 0) >= state.maxClientToolCalls
         ) continue;
         const args = normalizeJsonText(call.args, advertised, state);
-        state.textToolCallSeq = (state.textToolCallSeq ?? 0) + 1;
-        const callId = `textcall_${state.textToolCallSeq}`;
+        // Fresh per-turn event state must not recycle fallback IDs: a replayed client result for
+        // an earlier fallback would otherwise match a newer call with the same client-facing ID.
+        // Explicit server toolCallIds and protocol frame callIds are relayed unchanged elsewhere.
+        const callId = `textcall_${randomUUID().replace(/-/g, "")}`;
         state.translatorBudget?.openCall(callId);
         try {
           const reservation = state.translatorBudget?.reserveTransient(
@@ -1437,21 +1451,78 @@ export function mapCursorProtobufServerMessage(
     case "tokenDelta":
       state.usage.outputTokens += update.value.tokens;
       return [];
-    case "turnEnded":
+    case "turnEnded": {
+      const wireUsage = decodeTurnEndedUsage(update.value);
+      if (wireUsage) state.turnEndedUsage = wireUsage;
       return finalizeTurnEvents(state);
-    default:
+    }
+    default: {
+      const ext = decodeInteractionUpdateExtension(serverMessage.message.value);
+      if (ext?.kind === "thinkingNote") {
+        return ext.text ? [{ type: "thinking", thinking: ext.text }] : [];
+      }
+      if (ext?.kind === "modelCallCompleted" && hasAnyCursorWireTokenUsage(ext.usage)) {
+        state.modelCallUsage = addCursorWireTokenUsage(state.modelCallUsage, ext.usage);
+      }
       return [];
+    }
   }
 }
 
+function authoritativeTurnUsage(state: CursorProtobufEventState): CursorWireTokenUsage | undefined {
+  if (hasAnyCursorWireTokenUsage(state.turnEndedUsage)) return state.turnEndedUsage;
+  if (hasAnyCursorWireTokenUsage(state.modelCallUsage)) return state.modelCallUsage;
+  return undefined;
+}
+
+function attachAuthoritativeDetails(base: OcxUsage, authoritative: CursorWireTokenUsage): OcxUsage {
+  const out: OcxUsage = { ...base };
+  if (authoritative.cacheReadTokens !== undefined && authoritative.cacheReadTokens > 0) {
+    out.cachedInputTokens = authoritative.cacheReadTokens;
+    out.cacheReadInputTokens = authoritative.cacheReadTokens;
+  }
+  if (authoritative.cacheWriteTokens !== undefined && authoritative.cacheWriteTokens > 0) {
+    out.cacheCreationInputTokens = authoritative.cacheWriteTokens;
+  }
+  if (authoritative.reasoningTokens !== undefined && authoritative.reasoningTokens > 0) {
+    out.reasoningOutputTokens = authoritative.reasoningTokens;
+  }
+  return out;
+}
+
 /**
- * Resolve the usage to report for a turn, in order of trustworthiness: a checkpoint
- * observed this turn, then the session carry-forward, then the request-local estimate,
- * then the raw per-turn counters. Shared with the partial-usage path in live-transport
- * so a failed turn reports the same input side as a clean one (#373).
+ * Resolve the usage to report for a turn, in order of trustworthiness: authoritative
+ * TurnEndedUpdate / ModelCallCompletedUpdate counts (preserving active-context checkpoint
+ * totals when a checkpoint also arrived), then a checkpoint observed this turn, then the
+ * session carry-forward, then the request-local estimate, then the raw per-turn counters.
+ * Shared with the partial-usage path in live-transport so a failed turn reports the same
+ * input side as a clean one (#373).
  */
 export function resolvedTurnUsage(state: CursorProtobufEventState): OcxUsage {
+  const authoritative = authoritativeTurnUsage(state);
   const contextTokens = reportableContextTokens(state);
+  if (authoritative) {
+    const outputTokens = authoritative.outputTokens ?? state.usage.outputTokens;
+    if (contextTokens !== undefined) {
+      const inputTokens = authoritative.inputTokens ?? Math.max(0, contextTokens - outputTokens);
+      return attachAuthoritativeDetails({
+        inputTokens,
+        outputTokens,
+        totalTokens: contextTokens,
+        contextTotalTokens: contextTokens,
+        estimated: false,
+        upstreamReported: true,
+      }, authoritative);
+    }
+    const inputTokens = authoritative.inputTokens ?? state.estimatedInputTokens ?? state.usage.inputTokens;
+    return attachAuthoritativeDetails({
+      inputTokens,
+      outputTokens,
+      totalTokens: inputTokens + outputTokens,
+      estimated: false,
+      upstreamReported: true,
+    }, authoritative);
+  }
   if (contextTokens !== undefined) return usageFromContextTokens(state, contextTokens);
   const estimate = state.estimatedInputTokens;
   if (estimate !== undefined) {

@@ -274,5 +274,5 @@ export function envGatewayOverride(ctx: GatewayClientContext, targetUrl?: string
   if (targetUrl && normalizeUrl(raw) === normalizeUrl(targetUrl)) return null;
   let shown = "an unparseable value";
   try { shown = new URL(raw).origin; } catch { /* keep generic */ }
-  return { source: "env", code: "env-gateway", detail: `AGY_LLM_GATEWAY_URL is set to ${shown} in the environment OpenCodex sees (other shells are not checked) and wins over ~/.antigravity/settings.json` };
+  return { source: "env", code: "env-gateway", detail: `AGY_LLM_GATEWAY_URL is set to ${shown} in the environment OpenCodex sees (other shells are not checked) and wins over the user gateway settings files` };
 }

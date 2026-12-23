@@ -1,5 +1,9 @@
-import { resolveTrustedWindowsPowerShellExe } from "./windows-elevation";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { resolveWindowsCurrentSid } from "../codex/windows-current-sid";
 import { waitForSubprocessExit } from "./bounded-subprocess";
+import { resolveTrustedWindowsPowerShellExe } from "./windows-elevation";
+import type { WindowsPermissionRead } from "./windows-file-permissions";
+import { plainWindowsDrivePath, windowsHeldPermissionReader } from "./windows-held-permissions";
 
 export interface WindowsPrivateEntry {
   path: string;
@@ -18,7 +22,9 @@ export interface WindowsPrivateEntry {
  *   serving token or a kernel-equivalent owner (SYSTEM, Administrators, TrustedInstaller)
  *   must own the object, and no grantee outside the trusted write set may hold write,
  *   create, delete or DACL/owner control, including inherit-only templates for
- *   children this process may create. Read grants to anyone are fine.
+ *   children this process may create. Read grants to anyone are fine. An inherit-only
+ *   CREATOR OWNER template (the stock Program Files ACL) is also fine: it is replaced by
+ *   the creator of each new child, who already needed create rights on this object.
  * - "trusted-ancestry": the POSIX uid∈{euid,0} + non-shared-writable ancestor analog.
  *   The owner must be the serving token or a kernel-equivalent owner (SYSTEM,
  *   Administrators, TrustedInstaller — each can already take ownership of any object,
@@ -30,8 +36,13 @@ export interface WindowsPrivateEntry {
  *   This policy checks existing ancestors only and ignores inherit-only templates;
  *   callers must use write-private or the stricter private policy for every direct
  *   parent of a new child.
+ * - "machine-write-private" and "machine-trusted-ancestry": the corresponding
+ *   confined policies with ownership and writes restricted to the kernel-equivalent
+ *   SIDs. A durable machine runtime also requires each ancestor to prevent
+ *   untrusted creation, including while an installation is absent or being replaced.
  */
-export type WindowsAclPolicy = "private" | "private-runtime-directory" | "write-private" | "trusted-ancestry";
+export type WindowsAclPolicy = "private" | "private-runtime-directory" | "write-private" | "trusted-ancestry"
+  | "machine-write-private" | "machine-trusted-ancestry";
 export interface WindowsAclEntry extends WindowsPrivateEntry {
   readonly policy?: WindowsAclPolicy;
 }
@@ -67,6 +78,8 @@ const READ_MASK = 0x80000000 /* GENERIC_READ */ | 0x20000000 /* GENERIC_EXECUTE 
   | 0x8 /* FILE_READ_EA */ | 0x1 /* FILE_READ_DATA/LIST */;
 const CREATE_MASK = 0x4 /* FILE_APPEND_DATA/ADD_SUBDIRECTORY */ | 0x2 /* FILE_WRITE_DATA/ADD_FILE */;
 const INHERIT_ONLY_ACE = 0x8;
+/** CREATOR OWNER: on an inherit-only template it stands for whoever creates the child. */
+const CREATOR_OWNER = "S-1-3-0";
 
 // This script is constant. Literal paths are environment data, never PowerShell source.
 // Read the descriptor through .NET (Owner, Group and Access, as Get-Acl does). Get-Acl is a module-autoloaded
@@ -257,27 +270,33 @@ function privateEntryOk(entry: ParsedEntry | null, directory: boolean, run: Pars
  * templates: newly created children receive those grants before hardening. Existing
  * trusted ancestors are not creation parents; each descendant is checked separately.
  */
-function confinedEntryOk(entry: ParsedEntry | null, run: ParsedAclRun, policy: WindowsAclPolicy): boolean {
+function confinedEntryOk(entry: ParsedEntry | null, run: ParsedAclRun, ancestry: boolean, machineOnly: boolean): boolean {
   if (!entry || entry.aces === null || (entry.controlFlags & 0x4 /* SE_DACL_PRESENT */) === 0) return false;
+  if (machineOnly && entry.controlFlags > 0xffff) return false;
   const owner = entry.owner;
   // Trusted ownership is independent of this token's elevation state: the owner
   // controls the DACL, and a kernel-equivalent owner can already take ownership of
   // any object, so accepting it grants nothing. A filtered token must still pass
   // an Administrators-owned profile parent — gating on acceptsAdministrators
   // would refuse the identical, legitimate directory when run non-elevated.
-  const owned = owner === run.user || TRUSTED_ANCESTOR_OWNERS.has(owner);
+  const owned = (!machineOnly && owner === run.user) || TRUSTED_ANCESTOR_OWNERS.has(owner);
   if (!owned) return false;
   for (const ace of entry.aces) {
     if (ace.malformed || ace.opaque || ace.callback === true || ace.type === null) return false;
+    if (ace.flags === null || ace.mask === null || ace.sid === null) return false;
+    // PowerShell emits a byte of flags and a signed 32-bit mask; synthetic
+    // records can represent the same mask as an unsigned 32-bit number.
+    if (machineOnly && (ace.flags > 0x1f || ace.mask < -0x80000000 || ace.mask > 0xffffffff)) return false;
     if (ace.type === 1) continue; // ACCESS_DENIED: removes access, never grants it.
     if (ace.type !== 0) return false; // only ACCESS_ALLOWED records can be evaluated.
-    if (ace.flags === null || ace.mask === null || ace.sid === null) return false;
-    if (policy === "trusted-ancestry" && (ace.flags & INHERIT_ONLY_ACE) !== 0) continue;
-    if (ace.sid === run.user || TRUSTED_WRITE_SIDS.has(ace.sid)) continue;
+    if (ancestry && (ace.flags & INHERIT_ONLY_ACE) !== 0) continue;
+    // Each child gets this template as a grant to its own creator, who needed create rights here,
+    // and those rights are held only by grantees this loop admits.
+    if (ace.sid === CREATOR_OWNER && (ace.flags & INHERIT_ONLY_ACE) !== 0) continue;
+    if ((!machineOnly && ace.sid === run.user) || TRUSTED_WRITE_SIDS.has(ace.sid)) continue;
     // Create rights on a sticky trusted ancestor are safe for that ancestor itself,
     // but an inherit-only template would grant them inside a newly created child.
-    const createOk = policy === "trusted-ancestry" && STICKY_OWNERS.has(owner)
-      && (ace.flags & INHERIT_ONLY_ACE) === 0 ? CREATE_MASK : 0;
+    const createOk = ancestry && !machineOnly && STICKY_OWNERS.has(owner) ? CREATE_MASK : 0;
     const allowed = (READ_MASK | createOk) >>> 0;
     if (((ace.mask >>> 0) & ~allowed) !== 0) return false;
   }
@@ -298,25 +317,152 @@ export function windowsPrivateEntriesAclMatches(stdout: string | Uint8Array, ent
  * so the ACL snapshot is taken once per operation phase, not per path.
  */
 export function windowsEntriesAclMatches(stdout: string | Uint8Array, entries: readonly WindowsAclEntry[]): boolean {
-  if (entries.length === 0) return false;
+  return firstRefusedWindowsEntry(stdout, entries) === null;
+}
+
+/** Index of the first entry its policy refuses, null when all pass, undefined when the read is unusable. */
+function firstRefusedWindowsEntry(stdout: string | Uint8Array, entries: readonly WindowsAclEntry[]): number | null | undefined {
+  if (entries.length === 0) return undefined;
   const run = parseAclProtocol(stdout, entries.length);
-  if (!run) return false;
-  return entries.every((entry, index) => {
-    const policy = entry.policy ?? "private";
-    // Runtime roots can predate this token's default owner. Enabled membership is
-    // authoritative here; pairing/secret-file admission retains its stricter policy.
-    if (policy === "private-runtime-directory") return entry.directory
-      && privateEntryOk(run.entries[index] ?? null, true, run, true);
-    return policy === "private" ? privateEntryOk(run.entries[index] ?? null, entry.directory, run)
-      : confinedEntryOk(run.entries[index] ?? null, run, policy);
-  });
+  if (!run) return undefined;
+  const refused = entries.findIndex((entry, index) => !entryMatchesPolicy(run.entries[index] ?? null, entry, run));
+  return refused === -1 ? null : refused;
+}
+
+function entryMatchesPolicy(parsed: ParsedEntry | null, entry: WindowsAclEntry, run: ParsedAclRun): boolean {
+  // Runtime roots can predate this token's default owner. Enabled membership is
+  // authoritative here; pairing/secret-file admission retains its stricter policy.
+  switch (entry.policy) {
+    case undefined:
+    case "private": return privateEntryOk(parsed, entry.directory, run);
+    case "private-runtime-directory": return entry.directory && privateEntryOk(parsed, true, run, true);
+    case "write-private": return confinedEntryOk(parsed, run, false, false);
+    case "trusted-ancestry": return confinedEntryOk(parsed, run, true, false);
+    case "machine-write-private": return confinedEntryOk(parsed, run, false, true);
+    case "machine-trusted-ancestry": return entry.directory && confinedEntryOk(parsed, run, true, true);
+    default: return false;
+  }
+}
+
+interface TimeoutScope { count: number; readonly outer?: TimeoutScope }
+const timeoutScope = new AsyncLocalStorage<TimeoutScope>();
+/** Runs one operation that asks later whether one of its own checks ran out of time. Checks of others do not count. */
+export function withWindowsOwnerAclTimeouts<T>(run: () => T): T {
+  return timeoutScope.run({ count: 0, outer: timeoutScope.getStore() }, run);
+}
+/** Whether a check of the surrounding operation did not finish in time. A refusal alone does not say that. */
+export const windowsOwnerAclTimedOut = (): boolean => (timeoutScope.getStore()?.count ?? 0) > 0;
+function noted(result: WindowsOwnerAclResult): WindowsOwnerAclResult {
+  if (result.timedOut) for (let scope = timeoutScope.getStore(); scope; scope = scope.outer) scope.count++;
+  return result;
+}
+
+/** Reads one descriptor and the account of this process without starting another one. */
+export interface WindowsNativeAclSource {
+  userSid(): string;
+  /** "unknown" unless a file or a folder is at the path, as the caller says, on a local drive and without a link. */
+  read(path: string, directory: boolean): WindowsPermissionRead;
+  /** Called after a pause, in which folders can change: nothing remembered about them counts any more. */
+  forget?(): void;
+}
+/** For one check. PowerShell drops the inheritance flags of a file, so a file must never pass as a folder here. */
+function processAclSource(): WindowsNativeAclSource | null {
+  const reader = windowsHeldPermissionReader();
+  return reader && { ...reader, userSid: () => resolveWindowsCurrentSid(() => { throw new Error("native account lookup unavailable"); }) };
+}
+/** Test-only access to the real in-process reader, for a comparison with PowerShell on real files. */
+export const windowsProcessAclSourceForTests = processAclSource;
+let nativeAclSetupForTests: (() => WindowsNativeAclSource | null) | null = null;
+/** A function stands for the setup of the reader too, which then finds no reader when it returns null. */
+export function setWindowsNativeAclSourceForTests(source: WindowsNativeAclSource | (() => WindowsNativeAclSource | null) | null): void {
+  nativeAclSetupForTests = source === null || typeof source === "function" ? source : () => source;
+}
+
+/** The descriptor in the form the PowerShell protocol is parsed to, so both go through the same policies. */
+function nativeEntry(read: WindowsPermissionRead): ParsedEntry | null {
+  if (typeof read === "string" || read.ownerSid === null || read.list === "missing") return null;
+  return {
+    owner: read.ownerSid.toUpperCase(),
+    controlFlags: 0x8004 | (read.protected ? 0x1000 : 0),
+    aces: read.entries.map(entry => {
+      const sid = entry.sid.toUpperCase();
+      return { opaque: false, type: entry.type, flags: entry.flags, mask: entry.mask | 0, sid, callback: false, malformed: false,
+        raw: ["A", "0", String(entry.type), String(entry.flags), String(entry.mask | 0), sid, "False"] };
+    }),
+  };
+}
+
+const NATIVE_BATCH = 64;
+/**
+ * Whether every entry clearly passes its policy when read in this process. Anything else, also an
+ * owner whose rights depend on group membership, is no verdict: PowerShell then reads the whole
+ * batch again and decides as before. Yields between batches, so a caller may let other work run.
+ * No read starts after the time is over. The caller looks at the same clock next and answers "late".
+ */
+function* nativeEntriesPass(source: WindowsNativeAclSource, entries: readonly WindowsAclEntry[], left: () => number): Generator<void, boolean, void> {
+  try {
+    if (!entries.every(entry => plainWindowsDrivePath(entry.path))) return false;
+    const run: ParsedAclRun = { user: source.userSid().toUpperCase(), acceptsAdministrators: false, administratorsEnabled: false, entries: [] };
+    for (let i = 0; i < entries.length; i++) {
+      if (i > 0 && i % NATIVE_BATCH === 0) { yield; source.forget?.(); }
+      if (left() <= 0) return false;
+      if (!entryMatchesPolicy(nativeEntry(source.read(entries[i]!.path, entries[i]!.directory)), entries[i]!, run)) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+/**
+ * "late" when reading alone took longer than a check may take. That is a failed check, as in PowerShell, and counts
+ * as one that ran out of time. Otherwise PowerShell gets what is left, so both together stay within the limit.
+ */
+type NativeAclVerdict = { answer: "pass" | "late" } | { answer: "undecided"; leftMs: number };
+const checkLimit = (timeoutMs: number): number => Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, timeoutMs);
+const timeLeft = (limitMs: number): (() => number) => { const started = performance.now(); return () => limitMs - (performance.now() - started); };
+const late = (): NativeAclVerdict => { noted({ success: false, timedOut: true, stdout: "" }); return { answer: "late" }; };
+const undecided = (leftMs: number): NativeAclVerdict => ({ answer: "undecided", leftMs: Math.max(1, Math.floor(leftMs)) });
+/** The reader and its clock, or the verdict when there is no reader. */
+function nativeStart(runnerIsInjected: boolean, timeoutMs: number): { source: WindowsNativeAclSource; left: () => number } | NativeAclVerdict {
+  const limitMs = checkLimit(timeoutMs);
+  // An injected runner stands for the whole read, so the real files are not looked at behind it.
+  if (runnerIsInjected && !nativeAclSetupForTests) return undecided(limitMs);
+  // The clock runs during the setup too: the first reader in a process loads Windows libraries.
+  const left = timeLeft(limitMs), source = (nativeAclSetupForTests ?? processAclSource)(), leftMs = left();
+  return source ? { source, left } : leftMs > 0 ? undecided(leftMs) : late();
+}
+/** The next batch, unless the time is over already: other work can take long while an asynchronous check waits. */
+function nativeStep(steps: Generator<void, boolean, void>, left: () => number): NativeAclVerdict | null {
+  if (left() <= 0) return late();
+  const step = steps.next(), leftMs = left();
+  if (leftMs <= 0) return late();
+  return !step.done ? null : step.value ? { answer: "pass" } : undecided(leftMs);
+}
+function nativeVerdict(runnerIsInjected: boolean, entries: readonly WindowsAclEntry[], timeoutMs: number): NativeAclVerdict {
+  const start = nativeStart(runnerIsInjected, timeoutMs);
+  if ("answer" in start) return start;
+  const { source, left } = start, steps = nativeEntriesPass(source, entries, left);
+  for (;;) { const verdict = nativeStep(steps, left); if (verdict) return verdict; }
+}
+async function nativeVerdictAsync(runnerIsInjected: boolean, entries: readonly WindowsAclEntry[], timeoutMs: number): Promise<NativeAclVerdict> {
+  const start = nativeStart(runnerIsInjected, timeoutMs);
+  if ("answer" in start) return start;
+  const { source, left } = start, steps = nativeEntriesPass(source, entries, left);
+  for (;;) {
+    // Before each batch, also the first: callers rely on other work running while they wait here,
+    // and nothing is put between the last read and their use of the answer.
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const verdict = nativeStep(steps, left);
+    if (verdict) return verdict;
+  }
 }
 
 /** Fresh, read-only verification; runner failures never disclose paths, SIDs or ACL output. */
 export function verifyWindowsPrivateEntries(entries: readonly WindowsPrivateEntry[], timeoutMs: number): boolean {
   if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
+  const native = nativeVerdict(ownerAclRunner !== defaultWindowsOwnerAclRunner,
+    entries.map(({ path, directory }) => ({ path, directory })), timeoutMs);
+  if (native.answer !== "undecided") return native.answer === "pass";
   try {
-    const result = ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
+    const result = noted(ownerAclRunner(entries, native.leftMs));
     return result.success && !result.timedOut && windowsPrivateEntriesAclMatches(result.stdout, entries);
   } catch { return false; }
 }
@@ -376,8 +522,10 @@ export function setWindowsOwnerAclAsyncRunnerForTests(runner: WindowsOwnerAclAsy
 /** Async mixed-policy verification; runner failures never disclose paths, SIDs or ACL output. */
 export async function verifyWindowsEntriesAclAsync(entries: readonly WindowsAclEntry[], timeoutMs: number): Promise<boolean> {
   if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
+  const native = await nativeVerdictAsync(ownerAclAsyncRunner !== defaultWindowsOwnerAclAsyncRunner, entries, timeoutMs);
+  if (native.answer !== "undecided") return native.answer === "pass";
   try {
-    const result = await ownerAclAsyncRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
+    const result = noted(await ownerAclAsyncRunner(entries, native.leftMs));
     return result.success && !result.timedOut && windowsEntriesAclMatches(result.stdout, entries);
   } catch { return false; }
 }
@@ -388,9 +536,16 @@ export async function verifyWindowsPrivateEntriesAsync(entries: readonly Windows
 
 /** Synchronous admission/commit boundaries use the identical mixed-policy parser. */
 export function verifyWindowsEntriesAcl(entries: readonly WindowsAclEntry[], timeoutMs: number): boolean {
-  if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
+  return refusedWindowsEntry(entries, timeoutMs) === null;
+}
+
+/** The same check, naming the refused entry by index: null when all pass, undefined when the ACLs could not be read. */
+export function refusedWindowsEntry(entries: readonly WindowsAclEntry[], timeoutMs: number): number | null | undefined {
+  if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return undefined;
+  const native = nativeVerdict(ownerAclRunner !== defaultWindowsOwnerAclRunner, entries, timeoutMs);
+  if (native.answer !== "undecided") return native.answer === "pass" ? null : undefined;
   try {
-    const result = ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
-    return result.success && !result.timedOut && windowsEntriesAclMatches(result.stdout, entries);
-  } catch { return false; }
+    const result = noted(ownerAclRunner(entries, native.leftMs));
+    return result.success && !result.timedOut ? firstRefusedWindowsEntry(result.stdout, entries) : undefined;
+  } catch { return undefined; }
 }

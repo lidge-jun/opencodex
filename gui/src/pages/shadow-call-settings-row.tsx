@@ -4,6 +4,8 @@ import { Select, Switch, Tooltip, type SelectOption } from "../ui";
 import { SettingsRow } from "./models-settings-panel";
 import { shadowBackgroundModelBadge, shadowSourceModelLabel } from "./shadow-call-source";
 import { ShadowCallSourceToggles } from "./shadow-call-source-toggles";
+import { ShadowCallFollowConversation } from "./shadow-call-follow-conversation";
+import type { ModelInfo } from "./dashboard-shared";
 import type { ShadowCallData } from "./models-shared";
 
 /** The Models workspace's shadow-call row, including the source toggles. */
@@ -11,11 +13,16 @@ export function ShadowCallSettingsRow({
   shadowCall,
   saving,
   modelOptions,
+  followModels,
+  followModelOptions,
   onSave,
 }: {
   shadowCall: ShadowCallData | null;
   saving: boolean;
   modelOptions: SelectOption[];
+  /** Active models and their picker options for the per-provider follow targets (#9096). */
+  followModels: ModelInfo[];
+  followModelOptions: SelectOption[];
   onSave: (patch: Partial<ShadowCallData>) => void;
 }) {
   const t = useT();
@@ -58,6 +65,16 @@ export function ShadowCallSettingsRow({
         saving={saving}
         onChange={sourceModels => onSave({ sourceModels })}
       />
+      <div className="models-shadow-sources">
+        <ShadowCallFollowConversation
+          followConversation={shadowCall?.followConversation}
+          models={followModels}
+          modelOptions={followModelOptions}
+          disabled={!shadowCall?.enabled}
+          saving={saving}
+          onChange={followConversation => onSave({ followConversation })}
+        />
+      </div>
     </>
   );
 }

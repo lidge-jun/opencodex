@@ -54,7 +54,7 @@ ocx claude
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | 自動上下文壓縮閾值（預設 `829800`）；僅在啟用自動上下文時注入 |
 | `ANTHROPIC_MODEL` | `claudeCode.model`（可選） |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claudeCode.tierModels.haiku ?? claudeCode.smallFastModel`（可選，也包括舊版 `ANTHROPIC_SMALL_FAST_MODEL`） |
-| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`。使用訂閱在本機啟動時，若已啟用 `nativePassthrough`，且情境視窗的計算模式為 1M（預設），符合自動標記條件的未設定欄位會填入原生 `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]`。Fable 在 Claude Code 2.1.290 或更新版本中使用 `claude-fable-5-2[1m]`，版本較舊或未知時使用 `claude-fable-5-1[1m]`。將 `claudeCode.contextAccounting` 設為 `200k` 會停用自動加上 `[1m]` 標記，未設定的欄位會維持空白。 儀表板的手動啟動指令只會在已設定 Fable 欄位時匯出該變數。欄位空白時，由貼上指令的終端機中執行的 Claude Code 選擇 Fable 模型。 |
+| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`。使用訂閱在本機啟動時，若已啟用 `nativePassthrough`，且情境視窗的計算模式為 1M（預設），符合自動標記條件的未設定欄位會填入原生模型：Claude Code 2.1.354 或更新版本使用 `claude-opus-5-6[1m]` / `claude-sonnet-5-6[1m]`，版本較舊或未知時使用 `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]`。Fable 在 Claude Code 2.1.290 或更新版本中使用 `claude-fable-5-2[1m]`，版本較舊或未知時使用 `claude-fable-5-1[1m]`。將 `claudeCode.contextAccounting` 設為 `200k` 會停用自動加上 `[1m]` 標記，未設定的欄位會維持空白。 儀表板的手動啟動指令只會在已設定 Fable 欄位時匯出該變數。欄位空白時，由貼上指令的終端機中執行的 Claude Code 選擇 Fable 模型。 |
 | `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE,HAIKU}_MODEL_NAME` | OpenCodex 將層級槽位設為路由別名時對應的 `/model` 標籤（例如 `ocx-claude-native--gpt-6.1-sol` → `gpt-6.1-sol (native)`）。launchd 系統環境與 shell 掛鉤中也成對寫入。模型 ID 仍為別名。您自行設定的槽位或標籤不會被修改 |
 | `CLAUDE_CODE_ALWAYS_ENABLE_EFFORT` | 啟用 `alwaysEnableEffort` 時設為 `1`（條件注入） |
 | `ENABLE_TOOL_SEARCH` | 設定 `claudeCode.toolSearch` 時注入（條件注入；預設不注入，沿用 Claude Code 自身的預設值） |
@@ -221,6 +221,10 @@ shell 不受影響，必須重新開啟。
 source hook，以自動載入該檔案，但僅限 `PATH` 中存在可執行的 Claude Code CLI。Claude Code
 不存在或系統環境整合未啟用時，啟動程序和 `ocx ensure` 會移除 OpenCodex 自己寫入的 hook。
 Claude Desktop 使用獨立 profile，不會觸發 shell hook 安裝。
+
+未設定 Opus 和 Sonnet 欄位時，共用值會依循代理找到的 Claude Code 版本。如果新 shell 自己的 `claude` 早於 2.1.354，`claude-env.sh` 會把該 shell 切換為 `claude-opus-5-5[1m]` 和 `claude-sonnet-5-5[1m]`。它依據載入該檔案時的 `PATH`，從已安裝的檔案讀取版本，不會啟動 Claude Code。如果無法確定版本，則保留共用值。只從 `launchctl` 取得環境的應用程式一律使用共用值。如果這類應用程式執行較舊的 Claude Code，請在 OpenCodex 中設定這兩個欄位。您在 shell 中匯出的值，或在 opencodex 注入該鍵之前用 `launchctl` 設定的值，仍然優先，因此請先修改或刪除它。
+
+每個欄位會個別處理。只有當欄位未在 OpenCodex 中設定、且其值與自動值完全一致時，`claude-env.sh` 才會切換它。您自己匯出的值會保留，除非它與自動值相同。
 
 可以在設定中設定 `claudeCode.systemEnv: false`，或使用 GUI 開關來停用。此功能僅適用於
 macOS；在其他平臺上，請使用 `ocx claude`。
@@ -564,8 +568,8 @@ Search 和圖像描述沿用儲存庫已有的 Claude Code OAuth fingerprint 先
 
 | Messages 輸入 | Responses 輸出 |
 | --- | --- |
-| 頂層 `system` | `instructions`（文字塊以 `\n\n` 連線） |
-| `messages[].role: "system"` | 同樣合併到 `instructions` |
+| 頂層 `system` | `instructions`（文字塊以 `\n\n` 連線）；透過 Codex 登入使用 GPT-6.2 Sol/Astra 與 GPT-6.3 Astra 時，改為第一則 `developer` 訊息送出，以便快取 |
+| `messages[].role: "system"` | 在原位置轉為 `developer` 訊息 |
 | 使用者文字 / 圖像 | `input_text` / `input_image`（base64 → data URL） |
 | Assistant 文字 | `output_text` |
 | Assistant `tool_use` | `function_call`（`input` → JSON 字串化的 `arguments`） |

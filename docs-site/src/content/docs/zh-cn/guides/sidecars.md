@@ -21,7 +21,7 @@ OAuth 账户时使用 `anthropic`，否则使用 `openai`。显式选择 `anthro
 1. **移除**托管的 `web_search` 工具，改为向路由模型提供一个合成的
    `web_search(query)` function 工具。原托管工具的选项会保留并用于 sidecar 调用。
 2. 让路由模型在一个小型 **agentic 循环**中运行。模型调用 `web_search` 时，opencodex 使用所选
-   后端：OpenAI 默认以 `gpt-5.6-luna` 运行托管 `web_search`；Anthropic 默认以
+   后端：OpenAI 默认以 `gpt-6-luna` 运行托管 `web_search`；Anthropic 默认以
    `claude-sonnet-5` 运行 `web_search_20250305`。xAI 默认以 `grok-4.6` 运行托管 `web_search`，
    并在 `xSearch.enabled` 为 true 时把 `x_search` 加入同一请求。Streaming 答案及引用会解析为工具结果。
 3. **循环**直到模型回答，或真实查询总数达到 `maxSearchesPerTurn`（默认 3）。达到上限后会移除
@@ -32,7 +32,8 @@ OAuth 账户时使用 `anthropic`，否则使用 `openai`。显式选择 `anthro
 在内部完整缓冲所有语义 event。只有第一次迭代的最终 header/status 和 429 key rotation 会被提前
 取得。因此，合成搜索调用和中间输出不会作为模型输出暴露给客户端。
 
-注入结果会包裹在不可信数据边界中，限制长度，并按来源 URL 去重。在结构化输出 turn
+opencodex 将搜索结果标为不可信数据并限制其长度。批量处理多个查询时，同一 URL 可能出现在多个查询的结果中。
+为这批查询单独生成的引用列表中，每个 URL 只出现一次。在结构化输出 turn
 （`json_schema` / `json_object`）中，结果会以紧凑 JSON 而不是普通文本传入。若路由模型是纯文本
 模型，search 模型还会收到指令，用文字描述相关图像并附上来源 URL。
 
@@ -71,8 +72,8 @@ OAuth 账户时使用 `anthropic`，否则使用 `openai`。显式选择 `anthro
 图像输入会保留。省略 `enabled` 时，默认仍会声明 sidecar 图像支持；目录中的声明不保证 sidecar 凭据或容量可用。
 只有当每个 combo 成员都能原生或通过已启用的 sidecar 接受图像、且 combo 的 `imageInput` 设置未禁用时，combo 才会声明图像输入；
 这样 Codex 应用等客户端会允许附件，而不会在 sidecar 运行前阻止它们。当 `visionSidecar.model` 缺失或为空时，OpenAI 执行路径、
-Dashboard 和管理 API 都使用 `gpt-5.6-luna` 作为回退。启动时仍会把明确保存的旧
-`gpt-5.4-mini` 值迁移到 `gpt-5.6-luna`；该迁移只作用于已保存值，不适用于缺失的 model 字段。
+Dashboard 和管理 API 都使用 `gpt-6-luna` 作为回退。启动时仍会把明确保存的旧
+`gpt-5.4-mini` 值迁移到 `gpt-6-luna`；该迁移只作用于已保存值，不适用于缺失的 model 字段。
 
 - 图像可以来自 user、developer 和 tool-result message，也包括 Codex 的 `view_image` 结果。
 - OpenAI 路径（ChatGPT 登录透传）会通过 Responses 端点把每张图像发送给配置的视觉模型，并携带所选
@@ -100,7 +101,7 @@ Dashboard 和管理 API 都使用 `gpt-5.6-luna` 作为回退。启动时仍会�
   "visionSidecar": {
     "enabled": true,
     "backend": "openai",
-    "model": "gpt-5.6-luna",
+    "model": "gpt-6-luna",
     "reasoning": "medium",
     "maxDescriptionsPerTurn": 8,
     "timeoutMs": 45000

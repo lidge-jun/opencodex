@@ -14,11 +14,12 @@ export {
   getKeyCooldownUntil,
   sweepExpiredApiKeyCooldowns,
 } from "./api-key-cooldowns";
-import { affinitySelectionIsCurrent, commitProviderApiKeySelection, providerApiKeySelectionIsCurrent } from "./api-key-selection";
+import { affinitySelectionIsCurrent, commitProviderApiKeySelection, providerApiKeySelectionIsCurrent, providerApiKeySelectionOwnsFailure } from "./api-key-selection";
 import { currentCacheAffinityIdentity } from "./cache-affinity-identity";
-import { providerRequestPacingStatus, REQUEST_PACING_MAX_QUEUE_AGE_MS, RequestPacingQueueOverloadError } from "./request-pacing";
+import { carryProviderResponseProvenance, providerRequestPacingStatus, REQUEST_PACING_MAX_QUEUE_AGE_MS, RequestPacingQueueOverloadError } from "./request-pacing";
 import { isCanonicalOpenAiForwardProvider } from "./openai-tiers-destination";
 import { isCanonicalMistralChat } from "./mistral-transport";
+import { isMistralKeyScopeRefusal } from "./mistral-key-scope-refusal";
 import type { ProviderApiKeySelection } from "../types/provider";
 import { routedProviderConfig } from "./routed-config";
 import { getProviderRegistryEntry } from "./registry";
@@ -34,8 +35,10 @@ import { ProviderApiKeyPausedError } from "./api-key-pause-state";
 // probe machinery onto it.
 import { cachedApiKeyQuota } from "./quota-key-accounts";
 import { isDisplayOnlyQuota } from "./quota-types";
+import { turnReplayRefusal } from "../lib/turn-replay-gate";
+import { CONCURRENT_LIMIT_COOLDOWN_MS, isConcurrentRequestLimit } from "../routing/concurrent-limit";
 
-// ---- cooldown state (in-memory, same as codex/routing.ts) ----
+// ---- cooldown state (api-key-cooldowns.ts; a running server persists it until expiry) ----
 
 const DEFAULT_COOLDOWN_MS = 60_000;
 const MAX_COOLDOWN_MS = 10 * 60_000; // cap at 10 min for api-key rotation
@@ -45,8 +48,8 @@ const MAX_COOLDOWN_MS = 10 * 60_000; // cap at 10 min for api-key rotation
  * ten-minute credential cap would hand a dead key back to rotation six times an hour. One hour
  * keeps it out of replacement and proactive selection while a funded sibling exists, and still
  * notices a top-up without a restart. When every key is held, requests keep using the active
- * key and return Anthropic's original refusal. The hold is in memory; dashboard key management
- * clears it.
+ * key and return Anthropic's original refusal. The hold survives a restart until it expires
+ * while the key is unchanged; dashboard key management clears it.
  */
 export const ANTHROPIC_BILLING_COOLDOWN_MS = 60 * 60_000;
 
@@ -81,11 +84,11 @@ interface QuotaResetReadOptions {
 }
 
 function rebuiltResponse(response: Response, body: ReadableStream<Uint8Array>): Response {
-  return new Response(body, {
+  return carryProviderResponseProvenance(response, new Response(body, {
     status: response.status,
     statusText: response.statusText,
     headers: response.headers,
-  });
+  }));
 }
 
 function replayOnlyResponse(response: Response, chunks: readonly Uint8Array[]): Response {
@@ -104,19 +107,20 @@ function replayOnlyResponse(response: Response, chunks: readonly Uint8Array[]): 
  * before streaming the unread remainder. A rotation storm must not be gated on
  * reading N full error payloads. Any failure — no body, already consumed, slow,
  * malformed — returns undefined and leaves the `Retry-After` path in charge.
+ * `text` is the decoded prefix, so a caller can classify the refusal without a second read.
  */
 export async function readQuotaResetAt(
   response: Response,
   nowOrOptions: number | QuotaResetReadOptions = {},
-): Promise<{ at: number | undefined; response: Response }> {
-  if (!response.body) return { at: undefined, response };
+): Promise<{ at: number | undefined; response: Response; text: string }> {
+  if (!response.body) return { at: undefined, response, text: "" };
   const options = typeof nowOrOptions === "number" ? { now: nowOrOptions } : nowOrOptions;
   const now = options.now ?? Date.now();
   let reader: ReadableStreamDefaultReader<Uint8Array>;
   try {
     reader = response.body.getReader();
   } catch {
-    return { at: undefined, response };
+    return { at: undefined, response, text: "" };
   }
   const chunks: Uint8Array[] = [];
   let transferred = false;
@@ -192,14 +196,14 @@ export async function readQuotaResetAt(
       },
     });
     transferred = true;
-    return { at: parseQuotaResetAt(text, now), response: rebuiltResponse(response, rest) };
+    return { at: parseQuotaResetAt(text, now), response: rebuiltResponse(response, rest), text };
   } catch (error) {
     const clientAborted = options.signal?.aborted === true;
     void reader.cancel(error).catch(() => {}).finally(() => {
       try { reader.releaseLock(); } catch { /* already released */ }
     });
     if (clientAborted) throw options.signal!.reason ?? error;
-    return { at: undefined, response: replayOnlyResponse(response, chunks) };
+    return { at: undefined, response: replayOnlyResponse(response, chunks), text: "" };
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     if (!transferred) {
@@ -343,7 +347,8 @@ export function isOpenCodeGoDestination(
 const DEFAULT_TRANSIENT_RETRY = {
   enabled: true,
   attempts: 3,
-} as const satisfies Required<TransientRetryPolicy>;
+  holdMaxMs: 10_000,
+} as const satisfies ResolvedTransientRetryPolicy;
 
 /**
  * Default used when a provider opts in with a bare `retryOnReset: {}`: one replacement for
@@ -750,8 +755,11 @@ export function rateLimitRetryPolicyFor(
   return null;
 }
 
+type ResolvedTransientRetryPolicy = Required<Pick<TransientRetryPolicy, "enabled" | "attempts" | "holdMaxMs">>
+  & Pick<TransientRetryPolicy, "overloadBackoff">;
+
 /** Configured total sends for key-auth OpenAI adapters and explicitly opted-in ChatGPT subscriptions. */
-export function transientRetryPolicyFor(provider: OcxProviderConfig): Required<TransientRetryPolicy> | null {
+export function transientRetryPolicyFor(provider: OcxProviderConfig): ResolvedTransientRetryPolicy | null {
   const policy = provider.transientRetryOn5xx;
   if (!policy || policy.enabled === false) {
     return null;
@@ -771,6 +779,9 @@ export function transientRetryPolicyFor(provider: OcxProviderConfig): Required<T
   return {
     enabled: policy.enabled ?? DEFAULT_TRANSIENT_RETRY.enabled,
     attempts: policy.attempts ?? DEFAULT_TRANSIENT_RETRY.attempts,
+    holdMaxMs: policy.holdMaxMs ?? DEFAULT_TRANSIENT_RETRY.holdMaxMs,
+    ...(policy.overloadBackoff === "extended" && policy.attempts !== undefined && isCanonicalOpenAiForwardProvider(provider)
+      ? { overloadBackoff: policy.overloadBackoff } : {}),
   };
 }
 
@@ -829,16 +840,19 @@ export function rateLimitRetryDelayMs(
 export function recordDistributedKeyFailure(
   config: OcxConfig, providerName: string, selection: ProviderApiKeySelection | undefined,
   status: 401 | 429 | "billing", now = Date.now(), retryAfter?: string | null, quotaResetAt?: number,
+  quotaExhausted = false, concurrentLimit = false,
 ): boolean {
   const provider = config.providers[providerName];
   if (!selection?.distributed || !provider || provider.authMode === "oauth" || provider.authMode === "forward") return false;
   if (selection.cacheAffinity && (!cacheAffinityApplies(provider) || !affinitySelectionIsCurrent(providerName, provider, selection))) return false;
   const failed = provider.apiKeyPool?.find(entry => entry.id === selection.entryId && entry.key === selection.reference);
   if (!failed || failed.disabled || (!selection.cacheAffinity && provider.apiKeySelectionRevision !== selection.revision)) return false;
-  const delay = status === "billing" ? ANTHROPIC_BILLING_COOLDOWN_MS : status === 401 ? MAX_COOLDOWN_MS : quotaResetAt !== undefined
-    ? Math.max(1, quotaResetAt - now) : parseRetryAfterMs(retryAfter, now) ?? DEFAULT_COOLDOWN_MS;
+  const effectiveQuotaExhausted = !concurrentLimit && (status === "billing" || quotaExhausted);
+  const delay = status === "billing" ? ANTHROPIC_BILLING_COOLDOWN_MS : status === 401 ? MAX_COOLDOWN_MS
+    : !concurrentLimit && quotaResetAt !== undefined ? Math.max(1, quotaResetAt - now)
+      : parseRetryAfterMs(retryAfter, now) ?? (concurrentLimit ? CONCURRENT_LIMIT_COOLDOWN_MS : DEFAULT_COOLDOWN_MS);
   for (const entry of provider.apiKeyPool ?? []) if (entry.key === failed.key) {
-    setKeyCooldown(providerName, entry.id, now + delay);
+    setKeyCooldown(providerName, entry.id, now + delay, effectiveQuotaExhausted, entry.key);
   }
   sweepExpiredOnWrite(now);
   return true;
@@ -854,6 +868,10 @@ function rotateKeyAfterFailure(
   attemptedSelection?: ProviderApiKeySelection,
   quotaResetAt?: number,
   acceptsFreshProvider?: (provider: OcxProviderConfig) => boolean,
+  /** The refusal body proved the key's quota spent. A credit refusal (`billing`) always does. */
+  quotaExhausted = false,
+  /** A transient in-flight concurrency cap (403/429) clears in seconds and is never quota spent. */
+  concurrentLimit = false,
 ): OcxProviderConfig | null {
   const provider = config.providers[providerName];
   if (!provider) return null;
@@ -861,7 +879,8 @@ function rotateKeyAfterFailure(
 
   if (attemptedSelection?.distributed) {
     if (acceptsFreshProvider && !acceptsFreshProvider(provider)) return null;
-    if (!recordDistributedKeyFailure(config, providerName, attemptedSelection, failureStatus, now, retryAfterHeader, quotaResetAt)) return null;
+    if (!recordDistributedKeyFailure(config, providerName, attemptedSelection, failureStatus, now, retryAfterHeader, quotaResetAt, quotaExhausted, concurrentLimit)) return null;
+    if (attemptedSelection.requestLocal) return null; // The scope walk owns the next pick, not the shared cursor.
     if (!(provider.apiKeyPool ?? []).some(entry => !entry.disabled && !isKeyInCooldown(providerName, entry.id, now))) return null;
     return allocateDistributedKey(providerName, provider, now);
   }
@@ -885,6 +904,9 @@ function rotateKeyAfterFailure(
       ? pool.find(entry => entry.id === attemptedSelection.entryId && entry.key === failedKey)
       : pool.find(entry => entry.key === failedKey);
 
+    // A scope hop can land on the saved key. Record its failure without publishing
+    // a sibling as the global preference, even if the saved key is now cooling.
+    if (attemptedSelection?.requestLocal) return { changed: false, value: { failedId: failedEntry?.id } };
     if (freshProvider.apiKey !== failedKey) {
       const activeEntry = pool.find(entry => entry.key === freshProvider.apiKey && !entry.disabled)
         ?? pool.find(entry => entry.key === freshProvider.apiKey);
@@ -914,7 +936,7 @@ function rotateKeyAfterFailure(
   }, attemptedSelection);
   if (outcome.status === "unavailable") return null;
   if (outcome.status === "superseded") {
-    if (attemptedSelection?.cacheAffinity) return null;
+    if (attemptedSelection?.cacheAffinity || attemptedSelection?.requestLocal) return null;
     // Billing authority is bound to the sent selection; a newer manual choice grants no replay.
     if (acceptsFreshProvider) return null;
     // A newer manual selection (including A→B→A) owns subsequent dispatch. Reusing the
@@ -926,6 +948,7 @@ function rotateKeyAfterFailure(
     // A 401 is a verdict about the credential itself, not a timing signal: the key is rejected
     // until an operator replaces it, and upstreams send no Retry-After for it. Hold it for the
     // full cap instead of the 429 default so a dead key is not re-tried once a minute.
+    const effectiveQuotaExhausted = !concurrentLimit && (failureStatus === "billing" || quotaExhausted);
     const cooldownMs = failureStatus === "billing"
       ? ANTHROPIC_BILLING_COOLDOWN_MS
       : failureStatus === 401
@@ -933,10 +956,10 @@ function rotateKeyAfterFailure(
       // A reset instant the upstream dated outranks both the header and the
       // default: it is the only one of the three that knows when the quota
       // actually returns (#4024).
-      : quotaResetAt !== undefined
+      : !concurrentLimit && quotaResetAt !== undefined
         ? Math.max(quotaResetAt - now, 1)
-        : parseRetryAfterMs(retryAfterHeader, now) ?? DEFAULT_COOLDOWN_MS;
-    setKeyCooldown(providerName, outcome.value.failedId, now + cooldownMs);
+        : parseRetryAfterMs(retryAfterHeader, now) ?? (concurrentLimit ? CONCURRENT_LIMIT_COOLDOWN_MS : DEFAULT_COOLDOWN_MS);
+    setKeyCooldown(providerName, outcome.value.failedId, now + cooldownMs, effectiveQuotaExhausted, failedKey);
     sweepExpiredOnWrite(now);
   }
   if ("exhaustedCount" in outcome.value) {
@@ -967,8 +990,11 @@ export function rotateKeyOn429(
   attemptedKey?: string,
   attemptedSelection?: ProviderApiKeySelection,
   quotaResetAt?: number,
+  quotaExhausted?: boolean,
+  concurrentLimit?: boolean,
 ): OcxProviderConfig | null {
-  return rotateKeyAfterFailure(config, providerName, 429, retryAfterHeader, now, attemptedKey, attemptedSelection, quotaResetAt);
+  return rotateKeyAfterFailure(config, providerName, 429, retryAfterHeader, now, attemptedKey, attemptedSelection, quotaResetAt,
+    undefined, quotaExhausted, concurrentLimit);
 }
 
 /**
@@ -993,10 +1019,16 @@ interface RotateProviderTransportOptions {
   retryAfter?: string | null;
   /** Epoch ms from `parseQuotaResetAt`, when the upstream dated the reset in its body. */
   quotaResetAt?: number;
+  /** The 429 body proved the key's quota or credit spent, so a quota-only Combo may leave the pool. */
+  quotaExhausted?: boolean;
+  /** Bounded upstream refusal body used to identify transient in-flight concurrency caps. */
+  errorBody?: string;
   now?: number;
   attemptedKey?: string;
   attemptedSelection?: ProviderApiKeySelection;
   promptCacheKey?: string;
+  /** Resolved keys already attempted on this request; preserved across request-local hops. */
+  excludedKeys?: ReadonlySet<string>;
 }
 
 /**
@@ -1011,17 +1043,177 @@ export function rotateProviderTransportOn429(
   routedProvider: OcxProviderTransport,
   options: RotateProviderTransportOptions = {},
 ): OcxProviderTransport | null {
+  // A rotated key exists to send the same turn again; a sealed turn may not be sent again.
+  if (turnReplayRefusal() !== undefined) return null;
+  const attemptedSelection = options.attemptedSelection ?? routedProvider._apiKeyAttempt;
+  const concurrentLimit = isConcurrentRequestLimit(429, options.errorBody);
   const rotated = rotateKeyOn429(
     config,
     providerName,
     options.retryAfter,
     options.now,
     options.attemptedKey,
-    options.attemptedSelection ?? routedProvider._apiKeyAttempt,
-    options.quotaResetAt,
+    attemptedSelection,
+    concurrentLimit ? undefined : options.quotaResetAt,
+    concurrentLimit ? false : options.quotaExhausted,
+    concurrentLimit,
   );
-  if (!rotated) return null;
-  return applyRotatedTransport(providerName, routedProvider, rotated, options.promptCacheKey);
+  return resolveRotatedOrRequestLocalTransport(config, providerName, routedProvider, rotated, attemptedSelection, options);
+}
+
+/**
+ * Rotate a key after an HTTP 403/429 in-flight concurrency cap (e.g. Kimi Code's 403
+ * `access_terminated_error` "concurrent request limit"). Uses a short transient cooldown and
+ * never marks the key quota-exhausted. Returns null unless the body proves a concurrency cap.
+ */
+export function rotateProviderTransportOnConcurrentLimit(
+  config: OcxConfig,
+  providerName: string,
+  routedProvider: OcxProviderTransport,
+  status: number,
+  errorBody: string,
+  options: Omit<RotateProviderTransportOptions, "quotaResetAt" | "quotaExhausted" | "errorBody"> = {},
+): OcxProviderTransport | null {
+  if (!isConcurrentRequestLimit(status, errorBody)) return null;
+  if (turnReplayRefusal() !== undefined) return null;
+  const attemptedSelection = options.attemptedSelection ?? routedProvider._apiKeyAttempt;
+  const rotated = rotateKeyOn429(
+    config,
+    providerName,
+    options.retryAfter,
+    options.now,
+    options.attemptedKey,
+    attemptedSelection,
+    undefined,
+    false,
+    true,
+  );
+  return resolveRotatedOrRequestLocalTransport(config, providerName, routedProvider, rotated, attemptedSelection, options);
+}
+
+function selectNextRequestLocalKeyTransport(
+  config: OcxConfig,
+  providerName: string,
+  routedProvider: OcxProviderTransport,
+  options: {
+    now?: number;
+    attemptedKey?: string;
+    attemptedSelection?: ProviderApiKeySelection;
+    promptCacheKey?: string;
+    excludedKeys?: ReadonlySet<string>;
+    requireCanonicalMistral?: boolean;
+    allowCoolingAttempt?: boolean;
+    queued?: boolean;
+  },
+): OcxProviderTransport | null {
+  const configured = config.providers[providerName];
+  if (!configured || configured.disabled || !hasKeyPoolFailover(configured)) return null;
+  const ownsAttempt = options.allowCoolingAttempt
+    ? providerApiKeySelectionOwnsFailure(config, providerName, routedProvider)
+    : providerApiKeySelectionIsCurrent(config, providerName, routedProvider);
+  if (routedProvider._apiKeyAttempt && !ownsAttempt) return null;
+  const pool = configured.apiKeyPool ?? [];
+  const now = options.now ?? Date.now();
+  const attemptedSelection = options.attemptedSelection ?? routedProvider._apiKeyAttempt;
+  const attemptedKey = options.attemptedKey ?? routedProvider.apiKey;
+  const failedEntry = attemptedSelection?.entryId
+    ? pool.find(entry => entry.id === attemptedSelection.entryId && entry.key === attemptedSelection.reference)
+    : pool.find(entry => entry.key === (attemptedSelection?.reference ?? attemptedKey));
+  const startIndex = failedEntry ? pool.indexOf(failedEntry) : -1;
+  const candidateCount = failedEntry ? pool.length - 1 : pool.length;
+  const distributed = configured.requestPacing?.enabled === true && configured.requestPacing.keySelection === "round-robin";
+  for (let offset = 1; offset <= candidateCount; offset += 1) {
+    const candidate = pool[(startIndex + offset) % pool.length]!;
+    if (!candidate.id || !candidate.key || candidate.disabled || isKeyInCooldown(providerName, candidate.id, now)) continue;
+    const rotated = applyRotatedTransport(
+      providerName,
+      routedProvider,
+      {
+        ...configured,
+        apiKey: candidate.key,
+        _apiKeyAttempt: {
+          entryId: candidate.id,
+          reference: candidate.key,
+          revision: configured.apiKeySelectionRevision,
+          requestLocal: true,
+          ...(distributed ? { distributed: true } : {}),
+        },
+      },
+      options.promptCacheKey,
+    );
+    if ((options.requireCanonicalMistral && !isCanonicalMistralChat(rotated)) || !rotated.apiKey
+      || rotated.apiKey === attemptedKey || options.excludedKeys?.has(rotated.apiKey)) continue;
+    return rotated;
+  }
+  if (options.queued) throw new QueuedMistralKeysExhaustedError("No eligible Mistral key remains after pacing");
+  return null;
+}
+
+/** Only an owned, cooling selection can reach exhaustion. A stale selection returns null above. */
+export class QueuedMistralKeysExhaustedError extends Error {}
+
+/** A queued scope hop may lose its key to another request's cooldown. Recheck its
+ * revision and destination, keeping the same exclusions without recording a send. */
+export function reselectQueuedMistralKey(
+  config: OcxConfig,
+  providerName: string,
+  routedProvider: OcxProviderTransport,
+  excludedKeys: ReadonlySet<string>,
+  promptCacheKey?: string,
+): OcxProviderTransport | null {
+  const attempt = routedProvider._apiKeyAttempt;
+  if (!attempt?.requestLocal || !attempt.entryId || !isKeyInCooldown(providerName, attempt.entryId)
+    || turnReplayRefusal() !== undefined) return null;
+  return selectNextRequestLocalKeyTransport(config, providerName, routedProvider, {
+    excludedKeys, promptCacheKey, requireCanonicalMistral: true, allowCoolingAttempt: true, queued: true,
+  });
+}
+
+/** After a scope hop, keep walking eligible siblings even when the failure changes to 401/429.
+ * The saved selection can already be excluded and must never replace the request-local walk. */
+function resolveRotatedOrRequestLocalTransport(
+  config: OcxConfig,
+  providerName: string,
+  routedProvider: OcxProviderTransport,
+  rotated: OcxProviderConfig | null,
+  attemptedSelection: ProviderApiKeySelection | undefined,
+  options: Pick<RotateProviderTransportOptions, "now" | "attemptedKey" | "promptCacheKey" | "excludedKeys">,
+): OcxProviderTransport | null {
+  if (!attemptedSelection?.requestLocal) {
+    return rotated ? applyRotatedTransport(providerName, routedProvider, rotated, options.promptCacheKey) : null;
+  }
+  // Static pools return the confirmed provider even for a cooldown-only update.
+  // A null result leaves no authority to walk the old pool. Distributed hops skip that transaction.
+  if (!attemptedSelection.distributed && !rotated) return null;
+  return selectNextRequestLocalKeyTransport(config, providerName, routedProvider, {
+    ...options,
+    attemptedSelection,
+    requireCanonicalMistral: true,
+    allowCoolingAttempt: true,
+  });
+}
+
+/**
+ * Request-local key-pool hop for Mistral's HTTP 403 `APIKeyScope.*` model-scope refusal.
+ *
+ * A scoped key (for example `APIKeyScope.vibe`) stays valid for models inside its scope and must
+ * neither be cooled globally nor replaced as the saved active key. Walks remaining enabled,
+ * non-cooling pool entries for this request only, skipping resolved keys already tried here.
+ */
+export function rotateProviderTransportOnMistralKeyScope(
+  config: OcxConfig,
+  providerName: string,
+  routedProvider: OcxProviderTransport,
+  status: number,
+  errorBody: string,
+  options: Omit<RotateProviderTransportOptions, "retryAfter" | "quotaResetAt" | "quotaExhausted" | "errorBody"> = {},
+): OcxProviderTransport | null {
+  if (!isMistralKeyScopeRefusal(routedProvider, status, errorBody)) return null;
+  if (turnReplayRefusal() !== undefined) return null;
+  return selectNextRequestLocalKeyTransport(config, providerName, routedProvider, {
+    ...options,
+    requireCanonicalMistral: true,
+  });
 }
 
 /** 401 counterpart of `rotateProviderTransportOn429`; shares its transport-rebuild rules. */
@@ -1031,10 +1223,10 @@ export function rotateProviderTransportOn401(
   routedProvider: OcxProviderTransport,
   options: Omit<RotateProviderTransportOptions, "retryAfter"> = {},
 ): OcxProviderTransport | null {
-  const rotated = rotateKeyOn401(config, providerName, options.now, options.attemptedKey,
-    options.attemptedSelection ?? routedProvider._apiKeyAttempt);
-  if (!rotated) return null;
-  return applyRotatedTransport(providerName, routedProvider, rotated, options.promptCacheKey);
+  if (turnReplayRefusal() !== undefined) return null;
+  const attemptedSelection = options.attemptedSelection ?? routedProvider._apiKeyAttempt;
+  const rotated = rotateKeyOn401(config, providerName, options.now, options.attemptedKey, attemptedSelection);
+  return resolveRotatedOrRequestLocalTransport(config, providerName, routedProvider, rotated, attemptedSelection, options);
 }
 
 /** Exact Anthropic billing refusal: cool the key for ANTHROPIC_BILLING_COOLDOWN_MS. */

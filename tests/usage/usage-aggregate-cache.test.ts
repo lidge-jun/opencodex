@@ -15,6 +15,7 @@ import {
   getFilteredUsageAggregate,
   getJevStatsAggregate,
   getUsageAggregate,
+  MAX_RETAINED_FILTERED_AGGREGATES,
   resetUsageAggregateCacheForTests,
   usageAggregateRetainedStats,
   type UsageAggregateResult,
@@ -22,6 +23,9 @@ import {
 import type { OcxConfig } from "../../src/types/config";
 import { resetUsageReadCacheForTests, usageLogRevisionKey, type PersistedUsageEntry, type UsageLogRevision } from "../../src/usage/log";
 import * as usageLedgerScannerModule from "../../src/usage/ledger-scanner";
+import * as usageFilterIndex from "../../src/usage/filter-index";
+import { runPassiveRead } from "../../src/lib/passive-read";
+import { trackHomeUsageFilterIndexWork } from "../../src/usage/filter-index-home-work";
 import * as usageSummaryModule from "../../src/usage/summary";
 import { getUsageSourceFacets, SourceFacetsBusyError } from "../../src/server/management/usage-source-facets";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
@@ -161,12 +165,14 @@ describe("retained usage aggregate cache", () => {
       return original(options);
     });
     const source = (client: "all" | "codex" | "claude_code" | "grok" | "aside") => ({ client, device: { kind: "all" as const } });
+    writeFileSync(join(testDir, "usage.jsonl"), line("facet"));
     try {
       const flights = [getUsageSourceFacets(source("all"), []), getUsageSourceFacets(source("all"), []),
         getUsageSourceFacets(source("codex"), []), getUsageSourceFacets(source("claude_code"), []),
         getUsageSourceFacets(source("grok"), [])];
       await expect(getUsageSourceFacets(source("aside"), [])).rejects.toBeInstanceOf(SourceFacetsBusyError);
-      expect(scans).toBe(4);
+      // Distinct facet flights still count against the bound, but they share one index ingest.
+      expect(scans).toBe(1);
       release();
       await Promise.all(flights);
     } finally {
@@ -480,7 +486,7 @@ describe("retained usage aggregate cache", () => {
     for (let index = 1; index <= 7; index++) {
       await getFilteredUsageAggregate({}, { since: NOW, until: NOW + index });
     }
-    expect(usageAggregateRetainedStats().count).toBe(5); // base plus four filtered windows
+    expect(usageAggregateRetainedStats().count).toBe(1 + Math.min(10, MAX_RETAINED_FILTERED_AGGREGATES));
   });
 
   test("custom incremental clones filter appended rows and rebuild with changed prices", async () => {
@@ -594,6 +600,105 @@ describe("retained usage aggregate cache", () => {
       releaseScans();
       scanSpy.mockRestore();
     }
+  });
+
+  const passive = (provider: string, signal?: AbortSignal) =>
+    runPassiveRead(() => getFilteredUsageAggregate({ provider }, undefined, signal));
+  const busy = "too many concurrent filtered usage aggregates";
+
+  async function withOccupiedFilteredSlots(check: (release: () => void) => Promise<void>) {
+    writeFileSync(join(testDir, "usage.jsonl"), [0, 1, 2, 3]
+      .map(index => JSON.stringify({ ...entry(`row-${index}`), provider: `active-${index}` }) + "\n")
+      .join(""));
+    let release!: () => void;
+    let ready!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const occupied = new Promise<void>(resolve => { ready = resolve; });
+    const originalRead = usageLedgerScannerModule.readUsageLedgerRowsAtOffsets;
+    let started = 0;
+    const scans = spyOn(usageLedgerScannerModule, "readUsageLedgerRowsAtOffsets")
+      .mockImplementation(async options => {
+        if (++started === 4) ready();
+        await blocked;
+        return originalRead(options);
+      });
+    const active = Array.from({ length: 4 }, (_, i) => getFilteredUsageAggregate({ provider: `active-${i}` }));
+    try {
+      await occupied;
+      await check(release);
+    } finally {
+      release();
+      await Promise.allSettled(active);
+      scans.mockRestore();
+    }
+  }
+
+  test("passive readers released by Home share bounded slots and reclaim expired waits", async () => {
+    await withOccupiedFilteredSlots(async release => {
+      const timers = spyOn(globalThis, "setTimeout");
+      const reads = spyOn(usageFilterIndex, "readUsageFilterCandidatesPassive");
+      try {
+        trackHomeUsageFilterIndexWork(null, Promise.resolve());
+        const queued = Array.from({ length: 29 }, (_, i) => passive(`queued-${i}`));
+        const shared = passive("queued-1");
+        const controller = new AbortController();
+        const duplicate = passive("queued-1", controller.signal);
+        const sole = passive("withdrawn", controller.signal);
+        await expect(passive("queued-1")).rejects.toThrow(busy);
+        const waits = timers.mock.calls.filter(([, delay]) => delay === 2_000);
+        expect(waits).toHaveLength(32);
+        const cancelled = Promise.allSettled([duplicate, sole]);
+        controller.abort(new Error("disconnected"));
+        expect((await cancelled).map(result => result.status === "rejected" && result.reason))
+          .toEqual([controller.signal.reason, controller.signal.reason]);
+        const expired = expect(queued[0]).rejects.toThrow(busy);
+        const expire: unknown = waits[0]![0];
+        if (typeof expire !== "function") throw new Error("missing slot expiry");
+        expire();
+        await expired;
+
+        trackHomeUsageFilterIndexWork(null, Promise.resolve());
+        const preCancelled = passive("already-gone", controller.signal);
+        const replacements = Array.from({ length: 3 }, (_, i) => passive(`replacement-${i}`));
+        await Promise.all([
+          expect(preCancelled).rejects.toThrow("disconnected"),
+          expect(passive("overflow")).rejects.toThrow(busy),
+        ]);
+        release();
+        const results = await Promise.all([...queued.slice(1), ...replacements, shared]);
+        expect(results.at(-1)).toBe(results[0]);
+        expect(reads).toHaveBeenCalledTimes(31);
+      } finally {
+        reads.mockRestore();
+        timers.mockRestore();
+      }
+    });
+  });
+
+  test("a slot handoff skips expired readers before their timers fire", async () => {
+    await withOccupiedFilteredSlots(async release => {
+      const clock = spyOn(performance, "now").mockReturnValue(1);
+      const reads = spyOn(usageFilterIndex, "readUsageFilterCandidatesPassive");
+      try {
+        trackHomeUsageFilterIndexWork(null, Promise.resolve());
+        const late = Promise.allSettled([passive("expired"), passive("shared")]);
+        await Bun.sleep(0);
+        clock.mockReturnValue(2_000);
+        trackHomeUsageFilterIndexWork(null, Promise.resolve());
+        const fresh = Promise.all([passive("shared"), passive("shared")]);
+        await Bun.sleep(0);
+        clock.mockReturnValue(2_001);
+        release();
+        const [first, second] = await fresh;
+        expect(first).toBe(second);
+        expect((await late).map(result => result.status === "rejected" && result.reason.message))
+          .toEqual([busy, busy]);
+        expect(reads).toHaveBeenCalledTimes(1);
+      } finally {
+        reads.mockRestore();
+        clock.mockRestore();
+      }
+    });
   });
 
   test("filtered retention invalidates when pricing inputs change", async () => {

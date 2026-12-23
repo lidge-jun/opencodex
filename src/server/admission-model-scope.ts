@@ -4,7 +4,7 @@ import { markProxyError } from "../lib/client-error-body";
 import type { DataPlaneAdmission } from "./auth-cors";
 import { isApiAuthRequired } from "./auth-cors";
 import type { OcxApiKeyEntry, OcxConfig } from "../types";
-import { markResponseNonReplayable } from "../lib/upstream-retry";
+import { markLocalRefusalNonReplayable } from "../lib/upstream-retry";
 
 /**
  * Per-admission-key model and provider scope.
@@ -205,7 +205,7 @@ export function admissionModelDeniedResponse(error: AdmissionModelDeniedError): 
     status: 403,
     headers: { "Content-Type": "application/json" },
   });
-  markResponseNonReplayable(response);
+  markLocalRefusalNonReplayable(response);
   return markProxyError(response, "scope");
 }
 

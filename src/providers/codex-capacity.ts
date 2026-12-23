@@ -1,10 +1,15 @@
 import { codexPlanKey, codexPlanValue } from "../codex/plan";
+import { CODEX_CAPACITY_MAX_QUOTA_AGE_MS } from "../codex/quota-types";
+
+export { CODEX_CAPACITY_MAX_QUOTA_AGE_MS } from "../codex/quota-types";
 
 export const CODEX_CONFIGURED_CAPACITY_WEIGHTS = {
   plus: 1,
   team: 1,
   business: 1,
-  prolite: 5,
+  // Pro 100 / Pro 500 doubled on 2026-10-29; 10x / 50x Plus (OpenAI staff, 2026-11-08). Display only.
+  prolite: 10,
+  promax: 50,
   // Business Premium has 5x Standard included usage; this is display calibration only (#7440).
   self_serve_business_prolite: 5,
   pro: 20,
@@ -31,9 +36,6 @@ export const CODEX_CONFIGURED_CAPACITY_WEIGHTS = {
  * uncertainty stays on screen.
  */
 export const CODEX_DEFAULT_CAPACITY_WEIGHT = 1;
-
-/** Match the provider-report last-good freshness bound. */
-export const CODEX_CAPACITY_MAX_QUOTA_AGE_MS = 30 * 60_000;
 
 export type CodexCapacityQuota = {
   fiveHourPercent?: number;
@@ -67,6 +69,7 @@ export interface CodexCapacityAccount {
   weight?: number;
   paused: boolean;
   needsReauth?: boolean;
+  shortWindowAbsent?: true;
   quota: CodexCapacityQuota | null;
 }
 
@@ -297,7 +300,11 @@ export function aggregateCodexPoolCapacity(
     };
     return { quota: null, aggregation, ...(currentAccount ? { currentAccount } : {}) };
   }
-  const fiveHour = windows.get("fiveHour") ? finalizeWindow(windows.get("fiveHour")!, accounts.length) : undefined;
+  const subdayExempt = new Set([...included].filter(account =>
+    account.shortWindowAbsent === true && !contributions.get(account)?.has("fiveHour")));
+  const fiveHour = windows.get("fiveHour")
+    ? finalizeWindow(windows.get("fiveHour")!, accounts.length - subdayExempt.size)
+    : undefined;
   const weekly = windows.get("weekly") ? finalizeWindow(windows.get("weekly")!, accounts.length) : undefined;
   const monthly = windows.get("monthly") ? finalizeWindow(windows.get("monthly")!, accounts.length) : undefined;
   const customWindows = [...windows.entries()].flatMap(([key, window]) => key.startsWith("custom:")
@@ -318,7 +325,7 @@ export function aggregateCodexPoolCapacity(
   const visibleWindowKeys = [...windows.keys()];
   const partialWindowAccounts = accounts.filter(account => {
     const keys = contributions.get(account);
-    return !!keys && visibleWindowKeys.some(key => !keys.has(key));
+    return !!keys && visibleWindowKeys.some(key => !keys.has(key) && !(key === "fiveHour" && subdayExempt.has(account)));
   }).length;
   const excludedAccounts = accounts.length - included.size;
   const aggregation: CodexCapacityAggregation = {

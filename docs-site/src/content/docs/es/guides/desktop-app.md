@@ -72,7 +72,7 @@ Usa **Open dashboard** (abrir dashboard) u **Open in browser** (abrir en el nave
 
 En Windows, aceptar **Take over** (tomar el control) permite hasta 90 segundos para detener de forma segura el entorno de ejecución existente, transferir su control e iniciar el que incluye la aplicación. El tiempo que tardes en decidir no cuenta para ese límite. Mantén la aplicación abierta mientras termina; si falla, usa **Retry** (reintentar) para volver a buscar el entorno de ejecución actual.
 
-En macOS, cerrar el dashboard mantiene la aplicación en la barra de menús. Vuelve a abrir OpenCodex desde el Dock o Finder para recuperar el dashboard sin reiniciar el proxy.
+En macOS, cerrar el dashboard mantiene la aplicación en la barra de menús. Elige **Open Dashboard** en la barra de menús o vuelve a abrir OpenCodex desde Finder para recuperar el dashboard sin reiniciar el proxy. Activa **Hide Dock icon** en el mismo menú si quieres ocultar el icono del Dock incluso con el dashboard abierto.
 
 En Windows, **Start at Login** (iniciar al abrir sesión) registra la ruta del ejecutable entre comillas para el usuario actual, incluidas las instalaciones en `Program Files`. Los registros habilitados se actualizan una vez al iniciar la aplicación. Las entradas que hayas deshabilitado desde la bandeja o el Administrador de tareas permanecen deshabilitadas.
 
@@ -173,9 +173,87 @@ Cuando el actualizador de Tauri encuentra una versión más reciente, aparece un
 
 En Desktop, pulsa el botón de actualización del dashboard para abrir la página de actualización de la aplicación. Allí puedes buscar de nuevo, instalar una actualización firmada pendiente o volver al dashboard. La misma instalación está disponible desde la bandeja. Si falla, la actualización sigue disponible para reintentar. La aplicación también recupera el proxy que detuvo para instalarla, de modo que Codex no se quede sin proxy por una actualización fallida. Esta página funciona también en Linux sin icono de bandeja. El dashboard de un navegador normal administra, en cambio, la instalación del paquete de ese proxy.
 
+Si el runtime no se detiene, la bandeja y la página de actualización muestran un motivo fijo en lugar de diagnósticos sin procesar. Los motivos reconocidos son: Windows denegó detener el servicio (ejecuta `ocx stop` desde una terminal con privilegios elevados), el presupuesto de parada segura era demasiado pequeño (reintenta `ocx stop` desde una terminal), un contenedor del servicio iniciado fuera del servicio, un estado del servicio ilegible u otro programa que ocupa el puerto del runtime. Cualquier otro fallo informa «el runtime no se detuvo» sin detalles sin procesar. Una limpieza pendiente del historial de Codex, por ejemplo con Codex abierto, no bloquea la instalación una vez que el runtime ha terminado y su puerto está cerrado. Si un contenedor del servicio se inició fuera del servicio, termínalo primero. Después, en una sesión con icono en la bandeja, elige **Stop proxy** en el menú de la bandeja y selecciona **Install update** de nuevo; un simple reintento puede encontrar el runtime que la aplicación ya volvió a iniciar. Sin icono en la bandeja no hay control para detenerlo: usa el comando de terminal descrito más abajo para terminar la actualización sin la ventana de la aplicación. Si termina con 0, completa cualquier reinicio de Windows que solicite y luego cierra y vuelve a abrir la aplicación de escritorio para cargar la versión actualizada. Si termina con 2, sigue la acción de recuperación que indique y comprueba la versión en ejecución con `ocx status`; cuando la recuperación funcione, cierra y vuelve a abrir la aplicación. Las instalaciones AppImage no tienen la ruta `ocx update --desktop`; usa solo el actualizador de la propia aplicación.
+
 Antes de instalar, las actualizaciones se verifican con la clave pública del actualizador firmado del proyecto. En macOS, las actualizaciones desde la aplicación descargan `OpenCodex-<version>-macos.app.tar.gz`; el DMG se usa para la primera instalación. El manifiesto de publicación solo se genera cuando está configurado el secreto de la clave del actualizador y exige entonces que las cuatro plataformas tengan firma.
 
-En Windows también puedes actualizar sin la ventana de la aplicación, por ejemplo por SSH. Ejecuta el `ocx.exe` de la propia instalación desde una terminal con privilegios de administrador abierta con la cuenta de Windows que ejecuta OpenCodex: `"C:\Program Files\OpenCodex\ocx.exe" update --desktop` (ajusta la carpeta si instalaste en otra ubicación). Un servicio, una tarea programada como SYSTEM u otra cuenta usan su propio directorio de OpenCodex, no encuentran este proxy y lo dejan con la versión anterior. Comprueba la misma versión publicada que la bandeja, verifica el MSI con la misma clave del actualizador y lo rechaza ante cualquier discrepancia, lo instala sin interfaz y reinicia el proxy que sigue ejecutando la versión anterior para que responda la nueva. `--check` solo informa y `--json` emite un resultado legible por máquinas. El código de salida 0 significa completado o ya actualizado; 1, que no se instaló nada; 2, que la actualización está instalada pero el proxy anterior sigue en ejecución (o Windows debe reiniciarse antes); 3, que el instalador no terminó a tiempo. Nunca se detiene un proxy iniciado desde otra instalación. Si instalaste un MSI a mano, `ocx status` indica que la versión instalada es más reciente que el proxy en ejecución y muestra el comando `ocx update --desktop` que lo reemplaza.
+También puedes actualizar sin la ventana de la aplicación, por ejemplo por SSH, con el propio `ocx` de la instalación y la cuenta que ejecuta OpenCodex:
+
+- Windows, desde una terminal con privilegios elevados: `"C:\Program Files\OpenCodex\ocx.exe" update --desktop`
+  (ajusta la carpeta si instalaste en otra ubicación);
+- macOS: `/Applications/OpenCodex.app/Contents/MacOS/ocx update --desktop`;
+- Linux, paquete Debian, como root o con `sudo` no interactivo permitido: `/usr/bin/ocx update --desktop`.
+
+Un servicio, una tarea programada como SYSTEM u otra cuenta usan su propio directorio de OpenCodex, no encuentran este proxy y lo dejan con la versión anterior. El comando comprueba la misma versión publicada que la bandeja, verifica el paquete con la misma clave del actualizador y su SHA-256 publicado, lo rechaza ante cualquier discrepancia y lo instala: sin interfaz en Windows, intercambiando el paquete de la aplicación en un solo paso en macOS y mediante `dpkg` en Linux. Después reinicia el proxy que sigue ejecutando la versión anterior, mediante Desktop, el servicio en segundo plano o el propio proxy, para que responda la nueva. `--check` solo informa lo publicado, lo que está en ejecución y si esta cuenta puede instalar, y `--json` emite un resultado legible por máquinas. El código de salida 0 significa completado o ya actualizado; 1, que no se instaló nada; 2, que la actualización está instalada pero el proxy anterior sigue en ejecución (o Windows debe reiniciarse antes); 3, que el resultado necesita revisión (un instalador que no terminó a tiempo o una actualización interrumpida); 77, que esta cuenta no tiene permisos para instalar. Nunca se detiene un proxy iniciado desde otra instalación; el mensaje lo nombra e indica cómo reiniciarlo. La aplicación de la bandeja sigue ejecutando su versión anterior hasta que la cierres y la vuelvas a abrir. Un AppImage solo lo actualiza el actualizador de la propia aplicación. Si instalaste un MSI a mano, `ocx status` ejecutado con el `ocx` de la instalación indica que la versión instalada es más reciente que el proxy en ejecución y muestra el comando que lleva ese proxy a la versión de la aplicación. La aplicación de escritorio no se conecta a un proxy de otra versión: se detiene en el paso **Attaching**, muestra ambas versiones y ese mismo comando. Ejecútalo y elige **Retry**.
+
+### Cuando la aplicación y el proxy ejecutan versiones distintas
+
+La aplicación de escritorio no se conecta a un proxy que ejecuta una versión de OpenCodex distinta de
+la que incluye, porque su panel controlaría entonces un runtime para el que no se compiló. En su
+lugar, la página de inicio se detiene en **Attaching**, muestra ambas versiones y nombra el comando
+que corrige este equipo. Ejecútalo (los comandos de Windows están escritos para PowerShell) y elige **Retry**:
+
+- **En Windows, el proxy es más antiguo y es un servicio en segundo plano que ejecuta el paquete
+  `opencodex` instalado por separado**: `& '<install folder>\ocx.exe' service install` traslada el servicio
+  al runtime de la propia aplicación (ver más abajo), de modo que las siguientes actualizaciones de la
+  aplicación también lo actualizan.
+- **En otros sistemas, o para un servicio nativo (WinSW), el proxy es más antiguo y se ejecuta desde el
+  paquete `opencodex`**: `opencodex update --yes --json --version <app version>`. Salvo que su resultado
+  JSON muestre a la vez `"applied":true` y `"healthy":true`, ejecuta `opencodex service restart`. En
+  macOS y Linux ambos comandos empiezan por `OCX_NO_DESKTOP_HANDOFF=1`, para que ellos y la
+  actualización del servicio que ejecuta la actualización se queden en el paquete y no pasen al `ocx`
+  de la aplicación.
+
+  Tomar el control del proxy desde la aplicación no lo resuelve de forma duradera en ninguno de los dos
+  casos, porque el servicio lo vuelve a iniciar en el siguiente inicio de sesión.
+- **El proxy es más antiguo y es un servicio en segundo plano que ya ejecuta el `ocx` incluido en la
+  aplicación**: `& '<install folder>\ocx.exe' service restart` (en macOS y Linux, la ruta del `ocx` incluido).
+- **El proxy es más antiguo y ningún servicio lo gestiona**: `& '<install folder>\ocx.exe' stop`; después
+  la aplicación inicia su propio proxy.
+- **El proxy es más antiguo y lo inició otra OpenCodex Desktop de esta instalación que sigue abierta**:
+  elige **Quit** en el menú de la bandeja de esa aplicación, lo que también detiene su proxy. Detener
+  solo el proxy no basta, porque esa aplicación lo vuelve a iniciar.
+- **El proxy es más reciente que la aplicación**: actualiza la aplicación con **Check for Updates…** en
+  el menú de la bandeja (en Windows también `ocx.exe update --desktop` desde una terminal con
+  privilegios elevados).
+
+Cuando la aplicación no puede saber quién ejecuta o supervisa el proxy, o ningún comando que pudiera
+nombrar funcionaría (por ejemplo, porque lo supervisa la aplicación de otra instalación), sigue
+conectándose como antes y muestra el aviso de versión en los detalles de inicio. Siempre se conecta a
+un proxy compartido con un Home de Remote Link (el runtime cliente de un Child).
+
+### El servicio en segundo plano usa el runtime de la aplicación en Windows
+
+`ocx service install`, `ocx service repair`, `ocx service restart` y la actualización del
+servicio tras `ocx update` pueden seleccionar una instalación compatible de Desktop para el
+Programador de tareas. La aplicación detiene el servicio antes de instalar una actualización
+y lo vuelve a iniciar cuando se abre de nuevo.
+
+Para un usuario estándar que ejecuta el comando sin elevación, la búsqueda consulta
+primero el registro del equipo y después el del usuario. La ruta de Desktop debe superar
+las comprobaciones de propiedad y permisos de escritura, que admiten al usuario actual y a
+las cuentas del sistema. Si esta vía selecciona Desktop con un runtime de respaldo, el
+servicio usa el runtime del paquete cuando el `ocx.exe` de la aplicación no está disponible
+durante unos dos minutos o se cierra repetidamente al iniciarse.
+
+Con un administrador elevado, un administrador con un token filtrado o un token cuyos
+privilegios no se pueden verificar, la búsqueda solo considera una instalación de Desktop
+para todo el equipo. Sus directorios y ejecutables deben superar las comprobaciones de
+propiedad y escritura del equipo, incluidos los permisos de creación en la raíz de la
+unidad. El servicio ejecuta el Desktop seleccionado de esta forma sin un runtime de
+respaldo. Si ese Desktop no supera la comprobación previa, el comando informa del error.
+
+Si ninguna instalación de Desktop cumple los requisitos, el servicio usa la instalación
+desde la que ejecutaste el comando. Incluso con una configuración habitual de la unidad
+del sistema, el servicio puede conservar el runtime del paquete si la raíz permite a los
+usuarios estándar crear entradas. Para seleccionar Desktop explícitamente, ejecuta el
+comando de servicio directamente con el `ocx.exe` de la instalación de Desktop.
+
+Define `OCX_NO_DESKTOP_HANDOFF=1` para omitir la búsqueda de Desktop o
+`OPENCODEX_BUN_PATH` para elegir un runtime explícitamente. Un servicio nativo WinSW
+y el shim de inicio automático de Codex conservan su selección habitual de runtime.
+
+En macOS, `/Applications/OpenCodex.app/Contents/MacOS/ocx update --desktop` hace lo mismo intercambiando el paquete de la aplicación; en Linux, `/usr/bin/ocx update --desktop` instala el paquete Debian como root o mediante `sudo` no interactivo y reinicia el proxy (systemd reinicia un servicio en segundo plano gestionado con la nueva versión). Si sale con 3 y `recovery-required`, una actualización anterior de macOS se interrumpió de un modo que no pudo terminar ni deshacer por sí misma: el mensaje nombra la carpeta oculta `.ocx-desktop-update-*` junto a la aplicación, que contiene el otro paquete. La salida 77 significa que la cuenta no puede instalar (sin escritura en la aplicación en macOS, o sin root ni `sudo -n` en Linux).
 
 ## Widget
 
@@ -203,3 +281,5 @@ La comprobación de Arranque solo marca completo el inicio automático si verifi
 Antes de desinstalar, quita el comando de terminal. En macOS/Linux un registro Desktop habilitado con ejecutable ausente bloquea launchers npm/pnpm, sin fallback silencioso. `OCX_NO_DESKTOP_HANDOFF=1` permite una invocación explícita del paquete sin reparar registro, shim o PATH.
 
 Para un despliegue sin interfaz, `OCX_TELEMETRY_CHOICE=optout` registra la exclusión para todo el equipo. Consulta arriba cuándo una nueva instalación vuelve a aplicar esa decisión.
+
+Para los permisos de actualización en Windows, la reparación sin supervisión y las advertencias de PATH, consulta [solución de problemas de actualización](/es/troubleshooting/update-failed/).

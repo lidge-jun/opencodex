@@ -11,8 +11,18 @@ anything, or carries provider credentials.
 
 This is distinct from the subagent surface (see
 [Agent configuration](/reference/configuration/agents/)): subagents are worker-initiated
-delegation through Codex's collaboration tools. The advisor is a proxy-side sidecar the client
+delegation through Codex's collaboration tools. For routed workers, the advisor is a proxy-side sidecar the client
 never sees — even a worker that never spawns anything can be advised.
+
+## External clients and full context
+
+`autoMountMcp` defaults to `false`. Enable it with `ocx advisor set --auto-mount-mcp on` to follow compatible active routes, or choose explicit clients with `--mcp-clients <ids>`; `auto` clears the explicit list and `none` selects no clients. External clients can use the `consult_advisor` MCP tool served by `ocx advisor mcp`, or start a consultation with `ocx advisor consult --question "..."` and poll it with `ocx advisor consult --consultation-id <id>`. Current context-sharing consent is required.
+
+The standalone MCP server resolves a relative `OPENCODEX_HOME` against its launch directory. If Advisor setup times out before sending a new question, the tool reports that no request was sent and you can retry. For an existing consultation, retry the poll with the same consultation ID.
+
+`context` is the default bounded context. `question-only` sends the question alone and pauses automatic consultations. In `full` mode, context limits expand. Local transcript attachment requires `full` mode in both the CLI and the management API. Operators select the matching transcript with `--task-id` in the CLI, or with `sessionId`, `taskId`, or a permitted `transcriptPath` in the API. MCP session and task IDs only scope the adaptive consultation budget. In MCP, include relevant material in `question` for `question-only` mode and in `context` for `context` or `full` mode. If a transcript is found and attached, its text and tool results may be sent to the configured Advisor provider.
+
+`timeoutMs` is an inactivity timeout: response data resets it. A separate hard ceiling is `max(4 × timeoutMs, 600000 ms)`; the default is 600000 ms and the maximum configurable inactivity timeout is 1800000 ms.
 
 ## Question-only mode
 
@@ -44,11 +54,12 @@ On the dashboard **Advisor** page (under the **Subagents** sidebar row), choose 
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | `false` | Master switch. Disabled means zero advisor behavior on the request path. Enabling does not record consent. |
 | `model?` | `string` | — | The expert model. Any model string the router accepts: a bare native model (`gpt-6-astra`), an explicit `provider/model` (`anthropic/claude-sonnet-4-6`, `xai/grok-...`), or an account-qualified native model. Cross-provider is fully supported: the worker and the advisor do not need to share a provider. |
+| `fallbackModel?` | `string` | — | Secondary expert model, in the same format as `model`. Used only when `model` names the routed worker model. See [Same-model workers](#same-model-workers). |
 | `effort?` | `string` | `"max"` | Reasoning effort for the advisor call (`low` through `ultra`). |
 | `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | When the advisor is consulted. |
-| `contextMode?` | `"context" \| "question-only"` | `"context"` | Context sharing. `question-only` requires an explicit worker question and pauses automatic consultations. |
+| `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | Context sharing. `question-only` requires an explicit worker question and pauses automatic consultations. |
 | `maxConsultationsPerTask?` | `integer` | `3` | Adaptive task allowance (1–3 attempts), including manual calls. |
-| `timeoutMs?` | `number` | `120000` | Loopback consultation timeout. |
+| `timeoutMs?` | `number` | `600000` | Loopback consultation timeout. |
 | `contextSharingConsent?` | `"v1"` | absent | Operator consent to send task context to the configured Advisor provider. Only `"v1"` is current. Absent, stale, or any other value means no task context is sent. |
 
 Manage it from the dashboard **Advisor** page (the context-sharing checkbox starts unchecked) or
@@ -58,6 +69,33 @@ with `ocx advisor status`, `ocx advisor on --ack-context-sharing`, `ocx advisor 
 `ocx advisor on` without `--ack-context-sharing` does not enable cross-provider sharing when
 consent is missing: it prints this disclosure and stops. `ocx advisor set` does not grant consent.
 
+## Same-model workers
+
+On the **Advisor** page, use **Fallback model** to choose a second expert for proxy-routed workers and save the settings. Clear this field to skip those self-consultations. The fallback works independently of MCP auto-connect. External MCP consultations use the primary Advisor model.
+
+An advisor that is the worker model gives no independent second opinion, so OpenCodex does not
+consult the worker model about its own work. When `model` names the routed worker, OpenCodex
+consults `fallbackModel` instead. If no fallback is set, or the fallback is also the worker, the
+advisor is skipped for that request: the worker gets no `advisor` tool, no automatic
+consultation and no advisor notice. On the translated pipeline, the proxy also logs one
+`[advisor] skipped same-model` line.
+
+```sh
+ocx advisor set --model anthropic/claude-opus-5-5 --fallback-model gpt-6-astra
+ocx advisor set --fallback-model ""   # clear the fallback
+```
+
+A reference names the worker when the router resolves it to the same provider and model, including
+aliases. Combo and policy selectors stay eligible even when their name equals the worker model id.
+Only when routing cannot resolve the selector does the check fall back to a case-insensitive match
+of the worker's model id or `provider/model`. The check applies to routed worker turns;
+`ocx advisor consult` and the `consult_advisor` MCP tool
+use `model` as configured.
+
+Native Chat and API-key Messages worker turns use the translated pipeline when a usable fallback
+is configured, so the worker can consult it. A fallback failure pauses that effective model only;
+it does not prevent another worker from consulting the primary model.
+
 ## Policies
 
 - **`manual`** — only an explicit worker call to the synthetic `advisor` tool consults. The call
@@ -66,17 +104,21 @@ consent is missing: it prints this disclosure and stops. `ocx advisor set` does 
   When the worker has produced its first orientation evidence (an assistant tool call OR a tool
   result after the latest user message), the proxy consults the advisor and injects the advice
   before the worker's next turn — even if the worker never calls the tool. The trigger is a
-  deterministic, documented approximation, not a semantic "model is stuck" detector. A
-  failed consultation does not inject valid advice or block the worker's task. A later
-  consultation becomes eligible after the failure's ledger entry expires, so a temporary
-  advisor outage does not permanently silence the policy. Dispatched failures report an
-  unavailable notice as described below; they do not restart the worker's task.
+  deterministic, documented approximation. If the consultation fails, the worker continues.
+  The [failure behavior](#failure-behavior) determines when the proxy can try again.
 - **`adaptive`** — adds failed-repair consultations to the initial preflight attempt. The proxy
   must observe a completed failing validation, a subsequent successful file-edit tool result,
   and a new execution of the **same command in the same working directory** failing again.
   A passing validation clears its failure state. A check started before the edit cannot count
   as a retry after the edit. The initial and failed-repair stages have separate dedup claims.
   Only clients with a stable conversation identity receive automatic adaptive consultations.
+
+### Advisor with Code Mode
+
+Call the Advisor tool directly, not through Code Mode's `exec`. After two attempts
+to look up Advisor inside Code Mode, the proxy stops repeating the routing reminder
+until the next user message. This does not withdraw the Advisor tool or change the
+consultation budget.
 
 ### Adaptive budget and evidence
 
@@ -94,6 +136,11 @@ not a permanent session or daily monetary budget. Only digests, counts and expir
 stored. There is room for 512 live tasks; a full, unavailable or locked budget skips the expert
 call while the worker continues. Failed or disconnected dispatched calls retain their reservation
 because they may have incurred usage. Revoked consent before dispatch spends no allowance.
+Once a task's allowance is spent, later turns for that task stop advertising the synthetic
+`advisor` tool and skip automatic attempts, and a budget refusal withdraws the tool for the rest of
+the request. The worker therefore no longer spends extra turns calling an Advisor that can only
+refuse. A continuation that replays signed Anthropic thinking keeps the tool declared within that
+request, because its signature covers the earlier conversation; a repeated call is refused. The allowance itself is unrelated to provider subscription or credit usage.
 Clients without a stable identity keep manual, request-bounded access but receive no automatic
 adaptive consultation. Legacy `manual` and `preflight` retain their previous task-dedup behavior.
 
@@ -134,8 +181,7 @@ Consultations obey both the caller's captured API-key model scope, paid-combo co
 fallback limits, and the host limits of Advisor's own admission key: `OPENCODEX_API_AUTH_TOKEN` or the service token file when set and accepted by this proxy, otherwise the first configured API key. Only in that last case does key
 order matter: put a key that can reach the Advisor model first, or every consultation is unavailable.
 When an environment or service token is set, that token controls the consultation instead. These rules also apply to combo choices, nested
-decision models and retries. A consultation that cannot satisfy them returns an unavailable
-notice to the worker.
+decision models and retries. If these limits prevent a consultation, the worker continues without advice.
 
 For example, a `laptop` key with `allowMeteredComboTargets: false` cannot spend on
 metered combo targets through Advisor, and `fallback.devices.laptop.provider: false`
@@ -231,15 +277,21 @@ usage or confirmed reasoning support. No advice-adoption score or exact monetary
 
 ## Failure behavior
 
-The advisor fails open. A DISPATCHED consultation that fails (unavailable model, misconfigured
-provider, timeout) gives the worker a short, non-misleading "advisor unavailable" notice — a
-`<opencodex_advisor_unavailable>` message for preflight, an error tool result for manual — and
-the task continues; only a CANCELLED consultation injects nothing, because the caller is gone.
-A plan that never dispatches (advisor disabled, enabled without a model, or enabled without
-current context-sharing consent) sends no preflight notice, because no consultation started.
-A manual `advisor()` call without current consent returns a consent-required tool result and
-sends nothing. An advisor failure never fails the coding request, and a
-consultation never switches the session's main model.
+When the Advisor provider rate-limits a consultation, denies access, or reports a missing
+model or endpoint, the worker continues on its current model. OpenCodex pauses automatic
+consultations and stops offering the optional synthetic `advisor` tool for the same caller,
+task and Advisor settings. The retry window is one hour, or longer if required by `Retry-After`.
+An automatic rejection adds no failure message to the conversation. A worker that has already
+requested the tool receives a short result telling it to continue independently.
+
+Changing Advisor settings allows a fresh attempt. Without a stable task identity the pause
+applies only to the current request. You can explicitly retry through the CLI or the
+`consult_advisor` MCP tool, subject to the usual consent and consultation limits.
+
+Other failures, such as a timeout, still give the worker a brief unavailability notice.
+A cancelled consultation, a disabled Advisor, a missing model setting, or missing consent
+produces no automatic notice. A manual call without current consent returns a consent-required
+tool result without sending context.
 
 ## Limitations
 

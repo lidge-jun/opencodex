@@ -6,6 +6,7 @@ import { injectCodexConfig } from "../codex/inject";
 import { classifyOpenAiTierBackup, ConfigMutationLockError, getConfigPath, getDefaultConfig, initializePersistedConfigIfMissing, isValidProviderName, observeInitialConfigState, preserveOpenAiTierRollbackSnapshot } from "../config";
 import { InitialConfigPublicationError } from "../config/initialize";
 import { agyAcpConfigIssues, isAgyAcpProvider } from "../config/schema/agy-acp-references";
+import { isVibeAcpProvider } from "../config/schema/vibe-acp-references";
 import { redactUserPath } from "../lib/redact";
 import { enrichProviderFromCatalog } from "../oauth/key-providers";
 import { deriveInitProviders } from "../providers/derive";
@@ -163,9 +164,15 @@ export async function runInit(): Promise<void> {
         oauthHint = true;
       } else {
         const isAgyAcp = isAgyAcpProvider(p.id, p);
+        const isVibeAcp = isVibeAcpProvider(p.id, p);
+        // A local ACP agent owns its sign-in: no key is asked for or saved.
+        const cliOwnsSignIn = isAgyAcp || isVibeAcp;
         if (isAgyAcp) {
           console.log("   Sign in on the proxy host with: agy acp --login");
           if (p.dashboardUrl) console.log(`   CLI setup: ${p.dashboardUrl}`);
+        } else if (isVibeAcp) {
+          console.log("   Sign in on the proxy host by running: vibe");
+          if (p.dashboardUrl) console.log(`   Setup: ${p.dashboardUrl}`);
         } else if (p.dashboardUrl) {
           console.log(`   🔑 Get your key: ${p.dashboardUrl}`);
         }
@@ -181,13 +188,13 @@ export async function runInit(): Promise<void> {
         }
         const env = envKeyFor(p.id);
         const hint = p.kind === "local" ? "API key (usually blank — press Enter): " : `API key (paste, or env var $${env}): `;
-        const apiKey = isAgyAcp ? "" : (await prompt.ask(`\n${hint}`)).trim();
+        const apiKey = cliOwnsSignIn ? "" : (await prompt.ask(`\n${hint}`)).trim();
         const modelChoice = (await prompt.ask(`Default model${p.defaultModel ? ` [${p.defaultModel}]` : " (optional)"}: `)).trim();
         const defaultModel = modelChoice || p.defaultModel;
         providerConfig = {
           adapter: p.adapter,
           baseUrl,
-          ...(p.kind === "key" && !isAgyAcp ? { apiKey: apiKey || `\${${env}}` } : apiKey ? { apiKey } : {}),
+          ...(p.kind === "key" && !cliOwnsSignIn ? { apiKey: apiKey || `\${${env}}` } : apiKey ? { apiKey } : {}),
           ...(defaultModel ? { defaultModel } : {}),
         };
         // Apply the catalog's models / vision classification (same enrichment as the GUI).

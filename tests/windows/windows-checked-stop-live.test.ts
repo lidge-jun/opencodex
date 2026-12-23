@@ -23,9 +23,9 @@ import {
   winswStatusFromScState,
   windowsCheckedStopLiveDeps,
 } from "../../src/service/windows-checked-stop-live";
-import type { WindowsProcessNativeApi } from "../../src/service/windows-process-native";
+import { windowsProcessNative, type WindowsProcessNativeApi } from "../../src/service/windows-process-native";
 import { windowsLauncherVbsPath } from "../../src/service/state";
-import { WINDOWS_TASK_INSTANCE_STOP_SCRIPT } from "../../src/service/windows-task-instance-stop";
+import { windowsTaskInstanceStopScript } from "../../src/service/windows-task-instance-stop";
 import { buildWindowsTaskXml, windowsTaskRegistrationHealthy } from "../../src/service/windows-taskxml";
 import { resolveTrustedWindowsPowerShellExe } from "../../src/lib/windows-elevation";
 import { winswExePath } from "../../src/lib/winsw";
@@ -102,12 +102,39 @@ describe("capped command answers", () => {
     const programs: string[] = [];
     const deps = windowsCheckedStopLiveDeps({ run: async program => {
       programs.push(program);
-      if (program === "powershell") return result(0, "Queued\r\n");
+      if (program === "powershell") return result(0, "2\r\n");
       const word = status === "PowerShell" ? "Wird ausgeführt" : status;
       return result(0, `"\\opencodex-proxy","N/A","${word}"\r\n`);
     } });
     expect(await deps.taskState(1_000)).toBe("running");
     expect(programs).toEqual(status === "PowerShell" ? ["schtasks", "powershell"] : ["schtasks"]);
+  });
+
+  test.each([
+    [result(0, "1"), "not-running"], [result(0, "3"), "not-running"],
+    [result(0, "4"), "running"], [result(0, "0"), "unknown"],
+    [result(1, "3"), "unknown"], [result(0, "3", "", true), "unknown"],
+  ] as const)("reads the numeric scheduler state for an unrecognized CSV label", async (probe, expected) => {
+    const deps = windowsCheckedStopLiveDeps({ run: async program => program === "schtasks"
+      ? result(0, '"\\opencodex-proxy","N/A","Prêt"') : probe });
+    expect(await deps.taskState(1_000)).toBe(expected);
+  });
+
+  test("the numeric state read gets only the time the CSV query left, and none once it is spent", async () => {
+    let now = 1_000_000;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      for (const [csvMs, expectedTimeout, expected] of [[900, 100, "not-running"], [1_000, null, "unknown"]] as const) {
+        const calls: Array<[string, number]> = [];
+        const deps = windowsCheckedStopLiveDeps({ run: async (program, _args, timeout) => {
+          calls.push([program, timeout]);
+          if (program === "schtasks") { now += csvMs; return result(0, '"\\opencodex-proxy","N/A","Prêt"'); }
+          return result(0, "3");
+        } });
+        expect(await deps.taskState(1_000)).toBe(expected);
+        expect(calls).toEqual(expectedTimeout === null ? [["schtasks", 1_000]] : [["schtasks", 1_000], ["powershell", expectedTimeout]]);
+      }
+    } finally { clock.mockRestore(); }
   });
 
   test("the #3064 launcher survives the task stop proof round trip", async () => {
@@ -169,9 +196,11 @@ describe("capped command answers", () => {
     expect(parseTaskCsvState('"\\opencodex-proxy","N/A","正在运行"')).toBe("running");
     expect(parseTaskCsvState('"\\opencodex-proxy","2026/11/17 9:00:00","就绪"')).toBe("not-running");
     expect(parseTaskCsvState('"\\opencodex-proxy","N/A","已禁用"')).toBe("not-running");
-    // ko-KR, observed on two machines: Running, Ready.
+    // System32\ko-KR\schtasks.exe.mui: Running, Ready, Queued (534), Disabled (535).
     expect(parseTaskCsvState('"\\opencodex-proxy","N/A","실행 중"')).toBe("running");
     expect(parseTaskCsvState('"\\opencodex-proxy","N/A","준비"')).toBe("not-running");
+    expect(parseTaskCsvState('"\\opencodex-proxy","N/A","대기"')).toBe("running");
+    expect(parseTaskCsvState('"\\opencodex-proxy","N/A","사용 안 함"')).toBe("not-running");
     // Another task path still does not count, whatever the word.
     expect(parseTaskCsvState('"\\Tools\\opencodex-proxy","N/A","正在运行"')).toBe("unknown");
   });
@@ -187,6 +216,47 @@ describe("capped command answers", () => {
     });
     expect(await deps.taskState(1_000)).toBe("running");
     expect(programs).toEqual(["schtasks /query"]);
+  });
+
+  test.each([
+    // #9728: es-ES status strings must fit the same one-second budget.
+    ["Listo", "not-running"],
+    ["Deshabilitado", "not-running"],
+    ["En ejecución", "running"],
+    ["EN EJECUCIO\u0301N", "running"],
+    ["En ejecucion", "running"],
+    ["En cola", "running"],
+    ["準備完了", "not-running"],
+    ["無効", "not-running"],
+    ["実行中", "running"],
+    ["キューに登録済み", "running"],
+  ])("es-ES or ja-JP task state %s is read from the CSV without starting PowerShell", async (status, expected) => {
+    const deps = windowsCheckedStopLiveDeps({
+      run: async (program, args) => {
+        expect(program).toBe("schtasks");
+        expect(args).toEqual(["/query", "/tn", "opencodex-proxy", "/fo", "CSV", "/nh"]);
+        return result(0, `"\\opencodex-proxy","N/A","${status}"\r\n`);
+      },
+    });
+    expect(await deps.taskState(1_000)).toBe(expected);
+  });
+
+  // System32\zh-TW\schtasks.exe.mui: Running, Ready, Queued, Disabled. A zh-TW
+  // `schtasks /query /fo CSV /nh` prints the first, second and fourth.
+  test.each([
+    ["就緒", "not-running"],
+    ["已停用", "not-running"],
+    ["執行中", "running"],
+    ["已排入佇列", "running"],
+  ])("zh-TW task state %s is read from the CSV without starting PowerShell", async (status, expected) => {
+    const deps = windowsCheckedStopLiveDeps({
+      run: async (program, args) => {
+        expect(program).toBe("schtasks");
+        expect(args).toEqual(["/query", "/tn", "opencodex-proxy", "/fo", "CSV", "/nh"]);
+        return result(0, `"\\opencodex-proxy","N/A","${status}"\r\n`);
+      },
+    });
+    expect(await deps.taskState(1_000)).toBe(expected);
   });
 
   test("the helper must finish successfully and receive proof approval before reporting success", async () => {
@@ -208,7 +278,7 @@ describe("capped command answers", () => {
     expect(approved).toBe(true);
     expect(await deps(result(0, "ended"), "invalid").endTask(2_000)).toBe("failed");
     expect(approved).toBe(false);
-    expect(await deps(result(0, "ended", "", true)).endTask(2_000)).toBe("failed");
+    expect(await deps(result(0, "ended", "", true)).endTask(2_000)).toBe("timed-out");
     expect(await deps(result(0, "denied")).endTask(2_000)).toBe("denied");
     expect(await deps(result(0, "unverified-registration"), proof, true).endTask(2_000)).toBe("unverified-registration");
     expect(approved).toBe(false);
@@ -237,6 +307,54 @@ describe("capped command answers", () => {
     }
   });
 
+  test("native engine proof matches every captured instance before releasing the Scheduler helper", async () => {
+    const sid = "S-1-5-21-100-200-300-1001";
+    const xml = buildWindowsTaskXml(undefined, windowsLauncherVbsPath(), undefined, sid)
+      .replace('<Principal id="Author">', '<Principal id="Author"><UserId>' + sid + '</UserId>');
+    const ticks = 638628778070001230n;
+    const first = { id: "00000000-0000-0000-0000-000000000001", pid: 41, ticks: String(ticks) };
+    const second = { ...first, id: "00000000-0000-0000-0000-000000000002", pid: 42 };
+    const elapsed = { now: 0 };
+    const now = spyOn(performance, "now").mockImplementation(() => elapsed.now);
+    const check = async (fields: Record<string, unknown>, capture: (pid: number) => bigint | null,
+      verdict = "ended") => {
+      elapsed.now = 0;
+      const pids: number[] = [];
+      let releases = 0;
+      const deps = windowsCheckedStopLiveDeps({ taskEngineIdentity: (pid, withCommand, callerSid) => {
+        expect([withCommand, callerSid]).toEqual([false, sid]);
+        pids.push(pid);
+        const sample = capture(pid);
+        return sample === null ? null : { ticks: sample };
+      }, run: async (_program, args, _timeout, authorizeProof) => {
+        expect(Buffer.from(args.at(-1)!, "base64").toString("utf16le")).toStartWith("$nativeOwners = $true");
+        const line = Buffer.from(JSON.stringify({ xml, sid, ...fields })).toString("base64");
+        return result(0, await authorizeProof!(line) ? verdict : "unverified-registration");
+      } });
+      const status = await deps.endTask(2_000, () => { releases++; });
+      return [status, pids, releases];
+    };
+    const live = { count: 2, engines: [first, second] };
+    try {
+      expect(await check(live, () => ticks)).toEqual(["ended", [41, 42], 1]);
+      expect(await check(live, pid => pid === 42 ? null : ticks)).toEqual(["unverified-registration", [41, 42], 0]);
+      expect(await check(live, () => ticks + 10n)).toEqual(["unverified-registration", [41], 0]);
+      expect(await check(live, () => { elapsed.now = 2_000; return ticks; })).toEqual(["unverified-registration", [41], 0]);
+      for (const fields of [{}, { ...live, engines: [] }, { ...live, engines: [first] }, { ...live, sid: "S-1-5-18" },
+        { ...live, xml: "<Task/>" }, { count: 33, engines: Array(33).fill(first) },
+        ...[{ id: "00000000-0000-0000-0000-000000000000" }, { pid: 0 }, { ticks: "3e18" }].map(invalid => ({
+          count: 1, engines: [{ ...first, ...invalid }],
+        }))]) {
+        expect(await check(fields, () => ticks)).toEqual(["unverified-registration", [], 0]);
+      }
+      expect(await check({ ...live, engines: [first, first] }, () => ticks)).toEqual(["unverified-registration", [41], 0]);
+      const idle = { count: 0, engines: [] };
+      expect(await check(idle, () => null, "not-running")).toEqual(["not-running", [], 1]);
+      expect(await check(idle, () => null, "unverified-registration")).toEqual(["unverified-registration", [], 1]);
+      expect(await check(idle, () => null, "ended")).toEqual(["failed", [], 1]);
+    } finally { now.mockRestore(); }
+  });
+
   test("sc.exe query and stop", () => {
     expect(parseScQueryState(result(1060, "[SC] EnumQueryServicesStatus:OpenService FAILED 1060:"))).toBe("nonexistent");
     expect(parseScQueryState(result(0, "        STATE              : 4  RUNNING"))).toBe("running");
@@ -254,28 +372,152 @@ describe("capped command answers", () => {
 
 const portablePowerShell = Bun.which("pwsh");
 
+describe("the bounded Scheduler registration query", () => {
+  test("a direct hit avoids PowerShell; only a completed, exact fallback answer is accepted", async () => {
+    const directHit = result(0, '"\\opencodex-proxy","N/A","Disabled"');
+    const missing = result(1, "", "지정된 파일을 찾을 수 없습니다.");
+    for (const [direct, fallback, expected] of [
+      [directHit, null, "present"],
+      [{ ...result(2), windowsExitCode: 0x80070002 }, null, "absent"],
+      [{ ...result(-2147024894), windowsExitCode: 0x80070002 }, null, "absent"],
+      [{ ...result(1), windowsExitCode: 0x80070002 }, null, "unknown"],
+      [{ ...result(2), windowsExitCode: 0x80041302 }, null, "unknown"],
+      [{ ...result(5), windowsExitCode: 0x80070005 }, null, "unknown"],
+      [{ ...result(null), windowsExitCode: 0x80070002 }, null, "unknown"],
+      [result(2), result(0, "unknown"), "unknown"],
+      [result(1, "", "", true), null, "unknown"],
+      [missing, result(0, "absent\r\n"), "absent"],
+      [missing, result(0, "present"), "present"],
+      [missing, result(0, "unknown"), "unknown"],
+      [missing, result(0, "noise\nabsent"), "unknown"],
+      [missing, result(1, "absent"), "unknown"],
+      [missing, result(null, "absent", "", true), "unknown"],
+    ] as const) {
+      const calls: string[] = [];
+      const deps = windowsCheckedStopLiveDeps({ run: async (program, args, timeout) => {
+        calls.push(program);
+        if (program === "schtasks") {
+          expect(args).toEqual(["/query", "/tn", "\\opencodex-proxy", "/fo", "CSV", "/nh", "/hresult"]);
+          return direct;
+        }
+        expect(timeout).toBeGreaterThan(0);
+        expect(timeout).toBeLessThanOrEqual(2_000);
+        return fallback!;
+      } });
+      expect((await deps.probeScheduler(2_000)).status).toBe(expected);
+      expect(calls).toEqual(fallback ? ["schtasks", "powershell"] : ["schtasks"]);
+    }
+  });
+
+  test.skipIf(process.platform !== "win32" || process.arch !== "x64")("the child handle preserves distinct HRESULTs with the same low byte", async () => {
+    const native = windowsProcessNative();
+    expect(native?.captureChildExitCode).toBeFunction();
+    for (const code of [0x80070002, 0x80041302]) {
+      const child = Bun.spawn([resolveTrustedWindowsPowerShellExe(), "-NoProfile", "-NonInteractive", "-Command",
+        `[Environment]::Exit(${code | 0})`], { stdout: "ignore", stderr: "ignore", windowsHide: true, timeout: SPAWN_BUDGET_MS });
+      const readExitCode = native!.captureChildExitCode!(child.pid);
+      await child.exited;
+      expect(readExitCode?.()).toBe(code);
+    }
+  }, 2 * SPAWN_BUDGET_MS + 1_000);
+
+  test("the fallback uses only the remaining time and a late answer is unknown", async () => {
+    let now = 100;
+    const clock = spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const deps = windowsCheckedStopLiveDeps({ run: async (program, _args, timeout) => {
+        if (program === "schtasks") { now += 750; return result(1); }
+        expect(timeout).toBe(1_250);
+        now += timeout;
+        return result(0, "absent");
+      } });
+      expect((await deps.probeScheduler(2_000)).status).toBe("unknown");
+    } finally { clock.mockRestore(); }
+  });
+
+  test.skipIf(process.platform !== "win32" && !portablePowerShell)("only a missing task in an accessible root is absent", async () => {
+    let script = "";
+    await windowsCheckedStopLiveDeps({ run: async (program, args) => {
+      if (program === "schtasks") return result(1);
+      script = args.at(-1)!;
+      return result(0, "unknown");
+    } }).probeScheduler(2_000);
+    const activation = "[Activator]::CreateInstance([type]::GetTypeFromProgID('Schedule.Service', $true))";
+    expect(script).toContain(activation);
+    const fixture = String.raw`
+class SchedulerFixture {
+  [void] Connect() { if ($global:scenario -eq 'connect') { throw [IO.FileNotFoundException]::new() } }
+  [object] GetFolder([string] $path) {
+    if ($path -cne '\' -or $global:scenario -eq 'folder') { throw [IO.FileNotFoundException]::new() }
+    return $this
+  }
+  [object] GetTask([string] $name) {
+    if ($name -cne 'opencodex-proxy') { throw 'wrong name' }
+    if ($global:scenario -eq 'missing') { throw [Runtime.InteropServices.COMException]::new('missing', -2147024894) }
+    if ($global:scenario -eq 'denied') { throw [UnauthorizedAccessException]::new() }
+    if ($global:scenario -eq 'empty') { return $null }
+    return $this
+  }
+}`;
+    const command = fixture + "\nforeach ($global:scenario in 'found','missing','denied','connect','folder','empty') { & {\n"
+      + script.replace(activation, "[SchedulerFixture]::new()") + "\n} }";
+    const powershell = process.platform === "win32" ? resolveTrustedWindowsPowerShellExe() : portablePowerShell!;
+    const child = Bun.spawn([powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand",
+      Buffer.from(command, "utf16le").toString("base64")], { stdout: "pipe", stderr: "pipe", windowsHide: true, timeout: SPAWN_BUDGET_MS });
+    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    expect({ code, err, lines: out.trim().split(/\r?\n/) }).toEqual({ code: 0, err: "", lines: ["present", "absent", "unknown", "unknown", "unknown", "unknown"] });
+  }, SPAWN_BUDGET_MS + 1_000);
+});
+
 test.skipIf(process.platform !== "win32" && !portablePowerShell)("the PowerShell helper stops captured instances only after every proof succeeds", async () => {
   const powershell = process.platform === "win32" ? resolveTrustedWindowsPowerShellExe() : portablePowerShell!;
   const fixture = String.raw`
 $script:scenario = $args[0]
 $script:sid = 'S-1-5-21-100-200-300-1001'
 $script:taskReads = 0
+$script:elapsed = 0
+function Start-FixtureClock {
+  $clock = [pscustomobject]@{ Started = $script:elapsed }
+  $clock | Add-Member ScriptProperty ElapsedMilliseconds { $script:elapsed - $this.Started }
+  $clock
+}
+function Read-FixtureApproval {
+  if ($script:scenario -eq 'late-approval') { $script:elapsed = 2000 }
+  [Console]::ReadLine()
+}
 $script:stopped = [Collections.Generic.List[int]]::new()
 function New-Instance($enginePid) {
   $obj = [pscustomobject]@{ EnginePID = $enginePid; State = 4; InstanceGuid = [Guid]::NewGuid(); Reads = 0 }
   $obj | Add-Member ScriptMethod Refresh {
     $this.Reads++
     if ($script:scenario -eq 'engine-changed' -and $this.Reads -eq 2) { $this.EnginePID++ }
+    if ($script:scenario -eq 'deadline-before-first' -and $this.Reads -eq 2) { $script:elapsed = 2000 }
   }
-  $obj | Add-Member ScriptMethod Stop { $script:stopped.Add($this.EnginePID) }
+  $obj | Add-Member ScriptMethod Stop {
+    $script:stopped.Add($this.EnginePID)
+    if ($script:scenario -eq 'deadline-between-stops') { $script:elapsed = 2000 }
+  }
   return $obj
 }
 $instances = [pscustomobject]@{ Rows = @((New-Instance 42), (New-Instance 43)) }
 $instances | Add-Member ScriptProperty Count { $this.Rows.Count }
 $instances | Add-Member ScriptMethod Item { param($index) $this.Rows[$index - 1] }
 $script:task = [pscustomobject]@{ Xml = 'original'; State = 4; Instances = $instances }
-if ($script:scenario -in @('hidden', 'idle')) { $instances.Rows = @() }
+if ($script:scenario -in @('hidden', 'idle', 'idle-state-deadline')) { $instances.Rows = @() }
 if ($script:scenario -eq 'idle') { $script:task.State = 3 }
+if ($script:scenario -in @('native-idle', 'native-queued')) {
+  $instances.Rows = @()
+  $script:task | Add-Member -Force ScriptProperty State {
+    if ($script:taskReads -eq 1) { throw 'state read before registration recheck' }
+    if ($script:scenario -eq 'native-queued') { 2 } else { 3 }
+  }
+}
+if ($script:scenario -eq 'idle-state-deadline') {
+  $script:task | Add-Member -Force ScriptProperty State {
+    if ($script:taskReads -eq 2) { $script:elapsed = 2000 }
+    3
+  }
+}
 $script:task | Add-Member ScriptMethod GetInstances { param($flags) $this.Instances }
 $script:folder = [pscustomobject]@{}
 $script:folder | Add-Member ScriptMethod GetTask {
@@ -305,20 +547,29 @@ function Get-CimInstance {
 }
 function Invoke-CimMethod {
   param($InputObject, $MethodName, $OperationTimeoutSec)
+  if ($script:scenario -like 'native-*') { throw 'native proof must not use WMI owner lookup' }
   if ($MethodName -ne 'GetOwnerSid') { throw 'wrong method' }
   $owner = if ($script:scenario -eq 'foreign' -and $InputObject.Pid -eq 43) { $script:sid + '1' } else { $script:sid }
   @{ ReturnValue = 0; Sid = $owner }
 }
+function Get-FixtureProcess([int]$enginePid) {
+  $ticks = [long]638628778070001237 + $enginePid * 10
+  if ($script:scenario -eq 'native-reused' -and $script:taskReads -eq 2 -and $enginePid -eq 43) { $ticks++ }
+  $obj = [pscustomobject]@{ StartTime = [datetime]::new($ticks, [DateTimeKind]::Utc) }
+  $obj | Add-Member ScriptMethod Dispose {}
+  $obj
+}
 `;
-  const helper = WINDOWS_TASK_INSTANCE_STOP_SCRIPT
+  const fixtureHelper = (native: boolean) => windowsTaskInstanceStopScript(native)
+    .replace("[Diagnostics.Stopwatch]::StartNew()", "Start-FixtureClock")
+    .replace("[Console]::ReadLine()", "Read-FixtureApproval")
     .replace(/^\s*Import-Module .*'CimCmdlets\.psd1'.*$/m, "")
     .replaceAll("CimCmdlets\\", "")
     .replace("Microsoft.PowerShell.Utility\\New-Object -ComObject Schedule.Service", "New-Object -ComObject FixtureScheduler")
+    .replace("[Diagnostics.Process]::GetProcessById($enginePid)", "Get-FixtureProcess $enginePid")
     .replace("[Security.Principal.WindowsIdentity]::GetCurrent()",
       "([pscustomobject]@{ User = @{ Value = $script:sid }; Name = 'HOST\\test' })");
-  expect(helper).toContain("$service = New-Object -ComObject FixtureScheduler");
-  expect(helper).not.toContain("Schedule.Service");
-  // All eight launches share one 60 s window (each capped at the spawn budget), so a hang fails here
+  // All launches share one 60 s window (each capped at the spawn budget), so a hang fails here
   // with the active scenario named, inside the 120 s Linux batch deadline.
   const deadline = Date.now() + 60_000;
   for (const [scenario, status, stopped] of [
@@ -330,7 +581,20 @@ function Invoke-CimMethod {
     ["rejected", "unverified-registration", ""],
     ["hidden", "unverified-registration", ""],
     ["idle", "not-running", ""],
+    ["native-verified", "ended", "42,43"],
+    ["native-reused", "unverified-registration", ""],
+    ["native-idle", "not-running", ""],
+    ["native-queued", "unverified-registration", ""],
+    ["late-approval", "timed-out", ""],
+    ["deadline-before-first", "timed-out", ""],
+    ["deadline-between-stops", "timed-out", "42"],
+    ["idle-state-deadline", "timed-out", ""],
   ]) {
+    const native = scenario!.startsWith("native-");
+    const helper = fixtureHelper(native);
+    expect(helper).toContain("$service = New-Object -ComObject FixtureScheduler");
+    expect(helper).not.toContain("Schedule.Service");
+    expect(helper).not.toContain("::GetProcessById");
     // Production runs the helper alone, which silences progress before its first module use. The fixture
     // runs first here and its Add-Member/[pscustomobject] calls autoload Microsoft.PowerShell.Utility, which
     // writes a "Preparing modules for first use" CLIXML progress record to stderr on a cold runner.
@@ -340,13 +604,24 @@ function Invoke-CimMethod {
       stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
       timeout: Math.max(1_000, Math.min(SPAWN_BUDGET_MS, deadline - Date.now())),
     });
-    child.stdin.write(scenario === "rejected" ? "\n" : "stop\n");
+    child.stdin.write(scenario === "rejected" ? "\n" : "stop-before 2000\n");
     child.stdin.end();
     const [stdout, stderr, code] = await Promise.all([
       new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
     ]);
     expect({ scenario, stderr, code, output: stdout.trim().split(/\r?\n/).slice(-2) })
       .toEqual({ scenario, stderr: "", code: 0, output: [status, "Stopped=" + stopped] });
+    if (native) {
+      const line = stdout.trim().split(/\r?\n/)[0]!;
+      const proof = JSON.parse(Buffer.from(line, "base64").toString("utf8"));
+      if (scenario === "native-idle" || scenario === "native-queued") {
+        expect(proof).toMatchObject({ count: 0, engines: [] });
+        expect(proof).not.toHaveProperty("state");
+      } else {
+        expect(proof).toMatchObject({ count: 2,
+          engines: [{ pid: 42, ticks: "638628778070001650" }, { pid: 43, ticks: "638628778070001660" }] });
+      }
+    }
   }
 }, 65_000);
 

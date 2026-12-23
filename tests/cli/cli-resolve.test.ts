@@ -7,9 +7,15 @@ import {
   parseResolveArgs,
   runResolve,
 } from "../../src/cli/resolve";
-import type { LiveProxy } from "../../src/server/proxy-liveness";
+import {
+  observeProxyLiveness,
+  probeEndpointLiveness,
+  START_OWNERSHIP_LIVENESS,
+  type LiveProxy,
+} from "../../src/server/proxy-liveness";
 import type { ConfigDiagnostics } from "../../src/config";
 import { repoPath } from "../helpers/repo-root";
+import { pinnedServiceHomeShellAssignments } from "../../src/service/definition";
 
 const OWNERSHIP_NONE = { kind: "none", revision: 0 } as const;
 const OWNERSHIP_OWNED = {
@@ -275,6 +281,40 @@ describe("runResolve", () => {
     }
   });
 
+  test("resolve answers unknown wherever start refuses, even with every endpoint dead (#9230)", async () => {
+    // A stale record naming a PID this user cannot inspect: both endpoints refuse, yet start
+    // refuses on the PID. resolve used to prove only the endpoints and answer absent-proven.
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const code = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      observeLiveness: async onUnknown => { onUnknown("pid-probe-failed"); return { kind: "unknown", live: null }; },
+      readRuntime: () => ({ port: 10100, hostname: "127.0.0.1" }),
+      probeEndpoint: () => "dead",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => lines.push(value) },
+      stderr: { error: value => errors.push(value) },
+    });
+    expect(code).toBe(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({ ok: false, reason: "liveness_unknown" });
+    expect(errors.join("\n")).toContain("pid-probe-failed");
+    // A proven absence still resolves through the same observation.
+    const absent: string[] = [];
+    expect(await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      observeLiveness: async () => ({ kind: "absent", live: null }),
+      readRuntime: () => null,
+      probeEndpoint: () => "dead",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => absent.push(value) },
+    })).toBe(0);
+    expect((JSON.parse(absent[0]!) as { liveness: { status: string } }).liveness.status).toBe("absent-proven");
+  });
+
   test("absence requires every endpoint dead, not just the configured one", async () => {
     // The runtime record can point at a live port while the configured port refuses;
     // answering from the configured port alone would shadow-start over the record.
@@ -378,9 +418,140 @@ describe("runResolve", () => {
 
   test("the production default probes with the ownership-safe budget", () => {
     // Source oracle: the verdict feeds the shell's launch decision, so it borrows the
-    // start path's START_OWNERSHIP_LIVENESS budget instead of the 750ms single probe.
+    // start path's START_OWNERSHIP_LIVENESS budget instead of the 750ms single probe, and
+    // the start path's own tri-state observation (#9230, #9340).
     const src = readFileSync(repoPath("src", "cli", "resolve.ts"), "utf8");
-    expect(src).toContain("findLiveProxy(START_OWNERSHIP_LIVENESS)");
+    expect(src).toContain("observeProxyLiveness(START_OWNERSHIP_LIVENESS, onUnknown)");
+    expect(src).toContain("probeEndpointLiveness(endpoint, START_OWNERSHIP_LIVENESS)");
+  });
+
+  test("liveness_unknown names the unverified endpoint and suggests manual recovery (#9340)", async () => {
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const code = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: { port: 10100 }, source: "file", error: null } as ConfigDiagnostics),
+      findLive: async () => null,
+      readRuntime: () => null,
+      probeEndpoint: () => "unknown",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => lines.push(value) },
+      stderr: { error: value => errors.push(value) },
+    });
+    expect(code).toBe(1);
+    expect(errors[0]).toContain("127.0.0.1:10100");
+    expect(errors[0]).toContain("ocx start");
+  });
+
+  test("liveness_unknown from observeLiveness names endpoints and manual recovery without mocking findLive (#9340)", async () => {
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const code = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: { port: 10100 }, source: "file", error: null } as ConfigDiagnostics),
+      observeLiveness: async () => ({ kind: "unknown", live: null }),
+      readRuntime: () => ({ port: 10100, hostname: "::1" }),
+      probeEndpoint: () => "dead",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => lines.push(value) },
+      stderr: { error: value => errors.push(value) },
+    });
+    expect(code).toBe(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({ ok: false, reason: "liveness_unknown" });
+    expect(errors[0]).toContain("[::1]:10100");
+    expect(errors[0]).toContain("127.0.0.1:10100");
+    expect(errors[0]).toContain("endpoint-unverified");
+    expect(errors[0]).toContain("ocx start");
+  });
+
+  test("liveness_unknown with no runtime record simulates IPv4 refusal + implicit IPv6 EACCES failed bind proof while leaving non-loopback targets unchanged (#9340)", async () => {
+    const ipv4RefusedIpv6Denied = (async (input: RequestInfo | URL) => {
+      if (new URL(String(input)).hostname === "[::1]") {
+        throw Object.assign(new Error("connect EACCES ::1:10100"), { code: "EACCES", syscall: "connect" });
+      }
+      throw Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:10100"), { code: "ECONNREFUSED", syscall: "connect" });
+    }) as typeof fetch;
+
+    const failedBinds: string[] = [];
+    const defaultLines: string[] = [];
+    const defaultErrors: string[] = [];
+    const windowsBaseIo = {
+      ...START_OWNERSHIP_LIVENESS,
+      timeoutMs: 10,
+      platform: "win32" as NodeJS.Platform,
+      readPidFn: () => null,
+      readRuntimeFn: () => null,
+      configFn: () => ({}),
+      loopbackAvailabilityFn: () => "available" as const,
+      sleepFn: async () => {},
+      fetchFn: ipv4RefusedIpv6Denied,
+    };
+    const defaultCode = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      observeLiveness: onUnknown => observeProxyLiveness({
+        ...windowsBaseIo,
+        bindProofFn: async address => { failedBinds.push(address); return false; },
+      }, onUnknown),
+      readRuntime: () => null,
+      probeEndpoint: endpoint => probeEndpointLiveness(endpoint, {
+        ...windowsBaseIo,
+        bindProofFn: async () => false,
+      }),
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => defaultLines.push(value) },
+      stderr: { error: value => defaultErrors.push(value) },
+    });
+    expect(defaultCode).toBe(1);
+    expect(failedBinds).toContain("::1");
+    expect(JSON.parse(defaultLines[0]!)).toMatchObject({ ok: false, reason: "liveness_unknown" });
+    expect(defaultErrors[0]).toContain("127.0.0.1:10100, [::1]:10100");
+    expect(defaultErrors[0]).toContain("endpoint-unverified");
+    expect(defaultErrors[0]).toContain("ocx start");
+
+    // When the Windows literal + wildcard bind proof succeeds on ::1 and ::, the same
+    // no-runtime-record flow proves absence instead of refusing.
+    const provenBinds: string[] = [];
+    const provenLines: string[] = [];
+    const provenCode = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      observeLiveness: onUnknown => observeProxyLiveness({
+        ...windowsBaseIo,
+        bindProofFn: async address => { provenBinds.push(address); return true; },
+      }, onUnknown),
+      readRuntime: () => null,
+      probeEndpoint: endpoint => probeEndpointLiveness(endpoint, {
+        ...windowsBaseIo,
+        bindProofFn: async address => { provenBinds.push(address); return true; },
+      }),
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: value => provenLines.push(value) },
+    });
+    expect(provenCode).toBe(0);
+    expect(provenBinds).toEqual(["::1", "::", "::1", "::"]);
+    expect((JSON.parse(provenLines[0]!) as { liveness: { status: string } }).liveness.status).toBe("absent-proven");
+
+    const nonLoopbackErrors: string[] = [];
+    const nonLoopbackCode = await runResolve({ json: true }, {
+      configDir: () => "/h",
+      readDiagnostics: () => ({ config: { port: 10100, hostname: "192.168.1.5" }, source: "file", error: null } as ConfigDiagnostics),
+      observeLiveness: async () => ({ kind: "unknown", live: null }),
+      readRuntime: () => null,
+      probeEndpoint: () => "dead",
+      cliVersion: () => "1.2.3",
+      ...ioOwnership(),
+      stdout: { log: () => {} },
+      stderr: { error: value => nonLoopbackErrors.push(value) },
+    });
+    expect(nonLoopbackCode).toBe(1);
+    expect(nonLoopbackErrors[0]).toContain("192.168.1.5:10100");
+    expect(nonLoopbackErrors[0]).not.toContain("[::1]:10100");
+    expect(nonLoopbackErrors[0]).not.toContain("127.0.0.1:10100");
   });
 
   test("the default output is two human lines, never JSON", async () => {
@@ -553,3 +724,130 @@ test("resolve human output names the supervisor and absence never probes it", as
     else expect(lines.join(" ")).not.toContain("supervisor:");
   }
 });
+
+test("a Desktop bundle's resolve names the command for a skewed runtime and nothing else does (#8938)", async () => {
+  const bundle = { ocx: "C:\\OpenCodex\\ocx.exe", desktop: "C:\\OpenCodex\\opencodex-desktop.exe", platform: "win32" as const };
+  const npmState = {
+    kind: "state", revision: 2, needsRepair: false,
+    state: { version: 2, codexHome: "C:\\c", opencodexHome: "C:\\o", backend: "scheduler", bunPath: "C:\\npm\\bun.exe", cliPath: "C:\\npm\\src\\cli\\index.ts" },
+  } as const;
+  async function skewWith(io: Parameters<typeof runResolve>[1]) {
+    const lines: string[] = [];
+    const code = await runResolve({ json: true }, {
+      ...ioOwnership(), configDir: () => "/h", cliVersion: () => "2.100.5",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      findLive: async () => fakeLive({ version: "2.100.3" }), stdout: { log: value => lines.push(value) },
+      resolveState: () => npmState,
+      ...io,
+    });
+    expect(code).toBe(0);
+    return JSON.parse(lines[0]!).versionSkew as { relation: string; warning: string; remedy?: string };
+  }
+  const desktop = await skewWith({ desktopBundle: () => bundle });
+  expect(desktop.relation).toBe("cli-newer");
+  // A Windows scheduler service on the npm runtime moves onto the bundled runtime.
+  expect(desktop.remedy).toBe("& 'C:\\OpenCodex\\ocx.exe' service install");
+  expect(desktop.warning).toContain(desktop.remedy!);
+  const terminal = await skewWith({ desktopBundle: () => null });
+  expect(terminal.relation).toBe("cli-newer");
+  expect(terminal.remedy).toBeUndefined();
+  // An unreadable install state is unknown: today's warning, no remedy, so the shell still attaches.
+  const unreadable = await skewWith({ desktopBundle: () => bundle, resolveState: () => { throw new Error("EACCES"); } });
+  expect(unreadable.remedy).toBeUndefined();
+  expect(unreadable.warning).toContain("does not match the running proxy");
+});
+
+
+test("resolve projects the registered service and whether it runs this CLI's executable (#8938)", async () => {
+  const exe = "C:\\OpenCodex\\ocx.exe";
+  async function serviceWith(resolveState: () => unknown, live = true) {
+    const lines: string[] = [];
+    await runResolve({ json: true }, {
+      ...ioOwnership(), configDir: () => "/h", cliVersion: () => "2.100.5",
+      readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+      findLive: async () => (live ? fakeLive({ version: "2.100.5" }) : null), stdout: { log: value => lines.push(value) },
+      resolveState: resolveState as never, execPath: () => exe,
+    });
+    return JSON.parse(lines[0]!).service;
+  }
+  const record = (bunPath: string, cliPath: string | null, backend?: string) => ({
+    kind: "state", revision: 1, needsRepair: false,
+    state: { version: 2, codexHome: "C:\\c", opencodexHome: "C:\\o", bunPath, cliPath, ...(backend ? { backend } : {}) },
+  });
+  const win = process.platform === "win32";
+  expect(await serviceWith(() => record("c:\\opencodex\\OCX.EXE", null))).toEqual(
+    win ? { state: "registered", backend: "scheduler", runtime: "this-cli" } : { state: "registered", runtime: "other" });
+  expect(await serviceWith(() => record("C:\\npm\\bun.exe", "C:\\npm\\src\\cli\\index.ts", "native"))).toMatchObject({ state: "registered", runtime: "other" });
+  expect(await serviceWith(() => ({ kind: "none", revision: 0, needsRepair: false }))).toEqual({ state: "none" });
+  expect(await serviceWith(() => { throw new Error("EACCES"); })).toEqual({ state: "unknown" });
+});
+
+
+const RESTART_BUNDLE = {
+  ocx: "/Applications/OpenCodex.app/Contents/MacOS/ocx",
+  desktop: "/Applications/OpenCodex.app/Contents/MacOS/opencodex-desktop",
+  platform: "darwin" as const,
+};
+const RESTART_STATE = {
+  version: 2, codexHome: "/c", opencodexHome: "/h", bunPath: RESTART_BUNDLE.ocx, cliPath: null,
+} as const;
+const RESTART_REGISTERED = { kind: "state", revision: 2, needsRepair: false, state: RESTART_STATE } as const;
+type ResolveTestIo = NonNullable<Parameters<typeof runResolve>[1]>;
+
+/** Run resolve against this bundle's registered LaunchAgent; report the flag, probe count and expected job command. */
+async function resolveBundledRestart(overrides: ResolveTestIo) {
+  const lines: string[] = [];
+  const commands: string[] = [];
+  const inspectManager: NonNullable<ResolveTestIo["inspectManager"]> = (pid, port, deps) => {
+    expect([pid, port, deps?.platform]).toEqual([4242, 10110, "darwin"]);
+    commands.push(deps!.expectedCommand!(port));
+    return overrides.inspectManager?.(pid, port, deps)
+      ?? { kind: "bound", backend: "launchd", managerPid: 4242, pid: 4242, childNeedsSeparateStop: false };
+  };
+  expect(await runResolve({ json: true }, {
+    ...ioOwnership(), configDir: () => "/h", cliVersion: () => "2.100.21",
+    readDiagnostics: () => ({ config: {}, source: "default", error: null } as ConfigDiagnostics),
+    findLive: async () => fakeLive({ version: "2.100.17" }),
+    inspectSupervision: () => ({ kind: "none" }),
+    resolveOwnership: () => OWNERSHIP_NONE,
+    resolveState: () => RESTART_REGISTERED,
+    desktopBundle: () => RESTART_BUNDLE,
+    execPath: () => RESTART_BUNDLE.ocx,
+    ...overrides,
+    inspectManager,
+    stdout: { log: line => lines.push(line) },
+  })).toBe(0);
+  return { flag: JSON.parse(lines[0]!).restartBundledService as true | undefined, commands };
+}
+
+/** The job must run this bundle's executable on the live port with the registration's homes. */
+function expectBundledJobCommand(command: string | undefined): void {
+  expect(command?.startsWith(pinnedServiceHomeShellAssignments("/c", "/h"))).toBe(true);
+  expect(command).toContain(RESTART_BUNDLE.ocx);
+  expect(command).toContain("--port 10110");
+}
+
+test("resolve authorizes automatic restart only for an older proxy bound to this macOS bundle's service", async () => {
+  const authorized = await resolveBundledRestart({});
+  expect(authorized.flag).toBe(true);
+  expect(authorized.commands).toHaveLength(1);
+  expectBundledJobCommand(authorized.commands[0]);
+
+  const unbound = await resolveBundledRestart({ inspectManager: () => ({ kind: "unknown", reason: "job does not own proxy PID" }) });
+  expect([unbound.flag, unbound.commands.length]).toEqual([undefined, 1]);
+
+  for (const overrides of [
+    { findLive: async () => fakeLive({ version: "2.100.22" }) },
+    { findLive: async () => fakeLive({ version: "2.100.21" }) },
+    { findLive: async () => fakeLive({ version: "2.100.17", source: "config" }) },
+    { findLive: async () => fakeLive({ version: "2.100.17", role: "client" }) },
+    { resolveOwnership: () => OWNERSHIP_OWNED },
+    { resolveState: () => ({ ...RESTART_REGISTERED, state: { ...RESTART_STATE, opencodexHome: "/other" } }) },
+    { resolveState: () => ({ ...RESTART_REGISTERED, state: { ...RESTART_STATE, bunPath: "/usr/local/bin/ocx" } }) },
+    { resolveState: () => ({ ...RESTART_REGISTERED, state: { ...RESTART_STATE, launcherPath: "/opt/opencodex/bin/ocx-launcher" } }) },
+    { desktopBundle: () => ({ ...RESTART_BUNDLE, platform: "linux" as const }) },
+  ] satisfies ResolveTestIo[]) {
+    expect(await resolveBundledRestart(overrides)).toEqual({ flag: undefined, commands: [] });
+  }
+});
+

@@ -1,8 +1,10 @@
 import type { ClientErrorContract } from "../lib/client-error-body";
 import { isCyberPolicyMessage, isTerminalRefusalCode } from "../lib/errors";
 export interface FailureVerdict { status: number; type: string; code: string | null; message: string }
+/** An explicit veto can also accompany a specific error the client can act on. */
+export type ChatReplayVeto = boolean | "preserve_error";
 /** Passed explicitly through producer, lifetime wrappers and collector for one response. */
-export interface FailureVerdictSink { verdict?: FailureVerdict; contract?: ClientErrorContract; proxyAuthored?: boolean }
+export interface FailureVerdictSink { verdict?: FailureVerdict; contract?: ClientErrorContract; proxyAuthored?: boolean; replayVeto?: ChatReplayVeto }
 export function legacyStreamErrorStatus(message: string): number {
   const lower = message.toLowerCase();
   if (isCyberPolicyMessage(lower)) return 400;

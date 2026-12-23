@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { handleResponses } from "../../src/server/responses/core";
+import { handleResponses as dispatchResponses } from "../../src/server/responses/core";
 import { withRawBodyReasoningEffort } from "../../src/server/responses/core-opaque-recovery";
 import { clearComboSelectionState, clearComboTargetCooldowns, isComboTargetInCooldown } from "../../src/combos";
 import {
@@ -15,6 +15,11 @@ import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { chatSuccess } from "../helpers/combo-failover-upstream";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
+
+// These synthetic providers own their fetch executor, so leave production egress overrides unset.
+const handleResponses: typeof dispatchResponses = (request, config, ...args) =>
+  dispatchResponses(request, withStubbedProviderFetch(config), ...args);
 
 /**
  * Rejected-rung learning on the request path: a rung the catalog advertises can still be refused
@@ -309,6 +314,22 @@ describe("rejected reasoning rungs", () => {
     expect(outbound).toHaveLength(2);
     expect(outbound[1]?.reasoning_effort).toBe("high");
     expect(logCtx.activeAttempt?.recoveryKinds).toEqual(["reasoning-effort-downgrade"]);
+  });
+
+  test("native no-retry refusal learns the unsupported effort without resending", async () => {
+    writeSnapshot(["low", "high", "max"]);
+    const cfg = passthroughConfig();
+    let sends = 0;
+    globalThis.fetch = (async () => {
+      sends++;
+      return new Response(REFUSAL, { status: 400,
+        headers: { "content-type": "application/json", "x-should-retry": "false" } });
+    }) as typeof fetch;
+    const response = await handleResponses(request(true), cfg, { model: "", provider: "" });
+    await response.text();
+    expect(sends).toBe(1);
+    expect(response.status).toBe(400);
+    expect(isReasoningEffortLearnedUnsupported(cfg.providers.first, MODEL, "max")).toBe(true);
   });
 
   test("replays once on the Responses passthrough path", async () => {

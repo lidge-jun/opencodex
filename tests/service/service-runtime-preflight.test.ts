@@ -116,6 +116,8 @@ describe("service selected-runtime admission", () => {
         };
         const effects: WindowsServiceInstallDeps = {
           ...admission,
+          // A fresh install: no registered task to keep, proven without a live Task Scheduler query.
+          readSchedulerXml: () => "", probeScheduler: () => ({ status: "absent" }),
           recordSchedulerOwnership: () => { order.push("ownership"); return true; },
           removeNativeService: () => { order.push("remove-native"); },
           stopScheduler: () => { order.push("installer-stop"); },
@@ -166,6 +168,7 @@ describe("service selected-runtime admission", () => {
       const deps: WindowsServiceInstallDeps = {
         platform: "win32", configDir: () => home, selectRuntime: () => runtime,
         assertRuntimeWritable: admitted => { probes++; order.push("preflight"); expect(Object.isFrozen(admitted)).toBe(true); },
+        readSchedulerXml: () => "", probeScheduler: () => ({ status: "absent" }),
         recordSchedulerOwnership: () => true, removeNativeService: () => {}, stopScheduler: () => { order.push("stop"); },
         writeSchedulerAssets: () => { order.push("assets"); }, schedulerCommand: () => "",
         assertNativeAccount: () => {}, prepareNativeConfig: () => { order.push("config"); },
@@ -241,13 +244,17 @@ describe("service selected-runtime admission", () => {
     process.env[BUN_RUNTIME_PATH_ENV] = runtime.path;
     process.env[BUN_RUNTIME_SOURCE_ENV] = runtime.source;
     let selections = 0;
+    let extensionSelections = 0;
     const state = join(home, "state.json");
     await installFreshWindowsSchedulerSafely({
       platform: "win32", configDir: () => home, selectRuntime: () => { selections++; return durableBunRuntime(); },
+      selectLauncherExtension: () => ++extensionSelections === 1 ? "js" : "vbs",
       assertRuntimeWritable: () => {},
-      stageRegistrationXml: () => "stage", register: async () => {}, removeStagedXml: () => {}, recordOwnership: () => true,
+      stageRegistrationXml: (_nonce, extension) => { expect(extension).toBe("js"); return "stage"; },
+      register: async () => {}, removeStagedXml: () => {}, recordOwnership: () => true,
       prepare: async () => { process.env[BUN_RUNTIME_SOURCE_ENV] = "process"; }, removeNativeService: () => {},
-      publishAssets: selected => {
+      publishAssets: (selected, extension) => {
+        expect(extension).toBe("js");
         expect(durableBunRuntime().source).toBe("process");
         expect(selected).toEqual(runtime);
         expect(buildWindowsServiceScript(cliEntry(selected), 12345, [])).toContain('set "OCX_BUN_RUNTIME_SOURCE=override"');
@@ -256,6 +263,7 @@ describe("service selected-runtime admission", () => {
       writeState: selected => writeServiceInstallState("scheduler", undefined, { paths: [state] }, selected),
     });
     expect(selections).toBe(1);
+    expect(extensionSelections).toBe(1);
     expect(JSON.parse(readFileSync(state, "utf8"))).toMatchObject({ bunPath: runtime.path, backend: "scheduler" });
     // A distinct selected path also survives the state writer's default selector.
     const distinct = { ...runtime, path: join(home, "selected.exe") };

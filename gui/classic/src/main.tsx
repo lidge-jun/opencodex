@@ -1,13 +1,7 @@
-import React from "react";
+import React, { Suspense } from "react";
 import ReactDOM from "react-dom/client";
-import { lazy, Suspense } from "react";
 import { installApiAuthFetch } from "./api";
-
-const isTray = window.location.hash.split("?")[0] === "#/tray";
-// Entry-point component is mounted here, never imported for fast refresh.
-const Screen = lazy(() => isTray ? import("./pages/Tray") : import("./App"));
-if (isTray) installApiAuthFetch();
-import { LanguageProvider } from "./i18n/provider";
+import { createBootScreen } from "./boot-screen";
 import "./styles.css";
 import "./styles/usage-chart-accessibility.css";
 import "./styles/sidebar-brand.css";
@@ -22,10 +16,15 @@ import "./styles/sidebar-zoom.css";
 import "./styles/protocol-evidence.css";
 import "./pages/tray.css";
 
+const isTray = window.location.hash.split("?")[0] === "#/tray";
+if (isTray) installApiAuthFetch();
+// Entry-point component is mounted here, never imported for fast refresh.
+const BootScreen = createBootScreen(() => (isTray ? import("./pages/Tray") : import("./App")));
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <LanguageProvider>
-      <Suspense fallback={null}><Screen /></Suspense>
-    </LanguageProvider>
+    <Suspense fallback={null}>
+      <BootScreen />
+    </Suspense>
   </React.StrictMode>
 );

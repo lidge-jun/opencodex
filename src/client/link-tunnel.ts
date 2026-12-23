@@ -7,6 +7,10 @@ import { promisify } from "node:util";
 import { atomicWriteFile, isMissingPathError } from "../config/atomic-write";
 import { getConfigPath } from "../config/paths";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
+import {
+  holderPidMayBeAlive, observeRecordedHolder, ownerScope as currentOwnerScope, samePidSpace, selfHolderIdentity,
+  type ProcessHolderIo,
+} from "../lib/process-holder.mjs";
 import { linkDir, linkKnownHostsPath } from "../link/paths";
 import { buildTunnelArgv } from "../link/ssh-argv";
 import { defaultSshCaptureOpener, openSshCapture, retainSshCapture, type SshCaptureOpener } from "../link/ssh-capture";
@@ -84,6 +88,8 @@ export interface OrphanReapDeps {
   isAlive?: (pid: number) => boolean;
   signal?: (pid: number, signal: NodeJS.Signals) => void;
   sleep?: (ms: number) => Promise<void>;
+  /** Process identity readers (kill, procfs, scope) for the recorded owner. */
+  holder?: ProcessHolderIo;
 }
 
 /**
@@ -170,6 +176,12 @@ export interface ClientTunnelPidfile {
   ownerPid: number;
   /** Captured at spawn; legacy pidfiles without it cannot authorize a signal. */
   startTime: string | null;
+  /**
+   * The owner's creation identity and PID space (src/lib/process-holder.mjs), from this version on. The
+   * owner is then gone only on positive evidence, and a pidfile from another PID space is never acted on.
+   */
+  ownerStartTime?: string;
+  ownerScope?: object;
 }
 
 const STOP_TIMEOUT_MS = 5_000;
@@ -202,7 +214,9 @@ function parsePidfile(value: unknown): ClientTunnelPidfile | null {
     || raw.argv.length === 0 || raw.argv.some(item => typeof item !== "string")
     || typeof raw.ownerPid !== "number" || !Number.isSafeInteger(raw.ownerPid) || raw.ownerPid < 1
     || (raw.startTime !== undefined && raw.startTime !== null
-      && (typeof raw.startTime !== "string" || raw.startTime.length === 0 || raw.startTime.length > 128))) return null;
+      && (typeof raw.startTime !== "string" || raw.startTime.length === 0 || raw.startTime.length > 128))
+    || (raw.ownerStartTime !== undefined && (typeof raw.ownerStartTime !== "string" || raw.ownerStartTime.length === 0 || raw.ownerStartTime.length > 80))
+    || (raw.ownerScope !== undefined && (typeof raw.ownerScope !== "object" || raw.ownerScope === null || Array.isArray(raw.ownerScope)))) return null;
   return {
     version: 1,
     linkId: raw.linkId,
@@ -210,6 +224,8 @@ function parsePidfile(value: unknown): ClientTunnelPidfile | null {
     argv: raw.argv as string[],
     ownerPid: raw.ownerPid,
     startTime: typeof raw.startTime === "string" ? raw.startTime : null,
+    ...(typeof raw.ownerStartTime === "string" ? { ownerStartTime: raw.ownerStartTime } : {}),
+    ...(raw.ownerScope !== undefined ? { ownerScope: raw.ownerScope as object } : {}),
   };
 }
 
@@ -248,13 +264,15 @@ function defaultSignal(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
+/** False only on ESRCH: a refused signal (EPERM) or any other failure may be a live process. */
 function defaultIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
+  return holderPidMayBeAlive(pid);
+}
+
+/** Whether the pidfile's owner may still run: by its recorded identity when it has one, else by PID. */
+function ownerMayLive(pidfile: ClientTunnelPidfile, deps: OrphanReapDeps, isAlive: (pid: number) => boolean): boolean {
+  if (pidfile.ownerScope === undefined || (deps.isAlive && !deps.holder)) return isAlive(pidfile.ownerPid);
+  return observeRecordedHolder({ pid: pidfile.ownerPid, startTime: pidfile.ownerStartTime, ownerScope: pidfile.ownerScope }, deps.holder) !== "gone";
 }
 
 function linuxProcessArgv(pid: number): readonly string[] | null {
@@ -403,8 +421,12 @@ export function spawnClientLinkTunnel(spec: ClientLinkTunnelSpec, deps: ClientLi
   const child = capture ? runner.spawnTunnel(argv, { stderrLine: capture.stderrLine }) : runner.spawnTunnel(argv);
   const pidfile = clientTunnelPidfilePath(deps.configDir);
   const startTime = processStartTime(child.pid, process.platform, deps);
+  const owner = selfHolderIdentity();
   try {
-    writePidfile(pidfile, { version: 1, linkId: spec.linkId, pid: child.pid, argv: [...argv], ownerPid: process.pid, startTime });
+    writePidfile(pidfile, {
+      version: 1, linkId: spec.linkId, pid: child.pid, argv: [...argv], ownerPid: process.pid, startTime,
+      ...(owner.startTime ? { ownerStartTime: owner.startTime } : {}), ownerScope: owner.ownerScope,
+    });
   } catch (error) {
     try { child.kill("SIGTERM"); } catch (killError) { if ((killError as NodeJS.ErrnoException).code !== "ESRCH") throw killError; }
     throw error;
@@ -446,9 +468,12 @@ function tunnelIdentity(
   deps: OrphanReapDeps,
   isAlive: (pid: number) => boolean,
 ): TunnelIdentity {
+  // A pidfile written in another PID space names a process this one cannot see: never acted on.
+  if (pidfile.ownerScope !== undefined && !samePidSpace(pidfile.ownerScope, deps.holder?.ownScope ?? currentOwnerScope())) return { kind: "unknown" };
   if (platform === "linux") {
     const actualArgv = (deps.readProcessArgv ?? linuxProcessArgv)(pidfile.pid);
-    if (!actualArgv) return { kind: "gone" };
+    // Unreadable argv is not absence: only a PID the kernel reports unused is gone.
+    if (!actualArgv) return isAlive(pidfile.pid) ? { kind: "unknown" } : { kind: "gone" };
     if (!sameArgv(actualArgv, pidfile.argv)) return { kind: "other" };
     const startTime = processStartTime(pidfile.pid, platform, deps);
     if (!pidfile.startTime || !startTime) return { kind: "unknown" };
@@ -486,7 +511,7 @@ export async function reapOrphanTunnel(deps: OrphanReapDeps = {}): Promise<Orpha
     removePidfileIfPid(path, pidfile.pid, pidfile.startTime);
     return { tunnel: "absent" };
   }
-  if (isAlive(pidfile.ownerPid)) return { tunnel: "owned", pid: pidfile.pid };
+  if (ownerMayLive(pidfile, deps, isAlive)) return { tunnel: "owned", pid: pidfile.pid };
   if (identity.kind !== "ours" || !identity.orphaned) return { tunnel: "unresolved", pid: pidfile.pid };
   // The pid may have been reused since the first read. Recheck the saved start identity and
   // orphan proof immediately before each signal, including the escalation after the wait.

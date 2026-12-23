@@ -27,7 +27,15 @@ ocx --version
 ocx status
 ```
 
-El trabajo del panel de control solo registra el estado de salida, ya que la propia salida del instalador puede contener rutas locales. La ejecución de `ocx update` en un terminal muestra el paso que falló y el siguiente paso a tomar.
+En instalaciones de Windows con npm o pnpm, el panel puede detener la actualización antes de reemplazar el paquete. El servicio puede informar que se denegó el acceso, que no se pudo leer su estado o el de un proceso, que no se pudo verificar el propietario del proceso de servicio o que faltó tiempo para confirmar la parada; el panel muestra ese motivo y su paso de recuperación: ejecuta `ocx stop` desde una terminal elevada si se denegó el acceso, finaliza solo el envoltorio `wscript.exe`/`cmd.exe` cuya línea de comandos nombra el script de servicio de este directorio si no se pudo verificar su propiedad (el mensaje de parada no indica un PID; revisa la columna de línea de comandos en el Administrador de tareas, o `Get-CimInstance Win32_Process` en PowerShell, antes de finalizarlo), consulta `ocx service status` y sigue el mensaje de parada si el estado es ilegible, o usa `ocx stop` con `--deadline-ms` y un plazo total mayor si faltó tiempo. Ejecútalo en la misma cuenta de Windows. Cuando confirme la parada, ejecuta `ocx update`. Consulta [Parada del servicio en Windows](/es/reference/cli/lifecycle/#detener-el-servicio-en-windows).
+
+Si la parada falla cuando el proxy ya dejó de responder, el actualizador lo indica: el proxy está detenido y Codex puede seguir dirigido a él. En una instalación de servicio de Windows, cuando el campo `settlement` del informe de parada certifica propiedad verificada, administrador de servicios asentado, desmontaje certificado y endpoint muerto, el actualizador restaura el servicio anterior una vez y verifica un proxy sano con la versión instalada sin cambios; una recuperación fallida se informa sin iniciar un proxy directo de respaldo. En otro caso no vuelve a iniciar el proxy por su cuenta, porque un administrador de servicios todavía puede iniciarlo por sí mismo. Revisa `ocx status` primero: el servicio puede estar sirviendo ya tras un intento de recuperación. Si el proxy sigue caído, ejecuta `ocx service restart` (o `ocx start` si no hay servicio en segundo plano) para volver a atender solicitudes, o `ocx stop` para devolver Codex a su configuración nativa; después revisa `ocx status` y vuelve a intentar la actualización.
+Mientras el panel siga mostrando que está actualizando o reiniciando, la actualización está en curso, aunque tarde mucho más de lo habitual. El panel no la termina, porque detener a medias la instalación del paquete o la reparación del servicio omitiría su recuperación. Déjala en marcha y no inicies otra actualización. También puede retenerla una solicitud de permisos de Windows sin responder, así que comprueba si hay alguna en el escritorio.
+Para otros fallos, ejecuta `ocx update` en un terminal para ver los detalles. El panel oculta la salida original del instalador porque puede contener rutas locales.
+
+Si una actualización con npm, pnpm o Bun necesita una lista de procesos actualizada para una tarea programada de Windows registrada, el límite habitual de cinco segundos puede ampliarse a diez si queda tiempo suficiente para detener la tarea y verificar el resultado. Si esa consulta termina sin una lista utilizable, se repite una vez mientras todavía quepa un límite completo de cinco segundos. La parada de una actualización dispone de 75 segundos, salvo que `OCX_STOP_DEADLINE_MS` esté definido. Al ejecutar `ocx stop` directamente, se mantienen el límite de cinco segundos, una sola consulta y 60 segundos.
+
+Para finalizar la tarea programada se inicia PowerShell, que puede tardar en un PC muy ocupado. Durante una actualización, este paso puede usar hasta diez segundos de la misma manera. Al ejecutar `ocx stop` directamente, se mantienen dos segundos.
 
 <a id="finish-the-update"></a>
 
@@ -93,6 +101,9 @@ Si `ocx update` y `ocx sync` siguen rechazando `update-in-flight` tras esperar, 
 
 Las versiones actuales registran al supervisor del instalador Windows y limpian el marcador tras el plazo de 15 minutos cuando supervisor y launcher ya no existen. Hasta 2.100.x no se registraba ese supervisor; tras cerrar consola, Ctrl+C, suspensión o corte de energía, ese marcador no se puede verificar y no se limpia solo. Ante esa causa, la terminal muestra ruta y comando para renombrarlo; dashboard, Desktop y Remote Link solo muestran el código. Ejecuta `ocx update` en una terminal para ver las instrucciones.
 
+En Windows, OpenCodex 2.100.17 y anteriores también pueden rechazar la actualización por el Node.js que ejecuta `ocx`. Las compilaciones de Node que incluyen libuv 1.49 o 1.50 (compruébalo con `node -p process.versions.uv`) informan una identidad de archivo distinta para el marcador y para el archivo abierto, así que incluso el marcador de una actualización terminada parece una actualización en curso y no se muestran instrucciones para renombrarlo. Las versiones posteriores aceptan ese marcador. En una versión afectada, actualiza Node.js a una compilación con libuv 1.51 o posterior antes de reintentar. Las actualizaciones de Desktop y Remote Link necesitan esa actualización de Node.js, porque el mismo desajuste también las detiene después de comprobar el marcador. Si todavía no puedes actualizar Node.js, renombrar el marcador como se describe abajo permite ejecutar `ocx update` en una terminal o la actualización del dashboard.
+
+
 Antes de renombrar, verifica que no haya una actualización activa:
 
 1. Ningún `ocx update` ni actualización de dashboard en otra ventana.
@@ -117,6 +128,11 @@ Usa la ruta exacta del error si configuraste `OPENCODEX_HOME`. Si tiene caracter
 Cuando el servicio en segundo plano no se puede actualizar después de una actualización, el actualizador primero pide a launchd (macOS) o al administrador de usuarios systemd (Linux) que reinicie el servicio que ya tiene. Si eso no trae de vuelta un proxy propiedad del servicio, el actualizador inicia el proxy directamente para que no se quede sin uno, imprime una advertencia de que el proxy se está ejecutando sin supervisión y sale con un estado distinto de cero. Ese proxy funciona, pero nada lo reinicia después de un bloqueo, y un inicio de servicio posterior puede competir con él por el puerto. Ejecute `ocx service repair` para devolverlo al servicio de fondo, luego marque `ocx status`.
 
 Las actualizaciones iniciadas desde el panel siguen el mismo orden. Si solo el inicio directo devuelve el proxy, el panel de control informa que la actualización falló con el mismo mensaje UNSUPERVISED aunque la nueva versión esté instalada y respondiendo; ejecute la misma reparación para borrarla.
+
+En Windows, si el actualizador de npm indica que no inició un segundo proxy, consulta
+`ocx service status --json`. El mensaje indica si en el puerto original responde OpenCodex
+u otro servicio HTTP, o si no se pudo comprobar. Sigue sin confirmarse si el servicio
+supervisa el proxy.
 
 <a id="if-the-proxy-answers-503-after-a-manual-install"></a>
 
@@ -176,9 +192,9 @@ Una configuración predeterminada de pnpm 11 o 12 supera esta comprobación y se
 
 ## La actualización de Desktop se detiene o falla en «Instalar actualización…»
 
-En la aplicación de escritorio OpenCodex, **Instalar actualización** descarga el instalador desde GitHub Releases antes de reemplazar la aplicación y reiniciarla. Una descarga o instalación fallida con una versión conocida muestra una sugerencia de descarga manual y un enlace a la página de lanzamiento de esa versión.
+En la aplicación de escritorio OpenCodex, **Instalar actualización** descarga el paquete desde GitHub Releases y verifica su firma. La ventana indica si falló la verificación, si no se pudo identificar o detener el proxy, si ya se estaba deteniendo o si falló el instalador. Si se agota el tiempo de espera, comprueba el estado antes de volver a intentarlo.
 
-Si `Installing update…` no avanza o agota el plazo, es posible que la red esté ralentizando o bloqueando las descargas de GitHub Releases. Abre el enlace a la versión exacta que muestra el error, o busca esa misma versión en la [página de versiones de OpenCodex](https://github.com/lidge-jun/opencodex/releases). Descarga manualmente el instalador correspondiente a tu sistema operativo y arquitectura. Las versiones preview tienen sus propias páginas; elige la versión que ofrece la aplicación.
+Si falla la descarga del paquete y se conoce la versión, la ventana muestra un enlace a esa versión. Abre el enlace o busca esa misma versión en la [página de versiones de OpenCodex](https://github.com/lidge-jun/opencodex/releases). Descarga el instalador correspondiente a tu sistema operativo y arquitectura. Elige la versión que ofrece la aplicación, incluida la de vista previa si corresponde.
 
 Antes de ejecutar el instalador, detenga el proxy a través de su propietario y confirme que se ha detenido:
 
@@ -193,4 +209,12 @@ Antes de ejecutar el instalador, detenga el proxy a través de su propietario y 
    El listado no establece qué aplicación posee un proceso. Identifique el entorno de ejecución OpenCodex y deténgalo a través de su aplicación o servicio propietario; un proceso `bun` puede pertenecer a otra aplicación. Espere a que la aplicación propietaria y el proxy salgan antes de instalar.
 
 Ejecute el instalador descargado y, a continuación, vuelva a abrir la aplicación de escritorio o reinicie el servicio propietario.
-En Windows, `"C:\Program Files\OpenCodex\ocx.exe" update --desktop` (desde una terminal con privilegios elevados abierta con la cuenta que ejecuta OpenCodex, ajustando la carpeta a su instalación) realiza la misma descarga verificada y una instalación sin interfaz sin la ventana de la aplicación, y después reinicia el proxy con la nueva versión. Si ya ejecutó un MSI a mano y `ocx status` advierte de que la versión instalada es más reciente que el proxy en ejecución, el mismo comando reinicia ese proxy antiguo sin volver a instalar.
+En Windows, `& "C:\Program Files\OpenCodex\ocx.exe" update --desktop` (desde una terminal de PowerShell con privilegios elevados abierta con la cuenta que ejecuta OpenCodex, ajustando la carpeta a su instalación) realiza la misma descarga verificada y una instalación sin interfaz sin la ventana de la aplicación, y después reinicia el proxy con la nueva versión. Si ya ejecutó un MSI a mano y `ocx status` advierte de que la versión instalada es más reciente que el proxy en ejecución, el mismo comando reinicia ese proxy antiguo sin volver a instalar.
+
+En macOS, `/Applications/OpenCodex.app/Contents/MacOS/ocx update --desktop` hace lo mismo intercambiando el paquete de la aplicación; en Linux, `/usr/bin/ocx update --desktop` instala el paquete Debian como root o mediante `sudo` no interactivo y muestra el comando que reinicia el proxy. Si sale con 3 y `recovery-required`, una actualización anterior de macOS se interrumpió de un modo que no pudo terminar ni deshacer por sí misma: el mensaje nombra la carpeta oculta `.ocx-desktop-update-*` junto a la aplicación, que contiene el otro paquete. La salida 77 significa que la cuenta no puede instalar (sin escritura en la aplicación en macOS, o sin root ni `sudo -n` en Linux).
+
+## Permisos y PATH en Windows
+
+En las instalaciones con npm, bun o el MSI de escritorio, la actualización se detiene antes de sustituir archivos si no se puede escribir en el directorio de instalación. En una instalación global con pnpm, la actualización no comprueba antes el acceso de escritura, por lo que el error procede del propio pnpm. Usa una cuenta con los permisos necesarios; para una instalación MSI, ejecuta `& "C:\Program Files\OpenCodex\ocx.exe" update --desktop` en una terminal de PowerShell con privilegios elevados, ajustando la carpeta a tu instalación. Un `ocx` sin ruta puede corresponder a una instalación de paquete, que no puede actualizar la aplicación de escritorio. En una actualización del MSI de escritorio, el código de salida 77 indica que se necesitan permisos elevados; cualquier otro fallo de la comprobación de escritura termina con el código 1 y su propio mensaje antes de iniciar la descarga. Si una advertencia de PATH identifica otro `ocx`, revisa el orden de PATH y usa la instalación deseada.
+
+Cuando la reparación del Programador de tareas vuelve a registrar una tarea existente, suprime UAC si `OCX_UPDATE_NO_UAC=1`, `CI` tiene un valor no vacío o se detecta una sesión SSH. La recuperación es la excepción: si un reemplazo fallido dejó la tarea ausente y Windows deniega volver a crearla, la reparación todavía puede mostrar una solicitud de UAC para restaurar la tarea anterior. Si falla la actualización del servicio en esas condiciones, ejecuta `ocx service repair` en una terminal abierta como administrador.

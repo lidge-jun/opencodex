@@ -223,7 +223,7 @@ test("owned Link full restore is idempotent and retains connection credentials",
   expect(report.grokAfter).toBe('theme = "fixture"\n');
 });
 
-for (const mutation of ["connection", "selection", "journal", "process-journal", "unverified", "rotation", "hub"]) {
+for (const mutation of ["connection", "selection", "journal", "process-journal", "unverified", "rotation", "hub", "corrupt-journal"]) {
   test(`Link restore refuses ${mutation} evidence without touching its files`, async () => {
     const report = await runStop({ mode: "helper", mutation });
     expect(report.result).toMatchObject({ success: false, restored: false });
@@ -235,6 +235,13 @@ for (const mutation of ["connection", "selection", "journal", "process-journal",
     expect(report.grokAfter).toBe(report.grokBefore);
   });
 }
+
+test("a zero-filled journal left by an unclean shutdown does not block a native Link stop (#9425)", async () => {
+  const report = await runStop({ mode: "helper", mutation: "zeroed-journal" });
+  expect(report.result).toMatchObject({ success: true });
+  expect(report.after).toBe('model = "native"\n');
+  expect(report.protectedUnchanged).toBe(true);
+});
 
 for (const mutation of ["config", "profile"]) {
   test(`Link full restore preserves user edits in ${mutation} while removing owned routing`, async () => {
@@ -378,7 +385,7 @@ for (const { releaseFirst, hold } of [{ releaseFirst: false, hold: "catalog" }, 
         expect(await held.exited).toBe(0);
         expect(read("held-sync-result.json")).toMatchObject({ ok: true, catalogWritten: true, injected: true });
         expect(durable().config).toContain("openai_base_url");
-        expect(durable().catalog.models).toEqual([{ slug: "fixture/late-sync" }]);
+        expect(durable().catalog.models).toEqual([{ slug: "fixture/late-sync", supported_reasoning_levels: [] }]);
       }
       release("signal-now");
       if (hold === "lock") {

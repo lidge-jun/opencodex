@@ -54,8 +54,8 @@ continue to invoke `tsc` directly, and the GUI retains its own TypeScript build 
 The `prepublishOnly` hook also uses `typecheck:tsc`, between the audit and GUI build steps;
 an audit or compiler failure stops the remaining steps.
 
-The suite uses Bun 1.4.4 (`package.json`'s `testRunnerBun`) while the shipped runtime is 1.4.4.
-`scripts/test.ts` finds a 1.4.4 binary on PATH or in `~/.bun/bin`, or uses `OCX_TEST_RUNNER_BUN`.
+The suite uses Bun 1.5.0 (`package.json`'s `testRunnerBun`) while the shipped runtime is 1.5.0.
+`scripts/test.ts` finds a 1.5.0 binary on PATH or in `~/.bun/bin`, or uses `OCX_TEST_RUNNER_BUN`.
 Install that version locally if it is missing; the resolver never downloads it.
 The roles remain independently checked even when their versions match. Release selection requires
 a successful full cross-platform `lane=all` dispatch on the exact candidate SHA.
@@ -110,10 +110,13 @@ bun run build
 
 GitHub Actions intentionally stay small:
 
-- **Cross-platform CI** (`.github/workflows/ci.yml`) runs the scoped Linux checks on pull
-  requests; the full Linux, macOS and Windows matrix runs by manual dispatch from `dev` with
-  `lane=all`. A PR green is not full-platform release evidence. After a batch of merges,
-  maintainers run one full dispatch on `dev` rather than one per PR.
+- **Cross-platform CI** (`.github/workflows/ci.yml`) runs static checks and the tests
+  closest to your change on pull requests. The job summary says how many more distant tests were
+  deferred. A maintainer can add `ci:full`, `ci:windows` or `ci:macos` to run the full Linux suite,
+  the Windows release tests or the macOS suite on the pull request. After a batch of merges,
+  maintainers run `lane=all` on `dev` by hand. Only that run is release evidence.
+- **Complete Windows suite** (`.github/workflows/windows-full.yml`) runs every test on Windows by
+  hand on `dev`. Releases do not wait for it.
 - **Release** (`.github/workflows/release.yml`) is a manual `dev` workflow that selects an exact
   source with qualifying full-lane evidence, stamps the version in build checkouts, and checks
   npm and GitHub release history before it publishes. Publication stays off until the maintainer

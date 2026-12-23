@@ -15,7 +15,6 @@ use std::time::Duration;
 use ocx_child::cli::AttachRollbackSnapshot;
 use ocx_child::codex_home::{ClaimPolicy, CodexHomeGuard};
 use ocx_child::codex_settings::HomeCodexSettings;
-use ocx_child::daemon::pick_ephemeral_link_port;
 use ocx_child::journal::apply_attach_or_sync;
 use ocx_child::state::ChildPaths;
 
@@ -26,13 +25,42 @@ fn raw_token() -> String {
     format!("ocx_data_{}", "a".repeat(40))
 }
 
+#[test]
+fn idle_only_stop_distinguishes_missing_health_from_a_stopped_relay() {
+    use ocx_child::daemon::{StopError, stop_owned_daemon_mode};
+    use ocx_child::state::ChildStateV1;
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut state: ChildStateV1 = serde_json::from_value(serde_json::json!({
+        "schema": "ocx-child-state/v1", "linkId": LINK_ID, "apiKeyId": KEY_ID,
+        "tokenFingerprint": "test", "tunnelPort": port, "listenPort": port,
+        "connectedAt": "", "catalogFingerprint": "", "catalogSyncedAt": "",
+        "shutdownSecret": "test", "paritySequence": 0
+    }))
+    .unwrap();
+    assert_eq!(
+        stop_owned_daemon_mode(&state, true),
+        Err(StopError::ActivityUnknown)
+    );
+    drop(listener);
+    state.daemon_pid = Some(std::process::id());
+    assert_eq!(
+        stop_owned_daemon_mode(&state, true),
+        Err(StopError::ActivityUnknown)
+    );
+    state.daemon_pid = None;
+    assert_eq!(stop_owned_daemon_mode(&state, true), Ok(()));
+}
+
 fn creds_json() -> String {
     format!(r#"{{"apiKeyId":"{KEY_ID}","key":"{}"}}"#, raw_token())
 }
 
 fn distinct_port(taken: &[u16]) -> u16 {
     loop {
-        let port = pick_ephemeral_link_port().unwrap();
+        let port = common::unique_link_port();
         if !taken.contains(&port) {
             return port;
         }

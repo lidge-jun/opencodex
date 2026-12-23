@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">一個本機閘道，連接你的 AI 程式開發工具與模型。</h3>
-<p align="center"><b>在 Codex、Claude Code、Claude Desktop 和 Grok Build 中使用你選擇的模型，<br>並透過受管理的設定連接 OpenCode、Pi、Qoder、WorkBuddy、Kilo、Cline、T3 Code 等工具。</b><br>
+<p align="center"><b>在 Codex、Claude Code、Claude Desktop 和 Grok Build 中使用你選擇的模型，<br>並透過受管理的設定連接 OpenCode、Pi、Qoder、WorkBuddy、Kilo、Cline、T3 Code、GitHub Copilot Desktop App 等工具。</b><br>
 <a href="https://opencodex.me/zh-tw/reference/client-support/">查看所有支援的工具 →</a></p>
 <p align="center">GOAT 的一部分：在任意模型、任意機器上執行你的程式碼代理 → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
@@ -78,7 +78,7 @@ Sol 主導會話，並呼叫 Kimi K3 子代理。
 </table>
 
 <p align="center">
-  <a href="../README.md">English</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a> · <a href="README.zh-CN.md">简体中文</a> · <b>繁體中文</b> · <a href="README.ru.md">Русский</a> · <a href="README.ja.md">日本語</a> · <a href="README.tr.md">Türkçe</a> · 📖 <a href="https://opencodex.me/zh-tw/"><b>完整文件 →</b></a>
+  <a href="../README.md">English</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a> · <a href="README.zh-CN.md">简体中文</a> · <b>繁體中文</b> · <a href="README.ru.md">Русский</a> · <a href="README.ja.md">日本語</a> · <a href="README.tr.md">Türkçe</a> · <a href="README.es.md">Español</a> · 📖 <a href="https://opencodex.me/zh-tw/"><b>完整文件 →</b></a>
 </p>
 
 opencodex 是連接程式開發工具與模型供應商的輕量級本機閘道。它接收 Responses、Chat Completions 和 Anthropic Messages API 請求，並轉換成供應商使用的協定；在用戶端、模型和供應商支援的情況下，傳遞串流、工具呼叫、推理和影像。你可以在 Codex、Claude Code、Claude Desktop、Grok Build 及[用戶端支援頁面](https://opencodex.me/zh-tw/reference/client-support/)列出的工具中使用 Claude、Gemini、Grok、GLM、DeepSeek、Kimi、Qwen、Ollama 等供應商。
@@ -104,11 +104,13 @@ ocx start                         # 代理 + 儀表板位於 localhost:10100
 
 | 工具 | 連接方式 |
 |---|---|
-| Codex | 開啟儀表板 **Connect** 頁面的 Codex 開關，然後照常執行 `codex`。在本機監聽時，這會讓 Codex 內建供應商指向代理。使用終端機時，請在儀表板新增供應商之前執行 `ocx init` 並接受其 Codex 提示。 |
+| Codex | 開啟儀表板 **路由** 頁面的 Codex 開關，然後照常執行 `codex`。在本機監聽時，這會讓 Codex 內建供應商指向代理。使用終端機時，請在儀表板新增供應商之前執行 `ocx init` 並接受其 Codex 提示。 |
 | Claude Code | 安裝 `claude` CLI 後執行 `ocx claude`。它會在需要時啟動代理，並透過代理啟動 Claude Code。 |
 | Claude Desktop | 執行 `ocx claude desktop`。全新安裝時會為整個應用程式設定閘道設定檔；既有的 first-party 設定會保留，可執行 `ocx claude desktop apply --gateway` 明確切換。詳見 [Claude Code 指南](https://opencodex.me/zh-tw/guides/claude-code/)。 切換後請完全結束並重新開啟 Claude Desktop。 |
 | Grok Build | 在本機監聽且啟用 Grok 整合時，若 `~/.grok` 存在，`ocx start` 會註冊模型；在 Grok Build 中選擇 `ocx-*` 模型。遠端設定請參見 [Grok Build 指南](https://opencodex.me/zh-tw/guides/grok-build/)。新增供應商後，重新啟動代理（或在啟用 Codex 自動啟動時執行 `ocx ensure`）以更新清單。 |
-| 具備受管理整合的工具 | 使用儀表板的 **Connect** 頁面，或執行 `ocx integration client enable --client <id>`。 |
+| Google Antigravity（桌面版） | 在控制台開啟 **路由 → Antigravity**（也可從 **路由 → 用戶端** 前往），或在安裝用戶端的電腦上執行 `ocx connect antigravity`。 |
+| agy (CLI) | 開啟 **路由 → Antigravity**，或在安裝用戶端的電腦上執行 `ocx connect agy`。執行 `agy` 前，請重新載入提示的 shell 設定檔。 |
+| 具備受管理整合的工具 | 使用儀表板的 **路由** 頁面，或執行 `ocx integration client enable --client <id>`。 |
 | 其他工具 | 將自訂 OpenAI 相容基本 URL 設為 `http://localhost:10100/v1`，或將 Anthropic 基本 URL 設為 `http://localhost:10100`。 |
 
 [用戶端支援頁面](https://opencodex.me/zh-tw/reference/client-support/)列出各工具的連接方式與使用的協定。
@@ -155,6 +157,14 @@ WidgetKit 擴充套件，可顯示代理狀態、今日用量與供應商配額�
 <tr>
 <td width="180"><a href="https://tokenlab.sh/r/OPENCODEX"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/tokenlab-dark.png"><img src="../assets/sponsors/tokenlab-light.png" alt="TokenLab" width="150"></picture></a></td>
 <td>感謝 <a href="https://tokenlab.sh/r/OPENCODEX">TokenLab</a> 贊助本專案！TokenLab 為程式設計智慧體提供統一的多模型 API，一把 API Key 即可接入主流模型，支援 OpenAI Responses、Chat Completions、Anthropic Messages 和 Gemini 原生 API 格式，以及串流輸出和工具呼叫。同時提供 MCP 伺服器和 Agent Skills，方便接入現有工作流程；交付模式可選，按量付費。在「新增供應商」選擇器選 <code>TokenLab</code>，或執行 <code>ocx provider add tokenlab</code>。</td>
+</tr>
+<tr>
+<td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
+<td>感謝 <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> 贊助本專案！RunAPI 是統一的 AI API 閘道，一組 API 金鑰即可使用涵蓋 OpenAI、Anthropic、Google、xAI、DeepSeek、阿里巴巴、Moonshot 等廠商 200 多個模型的目錄。依模型不同，支援 OpenAI Chat Completions 與 Responses、Anthropic Messages 以及 Gemini 原生 API 格式。智慧路由確保快速穩定的存取，並支援自動故障切換。按量計費，價格低至官方 API 價格的 10%。在「新增供應商」選擇器選 <code>RunAPI</code>，或執行 <code>ocx provider add runapi</code>。</td>
+</tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>感謝 <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> 贊助本專案！CometAPI 是相容 OpenAI 的多模型 API 閘道，開發者只需一個端點和一組 API 金鑰，即可使用包括 GPT、Grok、Gemini 和 DeepSeek 在內的 480 多個 AI 模型。在程式開發工作流程中切換模型時，無需分別管理各供應商的金鑰和計費設定，並採用透明的按量計費。在「新增供應商」選擇器選 <code>CometAPI</code>，或執行 <code>ocx provider add cometapi</code>。</td>
 </tr>
 </tbody>
 </table>
@@ -246,8 +256,12 @@ ocx start     # 或 `ocx service`
 ocx init      # 互動式設定：寫入 ~/.opencodex/config.json 並接上 Codex
 ```
 
-`ocx init` 永遠不會啟動代理；請先啟動（或之後再啟動——順序都可以，但像
-`ocx provider add` 與 `ocx combo set` 這類無介面命令會跟**正在執行**的代理通訊，連不上就以非零結束碼結束）。`ocx status` / `ocx doctor` / `ocx health` 回報執行狀態。
+可以在執行 `ocx init` 前或後啟動代理；`ocx init` 本身不會啟動代理。
+`ocx provider add` 不需執行中的代理即可儲存本機設定。指定 `--sync` 時，
+指令先儲存供應商，再透過執行中的代理將模型同步到 Codex。如果無法連到代理，
+供應商仍會保留已儲存的設定，但指令會以非零結束碼結束。代理啟動後請執行 `ocx sync`。
+`ocx provider add --live` 與 `ocx combo set` 都需要執行中的代理。
+`ocx status` / `ocx doctor` / `ocx health` 回報執行狀態。
 
 > **正在安裝或執行 opencodex 的 agent：** 請讀
 > [`AGENTS_INSTALL.md`](../AGENTS_INSTALL.md)。互動式 `ocx start` 可能會問一次要不要
@@ -345,7 +359,7 @@ JEV Combo 也可以改用自架的決策模型，例如無需金鑰的 Ollama `t
 <!-- sponsors:main-first-mention -->
 OpenAI（ChatGPT 登入或 API key）、Anthropic、Google Gemini、xAI、Kimi、Azure OpenAI、Ollama
 （本機 + Cloud）、Cursor（實驗性），以及所有 OpenAI 相容端點——再加上 DeepSeek、
-Groq、OpenRouter、OpenGateway、Together、Fireworks、Cerebras、Mistral、Hugging Face、NVIDIA NIM、MiniMax、
+Groq、OpenRouter、[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1)（聯盟行銷連結）、OpenGateway、Together、Fireworks、Cerebras、Mistral、Hugging Face、NVIDIA NIM、MiniMax、
 Qwen Cloud、Qoder Global 與 CN（官方 PAT + CLI）、SiliconFlow 等等。完整清單：`ocx init` 或
 [供應商文件](https://opencodex.me/zh-tw/guides/providers/)。
 
@@ -406,10 +420,11 @@ npm uninstall -g @bitkyc08/opencodex
 
 ## 遠端存取
 
-預設 opencodex 綁定 `127.0.0.1`，不必額外認證。綁定超出
-迴環（`"hostname": "0.0.0.0"`）**必須**有 bearer 權杖——沒有
-`OPENCODEX_API_AUTH_TOKEN` 代理會拒絕啟動，每個用戶端請求都必須以
-`x-opencodex-api-key` 帶上它。細節：[設定參考](https://opencodex.me/zh-tw/reference/configuration/)。
+opencodex 預設繫結到 `127.0.0.1`，資料平面不需額外驗證。繫結到迴環以外的位址
+（例如 `"hostname": "0.0.0.0"`）**需要已設定的用戶端 API 金鑰或共用資料權杖**。
+共用權杖取自 `OPENCODEX_API_AUTH_TOKEN`、`OCX_API_TOKEN_FILE` 或安裝後只有擁有者
+能存取的 `service-api-token` 檔案。推論用戶端在 `x-opencodex-api-key` 中傳送
+可接受的憑證。管理作業使用獨立的管理員憑證。詳見[設定參考](https://opencodex.me/zh-tw/reference/configuration/)。
 
 ## 進階用法
 

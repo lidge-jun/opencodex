@@ -30,8 +30,13 @@ manager's job only when that plan still names the service.
 
 ## The unsupervised fallback
 
-When the manager cannot prove supervision, the lanes fall back to the existing detached direct
-start so the user is not left without a proxy. That outcome is never reported as full recovery:
+Before the Windows npm/pnpm launcher starts a detached fallback for a failed or unconfirmed service
+refresh, it probes the captured host and port. A live proxy, a foreign HTTP service or an
+indeterminate answer returns `unsettled` without a detached start. After a direct start, the
+port in the runtime record must match the captured port and the captured endpoint must answer.
+
+When a detached fallback proceeds, the updater starts the proxy directly to restore connectivity.
+That outcome is never reported as full recovery:
 the updater prints an UNSUPERVISED warning that names the port and `ocx service repair`, and the
 update exits non-zero. Failed-update recovery of a managed install in `src/update/index.ts` asks
 the manager the same way before its direct fallback; that path already exits non-zero.
@@ -62,10 +67,16 @@ that consumes its materialized argument list; orchestration closures are not ope
 `guardedExecFile` alone permits its documented final completion callback, which the native API
 invokes on a later event. Synchronous updater/report callbacks run before their guarded leaves.
 `src/update/guarded-runtime-ops.ts` owns Bun runtime state, PID, TCP and service-stop adapters;
+its Windows PID kill, like `killProxy` in `src/lib/process-control.ts`, judges the target after
+`taskkill` rather than by its exit code (#9704): the stop succeeds once the PID is unused (ESRCH) or
+names a process whose creation identity differs from the one read before the kill, which is never
+signalled again; a refused probe (EPERM) or the same live process reports the `taskkill` failure.
 `src/update/guarded-tray-ops.ts` owns the dynamically loaded Windows tray adapters.
 The worker prepares its latest stored job snapshot, directory and serialized payload before
 the success-write adapter in `src/update/job.ts`; publishing `succeeded` without an authorizer
 refuses even when reached through an ordinary job-store helper.
+For a Windows npm or pnpm dashboard update, the Node launcher attaches a per-invocation marker to a checked pre-update stop refusal. The marker carries a recognized `serviceStopReason` from its own failed `ocx stop --json` child when present, the launcher's own `proxy-down=service|direct` finding only when the failed stop left a freshly proved dead endpoint, and `proxy-restored=service` when certified recovery restored and verified the previous service; without a recognized reason, `unclassified` stands in only with one of those findings. The worker renders the matching reason's fixed safe recovery step, appends the proxy-down recovery, or reports restoration and the untouched package, while keeping raw stop and installer output out of the job record ([recovery contract](service-and-sidecars.md#bun-updater-ownership-transaction)).
+The package updater requests the [Windows process snapshot allowance](windows-checked-stop.md#part-a-and-part-b) only for its own pre-replacement stop.
 The adapter carries the same synchronous gate through the atomic writer's
 `validateBeforeRename` hook, after temp preparation and before every native rename attempt,
 including Windows retries. Runtime PID termination similarly authorizes each actual signal:

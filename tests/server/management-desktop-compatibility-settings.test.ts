@@ -79,3 +79,25 @@ test("management dispatcher enforces local confirmation and reads back the saved
   const response = await handleManagementAPI(ctx.req, ctx.url, ctx.config as OcxConfig, ctx.deps, "gui-session", ctx.sessionControl, { trustedLoopback: true });
   expect(response?.status).toBe(200); expect((await response!.json()).settings).toEqual(service.status()); expect(service.status().startOnProxyStart).toBe(true);
 });
+
+test("toggling the startup preference keeps the routed-provider policy preference", () => {
+  write({ ...initial, desktopCompatibility: { startOnProxyStart: true, routedProviderUnlock: true } });
+  const service = createDesktopStartupSettings();
+  service.set(false, service.status().revision);
+  expect(read().desktopCompatibility).toEqual({ startOnProxyStart: false, routedProviderUnlock: true });
+});
+
+test("the routed-provider preference is written only when requested and read back", async () => {
+  const service = createDesktopStartupSettings(), before = service.status();
+  expect(before.routedProviderUnlock).toBe(false);
+  const invalid = request("POST", { confirmed: true, startOnProxyStart: true, routedProviderUnlock: "yes", revision: before.revision });
+  expect((await handleDesktopCompatibilitySettingsRoutes(invalid))?.status).toBe(400);
+  const ctx = request("POST", { confirmed: true, startOnProxyStart: true, routedProviderUnlock: true, revision: before.revision });
+  const response = await handleManagementAPI(ctx.req, ctx.url, ctx.config as OcxConfig, ctx.deps, "gui-session", ctx.sessionControl, { trustedLoopback: true });
+  expect(response?.status).toBe(200);
+  expect((await response!.json()).settings).toMatchObject({ startOnProxyStart: true, routedProviderUnlock: true });
+  expect(read().desktopCompatibility).toEqual({ startOnProxyStart: true, routedProviderUnlock: true });
+  service.set(true, service.status().revision, false);
+  expect(read().desktopCompatibility).toEqual({ startOnProxyStart: true, routedProviderUnlock: false });
+});
+

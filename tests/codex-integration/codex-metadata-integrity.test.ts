@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { FORWARD_HEADERS, createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
 import { headersForCodexAuthContext } from "../../src/codex/auth-context";
+import { buildResponsesTransport } from "../../src/adapters/openai-responses/transport";
 import {
   deriveCodexAccountInstallationId,
   isolateCodexPoolAccountHeaders,
@@ -39,6 +40,31 @@ function minimalParsed(): OcxParsedRequest {
 }
 
 describe("Codex metadata integrity", () => {
+  test("native Responses preserves context, delivery and client metadata", () => {
+    const adapter = createResponsesPassthroughAdapter({ adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex" });
+    for (const context of ["auto", "current_turn", "all_turns"]) {
+      const body = { model: "test-native-model", input: [], reasoning: { context },
+        stream_options: { reasoning_summary_delivery: "sequential_cutoff" },
+        client_metadata: { originator: "client", ws_request_header_oai_client_session: "session" },
+        access_programs: { cyber: "daybreak_blue" } };
+      const request = adapter.buildRequest({ ...minimalParsed(), modelId: body.model, _rawBody: body }, { headers: new Headers() });
+      const wire = JSON.parse(request.body);
+      expect(wire.reasoning.context).toBe(context);
+      expect(wire.stream_options.reasoning_summary_delivery).toBe("sequential_cutoff");
+      expect(wire.client_metadata).toEqual(body.client_metadata);
+      expect(wire.access_programs).toEqual(body.access_programs);
+    }
+  });
+  test("routing override follows the caller credential only", () => {
+    const incoming = new Headers({ authorization: "Bearer caller", "x-openai-account-routing-override": "workspace" });
+    const base = { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex",
+      headers: { "X-Openai-Account-Routing-Override": "configured" }, forwardClientHeaders: ["x-openai-account-routing-override"] } as OcxProviderConfig;
+    for (const kind of [undefined, "pool", "main-pool"] as const) {
+      const provider = kind ? { ...base, _codexAccountOverride: { ...accountA, kind } } : base;
+      const headers = new Headers(buildResponsesTransport(provider, { headers: incoming }).headers);
+      expect(headers.get("x-openai-account-routing-override")).toBe(kind ? null : "workspace");
+    }
+  });
   test("FORWARD_HEADERS includes client metadata allowlist entries", () => {
     for (const name of [
       "originator",
@@ -47,6 +73,8 @@ describe("Codex metadata integrity", () => {
       "thread-id",
       "chatgpt-account-id",
       "x-codex-parent-thread-id",
+      "x-codex-root-turn-id", "x-codex-cyber-access-program", "x-openai-memgen-request",
+      "x-codex-image-turn-id", "traceparent", "tracestate",
     ]) {
       expect(FORWARD_HEADERS).toContain(name);
     }
@@ -564,6 +592,8 @@ describe("Codex request transport metadata", () => {
     expect(headers.get(hintHeader)).toBe(`model=${"m".repeat(256)};tier=${"t".repeat(64)}`);
     applyCodexRoutingHint(headers, { model: "gpt-5.6-luna" });
     expect(headers.get(hintHeader)).toBe("model=gpt-5.6-luna");
+    applyCodexRoutingHint(headers, { model: "gpt-5.6-luna", service_tier: "default" });
+    expect(headers.get(hintHeader)).toBe("model=gpt-5.6-luna");
   });
 });
 
@@ -620,3 +650,60 @@ describe("Lite follows the serialized wire model", () => {
     }
   });
 });
+
+describe("Codex stream-exclusion headers (openai/codex 8ecb4c9d0f, ae6c0c8ac1, a4ee1058d9, 98f8a3311b)", () => {
+  // Codex sends both on every Responses HTTP request and WebSocket handshake (core/src/client.rs
+  // build_responses_headers and with_default_stream_exclusions @5505daf388). The canonical backend
+  // then omits the echoed tool catalog, per-item usage attribution, delta sequence numbers and
+  // preliminary reasoning ciphertext.
+  const exclusions = {
+    "x-codex-exclude": "tools,usage.attribution",
+    "x-codex-exclude-stream-fields": "delta.sequence_number,reasoning.added.encrypted_content",
+  };
+  const canonical: OcxProviderConfig = {
+    adapter: "openai-responses",
+    baseUrl: "https://chatgpt.com/backend-api/codex",
+    authMode: "forward",
+  };
+
+  test("the canonical forward request and its WebSocket handshake carry both headers verbatim", async () => {
+    const { prepareCodexWsRequest } = await import("../../src/server/responses/codex-ws-request");
+    const built = await createResponsesPassthroughAdapter(canonical).buildRequest(minimalParsed(), {
+      headers: new Headers({ authorization: "Bearer caller-token", ...exclusions }),
+    });
+    const sent = new Headers(built.headers);
+    for (const [name, value] of Object.entries(exclusions)) expect(sent.get(name)).toBe(value);
+    const prepared = prepareCodexWsRequest("https://chatgpt.com/backend-api/codex/responses", { body: built.body, headers: built.headers });
+    for (const [name, value] of Object.entries(exclusions)) expect(prepared!.headers[name]).toBe(value);
+  });
+
+  test("a pool account override keeps both headers", async () => {
+    const pooled = { ...canonical, _codexAccountRequired: true, _codexAccountOverride: {
+      accessToken: accountA.accessToken, chatgptAccountId: accountA.chatgptAccountId } } as OcxProviderConfig;
+    const built = await createResponsesPassthroughAdapter(pooled).buildRequest(minimalParsed(), {
+      headers: new Headers({ authorization: "Bearer caller-token", ...exclusions }),
+    });
+    const sent = new Headers(built.headers);
+    for (const [name, value] of Object.entries(exclusions)) expect(sent.get(name)).toBe(value);
+    const materialized = headersForCodexAuthContext(new Headers(exclusions), poolAuthContext);
+    for (const [name, value] of Object.entries(exclusions)) expect(materialized.get(name)).toBe(value);
+  });
+
+  test("the inbound WebSocket snapshot keeps both headers for the reconstructed turn", async () => {
+    const { selectForwardHeaders } = await import("../../src/server/ws-bridge");
+    const selected = selectForwardHeaders(new Headers(exclusions));
+    for (const [name, value] of Object.entries(exclusions)) expect(selected.get(name)).toBe(value);
+  });
+
+  test("a destination OpenCodex does not operate never receives them", async () => {
+    for (const authMode of ["key", "forward"] as const) {
+      const built = await createResponsesPassthroughAdapter({ adapter: "openai-responses", authMode,
+        baseUrl: "https://gateway.example/v1", apiKey: "gateway-key" }).buildRequest(minimalParsed(), {
+        headers: new Headers(exclusions),
+      });
+      const sent = new Headers(built.headers);
+      for (const name of Object.keys(exclusions)) expect(sent.has(name)).toBe(false);
+    }
+  });
+});
+

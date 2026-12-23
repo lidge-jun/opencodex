@@ -185,3 +185,15 @@ describe("Cursor continuation invariants", () => {
     }
   });
 });
+
+test("rollout history preserves a multiline UTF-8 prior turn separately from the current action", () => {
+  const prior = "历史：检查过第一段。\nJournal: déjà vu 🚦";
+  const current = "现在只总结已观察的结果。";
+  const original = [user(prior), user(current), ...pair("unicode-history")];
+  const before = JSON.stringify(original);
+  const result = wire(original);
+  expect(rootTexts(result.roots)).toContain(prior);
+  expect(result.action).toContain(`[Current user request]\n${current}`);
+  expect(result.action).not.toContain(prior);
+  expect(JSON.stringify(original)).toBe(before);
+});

@@ -2,8 +2,10 @@ import { oauthSubscriptionMaker } from "../combos/suggestion-channel";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
 import { transientRetryOn5xxPolicyConfigError } from "../config/load-degrade";
 import { providerRelativeSendPathConfigError } from "../config/provider-relative-send-path";
+import { isConcreteCodexDaybreakModelId } from "../providers/model-discovery-limits";
 import { contextTierRecordConfigError, modelCapabilitiesConfigError, providerInputModalitiesConfigError } from "../config/provider-validation";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { matchLeaseKey, type LeaseAdmissionKey } from "../lib/link-lease-keys";
 import { initialModelSelection } from "../providers/initial-model-selection";
 import { extractAccountId } from "../oauth/chatgpt";
 import { formatErrorResponse } from "../bridge";
@@ -18,6 +20,7 @@ import {
   retryOnResetPolicyConfigError,
   sanitizeModelCostsForDisplay,
 } from "../config";
+import { priceMultiplierConfigError } from "../config/schema/leaf-validators";
 import {
   apiKeyTransportConfigError,
   projectContextConfigError,
@@ -40,6 +43,7 @@ import {
 } from "../config/provider-validation";
 import { providerDestinationConfigError } from "../lib/destination-policy";
 import { gcpCredentialMarkerAccount, vertexAdcCredentialVerified, vertexConfiguredCredentialKind } from "../lib/gcp-adc";
+import { isPassiveRead } from "../lib/passive-read";
 import { selectVertexDiscoveryCredential } from "../providers/google-vertex-model-discovery";
 import { providerEgressConfigError } from "../lib/provider-egress";
 import { providerTlsProfileConfigError } from "../lib/provider-tls-profile";
@@ -419,6 +423,8 @@ export function isApiAuthRequired(config: Pick<OcxConfig, "hostname">): boolean 
  */
 export interface LinkIngressPolicy {
   allowedKeyIds: ReadonlySet<string>;
+  /** Ephemeral lease keys (link.ephemeral/1): not config keys, admitted on this ingress alone, by fingerprint. */
+  leaseKeys?: readonly LeaseAdmissionKey[];
 }
 
 export type RequestPolicyView = Pick<OcxConfig, "hostname" | "corsAllowOrigins" | "apiKeys"> & {
@@ -427,7 +433,15 @@ export type RequestPolicyView = Pick<OcxConfig, "hostname" | "corsAllowOrigins" 
 
 export type DataPlaneAdmissionOptions = {
   linkIngress?: ReadonlySet<string>;
+  /** Link ingress only: the admissible ephemeral lease keys. */
+  linkLeases?: readonly LeaseAdmissionKey[];
 };
+
+export function linkAdmissionOptions(config: RequestPolicyView): DataPlaneAdmissionOptions {
+  return config.linkIngress
+    ? { linkIngress: config.linkIngress.allowedKeyIds, ...(config.linkIngress.leaseKeys ? { linkLeases: config.linkIngress.leaseKeys } : {}) }
+    : { linkIngress: undefined };
+}
 
 /** Derive the per-request policy view for a listener. Cheap enough to build per request. */
 export function requestPolicyView(
@@ -535,6 +549,12 @@ export function resolveDataPlaneAdmissionSecret(
     if (pending && Date.parse(pending.expiresAt) > Date.now() && secretEquals(actual, pending.key)) {
       return { kind: "configured", keyId: k.id, source, contextPrincipalId: mintContextPrincipal("configured", k.id, pending.key) };
     }
+  }
+  // An ephemeral lease key (link.ephemeral/1) is no config key: the Home holds only its fingerprint, and only the link
+  // ingress admits it. Every other ingress, a key listing and a client's injected key never see it.
+  if (options.linkIngress && options.linkLeases) {
+    const keyId = matchLeaseKey(actual, options.linkLeases);
+    if (keyId !== null) return { kind: "configured", keyId, source, contextPrincipalId: mintContextPrincipal("configured", keyId, actual) };
   }
   return null;
 }
@@ -697,6 +717,7 @@ export const AUTH_MATRIX: readonly ApiAuthMatrixRow[] = [
   // passthrough, so the two bearer domains still never mix. `x-api-key` is still rejected.
   { endpoint: "/v1/responses", bearer: "accepted", dedicated: "accepted", xApiKey: "rejected" },
   { endpoint: "/v1/chat/completions", bearer: "accepted", dedicated: "accepted", xApiKey: "rejected" },
+  { endpoint: "/v1/embeddings", bearer: "accepted", dedicated: "accepted", xApiKey: "rejected" },
   { endpoint: "/v1/messages", bearer: "accepted", dedicated: "accepted", xApiKey: "accepted" },
   { endpoint: "/v1/models", bearer: "accepted", dedicated: "accepted", xApiKey: "accepted" },
   // #809: least-privilege catalog read for remote Codex clients. Same admission set as
@@ -710,6 +731,8 @@ export const AUTH_MATRIX: readonly ApiAuthMatrixRow[] = [
   { endpoint: "/v1/hub-state", bearer: "accepted", dedicated: "accepted", xApiKey: "accepted" },
   // Usage additionally requires a configured key identity; unscoped environment keys are refused.
   { endpoint: "/v1/usage", bearer: "rejected", dedicated: "accepted", xApiKey: "rejected" },
+  // #9414: the caller's own upstream Codex account key; the same configured-key-only admission as usage.
+  { endpoint: "/v1/upstream-account", bearer: "rejected", dedicated: "accepted", xApiKey: "rejected" },
   // Usage windows require a configured, single-provider key with full model scope.
   { endpoint: "/v1/usage/windows", bearer: "accepted", dedicated: "accepted", xApiKey: "rejected" },
 ];
@@ -756,12 +779,12 @@ export function resolveApiAuth(req: Request, config: RequestPolicyView): DataPla
   // A loopback bind never reads a token at all, so there is no key to name.
   if (!isApiAuthRequired(config)) return { kind: "loopback", source: "loopback" };
   const dedicated = req.headers.get("x-opencodex-api-key")?.trim();
-  if (dedicated) return resolveDataPlaneAdmissionSecret(dedicated, config, "dedicated", { linkIngress: config.linkIngress?.allowedKeyIds });
+  if (dedicated) return resolveDataPlaneAdmissionSecret(dedicated, config, "dedicated", linkAdmissionOptions(config));
   const bearer = authorizationCredential(req.headers);
-  if (bearer) return resolveDataPlaneAdmissionSecret(bearer, config, "bearer", { linkIngress: config.linkIngress?.allowedKeyIds });
+  if (bearer) return resolveDataPlaneAdmissionSecret(bearer, config, "bearer", linkAdmissionOptions(config));
   // Anthropic-SDK clients (Claude Code with ANTHROPIC_API_KEY) authenticate via x-api-key.
   const apiKey = req.headers.get("x-api-key")?.trim();
-  if (apiKey) return resolveDataPlaneAdmissionSecret(apiKey, config, "x-api-key", { linkIngress: config.linkIngress?.allowedKeyIds });
+  if (apiKey) return resolveDataPlaneAdmissionSecret(apiKey, config, "x-api-key", linkAdmissionOptions(config));
   return null;
 }
 
@@ -783,14 +806,14 @@ export function resolveResponsesApiAuth(req: Request, config: RequestPolicyView)
   if (!isApiAuthRequired(config)) return { kind: "loopback", source: "loopback" };
   // The dedicated header still WINS, because it is unambiguous.
   const dedicated = req.headers.get("x-opencodex-api-key")?.trim();
-  if (dedicated) return resolveDataPlaneAdmissionSecret(dedicated, config, "dedicated", { linkIngress: config.linkIngress?.allowedKeyIds });
+  if (dedicated) return resolveDataPlaneAdmissionSecret(dedicated, config, "dedicated", linkAdmissionOptions(config));
   // #1686: a bearer may also be one of OUR admission secrets. Rejecting it outright meant a
   // Codex client configured with `env_key` could not reach Direct at all. Admitting it is only
   // safe because the upstream credential is then SUBSTITUTED rather than forwarded -- see
   // materializeCodexUpstreamAuth. A bearer that is NOT our secret stays unadmitted here and
   // remains Codex Direct passthrough, so the two bearer domains still never mix.
   const bearer = authorizationCredential(req.headers);
-  if (bearer) return resolveDataPlaneAdmissionSecret(bearer, config, "bearer", { linkIngress: config.linkIngress?.allowedKeyIds });
+  if (bearer) return resolveDataPlaneAdmissionSecret(bearer, config, "bearer", linkAdmissionOptions(config));
   // `x-api-key` is deliberately NOT accepted on this transport.
   return null;
 }
@@ -805,7 +828,7 @@ export function requireResponsesApiAuth(req: Request, config: RequestPolicyView)
 const FORBIDDEN_PROVIDER_RUNTIME_FIELDS = [
   "virtualModels", "codexAuthContext", "selectedForwardHeaders",
   "sidecarOutcomeRecorder", "_codexAccountOverride", "_codexAccountRequired",
-  "_apiKeyAttempt",
+  "_apiKeyAttempt", "supportsCodexDaybreakModelSelection",
 ] as const;
 
 function sameCanonicalProviderSeed(actual: Record<string, unknown>, expected: OcxProviderConfig): boolean {
@@ -877,6 +900,9 @@ export function providerManagementConfigError(
     return "provider must be a plain object";
   }
   const raw = provider as Record<string, unknown>;
+  if (Object.hasOwn(raw, "codexDaybreakModel") && (name !== "openai" || !isConcreteCodexDaybreakModelId(raw.codexDaybreakModel))) {
+    return "codexDaybreakModel requires a concrete GPT model ID on the canonical openai provider";
+  }
   if (raw.accountAutoPause !== undefined && !accountAutoPausePolicySchema.safeParse(raw.accountAutoPause).success) {
     return "accountAutoPause must be an object with optional boolean enabled and integer consecutiveFailures (1-100)";
   }
@@ -931,9 +957,12 @@ export function providerManagementConfigError(
     delete canonicalCandidate.responsesSnapshotRepair;
     // Explicit history-loss opt-in changes request content, never auth or transport identity.
     delete canonicalCandidate.projectResponsesLiteHostedSearchHistory;
+    // Validated operator transport overlay, independent of the canonical auth/endpoint seed.
+    delete canonicalCandidate.upstreamWebsocketCooldown;
     // modelCosts is a user-owned display overlay, not part of the canonical
     // forward seed; it is validated separately below (providerModelCostsConfigError).
     delete canonicalCandidate.modelCosts;
+    delete canonicalCandidate.priceMultiplier;
     // requestPacing is a user-owned transport overlay, not part of the canonical seed.
     delete canonicalCandidate.requestPacing;
     // retryOnReset is the same kind of overlay: it tunes how this provider's own Responses
@@ -941,6 +970,7 @@ export function providerManagementConfigError(
     // (retryOnResetPolicyConfigError).
     delete canonicalCandidate.retryOnReset;
     delete canonicalCandidate.transientRetryOn5xx;
+    delete canonicalCandidate.codexDaybreakModel;
     // Validated account eligibility policy is independent of the canonical transport.
     delete canonicalCandidate.accountAutoPause;
     // Context windows are the same kind of user-owned overlay as requestPacing: the operator
@@ -1043,6 +1073,8 @@ export function providerManagementConfigError(
     // it before it reaches the management API response (same rule as retryOn429 above).
     return `provider ${JSON.stringify(redactSecretString(name))} ${modelCostsError}`;
   }
+  const priceMultiplierError = priceMultiplierConfigError(raw.priceMultiplier);
+  if (priceMultiplierError) return `provider ${JSON.stringify(redactSecretString(name))} ${priceMultiplierError}`;
   const apiKeyTransportError = apiKeyTransportConfigError(typed);
   if (apiKeyTransportError) return `provider ${name} ${apiKeyTransportError}`;
   const projectContextError = projectContextConfigError(typed);
@@ -1085,6 +1117,9 @@ export function providerManagementConfigError(
   if (raw.projectResponsesLiteHostedSearchHistory !== undefined && typeof raw.projectResponsesLiteHostedSearchHistory !== "boolean") {
     return `provider ${name} projectResponsesLiteHostedSearchHistory must be a boolean`;
   }
+  if (raw.upstreamWebsocketCooldown !== undefined && typeof raw.upstreamWebsocketCooldown !== "boolean") {
+    return `provider ${name} upstreamWebsocketCooldown must be a boolean`;
+  }
   if (raw.responsesSnapshotRepair !== undefined && typeof raw.responsesSnapshotRepair !== "boolean") {
     return `provider ${name} responsesSnapshotRepair must be a boolean`;
   }
@@ -1109,6 +1144,8 @@ export function providerManagementConfigError(
   if (jsonSchemaOptOutError) return `provider ${name} ${jsonSchemaOptOutError}`;
   const retainModelsError = nonBlankStringArrayConfigError(raw.retainModels, "retainModels");
   if (retainModelsError) return `provider ${name} ${retainModelsError}`;
+  const embeddingModelsError = nonBlankStringArrayConfigError(raw.embeddingModels, "embeddingModels");
+  if (embeddingModelsError) return `provider ${name} ${embeddingModelsError}`;
   const modelDiscoveryError = providerModelDiscoveryConfigError(raw.modelDiscovery);
   if (modelDiscoveryError) return `provider ${JSON.stringify(redactSecretString(name))} ${modelDiscoveryError}`;
   const toolReasoningOptOutError = nonBlankStringArrayConfigError(
@@ -1226,11 +1263,13 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   projectResponsesLiteHostedSearchHistory: "editor",
   dropResponsesReasoningItems: "editor",
   modelReasoningEffortsAuthoritative: "editor",
+  userReasoningEffortModels: "editor",
   decodesNativeCompactionBlobs: "editor",
   supportsNativeCompactionTrigger: "editor",
   supportsNativeCompactEndpoint: "editor",
   allowEncryptedV2AgentTasks: "editor",
   allowPrivateNetwork: "editor",
+  videoApi: "editor",
   // A proxy URL routinely embeds `user:password@`, so it never reaches the dashboard DTO and
   // the editor may not write it. `ocx config set` and the config file remain the way to set
   // it, which is the same boundary `apiKey` sits behind and for the same reason.
@@ -1240,10 +1279,12 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   noProxy: "editor",
   upstreamHttpVersion: "editor",
   upstreamWebsocket: "editor",
+  upstreamWebsocketCooldown: "editor",
   directGeminiWireRenames: "editor",
   googleToolSchemaPolicy: "editor",
   disabled: "editor",
   codexAccountMode: "editor",
+  codexDaybreakModel: "editor",
   apiKey: "redacted",
   apiKeyTransport: "editor",
   apiKeyPool: "redacted",
@@ -1259,6 +1300,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   selectedModels: "editor",
   initialModelSelection: "runtime",
   retainModels: "editor",
+  embeddingModels: "editor",
   newModelPolicy: "editor",
   modelPreset: "editor",
   contextWindow: "editor",
@@ -1268,12 +1310,14 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   modelInputModalities: "editor",
   inputModalities: "editor",
   modelCapabilities: "editor",
+  modelCapabilityProbes: "editor",
   modelMaxInputTokens: "runtime",
   modelAutoCompactTokenLimits: "editor",
   defaultMaxOutputTokens: "editor",
   minMaxOutputTokens: "editor",
   modelMaxOutputTokens: "editor",
   modelCosts: "editor",
+  priceMultiplier: "editor",
   creditPriceUsd: "editor",
   headers: "redacted",
   forwardClientHeaders: "editor",
@@ -1332,6 +1376,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   openaiChatEofTolerance: "editor",
   foldDeveloperRoleToSystem: "editor",
   singleLeadingSystemMessage: "editor",
+  omitImageDetail: "editor",
   promptCacheKey: "editor",
   cacheAffinity: "editor",
   chatServiceTier: "editor",
@@ -1353,6 +1398,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   escapeBuiltinToolNames: "editor",
   anthropicEofTolerance: "editor",
   anthropicImageContextRecovery: "editor",
+  anthropicStableImageHistory: "editor",
   forwardAdvisorTool: "editor",
   perMessageEffort: "editor",
   noVisionModels: "editor",
@@ -1491,6 +1537,9 @@ export function parseProviderEditorConfigDTO(value: unknown): ProviderEditorConf
 /** Public dashboard DTO for config.json: provider entries with secrets stripped and documented fields exposed (including `modelCosts`). */
 export function safeConfigDTO(config: OcxConfig): unknown {
   const editor = providerEditorConfigDTO(config);
+  // A Remote Link Child reads this DTO passively (#9865): it never proves a Home credential, and
+  // the web-search bridge URL loses userinfo and query like every other provider URL.
+  const passive = isPassiveRead();
   const providers: Record<string, Record<string, unknown>> = {};
   for (const [name, provider] of Object.entries(config.providers)) {
     const dto: Record<string, unknown> = {
@@ -1500,6 +1549,9 @@ export function safeConfigDTO(config: OcxConfig): unknown {
       ...(provider.authMode === "oauth" ? { knownSubscriptionOAuth: oauthSubscriptionMaker({ ...provider, name }) !== undefined } : {}),
       ...(provider.authMode === "forward" ? { canonicalOpenAiForward: isCanonicalOpenAiForwardProvider(provider) } : {}),
     };
+    if (passive && isPlainDataRecord(dto.webSearchBridge) && typeof dto.webSearchBridge.endpoint === "string") {
+      dto.webSearchBridge = { ...dto.webSearchBridge, endpoint: publicProviderBaseUrl(dto.webSearchBridge.endpoint) };
+    }
     const registry = getProviderRegistryEntry(name);
     const vertex = (provider.adapter === "google" && effectiveGoogleMode(name, provider) === "vertex")
       || (registry?.adapter === "google" && (provider.googleMode ?? registry.googleMode) === "vertex"
@@ -1507,7 +1559,7 @@ export function safeConfigDTO(config: OcxConfig): unknown {
     if (vertex) {
       const key = provider.apiKey;
       dto.vertexCredentialKind = vertexConfiguredCredentialKind(key);
-      if (dto.vertexCredentialKind === "ambient" || dto.vertexCredentialKind === "marker") {
+      if (!passive && (dto.vertexCredentialKind === "ambient" || dto.vertexCredentialKind === "marker")) {
         // Proof is reported only for the credential inference selects: an ambient row with
         // GOOGLE_CLOUD_API_KEY set sends that key, so an ADC token says nothing about it.
         try {

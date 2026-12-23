@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { useT, type TKey } from "../../i18n/shared";
+import { useI18n, useT, type Locale, type TFn, type TKey } from "../../i18n/shared";
+import { QUOTA_WARN_THRESHOLD, quotaBarTone } from "../QuotaBars";
 import {
   buildQuotaTable, formatCountdown,
   type AccountFlag, type PoolCell, type PoolKey, type QuotaTableAccount, type QuotaTableRow,
@@ -8,8 +9,39 @@ import "./account-quota-table.css";
 
 const FLAG_TONE: Record<AccountFlag, "ok" | "warn" | "muted" | "danger"> = {
   banned: "danger", verify: "warn", ok: "ok", slow: "warn", stale: "muted", warning: "warn", probeFailed: "warn",
-  rateLimited: "warn", quotaLimited: "warn", reauth: "warn", paused: "muted",
+  rateLimited: "warn", quotaLimited: "warn", quotaExhausted: "danger", quotaFull: "warn", reauth: "warn", paused: "muted",
 };
+
+function formatQuotaWindowResetClock(resetAt: number, locale: Locale, now: number): string {
+  try {
+    const date = new Date(resetAt);
+    const current = new Date(now);
+    const today = date.getFullYear() === current.getFullYear()
+      && date.getMonth() === current.getMonth()
+      && date.getDate() === current.getDate();
+    return new Intl.DateTimeFormat(locale, {
+      ...(!today ? { month: "short", day: "numeric" } as const : {}),
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(date);
+  } catch {
+    return new Date(resetAt).toTimeString().slice(0, 5);
+  }
+}
+
+function formatQuotaFlagTitle(row: QuotaTableRow, t: TFn, locale: Locale, now: number): string | undefined {
+  if ((row.flag !== "quotaExhausted" && row.flag !== "quotaFull") || !row.quotaFlagWindow) return undefined;
+  const { period, resetAt } = row.quotaFlagWindow;
+  const windowName = t(period === "short" ? "hardLockBanner.short" : period === "weekly" ? "hardLockBanner.weekly" : "hardLockBanner.monthly");
+  if (resetAt !== undefined && resetAt > now) {
+    return t("quotaSummary.windowFullReset", {
+      window: windowName,
+      reset: t("hardLockBanner.reset", { time: formatQuotaWindowResetClock(resetAt, locale, now) }),
+    });
+  }
+  return t("quotaSummary.windowFull", { window: windowName });
+}
 
 function useMinuteClock(): number {
   const [now, setNow] = useState(() => Date.now());
@@ -22,14 +54,17 @@ function useMinuteClock(): number {
 
 function PoolBar({ label, cell, now }: { label: string; cell: PoolCell; now: number }) {
   const t = useT();
-  const remaining = Math.round(cell.remaining);
-  const tone = remaining <= 20 ? "bar-warn" : "bar-green";
+  // Consumed share, matching QuotaBars and the Codex account cards: the bar fills as the
+  // allowance is spent, so a fresh account reads 0% and an exhausted one reads 100%.
+  // The tone comes from the shared helpers so this cell cannot drift from the other surfaces.
+  const used = Math.round(cell.used);
+  const tone = quotaBarTone(used, QUOTA_WARN_THRESHOLD);
   const countdown = cell.resetAt === undefined ? null : formatCountdown(cell.resetAt, now);
   return (
     <div className="aqt-bar" title={cell.resetAt === undefined ? undefined : new Date(cell.resetAt).toLocaleString()}>
       <span className="aqt-bar-label">{label}</span>
-      <div className="bar"><div className={`bar-fill ${tone}`} style={{ "--bar-scale": remaining / 100 } as CSSProperties} /></div>
-      <span className="aqt-bar-value">{t("acctTable.left", { percent: remaining })}</span>
+      <div className="bar"><div className={`bar-fill ${tone}`} style={{ "--bar-scale": used / 100 } as CSSProperties} /></div>
+      <span className="aqt-bar-value">{t("quota.usedPercent", { pct: used })}</span>
       <span className="aqt-bar-reset">{countdown ? t("acctTable.resetsIn", { time: countdown }) : ""}</span>
     </div>
   );
@@ -68,12 +103,13 @@ function hasContent(node: ReactNode): boolean {
 
 /**
  * The one account list of a multi-account provider: plan, each quota pool's 5-hour and weekly
- * remaining with a reset countdown, a status flag and, when the caller passes them, the row's
- * controls and a detail line. Below a container width the rows stack instead of scrolling, so
+ * consumed share with a reset countdown, a status flag and, when the caller passes them, the
+ * row's controls and a detail line. Every other quota surface in the dashboard reports consumed
+ * share, so this table does too. Below a container width the rows stack instead of scrolling, so
  * the controls never leave the screen.
  */
 export function AccountQuotaTable({ accounts, strategy, renderRowContent }: AccountQuotaTableProps) {
-  const t = useT();
+  const { t, locale } = useI18n();
   const now = useMinuteClock();
   const table = buildQuotaTable(accounts, now, strategy);
   if (table.rows.length === 0) return null;
@@ -111,7 +147,7 @@ export function AccountQuotaTable({ accounts, strategy, renderRowContent }: Acco
                 <tr className="aqt-row">
                   <th scope="row" className="aqt-account">
                     {content ? content.account : <>
-                      <span className={`pwi-auth-dot ${row.account.active && !row.account.paused ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
+                      <span className={`pwi-auth-dot ${row.flag === "quotaExhausted" || row.flag === "quotaFull" || row.flag === "quotaLimited" || row.flag === "rateLimited" ? "pwi-auth-dot--warn" : row.account.active && !row.account.paused ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
                       {row.account.label}
                     </>}
                   </th>
@@ -127,7 +163,11 @@ export function AccountQuotaTable({ accounts, strategy, renderRowContent }: Acco
                     : table.pools.map(pool => {
                       const cell = row.cells[pool.key];
                       return (
-                        <td key={pool.key} className="aqt-pool" data-label={poolLabel(pool.key)}>
+                        <td key={pool.key} className="aqt-pool">
+                          {/* The card layout hides the table header, so each pool names itself on its
+                              own line above its 5-hour and weekly bars, as v2.100.5 stacked them. The
+                              header still names the column for assistive technology. */}
+                          <span className="aqt-pool-label" aria-hidden="true">{poolLabel(pool.key)}</span>
                           {cell ? <>
                             {cell.fiveHour && <PoolBar label={t("acctTable.fiveHour")} cell={cell.fiveHour} now={now} />}
                             {cell.weekly && <PoolBar label={t("acctTable.weekly")} cell={cell.weekly} now={now} />}
@@ -136,7 +176,7 @@ export function AccountQuotaTable({ accounts, strategy, renderRowContent }: Acco
                         </td>
                       );
                     }))}
-                  <td className="aqt-status"><span className={`aqt-flag aqt-flag--${FLAG_TONE[row.flag]}`}>{flagText(row)}</span></td>
+                  <td className="aqt-status"><span className={`aqt-flag aqt-flag--${FLAG_TONE[row.flag]}`} title={formatQuotaFlagTitle(row, t, locale, now)}>{flagText(row)}</span></td>
                   {content && <td className="aqt-actions-cell"><div className="aqt-actions">{content.actions}</div></td>}
                 </tr>
                 {withDetails && (

@@ -14,6 +14,9 @@ komutu, kayıtlı konuşmalar için isteğe bağlı MCP araçları sunar ve kıs
 stdio app-server başlatır. Kayıtlı konuşmaların canlı olduğu doğrulanmaz; `queued`
 yanıtı işlenmiş veya yanıtlanmış anlamına gelmez. Kurulum ve sınırlar için
 [İngilizce MCP başvurusuna](/reference/cli/messaging/#mcp-queue-host) bakın.
+Claude Code CLI ve Claude Desktop'ın Code sekmesi için
+[istemci kurulumu ve yanıtı doğrulama](/reference/cli/messaging/#send-from-claude-code-and-check-the-reply)
+adımlarına bakın. Projedeki `.mcp.json` dosyası Code oturumlarına uygulanır.
 
 `--allow-reply-read` seçeneği ayrıca `codex_read_reply` ve süre sınırlı
 `codex_wait_reply` araçlarını açar ve kayıtlı
@@ -27,6 +30,10 @@ okumaları son tarihten önce tamamlandıysa başarılı sayılır; sonradan bit
 yardımcı kapatma bunu geçersiz kılmaz, son tarihten sonra tamamlanan okumalar ise
 kullanılmaz. Mesaj gönderme ve yanıt bekleme ayrı çağrılardır.
 [Ayrıntılar ve sınırlar](/reference/cli/messaging/#opt-in-stored-turn-replies).
+
+Yerel Claude Code oturumlarını listelemek için
+[`ocx message claude-sessions`](/reference/cli/messaging/#list-local-claude-code-sessions)
+komutunu kullanın. Liste, bir oturumun mesaj alabileceğini doğrulamaz.
 
 ## Keşfetme ve gönderme
 

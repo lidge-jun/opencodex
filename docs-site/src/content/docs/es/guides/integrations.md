@@ -31,6 +31,9 @@ La página **Conectar** escribe el bloque de proveedor de opencodex en el archiv
 | Command Code | `~/.commandcode/providers.json` (en Windows con el home predeterminado: use `HOME ?? USERPROFILE` solo si no está en blanco y es una ruta absoluta de Windows; de lo contrario, `homedir()`; un home proporcionado por separado se respeta; añada `.commandcode\providers.json`) | JSON | el siguiente lanzamiento de Command Code | ninguno: bucle de retorno sin clave (`apiKey: false`); la aplicación de escritorio necesita su propio inicio de sesión y opencodex nunca escribe `auth.json` |
 | Factory Droid | `~/.factory/settings.json` ( `%USERPROFILE%\.factory\settings.json` en Windows) | JSON | inmediatamente a través de la observación de archivos | ninguno: bucle local sin clave |
 | T3 Code | `$T3CODE_HOME/userdata/settings.json` (por defecto `~/.t3/userdata/settings.json`) | JSON | inmediatamente — T3 Code observa el archivo | marcador loopback no secreto |
+| GitHub Copilot Desktop App | `~/.copilot/data.db` | SQLite | vuelve a abrir la aplicación si el selector no se ha actualizado | ninguna — loopback sin clave |
+
+Consulta la [guía de configuración de GitHub Copilot Desktop App](/es/guides/github-copilot-app/) para conocer los requisitos de la base de datos y la protección de sesiones.
 
 Desde la CLI, `ocx integration client enable|disable --client <id>` cambia solo esta máquina, igual que el interruptor del panel. En un Home de Remote Link que usa la intención de ruta, el cambio se registra como decisión propia del Home, de modo que `ocx sync` la conserva y los Children enlazados mantienen sus valores predeterminados. Para cambiar lo que heredan los Children, usa `ocx route to <client> on|off`. En un Child de Remote Link, un interruptor simple se rechaza e imprime el comando del Home para ese dispositivo; usa allí `ocx route to <client> off --local` para excluir ese Child. Consulta [Remote Link](/es/guides/remote-link/#route-clients-per-device).
 
@@ -234,7 +237,7 @@ Cada escritura exitosa toma una instantánea de su archivo *primero*, por lo que
 - Se mantienen 10 copias de seguridad por cliente. Más allá de eso, los archivos de instantáneas más antiguos se eliminan y sus filas de historia leen **La copia de seguridad expiró**.
 
 Desactivar elimina únicamente las entradas que opencodex registró como propias. Si el archivo se ha modificado después, el resultado depende de si esas entradas siguen intactas y del formato del archivo. En las configuraciones JSON estricto (OpenCode y Pi), una edición **junto a** nuestro bloque, como añadir un servidor MCP o un proveedor propio, se muestra como **Actualización necesaria**: al actualizar, se conservan esas entradas, aunque puede normalizarse el formato. La excepción son los valores que JSON no puede reescribir con exactitud: un número no finito como `1e999`, uno que se redondearía al reescribirlo (un entero muy grande o un número tan pequeño que se convertiría en cero), `-0`, una clave repetida en un objeto o un anidamiento de más de 1000 niveles. En esos casos, el interruptor se bloquea para evitar cambios o pérdidas silenciosas.
-**OMP, DSH y Hermes** también conservan las ediciones ajenas al bloque: sus escritores modifican únicamente los rangos de proveedor que administran, byte a byte, sin reescribir el resto del archivo. En los demás formatos que admiten comentarios (OpenClaw, Kimi Code, gjc, MiniMax Code y Raycast: JSON5 o TOML reescritos como documentos completos, o YAML genérico sin preservación del original), o si se han editado las propias entradas administradas, el interruptor se bloquea y la desactivación se rechaza. El bloque administrado permanece en el archivo; opencodex no intenta adivinar qué cambios pertenecen al usuario.
+**OMP, DSH, Hermes y Kimi Code** también conservan las ediciones ajenas al bloque: sus escritores modifican únicamente los rangos de proveedor que administran, byte a byte, sin reescribir el resto del archivo. En los demás formatos que admiten comentarios (OpenClaw, gjc, MiniMax Code y Raycast: JSON5 reescrito como documento completo, o YAML genérico sin preservación del original), o si se han editado las propias entradas administradas, el interruptor se bloquea y la desactivación se rechaza. El bloque administrado permanece en el archivo; opencodex no intenta adivinar qué cambios pertenecen al usuario.
 
 Esa cerradura ya no es un callejón sin salida. Un cliente en conflicto muestra **Sustituir** al lado de su interruptor, tanto en la tarjeta de visión general como en la propia página del cliente. Reemplaza lo que contiene nuestra configuración con el bloque opencodex que escribiría, y pregunta primero: el diálogo nombra el archivo, dice lo que se pierde y señala la instantánea que permite deshacer el reemplazo. El switch en sí permanece bloqueado, porque el switch no puede saber qué ediciones pretende mantener, solo usted puede decirlo. Nada más está relajado: un archivo que no podemos analizar, o uno cuya estructura no podemos razonar, todavía se niega.
 
@@ -249,6 +252,16 @@ Utilice una versión de Hermes compatible con [Opciones de solicitud por proveed
 Para una integración administrada existente, abra **Conectar → Hermes**, revise **Aplicar** y confirme la actualización. Hasta entonces, muestra **Actualización necesaria** y la actualización implícita del catálogo lo deja sin cambios, incluida su lista de modelos. Leer la página no actualiza la configuración. Después de aplicar, la actualización normal del catálogo se reanuda y conserva la configuración; **Sustituir** también lo incluye.
 
 Si ya agregó exactamente `session_affinity_header: session-id` dentro del bloque administrado, Apply puede adoptarlo cuando todas las demás configuraciones administradas aún coincidan con el registro de propiedad. Esta es la estrecha excepción a la regla de conflicto anterior: otras ediciones, un nombre de encabezado diferente o un bloque sin un registro de propiedad coincidente aún requieren resolución de conflictos. La configuración y los comentarios YAML no relacionados permanecen intactos, y el flujo de trabajo de instantánea y restauración existente se aplica a la actualización.
+
+<a id="hermes-usage-attribution"></a>
+
+## Atribución del uso de Hermes
+
+El proveedor de Hermes exportado envía `extra_headers.originator: hermes` a OpenCodex.
+Si ya tienes una integración con el perfil predeterminado, revisa y aplica la actualización
+en **Conectar → Hermes**. Si usas un perfil con nombre, aplica el cambio en la página de ese perfil.
+Las solicitudes identificadas como **Hermes Agent** aparecen en el filtro y el desglose por aplicación
+de **Uso**, así como en los registros de solicitudes.
 
 <a id="hermes-profiles"></a>
 
@@ -301,7 +314,13 @@ Si una ruta administrada generada no puede representarse de forma segura, ese cl
 
 Realice una copia de seguridad de la configuración del cliente usted mismo, luego elimine las entradas innecesarias o reduzca la lista de modelos exportados antes de volver a intentar. **Sustituir** no pasa el límite. Si la configuración debe permanecer más grande, adminístrela manualmente en lugar de usar el interruptor Conectar.
 
-**El formato generalmente no se conserva.** La aplicación analiza una configuración y la vuelve a escribir, por lo que JSON, JSON5 y TOML pueden reformatearse y los comentarios en JSON5 o TOML se pierden. OMP, DSH y Hermes son las excepciones: OMP y Hermes parche sólo `providers.opencodex`. DSH corrige solo `[id=llm-pi-ai].config.providers.opencodex` en el parche de perfil de escritorio, o `llm-pi-ai.providers.opencodex` en `settings.yaml` cuando no hay perfil de escritorio. Sus redactores de YAML conservan comentarios de proveedores no relacionados y formatean byte por byte. Si ese rango de fuente exacto no se puede identificar de manera segura, la operación se niega. Para otros clientes, utilice Restaurar cuando necesite los bytes de archivo anteriores: la instantánea es una copia literal.
+Para GitHub Copilot Desktop App, el límite de 4 MiB se aplica a las filas serializadas del proveedor y los modelos gestionados, no al tamaño de `data.db`. No reduzcas la base de datos para cumplir este límite.
+
+**El formato generalmente no se conserva.** La aplicación analiza una configuración y la vuelve a escribir, por lo que JSON y JSON5 pueden reformatearse y los comentarios en JSON5 se pierden. OMP, DSH, Hermes y Kimi Code son las excepciones: OMP y Hermes parche sólo `providers.opencodex`. DSH corrige solo `[id=llm-pi-ai].config.providers.opencodex` en el parche de perfil de escritorio, o `llm-pi-ai.providers.opencodex` en `settings.yaml` cuando no hay perfil de escritorio. Sus redactores de YAML conservan comentarios de proveedores no relacionados y formatean byte por byte. Si ese rango de fuente exacto no se puede identificar de manera segura, la operación se niega. El escritor de Kimi Code reemplaza solo sus propias tablas `[providers.opencodex]` y `[models."opencodex/…"]` en `config.toml`, conserva los comentarios y las tablas `[[hooks]]`, y se niega si esas tablas están escritas de otra forma. Para otros clientes, utilice Restaurar cuando necesite los bytes de archivo anteriores: la instantánea es una copia literal.
+
+GitHub Copilot Desktop App es una excepción: Deshacer solo restaura las filas gestionadas del proveedor y los modelos. Para recuperar toda la base de datos, haz una copia de seguridad de SQLite por separado.
+
+Si actualizar o desactivar la integración eliminaría un comentario de una tabla administrada de Kimi, el archivo queda intacto. Esto incluye los comentarios que siguen a las comillas de cierre de una cadena multilínea. Mueve la nota fuera de la tabla administrada antes de volver a intentarlo.
 
 **Si un valor no puede ser reescrito fielmente, el interruptor se niega.** El viaje de ida y vuelta cubre los tipos de valor que estos formatos usan en la práctica, y donde no lo hace - un archivo TOML usando `inf` o `nan`, por ejemplo, que el analizador sintáctico disponible para nosotros no puede leer con precisión - aplicando paradas y lo dice en lugar de escribir un valor cambiado y llamarlo éxito. Verá el archivo con nombre y nada en el disco se habrá movido. La edición de ese archivo a mano todavía funciona; es solo nuestra reescritura automática la que disminuye.
 
@@ -542,28 +561,7 @@ La descarga `cline-config-bundle.json` contiene dos miembros nativos del documen
 
 ## GitHub Copilot App
 
-La aplicación de escritorio GitHub Copilot puede usar opencodex como proveedor de modelos compatible con OpenAI. Esta es una configuración manual del cliente sin interruptor en **Conectar**, y es independiente del proveedor de `github-copilot` aguas arriba, que utiliza una suscripción Copilot como backend para opencodex.
-
-1. Inicie opencodex y confirme que responde:
-
-   ```bash
-   curl http://127.0.0.1:10100/healthz
-   curl http://127.0.0.1:10100/v1/models
-   ```
-
-2. En la aplicación Copilot, abre **Configuración → Proveedores de modelos → Añadir proveedor** e ingresa:
-
-   | Campo | Valor |
-   |---|---|
-   | Nombre | cualquier etiqueta, por ejemplo `OpenCodex` |
-   | URL base | `http://127.0.0.1:10100/v1` (ajustar el puerto a su enlace) |
-   | Clave API | Dejar en blanco en loopback |
-
-3. Sincronice modelos desde el punto final, o agregue uno por su id `provider/model`, y selecciónelo.
-
-La aplicación utiliza `GET /v1/models` para el descubrimiento y `POST /v1/chat/completions` para los giros. Esos turnos pasan por el modelo de enrutamiento normal de opencodex, por lo que las credenciales del proveedor, las cuentas OAuth y los combos se aplican como lo hacen para cualquier otro cliente. Los campos de solicitud aceptados se enumeran en el [Referencia de formatos proxy](/es/reference/proxy-formats/).
-
-Si la aplicación informa que no hay modelos, compruebe que la URL base termina en `/v1` en lugar de `/v1/chat/completions` y que `/v1/models` devuelve una matriz `data` no vacía. Cuando opencodex escucha en una dirección que no es de bucle, ponga una clave de admisión de datos (el token descrito en [acceso remoto](/es/reference/configuration/server/#remote-access), o una clave `ocx_…` generada en el panel de control) en el campo de clave API de la aplicación. La aplicación lo envía como `Authorization: Bearer`, que `/v1/chat/completions` acepta como admisión proxy y nunca reenvía aguas arriba; ver el [matriz de autenticación](/es/reference/proxy-formats/#authentication-matrix).
+Usa el interruptor del panel o `ocx integration client enable --client github-copilot-app` para configurar la aplicación de escritorio con la API Responses local de OpenCodex. Consulta la [guía de GitHub Copilot Desktop App](/es/guides/github-copilot-app/) para configurar la integración, actualizar el catálogo y saber cómo se protegen los vínculos con las sesiones. Esta integración es independiente del proveedor `github-copilot`, que usa una suscripción de Copilot como backend de OpenCodex.
 
 <a id="omo-codex--lazycodex-role-models"></a>
 
@@ -746,13 +744,30 @@ La app de escritorio Antigravity de Google (2.15 y posteriores) y la CLI `agy` (
 funcionar a través del gateway de OpenCodex. Conéctalas desde el panel o desde una terminal:
 
 ```bash
-ocx connect antigravity --model <id>   # desktop app: ~/.antigravity/settings.json
+ocx connect antigravity --model <id>   # configure both desktop app settings files
 ocx connect agy                        # agy CLI: a marked shell function in your profiles
 ocx connect antigravity status         # or: ocx connect agy status
 ocx disconnect antigravity             # or: ocx disconnect agy
 ```
 
 Usa `--model` solo con `ocx connect antigravity` para fijar el modelo predeterminado de la app de escritorio.
+
+Antigravity 2.15–2.29 lee únicamente `~/.antigravity/settings.json`. La versión 2.30 y las posteriores
+leen únicamente `~/.gemini/config/config.json`. Las actualizaciones de la app dejan la configuración
+del gateway en su ruta existente. OpenCodex escribe ambos archivos para instalaciones nuevas,
+actualizaciones y cambios a versiones anteriores sin detectar la versión de la app. Comprueba ambos
+archivos antes de escribir en cualquiera de ellos.
+
+El estado muestra primero `~/.gemini/config/config.json` y después `~/.antigravity/settings.json`.
+Indica `connected` solo cuando ambos coinciden con el gateway de OpenCodex. Una configuración
+incompleta se indica como `drifted`.
+
+OpenCodex acepta los registros de restauración antiguos de Antigravity de un solo archivo. Al
+reconectar, conserva los datos originales de restauración del archivo heredado y añade un registro
+para el archivo moderno.
+La desconexión comprueba y restaura únicamente los archivos registrados, cada uno de forma independiente.
+Los fallos parciales de escritura o restauración conservan los datos de recuperación necesarios para
+volver a intentarlo.
 
 Conectar registra lo que reemplazó. Desconectar restaura los bytes originales cuando el archivo no ha
 cambiado y, en caso contrario, revierte solo las entradas propias de OpenCodex y conserva tus otras
@@ -764,8 +779,10 @@ Recupera de una copia el bloque completo de `agy`, incluidas las dos líneas de 
 entre ellas, y vuelve a intentar la desconexión o la desinstalación. OpenCodex elimina el bloque entero
 y conserva los cambios que quedan fuera. También puedes restaurar el perfil original guardado, lo que
 reemplaza las ediciones posteriores. Un enlace simbólico de un perfil de `agy` debe apuntar a otro perfil compatible
-de la misma familia de shells dentro de tu directorio personal. El archivo de configuración de
-Antigravity debe resolverse a la ruta exacta `~/.antigravity/settings.json`. Reinicia Antigravity, o
+de la misma familia de shells dentro de tu directorio personal. Cada archivo de configuración de
+Antigravity debe resolverse a su propia ruta exacta dentro de tu directorio personal canónico. Los
+directorios superiores deben resolverse a `.gemini/config` para el archivo moderno y a `.antigravity`
+para el archivo heredado. Reinicia Antigravity, o
 abre una terminal nueva para `agy`, para aplicar un cambio. Al desconectar, `agy` omite los perfiles
 sin registro de restauración si no se pueden resolver o leer.
 `ocx uninstall` desconecta los clientes con registros de restauración guardados antes de eliminar la
@@ -780,7 +797,7 @@ del proceso de OpenCodex. Si la variable se fija únicamente en el proceso de An
 no la detecta. En Windows `agy` no está probado, porque Google lo publica solo para macOS y Linux.
 
 Para conservar el JSON de Gemini, inicia sesión con `ocx login google-antigravity` y configura
-`protocols.rollout.geminiNativeAntigravity` como `true` en el JSON de OpenCodex. Esta opción se
+`protocols.rollout.geminiNativeAntigravity` como `true` en el JSON de OpenCodex. También puedes activar la transmisión nativa de Gemini en la pestaña **Cuentas** de Google Antigravity. Esta opción se
 aplica a las solicitudes de generación Gemini de `/v1beta` que se enrutan al proveedor OAuth
 canónico `google-antigravity`. Las demás rutas usan el puente de Chat.
 Consulta [Gemini nativo con Antigravity](/es/reference/proxy-formats/#native-gemini-with-antigravity).

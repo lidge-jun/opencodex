@@ -104,4 +104,12 @@ describe("mergeRepeatedResponsesToolOutputs", () => {
       expect(mergeRepeatedResponsesToolOutputs(body)).toBe(body);
     }
   });
+
+  test("duplicate local shell outputs stay separate JSON strings", () => {
+    const call = { type: "local_shell_call", call_id: "call_sh", action: { type: "exec", command: ["pwd"] } };
+    const first = { type: "local_shell_call_output", call_id: "call_sh", output: "{\"a\":1}" };
+    const second = { type: "local_shell_call_output", call_id: "call_sh", output: "{\"b\":2}" };
+    const body = { input: [call, first, second] };
+    expect(mergeRepeatedResponsesToolOutputs(body)).toBe(body);
+  });
 });

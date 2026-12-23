@@ -121,8 +121,13 @@ describe("desktop exit ownership", () => {
     const prepare = exit.indexOf("pub async fn prepare_restart");
     expect(prepare).toBeGreaterThan(-1);
     const body = exit.slice(prepare, exit.indexOf("pub fn complete_restart", prepare));
-    expect(body).toContain("claim_drain(ExitReason::CoordinatedRestart)");
-    expect(body).toContain("drain_current(app).await");
+    // The update claims the same drain a quit does, except that it is refused rather than
+    // deferred behind a runtime being started or stopped (#9674).
+    expect(body).toContain("coordinator.claim_restart_drain()");
+    const claim = exit.slice(exit.indexOf("pub fn claim_restart_drain("));
+    expect(claim.slice(0, claim.indexOf("\n    }"))).toContain("self.claim_drain_with(ExitReason::CoordinatedRestart, false)");
+    expect(exit).toContain("self.claim_drain_with(fallback, true)");
+    expect(body).toContain("let drained = drain_current(app, true).await;");
     expect(body).toContain("coordinator.finish_drain(verdict)");
     // D4: the stop is the bundled CLI's, which owns the receipt-backed teardown this process
     // cannot perform on itself.
@@ -134,7 +139,7 @@ describe("desktop exit ownership", () => {
     const record = exit.slice(exit.indexOf("pub fn finish_drain("));
     const body = record.slice(0, record.indexOf("\n    }"));
     expect(body).toContain("DrainVerdict::Drained => ExitPhase::Drained");
-    expect(body).toContain("DrainVerdict::Failed => ExitPhase::DrainFailed");
+    expect(body).toContain("DrainVerdict::Failed(_) => ExitPhase::DrainFailed");
     expect(body).toContain("DrainVerdict::OwnershipUnknown => ExitPhase::OwnershipUnknown");
     const rule = exit.slice(exit.indexOf("pub fn decide("), exit.indexOf("struct Inner {"));
     expect(rule).toContain("ExitPhase::DrainFailed | ExitPhase::OwnershipUnknown => match reason");
@@ -156,10 +161,32 @@ describe("desktop exit ownership", () => {
     const stop = exit.slice(exit.indexOf("pub fn request_stop("));
     const body = stop.slice(0, stop.indexOf("\n}"));
     expect(body).toContain("coordinator.begin_stop()");
-    expect(body).toContain("drain_current(&app).await");
+    expect(body).toContain("let verdict = drain_current(&app, false).await;");
     // A quit that landed during the stop is handed back and run, not dropped.
     expect(body).toContain("coordinator.finish_stop()");
     expect(body).toContain("drain_now(&app, reason)");
+    const quit = exit.slice(exit.indexOf("async fn finish_and_exit_after("));
+    expect(quit.slice(0, quit.indexOf("\n}"))).toContain("let verdict = drain_current(app, false).await;");
+  });
+
+  test("only an update may accept a stop that left history cleanup unfinished", () => {
+    // Every mention in the shell, so a new caller has to be judged here: the tray's Stop, a quit,
+    // the update, and the definition. Only the update passes true (#9674).
+    const mentions = shellSources().flatMap((source) =>
+      [...code(repoPath(source)).matchAll(/\bdrain_current\b(?:\(([^)]*)\))?/g)].map(
+        (match) => `${source.slice(SRC.length + 1)}: ${match[1]}`,
+      ),
+    );
+    expect(mentions).toEqual([
+      "exit.rs: &app, false",
+      "exit.rs: app, false",
+      "exit.rs: app, true",
+      "exit.rs: app: &AppHandle, for_update: bool",
+    ]);
+    // The flag is what admits the allowance, and nothing else in the shell reaches it.
+    expect(code(EXIT)).toContain("|| (for_update && update_drain::settled(&result, &proxy, &watch, deadline).await)");
+    const settled = shellSources().flatMap((source) => code(repoPath(source)).match(/update_drain::settled\b/g) ?? []);
+    expect(settled).toHaveLength(1);
   });
 
   test("the reason and the drain are claimed in one step", () => {
@@ -262,7 +289,9 @@ describe("desktop exit ownership", () => {
 
   test("a drain never runs against a runtime this app did not start", () => {
     const exit = code(EXIT);
-    const drain = exit.slice(exit.indexOf("pub async fn drain_current("));
+    const start = exit.indexOf("\nasync fn drain_current(app: &AppHandle, for_update: bool)");
+    expect(start).toBeGreaterThan(-1);
+    const drain = exit.slice(start);
     const body = drain.slice(0, drain.indexOf("\nenum Ownership"));
     // Only a confirmed-ours runtime is stopped. A foreign one is left alone, and one that cannot
     // be identified stops nothing at all.

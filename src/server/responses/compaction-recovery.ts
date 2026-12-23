@@ -1,35 +1,65 @@
+import { markInternalRequestBody } from "../request-decompress";
 import { clientFacingModelText } from "../../lib/error-destination";
+import { isProxyError, ownedChatErrorPayload } from "../../lib/client-error-body";
 import type { AdapterEvent, OcxConfig } from "../../types";
 import { carryResponseToolOwnership } from "./response-tool-ownership";
 import { routeConcreteModel, type RouteResult } from "../../router";
+import { preservesPhysicalComboProvider, resolveComboId } from "../../combos/identifiers";
 import { copyPlainData } from "../../lib/plain-data";
 import { jsonUtf8Bytes } from "../../lib/json-byte-size";
 import type { TranslatorBudget } from "../../lib/translator-budget";
 import { readBoundedResponseBytes } from "../../lib/bounded-body";
 import { hasResponseMediaType } from "../../lib/http-response-semantics";
 import { isRequestExecutionBudget, type RequestExecutionBudget, type SingleUseDispatchPermit } from "../../lib/request-execution-budget";
-import { isNonReplayableResponse, isNonReplayableUpstreamCode, markResponseNonReplayable, TRANSIENT_RETRY_MAX_ATTEMPTS } from "../../lib/upstream-retry";
-import { isCyberPolicyCode, isTerminalRefusalCode } from "../../lib/errors";
+import {
+  applyTerminalRefusalClientHeaders, carryReplayRefusal, hasExplicitClientReplayVeto, isAutomaticReplayBlocked,
+  isNonReplayableUpstreamCode, markResponseNonReplayable, observedReplayRefusalCode, projectReplayRefusal,
+  REPLAY_REFUSAL_NO_RETRY_HEADER, REPLAY_REFUSAL_NO_RETRY_VALUE, replayRefusalVerdict, requireClientReplayVeto, TRANSIENT_RETRY_MAX_ATTEMPTS,
+} from "../../lib/upstream-retry";
+import { httpStatusFromTerminalError, isCyberPolicyCode, isTerminalRefusalCode } from "../../lib/errors";
 import { isCanonicalOpenAiForwardProvider, supportsNativeResponsesCompactEndpoint, supportsNativeResponsesCompactionTrigger } from "../../providers/openai-tiers";
 import { bridgeToResponsesSSE, formatErrorResponse } from "../../bridge";
 import { buildCompactV1Output, decodeCompactionSummary, encodeCompactionSummary, extractCompactUserMessages } from "../../responses/compaction";
-import { decodeRetainedCompaction, encodeRetainedCompaction } from "../../responses/retained-compaction";
-import { collectReasoningTexts } from "../../responses/reasoning-retention";
+import { bufferedCompactionFailure } from "../../responses/compaction-summary";
+import {
+  decodeRetainedCompaction, encodeRetainedCompaction, expandRetainedCompactionInput, isRetainedCompactionEnvelopeItem,
+} from "../../responses/retained-compaction";
+import { collectReasoningTexts, isLocallyRetainedReasoningItem } from "../../responses/reasoning-retention";
 import { finishRequestAttempt, usageFromResponsesPayload, type RequestLogContext } from "../request-log";
 import { restoreLocalFailureState, takeLocalFailureState } from "../request-log-failure-detail";
 import { linkRequestSessionLane } from "../request-log-conversation";
 import { isNativePassthroughSseResponse, markNativePassthroughSseResponse, isEagerRelaySseResponse, markEagerRelaySseResponse } from "../relay";
 import type { HandleResponsesOptions } from "./core-options";
 import { consumeComboFailure, createChildPassthroughCallbackGate } from "./core-combo-failure";
-import { preflightComboStreamResponse } from "./combo-stream-preflight";
+import { failedTerminalReplayVerdict, preflightComboStreamResponse } from "./combo-stream-preflight";
 import { conversationCarriesUploadedFiles } from "./account-change-state";
 import { selfContainedResponsesBody } from "./reset-replay";
-import { decideCompactionRecovery, readCompactionRecoveryConfig } from "./compaction-recovery-policy";
+import {
+  decideCompactionOverflowShrink, decideCompactionRecovery, readCompactionRecoveryConfig,
+  type CompactionRecoveryEvidence,
+} from "./compaction-recovery-policy";
+import {
+  compactionOverflowShrinkNotice, compactionOverflowShrinkRatio, shrinkCompactionInputForOverflow,
+  type CompactionOverflowShrink, type CompactionOverflowShrinkOptions,
+} from "../../responses/compaction-overflow-shrink";
+import { runWithPreTurnCompaction429Fallback } from "./compaction-preturn-fallback";
+import { sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
 
 type Options = HandleResponsesOptions & { translatorBudget: TranslatorBudget };
 type Dispatch = (req: Request, config: OcxConfig, log: RequestLogContext, options: Options) => Promise<Response>;
 const MAX_BYTES = 32 * 1024 * 1024;
 const RETAINED_USER_CHARS = 80_000;
+/**
+ * Same-origin reset replay admits client-owned shell, computer and patch pairs, but cross-provider
+ * compaction recovery parses the input through `parseRequest`, which cannot preserve these items
+ * (and translated routes refuse `computer_call_output`). Keep them out of `portableBody`.
+ */
+const NON_PORTABLE_CLIENT_TOOL_HISTORY_TYPES: ReadonlySet<string> = new Set([
+  "local_shell_call", "local_shell_call_output",
+  "shell_call", "shell_call_output",
+  "computer_call", "computer_call_output",
+  "apply_patch_call", "apply_patch_call_output",
+]);
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const token = (value: unknown): string | undefined => typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : undefined;
 
@@ -59,11 +89,16 @@ function settlePhysicalSends(log: RequestLogContext, budget: RequestExecutionBud
 
 function portableBody(body: Record<string, unknown>): boolean {
   if (!Array.isArray(body.input) || body.store === true || conversationCarriesUploadedFiles(body)) return false;
+  if (body.input.some(item => record(item) && typeof item.type === "string" && NON_PORTABLE_CLIENT_TOOL_HISTORY_TYPES.has(item.type))) return false;
   // Native ciphertext cannot be summarized by another provider. Never silently replace it with a note.
   if (body.input.some(item => record(item) && ["compaction", "compaction_summary", "context_compaction"].includes(String(item.type))
     && typeof item.encrypted_content === "string" && !item.encrypted_content.startsWith("ocx1:") && !decodeRetainedCompaction(item.encrypted_content))) return false;
+  // The replay check accepts these because a second send to the same origin only repeats the
+  // inference. Another provider is a different question: agent_message content can be backend
+  // ciphertext it cannot read (#9185).
+  if (body.input.some(item => record(item) && (item.type === "agent_message" || item.type === "configuration_update"))) return false;
   const input = body.input.filter(item => !record(item) || item.type !== "compaction_trigger");
-  return selfContainedResponsesBody({ ...body, store: false, input });
+  return selfContainedResponsesBody({ ...body, store: false, input }, { namelessClientTools: false });
 }
 
 function routed(route: RouteResult, kind: "compaction-v1" | "compaction-v2"): boolean {
@@ -72,6 +107,37 @@ function routed(route: RouteResult, kind: "compaction-v1" | "compaction-v2"): bo
     && !(kind === "compaction-v1"
       ? supportsNativeResponsesCompactEndpoint(route.providerName, route.provider)
       : supportsNativeResponsesCompactionTrigger(route.provider));
+}
+
+function resolvesToCombo(config: OcxConfig, selector: string): boolean {
+  return !preservesPhysicalComboProvider(config) && resolveComboId(config, selector) !== null;
+}
+
+/**
+ * How a shrink retry sizes its input beyond the shrink's own rules (reasoning never counts and
+ * leaves only with its round). Local reasoning retention withholds every reasoning item and
+ * retained frame on a routed v2 attempt, but only when some reasoning is readable
+ * (`prepareCompactionRetention` keeps the body unchanged otherwise), so those items must stay in
+ * place and do not count. Routed v1 removed them before its snapshot (compact.ts). An earlier
+ * retained compaction envelope reaches the provider as its summary plus its reasoning frames, so
+ * it counts at that size, without the frames retention withholds.
+ */
+export function compactionShrinkSizing(
+  config: OcxConfig, kind: "compaction-v1" | "compaction-v2", input: readonly unknown[],
+): CompactionOverflowShrinkOptions {
+  let withheld = false;
+  if (config.reasoningRetention?.enabled === true && kind !== "compaction-v1") {
+    try { withheld = collectReasoningTexts(expandRetainedCompactionInput(input)).length > 0; } catch { /* The first attempt refused a malformed envelope. */ }
+  }
+  const localOnly = (item: unknown) => withheld && isLocallyRetainedReasoningItem(item);
+  const sentChars = (item: unknown): number | undefined => {
+    if (!isRetainedCompactionEnvelopeItem(item)) return undefined;
+    try {
+      const parts = expandRetainedCompactionInput([item]) as unknown[];
+      return parts.reduce<number>((sum, part) => sum + (localOnly(part) ? 0 : JSON.stringify(part).length), 0);
+    } catch { return undefined; }
+  };
+  return { localOnly, sentChars };
 }
 
 /** One reader, bounded bytes, and an exact replacement body; never clone a live stream. */
@@ -83,7 +149,7 @@ async function bufferedJson(response: Response, signal: AbortSignal): Promise<{ 
   headers.delete("content-encoding");
   const replacement = new Response(bytes.bytes, { status: response.status, statusText: response.statusText, headers });
   carryResponseToolOwnership(response, replacement);
-  if (isNonReplayableResponse(response)) markResponseNonReplayable(replacement);
+  carryReplayRefusal(response, replacement);
   try {
     const json: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.bytes));
     return { response: replacement, ...(record(json) ? { json } : {}) };
@@ -97,9 +163,19 @@ async function bufferedJson(response: Response, signal: AbortSignal): Promise<{ 
 export async function runWithCompactionRecovery(
   req: Request, config: OcxConfig, logCtx: RequestLogContext, options: Options, dispatch: Dispatch,
 ): Promise<Response> {
-  const recovery = readCompactionRecoveryConfig(config.compactionRecovery);
+  return runWithPreTurnCompaction429Fallback(req, config, logCtx, options, runConfiguredCompactionRecovery(dispatch));
+}
+
+function runConfiguredCompactionRecovery(dispatch: Dispatch): Dispatch {
+  return async (req, config, logCtx, options) => {
+  const configured = readCompactionRecoveryConfig(config.compactionRecovery);
+  // A saved emergency selector that became a combo alias keeps the original failure; the
+  // same-route shrink below never leaves the conversation's route, so it may still run.
+  const recovery = configured && !resolvesToCombo(config, configured.model) ? configured : null;
+  const shrinkOnOverflow = config.compactionOverflowShrink === true;
   const kind = options.compactionRecoveryKind ?? "compaction-v2";
-  if (!recovery || options.compactionRecoveryAttempted || options.comboAttempt || (options.inboundWire && options.inboundWire !== "responses")) {
+  if ((!recovery && !shrinkOnOverflow) || options.compactionRecoveryAttempted || options.comboAttempt
+    || (options.inboundWire && options.inboundWire !== "responses")) {
     return dispatch(req, config, logCtx, options);
   }
   let snapshot: Record<string, unknown> | undefined;
@@ -157,11 +233,24 @@ export async function runWithCompactionRecovery(
   };
   try {
     let response = await dispatch(req, config, logCtx, firstOptions);
+    if (firstOptions.compactionRoutingOverride && !options.compactionRoutingOverride) {
+      options.compactionRoutingOverride = firstOptions.compactionRoutingOverride;
+    }
     const keep = (value: Response) => { gate.commit(); return value; };
-    if (!snapshot || !sourceRoute || signal.aborted || req.signal.aborted || isNonReplayableResponse(response)) return keep(response);
-    let target: RouteResult;
-    try { target = routeConcreteModel(config, recovery.model); } catch { return keep(response); }
-    if (!routed(target, kind) || identity(sourceRoute) === identity(target)) return keep(response);
+    if (!snapshot || !sourceRoute || signal.aborted || req.signal.aborted) return keep(response);
+    // A veto already stops recovery. A buffered HTTP success can still need a client-facing failure status.
+    if (isAutomaticReplayBlocked(response) && (!response.ok || !hasResponseMediaType(response.headers, "application/json"))) return keep(response);
+    let target: RouteResult | undefined;
+    if (recovery) {
+      try {
+        const resolved = routeConcreteModel(config, recovery.model);
+        if (!resolved.credentialDomainRewrite && routed(resolved, kind) && identity(sourceRoute) !== identity(resolved)) target = resolved;
+      } catch { /* An unroutable emergency selector leaves only the same-route shrink. */ }
+    }
+    if (!target && !shrinkOnOverflow) return keep(response);
+    const budget = options.sendBudget;
+    const settleSourceSends = () => budget && isRequestExecutionBudget(budget)
+      ? settlePhysicalSends(logCtx, budget, sendsBefore, spentBefore, sourceReportedSends) : 0;
     const originalModel = firstOptions.clientModelLabel ? clientFacingModelText(firstOptions.clientModelLabel)
       : firstOptions.compactionRoutingOverride?.sourceModel ?? String(snapshot.model);
     // Use the established protocol commit boundary. For runTurn streams the direct event
@@ -177,41 +266,81 @@ export async function runWithCompactionRecovery(
         return keep(response);
       }
     } else if (response.ok) {
+      const summaryFailure = bufferedCompactionFailure(response);
       const buffered = await bufferedJson(response, signal);
       response = buffered.response;
       const json = buffered.json;
       if (!json || json.status !== "failed" || (Array.isArray(json.output) && json.output.length > 0)) return keep(response);
-      // HTTP 200 can carry a failed terminal. The original structured error remains intact.
-      response = Response.json({ error: json.error, response: json }, { status: adapterError?.status ?? 502 });
+      const verdict = replayRefusalVerdict(json);
+      const code = verdict.refusalCode ?? observedReplayRefusalCode(response);
+      const failed = code
+        ? projectReplayRefusal(code, verdict.explicitVeto || hasExplicitClientReplayVeto(response) || adapterError?.retryable === false)
+        : Response.json(summaryFailure ? { error: summaryFailure } : { error: json.error, response: json }, { status: adapterError?.status ?? 502 });
+      if (!code && failedTerminalReplayVerdict(json)) applyTerminalRefusalClientHeaders(failed.headers);
+      void response.body?.cancel().catch(() => undefined);
+      response = carryResponseToolOwnership(response, carryReplayRefusal(response, failed));
+      if (!code && summaryFailure) {
+        requireClientReplayVeto(response);
+        settleSourceSends();
+        return keep(response);
+      }
     }
     if (response.ok || replayUnsafe || partialOutput || signal.aborted || req.signal.aborted) {
       if (replayUnsafe) markResponseNonReplayable(response);
       return keep(response);
     }
-    const failure = await consumeComboFailure(response, signal);
+    if (adapterError?.retryable === false) requireClientReplayVeto(response);
+    const failure = await consumeComboFailure(response, signal, Date.now(), undefined, !isProxyError(response));
     response = failure.response;
     const code = token(adapterError?.code) ?? token(failure.upstreamCode);
     const errorType = token(adapterError?.errorType) ?? token(failure.upstreamType);
-    const budget = options.sendBudget;
     // Reset-only fetch legs report their physical receipt but historically leave used alone.
     // Reconcile only a failed, eligible compaction; successful/disabled requests stay unchanged.
-    const sourceSends = budget && isRequestExecutionBudget(budget)
-      ? settlePhysicalSends(logCtx, budget, sendsBefore, spentBefore, sourceReportedSends) : 0;
-    const decision = decideCompactionRecovery(recovery, {
+    const sourceSends = settleSourceSends();
+    const evidence: CompactionRecoveryEvidence = {
       requestKind: options.compactionRecoveryKind ?? "compaction-v2", recoveryAttempts: 0,
       cancelled: signal.aborted || req.signal.aborted, nonReplayable: !!failure.nonReplayable || isNonReplayableUpstreamCode(code),
       partialOutput, toolEffects: replayUnsafe,
       remainingSends: budget && isRequestExecutionBudget(budget) ? budget.remainingBaseSends(TRANSIENT_RETRY_MAX_ATTEMPTS) : 0,
-      originalModel: identity(sourceRoute), fallbackModel: identity(target), provider: sourceRoute.provider.adapter,
+      originalModel: identity(sourceRoute), fallbackModel: identity(target ?? sourceRoute), provider: sourceRoute.provider.adapter,
       httpStatus: adapterError?.status ?? response.status, responseStatus: "failed", errorCode: code, errorType,
       authenticationDenied: response.status === 401 || response.status === 403,
       policyDenied: isCyberPolicyCode(code), budgetDenied: code === "translation_buffer_limit",
       refusal: isTerminalRefusalCode(code), upstreamFailure: sourceSends > 0,
-    });
-    if (!decision.recover || !budget || !isRequestExecutionBudget(budget)) return keep(response);
+    };
+    // A classified overflow first retries the conversation's own route with a smaller input, the
+    // remedy codex-rs applies to local compaction. It keeps the history on the selected provider.
+    let shrink: CompactionOverflowShrink | undefined;
+    // A source reached through a cross-provider redirect cannot be re-sent under the recovery
+    // provider guard, so it keeps the emergency rung (or the original failure) as before.
+    if (!sourceRoute.credentialDomainRewrite && decideCompactionOverflowShrink(shrinkOnOverflow, evidence).shrink
+      && Array.isArray(snapshot.input)) {
+      const reported = failure.upstreamMessage ?? adapterError?.message ?? failure.classificationText;
+      const candidate = shrinkCompactionInputForOverflow(snapshot.input, compactionOverflowShrinkRatio(reported),
+        compactionShrinkSizing(config, kind, snapshot.input));
+      if (candidate.changed) shrink = candidate;
+    }
+    if (!budget || !isRequestExecutionBudget(budget)) return keep(response);
+    let childRoute: RouteResult;
+    let childModel: string;
+    if (shrink) {
+      childRoute = sourceRoute;
+      // Re-send the selector exactly as the first attempt parsed it. Rebuilding it from the resolved
+      // route would be read as a fresh public selector and could take a further redirect hop.
+      childModel = String(snapshot.model);
+    } else {
+      const decision = target ? decideCompactionRecovery(recovery, evidence) : undefined;
+      // The original attempt may have yielded while an operator assigned this selector to a combo.
+      if (!target || !decision?.recover || resolvesToCombo(config, decision.model)) return keep(response);
+      childRoute = target;
+      childModel = decision.model;
+    }
     const fallbackBeforeSends = physicalSends(logCtx);
     const fallbackBeforeUsed = budget.used;
-    const reservation = budget.reserveDispatch({ sendClass: "combo-failover", targetKey: `compaction:${identity(target)}`, countedExternally: true, replaySafe: true });
+    const reservation = budget.reserveDispatch({
+      sendClass: "combo-failover", targetKey: `${shrink ? "compaction-shrink" : "compaction"}:${identity(childRoute)}`,
+      countedExternally: true, replaySafe: true,
+    });
     if (!reservation.allowed) return keep(response);
     recoveryPermit = reservation.permit;
     sourceFailure = response;
@@ -256,19 +385,23 @@ export async function runWithCompactionRecovery(
     delete logCtx.terminalErrorCode;
     delete logCtx.terminalIncompleteReason;
     const headers = new Headers(req.headers);
-    headers.delete("authorization");
-    headers.delete("chatgpt-account-id");
+    // Another provider must not receive the caller's credentials. A same-route shrink goes back to
+    // the destination that already received them, so it keeps the first attempt's headers.
+    if (!shrink) {
+      headers.delete("authorization");
+      headers.delete("chatgpt-account-id");
+    }
     headers.delete("content-length");
     headers.delete("content-encoding");
     headers.set("content-type", "application/json");
-    const nextBody = { ...snapshot, model: decision.model, stream: false, store: false };
+    const nextBody = { ...snapshot, ...(shrink ? { input: shrink.input } : {}), model: childModel, stream: false, store: false };
     const bytes = jsonUtf8Bytes(nextBody, MAX_BYTES);
     const serialization = options.translatorBudget.reserveTransient(bytes, { kind: "request_copies" });
     let fallback: Response;
     let fallbackReportedSends = 0;
     try {
       const child = new Request(req.url, { method: "POST", headers, body: JSON.stringify(nextBody), signal: req.signal });
-      linkRequestSessionLane(req, child);
+      linkRequestSessionLane(req, markInternalRequestBody(child));
       // The source send is finished. The child reuses this account-load holder and may
       // select the same Kiro account, so return its lease before child admission can
       // acquire and replace the holder's reference.
@@ -278,7 +411,9 @@ export async function runWithCompactionRecovery(
       }
       fallback = await dispatch(child, config, logCtx, {
         ...options, clientModelLabel: firstOptions.clientModelLabel, compactionRecoveryAttempted: true, compactionRecoveryPermit: recoveryPermit,
-        compactionRoutingOverride: { sourceModel: originalModel },
+        compactionRecoveryTargetProvider: childRoute.providerName,
+        // A shrink repeats the first attempt's routing decision; the emergency target keeps the logical model.
+        compactionRoutingOverride: shrink ? firstOptions.compactionRoutingOverride ?? undefined : { sourceModel: originalModel },
         onRequestBodyRead: undefined, onRequestBodyParsed: undefined,
         onCompactionRecoveryRoute: undefined, onCompactionRecoveryAdapterEvent: undefined,
         onCompactionRecoverySendsReported: count => {
@@ -296,12 +431,30 @@ export async function runWithCompactionRecovery(
       return formatErrorResponse(499, "client_cancelled", "Client cancelled compact request");
     }
     if (!fallback.ok) {
+      // A terminal replacement describes the last physical attempt. Publishing the earlier
+      // retryable source failure would lose its veto and invite another send of the turn.
+      if (isAutomaticReplayBlocked(fallback)) {
+        void response.body?.cancel().catch(() => undefined);
+        requireClientReplayVeto(fallback);
+        return carryResponseToolOwnership(fallback, await sanitizeNonReplayableUpstreamError(fallback, signal));
+      }
       void fallback.body?.cancel().catch(() => undefined);
       restoreSourceLog?.(fallback.status);
       return response;
     }
     const completed = await bufferedJson(fallback, signal);
     const json = completed.json;
+    if (json?.status === "failed" || json?.status === "incomplete") {
+      const errors = [json.error, json.last_error, json].filter(record);
+      const verdict = replayRefusalVerdict(json);
+      const refusalCode = verdict.refusalCode ?? observedReplayRefusalCode(completed.response);
+      if (refusalCode || isAutomaticReplayBlocked(completed.response) || failedTerminalReplayVerdict(json)) {
+        void response.body?.cancel().catch(() => undefined);
+        void completed.response.body?.cancel().catch(() => undefined);
+        const safe = refusalCode ? projectReplayRefusal(refusalCode, verdict.explicitVeto || hasExplicitClientReplayVeto(completed.response)) : projectBufferedFallbackFailure(completed.response.status, errors, bufferedCompactionFailure(fallback));
+        return carryResponseToolOwnership(completed.response, carryReplayRefusal(completed.response, safe));
+      }
+    }
     const items = json && Array.isArray(json.output) ? json.output : [];
     const compactions = items.filter(value => record(value) && value.type === "compaction");
     const permitted = items.every(value => record(value) && (value.type === "compaction" || value.type === "reasoning"));
@@ -315,11 +468,13 @@ export async function runWithCompactionRecovery(
     }
     // v1 unpacks this text through buildCompactV1Output, which already re-adds retained user
     // messages as items; embedding them here too would duplicate the same text in the output.
-    const preserved = options.compactionRecoveryKind === "compaction-v1" ? summary : (() => {
+    // A shrunk retry tells the next model that some history was cut before it was summarized.
+    const summaryText = shrink ? `${summary}\n\n${compactionOverflowShrinkNotice(shrink)}` : summary;
+    const preserved = options.compactionRecoveryKind === "compaction-v1" ? summaryText : (() => {
       const usersOnly = Array.isArray(snapshot.input) ? snapshot.input.filter(item => collectReasoningTexts([item]).length === 0) : snapshot.input;
       const retained = buildCompactV1Output(extractCompactUserMessages(usersOnly), summary).slice(0, -1);
       const userText = extractCompactUserMessages(retained).map((text, index) => `User message ${index + 1}:\n${text}`).join("\n\n");
-      return `${summary}\n\nRetained original user messages (verbatim; preserve their goals and constraints):\n${userText}`;
+      return `${summaryText}\n\nRetained original user messages (verbatim; preserve their goals and constraints):\n${userText}`;
     })();
     const encryptedContent = structured ? encodeRetainedCompaction(preserved, structured.reasoning) : encodeCompactionSummary(preserved);
     item!.encrypted_content = encryptedContent;
@@ -347,4 +502,21 @@ export async function runWithCompactionRecovery(
     recoveryPermit?.release();
     snapshot = undefined;
   }
+  };
+}
+
+function projectBufferedFallbackFailure(httpStatus: number, errors: Record<string, unknown>[], summaryFailure?: ReturnType<typeof bufferedCompactionFailure>): Response {
+  const upstream = errors.find(error => isNonReplayableUpstreamCode(error.code)) ?? errors[0];
+  const type = typeof upstream?.type === "string" ? upstream.type : undefined;
+  const code = typeof upstream?.code === "string" ? upstream.code : undefined;
+  const status = httpStatusFromTerminalError({ type, code });
+  const { error: { type: safeType, code: safeCode, message } } = ownedChatErrorPayload({
+    status, type, code, evidence: { status, type, code },
+  });
+  const error = summaryFailure ?? { type: safeType, code: safeCode === code ? safeCode : null, message };
+  const safe = Response.json({ status: "failed", retryable: false, output: [], error, last_error: error }, {
+    status: httpStatus, headers: { [REPLAY_REFUSAL_NO_RETRY_HEADER]: REPLAY_REFUSAL_NO_RETRY_VALUE },
+  });
+  markResponseNonReplayable(safe);
+  return safe;
 }

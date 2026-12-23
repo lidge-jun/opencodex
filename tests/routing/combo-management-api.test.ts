@@ -320,6 +320,43 @@ describe("combo management API", () => {
     });
   });
 
+  test("a draft preview resolves redirects with the same billing policy as dispatch", async () => {
+    const config = baseConfig({ blockedModelRedirects: { "a/m1": "b/m2" } });
+    config.providers.a = { ...config.providers.a!, authMode: "local", baseUrl: "http://127.0.0.1:19012" };
+    const response = await comboApi(config, "GET", "/api/combos?fallbackTarget=a%2Fm1&fallbackTarget=missing%2Fm");
+    expect(await responseJson(response)).toEqual({ routes: {
+      "a/m1": { provider: "b", model: "m2", requiresConsent: true },
+      "missing/m": null,
+    } });
+  });
+
+  test("the Combo list reports each provider's billing class for the dashboard", async () => {
+    const config = baseConfig();
+    config.providers.b = { ...config.providers.b!, authMode: "local", baseUrl: "http://127.0.0.1:19012/v1" };
+    const listed = await responseJson(await comboApi(config, "GET", "/api/combos"));
+    expect(listed.providerBilling).toEqual({ a: "consent", b: "local", c: "consent" });
+    expect(listed.combos.map((combo: { id: string }) => combo.id)).toEqual(["free"]);
+  });
+
+  test("quota-only and same-model options survive a partial PUT and can be cleared", async () => {
+    await withTempHome(async () => {
+      const config = baseConfig({ combos: undefined });
+      saveConfig(config);
+      const targets = [{ provider: "a", model: "m1" }];
+      const put = (changes: Record<string, unknown>) => comboApi(config, "PUT", "/api/combos", {
+        id: "quota-route", combo: { targets, ...changes },
+      });
+      expect((await put({ quotaOnlyFallback: "yes" }))?.status).toBe(400);
+      expect((await put({ strategy: "round-robin", quotaOnlyFallback: true }))?.status).toBe(400);
+      const flags = { quotaOnlyFallback: true, preserveFallbackModel: true };
+      expect((await responseJson(await put(flags))).combo).toMatchObject(flags);
+      expect((await responseJson(await put({}))).combo).toMatchObject(flags);
+      expect((await responseJson(await put({ quotaOnlyFallback: false, preserveFallbackModel: false }))).combo)
+        .not.toHaveProperty("quotaOnlyFallback");
+      expect(config.combos?.["quota-route"]).not.toHaveProperty("preserveFallbackModel");
+    });
+  });
+
   test("model notes round-trip across strategies and reject invalid lengths", async () => {
     await withTempHome(async () => {
       const config = baseConfig({ combos: undefined });
@@ -1138,7 +1175,8 @@ describe("combo management API", () => {
       });
       saveConfig(config);
       injectClaudeAgentDefs(config, {});
-      expect(readdirSync(join(process.env.CLAUDE_CONFIG_DIR!, "agents"))).toContain("ocx-old-public.md");
+      // Both spellings of the combo keep the agent names they generated before aliases resolved.
+      expect(readdirSync(join(process.env.CLAUDE_CONFIG_DIR!, "agents"))).toEqual(expect.arrayContaining(["ocx-old.md", "ocx-old-public.md"]));
       const oldCombo = getCombo(config, "old")!;
       const oldPick = pickComboTarget(config, "old")!;
       noteComboSuccess("old", oldCombo, oldPick.target);
@@ -1184,6 +1222,7 @@ describe("combo management API", () => {
       expect(agentBodies).toContain("new-public");
       expect(agentBodies).not.toContain("old-public");
       expect(agentBodies).not.toContain("combo/old");
+      expect(agentBodies).not.toContain("ocx-claude-combo--old");
       expect(isComboTargetInCooldown("old", { provider: "a", model: "m1" })).toBe(false);
       expect(isComboTargetInCooldown("new", { provider: "b", model: "m2" })).toBe(false);
       expect(pickComboTarget(config, "new")?.target.provider).toBe("b");

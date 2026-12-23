@@ -1,6 +1,6 @@
 import { providerCredentialInputError } from "../../providers/api-keys";
 import { commitProviderGcpCredentialRemoval } from "../../providers/gcp-credential-cleanup";
-import { dropProviderCustomModels } from "../../providers/provider-id-rewrite";
+import { dropProviderCustomModels, dropProviderShadowFollowTargets } from "../../providers/provider-id-rewrite";
 import { forgetProviderContextCap } from "../../providers/context-cap";
 import type { OcxConfig } from "../../types";
 import { jsonResponse } from "../auth-cors";
@@ -23,6 +23,7 @@ export function removeProviderWithGcpCredentials(
     delete config.providers[name];
     const dropped = dropProviderCustomModels(config, name);
     forgetProviderContextCap(config, name);
+    dropProviderShadowFollowTargets(config, name);
     save(config);
     return dropped;
   });

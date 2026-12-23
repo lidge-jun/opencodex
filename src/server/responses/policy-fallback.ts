@@ -1,21 +1,24 @@
+import { markInternalRequestBody } from "../request-decompress";
 import { comboFailureDecision, isProviderModerationRefusal } from "../../combos/failover";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { isVerifiedModelNotInPlanResponse } from "../../lib/errors";
 import { isShadowSourceModel } from "../../lib/shadow-call";
-import { isNonReplayableResponse } from "../../lib/upstream-retry";
+import { isAutomaticReplayBlocked, replayRefusalBodyCode } from "../../lib/upstream-retry";
 import { finishRequestAttempt, type RequestLogContext } from "../request-log";
 import { restoreLocalFailureState, takeLocalFailureState, type LocalFailureState } from "../request-log-failure-detail";
 import { linkRequestSessionLane } from "../request-log-conversation";
 import type { OcxConfig } from "../../types";
 import type { RouteCandidateTrace, RouteDecisionTraceV1 } from "../../routing/trace";
 import { handleResponses as handleResponsesCore } from "./core";
+import { openRequestTaskRecovery, releaseRequestTaskRecovery, type RequestTaskRecovery } from "./agent-task-recovery";
 import { requestPacingOverloadResponse } from "./pacing-overload";
 import { captureExplicitOpenAiCallerAuth } from "../../providers/openai-sidecar";
 import { captureCallerDirectAuth } from "../../providers/caller-authorization";
 import { resolvePolicyProfileId } from "../../routing/profile";
 import { parseSyntheticRowId } from "../fast-row";
 import { routeConcreteModel } from "../../router";
-import { isPolicyCandidateRefusal, isMandatoryToolChoiceRefusal, mandatoryToolChoiceUnavailableResponse, policyWireDestination, type PolicyRequestScope } from "./policy-request-scope";
+import { refuseMandatoryToolChoice } from "./mandatory-tool-choice";
+import { isPolicyCandidateRefusal, isMandatoryToolChoiceRefusal, forcedToolChoiceRefusalModel, policyWireDestination, type PolicyRequestScope } from "./policy-request-scope";
 import { fallbackTriggerForStatus, guardFallbackHop } from "../../routing/fallback-policy";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
 import { captureHostedAdvisorSpendScope } from "./hosted-advisor-spend";
@@ -99,6 +102,7 @@ function requestWithCandidate(
   const headers = new Headers(req.headers);
   // The next candidate owns a different physical credential domain. Typed
   // admission and any claimed Claude snapshot stay in caller-owned CoreOptions.
+  // The right to read this request's encrypted task stays behind too, in `requestTaskRecovery`.
   headers.delete("authorization");
   headers.delete("chatgpt-account-id");
   headers.delete("content-encoding");
@@ -113,7 +117,7 @@ function requestWithCandidate(
   // A sessionless request keeps the lane it was already allocated. Without this the second
   // candidate reaches OpenCode Go under a different x-opencode-session than the first attempt,
   // which is the same conversation split the header exists to prevent.
-  linkRequestSessionLane(req, retryRequest);
+  linkRequestSessionLane(req, markInternalRequestBody(retryRequest));
   return retryRequest;
 }
 
@@ -128,24 +132,33 @@ function errorCodeFromText(text: string): string | undefined {
   }
 }
 
-async function shouldHopPolicyCandidate(response: Response, signal?: AbortSignal): Promise<boolean> {
-  if (response.status < 400 || signal?.aborted) return false;
+async function inspectPolicyHopCandidate(
+  response: Response,
+  signal?: AbortSignal,
+): Promise<{ hop: boolean; bodyText?: string }> {
+  if (response.status < 400 || signal?.aborted) return { hop: false };
   // A response that must not be sent again cannot open a policy-candidate retry either.
-  if (isNonReplayableResponse(response)) return false;
-  if (isPolicyCandidateRefusal(response)) return true;
+  if (isAutomaticReplayBlocked(response)) return { hop: false };
+  if (isPolicyCandidateRefusal(response)) return { hop: true };
   try {
     const inspected = await readBoundedResponseBody(response.clone(), { signal });
-    const text = inspected.displaySafe && !inspected.truncated ? inspected.text : "";
-    return comboFailureDecision(response.status, text, {
+    if (!inspected.displaySafe || inspected.truncated || replayRefusalBodyCode(inspected.text)) return { hop: false };
+    const text = inspected.text;
+    const hop = comboFailureDecision(response.status, text, {
       code: upstreamCodeForComboFailure(response, errorCodeFromText(text)),
       // A passthrough candidate returns its upstream body unchanged, so the code is not provenance.
       verifiedPlanRefusal: isVerifiedModelNotInPlanResponse(response),
       // The text is the whole bounded body, judged as the combo reader judges it.
       ...(text && (response.status === 400 || response.status === 422)
         ? { providerModerationRefusal: isProviderModerationRefusal(response.status, text, undefined, true) } : {}),
+      // A 413 keeps dev's stop on a routing-profile route. Core delivery has already replaced the
+      // provider's 413 with the proxy's own context-overflow envelope, so the original body (a
+      // terminal code, or an unreadable one) is gone and cannot clear the provider-413 hop (#9017).
+      ...(response.status === 413 ? { providerIntakeRefusal: false } : {}),
     }) === "hop";
+    return { hop, bodyText: text };
   } catch {
-    return false;
+    return { hop: false };
   }
 }
 
@@ -162,6 +175,10 @@ function finishFailedPolicyAttempt(logCtx: RequestLogContext, status: number): L
   }
   delete logCtx.activeAttempt;
   delete logCtx.activeAttemptStartedAt;
+  delete logCtx.wireModel;
+  delete logCtx.resolvedModel;
+  delete logCtx.responseModelEcho;
+  delete logCtx.preserveResolvedModelFromRoute;
   delete logCtx.usage;
   delete logCtx.usageFromBridge;
   delete logCtx.upstreamError;
@@ -177,6 +194,8 @@ function finishFailedPolicyAttempt(logCtx: RequestLogContext, status: number): L
   delete logCtx.affinityModel;
   delete logCtx.cacheAffinityApplicable;
   delete logCtx.terminalSource;
+  delete logCtx.daybreakProgramOutcome;
+  delete logCtx.daybreakProgramReason;
   return takeLocalFailureState(logCtx);
 }
 
@@ -193,6 +212,22 @@ export async function handleResponsesWithPolicyFallback(
   options: CoreOptions = {},
   deps: PolicyFallbackDeps = {},
 ): Promise<Response> {
+  const taskRecovery: { handle?: RequestTaskRecovery } = {};
+  try {
+    return await runPolicyCandidates(req, config, logCtx, options, deps, taskRecovery);
+  } finally {
+    if (taskRecovery.handle) releaseRequestTaskRecovery(taskRecovery.handle);
+  }
+}
+
+async function runPolicyCandidates(
+  req: Request,
+  config: OcxConfig,
+  logCtx: RequestLogContext,
+  options: NonNullable<CoreOptions>,
+  deps: PolicyFallbackDeps,
+  taskRecovery: { handle?: RequestTaskRecovery },
+): Promise<Response> {
   const runCore = deps.runCore ?? handleResponsesCore;
   const policyScope: PolicyRequestScope = options.policyRequestScope ?? { triedDestinations: new Set() };
   let requestBodyReadNotified = false;
@@ -203,6 +238,8 @@ export async function handleResponsesWithPolicyFallback(
     advisorAdmissionPolicy: options.advisorAdmissionPolicy ?? captureAdmissionPolicy(config, options.admission, options.admissionScope),
     hostedAdvisorSpendScope: captureHostedAdvisorSpendScope(options),
     policyRequestScope: policyScope,
+    requestTaskRecovery: () => rawBody && policyScope.eligibility
+      ? taskRecovery.handle ??= openRequestTaskRecovery(req, rawBody.input, config) : undefined,
     openAiSidecarAuth: options.openAiSidecarAuth === undefined
       ? captureExplicitOpenAiCallerAuth(req.headers, config) : options.openAiSidecarAuth,
     nativeCallerAuth: options.nativeCallerAuth === undefined
@@ -252,6 +289,7 @@ export async function handleResponsesWithPolicyFallback(
   }
   const initialTrace = policyScope.decision ?? logCtx.routeDecision;
   const initialRequestedModel = logCtx.requestedModel;
+  const initialRequestedAlias = logCtx.requestedAlias;
   if (!rawBody || !isPolicyDecision(initialTrace)) return response;
 
   const tried = new Set<string>([
@@ -273,15 +311,18 @@ export async function handleResponsesWithPolicyFallback(
   let current = resolvedPolicyTarget(config, initialTrace.selected);
   const policyRoute = `policy/${initialTrace.profile!.id}`;
   let toolChoiceRefusalsOnly = isMandatoryToolChoiceRefusal(response);
+  let forcedChoiceModel = forcedToolChoiceRefusalModel(response);
 
-  while (!storedPool401ReplayDispatched && await shouldHopPolicyCandidate(response, req.signal)) {
+  while (!storedPool401ReplayDispatched) {
+    const hopCandidate = await inspectPolicyHopCandidate(response, req.signal);
+    if (!hopCandidate.hop) break;
     if (req.signal.aborted) return response;
     const next = rankPolicyFallbackCandidates(initialTrace, tried)
       .find(candidate => staysWithinPolicyAfterRedirect(config, policyEligibility, candidate, policyScope.triedDestinations));
     if (!next) {
       if (!toolChoiceRefusalsOnly) return response;
       try { await response.body?.cancel(); } catch { /* the terminal diagnostic replaces this body */ }
-      return mandatoryToolChoiceUnavailableResponse();
+      return refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel);
     }
     // OCX-11: the next candidate is a hop; the fallback policy decides before it is sent, on the
     // redirected destination the guard above already validated.
@@ -292,7 +333,7 @@ export async function handleResponsesWithPolicyFallback(
       aliases: [initialRequestedModel ?? initialTrace.requestedModel],
       from: current,
       to: nextTarget,
-      trigger: fallbackTriggerForStatus(response.status),
+      trigger: fallbackTriggerForStatus(response.status, hopCandidate.bodyText),
       admission: options.admission,
       failureStatus: response.status,
       retryAfter: response.headers.get("retry-after"),
@@ -319,6 +360,7 @@ export async function handleResponsesWithPolicyFallback(
           ...(logCtx.shadowCallRewrittenFrom ? { shadowCallIntercepted: true } : {}),
         });
         toolChoiceRefusalsOnly &&= isMandatoryToolChoiceRefusal(nextResponse);
+        forcedChoiceModel ??= forcedToolChoiceRefusalModel(nextResponse);
         // A locally skipped route owns neither the returned failure nor its usage/settlement.
         // Preparation can replace route metadata and the tracker, or add fields absent before it.
         // The sendCount seam separates that skip from a refusal minted only after a physical
@@ -347,6 +389,8 @@ export async function handleResponsesWithPolicyFallback(
       }
     } finally {
       logCtx.requestedModel = initialRequestedModel;
+      if (initialRequestedAlias === undefined) delete logCtx.requestedAlias;
+      else logCtx.requestedAlias = initialRequestedAlias;
       logCtx.routeDecision = initialTrace;
       logCtx.policyEligibility = policyEligibility;
     }

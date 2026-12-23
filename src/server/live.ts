@@ -1,5 +1,8 @@
+import { chargeRequestContainers, chargeRequestContainersOf, rethrowRequestContainerCapacity } from "./request-container-budget";
+import { exceedsJsonContainerLimit, JsonContainerCounter, jsonContainerLimitMessage } from "../lib/json-container-count";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
+import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 import { codexCompatibleUrl } from "../codex/context-compat";
 /**
  * /v1/live and /v1/realtime/calls relay (issue #371).
@@ -314,7 +317,10 @@ export type LiveSidebandTarget =
   | { style: "realtime-calls-path"; callId: string }
   | { style: "realtime-query"; callId: string }
   | { style: "realtime-standalone"; query: string }
-  | { style: "frameless-standalone"; query: string };
+  | { style: "frameless-standalone"; query: string }
+  // Public GPT-Live (`/v1/live/sessions`): served only to external audio keys on an API-key provider.
+  | { style: "live-session-start" }
+  | { style: "live-session"; callId: string };
 
 export type LiveRelayTarget = {
   headers: Record<string, string>;
@@ -353,6 +359,13 @@ function httpsToWss(httpUrl: string): string {
 }
 
 export function parseLiveSidebandTarget(pathname: string, searchParams: URLSearchParams, rawQuery = ""): LiveSidebandTarget | null {
+  // Before the Frameless call-id form, which would otherwise read "sessions" as a call id.
+  if (pathname === "/v1/live/sessions" || pathname === "/v1/live/sessions/") return { style: "live-session-start" };
+  const sessionMatch = pathname.match(/^\/v1\/live\/sessions\/([^/]+)\/attach\/?$/);
+  if (sessionMatch) {
+    const callId = decodeLiveCallId(sessionMatch[1]!);
+    return callId ? { style: "live-session", callId } : null;
+  }
   const liveMatch = pathname.match(/^\/v1\/live\/([^/]+)\/?$/);
   if (liveMatch) {
     const callId = decodeLiveCallId(liveMatch[1]!);
@@ -479,6 +492,10 @@ export function buildLiveSidebandUpstreamWsUrl(
   if (target.style === "realtime-calls-path") {
     return httpsToWss(`${sidebandRoot}/realtime/calls/${target.callId}`);
   }
+  if (target.style === "live-session-start") return httpsToWss(`${sidebandRoot}/live/sessions`);
+  if (target.style === "live-session") {
+    return httpsToWss(`${sidebandRoot}/live/sessions/${encodeURIComponent(target.callId)}/attach`);
+  }
   return httpsToWss(
     `${sidebandRoot}/realtime?intent=quicksilver&call_id=${encodeURIComponent(target.callId)}`,
   );
@@ -487,6 +504,7 @@ export function buildLiveSidebandUpstreamWsUrl(
 export async function backendJsonBodyFromApiMultipart(
   body: ArrayBuffer,
   contentType: string,
+  onSession?: (text: string) => void,
 ): Promise<{ body: Uint8Array; contentType: string } | Response> {
   let form: FormData;
   try {
@@ -517,6 +535,10 @@ export async function backendJsonBodyFromApiMultipart(
         "ChatGPT voice relay expected a string multipart session field",
       );
     }
+    if (exceedsJsonContainerLimit(sessionRaw)) {
+      return formatErrorResponse(413, "invalid_request_error", jsonContainerLimitMessage());
+    }
+    onSession?.(sessionRaw);
     try {
       session = JSON.parse(sessionRaw);
     } catch {
@@ -532,12 +554,18 @@ export async function backendJsonBodyFromApiMultipart(
   return { body: encoded, contentType: "application/json" };
 }
 
-/** Read a body stream with a hard byte cap so oversized payloads abort before full buffering. */
+/**
+ * Read a body stream with a hard byte cap so oversized payloads abort before full buffering.
+ *
+ * With containers, for a client's JSON body, the read also stops at too many objects and arrays.
+ * That refusal is a 413 ready for the client; the byte cap answers 502 for the caller to reword.
+ */
 export async function readBodyCapped(
   stream: ReadableStream<Uint8Array> | null,
   maxBytes: number,
   tooLargeMessage: (total: number) => string,
   signal?: AbortSignal,
+  containers?: JsonContainerCounter,
 ): Promise<ArrayBuffer | Response> {
   if (!stream) return new ArrayBuffer(0);
   const reader = stream.getReader();
@@ -557,6 +585,10 @@ export async function readBodyCapped(
       if (total > maxBytes) {
         await reader.cancel().catch(() => {});
         return formatErrorResponse(502, "upstream_error", tooLargeMessage(total));
+      }
+      if (containers?.add(value)) {
+        await reader.cancel().catch(() => {});
+        return formatErrorResponse(413, "invalid_request_error", jsonContainerLimitMessage(containers.limit));
       }
       chunks.push(value);
     }
@@ -593,18 +625,26 @@ export async function readBodyCapped(
 }
 
 async function readRequestBodyCapped(req: Request, maxBytes: number): Promise<ArrayBuffer | Response> {
+  // Everything but multipart may be parsed as JSON later. A multipart session is counted by itself.
+  const multipart = (req.headers.get("content-type") ?? "").toLowerCase().includes("multipart/form-data");
+  const containers = multipart ? undefined : new JsonContainerCounter();
   try {
     const result = await readBodyCapped(
       req.body,
       maxBytes,
       total => `live request body too large (${total} bytes)`,
+      undefined,
+      containers,
     );
     if (result instanceof Response) {
+      if (result.status === 413) return result;
       // Oversize inbound is a client error, not an upstream failure.
       return formatErrorResponse(413, "invalid_request_error", `live request body too large`);
     }
+    if (containers) chargeRequestContainers(req, containers.count);
     return result;
   } catch (err) {
+    rethrowRequestContainerCapacity(err);
     if (req.signal.aborted) {
       return formatErrorResponse(499, "client_closed_request", "live request canceled by client");
     }
@@ -643,21 +683,29 @@ export interface LiveScopeDestination {
  * the `session` field — and this path relays the body upstream unchanged, so
  * the string is the destination rather than a selector the proxy rewrites. A
  * body that states nothing readable leaves the model to the upstream, which is
- * a destination no model list can describe.
+ * a destination no model list can describe. A session with too many objects and
+ * arrays is refused here, because its model would otherwise go unread.
  */
-export async function liveCallCreateModel(body: ArrayBuffer, contentType: string): Promise<string | undefined> {
+export async function liveCallCreateModel(
+  body: ArrayBuffer, contentType: string, onSession?: (text: string) => void,
+): Promise<string | undefined | Response> {
   try {
     let session: unknown;
     if (contentType.toLowerCase().includes("multipart/form-data")) {
       const form = await new Response(body, { headers: { "content-type": contentType } }).formData();
       const raw = form.get("session");
+      if (typeof raw === "string" && exceedsJsonContainerLimit(raw)) {
+        return formatErrorResponse(413, "invalid_request_error", jsonContainerLimitMessage());
+      }
+      if (typeof raw === "string") onSession?.(raw);
       session = typeof raw === "string" ? JSON.parse(raw) : undefined;
     } else {
       session = (JSON.parse(new TextDecoder().decode(body)) as { session?: unknown } | null)?.session;
     }
     const model = (session as { model?: unknown } | null | undefined)?.model;
     return typeof model === "string" && model.trim() ? model.trim() : undefined;
-  } catch {
+  } catch (error) {
+    rethrowRequestContainerCapacity(error);
     return undefined;
   }
 }
@@ -776,7 +824,7 @@ export async function resolveLiveRelay(
       forward.releaseProbeLease?.();
       return denial;
     }
-    const selectedHeaders = mergeCodexSelectedHeaders({ ...headers, ...provider.headers }, forward.headers);
+    const selectedHeaders = mergeCodexSelectedHeaders({ ...headers, ...resolveProviderHeaders(provider.headers) }, forward.headers);
     logCtx.model = "gpt-live";
     return {
       headers: Object.fromEntries(selectedHeaders),
@@ -797,7 +845,7 @@ export async function resolveLiveRelay(
       modelId: scopedModel,
     });
     if (denial) return denial;
-    if (provider.headers) Object.assign(headers, provider.headers);
+    Object.assign(headers, resolveProviderHeaders(provider.headers));
     headers.authorization = `Bearer ${apiKey}`;
     logCtx.provider = providerName;
     logCtx.model = "gpt-live";
@@ -827,10 +875,9 @@ export async function handleLive(
   if (inboundBodyOrError instanceof Response) return inboundBodyOrError;
   const inboundBody = inboundBodyOrError;
 
-  const relay = await resolveLiveRelay(req, config, logCtx, turnAdmissionLease, {
-    admission,
-    model: await liveCallCreateModel(inboundBody, inboundContentType),
-  });
+  const model = await liveCallCreateModel(inboundBody, inboundContentType, text => chargeRequestContainersOf(req, text));
+  if (model instanceof Response) return model;
+  const relay = await resolveLiveRelay(req, config, logCtx, turnAdmissionLease, { admission, model });
   if (relay instanceof Response) return relay;
 
   const headers: Record<string, string> = { ...relay.headers };

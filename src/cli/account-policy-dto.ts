@@ -19,7 +19,7 @@ const fields = z.enum(["enabled", "strategy", "stickyLimit", "autoSwitchThreshol
 export const poolSchema = z.object({
   provider: z.string(), kind: z.enum(["codex", "anthropic", "generic"]), supported: z.array(fields),
   enabled: z.boolean().nullable(), enabledEffective: z.boolean(),
-  strategy: z.enum(["quota", "round-robin", "fill-first", "reset-near-weighted", "reset-first", "least-loaded"]).nullable(),
+  strategy: z.enum(["quota", "round-robin", "fill-first", "reset-near-weighted", "reset-first", "preserve-long-quota", "least-loaded"]).nullable(),
   stickyLimit: z.number().int().min(1).max(100).nullable(), autoSwitchThreshold: nullableThreshold,
   quotaWindow: z.enum(["five-hour", "weekly", "max-utilization"]).nullable(),
   maxConcurrentPerAccount: z.number().int().min(1).max(100).nullable(),
@@ -43,7 +43,10 @@ export const creditReceipt = z.object({ ok: z.literal(true), id: accountId, cred
 export const remainingQuotaReceipt = z.object({ ok: z.literal(true), id: accountId,
   useRemainingQuota: z.boolean(), autoSwitchThreshold: threshold,
   mainAccountHardLock: z.object({ enabled: z.boolean(), state: z.enum(["off", "unknown", "ready", "blocked"]),
-    thresholds: z.object({ short: threshold, long: threshold }) }).optional(),
+    thresholds: z.object({ short: threshold, long: threshold }),
+    windows: z.array(z.object({ kind: z.enum(["short", "long"]),
+      state: z.enum(["ready", "blocked", "unknown", "reset-passed", "unlocked"]),
+      unlockedBy: z.enum(["override", "use-remaining", "credits"]).optional() })).optional() }).optional(),
 });
 export const creditAllReceipt = z.object({ ok: z.literal(true), all: z.boolean(),
   ids: z.array(accountId).refine(ids => new Set(ids).size === ids.length) });

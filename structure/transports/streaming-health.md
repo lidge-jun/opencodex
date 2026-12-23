@@ -53,7 +53,7 @@ When the Responses-to-Chat converter receives that typed heartbeat, it emits the
 comment after ensuring the initial assistant-role chunk. Chat clients therefore keep receiving
 transport bytes during long reasoning without a fabricated content/tool/usage event. The comment
 does not reset a semantic-progress watchdog, and it does not alter the bridge's upstream stall or
-cancellation decisions.
+cancellation decisions. Translated streaming Chat Completions add client-facing SSE comments after 15 seconds without output via `src/lib/sse-idle-keepalive.ts`. The pull-driven wrapper emits only between complete events, stops comments after `[DONE]`, preserves one pending source read, and cancels its timer on termination. It sits after translation and request accounting; buffered Chat responses are unaffected. HTTP Responses SSE delivery also applies the wrapper after request logging and CORS, including passthrough and combo routes. WebSocket delivery and buffered JSON are unaffected; partial SSE frames cannot safely receive a comment.
 
 > Decision record: [ADR-5805](../decisions/ADR-5805-chat-completions-heartbeat-relay.md)
 
@@ -139,7 +139,7 @@ same oversized turn through its reconnect budget. For a streaming Responses call
 therefore converts the final 413 (after any adapter-owned bounded image retry) into one HTTP-200 SSE
 `response.failed` event with `error.code = context_length_exceeded` and `retryable = false`. Codex
 recognizes that terminal contract, marks the context as full, and can run its own compaction policy
-on the next turn. Combo routing treats 413 as a stop condition and performs the conversion only at
+on the next turn. Combo routing hops past a provider 413 (#9017) and converts only the final 413 at
 the outer client boundary, so the failed target is never recorded as a successful combo attempt.
 
 Non-streaming Responses callers retain HTTP 413 and receive a JSON `error` with
@@ -246,7 +246,7 @@ returns the same downstream SSE contract. The canonical `openai` provider uses
 upstream WebSocket by default; `providers.openai.upstreamWebsocket: false` sends
 its streaming turns over HTTP/SSE instead. This explicit choice also makes
 native mid-turn steering and injection unavailable on that provider. It does
-not change the endpoint, credential, or downstream event format. The [upstream connection-signal contract](responses-wire-shapes.md#passthrough-sse-stream-shapes-314) preserves an actual reasoning-inclusion header for HTTP/SSE clients; it cannot modify a client-facing WebSocket upgrade that already completed.
+not change the endpoint, credential, or downstream event format. The default-off `providers.openai.upstreamWebsocketCooldown` adds a bounded process-local [HTTP/SSE cooldown](upload-reduction.md#codex-websocket-transport-cooldown) for canonical pooled Codex after ordinary eligibility and before socket acquisition; complete-body, continuation, active-steering/injection and explicit-HTTP exclusions apply, and ordinary turns served during HTTP preference lose WebSocket-only steering and injection. The [upstream connection-signal contract](responses-wire-shapes.md#passthrough-sse-stream-shapes-314) preserves an actual reasoning-inclusion header for HTTP/SSE clients; it cannot modify a client-facing WebSocket upgrade that already completed.
 Its WSS route checks NO_PROXY first, then selects the
 first non-empty HTTPS_PROXY, https_proxy, ALL_PROXY, or all_proxy value. HTTP_PROXY alone does not
 route WSS. Unsupported or malformed selected proxy values skip the WebSocket attempt and use the
@@ -364,7 +364,7 @@ Live sideband admission and its bounded upstream handshake follow the [runtime c
 
 ## Translated Chat inline-image budget
 
-`src/adapters/openai-chat-images.ts` reuses the shared image normalization ladder for translated Chat bodies above a 3.5 MiB base64-image budget. This is best effort, not a whole-request ceiling. Remote URLs are not fetched; unprocessable and terminal images remain attached, and retained bytes continue to count during demotion. Under-budget construction stays synchronous; delegating MiMo awaits conditional asynchronous construction. Native decoding is admitted through a process-wide four-operation gate, guarded by a 16-million-pixel ceiling confirmed from codec metadata, and request cancellation stops queued and subsequent normalization work. Native Chat passthrough and Anthropic-only 413 retry policy retain their existing behavior. A provider whose registry row declares `minImageEdge` (Venice: 64) then has every decodable inline image whose short edge is below it upscaled to that edge, keeping the aspect ratio unless the long edge would pass 4096, where it is capped (extreme strips are then stretched); this runs after budget normalization because the 320px terminal tier can floor a wide screenshot under the minimum, and an image that fails to decode keeps its original URL.
+`src/adapters/openai-chat-images.ts` reuses the shared image normalization ladder for translated Chat bodies above a 3.5 MiB base64-image budget. This is best effort, not a whole-request ceiling. Remote URLs are not fetched; unprocessable and terminal images remain attached, and retained bytes continue to count during demotion. Under-budget construction stays synchronous; delegating MiMo awaits conditional asynchronous construction. Native decoding is admitted through a process-wide four-operation gate, guarded by a 16-million-pixel ceiling confirmed from codec metadata, and request cancellation stops queued and subsequent normalization work. Native Chat passthrough and Anthropic-only 413 retry policy retain their existing behavior. A provider whose registry row declares `minImageEdge` (Venice: 64) then has every decodable inline image whose short edge is below it upscaled to that edge, keeping the aspect ratio unless the long edge would pass 4096, where it is capped (extreme strips are then stretched); this runs after budget normalization because the 320px terminal tier can floor a wide screenshot under the minimum, and the codec's source dimensions must be positive integers within the same 16-million-pixel limit before resize. Skipping or failing enlargement leaves the URL from budget normalization in place.
 
 The [explicit model-capability contract](../config.md#explicit-per-model-capability-declarations) preserves operator declarations through provider storage and catalog capture; it does not infer upstream capability or change this surface's routing behavior.
 
@@ -392,7 +392,7 @@ ends. Automatic successors are relayed without an extra create. A pending event 
 its `required_input` stubs; exactly one explicit same-parent/lane continuation may provide
 the saved results. Results may arrive before the pending event: completed output items and
 terminal output advertise the permitted call/approval IDs. Stub `name` is optional on a
-returned function output; a different supplied name is still refused. New user messages may
+returned function output; a different supplied name is still refused. A `local_shell_call` accepts `function_call_output` or `local_shell_call_output` for the same call id. New user messages may
 accompany results, but privileged messages, unrelated IDs and duplicate results cannot. This
 implementation pins routing, models and tools; validated generation overrides follow the
 [continuation-setting contract](#steering-settings-public-api-and-diagnostic-probe). A failed steer does not

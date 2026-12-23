@@ -1,7 +1,10 @@
+import { isCanonicalOpenAiAccountProvider } from "./providers/openai-forward-destination";
 import { isBareOpenAiFamilyModel } from "./codex/control-plane-models";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "./types";
 import { createHash } from "node:crypto";
-import { peekAuthStore } from "./oauth/store";
+import { credentialGeneration, peekAuthStore } from "./oauth/store";
+import { oauthCredentialSlot } from "./oauth/credential-siblings";
+import { kimiCatalogAuthority } from "./providers/kimi-catalog-authority";
 import { resolveDevinApiBaseUrl, validateDevinApiBaseUrl } from "./oauth/devin/api-base";
 import {
   getCombo,
@@ -12,7 +15,14 @@ import {
   type ComboPick,
 } from "./combos";
 import type { NormalizedComboConfig } from "./combos/types";
+import { cachedProviderQuotaIsExhausted, comboCodexAccountBindingUsable } from "./combos/resolve";
+import { resolveComboTargetProvider, type ComboCodexAccountBinding } from "./combos/target-provider";
+import { openCodeGoSkipsSharedAllowance } from "./providers/opencode-go-allowance";
+import { getCachedProviderRoutingQuota } from "./providers/quota-routing-cache";
+import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot } from "./codex/routing/health-store";
+import { codexPoolHasConfirmedUsageLimit, isCodexAccountHeldAtUsageLimit } from "./codex/routing/selection";
 import { hasOwnProvider } from "./config/provider-name";
+import { resolveProviderSelectorName } from "./providers/provider-selector";
 import { anthropicInstanceRowShapeMatches } from "./providers/anthropic-instance-id";
 import { isProviderApiKeyPaused } from "./providers/api-key-pause";
 import { reconcileRouterWarningMemos, routedProviderConfig } from "./providers/routed-config";
@@ -34,8 +44,11 @@ import {
 import { decodeRoutedModelId, decodeRoutedModelIdOrThrow, encodeRoutedModelId } from "./providers/slug-codec";
 import { effectiveProviderAliasDecision, resolveModelAlias } from "./providers/default-aliases";
 import { resolveBlockedModelRedirect } from "./lib/shadow-call";
+import { matchingDeniedModel, ModelDeniedError } from "./lib/denied-models";
 import { workBuddyCatalogIdentity } from "./providers/workbuddy";
+import { agyCatalogSelection } from "./adapters/agy-acp/profiles";
 import { getRoutingCached } from "./codex/model-cache";
+import { liveRosterDestination, rememberedLiveModelIds } from "./codex/live-model-ids";
 import { codexAccountNamespaceEntries } from "./codex/account-namespaces";
 import {
   buildRouteDecisionTrace,
@@ -47,6 +60,7 @@ import { getRoutingProfile, resolvePolicyProfileId, POLICY_NAMESPACE } from "./r
 import { evaluatePolicyProfile, type PolicyRequestEvidence } from "./routing/evaluator";
 import { assemblePolicyCandidateEvidence } from "./routing/compatibility/assemble";
 import { resolveModelPolicy, type ResolvedModelPolicy } from "./providers/resolved-model-policy";
+import { registerConcreteRouteResolver } from "./codex/catalog/concrete-route";
 
 /** Explicit Pool 2 admission refusal; ingress must not recover it through default routing. */
 export class AnthropicSecondaryInstanceUnavailableError extends Error {
@@ -145,6 +159,46 @@ const MODEL_PROVIDER_PATTERNS: Array<{ providerNames: string[]; prefixes: string
 ];
 
 /**
+ * Cache authority for a provider's routed roster, resolved synchronously from current config
+ * and auth. Selector decoding and management's refresh gate both use it so a scoped cooldown
+ * is compared against the same identity.
+ */
+export function routedCatalogAuthority(provName: string, prov: OcxProviderConfig): string | undefined {
+  const routed = routedProviderConfig(provName, prov);
+  if (routed.adapter === "agy-acp") return agyCatalogSelection()?.authority;
+  let key = routed.apiKey;
+  let destination = routed.baseUrl;
+  let oauthAccountId: string | undefined;
+  let oauthGeneration: string | undefined;
+  if (routed.authMode === "oauth") {
+    const set = peekAuthStore()[oauthCredentialSlot(provName)];
+    const account = set?.accounts.find(row => row.id === set.activeAccountId);
+    if (!account || account.needsReauth || !Number.isFinite(account.credential.expires)
+      || account.credential.expires <= Date.now()) return undefined;
+    key = account.credential.access;
+    oauthAccountId = account.id;
+    oauthGeneration = credentialGeneration(account.credential);
+    if (provName === "workbuddy-ai") return workBuddyCatalogIdentity(key, account.credential.workbuddy);
+    if (routed.adapter === "devin") destination = validateDevinApiBaseUrl(account.credential.apiBaseUrl) ?? routed.baseUrl;
+  }
+  const kimiAuthority = kimiCatalogAuthority({
+    providerName: provName,
+    adapter: prov.adapter,
+    baseUrl: prov.baseUrl,
+    ...(oauthAccountId !== undefined ? { accountId: oauthAccountId } : {}),
+    ...(oauthGeneration !== undefined ? { credentialGeneration: oauthGeneration } : {}),
+    ...(key !== undefined ? { apiKey: key } : {}),
+  });
+  if (kimiAuthority !== undefined) return kimiAuthority;
+  if (!key) return undefined;
+  return createHash("sha256")
+    .update(routed.adapter === "devin"
+      ? JSON.stringify([key, resolveDevinApiBaseUrl(destination)])
+      : key)
+    .digest("hex");
+}
+
+/**
  * Known native model ids for a provider — the decode source for the Codex slug codec
  * (src/providers/slug-codec.ts). Union of static config ids, registry seeds, and the
  * last-known-good live /models cache (may be empty on a cold start; decode then passes
@@ -168,27 +222,8 @@ export function knownModelIdsForProvider(
   // only in a map this function forgot is no longer undecodable, and a new model-keyed field
   // fails typecheck until its keys are given a meaning.
   for (const id of registry ? registryModelIdKeys(registry) : []) ids.add(id);
-  const cachedModels = getRoutingCached(provName, () => {
-    // This callback runs only for a scoped entry, not for each provider in an alias scan.
-    const routed = routedProviderConfig(provName, prov);
-    let key = routed.apiKey;
-    let destination = routed.baseUrl;
-    if (routed.authMode === "oauth") {
-      const set = peekAuthStore()[provName];
-      const account = set?.accounts.find(row => row.id === set.activeAccountId);
-      if (!account || account.needsReauth || !Number.isFinite(account.credential.expires)
-        || account.credential.expires <= Date.now()) return undefined;
-      key = account.credential.access;
-      if (provName === "workbuddy-ai") return workBuddyCatalogIdentity(key, account.credential.workbuddy);
-      if (routed.adapter === "devin") destination = validateDevinApiBaseUrl(account.credential.apiBaseUrl) ?? routed.baseUrl;
-    }
-    if (!key) return undefined;
-    return createHash("sha256")
-      .update(routed.adapter === "devin"
-        ? JSON.stringify([key, resolveDevinApiBaseUrl(destination)])
-        : key)
-      .digest("hex");
-  });
+  // This callback runs only for a scoped entry, not for each provider in an alias scan.
+  const cachedModels = getRoutingCached(provName, () => routedCatalogAuthority(provName, prov));
   for (const cached of cachedModels ?? []) ids.add(cached.id);
   for (const model of config?.customModels ?? []) {
     if (model.provider === provName && model.modelId) ids.add(model.modelId);
@@ -202,17 +237,35 @@ export function knownModelIdsForProvider(
  */
 const compactionFallbackWarnings = new Set<string>();
 /**
+ * Ids of the last live list from before a restart, while no live list is loaded. They say how an id
+ * is spelled, for decoding and for telling a real `x--fast` from a synthetic row. They are not known
+ * models: keep them out of listings, aliases and collision checks.
+ */
+export function coldRosterIds(provName: string, prov: OcxProviderConfig): readonly string[] {
+  if (prov.liveModels === false
+    || getRoutingCached(provName, () => routedCatalogAuthority(provName, prov)) !== null) return [];
+  return rememberedLiveModelIds(provName, () => liveRosterDestination(provName, prov));
+}
+
+/**
  * Last-resort decode for a direct provider-qualified slug the live roster cannot resolve yet.
  * Retained ids win (an encoded slash-valued retained id included), then the operator-declared
- * modelDisplayNames keys. Neither list feeds alias generation.
+ * modelDisplayNames keys, then the ids of the last live list from before a restart. None of them
+ * feeds alias generation.
  */
-function decodeDisplayNameFallback(prov: OcxProviderConfig, decoded: string): string {
+function decodeColdRosterFallback(provName: string, prov: OcxProviderConfig, decoded: string, selector: string): string {
   const retained = prov.retainModels ?? [];
   // Any retained claim, even an ambiguous one the codec refuses to guess, ends the fallback.
   if (retained.some(id => id === decoded || encodeRoutedModelId(id) === decoded)) {
     return decodeRoutedModelId(decoded, retained);
   }
-  return decodeRoutedModelId(decoded, Object.keys(prov.modelDisplayNames ?? {}));
+  const displayNames = Object.keys(prov.modelDisplayNames ?? {});
+  const named = decodeRoutedModelId(decoded, displayNames);
+  // As above, a claim by several names is not guessed and ends the fallback.
+  if (displayNames.some(id => id === decoded || encodeRoutedModelId(id) === decoded)) return named;
+  const remembered = coldRosterIds(provName, prov);
+  // The whole selector can be the native id (orcarouter/auto), as in the live lookup above.
+  return remembered.includes(selector) ? selector : decodeRoutedModelId(decoded, remembered);
 }
 
 function warnCompactionDefaultProviderFallbackOnce(providerName: string): void {
@@ -246,6 +299,14 @@ function activeProviderEntries(config: OcxConfig): [string, OcxProviderConfig][]
   return Object.entries(config.providers)
     .filter(([name, provider]) => name !== LEGACY_CHATGPT_PROVIDER_ID && provider.disabled !== true
       && !(name === "anthropic2" && anthropicInstanceRowShapeMatches(name, provider)));
+}
+
+/** An admitted Combo account-namespace binding is no longer live or usable. */
+export class ComboCodexAccountBindingUnavailableError extends Error {
+  constructor(namespace: string) {
+    super(`Combo target Codex account namespace "${namespace}" binding is unavailable`);
+    this.name = "ComboCodexAccountBindingUnavailableError";
+  }
 }
 
 export class NoEnabledOpenAiProviderError extends Error {
@@ -291,9 +352,16 @@ const MAX_BLOCKED_MODEL_REDIRECT_EDGES = 5;
 interface BlockedModelRedirectState {
   visited: Set<string>;
   edges: number;
+  /**
+   * The selector the CLIENT sent, carried unchanged through alias, combo, policy and
+   * redirect recursion. A nested call receives a concrete `provider/model` string, so
+   * without this the denylist refusal would name an internal destination the caller never
+   * wrote. Initialized from the model id of the outermost `routeModelInternal` call.
+   */
+  requestedModel?: string;
 }
 
-function crossProviderRedirectTarget(config: OcxConfig, providerName: string, value: string | undefined): string | undefined {
+export function crossProviderRedirectTarget(config: OcxConfig, providerName: string, value: string | undefined): string | undefined {
   if (!value) return undefined;
   const slash = value.indexOf("/");
   if (slash <= 0) return undefined;
@@ -367,6 +435,20 @@ function routeResult(
   const redirected = bare;
   const effectiveModelId = redirected ?? modelId;
   const effectiveRouteReason = redirected ? "blocked-model-redirect" : routeReason;
+  // Hard denylist, last: it sees the destination this route will ACTUALLY bill, after
+  // alias/combo/policy resolution and after any `blockedModelRedirects` substitution. A
+  // denied model fails closed here rather than being rewritten, so an operator's refusal
+  // cannot be silently turned into a request to a model they did not name.
+  const deniedEntry = config
+    ? matchingDeniedModel(config.deniedModels, { providerName, modelId: effectiveModelId })
+    : undefined;
+  if (deniedEntry !== undefined) {
+    throw new ModelDeniedError(
+      redirectState.requestedModel ?? `${providerName}/${effectiveModelId}`,
+      { providerName, modelId: effectiveModelId },
+      deniedEntry,
+    );
+  }
   const codexAccountMode = providerCodexAccountMode(providerName, provider);
   const routedProvider = routedProviderConfig(providerName, provider);
   const effectiveAlias = config
@@ -396,7 +478,7 @@ function comboRouteCandidates(
   const now = Date.now();
   return combo.targets.map((target, index) => {
     const key = targetKey(target);
-    const provider = config.providers[target.provider];
+    const provider = resolveComboTargetProvider(config, target).provider;
     const configured = provider !== undefined;
     const enabled = configured && provider.disabled !== true;
     const inCooldown = isComboTargetInCooldown(pick.comboId, target, now);
@@ -429,7 +511,7 @@ function routeModelInternal(
   policyEvidence?: PolicyRequestEvidence,
   allowCompactionNativeFallback = false,
   preview = false,
-  redirectState: BlockedModelRedirectState = { visited: new Set<string>(), edges: 0 },
+  redirectState: BlockedModelRedirectState = { visited: new Set<string>(), edges: 0, requestedModel: modelId },
 ): RouteResult {
   const slash = modelId.indexOf("/");
   // Policy namespace is system-reserved: an explicit `policy/<id>` or a
@@ -493,12 +575,7 @@ function routeModelInternal(
       if (!provider || provider.disabled === true) {
         throw new NoEnabledOpenAiProviderError(nativeModelId);
       }
-      // Registry routing backfills an omitted authMode on the built-in OpenAI row to forward.
-      // Mirror only that default here; explicit non-forward modes still fail closed.
-      const providerForCanonicalCheck = provider.authMode === undefined
-        ? { ...provider, authMode: "forward" as const }
-        : provider;
-      if (!isCanonicalOpenAiForwardProvider(providerForCanonicalCheck)) {
+      if (!isCanonicalOpenAiAccountProvider(provider)) {
         throw new NoEnabledOpenAiProviderError(nativeModelId);
       }
       const accountQualified = resolveBlockedModelRedirect(config, modelId);
@@ -517,12 +594,17 @@ function routeModelInternal(
   }
 
   if (!bypassCombos && !preservesPhysicalComboProvider(config)) {
-    const combo = tryPickComboModel(config, modelId, preview);
+    // A denied member is passed over here exactly as the Responses ladder passes it over, so every
+    // wire that resolves a combo through this router picks a permitted sibling first. When every
+    // member is denied the unfiltered pick stands and routes into the denial below.
+    const combo = tryPickComboModel(config, modelId, preview, (target, now) => comboDestinationQuotaExhausted(config, target, now),
+      Array.isArray(config.deniedModels) && config.deniedModels.length > 0
+        ? target => !comboMemberDenied(config, target)
+        : undefined);
     if (combo) {
-      const concrete = `${combo.target.provider}/${combo.target.model}`;
       // The selected target is already a concrete provider/model reference. Resolve it without
       // consulting combo aliases again, otherwise an alias that shadows the target can recurse.
-      const routed = routeModelInternal(config, concrete, true, undefined, false, preview, redirectState);
+      const routed = routeComboTargetInternal(config, combo.target, preview, redirectState);
       return { ...routed, combo, routeKind: "combo" as const, routeReason: routed.routeReason === "blocked-model-redirect" ? "blocked-model-redirect" : "combo-pick" };
     }
   }
@@ -533,47 +615,12 @@ function routeModelInternal(
   //    no such provider exists.
   if (slash > 0) {
     const requestedProvider = modelId.slice(0, slash);
-    const requestedLower = requestedProvider.toLowerCase();
     // Literal B is a reserved instance selector even before its row exists. Keep other
     // qualifiers, including exact uppercase custom keys, on the ordinary routing path.
     if (requestedProvider === "anthropic2" && !hasOwnProvider(config.providers, requestedProvider)) {
       throw new AnthropicSecondaryInstanceUnavailableError();
     }
-    let provName: string | undefined;
-
-    if (hasOwnProvider(config.providers, requestedProvider)) {
-      provName = requestedProvider;
-    } else {
-      // Pass 1: explicit configured provider aliases (operator override always wins)
-      const configuredMatches = Object.entries(config.providers).filter(([, provider]) =>
-        typeof provider.alias === "string" && provider.alias.trim().toLowerCase() === requestedLower,
-      );
-      if (configuredMatches.length === 1) {
-        provName = configuredMatches[0]![0];
-      } else if (configuredMatches.length > 1) {
-        throw new Error("provider alias '" + requestedProvider + "' is ambiguous: " + configuredMatches.map(([n]) => n).sort().join(", "));
-      } else {
-        // Pass 2: built-in registry aliases, only for providers that do NOT have an explicit alias override
-        // and whose registry alias has not been claimed by another configured provider name or alias
-        const registryMatches = Object.entries(config.providers).filter(([name, provider]) => {
-          if (provider.alias !== undefined) return false;
-          const regAlias = PROVIDER_REGISTRY.find(e => e.id === name)?.alias;
-          if (!regAlias || regAlias.toLowerCase() !== requestedLower) return false;
-          const claimedByOther = Object.entries(config.providers).some(([otherName, p]) =>
-            otherName !== name && (
-              otherName.toLowerCase() === requestedLower
-              || (typeof p.alias === "string" && p.alias.trim().toLowerCase() === requestedLower)
-            )
-          );
-          return !claimedByOther;
-        });
-        if (registryMatches.length === 1) {
-          provName = registryMatches[0]![0];
-        } else if (registryMatches.length > 1) {
-          throw new Error("provider alias '" + requestedProvider + "' is ambiguous across registry fallbacks: " + registryMatches.map(([n]) => n).sort().join(", "));
-        }
-      }
-    }
+    const provName = resolveProviderSelectorName(config.providers, requestedProvider);
     if (!provName) {
       // A genuine slash-containing native model id still falls through unchanged.
     } else {
@@ -598,10 +645,11 @@ function routeModelInternal(
         ? decoded
         : resolveModelAlias(config, prov, known, requestedModel, provName)
           // Last resort for direct requests while the live roster is cold: display-name keys are
-          // operator-declared native ids, consulted only here so they never claim aliases or shadow
-          // known or retained ids. Concrete policy/combo/redirect targets (bypassCombos) keep the
-          // exact model their evaluator selected, so evidence and eligibility describe what is sent.
-          ?? (bypassCombos ? decoded : decodeDisplayNameFallback(prov, decoded));
+          // operator-declared native ids and the remembered list is the provider's own, consulted
+          // only here so they never claim aliases or shadow known or retained ids. Concrete
+          // policy/combo/redirect targets (bypassCombos) keep the exact model their evaluator
+          // selected, so evidence and eligibility describe what is sent.
+          ?? (bypassCombos ? decoded : decodeColdRosterFallback(provName, prov, decoded, modelId));
       return routeResult(
         config,
         provName,
@@ -753,6 +801,128 @@ export function routeCompactionModel(
 /** Resolve a combo-selected provider/model target without consulting public combo aliases again. */
 export function routeConcreteModel(config: OcxConfig, modelId: string): RouteResult {
   return routeModelInternal(config, modelId, true, undefined);
+}
+registerConcreteRouteResolver(routeConcreteModel);
+
+function routeComboTargetInternal(
+  config: OcxConfig,
+  target: { provider: string; model: string },
+  preview: boolean,
+  redirectState: BlockedModelRedirectState,
+  codexAccountBinding?: ComboCodexAccountBinding,
+): RouteResult {
+  const provider = resolveComboTargetProvider(config, target);
+  if (!provider.provider) {
+    if (codexAccountBinding) throw new ComboCodexAccountBindingUnavailableError(target.provider);
+    if (provider.namespaced) throw new NoEnabledOpenAiProviderError(target.model);
+    throw new Error(`Combo target provider is not configured: ${target.provider}`);
+  }
+  if (codexAccountBinding && !comboCodexAccountBindingUsable(config, target, codexAccountBinding)) {
+    throw new ComboCodexAccountBindingUnavailableError(target.provider);
+  }
+  const routed = routeModelInternal(
+    codexAccountBinding
+      ? {
+          ...config,
+          codexAccountNamespaces: {
+            ...(config.codexAccountNamespaces ?? {}),
+            [codexAccountBinding.namespace]: codexAccountBinding.accountId,
+          },
+        }
+      : config,
+    `${target.provider}/${target.model}`,
+    true,
+    undefined,
+    false,
+    preview,
+    redirectState,
+  );
+  if (codexAccountBinding) {
+    if (routed.codexAccountNamespace !== codexAccountBinding.namespace
+      || routed.codexAccountId !== codexAccountBinding.accountId) {
+      throw new Error(`Combo target Codex account namespace "${target.provider}" did not resolve to its bound account`);
+    }
+  } else if (provider.namespaced && (routed.codexAccountNamespace !== provider.codexAccountNamespace
+    || routed.codexAccountId !== provider.codexAccountId)) {
+    throw new Error(`Combo target Codex account namespace "${target.provider}" did not resolve to its bound account`);
+  }
+  return routed;
+}
+
+/** Resolve one combo target without allowing an unconfigured selector to fall through to defaults. */
+export function routeComboTargetModel(
+  config: OcxConfig,
+  target: { provider: string; model: string },
+  codexAccountBinding?: ComboCodexAccountBinding,
+): RouteResult {
+  const modelId = `${target.provider}/${target.model}`;
+  return routeComboTargetInternal(config, target, false,
+    { visited: new Set<string>(), edges: 0, requestedModel: modelId }, codexAccountBinding);
+}
+
+/** Resolve a bridged Combo child against the account binding admitted by its parent. */
+export function routeBoundComboChildModel(
+  config: OcxConfig,
+  modelId: string,
+  expected: ComboCodexAccountBinding | undefined,
+): RouteResult | undefined {
+  if (!expected || !modelId.startsWith(`${expected.namespace}/`)) return undefined;
+  return routeComboTargetModel(config,
+    { provider: expected.namespace, model: modelId.slice(expected.namespace.length + 1) }, expected);
+}
+
+/** True when this combo member's RESOLVED destination is denied by the operator policy. */
+function comboMemberDenied(config: OcxConfig, target: { provider: string; model: string }): boolean {
+  try {
+    routeComboTargetModel(config, target);
+    return false;
+  } catch (error) {
+    // Any other routing failure keeps its existing surface at dispatch.
+    return error instanceof ModelDeniedError;
+  }
+}
+
+/**
+ * OCX-11: where a combo target physically dispatches, after provider aliases and
+ * blockedModelRedirects. A target that does not resolve keeps its configured selector; its
+ * dispatch fails on its own.
+ */
+export function resolvedComboDestination(config: OcxConfig, target: { provider: string; model: string }): { provider: string; model: string } {
+  try {
+    const route = routeComboTargetModel(config, target);
+    return { provider: route.providerName, model: route.modelId };
+  } catch {
+    return { provider: target.provider, model: target.model };
+  }
+}
+
+/**
+ * Quota-only selection reads the quota of the destination a target resolves to, after redirects:
+ * the cached quota of a key provider, or the confirmed usage limits of the canonical Codex pool.
+ */
+export function comboDestinationQuotaExhausted(config: OcxConfig, target: { provider: string; model: string }, now: number): boolean {
+  let route: RouteResult;
+  try {
+    route = routeComboTargetModel(config, target);
+  } catch {
+    return false;
+  }
+  if (cachedProviderQuotaIsExhausted(
+    getCachedProviderRoutingQuota(route.providerName, route.provider, now),
+    now,
+    route.modelId,
+    { ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(route.provider, route.modelId, config, route.providerName, true) },
+  )) {
+    return true;
+  }
+  if (route.codexAccountMode === "pool" && route.codexAccountId) {
+    return getCodexQuotaHealthSnapshot(route.codexAccountId, codexQuotaScopeForModel(route.modelId), now) !== null
+      || isCodexAccountHeldAtUsageLimit(config, route.codexAccountId, now);
+  }
+  return route.codexAccountMode === "pool" && !route.codexAccountId
+    && isCanonicalOpenAiForwardProvider(route.provider)
+    && codexQuotaScopeForModel(route.modelId) === "shared"
+    && codexPoolHasConfirmedUsageLimit(config, now);
 }
 
 function routeByKnownModelPattern(config: OcxConfig, modelId: string, redirectState: BlockedModelRedirectState): RouteResult | undefined {

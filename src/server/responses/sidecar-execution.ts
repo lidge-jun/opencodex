@@ -11,7 +11,7 @@ import type { ResponsesSendBudget } from "./request-send-budget";
 import { formatErrorResponse } from "../../bridge";
 import { planWebSearch, buildWebSearchTool, runWithWebSearch } from "../../web-search";
 import { createRegisteredAdvisorPlan } from "./advisor-plan-slot";
-import { ADVISOR_TOOL_NAME, advisorToolAllowed, createAdvisorSidecarStep } from "./advisor-slot";
+import { ADVISOR_TOOL_NAME, advisorToolAllowed, createAdvisorSidecarStep, withoutAdvisorChoice } from "./advisor-slot";
 import { advisorServerToolDestination, hasAdvisorServerTools, withholdAdvisorServerTools } from "../../adapters/anthropic/advisor-tool";
 import { addProtocolEntryReason } from "../../protocols/trace";
 import { responsesHostedAdvisorSpendTarget } from "./request-spend-target";
@@ -42,6 +42,8 @@ import {
 import { classifyKiroRefusal } from "../../adapters/kiro-refusal";
 import { isNonReplayableResponse, SendBudgetExhaustedError, errorDestinationLabel } from "../../lib/upstream-retry";
 import { isVerifiedModelNotInPlanResponse, markVerifiedModelNotInPlanResponse } from "../../lib/errors";
+import { collectBufferedResponsesSse } from "./buffered-sse-json";
+import { clientCancelledResponse } from "./core-errors";
 import { unwrapUpstreamRetryEvidenceError } from "../../codex/auth-context";
 import { AdmissionModelDeniedError, admissionModelDeniedResponse, projectAdmissionModelDeniedLog } from "../admission-model-scope";
 import { noteKiroMonthlyRefusal, noteKiroServedSuccess } from "../../providers/kiro-usage";
@@ -55,7 +57,7 @@ import {
 } from "../../oauth/anthropic-routing";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { bindRouteReasoningReplayScope, adapterNeedsForcedContinuation, adapterNeedsToolCallContinuation } from "./core-replay";
-import { namespacedToolName, toolChoiceCandidates } from "../../types";
+import { namespacedToolName, toolChoiceCandidates, toolChoiceToolPredicate } from "../../types";
 import { providerFetch } from "./fetch-helpers";
 import { createAnthropicImageRecovery } from "./image-context-recovery";
 import type { AttemptRecoveryKind } from "../../usage/log";
@@ -66,13 +68,24 @@ import { rememberResponseState } from "../../responses/state";
 import { trackStreamLifetime } from "../lifecycle";
 import { isAntigravityRawValidationRefusal } from "./antigravity-validation-refusal";
 import { createSidecarSendBudget } from "./sidecar-send-budget";
-import { stripReplayedSearchPairs } from "../../web-search/sidecar-search-replay";
+import { restoreSidecarSearchResults, stripReplayedSearchPairs } from "../../web-search/sidecar-search-replay";
 import { providerConnectTimeoutMs, providerStallTimeoutSec } from "../../stall-timeout";
 import { settleAnthropicPerMessageEffort, shareAnthropicPerMessageEffortTurn } from "../../adapters/anthropic/per-message-effort";
 
+type RoutedTool = NonNullable<OcxParsedRequest["context"]["tools"]>[number];
+
+/** The catalog a web-search sidecar turn sends: caller tools, the synthetic tool, then the advisor. */
+function webSearchTurnTools(requested: readonly RoutedTool[], advisorTool?: RoutedTool): RoutedTool[] {
+  return [
+    ...requested.filter(tool => !advisorTool || (!tool.advisor && tool.name !== ADVISOR_TOOL_NAME)),
+    buildWebSearchTool(),
+    ...(advisorTool ? [advisorTool] : []),
+  ];
+}
+
 /** One responsibility of the Responses request pipeline; state owners are explicit. */
 export async function executeResponsesSidecars(
-  requestContext: Pick<ResponsesRequestContext, "config" | "options" | "logCtx">,
+  requestContext: Pick<ResponsesRequestContext, "req" | "config" | "options" | "logCtx">,
   requestState: Pick<
     PreparedResponsesRequest,
     | "parsed"
@@ -88,6 +101,7 @@ export async function executeResponsesSidecars(
     | "responseStateOptions"
     | "admissionScope"
     | "advisorAdmissionPolicy"
+    | "advisorCallerPrincipal"
   >,
   transportState: Pick<
     ResponsesTransport,
@@ -259,6 +273,8 @@ export async function executeResponsesSidecars(
       config,
       workerIdentity: `${route.modelId} (provider ${route.providerName})`,
       workerModelId: route.modelId,
+      workerProviderName: route.providerName,
+      callerPrincipal: requestState.advisorCallerPrincipal,
       admissionScope,
       admissionPolicy: requestState.advisorAdmissionPolicy,
       abortSignal: options.abortSignal,
@@ -266,7 +282,12 @@ export async function executeResponsesSidecars(
   // Preflight only on real worker turns: a routed-compaction turn is a summarization request,
   // and injecting advice into it would pollute the summary Codex replaces its history with.
   // An explicit hosted Advisor choice reserves this turn's consultation for Anthropic.
+  const hasExternalAdvisorMcp = advisorPlan?.hasExternalMcpTool?.(parsed) === true;
   if (advisorPlan && !routedCompaction && !options.anthropicHostedAdvisorSelection) {
+    // When the caller already brings an external `consult_advisor` MCP tool, it remains callable
+    // across dispatch paths; synthetic-tool paths inject the worker notice only once that path
+    // actually attaches the callable synthetic `advisor` tool below.
+    if (hasExternalAdvisorMcp) advisorPlan.injectWorkerNotice?.(parsed);
     await advisorPlan.preflightInject(parsed);
   }
   // The synthetic `advisor` owns the name for the whole turn it joins, so a typed Advisor declaration
@@ -297,13 +318,41 @@ export async function executeResponsesSidecars(
       routedTransport: transportState.adapter.runTurn ? "runTurn" : "http",
     })
     : undefined;
+  const canRunWebSearch = !!wsPlan && !transportState.adapter.runTurn;
+  // A required synthetic call still needs one paired result when no other permitted tool
+  // can satisfy the choice. Include the search sidecar's declaration in that decision.
+  const advisorAllowed = advisorPlan && !hasExternalAdvisorMcp && advisorToolAllowed(parsed, advisorPlan.tool);
+  let hideCoolingAdvisor = false;
+  if (advisorAllowed && advisorPlan.coolingDown?.(parsed)) {
+    const choice = parsed.options.toolChoice;
+    const callerTools = parsed.context.tools ?? [];
+    const tools = canRunWebSearch ? webSearchTurnTools(callerTools) : callerTools;
+    const optional = !choice || choice === "auto" || (typeof choice === "object" && "allowedTools" in choice && choice.mode === "auto");
+    hideCoolingAdvisor = optional || tools.some(toolChoiceToolPredicate(choice, tools));
+    if (hideCoolingAdvisor && !toolChoiceCandidates(tools, ADVISOR_TOOL_NAME).length) {
+      parsed.options = { ...parsed.options, toolChoice: withoutAdvisorChoice(choice, tools, true) };
+    }
+  }
+  // A prefix-preserving summary plans like the ordinary turn but never searches: it declares the
+  // same synthetic tool and keeps the same replayed searches, so Anthropic reads the ordinary
+  // request's cached prefix instead of rewriting it (#7307).
+  const summaryWsPlan = routedCompaction && parsed._summaryWebSearch
+    ? planWebSearch(config, { ...parsed, _webSearch: parsed._summaryWebSearch }, false, route.provider, route.modelId,
+      openAiSidecar, { admission: options.admission, codexAuthPolicy: options.codexAuthPolicy,
+        providerName: route.providerName, routedTransport: "http" })
+    : undefined;
+  delete parsed._summaryWebSearch;
+  if (summaryWsPlan) {
+    parsed.context.tools = webSearchTurnTools(parsed.context.tools ?? []);
+    restoreSidecarSearchResults(parsed);
+  }
+  if (routedCompaction) releaseSearchProbeLease();
   const imgPlan = !routedCompaction ? await planImageBridge(config, parsed, route.provider) : undefined;
   // Replayed search pairs call the synthetic web_search tool only the sidecar declares (#7269).
-  if (!wsPlan) stripReplayedSearchPairs(parsed);
+  if (!wsPlan && !summaryWsPlan) stripReplayedSearchPairs(parsed);
   const vidPlan = !routedCompaction ? await planVideoBridge(config, parsed, route.provider) : undefined;
   // Hosted loops rebuild per iteration from spread copies; they share one per-message effort turn (#6895).
   if (wsPlan || imgPlan || vidPlan) shareAnthropicPerMessageEffortTurn(parsed);
-  const canRunWebSearch = !!wsPlan && !transportState.adapter.runTurn;
   let sidecarOutputStarted = false;
   const sidecarHasCommittedOutput = () => sidecarOutputStarted
     || (logCtx.activeAttempt?.deliverySummary?.semanticBytes ?? 0) > 0
@@ -353,7 +402,7 @@ export async function executeResponsesSidecars(
       && !antigravityValidationResponse && originalResponse && originalResponse.status !== 429) return null;
     const sealSidecarRefusal = (recovery: AttemptRecoveryKind | undefined): void => {
       if (!originalResponse) return;
-      if (hiddenUsage) transportState.bindKeyUsageFromBridge(hiddenUsage);
+      if (hiddenUsage) transportState.bindKeyUsageFromBridge(hiddenUsage, true);
       sealCredentialRefusal(logCtx, originalResponse.status, recovery);
     };
     let antigravityVerification = false;
@@ -497,13 +546,16 @@ export async function executeResponsesSidecars(
         "auth-recovery",
         `${route.providerName}|${route.modelId}|sidecar-anthropic-429`,
       );
-      const nextAccountId = await rotateAnthropicAccountOnResponseForInstance(anthropicInstance,
-        originalResponse ?? new Response(null, { status: 429, headers: responseHeaders ?? (retryAfter ? { "retry-after": retryAfter } : undefined) }), {
-          config, accountId: transportState.anthropicPoolAccountId, sessionKey: anthropicSessionKey,
-          model: route.modelId, requestKey: transportState, decision: transportState.anthropicRouteDecision, currentDecision: currentAnthropicRouteDecision, signal: options.abortSignal,
-          allow429Recovery: !sidecarHasCommittedOutput(), allowAccountRefusal: !sidecarHasCommittedOutput(),
-          canRetry: hop.allowed && transportState.anthropicPoolFailovers < transportState.anthropicFailoverLimit,
-        });
+      let nextAccountId: string | null;
+      try {
+        nextAccountId = await rotateAnthropicAccountOnResponseForInstance(anthropicInstance,
+          originalResponse ?? new Response(null, { status: 429, headers: responseHeaders ?? (retryAfter ? { "retry-after": retryAfter } : undefined) }), {
+            config, accountId: transportState.anthropicPoolAccountId, sessionKey: anthropicSessionKey,
+            model: route.modelId, requestKey: transportState, decision: transportState.anthropicRouteDecision, currentDecision: currentAnthropicRouteDecision, signal: options.abortSignal,
+            allow429Recovery: !sidecarHasCommittedOutput(), allowAccountRefusal: !sidecarHasCommittedOutput(),
+            canRetry: hop.allowed && transportState.anthropicPoolFailovers < transportState.anthropicFailoverLimit,
+          });
+      } catch (error) { hop.permit?.release(); throw error; }
       if (!nextAccountId) {
         hop.permit?.release();
         return null;
@@ -648,7 +700,7 @@ export async function executeResponsesSidecars(
   const billRotatedUsage = (usage: OcxUsage | undefined): boolean => {
     const attempt = logCtx.activeAttempt;
     if (!attempt || (!pendingSidecarReplay && !attemptAccountChanged(attempt.accountLogLabel, logCtx.accountLogLabel, attempt.provider, logCtx.provider))) return false;
-    if (usage) transportState.bindKeyUsageFromBridge(usage);
+    if (usage) transportState.bindKeyUsageFromBridge(usage, true);
     return true;
   };
   const configureModelSendAllowance = !options.comboAttempt && !options.comboInitialSend && !routedCompaction
@@ -687,7 +739,7 @@ export async function executeResponsesSidecars(
     })];
     const existingNames = new Set(bridgeTools.map(t => t.name));
     if (imgPlan && !existingNames.has(IMAGE_GEN_TOOL_NAME)) bridgeTools.push(buildImageTool());
-    if (vidPlan && !existingNames.has(VIDEO_GEN_TOOL_NAME)) bridgeTools.push(buildVideoTool());
+    if (vidPlan && !existingNames.has(VIDEO_GEN_TOOL_NAME)) bridgeTools.push(buildVideoTool(vidPlan.model));
     parsed.context.tools = bridgeTools;
     // Hosted image_generation tool_choice / allowed_tools must target the synthetic function name.
     // Gate on imgPlan — in a video-only turn buildImageTool() was never injected, so rewriting
@@ -748,7 +800,7 @@ export async function executeResponsesSidecars(
       fetchImpl: imageProviderFetch.unpacedFetch ?? imageProviderFetch,
       fetchForRequest: (...args) => {
         const fetch = sidecarRequestFetch(...args);
-        return fetch.unpacedFetch ?? fetch;
+        return Object.assign(fetch.unpacedFetch ?? fetch, { reportsPhysicalDispatch: true as const });
       },
       ...(vidPlan?.timeoutMs ? { videoTimeoutMs: vidPlan.timeoutMs } : {}),
       onUsage: usage => {
@@ -756,7 +808,7 @@ export async function executeResponsesSidecars(
         // backfill so Logs can filter/total that opening request (parity with the normal
         // runTurn branch).
         assignNativeLogConversationId(logCtx, normalizeLogConversationId(parsed._cursorConversationId));
-        transportState.bindKeyUsageFromBridge(usage);
+        transportState.bindKeyUsageFromBridge(usage, true);
       },
       on429: rotateSidecarProviderOn429,
       onRotatedUsage: billRotatedUsage,
@@ -815,17 +867,13 @@ export async function executeResponsesSidecars(
   // through web-search instead of being swallowed. runTurn adapters never enter this branch.
   if (canRunWebSearch && wsPlan) {
     const requestedTools = parsed.context.tools ?? [];
-    const advisorAllowed = advisorPlan && advisorToolAllowed(parsed, advisorPlan.tool);
-    const webSearchAdvisor = advisorPlan && advisorAllowed && !routedCompaction
+    const webSearchAdvisor = advisorPlan && advisorAllowed && !routedCompaction && !options.anthropicHostedAdvisorSelection
       && typeof advisorPlan.consult === "function" && typeof advisorPlan.formatUnavailable === "function"
       ? advisorPlan
       : undefined;
-    parsed.context.tools = [
-      ...requestedTools.filter(tool => !webSearchAdvisor || (!tool.advisor && tool.name !== ADVISOR_TOOL_NAME)),
-      buildWebSearchTool(),
-      ...(webSearchAdvisor ? [webSearchAdvisor.tool] : []),
-    ];
-    if (webSearchAdvisor) {
+    parsed.context.tools = webSearchTurnTools(requestedTools, hideCoolingAdvisor ? undefined : webSearchAdvisor?.tool);
+    if (webSearchAdvisor && !hideCoolingAdvisor) {
+      webSearchAdvisor.injectWorkerNotice?.(parsed, ADVISOR_TOOL_NAME);
       withholdShadowedAdvisorTool();
       requestState.toolBridgeMaps = buildToolBridgeMaps(parsed);
       translatorBudget.chargeRetained(new TextEncoder().encode(ADVISOR_TOOL_NAME).byteLength * 2, {
@@ -848,7 +896,7 @@ export async function executeResponsesSidecars(
       emptyCompletionRetry: emptyCompletionRetryEnabled(config) && !options.comboAttempt && !routedCompaction,
       dispatchSidecarSend: sendBudgetState.dispatchSidecarSend,
       parsed, adapter: transportState.adapter,
-      ...(webSearchAdvisor ? { advisor: createAdvisorSidecarStep(webSearchAdvisor as Parameters<typeof createAdvisorSidecarStep>[0]) } : {}),
+      ...(webSearchAdvisor ? { advisor: createAdvisorSidecarStep(webSearchAdvisor as Parameters<typeof createAdvisorSidecarStep>[0], hideCoolingAdvisor) } : {}),
       chatRawReasoningVisible: options.chatRawReasoningVisible,
       ...(transportState.adapter.name === "anthropic" ? { thinkingRecovery } : {}),
       ...(imageRecovery ? { imageRecovery } : {}),
@@ -888,7 +936,7 @@ export async function executeResponsesSidecars(
       onFirstOutput: noteSidecarOutput,
       onAttemptSend: noteSidecarAttempt,
       onUsage: usage => {
-        transportState.bindKeyUsageFromBridge(usage);
+        transportState.bindKeyUsageFromBridge(usage, true);
       },
       recordSidecarOutcome: wsPlan.forwardSidecar?.recordOutcome,
       beforeSidecarDispatch: wsPlan.forwardSidecar?.beforeDispatch,
@@ -940,11 +988,33 @@ export async function executeResponsesSidecars(
     // in-flight web-search turns instead of skipping them during graceful shutdown.
     if (wsResponse.body) {
       const wsTurnAc = new AbortController();
-      wsTurnAc.signal.addEventListener("abort", cancelResponseCompletion, { once: true });
+      const bufferedResponses = wsResponse.ok && !parsed.stream && inboundWire === "responses";
+      if (!bufferedResponses) wsTurnAc.signal.addEventListener("abort", cancelResponseCompletion, { once: true });
       const tracked = new Response(trackStreamLifetime(wsResponse.body, wsTurnAc, releaseSearchProbeLease, options.turnAdmissionLease), {
         status: wsResponse.status,
         headers: wsResponse.headers,
       });
+      if (bufferedResponses) {
+        const signal = options.abortSignal
+          ? AbortSignal.any([options.abortSignal, requestContext.req.signal]) : requestContext.req.signal;
+        const result = await collectBufferedResponsesSse(tracked.body!, wsTurnAc, { signal });
+        if (!result.ok) {
+          cancelResponseCompletion();
+          if (result.kind === "aborted" || signal.aborted) return clientCancelledResponse();
+          return formatErrorResponse(502, "upstream_error", result.kind === "oversized"
+            ? "upstream SSE response exceeded the safe body limit"
+            : result.kind === "timeout" ? "upstream SSE response stalled before completing"
+              : "upstream SSE response ended without one valid terminal response");
+        }
+        // Same contract as the adapter's own stream:false delivery (adapter-delivery.ts): the
+        // final Response object, including a failed one, as JSON with HTTP 200.
+        const failedPayload = result.terminal.failedCompletion?.payload as { response?: unknown } | undefined;
+        const finalResponse = result.terminal.failedCompletion ? failedPayload?.response : result.terminal.response;
+        if (!finalResponse || typeof finalResponse !== "object" || Array.isArray(finalResponse)) {
+          return formatErrorResponse(502, "upstream_error", "upstream SSE response ended without one valid terminal response");
+        }
+        return Response.json(finalResponse);
+      }
       if (isVerifiedModelNotInPlanResponse(wsResponse)) markVerifiedModelNotInPlanResponse(tracked);
       return tracked;
     }
@@ -954,15 +1024,19 @@ export async function executeResponsesSidecars(
 
   // Advisor synthetic tool + stream guard: attach ONLY when this function is about to hand the
   // request back to the normal translated exchange (no sidecar loop claimed the turn, not a
-  // run-turn adapter, not compaction). Web-search handles advisor in its own loop above; the
-  // image/video and run-turn loops cannot intercept it. Preflight still applies to those paths.
-  if (advisorPlan && !routedCompaction && !transportState.adapter.runTurn && !wsPlan && !imgPlan && !vidPlan) {
-    if (!advisorToolAllowed(parsed, advisorPlan.tool)) {
+  // run-turn adapter, not compaction, and the caller does not already bring a `consult_advisor`
+  // MCP tool). Web-search handles advisor in its own loop above; the image/video and run-turn
+  // loops cannot intercept it. Preflight still applies to those paths.
+  if (advisorPlan && !routedCompaction && !hasExternalAdvisorMcp && !transportState.adapter.runTurn && !wsPlan && !imgPlan && !vidPlan) {
+    if (!advisorToolAllowed(parsed, advisorPlan.tool) || hideCoolingAdvisor) {
       // Keep the refusal guard without injecting or shadowing tools. Direct Messages delivery
       // must not expose a forbidden synthetic call merely because it was never advertised.
       normalizeWithheldAdvisorChoice();
-      advisorPlan.attachGuard(parsed);
+      advisorPlan.attachGuard(parsed, !hideCoolingAdvisor);
       return undefined;
+    }
+    if (!options.anthropicHostedAdvisorSelection) {
+      advisorPlan.injectWorkerNotice?.(parsed, ADVISOR_TOOL_NAME);
     }
     // A client-declared tool named "advisor" would collide with the synthetic injection (one
     // wire name, two schemas); the synthetic runtime owns the name for this turn.

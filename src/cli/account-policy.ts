@@ -71,8 +71,11 @@ async function useRemaining(args: string[], json: boolean, deps: RuntimeApiDeps)
   if (result.useRemainingQuota) {
     requireEqual(result.autoSwitchThreshold, 0);
     if (id === MAIN_CODEX_ACCOUNT_ID) {
-      requireEqual(result.mainAccountHardLock?.thresholds.short, 100);
-      requireEqual(result.mainAccountHardLock?.thresholds.long, 100);
+      // Use-remaining bypasses the local main-account lock explicitly; it does not raise thresholds.
+      const lock = result.mainAccountHardLock;
+      requireEqual(lock?.state === "blocked", false);
+      requireEqual(lock?.windows?.every(window => window.state !== "blocked"
+        && (window.state !== "unlocked" || window.unlockedBy !== undefined)) ?? true, true);
     }
   }
   return output(result, json, result.useRemainingQuota
@@ -94,6 +97,7 @@ async function pool(args: string[], json: boolean, deps: RuntimeApiDeps): Promis
     const strategies = ["quota", "round-robin", "fill-first"];
     if (!isAnthropicInstanceId(provider)) strategies.push("reset-first");
     if (provider === "openai" || isAnthropicInstanceId(provider)) strategies.push("reset-near-weighted");
+    if (provider === "openai") strategies.push("preserve-long-quota");
     if (provider === "kiro") strategies.push("least-loaded");
     if (!strategies.includes(strategy)) usage();
     patch.strategy = strategy;

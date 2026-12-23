@@ -12,15 +12,23 @@
  * (src/responses/bridge-search-replay-cache.ts) under a separate scope. Unlike a bridged
  * destination call, the sidecar result does not belong to the serving model: the proxy ran it with
  * its own backend. So the scope is the caller principal and conversation, which lets a model switch
- * inside the same conversation keep the result, and fails closed without either.
+ * inside the same conversation keep the result.
+ *
+ * A keyless loopback caller, which is how Codex reaches a local proxy by default, has no principal
+ * (#9455). It gets a separate keyless namespace keyed by conversation, as the skills catalog snapshot
+ * and the serving-identity memo already do: loopback admission exists only on a loopback bind, whose
+ * callers share one trust domain. A keyed caller and a keyless one never read each other's entries.
+ * Any other request without a principal, or without a conversation, fails closed.
  */
 import type { OcxMessage, OcxParsedRequest, OcxReasoningReplayScopeRef } from "../types";
 import { peekBridgeSearchReplay, rememberBridgeSearchReplay } from "../responses/bridge-search-replay-cache";
-import { WEB_SEARCH_TOOL_NAME } from "./synthetic-tool";
+import { isReplayedSearchResult, WEB_SEARCH_TOOL_NAME } from "./synthetic-tool";
 
 export function sidecarSearchReplayScope(scope: OcxReasoningReplayScopeRef | undefined): string | undefined {
-  if (!scope?.clientPrincipalId || !scope.clientThreadId) return undefined;
-  return JSON.stringify(["web-search-sidecar", scope.clientPrincipalId, scope.clientThreadId]);
+  if (!scope?.clientThreadId) return undefined;
+  if (scope.clientPrincipalId) return JSON.stringify(["web-search-sidecar", scope.clientPrincipalId, scope.clientThreadId]);
+  if (scope.keylessLoopback === true) return JSON.stringify(["web-search-sidecar", null, scope.clientThreadId]);
+  return undefined;
 }
 
 /** A fresh client-visible cell id the loop hands the bridge, so it can key the recorded result. */
@@ -78,19 +86,22 @@ export function stripReplayedSearchPairs(parsed: OcxParsedRequest): void {
   const cells = parsed._replayedWebSearchCells;
   if (!cells?.length) return;
   const ids = new Set(cells.map(cell => cell.callId));
-  const isPair = (part: { type: string; id?: string; name?: string }) =>
-    part.type === "toolCall" && part.name === WEB_SEARCH_TOOL_NAME && part.id !== undefined && ids.has(part.id);
   const kept: OcxMessage[] = [];
-  for (const message of parsed.context.messages) {
-    if (message.role === "toolResult" && message.toolName === WEB_SEARCH_TOOL_NAME && ids.has(message.toolCallId)) continue;
-    if (message.role === "assistant" && message.content.some(isPair)) {
-      const content = message.content.filter(part => !isPair(part));
-      if (!content.some(part => part.type !== "thinking")) continue;
-      kept.push({ ...message, content });
-      continue;
+  const previousStart = parsed._currentInputMessageStart;
+  let currentStart = 0;
+  for (const [index, message] of parsed.context.messages.entries()) {
+    if (message.role === "assistant") {
+      const content = message.content.filter(part => !(part.type === "toolCall" && part.name === WEB_SEARCH_TOOL_NAME && ids.has(part.id)));
+      if (content.length === message.content.length) kept.push(message);
+      else if (content.some(part => part.type !== "thinking")) kept.push({ ...message, content });
+      // The removed assistant turn still separates old input from what the caller sent next.
+      else currentStart = kept.length;
+    } else if (!isReplayedSearchResult(message, ids)) {
+      kept.push(message);
     }
-    kept.push(message);
+    if (previousStart !== undefined && index < previousStart) currentStart = kept.length;
   }
+  if (previousStart !== undefined || currentStart > 0) parsed._currentInputMessageStart = currentStart;
   parsed.context.messages = kept;
   delete parsed._replayedWebSearchCells;
 }

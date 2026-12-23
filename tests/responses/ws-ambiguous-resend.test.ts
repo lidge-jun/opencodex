@@ -18,6 +18,7 @@ import {
 } from "../../src/server/responses/codex-ws-wire";
 import {
   isNonReplayableResponse,
+  replayRefusalDetail,
   REPLAY_REFUSED_STATUS,
   UPSTREAM_RESET_REPLAY_REFUSED_CODE,
 } from "../../src/lib/upstream-retry";
@@ -555,7 +556,10 @@ describe("handleResponses replaces a dead socket's send once under retryOnReset 
 
     expect(response.status).toBe(502);
     expect(http).toHaveLength(0);
-    expect(sendBudget.claimAmbiguousResend?.(1)).toBe(true);
+    // Unspent. The turn itself ended without a replacement, so it is sealed and no later claim
+    // may buy one (src/lib/turn-replay-gate.ts).
+    expect(sendBudget.ambiguousResendSpent).toBe(false);
+    expect(sendBudget.claimAmbiguousResend?.(1)).toBe(false);
   });
 
   test("the SSE row cannot buy a second replacement after the socket's", async () => {
@@ -603,5 +607,7 @@ describe("handleResponses replaces a dead socket's send once under retryOnReset 
     expect(response.status).toBe(REPLAY_REFUSED_STATUS);
     expect(await response.json()).toMatchObject({ error: { code: UPSTREAM_RESET_REPLAY_REFUSED_CODE } });
     expect(http).toHaveLength(1);
+    // Logs keep the reset the replacement observed, like the other refusal paths.
+    expect(replayRefusalDetail(response)).toEqual({ code: "connection_reset" });
   });
 });

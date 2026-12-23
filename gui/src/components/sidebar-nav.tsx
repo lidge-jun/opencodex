@@ -6,16 +6,30 @@
  * shown. Search covers every page a row owns (Logs inside Usage & Logs, Startup inside
  * Home, Claude inside Route), so a page two clicks deep is one search away.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import type { Page } from "../app-routing";
 import type { TFn } from "../i18n/shared";
-import { IconChevron, IconSearch, IconX } from "../icons";
+import { IconChevron, IconSearch, IconSliders, IconX } from "../icons";
 import { NAV_GROUPS, NAV_TIERS, type NavGroup, type NavGroupId, type NavTier } from "../nav-groups";
 import { isEditableTarget, numberModifierHeld, searchShortcutLabel, settingsShortcutLabel, shortcutLabel, shortcutStyle } from "../lib/nav-shortcuts";
+import { RailTooltip, type RailTooltipState } from "./sidebar-rail-foot";
 
 const ADVANCED_OPEN_KEY = "ocx-nav-advanced-open";
 /** The tier that folds. Everything in it stays reachable through search and the active row. */
 const FOLDING_TIER: NavTier = "advanced";
+
+const TABBABLE_SELECTOR =
+  'button:not([disabled]):not([tabindex="-1"]), a[href]:not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
+
+function focusNextAfter(anchor: HTMLElement | null) {
+  if (!anchor) return;
+  const candidates = Array.from(document.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR))
+    .filter(el => !el.closest('[role="menu"]') && !el.closest("[inert]") && !el.hasAttribute("hidden"));
+  const idx = candidates.indexOf(anchor);
+  const next = idx >= 0 ? candidates[idx + 1] : null;
+  (next ?? anchor).focus();
+}
 
 function readAdvancedOpen(): boolean {
   try {
@@ -34,7 +48,7 @@ interface SearchEntry {
   haystack: string;
 }
 
-export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate, onReveal, desktopShell, t }: {
+export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate, onReveal, desktopShell, collapsed = false, t }: {
   activeGroupId: NavGroupId | null;
   pageLabel: (page: Page) => string;
   /** Search offers only pages that can load now (Remote Workspace needs a hub). */
@@ -43,6 +57,7 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
   /** Make the sidebar visible (expand a collapsed rail, open the phone drawer) before focusing search. */
   onReveal: () => void;
   desktopShell: boolean;
+  collapsed?: boolean;
   t: TFn;
 }) {
   const style = useMemo(() => shortcutStyle(desktopShell), [desktopShell]);
@@ -50,9 +65,23 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
   const [searching, setSearching] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(readAdvancedOpen);
+  const [flyoutOpen, setFlyoutOpen] = useState(false);
+  const [flyoutStyle, setFlyoutStyle] = useState<CSSProperties>({});
+  const [tooltip, setTooltip] = useState<RailTooltipState | null>(null);
+  const [prevCollapsed, setPrevCollapsed] = useState(collapsed);
+  if (prevCollapsed !== collapsed) {
+    setPrevCollapsed(collapsed);
+    if (!collapsed) {
+      setFlyoutOpen(false);
+      setTooltip(null);
+    }
+  }
   const inputRef = useRef<HTMLInputElement>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const searchDialogRef = useRef<HTMLDivElement>(null);
+  const ftTriggerRef = useRef<HTMLButtonElement>(null);
+  const flyoutRef = useRef<HTMLDivElement>(null);
+  const flyoutFromKeyboardRef = useRef(false);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const openedFromButton = useRef(false);
   const listId = useId();
@@ -85,6 +114,21 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
     setSearching(true);
   }, [onReveal, searching]);
 
+  const closeSearch = useCallback((restoreFocus: boolean | "if-lost") => {
+    setQuery("");
+    setHighlight(0);
+    setSearching(false);
+    if (restoreFocus) requestAnimationFrame(() => {
+      if (restoreFocus === "if-lost") {
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== document.documentElement) return;
+      }
+      const target = openedFromButton.current ? searchButtonRef.current : returnFocusRef.current;
+      if (target?.isConnected) target.focus();
+      else searchButtonRef.current?.focus();
+    });
+  }, []);
+
   useEffect(() => {
     if (!searching) return;
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
@@ -112,23 +156,19 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
     const containFocus = (event: FocusEvent) => {
       if (!dialog.contains(event.target as Node)) inputRef.current?.focus();
     };
+    const onOutsidePointerDown = (event: MouseEvent) => {
+      const target = event.target as Partial<Node> | null;
+      if (target && typeof target.nodeType === "number" && dialog.contains(target as Node)) return;
+      closeSearch("if-lost");
+    };
     document.addEventListener("focusin", containFocus);
+    document.addEventListener("mousedown", onOutsidePointerDown, true);
     return () => {
       document.removeEventListener("focusin", containFocus);
+      document.removeEventListener("mousedown", onOutsidePointerDown, true);
       changed.forEach(element => element.removeAttribute("inert"));
     };
-  }, [searching, trimmed]);
-
-  const closeSearch = useCallback((restoreFocus: boolean) => {
-    setQuery("");
-    setHighlight(0);
-    setSearching(false);
-    if (restoreFocus) requestAnimationFrame(() => {
-      const target = openedFromButton.current ? searchButtonRef.current : returnFocusRef.current;
-      if (target?.isConnected) target.focus();
-      else searchButtonRef.current?.focus();
-    });
-  }, []);
+  }, [closeSearch, searching, trimmed]);
 
   useEffect(() => {
     if (!searching) return;
@@ -213,6 +253,99 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
   const searchLabel = t("shellV2.navSearch");
   const searchHint = searchShortcutLabel(style);
 
+  const showTip = useCallback((el: HTMLElement, label: string, shortcut?: string | null) => {
+    if (!collapsed || flyoutOpen || searching) return;
+    const rect = el.getBoundingClientRect();
+    const railRight = el.closest(".sidebar")?.getBoundingClientRect().right ?? rect.right;
+    setTooltip({
+      label,
+      shortcut,
+      top: Math.round(rect.top + rect.height / 2),
+      left: Math.round(railRight + 8),
+    });
+  }, [collapsed, flyoutOpen, searching]);
+
+  const hideTip = useCallback(() => setTooltip(null), []);
+
+  useLayoutEffect(() => {
+    if (!collapsed || !flyoutOpen) return;
+    const position = () => {
+      const trigger = ftTriggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const railRight = trigger.closest(".sidebar")?.getBoundingClientRect().right ?? rect.right;
+      const menuHeight = flyoutRef.current?.offsetHeight ?? 160;
+      setFlyoutStyle({
+        left: Math.round(railRight + 8),
+        top: Math.max(8, Math.min(Math.round(rect.top), window.innerHeight - menuHeight - 8)),
+      });
+    };
+    position();
+    window.addEventListener("resize", position);
+    return () => window.removeEventListener("resize", position);
+  }, [collapsed, flyoutOpen]);
+
+  useEffect(() => {
+    if (!collapsed || !flyoutOpen) return;
+    const frame = requestAnimationFrame(() => {
+      const menu = flyoutRef.current;
+      if (!menu) return;
+      if (!flyoutFromKeyboardRef.current) {
+        menu.focus();
+        return;
+      }
+      const preferred = menu.querySelector<HTMLButtonElement>('[role="menuitem"].active')
+        ?? menu.querySelector<HTMLButtonElement>('[role="menuitem"]');
+      preferred?.focus();
+    });
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (flyoutRef.current?.contains(target) || ftTriggerRef.current?.contains(target)) return;
+      setFlyoutOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setFlyoutOpen(false);
+      requestAnimationFrame(() => ftTriggerRef.current?.focus());
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [collapsed, flyoutOpen]);
+
+  const onFlyoutKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Tab") {
+      event.preventDefault();
+      setFlyoutOpen(false);
+      const trigger = ftTriggerRef.current;
+      if (event.shiftKey) trigger?.focus();
+      else focusNextAfter(trigger);
+      return;
+    }
+    const items = Array.from(flyoutRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    if (!items.length) return;
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[idx === -1 ? 0 : (idx + 1) % items.length]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[idx === -1 ? items.length - 1 : (idx - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  };
+
   const row = (group: NavGroup, shortcut: string | null) => {
     const { id, tkey, Icon } = group;
     const active = activeGroupId === id;
@@ -222,9 +355,13 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
         <button type="button" className={`nav-item${active ? " active" : ""}`}
           data-page={group.pages[0]}
           data-group={id}
-          title={shortcut ? `${label} (${shortcut})` : undefined}
+          title={collapsed ? undefined : (shortcut ? `${label} (${shortcut})` : label)}
           aria-keyshortcuts={shortcut ? shortcut.replace("⌘", "Meta+").replace("⌥", "Alt+") : undefined}
           onClick={() => onNavigate(group.pages[0])}
+          onMouseEnter={e => showTip(e.currentTarget, label, shortcut)}
+          onMouseLeave={hideTip}
+          onFocus={e => showTip(e.currentTarget, label, shortcut)}
+          onBlur={hideTip}
           aria-current={active ? "page" : undefined}>
           <Icon /> <span className="nav-item-label">{label}</span>
           {shortcut && <kbd className="nav-kbd" aria-hidden="true">{shortcut}</kbd>}
@@ -276,8 +413,13 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
               ) : (
                 <div className="nav-tier-head">
                   <div className="nav-tier-label" aria-hidden="true">{t(tierKey)}</div>
-                  <button ref={searchButtonRef} type="button" className="nav-search-open" onClick={() => openSearch(true)}
-                    aria-label={`${searchLabel} (${searchHint})`} title={`${searchLabel} (${searchHint})`}
+                  <button ref={searchButtonRef} type="button" className="nav-search-open" onClick={() => { hideTip(); openSearch(true); }}
+                    onMouseEnter={e => showTip(e.currentTarget, searchLabel, searchHint)}
+                    onMouseLeave={hideTip}
+                    onFocus={e => showTip(e.currentTarget, searchLabel, searchHint)}
+                    onBlur={hideTip}
+                    aria-label={`${searchLabel} (${searchHint})`}
+                    title={collapsed ? undefined : `${searchLabel} (${searchHint})`}
                     aria-keyshortcuts={searchHint === "⌘K" ? "Meta+K" : "Control+K"}>
                     <IconSearch aria-hidden="true" />
                     <kbd className="nav-kbd nav-kbd--search" aria-hidden="true">{searchHint}</kbd>
@@ -297,6 +439,81 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
             </div>
           );
         }
+        if (collapsed) {
+          const foldingActive = groups.some(group => group.id === activeGroupId);
+          return (
+            <div key={tier} className="nav-tier nav-tier--folding nav-tier--rail-folding" data-tier={tier}>
+              <div className="nav-entry">
+                <button
+                  ref={ftTriggerRef}
+                  type="button"
+                  className={`nav-item nav-tier-toggle nav-tier-toggle--rail${foldingActive ? " active" : ""}${flyoutOpen ? " is-open" : ""}`}
+                  aria-expanded={flyoutOpen}
+                  aria-haspopup="menu"
+                  aria-label={t(tierKey)}
+                  onClick={event => {
+                    flyoutFromKeyboardRef.current = event.detail === 0;
+                    hideTip();
+                    setFlyoutOpen(open => !open);
+                  }}
+                  onMouseEnter={e => showTip(e.currentTarget, t(tierKey))}
+                  onMouseLeave={hideTip}
+                  onFocus={e => showTip(e.currentTarget, t(tierKey))}
+                  onBlur={hideTip}
+                >
+                  <IconSliders aria-hidden="true" />
+                  <span className="nav-item-label">{t(tierKey)}</span>
+                  <svg className="nav-tier-rail-caret" viewBox="0 0 6 8" fill="currentColor" aria-hidden="true">
+                    <path d="M1 1.2L5.2 4L1 6.8V1.2Z" />
+                  </svg>
+                </button>
+              </div>
+              {flyoutOpen && typeof document !== "undefined" && createPortal(
+                <div
+                  ref={flyoutRef}
+                  tabIndex={-1}
+                  role="menu"
+                  aria-label={t(tierKey)}
+                  className="sidebar-rail-flyout"
+                  style={flyoutStyle}
+                  onKeyDown={onFlyoutKeyDown}
+                >
+                  <div className="sidebar-rail-flyout-head">{t(tierKey)}</div>
+                  {groups.map(group => {
+                    const active = activeGroupId === group.id;
+                    const shortcut = desktopShell && group.id === "advanced" ? settingsShortcutLabel(style) : null;
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        role="menuitem"
+                        tabIndex={-1}
+                        className={`sidebar-rail-flyout-item${active ? " active" : ""}`}
+                        data-group={group.id}
+                        aria-current={active ? "page" : undefined}
+                        onClick={event => {
+                          const fromPointer = event.detail > 0;
+                          setFlyoutOpen(false);
+                          onNavigate(group.pages[0]);
+                          requestAnimationFrame(() => {
+                            if (flyoutRef.current) return;
+                            ftTriggerRef.current?.focus();
+                            if (fromPointer) hideTip();
+                          });
+                        }}
+                      >
+                        <group.Icon aria-hidden="true" />
+                        <span className="sidebar-rail-flyout-label">{t(group.tkey)}</span>
+                        {shortcut && <kbd className="sidebar-rail-flyout-kbd" aria-hidden="true">{shortcut}</kbd>}
+                      </button>
+                    );
+                  })}
+                </div>,
+                document.body,
+              )}
+            </div>
+          );
+        }
         // Folded, the tier still shows the row you are on, so the sidebar never hides where you are.
         const visible = advancedOpen ? groups : groups.filter(group => group.id === activeGroupId);
         return (
@@ -310,6 +527,7 @@ export function SidebarNav({ activeGroupId, pageLabel, pageAvailable, onNavigate
           </div>
         );
       })}
+      <RailTooltip tooltip={collapsed && !flyoutOpen && !searching ? tooltip : null} />
     </>
   );
 }

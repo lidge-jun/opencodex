@@ -944,6 +944,12 @@ describe("codexWsUpstreamFetch", () => {
       expect(await response.json()).toEqual({ error: refusal.error });
     });
 
+    test("preserves a strong-session 403 from the WebSocket prelude", async () => {
+      const error = { code: "daybreak_red_strong_session_required" }; const response = await receive({ type: "error", status_code: 403, error });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error });
+    });
+
     test.each([
       { status_code: undefined }, { status_code: null }, { status_code: "429" }, { status_code: true },
       { status_code: 429.5 }, { status_code: 399 }, { status_code: 500 }, { status_code: 502 },
@@ -1756,7 +1762,7 @@ describe("codexWsCreateFrameExceedsLimit", () => {
     expect(codexWsCreateFrameExceedsLimit("x".repeat(CODEX_WS_CREATE_FRAME_LIMIT_BYTES - 1))).toBe(false);
   });
 
-  test("keeps a margin under the backend's measured ceiling", () => {
+  test("keeps a margin under the historical ceiling for sockets without an advertisement", () => {
     // Measured against the live endpoint: 16,777,000 B completed, 16,777,300 B
     // closed the socket. The gate has to trip below the smaller of those.
     expect(MAX_CODEX_WS_CREATE_FRAME_BYTES).toBe(16 * 1024 * 1024);
@@ -1765,8 +1771,8 @@ describe("codexWsCreateFrameExceedsLimit", () => {
 });
 
 describe("oversized Codex create frames", () => {
-  test("takes the HTTP SSE path instead of dialing a socket the backend would close", async () => {
-    installFake(() => { throw new Error("WS must not be dialed for an oversized frame"); });
+  test("takes the HTTP SSE path before sending when the socket advertises no limit", async () => {
+    installFake(ws => ws.emit("open"));
     const sentinel = new Response("sse");
     let fallbackCalls = 0;
     const fallback = (async () => {
@@ -1777,12 +1783,12 @@ describe("oversized Codex create frames", () => {
     const oversized = streamingInit({ padding: "x".repeat(CODEX_WS_CREATE_FRAME_LIMIT_BYTES) });
     expect(await codexWsUpstreamFetch(CODEX_URL, oversized, fallback)).toBe(sentinel);
     expect(fallbackCalls).toBe(1);
-    // Nothing was sent, so the SSE resend cannot double-generate a turn.
-    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(FakeWebSocket.instances[0]!.sent).toHaveLength(0);
+    expect(FakeWebSocket.instances[0]!.closed).toBe(true);
   });
 
   test("keeps the provider's HTTP version pin on the fallback", async () => {
-    installFake(() => { throw new Error("WS must not be dialed for an oversized frame"); });
+    installFake(ws => ws.emit("open"));
     const seen: RequestInit[] = [];
     const provider = {
       upstreamHttpVersion: "http1.1",
@@ -1795,9 +1801,8 @@ describe("oversized Codex create frames", () => {
 
     await wrapped(CODEX_URL, streamingInit({ padding: "x".repeat(CODEX_WS_CREATE_FRAME_LIMIT_BYTES) }));
 
-    expect(FakeWebSocket.instances).toHaveLength(0);
-    // Falling back means serving the turn over HTTP, so the operator's pin has
-    // to survive the transport switch.
+    expect(FakeWebSocket.instances[0]!.sent).toHaveLength(0);
+    expect(seen).toHaveLength(1);
     expect((seen[0] as { protocol?: string }).protocol).toBe("http1.1");
   });
 
@@ -1861,8 +1866,8 @@ describe("oversized Codex create frames", () => {
         .toBe(CODEX_WS_CREATE_FRAME_LIMIT_BYTES - 1);
     });
 
-    test("the very next byte takes SSE without dialing", async () => {
-      installFake(() => { throw new Error("WS must not be dialed at the limit"); });
+    test("the very next byte takes SSE before sending on an unadvertised socket", async () => {
+      installFake(ws => ws.emit("open"));
       const sentinel = new Response("sse");
       let fallbackCalls = 0;
       const fallback = (async () => { fallbackCalls += 1; return sentinel; }) as unknown as typeof fetch;
@@ -1874,7 +1879,7 @@ describe("oversized Codex create frames", () => {
       );
       expect(response).toBe(sentinel);
       expect(fallbackCalls).toBe(1);
-      expect(FakeWebSocket.instances).toHaveLength(0);
+      expect(FakeWebSocket.instances[0]!.sent).toHaveLength(0);
     });
   });
 

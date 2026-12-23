@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { WindowsSchtasksError, WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER } from "../../src/lib/windows-elevation";
-import { schtasks, schtasksErrorDetail, type WindowsSchedulerTaskProbe } from "../../src/service/windows-scheduler";
+import { setWindowsElevationProbeForTests, WindowsSchtasksError, WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER } from "../../src/lib/windows-elevation";
+import { rollbackWindowsSchedulerTaskOwnedByAttempt, schtasks, schtasksErrorDetail, startWindowsSchedulerService, windowsSchedulerStartRecovery, type WindowsSchedulerTaskProbe } from "../../src/service/windows-scheduler";
 import { isWindowsSchedulerEndBenign } from "../../src/service/windows-ops";
+import { buildWindowsTaskXml } from "../../src/service/windows-taskxml";
 
 const task = "opencodex-proxy";
 // Literal CP949 bytes; UTF-8 decoding corrupts the child's diagnostic before formatting.
@@ -88,4 +89,82 @@ describe("Task Scheduler failure diagnostics (#7772)", () => {
   test("presence-probe diagnostics also suppress raw child stderr", () => {
     expect(schtasksErrorDetail(failure())).toBe("Task Scheduler command failed (exit code 1): schtasks /query");
   });
+
+  test("a replacing create recognizes the same Korean CP949 denial as a fresh one, whatever the token state (#9253)", () => {
+    const replaceArgs = ["/create", "/tn", task, "/xml", "C:\\stage\\task.xml", "/f"];
+    // The complete CP949 denial the fresh create already recognizes (#9278), CRLF-terminated as schtasks writes it.
+    const koreanDenial = Buffer.from("bfc0b7f93a20bed7bcbcbdbab0a120b0c5baceb5c7befabdc0b4cfb4d92e0d0d0a", "hex");
+    // Unknown token state: the exit status alone proves nothing, so only the diagnostic itself can.
+    setWindowsElevationProbeForTests(() => null);
+    try {
+      expect(failedCommand(replaceArgs, failure(1, koreanDenial)).reason).toBe("access-denied");
+      expect(failedCommand(replaceArgs, failure(1, Buffer.from("ERROR: The task XML is malformed."))).reason).toBe("other");
+    } finally {
+      setWindowsElevationProbeForTests(null);
+    }
+  });
+});
+
+describe("Windows Scheduler start recovery (#9038)", () => {
+  const runFailure = () => failedCommand(["/run", "/tn", task], failure(1, Buffer.from("ERROR: The system cannot find the file specified.")));
+
+  test("proven absence returns install guidance after the start attempt fails", () => {
+    expect(windowsSchedulerStartRecovery(runFailure(), () => ({ status: "absent" })))
+      .toBe("Service is not installed (Task Scheduler). Run 'ocx service install' first.");
+  });
+
+  for (const state of [{ status: "present" }, { status: "unknown", detail: "query failed" }] as const) {
+    test(`gives no install advice when the registration is ${state.status}`, () => {
+      expect(windowsSchedulerStartRecovery(runFailure(), () => state)).toBeNull();
+    });
+  }
+
+  test("explicit permission and other command failures do not query registration", () => {
+    const probe = () => { throw new Error("unexpected registration probe"); };
+    const denied = failedCommand(["/run", "/tn", task], failure(1, Buffer.from("ERROR: Access is denied.")));
+    expect(windowsSchedulerStartRecovery(denied, probe)).toBeNull();
+    expect(windowsSchedulerStartRecovery(failedCommand(["/end", "/tn", task], failure()), probe)).toBeNull();
+  });
+
+  test("the start runs once and only a confirmed missing registration becomes advice", () => {
+    let starts = 0;
+    const missing = runFailure();
+    const advice = startWindowsSchedulerService(() => { starts++; throw missing; }, error => windowsSchedulerStartRecovery(error, () => ({ status: "absent" })));
+    expect(advice).toBe("Service is not installed (Task Scheduler). Run 'ocx service install' first.");
+    expect(starts).toBe(1);
+    expect(startWindowsSchedulerService(() => { starts++; })).toBeNull();
+    expect(starts).toBe(2);
+    // A present or unreadable registration rethrows the original Scheduler error, unchanged.
+    for (const state of [{ status: "present" }, { status: "unknown", detail: "query failed" }] as const) {
+      expect(() => startWindowsSchedulerService(() => { throw missing; }, error => windowsSchedulerStartRecovery(error, () => state)))
+        .toThrow(missing);
+    }
+  });
+});
+
+describe("fresh scheduler rollback without UAC (#9038)", () => {
+  for (const residual of [{ status: "present" }, { status: "unknown", detail: "unreadable" }, { status: "absent" }] as const) {
+    test(`reads back a failed ordinary deletion when the residual task is ${residual.status}`, async () => {
+      const calls: string[] = [];
+      const nonce = "rollback-attempt";
+      const result = await rollbackWindowsSchedulerTaskOwnedByAttempt(nonce, task, {
+        queryXml: () => buildWindowsTaskXml("wrapper.cmd", "launcher.vbs", nonce, "S-1-5-21-111-222-333-1001"),
+        deleteTask: args => {
+          expect(args).toEqual(deleteArgs);
+          calls.push("delete");
+          throw new Error("delete denied");
+        },
+        elevateDeleteTask: async () => { calls.push("UAC"); },
+        probe: () => { calls.push("probe"); return residual; },
+      });
+
+      expect(calls).toEqual(["delete", "probe"]);
+      if (residual.status === "absent") {
+        expect(result).toBeNull();
+      } else {
+        expect(result).toContain("Rollback deletion failed: delete denied");
+        expect(result).toContain(residual.status === "present" ? "still present after rollback" : "task presence is unknown");
+      }
+    });
+  }
 });

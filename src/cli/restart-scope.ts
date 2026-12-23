@@ -5,7 +5,9 @@
  * having `catalog.ts` import it from `dispatch.ts` would make the two files circular.
  */
 import { afterCatalogWriteHandleAppServers } from "../codex/app-server-processes";
-import type { AfterCatalogWriteAppServerResult } from "../codex/app-server-processes";
+import type { AfterCatalogWriteAppServerResult, CodexAppServerProcessIo } from "../codex/app-server-processes";
+import { isTestHomeGuardArmed } from "../lib/test-home-guard";
+import type { SshAppServerIo } from "../codex/app-server-macos-ssh";
 import type { DesktopAppRestartIo, DesktopAppRestartResult } from "../codex/desktop-app-restart";
 
 /**
@@ -26,6 +28,8 @@ export interface RestartScope {
   appServers: boolean;
   /** Fully quit and relaunch the Codex desktop app. */
   desktopApp: boolean;
+  /** A Link Child invocation may be scheduled unattended. It cannot escalate. */
+  allowForce?: boolean;
 }
 
 export function readRestartScope(
@@ -60,6 +64,23 @@ export function readRestartScope(
 export interface RestartScopeOutcome {
   appServers?: AfterCatalogWriteAppServerResult;
   desktopApp?: DesktopAppRestartResult;
+  restartIncomplete?: boolean;
+  /** The incomplete SSH restart was an unattended idle refusal that sent no signal. */
+  restartWithheld?: boolean;
+  sshAppServerRestarted?: boolean;
+}
+
+/**
+ * How a connected sync reports its post-write restart. A pinned Link sync (the Home's scheduler and Child operations)
+ * reports an idle refusal, which sent no signal, to the Home instead of failing the sync. Every other incomplete
+ * restart, and any restart outside a pinned sync, fails the command.
+ */
+export function connectedSyncRestartReport(
+  restart: RestartScopeOutcome | undefined,
+  pinned: boolean,
+): "complete" | "withheld" | "incomplete" {
+  if (!restart?.restartIncomplete) return "complete";
+  return pinned && restart.restartWithheld ? "withheld" : "incomplete";
 }
 
 /**
@@ -75,7 +96,40 @@ export interface RestartScopeOutcome {
 export async function handleRestartScopeAfterWrite(
   scope: RestartScope,
   log: Pick<Console, "log" | "error">,
+  macSsh?: SshAppServerIo,
+  processIo?: CodexAppServerProcessIo,
 ): Promise<RestartScopeOutcome> {
+  const useMacLifecycle = scope.appServers
+    && (macSsh !== undefined || (process.platform === "darwin" && !isTestHomeGuardArmed()));
+  let filter: Parameters<typeof afterCatalogWriteHandleAppServers>[0]["includeProcess"];
+  let restartedSsh = false;
+  let restartIncomplete = false;
+  let restartWithheld = false;
+  if (useMacLifecycle) {
+    const ssh = await import("../codex/app-server-macos-ssh");
+    const view = await ssh.inspectMacSshAppServer(macSsh);
+    const outcome = view.kind === "owned" ? await ssh.restartMacSshAppServer(view.owner, macSsh, scope.allowForce) : view;
+    restartIncomplete = outcome.kind !== "absent" && outcome.kind !== "restarted";
+    restartWithheld = outcome.kind === "withheld";
+    const excludedSshPids = new Set<number>();
+    if (view.kind === "owned") excludedSshPids.add(view.owner.pid);
+    if ("pid" in outcome) excludedSshPids.add(outcome.pid);
+    if (outcome.kind === "restarted") excludedSshPids.add(outcome.replacementPid);
+    const excludeListener = restartIncomplete ? ssh.usesMacUnixListener : ssh.usesDefaultMacSshListener;
+    filter = process => !excludedSshPids.has(process.pid) && !excludeListener(process);
+    if (outcome.kind === "restarted") {
+      restartedSsh = true;
+      log.log(outcome.forced
+        ? "The previous SSH Codex app-server was forced to exit. Its replacement accepted a connection."
+        : "The previous SSH Codex app-server exited and its replacement accepted a connection.");
+    } else if (outcome.kind !== "absent") {
+      log.error(outcome.kind === "withheld"
+        ? "The SSH Codex app-server could not be confirmed idle. No stop was requested for it."
+        : outcome.kind === "busy"
+          ? "The SSH Codex app-server changed or another restart is in progress. Check its status before retrying."
+        : "The SSH Codex app-server restart could not be verified. Check the SSH connection before retrying.");
+    }
+  }
   const { listCodexDesktopAppPids } = await import("../codex/desktop-app-restart");
   // KNOWN LIMITATION on Windows. The exclusion matches pids against the discovered
   // desktop tree, and the Windows probe enumerates only ChatGPT.exe, while Windows
@@ -90,10 +144,15 @@ export async function handleRestartScopeAfterWrite(
   // extra interrupted turn.
   const excludePids = scope.desktopApp ? (listCodexDesktopAppPids() ?? []) : [];
   const appServers = afterCatalogWriteHandleAppServers({
-    restart: scope.appServers, log, excludePids,
+    restart: scope.appServers, log, excludePids, includeProcess: filter, io: processIo,
   });
   const desktopApp = scope.desktopApp ? await handleDesktopAppRestart(log) : undefined;
-  return { appServers, desktopApp };
+  return {
+    appServers, desktopApp,
+    ...(restartIncomplete ? { restartIncomplete: true } : {}),
+    ...(restartWithheld ? { restartWithheld: true } : {}),
+    ...(restartedSsh ? { sshAppServerRestarted: true } : {}),
+  };
 }
 
 /**
@@ -135,6 +194,12 @@ export async function handleDesktopAppRestart(
       log.error(
         "Another Codex desktop-app restart is already running; this one did nothing. "
         + "Wait for it to finish and check again.",
+      );
+      return result;
+    case "restart_identity_unavailable":
+      log.error(
+        "Could not read this process's own identity, which the desktop-app restart lock needs, so nothing was "
+        + "stopped. Quit and relaunch the desktop app manually to refresh the model picker.",
       );
       return result;
     case "relaunch_failed":

@@ -54,6 +54,15 @@ async function overSse(row: Row): Promise<"hop" | "stop"> {
   return result.kind === "failed" ? "hop" : "stop";
 }
 
+test.each([false, true])("buffered combo failure retains only an explicit body veto (%s)", async blocked => {
+  const original = Response.json({ error: { code: "server_error", message: "provider fixture", ...(blocked ? { retryable: false } : {}) } },
+    { status: 503, headers: { "retry-after": "15" } });
+  const failure = await consumeComboFailure(original, undefined, Date.now(), undefined, true);
+  expect(Boolean(failure.nonReplayable)).toBe(blocked);
+  expect(failure.response.headers.get("x-should-retry")).toBe(blocked ? "false" : null);
+  if (blocked) expect(failure.response.headers.get("retry-after")).toBeNull();
+});
+
 describe("combo failure verdict parity across HTTP and SSE", () => {
   const rows: Row[] = [
     // The genuine wrapper: OpenRouter's untyped numeric-400 record, nested under `error`.

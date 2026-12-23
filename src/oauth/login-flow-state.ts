@@ -1,6 +1,7 @@
 import { AnthropicTokenError } from "./anthropic";
 import { parseCallbackInput } from "./callback-server";
 import { XaiRedirectRefusedError, XaiTokenRequestError } from "./xai";
+import { DshProfileUnavailableError } from "./dsh";
 import { retainedUtf8Bytes } from "../lib/admission";
 import type { GenerationContext } from "../lib/state-store-sweeper";
 
@@ -205,6 +206,8 @@ export function classifyLoginCodeError(error: unknown): LoginCodeError {
   // refused identically. Checked before the status-less branches, which would otherwise read it
   // as a retriable network failure or as an invalid code.
   if (error instanceof XaiRedirectRefusedError) return "oauth_authentication_failed";
+  // The platform answered without a profile; the grant itself was not rejected (#9372).
+  if (error instanceof DshProfileUnavailableError) return "provider_unreachable";
   if (error instanceof XaiTokenRequestError) {
     if (error.status === 429 || (error.status !== undefined && error.status >= 500)) return "provider_unreachable";
     if (error.oauthError === "expired_token" || error.oauthError === "invalid_grant") return "invalid_or_expired_code";
@@ -407,15 +410,16 @@ export function waitForManualLoginCode(flowKey: string, signal: AbortSignal, exp
   }
   return new Promise<string>((resolve, reject) => {
     const onAbort = () => {
-      if (slot.resolve === resolve) slot.resolve = undefined;
+      if (slot.resolve === deliver) slot.resolve = undefined;
       reject(new Error(`OAuth callback cancelled: ${signal.reason}`));
     };
-    signal.addEventListener("abort", onAbort, { once: true });
-    slot.resolve = (value: string) => {
+    const deliver = (value: string) => {
       signal.removeEventListener("abort", onAbort);
-      if (slot.resolve === resolve) slot.resolve = undefined;
+      if (slot.resolve === deliver) slot.resolve = undefined;
       resolve(value);
     };
+    signal.addEventListener("abort", onAbort, { once: true });
+    slot.resolve = deliver;
   });
 }
 

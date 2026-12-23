@@ -47,32 +47,31 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   change catalog, selected, requested, or wire model identity.
 - `openai-apikey` exposes namespaced API rows. Its trusted catalog contains `gpt-5.5`, `gpt-5.6`,
   Sol/Terra/Luna, and the three corresponding Pro variants. No generic `gpt-5.6-pro` alias exists.
-- The selector-qualified account-native `*/gpt-daybreak-blue-latest` and API-key
-  `daybreak-blue-latest` are distinct wire surfaces. An observed native row follows the pinned Sol
-  capability metadata, but routing strips only the account selector and keeps
-  `gpt-daybreak-blue-latest` byte-for-byte; it never expands the bare list or substitutes Sol.
+- The Daybreak selector on Codex login and the API-key Daybreak alias use separate credential routes.
+  On Codex login the confirmed account roster must grant the selector and list the concrete model
+  with `daybreak_blue`. The optional `providers.openai.codexDaybreakModel` pins that exact model.
+  Otherwise use the newest eligible numeric GPT version. Sol wins a same-version tie over Astra,
+  Terra and Luna. The API key must allow both selector and concrete model. Before each physical
+  send, including retries, current credential and roster evidence must still authorize the prepared Blue model.
+  Native-main roster reads are bearer-specific; a late result for a replaced token cannot publish over the current roster.
 - Account-gated native rows use each account's authenticated Codex `/models` roster as the
   availability authority. Pool selection excludes accounts whose confirmed roster omits the model;
   selector rows are generated only for the mapped entitled account. The bare row uses any eligible
   account in Pool mode but only main-account evidence in Direct mode; a Direct turn independently
   checks the forwarded caller credential, or stored main when an admission bearer is substituted.
-  Discovery failures fail closed. If an
-  entitled account still receives the exact pre-stream unsupported-model 400, opencodex invalidates
+  Pool refusals cover only checked rosters; inconclusive omissions fail closed without establishing denial.
+  If an entitled account receives the exact pre-stream unsupported-model 400, opencodex invalidates
   that account's roster and permits at most seven additional same-account sends, re-confirming the
   exact rejection and fresh grant before each later send; otherwise ordinary eligible-account
   failover applies.
 
-- The account-gated set is `gpt-daybreak-blue-latest` and `gpt-6-astra-minor`. Neither has a
-  shipped catalog row, so roster absence is the only evidence available for either. Astra Minor
-  borrows `gpt-6-astra` capability metadata for catalog rows only; it has no wire normalization, so
-  a request goes upstream as `gpt-6-astra-minor`.
+- The account-gated set is `gpt-daybreak-blue-latest` and `gpt-6-astra-minor`. Neither has a shipped catalog row, so roster absence is the only evidence available for either. Astra Minor borrows `gpt-6-astra` capability metadata for catalog rows only; it has no wire normalization, so a request goes upstream as `gpt-6-astra-minor`. `cachedAvailableAccountGatedNativeModels` ignores a cached grant when the stored credential identity differs. An unreadable credential leaves that grant in place, because the read cannot separate a deleted account from a transient miss. Coverage: `tests/codex-integration/codex-entitlement-identity-read-fence.test.ts`.
 
 - The flagship roster that lists unconditionally is `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`,
-  `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-sol` and `gpt-6.2-astra` (Sol and Luna added 2026-09-23 from a
+  `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra` and `gpt-6.3-astra` (Sol and Luna added 2026-09-23 from a
   live roster probe; https://openai.com/index/introducing-gpt-6-sol-and-luna/; 6.1 Sol added
   2026-09-30 and 6.1 Terra on 2026-10-27 from openai/codex models.json). None is gated, and all are native-main
-  drain sentinels. The confirmed-denial ordering below is still scoped to the first four
-  (`ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS`); the GPT-6 and GPT-6.1 rows do not feed it yet.
+  drain sentinels. Roster-absence ordering stays scoped to the first four (`ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS`); every registered ungated native also learns exact upstream unsupported-model refusals, including configured and discovered models.
 
 - The always-visible flagships (`gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-6-astra`)
   use the same rosters with the opposite polarity, and are never gated on them. Only a CONFIRMED
@@ -81,7 +80,7 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   those accounts ahead of the priority tier. If that would leave no candidate the full list is
   restored, so evidence can never remove a model the way a fail-closed gate would (#3022). Unknown,
   unconfirmed, expired and too-old-client rosters stay unknown and change nothing; a grant under any
-  client version clears a denial recorded under another. Nothing refuses before dispatch, and the
+  client version clears a denial recorded under another. Roster absence stays an ordering hint, and the
   bounded alternate-account retry on an exact unsupported-model 400 remains the safety net (#4768).
   A cached roster lives five minutes and nothing on the flagship request path refetches it, so the
   roster alone left that evidence absent for most requests and both ordering rules became the
@@ -89,15 +88,16 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   therefore the second source: an exact pre-stream unsupported-model 400 from a Pool account is
   recorded per (account, model) in `src/codex/observed-model-denials.ts` and unioned into
   `cachedDeniedCodexAccountIdsForModel`. It is confirmed, authenticated evidence, never a plan
-  name and never remaining quota. It is bounded and retained for six hours, it is outranked by any
-  confirmed roster grant for the same pair, it is cleared when that account successfully serves
-  that model, and it is discarded when the account's credential identity changes. Recording is
-  scoped to the always-visible flagships, so a 400 anywhere else cannot steer routing. Every
-  consumer treats it exactly like a roster denial, so the restore-on-empty and pin-exempt rules
-  above continue to hold and no request is refused before dispatch.
+  name and never remaining quota. An accepted refusal invalidates that account's cached rosters; rejected old-generation evidence does not. Invalidation also advances the account's pending-flight generation: earlier fetches cannot be joined or republish cached grants, but remain in the concurrency budget until they settle. Invalidated results return unconfirmed with no model or capability grants, including when a sibling fetch delays snapshot assembly. Snapshot validation rejects retired evidence after invalidation, replacement or eviction; weak references track the exact result objects without retaining account history. Flight fences retire when no fetch remains; a post-invalidation fetch can publish a later grant. Refusal evidence is bounded and retained for six hours, and a later
+  confirmed roster grant for the same pair outranks it, it is cleared when that account successfully serves
+  that model, and it is discarded when the account's credential identity changes. Main-pool success clears and refusal records require the captured dispatch to remain live. Recording is
+  scoped to registered ungated natives, so an unrelated 400 cannot steer routing. Newer models
+  never infer denial from roster absence. Final automatic auth selection rechecks exact refusals
+  with `observedOnly` and returns a model-availability 400 before sending to a still-refused account.
+  Explicit selectors and manual pins remain authoritative. Expiry, credential replacement, a later grant or success restores selection. Eligible candidates prefer no observed refusal, then roster presence, Daybreak recency, included credits and priority, in that order.
   Detection reads the model upstream actually named rather than rebuilding the sentence from
-  `route.modelId`, because `applyCodexAccountGatedWireNormalization` rewrites Daybreak to
-  `gpt-5.6-sol` before dispatch; comparing against the route model alone never matched for the
+  `route.modelId`, because `prepareCodexDaybreakWire` resolves Daybreak to
+  the selected credential's concrete wire model before dispatch; comparing against the route model alone never matched for the
   one wire-normalized account-gated model, which disabled both its alternate-account retry and its
   same-account ladder.
   `getEligiblePoolAccounts` is not the only door, so `preferModelEntitledAccount` applies the same
@@ -111,12 +111,9 @@ Native Spark membership and its model-specific request/tool exceptions are remov
   authority for pause, plan exclusion, quota cooldown and avoidance, soft avoidance, refresh cooling
   and usability, and `codexAccountBlockReason` still reports which of those guards fired.
 
-- `gpt-daybreak-blue-latest` remains the catalog and entitlement identity, but the canonical
-  ChatGPT wire uses `gpt-5.6-sol`, the serving id reported by successful Daybreak responses.
-  Daybreak compaction uses the existing synthetic `/responses` compaction path instead of the
-  native `/responses/compact` endpoint, whose model support is selector-specific. The internal
-  turn stays streaming as required by the canonical ChatGPT backend, and OCX returns the opaque
-  encrypted compaction item without attempting to decrypt or re-encode it.
+- For `gpt-daybreak-blue-latest`, send the chosen model with `access_programs.cyber=daybreak_blue`.
+  Log the wire model, upstream-reported model and observed program separately.
+  Use streaming synthetic `/responses` compaction and return the opaque encrypted item intact.
   The optional `prompt_cache_retention` hint is removed on this route because Daybreak's
   authenticated catalog does not advertise it and upstream rejects it before execution.
 
@@ -125,17 +122,14 @@ Native Spark membership and its model-specific request/tool exceptions are remov
 > Decision record: [ADR-0088](../decisions/ADR-0088-model-and-wire-identity.md)
 - The two GPT-5.6 surfaces advertise different windows on purpose. API rows use 1,050,000
   context with 922,000 max input. Codex-login rows default to the live catalog 272,000
-  (auto-compact 244,800) and only rise to 922,000 / 829,800 when the user turns the 1M
-  switch on.
+  (auto-compact 244,800) and rise to ChatGPT's 872,000 / 784,800 ceiling when the user turns
+  the long-context switch on (aligned with GPT-6.x and live `/backend-api/codex/models`).
 
-  The ceiling is the same on both — probing a real Codex-login account accepted 921,508 input
-  tokens and refused 922,013 with `context_length_exceeded` on Sol, Terra and Luna alike,
-  matching the 922,000 the API surface already declared. A Codex-login `context_window` is a
-  spending budget, not a label: Codex fills `context_window * effective_context_window_percent`
-  (95% by default, codex-rs `turn_context.rs`). Advertising 1,050,000 there spent 997,500 and
-  blew past the ceiling. The 922,000 opt-in yields a 875,900-token budget and keeps ~46k of
-  headroom. Evidence: `devlog/_fin/260817_native_gpt56_1m_context/001_measurement_evidence.md`
-  and `014_final_922k_with_margin.md`.
+  A Codex-login `context_window` is a spending budget, not a label: Codex fills
+  `context_window * effective_context_window_percent` (95% by default, codex-rs
+  `turn_context.rs`). Advertising 1,050,000 there spent 997,500 and blew past the ceiling. The
+  872,000 opt-in yields an 828,400-token budget, staying well inside the measured backend limit
+  (921,508 accepted / 922,013 refused, `devlog/_fin/260817_native_gpt56_1m_context/`).
 - `*-pro` selected ids rewrite to the base wire id with `reasoning.mode: "pro"`; request logs,
   usage, model visibility, subagent state, and injection state retain the selected virtual id.
 - Compact preserves provider/selected identity but sends the base model without a reasoning object.
@@ -221,7 +215,7 @@ reachable, and that credential is indistinguishable from a caller's own by inspe
 request-scoped: a translated Claude turn resolves through Pool selection like any other, so native
 main keeps its health, quarantine and refresh-and-classify handling. Only a bearer the client
 itself supplied is caller-owned and exempt from stored state.
-Both synchronous and asynchronous stored-main substitution in `src/codex/auth-context.ts` remove a caller account header before copying the stored identity; an absent stored account ID leaves no account header. Caller-owned native Direct authentication retains its existing passthrough behavior.
+Both synchronous and asynchronous stored-main substitution in `src/codex/auth-context.ts` remove a caller account header before copying the stored identity; an absent stored account ID leaves no account header. Authentication refusal types and responses live in `src/codex/auth-context-errors.ts` and remain re-exported by the resolver. Caller-owned native Direct authentication retains its existing passthrough behavior.
 Plain-main HTTP and WebSocket Responses refresh `__main__` only on the canonical OpenAI forward provider when the sent bearer and effective workspace match the main credential already observed under native ownership, the same equality rule used by the hard lock. `src/codex/auth-context.ts` captures a process-local dispatch proof after materialization; `src/server/responses/passthrough-delivery.ts` captures the response-arrival proof before any awaited body classification and retains it for that response's header publication; it and `src/server/responses/core-codex-account.ts` recheck credential/identity generations before publishing. The dispatch also captures the process-wide credential mutation epoch; any OpenCodex-owned credential publication, including native main refresh or same-account reauth before a new quota credential observation, rejects an older dispatch. Publications for other credentials conservatively drop the main update as well. Same-account token rotation and A→B→A changes reject old responses; Each WebSocket observer renews the live dispatch object with every captured fence unchanged, retains that copy across frames, and claims it on every invocation before checking liveness. A later observer starts unclaimed, so its failed-upgrade HTTP fallback can publish even if the prior WS attempt observed quota. This process-local claim belongs to one physical attempt and prevents plain-main HTTP publication even when a downstream stream wrapper replaces the Response; response markers remain an additional guard, including separately marked pre-response prelude projections (4xx refusals and 502/504 gateway failures). Prelude headers remain available to Pool replay; real HTTP fallback responses still publish through HTTP delivery. An operator-granted HTTP replacement gets a new unclaimed dispatch object with every captured credential and config fence copied unchanged; the failed WS observer retains the old object. Caller-owned requests acquire no physical-main read or Pool health state.
 `src/providers/openai-sidecar.ts` releases quota-probe ownership on every
 materialization or usability failure before transferring a resolved context to its caller.
@@ -259,7 +253,7 @@ and native-main refresh. Exact structured terminal codes apply only to authentic
 statuses; HTTP 429/5xx and malformed responses remain transient. Description-only OAuth 400
 compatibility never overrides a structured code. Endpoint diagnostics contain fixed outcome, HTTP
 status, an allowlisted code and (pool only) the account's durable `p<hex6>` label, never descriptions
-or credential material. Pool refresh errors keep that status/code without changing cooldown class. `mapCodexAuthContextErrorToResponse` in `src/server/responses/codex-auth-error.ts` marks only ordinary account-cooldown Responses with process-local provenance; combo reconstruction preserves it under the [combo cooldown contract](../transports/responses-failover.md#single-target-cooldown-retry-ownership). This limits restated account delays at target recording without changing account admission, quota health, probe ownership, client Retry-After or any hard-lock, credit, Reserve or transient policy.
+or credential material. Pool refresh errors keep that status/code without changing cooldown class. Upstream outcome recording lives in `src/codex/routing/upstream-outcome.ts` and remains exported from the routing facade. `mapCodexAuthContextErrorToResponse` in `src/server/responses/codex-auth-error.ts` marks only ordinary account-cooldown Responses with process-local provenance; combo reconstruction preserves it under the [combo cooldown contract](../transports/responses-failover.md#single-target-cooldown-retry-ownership). This limits restated account delays at target recording without changing account admission, quota health, probe ownership, client Retry-After or any hard-lock, credit, Reserve or transient policy.
 Once a stored-pool record carries the persisted terminal verdict (`lastCodexValidationTerminal`
 with a failed status), `auth-api/pool-quota-probe.ts` answers passive quota reads with that
 `refresh_failed` reauthentication result instead of spending the dead grant again. Passive reads
@@ -296,6 +290,8 @@ grant rejection and applicable reauth quarantine, then throws the caller's abort
 Snapshot and identity checks still refuse to overwrite an external auth writer, including when the caller also cancelled.
 If publication is refused after an exchange, the active request alone receives the new access token, or throws its abort reason if the caller cancelled. The other writer's auth.json stays intact, the exchanged grant is not stored, and the old grant keeps its rejection status (#2999).
 Same-identity device reauth obtains a new login grant and keeps its pre-publication fence.
+
+`observedMainAccountPlan` returns the cached process plan and does not itself read the login file. `getMainAccountPlan()` can fill that cache from the login file. Replacing the login for the same account leaves the earlier plan in place; a different-account transition clears it. Caller-owned use is the [hard-lock refusal read](../codex-account-controls.md#hard-lock-refusal-read).
 
 ## Pool login policy and cancellation
 
@@ -408,7 +404,7 @@ The credits module beside `src/codex/quota-types.ts` retains validated WHAM cred
 
 WHAM and response-header producers pass the exact captured pool writer, including refreshed replay and compact outcomes. Admission rechecks credential generation and publication UUID. Same-account refresh preserves prior history; replacement/removal invalidates it. Raw invalid percentages discard the entire trusted observation before display clamping; carried windows, reset credits alone, native main and staged-login probes never become durable pool history.
 
-`GET /api/codex-auth/quota/history` and `ocx account history openai <pool-account-id>` read only cached, identity-checked observations. The optional limit is 1–200. Public results omit the internal publication UUID and credential generation. These observations are inputs for capacity estimation; percentages alone do not establish absolute token capacity. `src/codex/quota-window-conflict.ts` (#8574) reads the same cached history for the current credential generation and reports `weeklyQuotaConflicts` on the pool account row when an earlier-reset weekly window is observed again after a later one (reset times within one hour are one window) while the earlier reset is still ahead; a true rollover or an early reset never repeats the old window. It picks no winner and never feeds admission, routing or credit consent; the dashboard card and the CLI QUOTA column only name it. The reader peeks the history (no prune, no clear, so a passive `/api/quota-pool` read changes nothing) and takes each row's credential record from the listing's one store snapshot.
+`GET /api/codex-auth/quota/history` and `ocx account history openai <pool-account-id>` read only cached, identity-checked observations. The optional limit is 1–200. Public results omit the internal publication UUID, credential generation and short-window absence proof. That proof is stored only when a complete WHAM read shows no short window, because a window missing from a sample may only be unmeasured. The pool-window diagnostic uses it to drop earlier short readings. These observations are inputs for capacity estimation; percentages alone do not establish absolute token capacity. `src/codex/quota-window-conflict.ts` (#8574) reads the same cached history for the current credential generation and reports `weeklyQuotaConflicts` on the pool account row when an earlier-reset weekly window is observed again after a later one (reset times within one hour are one window) while the earlier reset is still ahead; a true rollover or an early reset never repeats the old window. It picks no winner and never feeds admission, routing or credit consent; the dashboard card and the CLI QUOTA column only name it. The reader peeks the history (no prune, no clear, so a passive `/api/quota-pool` read changes nothing) and takes each row's credential record from the listing's one store snapshot. `ocx account history openai --pool-windows [--json]` and `GET /api/codex-auth/quota/pool-windows` expose the CLI-only read-only pool-window diagnostic (#7206). `src/codex/pool-window-diagnostic.ts` is a pure projection over one captured store snapshot; `src/codex/auth-api/pool-window-diagnostic-route.ts` captures rows through the observe-only store snapshot without decision-roster publication or store maintenance, checks generation-scoped reauthentication evidence against that captured record, rechecks account membership, credential generation and publication identity before publishing, and returns 409 if they changed. Comparable rows require a selectable, unpaused, plan-eligible, authenticated current-generation account with fresh (at most 30 minutes old) account-family short-window evidence of exactly 18,000 seconds, a future stable reset (a reset moving with observation time is excluded as sliding) and known weekly headroom. Stale, missing, weekly-blocked, weekly-unverified, unsupported/unknown and excluded rows are reported with separate coverage counts. Observed phases show `resetAtMs - five hours` as the implied window start and cyclic phase gaps; the separately labelled hypothetical section reports the 300/N minute adjacent-gap target for at least two comparable accounts, marks activation semantics unverified and proposes no activation time. Zero usage and elapsed resets never classify a window as unstarted, and a zero-usage sample needs a corroborating stable reset from an observation more than two minutes earlier before entering the comparable cohort. The diagnostic reads cached history only: it adds no persistence, timer, refresh, warmup, routing input or upstream request, and the existing single-account history response is unchanged.
 
 ## Observed effective token capacity
 
@@ -418,7 +414,7 @@ The history read API reports a median effective token estimate and interval samp
 
 ## Reset-first account ordering
 
-`src/codex/routing/selection.ts` supports Codex-only `accountPoolStrategy: "reset-first"`. For new shared-quota assignments it chooses the earliest future short/weekly reset after existing eligibility, priority and usage-threshold filtering; ties and absent/elapsed deadlines use the existing usage order. Seconds and milliseconds are normalized with `resetAtToMs`. Threshold zero disables usage filtering while retaining reset ordering. Monthly deadlines do not order this strategy.
+Codex-only `accountPoolStrategy: "preserve-long-quota"` uses `src/codex/routing/preserve-long-quota.ts`: eligible accounts with headroom rank by longest window (proven short-only, weekly, monthly, unknown), then earliest future reset of that window, then short reset only when all tied candidates report a future one, then existing usage/stable order. Missing/elapsed deadlines do not change the category; no headroom falls back to lowest usage. For proven short-only accounts, valid short usage with a future reset also enforces the effective threshold during priority-tier filtering and placement; unproven snapshots and other strategies retain unknown-usage headroom. `src/codex/quota.ts` records `shortOnlyObservedAt` only from allowed complete identity-fenced pool or owned main WHAM evidence (measured short primary, null secondary/tertiary, no additional limits); partial headers never establish/renew it, contradictory topology or long/custom observations retract it even when WHAM percentages are unreadable or no quota snapshot can be parsed, and it expires after six hours. An accepted topology-only caller read advances the main publication sequence so an older in-flight probe cannot restore that proof; an empty noncontradictory read does not. The proof is process-local, fenced by the pool publication UUID or live main writer, and is never restored from disk; same-identity token refresh preserves it. Retained old long windows stay conservative until the normal merge retires them. Placement/preview/failover share this picker; live bindings retain existing release rules and measured destination headroom, while independent model scopes use quota. API/CLI/dashboard expose it only for Codex; defaults, eligibility, priority and other strategies remain unchanged. This is a heuristic, not an absolute-capacity optimizer. `src/codex/routing/selection.ts` supports Codex-only `accountPoolStrategy: "reset-first"`. For new shared-quota assignments it chooses the earliest future short/weekly reset after existing eligibility, priority and usage-threshold filtering; ties and absent/elapsed deadlines use the existing usage order. Seconds and milliseconds are normalized with `resetAtToMs`. Threshold zero disables usage filtering while retaining reset ordering. Monthly deadlines do not order this strategy.
 
 Live bindings obey the cache-affinity release policy: `pool.cacheAffinity` is on by default, so threshold crossing alone retains a healthy account. A bound thread that does leave may move only onto an account with genuine quota headroom and strictly lower usage. Manual preference, scoped health and shared-cursor guards remain authoritative. Set the flag false to restore threshold rebinding of bound tasks, except for a conversation carrying live uploaded-file references. Independent `spark`/`reserve` quota scopes resolve reset-first to existing quota selection because shared reset timestamps do not describe those windows. The configured value stays unchanged.
 
@@ -485,7 +481,7 @@ wedged on an account that cannot serve it, which is why the refusal remains requ
 often that refusal fires and can never replace it.
 
 Upstream API-key usage follows the [physical-attempt account attribution contract](../dashboard-and-usage.md#upstream-key-account-attribution), independently of subscription quota observations.
-`src/codex/auth-api/login-flow.ts` distinguishes HTTP 429 from an attempted warmup as `codex_warmup_rate_limited` and preserves that code in OAuth status. Failed attempted warmup does not persist replacement credentials; quota-confirmed deferred registration and HTTP 401/403 handling remain separate. `src/codex/warmup.ts` retains a known 429 when bounded error-body draining times out. Before warmup or persistence, `src/codex/auth-api/login-collision.ts` acquires native-main admission and a shared claim for a bounded pinned-path read, refusing with a retry-login message while fenced or unreadable; `src/codex/auth-collision.ts` compares supplied or observed identity without physical reads and rejects native-main and pool duplicates sharing ChatGPT account ID, personal/workspace plan bucket, and email (or missing email), excluding the reauthenticated row. Distinct members, workspace IDs, and plan buckets remain independent. Login uses the access-token plan when WHAM fails or omits its plan; usable WHAM plans take precedence. Display-name fallback happens only after identity checks. `tests/helpers/codex-main-collision.ts`, registered by `tests/codex-integration/codex-auth-api.test.ts`, covers these admission paths. `src/codex/collision-identity.ts` also excludes existing native-main clones from automatic, pinned and exact stored-account selection without deleting config rows or credentials. Its comparison reads an identity snapshot published by owned lifecycle observations in `src/codex/account-lifecycle.ts`; passive DTO and caller-owned routing do not open native credentials. The snapshot follows same-ID member/plan changes and is scoped to the home and main identity generation. External relogins take effect at the next owned observation; confirmed API-key-only login clears prior ChatGPT collision evidence, while malformed reads retain it. Stored alias-as-email values fall back to token identity. The account DTO reports `selectionExcludedReason: "duplicate_main"` and `selectionExcludedAction`; `tests/codex-integration/codex-stored-main-duplicate.test.ts` covers existing rows, relogin, distinct members/buckets and read fences. A manual Pool pin remains a preference, not an exact binding. A validated caller-owned main credential may serve pool exhaustion or quota cooldown; an exact binding refuses instead, and observed-main pause remains effective. Successful fallback emits a constant reason-only diagnostic without credential or account identifiers. `tests/codex-integration/codex-pool-caller-fallback-policy.test.ts` covers this distinction.
+`src/codex/auth-api/login-flow.ts` distinguishes HTTP 429 from an attempted warmup as `codex_warmup_rate_limited` and preserves that code in OAuth status. Failed attempted warmup does not persist replacement credentials; quota-confirmed deferred registration and HTTP 401/403 handling remain separate. `src/codex/warmup.ts` retains a known 429 when bounded error-body draining times out and retries HTTP 400/404 responses across its ordered fallback chain (`gpt-5.5`, then `gpt-6-luna`, e.g. for workspaces that retired 5.x models). Before warmup or persistence, `src/codex/auth-api/login-collision.ts` acquires native-main admission and a shared claim for a bounded pinned-path read, refusing with a retry-login message while fenced or unreadable; `src/codex/auth-collision.ts` compares supplied or observed identity without physical reads and rejects native-main and pool duplicates sharing ChatGPT account ID, personal/workspace plan bucket, and email (or missing email), excluding the reauthenticated row. Distinct members, workspace IDs, and plan buckets remain independent. A retained ID token may name an earlier workspace only when both tokens bind the same ChatGPT user ID, subject and email, while access-token account ID agrees with the envelope. This collision-only compatibility path requires a nonblank current access-token plan, uses that workspace and plan, preserves the shared claim and lifecycle fence, and never rewrites native credentials; the shared `src/codex/native-workspace.ts` resolver also binds the native request, startup policy, reconciliation, quota evidence and profile snapshot to that workspace. Repeated owned reads preserve the same identity generation. On incomplete rollover evidence, native requests keep the historical ID-token selection and strict bindings decline the conflicting envelope. Lifecycle reconciliation and retained native reads never adopt such an inconsistent token set as an account switch: the prior identity, generation, reauth, quota and duplicate block stay until a consistent file is read. Only an explicit `chatgpt_account_id` names a workspace; an `organizations[]` membership never does. Unless both tokens name the workspace, the other token must not name a different user ID, subject or email; plan, member email and the bound user come only from a token that names it; when neither does, a decodable access token supplies them, and beside an opaque bearer the ID token remains the only evidence. Without a rollover the workspace is the explicit ID claim, then the explicit access claim, then the envelope `account_id`, and only last an organization membership. The signed-in login ignores a token set the resolver rejects. `tests/codex-integration/codex-auth-collision.test.ts` and the OAuth poller cases cover this rollover and current-main duplicate rejection. Login uses the access-token plan when WHAM fails or omits its plan; usable WHAM plans take precedence. A Team usage response that reports credits without an amount fills that amount from the workspace balance before the quota is stored. The fill uses the WHAM plan, or the access-token plan when WHAM omits it (strictly for the balance lookup without copying a fallback plan into parsed usage). A failed or unusable balance read leaves the WHAM observation and does not fail the login. Coverage: `tests/codex-integration/codex-login-team-balance.test.ts`. Display-name fallback happens only after identity checks. `tests/helpers/codex-main-collision.ts`, registered by `tests/codex-integration/codex-auth-api.test.ts`, covers these admission paths. `src/codex/collision-identity.ts` also excludes existing native-main clones from automatic, pinned and exact stored-account selection without deleting config rows or credentials. Its comparison reads an identity snapshot published by owned lifecycle observations in `src/codex/account-lifecycle.ts`; passive DTO and caller-owned routing do not open native credentials. The snapshot follows same-ID member/plan changes and is scoped to the home and main identity generation. External relogins take effect at the next owned observation; confirmed API-key-only login clears prior ChatGPT collision evidence, while malformed reads retain it (`readMainAuth` accepts omitted `auth_mode`, `"api_key"`, and Codex CLI's `"apikey"` spelling for API-key-only classification when `tokens` is nullish and `OPENAI_API_KEY` is non-blank, leaving other non-token `auth_mode` values as `invalid`). Stored alias-as-email values fall back to token identity. The account DTO reports `selectionExcludedReason: "duplicate_main"` and `selectionExcludedAction`; `tests/codex-integration/codex-stored-main-duplicate.test.ts` covers existing rows, relogin, distinct members/buckets and read fences. A manual Pool pin remains a preference, not an exact binding. A validated caller-owned main credential may serve pool exhaustion or quota cooldown; an exact binding refuses instead, and observed-main pause remains effective. Successful fallback emits a constant reason-only diagnostic without credential or account identifiers. `tests/codex-integration/codex-pool-caller-fallback-policy.test.ts` covers this distinction.
 
 ## Per-account auto-switch thresholds
 
@@ -507,8 +503,8 @@ threshold remains disabled.
 Refusal detection accepts the HTTP `detail` envelope and the WebSocket refused-create projection's
 `error.message` envelope. Both require HTTP 400 and the complete model-specific refusal sentence;
 malformed or competing envelopes, unrelated errors and postcommit stream errors authorize no replay.
-The same evidence feeds the bounded alternate attempt and later automatic selection without changing
-a manual pin or threshold-zero quota policy.
+The same evidence feeds bounded retries and automatic selection, including bound-thread preview and
+selection. Eligible unrefused siblings replace refused accounts while pins, upload scope and threshold-zero quota policy remain authoritative.
 `codexScopedExhaustionCode` exposes its result only to the post-resolution rotation gate; a code by
 itself cannot bind a refusal to every credential in a heterogeneous pool.
 
@@ -544,7 +540,7 @@ Opted-in main-account credit renewal follows the [spendable credit contract](ope
 
 `src/codex/account-use-remaining.ts` owns the persistent, default-off
 `codexUseRemainingQuotaAccountIds` opt-in. Effective auto-switch thresholds resolve to zero
-for listed accounts; main protection resolves to 100% in both governing windows.
+for listed accounts; the main hard lock is bypassed in both governing windows.
 Underlying thresholds remain stored, and disabling restores their current values.
 Account deletion removes its opt-in. No cooldown, pause, eligibility or credit-spending
 permission is removed. Selected-main and caller-owned Direct materialization use the same policy.
@@ -552,11 +548,10 @@ permission is removed. Selected-main and caller-owned Direct materialization use
 the live preference when persistence fails; GET never saves. Coverage is in
 `tests/codex-integration/codex-use-remaining-quota.test.ts` and the existing main-auth suite.
 
-The main-account admission policy defaults to 90% for short windows and 98% for long windows;
+The main-account admission policy defaults to 98% for both short and long windows;
 `codexMainAccountHardLockThresholds` permits ordered integer thresholds from 80 through 100.
-Policy evidence retention uses the minimum configurable 80%, so a partial update or elapsed reset
-cannot erase a reading that may block under an allowed configuration. Fresh lower usage and
-validated window-absence evidence still own recovery.
+Each window blocks independently. Its own passed known reset releases it and requests a fresh usage read; a missing reset keeps a measured block until fresh evidence. Use-remaining and authorized spendable credits bypass the lock. `src/codex/main-account-hard-lock-override.ts` keeps per-window unlocks in process memory; they end at the window reset, main identity change, changed reset, restart, or at most one window length when the reset is unknown.
+Only resets whose normalized milliseconds fit JavaScript Date's supported range become hard-lock deadlines. An out-of-range reset remains unknown without removing the blocking percentage. Refusal messages display malformed deadlines as unknown.
 
 A hard-lock refusal reaches every Responses client as HTTP 429 with `error.type`/`error.code`
 `usage_limit_reached` (#7046), on HTTP through `cooldownErrorResponse` and on the WebSocket
@@ -586,7 +581,7 @@ expire at reset or six hours after detection. Main-card/settings DTOs and live C
 only window kind, previous/current percentage and observation time; the notice says possible usage
 outside opencodex because a long-running request can also explain the rise.
 
-**JEV advisory publication.** Codex account-store load/persist, native-main cache transitions and accepted quota producers feed [loaded advisory quota](jev-decision.md#loaded-advisory-quota) only through the opt-in slot `src/lib/decision-quota-sink.ts`, a no-op unless a live JEV combo enables signals; these owner-observed generations stay separate from display caches and serving-account selection, and Codex header/WHAM parsers keep an explicit invalid reset invalid without changing display, durable history or hard-policy parsing.
+**Advisory quota publication.** Codex account-store reads and writes, native-main cache transitions and accepted quota producers use `src/lib/decision-quota-sink.ts` under the [shared Auto speed and JEV activation rule](jev-decision.md#loaded-advisory-quota). These owner-observed generations stay separate from display caches and serving-account selection. Codex header and WHAM parsers preserve invalid resets without changing display, durable history or hard-policy parsing.
 
 ## Permanent refusal auto-pause
 
@@ -598,3 +593,7 @@ affinities and reconciles selection. `src/codex/account-pause.ts` changes the re
 on resume. The physical guard in `src/codex/auth-context.ts` also rejects newly paused
 queued sends. Confirmed permanent refusals preserve credentials instead of forcing token
 refresh; threshold-triggered retries retain fixed-selector, file and send-budget guards.
+
+Ultra Fast roster resolution uses a locally selected version raised to the Ultra Fast floor, independent of caller headers and exempt from caller-version miss limits. The per-account cache keeps both locally trusted version keys when evicting caller-selected versions. Cached Ultra Fast models are display evidence only; dispatch resolves the current credential again. When no eligible retry account remains, the original upstream response is retained.
+
+After account selection, Auto checks the live credential against the fingerprint of a confirmed, unexpired roster at that same trusted Ultra Fast version. It never uses the display list as a grant or fetches another roster to upgrade a request. A full quota window keeps Auto at Standard even when the account may use credits. Every Auto Ultrafast send, including a Pool retry, rechecks the allowlist, quota and cached grant after the queue wait and against the final headers. Losing permission refuses the prepared send locally without moving to another target or cooling the Combo for the next request.

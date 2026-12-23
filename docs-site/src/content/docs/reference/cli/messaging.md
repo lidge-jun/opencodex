@@ -14,8 +14,9 @@ without a control socket. It does not change the loaded-only commands above.
 
 ## MCP queue host
 
-Run `ocx message mcp` only when you want an MCP client, such as Claude Code or
-Claude Desktop, to discover stored Codex threads and queue plain text to them.
+Run `ocx message mcp` when you want an MCP client, such as Claude Code CLI or
+the Code tab in Claude Desktop, to discover stored Codex threads and queue
+plain text to them.
 The host runs over stdio; it exposes no network listener and registers itself in
 no client. Configure the MCP client with an explicit Codex CLI and existing home:
 
@@ -173,6 +174,70 @@ live state, so even a stored terminal status does not stop the wait early.
 Refresh revisits partially written items; callers still manage pagination and
 update item IDs. Cancellation/disconnect clears pauses and reaps owned helpers.
 The host adds no background watch, automatic delivery, session creation or resume.
+
+### Send from Claude Code and check the reply
+
+First check that `ocx help message mcp` shows the MCP host options in your
+installed OpenCodex. Use an explicit local Codex executable and existing Codex
+home, as in the host config above. Register the server for a local workspace:
+
+- **Claude Code CLI:** Run this from that workspace. `--scope local` keeps the
+  registration in your own Claude Code settings for the workspace.
+
+  ```bash
+  claude mcp add --scope local --transport stdio opencodex-queue -- \
+    /absolute/path/to/ocx message mcp \
+    --codex /absolute/path/to/codex --codex-home /absolute/path/to/.codex \
+    --allow-reply-read
+  ```
+
+- **Claude Desktop, Code tab:** Add the server from the JSON example above to
+  the workspace's `.mcp.json`, use the absolute `ocx` path as `command`, and
+  append `--allow-reply-read` to `args`. Select that local workspace in the
+  Code tab, start a Code session and approve the project server if prompted.
+  This `.mcp.json` entry applies to Code sessions. The Desktop Chat surface
+  uses [a separate Desktop configuration](https://code.claude.com/docs/en/desktop#mcp-servers-from-the-claude-desktop-chat-app).
+
+Only enable `--allow-reply-read` if you intend to share stored Codex answer
+text with the client. For a round trip:
+
+1. Open a test conversation in your native Codex client and leave it idle.
+   In Claude Code, check that `opencodex-queue` is connected via `/mcp` in the
+   CLI or under **Connectors** in the Code tab.
+2. Have Claude call `codex_threads` to find the exact conversation UUID, then
+   call `codex_queue_message` once with a test message such as “Reply with
+   exactly `OCX_MCP_OK`.” Approve each tool call for this test if prompted. The
+   `queued` receipt contains `clientMessageId`; it does not confirm Codex has
+   processed the message. If submission is `unknown`, do not send it again.
+3. Have Claude call `codex_wait_reply` with that same `threadId` and
+   `clientMessageId`. `reply_observed` with the expected test reply confirms
+   the round trip. If the wait expires, check the same receipt again or inspect
+   the Codex conversation. A wait timeout does not justify another send.
+
+## List local Claude Code sessions
+
+On macOS or Linux, pass the absolute path to your trusted native Claude Code
+executable. It must support [`claude agents --json`](https://code.claude.com/docs/en/agent-view#list-sessions-as-json).
+
+```bash
+ocx message claude-sessions --claude /absolute/path/to/claude --json
+```
+
+The `ocx-claude-sessions/1` result lists session UUIDs (`id`), `kind`
+(`interactive` or `background`) and the activity reported by Claude Code
+(`busy`, `waiting` or `idle`). Rows with a missing or null session ID or PID
+are skipped. When both fields are present, a shortened or otherwise invalid
+session UUID or an invalid PID causes the entire lookup to fail.
+`CLAUDE_CONFIG_DIR`, if set, selects the local Claude configuration. Names,
+paths, PIDs and history are omitted from the result. The command invokes the
+Claude CLI once with a five-second deadline, 256 KiB output limit and 256-row
+limit. It respects the `CLAUDE_CODE_DISABLE_AGENT_VIEW` opt-out and disables
+nonessential Claude CLI traffic for the lookup. Claude Code can initialize
+its own configuration on first use. On failure the command returns a
+sanitized error and no partial list.
+
+A listed session is an observed local session. This command does not test
+inbox reachability, send messages, or use enrolled SSH peers.
 
 ## Discover and send
 
@@ -471,3 +536,61 @@ changes no permission and answers no approval requests. Each call shares a
 20-second budget and the host's four-operation limit; overlapping calls for one
 UUID refuse. Disconnect closes only the bridge connection. Network/SSH endpoints
 and Windows remain outside this tool's scope.
+
+
+## Hand a task to a loaded thread
+
+`--allow-handoff` lets another agent, such as Antigravity, hand one task to an exact
+Codex thread that your existing local Codex App Server already has open, in the
+workspace that thread belongs to. It never resumes an unloaded thread and never starts
+a new or latest one. For an unloaded thread it refuses with `not_resumed` and
+`not_loaded_no_turn_started`; open the conversation in Codex first, then try again.
+
+Add `--allow-handoff` with `--handoff-socket`, the control socket of the App Server
+already running for the same Codex home (for example
+`/absolute/path/to/.codex/app-server-control/app-server-control.sock`). Add
+`--allow-reply-read` so the agent can wait for the reply. To register the host in
+Antigravity, add it to `~/.gemini/config/mcp_config.json` (or a project's
+`.agents/mcp_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "opencodex-codex-handoff": {
+      "command": "/absolute/path/to/ocx",
+      "args": [
+        "message", "mcp",
+        "--codex", "/absolute/path/to/codex",
+        "--codex-home", "/absolute/path/to/.codex",
+        "--allow-reply-read",
+        "--allow-handoff",
+        "--handoff-socket", "/absolute/path/to/.codex/app-server-control/app-server-control.sock"
+      ]
+    }
+  }
+}
+```
+
+`codex_handoff_task` takes `threadId` (an exact UUID), `workspace` (the absolute
+directory the thread belongs to) and `task` (at most 16 KiB with its fixed label).
+OpenCodex checks, in order:
+
+1. The socket is an existing trusted local Unix App Server that reports the same
+   canonical Codex home. No server is started.
+2. The exact thread exists and is healthy. A missing or unhealthy thread is refused.
+3. The thread's stored working directory and `workspace` are the same directory after
+   resolving links. Any other directory, or one that cannot be read, is refused with
+   `handoff_workspace_mismatch`.
+4. The server has the thread loaded (`idle` or `active`). Otherwise the result is
+   `not_resumed` with no turn started and nothing queued.
+5. The task is queued once with a fresh `clientMessageId`, as with `codex_queue_message`.
+
+`queued` means storage, **not processing or completion**. Call `codex_wait_reply`
+with the same `threadId` and `clientMessageId` to read stored final text. An explicit
+rejection is `not_sent`; a lost or invalid reply after the queue write is `unknown`,
+which keeps the `clientMessageId`. Never repeat an uncertain handoff. The thread can
+unload between the check and the queue write; then the task stays queued until the
+conversation runs again. The task carries a fixed label marking it as peer input, not
+user approval. Overlapping handoffs to one thread refuse with `handoff_busy`. The tool
+uses no `thread/resume`, `turn/start`, model override or permission change, and
+shares the host's 20-second budget and four-operation limit.

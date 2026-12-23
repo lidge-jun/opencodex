@@ -35,16 +35,21 @@
  * Lives outside cli/index.ts (which dispatches argv at module top level) so tests can
  * import it, the same split as ready.ts.
  */
+import { realpathSync } from "node:fs";
 import { readConfigDiagnostics, type ConfigDiagnostics } from "../config";
 import { getConfigDir } from "../config/paths";
 import { readRuntimePort } from "../config/process-state";
 import { packageVersion } from "../lib/package-version";
+import { normalizeBindHostname } from "../server/bind-host";
 import {
-  findLiveProxy,
+  observeProxyLiveness,
   probeEndpointLiveness,
+  recoveryProbeHosts,
   START_OWNERSHIP_LIVENESS,
   type EndpointLiveness,
   type LiveProxy,
+  type ProxyLivenessObservation,
+  type ProxyLivenessUnknownReason,
 } from "../server/proxy-liveness";
 import { endpointsToProve, everyEndpointProvenDownAsync, type ProbeEndpoint } from "./uninstall-plan";
 import {
@@ -59,10 +64,13 @@ import {
   type ManagingCliObservation,
   type ManagingCliRole,
 } from "../service/ownership-compatibility";
+import { inspectGuardedManagerTarget } from "../service/guarded-manager-target";
+import { expectedLaunchdCommand } from "../service/launchd";
 import { observeManagingClis } from "../service/managing-cli";
 import { SERVICE_OWNERSHIP_MINIMUM_CLI_VERSION } from "../service/install-state-contract.mjs";
 import { inspectDesktopSupervision } from "../service/desktop-supervision.mjs";
 import { computeVersionSkew, type VersionSkew } from "./version-skew";
+import { desktopBundleCli, withDesktopSkewRemedy, type DesktopBundleCli } from "./desktop-runtime-skew";
 
 /** Wire version of the resolve document. Bump only on an incompatible shape change. */
 export const RESOLVE_SCHEMA = "ocx-resolve/1";
@@ -132,6 +140,45 @@ export interface ResolveJson {
     runtimePid?: number;
     app?: string;
   };
+  /**
+   * The registered background service, when something is live (#8938). `runtime: "this-cli"`
+   * means its recorded executable is this CLI's own, which is what a Desktop updater must stop
+   * before replacing that file; `backend` is the Windows backend and is absent elsewhere.
+   * Additive within ocx-resolve/1; older shells ignore it.
+   */
+  service?: ResolveServiceJson;
+  /** The older listener is bound to this macOS bundle's loaded LaunchAgent. */
+  restartBundledService?: true;
+}
+
+export type ResolveServiceJson =
+  | { state: "none" }
+  | { state: "unknown" }
+  | { state: "registered"; backend?: "scheduler" | "native"; runtime: "this-cli" | "other" };
+
+function sameExecutable(left: string, right: string, platform: NodeJS.Platform): boolean {
+  const canonical = (value: string): string => {
+    let resolved = value;
+    try { resolved = realpathSync.native(value); } catch { /* compare the recorded spelling */ }
+    return platform === "win32" ? resolved.replaceAll("/", "\\").toLowerCase() : resolved;
+  };
+  return canonical(left) === canonical(right);
+}
+
+/** Project the install state onto the wire; the recorded paths themselves are not published. */
+export function resolveServiceJson(
+  service: ServiceStateResolution,
+  execPath: string,
+  platform: NodeJS.Platform = process.platform,
+): ResolveServiceJson {
+  if (service.kind === "none") return { state: "none" };
+  if (service.kind === "unknown") return { state: "unknown" };
+  const bun = service.state.bunPath;
+  return {
+    state: "registered",
+    ...(platform === "win32" ? { backend: service.state.backend ?? "scheduler" } : {}),
+    runtime: bun && service.state.cliPath == null && sameExecutable(bun, execPath, platform) ? "this-cli" : "other",
+  };
 }
 
 export type ResolveTakeover =
@@ -168,6 +215,11 @@ export interface ResolveIo {
   configDir?: () => string;
   readDiagnostics?: () => ConfigDiagnostics;
   findLive?: () => Promise<LiveProxy | null>;
+  /**
+   * Tri-state ownership observation used when `findLive` is not injected; production default is the
+   * one `ocx start` refuses on, so resolve never answers absent where start would refuse (#9230).
+   */
+  observeLiveness?: (onUnknown: (reason: ProxyLivenessUnknownReason) => void) => Promise<ProxyLivenessObservation>;
   /** Runtime-port record reader; production default is readRuntimePort. */
   readRuntime?: () => { port?: number; hostname?: string } | null;
   /** Tri-state endpoint probe; production default runs in-process for compiled standalone binaries. */
@@ -182,6 +234,11 @@ export interface ResolveIo {
     state: ServiceInstallState | null,
   ) => Readonly<Record<ManagingCliRole, ManagingCliObservation>>;
   inspectSupervision?: typeof inspectDesktopSupervision;
+  inspectManager?: typeof inspectGuardedManagerTarget;
+  /** This CLI as a Desktop bundle, or null; production default is desktopBundleCli. */
+  desktopBundle?: () => DesktopBundleCli | null;
+  /** This CLI's executable; production default is process.execPath. */
+  execPath?: () => string;
   stdout?: { log: (s: string) => void };
   stderr?: { error: (s: string) => void };
 }
@@ -210,6 +267,8 @@ export function buildResolveJson(
   ownership: ServiceOwnershipResolution,
   takeover: ResolveTakeover,
   supervision?: ReturnType<typeof inspectDesktopSupervision>,
+  desktop?: { bundle: DesktopBundleCli; service: ServiceStateResolution },
+  service?: ResolveServiceJson,
 ): ResolveJson {
   const configured = config.port ?? RESOLVE_DEFAULT_PORT;
   return {
@@ -227,9 +286,18 @@ export function buildResolveJson(
       : { kind: supervision.kind } } : {}),
     ownership,
     takeover,
+    ...(live && service ? { service } : {}),
     // A proven absence has nothing to skew against; the field is omitted there rather
     // than emitted as an "unknown" row, matching the liveness identity fields.
-    ...(live ? { versionSkew: computeVersionSkew(cliVersion, live.version) } : {}),
+    // On a Desktop bundle the warning names the command that fixes this machine and `remedy`
+    // repeats it: the shell refuses to attach to a skewed runtime only when one is present (#8938).
+    ...(live ? {
+      versionSkew: desktop
+        ? withDesktopSkewRemedy(computeVersionSkew(cliVersion, live.version), {
+          bundle: desktop.bundle, service: desktop.service, ownership, supervision, liveSource: live.source,
+        })
+        : computeVersionSkew(cliVersion, live.version),
+    } : {}),
   };
 }
 
@@ -268,6 +336,21 @@ function reportHuman(json: ResolveJson, stdout: { log: (s: string) => void }): v
   }
 }
 
+function formatResolveEndpoints(endpoints: readonly { port: number; hostname?: string }[]): string {
+  const seen = new Set<string>();
+  const targets: string[] = [];
+  for (const endpoint of endpoints) {
+    for (const host of recoveryProbeHosts(normalizeBindHostname(endpoint.hostname))) {
+      const target = `${host}:${endpoint.port}`;
+      if (!seen.has(target)) {
+        seen.add(target);
+        targets.push(target);
+      }
+    }
+  }
+  return targets.join(", ");
+}
+
 /**
  * Run `ocx resolve` over injected I/O. Returns the exit code. The production defaults
  * read config through the diagnostics surface (which distinguishes missing, valid and
@@ -279,9 +362,15 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
   const stderr = io.stderr ?? console;
   const configDir = io.configDir ?? getConfigDir;
   const readDiagnostics = io.readDiagnostics ?? readConfigDiagnostics;
-  const findLive = io.findLive ?? (() => findLiveProxy(START_OWNERSHIP_LIVENESS));
+  let unknownReason: ProxyLivenessUnknownReason | undefined;
+  const observeLiveness = io.observeLiveness ?? (onUnknown => observeProxyLiveness(START_OWNERSHIP_LIVENESS, onUnknown));
+  const findLive = io.findLive ?? (async () => {
+    const observation = await observeLiveness(reason => { unknownReason = reason; });
+    if (observation.kind === "unknown") unknownReason ??= "endpoint-unverified";
+    return observation.live;
+  });
   const readRuntime = io.readRuntime ?? readRuntimePort;
-  const probeEndpoint = io.probeEndpoint ?? probeEndpointLiveness;
+  const probeEndpoint = io.probeEndpoint ?? (endpoint => probeEndpointLiveness(endpoint, START_OWNERSHIP_LIVENESS));
   const cliVersion = io.cliVersion ?? packageVersion;
   const resolveOwnership = io.resolveOwnership ?? resolveServiceOwnership;
   const resolveState = io.resolveState ?? resolveServiceState;
@@ -313,6 +402,11 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
     return fail("discovery_failed", `resolve failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (!live) {
+    const endpoints = endpointsToProve(readRuntime(), diagnostics.config);
+    const targets = formatResolveEndpoints(endpoints);
+    if (unknownReason !== undefined) {
+      return fail("liveness_unknown", `resolve: liveness is unknown on ${targets} (${unknownReason}); refusing to treat unknown as absent. ocx start refuses for the same reason; verify no proxy is listening or start it manually with \`ocx start\`.`);
+    }
     // findLiveProxy collapses "definitely nothing" and "could not tell" into the same
     // null. The launch decision keys on this verdict, so resolve owes the caller the
     // tri-state answer the updater already enforces: only EVERY candidate definitively
@@ -320,13 +414,13 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
     // authorise starting a second runtime.
     let provenDown = false;
     try {
-      provenDown = await everyEndpointProvenDownAsync(endpointsToProve(readRuntime(), diagnostics.config), probeEndpoint);
+      provenDown = await everyEndpointProvenDownAsync(endpoints, probeEndpoint);
     } catch {
       // A probe that cannot run is not evidence of absence.
       provenDown = false;
     }
     if (!provenDown) {
-      return fail("liveness_unknown", "resolve: liveness is unknown (a probe timed out or a listener withheld /healthz); refusing to treat unknown as absent.");
+      return fail("liveness_unknown", `resolve: liveness is unknown on ${targets} (a probe timed out or a listener withheld /healthz); refusing to treat unknown as absent. Verify no proxy is listening or start it manually with \`ocx start\`.`);
     }
   }
   let ownership: ServiceOwnershipResolution;
@@ -391,7 +485,50 @@ export async function runResolve(args: ResolveArgs, io: ResolveIo = {}): Promise
       supervision = { kind: "unknown", reason: "probe-failed", desktopSeen: false };
     }
   }
-  const json = buildResolveJson(diagnostics.config, live, configHome, cliVersion(), ownership, takeover, supervision);
+  // One read of the install state serves the service projection and the Desktop remedy.
+  let serviceState: ServiceStateResolution | undefined;
+  if (live) {
+    try {
+      serviceState = resolveState();
+    } catch (error) {
+      // Unknown install state keeps today's warning; it never names a command.
+      serviceState = { kind: "unknown", reason: error instanceof Error ? error.message : String(error) };
+    }
+  }
+  let desktop: { bundle: DesktopBundleCli; service: ServiceStateResolution } | undefined;
+  // Recognizing the installation can spawn the platform's package tools, so it runs only for an
+  // ordered difference, the only case a remedy is named for.
+  const ordered = live
+    ? ["cli-newer", "proxy-newer"].includes(computeVersionSkew(cliVersion(), live.version).relation)
+    : false;
+  const bundle = ordered ? (io.desktopBundle ?? desktopBundleCli)() : null;
+  if (bundle && serviceState) desktop = { bundle, service: serviceState };
+  const service = serviceState ? resolveServiceJson(serviceState, (io.execPath ?? (() => process.execPath))()) : undefined;
+  const json = buildResolveJson(diagnostics.config, live, configHome, cliVersion(), ownership, takeover, supervision, desktop, service);
+  const serviceBun = serviceState?.kind === "state" ? serviceState.state.bunPath : null;
+  // Registration alone does not show who owns the listener. Require this home's
+  // attested PID and a live launchd job whose command and process tree match.
+  // A connected client is attached, never restarted. A launcher install runs another
+  // executable, so its command cannot prove the job runs this bundle.
+  if (args.json && bundle?.platform === "darwin" && live?.source === "runtime" && live.pid !== null
+    && live.role !== "client"
+    && json.versionSkew?.relation === "cli-newer" && json.versionSkew.remedy
+    && supervision?.kind === "none" && (ownership.kind === "none"
+      || (ownership.kind === "owned" && ownership.ownership.owner === "cli"))
+    && serviceState?.kind === "state" && serviceState.state.opencodexHome === configHome
+    && !serviceState.state.launcherPath
+    && service?.state === "registered" && service.runtime === "this-cli"
+    && serviceBun && sameExecutable(serviceBun, bundle.ocx, "darwin")) {
+    const state = serviceState.state;
+    // The plist is per user, not per home, and may pin another home. Compare the job
+    // against the homes this gate just checked, which `service restart` would bake.
+    const homes = { codexHome: state.codexHome, opencodexHome: state.opencodexHome };
+    const manager = (io.inspectManager ?? inspectGuardedManagerTarget)(live.pid, live.port, {
+      platform: "darwin",
+      expectedCommand: port => expectedLaunchdCommand(port, { state, entry: { bun: serviceBun, cli: null }, homes }),
+    });
+    if (manager.kind === "bound" && manager.backend === "launchd") json.restartBundledService = true;
+  }
   if (args.json) stdout.log(JSON.stringify(json));
   else reportHuman(json, stdout);
   return 0;

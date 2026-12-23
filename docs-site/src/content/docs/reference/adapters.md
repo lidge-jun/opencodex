@@ -42,7 +42,55 @@ remain invalid. Ordinary function/custom tool results still require a nonempty
 `call_id`. The envelope metadata identifies a compatibility shape and grants no
 additional permissions. Native passthrough and routed (portable) compaction apply the same user-turn mapping to their raw bodies; the direct native `/responses/compact` forward keeps its existing raw-body rules.
 
+## Video input on translated routes
+
+A video reaches a model only on a wire with a published video carrier. Clients send it as the
+Responses part `{"type": "input_video", "video_url": "…"}` or the Chat Completions part
+`{"type": "video_url", "video_url": {"url": "…"}}`; `url` is a base64 `data:` URL or a URL
+the upstream fetches itself.
+
+An inline video must be exactly `data:<type>/<subtype>[;<attribute>=<value>]...;base64,<payload>`,
+where the payload is standard base64 with a length that is a multiple of four, at most two `=`
+only at the end, and no URL escapes, whitespace or URL-safe characters. Every other spelling is
+refused. One decoder applies this for input admission, the refusal check, both Chat conversions
+and the Gemini and Chat builders, which send its canonical base64, so no two of them can disagree
+about a clip.
+
+| Route | Carried as |
+| --- | --- |
+| `google` | `inline_data`, or `file_data` for YouTube and Gemini Files API URLs (see [`google`](#google)) |
+| `openai-chat`, for a model whose input modalities include `video` | the Chat `video_url` part, in user messages |
+| Responses passthrough (`openai-responses`, Azure) | the original `input_video` part, unchanged |
+| every other route | refused |
+
+The Chat `video_url` part is model-specific: OpenRouter, Qwen on DashScope's OpenAI-compatible
+API and Kimi document it, but most Chat models have no video input. The translated Chat adapter
+therefore sends it only when the routed model declares video through
+`modelCapabilities.<id>.inputModalities`, `modelInputModalities` or the provider-wide
+`inputModalities`. The Moonshot preset declares it for `kimi-k3` and `kimi-k3.1-pro`. xAI's
+Grok chat models do not accept video input as of 2026-11-25 (xAI documents text and image input
+for `grok-4.6` and `grok-4.7`), so a video sent to Grok is refused.
+
+A refused video returns HTTP 400 with code `unsupported_input_modality` before anything is sent,
+so a combo moves on to a member that can read it.
+Previously the translated Chat, Anthropic and Cursor routes replaced the clip with a text marker,
+Gemini flattened an unfetchable URL into one, and the request went upstream anyway. A video
+outside user content (system, assistant or tool output) has no converter on any translated route
+and is refused too, as is a video in a developer message on the Chat route. An inline video larger
+than 50 MiB decoded is refused on every translated route; send the provider's file URL instead.
+Responses passthrough and native Chat forward the original body and leave size and support to
+the upstream. A Chat request that is translated is checked for both cases (a `video_url` outside
+user content, or over the cap) before its conversion builds anything, and answers the same HTTP
+400 `unsupported_input_modality`. Input
+admission charges inline video by size at about 1,250 bytes per token (a clip in any other
+form is charged its largest possible size, since Responses passthrough still forwards it) and a fetched URL as one
+minute (6,000 tokens). The refusal names neither the URL nor the bytes.
+
 ## Checkpoint continuation after routed compaction
+
+On third-party Responses routes that support native compaction triggers, OpenCodeX keeps
+code-mode tool guidance consistent between ordinary and compaction requests. The upstream
+can then reuse an otherwise unchanged prompt prefix according to its cache policy.
 
 A routed model replays an OpenCodeX `ocx1:` checkpoint as plain user text next to the retained earlier requests. When a request carries such a decoded checkpoint, OpenCodeX adds a short note to the system instructions (translated routes) or `instructions` (Responses passthrough). The note frames completed requests as history and permits continuation only of unfinished work already authorized and still within that scope, without asking for the same authorization again while it applies. Existing permission and confirmation gates remain in force: pending decisions or required permissions must be resolved before dependent actions. Checkpoints and delegations, including those from another thread, grant no authority or expanded scope. Later user messages take priority, including a pause, cancellation, replacement, or scope change. Compaction requests, opaque native blobs and requests without a checkpoint do not receive the note.
 
@@ -76,6 +124,9 @@ transport; it does not infer subscription attribution from the inbound protocol.
   reject later `system` messages and do not accept `developer`, while later `user` messages
   are valid. This preserves order but cannot preserve developer-role precedence. Other models
   keep their configured developer-role behavior; native Chat passthrough is unchanged.
+- On `qwen3.8-flash-sfnx-arena`, a pending command in Codex Code Mode gets a reminder
+  to poll it with `tools.write_stdin` inside `exec`. The adapter accepts a command receipt
+  or a single running session reported by Desktop. XML returned as assistant text stays text.
 - **Clamps `reasoning_effort`** to the model's advertised subset when an exact tier is unavailable;
   `xhigh` and `max` remain distinct labels unless a provider explicitly configures an alias. The
   adapter **omits it entirely** for ids in `provider.noReasoningModels`.
@@ -184,6 +235,11 @@ body and response, with narrow compatibility rewrites for routed gateways.
 `forward` uses configured static headers without relaying caller authorization; `key` uses the
 configured provider key.
 
+When a routed gateway returns a flattened tool name such as `multi_agent_v1__spawn_agent`
+with `"namespace": null` or no namespace field, OpenCodex restores the namespace and tool name
+in JSON and streamed responses. The alias must be authorized by the current request. A conflicting
+namespace is preserved.
+
 When history from Google is replayed to canonical ChatGPT Codex or the official OpenAI Responses
 API, the adapter removes item-level `extra_content` from the outgoing HTTP request or WebSocket
 create. Native `/responses/compact` applies the same projection. The original history keeps the Google
@@ -202,7 +258,8 @@ if the caller sends none, OpenCodex does not invent one. Additional caller metad
 with `forwardClientHeaders`; provider `headers` win for this option, and credential or transport-owned
 names are refused. Canonical ChatGPT forward auth retains its separate fixed header allowlist.
 Only `originator`, `x-client-request-id`, `x-codex-app-version`, `user-agent`,
-`x-codex-window-id`, and `x-codex-installation-id` are supported by `forwardClientHeaders`;
+`x-codex-window-id`, `x-codex-installation-id`, `session-id`, `session_id`, and `thread-id` are
+supported by `forwardClientHeaders`;
 arbitrary names and wildcard prefixes are rejected on load/write and ignored at runtime.
 
 For a custom gateway that requires original Codex client metadata (for example, a sub2api
@@ -393,7 +450,7 @@ endpoint. The `tokenlab` provider uses the same endpoint-bound pin for `claude-*
 TokenLab declares for Chat and Messages only, on `https://api.tokenlab.sh/v1/messages`.
 Command Code supports forwarding `prompt_cache_key`; this is separate
 from the OAuth adapter's session header and does not guarantee a provider cache hit.
-The OAuth `command-code` preset streams `/alpha/generate` as NDJSON. MiMo tool-call
+The OAuth `command-code` preset streams `/v1/generate` as NDJSON. MiMo tool-call
 markup echoed by the gateway as text is removed when it duplicates a real call. Markup
 after ordinary prose, including a marker split across later deltas of the same text block,
 is held and removed only if a native call carries the same content. Otherwise it is
@@ -408,6 +465,15 @@ when it still opens, closes, and names a declared tool, and either the real call
 tool arrives or the turn finishes cleanly. A freeform call echoed without its
 `</function>` close counts as complete once `</tool_call>` arrives. This applies to every
 MiMo model Command Code serves.
+
+Command Code also lists its System One decision models (`typesafe/jev`,
+`typesafe/jev-1.14.0`) in its model catalog, but serves them only at
+`POST https://api.commandcode.ai/provider/v1/systemone`. Neither Command Code preset offers them
+as chat models, and a chat request that still names one (for example a saved selection) is
+answered with a 404 `model_not_found` that points at that endpoint, without reaching Command
+Code; a combo or routing policy that lists one moves on to its next target. To use JEV for
+routing decisions, add a `jev-decision` provider whose `baseUrl` is that endpoint and name it as
+a JEV combo's `decisionProvider` (see [Combos](/guides/combos/)).
 
 ## `anthropic`
 
@@ -428,11 +494,18 @@ MiMo model Command Code serves.
 - Routed Codex compaction keeps the client tool catalog, system prompt and tool-selection
   options to preserve their prompt-cache prefix. Summary requests disable search/media
   sidecars; upstream-hosted tools retain their declarations with `tool_choice: none`, as does a
-  mandatory tool choice, while the advertised catalog stays the same. A request that advertises a
-  sidecar web-search tool (for example Exa) still changes its tool prefix on compaction.
+  mandatory tool choice, while the advertised catalog stays the same. When the ordinary turn
+  would declare the sidecar `web_search` tool (for example Exa or the ChatGPT helper), the summary
+  declares the same tool and keeps the replayed searches with their recorded results, but never
+  searches.
   A summary that attempts a tool call fails without publishing a function call or replacing
   history. A successful summary returns exactly one compaction item. With image-context recovery off, requests
   continue to use the existing image normalization and single tighter-image retry after HTTP 413.
+- `anthropicStableImageHistory: true` keeps earlier image history byte-identical while a
+  conversation grows past Anthropic's image limits, so the prompt cache is not rewritten on every
+  turn. Past 100 images, the oldest are replaced with text in blocks of 20; past the image byte
+  budget, older images are shrunk until the total is at 80% of the budget. Off by default; without it
+  each new image past a limit changes one older image.
 - `anthropicImageContextRecovery: true` enables one recovery after an upstream image-context HTTP 413.
   The proxy summarizes an older complete part of the conversation with tools and reasoning disabled,
   then makes one smaller resend that retains the newest image and the current turn. The billable
@@ -444,6 +517,9 @@ MiMo model Command Code serves.
   bridges when their send accounting can admit recovery. Under an enforced spend ceiling, each
   send in the recovery flow uses its own reported usage, including HTTP errors. When the provider
   reports no usage, the send's reservation estimate continues to count toward the limit.
+  A recognized replay refusal from the summary ends recovery before the smaller resend and
+  defaults to `x-should-retry: false`. An explicit veto always applies. If `replayRefusalRetryable` is enabled,
+  `upstream_reset_replay_refused` without an explicit veto can return HTTP 502 and `x-should-retry: true`.
 - Translated Anthropic Messages reasoning replay shares the request translation budget, including
   encoding/decoding copy overhead. Requests exceeding it return HTTP 413 with
   `translation_buffer_limit`; signatures and opaque reasoning data are never truncated to fit.
@@ -452,10 +528,14 @@ MiMo model Command Code serves.
   maps reasoning effort to a budget (minimal 1024 … max 32000), then computes a safe `max_tokens` with
   output headroom, and **drops `temperature`/`top_p`** when thinking is enabled (Anthropic forbids
   them there).
+- **Models without a thinking off switch:** Claude Opus 5.6 and Sonnet 5.6 reject both `thinking: disabled`
+  and `between_tools`, so reasoning effort `none` is sent as `output_config.effort: "low"`. They also reject a
+  forced `tool_choice`, like Opus 5.5, Sonnet 5.5 and Fable 5.1. OpenCodex refuses such a request by default when it
+  forces a tool the client runs, except from OpenCode 1.x. See [Forced tool choice on Claude models](/guides/protocol-paths/#forced-tool-choice-on-claude-models).
 - **Adaptive thinking display:** adaptive-thinking models (Opus 4.7+, Sonnet 5, Fable) are asked
   for `thinking.display: "summarized"`, so a long think reaches Chat and Responses clients as
   reasoning deltas instead of minutes of heartbeats. A request that hides the reasoning summary
-  (`reasoning.summary: "none"`) keeps the provider default. Native Opus 5.5 on `api.anthropic.com`
+  (`reasoning.summary: "none"`) keeps the provider default. Native Opus 5.5 and later on `api.anthropic.com`
   defaults to `display: "updates"`; explicit `reasoning.summary: "concise"` or `"detailed"`
   selects `"summarized"` without the updates beta. See [Opus 5.5 progress updates](/guides/providers/#claude-opus-55-progress-updates).
   The provider or exact-model `thinkingDisplay` setting overrides that default:
@@ -536,6 +616,11 @@ Use `liveModels: false` for a static catalog; Settings can switch between the tw
   multi-regions, and `<location>-aiplatform.googleapis.com` for a region such as `us-central1`.
 - Vertex AI and Antigravity retry a `429` only when the response carries retry evidence, such as a
   valid `Retry-After` header, and surface hard quota exhaustion immediately.
+- For Cloud Code Assist requests routed to `gemini-3.7-flash`, `gemini-3.8-flash`, or
+  `gemini-4-neon`, the proxy removes the three Claude Code / Claude Agent SDK identity-opener
+  paragraphs when each stands alone as its own paragraph (an opener that shares a paragraph with
+  other text stays in the prompt), and rewords two trigger sentences in the system prompt. These
+  generations otherwise respond with `429 RESOURCE_EXHAUSTED` to those phrases.
 - The shared tool-catalog guidance uses wording verified with Antigravity Gemini 3.8 Flash to
   avoid a prompt-triggered `429 RESOURCE_EXHAUSTED`. The available tools, argument constraints,
   and Codex code-mode helper rules stay the same. This does not suppress real quota errors.
@@ -594,12 +679,13 @@ Use `liveModels: false` for a static catalog; Settings can switch between the tw
 
   | `url` | sent as |
   | --- | --- |
-  | `data:` URL | `inline_data` with the data URL's own media type |
+  | canonical base64 `data:` URL (see [video input](#video-input-on-translated-routes)) | `inline_data` with the data URL's media type, without parameters, and its canonical base64 |
   | YouTube watch URL (`youtube.com`, `youtu.be`, `m.`/`music.`/`-nocookie` variants) | `file_data.file_uri` |
   | `https://generativelanguage.googleapis.com/<version>/files/<id>` — the Files API resource form, where `<version>` is `v1`, `v1beta` or `v1alpha` | `file_data.file_uri` |
 
-  Any other remote URL is kept as the text marker `[video: <url>]`, because the adapter has no
-  media type for it and no evidence Gemini will fetch it. The allowlist is matched on the parsed
+  Any other remote URL is refused before send with HTTP 400 `unsupported_input_modality`, because
+  the adapter has no media type for it and no evidence Gemini will fetch it; it used to become a
+  `[video: <url>]` text marker the model answered about. The allowlist is matched on the parsed
   URL's host and path over HTTPS — not on a substring — so a look-alike host does not become a
   `file_data` reference the proxy asks Gemini to fetch. The path is anchored at the start, so the
   resumable-upload endpoint (`/upload/<version>/files/<id>`) is *not* accepted: it is not a
@@ -711,11 +797,15 @@ Use `liveModels: false` for a static catalog; Settings can switch between the tw
   `runtime.{region}.kiro.dev` URL follows the imported credential's API region; only that canonical
   shape is eligible for one budgeted fallback to `q.{region}.amazonaws.com` after an endpoint,
   signature, DNS, or connection failure, or HTTP 502/503/504 received before output.
+  After an HTTP error, Kiro requires a conclusive replay-safety check before endpoint fallback
+  or throttle recovery. An inconclusive check yields `x-should-retry: false` without `Retry-After`.
 - Owns replay-safe connection-reset recovery, that single eligible endpoint fallback, one OAuth
   refresh/replay after HTTP 401, and bounded recovery for transient Kiro 429s. A shared cooldown and
   single post-cooldown probe prevent concurrent requests from exhausting independent retry budgets;
   hard quota failures are not retried on that same account, and other service errors are not replayed. Every Kiro physical send uses
-  configured provider egress. A header deadline returns 504; caller cancellation stops the turn.
+  configured provider egress. A header deadline before the physical send returns HTTP 504. After a
+  POST is sent, a header deadline returns `upstream_reset_replay_refused` under the
+  [client retry policy](/reference/proxy-formats/#replay-refusals). Caller cancellation stops the turn.
   Final HTTP 5xx bodies use fixed public text without upstream detail.
 - Its non-streaming parser drains the same event stream for the web-search loop.
 - Reports per-account usage. `AmazonCodeWhispererService.GetUsageLimits` on
@@ -849,6 +939,15 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
 - Uses `runTurn` rather than the ordinary fetch/parse path. Requests, server events, tool arguments,
   usage checkpoints, and client replies are encoded with `@bufbuild/protobuf` schemas in
   `cursor/gen/agent_pb.ts` and framed as Connect messages.
+- Decodes compressed replies asynchronously with a 16 MiB per-frame ceiling, a 200× expansion
+  limit with an 8 MiB floor, and a 32 MiB cumulative allowance per turn. The allowance applies to
+  frames carrying the compressed flag and counts both decompressed output and unchanged `identity`
+  payload bytes. Identity frames do not reserve additional decoder output capacity. Exceeding a
+  compression limit fails the turn. Releasing earlier frames does not replenish the allowance.
+- Compression-limit failures use the internal transport code `payload_too_large`; unsupported
+  encodings and decoding failures use `invalid_flags`. The adapter reports a sanitized error message
+  without forwarding these codes to clients. Translator-buffer budget failures are reported
+  separately with the public error code `translation_buffer_limit`.
 - Replays conversation state through content-addressed blobs, maps server tool calls back to Codex,
   discovers live Cursor models through the protobuf `GetUsableModels` RPC, and retries only before a
   run request is committed to the wire.
@@ -1031,7 +1130,8 @@ configuration that names the old id is rewritten at startup.
 
 The model id you pick is a model family, and the reasoning effort picks the
 variant. With no effort, the family's own default variant is used: `swe-1-7`
-selects `swe-1-7-medium` and `swe-2` selects `swe-2-high`. An effort changes only
+selects `swe-1-7-medium`, `swe-2` selects `swe-2-high`, and `swe-2-1` (SWE-2.1)
+selects `swe-2-1-medium` even though the catalog's bare `swe-2-1` row is its Low variant. An effort changes only
 the effort and lands on the lowest variant at or above it, or the highest one
 below when nothing is above, so a missing rung never turns reasoning down:
 `swe-1-7` at `high` selects the Max row `swe-1-7`, `swe-2` at `low` selects
@@ -1044,7 +1144,10 @@ An id naming a variant your account has disabled is sent as named when the effor
 still lands on it, so the request fails with that variant's own error rather than
 quietly switching tier. Resolution never moves
 to another family. When the account catalog is unavailable, the effort is
-appended to the id instead.
+appended to the id instead, except on SWE-2 (Medium, High, Max) and SWE-2.1
+(Low, Medium, High, XHigh, Max), where it still rounds onto one of the family's
+own lanes and `fast`, or an id ending in `-lightning`, selects that lane's
+Ultrafast row.
 
 ## `zed`
 
@@ -1066,30 +1169,97 @@ appended to the id instead.
 Protocol v1 (newline-delimited JSON-RPC on stdio).
 **Auth:** none in OpenCodex; the CLI owns its Google sign-in.
 
-- `runTurn` only: one ACP session per turn (`initialize`, `session/new`, `session/set_config_option`, `session/prompt`).
+- When the desktop app starts its bundled proxy, it enables delegation only if the app inherited
+  `OCX_AGY_ACP_DELEGATION=1` at launch. A project `.env` cannot enable it. Connecting to an existing
+  proxy leaves that proxy's setting unchanged.
+- `runTurn` only: drives an ACP child process (`initialize`, `session/new` or `session/resume`, `session/set_config_option`, `session/prompt`).
+  When the CLI advertises `sessionCapabilities.resume`, an initialized child can stay alive for up to 15 minutes (up to 8 live processes) to serve a matched follow-up directly via `session/prompt` without re-spawning.
   The model and thinking level are selected through the options the CLI advertises; the selected Gemini model must be
   confirmed before the prompt and stay selected during it, or the turn fails closed.
-- The conversation is flattened into one text prompt; system text travels on `session/new` when the CLI advertises
-  system prompt support. The flattened prompt keeps the newest 200,000 characters and adds a `[truncated]` marker
-  when it cuts older text. When the CLI lacks separate system prompt support, the system block is prepended to the
-  flattened prompt and can be partly or wholly truncated.
+- The conversation is flattened into one text prompt; system and client-tool instructions travel on `session/new` when
+  the CLI advertises either `sessionCapabilities.systemPrompt` or `_meta.antigravity.systemPrompt.append`. The flattened
+  prompt bounds total text (including any fallback instruction prefix) to 180,000 UTF-8 bytes so multi-byte histories stay
+  within the CLI's request budget, preserves recent anchors and paired tool calls/results contiguously from newest
+  backwards, and opens with a fixed `[truncated]` notice when older history is cut, telling the model that earlier history
+  was omitted or shortened to fit the budget. A tool result that carries media is replayed as its own text, with image
+  blocks in place and document, audio and video parts as short markers, never as JSON or encoded data. When the CLI
+  lacks separate system prompt support, the system block is prepended to the flattened prompt and shares that UTF-8 budget.
+- With automatic tool choice, a client tool catalog over the bridge's 128-tool limit still works when it is a Codex
+  code-mode catalog (one freeform `exec` that advertises `ALL_TOOLS`, and no separate shell tool): only `exec` (and
+  `wait`) is listed for the model, which calls the other helpers inside `exec`. Any other oversized catalog fails
+  with an error that names the tool count and the limit.
+- ACP has no way to force a tool call, so a forced `tool_choice` (a named tool, `"required"`, or allowed tools in
+  required mode) is refused with `invalid_request_error` before the turn starts: HTTP 400, or an error event when
+  the response is streamed. Send `"auto"` or omit it.
+- Each ACP prompt accepts at most 100 inline image parts. Retained images over the per-image (4 MiB) or total (6 MiB)
+  encoded limits are re-encoded smaller before the prompt is sent, oldest first; a valid image that still cannot fit is
+  replaced by a short text note instead of failing the turn. An oversized image that cannot be decoded still fails the
+  request with the size error. A retained continuation applies these limits to its new delta unless ACP requires a full replay.
+- When the CLI advertises `sessionCapabilities.resume`, eligible completed `end_turn` and captured client-tool turns retain their ACP session ID and private workspace (up to 64 entries, 30 min TTL).
+  A follow-up on the same local WebSocket, under the same admission and conversation, with the same model, selected Antigravity account, and system text
+  either reuses the live child (when the effective client tool catalog, including tool choice, and CLI binary are unchanged)
+  or resumes via `session/resume` with only the new messages; otherwise, or if resume fails, names another session ID, or
+  its reply carries no usable model selector, the turn falls back to `session/new` with full replay. A tool-result follow-up whose earlier history changed (for example
+  after client-side compaction) retires the kept session and starts fresh. An HTTP Chat Completions or Responses request that carries a
+  current OpenCodex API key also needs a nonblank `thread-id` header for reuse. Without it the turn starts fresh. Revoking the key retires
+  its sessions. Keyless HTTP requests, reconnects, explicit branches, and frames whose metadata names another thread or forks away
+  from the socket's thread start fresh. A frame that starts a new history (`history_initialization: "new"`) also starts fresh. Codex Desktop repeats that marker on every tool round of the turn, so a repeat that immediately follows it on the same socket, for the socket's thread, the same `turn_id` and `request_kind: "turn"` with no fork parent, keeps the socket's retention scope; the kept session is still matched against the model, system text and history as above.
+- The context in use reported to the client never falls below the size of the client's own transcript. A resumed
+  session receives only the new messages and a full replay is clipped to the 180,000-byte budget, so the CLI's own count
+  can be far below the history Codex holds and later replays in full to another model. Usage therefore reports the larger
+  of the CLI's checkpoint and an estimate of the whole request (system text, history, tool results and tool schemas) as
+  the context in use (`total_tokens`). Request logs and cost keep the CLI's own input and cache counts. When that
+  history nears the window, this preset refuses Codex's automatic compaction by default. The refusal asks the user to run
+  `/compact` or to route automatic compaction to another model with `compactionRouting` (its `triggers` must include `"auto"`).
+- For replay troubleshooting, enable provider debug with `ocx debug provider on`. Every translated `session/prompt`
+  emits `agy-acp:prompt-delivery` with `mode` (`"full-replay"` or `"resume-delta"`), ingress/prompt byte counts, the
+  180,000-byte budget, total/kept/dropped/clipped block counts, image count, and whether the selected user anchor (the
+  latest substantive user block, or the last nonblank metadata-only user block when no substantive user message exists)
+  was preserved or clipped. When history is clipped, `agy-acp:prompt-budget` additionally reports pre-clip ingress and
+  post-clip prompt byte counts, block counts, image count, and the same anchor flags. The byte counts measure the
+  flattened prompt text, where each inline image is a short placeholder; image payloads are sent as separate blocks and
+  are limited by the per-image and total image caps instead. Every nonblank user block newer than the latest substantive
+  request is kept as a priority block too, even when it looks like client metadata. `agy-acp:failure` reports a fixed
+  failure code. None of these diagnostics includes prompt or child text or content hashes.
 - Permission requests are answered `cancelled`, file system and terminal requests from the CLI are not executed, and
-  errors carry fixed text: the CLI's stderr and its error messages are never returned.
+  errors carry fixed text: the CLI's stderr and its error messages are never returned. When client tools are staged via
+  the `opencodex` MCP server, `session/new` and `session/resume` disable `agy`'s built-in local file, command, and
+  subagent tools (while keeping `search_web` enabled) and order staged tools canonically for prompt-cache stability. If
+  a refused built-in tool permission ends with `end_turn` and empty output, OpenCodex returns `502 agy_acp_cancelled`
+  instead of an empty `200` (`max_tokens` still returns a truncated result). Mid-turn RPC quota errors map to fixed
+  `agy_acp_quota_exhausted` (`rate_limit_error`, with any strictly validated RFC 3339 reset timestamp), returned as HTTP
+  `429` before output streams or as a `response.failed` event on an already-started HTTP `200` Responses stream;
+  transient transport drops fail retryably without keeping the wedged child, and corrupted thinking signatures retire
+  the session ID so the next turn starts fresh via `session/new`. Cleanly idle-reclaimed sessions suppress `agy`'s false
+  `"server restart"` notice on the first cold-resumed turn.
 - OpenCodex scans answer and reasoning text for supported credential patterns, including values split across ACP frames.
   For quoted JSON OAuth fields, whitespace and line breaks around the colon can also span frames.
-- Each turn starts in a fresh, empty private workspace containing only its own empty temp directory.
+- A private workspace starts empty when created (containing only its own empty temp directory) and may persist across matched follow-ups of the same session.
+  Before a retained workspace is removed or handed to a new child, cleanup waits for the previous child's process tree to exit; when that cannot be confirmed, the workspace is retained.
   On POSIX, cleanup confirms that the CLI's process group is gone before removing the workspace.
   A descendant that deliberately leaves the group is outside that check. Removing the workspace exposes no
   pre-existing user files.
+- Offline `agy --version` probes use only the minimal scoped environment allowlist. Networked `agy acp --sandbox`
+  subprocesses (turns and live model discovery) inherit host proxy and CA trust variables (`HTTP_PROXY`, `HTTPS_PROXY`,
+  `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `AGY_CA_CERT`, `NODE_EXTRA_CA_CERTS`) with loopback bypass (forwarded without
+  provider-egress validation) or apply the provider row's validated `proxy`/`noProxy` override (see
+  [provider proxy settings](/reference/configuration/providers/)). Malformed provider `proxy`/`noProxy` settings prevent
+  launching the networked ACP subprocess (the offline version probe may already have run): inference turns fail with
+  fixed HTTP `400 agy_acp_invalid_proxy` without exposing URLs or credentials, while live discovery reports a provider
+  failure so the catalog records `provider` and falls back to the stale or configured catalog.
 - `end_turn` completes; `max_tokens` truncates the answer. A `refusal` ends a Responses stream with `response.failed` and `invalid_prompt` so Codex stops retrying.
   `max_turn_requests`, an unrequested `cancelled` and an unknown stop reason fail the turn.
-- Refuses subagent, spawned-thread, Codex memory and automatic compaction turns, combo members and combo decision calls, and
+- By default, refuses subagent, spawned-thread, Codex memory and automatic compaction turns, combo members and combo decision calls, and
   subagent-fallback routing. Chat Completions, Responses and Responses Compact return `403 agy_acp_interactive_only`
   for labeled unattended turns. Gemini and Ollama generation routes apply the same policy and
   return HTTP 403 in their native error format. Responses WebSocket applies the automatic compaction check to each frame. Manual
   compaction remains available. OpenCodex determines locality from the observed connection and refuses requests carrying
   recognized forwarding headers. A loopback relay or SSH port forward that adds none can still appear local.
   On the public listener, declare the reverse proxy in `dashboardTrustedProxy` or keep this port out of the relay.
+  For the standalone executable, direct Bun runs and the npm or pnpm launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Delegation stays off if the runtime cannot confirm the inherited value. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts these refusals and the local-connection refusal for a
+  single user's own clients and disables the built-in `agy` local tools on every session. Config validation still
+  refuses this provider as a direct combo target or other automatic selector, though an existing redirect can resolve
+  to it.
   See the [API-key catalog](/guides/api-key-catalog/#antigravity-cli-acp-local).
 
 ## `azure-openai` (alias: `azure`)

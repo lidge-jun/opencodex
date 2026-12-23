@@ -851,6 +851,32 @@ describe("registry-owned provider model discovery", () => {
     expect(isRegistryModelDiscoveryUrl("nebius-team", renamedUrl)).toBe(false);
     expect(isRegistryModelDiscoveryUrl("nebius", renamedUrl)).toBe(true);
   });
+
+  // NanoGPT's default model catalog omits detailed metadata, including
+  // context window sizes and model capabilities. Ensure discovery requests
+  // include detailed=true so these properties are available for catalog import.
+  // Reference: https://nano-gpt.com/docs/api-reference/models
+  test("NanoGPT requests detailed model metadata", () => {
+    const request = buildModelsRequest({
+      adapter: "openai-chat",
+      baseUrl: "https://nano-gpt.com/api/v1",
+      authMode: "key",
+    }, "test-key", "nanogpt");
+
+    expect(request.url).toBe(
+      "https://nano-gpt.com/api/v1/models?detailed=true",
+    );
+    expect(isRegistryModelDiscoveryUrl("nanogpt", request.url)).toBe(true);
+  });
+
+  test("NanoGPT detailed discovery excludes paused models but keeps unspecified availability", () => {
+    const entry = PROVIDER_REGISTRY.find(row => row.id === "nanogpt")!;
+    const discovery = resolveProviderModelDiscovery(entry.id, providerConfigSeed(entry));
+    const active = { id: "TEE/active", available: true, context_length: 262144, capabilities: { tool_calling: true } };
+    const unspecified = { id: "ordinary" };
+    expect(extractProviderModelItems({ data: [active, { id: "TEE/paused", available: false }, unspecified] }, discovery))
+      .toEqual({ ok: true, rawCount: 3, items: [active, unspecified] });
+  });
 });
 
 describe("same-named custom provider preservation", () => {

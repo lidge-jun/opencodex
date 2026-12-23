@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use ocx_child::daemon::pick_ephemeral_link_port;
 #[cfg(unix)]
 use ocx_child::daemon::stop_owned_daemon;
 use ocx_child::http_wire::read_response_head;
@@ -23,6 +22,27 @@ use ocx_child::state::ChildPaths;
 #[cfg(unix)]
 use ocx_child::state::{CHILD_STATE_SCHEMA, ChildStateV1};
 
+/// Detaches the child a test attached, then removes its scratch directory.
+struct Cleanup {
+    root: std::path::PathBuf,
+    ocx: std::path::PathBuf,
+    codex: std::path::PathBuf,
+}
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let result = output_child(
+            Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+                .arg("detach")
+                .env("OPENCODEX_HOME", &self.ocx)
+                .env("CODEX_HOME", &self.codex),
+        );
+        if result.is_ok_and(|output| output.status.success()) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+}
+
 #[test]
 fn detached_foreground_serve_refuses_to_start() {
     let scratch = std::env::temp_dir().join(format!(
@@ -31,20 +51,21 @@ fn detached_foreground_serve_refuses_to_start() {
         ocx_child::platform::random_hex(6).unwrap()
     ));
     fs::create_dir_all(&scratch).unwrap();
-    let listen_port = pick_ephemeral_link_port().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ocx-child"))
-        .args([
-            "serve",
-            "--foreground",
-            "--listen-port",
-            &listen_port.to_string(),
-        ])
-        .env("OPENCODEX_HOME", scratch.join("opencodex"))
-        .env("CODEX_HOME", scratch.join("codex"))
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let listen_port = common::unique_link_port();
+    let mut child = spawn_child(
+        Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+            .args([
+                "serve",
+                "--foreground",
+                "--listen-port",
+                &listen_port.to_string(),
+            ])
+            .env("OPENCODEX_HOME", scratch.join("opencodex"))
+            .env("CODEX_HOME", scratch.join("codex"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped()),
+    )
+    .unwrap();
     let mut exited = false;
     for _ in 0..100 {
         if child.try_wait().unwrap().is_some() {
@@ -83,18 +104,19 @@ fn direct_foreground_server_revalidates_attachment_after_binding() {
         ocx_child::platform::random_hex(6).unwrap()
     ));
     fs::create_dir_all(&scratch).unwrap();
-    let port = pick_ephemeral_link_port().unwrap();
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "direct_foreground_server_revalidates_attachment_after_binding",
-        ])
-        .env(MARKER, &scratch)
-        .env("OCX_TEST_DIRECT_FOREGROUND_PORT", port.to_string())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let port = common::unique_link_port();
+    let mut child = spawn_child(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "direct_foreground_server_revalidates_attachment_after_binding",
+            ])
+            .env(MARKER, &scratch)
+            .env("OCX_TEST_DIRECT_FOREGROUND_PORT", port.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .unwrap();
     let mut exited = false;
     for _ in 0..100 {
         if child.try_wait().unwrap().is_some() {
@@ -126,7 +148,7 @@ fn foreground_startup_waits_for_teardown_gate_before_binding() {
     let codex_home = scratch.join("codex");
     fs::create_dir_all(&ocx_home).unwrap();
     fs::create_dir_all(&codex_home).unwrap();
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "a".repeat(40));
     let key_id = "link:rust-test";
     let link_id = "lnk_0123456789abcdef";
@@ -152,15 +174,16 @@ fn foreground_startup_waits_for_teardown_gate_before_binding() {
         &ocx_home.join("child").join("daemon-start.lock"),
     )
     .unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ocx-child"))
-        .args(["serve", "--foreground", "--listen-port", &port.to_string()])
-        .env("OPENCODEX_HOME", &ocx_home)
-        .env("CODEX_HOME", &codex_home)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = spawn_child(
+        Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+            .args(["serve", "--foreground", "--listen-port", &port.to_string()])
+            .env("OPENCODEX_HOME", &ocx_home)
+            .env("CODEX_HOME", &codex_home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .unwrap();
     thread::sleep(Duration::from_millis(300));
     let bound_before_release = TcpStream::connect(("127.0.0.1", port)).is_ok();
     fs::remove_file(ocx_home.join("child").join("state.json")).unwrap();
@@ -200,7 +223,7 @@ fn detach_stops_authenticated_foreground_without_recorded_pid() {
     let codex_home = scratch.join("codex");
     fs::create_dir_all(&ocx_home).unwrap();
     fs::create_dir_all(&codex_home).unwrap();
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "a".repeat(40));
     let key_id = "link:rust-test";
     let link_id = "lnk_0123456789abcdef";
@@ -222,15 +245,16 @@ fn detach_stops_authenticated_foreground_without_recorded_pid() {
         Some(creds.as_bytes()),
     );
     assert_eq!(connect, 0);
-    let child = Command::new(env!("CARGO_BIN_EXE_ocx-child"))
-        .args(["serve", "--foreground", "--listen-port", &port.to_string()])
-        .env("OPENCODEX_HOME", &ocx_home)
-        .env("CODEX_HOME", &codex_home)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let child = spawn_child(
+        Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+            .args(["serve", "--foreground", "--listen-port", &port.to_string()])
+            .env("OPENCODEX_HOME", &ocx_home)
+            .env("CODEX_HOME", &codex_home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .unwrap();
     let mut ready = false;
     for _ in 0..100 {
         if TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], port))).is_ok() {
@@ -272,12 +296,13 @@ fn detach_stops_authenticated_foreground_without_recorded_pid() {
 fn untrusted_health_pid_never_authorizes_signalling_an_unrelated_process() {
     use std::io::Read;
 
-    let mut unrelated = Command::new("/bin/sleep")
-        .arg("60")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut unrelated = spawn_child(
+        Command::new("/bin/sleep")
+            .arg("60")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .unwrap();
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
     let port = listener.local_addr().unwrap().port();
     listener.set_nonblocking(true).unwrap();
@@ -375,23 +400,6 @@ fn untrusted_health_pid_never_authorizes_signalling_an_unrelated_process() {
 
 #[test]
 fn native_attach_starts_authorized_daemon_and_clears_rollback_snapshot() {
-    struct Cleanup {
-        root: std::path::PathBuf,
-        ocx: std::path::PathBuf,
-        codex: std::path::PathBuf,
-    }
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let result = Command::new(env!("CARGO_BIN_EXE_ocx-child"))
-                .arg("detach")
-                .env("OPENCODEX_HOME", &self.ocx)
-                .env("CODEX_HOME", &self.codex)
-                .output();
-            if result.is_ok_and(|output| output.status.success()) {
-                let _ = fs::remove_dir_all(&self.root);
-            }
-        }
-    }
     let scratch = std::env::temp_dir().join(format!(
         "ocx-child-attach-{}-{}",
         std::process::id(),
@@ -406,7 +414,7 @@ fn native_attach_starts_authorized_daemon_and_clears_rollback_snapshot() {
         ocx: ocx_home.clone(),
         codex: codex_home.clone(),
     };
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "a".repeat(40));
     let key_id = "link:rust-test";
     let link_id = "lnk_0123456789abcdef";
@@ -452,23 +460,6 @@ fn native_attach_starts_authorized_daemon_and_clears_rollback_snapshot() {
 
 #[test]
 fn captured_shutdown_proof_cannot_be_replayed_on_another_connection() {
-    struct Cleanup {
-        root: std::path::PathBuf,
-        ocx: std::path::PathBuf,
-        codex: std::path::PathBuf,
-    }
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let result = Command::new(env!("CARGO_BIN_EXE_ocx-child"))
-                .arg("detach")
-                .env("OPENCODEX_HOME", &self.ocx)
-                .env("CODEX_HOME", &self.codex)
-                .output();
-            if result.is_ok_and(|output| output.status.success()) {
-                let _ = fs::remove_dir_all(&self.root);
-            }
-        }
-    }
     let scratch = std::env::temp_dir().join(format!(
         "ocx-child-replay-{}-{}",
         std::process::id(),
@@ -483,7 +474,7 @@ fn captured_shutdown_proof_cannot_be_replayed_on_another_connection() {
         ocx: ocx_home.clone(),
         codex: codex_home.clone(),
     };
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "a".repeat(40));
     let key_id = "link:rust-test";
     let link_id = "lnk_0123456789abcdef";
@@ -543,23 +534,6 @@ fn captured_shutdown_proof_cannot_be_replayed_on_another_connection() {
 
 #[test]
 fn rejected_home_authentication_never_becomes_a_stale_sync_success() {
-    struct Cleanup {
-        root: std::path::PathBuf,
-        ocx: std::path::PathBuf,
-        codex: std::path::PathBuf,
-    }
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let result = Command::new(env!("CARGO_BIN_EXE_ocx-child"))
-                .arg("detach")
-                .env("OPENCODEX_HOME", &self.ocx)
-                .env("CODEX_HOME", &self.codex)
-                .output();
-            if result.is_ok_and(|output| output.status.success()) {
-                let _ = fs::remove_dir_all(&self.root);
-            }
-        }
-    }
     let scratch = std::env::temp_dir().join(format!(
         "ocx-child-auth-{}-{}",
         std::process::id(),
@@ -574,7 +548,7 @@ fn rejected_home_authentication_never_becomes_a_stale_sync_success() {
         ocx: ocx_home.clone(),
         codex: codex_home.clone(),
     };
-    let port = pick_ephemeral_link_port().unwrap();
+    let port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "a".repeat(40));
     let key_id = "link:rust-test";
     let link_id = "lnk_0123456789abcdef";
@@ -685,7 +659,7 @@ fn full_lifecycle_sse_relay_spoof_rejection_sync_rollover_and_offline_1798_detac
     )
     .unwrap();
 
-    let listen_port = pick_ephemeral_link_port().unwrap();
+    let listen_port = common::unique_link_port();
     let raw_token = format!("ocx_data_{}", "a".repeat(40));
     let key_id = "link:rust-test";
     let link_id = "lnk_0123456789abcdef";
@@ -742,20 +716,21 @@ fn full_lifecycle_sse_relay_spoof_rejection_sync_rollover_and_offline_1798_detac
 
     let rollback_path = ocx_home.join("child").join("attach-rollback.json");
     fs::write(&rollback_path, b"{}").unwrap();
-    let mut untrusted = Command::new(env!("CARGO_BIN_EXE_ocx-child"))
-        .args([
-            "serve",
-            "--foreground",
-            "--listen-port",
-            &listen_port.to_string(),
-        ])
-        .env("OPENCODEX_HOME", &ocx_home)
-        .env("CODEX_HOME", &codex_home)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut untrusted = spawn_child(
+        Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+            .args([
+                "serve",
+                "--foreground",
+                "--listen-port",
+                &listen_port.to_string(),
+            ])
+            .env("OPENCODEX_HOME", &ocx_home)
+            .env("CODEX_HOME", &codex_home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .unwrap();
     let mut exited = false;
     for _ in 0..100 {
         if untrusted.try_wait().unwrap().is_some() {
@@ -780,20 +755,21 @@ fn full_lifecycle_sse_relay_spoof_rejection_sync_rollover_and_offline_1798_detac
     damaged["shutdownSecret"] = serde_json::Value::String(String::new());
     fs::write(&state_path, serde_json::to_vec(&damaged).unwrap()).unwrap();
     fs::write(&rollback_path, b"{}").unwrap();
-    let mut malformed = Command::new(env!("CARGO_BIN_EXE_ocx-child"))
-        .args([
-            "serve",
-            "--foreground",
-            "--listen-port",
-            &listen_port.to_string(),
-        ])
-        .env("OPENCODEX_HOME", &ocx_home)
-        .env("CODEX_HOME", &codex_home)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut malformed = spawn_child(
+        Command::new(env!("CARGO_BIN_EXE_ocx-child"))
+            .args([
+                "serve",
+                "--foreground",
+                "--listen-port",
+                &listen_port.to_string(),
+            ])
+            .env("OPENCODEX_HOME", &ocx_home)
+            .env("CODEX_HOME", &codex_home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .unwrap();
     let mut exited = false;
     for _ in 0..100 {
         if malformed.try_wait().unwrap().is_some() {
@@ -1183,15 +1159,16 @@ fn detach_purge_removes_only_managed_binary_refuses_symlinks_and_emits_conflict_
         "ocx-child"
     };
     let foreign_exe = foreign_dir.join(exe_name);
-    fs::copy(bin, &foreign_exe).unwrap();
-    let out_foreign = Command::new(&foreign_exe)
-        .args(["detach", "--purge", "--json"])
-        .env("HOME", &fake_home)
-        .env("USERPROFILE", &fake_home)
-        .env("OPENCODEX_HOME", &ocx_home)
-        .env("CODEX_HOME", &codex_home)
-        .output()
-        .unwrap();
+    copy_executable(bin, &foreign_exe);
+    let out_foreign = output_child(
+        Command::new(&foreign_exe)
+            .args(["detach", "--purge", "--json"])
+            .env("HOME", &fake_home)
+            .env("USERPROFILE", &fake_home)
+            .env("OPENCODEX_HOME", &ocx_home)
+            .env("CODEX_HOME", &codex_home),
+    )
+    .unwrap();
     assert_eq!(out_foreign.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out_foreign.stdout).contains("\"purged\":false"));
     assert!(
@@ -1203,15 +1180,16 @@ fn detach_purge_removes_only_managed_binary_refuses_symlinks_and_emits_conflict_
     let managed_bin_dir = fake_home.join(".cache").join("opencodex").join("bin");
     fs::create_dir_all(&managed_bin_dir).unwrap();
     let planted_exe = managed_bin_dir.join(exe_name);
-    fs::copy(bin, &planted_exe).unwrap();
-    let out_managed = Command::new(&planted_exe)
-        .args(["disconnect", "--purge", "--json"])
-        .env("HOME", &fake_home)
-        .env("USERPROFILE", &fake_home)
-        .env("OPENCODEX_HOME", &ocx_home)
-        .env("CODEX_HOME", &codex_home)
-        .output()
-        .unwrap();
+    copy_executable(bin, &planted_exe);
+    let out_managed = output_child(
+        Command::new(&planted_exe)
+            .args(["disconnect", "--purge", "--json"])
+            .env("HOME", &fake_home)
+            .env("USERPROFILE", &fake_home)
+            .env("OPENCODEX_HOME", &ocx_home)
+            .env("CODEX_HOME", &codex_home),
+    )
+    .unwrap();
     assert_eq!(out_managed.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out_managed.stdout).contains("\"purged\":true"));
     #[cfg(unix)]
@@ -1233,7 +1211,7 @@ fn detach_purge_removes_only_managed_binary_refuses_symlinks_and_emits_conflict_
         let target_root = scratch.join("real-target");
         fs::create_dir_all(target_root.join("bin")).unwrap();
         let target_exe = target_root.join("bin").join("ocx-child");
-        fs::copy(bin, &target_exe).unwrap();
+        copy_executable(bin, &target_exe);
         symlink(&target_root, sym_home.join(".cache").join("opencodex")).unwrap();
         let via_sym = sym_home
             .join(".cache")

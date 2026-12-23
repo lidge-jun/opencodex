@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, readConfigDiagnostics, saveConfig } from "../../src/config";
+import * as derivedRegistries from "../../src/config/derived-registries";
 import { startServer } from "../../src/server";
 import { findAvailablePort } from "../../src/server/ports";
 import { createManagementSessionControl, initializeManagementAuthState, issueGuiSession } from "../../src/server/management-auth";
@@ -89,6 +90,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  mock.restore();
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousHome;
   if (previousDataToken === undefined) delete process.env.OPENCODEX_API_AUTH_TOKEN;
@@ -168,6 +170,169 @@ describe("API key rotation", () => {
     } finally {
       await server.stop(true);
     }
+  });
+
+  function rotationCtx(config: OcxConfig, path: string, method: string, body: unknown): ManagementContext {
+    const url = new URL(`http://127.0.0.1${path}`);
+    return {
+      req: new Request(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+      url, config, deps: {}, version: "test", principal: "admin-token",
+      trustedLoopbackIngress: true, guiSessionIssuance: null,
+      convergeCodexCatalog: async () => ({ status: "committed", changed: false, degraded: false, notices: [] }),
+      syncClaudeAgentDefsBestEffort: async () => {},
+    };
+  }
+
+  test("a failed commit save restores the previous key and pending rotation", async () => {
+    saveConfig(baseConfig());
+    const server = startServer(0);
+    const configModule = await import("../../src/config");
+    try {
+      const created = await keysRequest(server, "POST", { name: "client" });
+      const oldKey = created.json.key as string;
+      const id = created.json.id as string;
+      const started = await managementRequest(server, "/api/keys/rotate", "POST", { id });
+      expect(started.status).toBe(201);
+      const newKey = started.json.key as string;
+      const rotationId = started.json.rotationId as string;
+      const spy = spyOn(configModule, "saveConfigPreservingClaudeCode").mockImplementation(() => {
+        throw new Error("disk full");
+      });
+      let committed: { status: number; json: Record<string, unknown> };
+      try {
+        committed = await managementRequest(server, "/api/keys/rotate/commit", "POST", { id, rotationId });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(committed.status).toBe(500);
+      expect(committed.json).toEqual({ error: "Could not save settings" });
+      // Both disk and live server state keep the old key and retryable pending rotation.
+      expect(isDataPlaneAdmissionSecret(oldKey, loadConfig())).toBe(true);
+      const listed = await keysRequest(server, "GET");
+      const row = (listed.json.keys as Array<Record<string, unknown>>)[0];
+      expect(row?.prefix).toBe(oldKey.slice(0, 17) + "...");
+      expect(row?.pendingRotation).toMatchObject({ id: rotationId });
+      expect((await managementRequest(server, "/api/keys/rotate/commit", "POST", { id, rotationId })).status).toBe(200);
+      expect(isDataPlaneAdmissionSecret(oldKey, loadConfig())).toBe(false);
+      expect(isDataPlaneAdmissionSecret(newKey, loadConfig())).toBe(true);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("a failed start save removes the unpublished pending rotation so retry succeeds", async () => {
+    const config: OcxConfig = {
+      ...baseConfig(),
+      apiKeys: [{ id: "k1", name: "client", key: "ocx_data_original_key_value", createdAt: "2026-01-01T00:00:00.000Z" }],
+    };
+    saveConfig(config);
+    const configModule = await import("../../src/config");
+    const spy = spyOn(configModule, "saveConfigPreservingClaudeCode").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    let res: Response | null;
+    try {
+      res = await handleOauthAccountRoutes(rotationCtx(config, "/api/keys/rotate", "POST", { id: "k1" }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(res?.status).toBe(500);
+    expect(await res?.json()).toEqual({ error: "Could not save settings" });
+    expect(config.apiKeys![0]!.pendingRotation).toBeUndefined();
+    // Because the unpublished pending rotation was rolled back, starting again succeeds instead of 409.
+    const retry = await handleOauthAccountRoutes(rotationCtx(config, "/api/keys/rotate", "POST", { id: "k1" }));
+    expect(retry?.status).toBe(201);
+    expect(config.apiKeys![0]!.pendingRotation).toBeDefined();
+  });
+
+  test("a failed abort save restores the pending rotation in memory", async () => {
+    const pending = {
+      id: "rot-1",
+      key: "ocx_data_pending_key_value",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    const config: OcxConfig = {
+      ...baseConfig(),
+      apiKeys: [{ id: "k1", name: "client", key: "ocx_data_original_key_value", createdAt: "2026-01-01T00:00:00.000Z", pendingRotation: { ...pending } }],
+    };
+    saveConfig(config);
+    const configModule = await import("../../src/config");
+    const spy = spyOn(configModule, "saveConfigPreservingClaudeCode").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    let res: Response | null;
+    try {
+      res = await handleOauthAccountRoutes(rotationCtx(config, "/api/keys/rotate", "DELETE", { id: "k1", rotationId: "rot-1" }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(res?.status).toBe(500);
+    expect(await res?.json()).toEqual({ error: "Could not save settings" });
+    expect(config.apiKeys![0]!.pendingRotation).toEqual(pending);
+    expect(isDataPlaneAdmissionSecret(pending.key, config)).toBe(true);
+    const retry = await handleOauthAccountRoutes(rotationCtx(config, "/api/keys/rotate", "DELETE", { id: "k1", rotationId: "rot-1" }));
+    expect(retry?.status).toBe(200);
+    expect(config.apiKeys![0]!.pendingRotation).toBeUndefined();
+  });
+
+  test("a failed expired-rotation cleanup save restores the pending rotation entry", async () => {
+    const expiredPending = {
+      id: "rot-expired",
+      key: "ocx_data_expired_key_value",
+      createdAt: "2020-01-01T00:00:00.000Z",
+      expiresAt: "2020-01-01T00:10:00.000Z",
+    };
+    const config: OcxConfig = {
+      ...baseConfig(),
+      apiKeys: [{ id: "k1", name: "client", key: "ocx_data_original_key_value", createdAt: "2020-01-01T00:00:00.000Z", pendingRotation: { ...expiredPending } }],
+    };
+    saveConfig(config);
+    const configModule = await import("../../src/config");
+    const spy = spyOn(configModule, "saveConfigPreservingClaudeCode").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    let res: Response | null;
+    try {
+      res = await handleOauthAccountRoutes(rotationCtx(config, "/api/keys/rotate/commit", "POST", { id: "k1", rotationId: "rot-expired" }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(res?.status).toBe(500);
+    expect(await res?.json()).toEqual({ error: "Could not save settings" });
+    expect(config.apiKeys![0]!.pendingRotation).toEqual(expiredPending);
+  });
+
+  test("a published commit whose post-write bookkeeping throws keeps the new key live", async () => {
+    const pending = {
+      id: "rot-pub",
+      key: "ocx_data_published_new_key",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    const config: OcxConfig = {
+      ...baseConfig(),
+      apiKeys: [{ id: "k1", name: "client", key: "ocx_data_retired_old_key", createdAt: "2026-01-01T00:00:00.000Z", pendingRotation: { ...pending } }],
+    };
+    saveConfig(config);
+    const spy = spyOn(derivedRegistries, "refreshConfigDerivedRegistries").mockImplementation(() => {
+      throw new Error("post-publish bookkeeping failure");
+    });
+    let res: Response | null;
+    try {
+      res = await handleOauthAccountRoutes(rotationCtx(config, "/api/keys/rotate/commit", "POST", { id: "k1", rotationId: "rot-pub" }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(res?.status).toBe(500);
+    expect(await res?.json()).toEqual({ error: "Could not save settings" });
+    const disk = loadConfig();
+    expect(disk.apiKeys![0]!.key).toBe("ocx_data_published_new_key");
+    expect(disk.apiKeys![0]!.pendingRotation).toBeUndefined();
+    expect(config.apiKeys![0]!.key).toBe("ocx_data_published_new_key");
+    expect(config.apiKeys![0]!.pendingRotation).toBeUndefined();
+    expect(isDataPlaneAdmissionSecret("ocx_data_retired_old_key", config)).toBe(false);
+    expect(isDataPlaneAdmissionSecret("ocx_data_published_new_key", config)).toBe(true);
   });
 
   test("abort preserves the old key and malformed bodies cannot alter pending state", async () => {
@@ -264,7 +429,7 @@ describe("POST /api/keys", () => {
   });
 
   test("the POST handler no longer reads provider API keys", async () => {
-    const source = readFileSync(new URL("../../src/server/management/oauth-account-routes.ts", import.meta.url), "utf-8");
+    const source = readFileSync(new URL("../../src/server/management/provider-key-routes.ts", import.meta.url), "utf-8");
     const start = source.indexOf('url.pathname === "/api/keys" && req.method === "POST"');
     const end = source.indexOf('url.pathname === "/api/keys" && req.method === "PATCH"');
     expect(start).toBeGreaterThan(-1);

@@ -4,6 +4,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import Usage from "../src/pages/Usage";
 import { LanguageProvider } from "../src/i18n/provider";
+import { LOCALES } from "../src/i18n/shared";
 import { usageV2Copy } from "../src/i18n/v2-pages/usage-copy";
 import { isUsageReport } from "../src/components/v2-usage/usage-validation";
 import { SOURCE_CLIENTS } from "../src/components/v2-usage/usage-source";
@@ -85,6 +86,24 @@ test("places Apps after Models and Providers, labels unclassified, and renders p
   expect(rows![1]!.textContent).toContain("Codex");
   expect(rows![1]!.textContent).toContain("$0.00");
   expect(rows![1]!.textContent).toContain("1 request excluded");
+  expect(section()!.textContent).not.toContain("older version");
+});
+
+test("names unknown clients, splits pre-tracking rows by wire, and explains exclusions on hover", async () => {
+  serve([
+    { ...app("unknown"), name: "curl" }, { ...app("unknown"), totalTokens: 50 },
+    { ...app("unclassified"), legacyWire: "responses", totalTokens: 300 }, { ...app("unclassified"), legacyWire: "claude-desktop", totalTokens: 200 },
+  ]);
+  await render();
+  const labels = [...section()!.querySelectorAll("tbody tr td:first-child")].map(cell => cell.textContent);
+  expect(labels).toEqual(["Before client tracking · Responses API", "Before client tracking · Claude Desktop", "curl", "Unknown"]);
+  expect(section()!.textContent).toContain("recorded by an older version that did not store the client");
+  const note = section()!.querySelector<HTMLElement>(".usage-cost-note")!;
+  expect(note.getAttribute("title")).toContain("1 reported no token usage");
+  expect(note.getAttribute("title")).not.toContain("no known price");
+  expect(isUsageReport({ ...report(), apps: [{ ...app("unknown"), name: "curl" }, { ...app("unknown"), name: "curl" }] })).toBe(false);
+  expect(isUsageReport({ ...report(), apps: [{ ...app("unknown"), name: "Not A Name" }] })).toBe(false);
+  expect(isUsageReport({ ...report(), apps: [{ ...app("unclassified"), legacyWire: "carrier-pigeon" }] })).toBe(false);
 });
 
 test("keeps explicit app, device and range selections while mounted and hides Apps for a single app", async () => {
@@ -126,13 +145,13 @@ test("unpriced apps show an unavailable amount and the full exclusion count", as
   expect(section()?.textContent).not.toContain("$0.00");
 });
 
-const clients = ["codex", "claude_code", "claude_desktop", "grok", "opencode", "aside", "other", "unknown", "unclassified"];
-test("accepts all nine bounded app identities and finite fractional or large token/cost values", async () => {
+const clients = ["codex", "claude_code", "claude_desktop", "grok", "opencode", "hermes", "aside", "other", "unknown", "unclassified"];
+test("accepts recognized bounded app identities and finite fractional or large token/cost values", async () => {
   const apps = clients.map((client, index) => ({ ...app(client), totalTokens: index === 0 ? 0.5 : 1e18, estimatedCostUsd: 0.125 }));
   expect(isUsageReport({ ...report(), apps })).toBe(true);
   serve(apps); await render();
-  expect(section()?.querySelectorAll("tbody tr")).toHaveLength(9);
-  for (const label of ["Claude Code", "Claude Desktop", "Grok", "OpenCode", "Aside", "Other", "Unknown", "Unclassified"]) expect(section()?.textContent).toContain(label);
+  expect(section()?.querySelectorAll("tbody tr")).toHaveLength(clients.length);
+  for (const label of ["Claude Code", "Claude Desktop", "Grok", "OpenCode", "Hermes Agent", "Aside", "Other", "Unknown", "Unclassified"]) expect(section()?.textContent).toContain(label);
 });
 
 test("accepts zero metrics and does not render untrusted labels on valid identities", async () => {
@@ -153,7 +172,7 @@ const invalidApps: [string, unknown][] = [
     [`fractional ${field}`, [{ ...app(), [field]: 0.5 }]], [`unsafe ${field}`, [{ ...app(), [field]: Number.MAX_SAFE_INTEGER + 1 }]],
   ] as [string, unknown][]),
   ...["requests", "measuredRequests", "totalTokens", "estimatedCostUsd", "pricedRequests", "unpricedRequests", "shareRatio"].flatMap(field => [
-    [`missing ${field}`, [{ ...app(), [field]: undefined }]], [`negative ${field}`, [{ ...app(), [field]: -1 }]],
+    ...(field === "measuredRequests" ? [] : [[`missing ${field}`, [{ ...app(), [field]: undefined }]]]), [`negative ${field}`, [{ ...app(), [field]: -1 }]],
     [`string ${field}`, [{ ...app(), [field]: "UNSAFE_VALUE" }]], [`nonfinite ${field}`, [{ ...app(), [field]: Infinity }]],
     [`nan ${field}`, [{ ...app(), [field]: NaN }]],
   ] as [string, unknown][]),
@@ -165,8 +184,8 @@ test.each(invalidApps)("rejects invalid optional app data: %s", async (_name, ap
   expect(host.textContent).not.toContain("UNSAFE"); expect(section()).toBeNull();
 });
 
-test("App breakdown copy is present in all eleven locales", () => {
-  for (const locale of ["en", "ko", "de", "fr", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt"] as const) {
+test("App breakdown copy is present in every registered locale", () => {
+  for (const { code: locale } of LOCALES) {
     const copy = usageV2Copy(locale) as Record<string, string>;
     for (const key of ["apps", "app", "unclassified", "appsUnavailable", "appsEmpty"]) expect(copy[`usageV2.${key}`]?.trim().length).toBeGreaterThan(0);
   }

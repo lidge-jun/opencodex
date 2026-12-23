@@ -106,6 +106,23 @@ describe("picker updates preserve roster and persistence intent", () => {
       syncClaudeAgentDefsBestEffort: mock(async () => {}),
     };
   }
+  test("GET reapplies a saved provider preset to the current visible models", async () => {
+    const config = makeConfig({ modelPickerOrderMode: 'provider', modelPickerOrder: ['beta/two', 'old/model'] });
+    let current = rows;
+    const read = async () => {
+      const ctx = context(config, {});
+      ctx.req = new Request(ctx.url);
+      ctx.deps.fetchAllModels = async () => current;
+      const res = await handleAgentSettingsRoutes(ctx);
+      expect(res?.status).toBe(200);
+      return await res!.json() as { pickerOrder: string[]; pickerOrderMode: string | null };
+    };
+    expect((await read()).pickerOrder).toEqual(['alpha/one', 'beta/two']);
+    current = [{ provider: 'alpha', id: 'new' }, { provider: 'beta', id: 'two' }];
+    expect(await read()).toMatchObject({ pickerOrderMode: 'provider', pickerOrder: ['alpha/new', 'beta/two'] });
+    expect(config.modelPickerOrder).toEqual(['beta/two', 'old/model']);
+  });
+
   test("picker save/reset never changes retained roster, version, fallback or Claude agents", async () => {
     const config = makeConfig({ subagentModels: ["missing/model", "account/gpt-5.5"], subagentModelsVersion: 1,
       subagentModelFallback: ["fallback/model"] });

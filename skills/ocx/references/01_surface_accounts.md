@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 44.
+Declared capabilities: 45.
 
 ### `ocx account login`
 
@@ -49,22 +49,25 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx account history`
 
-Usage: `ocx account history openai <pool-account-id> [--limit <1-200>] [--json]`
+Usage: `ocx account history openai <pool-account-id> [--limit <1-200>] [--json] | ocx account history openai --pool-windows [--json]`
 
-Cached quota observations for one stored Codex pool account.
+Cached quota observations for one stored Codex pool account or the read-only pool-window diagnostic.
 
 State-changing: no. JSON mode: `payload`.
 
 | Method | Route |
 |---|---|
 | GET | `/api/codex-auth/quota/history` |
+| GET | `/api/codex-auth/quota/pool-windows` |
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--json` | boolean | Emit the bounded observation history. |
+| `--json` | boolean | Emit the bounded observation history or pool-window diagnostic. |
 | `--limit` | number | Return the newest 1 to 200 observations. |
+| `--pool-windows` | boolean | Read the cached pool-wide five-hour window diagnostic without an account id. |
 
-- Use account history openai <pool-account-id>. Reads cached observations only; no refresh or warmup. Native main is not included.
+- Use account history openai <pool-account-id> for one account, or account history openai --pool-windows for the pool diagnostic. Reads cached observations only; no refresh, warmup, timer or synthetic activation. Native main is not included.
+- The pool diagnostic uses fresh current-generation shared five-hour windows with known weekly headroom, reports stale, missing, weekly-blocked and unknown rows separately, and labels the spacing target hypothetical without proposing an activation time.
 
 ### `ocx account main reauth`
 
@@ -117,6 +120,21 @@ State-changing: no. JSON mode: `envelope`.
 - Omitting provider discovers OAuth providers and includes configured families. JSON is {accounts,notes}, not a raw server account array.
 - Default listing is observational. --quota can probe provider quotas; --refresh is only acted on together with --quota. A refresh observation is not pending-account validation consent.
 
+### `ocx account agy`
+
+Usage: `ocx account agy list | add <name> | use <name|default> | remove <name>`
+
+Register and manually select a host-local Antigravity ACP sign-in.
+
+State-changing: yes. JSON mode: `none`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/antigravity-acp/accounts` |
+| POST | `/api/antigravity-acp/accounts` |
+
+- List is read-only. Add opens agy's interactive login. Use applies to new ACP turns. Remove deletes a named local profile. Removing the selected profile restores the default.
+
 ### `ocx account import-orca`
 
 Usage: `ocx account import-orca --source <orca-data-directory> --registry <orca-data.json> [--apply] [--json]`
@@ -161,9 +179,9 @@ State-changing: yes. JSON mode: `envelope`.
 
 ### `ocx account grok-reset-coupons`
 
-Usage: `ocx account grok-reset-coupons [account-id] [--consume --yes [--token-id <token-id>] [--operation-id <uuid>]] [--json]`
+Usage: `ocx account grok-reset-coupons [account-id] [--json]`
 
-Inspect or redeem Grok billing reset coupons; redemption is journaled and idempotent.
+Inspect Grok reset coupons. Redeem coupons in the OCX dashboard.
 
 State-changing: yes. JSON mode: `payload`.
 
@@ -174,14 +192,13 @@ State-changing: yes. JSON mode: `payload`.
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--consume` | boolean | Redeem one reset coupon; requires --yes. |
-| `--yes` | boolean | Explicit confirmation required by --consume. |
-| `--token-id` | string | Redeem a specific reset token instead of the default selection. |
-| `--operation-id` | string | UUIDv4 making a redemption idempotent: retries replay the journaled outcome. |
-| `--json` | boolean | Emit the coupon list or redemption result as JSON. |
+| `--consume` | boolean | Legacy spend request; the CLI cannot authorize redemption. |
+| `--yes` | boolean | Legacy confirmation for --consume; not a dashboard session. |
+| `--token-id` | string | Coupon selected for a legacy --consume request. |
+| `--operation-id` | string | UUIDv4 retry identity for a legacy --consume request. |
+| `--json` | boolean | Emit the coupon inventory as JSON. |
 
-- Without --consume this is a read: remaining coupons and their validity windows.
-- The operation is journaled before the upstream call, so retrying the same --operation-id replays the recorded outcome instead of spending a second coupon.
+- An admin token can inspect remaining coupons and their validity windows. To redeem, open the account’s ticket badge under Providers > xAI Grok > Accounts in the dashboard. Redemption requires a dashboard session; --consume --yes is accepted for compatibility only.
 
 ### `ocx account pause`
 
@@ -248,7 +265,7 @@ State-changing: yes. JSON mode: `envelope`.
 
 ### `ocx account strategy`
 
-Usage: `ocx account strategy <provider> [quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first] [--json]`
+Usage: `ocx account strategy <provider> [quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first|preserve-long-quota] [--json]`
 
 Show or set how an account pool picks the next account.
 
@@ -478,7 +495,7 @@ State-changing: yes. JSON mode: `envelope`.
 
 Usage: `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 
-Read or change Codex account selection order.
+Read or change Codex or Anthropic OAuth account selection order.
 
 State-changing: yes. JSON mode: `envelope`.
 
@@ -487,12 +504,14 @@ State-changing: yes. JSON mode: `envelope`.
 | GET | `/api/codex-auth/accounts` |
 | GET | `/api/codex-auth/active` |
 | PUT | `/api/codex-auth/accounts/priority` |
+| GET | `/api/oauth/accounts` |
+| PUT | `/api/oauth/accounts/priority` |
 
 | Flag | Value | Meaning |
 |---|---|---|
 | `--json` | boolean | Emit the normalized priority and named preset. |
 
-- Only Codex pools support selection order. Omitting the value reads; reset sends null. Every write releases any manual pin, even if the value is unchanged; running threads retain their account until drained.
+- Codex and Anthropic OAuth pools support selection order. Omitting the value reads; reset sends null. Every Codex write releases any manual pin, even if the value is unchanged; running threads retain their account until drained.
 
 ### `ocx account clear-cooldown`
 
@@ -673,9 +692,9 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx account reset-credits`
 
-Usage: `ocx account reset-credits <account-id|main> [--consume --yes [--operation-id <uuid>]] [--json]`
+Usage: `ocx account reset-credits <account-id|main> [--confirm-account] [--json]`
 
-Read Codex reset-credit state, or explicitly consume one with operator authorization.
+Inspect Codex reset credits. Redeem credits in the OCX dashboard.
 
 State-changing: yes. JSON mode: `payload`.
 
@@ -683,15 +702,20 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|
 | GET | `/api/codex-auth/reset-credits` |
 | POST | `/api/codex-auth/reset-credits/consume` |
+| POST | `/api/codex-auth/reset-credits/consume-selected` |
+| POST | `/api/codex-auth/reset-credits/consume-confirmed` |
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--consume` | boolean | Spend a reset credit; requires operator intent and --yes. |
-| `--yes` | boolean | Confirm consumption. |
-| `--operation-id` | string | UUIDv4 retry identity; only valid with --consume. |
+| `--confirm-account` | boolean | Inspect the inventory and require a receipt for its current account. |
+| `--consume` | boolean | Legacy spend request; the CLI cannot authorize redemption. |
+| `--yes` | boolean | Legacy confirmation for --consume; not a dashboard session. |
+| `--account-receipt` | string | Account receipt for a legacy --consume request. |
+| `--credit-id` | string | Credit selected for a legacy --consume request; requires --operation-id. |
+| `--operation-id` | string | UUIDv4 retry identity; required with --credit-id and only valid with --consume. |
 | `--json` | boolean | Emit reset-credit state or receipt. |
 
-- A bare invocation reads only. main maps to __main__; reads never consume a credit. This does not control credits-after-limit settings.
+- Inspection, including --confirm-account, works with an admin token. To redeem, open Reset Credits for the account in the dashboard. All consume modes require a dashboard session; --consume --yes is accepted for compatibility only.
 
 ### `ocx account main doctor`
 
@@ -852,7 +876,7 @@ State-changing: yes. JSON mode: `envelope`.
 |---|---|---|
 | `--enabled` | string | Stored pool preference; unsupported for Codex. Not equivalent to threshold0. |
 | `--threshold` | number | Auto-switch threshold0–100. |
-| `--strategy` | string | Use a strategy supported by this provider kind; reset-first is Codex or generic OAuth, reset-near-weighted is Codex or Anthropic, and least-loaded is Kiro. |
+| `--strategy` | string | Use a strategy supported by this provider kind; preserve-long-quota is Codex only, reset-first is Codex or generic OAuth, reset-near-weighted is Codex or Anthropic, and least-loaded is Kiro. |
 | `--sticky` | number | Sticky limit1–100. |
 | `--quota-window` | string | Anthropic only: five-hour, weekly or max-utilization. |
 | `--json` | boolean | Emit the validated task result as one JSON document. |

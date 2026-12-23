@@ -117,7 +117,14 @@ export function stripUnsupportedForwardParams(body: unknown, canonical: boolean)
 }
 
 /** Sampling controls the canonical ChatGPT backend rejects; other forward gateways accept them. */
-const CANONICAL_FORWARD_UNSUPPORTED_SAMPLING = ["temperature", "top_p", "stop", "user"] as const;
+const CANONICAL_FORWARD_UNSUPPORTED_SAMPLING = [
+  "temperature",
+  "top_p",
+  "stop",
+  "user",
+  "presence_penalty",
+  "frequency_penalty",
+] as const;
 
 /**
  * Remove sampling controls only the canonical ChatGPT backend rejects.

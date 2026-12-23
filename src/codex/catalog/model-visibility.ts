@@ -1,4 +1,5 @@
 import { effectiveProviderAlias, effectiveProviderAliasDecision } from "../../providers/default-aliases";
+import { isDeclaredEmbeddingModel } from "../../providers/embedding-models";
 import { antigravityFamilyDisabled, collapseAntigravityPublicModels, projectAntigravitySelectedModels } from "../../providers/antigravity-effort-families";
 import { XAI_OAUTH_FAST_VARIANT_IDS } from "../../providers/xai-fast-model";
 import { initialModelSelectionPending } from "../../providers/initial-model-selection";
@@ -49,7 +50,7 @@ import { parseAntigravityAvailableModels, registerAntigravityDiscoveredWireModel
 import { applyProviderContextCap, providerContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
 import { clampAutoCompactTokenLimit } from "../../providers/auto-compact-budget";
 import { effectiveModelAliases } from "../../providers/default-aliases";
-import { routedSlug, slugEquals, slugEquivalenceKey, slugsEquivalent } from "../../providers/slug-codec";
+import { hasRoutedSlug, routedSlug, slugEquivalenceKey, slugsEquivalent } from "../../providers/slug-codec";
 import { CODEX_GPT5_IDENTITY_LINE } from "../../adapters/identity";
 import { filterCursorConfiguredModelsByLiveDiscovery } from "../../adapters/cursor/discovery";
 import { fetchCursorUsableModels } from "../../adapters/cursor/live-models";
@@ -243,10 +244,14 @@ export function mergeConfiguredModelsIntoLiveCatalog(opts: {
     metadataConfigDir,
     includeVisionSidecar,
   } = opts;
-  const out = [...opts.models];
+  const out = opts.models.filter(model => !isDeclaredEmbeddingModel(prov, model.id));
   const present = new Set(out.map(model => model.id));
   const droppedConfiguredIds: string[] = [];
   for (const candidate of configured) {
+    if (isDeclaredEmbeddingModel(prov, candidate.id)) {
+      droppedConfiguredIds.push(candidate.id);
+      continue;
+    }
     if (present.has(candidate.id)) continue;
     const dated = out.find(live => isDatedVariantId(live.id, candidate.id));
     if (dated) {
@@ -303,12 +308,9 @@ export function filterCatalogVisibleModels(
     if (antigravityFamilyDisabled(config, m, models)) return false;
     const nativeAlias = m.provider === COMBO_NAMESPACE && m.nativeAlias === true;
     // disabledModels may be stored raw (canonical) or encoded (legacy UI writes).
-    for (const stored of disabled) {
-      // Combo management stores the public alias, while canonical `combo/<id>` references
-      // remain valid for backward compatibility through slugEquals below.
-      if (m.alias !== undefined && stored === catalogModelSlug(m) && !nativeAlias) return false;
-      if (slugEquals(stored, m.provider, m.id)) return false;
-    }
+    // Keep both the public combo alias and the canonical combo/<id> exclusion.
+    if (m.alias !== undefined && !nativeAlias && disabled.has(catalogModelSlug(m))) return false;
+    if (hasRoutedSlug(disabled, m.provider, m.id)) return false;
     const allow = allowByProvider.get(m.provider);
     return !allow || allow.has(slugEquivalenceKey(routedSlug(m.provider, m.id)));
   });

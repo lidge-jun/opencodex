@@ -1,3 +1,5 @@
+import { markInternalRequestBody } from "../request-decompress";
+import { runOutsideTurnReplay } from "../../lib/turn-replay-gate";
 import { readBoundedResponseBytes } from "../../lib/bounded-body";
 import { hasResponseMediaType } from "../../lib/http-response-semantics";
 import { JevModelInvokeError, type JevModelInvoke, type JevModelInvokeResult } from "../../combos/jev-model-backend";
@@ -130,11 +132,14 @@ export function jevDecisionReasoningEffort(config: OcxConfig, model: string): st
  * or conversation header. It therefore runs on credentials configured on provider rows only.
  */
 export function createJevModelInvoker(context: JevModelInvokerContext): JevModelInvoke {
-  return async ({ model, instructions, input, signal, withoutQuota }) => {
+  const encoder = new TextEncoder();
+  const serialize = (request: { model: string; instructions: string; input: string }) =>
+    serializeJevModelRequest(request, jevDecisionReasoningEffort(context.config, request.model));
+  const invoke: JevModelInvoke = async ({ model, instructions, input, signal, withoutQuota }) => {
     const effort = jevDecisionReasoningEffort(context.config, model);
     let body = serializeJevModelRequest({ model, instructions, input }, effort);
     /** True when the serialized decision request exceeds the request byte limit. */
-    const oversized = () => new TextEncoder().encode(body).byteLength > JEV_MAX_REQUEST_BYTES;
+    const oversized = () => encoder.encode(body).byteLength > JEV_MAX_REQUEST_BYTES;
     let quotaOmitted = false;
     if (oversized() && withoutQuota) {
       body = serializeJevModelRequest({ model, ...withoutQuota }, effort);
@@ -154,7 +159,8 @@ export function createJevModelInvoker(context: JevModelInvokerContext): JevModel
         body,
         signal,
       });
-      const response = await context.handleResponses(request, context.config, childLog, {
+      // The decision call is its own logical request, never the caller's turn (src/lib/turn-replay-gate.ts).
+      const response = await runOutsideTurnReplay(() => context.handleResponses(markInternalRequestBody(request), context.config, childLog, {
         abortSignal: signal,
         ...(context.options.admission ? { admission: context.options.admission } : {}),
         // The parent's resolved snapshot, not a scope recomputed from its admission: a
@@ -171,7 +177,7 @@ export function createJevModelInvoker(context: JevModelInvokerContext): JevModel
         sendBudget: createInferenceSendBudget(context.req, childLog),
         turnAdmissionLease: lease,
         internalDecisionCall: true,
-      });
+      }));
       if (!response.ok) {
         try { void response.body?.cancel().catch(() => undefined); } catch { /* best effort */ }
         throw new JevModelInvokeError("http", `decision model returned ${response.status}`);
@@ -205,4 +211,6 @@ export function createJevModelInvoker(context: JevModelInvokerContext): JevModel
       lease.release();
     }
   };
+  invoke.serializedBytes = request => encoder.encode(serialize(request)).byteLength;
+  return invoke;
 }

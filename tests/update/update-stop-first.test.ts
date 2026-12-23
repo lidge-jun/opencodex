@@ -34,6 +34,7 @@ function freePort(): Promise<number> {
  * a 60s Bun timeout, a 45s wait leaves the readiness probe unable to finish inside the case at
  * all — observed failing at 46-47s on macOS, which reads as a product defect and is not one.
  *
+ * The unknown-ownership negative control adds one separately bounded launcher invocation.
  * So the budget is derived from the timeout rather than guessed against it: the wait gets what
  * remains after the spawns, and the Bun timeout is stated as the sum of its parts. The deadline
  * exists to stop a HUNG proxy, not to assert a boot deadline the suite never intended to
@@ -44,8 +45,8 @@ const UPDATE_SPAWN_TIMEOUT_MS = 30_000;
 // on at least four unrelated PRs; the detached Bun proxy can take >45s to
 // serve /healthz there). 90s keeps the derived case budget honest below.
 const PROXY_READY_TIMEOUT_MS = 90_000;
-/** Spawn + readiness + teardown spawn, plus headroom for fixture IO on a loaded runner. */
-const RECOVERY_CASE_TIMEOUT_MS = UPDATE_SPAWN_TIMEOUT_MS + PROXY_READY_TIMEOUT_MS + UPDATE_SPAWN_TIMEOUT_MS + 15_000;
+/** Refusal spawn + update spawn + readiness + teardown spawn, plus fixture IO headroom. */
+const RECOVERY_CASE_TIMEOUT_MS = 3 * UPDATE_SPAWN_TIMEOUT_MS + PROXY_READY_TIMEOUT_MS + 15_000;
 
 async function waitForProxy(port: number, onFailure: (lastProbe: string) => void): Promise<boolean> {
   const deadline = Date.now() + PROXY_READY_TIMEOUT_MS;
@@ -234,7 +235,7 @@ process.on("exit", code => fixtureStatus("launcher-exit", { exitCode: code, sign
 `;
 }
 
-function instrumentRecoveryLauncher(source: string, directory: string): string {
+function instrumentRecoveryLauncher(source: string, directory: string, serviceHome?: "absent" | "unknown"): string {
   // Fail closed on drift, preserving the real calls and every original handler.
   const replaceOnce = (needle: string, replacement: string) => {
     if (source.split(needle).length !== 2) throw new Error("recovery diagnostic fixture: launcher seam changed");
@@ -256,6 +257,8 @@ function instrumentRecoveryLauncher(source: string, directory: string): string {
   replaceOnce('child.on("error", err => {', `child.on("error", err => {
   fixtureStatus("runtime-spawn-error", recoveryErrorFields(err));`);
   replaceOnce('forwarding.attach(child);', 'forwarding.attach(child);\nchild.on("spawn", () => fixtureStatus("runtime-spawned", { pid: child.pid }));');
+  // Host service-manager availability must not choose this fixture's recovery policy.
+  if (serviceHome) replaceOnce('() => readNodeUpdateHome(authorityLauncher)', `() => ({ kind: ${JSON.stringify(serviceHome)} })`);
   return source;
 }
 const updateSource = readFileSync(join(repoRoot, "src", "update", "index.ts"), "utf8");
@@ -534,7 +537,7 @@ describe("update stops the running proxy before replacing files", () => {
   });
 
   test("bun/source update path gates on the pid file and spawns 'stop' before the package manager", () => {
-    expect(updateSource).toContain('guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, selfLaunchArgv(["stop"])');
+    expect(updateSource).toContain('process.execPath, [...selfLaunchArgv(["stop"]), "--json"],');
     const stopAt = updateSource.indexOf('selfLaunchArgv(["stop"])');
     const updateAt = updateSource.indexOf('guardedSpawnSync(homePolicy.authorizeMutation, "package", target.bin, target.args', stopAt);
     expect(stopAt).toBeGreaterThan(-1);
@@ -543,6 +546,12 @@ describe("update stops the running proxy before replacing files", () => {
     // The four signals are now inside a runtime-ownership veto: a desktop-owned runtime is
     // not stopped at all. Every original reason to stop still reaches the gate unchanged.
     expect(updateSource).toContain("if (!homePolicy.packageOnly && runtimePlan.mayStopRuntime && (serviceWasInstalled || readPid() || readRuntimePort() || pendingTeardownOutstanding()))");
+  });
+
+  test("bun/source update path marks its Windows stop child as the pre-update stop (#9270)", () => {
+    const stopAt = updateSource.indexOf('selfLaunchArgv(["stop"])');
+    const spawn = updateSource.slice(stopAt, updateSource.indexOf("});", stopAt));
+    expect(spawn).toContain('env: process.platform === "win32" ? mutation.controlEnvironment({ ...process.env, OCX_WINDOWS_UPDATE_STOP: "1" }) : mutation.controlEnvironment(),');
   });
 
   test("integrity pre-flight runs BEFORE the stop so anomalous metadata never unloads the proxy", () => {
@@ -582,8 +591,8 @@ describe("update stops the running proxy before replacing files", () => {
   });
 
   test("npm launcher update path stops via its own launcher path before npm install", () => {
-    expect(launcherSource).toContain('guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, [launcher, "stop"]');
-    const stopAt = launcherSource.indexOf('[launcher, "stop"]');
+    expect(launcherSource).toContain('const stopArgs = [launcher, "stop"];\n      stopArgs.push("--json");');
+    const stopAt = launcherSource.indexOf('guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, stopArgs');
     // #1942: the destructive step is now the transactional staged update, not a direct
     // global npm install. The stop must still precede it.
     const installAt = launcherSource.indexOf("transactionalNpmUpdate({");
@@ -668,7 +677,7 @@ describe("update stops the running proxy before replacing files", () => {
         for (const name of ["stdout", "stderr", "status"]) {
           writeFileSync(join(diagnostics, name), "", { mode: 0o600, flag: "wx" });
         }
-        writeFileSync(launcher, instrumentRecoveryLauncher(launcherSource, diagnostics));
+        writeFileSync(launcher, instrumentRecoveryLauncher(launcherSource, diagnostics, "unknown"));
         chmodSync(launcher, 0o755);
         symlinkSync(join(repoRoot, "src"), join(packageRoot, "src"), "dir");
         symlinkSync(bundledBun, join(packageRoot, "node_modules", "bun"), "dir");
@@ -694,6 +703,19 @@ esac
         // Resolve wrapper-managed Node to its actual executable: wrappers can prepend
         // their own npm directory to PATH and bypass the fixture's failing npm.
         const node = Bun.spawnSync(["node", "-p", "process.execPath"], { stdout: "pipe" }).stdout.toString().trim();
+        const refused = Bun.spawnSync([node, launcher, "update"], {
+          cwd: root,
+          env,
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: UPDATE_SPAWN_TIMEOUT_MS,
+        });
+        const refusal = refused.stdout.toString() + refused.stderr.toString();
+        expect(refused.exitCode, refusal).toBe(1);
+        expect(refusal).toContain("service registration ownership could not be verified");
+        expect(refusal).not.toContain("Stopping the running proxy before updating");
+        expect(refusal).not.toContain(`Attempting to restart the proxy on port ${port}.`);
+        writeFileSync(launcher, instrumentRecoveryLauncher(launcherSource, diagnostics, "absent"));
         const result = Bun.spawnSync([node, launcher, "update"], {
           cwd: root,
           env,
@@ -834,9 +856,10 @@ esac
     expect(stopAt).toBeGreaterThan(lockedPlanAt);
     expect(replacementAt).toBeGreaterThan(stopAt);
     expect(releaseAt).toBeGreaterThan(replacementAt);
-    const stopEnvAt = launcherSource.indexOf("env: mutationChildEnvironment()", stopAt);
+    const stopEnvAt = launcherSource.indexOf("const stopEnv = mutationChildEnvironment()", stopAt);
     expect(stopEnvAt).toBeGreaterThan(stopAt);
     expect(stopEnvAt).toBeLessThan(replacementAt);
+    expect(launcherSource.slice(stopEnvAt, replacementAt)).toContain("env: stopEnv");
     expect(launcherSource.slice(lockedPlanAt, stopAt)).toContain("!runtimePlan.mayStopRuntime");
     const packageReplacement = launcherSource.slice(stopAt, launcherSource.indexOf("const postInstallPlan", stopAt));
     expect(packageReplacement.match(/unprivilegedOwnershipMutationEnvironment/g)).toHaveLength(5); // Windows npm, both POSIX npm paths, both pnpm paths.

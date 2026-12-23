@@ -177,7 +177,7 @@ export function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
 /* ---- Codex app ---------------------------------------------------------------------------------- */
 
 export function DashboardCodexSection({ d }: { d: Dash }) {
-  const { t, settings, settingsSaving, syncing, toggleCodexAutoStart, toggleCodexDesktopAuthless, toggleCodexClientCompaction } = d;
+  const { t, settings, settingsSaving, syncing, toggleCodexAutoStart, toggleCodexDesktopAuthless, toggleCodexClientCompaction, toggleReplayRefusalRetryable } = d;
   const locked = !settings || settingsSaving || syncing;
   const catalogPending = settings?.catalogRefreshPending
     ? <p className="m-0 text-[13px] text-fg-muted" role="status">{t("codexAuth.catalogRefreshPending")}</p>
@@ -221,6 +221,12 @@ export function DashboardCodexSection({ d }: { d: Dash }) {
           </div>
         )}
       </SettingsRow>
+      <SettingsRow
+        label={t("dash.replayRefusalRetryable")}
+        details={t("dash.replayRefusalRetryableHint")}
+        inline
+        control={<CodexSwitch on={settings?.replayRefusalRetryable ?? false} label={t("dash.replayRefusalRetryable")} disabled={locked} onClick={toggleReplayRefusalRetryable} />}
+      />
       <DashboardMaintenancePanel d={d} />
     </SettingsSection>
   );
@@ -351,13 +357,13 @@ export function DashboardSidecarPanels({ d }: { d: Dash }) {
   } = d;
   const shadowMemoryLabel = t("shadowCall.memoryLabel");
   const visionEnabled = sidecar?.vision?.enabled !== false;
-  const visionModel = visionEnabled ? (sidecar?.vision?.model ?? "gpt-5.6-luna") : "";
+  const visionModel = visionEnabled ? (sidecar?.vision?.model ?? "gpt-6-luna") : "";
   const visionBackend = sidecar?.vision.backend ?? visionModels.find(option => option.value === sidecar?.vision.model)?.backend;
   // Same derivation as Vision: a stored setting without a backend takes the picker option's backend.
   const webSearchBackend = sidecar?.webSearch.backend ?? sidecarModels.find(option => option.value === sidecar?.webSearch.model)?.backend;
   const webSearchEnabled = sidecar?.webSearch?.enabled !== false;
   // Same shape as the Vision card: Off is a row in the picker, and choosing a model is the way back.
-  const webSearchModel = webSearchEnabled ? (sidecar?.webSearch?.model ?? "gpt-5.6-luna") : "";
+  const webSearchModel = webSearchEnabled ? (sidecar?.webSearch?.model ?? "gpt-6-luna") : "";
   const persistedVisionReasoning = sidecar?.vision?.reasoning ?? "low";
   const visionLadder = visionReasoningLadder(models, visionModel);
   const visionReasoning = clampVisionReasoningToLadder(visionLadder, persistedVisionReasoning);

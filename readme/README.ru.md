@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">Один локальный шлюз для ваших инструментов программирования с ИИ и моделей.</h3>
-<p align="center"><b>Используйте выбранные модели с Codex, Claude Code, Claude Desktop и Grok Build,<br>а OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code и другие подключайте через управляемые конфигурации.</b><br>
+<p align="center"><b>Используйте выбранные модели с Codex, Claude Code, Claude Desktop и Grok Build,<br>а OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App и другие подключайте через управляемые конфигурации.</b><br>
 <a href="https://opencodex.me/ru/reference/client-support/">Все поддерживаемые инструменты →</a></p>
 <p align="center">Часть GOAT: запускайте агентов для кода на любой модели и на любой машине → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
@@ -78,7 +78,7 @@ Sol ведёт сессию и вызывает подагента Kimi K3.
 </table>
 
 <p align="center">
-  <a href="../README.md">English</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <b>Русский</b> · <a href="README.ja.md">日本語</a> · <a href="README.tr.md">Türkçe</a> · 📖 <a href="https://opencodex.me/ru/"><b>Полная документация →</b></a>
+  <a href="../README.md">English</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <b>Русский</b> · <a href="README.ja.md">日本語</a> · <a href="README.tr.md">Türkçe</a> · <a href="README.es.md">Español</a> · 📖 <a href="https://opencodex.me/ru/"><b>Полная документация →</b></a>
 </p>
 
 opencodex — лёгкий локальный шлюз между вашими инструментами программирования и поставщиками моделей. Он принимает запросы API Responses, Chat Completions и Anthropic Messages и переводит их в протокол провайдера, передавая потоковые ответы, вызовы инструментов, рассуждения и изображения там, где это поддерживают клиент, модель и провайдер. Используйте Claude, Gemini, Grok, GLM, DeepSeek, Kimi, Qwen, Ollama и других провайдеров с Codex, Claude Code, Claude Desktop, Grok Build и инструментами со [страницы поддержки клиентов](https://opencodex.me/ru/reference/client-support/).
@@ -104,11 +104,13 @@ ocx start                         # прокси + панель управлен
 
 | Инструмент | Как подключить |
 |---|---|
-| Codex | Включите переключатель Codex на странице **Connect** панели, затем запускайте `codex` как обычно. При локальном прослушивании встроенный провайдер Codex будет направлен на прокси. В терминале выполните `ocx init` до добавления провайдеров в панели и примите приглашение Codex. |
+| Codex | Включите переключатель Codex на странице **Маршрут** панели, затем запускайте `codex` как обычно. При локальном прослушивании встроенный провайдер Codex будет направлен на прокси. В терминале выполните `ocx init` до добавления провайдеров в панели и примите приглашение Codex. |
 | Claude Code | Установив CLI `claude`, выполните `ocx claude`. Команда при необходимости запускает прокси и запускает через него Claude Code. |
 | Claude Desktop | Выполните `ocx claude desktop`. При новой установке команда настраивает профиль шлюза для всего приложения; существующая настройка first-party сохраняется, а `ocx claude desktop apply --gateway` явно переключает режим. См. [руководство Claude Code](https://opencodex.me/ru/guides/claude-code/). После переключения полностью закройте и снова откройте Claude Desktop. |
 | Grok Build | При локальном прослушивании и включённой интеграции Grok команда `ocx start` регистрирует модели, если существует `~/.grok`; выберите модель `ocx-*` в Grok Build. Об удалённой настройке см. [руководство Grok Build](https://opencodex.me/ru/guides/grok-build/). После добавления провайдеров перезапустите прокси (или выполните `ocx ensure`, если включён автозапуск Codex), чтобы обновить список. |
-| Инструменты с управляемой интеграцией | Используйте страницу **Connect** панели или `ocx integration client enable --client <id>`. |
+| Google Antigravity (настольное приложение) | Откройте на панели **Маршрут → Antigravity** (ссылка также есть в разделе **Маршрут → Клиенты**) или выполните `ocx connect antigravity` на компьютере, где установлено приложение. |
+| agy (CLI) | Откройте **Маршрут → Antigravity** или выполните `ocx connect agy` на компьютере, где установлена утилита. Перед запуском `agy` перечитайте указанный профиль оболочки. |
+| Инструменты с управляемой интеграцией | Используйте страницу **Маршрут** панели или `ocx integration client enable --client <id>`. |
 | Любой другой инструмент | Укажите пользовательский базовый URL, совместимый с OpenAI: `http://localhost:10100/v1`, либо базовый URL Anthropic: `http://localhost:10100`. |
 
 На [странице поддержки клиентов](https://opencodex.me/ru/reference/client-support/) указаны способы подключения и протоколы каждого инструмента.
@@ -159,6 +161,14 @@ ocx start                         # прокси + панель управлен
 <tr>
 <td width="180"><a href="https://tokenlab.sh/r/OPENCODEX"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/tokenlab-dark.png"><img src="../assets/sponsors/tokenlab-light.png" alt="TokenLab" width="150"></picture></a></td>
 <td>Благодарим <a href="https://tokenlab.sh/r/OPENCODEX">TokenLab</a> за спонсорскую поддержку проекта! TokenLab даёт агентам для программирования один API-ключ для ведущих моделей с поддержкой форматов OpenAI Responses и Chat Completions, Anthropic Messages и нативного API Gemini, включая стриминг и вызов инструментов. Также доступны MCP-сервер и Skills для агентов, чтобы упростить интеграцию. Выберите режим доставки и платите по мере использования. Выберите <code>TokenLab</code> в селекторе Add provider или выполните <code>ocx provider add tokenlab</code>.<br><sub>TokenLab 为编程智能体提供统一的多模型 API，一枚 API Key 即可接入主流模型，支持 OpenAI Responses、Chat Completions、Anthropic Messages 和 Gemini 原生 API 格式，以及流式输出和工具调用。同时提供 MCP 服务器和 Agent Skills，方便接入现有工作流；交付模式可选，按量付费。</sub></td>
+</tr>
+<tr>
+<td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
+<td>Спасибо <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> за поддержку проекта! RunAPI — единый шлюз к API ИИ: один API-ключ открывает каталог из более чем 200 моделей OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot и других. В зависимости от модели поддерживаются форматы OpenAI Chat Completions и Responses, Anthropic Messages и нативный API Gemini. Умная маршрутизация обеспечивает быстрый и стабильный доступ с автоматическим переключением при сбоях. Оплата идёт по факту использования, а цены начинаются всего от 10% официальных тарифов API. Выберите <code>RunAPI</code> в селекторе Add provider или выполните <code>ocx provider add runapi</code>.</td>
+</tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>Спасибо <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> за поддержку проекта! CometAPI — совместимый с OpenAI мультимодельный шлюз API, который даёт разработчикам доступ к более чем 480 моделям ИИ, включая GPT, Grok, Gemini и DeepSeek, через одну конечную точку и один API-ключ. Переключайте модели в рабочих процессах разработки, не жонглируя отдельными ключами и настройками оплаты для каждого провайдера. Оплата прозрачная, по факту использования. Выберите <code>CometAPI</code> в селекторе Add provider или выполните <code>ocx provider add cometapi</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -257,10 +267,12 @@ ocx start     # или `ocx service`
 ocx init      # интерактивная настройка: пишет ~/.opencodex/config.json и подключает Codex
 ```
 
-`ocx init` никогда не запускает прокси; запустите его сначала (или после — оба порядка
-работают, но headless-команды вроде `ocx provider add` и `ocx combo set` обращаются к
-**живому** прокси и завершаются с ненулевым кодом, если он недоступен). `ocx status` /
-`ocx doctor` / `ocx health` показывают состояние запущенного процесса.
+Прокси можно запустить до или после `ocx init`: сама эта команда его не запускает.
+`ocx provider add` сохраняет локальную конфигурацию без работающего прокси. С флагом `--sync`
+команда сначала сохраняет провайдера, а затем синхронизирует модели с Codex через работающий прокси.
+Если прокси недоступен, провайдер останется сохранённым, но команда завершится с ненулевым кодом.
+Когда прокси запустится, выполните `ocx sync`. Команды `ocx provider add --live` и `ocx combo set`
+требуют работающего прокси. `ocx status` / `ocx doctor` / `ocx health` показывают его состояние.
 
 > **Агентам, которые устанавливают или запускают opencodex:** прочитайте
 > [`AGENTS_INSTALL.md`](../AGENTS_INSTALL.md). Интерактивный `ocx start` может один раз
@@ -368,7 +380,7 @@ Combo JEV может вместо этого обращаться к самос�
 <!-- sponsors:main-first-mention -->
 OpenAI (вход ChatGPT или API-ключ), Anthropic, Google Gemini, xAI, Kimi, Azure OpenAI, Ollama
 (локально + Cloud), Cursor (экспериментально) и любой OpenAI-совместимый endpoint — плюс DeepSeek,
-Groq, OpenRouter, OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
+Groq, OpenRouter, [OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (партнёрская ссылка), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
 Qwen Cloud, Qoder Global и CN (официальный PAT + CLI), SiliconFlow и другие. Полный список: `ocx init` или
 [документация по провайдерам](https://opencodex.me/ru/guides/providers/).
 
@@ -431,10 +443,13 @@ npm uninstall -g @bitkyc08/opencodex
 
 ## Удалённый доступ
 
-По умолчанию opencodex привязывается к `127.0.0.1` и не требует дополнительной аутентификации.
-Привязка за пределами loopback (`"hostname": "0.0.0.0"`) **требует** bearer-токен — прокси
-откажется запускаться без `OPENCODEX_API_AUTH_TOKEN`, и каждый клиентский запрос должен нести его
-как `x-opencodex-api-key`. Подробности: [справочник по конфигурации](https://opencodex.me/ru/reference/configuration/).
+По умолчанию opencodex слушает `127.0.0.1` и не требует дополнительной аутентификации для запросов данных.
+Прослушивание за пределами loopback (например, `"hostname": "0.0.0.0"`) **требует настроенный
+клиентский API-ключ или общий токен для запросов данных**. Общий токен читается из
+`OPENCODEX_API_AUTH_TOKEN`, `OCX_API_TOKEN_FILE` или установленного файла `service-api-token`,
+доступного только владельцу. Клиенты передают подходящий ключ или токен в `x-opencodex-api-key`.
+Для управления используются отдельные учётные данные администратора.
+См. [справочник по конфигурации](https://opencodex.me/ru/reference/configuration/).
 
 ## Расширенное использование
 

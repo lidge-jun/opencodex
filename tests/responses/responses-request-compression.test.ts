@@ -7,11 +7,14 @@ import { applyProxyEnvWith } from "../../src/config/proxy-env";
 import { setLiveStateStoreConfig } from "../../src/lib/state-store-registrations";
 import { OutboundCredentialRegistry, setOutboundCredentialRegistryForTests } from "../../src/lib/outbound-credential-registry";
 import { registerUpstreamRewriter, resetUpstreamRewritersForTests } from "../../src/plugins/upstream-hooks";
-import { providerFetch, sendWithConnectionPolicy } from "../../src/server/responses/fetch-helpers";
+import { physicalSendGuardInit, physicalSendObserverInit, providerFetch, sendWithConnectionPolicy } from "../../src/server/responses/fetch-helpers";
+import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
 import {
   bindUpstreamRequestCompressionConfig,
   compressUpstreamRequestBody,
   currentUpstreamRequestCompression,
+  NANOGPT_AUTO_COMPRESSION_MIN_BYTES,
+  MAX_COMPRESSIBLE_BODY_BYTES,
   resolveUpstreamRequestCompression,
   setUpstreamRequestCompressionForTests,
 } from "../../src/server/responses/request-compression";
@@ -50,7 +53,7 @@ const json = (chars: number) => JSON.stringify({ input: "a".repeat(chars) });
 
 afterEach(() => {
   bindUpstreamRequestCompressionConfig(null);
-  setUpstreamRequestCompressionForTests({ compressor: null, maxBodyBytes: null });
+  setUpstreamRequestCompressionForTests({ compressor: null, backgroundGzip: null, maxBodyBytes: null });
   resetUpstreamRewritersForTests();
 });
 
@@ -143,6 +146,19 @@ describe("final HTTP send compression", () => {
       expect(headers).toEqual(headersBefore);
     });
   }
+
+  test("#9434: the send's wire record counts the bytes that left, in the coding they left in", async () => {
+    bind("zstd");
+    const capture = captureFetch();
+    const body = JSON.stringify({ input: "é🦊 history ".repeat(2000) });
+    const coded = await sendWithConnectionPolicy(capture.execute, endpoint, { method: "POST", body });
+    expect(readAttemptWire(coded)).toMatchObject({ transport: "https", bodyEncoding: "zstd",
+      requestBytes: (capture.calls[0]!.init?.body as Buffer).byteLength });
+    expect(readAttemptWire(coded)!.requestBytes).toBeLessThan(Buffer.byteLength(body, "utf8"));
+    bind("off");
+    const plain = await sendWithConnectionPolicy(capture.execute, endpoint, { method: "POST", body });
+    expect(readAttemptWire(plain)).toMatchObject({ bodyEncoding: "identity", requestBytes: Buffer.byteLength(body, "utf8") });
+  });
 
   test("gzip preserves UTF-8 encoding across string representations", () => {
     for (const input of ["ASCII tool history ", "éàÿ Latin-1 ", "한글 日本語 🦊 ", "unpaired \ud800 / \udc00 "]) {
@@ -317,5 +333,40 @@ describe("final HTTP send compression", () => {
 
   test("compressUpstreamRequestBody reports nothing for off", () => {
     expect(compressUpstreamRequestBody(endpoint, json(4096), new Headers(), "off")).toBeNull();
+  });
+
+  test("NanoGPT large Chat and Responses bodies gzip automatically under the Vercel payload cap", async () => {
+    bind("off");
+    const capture = captureFetch();
+    const nanoEndpoint = "https://nano-gpt.com/api/v1/chat/completions";
+    const below = JSON.stringify({ input: "a".repeat(NANOGPT_AUTO_COMPRESSION_MIN_BYTES - 20) });
+    const above = JSON.stringify({ input: "a".repeat(NANOGPT_AUTO_COMPRESSION_MIN_BYTES) });
+    expect(Buffer.byteLength(below, "utf8")).toBeLessThan(NANOGPT_AUTO_COMPRESSION_MIN_BYTES);
+    expect(Buffer.byteLength(above, "utf8")).toBeGreaterThanOrEqual(NANOGPT_AUTO_COMPRESSION_MIN_BYTES);
+
+    await sendWithConnectionPolicy(capture.execute, nanoEndpoint, {
+      method: "POST", body: below, headers: { "content-length": "999" },
+    });
+    await sendWithConnectionPolicy(capture.execute, nanoEndpoint, {
+      method: "POST", body: above, headers: { "content-length": "999" },
+    });
+
+    expect(capture.calls[0]!.init?.body).toBe(below);
+    expect(sentHeaders(capture.calls[0]!.init).has("content-encoding")).toBe(false);
+    expect(sentHeaders(capture.calls[1]!.init).get("content-encoding")).toBe("gzip");
+    expect(sentHeaders(capture.calls[1]!.init).has("content-length")).toBe(false);
+    expect(decode("gzip", capture.calls[1]!.init?.body)).toBe(above);
+
+    // Both hosts and both paths, and gzip even when the ChatGPT opt-in is zstd (NanoGPT rejects zstd).
+    bind("zstd");
+    for (const host of ["nano-gpt.com", "api.nano-gpt.com"]) {
+      for (const path of ["chat/completions", "responses"]) {
+        expect(compressUpstreamRequestBody(`https://${host}/api/v1/${path}`, above, new Headers())?.encoding).toBe("gzip");
+      }
+    }
+    expect(compressUpstreamRequestBody("https://gateway.example/v1/chat/completions", above, new Headers())).toBeNull();
+    expect(compressUpstreamRequestBody(nanoEndpoint, above, new Headers({ "content-encoding": "gzip" }))).toBeNull();
+    expect(compressUpstreamRequestBody(nanoEndpoint, "a".repeat(MAX_COMPRESSIBLE_BODY_BYTES), new Headers())?.encoding).toBe("gzip");
+    expect(compressUpstreamRequestBody(nanoEndpoint, "a".repeat(MAX_COMPRESSIBLE_BODY_BYTES + 1), new Headers())).toBeNull();
   });
 });

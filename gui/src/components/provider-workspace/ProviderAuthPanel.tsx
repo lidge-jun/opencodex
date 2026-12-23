@@ -15,6 +15,8 @@ import { oauthAccountDisplayLabel, providerAuthSurface } from "../../provider-wo
 import { oauthCredentialSlot } from "../../../../src/oauth/credential-siblings";
 import { oauthLabel } from "../../pages/providers-shared";
 import AccountAutoSwitchControl from "../AccountAutoSwitchControl";
+import AccountPriorityControl from "../AccountPriorityControl";
+import { normalizeAccountPriority } from "../../account-priority";
 import {
   formatOAuthHealthSummary,
   oauthHealthIsCooldown,
@@ -22,13 +24,14 @@ import {
 } from "../../oauth-health-display";
 import CodexAccountPool from "../CodexAccountPool";
 import AnthropicAccountPoolSettings from "./AnthropicAccountPoolSettings";
-import ClaudeNativePassthroughSetting from "./ClaudeNativePassthroughSetting";
+import NativePassthroughSetting from "./NativePassthroughSetting";
 import { LoginHint as LoginHintView } from "../login-url-block";
 import { OpenBrowserPrefToggle } from "../open-browser-pref-toggle";
 import ProviderAccountQuota from "./ProviderAccountQuota";
 import { AccountProbeButton, AccountProbeResultLine } from "./AccountProbe";
 import { ACCOUNT_PROBE_PROVIDERS, useAccountProbe } from "../../hooks/useAccountProbe";
 import { AccountQuotaTable } from "./AccountQuotaTable";
+import QuotaLiveRefreshSetting from "../QuotaLiveRefreshSetting";
 import { accountQuotaFromReport } from "../../provider-workspace/report";
 import { uncoveredWindows } from "../../provider-workspace/account-quota-table";
 import { GrokCouponBadge, GrokResetCouponModal } from "./GrokResetCoupons";
@@ -56,13 +59,17 @@ const COCKPIT_IMPORT_MAX_BYTES = 256 * 1024;
 const EMPTY_OAUTH_ACCOUNTS: OAuthAccountRow[] = [];
 const EMPTY_API_KEYS: ApiKeyRow[] = [];
 
-/**
- * One predicate for "this row cannot spend a coupon right now". The read set and
- * the badge must agree: a row fetched here and hidden there is a billing RPC
- * spent on a 401.
- */
 function accountShowsReauth(account: OAuthAccountRow): boolean {
   return Boolean(account.needsReauth) || oauthHealthShowsReauth(account.health?.status);
+}
+
+/**
+ * One predicate for "this row can read/spend a reset grant or coupon right now".
+ * The read set and the badge must agree: paused and reauth-required accounts are
+ * rejected by the server before upstream dispatch, so querying them always returns 401.
+ */
+function accountCanReadResets(account: OAuthAccountRow): boolean {
+  return !accountShowsReauth(account) && account.paused !== true;
 }
 
 function XaiChatOptInControl({
@@ -265,7 +272,7 @@ export default function ProviderAuthPanel({
   const grokCouponsEnabled = isOauth && item.name === "xai" && accounts.length > 0;
   const grokAccountIds = useMemo(
     () => (grokCouponsEnabled
-      ? accounts.filter(account => !accountShowsReauth(account)).map(account => account.id)
+      ? accounts.filter(accountCanReadResets).map(account => account.id)
       : []),
     [grokCouponsEnabled, accounts],
   );
@@ -275,7 +282,7 @@ export default function ProviderAuthPanel({
   const isAnthropicPool = isAnthropicInstanceId(item.name) && anthropicInstanceRowShapeMatches(item.name, item);
   const claudeGrantsEnabled = isOauth && isAnthropicPool && accounts.length > 0;
   const claudeAccountIds = useMemo(
-    () => (claudeGrantsEnabled ? accounts.filter(account => !accountShowsReauth(account)).map(account => account.id) : []),
+    () => (claudeGrantsEnabled ? accounts.filter(accountCanReadResets).map(account => account.id) : []),
     [claudeGrantsEnabled, accounts],
   );
   const claudeGrants = useAnthropicResetGrants({ apiBase, provider: isAnthropicInstanceId(item.name) ? item.name : "anthropic", accountIds: claudeAccountIds, enabled: claudeGrantsEnabled });
@@ -316,6 +323,9 @@ export default function ProviderAuthPanel({
               accounts={codexController.accounts.map(account => ({
                 id: account.id, label: account.alias ?? (account.email || t("codexAuth.mainAccount")), plan: account.plan ?? null,
                 active: account.id === codexController.activeId, paused: account.paused, needsReauth: account.needsReauth, health: account.health,
+                isCodex: true,
+                creditsAfterLimit: account.creditsAfterLimit,
+                credits: account.credits,
                 quota: account.quota && {
                   ...account.quota,
                   fiveHourPercent: account.quota.fiveHourPercent ?? account.quota.shortPercent,
@@ -499,6 +509,10 @@ export default function ProviderAuthPanel({
         )}
       </div>
       <div className="pwi-auth-body">
+        {/* Shown only where live updates act: the account and key rows that carry a quota reading. */}
+        {((isOauth && loggedIn) || isKeyAuth) && quotaRows.some(row => row.quotaMode === "probe" || row.quotaMode === "passive") && (
+          <QuotaLiveRefreshSetting />
+        )}
         {item.name === "xai" && (
           <XaiChatOptInControl
             initialState={item.xaiResponsesOptInState ?? true}
@@ -507,7 +521,7 @@ export default function ProviderAuthPanel({
         )}
         {/* An API-key Anthropic row has no pool card, but the global switch still applies to Claude Code. */}
         {item.name === "anthropic" && !isOauth && (
-          <ClaudeNativePassthroughSetting key={`${apiBase}:passthrough`} apiBase={apiBase} targetKey={targetKey} />
+          <NativePassthroughSetting protocol="claude" key={`${apiBase}:passthrough`} apiBase={apiBase} targetKey={targetKey} />
         )}
         {isOauth && (
           <>
@@ -523,7 +537,10 @@ export default function ProviderAuthPanel({
             )}
             {/* Global Claude Code setting; it decides whether Claude Code's own traffic reaches the pool above. */}
             {item.name === "anthropic" && (
-              <ClaudeNativePassthroughSetting key={`${apiBase}:passthrough`} apiBase={apiBase} targetKey={targetKey} />
+              <NativePassthroughSetting protocol="claude" key={`${apiBase}:passthrough`} apiBase={apiBase} targetKey={targetKey} />
+            )}
+            {item.name === "google-antigravity" && (
+              <NativePassthroughSetting protocol="gemini" apiBase={apiBase} targetKey={targetKey} />
             )}
             {item.name === "google-antigravity" && (
               <div className="pwi-auth-add-key">
@@ -692,7 +709,7 @@ export default function ProviderAuthPanel({
                       aria-label={`${row.account.label}${organizationName ? ` — ${organizationName}` : ""}${row.plan ? ` — ${row.plan}` : ""}${account.active ? ` — ${t("pws.accountCurrent")}` : ""}`}
                       title={account.paused && account.pauseDetails ? formatAccountPauseTooltip(t, locale, account.pauseDetails) : undefined}
                       disabled={Boolean(account.paused || showReauth || inCooldown || controlsLocked)}>
-                      <span className={`pwi-auth-dot ${showReauth ? "pwi-auth-dot--warn" : account.active && !account.paused ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
+                      <span className={`pwi-auth-dot ${showReauth || row.flag === "quotaExhausted" || row.flag === "quotaFull" || row.flag === "quotaLimited" || row.flag === "rateLimited" ? "pwi-auth-dot--warn" : account.active && !account.paused ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
                       <span className="aqt-account-copy">
                         <span className="aqt-account-label">{row.account.label}</span>
                         {account.maskedLabel && account.maskedLabel !== row.account.label &&
@@ -705,10 +722,10 @@ export default function ProviderAuthPanel({
                     </button>
                   );
                   const actions = <>
-                    {claudeGrantsEnabled && !showReauth && (
+                    {claudeGrantsEnabled && accountCanReadResets(account) && (
                       <AnthropicGrantBadge entry={claudeGrants.entries[account.id]} t={t} onClick={() => setGrantAccount(account)} />
                     )}
-                    {grokCouponsEnabled && !showReauth && (
+                    {grokCouponsEnabled && accountCanReadResets(account) && (
                       <GrokCouponBadge entry={grokCoupons.entries[account.id]} t={t} onClick={() => setCouponAccount(account)} />
                     )}
                     {showReauth && (
@@ -756,6 +773,9 @@ export default function ProviderAuthPanel({
                   const probeEntry = probeEnabled ? accountProbe.entries[account.id] : undefined;
                   const threshold = isAnthropicPool && account.autoSwitchThresholdOverride !== undefined
                     && account.autoSwitchThreshold !== undefined && authHandlers.onAccountThreshold;
+                  // The same selection-order control the Codex cards use; it needs a second account to order against.
+                  const priority = isAnthropicPool && account.priority !== undefined && accounts.length > 1
+                    && authHandlers.onAccountPriority;
                   const parts = [
                     healthSummary && <p key="health">{healthSummary}</p>,
                     inCooldown && <p key="cooldown">{t("pws.healthCooldownHint")}</p>,
@@ -766,6 +786,15 @@ export default function ProviderAuthPanel({
                       </a>
                     ),
                     probeEntry && <AccountProbeResultLine key="probe" entry={probeEntry} />,
+                    priority && (
+                      <AccountPriorityControl key="priority"
+                        value={account.priority!} selectId={`anthropic-priority-${account.id}`}
+                        disabled={busy || controlsLocked}
+                        onChange={value => {
+                          if (value !== normalizeAccountPriority(account.priority)) void authHandlers.onAccountPriority!(item.name, account, value);
+                        }}
+                      />
+                    ),
                     threshold && (
                       <AccountAutoSwitchControl key="threshold"
                         accountLabel={row.account.label} inputId={`anthropic-threshold-${account.id}`}

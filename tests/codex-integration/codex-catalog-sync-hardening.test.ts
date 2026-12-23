@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -8,6 +8,10 @@ import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS } from "../../src/codex/catalog/nati
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { withConfigMutationLockSync } from "../../src/config/mutation-lock";
 import { NEUTRAL_IDENTITY_LINE } from "../../src/adapters/identity";
+import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
+
+// Catalog reconciliation is exercised through real child processes, including cold imports.
+setDefaultTimeout(SPAWN_BUDGET_MS);
 
 const repoRoot = dirname(fileURLToPath(new URL("../../package.json", import.meta.url)));
 
@@ -557,7 +561,7 @@ describe("Codex catalog sync hardening", () => {
     const rows = JSON.parse(readFileSync(catalogPath, "utf8")).models as Array<Record<string, unknown>>;
     expect(rows.find(row => row.slug === "team/gpt-daybreak-blue-latest")).toMatchObject({
       context_window: 272_000,
-      max_context_window: 922_000,
+      max_context_window: 872_000,
       auto_compact_token_limit: 244_800,
       comp_hash: "3000",
       tool_mode: "code_mode_only",
@@ -656,9 +660,9 @@ describe("Codex catalog sync hardening", () => {
     const daybreak = rows.find(row => row.slug === "openai/gpt-daybreak-blue-latest");
     expect(daybreak).toMatchObject({
       display_name: "Daybreak Blue",
-      context_window: 922_000,
-      max_context_window: 922_000,
-      auto_compact_token_limit: 829_800,
+      context_window: 872_000,
+      max_context_window: 872_000,
+      auto_compact_token_limit: 784_800,
       comp_hash: "3000",
       tool_mode: "code_mode_only",
       use_responses_lite: true,

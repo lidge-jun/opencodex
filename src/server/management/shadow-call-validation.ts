@@ -74,6 +74,36 @@ export function normalizeShadowCallSourceModels(value: readonly string[]): strin
   return [...new Set(value.map(entry => entry.trim()))];
 }
 
+/**
+ * Validate a `followConversation` provider → helper-model map (#9096). A mapped model may name a
+ * shadow source (for example `openai` → `gpt-6-luna`): such a helper call then stays native,
+ * because the request path never rewrites a source onto itself. Every model must still resolve.
+ */
+export function shadowCallFollowConversationError(config: OcxConfig, value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "followConversation must be an object";
+  const entries = Object.entries(value);
+  if (entries.length > SHADOW_SOURCE_MODEL_LIMIT) {
+    return `followConversation must contain at most ${SHADOW_SOURCE_MODEL_LIMIT} providers`;
+  }
+  for (const [providerName, model] of entries) {
+    const configured = providerName === OPENAI_CODEX_PROVIDER_ID || Object.hasOwn(config.providers, providerName);
+    if (!configured) return `followConversation.${providerName} must name a configured provider`;
+    if (typeof model !== "string" || model.trim() === "" || /\s/.test(model)) {
+      return `followConversation.${providerName} must be a model id`;
+    }
+    let target;
+    try {
+      target = routeModel(config, model);
+    } catch {
+      return `followConversation.${providerName} must resolve to a configured provider`;
+    }
+    if (target.routeKind === "default-provider" && model.includes("/")) {
+      return `followConversation.${providerName} must resolve to a configured provider`;
+    }
+  }
+  return null;
+}
+
 /** The shadow-call reference a provider change leaves behind, reported by disable and delete. */
 export interface ShadowInterceptDependency {
   model: string;

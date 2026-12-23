@@ -12,12 +12,15 @@
  * an older binary then keeps reading `claudeCode.enabled`, which errs closed.
  */
 import { commitClaudeCodeBlock } from "../../claude/claude-code-block";
-import type { ProtocolRolloutSettings, UnrepresentablePolicy } from "../../protocols/settings";
+import type { ForcedToolChoicePolicy, ProtocolRolloutSettings, UnrepresentablePolicy } from "../../protocols/settings";
 import type { OcxConfig } from "../../types";
 
 export interface ProtocolSettingsPatch {
   messagesEnabled?: boolean;
+  geminiEnabled?: boolean;
   unrepresentable?: UnrepresentablePolicy;
+  /** `default` removes the setting. */
+  forcedToolChoice?: ForcedToolChoicePolicy;
   rollout?: Partial<ProtocolRolloutSettings>;
 }
 
@@ -25,7 +28,7 @@ export type ParsedProtocolSettingsPatch =
   | { ok: true; patch: ProtocolSettingsPatch }
   | { ok: false; code: string; message: string };
 
-const PATCH_KEYS = new Set(["messagesEnabled", "unrepresentable", "rollout"]);
+const PATCH_KEYS = new Set(["messagesEnabled", "geminiEnabled", "unrepresentable", "forcedToolChoice", "rollout"]);
 export const PROTOCOL_ROLLOUT_KEYS = [
   "nativeChatCombos",
   "managedMessagesNative",
@@ -50,20 +53,30 @@ function invalid(code: string, message: string): ParsedProtocolSettingsPatch {
 export function parseProtocolSettingsPatch(body: unknown): ParsedProtocolSettingsPatch {
   if (!isRec(body)) return invalid("invalid_body", "body must be a JSON object");
   const keys = Object.keys(body);
-  if (keys.length === 0) return invalid("empty_body", "body must set messagesEnabled, unrepresentable or rollout");
+  if (keys.length === 0) return invalid("empty_body", "body must set messagesEnabled, geminiEnabled, unrepresentable, forcedToolChoice or rollout");
   for (const key of keys) {
-    if (!PATCH_KEYS.has(key)) return invalid("unknown_field", "body accepts only messagesEnabled, unrepresentable and rollout");
+    if (!PATCH_KEYS.has(key)) return invalid("unknown_field", "body accepts only messagesEnabled, geminiEnabled, unrepresentable, forcedToolChoice and rollout");
   }
   const patch: ProtocolSettingsPatch = {};
   if (body.messagesEnabled !== undefined) {
     if (typeof body.messagesEnabled !== "boolean") return invalid("invalid_messages_enabled", "messagesEnabled must be a boolean");
     patch.messagesEnabled = body.messagesEnabled;
   }
+  if (body.geminiEnabled !== undefined) {
+    if (typeof body.geminiEnabled !== "boolean") return invalid("invalid_gemini_enabled", "geminiEnabled must be a boolean");
+    patch.geminiEnabled = body.geminiEnabled;
+  }
   if (body.unrepresentable !== undefined) {
     if (body.unrepresentable !== "legacy" && body.unrepresentable !== "reject") {
       return invalid("invalid_unrepresentable", "unrepresentable must be \"legacy\" or \"reject\"");
     }
     patch.unrepresentable = body.unrepresentable;
+  }
+  if (body.forcedToolChoice !== undefined) {
+    if (body.forcedToolChoice !== "default" && body.forcedToolChoice !== "refuse" && body.forcedToolChoice !== "auto") {
+      return invalid("invalid_forced_tool_choice", "forcedToolChoice must be \"default\", \"refuse\" or \"auto\"");
+    }
+    patch.forcedToolChoice = body.forcedToolChoice;
   }
   if (body.rollout !== undefined) {
     if (!isRec(body.rollout)) return invalid("invalid_rollout", "rollout must be an object");
@@ -126,19 +139,31 @@ export function applyProtocolSettingsPatch(config: OcxConfig, patch: ProtocolSet
     protocols.rollout = rollout;
   }
   if (patch.unrepresentable !== undefined) protocols.unrepresentable = patch.unrepresentable;
-  if (patch.unrepresentable !== undefined || patch.rollout) {
+  if (patch.forcedToolChoice === "default") delete protocols.forcedToolChoice;
+  else if (patch.forcedToolChoice !== undefined) protocols.forcedToolChoice = patch.forcedToolChoice;
+  if (patch.unrepresentable !== undefined || patch.forcedToolChoice !== undefined || patch.rollout) {
     config.protocols = protocols as OcxConfig["protocols"];
   }
 
   let claudeCodeChanged = false;
-  if (patch.messagesEnabled !== undefined) {
-    // A malformed block is replaced, not merged: the explicit value is what the operator asked for.
-    const surfaces: Rec = isRec(config.apiSurfaces) ? { ...config.apiSurfaces } : {};
-    const messages: Rec = isRec(surfaces.messages) ? { ...surfaces.messages } : {};
-    messages.enabled = patch.messagesEnabled;
-    surfaces.messages = messages;
+  if (patch.messagesEnabled !== undefined || patch.geminiEnabled !== undefined) {
+    const current = config.apiSurfaces;
+    const surfaces: Rec = isRec(current) ? { ...current } : {};
+    for (const [name, enabled] of [
+      ["messages", patch.messagesEnabled],
+      ["gemini", patch.geminiEnabled],
+    ] as const) {
+      if (enabled === undefined) continue;
+      const surface = surfaces[name];
+      surfaces[name] = { ...(isRec(surface) ? surface : {}), enabled };
+    }
+    if (current !== undefined && !isRec(current)) {
+      // Repairing the malformed parent must preserve closed sibling surfaces.
+      if (patch.messagesEnabled === undefined) surfaces.messages = { enabled: false };
+      if (patch.geminiEnabled === undefined) surfaces.gemini = { enabled: false };
+    }
     config.apiSurfaces = surfaces as OcxConfig["apiSurfaces"];
-    if (!patch.messagesEnabled && config.claudeCode?.enabled !== false) {
+    if (patch.messagesEnabled === false && config.claudeCode?.enabled !== false) {
       commitClaudeCodeBlock(config, { ...(config.claudeCode ?? {}), enabled: false });
       claudeCodeChanged = true;
     }

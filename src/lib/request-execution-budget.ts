@@ -16,6 +16,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
  * sanitized repair can spend instead, but never both.
  */
 import { sharedSpendPolicy, type SpendSeed, type SpendScopes, type SpendReservationProof, type SpendAdmissionPolicy, type SpendUsage } from "./spend-reservation-ledger";
+import { createTurnReplayState, turnReplayRefusal, type TurnReplayState } from "./turn-replay-gate";
 import { SendBudgetExhaustedError, type RetryRecoveryAdmission, type TransientSendBudget } from "./upstream-retry";
 
 export type SendClass =
@@ -24,6 +25,8 @@ export type SendClass =
   | "auth-recovery"
   | "repair"
   | "account-failover"
+  /** A proven account-scoped pre-output refusal. Still pays every shared send/spend ceiling. */
+  | "account-rejection"
   | "combo-failover"
   | "auxiliary"
   | "prewarm";
@@ -35,6 +38,8 @@ export type AuxiliaryModelSend = <T>(
 ) => Promise<T>;
 
 export interface RequestExecutionBudgetPolicy {
+  /** Ingress may traverse proven account refusals within the existing total send ceiling. */
+  readonly accountRejectionTraversal?: boolean;
   /** Every model send of one logical request, including the reserve. */
   readonly maxTotalModelSends: number;
   /** Shared by the initial send, same-target transient retries, and refresh/repair legs. */
@@ -261,10 +266,17 @@ export interface RequestExecutionBudget extends TransientSendBudget {
 
 const RESERVE_FUNDED_CLASSES: ReadonlySet<SendClass> = new Set<SendClass>([
   "account-failover",
+  "account-rejection",
   "combo-failover",
   "repair",
   "auth-recovery",
 ]);
+
+/**
+ * Classes whose bytes are not this turn's content. Every other class, `initial` included, sends
+ * the turn; a sealed turn has already been dispatched once, so none of them may send it again.
+ */
+const NON_TURN_CLASSES: ReadonlySet<SendClass> = new Set<SendClass>(["auxiliary", "prewarm"]);
 
 let logicalRequestSeq = 0;
 
@@ -302,9 +314,26 @@ interface SharedSendLedger {
   claimAmbiguousResend(limit: number): boolean;
   readonly ambiguousResendSpent: boolean;
   readonly observer?: RequestSendObserver;
+  /** The logical request's replay seal (src/lib/turn-replay-gate.ts), shared like the counter. */
+  readonly turnReplay: TurnReplayState;
 }
 
 const sharedSendLedgers = new WeakMap<RequestExecutionBudget, SharedSendLedger>();
+// A holder that did not come from this factory still names one logical request.
+const foreignTurnReplayStates = new WeakMap<object, TurnReplayState>();
+
+/** The replay state of the logical request this budget belongs to; derived scopes share it. */
+export function turnReplayStateOf(budget: TransientSendBudget | undefined): TurnReplayState | undefined {
+  if (budget === undefined) return undefined;
+  const ledger = sharedSendLedgers.get(budget as RequestExecutionBudget);
+  if (ledger) return ledger.turnReplay;
+  let state = foreignTurnReplayStates.get(budget);
+  if (!state) {
+    state = createTurnReplayState();
+    foreignTurnReplayStates.set(budget, state);
+  }
+  return state;
+}
 // Only optional-work queries capture this fallback. Factory scopes key it by their shared
 // ledger; legacy/foreign holders key it by their public owner. No accounting observer is added.
 const fallbackSpendPolicies = new WeakMap<object, SpendAdmissionPolicy>();
@@ -399,6 +428,12 @@ export type PhysicalSendReporter = ((sends: number) => void) & {
   recover?: (send: Parameters<PhysicalSendRecovery>[0], admission: RetryRecoveryAdmission, inputEstimateTokens?: number) => Promise<boolean>;
 };
 export type PhysicalSendRecovery = (send: (dispatch: () => void) => Promise<void>, inputEstimateTokens?: number) => Promise<boolean>;
+function usageRecorder(
+  owner: ReturnType<NonNullable<RequestSendObserver["beginReporter"]>> | undefined,
+  ordinal: number | undefined,
+): RecordPhysicalSendUsage | undefined {
+  if (ordinal !== undefined && owner) return usage => owner.recordUsage?.(ordinal, usage);
+}
 const activePhysicalReporters = new AsyncLocalStorage<{
   reporter: PhysicalSendReporter;
   recoveryAdmission?: RetryRecoveryAdmission;
@@ -572,11 +607,7 @@ export function createPhysicalSendReporter(
   report.recordUsage = (usage) => {
     if (currentOrdinal !== undefined) producer?.recordUsage?.(currentOrdinal, usage);
   };
-  report.captureUsageRecorder = () => {
-    const ordinal = currentOrdinal;
-    const owner = producer;
-    if (ordinal !== undefined && owner) return usage => owner.recordUsage?.(ordinal, usage);
-  };
+  report.captureUsageRecorder = () => usageRecorder(producer, currentOrdinal);
   report.close = () => {
     if (closed) return;
     try { if (producer) record(started - reported); }
@@ -710,10 +741,14 @@ function createRequestExecutionBudgetWithLedger(
       return Number.isSafeInteger(admitted) ? Math.max(0, Math.min(remaining, admitted)) : 0;
     },
     claimAmbiguousResend(limit: number): boolean {
-      return counter.claimAmbiguousResend(limit);
+      // An operator replacement is still a second send of the turn; a sealed turn has none.
+      return turnReplayRefusal(counter.turnReplay) === undefined && counter.claimAmbiguousResend(limit);
     },
     get ambiguousResendSpent(): boolean { return counter.ambiguousResendSpent; },
     reserveDispatch(intent: DispatchIntent): DispatchDecision {
+      if (!NON_TURN_CLASSES.has(intent.sendClass) && turnReplayRefusal(counter.turnReplay) !== undefined) {
+        return { allowed: false, reason: "not-replay-safe" };
+      }
       if (recovery && (intent.targetKey !== recovery.targetKey || intent.sendClass !== "transient")) {
         return { allowed: false, reason: "target-transition-exhausted" };
       }
@@ -725,6 +760,9 @@ function createRequestExecutionBudgetWithLedger(
       const countedExternally = !auxiliary && intent.countedExternally === true;
       const changesTarget = !auxiliary && lastTargetKey !== undefined && lastTargetKey !== intent.targetKey;
       const isAlternateTarget = changesTarget || intent.sendClass === "account-failover"
+        // Only the shipped profile opts into bounded rejection traversal. A caller's
+        // custom policy keeps its explicit alternate-account allowance.
+        || (intent.sendClass === "account-rejection" && policy.accountRejectionTraversal !== true)
         || intent.sendClass === "combo-failover";
       const chargesTransition = changesTarget && intent.rebasedTarget !== true;
       const chargesAlternateTarget = isAlternateTarget && intent.rebasedTarget !== true;
@@ -769,7 +807,8 @@ function createRequestExecutionBudgetWithLedger(
       // an earlier seed to turn a request-total exception into a token-ceiling exception.
       const spendTargetKey = recovery
         ? `${recovery.reservationPrefix}:${++recovery.reservationSequence}`
-        : intent.incrementalRecovery ? `fresh-spend:${++logicalRequestSeq}` : intent.targetKey;
+        : (intent.incrementalRecovery || intent.sendClass === "account-rejection")
+          ? `fresh-spend:${++logicalRequestSeq}` : intent.targetKey;
       const spendTarget = { ...intent.spendScopes, targetKey: spendTargetKey,
         ...(auxiliary ? { estimate: intent.spendEstimate, auxiliary: true } : {}) };
       budget.startRequest?.(spendTarget);
@@ -830,6 +869,7 @@ function createRequestExecutionBudgetWithLedger(
           if (executing) throw new Error("Dispatch permit executor already active");
           executing = true;
           const binding: PhysicalSendReporter = () => {};
+          binding.captureUsageRecorder = () => usageRecorder(producer, physicalOrdinal);
           binding.bind = (target: SpendScopes & { targetKey?: string }) => {
             if (physicalOrdinal !== undefined && producer) return producer.rebindTarget(target, physicalOrdinal);
             selectedTarget = target;
@@ -904,6 +944,7 @@ export function createRequestExecutionBudget(
   policy: RequestExecutionBudgetPolicy = CODEX_TEXT_GUARDED_BUDGET_POLICY,
   logicalRequestId?: string,
   observer?: RequestSendObserver,
+  turnReplay: TurnReplayState = createTurnReplayState(),
 ): RequestExecutionBudget {
   const grant = createAmbiguousResendGrant();
   return createRequestExecutionBudgetWithLedger(policy, logicalRequestId, {
@@ -913,6 +954,7 @@ export function createRequestExecutionBudget(
     pendingExternalSends: new Set(),
     claimAmbiguousResend: grant.claimAmbiguousResend,
     get ambiguousResendSpent(): boolean { return grant.ambiguousResendSpent; },
+    turnReplay,
     ...(observer ? { observer } : {}),
   });
 }
@@ -1016,6 +1058,7 @@ function ledgerFor(parent: RequestExecutionBudget): SharedSendLedger {
   }
   const claims = bridged;
   return {
+    turnReplay: turnReplayStateOf(parent)!,
     get spent(): number { return parent.used; },
     set spent(next: number) { parent.used = next; },
     recoveryOwner: parent,

@@ -10,7 +10,11 @@ export type CostEstimateReason =
   | "cache_detail_missing"
   | "expected_price_overlay"
   | "provider_cost_overlay"
-  | "priority_lower_bound";
+  | "online_price_catalog"
+  | "relay_price_multiplier"
+  | "subscription_api_equivalent"
+  | "priority_lower_bound"
+  | "service_tier_transmitted";
 
 /**
  * What a billed estimate can say about itself.
@@ -41,6 +45,7 @@ export function effectivePriorityLowerBound(estimate: BillingBasis & { priorityL
  */
 const TOKEN_PRICE_REASONS: ReadonlySet<CostEstimateReason> = new Set([
   "cache_detail_missing", "expected_price_overlay", "provider_cost_overlay", "priority_lower_bound",
+  "online_price_catalog", "relay_price_multiplier", "subscription_api_equivalent", "service_tier_transmitted",
 ]);
 
 export function estimateReasonsForBilling(
@@ -52,11 +57,13 @@ export function estimateReasonsForBilling(
   return reasons.filter(reason => !TOKEN_PRICE_REASONS.has(reason));
 }
 
+export type PartialCostResult = { kind: "partial"; subtotalUsd: number; unpricedAttempts: number };
+
 type EstimatedCostResult = {
   kind: "value";
   estimate: { cost: { total: number }; priorityLowerBound?: boolean; billing?: CostBilling; estimated?: boolean };
   estimateReasons?: readonly CostEstimateReason[];
-} | { kind: "unavailable" };
+} | PartialCostResult | { kind: "unavailable" };
 
 /**
  * Cost cells render a fixed `$0.1401` in every locale. The column header is the untranslated
@@ -141,6 +148,9 @@ export function formatEstimatedUsd(
   localeTag?: string,
 ): string {
   if (!result || result.kind === "unavailable") return t("logs.cost.unavailable");
+  if (result.kind === "partial") {
+    return t("logs.cost.partial", { amount: formatEstimatedUsdValue(result.subtotalUsd, t, localeTag) });
+  }
   return formatEstimatedUsdValue(
     result.estimate.cost.total,
     t,

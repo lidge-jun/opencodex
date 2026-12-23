@@ -48,6 +48,9 @@ function isolatedLock(): { lockPath: string } {
   return { lockPath: join(mkdtempSync(join(tmpdir(), "ocx-posix-restart-")), "lock") };
 }
 
+/** Synthetic lock owners need a creation identity: the lock names a process by its identity, never by its number. */
+const fixtureHolder = { platform: "darwin" as const, ownScope: { host: "f".repeat(32) }, readDarwinStart: (p: number) => `darwin:${1_700_000_000 + p}:0` };
+
 /** Rows are "pid ppid lstart uid comm", exactly as /bin/ps -o ... prints them. */
 function psRows(rows: Array<[number, number, string]>): string {
   return rows.map(([pid, ppid, exe]) => `${pid} ${ppid} ${WHEN}   ${process.getuid?.() ?? 0} ${exe}`).join("\n");
@@ -312,7 +315,7 @@ describe.skipIf(process.platform === "win32")("darwin signals stay inside the su
 describe("the restart singleton lock", () => {
   const alive = new Set<number>([1001, 1002, 2001]);
   const io = (lockPath: string, pid: number) => ({
-    lockPath, pid, isAlive: (p: number) => alive.has(p), now: () => 1_000_000,
+    lockPath, pid, isAlive: (p: number) => alive.has(p), now: () => 1_000_000, holder: fixtureHolder,
   });
 
   test("a second caller is refused rather than queued", () => {
@@ -363,11 +366,11 @@ describe("a restart already in flight does not start a second one", () => {
     // isAlive made the case depend on whether pid+1 happened to exist: alone it passed,
     // alongside other files the holder read as dead, the lock was reclaimed as stale and
     // the restart proceeded. The behaviour under test is contention, not pid roulette.
-    acquireDesktopRestartLock({ lockPath, pid: holder, isAlive: () => true });
+    acquireDesktopRestartLock({ lockPath, pid: holder, isAlive: () => true, holder: fixtureHolder });
     const calls: Call[] = [];
     const result = restartCodexDesktopApp({
       ...darwinIo({ calls }),
-      lock: { lockPath, isAlive: () => true },
+      lock: { lockPath, isAlive: () => true, holder: fixtureHolder },
     });
     expect(result.reason).toBe("restart_in_flight");
     expect(calls).toEqual([]);

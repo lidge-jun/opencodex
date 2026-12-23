@@ -1953,14 +1953,7 @@ describe("UsageSummaryAccumulator modes", () => {
     const compactSummary = compact.summarize("30d", at + MAX_USAGE_MODEL_BREAKDOWN_ROWS);
     expect(compactSummary).toEqual(exactSummary);
     const other = compactSummary.models.find(model => model.model === "other");
-    expect(other).toMatchObject({
-      requests: 1,
-      attemptCount: 2,
-      measuredRequests: 0,
-      reportedRequests: 0,
-      pricedRequests: 0,
-      unpricedRequests: 1,
-    });
+    expect(other).toMatchObject({ requests: 1, attemptCount: 2, measuredRequests: 1, measuredAttempts: 1, reportedRequests: 0, pricedRequests: 0, unpricedRequests: 1 });
     const dayOther = compactSummary.days.find(day => day.requests > 0)?.models
       .find(model => model.model === "other");
     expect(dayOther).toMatchObject({ requests: 1, attemptCount: 2 });

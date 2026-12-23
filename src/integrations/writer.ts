@@ -11,6 +11,7 @@
  */
 import { homedir } from "node:os";
 import { createClineIO, ClineTransactionError } from "./cline-io";
+import { createGithubCopilotAppIO } from "./github-copilot-app-io";
 import { serializeClineDocument, preserveClineSelection } from "./cline-document";
 import { dirname } from "node:path";
 import type { ExportModel, ManagedContribution } from "../clients/config-export";
@@ -58,6 +59,7 @@ import {
   sourcePrunableYamlContainers,
   yamlFragmentUnsupportedStyle,
 } from "./omp-yaml-source";
+import { patchTomlTablesSource } from "./toml-source";
 
 /**
  * "comments or formatting" used to be the only refusal this path could report.
@@ -162,7 +164,7 @@ function commit(args: CommitArgs): WriteOutcome {
     if (args.nextText === null) io.removeFile(configPath);
     else {
       io.mkdirp(dirname(configPath));
-      io.writeText(configPath, args.nextText);
+      io.writeText(configPath, args.nextText, args.before);
     }
   } catch (error) {
     if (transactionStarted) return compensate(args, error, "could not write both Cline files");
@@ -203,7 +205,7 @@ function compensate(args: CommitArgs, cause: unknown, what: string): WriteRefuse
   const { io, clientId, configPath } = args;
   try {
     if (args.before === null) io.removeFile(configPath);
-    else io.writeText(configPath, args.before);
+    else io.writeText(configPath, args.before, args.nextText);
     if (args.priorRecord) io.putRecord(args.priorRecord);
     else io.dropRecord(clientId);
   } catch {
@@ -226,6 +228,11 @@ function compensate(args: CommitArgs, cause: unknown, what: string): WriteRefuse
 function snapshotAbsPath(store: IntegrationStateStore, entry: JournalEntry): string | undefined {
   const snapshot = store.readSnapshot(entry);
   return snapshot.kind === "stored" ? snapshot.path : undefined;
+}
+
+function tomlRefusalReason(configPath: string, outcome: string): string {
+  return `${configPath} keeps opencodex's tables in a layout opencodex cannot edit without rewriting the whole file, so ${outcome}. `
+    + "Move them back to their own [providers.opencodex] and [models.\"opencodex/…\"] tables, or remove them, and try again.";
 }
 
 function sourcePreservingFragmentValue(
@@ -448,6 +455,10 @@ function applyOrRefreshIntegration(
             yamlRefusalReason(before, target.sourcePreservingYaml.path, configPath, "it was left alone"));
         }
         text = patched;
+      } else if (target.sourcePreservingToml && before !== null) {
+        const patched = patchTomlTablesSource(before, base === parsed ? [] : record!.fragmentPaths, contribution.fragments, nextDocument);
+        if (patched === null) return refuse(clientId, "unsafe", "unsafe", tomlRefusalReason(configPath, "it was left alone"));
+        text = patched;
       } else {
         text = clientId === "cline" ? serializeClineDocument(nextDocument) : serializeDocument(nextDocument, target.format);
       }
@@ -484,6 +495,8 @@ function applyOrRefreshIntegration(
     }
   }
 
+  const writeRefusal = io.validateWrite?.(before, text);
+  if (writeRefusal) return refuse(clientId, writeRefusal.reason, "unsafe", writeRefusal.message);
   const opId = newOpId();
   const snapshot = store.captureSnapshot(clientId, opId, before);
   const at = new Date(io.now()).toISOString();
@@ -501,6 +514,11 @@ function applyOrRefreshIntegration(
     snapshot, resultFingerprint: fingerprint(text), resultAbsent: false, priorRecord: record,
   };
   const refreshablePaths = refreshablePathsOf(contribution);
+  const sourceMissingTrailingNewlineFingerprint = classified.state === "absent"
+    ? (target.sourcePreservingToml && before !== null && before.length > 0 && !before.endsWith("\n")
+      ? fingerprint(before)
+      : undefined)
+    : record?.sourceMissingTrailingNewlineFingerprint;
   return commit({
     io, store, clientId, configPath, before, nextText: text, state: "current",
     priorRecord: record,
@@ -518,6 +536,8 @@ function applyOrRefreshIntegration(
         refreshablePaths,
       } : {}),
       fragmentPaths: fragmentPathsOf(contribution), createdContainers: created,
+      ...(sourceMissingTrailingNewlineFingerprint !== undefined
+        ? { sourceMissingTrailingNewlineFingerprint } : {}),
       appliedAt: at, opId,
     },
     entry,
@@ -627,8 +647,16 @@ export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
           yamlRefusalReason(before, target.sourcePreservingYaml.path, configPath, "nothing was removed"));
       }
       text = patched;
+    } else if (target.sourcePreservingToml && before !== null) {
+      const patched = patchTomlTablesSource(before, record!.fragmentPaths, [], doc, {
+        restoreAbsentTrailingNewlineFingerprint: record!.sourceMissingTrailingNewlineFingerprint,
+      });
+      if (patched === null) return refuse(clientId, "unsafe", "unsafe", tomlRefusalReason(configPath, "nothing was removed"));
+      text = patched;
     } else {
-      text = clientId === "cline" ? serializeClineDocument(doc) : serializeDocument(doc, target.format);
+      // The Copilot projection contains only our rows, including when adopted.
+      text = clientId === "github-copilot-app" ? "{}\n"
+        : clientId === "cline" ? serializeClineDocument(doc) : serializeDocument(doc, target.format);
     }
   } catch (error) {
     if (!(error instanceof UnserializableValueError)) throw error;
@@ -642,6 +670,8 @@ export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
     return refuse(clientId, "conflict", "conflict", `${configPath} changed while disabling`);
   }
 
+  const writeRefusal = io.validateWrite?.(before, text);
+  if (writeRefusal) return refuse(clientId, writeRefusal.reason, "unsafe", writeRefusal.message);
   const opId = newOpId();
   const snapshot = store.captureSnapshot(clientId, opId, before);
   const at = new Date(io.now()).toISOString();
@@ -715,6 +745,7 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
       return { ...refuse(clientId, "unsafe", "unsafe", error.message, error.snapshotPath), residual: true };
     }
   }
+  if (clientId === "github-copilot-app") io = createGithubCopilotAppIO(io, configPath);
   const snapshot = store.readSnapshot(entry);
   if (snapshot.kind === "expired") {
     return refuse(clientId, "snapshot_expired", "absent", "that backup has expired");
@@ -747,15 +778,18 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
 
   // Restore is itself journaled and itself undoable: snapshot the CURRENT file
   // first, so a confirmed drift-restore never destroys the newer edits.
+  const restoredText = snapshot.kind === "none" ? null : snapshot.text;
+  const writeRefusal = io.validateWrite?.(current, restoredText);
+  if (writeRefusal) return refuse(clientId, writeRefusal.reason, "unsafe", writeRefusal.message);
   const opId = newOpId();
   const preSnapshot = store.captureSnapshot(clientId, opId, current);
-  const restoredText = snapshot.kind === "none" ? null : snapshot.text;
 
   // Provenance is RESTORED, never re-derived: `priorRecord` described these
   // exact bytes when the snapshot was taken. Re-deriving it from the file would
   // mean guessing which entries are ours, and a wrong guess deletes a user's.
   const restoredRecord = entry.priorRecord;
-  let restoredDocument = clientId === "droid" && restoredText !== null ? parseConfig(restoredText, "json") : undefined;
+  let restoredDocument = (clientId === "droid" || clientId === "github-copilot-app") && restoredText !== null
+    ? parseConfig(restoredText, "json") : undefined;
   if (clientId === "commandcode" && restoredText !== null) {
     const parsed = parseConfig(restoredText, "json");
     // Restoring raw snapshot bytes must remain possible even when they are not parseable.
@@ -765,6 +799,7 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
     { ...input, droidReasoningDefaults: undefined }, rowTarget,
     restoredDocument,
     restoredRecord,
+    io,
   );
   /*
    * Does the restored record actually describe the restored bytes?
@@ -781,7 +816,7 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
   const recordDescribesBytes = restoredRecord !== null
     && restoredRecord.fileFingerprint === restoredFingerprint;
   const state: IntegrationState = restoredRecord === null
-    ? (restoredText === null ? "absent" : "conflict")
+    ? (restoredText === null || (clientId === "github-copilot-app" && restoredText === "{}\n") ? "absent" : "conflict")
     : !recordDescribesBytes
       ? "conflict"
       : (

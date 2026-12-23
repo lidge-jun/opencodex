@@ -139,21 +139,15 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
     expect(visibleNativeSlugs({ disabledModels: flagship })).not.toContain("gpt-5.6-sol");
   });
 
-  test("the 1M opt-in raises gpt-6-astra to its own 872k ceiling, not the family's 922k", () => {
-    // The dashboard's native 1M toggle writes providerContextCaps.openai = 922_000 for the whole
-    // group. Raising a window only happens for slugs that HAVE an opt-in ceiling, which used to
-    // mean "member of NATIVE_GPT56_FAMILY". Astra ships its own 272k/872k pair and is not in that
-    // family, so the toggle moved every other native and left this one pinned at 272k.
+  test("the 1M opt-in raises gpt-6-astra and gpt-5.6-sol to the native 872k ceiling", () => {
     const optIn = { cap: NATIVE_GPT56_OPT_IN_CONTEXT_WINDOW } as const;
 
     expect(nativeOpenAiContextWindow("gpt-6-astra")).toBe(272_000);
-    // Raised to the model's OWN ceiling: the 922k lever must not advertise 922k on a 872k model.
     expect(nativeOpenAiContextWindow("gpt-6-astra", optIn)).toBe(872_000);
-    // The family keeps its measured ceiling, so the shared lever is not degraded for anyone else.
-    expect(nativeOpenAiContextWindow("gpt-5.6-sol", optIn)).toBe(922_000);
+    expect(nativeOpenAiContextWindow("gpt-5.6-sol", optIn)).toBe(872_000);
+    // A legacy 922k cap also clamps cleanly to 872k.
+    expect(nativeOpenAiContextWindow("gpt-5.6-sol", { cap: 922_000 })).toBe(872_000);
 
-    // The tier pair is availability metadata and stays put either way — it is what told us the
-    // window SHOULD have moved while the window itself did not.
     expect(nativeOpenAiContextTier("gpt-6-astra", optIn))
       .toEqual({ defaultWindow: 272_000, longWindow: 872_000 });
   });
@@ -183,10 +177,10 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
     // A sibling slug is untouched: this lever is per-model.
     expect(rows.find(r => r.slug === "gpt-5.6-terra")?.contextWindow).toBe(272_000);
 
-    // Above the measured ceiling the overlay is inert. A user value must never widen what the
+    // Above the native ceiling the overlay is inert. A user value must never widen what the
     // upstream actually accepts.
     const tooWide = { providers: { openai: { modelContextWindows: { "gpt-5.6-sol": 2_000_000 } } } } as never;
-    expect(nativeModelRows(tooWide).find(r => r.slug === "gpt-5.6-sol")?.contextWindow).toBe(922_000);
+    expect(nativeModelRows(tooWide).find(r => r.slug === "gpt-5.6-sol")?.contextWindow).toBe(872_000);
 
     // provider-wide window applies to every native slug, and the cap still wins when lower.
     const both = {
@@ -289,21 +283,21 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
     expect(gpt55?.maxInputTokens).toBeUndefined();
   });
 
-  test("the native 1M switch raises the Codex 272k default up to the measured ceiling", () => {
-    const raised = nativeModelRows({ providerContextCaps: { openai: 922_000 } });
+  test("the native 1M switch raises the Codex 272k default up to the native 872k ceiling", () => {
+    const raised = nativeModelRows({ providerContextCaps: { openai: 872_000 } });
     expect(raised.find(r => r.slug === "gpt-5.6-sol")).toMatchObject({
-      contextWindow: 922_000,
-      maxInputTokens: 922_000,
+      contextWindow: 872_000,
+      maxInputTokens: 872_000,
     });
-    expect(raised.find(r => r.slug === "gpt-5.6-luna")?.contextWindow).toBe(922_000);
+    expect(raised.find(r => r.slug === "gpt-5.6-luna")?.contextWindow).toBe(872_000);
     // A value above the ceiling clamps; gpt-5.5 cannot be invented wider.
     const over = nativeModelRows({ providerContextCaps: { openai: 2_000_000 } });
-    expect(over.find(r => r.slug === "gpt-5.6-sol")?.contextWindow).toBe(922_000);
+    expect(over.find(r => r.slug === "gpt-5.6-sol")?.contextWindow).toBe(872_000);
     expect(raised.find(r => r.slug === "gpt-5.5")?.contextWindow).toBe(272_000);
     // gpt-5.4 was the only native with a 1M override. Retirement deleted that
     // membership and the override; nothing else inherits a 1M window.
     expect(raised.find(r => r.slug === "gpt-5.4")).toBeUndefined();
-    expect(raised.every(r => (r.contextWindow ?? 0) <= 922_000)).toBe(true);
+    expect(raised.every(r => (r.contextWindow ?? 0) <= 872_000)).toBe(true);
   });
 
   test("nativeModelRows applies providerContextCaps.openai as a ceiling (#1430)", () => {
@@ -610,7 +604,7 @@ describe("native GPT model toggles (bare slugs in disabledModels)", () => {
     applyNativeOpenAiContextOverride(unmarked);
     expect(trusted).toMatchObject({
       context_window: 272_000,
-      max_context_window: 922_000,
+      max_context_window: 872_000,
       auto_compact_token_limit: 244_800,
     });
     expect(malformed).toMatchObject({

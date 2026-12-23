@@ -23,6 +23,7 @@ import { useProvidersOAuth } from "./use-providers-oauth";
 import { useProvidersCrud } from "./use-providers-crud";
 import { useProvidersFetch } from "./use-providers-fetch";
 import { ProvidersPageModals } from "./providers-page-modals";
+import { VllmAdapterDialog } from "../components/VllmAdapterWarning";
 import { buildAccountLoginStatus, buildAddModalAccountRows } from "./providers-page-utils";
 import type { CodexAccountMutationCompletion } from "../codex-account-mutation";
 import { useProviderModelsNotice } from "./use-provider-models-notice";
@@ -261,13 +262,18 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
   const [workspaceSelected, setWorkspaceSelected] = useState<string | null>(null);
   const [addIntent, setAddIntent] = useState<AddProviderIntent | null>(null);
   const [removeConfirmName, setRemoveConfirmName] = useState<string | null>(null);
-  // A destructive confirmation belongs to the target that opened it. Close it when the
-  // logical target changes so the next confirm cannot delete a same-named provider on
-  // the new server.
+  /** Kiro has no browser OAuth: Add Provider → Accounts opens the same sign-in chooser as the workspace. */
+  const [kiroLogin, setKiroLogin] = useState<{ addAccount: boolean } | null>(null);
+  const kiroLoginTriggerRef = useRef<HTMLButtonElement | null>(null);
+  // A destructive confirmation and the Kiro sign-in chooser belong to the target that opened
+  // them. Close them when the logical target changes so the next confirm cannot delete a
+  // same-named provider on the new server and the chooser cannot reopen against it. This runs
+  // here because a target without cached config renders the loading state, which unmounts the modals.
   const [removeConfirmIdentity, setRemoveConfirmIdentity] = useState(draftTargetKey);
   if (removeConfirmIdentity !== draftTargetKey) {
     setRemoveConfirmIdentity(draftTargetKey);
     setRemoveConfirmName(null);
+    setKiroLogin(null);
   }
   /** ChatGPT/Codex login from Add Provider → Accounts (uses /api/codex-auth, not /api/oauth). */
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
@@ -424,11 +430,12 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     config, oauthStatus: oauthStatusWithCodex, aliveRef,
     notify,
     fetchConfig, fetchOauth, fetchProviderQuotas, codexActiveNeedsReauth, invalidateOauthStatusReads, setOauthStatus,
+    liveQuotaProvider: workspaceSelected,
   });
   const {
     accountSets, setAccountSets, accountLoadStates, switchingAccounts, pausingAccounts, keyPools, fetchAccountSets, fetchKeyPools, beginAccountLogout,
     refreshAccountRosters, oauthCardProviders, keyCardProviders,
-    switchAccount, pauseAccount, setAccountPoolThreshold, setAccountThreshold, switchApiKey, pauseApiKey, removeApiKey, addApiKeyValue, editCredentialAlias,
+    switchAccount, pauseAccount, setAccountPoolThreshold, setAccountThreshold, setAccountPriority, switchApiKey, pauseApiKey, removeApiKey, addApiKeyValue, editCredentialAlias,
     removeAccount, activeAccountNeedsReauth,
   } = pools;
   const refreshSelection = useCallback((target?: AccountSelectionTarget) => {
@@ -446,6 +453,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
   }, { enabled: config !== null, pollMs: 30_000 });
   const jsonEditor = useJsonConfigEditor({
     apiBase, targetKey: draftTargetKey, config,
+    vllmCatalogAdapter: presetResource.data?.find(p => p.id === "vllm")?.adapter,
     notify,
     fetchConfig, fetchProviderQuotas, onSaved: added => {
       if (added.length) {
@@ -617,6 +625,14 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     }
     // API-key rows have no OAuth login path (catalog hides the button).
     if (config.providers[provider]?.authMode === "oauth" || oauthProviders.includes(provider)) {
+      if (provider === "kiro") {
+        // The generic login only imports a local kiro-cli token or asks for a pasted one, which
+        // leaves a remote dashboard with no way to sign in. Offer the device-code methods instead.
+        const active = document.activeElement;
+        kiroLoginTriggerRef.current = active?.tagName === "BUTTON" ? active as HTMLButtonElement : null;
+        setKiroLogin({ addAccount });
+        return;
+      }
       requestLoginOAuth(provider, addAccount);
     }
   };
@@ -637,6 +653,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     onRetryAffinityReset: pools.retryAffinityReset,
     onAccountPoolThreshold: setAccountPoolThreshold,
     onAccountThreshold: setAccountThreshold,
+    onAccountPriority: setAccountPriority,
     onRemoveAccount: removeAccount,
     onRetryAccounts: async provider => { await fetchAccountSets([provider]); },
     onAddApiKey: addApiKeyValue,
@@ -716,6 +733,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
             modelsLoading={data.modelsLoading}
             modelsLoadFailed={data.modelsLoadFailed}
             onRetryModels={data.onRetryModels}
+            modelVisibility={data.modelVisibility}
             oauthEmail={loginStatus?.email}
             onDeselect={() => setWorkspaceSelected(null)}
             apiBase={apiBase}
@@ -748,6 +766,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
           );
         }}
       />
+      {jsonEditor.vllmConfirmation && <VllmAdapterDialog {...jsonEditor.vllmConfirmation} />}
       <ProvidersPageModals
         apiBase={apiBase}
         targetKey={draftTargetKey}
@@ -783,6 +802,8 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
           ? Object.entries(config.providers).find(([name, provider]) => name !== removeConfirmName && provider.disabled !== true)?.[0] ?? null
           : null}
         codexLoginOpen={codexLoginOpen}
+        kiroLogin={kiroLogin}
+        kiroLoginTriggerRef={kiroLoginTriggerRef}
         jsonLeaveOpen={jsonLeaveOpen}
         jsonSaving={jsonSaving}
         oauthTosPending={oauthTosPending}
@@ -808,6 +829,9 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
         onAccountManage={onAccountManage}
         onOpenAdd={fetchOauth}
         onCloseCodexLogin={() => setCodexLoginOpen(false)}
+        onCloseKiroLogin={() => setKiroLogin(null)}
+        onKiroCli={addAccount => requestLoginOAuth("kiro", addAccount)}
+        onKiroSettled={onNativeLoginSettled}
         onCodexAdded={(completion) => {
           setCodexLoginOpen(false);
           notifyCodexCompletion(completion);

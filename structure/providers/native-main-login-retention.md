@@ -7,6 +7,8 @@ access or refresh token), missing or unreadable, and keeps the last complete log
 auth path and file identity (#7345, owner's second contract). Only an incomplete observation may be
 answered from it, and only by `getMainAccountCredentialStatus` and the initial read of
 `getValidMainAccountToken` / `forceRefreshMainAccountToken` in `src/codex/main-account.ts`.
+A complete envelope uses the shared [native workspace resolution](openai-accounts.md) for
+its request account and lifecycle identity before retaining the credential.
 
 File identity is the dev/ino stat'ed before and after the read; if they differ, the identity is null
 and nothing is retained or served. On POSIX the retained entry keeps a read-only descriptor open on
@@ -52,3 +54,11 @@ snapshot check and native device reauth) read the physical file and never retain
 `tests/codex-integration/native-main-credentials-retention.test.ts` pins each fixture and each
 invalidation hook, except the traffic-blocked branch, which has no test seam.
 `tests/codex-integration/native-main-refresh-mode.test.ts` remains the refresh-owner parity check.
+
+`observedMainAccountPlan` in `src/codex/main-account.ts` is outside this retention. The function
+itself does not read the login file. It returns the plan already cached in this process, and
+`getMainAccountPlan()` can fill that cache by reading the login file once. Replacing the login
+for the same account does not clear the cache, so the accessor can still return the earlier
+login's plan. A different-account transition clears it with the rest of the main-account memory.
+Caller-owned use is the
+[hard-lock refusal read](../codex-account-controls.md#hard-lock-refusal-read).

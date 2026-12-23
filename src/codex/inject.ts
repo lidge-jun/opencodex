@@ -381,7 +381,7 @@ async function injectCodexConfigImpl(
     return !hasInjectedCodexRouting(nativeInput) && !ownsRoot("openai_base_url") && !ownsRoot(REALTIME_WS_BASE_URL_KEY);
   };
   const readCurrentProfile = readCodexProfileSource;
-  const unverifiedJournalMessage = "Codex configuration was not written: the journal has no verified baseline for the current config/profile. Current files and the journal were preserved.";
+  const unverifiedJournalMessage = "Codex configuration was not written: the journal has no verified baseline for the current config/profile. Current files and the journal were preserved. Run ocx doctor to compare each file with its journal baseline.";
   // When the reconcile will rewrite config.toml under the lock, the baseline it
   // must be journaled against does not exist yet — this check runs inside the
   // boundary on the post-transition plan instead. Otherwise the admitted bytes

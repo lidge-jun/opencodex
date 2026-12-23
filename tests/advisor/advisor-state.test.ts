@@ -7,6 +7,8 @@ import {
 } from "../../src/responses/state";
 import { ADVISOR_TOOL_NAME } from "../../src/server/responses/advisor-slot";
 import { ADVISOR_RESULT_TOOL_NAME } from "../../src/advisor/state";
+import { advisorBackoffMs, advisorFailureScope } from "../../src/advisor/failure-backoff";
+import { resolveAdvisorSettings } from "../../src/advisor/settings";
 import {
   ADVISOR_FAILURE_COOLDOWN_MS,
   ADVISOR_INFLIGHT_TTL_MS,
@@ -20,6 +22,26 @@ import {
   hasOrientationEvidence,
   historyHasManualAdvisorResult,
 } from "../../src/advisor/state";
+
+test("failure windows evict expired scopes before the oldest live scope and isolate late settlements", () => {
+  const config = { advisor: { enabled: true, model: "m" } };
+  const scope = (task: string) => advisorFailureScope(config, config, task, "caller", resolveAdvisorSettings(config));
+  const first = scope("first");
+  first.pause(0, 10_000);
+  scope("expired").pause(0, 1);
+  for (let i = 0; i < 510; i++) scope(String(i)).pause(0, 10_000);
+  scope("next").pause(2, 10_000);
+  expect(first.paused(2)).toBe(true);
+  scope("newest").pause(2, 10_000);
+  expect(first.paused(2)).toBe(false);
+  const beforeEdit = scope("next");
+  config.advisor = { ...config.advisor };
+  beforeEdit.pause(10, 10_000);
+  expect(scope("next").paused(10)).toBe(false);
+  const now = Date.UTC(2025, 0, 1);
+  expect(advisorBackoffMs(new Date(now + 48 * 60 * 60_000).toUTCString(), now)).toBe(48 * 60 * 60_000);
+  expect(advisorBackoffMs("invalid", now)).toBe(60 * 60_000);
+});
 
 function parsedWithInput(input: unknown, options?: { threadId?: string }) {
   const parsed = parseRequest({ model: "deepseek/deepseek-v4", stream: false, input } as never);
@@ -209,6 +231,31 @@ describe("advisor preflight ledger — atomic claim", () => {
     ledger.markAdvised("k", 1);
     expect(ledger.size()).toBe(1);
     expect(ledger.claim("k", 2).state).toBe("complete");
+  });
+
+  test("active inflight claim stays valid past ADVISOR_INFLIGHT_TTL_MS until settled or released", () => {
+    const ledger = createAdvisorPreflightLedger();
+    let active = true;
+    const first = ledger.claim("long-task", 0, { isAlive: () => active });
+    expect(first.state).toBe("claimed");
+
+    // Advance well beyond the 10-minute fallback TTL while consultation is still active.
+    const pastTtl = ADVISOR_INFLIGHT_TTL_MS + 15 * 60 * 1000;
+    expect(ledger.claim("long-task", pastTtl).state).toBe("inflight");
+
+    // Settlement still succeeds because the claim remains owned past 10 minutes.
+    ledger.complete("long-task", first.token!, pastTtl + 1000);
+    active = false;
+    expect(ledger.claim("long-task", pastTtl + 2000).state).toBe("complete");
+
+    // Cancellation/release path also clears cleanly past 10 minutes.
+    let active2 = true;
+    const second = ledger.claim("cancelled-task", 0, { isAlive: () => active2 });
+    expect(second.state).toBe("claimed");
+    expect(ledger.claim("cancelled-task", pastTtl).state).toBe("inflight");
+    ledger.release("cancelled-task", second.token!, pastTtl + 1000);
+    active2 = false;
+    expect(ledger.claim("cancelled-task", pastTtl + 2000).state).toBe("claimed");
   });
 });
 

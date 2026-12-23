@@ -510,6 +510,29 @@ describe("advisor declarations on the translated Messages lane", () => {
     expect(betas(wires[0]!)).toContain(BETA);
   });
 
+  test("Claude Code's deferred advisor reaches api.anthropic.com without defer_loading", async () => {
+    const { wires, status } = await claudeTurn({ tools: [{ ...READ, defer_loading: true }, { ...ADVISOR, defer_loading: true }] });
+    expect(status).toBe(200);
+    const tools = wires[0]!.body.tools as Rec[];
+    expect(tools.map(tool => tool.name)).toEqual(["Read", "advisor"]);
+    expect(tools[1]).toMatchObject(ADVISOR);
+    expect(tools.some(tool => "defer_loading" in tool)).toBe(false);
+    // The invalid combination is fixed by dropping deferral, not caching: under first-party default
+    // retention the last tool, the Advisor, still carries the adapter's own 1h breakpoint.
+    expect(tools[1]!.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+    expect(betas(wires[0]!)).toContain(BETA);
+  });
+
+  test("deferred web tools also go out eagerly: this lane forwards no tool-search tool that could load them", async () => {
+    const toolSearch = { type: "tool_search_tool_regex_20251119", name: "tool_search_tool_regex" };
+    const webFetch = { type: "web_fetch_20250910", name: "web_fetch" };
+    const { wires, status } = await claudeTurn({ tools: [READ, toolSearch, { ...webFetch, defer_loading: true }, { ...ADVISOR, defer_loading: true }] });
+    expect(status).toBe(200);
+    const tools = wires[0]!.body.tools as Rec[];
+    expect(tools.map(tool => tool.name)).toEqual(["Read", "web_fetch", "advisor"]);
+    expect(tools.some(tool => "defer_loading" in tool)).toBe(false);
+  });
+
   test("an Anthropic-compatible gateway does not receive it by default", async () => {
     const { wires } = await claudeTurn({ baseUrl: GATEWAY });
     expect(toolTypes(wires[0]!)).toEqual(["function"]);

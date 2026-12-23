@@ -88,7 +88,7 @@ native lane, and the request's features; the Messages ingress (`src/server/claud
 marks caller-forward passthrough and the managed native lane as native, the translated path as
 the bridge, and a disabled surface or a compatibility reject as blocked. The Responses ingress needs no mark: its
 path follows the final adapter's wire. Marks live in WeakMaps keyed by the request log context
-and the live attempt objects, and no mark function throws into the request.
+and the live attempt objects. The native Gemini transport marks its same-wire path when it sends.
 
 `addFinalRequestLog` derives one `ProtocolTraceV1` through `path.ts`: a blocked mark wins with
 empty paths; otherwise each attempt gets the lane-derived path (or an explicit attempt mark),
@@ -181,8 +181,8 @@ covers the source mapping, the cap, the 404 and the parameter bounds.
 `src/protocols/envelope.ts` (server side; it charges the translator budget) wraps the body an
 ingress parsed. It keeps that body by reference for the request only, scans its features on the
 first `features()` call and caches them, and hands out `freshBody()` copies, each a
-`structuredClone` charged under `request_copies`, so a consumer that rewrites its body cannot
-leak the rewrite into another consumer's input; `releaseBody(copy)` hands that charge back. `readBody()` returns the source itself, uncharged, for read-only checks, so combo judging charges no copy; only a dispatched native child holds one.
+`structuredClone` charged under `request_copies`. Candidate checks use the uncharged `readBody()`. Each native Chat or Messages child applies Auto to its own copy in place.
+On a failed response or exception, `releaseBody(copy)` needs that same object to return its charge before the next target takes a copy. The original body remains unchanged.
 
 `src/protocols/codecs/{chat,messages,responses}.ts` are named entry points over the existing
 translators — `chatToResponsesBody` is `chatCompletionsToResponsesBody`,
@@ -499,8 +499,8 @@ advisor, scoped-cache and context-management schemas. The table in
 `src/adapters/anthropic/beta-body-pairs.ts` owns admission and final-header pairing for
 `context_management`, `safeguards` and `thinking.block_binding`. First-party key and OAuth requests admit
 `thinking-binding-controls-2026-08-01` for every caller; `context-management-2025-06-27` and `dangerous-tool-use-2026-09-03` (auto mode's server review: context in `safeguards`, verdicts relayed unchanged in `message_delta.delta.safeguard_results`) retain
-the observed-native-client requirement. After caller and operator betas merge, the builder removes
-unsupported or unpaired fields copy-on-write; binding also requires adaptive or enabled thinking.
+the observed-native-client requirement. A request asking for that review on a route that does not send `safeguards` (translated, compatible host, unrecognized client) gets the `auto-mode-review-unavailable` trace reason, `x-opencodex-auto-mode-review: unavailable` and one log line per lane from `src/claude/auto-mode-review.ts`. No verdict is synthesized.
+For Messages combos with native candidates, the winning child's final wire body determines the parent's warning before final log callbacks run. Translated winners never forward the field. After caller and operator betas merge, the builder removes unsupported or unpaired fields copy-on-write. Binding also requires adaptive or enabled thinking. A message-level `output_config` stays only while the final header carries `per-turn-control-2026-07-01` or `mid-conversation-output-config-2026-07-01`; otherwise it is removed, along with a system message that has no other content.
 Operator betas can enable first-party fields; compatible and cloud destinations receive neither caller
 beta nor paired field. Header-only thinking controls remain valid for transformation diagnostics. OAuth rewrites context edits' `exclude_tools`
 to the prefixed wire names of declared client tools when names are prefixed. Translated Responses constructs its own thinking
@@ -542,8 +542,8 @@ lane, the decline trace, the beta allowlist, opaque state and OAuth.
 
 ## Settings
 
-`resolveApiSurfaceSettings` and `resolveProtocolSettings` in `src/protocols/settings.ts` are the
-only readers of the `apiSurfaces` and `protocols` config keys. Responses and Chat Completions are
+`src/protocols/settings.ts` resolves the `apiSurfaces` and `protocols` config keys through
+`resolveApiSurfaceSettings`, `resolveGeminiApiSurface` and `resolveProtocolSettings`. Responses and Chat Completions are
 always served. The Messages surface uses an explicit `apiSurfaces.messages.enabled` boolean when
 present, closes when that value is present but malformed, and otherwise inherits
 `claudeCode.enabled !== false`. The unrepresentable policy defaults to `legacy` and every
@@ -562,7 +562,7 @@ through `nativeMessagesDeclineReason` by the Messages ingress, `count_tokens` an
 closed surface answers 403 before the body is read. `buildApiAccessEndpoints`
 (`src/server/management/api-access.ts`) reports the resolved `surfaces` in the keys payload and
 keeps `claudeCodeEnabled` for older dashboards, set from the resolved Messages state rather than
-from `claudeCode.enabled`.
+from `claudeCode.enabled`. The [Gemini surface](gemini-inbound.md) defaults on and has its own setting.
 
 `PATCH /api/protocols/settings` is the one writer. `src/server/management/protocol-settings-patch.ts`
 validates the body strictly and applies it in memory; the route persists through

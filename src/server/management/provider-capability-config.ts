@@ -1,5 +1,34 @@
 import { booleanRecordConfigError } from "../../config/provider-validation";
-import type { OcxConfig } from "../../types";
+import { cachedCodexDaybreakModelOptions, ensureCodexEntitlementFreshness } from "../../codex/model-entitlements";
+import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
+import { tryAcquireNativeMainProfileClaim } from "../../codex/native-main-admission";
+import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-forward-destination";
+import type { OcxConfig, OcxProviderConfig } from "../../types";
+
+export function codexDaybreakProviderSummary(name: string, provider: OcxProviderConfig) {
+  if (name === "openai" && isCanonicalOpenAiForwardProvider(provider)) {
+    return { supportsCodexDaybreakModelSelection: true, codexDaybreakModel: provider.codexDaybreakModel };
+  }
+}
+
+export async function codexDaybreakModelOptionsResponse(config: OcxConfig): Promise<{ models: string[] }> {
+  const provider = config.providers.openai;
+  if (!provider || provider.disabled || !isCanonicalOpenAiForwardProvider(provider)) return { models: [] };
+  const direct = provider.codexAccountMode === "direct";
+  const excluded = new Set(config.pausedCodexAccountIds);
+  if (!direct && config.codexPool?.poolOnly) excluded.add(MAIN_CODEX_ACCOUNT_ID);
+  const lease = excluded.has(MAIN_CODEX_ACCOUNT_ID) ? undefined : tryAcquireNativeMainProfileClaim();
+  if (!lease) excluded.add(MAIN_CODEX_ACCOUNT_ID);
+  let refresh: Promise<void>;
+  try {
+    // Only the synchronous credential identity check needs this claim; refresh takes its own.
+    refresh = ensureCodexEntitlementFreshness(direct ? { codexAccounts: [] } : config, { excludeAccountIds: excluded });
+  } finally {
+    lease?.release();
+  }
+  await refresh;
+  return { models: cachedCodexDaybreakModelOptions(config) };
+}
 
 /** Provider-management validation shared by provider editor write paths. */
 export function providerServiceTierConfigError(name: unknown, provider: unknown): string | null {

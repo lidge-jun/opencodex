@@ -58,7 +58,7 @@ test("remote trigger remains accepted without local implementation metadata", ()
   expect(applyCompactionRoutingOverride(input, new Headers({ "x-codex-turn-metadata": JSON.stringify({ request_kind: "compaction", compaction: { trigger: "auto" } }) }), settings())).not.toBeNull();
 });
 
-test("handler sends the checkpoint as a normal summary request to the target", async () => {
+test("handler routes a client-authored checkpoint without appending proxy summary instructions", async () => {
   const release = acquireOwnedSpendHome();
   const calls: Record<string, unknown>[] = [];
   globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
@@ -67,11 +67,13 @@ test("handler sends the checkpoint as a normal summary request to the target", a
   }) as typeof fetch;
   try {
     const req = new Request("http://localhost/v1/responses", { method: "POST", headers: { "content-type": "application/json", "x-codex-turn-metadata": meta() }, body: JSON.stringify(body()) });
-    const response = await handleResponses(req, settings(), { model: "", provider: "" });
+    const marker = "custom proxy summary instructions";
+    const response = await handleResponses(req, { ...settings(), compactionAdditionalInstructions: marker }, { model: "", provider: "" });
     expect(response.status).toBe(200);
     const result = await response.json() as { output: Array<{ type: string; content: Array<{ text: string }> }> };
     expect(calls[0]!.model).toBe("cheap");
-    expect(JSON.stringify(calls[0]!.input)).not.toContain("compaction_trigger");
+    expect(calls[0]!.input).toEqual(body().input);
+    expect(JSON.stringify(calls[0])).not.toContain(marker);
     expect(result.output[0]!.type).toBe("message");
     expect(result.output[0]!.content[0]!.text).toBe("Summary");
   } finally { release(); }

@@ -7,6 +7,9 @@ export interface AdvisorPlanInput {
   config: OcxConfig;
   workerIdentity: string;
   workerModelId: string;
+  /** Route provider name; lets the Advisor recognize a "provider/model" reference to the worker. */
+  workerProviderName?: string;
+  callerPrincipal?: string;
   /** Immutable scope captured from the request that is paying for this sidecar. */
   admissionScope?: AdmissionModelScope;
   admissionPolicy?: import("../../types/admission-policy").CapturedAdmissionPolicy;
@@ -17,8 +20,11 @@ export interface RegisteredAdvisorPlan {
   tool: OcxTool;
   consult?: AdvisorPlan["consult"];
   formatUnavailable?: AdvisorPlan["formatUnavailable"];
+  injectWorkerNotice?(parsed: OcxParsedRequest, toolName?: string): boolean;
+  hasExternalMcpTool?(parsed: OcxParsedRequest): boolean;
+  coolingDown?(parsed: OcxParsedRequest): boolean;
   preflightInject(parsed: OcxParsedRequest): Promise<boolean>;
-  attachGuard(parsed: OcxParsedRequest): void;
+  attachGuard(parsed: OcxParsedRequest, syntheticAvailable?: boolean): void;
 }
 
 type AdvisorPlanFactory = (input: AdvisorPlanInput) => Promise<RegisteredAdvisorPlan | null>;

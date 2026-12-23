@@ -93,13 +93,22 @@ El dashboard en `localhost` obtiene su propia sesión y no debería pedir un tok
 
 ## Dashboard clásico
 
-El diseño nuevo abre Inicio y agrupa páginas en **Uso diario**, **Configuración** y **Ajustes avanzados**. El anterior sigue en `/classic/`, por ejemplo `http://127.0.0.1:10100/classic/`.
+El panel actual abre **Inicio**. La barra lateral agrupa las páginas en **Uso diario** y **Ajustes avanzados**. **Enrutamiento** abre las integraciones de clientes y tiene una pestaña de configuración. El panel anterior sigue en `/classic/`, por ejemplo `http://127.0.0.1:10100/classic/`.
 
-- Cambia mediante el reloj **Dashboard clásico** al pie de la barra lateral; allí **Nuevo dashboard** permite volver.
+- Cambia mediante el reloj **Panel clásico** al pie de la barra lateral; allí **Panel nuevo** permite volver.
 - El navegador recuerda la elección; abrir `/` y Desktop la respetan. El desplegable de bandeja siempre usa el nuevo.
 - El clásico modifica las mismas opciones del proxy, pero las páginas y opciones posteriores al rediseño solo existen en el nuevo.
 
 Las filas descritas en [Distribución del dashboard](#dashboard-layout) corresponden al clásico.
+
+### Barra lateral contraíble
+
+En pantallas de más de `760px`, contraer la barra lateral (con el botón de la franja superior o con `Cmd+B` en macOS / `Ctrl+B` en Windows y Linux en la aplicación de escritorio) reduce la columna de navegación de `232px` a una barra fija de iconos de `56px` a la izquierda, sin ocultar la navegación:
+
+- **Marca y botón superiores**: en Windows, Linux y el navegador, la marca queda centrada en la franja superior de `56px` y el botón para expandir pasa al pie de la barra. La aplicación de escritorio de macOS mantiene los botones de ventana y el botón de contraer en la franja superior.
+- **Navegación y búsqueda**: la barra centra el botón de búsqueda del menú (`Cmd+K` / `Ctrl+K`; se cierra con `Escape`, con el botón de cerrar o al hacer clic fuera) sobre los iconos centrados de **Uso diario**, con descripciones emergentes y una barra izquierda que marca la página activa.
+- **Menú de ajustes avanzados**: el botón **Ajustes avanzados** contraído abre un menú flotante con **Detalles del proxy**, **Asesor** y **Toda la configuración**, que se recorre con las flechas, se abandona con `Tab` y se cierra con `Escape`.
+- **Ventanas del pie**: los botones compactos **Proxy** y **Preferencias y enlaces** (`...`) abren ventanas flotantes con el estado y los controles del proxy (incluidas las etiquetas de detención y recarga), el selector de idioma, el cambio al dashboard clásico, el selector de tema, la fila de GitHub y versión, y el indicador de actualización. Las pantallas estrechas (`760px` o menos) conservan el panel lateral deslizante para móviles.
 
 <a id="dashboard-layout"></a>
 
@@ -142,8 +151,8 @@ La parte superior de cada página, salvo Inicio, muestra en una línea el uso de
 | **Codex autostart** | Permitir que se ejecute una shim de lanzador Codex ya instalada `ocx ensure`. Este conmutador no instala un servicio de shim o de fondo. |
 | **Telemetría** | En **Detalles del proxy** (`#proxy-telemetry`), activa o desactiva compartir estadísticas anónimas y consulta la vista previa JSON. El aviso inicial solo guarda al pulsar **Continuar** (`PUT /api/telemetry`); cerrarlo no registra nada. Consulta [Telemetría y privacidad](/es/guides/telemetry/). |
 | **Proveedores** | Añade, edita, habilita, deshabilita y elimina proveedores; solo los habilitados pueden ser predeterminados. Gestiona grupos de cuentas OAuth y de claves API cuando se admiten. Si eliminas el proveedor predeterminado, se selecciona el primer proveedor habilitado restante; si no hay ninguno, se rechaza la eliminación y se conserva el actual. Los ajustes del proveedor permiten desactivar el descubrimiento en vivo cuando su catálogo `/models` no existe, tarda demasiado o es demasiado grande. En Claude (Anthropic) OAuth, cada cuenta conectada muestra sus propias barras de cuota de cinco horas y semanal: el uso corresponde a cada credencial. Si falla una consulta, se conservan las últimas barras válidas y se marcan como no disponibles hasta que una actualización tenga éxito. La actualización de cuotas omite las cuentas OAuth en pausa y las claves API deshabilitadas; las filas omitidas sin una lectura en caché siguen sin estar disponibles, pero no afectan al resultado de la actualización. La actualización informa de un fallo si una cuenta OAuth sin pausar o una clave API habilitada que admita consultas de cuota tiene una lectura no disponible. Cuando no hay un proveedor seleccionado, la vista general ofrece **Actualizar todas las cuotas**, que fuerza una nueva consulta del servidor para cada proveedor configurado. Si falla la consulta a un proveedor, se conserva su última fila válida. El estado informa de que la comprobación terminó, sin afirmar que todos los valores sean nuevos; la antigüedad de cada fila indica la vigencia de sus datos. |
-| **Añadir proveedor** | Una búsqueda por encima de las pestañas llega a los cuatro a la vez — Cuentas, Gratis, Local, Pagado. Mientras una consulta está en vivo, los resultados se agrupan por pestaña con un recuento de cada uno, y la pestaña seleccionada se mantiene en lugar de saltar. Presione ArrowDown en el cuadro de búsqueda para enfocar la primera acción de resultado disponible, omitiendo los botones desactivados; si no hay ninguna acción disponible, el enfoque permanece en el cuadro de búsqueda. Los tiempos de ejecución locales (Ollama, vLLM, LM Studio, LitelLM) tienen su propia pestaña, y una larga nota del proveedor se fija a dos líneas con el texto completo a un clic de distancia. Claude Code CLI (suscripción) se encuentra bajo Pagado con una suscripción CLI insignia, y al seleccionarlo advierte que se factura la suscripción iniciada a través de Claude `claude -p` y nunca usa una clave API (usar `anthropic-apikey` ej., para facturación de claves). |
-| **Codex Autonomía** | Agregue cuentas de grupo ChatGPT/Codex, seleccione la cuenta de la siguiente sesión, actualice las cuotas de 5h / semanal / 30d, habilite o deshabilite el cambio automático de cuota, establezca su umbral 1–100% y configure la conmutación por error de transitorios. |
+| **Añadir proveedor** | La búsqueda abarca las cuatro pestañas: Cuentas, Gratis, Local y De pago. Los resultados se agrupan por pestaña con su recuento, y la pestaña seleccionada se mantiene. Presiona ArrowDown en el cuadro de búsqueda para enfocar la primera acción disponible de los resultados. Se omiten los botones desactivados. Si no hay acciones disponibles, el foco permanece en el cuadro. Las herramientas que se ejecutan localmente (Ollama, vLLM, LM Studio, oMLX, Rapid-MLX y LiteLLM) tienen su propia pestaña. Las notas largas se muestran en dos líneas y se pueden ampliar con un clic. Claude Code CLI (suscripción) aparece en De pago con la indicación de suscripción de CLI. Al seleccionarlo, el panel aclara que `claude -p` usa la suscripción de Claude con la que iniciaste sesión. Para facturar por clave API, usa `anthropic-apikey`. |
+| **Autenticación de Codex** | Añade cuentas al grupo de ChatGPT/Codex, elige la cuenta de la próxima sesión y actualiza las cuotas de 5 horas, 1 semana y 30 días. Puedes activar o desactivar el cambio de cuenta por cuota, elegir un umbral de entre 1 y 100 % y configurar el cambio de cuenta ante fallos transitorios. |
 | **Subagentes** | Define las primeras cinco prioridades de `spawn_agent` mediante `subagentModels`, con modelos nativos sin prefijo o modelos enrutados con espacio de nombres. No es una lista de permitidos: las posiciones libres pueden completarse con filas visibles del catálogo. El panel **Límites del flujo de trabajo para subagentes** controla los turnos simultáneos, las solicitudes al modelo y los subagentes distintos permitidos por tarea en cada ventana de 10 minutos. Consulta [Límites del flujo de trabajo](/es/reference/configuration/server/#workflow-limits). |
 | **Modelos** | Alternar GPT nativo y modelos enrutados, establecer listas de proveedores y límites de contexto, elegir v1/base/v2 y configurar el límite de hilos v2. La página distingue un catálogo guardado en el concentrador, un catálogo obtenido por este cliente y la activación en un cliente en ejecución. Una marca de tiempo fetch no prueba que incluya la última función de guardado del concentrador, y la activación en entorno de ejecución se muestra como no verificada. Los proveedores configurados permanecen visibles como grupos de modelo cero cuando la detección está desactivada o no devuelve filas. |
 | **Registros** | Actualizar automáticamente las solicitudes recientes con tokens, el esfuerzo solicitado y (cuando esté disponible) el esfuerzo de salida efectivo, el modelo resuelto, el proveedor, el estado, la identificación de la solicitud, la duración y los detalles del error. La vista de detalle incluye el campo exacto del cable de razonamiento cuando el adaptador emite uno. Filtrar por ID de conversación/sesión opaca (cuando el cliente envía uno) a tokens total y costo de lista-precio estimado para el anillo de registros cargado actualmente. |
@@ -159,15 +168,45 @@ Si no se pueden incluir algunos registros de uso, las vistas de Uso, Dashboard, 
 
 La selección de cuenta se comparte con el enrutamiento de solicitudes. Elegir manualmente una cuenta OAuth se aplica a la siguiente solicitud, incluso si hay un grupo habilitado. Una cuenta válida no se sustituye solo porque otra cuenta OAuth genérica tenga más cuota disponible. Si la cuenta devuelve 429, la conmutación automática todavía puede seleccionar otra cuenta utilizable aunque el grupo esté desactivado. Una selección automática confirmada se refleja de inmediato en el dashboard, sin esperar al temporizador de actualización de cuotas. Las solicitudes ya enviadas al proveedor conservan sus credenciales originales.
 
+<a id="inspecting-sessions-and-subagents"></a>
+
+### Inspeccionar sesiones y subagentes
+
+Abre **Uso y registros → Sesiones** para inspeccionar prompts, respuestas, llamadas a herramientas y estimaciones de caché. La captura empieza desactivada. Actívala antes de enviar las solicitudes que quieras comparar. Un enlace desde Registros puede abrir una sesión capturada, pero no puede recuperar una solicitud hecha antes de que empezara la captura.
+
+La lista de sesiones agrupa los subagentes capturados bajo su sesión principal. En la línea temporal de solicitudes, despliega **Subagentes** para abrir un hijo o usa **Sesión principal** para volver. Cada agente tiene su propia línea temporal y su recuento de tokens. Un hijo sigue accesible cuando su sesión principal ya no está en el historial conservado.
+
+Una solicitud puede enviar solo los mensajes más recientes. El inspector sigue un ID de respuesta o de mensaje registrado y puede deducir un vínculo a partir de un resultado de herramienta inequívoco. Marca el historial incierto o parcial. En [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create), revisa la solicitud actual para ver las instrucciones y las herramientas. Los [hilos de Messages](https://platform.claude.com/docs/en/build-with-claude/message-threads) conservan el prompt de sistema inicial y las herramientas. La vista reconstruida es una estimación basada en lo que observó el proxy. La vista de JSON sin procesar, cuando está disponible, muestra la solicitud capturada antes de la reconstrucción, sujeta a la redacción y a los límites de tamaño. Un cambio en el prefijo por sí solo no demuestra que un proveedor haya fallado en su caché.
+
+El material capturado puede incluir mensajes privados y resultados de herramientas. La redacción solo cubre patrones conocidos. La persistencia en disco guarda archivos comprimidos y sin cifrar en `OPENCODEX_HOME/session-inspector/sessions`. Desactivar la captura detiene las nuevas grabaciones. Si la solicitud más reciente y su respuesta superan el límite de disco incluso comprimidas, se conservan solo en memoria.
+
+Elimina una sesión para borrar su captura. **Borrar todo** también elimina las capturas guardadas que el panel no pudo cargar. Conserva la configuración y los archivos cuyos nombres no siguen el formato de las capturas, como `session.backup.json.gz`. Un archivo llamado `backup.json.gz` sí se considera una captura. Si no se puede eliminar un archivo, el panel continúa con los demás e informa del error. Las capturas en memoria se borran aunque no se pueda acceder a la carpeta. El aviso de error sigue visible al actualizar la vista. Cuando vuelvas a tener acceso al almacenamiento, vuelve a pulsar **Borrar todo**.
+Hazlo antes de reiniciar el proxy, ya que al arrancar puede volver a cargar los archivos que queden en el disco.
+
+En Linux, el borrado requiere acceso de lectura al directorio abierto a través de `/proc/self/fd`. Si no está disponible, restablece el acceso o usa un entorno compatible con la misma carpeta de datos antes de volver a intentarlo. El proxy no borra archivos mediante rutas sin verificar.
+
+En Windows ARM64, el proxy nativo vacía la memoria pero no puede eliminar las capturas guardadas. Detén el proxy antes de revisar `session-inspector/sessions` en la carpeta de datos de OpenCodex. La versión x64 para Windows puede borrar los archivos de captura normales. Cuando los atributos nativos están disponibles, el panel excluye los puntos de reanálisis de la carga, del cálculo de espacio y del borrado. ARM64 puede mostrar algunos como capturas normales. Antes de reiniciar ARM64, comprueba si quedan capturas en la carpeta aunque el borrado en x64 haya terminado correctamente. No modifiques los destinos de las redirecciones.
+
+En los proxies antiguos, **Borrar todo** solo elimina las sesiones cargadas y requiere al menos una sesión cargada.
+
+
 <a id="filtering-request-logs"></a>
 
 ### Filtrar registros de solicitudes
+
+En las solicitudes de Codex, la columna de razonamiento etiqueta el esfuerzo inicial `disabled` del cliente como **Persistente**. Pasa el cursor sobre la etiqueta para ver el valor registrado. Un cambio posterior aparece como un paso aparte, por ejemplo **Persistente → high**. Esto identifica el modo solicitado y no confirma cómo ejecutó la solicitud el proveedor. Un valor de salida `disabled` por sí solo también puede proceder de un mapeo del proveedor.
+
+En **Registros**, abre una solicitud de inicio de sesión de Codex y comprueba **Información básica → Solicitud de Daybreak Blue** y el modelo que respondió. La preferencia guardada en el chat no demuestra que el cliente haya solicitado Blue en este turno. La fila distingue si faltó la selección de Blue, se solicitó el programa estándar, no hubo una cuenta con permiso confirmado, el envío se detuvo o se perdió la selección antes del envío. Tras enviar Blue, la respuesta puede confirmarlo, indicar el programa estándar, omitir la confirmación o incluir valores contradictorios. Un estado HTTP 200 o un registro anterior sin este campo no permiten confirmar el uso de Blue.
+
+Usa el alias de Daybreak o indica `access_programs.cyber=daybreak_blue` con un modelo compatible. Para un modelo concreto, el grupo aplica sus preferencias entre las cuentas con permiso confirmado para ese modelo, también en los reintentos. Las rutas directas y las cuentas fijadas conservan sus restricciones.
+
+Si una solicitud local de Codex omite el programa, OpenCodex consulta el ajuste de Daybreak del hilo actual, incluso en turnos automáticos y en la compactación nativa. Deben coincidir el identificador del hilo sin archivar, el proveedor de OpenAI y el modelo. Desactivar Daybreak surte efecto en la siguiente solicitud. Las selecciones explícitas de Estándar, Blue o Red tienen prioridad. Un hilo hijo no hereda el ajuste del padre. Si el hilo no se puede verificar, se conserva la solicitud original. La consulta no se aplica a claves de API, redirecciones por políticas ni otros proveedores.
 
 Los detalles de una solicitud priorizan una causa reconocida de fallo del proveedor sobre un mensaje genérico de error del proxy. Siempre muestran los envíos físicos cuando su recuento es válido; si falta o no es válido, indican **No disponible**, no cero. **Reintentos** cuenta los envíos posteriores al primero solo cuando hay un único intento registrado de forma completa y coherente. Si hay varios intentos, resultados pendientes, inconsistencias o una normalización con pérdida de información, el recuento se omite. Una causa persistida desconocida utiliza el encabezado correspondiente al estado HTTP, sin mostrar atribuciones en bruto.
 
 **Motivo del proveedor** muestra una condición clasificada, como límite de tasa, cuota o créditos agotados, exceso de contexto, ubicación no admitida, verificación de cuenta requerida o modelo no disponible. **Detalle del fallo** muestra texto redactado por el proxy, como un timeout de inactividad o un límite de bytes; las filas nuevas no guardan el mensaje de error original del proveedor. Los archivos `usage.jsonl` antiguos aún pueden contenerlo, pero el dashboard lo descarta al leerlos.
 
-Cuando el proxy rechaza repetir una solicitud, conserva HTTP 429 y el código `upstream_reset_replay_refused`. Sin embargo, la causa del fallo de la solicitud y del intento es `transport-ambiguous`, con permiso de reenvío `refused-ambiguous`: el proveedor puede haber procesado ya el turno. Un 429 auténtico del proveedor sigue clasificado como `rate-limit`, con permiso de reenvío `permitted`.
+Para `upstream_reset_replay_refused`, tanto el HTTP 429 predeterminado como el HTTP 502 opcional conservan la causa del fallo de la solicitud y del intento `transport-ambiguous`, con permiso de reenvío `refused-ambiguous`: el proveedor puede haber procesado ya el turno. Un 429 auténtico del proveedor sigue clasificado como `rate-limit`, con permiso de reenvío `permitted`.
 
 Si Codex cambia de cuenta después de un HTTP 402, los detalles de recuperación del intento muestran **Cuota de cuenta agotada (402)**. También se contabiliza como una recuperación de cuota en las métricas exportadas.
 
@@ -183,17 +222,18 @@ Si el proxy observó ambos extremos, divide los tokens de salida entre la duraci
 
 Los filtros activos muestran el recuento correspondiente del total cargado. Restablecer filtros restaura todo filas y devuelve el foco del teclado al control de toda la superficie; “Sin solicitudes coincidentes” difiere de un anillo de registro vacío. Utilice las teclas de flecha o Home/End en el selector de superficie. Estos controles no consultan registros históricos más allá del anillo cargado.
 
-El selector de idioma incluye **Portugués** (Portugués brasileño, `pt-BR`) Los idiomas del navegador portugués lo seleccionan automáticamente a menos que ya se guarde una preferencia de idioma compatible.
+El selector de idioma incluye **Português** (portugués brasileño, `pt-BR`). El navegador lo selecciona automáticamente si está configurado en portugués y aún no guardaste otro idioma compatible.
+
+**Español** usa español neutro. Si el navegador está configurado en una variante como `es-BO`, `es-MX` o `es-ES`, el panel la detecta, salvo que ya tengas un idioma compatible guardado en `ocx-lang`. El idioma del documento es `es` y las fechas de restablecimiento de cuotas usan el formato regional español.
 
 <a id="linking-to-a-section"></a>
 
 ### Vincular a una sección
 
-Hay un solo diseño, por lo que no hay ningún interruptor de diseño para configurar. Las secciones del panel son direccionable en su lugar: `#dashboard` abre Vista general, y `#dashboard/providers` y
-`#dashboard/models` Abre los otros dos. Recargar, marcar y Atrás todos mantienen la sección que estabas encendido. **Registros** Funciona de la misma manera con `#logs` y `#logs/debug`. Un viejo `#providers/workspace`
-Marcador ahora aterriza en `#providers`.
+Las secciones del panel tienen enlaces directos: `#dashboard` abre Vista general, y `#dashboard/providers` y
+`#dashboard/models` abren las otras dos secciones. Al recargar, usar un marcador o volver atrás se conserva la sección. **Registros** funciona de la misma manera con `#logs` y `#logs/debug`. Los marcadores antiguos a `#providers/workspace` ahora abren `#providers`.
 
-Valores de costos en **Registros** y **Uso** son equivalentes de lista-precio de API calculados a partir de tokens notificado. Para un intervalo de uso personalizado, el servidor debe confirmar las horas de inicio y fin solicitadas. Si un proxy de ejecución anterior no admite esos límites, el panel de control y CLI rechazan su informe; Actualizar y reiniciar ese proxy antes de volver a intentarlo. Restablecer un precio de modelo manual afecta solo a modelo, conservando otras tasas ahorradas independientemente. Los **Uso** Las tablas de resumen y Modelos/Proveedores muestran el rendimiento de salida de extremo a extremo del historial de uso para el rango y los filtros seleccionados: salida sumada tokens dividida por segundos de reloj de pared sumados, no un promedio de tasas individuales. El recuento de muestras se mide por intentos (o solicitudes de filas heredadas sin intentos); se excluyen las muestras que carecen de salida finita positiva tokens o duración. Un guión significa que no hay muestra calificada o el servidor devolvió una tasa inutilizable. Esto incluye la espera de predecodificación y no es una velocidad de decodificación estimada.
+Valores de costos en **Registros** y **Uso** son equivalentes de lista-precio de API calculados a partir de tokens notificado. Una solicitud OpenAI Ultrafast usa el múltiplo Ultrafast publicado de la tarifa Standard para su modelo y la fecha de la solicitud, en lugar del recargo Priority. Un nivel autoritativo en la respuesta del proveedor decide el precio, así que una respuesta autoritativa Standard conserva el precio Standard, igual que un rechazo explícito de Ultrafast. Solo cuando la respuesta no informa un nivel autoritativo ni lo rechaza, el precio sigue el nivel Ultrafast que envió el proxy y **Registros** marca ese valor como estimado. Un nivel solo solicitado conserva el precio Standard. Para un intervalo de uso personalizado, el servidor debe confirmar las horas de inicio y fin solicitadas. Si un proxy de ejecución anterior no admite esos límites, el panel de control y CLI rechazan su informe; Actualizar y reiniciar ese proxy antes de volver a intentarlo. Restablecer un precio de modelo manual afecta solo a modelo, conservando otras tasas ahorradas independientemente. Los **Uso** Las tablas de resumen y Modelos/Proveedores muestran el rendimiento de salida de extremo a extremo del historial de uso para el rango y los filtros seleccionados: salida sumada tokens dividida por segundos de reloj de pared sumados, no un promedio de tasas individuales. El recuento de muestras se mide por intentos (o solicitudes de filas heredadas sin intentos); se excluyen las muestras que carecen de salida finita positiva tokens o duración. Un guión significa que no hay muestra calificada o el servidor devolvió una tasa inutilizable. Esto incluye la espera de predecodificación y no es una velocidad de decodificación estimada.
 
 En **Registros**, si un Combo combina cargos por créditos y por tokens, `≥` indica que al menos un intento valorado por tokens tiene un límite inferior conocido. Cada uno de los demás intentos valorados por tokens debe tener un límite inferior conocido o un importe calculado sin estimaciones y con datos de caché observados.
 
@@ -215,16 +255,23 @@ Los **Modelos** Los switches muestran la visibilidad final de Codex: un modelo e
 
 Los interruptores responden de inmediato y puedes seguir cambiando modelos mientras los cambios se guardan en segundo plano, en el orden en que haces clic. La confirmación aparece cuando la cola termina y la lista se actualiza con el estado del servidor. Si un guardado falla, se muestra un error y se restaura el estado del servidor cuando puede leerse. Espera esa confirmación antes de salir de **Modelos** o cambiar de servidor: los cambios que sigan en cola y aún no se hayan enviado se descartan al salir.
 
+La pestaña **Todos** (`#models/overall`) muestra en una sola lista todos los modelos de todos los proveedores, en el mismo orden que el catálogo, con un cuadro de búsqueda, un filtro **Todos** / **Activados** / **Desactivados** y el mismo interruptor. Ambas pestañas leen el mismo estado y comparten una cola de guardado, así que un cambio hecho en una se ve en la otra al instante.
+
 <a id="managing-models-in-a-provider-workspace"></a>
+
+Si se conoce el precio de al menos un modelo del proveedor, **Solo gratis** muestra los modelos con tarifas completas y todas a cero. OpenCodex evalúa `pricing`, `metadata.pricing` y `cost.text` en conjunto. Una tarifa positiva, incluida la de caché, excluye el modelo. También se excluyen los modelos con precios desconocidos o incompletos. Solo en OpenCode Go basta con `cost.text`.
 
 ### Administrar modelos en un espacio de trabajo de proveedor
 
-En un proveedor **Modelos** token: **Eliminar** elimina la definición personalizada almacenada. Un subyacente El modelo nativo o el modelo descubierto en vivo pueden volver a aparecer, por lo que el recuento de modelos puede permanecer igual.
-**Ocultar** solo cambia la visibilidad del catálogo: no elimina la definición ni cambia directamente política de enrutamiento. Uso **Gestionar la visibilidad en modelos** para abrir el **Modelos** página y restaurar visibilidad, incluso cuando la pestaña del proveedor no tiene filas.
+La pestaña **Modelos** de un proveedor muestra todos sus modelos, también los desactivados, cada uno con el mismo interruptor que la página **Modelos**; ambas páginas leen y escriben el mismo estado. Un interruptor guarda al instante. Hasta que terminan ese guardado y la recarga posterior, los demás interruptores, **Añadir** y **Eliminar** esperan, de modo que solo hay un cambio en curso; elegir otro proveedor no lo cancela, pero salir de la página **Proveedores** antes de que termine puede cancelar la solicitud; la siguiente carga muestra si se guardó. Desactivar un modelo solo cambia la visibilidad del catálogo: no elimina la definición ni cambia la política de enrutamiento directo. **Gestionar la visibilidad en modelos** abre la página **Modelos**.
 
-**Añadir** guarda una definición personalizada; no borra una regla de selección de proveedores o ocultación existente. Por lo tanto, un modelo guardado puede permanecer oculto. Si el modelo ya se conoce, gestionar su visibilidad en **Modelos**. Todavía se guarda un guardado confirmado con una actualización de catálogo fallida: siga la actualización mensaje en lugar de añadirlo de nuevo. Si el cambio no se puede confirmar, actualice el estado del modelo antes de volver a intentarlo.
+**Eliminar** borra la definición personalizada almacenada. El modelo nativo o descubierto en vivo que había debajo puede volver a aparecer, por lo que el recuento de modelos puede quedar igual.
+
+**Añadir** guarda una definición personalizada; no anula una desactivación ni una regla de selección del proveedor que ya existan. Por lo tanto, un modelo guardado puede seguir desactivado; actívalo con su interruptor. Todavía se guarda un guardado confirmado con una actualización de catálogo fallida: siga la actualización mensaje en lugar de añadirlo de nuevo. Si el cambio no se puede confirmar, actualice el estado del modelo antes de volver a intentarlo.
 
 El recuento de modelos del proveedor es el número de entradas únicas no desactivadas en el modelo actual. inventario devuelto por el servidor, antes de buscar o mostrar truncamiento. No es el proveedor tamaño de lista de permisos, un recuento de descubrimiento en vivo o prueba de que se descubrió una entrada de origen. Selección Las insignias y la información de descubrimiento permanecen separadas de esa cuenta.
+
+Ese recuento aparece en la lista de proveedores. El encabezado de la pestaña **Modelos** del proveedor muestra en cambio cuántos modelos están activados sobre el total: el total cuenta todas las entradas listadas, también las desactivadas, y un modelo está activado con la misma regla que en la página **Modelos**: no está desactivado y es un modelo nativo, su proveedor no tiene lista de permitidos o la lista lo incluye.
 
 <a id="delegation-picker-vs-spawn-routing"></a>
 
@@ -250,7 +297,7 @@ En **Conectar → Claves API**, cada fila tiene un botón para eliminar su clave
 
 ### Actualizar Codex CLI desde el dashboard
 
-**Codex → Codex CLI** comprueba y actualiza la CLI usada por OpenCodex, por separado de OpenCodex; nunca modifica Codex Desktop. **Buscar actualización** es de solo lectura: muestra instalador, propiedad, versión instalada y disponible, sesiones activas y causa de rechazo. Solo permite un plan aplicable y exige confirmar que cambia únicamente esa instalación. Aplica exactamente el plan mostrado y sigue su trabajo hasta actualizado, sin cambios, rechazado o incierto. Un resultado incierto nunca se reintenta ni revierte: inspecciona la instalación. Consultar de nuevo descarta plan y confirmación anteriores. Un dashboard conectado a Remote Hub informa que debe ejecutarse en el equipo propietario.
+**Codex → Codex CLI** comprueba y actualiza la CLI usada por OpenCodex, por separado de OpenCodex; nunca modifica Codex Desktop. **Buscar actualización** es de solo lectura: muestra instalador, propiedad, versión instalada y disponible, sesiones activas y causa de rechazo. Solo permite un plan aplicable y exige confirmar que cambia únicamente esa instalación. Aplica exactamente el plan mostrado y sigue su trabajo hasta actualizado, sin cambios, rechazado o incierto. Un resultado incierto nunca se reintenta ni revierte, y puede quedar en ejecución un proceso de esa actualización. Cuando haya terminado, ejecuta el `codex` actualizado con `--version` para ver la versión instalada. Si después se rechaza otra actualización o un ajuste de Codex porque una actualización dejó restos, `ocx doctor` los indica, dice si puede seguir en ejecución algún proceso y da los pasos para eliminarlos. Consultar de nuevo descarta plan y confirmación anteriores. Un dashboard conectado a Remote Hub informa que debe ejecutarse en el equipo propietario.
 
 Aplicar exige una sesión vigente emparejada explícitamente en una entrada loopback de confianza, Origin y CSRF coincidentes y `confirmed: true`. Inicio local automático, sesión recordada, token de administración o Tailscale solos no autorizan. Si falta esa autoridad, muestra el formulario local de emparejamiento y el comando `ocx system codex-cli-update apply`. Usa el origen literal `http://127.0.0.1:<port>` o `http://[::1]:<port>` configurado y `ocx gui pair --origin "<browser-origin>"`; `localhost`, un bind comodín o un rol de cliente no emiten esa autoridad. Emparejar no actualiza nada por sí solo.
 
@@ -291,7 +338,7 @@ El grupo de cuentas es una función técnica de administración de cuentas, enru
 - Si WHAM proporciona `limit_window_seconds`, Codex Auth clasifica como 30d una ventana principal de al menos 28 días, en lugar de suponer que es semanal. Si la respuesta no indica la duración, conserva la interpretación semanal anterior.
 - **Actualizar las cuotas** vuelve a leer el uso de la cuenta inmediatamente, por lo que el enrutamiento y las tarjetas de cuenta usan lo mismo valores.
 - Los registros de solicitudes Pool usan etiquetas opacas, como `p3fa91c`, nunca correos electrónicos de cuenta.
-- Cada cuenta también muestra su etiqueta de registro estable, el total de tokens observado en 30 días, una estimación de coste equivalente de API y la proporción de intentos con uso medido. Los precios personalizados de `modelCosts` tienen prioridad sobre el catálogo verificado y los precios de respaldo; el uso histórico se vuelve a valorar con los precios activos al consultarlo. Es una estimación para conciliación, no una factura de ChatGPT Plus o Pro. Los registros históricos de `openai` anteriores a la atribución explícita siguen siendo ambiguos y no se asignan a la cuenta principal actual.
+- Cada cuenta también muestra su etiqueta de registro estable, el total de tokens observado en 30 días, una estimación de coste equivalente de API y la proporción de intentos con uso medido. Los precios personalizados de `modelCosts` tienen prioridad sobre el catálogo verificado y los precios de respaldo; el uso histórico se vuelve a valorar con los precios activos al consultarlo. Es una estimación para conciliación, no una factura de ChatGPT Plus o Pro. Un modelo sin precio incluido se valora con la lista pública de models.dev u OpenRouter cuando esa lista tiene un precio coincidente, y se marca como estimación de lista en línea; si no, su precio sigue siendo desconocido. Un precio manual siempre gana. Los registros históricos de `openai` anteriores a la atribución explícita siguen siendo ambiguos y no se asignan a la cuenta principal actual.
 - **Apuntar a una cuenta específica de Codex desde el selector de modelos** Es una opción explícita. Cuando está habilitado, Las filas del selector GPT ordinarias se reemplazan por una entrada por selector de cuenta pública. La elección de uno bloquea esa conversación a la cuenta asignada: no rota, retrocede o cambiar la cuenta Pool activa. El inicio de sesión de la aplicación Codex incorporado tiene su propio selector; mapas generados normalmente utilizan `main`con un sufijo de colisión segura como `main-2` cuando sea necesario. Cuentas añadidas reciba etiquetas estables y seguras para la privacidad, y se conservan las etiquetas selectoras personalizadas existentes. Las conversaciones existentes y las selecciones de modelo guardadas continúan el enrutamiento. Desactivar la configuración Oculta las entradas generadas del selector sin eliminar cuentas, selectores ni rutas exactas. Llanura GPT Los ID de modelo continúan usando el comportamiento configurado Pool o Direct.
 - Los cambios de agregar, quitar y seleccionar cuentas se guardan antes de actualizar el catálogo de modelos. Si esa actualización limitada no puede terminar, el panel de control muestra un aviso ámbar de éxito con recuperación; ejecutar `ocx sync` para reintentar. El cambio de cuenta o configuración en sí permanece guardado.
 
@@ -301,6 +348,8 @@ La descripción general de los proveedores resume por separado el uso del modo P
 <a id="starring-is-yours-to-decide-not-an-agents"></a>
 
 ## Tú decides si dar una estrella
+
+En Linux sin escritorio ni bus de sesión, la comprobación de estrellas no inicia una sesión D-Bus nueva. Si `gh` necesita un llavero de escritorio para autenticarse, el botón puede aparecer sin sesión; utiliza un bus de sesión existente o abre el repositorio en el navegador.
 
 El botón de la barra lateral y la pregunta que `ocx start` muestra en una terminal interactiva usan **tu propia sesión de `gh`**. opencodex no guarda un token de GitHub para esta acción; solo registra tu respuesta.
 
@@ -333,14 +382,14 @@ La GUI es un cliente ligero de la API JSON de administración del proxy. Algunos
 | `GET /api/models` · `PUT /api/disabled-models` | Enumera filas de modelos nativos/enrutados y actualiza el conjunto de modelos deshabilitados compartidos. |
 | `GET /api/selected-models` · `PUT /api/model-visibility` | Lea las listas de proveedores y cambie atómicamente la visibilidad final de un modelo o grupo de proveedores. |
 | `GET /api/key-providers` · `GET /api/oauth/providers` | Lea los catálogos de proveedores API y OAuth. |
-| `GET /api/oauth/accounts?provider=...&quota=1` · `GET /api/providers/keys?name=...&quota=1` | Lea cada cuenta o cuota de clave donde sea compatible, sin cambiar la credencial activa. Añadir `refresh=1` para omitir la caché de cuota establecida; se puede compartir una lectura de la misma credencial en vuelo. Omita `quota=1` para una lista local barata con cada fila de `quotaMode`: `probe`, `passive`, o `unsupported`. Las lecturas pasivas devuelven las observaciones existentes sin una sonda de red. Ninguna lectura es lo mismo que el 0% utilizado, y las cuotas para múltiples claves no se suman. |
+| `GET /api/oauth/accounts?provider=...&quota=1` · `GET /api/providers/keys?name=...&quota=1` | Lea cada cuenta o cuota de clave donde sea compatible, sin cambiar la credencial activa. Añadir `refresh=1` para omitir la caché de cuota establecida; se puede compartir una lectura de la misma credencial en vuelo. Omita `quota=1` para una lista local barata con cada fila de `quotaMode`: `probe`, `passive`, o `unsupported`. Las lecturas pasivas devuelven las observaciones existentes sin una sonda de red. Que no haya una lectura no significa que el uso sea del 0 %. Las cuotas de varias claves no se suman. |
 | `POST /api/oauth/login` · `GET /api/oauth/status` | Inicie un flujo de proveedores OAuth y realice una encuesta para su finalización. |
-| `GET /api/codex-auth/accounts?refresh=1` | Listar cuentas principales y de grupo, forzar la actualización de cuotas e informar la cuenta principal `hasCredential` / terminal `needsReauth` Estado. |
+| `GET /api/codex-auth/accounts?refresh=1` | Enumera la cuenta principal y las del grupo, fuerza la actualización de cuotas e informa si la cuenta principal tiene credencial (`hasCredential`) o debe volver a autenticarse (`needsReauth`). |
 | `PUT /api/codex-auth/active` · `PUT /api/codex-auth/auto-switch` · `PUT /api/codex-auth/failover` | Seleccione la cuenta para la siguiente solicitud y configure el enrutamiento del grupo. |
-| `GET /api/codex-auth/active` · `PUT /api/codex-auth/accounts/priority` | Lea la cuenta efectiva (incluyendo `pinned` ¿Cuál es la cuenta `pinnedAccountId`y establecer el orden de selección de una cuenta. |
+| `GET /api/codex-auth/active` · `PUT /api/codex-auth/accounts/priority` | Consulta la cuenta efectiva, incluidos el indicador `pinned` y la cuenta identificada en `pinnedAccountId`, y establece el orden de selección de una cuenta. |
 | `POST /api/codex-auth/login` · `GET /api/codex-auth/login-status` | Agregar una cuenta de grupo a través del inicio de sesión del navegador. |
 | `GET /api/logs?tail=50&limit=20&offset=0&provider=...&status=5xx` | Lea los metadatos de las solicitudes recientes con filtros opcionales de cola, proveedor y estado exacto/clase. Con `limit`/`offset`, paging camina hacia atrás desde la fila más reciente (`offset=0` devuelve la última página). Forma de respuesta: `{ timeZone, generatedAt, total, logs }` donde `total` es el recuento de filas filtradas antes de la paginación. |
-| `GET` / `PUT /api/subagent-models` | Leer o establecer los cinco destacados `spawn_agent` Anule los modelos. |
+| `GET` / `PUT /api/subagent-models` | Consulta o configura los cinco modelos destacados que tienen prioridad para `spawn_agent`. |
 | `POST /api/stop` | Detenga el proxy/servicio, restaure el Codex nativo y salga. Rechazado con `respawnable_service` en el Backend del Programador de Tareas Windows, con `self_unload_service` cuando este proxy es en sí mismo el trabajo instalado de lanzamiento / sistema, y con `service_state_unknown` cuando no se puede leer el estado del Programador de tareas; nada cambia en ninguno de esos casos. Una sesión de dashboard también es rechazada, con `desktop_supervised`Mientras que la aplicación de escritorio OpenCodex ejecuta el proxy. |
 
 La parada vuelve a comprobar quién controla la conexión antes de restaurar la configuración. Una conexión nueva al hub conserva su enrutamiento, catálogo y configuración de Grok. Si el control aún está cambiando o no se puede confirmar, la API devuelve HTTP 409 con `sharedTeardown: "refused"` y sigue atendiendo solicitudes; deja que termine la operación de conexión y reintenta. Consulta el [flujo de parada de Remote Link](/es/guides/remote-link/).
@@ -362,7 +411,7 @@ Mientras la autenticación del navegador está pendiente, el panel de control no
 
 ### Teclado de la tabla de uso y controles táctiles
 
-Los días del mapa de calor de uso tienen un punto de entrada de pestaña. Usa Arriba/Abajo para días adyacentes e Izquierda/Derecha para semanas adyacentes. Las barras semanales exponen los detalles del mismo día en el enfoque del teclado, el puntero o el tacto. Las etiquetas de día incluyen la fecha, el recuento de solicitudes y el recuento de token; las superposiciones de información sobre herramientas permanecen dentro de la ventana.
+Los días del mapa de calor de uso tienen un punto de entrada de pestaña. Usa Arriba/Abajo para días adyacentes e Izquierda/Derecha para semanas adyacentes. Las barras semanales exponen los detalles del mismo día en el enfoque del teclado, el puntero o el tacto. Las etiquetas de día incluyen la fecha, el recuento de solicitudes y el recuento de token, y una barra activa enlaza su información sobre herramientas como descripción accesible para anunciar los recuentos de cobertura al recibir el enfoque; las superposiciones permanecen dentro de la ventana. Las filas diarias de modelos muestran **Unavailable** traducido cuando no se conoce ningún uso de tokens, un total numérico cuando se conoce cada atribución y un subtotal conocido con un marcador visible de no disponible o parcial y un recuento accesible de medidos/total cuando la cobertura no está disponible o es incompleta; un proxy más antiguo sin campos de cobertura conserva su presentación anterior.
 
 ### Claude
 
@@ -371,6 +420,8 @@ Los días del mapa de calor de uso tienen un punto de entrada de pestaña. Usa A
 **Interceptación modelo**, **Modelos disponibles**, y finalmente **Conexión Claude**. Una pegajosa barra de Guardar muestra **Sin cambios** o **Cambios no guardados**, con **Reversión** para descartar ediciones y **Guardar** Comprometer A ellos. Ambos interruptores se aplican inmediatamente; **Guardar** Nunca los cambia. Cuando se detiene la interceptación, la página muestra por qué y ofrece **Iniciar interceptación**, que lo inicia en su lugar sin reiniciar OpenCodex. Las subpestañas de Código, Configuración y Cuenta anteriores han desaparecido; todo lo que mostraba la vista Configuración de solo lectura, excepto el número de puerto de intercepción, está en esta página.
 
 **Claude Desktop** tiene su propia pestaña en Conectar, `#claude/desktop`. Incluye el selector de modo, una lista por modelo que determina qué muestra Claude Desktop (consulta [Elegir los modelos que muestra Claude Desktop](/es/guides/claude-code/#choose-which-models-claude-desktop-lists)) y las familias de modelos en **Avanzado**. Una fila indica si Desktop ejecuta el perfil; una insignia aparte muestra si los cambios del dashboard están guardados, junto a **Guardar** y **Guardar y aplicar**.
+
+En la vista general de Conectar, selecciona **Actualización necesaria** en una tarjeta de Claude Desktop habilitada para volver a aplicar sus ajustes. Si los ajustes se aplican pero OpenCodex no puede guardar el estado de la integración, la tarjeta avisa de que el estado mostrado puede estar desactualizado.
 
 Las cuentas Claude/Anthropic se administran solo en **Proveedores > Anthropic > Cuentas**: inicio de sesión y la opción del navegador, la lista de cuentas con interruptor, pausa, eliminar y volver a autenticar, el campo de código de pegado, la configuración del grupo de cuentas y la cuota. Claude ya no tiene una subpestaña Cuenta. Controles a nivel de proveedor, como el proveedor predeterminado, la eliminación y la opción habilitada permanecer en proveedores.
 
@@ -407,3 +458,41 @@ Termina un inicio de sesión o borrado OAuth antes de empezar el otro. Si no pue
 Los borradores de Ajustes y JSON se conservan en memoria por servidor: cambiarlo aparca el borrador; guardar escribe donde comenzó. Si cambió la configuración guardada, elige conservar tu borrador o cargarla. JSON combina solo tus cambios y señala conflictos; Ajustes solo escribe campos modificados. Un relay antiguo comprueba destino antes de enviar sin garantía atómica y avisa; actualiza el proxy. Cerrar o recargar pierde los borradores.
 
 - Créditos prepagados con 90% usado prevalecen en el titular si la ventana habitual no es crítica; si también lo es, se conserva esa ventana.
+
+## Elegir los proveedores de inferencia de OpenRouter
+
+OpenRouter sirve la mayoría de los modelos a través de varios proveedores de inferencia que difieren
+en precio, cuantización y tasa de aciertos de la caché de prompts. En un proveedor que apunta a
+`https://openrouter.ai/api/v1`, la pestaña **Configuración** muestra **Enrutamiento de proveedores de OpenRouter**:
+
+1. Selecciona **Añadir regla** y elige un modelo. Un modelo de la lista muestra sus proveedores al instante;
+   para un id que la lista no ofrece, pulsa Intro. La tabla procede de la lista pública de endpoints de
+   OpenRouter: proveedor, etiqueta del endpoint, precisión, precios de entrada, lectura de caché y salida
+   en USD por millón de tokens, ventana de contexto y disponibilidad reciente. Selecciona el encabezado
+   de una columna de precio para ordenar por ella; el precio más bajo de cada columna aparece en negrita.
+   En las sesiones de agentes que reenvían un prompt largo en caché, el precio de lectura de caché suele
+   decidir la factura.
+2. Selecciona una fila para añadir ese proveedor. En los dos modos con orden, el primero se prueba
+   primero; con **Solo estos**, OpenRouter elige el orden. Arrastra un proveedor
+   por su asa para cambiar el orden, o enfoca el asa y usa las flechas arriba y abajo.
+3. Elige un **Modo de enrutamiento**: probar estos primero y luego dejar que OpenRouter use otro proveedor,
+   usar solo estos proveedores en este orden, o usar solo estos proveedores en el orden que elija
+   OpenRouter.
+4. **Más opciones** contiene **Usar como predeterminada para los modelos sin regla propia**, que guarda una
+   preferencia para todo el proveedor en lugar de una por modelo, y un campo para un identificador de
+   proveedor que la tabla no muestra (un identificador simple como `deepinfra` cubre todos los
+   endpoints de DeepInfra, mientras que una etiqueta como `deepinfra/fp8` elige uno).
+5. Selecciona **Guardar regla**. El editor se cierra sobre la regla guardada. **Editar** vuelve a abrir una
+   regla en su sitio, Escape cierra el editor sin guardar, y eliminar una regla surte efecto al instante
+   con **Deshacer** disponible durante unos segundos.
+
+Cada regla se guarda por separado, sin esperar a los demás ajustes de la pestaña. OpenRouter solo
+recibe las preferencias de enrutamiento por el transporte Chat Completions, así que cuando el
+adaptador del proveedor sigue siendo `openai-responses` (filas creadas por versiones anteriores), el
+editor lo indica junto a **Guardar regla** y el guardado también cambia el adaptador a `openai-chat`. Las
+reglas se guardan como `openRouterRouting` y `modelOpenRouterRouting`; consulta
+[Enrutamiento del proveedor OpenRouter](/es/reference/configuration/providers/#enrutamiento-del-proveedor-openrouter).
+Una regla que define `order` y `only` a la vez, o que desactiva las alternativas sin un orden, no tiene
+equivalente en el panel: aparece en solo lectura con **Editar en config.json** y se puede eliminar.
+**Añadir regla** nunca sustituye una regla guardada: un modelo, o la regla predeterminada, que ya tiene
+una se edita o se elimina desde su propia fila.

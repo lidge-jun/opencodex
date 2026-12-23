@@ -102,6 +102,11 @@ export class ToolEnvelopeEchoFilter {
   /** A fenced marker whose hold overflowed was released without proof that the block closes. */
   unverifiedMarker = false;
 
+  /** A later finish() may emit text using the most recent delta's metadata. */
+  get hasPendingText(): boolean {
+    return this.pending.length > 0 || (this.held !== null && this.held.length > 0);
+  }
+
   feed(delta: string): string {
     if (this.failure) throw this.failure;
     if (this.matched) return "";

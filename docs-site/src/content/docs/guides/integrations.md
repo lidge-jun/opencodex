@@ -32,6 +32,9 @@ file, and removes it again. Each client below has its own switch:
 | Command Code | `~/.commandcode/providers.json` (on Windows with the default home: use `HOME ?? USERPROFILE` only if nonblank and Windows-absolute, otherwise `homedir()`; a separately supplied home is preserved; append `.commandcode\providers.json`) | JSON | next launch of Command Code | none — keyless loopback (`apiKey: false`); the desktop app needs its own sign-in and opencodex never writes `auth.json` |
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | JSON | immediately via file watching | none — keyless loopback |
 | T3 Code | `$T3CODE_HOME/userdata/settings.json` (default `~/.t3/userdata/settings.json`) | JSON | immediately — T3 Code watches the file | non-secret loopback marker |
+| GitHub Copilot Desktop App | `~/.copilot/data.db` | SQLite | reopen the desktop app if its picker has not refreshed | none — keyless loopback |
+
+See the [GitHub Copilot Desktop App setup guide](/guides/github-copilot-app/) for database requirements and session protection.
 
 From the CLI, `ocx integration client enable|disable --client <id>` changes this machine only, like the dashboard toggle. On a Remote Link Home that uses route intent, the change is recorded as the Home's own decision, so `ocx sync` keeps it, and linked Children keep their defaults. To change what Children inherit, use `ocx route to <client> on|off`. On a Remote Link Child a plain toggle is refused and prints the Home command for that device; use `ocx route to <client> off --local` there to opt that Child out. See [Remote Link](/guides/remote-link/#route-clients-per-device).
 
@@ -394,10 +397,10 @@ normalized. The exception is something JSON cannot rewrite exactly — a non-fin
 number like `1e999`, a number a rewrite would round (a very large integer, or one
 so small it collapses to zero), `-0`, the same key written twice in one object, or nesting deeper
 than 1000 levels — which locks the switch instead, so nothing is silently changed or dropped.
-**OMP, DSH and Hermes** are unaffected by sibling edits too, for a different reason: their writers
+**OMP, DSH, Hermes and Kimi Code** are unaffected by sibling edits too, for a different reason: their writers
 patch only their own managed provider ranges byte-wise, so the rest of the
 file is never rewritten. For the remaining formats that can carry comments
-(OpenClaw, Kimi Code, gjc, MiniMax Code, Raycast — JSON5 and TOML
+(OpenClaw, gjc, MiniMax Code, Raycast — JSON5
 written as whole documents, or generic YAML without source preservation), or
 whenever our own entries were edited, the switch locks and disable refuses rather
 than guessing which edits were yours.
@@ -436,6 +439,13 @@ can adopt it when all other managed settings still match the ownership record. T
 exception to the conflict rule above: other edits, a different header name, or a block without a
 matching ownership record still require conflict resolution. Unrelated YAML settings and comments
 remain untouched, and the existing snapshot and Restore workflow applies to the upgrade.
+
+## Hermes usage attribution
+
+The exported Hermes provider sends `extra_headers.originator: hermes` to OpenCodex.
+For an existing managed default profile, review and apply the update in **Connect → Hermes**.
+For a named profile, apply it on that profile's page. OpenCodex shows recognized requests
+as **Hermes Agent** in the Usage app filter, the Apps breakdown, and request logs.
 
 ## Hermes profiles
 
@@ -507,14 +517,25 @@ Back up the client configuration yourself, then remove unneeded entries or reduc
 exported model list before retrying. **Replace** does not bypass the limit. If the
 configuration must stay larger, manage it manually instead of using the Connect switch.
 
+For GitHub Copilot Desktop App, the 4 MiB limit applies to the serialized managed provider
+and model rows, not to the size of `data.db`. Do not reduce the database to meet this limit.
+
 **Formatting is generally not preserved.** Applying parses a config and writes it back
-out, so JSON, JSON5 and TOML may be reformatted and comments in JSON5 or TOML are lost.
-OMP, DSH and Hermes are the exceptions: OMP and Hermes patch only `providers.opencodex`.
+out, so JSON and JSON5 may be reformatted and comments in JSON5 are lost.
+OMP, DSH, Hermes and Kimi Code are the exceptions: OMP and Hermes patch only `providers.opencodex`.
 DSH patches only `[id=llm-pi-ai].config.providers.opencodex` in the Desktop profile patch,
 or `llm-pi-ai.providers.opencodex` in `settings.yaml` when there is no Desktop profile.
 Their YAML writers preserve unrelated provider comments and formatting byte-for-byte. If that exact
-source range cannot be identified safely, the operation refuses instead. For other clients, use
-Restore when you need the previous file bytes: the snapshot is a verbatim copy.
+source range cannot be identified safely, the operation refuses instead. Kimi Code's writer replaces
+only its own `[providers.opencodex]` and `[models."opencodex/…"]` tables in `config.toml`, keeping
+comments and `[[hooks]]` tables, and refuses when those tables are written another way. For other clients, use
+Restore when you need the previous file bytes: the snapshot is a verbatim copy, except for
+GitHub Copilot Desktop App. Its Undo restores only the managed provider and model rows;
+make a separate SQLite backup if you need full database recovery.
+
+If Refresh or Disable would remove a comment in a managed Kimi table, the file stays unchanged.
+This includes comments after a multiline string's closing quotes. Move the note outside the
+managed table before trying again.
 
 **If a value cannot be rewritten faithfully, the switch refuses instead.** The round
 trip covers the value kinds these formats use in practice, and where it does not —
@@ -897,39 +918,11 @@ supported by this generated integration; it requires unauthenticated loopback ac
 
 ## GitHub Copilot App
 
-The GitHub Copilot desktop app can use opencodex as an OpenAI-compatible model provider. This is a
-manual client setup with no switch on **Connect**, and it is separate from the upstream
-`github-copilot` provider, which uses a Copilot subscription as a backend for opencodex.
-
-1. Start opencodex and confirm it answers:
-
-   ```bash
-   curl http://127.0.0.1:10100/healthz
-   curl http://127.0.0.1:10100/v1/models
-   ```
-
-2. In the Copilot app, open **Settings → Model providers → Add provider** and enter:
-
-   | Field | Value |
-   |---|---|
-   | Name | any label, for example `OpenCodex` |
-   | Base URL | `http://127.0.0.1:10100/v1` (adjust the port to your bind) |
-   | API key | leave blank on loopback |
-
-3. Sync models from the endpoint, or add one by its `provider/model` id, and select it.
-
-The app uses `GET /v1/models` for discovery and `POST /v1/chat/completions` for turns. Those turns
-go through opencodex's normal model routing, so provider credentials, OAuth accounts and combos apply
-as they do for any other client. The accepted request fields are listed in the
-[proxy formats reference](/reference/proxy-formats/).
-
-If the app reports no models, check that the base URL ends in `/v1` rather than
-`/v1/chat/completions` and that `/v1/models` returns a non-empty `data` array. When opencodex
-listens on a non-loopback address, put a data-admission key (the token described under
-[remote access](/reference/configuration/server/#remote-access), or a dashboard-generated `ocx_…`
-key) in the app's API key field. The app sends it as `Authorization: Bearer`, which
-`/v1/chat/completions` accepts as proxy admission and never forwards upstream; see the
-[authentication matrix](/reference/proxy-formats/#authentication-matrix).
+Use the dashboard toggle or `ocx integration client enable --client github-copilot-app` to
+configure the desktop app to use OpenCodex's local Responses endpoint. See the
+[GitHub Copilot Desktop App guide](/guides/github-copilot-app/) for setup, catalog refresh,
+and how the integration protects session associations. This is separate from the upstream
+`github-copilot` provider, which uses a Copilot subscription as a backend for OpenCodex.
 
 ## omo (Codex / LazyCodex) role models
 
@@ -1236,13 +1229,25 @@ Google's Antigravity desktop app (2.15 and newer) and the `agy` CLI (1.2.15 and 
 OpenCodex's gateway. Connect from the dashboard, or from a terminal:
 
 ```bash
-ocx connect antigravity --model <id>   # desktop app: ~/.antigravity/settings.json
+ocx connect antigravity --model <id>   # configure both desktop app settings files
 ocx connect agy                        # agy CLI: a marked shell function in your profiles
 ocx connect antigravity status         # or: ocx connect agy status
 ocx disconnect antigravity             # or: ocx disconnect agy
 ```
 
 Use `--model` only with `ocx connect antigravity` to set the desktop app's default model.
+
+Antigravity 2.15–2.29 reads only `~/.antigravity/settings.json`. Version 2.30 and newer reads only
+`~/.gemini/config/config.json`. App upgrades leave the gateway configuration at its existing path.
+OpenCodex writes both files for fresh installs, upgrades and downgrades without detecting the app
+version. It checks both files before writing either one.
+
+Status lists `~/.gemini/config/config.json` first and `~/.antigravity/settings.json` second.
+It reports `connected` only when both match the OpenCodex gateway. Incomplete wiring is `drifted`.
+
+OpenCodex accepts older single-file Antigravity restore records. Reconnect preserves the original
+legacy restore data and adds a record for the modern file. Disconnect checks and restores only recorded files,
+restoring each independently. Partial write or restore failures keep the recovery data needed for a retry.
 
 Connect records what it replaced. Disconnect puts the original bytes back when the file is unchanged, and
 otherwise reverts only OpenCodex's own entries and keeps your other edits. Antigravity can restore
@@ -1252,8 +1257,10 @@ retry. If OpenCodex reports `agy-profile-restore-required`, open the shell profi
 Restore the complete `agy` block from a copy, including both marker lines and the function between
 them, then retry disconnect or uninstall. OpenCodex removes the whole block and keeps edits outside
 it. You can also restore the saved original profile, which replaces any later edits. An `agy` profile symlink must resolve
-to another supported profile for the same shell family under your home. Antigravity settings must resolve
-to the exact `~/.antigravity/settings.json` path. Restart Antigravity, or open a new terminal for `agy`,
+to another supported profile for the same shell family under your home. Each Antigravity settings file
+must resolve to its own exact path under your canonical home. The parent directories must resolve to
+`.gemini/config` for the modern file and `.antigravity` for the legacy file.
+Restart Antigravity, or open a new terminal for `agy`,
 to apply a change. During disconnect, `agy` skips profiles without a restore record if they cannot be
 resolved or read. `ocx uninstall` disconnects clients with saved restore records
 before removing configuration. If a client cannot be restored, uninstall stops and keeps its record.
@@ -1265,7 +1272,8 @@ status warns about organization settings and environment overrides it can see. I
 OpenCodex process environment. An override set only in the Antigravity process will not appear.
 On Windows `agy` is untested because Google lists it for macOS and Linux only.
 
-To preserve Gemini JSON, sign in with `ocx login google-antigravity` and set
-`protocols.rollout.geminiNativeAntigravity` to `true` in OpenCodex's JSON config. This opt-in
+To preserve Gemini JSON, sign in with `ocx login google-antigravity` and turn on **Native Gemini
+passthrough** in the Google Antigravity **Accounts** tab. The JSON setting is
+`protocols.rollout.geminiNativeAntigravity`. This opt-in
 applies to `/v1beta` Gemini generation routed to the canonical `google-antigravity` OAuth
 provider. Other routes use the Chat bridge. See [Native Gemini with Antigravity](/reference/proxy-formats/#native-gemini-with-antigravity).

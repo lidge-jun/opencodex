@@ -9,6 +9,7 @@ import {
 import { abortRestoreTrashJobAsync } from "../storage/restore-job";
 import { stopStorageCleanupScheduler } from "../storage/policy-scheduler";
 import { runDrainStartHooks, runOptionalShutdownHooks } from "../lib/optional-shutdown-hooks";
+import { OPTIONAL_SHUTDOWN_GRACE_MS } from "../lib/shutdown-budget";
 import { stopStateStoreSweeper } from "../lib/state-store-sweeper";
 import {
   cancelQueuedStorageWorkerSpawns,
@@ -41,6 +42,10 @@ export interface ActiveTurnLease extends AdmissionLease {
   unbindAbortController(ac: AbortController): void;
   beginCodexAccountSelection(): CodexAccountSelectionAdmission;
   isTransferred(): boolean;
+}
+interface AdmittedTurnLease extends ActiveTurnLease {
+  /** Return turn and lane capacity while keeping a separately bounded delivery in the shutdown drain. */
+  releaseCapacity(): void;
 }
 const activeTurns = new Map<AbortController, ActiveTurnLease>();
 const admittedTurns = new Set<ActiveTurnLease>();
@@ -173,7 +178,7 @@ export function resetLifecycleDrainStateForTests(): void {
   serverStartupReleaseFlights = new WeakMap<ReturnType<typeof Bun.serve>, Promise<void>>();
   releaseServerStartupLifecycleImpl = releaseNativeMainStartupLifecycle;
 }
-export function tryAdmitTurn(sessionLaneId?: string, clientSignal?: AbortSignal): ActiveTurnLease | null {
+export function tryAdmitTurn(sessionLaneId?: string, clientSignal?: AbortSignal): AdmittedTurnLease | null {
   if (isDraining()) return null;
   const opaqueSessionLaneId = sessionLaneId
     ? createHash("sha256").update(sessionLaneId).digest("hex").slice(0, SESSION_LANE_ID_BYTES)
@@ -201,7 +206,8 @@ export function tryAdmitTurn(sessionLaneId?: string, clientSignal?: AbortSignal)
   let active = true;
   let transferred = false;
   let nativeMainClaimed = false;
-  const lease: ActiveTurnLease = {
+  let capacityHeld = true;
+  const lease: AdmittedTurnLease = {
     attach(attachedLease) {
       if (!active) attachedLease.release();
       else attachedLeases.add(attachedLease);
@@ -287,6 +293,12 @@ export function tryAdmitTurn(sessionLaneId?: string, clientSignal?: AbortSignal)
       for (const attachedLease of attachedLeases) attachedLease.release();
       attachedLeases.clear();
       nativeMainTurns.delete(lease);
+      lease.releaseCapacity();
+    },
+    releaseCapacity() {
+      // Late stream cleanup must not decrement a new turn's reference to the same lane.
+      if (!capacityHeld) return;
+      capacityHeld = false;
       if (opaqueSessionLaneId) {
         const currentRefCount = activeSessionLaneRefCounts.get(opaqueSessionLaneId);
         if (currentRefCount === 1) activeSessionLaneRefCounts.delete(opaqueSessionLaneId);
@@ -575,7 +587,7 @@ export async function drainAndShutdown(
     // Optional subsystems (Compatibility Lab today, anything added later) tear themselves
     // down through hooks registered at activation. A process that never activated one runs
     // nothing here and never loads its module graph.
-    runOptionalShutdownHooks();
+    if (!(await runOptionalShutdownHooks({ deadlineMs: deadline + OPTIONAL_SHUTDOWN_GRACE_MS }))) shutdownSucceeded = false;
     stopStateStoreSweeper();
     // The overlay reconciler is owner-scoped: the startServer stop override
     // releases THIS server's lease through runListenerShutdown →

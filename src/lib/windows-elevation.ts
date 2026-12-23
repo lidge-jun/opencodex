@@ -2,7 +2,9 @@ import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process"
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 import { dlopen, ptr, type Pointer } from "bun:ffi";
+import { quotePowerShell } from "./powershell-quote.mjs";
 import { isTestHomeGuardArmed } from "./test-home-guard";
+import { decodeWindowsTextBytes } from "./windows-text";
 
 type ElevationSpawn = (
   command: string,
@@ -144,6 +146,94 @@ export function resolveTrustedWindowsSystemDirectory(): string {
     return resolvePath(directory);
   }
   throw new Error("GetSystemDirectoryW required a system directory path larger than expected.");
+}
+
+const TOKEN_QUERY = 0x0008;
+const TOKEN_ELEVATION_TYPE = 18; // TOKEN_INFORMATION_CLASS::TokenElevationType
+const TOKEN_ELEVATION = 20; // TOKEN_INFORMATION_CLASS::TokenElevation
+const TOKEN_ELEVATION_TYPE_DEFAULT = 1;
+
+type WindowsTokenDwordQuery = (
+  informationClass: number,
+  value: Uint32Array,
+  returnedBytes: Uint32Array,
+) => number;
+
+/** Whether the token has no linked one with other rights, and whether it is elevated. */
+function isUnlinkedWindowsToken(query: WindowsTokenDwordQuery, elevated: boolean): boolean {
+  function readDword(informationClass: number): number | undefined {
+    const value = new Uint32Array([0xffffffff]);
+    const returnedBytes = new Uint32Array(1);
+    const success = query(informationClass, value, returnedBytes);
+    if (success === 0 || returnedBytes[0] !== value.byteLength) return undefined;
+    return value[0];
+  }
+
+  return readDword(TOKEN_ELEVATION_TYPE) === TOKEN_ELEVATION_TYPE_DEFAULT
+    && readDword(TOKEN_ELEVATION) === (elevated ? 1 : 0);
+}
+
+const isOrdinaryUnelevatedWindowsToken = (query: WindowsTokenDwordQuery) => isUnlinkedWindowsToken(query, false);
+const isAlwaysElevatedWindowsToken = (query: WindowsTokenDwordQuery) => isUnlinkedWindowsToken(query, true);
+
+/** Test-only access to the production token information checks. */
+export {
+  isAlwaysElevatedWindowsToken as isAlwaysElevatedWindowsTokenForTests,
+  isOrdinaryUnelevatedWindowsToken as isOrdinaryUnelevatedWindowsTokenForTests,
+};
+
+let alwaysElevatedForTests: boolean | null = null;
+export function setAlwaysElevatedWindowsUserForTests(next: boolean | null): void { alwaysElevatedForTests = next; }
+
+/** Confirm an unelevated primary process token with no linked token. */
+export function isOrdinaryUnelevatedWindowsUser(): boolean {
+  return currentProcessTokenMatches(isOrdinaryUnelevatedWindowsToken);
+}
+
+/**
+ * Whether this account has administrator rights in every process: the built-in Administrator, unless
+ * a policy filters its token, and administrators while UAC is off. False when it cannot be confirmed.
+ */
+export function isAlwaysElevatedWindowsUser(): boolean {
+  return alwaysElevatedForTests ?? currentProcessTokenMatches(isAlwaysElevatedWindowsToken);
+}
+
+function currentProcessTokenMatches(matches: (query: WindowsTokenDwordQuery) => boolean): boolean {
+  if (process.platform !== "win32" || (process.arch !== "x64" && process.arch !== "arm64")) return false;
+
+  try {
+    const directory = resolveTrustedWindowsSystemDirectory();
+    const advapi = dlopen(join(directory, "advapi32.dll"), {
+      OpenProcessToken: { args: ["u64", "u32", "ptr"], returns: "i32" },
+      GetTokenInformation: { args: ["u64", "u32", "ptr", "u32", "ptr"], returns: "i32" },
+    });
+    try {
+      const kernel = dlopen(join(directory, "kernel32.dll"), {
+        GetCurrentProcess: { args: [], returns: "u64" },
+        CloseHandle: { args: ["u64"], returns: "i32" },
+      });
+      try {
+        // Bun's supported Windows architectures have 64-bit HANDLEs.
+        const token = new BigUint64Array(1);
+        const opened = advapi.symbols.OpenProcessToken(kernel.symbols.GetCurrentProcess(), TOKEN_QUERY, ptr(token));
+        const handle = token[0];
+        if (opened === 0 || !handle) return false;
+        try {
+          return matches((informationClass, value, returnedBytes) =>
+            advapi.symbols.GetTokenInformation(handle, informationClass, ptr(value), value.byteLength, ptr(returnedBytes)),
+          );
+        } finally {
+          if (kernel.symbols.CloseHandle(handle) === 0) throw new Error("Could not close the Windows process token.");
+        }
+      } finally {
+        kernel.close();
+      }
+    } finally {
+      advapi.close();
+    }
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -355,25 +445,30 @@ function schedulerExitStatus(error: unknown): number | null {
   return typeof status === "number" && Number.isInteger(status) ? status : null;
 }
 
+/** Only the two local create commands produced by OpenCodex can request elevation. */
+function ownedSchedulerCreateMode(args: string[]): "fresh" | "replace" | null {
+  if (args[0]?.toLowerCase() !== "/create" || args[1]?.toLowerCase() !== "/tn"
+    || args[2]?.toLowerCase() !== "opencodex-proxy" || args[3]?.toLowerCase() !== "/xml"
+    || !args[4]?.trim() || /^\/[a-z]+$/i.test(args[4])) return null;
+  if (args.length === 5) return "fresh";
+  return args.length === 6 && args[5]?.toLowerCase() === "/f" ? "replace" : null;
+}
+
 /**
- * The owned scheduler install has a fixed shape. Restrict the locale-independent
- * fallback to that shape so unrelated schtasks failures cannot request elevation.
+ * Korean schtasks can write its denial in CP949 even in an English session, which the text
+ * matchers cannot read (#9278). Match only that complete diagnostic with exit status 1: the one
+ * detector for every owned create, fresh or replacing.
  */
-function isOwnedSchedulerCreate(args: string[]): boolean {
-  const normalized = args.map(arg => arg.toLowerCase());
-  const taskIndex = normalized.indexOf("/tn");
-  const xmlIndex = normalized.indexOf("/xml");
-  return normalized[0] === "/create"
-    && normalized[taskIndex + 1] === "opencodex-proxy"
-    && taskIndex > 0
-    && xmlIndex > 0
-    && Boolean(args[xmlIndex + 1])
-    && normalized.includes("/f");
+function isKoreanSchtasksAccessDenied(error: unknown): boolean {
+  const child = error as { stderr?: unknown } | null;
+  return schedulerExitStatus(error) === 1 && !!child && Buffer.isBuffer(child.stderr) && child.stderr.length <= 128
+    && decodeWindowsTextBytes(child.stderr, { locale: "ko-KR" }) === "오류: 액세스가 거부되었습니다.";
 }
 
 function isWindowsSchtasksAccessDeniedError(error: unknown, args: string[], taskPresent = false): boolean {
-  if (isOwnedSchedulerCreate(args)) {
+  if (ownedSchedulerCreateMode(args) === "replace") {
     return isWindowsAccessDeniedError(error)
+      || isKoreanSchtasksAccessDenied(error)
       || (schedulerExitStatus(error) === 1 && isCurrentWindowsProcessElevated() === false);
   }
   const operation = schtasksOperationFromArgs(args);
@@ -393,15 +488,11 @@ export class WindowsSchtasksError extends Error {
     readonly operation: WindowsSchtasksOperation,
     readonly reason: WindowsSchtasksFailureReason,
     message: string,
+    readonly machineMarker: string | null = operation === "create" && reason === "access-denied"
+      ? WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER : null,
   ) {
     super(message);
     this.name = "WindowsSchtasksError";
-  }
-
-  get machineMarker(): string | null {
-    return this.operation === "create" && this.reason === "access-denied"
-      ? WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER
-      : null;
   }
 }
 
@@ -461,6 +552,21 @@ export function toWindowsSchtasksError(error: unknown, args: string[], taskPrese
   return new WindowsSchtasksError(operation, reason, formatWindowsSchtasksError(error, args, taskPresent));
 }
 
+/** The fresh-install transaction handles a proven denial itself, before destructive preparation. */
+export function toFreshWindowsSchedulerCreateError(error: unknown, args: string[]): WindowsSchtasksError {
+  if (error instanceof Error && !(error instanceof WindowsSchtasksError) && ownedSchedulerCreateMode(args) === "fresh") {
+    // A non-forced create can exit 1 on a name collision. Require a denial from
+    // the child rather than its command line (the XML path can contain arbitrary text).
+    const child = error as Error & { stderr?: string | Buffer; stdout?: string | Buffer };
+    const status = schedulerExitStatus(child);
+    if (status === 5 || isKoreanSchtasksAccessDenied(child)
+      || [child.stderr, child.stdout].some(output => output && windowsAccessDeniedText(String(output)))) {
+      return new WindowsSchtasksError("create", "access-denied", "Windows denied access to create the Task Scheduler task.", null);
+    }
+  }
+  return toWindowsSchtasksError(error, args);
+}
+
 /**
  * Quote one argument for Win32 CommandLineToArgvW / Start-Process -ArgumentList.
  * Handles empty args, spaces, embedded quotes, and trailing backslashes.
@@ -504,10 +610,6 @@ export function classifyElevatedSchedulerExitCode(exitCode: number): ElevatedSch
 
 function windowsPowerShell(): string {
   return resolveTrustedWindowsPowerShellExe();
-}
-
-function psSingleQuote(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
 }
 
 function appendBounded(current: string, chunk: string, limit = ELEVATION_OUTPUT_LIMIT): string {
@@ -678,8 +780,8 @@ export function runWindowsElevated(file: string, args: string[]): Promise<number
   // Touch .Handle so Windows PowerShell 5.1 keeps a process handle; ExitCode can
   // otherwise stay $null after -Wait and `exit $null` becomes exit 0 (false success).
   const script = [
-    `$p = Start-Process -FilePath ${psSingleQuote(file)}`,
-    argumentList.length > 0 ? ` -ArgumentList ${psSingleQuote(argumentList)}` : "",
+    `$p = Start-Process -FilePath ${quotePowerShell(file)}`,
+    argumentList.length > 0 ? ` -ArgumentList ${quotePowerShell(argumentList)}` : "",
     " -Verb RunAs -WindowStyle Hidden -PassThru -Wait;",
     `if ($null -eq $p) { exit ${OCX_ELEVATED_UAC_CANCELLED} }`,
     "$null = $p.Handle;",
@@ -788,15 +890,15 @@ export function runWindowsElevatedScheduledTaskRegistration(
     throw new Error("Elevated Task Scheduler payloads must share one staging directory.");
   }
   const inner = [
-    `$taskName = ${psSingleQuote(taskName)}`,
+    `$taskName = ${quotePowerShell(taskName)}`,
     READ_STAGED_TASK_XML,
-    `$xml = Read-OcxStagedTaskXml ${psSingleQuote(xml.path)} ${xml.byteLength} ${psSingleQuote(xml.sha256)}`,
-    `$module = Microsoft.PowerShell.Core\\Import-Module -Name ${psSingleQuote(scheduledTasksModule)} -PassThru -Force -ErrorAction Stop`,
+    `$xml = Read-OcxStagedTaskXml ${quotePowerShell(xml.path)} ${xml.byteLength} ${quotePowerShell(xml.sha256)}`,
+    `$module = Microsoft.PowerShell.Core\\Import-Module -Name ${quotePowerShell(scheduledTasksModule)} -PassThru -Force -ErrorAction Stop`,
     "$registerTask = $module.ExportedCommands['Register-ScheduledTask']",
     "if ($null -eq $registerTask) { throw 'Trusted ScheduledTasks module does not export Register-ScheduledTask.' }",
     ...(replace ? [
-      `$expectedXml = Read-OcxStagedTaskXml ${psSingleQuote(expectedExisting!.path)} ${expectedExisting!.byteLength} ${psSingleQuote(expectedExisting!.sha256)}`,
-      `$schtasks = ${psSingleQuote(resolveTrustedWindowsSchtasksExe())}`,
+      `$expectedXml = Read-OcxStagedTaskXml ${quotePowerShell(expectedExisting!.path)} ${expectedExisting!.byteLength} ${quotePowerShell(expectedExisting!.sha256)}`,
+      `$schtasks = ${quotePowerShell(resolveTrustedWindowsSchtasksExe())}`,
       "$currentXml = & $schtasks /query /tn $taskName /xml 2>$null | Out-String",
       "if ($LASTEXITCODE -ne 0) { throw 'Task Scheduler replacement precondition could not be read.' }",
       "function Normalize-OcxTaskXml([string]$value) { return (($value.TrimStart([char]0xFEFF) -replace \"`r`n?\", \"`n\").Trim()) }",
@@ -809,12 +911,12 @@ export function runWindowsElevatedScheduledTaskRegistration(
     "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class OcxStageLock { [StructLayout(LayoutKind.Sequential)] public struct TagInfo { public uint Attributes; public uint Tag; } [DllImport(\"kernel32.dll\", CharSet=CharSet.Unicode, SetLastError=true)] public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string p, uint a, uint s, IntPtr q, uint c, uint f, IntPtr t); [DllImport(\"kernel32.dll\", SetLastError=true)] public static extern bool GetFileInformationByHandleEx(Microsoft.Win32.SafeHandles.SafeFileHandle h, int c, out TagInfo i, uint n); }';",
     "$locks = @();",
     "function Lock-OcxStage([string]$path, [bool]$directory) { $flags = 0x00200000; $share = 1; if ($directory) { $flags = $flags -bor 0x02000000; $share = 3 }; $h = [OcxStageLock]::CreateFile($path, 0x80000000, $share, [IntPtr]::Zero, 3, $flags, [IntPtr]::Zero); if ($h.IsInvalid) { throw 'Task Scheduler staging lock failed.' }; $info = [OcxStageLock+TagInfo]::new(); if (![OcxStageLock]::GetFileInformationByHandleEx($h, 9, [ref]$info, 8) -or (($info.Attributes -band 0x400) -ne 0) -or $directory -ne (($info.Attributes -band 0x10) -ne 0)) { $h.Dispose(); throw 'Task Scheduler staging path is redirected or has the wrong type.' }; $script:locks += $h };",
-    `$dir = [IO.DirectoryInfo]::new(${psSingleQuote(stageDirectory)}); $dirs = @(); while ($null -ne $dir) { $dirs += $dir.FullName; $dir = $dir.Parent }; [array]::Reverse($dirs); $dirs | ForEach-Object { Lock-OcxStage $_ $true };`,
-    `Lock-OcxStage ${psSingleQuote(xml.path)} $false;`,
-    ...(expectedExisting ? [`Lock-OcxStage ${psSingleQuote(expectedExisting.path)} $false;`] : []),
+    `$dir = [IO.DirectoryInfo]::new(${quotePowerShell(stageDirectory)}); $dirs = @(); while ($null -ne $dir) { $dirs += $dir.FullName; $dir = $dir.Parent }; [array]::Reverse($dirs); $dirs | ForEach-Object { Lock-OcxStage $_ $true };`,
+    `Lock-OcxStage ${quotePowerShell(xml.path)} $false;`,
+    ...(expectedExisting ? [`Lock-OcxStage ${quotePowerShell(expectedExisting.path)} $false;`] : []),
     "try {",
-    `$p = Start-Process -FilePath ${psSingleQuote(powerShellPath)}`,
-    ` -ArgumentList ${psSingleQuote(buildWindowsElevatedArgumentList([
+    `$p = Start-Process -FilePath ${quotePowerShell(powerShellPath)}`,
+    ` -ArgumentList ${quotePowerShell(buildWindowsElevatedArgumentList([
       "-NoProfile",
       "-NonInteractive",
       "-ExecutionPolicy",
@@ -847,7 +949,7 @@ export function buildElevatedSchtasksCreateAndRunScript(
   const runList = buildWindowsElevatedArgumentList(runArgs);
   const deleteList = buildWindowsElevatedArgumentList(deleteArgs);
   return [
-    `$schtasks = ${psSingleQuote(schtasksPath)}`,
+    `$schtasks = ${quotePowerShell(schtasksPath)}`,
     "function Invoke-OcxSchtasks([string]$ArgList) {",
     "  $p = Start-Process -FilePath $schtasks -ArgumentList $ArgList -Wait -PassThru -WindowStyle Hidden",
     "  if ($null -eq $p) { return 1 }",
@@ -855,11 +957,11 @@ export function buildElevatedSchtasksCreateAndRunScript(
     "  if ($null -eq $p.ExitCode) { return 1 }",
     "  return [int]$p.ExitCode",
     "}",
-    `$createCode = Invoke-OcxSchtasks ${psSingleQuote(createList)}`,
+    `$createCode = Invoke-OcxSchtasks ${quotePowerShell(createList)}`,
     `if ($createCode -ne 0) { exit ${OCX_ELEVATED_CREATE_FAILED} }`,
-    `$runCode = Invoke-OcxSchtasks ${psSingleQuote(runList)}`,
+    `$runCode = Invoke-OcxSchtasks ${quotePowerShell(runList)}`,
     `if ($runCode -eq 0) { exit ${OCX_ELEVATED_SUCCESS} }`,
-    `$deleteCode = Invoke-OcxSchtasks ${psSingleQuote(deleteList)}`,
+    `$deleteCode = Invoke-OcxSchtasks ${quotePowerShell(deleteList)}`,
     `if ($deleteCode -eq 0) { exit ${OCX_ELEVATED_RUN_FAILED_ROLLED_BACK} }`,
     `exit ${OCX_ELEVATED_RUN_FAILED_ROLLBACK_FAILED}`,
   ].join("; ");
@@ -889,8 +991,8 @@ export function startElevatedSchtasksCreateAndRun(
 ): ElevatedSchtasksCreateAndRunExecution {
   const inner = buildElevatedSchtasksCreateAndRunScript(schtasksPath, createArgs, runArgs, deleteArgs);
   const launcher = [
-    `$p = Start-Process -FilePath ${psSingleQuote(windowsPowerShell())}`,
-    ` -ArgumentList ${psSingleQuote(buildWindowsElevatedArgumentList([
+    `$p = Start-Process -FilePath ${quotePowerShell(windowsPowerShell())}`,
+    ` -ArgumentList ${quotePowerShell(buildWindowsElevatedArgumentList([
       "-NoProfile",
       "-NonInteractive",
       "-ExecutionPolicy",

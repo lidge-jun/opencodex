@@ -26,17 +26,22 @@ port and no URL username or password. Custom gateway endpoints do not receive Ve
 Restore the Google endpoint to use live discovery; configured models remain available when
 discovery cannot verify the destination.
 
-Reasoning levels follow the preset: Gemini 4 Hydrogen offers low, medium, high (the default) and
+Reasoning levels follow the preset: Gemini 4 Hydrogen and Neon offer low, medium, high (the default) and
 xhigh; Gemini 4 Carbon and Argon offer low, medium and high. A model the preset gives no levels
 to, such as `gemini-3-pro`, shows none, because requests to it carry no thinking level.
 
-## Tool images on Gemini 4
+The preset's default model stays `gemini-3-pro` until Vertex AI's own model lifecycle is verified for
+it. Google's [Gemini API deprecation schedule](https://ai.google.dev/gemini-api/docs/deprecations)
+covers AI Studio, not Vertex AI, so it does not move this default. Live discovery lists the models
+your project can use; pick one of them as your default if `gemini-3-pro` is not among them.
 
-On Vertex AI, `gemini-4-argon`, `gemini-4-carbon` and `gemini-4-hydrogen` receive images
-returned by tools, such as screenshots, inside the matching function response. On Argon this
-avoids the upstream 400 error "Requests ending with a model turn are not supported" after an
-image-producing tool call; Carbon and Hydrogen use the same documented function-response form,
-though that error was not reproduced on them. Images from duplicate results or results
-without a matching call are preserved in a separate message after the tool responses, with a
+## Tool images on Gemini 3+
+
+On Vertex AI, Gemini 3 and later models (including `gemini-3.8-flash`, `gemini-4-argon`,
+`gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon` and future discovered Gemini 4+ models)
+receive images returned by tools, such as screenshots, inside the matching function response. This
+avoids the upstream 400 error "Requests ending with a model turn are not supported" reproduced on
+Argon, Neon and 3.8 Flash after an image-producing tool call. Adjacent duplicate results or results
+without a matching call (text or images) are preserved in a separate message after the tool responses, with a
 marker explaining that they could not be paired. No configuration change is needed; this handling
-is specific to these Gemini 4 models on Vertex.
+applies to Gemini 3+ models on Vertex.

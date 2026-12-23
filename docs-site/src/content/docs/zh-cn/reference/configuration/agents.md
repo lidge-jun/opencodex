@@ -10,7 +10,7 @@ description: 多代理界面、委派引导、首选模型、回退链、原生�
 | 字段 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `multiAgentMode?` | `"v1" \| "default" \| "v2" \| "v2-plaintext"` | `"default"` | `v1` 会把目录中的每个模型都标记为 v1；`v2` 会把每个模型都标记为 v2。`default` 会恢复上游固定值（Sol/Terra 为 v2，Luna 为 v1），否则遵循原生 `multi_agent_v2` 标志。`v2-plaintext` 启用实验性明文任务传递并关闭全局强制。目录固定值适用于新会话；启用的编译器也影响已有 V2 会话后续符合条件的请求。 |
-| `subagentModels?` | `string[]` | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-luna` | 最多五个原生 id、账户限定的 `<selector>/<native-openai-model>` id 或路由 `provider/model` id，优先显示在子代理选择器中。新增选项只提供原生和路由 id；保存时会保留已配置的精确账户限定 id，包括当前目录中不可用的 id。如需添加新的精确账户限定 id，请使用 `ocx agent subagents set` 或编辑配置。[Astra 一次性升级](/reference/configuration/agents/#astra-roster-upgrade)后，显式空列表会被保留。 |
+| `subagentModels?` | `string[]` | `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna` | 最多五个原生 id、账户限定的 `<selector>/<native-openai-model>` id 或路由 `provider/model` id，优先显示在子代理选择器中。新增选项只提供原生和路由 id；保存时会保留已配置的精确账户限定 id，包括当前目录中不可用的 id。如需添加新的精确账户限定 id，请使用 `ocx agent subagents set` 或编辑配置。[Astra 一次性升级](/reference/configuration/agents/#astra-roster-upgrade)后，显式空列表会被保留。 |
 | `injectionModel?` | `string` | — | 在代理生成的 v2 委派引导中使用的首选原生或路由后的子代理模型。 |
 | `injectionEffort?` | `string` | — | 首选 effort（`low` 到 `ultra`），只有在 `injectionModel` 存在时才有意义。 |
 | `injectionPrompt?` | `string` | — | 替换内置 v2 指引正文。支持 `{{model}}`、`{{effort}}`、`{{roster}}` 和 `{{fallback}}`。只要配置了 `injectionModel`，自定义提示词就会触发。 |
@@ -89,8 +89,12 @@ opencodex 会跳过已禁用、不可路由、不健康、处于冷却中，或�
 
 调用方必须使用 Responses
 格式，最终目标必须采用规范的 ChatGPT Codex 转发配置，即 `adapter: "openai-responses"`、
-`authMode: "forward"` 和准确的基础地址 `https://chatgpt.com/backend-api/codex`。OpenAI API key
-provider、自定义 OpenAI 兼容网关、最终发往其他 provider 的请求，以及非 Responses 调用都不会被改写。
+`authMode: "forward"` 和准确的基础地址 `https://chatgpt.com/backend-api/codex`。这是默认条件。
+要测试运行在官方 OpenAI API 上的子代理生成的**新** V2 消息，还需在代理进程中设置
+`OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1`，并为发送方模型启用现有的明文设置。这个开关只额外放行
+向 `https://api.openai.com/v1/responses` 发送、使用 key 认证的 `openai-responses` 适配器。
+子代理的回复因此可被接收方 provider 读取，并可能保留在历史中。自定义网关、最终发往其他
+provider 的请求以及非 Responses 调用仍被排除；两个开关都不会解码更早的消息。
 
 对于符合条件的 v2 请求，opencodex 只识别工具目录顶层的 `collaboration` namespace，而且它必须直接包含
 `spawn_agent`。目录可以位于顶层 `tools`；如果该字段不存在，也可以位于首个输入项的 developer

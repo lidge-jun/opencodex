@@ -37,10 +37,12 @@ The spawn is rejected rather than silently producing an empty child task:
 {
   "error": {
     "code": "unreadable_encrypted_agent_task",
-    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery or select a native ChatGPT model."
+    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for the parent model that spawned this task, then start a new thread (if the old surface persists, run 'ocx sync' and restart the Codex App)."
   }
 }
 ```
+
+To recover, pin the parent model that spawned the task with `ocx v2 model-mode <model> v1` and start a new thread, because an existing thread keeps its encrypted agent messages. If a long-running Codex App still uses the old surface, run `ocx sync` and restart the app. This changes the local target. For a separate live runtime, run `ocx v2 model-mode <model> v1 --live`, then confirm with `ocx v2 status --live --json`. In base mode the pin is refused while Codex's global `multi_agent_v2` override is on, so run `ocx v2 off` first (`ocx v2 off --live` for a live runtime). Under an explicit `ocx v2 mode`, the pin turns that override off itself, and unpinned models keep the surface their mode selects.
 
 HTTP 400, and the ciphertext is never echoed back. Failing closed is deliberate: forwarding an
 unreadable payload would give the child an empty instruction and a confidently wrong answer.
@@ -129,6 +131,12 @@ Four routes, in the order most people should try them:
    `NEW_TASK`, `MESSAGE`, `FOLLOWUP_TASK`, and `FINAL_ANSWER` items through the ChatGPT backend, at
    the cost of quota, latency and a dependency on undocumented behavior; combo recovery remains
    limited to spawned-child turns, and split-token fragments stay unsupported.
+
+None of this has to be all or nothing. `ocx v2 model-mode <model> <v1|v2|v2-plaintext>` gives one
+model its own surface while the rest follow the mode. You can stay on v1 and put a single routed
+parent on v2, or run v2 and move one parent whose child tasks arrive encrypted back to v1. That
+includes a GPT model served by a third-party Responses relay: its tasks are encrypted like a
+ChatGPT parent's, and the plaintext compiler does not reach that route.
 
 See [Sub-agent Surface](/guides/sub-agent-surface/) for the full mechanics of each, and
 [Agent configuration](/reference/configuration/agents/) for the settings themselves.

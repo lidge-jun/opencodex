@@ -1,9 +1,14 @@
+import { markLocalRequestLogRefusal } from "../request-log";
+import { requestContainerBudget, RequestContainerCapacityError, UNCHARGED_REQUEST_CONTAINERS } from "../request-container-budget";
+import { REQUEST_CONTAINER_RETRY_SECONDS, requestContainerCapacityResponse } from "../inbound-body-admission";
 import { nativeSteeringUnavailableReason, nativeResponseControlMode, type NativeResponseControl } from "../responses/native-response-control";
+import { proxyErrorCode } from "../../lib/client-error-body";
 import { NativeInjectionChannel } from "../responses/native-injection";
 import { NativeSteeringChannel, NativeSteeringError } from "../responses/native-steering";
 import { createNativeSteeringLogObserver } from "../responses/native-steering-log";
 import { reasoningArchiveErrorResponse } from "../responses/reasoning-archive-error";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
+import { openExternalResponsesTurn } from "../hub-upstream-account";
 import type { Server, ServerWebSocket } from "bun";
 import {
   LIVE_SIDEBAND_UPSTREAM_OPEN_TIMEOUT_MS,
@@ -21,10 +26,13 @@ import {
   webSocketFrameBytes,
 } from "./live-sideband";
 import { markActivity } from "../../lib/sidecar-tracker";
-import { isReplayRefusalResponse } from "../../lib/upstream-retry";
+import { recordSyntheticReplayRefusal } from "../request-log-failure-detail";
 import {
   buildWarmupCompletionFrames,
   buildWsErrorFrame,
+  buildWsTurnForwardHeaders,
+  WsMetadataHeaderError,
+  acpResumeConnectionForFrame,
   selectForwardHeaders,
   sendJsonFrame,
   buildResponsesWsData,
@@ -94,7 +102,8 @@ import {
 } from "../live";
 import type { ServeOptionsContext } from "./serve-options";
 import type { RequestMetricsRecorder } from "../request-metrics";
-import { attachParsedRequestBody, resolveInboundBodyLimitBytes } from "../request-decompress";
+import { attachParsedRequestBody, markInternalRequestBody, resolveInboundBodyLimitBytes } from "../request-decompress";
+import { countJsonContainers, jsonContainerLimitMessage } from "../../lib/json-container-count";
 import { responseToolOwnership } from "../responses/response-tool-ownership";
 import { runTurnStateCallerScope } from "../turn-state-handles";
 import { runWithRequestPeer } from "../../lib/request-peer-scope";
@@ -218,6 +227,15 @@ export function createWebsocketHandler(
           }));
           return;
         }
+        const containers = countJsonContainers(raw, UNCHARGED_REQUEST_CONTAINERS);
+        if (containers === null) {
+          sendJsonFrame(ws, buildWsErrorFrame(413, {
+            type: "invalid_request_error",
+            code: "inbound_body_too_large",
+            message: jsonContainerLimitMessage(),
+          }));
+          return;
+        }
         let frame: Record<string, unknown>;
         try {
           frame = JSON.parse(typeof raw === "string" ? raw : raw.toString()) as Record<string, unknown>;
@@ -234,6 +252,18 @@ export function createWebsocketHandler(
           return;
         }
         if (frame.type === "response.inject" || frame.type === "response.steer" || (frame.type === "response.create" && ws.data.nativeControl)) {
+          // Only a create with a previous response can continue the running turn. Any other one is a new turn and is
+          // charged as such below.
+          const charge = ws.data.nativeControl && (frame.type !== "response.create" || frame.previous_response_id != null)
+            ? requestContainerBudget.tryCharge(containers) : undefined;
+          if (charge === null) {
+            // Only this frame is refused. The turn it belongs to keeps running, and the client can send the frame again.
+            const busy = new RequestContainerCapacityError();
+            sendJsonFrame(ws, buildWsErrorFrame(503, { type: "server_error", code: busy.code, message: busy.message },
+              new Headers({ "Retry-After": String(REQUEST_CONTAINER_RETRY_SECONDS) })));
+            return;
+          }
+          let accepted = false;
           try {
             // Remote Link sockets never carry native control (design T4 1.1); the link wrapper has
             // already re-checked this frame's authorization before it reached the shared handler.
@@ -241,15 +271,18 @@ export function createWebsocketHandler(
             if (frame.type === "response.inject") {
               if (!ws.data.nativeControl?.inject) throw new NativeSteeringError("injection_not_supported", "Native injection is disabled or unavailable on this route.");
               ws.data.nativeControl.inject(frame);
+              accepted = true;
               ws.data.responsesActivity?.acceptResults(frame.input);
               return;
             }
             if (frame.type === "response.steer") {
               if (!ws.data.nativeControl) throw new NativeSteeringError("steering_not_supported", ws.data.nativeSteeringUnavailable ?? "Native steering transport is unavailable; the route may be unsupported or using HTTP fallback.");
               ws.data.nativeControl.steer(frame);
+              accepted = true;
               return;
             }
             if (ws.data.nativeControl?.continue(frame)) {
+              accepted = true;
               ws.data.responsesActivity?.acceptResults(frame.input);
               return;
             }
@@ -260,9 +293,21 @@ export function createWebsocketHandler(
               message: error instanceof NativeSteeringError ? error.message : "Native steering transport failed; delivery may be unknown. Do not automatically replay input.",
             }));
             return;
+          } finally {
+            if (charge && accepted && ws.data.nativeControlTurn) ws.data.nativeControlTurn.attach(charge);
+            else charge?.release();
           }
         }
         if (frame.type === "response.processed") return; // ack — no-op
+        if (frame.type === "response.cancel") {
+          if (ws.data.cancel) {
+            ws.data.turnId = (ws.data.turnId ?? 0) + 1;
+            ws.data.cancel();
+            ws.data.cancel = undefined;
+            ws.data.nativeControl = undefined;
+          }
+          return;
+        }
         if (frame.type !== "response.create") return;
         markActivity("ws response.create");
 
@@ -294,6 +339,7 @@ export function createWebsocketHandler(
         // leave stale invalidation ownership behind.
         updateCodexWebSocketAuthContext(ws, undefined);
 
+        const acpResumeConnection = acpResumeConnectionForFrame(ws.data, frame, ws.data.headers ?? new Headers());
         if (frame.generate === false) {
           for (const payload of buildWarmupCompletionFrames(frame)) {
             if (!isCurrent()) return;
@@ -316,11 +362,35 @@ export function createWebsocketHandler(
         }
 
         // Only a genuinely admitted turn may receive steering or continuations.
-        const advisorAdmissionPolicy = captureAdmissionPolicy(config, ws.data.admission);
-        const finishActivity = ws.data.responsesActivity?.beginTurn(frame.input);
+        const isSubsequentTurn = ws.data.hasDispatchedTurn === true;
+        const previousModel = ws.data.lastModel;
+        ws.data.hasDispatchedTurn = true;
+        if (typeof frame.model === "string") ws.data.lastModel = frame.model;
+        // A request that was never built, or that the budget refused, is not a turn: the next one still gets what
+        // this one would have.
+        const restoreTurnState = () => {
+          ws.data.hasDispatchedTurn = isSubsequentTurn;
+          ws.data.lastModel = previousModel;
+        };
+        let advisorAdmissionPolicy: ReturnType<typeof captureAdmissionPolicy>;
+        let finishActivity: (() => void) | undefined;
+        try {
+          advisorAdmissionPolicy = captureAdmissionPolicy(config, ws.data.admission);
+          finishActivity = ws.data.responsesActivity?.beginTurn(frame.input);
+          turnAdmissionLease.bindAbortController(turnAbort);
+        } catch (error) {
+          // The turn never started, so its own cleanup below will not run.
+          finishActivity?.();
+          turnAdmissionLease.release();
+          restoreTurnState();
+          if (ws.data.cancel === cancelTurn) ws.data.cancel = undefined;
+          try {
+            sendJsonFrame(ws, buildWsErrorFrame(502, { type: "proxy_error", message: "The proxy could not start this request." }));
+          } catch { /* the socket is gone; the error below is the one to report */ }
+          throw error;
+        }
         const payload: Record<string, unknown> = { ...frame };
         delete payload.type;
-        turnAdmissionLease.bindAbortController(turnAbort);
         // The frame runs with its own caller slot, which admission fills for turn-state handle binding.
         void runWithRequestPeer(ws.data.peerLocal === true ? LOCAL_PEER : undefined, () => runTurnStateCallerScope(async () => {
           const start = Date.now();
@@ -339,6 +409,7 @@ export function createWebsocketHandler(
             inboundProtocol: "responses",
           };
           let logged = false;
+          let requestBuilt = false;
           const finalizeLog = (
             status: number,
             meta?: Pick<RequestLogEntry, "terminalStatus" | "closeReason">,
@@ -347,22 +418,37 @@ export function createWebsocketHandler(
             logged = true;
             addFinalRequestLog(requestId, start, logCtx, status, meta);
           };
-          const baseHeaders = ws.data.headers ?? new Headers();
-          const fwd = new Headers({ "content-type": "application/json" });
-          baseHeaders.forEach((value, key) => fwd.set(key, value));
-          // A Remote Link socket hands the pipeline the create it parsed (#8600): serializing it into the request and
-          // parsing it back would hold two more request-sized copies for the turn. Local sockets keep the request body.
-          // turnBody is a shallow copy: preparation's in-place edits to nested input reach frame.input too, which the
-          // socket's activity book reads again later, for the array's identity and each result's type and ids only.
-          const turnBody = { ...payload, stream: true };
-          const linkSocket = ws.data.link !== undefined;
-          const req = new Request("http://localhost/v1/responses", {
-            method: "POST",
-            headers: fwd,
-            ...(linkSocket ? {} : { body: JSON.stringify(turnBody) }),
-          });
-          if (linkSocket) attachParsedRequestBody(req, turnBody);
           try {
+            const fwd = buildWsTurnForwardHeaders(ws.data.headers ?? new Headers(), frame, {
+              isSubsequentTurn,
+              previousModel,
+            });
+            // A Remote Link socket hands the pipeline the create it parsed (#8600): serializing it into the request and
+            // parsing it back would hold two more request-sized copies for the turn. Local sockets keep the request body.
+            // turnBody is a shallow copy: preparation's in-place edits to nested input reach frame.input too, which the
+            // socket's activity book reads again later, for the array's identity and each result's type and ids only.
+            const turnBody = { ...payload, stream: true };
+            const linkSocket = ws.data.link !== undefined;
+            const req = new Request("http://localhost/v1/responses", {
+              method: "POST",
+              headers: fwd,
+              ...(linkSocket ? {} : { body: JSON.stringify(turnBody) }),
+            });
+            markInternalRequestBody(req);
+            if (linkSocket) attachParsedRequestBody(req, turnBody);
+            requestBuilt = true;
+            const charge = requestContainerBudget.tryCharge(containers);
+            if (!charge) {
+              // The client repeats a refused frame, and that one is still the turn this frame would have been.
+              restoreTurnState();
+              markLocalRequestLogRefusal(logCtx, "server_busy");
+              logCtx.errorCode = "server_busy";
+              const refusal = requestContainerCapacityResponse(new RequestContainerCapacityError(), req, config);
+              await sendResponseToWebSocket(ws, refusal, isCurrent);
+              finalizeLog(refusal.status);
+              return;
+            }
+            turnAdmissionLease.attach(charge);
             // A socket can be the first ingress for a root. Admit every inference frame,
             // then keep its workflow lease with the turn until terminal output or cancellation.
             const workflow = admitHttpWorkflowTurn(req.headers);
@@ -374,6 +460,7 @@ export function createWebsocketHandler(
             }
             if (workflow?.admitted) turnAdmissionLease.attach(workflow.lease);
             ws.data.nativeControl = nativeControl;
+            ws.data.nativeControlTurn = nativeControl && turnAdmissionLease;
             let terminalRecorder: ((status: ResponsesTerminalStatus, httpStatusOverride?: number) => void) | undefined;
             const retainedPrincipal = ws.data.replayPrincipal;
             const replayPrincipal = retainedPrincipal && (isContextPrincipalCurrent(retainedPrincipal.clientPrincipalId, config)
@@ -382,13 +469,20 @@ export function createWebsocketHandler(
             // once closed or expired it stops backfilling the replay owner entirely.
             const retainedScope = ws.data.replayScope;
             const replayScope = retainedScope && connectionReplayScopeLive(retainedScope) ? retainedScope : undefined;
-            const response = await handleResponses(req, config, logCtx, {
+            if ((retainedPrincipal?.clientPrincipalId && !replayPrincipal?.clientPrincipalId) || (retainedScope && !replayScope)) {
+              ws.data.acpResumeConnection?.lifetime.abort();
+            }
+            // #9414: settle only a current turn, when the bridge writes its first frame to the socket.
+            const settlement = openExternalResponsesTurn(wsAdmission, isCurrent);
+            const response = await settlement.run(() => handleResponses(req, config, logCtx, {
               advisorAdmissionPolicy,
               ...(wsAdmission ? { admission: wsAdmission } : {}),
               // Keep an empty holder after revocation: a different forwarded bearer
               // must not become this connection's retained replay owner.
               ...(replayPrincipal ? { replayPrincipal } : {}),
+              ...(!replayPrincipal && ws.data.shadowFollowLocalScope ? { shadowFollowLocalScope: ws.data.shadowFollowLocalScope } : {}),
               ...(replayScope ? { replayScope } : {}),
+              acpResumeConnection,
               forceEmptyResponseId: true,
               inboundTransport: "websocket",
               nativeControl,
@@ -401,13 +495,10 @@ export function createWebsocketHandler(
               setTerminalOutcomeRecorder: recorder => {
                 terminalRecorder = recorder;
               },
-            });
+            }));
             // This ingress finalizes directly, without the HTTP deferred logger.
             // Preserve recorder provenance before framing a synthetic 429 as a WS error.
-            if (isReplayRefusalResponse(response)) {
-              logCtx.causeHint = "transport-ambiguous";
-              logCtx.terminalSource = "synthetic";
-            }
+            recordSyntheticReplayRefusal(logCtx, response);
             // Remote Link holds release only for a turn every admission accepted (link-websocket.ts).
             if (response.ok) ws.data.responsesActivity?.notifyAccepted(frame.input);
             const observeLog = nativeControl?.relayActive
@@ -415,6 +506,7 @@ export function createWebsocketHandler(
               : (payload: string) => inspectResponseLogSsePayload(logCtx, payload);
             const providerExecuted = responseToolOwnership(response);
             await sendResponseToWebSocket(ws, response, isCurrent, {
+              onFirstFrameSent: () => settlement.commit(response),
               // A native-control body is the upstream itself, with no relay tail behind it.
               untilEof: nativeControl?.relayActive === true, rawUpstream: nativeControl?.relayActive === true,
               onSsePayload: payload => {
@@ -429,11 +521,16 @@ export function createWebsocketHandler(
                 });
               },
             });
-            if (!logged) finalizeLog(turnAbort.signal.aborted ? 499 : response.status);
+            if (!logged) {
+              if (!turnAbort.signal.aborted && isCurrent()) logCtx.errorCode = proxyErrorCode(response) ?? logCtx.errorCode;
+              finalizeLog(turnAbort.signal.aborted ? 499 : response.status);
+            }
           } catch (err) {
+            if (!requestBuilt) restoreTurnState();
             if (!isCurrent()) return;
             try {
               if (err instanceof CodexAccountCooldownError) {
+                if (err instanceof CodexMainAccountHardLockError) logCtx.errorCode = "usage_limit_reached";
                 finalizeLog(429);
                 // Codex Desktop rides this WS transport, so it must carry the same
                 // actionable text as HTTP; a frame has no headers, hence message-only.
@@ -451,6 +548,11 @@ export function createWebsocketHandler(
                   type: "rate_limit_error",
                   message: cooldownErrorMessage(err, accountSelector),
                 }));
+                return;
+              }
+              if (err instanceof WsMetadataHeaderError) {
+                finalizeLog(400);
+                sendJsonFrame(ws, buildWsErrorFrame(400, { type: "invalid_request_error", code: "invalid_request", message: err.message }));
                 return;
               }
               // A local archive refusal happens before any send. Carry the same sanitized 503
@@ -474,6 +576,7 @@ export function createWebsocketHandler(
             finishActivity?.();
             turnAdmissionLease.release();
             if (ws.data.nativeControl === nativeControl) ws.data.nativeControl = undefined;
+            if (ws.data.nativeControlTurn === turnAdmissionLease) ws.data.nativeControlTurn = undefined;
             if (!logged && turnAbort.signal.aborted) finalizeLog(499);
             ws.data.linkTurnEnded?.(turnId);
             if (ws.data.cancel === cancelTurn) ws.data.cancel = undefined;
@@ -498,6 +601,7 @@ export function createWebsocketHandler(
         // Close the connection scope before cancelling the turn so a late completion
         // write is refused; then drop every entry this socket still owns.
         releaseConnectionReplayScope(ws.data.replayScope);
+        ws.data.acpResumeConnection?.lifetime.abort();
         ws.data.replayScope = undefined;
         ws.data.cancel?.(); // RC2: abort the upstream when the client disconnects
       },

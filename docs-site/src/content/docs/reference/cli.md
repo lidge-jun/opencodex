@@ -92,6 +92,8 @@ the tested runtime and `not_sent`/`queued`/`unknown` receipts. Without `--host`,
 
 ### `ocx provider`
 
+Run `ocx provider daybreak-models` to list concrete models confirmed for Daybreak Blue on eligible Codex login accounts. Add `--json` to read the model IDs from the running proxy as `{"models":[...]}`.
+
 `ocx provider`, `ocx help provider`, `ocx provider help`, `ocx provider --help`, and
 `ocx provider -h` show the same provider help, with command syntax, examples, preset/custom
 guidance, and declared topic pointers. Successful help prints to standard output and exits 0.
@@ -263,6 +265,12 @@ ocx help models
 ocx help models preset show
 ```
 
+For account pools, configuration, remote connections, models, and providers,
+the family help's **Inspect first** line gives a read-only starting point and
+identifies whether it inspects local settings or the running service. A read-only
+command can still check a connection. Live catalogue reads can fetch upstream and
+reconcile discovery state; use the local view or recorded arrivals for passive inspection.
+
 Read the corresponding chapter in the repository's `skills/ocx/references/01_management_surface.md`
 or one of the public command-family pages above. Full `ocx help --all` is an
 escape to the top-level reference. A broad machine inventory is optional:
@@ -361,3 +369,5 @@ Local `ocx provider add` validates the full candidate config before saving. A va
 `ocx logs --model` accepts either a bare model ID or the full `provider/model` label printed in human rows, including models whose bare IDs contain slashes. Failover attempts are matched as complete destinations. Filtering occurs before `--limit`, and `--follow` uses the same server filter. An empty filtered human result says no log entry matched; `--json` and `--jsonl` keep their machine-readable output.
 
 `ocx hub disable [--revoke-clients --client-key <id> ...] [--json]` returns a hub to standalone in one validated config write. Client key revocation requires explicit IDs because key names do not prove origin. See [Return a hub to standalone](/guides/remote-hub/#return-a-hub-to-standalone).
+
+For Windows update permissions, unattended service repair and PATH warnings, see [update troubleshooting](/troubleshooting/update-failed/).

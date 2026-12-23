@@ -113,9 +113,9 @@ export class CodexWsPool {
     proxy: string | undefined,
     signal?: AbortSignal,
   ): Promise<CodexWsSession | null> {
+    if (signal?.aborted) return Promise.resolve(null);
     const claimed = this.claim(identity, url, headers, proxy);
     if (claimed.session || !claimed.busy) return Promise.resolve(claimed.session);
-    if (signal?.aborted) return Promise.resolve(null);
     if (this.waiters.filter(waiter => waiter.key === identity.key).length >= CODEX_WS_POOL_WAIT_DEPTH) {
       return Promise.resolve(null);
     }
@@ -194,15 +194,34 @@ export class CodexWsPool {
     waiter.resolve(session);
   }
 
+  private wakeWaiters(key: string): void {
+    for (const waiter of [...this.waiters]) {
+      if (waiter.key === key) this.finishWaiter(waiter, null);
+    }
+  }
+
   private changed(entry: Entry): void {
     if (this.entries.get(entry.identity.key) !== entry) return;
-    if (entry.session.closed) this.entries.delete(entry.identity.key);
-    else if (!entry.session.busy) {
-      const waiter = this.waiters.find(candidate => candidate.key === entry.identity.key);
-      if (waiter && !entry.retired && entry.session.reserve()) {
-        this.finishWaiter(waiter, entry.session);
-        this.arm();
-        return;
+    if (entry.session.closed) {
+      this.entries.delete(entry.identity.key);
+      this.wakeWaiters(entry.identity.key);
+    } else if (!entry.session.busy) {
+      if (!entry.retired) {
+        let waiter: Waiter | undefined;
+        for (const candidate of [...this.waiters]) {
+          if (candidate.key !== entry.identity.key) continue;
+          if (candidate.signal?.aborted) {
+            this.finishWaiter(candidate, null);
+            continue;
+          }
+          waiter = candidate;
+          break;
+        }
+        if (waiter && entry.session.reserve()) {
+          this.finishWaiter(waiter, entry.session);
+          this.arm();
+          return;
+        }
       }
       entry.idleAt = this.now();
       if (entry.retired || entry.idleAt - entry.createdAt >= this.ageLimit()) this.remove(entry);
@@ -211,7 +230,10 @@ export class CodexWsPool {
   }
 
   private remove(entry: Entry): void {
-    if (this.entries.get(entry.identity.key) === entry) this.entries.delete(entry.identity.key);
+    if (this.entries.get(entry.identity.key) === entry) {
+      this.entries.delete(entry.identity.key);
+      this.wakeWaiters(entry.identity.key);
+    }
     entry.session.dispose(new Error("codex websocket retained session expired"));
     this.arm();
   }

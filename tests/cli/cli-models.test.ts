@@ -554,7 +554,7 @@ describe("ocx models", () => {
       const result = runCli(["models", "--json"], { OPENCODEX_HOME: dir });
       expect(result.status).toBe(0);
       const rows = JSON.parse(result.stdout).models as Array<{ provider: string; model: string }>;
-      expect(rows.filter(row => row.provider === "deepseek").map(row => row.model)).toContain("deepseek-chat");
+      expect(rows.filter(row => row.provider === "deepseek").map(row => row.model)).toContain("deepseek-flash");
       expect(rows.filter(row => row.provider === "mimo-free").map(row => row.model)).toEqual(["my-model"]);
     } finally { removeTreeWithRetry(dir); }
     const matching = freshConfig({ providers: { "mimo-free": { adapter: "mimo-free",
@@ -832,7 +832,8 @@ describe("ocx models richer metadata", () => {
   test("the effort ladder is the one the runtime resolves, as with the modality", () => {
     // `configuredReasoningEfforts` is what the catalog and the effort cap resolve
     // through. Restating part of it here reported a ladder for a model the proxy
-    // strips reasoning from, and echoed a level Codex does not declare.
+    // strips reasoning from, and echoed a word that is not a level. A level this version does not
+    // know yet stays, after the known ones (#10031).
     const dir = mkdtempSync(join(tmpdir(), "ocx-models-efforts-"));
     const provider = {
       adapter: "openai-chat",
@@ -842,7 +843,7 @@ describe("ocx models richer metadata", () => {
       models: ["model-a", "model-b", "model-c"],
       reasoningEfforts: ["low", "medium", "high"],
       noReasoningModels: ["model-b"],
-      modelReasoningEfforts: { "model-c": ["high", "bogus", "low"] },
+      modelReasoningEfforts: { "model-c": ["high", "future", "auto", "low"] },
     };
     writeFileSync(
       join(dir, "config.json"),
@@ -856,7 +857,7 @@ describe("ocx models richer metadata", () => {
       // An empty ladder is not the same claim as "no override": it says this model
       // intentionally exposes no effort control, which is why it must survive to the row.
       expect(configuredReasoningEfforts(config, "model-b")).toEqual([]);
-      expect(configuredReasoningEfforts(config, "model-c")).toEqual(["low", "high"]);
+      expect(configuredReasoningEfforts(config, "model-c")).toEqual(["low", "high", "future"]);
 
       const result = runCli(["models", "--json"], { OPENCODEX_HOME: dir });
       expect(result.status).toBe(0);
@@ -865,7 +866,7 @@ describe("ocx models richer metadata", () => {
 
       expect(ladderOf("model-a")).toEqual(["low", "medium", "high"]);
       expect(ladderOf("model-b")).toEqual([]);
-      expect(ladderOf("model-c")).toEqual(["low", "high"]);
+      expect(ladderOf("model-c")).toEqual(["low", "high", "future"]);
     } finally {
       removeTreeWithRetry(dir);
     }
@@ -949,6 +950,23 @@ describe("ocx models custom slash ids", () => {
       expect(result.status).toBe(0);
       const config = JSON.parse(readFileSync(join(dir, "config.json"), "utf8"));
       expect(config.customModels[0].modelId).toBe("openai/gpt-5.5");
+    } finally {
+      removeTreeWithRetry(dir);
+    }
+  });
+
+  test("models add saves a level nothing confirms and says so on stderr", () => {
+    const { dir } = freshConfig();
+    try {
+      const add = (id: string, levels: string) =>
+        runCli(["models", "add", "test", id, "--reasoning-efforts", levels, "--json"], { OPENCODEX_HOME: dir });
+      const unknown = add("new-model", "low,hgih");
+      expect(unknown.status).toBe(0);
+      expect(unknown.stderr).toContain("'hgih' is not a level OpenCodex knows");
+      expect(JSON.parse(unknown.stdout).model.reasoningEfforts).toEqual(["low", "hgih"]);
+      const known = add("other-model", "low,high");
+      expect(known.status).toBe(0);
+      expect(known.stderr).not.toContain("is not a level");
     } finally {
       removeTreeWithRetry(dir);
     }

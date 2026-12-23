@@ -3,7 +3,9 @@ import {
   createGrokUpstreamEnvelopeEchoBlockRewrite,
   responsesRequestMayReplayToolOutput,
   stripGrokUpstreamEnvelopeEchoFromResponsesJson,
+  type GrokUpstreamEnvelopeEchoOptions,
 } from "../../src/server/grok-upstream-envelope-echo";
+import { isXaiGrokCliResponsesDestination } from "../../src/providers/xai-transport";
 import { repoPath } from "../helpers/repo-root";
 import { relaySseWithBlockRewrite } from "../../src/server/sse-payload-rewrite";
 import { ToolEnvelopeEchoFilter, stripToolEnvelopeEcho } from "../../src/lib/tool-envelope-echo-filter";
@@ -14,12 +16,17 @@ import { deliverPassthroughResponse } from "../../src/server/responses/passthrou
 const frame = (type: string, fields: Record<string, unknown>): string =>
   `event: ${type}\ndata: ${JSON.stringify({ type, ...fields })}\n\n`;
 
-async function relay(input: string, onCompleted?: (response: Record<string, unknown>) => void) {
+async function relay(
+  input: string,
+  onCompleted?: (response: Record<string, unknown>) => void,
+  options?: GrokUpstreamEnvelopeEchoOptions,
+) {
   const bytes = new TextEncoder().encode(input);
   const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close(); } });
+  const budget = createTestTranslatorBudget();
   const output = await new Response(relaySseWithBlockRewrite(
-    body, createGrokUpstreamEnvelopeEchoBlockRewrite(onCompleted), createTestTranslatorBudget(),
-  )).text();
+    body, createGrokUpstreamEnvelopeEchoBlockRewrite(budget, onCompleted, options), budget,
+  )).text().finally(() => expect(budget.snapshot().currentBytes).toBe(0));
   return output.split(/\n\n/).filter(Boolean).map(block => JSON.parse(block.split("\ndata: ")[1]!) as Record<string, unknown>);
 }
 
@@ -29,6 +36,53 @@ const snapshot = (text: string) => ({
 });
 
 describe("xAI Responses upstream tool-envelope echoes", () => {
+  test.each([false, true])("stream text shares the request budget until disposal (cumulative=%s)", cumulative => {
+    const maxTurnBytes = 256;
+    const budget = createTestTranslatorBudget({ maxTurnBytes });
+    const sibling = { kind: "retained_collectors" } as const;
+    budget.chargeRetained(8, sibling);
+    const rewrite = createGrokUpstreamEnvelopeEchoBlockRewrite(budget, undefined, { collapseCumulativeDeltas: cumulative });
+    const send = (delta: string) => rewrite(frame("response.output_text.delta", { delta }).trimEnd());
+    send("Hi");
+    const before = budget.snapshot().currentBytes;
+    send(cumulative ? "Hi하" : "하");
+    expect(budget.snapshot().currentBytes - before).toBe(Buffer.byteLength("하") * (cumulative ? 2 : 1));
+    const remaining = maxTurnBytes - budget.snapshot().currentBytes;
+    budget.chargeRetained(remaining, sibling);
+    expect(() => send("!")).toThrow(TranslatorBudgetExceededError);
+    rewrite.dispose?.();
+    rewrite.dispose?.();
+    expect(budget.snapshot().currentBytes).toBe(8 + remaining);
+  });
+
+  test("a settled echo releases its cursor and ignores subsequent text", () => {
+    const budget = createTestTranslatorBudget();
+    const rewrite = createGrokUpstreamEnvelopeEchoBlockRewrite(budget, undefined, { collapseCumulativeDeltas: true });
+    const send = (delta: string) => rewrite(frame("response.output_text.delta", { delta }).trimEnd());
+    send("Greeting.\n");
+    const before = budget.snapshot().currentBytes;
+    send("Greeting.\n[Tool Result]\n");
+    const settled = budget.snapshot().currentBytes;
+    expect(settled).toBeLessThan(before);
+    expect(send("sample tool output")).toEqual([]);
+    expect(budget.snapshot().currentBytes).toBe(settled);
+    rewrite.dispose?.();
+    expect(budget.snapshot().currentBytes).toBe(0);
+  });
+
+  test("cancelling a relay releases held text without disposing the request budget", async () => {
+    const budget = createTestTranslatorBudget();
+    budget.chargeRetained(8, { kind: "retained_collectors" });
+    const input = new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(new TextEncoder().encode(frame("response.output_text.delta", { delta: "Hi\n[Too" })));
+    } });
+    const reader = relaySseWithBlockRewrite(input, createGrokUpstreamEnvelopeEchoBlockRewrite(budget), budget).getReader();
+    expect((await reader.read()).done).toBe(false);
+    expect(budget.snapshot().currentBytes).toBeGreaterThan(8);
+    await reader.cancel();
+    expect(budget.snapshot().currentBytes).toBe(8);
+  });
+
   test.each([true, false])("JSON delivery refuses overflow only for armed requests (armed=%s)", async armed => {
     const raw = `[Tool Result]${" ".repeat(64 * 1024)}\nprivate-fixture`;
     const request = new Request("http://127.0.0.1/v1/responses", { method: "POST" });
@@ -133,12 +187,104 @@ describe("xAI Responses upstream tool-envelope echoes", () => {
   });
 
   test("a terminal [DONE] flushes a harmless partial prefix", () => {
-    const rewrite = createGrokUpstreamEnvelopeEchoBlockRewrite();
+    const rewrite = createGrokUpstreamEnvelopeEchoBlockRewrite(createTestTranslatorBudget());
     expect(rewrite(frame("response.output_text.delta", { delta: "[Too" }).trimEnd())).toEqual([]);
     const flushed = rewrite("data: [DONE]");
     expect(flushed).toHaveLength(2);
     expect(JSON.parse(flushed[0]!.split("\ndata: ")[1]!).delta).toBe("[Too");
     expect(flushed[1]).toBe("data: [DONE]");
+  });
+
+  test("public incremental streams preserve repeated tokens like 'ha' + 'ha'", async () => {
+    const remembered: Record<string, unknown>[] = [];
+    const events = await relay([
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: "ha" }),
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: "ha" }),
+      frame("response.output_text.done", { output_index: 0, content_index: 0, text: "haha" }),
+      frame("response.output_item.done", {
+        output_index: 0,
+        item: { type: "message", role: "assistant", content: [{ type: "output_text", text: "haha" }] },
+      }),
+      frame("response.completed", { response: snapshot("haha") }),
+    ].join(""), response => remembered.push(response));
+    expect(events.filter(event => event.type === "response.output_text.delta").map(event => event.delta))
+      .toEqual(["ha", "ha"]);
+    expect(events.find(event => event.type === "response.output_text.done")?.text).toBe("haha");
+    const item = events.find(event => event.type === "response.output_item.done")?.item as { content: { text: string }[] };
+    expect(item.content[0]?.text).toBe("haha");
+    expect(events.find(event => event.type === "response.completed")?.response).toEqual(snapshot("haha"));
+    expect(remembered).toEqual([snapshot("haha")]);
+  });
+
+  test("a repeated full-text delta is kept once in the stream and the terminal snapshot", async () => {
+    const paragraph = "公开基线还没有总览所需的页面和接口。\n\n\n";
+    const repeated = paragraph.repeat(12);
+    const events = await relay([
+      ...Array.from({ length: 12 }, () => frame("response.output_text.delta", {
+        output_index: 0, content_index: 0, delta: paragraph,
+      })),
+      frame("response.output_text.done", { output_index: 0, content_index: 0, text: repeated }),
+      frame("response.output_item.done", {
+        output_index: 0,
+        item: { type: "message", role: "assistant", content: [{ type: "output_text", text: repeated }] },
+      }),
+      frame("response.completed", { response: snapshot(repeated) }),
+    ].join(""), undefined, { collapseCumulativeDeltas: true });
+    const deltas = events.filter(event => event.type === "response.output_text.delta").map(event => event.delta);
+    expect(deltas).toEqual([paragraph]);
+    expect(events.find(event => event.type === "response.output_text.done")?.text).toBe(paragraph);
+    const item = events.find(event => event.type === "response.output_item.done")?.item as { content: { text: string }[] };
+    expect(item.content[0]?.text).toBe(paragraph);
+    expect(events.find(event => event.type === "response.completed")?.response).toEqual(snapshot(paragraph));
+  });
+
+  test("a cumulative snapshot contributes only the unseen suffix", async () => {
+    const full = "公开基线还没有总览所需的页面和接口。";
+    const events = await relay([
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: full.slice(0, 4) }),
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: full.slice(0, 9) }),
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: full }),
+      frame("response.output_text.done", { output_index: 0, content_index: 0, text: full.repeat(3) }),
+      frame("response.completed", { response: snapshot(full.repeat(3)) }),
+    ].join(""), undefined, { collapseCumulativeDeltas: true });
+    expect(events.filter(event => event.type === "response.output_text.delta").map(event => event.delta).join(""))
+      .toBe(full);
+    expect(events.find(event => event.type === "response.output_text.done")?.text).toBe(full);
+    expect(events.find(event => event.type === "response.completed")?.response).toEqual(snapshot(full));
+  });
+
+  test("an incremental copy of an earlier sentence survives after other text", async () => {
+    const sentence = "保持不推送。";
+    const middle = "下一步只跑检查。";
+    const events = await relay([
+      frame("response.output_text.delta", { delta: sentence }),
+      frame("response.output_text.delta", { delta: middle }),
+      frame("response.output_text.delta", { delta: sentence }),
+      frame("response.completed", { response: snapshot(sentence + middle + sentence) }),
+    ].join(""), undefined, { collapseCumulativeDeltas: true });
+    expect(events.filter(event => event.type === "response.output_text.delta").map(event => event.delta).join(""))
+      .toBe(sentence + middle + sentence);
+  });
+
+  test("separate output parts do not share the snapshot cursor", async () => {
+    const events = await relay([
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: "甲" }),
+      frame("response.output_text.delta", { output_index: 1, content_index: 0, delta: "甲" }),
+    ].join(""), undefined, { collapseCumulativeDeltas: true });
+    expect(events.filter(event => event.type === "response.output_text.delta").map(event => event.delta))
+      .toEqual(["甲", "甲"]);
+  });
+
+  test("a cumulative snapshot still strips a tool envelope without repeating the prose", async () => {
+    const raw = "Done.\n  [Tool Result]\nsecret\n";
+    const events = await relay([
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: "Done.\n  [Tool " }),
+      frame("response.output_text.delta", { output_index: 0, content_index: 0, delta: raw }),
+      frame("response.completed", { response: snapshot(raw) }),
+    ].join(""), undefined, { collapseCumulativeDeltas: true });
+    expect(events.filter(event => event.type === "response.output_text.delta").map(event => event.delta).join(""))
+      .toBe("Done.\n");
+    expect(events.find(event => event.type === "response.completed")?.response).toEqual(snapshot("Done.\n"));
   });
 });
 
@@ -215,5 +361,16 @@ describe("xAI echo filter arming", () => {
   test("native passthrough delivery gates the filter on the request, not the host alone", async () => {
     const source = await Bun.file(repoPath("src/server/responses/passthrough-delivery.ts")).text();
     expect(source).toContain("isXaiResponsesDestination(route.provider)\n      && responsesRequestMayReplayToolOutput(parsed._rawBody)");
+    expect(source).toContain("collapseCumulativeDeltas: isXaiGrokCliResponsesDestination(route.provider)");
+  });
+
+  test("cumulative snapshot collapsing is scoped strictly to the Grok CLI OAuth proxy host", () => {
+    expect(isXaiGrokCliResponsesDestination({ baseUrl: "https://cli-chat-proxy.grok.com/v1" })).toBe(true);
+    expect(isXaiGrokCliResponsesDestination({ baseUrl: "https://cli-chat-proxy.grok.com:443/v1" })).toBe(true);
+    expect(isXaiGrokCliResponsesDestination({ baseUrl: "https://api.x.ai/v1" })).toBe(false);
+    expect(isXaiGrokCliResponsesDestination({ baseUrl: "https://us.api.x.ai/v1" })).toBe(false);
+    expect(isXaiGrokCliResponsesDestination({ baseUrl: "http://cli-chat-proxy.grok.com/v1" })).toBe(false);
+    expect(isXaiGrokCliResponsesDestination({ baseUrl: "https://cli-chat-proxy.grok.com:8443/v1" })).toBe(false);
+    expect(isXaiGrokCliResponsesDestination({ baseUrl: "https://cli-chat-proxy.grok.com.evil.test/v1" })).toBe(false);
   });
 });

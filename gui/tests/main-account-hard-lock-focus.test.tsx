@@ -56,7 +56,8 @@ test.each(["outside input", "null target"])("late recovery respects focus depart
     await act(async () => { await flush(); });
     const toggle = host.querySelector<HTMLButtonElement>("button.toggle")!;
     const section = host.querySelector<HTMLElement>("#codex-main-hard-lock-setting")!;
-    const outside = host.querySelector<HTMLInputElement>("input")!;
+    // The setting now has its own threshold inputs; the departure target is the unrelated field.
+    const outside = host.querySelector<HTMLInputElement>('input[aria-label="Different setting"]')!;
     toggle.focus();
     await act(async () => { toggle.click(); await flush(); });
     expect(reads).toBe(2);

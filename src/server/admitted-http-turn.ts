@@ -1,6 +1,8 @@
+import type { AdmissionLease } from "../lib/admission";
 import { normalizeMessagesProxyRefusal } from "../lib/messages-error-body";
 import { withCors, type RequestPolicyView } from "./auth-cors";
-import { runAdmittedBodyWork } from "./inbound-body-admission";
+import { requestContainerCapacityResponse, runAdmittedBodyWork } from "./inbound-body-admission";
+import { bindRequestContainerOwner, RequestContainerCapacityError } from "./request-container-budget";
 import { tryAdmitTurn, type ActiveTurnLease } from "./lifecycle";
 import { addFinalRequestLog } from "./request-log";
 import { requestBodyFactsHolder } from "./request-body-facts";
@@ -8,8 +10,33 @@ import { sessionLaneIdFromRequest } from "./request-log-conversation";
 import { admitHttpWorkflowTurn, workflowDecisionRefusalResponse, type WorkflowRefusalLog } from "./workflow-refusal";
 
 export interface AdmittedHttpTurnOptions {
+  /** Polling or downloading a previously created job uses listener capacity without starting model work. */
+  existingJobRead?: boolean;
+  /** Only for completed provider work with a separate reservation covering buffered delivery. */
+  releaseAdmissionOnResponse?: boolean;
   mapRefusal?: (response: Response) => Response;
   onAdmissionError?: (error: unknown) => Response;
+}
+
+/** Read a body and answer from it alone, without a turn. A large body is charged until the answer is ready. */
+export async function runAdmittedBodyRead(
+  req: Request,
+  policy: RequestPolicyView,
+  configuredLimit: number | undefined,
+  work: () => Promise<Response>,
+  mapRefusal: (response: Response) => Response,
+  onAdmissionError: (error: unknown) => Response,
+): Promise<Response> {
+  let charge: AdmissionLease | undefined;
+  bindRequestContainerOwner(req, { attach: lease => { charge = lease; } });
+  try {
+    return await runAdmittedBodyWork(req, policy, configuredLimit, work, undefined, mapRefusal, onAdmissionError);
+  } catch (error) {
+    if (error instanceof RequestContainerCapacityError) return requestContainerCapacityResponse(error, req, policy, undefined, mapRefusal);
+    throw error;
+  } finally {
+    charge?.release();
+  }
 }
 
 export function createAdmittedHttpTurn(
@@ -32,13 +59,15 @@ export function createAdmittedHttpTurn(
       return options?.mapRefusal ? withCors(map(response), req, policy) : response;
     }
     let workflow: ReturnType<typeof admitHttpWorkflowTurn>;
-    try { workflow = admitHttpWorkflowTurn(req.headers); }
+    const existingJobRead = req.method === "GET" && options?.existingJobRead;
+    try { workflow = existingJobRead ? undefined : admitHttpWorkflowTurn(req.headers); }
     catch (error) { lease.release(); throw error; }
     if (workflow && !workflow.admitted) {
       lease.release();
       return withCors(await normalizeMessagesProxyRefusal(req, map(workflowDecisionRefusalResponse(workflow, undefined, refusalLog))), req, policy);
     }
     if (workflow?.admitted) lease.attach(workflow.lease);
+    bindRequestContainerOwner(req, lease);
     try {
       const response = await runAdmittedBodyWork(req, policy, configuredLimit(), () => work(lease), refusalLog,
         options?.mapRefusal, options?.onAdmissionError ? error => {
@@ -51,9 +80,17 @@ export function createAdmittedHttpTurn(
           return withCors(map(options.onAdmissionError!(error)), req, policy);
         } : undefined);
       if (!lease.isTransferred()) lease.release();
+      else if (options?.releaseAdmissionOnResponse) {
+        // Keep the controller registered for client cancellation and shutdown.
+        lease.releaseCapacity();
+        if (workflow?.admitted) workflow.lease.release();
+      }
       return response;
     } catch (error) {
       lease.release();
+      if (error instanceof RequestContainerCapacityError) {
+        return requestContainerCapacityResponse(error, req, policy, refusalLog, options?.mapRefusal);
+      }
       throw error;
     }
   };

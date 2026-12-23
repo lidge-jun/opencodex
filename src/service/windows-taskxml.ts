@@ -1,6 +1,6 @@
 import { WINDOWS_WRAPPER_PROTOCOL_ENV, WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE } from "./windows-wrapper-exit";
 import { readFileSync } from "node:fs";
-import { TASK, windowsServiceScriptPath, windowsLauncherVbsPath, windowsTaskXmlPath } from "./state";
+import { TASK, windowsServiceScriptPath, preferredWindowsLauncherPath, windowsLauncherPaths, windowsTaskXmlPath } from "./state";
 import { windowsWscript } from "./windows-wscript";
 import { join } from "node:path";
 import { BUN_RUNTIME_PATH_ENV, BUN_RUNTIME_SOURCE_ENV } from "../lib/bun-runtime";
@@ -27,6 +27,15 @@ function windowsBatchValue(value: string): string {
 }
 
 type WindowsBatchValueKind = "raw" | "path" | "pathList";
+
+/**
+ * Five-second waits for a missing OpenCodex Desktop executable before a Desktop-runtime wrapper
+ * runs its package runtime (#8938): two minutes covers a Desktop update replacing the file.
+ */
+export const DESKTOP_RUNTIME_WAITS = 24;
+
+/** Consecutive Desktop-runtime exits within the minute they started before the package runtime takes over. */
+export const DESKTOP_RUNTIME_QUICK_EXITS = 5;
 
 function windowsBatchSet(name: string, value: string | undefined, kind: WindowsBatchValueKind = "raw"): string | null {
   if (!value) return null;
@@ -65,15 +74,25 @@ function taskXmlRunLevelAcceptable(principal: string): boolean {
 /**
  * Batch wrapper the scheduled task runs: restarts the proxy on exit, restores a transactional-update
  * backup when the install is gone, and waits while bundled Bun is still npm's placeholder.
+ *
+ * A wrapper that runs an OpenCodex Desktop installation's ocx.exe (#8938) also carries the package
+ * runtime it was installed from. When the Desktop executable is missing it waits for it (a Desktop
+ * update replaces the file), then runs the package runtime so an uninstalled Desktop does not take
+ * the service down; the next loop prefers the Desktop executable again once it exists.
  */
 export function buildWindowsServiceScript(
   entry = cliEntry(),
   port = resolveServiceListenPort(),
   proxyEnv: { name: string; value: string }[] = resolvedProxyEnv(),
+  options: { desktopRuntimeWaits?: number; desktopRuntimeQuickExits?: number } = {},
 ): string {
   // Provenance rides along with the entry: a second durableBunRuntime() call here could
   // resolve differently from the binary the caller actually baked.
   const { bun, bunRuntimeSource, cli } = entry;
+  // Only the standalone (Desktop) form carries a fallback; the package form already is one.
+  const fallback = !cli ? entry.fallback : undefined;
+  const waits = options.desktopRuntimeWaits ?? DESKTOP_RUNTIME_WAITS;
+  const quickExits = options.desktopRuntimeQuickExits ?? DESKTOP_RUNTIME_QUICK_EXITS;
   const path = filterTransientServicePath(process.env.PATH ?? "", ";", "win32");
   const lines = [
     "@echo off",
@@ -97,6 +116,8 @@ export function buildWindowsServiceScript(
     windowsBatchSet("OCX_SERVICE_LOG", serviceLogPath()),
     windowsBatchSet("OCX_BUN", bun, "path"),
     windowsBatchSet("OCX_CLI", cli ?? undefined, "path"),
+    fallback ? windowsBatchSet("OCX_FALLBACK_BUN", fallback.bun, "path") : null,
+    fallback ? windowsBatchSet("OCX_FALLBACK_CLI", fallback.cli, "path") : null,
     // Standalone executables have no npm package tree; recovery is "replace the executable", so no OCX_PKG_DIR/restore_backup wiring.
     // Package root for the transactional-update restore path (#1942): cli is
     // <pkg>\src\cli\index.ts, so the package dir is three levels up.
@@ -112,11 +133,12 @@ export function buildWindowsServiceScript(
     '>>"%OCX_SERVICE_LOG%" echo opencodex_home="%OPENCODEX_HOME%"',
     '>>"%OCX_SERVICE_LOG%" echo codex_home="%CODEX_HOME%"',
     '>>"%OCX_SERVICE_LOG%" echo token_file="%OCX_API_TOKEN_FILE%"',
-    'if not exist "%OCX_BUN%" (',
-    "  call :restore_backup",
-    ")",
+    // The package backup restore needs OCX_PKG_DIR, which a Desktop-runtime wrapper never has.
+    fallback ? null : 'if not exist "%OCX_BUN%" (',
+    fallback ? null : "  call :restore_backup",
+    fallback ? null : ")",
     // Locale dates can contain parentheses. Keep timestamp expansion outside blocks.
-    'if not exist "%OCX_BUN%" goto bun_missing',
+    fallback ? 'if not exist "%OCX_BUN%" goto desktop_missing' : 'if not exist "%OCX_BUN%" goto bun_missing',
     // An in-place npm install extracts the bun package's tiny placeholder before its postinstall
     // swaps in the real binary. Executing it fails with exit 216 and, in an interactive session,
     // a modal "Unsupported 16-Bit Application" dialog that blocks this loop until dismissed.
@@ -124,8 +146,12 @@ export function buildWindowsServiceScript(
     // would turn the comparison into a syntax error that ends the wrapper.
     'set "OCX_BUN_BYTES="',
     'for %%F in ("%OCX_BUN%") do set "OCX_BUN_BYTES=%%~zF"',
-    'if not defined OCX_BUN_BYTES goto bun_not_ready',
-    `if %OCX_BUN_BYTES% LSS ${REAL_BUN_MIN_BYTES} goto bun_not_ready`,
+    // A Desktop image that cannot be read or is cut short (an installer mid-write) counts as missing.
+    fallback ? 'if not defined OCX_BUN_BYTES goto desktop_missing' : 'if not defined OCX_BUN_BYTES goto bun_not_ready',
+    fallback ? `if %OCX_BUN_BYTES% LSS ${REAL_BUN_MIN_BYTES} goto desktop_missing` : `if %OCX_BUN_BYTES% LSS ${REAL_BUN_MIN_BYTES} goto bun_not_ready`,
+    fallback ? 'set "OCX_DESKTOP_WAITS=0"' : null,
+    fallback ? 'set "OCX_FALLBACK_ACTIVE="' : null,
+    fallback ? 'set "OCX_LAUNCH_MINUTE=%TIME:~0,5%"' : null,
     cli ? 'if not exist "%OCX_CLI%" (' : null,
     cli ? "  call :restore_backup" : null,
     cli ? ")" : null,
@@ -134,6 +160,11 @@ export function buildWindowsServiceScript(
     // Stop commands kill the wrapper; a zero child exit alone is not a stop request.
     `if "%ERRORLEVEL%"=="${WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE}" goto stopped`,
     '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] child exited with code %ERRORLEVEL%; restarting in 5s',
+    // A Desktop runtime that keeps exiting within the minute it started is treated as broken.
+    fallback ? 'if not defined OCX_DESKTOP_EXITS set "OCX_DESKTOP_EXITS=0"' : null,
+    fallback ? 'if not "%OCX_LAUNCH_MINUTE%"=="%TIME:~0,5%" set "OCX_DESKTOP_EXITS=0"' : null,
+    fallback ? 'if "%OCX_LAUNCH_MINUTE%"=="%TIME:~0,5%" set /a OCX_DESKTOP_EXITS+=1' : null,
+    fallback ? `if %OCX_DESKTOP_EXITS% GEQ ${quickExits} goto desktop_failing` : null,
     // `timeout` needs console stdin and dies with "Input redirection is not supported"
     // under Task Scheduler, turning the 5s cooldown into a hot restart loop; ping doesn't.
     "ping -n 6 127.0.0.1 >nul",
@@ -145,6 +176,41 @@ export function buildWindowsServiceScript(
     '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] bundled Bun is not ready (%OCX_BUN_BYTES% bytes, npm placeholder or mid-install); waiting for its postinstall, retrying in 5s - if this persists, reinstall opencodex with bun scripts allowed',
     "ping -n 6 127.0.0.1 >nul",
     "goto loop",
+    // #8938: the Desktop executable is gone. A Desktop update replaces it within a few seconds, so
+    // wait first; after the waits run the package runtime with its own provenance, in a setlocal so
+    // the next loop starts the Desktop executable with the wrapper's original markers.
+    fallback ? ":desktop_missing" : null,
+    // Once the package runtime has taken over it keeps serving until the Desktop executable is back.
+    fallback ? "if defined OCX_FALLBACK_ACTIVE goto fallback_run" : null,
+    fallback ? "set /a OCX_DESKTOP_WAITS+=1" : null,
+    fallback ? `if %OCX_DESKTOP_WAITS% GTR ${waits} goto fallback_run` : null,
+    fallback ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] the OpenCodex Desktop runtime is missing (for example during a Desktop update); retrying in 5s' : null,
+    fallback ? "ping -n 6 127.0.0.1 >nul" : null,
+    fallback ? "goto loop" : null,
+    fallback ? ":desktop_failing" : null,
+    fallback ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] the OpenCodex Desktop runtime keeps exiting right after it starts' : null,
+    fallback ? ":fallback_run" : null,
+    fallback ? 'set "OCX_DESKTOP_WAITS=0"' : null,
+    fallback ? 'set "OCX_DESKTOP_EXITS=0"' : null,
+    fallback ? 'set "OCX_FALLBACK_ACTIVE=1"' : null,
+    fallback ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] starting the opencodex package runtime instead of the OpenCodex Desktop runtime' : null,
+    fallback ? 'if not exist "%OCX_FALLBACK_BUN%" goto bun_missing' : null,
+    fallback ? 'if not exist "%OCX_FALLBACK_CLI%" goto bun_missing' : null,
+    fallback ? 'set "OCX_BUN_BYTES="' : null,
+    fallback ? 'for %%F in ("%OCX_FALLBACK_BUN%") do set "OCX_BUN_BYTES=%%~zF"' : null,
+    fallback ? "if not defined OCX_BUN_BYTES goto bun_not_ready" : null,
+    fallback ? `if %OCX_BUN_BYTES% LSS ${REAL_BUN_MIN_BYTES} goto bun_not_ready` : null,
+    fallback ? "call :fallback_start" : null,
+    fallback ? `if "%ERRORLEVEL%"=="${WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE}" goto stopped` : null,
+    fallback ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] child exited with code %ERRORLEVEL%; restarting in 5s' : null,
+    fallback ? "ping -n 6 127.0.0.1 >nul" : null,
+    fallback ? "goto loop" : null,
+    fallback ? ":fallback_start" : null,
+    fallback ? "setlocal" : null,
+    fallback ? `set "${BUN_RUNTIME_SOURCE_ENV}=bundled"` : null,
+    fallback ? `set "${BUN_RUNTIME_PATH_ENV}=%OCX_FALLBACK_BUN%"` : null,
+    fallback ? `"%OCX_FALLBACK_BUN%" "%OCX_FALLBACK_CLI%" start --port ${port} >>"%OCX_SERVICE_LOG%" 2>&1` : null,
+    fallback ? "endlocal & exit /b %ERRORLEVEL%" : null,
     ":bun_missing",
     '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] installation is incomplete: bundled Bun is missing; reinstall opencodex, then run ocx service repair',
     "exit /b 3",
@@ -232,12 +298,70 @@ const WINDOWS_SESSION_RECOVERY_STATE_CHANGES = [
   "ConsoleConnect",
 ] as const;
 
+/**
+ * How the registered task gets a logon session.
+ *
+ * `interactive` is what `ocx service install` registers: `InteractiveToken` plus the logon and
+ * session-recovery triggers above, so the proxy lives in a signed-in user's session.
+ *
+ * `headless` is the shape an operator registers on a host nobody signs into: the run-as
+ * account's `S4U` logon (no stored password, `LeastPrivilege`) started by a `BootTrigger`, with
+ * an optional boot delay. An `InteractiveToken` task cannot launch without an interactive session
+ * (Task Scheduler reports 0x41303), so on such a host the headless shape is the only one that
+ * serves. OpenCodex never creates it on its own; once a recognized headless registration exists,
+ * install, repair and restart keep it instead of rewriting it to `InteractiveToken`.
+ */
+export type WindowsTaskLaunchMode =
+  | { readonly kind: "interactive" }
+  | WindowsTaskHeadlessLaunchMode;
+
+export interface WindowsTaskHeadlessLaunchMode {
+  readonly kind: "headless";
+  /** The BootTrigger `<Delay>` (an XML duration such as `PT30S`), or null for none. */
+  readonly bootDelay: string | null;
+}
+
+export const WINDOWS_TASK_INTERACTIVE_MODE: WindowsTaskLaunchMode = Object.freeze({ kind: "interactive" });
+
+/**
+ * The boot delays a headless registration may carry: whole days, hours, minutes and seconds.
+ * Strict on purpose: the value is copied into a re-rendered registration, so anything this
+ * pattern does not describe fails closed instead of reaching `schtasks /create`.
+ */
+const WINDOWS_TASK_BOOT_DELAY = /^P(?!$)(?:\d{1,6}D)?(?:T(?=\d)(?:\d{1,6}H)?(?:\d{1,6}M)?(?:\d{1,6}S)?)?$/;
+
+function windowsTaskTriggersXml(mode: WindowsTaskLaunchMode, sessionUserIdElement: string): string {
+  if (mode.kind === "headless") {
+    // bootTriggerType orders the inherited Enabled before its own Delay.
+    const delay = mode.bootDelay === null ? "" : `\n      <Delay>${taskXmlString(mode.bootDelay)}</Delay>`;
+    return `<BootTrigger>
+      <Enabled>true</Enabled>${delay}
+    </BootTrigger>`;
+  }
+  return `<LogonTrigger>
+      <Enabled>true</Enabled>${sessionUserIdElement}
+    </LogonTrigger>
+    ${WINDOWS_SESSION_RECOVERY_STATE_CHANGES.map(stateChange => `<SessionStateChangeTrigger>
+      <Enabled>true</Enabled>${sessionUserIdElement}
+      <StateChange>${stateChange}</StateChange>
+    </SessionStateChangeTrigger>`).join("\n    ")}`;
+}
+
 export function buildWindowsTaskXml(
   script = windowsServiceScriptPath(),
-  launcher = windowsLauncherVbsPath(),
+  launcher = preferredWindowsLauncherPath(),
   attemptNonce?: string,
   sessionTriggerUserId = cachedCurrentWindowsIdentity()?.sid,
+  mode: WindowsTaskLaunchMode = WINDOWS_TASK_INTERACTIVE_MODE,
 ): string {
+  if (mode.kind === "headless") {
+    // S4U logs the named account on without a password; there is no session to inherit an
+    // account from, so an unnamed principal is not a headless task at all.
+    if (!sessionTriggerUserId) throw new Error("A headless Task Scheduler registration requires the run-as account SID.");
+    if (mode.bootDelay !== null && !WINDOWS_TASK_BOOT_DELAY.test(mode.bootDelay)) {
+      throw new Error("A headless Task Scheduler registration carries an unsupported boot delay.");
+    }
+  }
   const escapedWscript = taskXmlString(windowsWscript());
   // Escape the launcher path independently for the <Arguments> element; quoting it
   // keeps spaces intact, and /b (batch mode) suppresses script error popups.
@@ -252,23 +376,23 @@ export function buildWindowsTaskXml(
   const sessionUserIdElement = sessionTriggerUserId
     ? `\n      <UserId>${taskXmlString(sessionTriggerUserId)}</UserId>`
     : "";
+  // principalType orders UserId before LogonType. Only the headless principal names its account:
+  // the interactive one runs as whoever's session the scoped triggers above start it in.
+  const principalXml = mode.kind === "headless"
+    ? `<UserId>${taskXmlString(sessionTriggerUserId!)}</UserId>
+      <LogonType>S4U</LogonType>`
+    : "<LogonType>InteractiveToken</LogonType>";
   return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Description>${taskXmlString(windowsTaskDescription(attemptNonce))}</Description>
   </RegistrationInfo>
   <Triggers>
-    <LogonTrigger>
-      <Enabled>true</Enabled>${sessionUserIdElement}
-    </LogonTrigger>
-    ${WINDOWS_SESSION_RECOVERY_STATE_CHANGES.map(stateChange => `<SessionStateChangeTrigger>
-      <Enabled>true</Enabled>${sessionUserIdElement}
-      <StateChange>${stateChange}</StateChange>
-    </SessionStateChangeTrigger>`).join("\n    ")}
+    ${windowsTaskTriggersXml(mode, sessionUserIdElement)}
   </Triggers>
   <Principals>
     <Principal id="Author">
-      <LogonType>InteractiveToken</LogonType>
+      ${principalXml}
       <RunLevel>LeastPrivilege</RunLevel>
     </Principal>
   </Principals>
@@ -320,11 +444,12 @@ export function resolvedWindowsTaskSid(): string {
 /** Render the exact UTF-16 task document published by production registration paths. */
 export function buildWindowsTaskXmlDocument(
   script = windowsServiceScriptPath(),
-  launcher = windowsLauncherVbsPath(),
+  launcher = preferredWindowsLauncherPath(),
   attemptNonce?: string,
   sessionTriggerUserId = resolvedWindowsTaskSid(),
+  mode: WindowsTaskLaunchMode = WINDOWS_TASK_INTERACTIVE_MODE,
 ): string {
-  return `\uFEFF${buildWindowsTaskXml(script, launcher, attemptNonce, sessionTriggerUserId)}`;
+  return `\uFEFF${buildWindowsTaskXml(script, launcher, attemptNonce, sessionTriggerUserId, mode)}`;
 }
 
 export function taskXmlSection(xml: string, tag: string): string {
@@ -514,7 +639,10 @@ export function windowsTaskHasSessionRecoveryTriggers(
   expectedUserId: ExpectedWindowsTaskUserId | undefined,
 ): boolean {
   const scoped = triggers.match(/<SessionStateChangeTrigger(?:\s[^>]*)?>[\s\S]*?<\/SessionStateChangeTrigger>/gi) ?? [];
-  return WINDOWS_SESSION_RECOVERY_STATE_CHANGES.every(stateChange =>
+  return !taskXmlHasPrefixedTag(triggers, "SessionStateChangeTrigger")
+    && scoped.length === taskXmlElementCount(triggers, "SessionStateChangeTrigger")
+    && scoped.every(element => windowsTaskUserIdMatches(element, expectedUserId))
+    && WINDOWS_SESSION_RECOVERY_STATE_CHANGES.every(stateChange =>
     scoped.some(element =>
       taskXmlDecodedValueEquals(element, "StateChange", stateChange)
       && taskXmlOptionalValueEquals(element, "Enabled", "true")
@@ -562,11 +690,21 @@ function windowsTaskUserIdMatches(
   return expectedValues.some(value => taskXmlDecodedValueEquals(element, "UserId", value));
 }
 
-/** Validate the stable OpenCodex action, principal, settings, and logon trigger. */
-function windowsTaskRegistrationBaseHealthy(
+function windowsTaskLogonScopeMatches(triggers: string, expectedUserId: ExpectedWindowsTaskUserId | undefined, legacy = false): boolean {
+  if (taskXmlHasPrefixedTag(triggers, "LogonTrigger") || taskXmlElementCount(triggers, "LogonTrigger") !== 1) return false;
+  const logon = taskXmlSection(triggers, "LogonTrigger");
+  if (legacy && !taskXmlHasPrefixedTag(logon, "UserId") && taskXmlElementCount(logon, "UserId") === 0) return true;
+  return windowsTaskUserIdMatches(logon, expectedUserId);
+}
+
+/**
+ * Validate what every OpenCodex task shape shares: no Data block, an enabled task that never
+ * starts twice and is never time-limited, and the single canonical launcher action.
+ */
+function windowsTaskCommonHealthy(
   xml: string,
   wscript = windowsWscript(),
-  launcher = windowsLauncherVbsPath(),
+  launcher = preferredWindowsLauncherPath(),
   { allowLossyPaths = true, allowDisabled = false }: { allowLossyPaths?: boolean; allowDisabled?: boolean } = {},
 ): boolean {
   const scrubbed = taskXmlWithoutCommentsAndCdata(xml);
@@ -575,17 +713,15 @@ function windowsTaskRegistrationBaseHealthy(
   // We never emit Data, so its presence alone disqualifies the registration. Both
   // forms are rejected because taskXmlElementCount() ignores prefixed tags.
   if (taskXmlElementCount(scrubbed, "Data") > 0 || taskXmlHasPrefixedTag(scrubbed, "Data")) return false;
-  const triggers = taskXmlSection(scrubbed, "Triggers");
-  const trigger = taskXmlSection(triggers, "LogonTrigger");
-  const principal = taskXmlSection(scrubbed, "Principal");
+  // The same first-match shadowing applies to the settings themselves: a second <Settings>, or a
+  // second policy or time limit inside it, could carry Parallel, a time limit or a disabled task
+  // past the checks below. Exactly one of each, unprefixed (#9253).
+  if (taskXmlHasPrefixedTag(scrubbed, "Settings") || taskXmlElementCount(scrubbed, "Settings") !== 1) return false;
   const settings = taskXmlSection(scrubbed, "Settings");
-  // A self-closing <LogonTrigger /> leaves an empty section, so look for the element
-  // itself — scoped to <Triggers> so a decoy elsewhere cannot satisfy it.
-  return taskXmlElementCount(triggers, "LogonTrigger") > 0
-    && taskXmlOptionalValueEquals(trigger, "Enabled", "true")
-    && /<LogonType>\s*InteractiveToken\s*<\/LogonType>/i.test(principal)
-    && taskXmlRunLevelAcceptable(principal)
-    && (taskXmlOptionalValueEquals(settings, "Enabled", "true")
+  for (const tag of ["MultipleInstancesPolicy", "ExecutionTimeLimit"]) {
+    if (taskXmlHasPrefixedTag(settings, tag) || taskXmlElementCount(settings, tag) !== 1) return false;
+  }
+  return (taskXmlOptionalValueEquals(settings, "Enabled", "true")
       || (allowDisabled && taskXmlDecodedValueEquals(settings, "Enabled", "false")))
     && /<MultipleInstancesPolicy>\s*IgnoreNew\s*<\/MultipleInstancesPolicy>/i.test(settings)
     && /<ExecutionTimeLimit>\s*PT0S\s*<\/ExecutionTimeLimit>/i.test(settings)
@@ -600,20 +736,191 @@ function windowsTaskRegistrationBaseHealthy(
     && windowsTaskActionMatches(xml, launcher, wscript, allowLossyPaths);
 }
 
+/** Validate the stable OpenCodex action, principal, settings, and logon trigger. */
+function windowsTaskRegistrationBaseHealthy(
+  xml: string,
+  wscript = windowsWscript(),
+  launcher = preferredWindowsLauncherPath(),
+  options: { allowLossyPaths?: boolean; allowDisabled?: boolean } = {},
+): boolean {
+  const scrubbed = taskXmlWithoutCommentsAndCdata(xml);
+  const triggers = taskXmlSection(scrubbed, "Triggers");
+  const trigger = taskXmlSection(triggers, "LogonTrigger");
+  const principal = taskXmlSection(scrubbed, "Principal");
+  // A self-closing <LogonTrigger /> leaves an empty section, so look for the element
+  // itself — scoped to <Triggers> so a decoy elsewhere cannot satisfy it.
+  return taskXmlElementCount(triggers, "LogonTrigger") > 0
+    && taskXmlOptionalValueEquals(trigger, "Enabled", "true")
+    && /<LogonType>\s*InteractiveToken\s*<\/LogonType>/i.test(principal)
+    && taskXmlRunLevelAcceptable(principal)
+    && windowsTaskCommonHealthy(xml, wscript, launcher, options);
+}
+
+/** Children a headless principal may carry. RequiredPrivileges or ProcessTokenSidType would reshape its token. */
+const WINDOWS_TASK_HEADLESS_PRINCIPAL_CHILDREN = ["UserId", "LogonType", "RunLevel", "DisplayName"] as const;
+
+/**
+ * Accounts a headless OpenCodex task never runs as. They are not S4U principals in a task
+ * Windows itself registers (those use ServiceAccount), and a proxy started at boot with their
+ * token would run every wrapper and launcher under the user's writable profile as the machine.
+ */
+const WINDOWS_TASK_SERVICE_ACCOUNTS: readonly string[] = [
+  "s-1-5-18", "s-1-5-19", "s-1-5-20",
+  "system", "localsystem", "local service", "network service",
+  "nt authority\\system", "nt authority\\localsystem", "nt authority\\local service", "nt authority\\network service",
+];
+
+/** True when `xml` holds exactly the given unprefixed, single-valued children and nothing else. */
+function taskXmlOnlyChildren(xml: string, tags: readonly string[]): boolean {
+  let rest = xml;
+  for (const tag of tags) {
+    if (taskXmlHasPrefixedTag(rest, tag) || taskXmlElementCount(rest, tag) > 1) return false;
+    rest = rest.replace(new RegExp(`<${tag}(?:\\s[^>]*?)?>[^<]*<\\/${tag}>`, "i"), "");
+  }
+  return rest.trim() === "";
+}
+
+/**
+ * The headless launch mode a registration declares, or null when it is not that shape.
+ *
+ * Shape only — the run-as account, the action and the settings are checked by
+ * windowsTaskHeadlessRegistrationHealthy(). The principal and boot trigger are strict, so a
+ * re-rendered headless registration keeps both exactly:
+ * - exactly one principal, `S4U`, no group, `LeastPrivilege` (or the omitted default). An
+ *   elevated (`HighestAvailable`) S4U task would hand the full administrator token, with no
+ *   consent prompt, to a launcher that lives in the user's writable profile, so it is not ours;
+ * - exactly one enabled `BootTrigger` holding nothing but `Enabled` and an optional `Delay`.
+ * Other trigger elements are tolerated exactly as the interactive shape tolerates them: they only
+ * add start times for the same launcher, and `IgnoreNew` keeps a running proxy from starting
+ * twice. Like an interactive re-registration, a headless one renders only the canonical trigger
+ * set, so an operator-added extra trigger does not survive a rewrite.
+ */
+function windowsTaskHeadlessLaunchMode(xml: string): WindowsTaskHeadlessLaunchMode | null {
+  const scrubbed = taskXmlWithoutCommentsAndCdata(xml);
+  if (taskXmlElementCount(scrubbed, "Data") > 0 || taskXmlHasPrefixedTag(scrubbed, "Data")) return null;
+  if (taskXmlHasPrefixedTag(scrubbed, "Principals") || taskXmlElementCount(scrubbed, "Principals") !== 1
+    || taskXmlHasPrefixedTag(scrubbed, "Principal") || taskXmlElementCount(scrubbed, "Principal") !== 1) return null;
+  const principal = taskXmlSection(taskXmlSection(scrubbed, "Principals"), "Principal");
+  if (!taskXmlDecodedValueEquals(principal, "LogonType", "S4U")
+    || !taskXmlOptionalValueEquals(principal, "RunLevel", "LeastPrivilege")
+    || !taskXmlOnlyChildren(principal, WINDOWS_TASK_HEADLESS_PRINCIPAL_CHILDREN)) return null;
+  if (taskXmlHasPrefixedTag(scrubbed, "Triggers") || taskXmlElementCount(scrubbed, "Triggers") !== 1) return null;
+  const triggers = taskXmlSection(scrubbed, "Triggers");
+  if (taskXmlHasPrefixedTag(triggers, "BootTrigger") || taskXmlElementCount(triggers, "BootTrigger") !== 1) return null;
+  // Windows exports an undelayed, default-enabled AtStartup trigger as a self-closing
+  // <BootTrigger />: an empty body, so enabled with no delay. No attributes: a self-closing
+  // trigger carrying one (`<BootTrigger Delay="PT30S" />`) would read as undelayed and lose it
+  // on a rewrite, and Windows itself writes none.
+  const bootMatch = /<BootTrigger\s*(?:\/>|>([\s\S]*?)<\/BootTrigger>)/i.exec(triggers);
+  if (!bootMatch) return null;
+  const boot = bootMatch[1] ?? "";
+  if (!taskXmlOptionalValueEquals(boot, "Enabled", "true")
+    || !taskXmlOnlyChildren(boot, ["Enabled", "Delay"])) return null;
+  if (taskXmlElementCount(boot, "Delay") === 0) return { kind: "headless", bootDelay: null };
+  const delay = /<Delay(?:\s[^>]*?)?>([^<]*)<\/Delay>/i.exec(boot)?.[1];
+  if (delay === undefined) return null;
+  const bootDelay = taskXmlDecodeEntities(delay).trim();
+  return WINDOWS_TASK_BOOT_DELAY.test(bootDelay) ? { kind: "headless", bootDelay } : null;
+}
+
+/**
+ * A headless task is identified by its run-as account, not by a trigger scope: a BootTrigger has
+ * no `UserId`, and S4U logs on exactly the principal's account. Match it exactly (never
+ * code-page-folded) and refuse the machine's service accounts outright.
+ */
+function windowsTaskHeadlessPrincipalMatches(xml: string, expectedUserId: ExpectedWindowsTaskUserId | undefined): boolean {
+  if (expectedUserId === undefined) return false;
+  const expectedValues = typeof expectedUserId === "string" ? [expectedUserId] : expectedUserId;
+  if (expectedValues.length === 0 || !windowsTaskPrincipalMatches(xml, expectedValues)) return false;
+  const principal = taskXmlSection(taskXmlSection(taskXmlWithoutCommentsAndCdata(xml), "Principals"), "Principal");
+  const userId = /<UserId(?:\s[^>]*?)?>([^<]*)<\/UserId>/i.exec(principal)?.[1];
+  return userId !== undefined && !WINDOWS_TASK_SERVICE_ACCOUNTS.includes(taskXmlDecodeEntities(userId).trim().toLowerCase());
+}
+
+/**
+ * Health (the default) requires a task `/run` can start: enabled, and not refusing an on-demand
+ * start, since repair and restart stop the task and then start it on demand. `allowDisabled` is
+ * for callers that only prove ownership of the registration — the checked stop and the launch
+ * mode a rewrite keeps — and accepts a disabled or boot-only task as well.
+ */
+function windowsTaskHeadlessRegistrationHealthy(
+  xml: string,
+  wscript: string,
+  launcher: string,
+  expectedUserId: ExpectedWindowsTaskUserId | undefined,
+  options: { allowLossyPaths?: boolean; allowDisabled?: boolean } = {},
+): boolean {
+  const settings = taskXmlSection(taskXmlWithoutCommentsAndCdata(xml), "Settings");
+  return windowsTaskHeadlessLaunchMode(xml) !== null
+    && windowsTaskHeadlessPrincipalMatches(xml, expectedUserId)
+    && (options.allowDisabled === true || taskXmlOptionalValueEquals(settings, "AllowStartOnDemand", "true"))
+    && windowsTaskCommonHealthy(xml, wscript, launcher, options);
+}
+
+/** The launch mode a registration declares. Nothing else is checked; pair it with a health check. */
+export function windowsTaskLaunchMode(xml: string): WindowsTaskLaunchMode {
+  return windowsTaskHeadlessLaunchMode(xml) ?? WINDOWS_TASK_INTERACTIVE_MODE;
+}
+
+/**
+ * Whether a rewrite of this headless registration loses no start trigger: its `<Triggers>` holds
+ * the single boot trigger and nothing else. Recognition tolerates extra triggers (they only add
+ * start times for the same launcher), but a re-registration renders only the canonical boot
+ * trigger, so repair and install refuse to rewrite a registration this is false for, rather than
+ * silently drop the operator's other starts. Any remainder fails, prefixed tags included.
+ */
+export function windowsTaskHeadlessRewriteKeepsTriggers(xml: string): boolean {
+  const triggers = taskXmlSection(taskXmlWithoutCommentsAndCdata(xml), "Triggers");
+  const boot = /<BootTrigger\s*(?:\/>|>[\s\S]*?<\/BootTrigger>)/i.exec(triggers);
+  return boot !== null && triggers.replace(boot[0], "").trim() === "";
+}
+
+export function windowsTaskLaunchModesEqual(a: WindowsTaskLaunchMode, b: WindowsTaskLaunchMode): boolean {
+  return a.kind === "headless" ? b.kind === "headless" && a.bootDelay === b.bootDelay : b.kind === "interactive";
+}
+
+/**
+ * The launch mode a rewrite of this registration must keep: headless when the registration is a
+ * headless OpenCodex task of the expected account — enabled or not, since a rewrite re-enables
+ * it — and interactive otherwise. Rewriting a headless task to InteractiveToken leaves a
+ * sessionless host with a task that never launches.
+ *
+ * The action is matched against every canonical launcher (`.vbs` and `.js`), not only the one
+ * this host now prefers: a headless task still running the older launcher is exactly what a
+ * launcher refresh re-registers, and judging it against the preferred launcher alone would
+ * re-register it as InteractiveToken.
+ */
+export function windowsTaskPreservedLaunchMode(
+  xml: string,
+  expectedUserId: ExpectedWindowsTaskUserId | null,
+  wscript = windowsWscript(),
+  launchers: string | readonly string[] = windowsLauncherPaths(),
+): WindowsTaskLaunchMode {
+  const headless = windowsTaskHeadlessLaunchMode(xml);
+  if (!headless) return WINDOWS_TASK_INTERACTIVE_MODE;
+  const candidates = typeof launchers === "string" ? [launchers] : launchers;
+  return candidates.some(launcher => windowsTaskHeadlessRegistrationHealthy(xml, wscript, launcher, expectedUserId ?? undefined, { allowDisabled: true }))
+    ? headless
+    : WINDOWS_TASK_INTERACTIVE_MODE;
+}
+
 /** Validate the security/lifecycle-critical fields of the registered scheduler task. */
 export function windowsTaskRegistrationHealthy(
   xml: string,
   wscript = windowsWscript(),
-  launcher = windowsLauncherVbsPath(),
+  launcher = preferredWindowsLauncherPath(),
   expectedUserId: ExpectedWindowsTaskUserId | null = cachedWindowsTaskUserIds(),
 ): boolean {
   const scrubbed = taskXmlWithoutCommentsAndCdata(xml);
   const triggers = taskXmlSection(scrubbed, "Triggers");
-  return windowsTaskRegistrationBaseHealthy(xml, wscript, launcher)
+  return (windowsTaskRegistrationBaseHealthy(xml, wscript, launcher)
+    && windowsTaskLogonScopeMatches(triggers, expectedUserId ?? undefined)
     // Without these the task can only recover at the next logon, so a disconnected session
     // leaves the proxy down indefinitely. Treating their absence as unhealthy is what lets
     // an already-registered task from an older install get repaired instead of staying broken.
-    && windowsTaskHasSessionRecoveryTriggers(triggers, expectedUserId ?? undefined);
+    && windowsTaskHasSessionRecoveryTriggers(triggers, expectedUserId ?? undefined))
+    // A headless task has no session to recover: it starts at boot under the account's S4U logon.
+    || windowsTaskHeadlessRegistrationHealthy(xml, wscript, launcher, expectedUserId ?? undefined);
 }
 
 /**
@@ -624,7 +931,7 @@ export function windowsTaskRegistrationHealthy(
 export function windowsTaskRegistrationRefreshableLegacy(
   xml: string,
   wscript = windowsWscript(),
-  launcher = windowsLauncherVbsPath(),
+  launcher = preferredWindowsLauncherPath(),
 ): boolean {
   const scrubbed = taskXmlWithoutCommentsAndCdata(xml);
   const triggers = taskXmlSection(scrubbed, "Triggers");
@@ -637,12 +944,17 @@ function windowsTaskHasNoSessionRecoveryTriggers(triggers: string): boolean {
     && !taskXmlHasPrefixedTag(triggers, "SessionStateChangeTrigger");
 }
 
-/** Stop accepts either recognized shape, including a disabled task, with exact ownership. */
+/** Stop accepts every recognized shape, including a disabled task, with exact ownership. */
 export function windowsTaskRegistrationMatchesForStop(xml: string, launcher: string, userIds: readonly string[]): boolean {
+  if (windowsTaskHeadlessLaunchMode(xml) !== null) {
+    return windowsTaskHeadlessRegistrationHealthy(xml, windowsWscript(), launcher, userIds, { allowLossyPaths: false, allowDisabled: true });
+  }
   if (!windowsTaskRegistrationBaseHealthy(xml, windowsWscript(), launcher, { allowLossyPaths: false, allowDisabled: true })
     || !windowsTaskPrincipalMatches(xml, userIds)) return false;
   const triggers = taskXmlSection(taskXmlWithoutCommentsAndCdata(xml), "Triggers");
-  return windowsTaskHasSessionRecoveryTriggers(triggers, userIds) || windowsTaskHasNoSessionRecoveryTriggers(triggers);
+  const legacy = windowsTaskHasNoSessionRecoveryTriggers(triggers);
+  return windowsTaskLogonScopeMatches(triggers, userIds, legacy)
+    && (legacy || windowsTaskHasSessionRecoveryTriggers(triggers, userIds));
 }
 
 export interface WindowsSchedulerXmlState {
@@ -659,7 +971,7 @@ export interface WindowsSchedulerXmlState {
 export function readWindowsSchedulerXmlState(
   xml: string,
   wscript?: string,
-  launcher?: string,
+  launcher?: string | null,
   expectedUserId: ExpectedWindowsTaskUserId | null = cachedWindowsTaskUserIds(),
 ): WindowsSchedulerXmlState {
   const installed = xml.length > 0;
@@ -670,7 +982,7 @@ export function readWindowsSchedulerXmlState(
   return {
     installed: true,
     enabled: !hasData && taskXmlOptionalValueEquals(settings, "Enabled", "true"),
-    registrationHealthy: windowsTaskRegistrationHealthy(xml, wscript, launcher, expectedUserId),
+    registrationHealthy: launcher !== null && windowsTaskRegistrationHealthy(xml, wscript, launcher, expectedUserId),
   };
 }
 

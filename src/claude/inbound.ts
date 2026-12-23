@@ -1,3 +1,5 @@
+import { withActiveMessagesTools } from "./active-tools";
+import { markNativeReplay, nativeReplayBytes } from "./native-replay-budget";
 import { messagesRolePresentation } from "../lib/messages-error-body";
 import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, markProxyError } from "../lib/client-error-body";
 /**
@@ -17,10 +19,26 @@ import { claudeSessionUserId } from "../server/request-log-conversation";
 
 export { AnthropicRequestError, DesktopModelMappingUnavailableError } from "./inbound-records";
 export { resolveInboundModel, effortForThinkingBudget, effortFromOutputConfig, extractOcxRouteDirective, extractOcxEffortDirective } from "./inbound-model-options";
+export {
+  CLAUDE_CLASSIFIER_EFFORTS,
+  CLASSIFIER_NATIVE_TARGET,
+  CLASSIFIER_STAGE1_MAX_TOKENS_CEILING,
+  CLASSIFIER_STAGE1_STOP_SEQUENCE,
+  applyClassifierEffortOverride,
+  configuredClassifierRoute,
+  detectClaudeClassifierStage,
+  isClaudeClassifierEffort,
+  isSecurityMonitorSystemPrompt,
+  normalizeClassifierStage1Target,
+  resolveClaudeClassifierRoute,
+  type ClaudeClassifierRouteDecision,
+  type ClaudeClassifierStage,
+} from "./classifier-routing";
 import { AnthropicRequestError, isRec, type Rec } from "./inbound-records";
 import { resolveInboundModel, effortForThinkingBudget, effortFromOutputConfig, formatFromOutputConfig } from "./inbound-model-options";
 import { systemToInstructions, toolsToResponses, toolChoiceToResponses } from "./inbound-content-options";
 import { stabilizeClaudeInstructionsForPromptCache } from "./inbound-cache-stabilize";
+import { claudeCompactGuidanceText } from "./compact-guidance";
 import { decodeReasoningEnvelope, encodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../responses/reasoning-envelope";
 import { inlineDocumentMarker } from "../responses/inline-document";
 import { createTranslatorBudget, type TranslatorBudget } from "../lib/translator-budget";
@@ -253,20 +271,24 @@ export function systemMessageText(content: unknown): string {
   return parts.join("\n\n");
 }
 
-function userMessageToItems(content: unknown, input: Rec[], elide: SkillElisionContext = NO_ELISION): void {
+function userMessageToItems(content: unknown, input: Rec[], elide: SkillElisionContext = NO_ELISION, finalText?: string): void {
   if (typeof content === "string") {
-    if (content.length > 0) pushUserMessage(input, [{ type: "input_text", text: content }]);
+    if (content.length > 0) pushUserMessage(input, [{ type: "input_text", text: finalText ?? content }]);
     return;
   }
   if (!Array.isArray(content)) return;
   // Preserve block order: tool_result blocks become standalone function_call_output
   // items; contiguous text/image runs become one user message.
   let pending: Rec[] = [];
-  for (const raw of content) {
+  for (let i = 0; i < content.length; i++) {
+    const raw = content[i];
     if (!isRec(raw)) continue;
     switch (raw.type) {
       case "text":
-        if (typeof raw.text === "string") pending.push({ type: "input_text", text: maybeElideSkillText(raw.text, elide.names) });
+        if (typeof raw.text === "string") {
+          const text = i === content.length - 1 ? finalText ?? raw.text : raw.text;
+          pending.push({ type: "input_text", text: maybeElideSkillText(text, elide.names) });
+        }
         break;
       case "image": {
         const img = imageBlockToInputImage(raw);
@@ -302,7 +324,7 @@ function userMessageToItems(content: unknown, input: Rec[], elide: SkillElisionC
   pushUserMessage(input, pending);
 }
 
-function assistantMessageToItems(content: unknown, input: Rec[], budget: TranslatorBudget, requestedModel: string, nativeReasoningReplay: Map<string, string>): void {
+function assistantMessageToItems(content: unknown, input: Rec[], budget: TranslatorBudget, requestedModel: string, nativeReasoningReplay: Map<string, string>, replayCharge: { bytes: number }): void {
   if (typeof content === "string") {
     if (content.length > 0) input.push({ type: "message", role: "assistant", content: [{ type: "output_text", text: content }] });
     return;
@@ -340,10 +362,15 @@ function assistantMessageToItems(content: unknown, input: Rec[], budget: Transla
             // model gets the visible text alone, as before this envelope field existed.
             const nat = owned.nat.model === requestedModel ? owned.nat : undefined;
             if (nat) {
+              markNativeReplay(budget);
               const previous = nativeReasoningReplay.get(nat.enc);
               nativeReasoningReplay.set(nat.enc, previous === undefined || previous === nat.tag ? nat.tag : "");
             }
-            if (nat) budget.chargeRetained(2 * nat.enc.length, { kind: "reasoning" });
+            if (nat) {
+              const bytes = nativeReplayBytes(nat.enc);
+              budget.chargeRetained(bytes, { kind: "reasoning" });
+              replayCharge.bytes += bytes;
+            }
             if (thinking.length === 0 && !nat) break;
             input.push({
               type: "reasoning",
@@ -413,6 +440,7 @@ export interface ClaudeInboundTranslation {
   body: Rec;
   cacheKeySource: ClaudeCacheKeySource;
   nativeReasoningReplay: ReadonlyMap<string, string>;
+  nativeReplayChargedBytes: number;
 }
 
 /**
@@ -445,23 +473,27 @@ export function anthropicToResponsesTranslation(
 }
 
 function translateAnthropicRequest(
-  raw: unknown,
+  source: unknown,
   cc: OcxClaudeCodeConfig | undefined,
   budget: TranslatorBudget,
 ): ClaudeInboundTranslation {
-  assertAnthropicRequestShape(raw);
+  assertAnthropicRequestShape(source);
+  const raw = withActiveMessagesTools(source);
 
   const input: Rec[] = [];
   const nativeReasoningReplay = new Map<string, string>();
+  const replayCharge = { bytes: 0 };
   const blockedNames = effectiveBlockedSkillNames(cc);
   const elide: SkillElisionContext = {
     callIds: blockedSkillCallIds(raw.messages, blockedNames),
     names: blockedNames,
   };
-  for (const msg of raw.messages) {
+  const finalText = claudeCompactGuidanceText(raw.messages, cc);
+  for (let i = 0; i < raw.messages.length; i++) {
+    const msg = raw.messages[i];
     if (!isRec(msg)) throw markProxyError(new AnthropicRequestError("each message must be an object"));
-    if (msg.role === "user") userMessageToItems(msg.content, input, elide);
-    else if (msg.role === "assistant") assistantMessageToItems(msg.content, input, budget, raw.model, nativeReasoningReplay);
+    if (msg.role === "user") userMessageToItems(msg.content, input, elide, i === raw.messages.length - 1 ? finalText : undefined);
+    else if (msg.role === "assistant") assistantMessageToItems(msg.content, input, budget, raw.model, nativeReasoningReplay, replayCharge);
     else if (msg.role === "system") {
       const text = systemMessageText(msg.content);
       // Keep it where the client put it. `developer` is first-class in the Responses
@@ -497,8 +529,8 @@ function translateAnthropicRequest(
 
   const tools = toolsToResponses(raw.tools);
   if (tools) body.tools = tools;
-  const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, tools);
-  return { body, cacheKeySource, nativeReasoningReplay };
+  const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, tools, raw !== source);
+  return { body, cacheKeySource, nativeReasoningReplay, nativeReplayChargedBytes: replayCharge.bytes };
 }
 
 function assertAnthropicRequestShape(raw: unknown): asserts raw is Rec & { model: string; messages: unknown[] } {
@@ -556,10 +588,11 @@ export function anthropicSystemLayout(system: unknown, cc: OcxClaudeCodeConfig |
  * the full body to learn the bridge's answer.
  */
 export function anthropicSettingsTranslation(
-  raw: unknown,
+  source: unknown,
   cc?: OcxClaudeCodeConfig,
 ): { body: Rec; cacheKeySource: ClaudeCacheKeySource } {
-  assertAnthropicRequestShape(raw);
+  assertAnthropicRequestShape(source);
+  const raw = withActiveMessagesTools(source);
   const body: Rec = {
     model: resolveInboundModel(raw.model, cc),
     input: [],
@@ -567,7 +600,7 @@ export function anthropicSettingsTranslation(
     stream: raw.stream === true,
   };
   const system = anthropicSystemLayout(raw.system, cc);
-  const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, toolsToResponses(raw.tools));
+  const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, toolsToResponses(raw.tools), raw !== source);
   return { body, cacheKeySource };
 }
 
@@ -577,8 +610,12 @@ function applyAnthropicSettings(
   body: Rec,
   cacheSystem: string | string[],
   tools: Rec[] | undefined,
+  toolsChanged: boolean,
 ): ClaudeCacheKeySource {
   toolChoiceToResponses(raw.tool_choice, body);
+  // Tool changes can leave only tools without a Responses form. "auto" is the default anyway, and
+  // some providers reject a choice without tools.
+  if (toolsChanged && tools === undefined && body.tool_choice === "auto") delete body.tool_choice;
 
   if (typeof raw.max_tokens === "number") body.max_output_tokens = raw.max_tokens;
   if (typeof raw.temperature === "number") body.temperature = raw.temperature;
@@ -590,7 +627,7 @@ function applyAnthropicSettings(
   const outputConfigFormat = formatFromOutputConfig(raw.output_config, body.model as string);
   if (outputConfigFormat) body.text = { format: outputConfigFormat };
   let cacheKeySource: ClaudeCacheKeySource = null;
-  if (isRec(raw.metadata) && typeof raw.metadata.user_id === "string") {
+  if (isRec(raw.metadata) && typeof raw.metadata.user_id === "string" && raw.metadata.user_id.trim().length > 0) {
     const userIdHash = createHash("sha256").update(raw.metadata.user_id).digest("hex");
     // OpenAI and Azure reject `user` longer than 64 chars, and Claude Code's metadata.user_id
     // is a JSON blob well past that; send its 64-char hash instead of the raw value.

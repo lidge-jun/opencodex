@@ -12,6 +12,7 @@ import {
   takeOptionWithSyntax,
   type RuntimeApiDeps,
 } from "./runtime-api";
+import { USAGE_APP_ACCEPT } from "../usage/app-breakdown";
 import { followLogs } from "./log-follow";
 import { handleLogFilterCommand } from "./log-view-filter";
 import { handleLogGetCommand, handleLogHistoryCommand } from "./log-history";
@@ -87,7 +88,12 @@ function formatLog(row: LogEntry): string {
   const requestId = typeof row.requestId === "string" && row.requestId.length > 0
     && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(row.requestId)
     ? `id=${row.requestId}` : "";
-  return [time, String(status), route, duration, account, conversation, requestId].filter(Boolean).join("  ");
+  // The inference provider a gateway such as OpenRouter names in its response: the only record of
+  // which backend answered when the gateway picked one. Rows without it print nothing.
+  const via = typeof row.inferenceProvider === "string" && row.inferenceProvider.length > 0
+    && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(row.inferenceProvider)
+    ? `via=${row.inferenceProvider}` : "";
+  return [time, String(status), route, duration, via, account, conversation, requestId].filter(Boolean).join("  ");
 }
 
 /** Read or follow request logs while preserving raw JSON and JSONL output. */
@@ -232,10 +238,11 @@ async function usage(argv: string[], deps: RuntimeApiDeps): Promise<void> {
       throw new Error("Client connection changed while reading usage; retry for the current connection");
     }
   } else {
-    if (apiKeyId === undefined) result = await runtimeRequest<UsageSummary>(`/api/usage${suffix}`, {}, deps);
+    const headers = { Accept: USAGE_APP_ACCEPT };
+    if (apiKeyId === undefined) result = await runtimeRequest<UsageSummary>(`/api/usage${suffix}`, { headers }, deps);
     else {
       try {
-        result = await runtimeRequest<UsageSummary & { filter?: UsageFilterEcho }>(`/api/usage${suffix}`, { redirect: "error", credentials: "omit" }, deps);
+        result = await runtimeRequest<UsageSummary & { filter?: UsageFilterEcho }>(`/api/usage${suffix}`, { headers, redirect: "error", credentials: "omit" }, deps);
       } catch (error) {
         if (error instanceof RuntimeApiError && error.code === "proxy_not_running") throw error;
         throw new Error("Key-scoped usage could not be read. Check runtime access and retry.");

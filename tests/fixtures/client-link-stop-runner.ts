@@ -3,6 +3,7 @@ import { mock } from "bun:test";
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { unavailableFixtureHome } from "../helpers/client-stop-fixture-home";
 import { getDefaultConfig, prepareConfigMutationDatabasePathForWrite, saveConfig } from "../../src/config";
 import { CODEX_CONFIG_PATH, CODEX_HOME, CODEX_PROFILE_PATH, DEFAULT_CATALOG_PATH } from "../../src/codex/paths";
 import { JOURNAL_PATH, markJournalInjectedState, writeJournal } from "../../src/codex/journal";
@@ -36,6 +37,7 @@ const options = JSON.parse(readFileSync(0, "utf8")) as {
   missingStopRecord?: "absent" | "invalid";
   startIdentityChanges?: "request" | "escalation";
   failedRollback?: "before-rebind" | "during-rebind";
+  refusedDisconnectRecycle?: "complete" | "pending" | "other-owner" | "config-release" | "config-held" | "config-takeover" | "config-at-deadline";
   legacyOwnerRecord?: boolean;
   stopConnectionDrift?: "invalid" | "mismatched" | "disconnected" | "other-link" | "hub";
   driftDuringFallback?: boolean;
@@ -46,6 +48,9 @@ const options = JSON.parse(readFileSync(0, "utf8")) as {
   danglingServiceRecord?: boolean;
   busyStopFence?: boolean;
   busyRollbackPublication?: boolean;
+  retryRollbackPublication?: "lifecycle" | "config" | "owner-changed" | "exhausted";
+  rollbackBindContention?: "unchanged" | "pending" | "stop";
+  finalRollbackProof?: "pending" | "config-held";
   terminationPlatform?: "linux" | "darwin";
   siblingEscalation?: "stopping" | "different-generation";
   removeToken?: boolean;
@@ -56,7 +61,7 @@ const options = JSON.parse(readFileSync(0, "utf8")) as {
   observeNativeRefusal?: boolean;
   receiptState?: "live" | "abandoned" | "abandoned-guessed" | "abandoned-other" | "abandoned-unknown" | "abandoned-dead-other" | "quarantined" | "invalid" | "parent" | "parent-stale" | "parent-invalid" | "parent-start" | "parent-status" | "parent-unfenced" | "parent-finished" | "parent-port" | "parent-host" | "parent-guessed" | "parent-oversized" | "parent-nonregular" | "parent-symlink" | "parent-reused" | "parent-wrong-nonce" | "parent-spaced";
   preserve?: "service" | "desktop" | "receipt" | "sibling" | "restart" | "restart-rollback" | "recycle-pending" | "restart-rollback-recycle";
-  mutation?: "connection" | "journal" | "process-journal" | "config" | "profile" | "unverified" | "selection" | "oversized" | "nonregular" | "rotation" | "hub" | "catalog" | "prior-catalog" | "api-key" | "token" | "management" | "link-id";
+  mutation?: "connection" | "journal" | "process-journal" | "config" | "profile" | "unverified" | "selection" | "oversized" | "nonregular" | "rotation" | "hub" | "catalog" | "prior-catalog" | "api-key" | "token" | "management" | "link-id" | "zeroed-journal" | "corrupt-journal";
 };
 const home = process.env.OPENCODEX_HOME!;
 mkdirSync(CODEX_HOME, { recursive: true });
@@ -71,18 +76,24 @@ mock.module("../../src/client/lifecycle-lock", () => ({ ...lifecycle,
 }));
 const token = `ocx_data_${"c".repeat(40)}`;
 const config = getDefaultConfig();
+// Stop/restore tests exercise the Link listener. They reserve no port for Claude interception.
+config.claudeCode = { ...config.claudeCode, intercept: { ...config.claudeCode?.intercept, enabled: false } };
 const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
+const fixtureHome = options.transport === "hub" ? undefined : unavailableFixtureHome();
 config.port = probe.port!;
 await probe.stop(true);
 config.runtimeRole = "client";
 config.client = {
-  serverUrl: options.transport === "hub" ? "https://hub.example.test" : "http://127.0.0.1:34567",
-  managementUrl: options.transport === "hub" ? "https://hub.example.test" : "http://127.0.0.1:34567",
+  serverUrl: fixtureHome?.url.origin ?? "https://hub.example.test",
+  managementUrl: fixtureHome?.url.origin ?? "https://hub.example.test",
   managementTransport: "direct", transport: options.transport ?? "link",
-  ...(options.transport === "hub" ? {} : { link: { tunnelPort: 34567, linkId: "lnk_0123456789abcdef" } }),
+  ...(fixtureHome ? { link: { tunnelPort: fixtureHome.port!, linkId: "lnk_0123456789abcdef" } } : {}),
   selectedClients: ["codex", ...(options.deferFileApply ? [] : options.fileClients ?? [])], tokenEnv: "OPENCODEX_API_AUTH_TOKEN", apiKeyId: "fixture-client",
   tokenFingerprint: serviceApiTokenFingerprint(token), protocolVersion: 1, connectedAt: "2026-10-01T00:00:00.000Z",
 };
+// The linked-Child Claude intercept binds port+100, which can collide or overflow on a random
+// test port and print a startup warning; no case here measures it (claude-intercept-linked-child does).
+config.claudeCode = { ...config.claudeCode, intercept: { ...config.claudeCode?.intercept, enabled: false } };
 saveConfig(config);
 const expected = structuredClone(config.client);
 const codexProbe = join(home, "unexpected-codex-discovery");
@@ -199,6 +210,9 @@ const mutate = () => {
     if (options.mutation === "oversized") writeFileSync(CODEX_CONFIG_PATH, " ".repeat(1024 * 1024 + 1));
     else { unlinkSync(CODEX_CONFIG_PATH); mkdirSync(CODEX_CONFIG_PATH); }
   }
+  // #9425: an unclean shutdown left the journal all NUL; with native config there is nothing to restore.
+  if (options.mutation === "zeroed-journal") { writeFileSync(JOURNAL_PATH, Buffer.alloc(12_755)); writeFileSync(CODEX_CONFIG_PATH, 'model = "native"\n'); }
+  if (options.mutation === "corrupt-journal") writeFileSync(JOURNAL_PATH, "{not json");
 };
 if (options.mode !== "runtime" && options.mode !== "guard") mutate();
 const protectedPaths = [join(home, "config.json"), join(home, "service-api-token")];
@@ -217,7 +231,10 @@ const snapshot = (result: unknown) => ({
   result, before, profileBefore, syncEvidence, after: configContents(),
   profileAfter: existsSync(CODEX_PROFILE_PATH) ? readFileSync(CODEX_PROFILE_PATH, "utf8") : null,
   journalRetained: existsSync(JOURNAL_PATH),
-  journalHomeBound: existsSync(JOURNAL_PATH) && typeof JSON.parse(readFileSync(JOURNAL_PATH, "utf8")).opencodexHome === "string",
+  journalHomeBound: (() => {
+    try { return existsSync(JOURNAL_PATH) && typeof JSON.parse(readFileSync(JOURNAL_PATH, "utf8")).opencodexHome === "string"; }
+    catch { return false; } // the zeroed and corrupt journal cases leave unparseable bytes on purpose
+  })(),
   protectedUnchanged: protectedPaths.every((path, index) => existsSync(path) && readFileSync(path, "utf8") === protectedBefore[index]),
   catalogBefore, catalogAfter: JSON.parse(readFileSync(DEFAULT_CATALOG_PATH, "utf8")),
   grokBefore, grokAfter: readFileSync(grokPath, "utf8"),
@@ -337,33 +354,119 @@ if (options.mode === "retry") {
     } }));
   }
   let replacementAttempts = 0;
+  let rollbackBinds = 0, publicationHeld = false;
   let observeRollback!: (closed: boolean) => void;
   const rollbackTurn = new Promise<boolean>(resolve => { observeRollback = resolve; });
   let restartSettled: (() => Promise<void>) | undefined;
+  let rollbackExit: number | undefined;
   const replaceSavedConnection = () => {
     config.client!.connectedAt = "2026-11-17T00:00:00.000Z";
     saveConfig(config);
     protectedBefore = protectedPaths.map(path => readFileSync(path, "utf8"));
   };
-  if (options.failedRollback) {
+  let recycleAdmissions = 0;
+  let proofWaits = 0, proofLock: Database | undefined;
+  const contendProof = options.refusedDisconnectRecycle?.startsWith("config-");
+  if (options.refusedDisconnectRecycle) {
+    const apply = await import("../../src/client/link-home");
+    const withApply = apply.withLinkApply;
+    mock.module("../../src/client/link-home", () => ({ ...apply, withLinkApply: <T>(work: () => Promise<T>, lockPath?: string) => {
+      if (!replacementAttempts) return withApply(work, lockPath);
+      recycleAdmissions++;
+      if (contendProof) {
+        proofLock = new Database(prepareConfigMutationDatabasePathForWrite());
+        proofLock.exec("BEGIN IMMEDIATE");
+        return withApply(work, lockPath);
+      }
+      throw new apply.LinkApplyBusyError();
+    } }));
+  }
+  if (options.failedRollback || options.retryRollbackPublication || options.rollbackBindContention || options.refusedDisconnectRecycle) {
     const controller = await import("../../src/client/runtime-restart");
     const create = controller.createClientRestartController;
     mock.module("../../src/client/runtime-restart", () => ({ ...controller, createClientRestartController: (...args: Parameters<typeof create>) => {
-      const result = create(...args);
+      const result = options.retryRollbackPublication === "exhausted" || options.rollbackBindContention || options.refusedDisconnectRecycle
+        ? create({ ...args[0], exitProcess: code => { rollbackExit = code; } })
+        : create(...args);
       restartSettled = result.settled;
       return result;
     } }));
+  }
+  let portHolder: ReturnType<typeof Bun.serve> | undefined;
+  if (options.rollbackBindContention) {
+    const rollback = await import("../../src/client/runtime-rollback");
+    const retry = rollback.retryClientRollback;
+    mock.module("../../src/client/runtime-rollback", () => ({ ...rollback,
+      retryClientRollback: (attempt: Parameters<typeof retry>[0]) => retry(attempt, { deadline: performance.now() + 250 }),
+    }));
+  }
+  if (options.retryRollbackPublication === "exhausted" || contendProof) {
+    if (!contendProof) lock(() => {}, lifecycleLockDeps);
+    const rollback = await import("../../src/client/runtime-rollback");
+    const retry = rollback.retryClientRollback;
+    let now = 0;
+    mock.module("../../src/client/runtime-rollback", () => ({ ...rollback,
+      retryClientRollback: (attempt: Parameters<typeof retry>[0]) => retry(attempt, {
+        now: () => now, deadline: contendProof ? 100 : 50, sleep: async ms => {
+          now += ms;
+          if (options.finalRollbackProof) {
+            await rollbackTurn;
+            if (options.finalRollbackProof === "pending") {
+              const { markClientConnectPending } = await import("../../src/client/state");
+              lock(() => markClientConnectPending("a".repeat(64)), lifecycleLockDeps);
+            } else {
+              proofLock = new Database(prepareConfigMutationDatabasePathForWrite());
+              proofLock.exec("BEGIN IMMEDIATE");
+            }
+          }
+          if (!contendProof) return;
+          proofWaits++;
+          if (options.refusedDisconnectRecycle === "config-held" || (options.refusedDisconnectRecycle === "config-at-deadline" && now < 100)) return;
+          proofLock!.close(); proofLock = undefined;
+          if (options.refusedDisconnectRecycle === "config-takeover") (await import("../../src/client/state")).markClientConnectPending(expected.tokenFingerprint);
+        },
+      }),
+    }));
   }
   if (options.preserve?.startsWith("restart-rollback")) {
     const replacement = await import("../../src/server/restart-replacement");
     mock.module("../../src/server/restart-replacement", () => ({ ...replacement,
       spawnReplacementStart: async () => {
         replacementAttempts++;
+        if (options.refusedDisconnectRecycle && replacementAttempts === 1) {
+          saveConfig({ ...config, runtimeRole: "standalone", client: undefined });
+          const owner = { serverUrl: expected.serverUrl, apiKeyId: expected.apiKeyId,
+            connectedAt: options.refusedDisconnectRecycle === "other-owner" ? "2026-11-17T00:00:00.000Z" : expected.connectedAt };
+          mkdirSync(join(home, "desktop-remote"), { recursive: true, mode: 0o700 });
+          writeFileSync(join(home, "desktop-remote", "disconnect.json"), JSON.stringify({
+            version: 1, owner, tokenFingerprint: expected.tokenFingerprint, keepCatalog: false, phase: "complete",
+          }), { mode: 0o600 });
+          if (options.refusedDisconnectRecycle === "pending") (await import("../../src/client/state")).markClientConnectPending(expected.tokenFingerprint);
+          protectedBefore = protectedPaths.map(path => readFileSync(path, "utf8"));
+        }
+        if (options.rollbackBindContention && replacementAttempts === 1) {
+          portHolder = Bun.serve({ hostname: "127.0.0.1", port: config.port, fetch: () => new Response("occupied") });
+          if (options.rollbackBindContention === "pending") {
+            const { markClientConnectPending } = await import("../../src/client/state");
+            lock(() => markClientConnectPending("a".repeat(64)), lifecycleLockDeps);
+          }
+        }
         if (options.failedRollback === "before-rebind") replaceSavedConnection();
         if (replacementAttempts === 1) throw Object.assign(new Error("fixture replacement refused"), { code: "not_ready" });
       },
     }));
   }
+  // The seeded Home intent above enables only the file clients, so a periodic route sync of the
+  // live runtime correctly restores native Codex while this fixture keeps Codex injected. Its
+  // timer could fire between setup and the assertions under load (Windows CI, lane=all run
+  // 48019304243) and read as a stop writing config.toml. No case here measures the periodic
+  // sync; explicit syncs (requestSync, lateFileSync) still run.
+  const tick = await import("../../src/integrations/route-intent-tick");
+  const startTick = tick.startRouteIntentTick;
+  mock.module("../../src/integrations/route-intent-tick", () => ({ ...tick,
+    startRouteIntentTick: (...args: Parameters<typeof startTick>) =>
+      startTick(args[0], { ...args[1], setTimer: () => undefined, clearTimer: () => {} }),
+  }));
   const { scheduleStandaloneRecycle, startClientRuntime } = await import("../../src/client/runtime");
   const { startMachineListener } = await import("../../src/client/machine-listener");
   let requestRestart: (() => Promise<unknown>) | undefined;
@@ -371,19 +474,25 @@ if (options.mode === "retry") {
   const restartStopping = new Promise<void>(resolve => { restartStopEntered = resolve; });
   const restartRelease = new Promise<void>(resolve => { releaseRestartStop = resolve; });
   await startClientRuntime({ block: false }, { restartSupervisor: () => options.preserve?.startsWith("restart-rollback") ? Promise.resolve(null) : new Promise(() => {}), startListener: (port, deps) => {
+    if (replacementAttempts === 1) rollbackBinds++;
     requestRestart = deps?.restart?.request;
     if (options.failedRollback === "during-rebind" && replacementAttempts === 1) replaceSavedConnection();
     const server = startMachineListener(port, options.oldStopCapability && deps?.restart
       ? { ...deps, restart: { ...deps.restart, linkStopFence: undefined } } : deps);
-    if (options.busyRollbackPublication && replacementAttempts === 1) {
-      const lock = new Database(prepareConfigMutationDatabasePathForWrite());
+    if ((options.busyRollbackPublication || options.retryRollbackPublication) && replacementAttempts === 1 && !publicationHeld) {
+      publicationHeld = true;
+      const lock = new Database(options.retryRollbackPublication === "lifecycle" || options.retryRollbackPublication === "exhausted"
+        ? lifecycleLockDeps.lockPath : prepareConfigMutationDatabasePathForWrite());
       lock.exec("BEGIN IMMEDIATE");
       const stop = server.stop.bind(server);
       let closed = false;
       server.stop = ((force: boolean) => { const result = stop(force); closed = force; return result; }) as typeof server.stop;
       // The bind and failed admission complete before the next event-loop turn. Keep C
       // held until the observation, so a retry cannot publish in the meantime.
-      setImmediate(() => { observeRollback(closed); lock.close(); });
+      setImmediate(() => {
+        observeRollback(closed); lock.close();
+        if (options.retryRollbackPublication === "owner-changed") replaceSavedConnection();
+      });
       return server;
     }
     const stop = server.stop.bind(server);
@@ -414,9 +523,31 @@ if (options.mode === "retry") {
       report({ preflight, closedBeforeYield, published: readRuntimePort(process.pid)?.servingGeneration !== before.servingGeneration, replacementAttempts });
       process.exit(0);
     }
-    if (options.failedRollback) {
+    if (options.retryRollbackPublication) {
+      const closedBeforeYield = await rollbackTurn;
       await restartSettled!();
+      proofLock?.close();
+      const after = readRuntimePort(process.pid)!;
+      const published = after.servingGeneration !== before.servingGeneration;
+      const bound = published && (await fetch(`http://127.0.0.1:${config.port}/healthz`)).ok;
+      report({ preflight, closedBeforeYield, published, bound, rollbackBinds, replacementAttempts,
+        stopping: after.clientStopping, explicitStop: after.clientStopRequested, rollbackExit });
+      process.exit(0);
+    }
+    if (options.rollbackBindContention) {
+      await restartSettled!();
+      await portHolder?.stop(true);
+      const after = readRuntimePort(process.pid);
+      report({ preflight, published: after !== null && after.servingGeneration !== before.servingGeneration,
+        rollbackBinds, replacementAttempts, rollbackExit,
+        stopping: after?.clientStopping, explicitStop: after?.clientStopRequested });
+      process.exit(0);
+    }
+    if (options.failedRollback || options.refusedDisconnectRecycle) {
+      await restartSettled!();
+      proofLock?.close();
       report({ preflight, replacementAttempts, runtimePresent: readRuntimePort(process.pid) !== null,
+        ...(options.refusedDisconnectRecycle ? { rollbackExit, recycleAdmissions, proofWaits } : {}),
         explicitStop: readRuntimePort(process.pid)?.clientStopRequested });
       process.exit(0);
     }
@@ -670,7 +801,7 @@ if (options.mode === "retry") {
     const { syncConnectedClient } = await import("../../src/client/connect");
     const { assertClientConnectionUnchanged } = await import("../../src/client/state");
     const synced = await syncConnectedClient({}, {
-      fetchImpl: (async () => Response.json({ models: [{ slug: "fixture/synced" }] })) as typeof fetch,
+      fetchImpl: (async () => Response.json({ models: [{ slug: "fixture/synced", supported_reasoning_levels: [] }] })) as typeof fetch,
       now: () => new Date("2026-10-31T00:00:00.000Z"),
       catalogCompatibility: { supportedEfforts: () => new Set(["low", "medium", "high"]) },
       linkHome: { fetchImpl: (async () => Response.json({}, { status: 404 })) as typeof fetch },

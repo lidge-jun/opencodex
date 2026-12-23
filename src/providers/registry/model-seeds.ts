@@ -16,8 +16,11 @@ import type { ProviderModelDiscoverySpec } from "./types";
 // per platform.claude.com Haiku 5.5 overview, migration guide and pricing page.
 // 261110 Claude Fable 5.2 (`claude-fable-5-2`, released 2026-11-09): 1M / 128K, adaptive thinking
 // always on, effort low..max (default high), per the Fable 5.2 overview, what's-new and pricing pages.
-export const ANTHROPIC_MODELS = ["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5"];
-export const ANTHROPIC_MODEL_CONTEXT_WINDOWS: Record<string, number> = { "claude-fable-5-2": 1_000_000, "claude-fable-5-1": 1_000_000, "claude-sonnet-5-5": 1_000_000, "claude-sonnet-5": 1_000_000, "claude-fable-5": 1_000_000, "claude-opus-5-5": 1_000_000, "claude-opus-5": 1_000_000, "claude-opus-4-8": 1_000_000, "claude-opus-4-7": 1_000_000, "claude-opus-4-6": 1_000_000, "claude-sonnet-4-6": 1_000_000, "claude-haiku-5-5": 1_000_000, "claude-haiku-4-5": 200_000 };
+// 261222 Claude Opus 5.6 and Sonnet 5.6 (released 2026-12-21): 1M / 128K, adaptive thinking always
+// on with no off switch, effort low..max (default medium), at their 5.5 prices, per the overview,
+// migration guide and pricing pages (platform.claude.com).
+export const ANTHROPIC_MODELS = ["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5"];
+export const ANTHROPIC_MODEL_CONTEXT_WINDOWS: Record<string, number> = { "claude-fable-5-2": 1_000_000, "claude-fable-5-1": 1_000_000, "claude-sonnet-5-6": 1_000_000, "claude-sonnet-5-5": 1_000_000, "claude-sonnet-5": 1_000_000, "claude-fable-5": 1_000_000, "claude-opus-5-6": 1_000_000, "claude-opus-5-5": 1_000_000, "claude-opus-5": 1_000_000, "claude-opus-4-8": 1_000_000, "claude-opus-4-7": 1_000_000, "claude-opus-4-6": 1_000_000, "claude-sonnet-4-6": 1_000_000, "claude-haiku-5-5": 1_000_000, "claude-haiku-4-5": 200_000 };
 // All seeded Claude models support vision: https://platform.claude.com/docs/en/models/overview
 export const ANTHROPIC_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
   ANTHROPIC_MODELS.map(id => [id, ["text", "image"]]),
@@ -48,8 +51,10 @@ export const ANTHROPIC_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
   "claude-fable-5-2": 128_000,
   "claude-fable-5-1": 128_000,
   "claude-fable-5": 128_000,
+  "claude-sonnet-5-6": 128_000,
   "claude-sonnet-5-5": 128_000,
   "claude-sonnet-5": 128_000,
+  "claude-opus-5-6": 128_000,
   "claude-opus-5-5": 128_000,
   "claude-opus-5": 128_000,
   "claude-opus-4-8": 128_000,
@@ -102,7 +107,22 @@ export const ANTHROPIC_MODEL_REASONING_EFFORTS: Record<string, string[]> = Objec
 // disappears.
 export const ZAI_GLM_53_MODELS = ["glm-5.3", "glm-5.3[1m]", "glm-5.3-flash"];
 export const ZAI_GLM_52_MODELS = ["glm-5.2", "glm-5.2[1m]"];
-export const ZAI_GLM_5X_MODELS = [...ZAI_GLM_53_MODELS, ...ZAI_GLM_52_MODELS];
+// 261126 GLM-5.4: on every GLM Coding Plan tier (docs.z.ai/devpack/latest-model.md,
+// docs.bigmodel.cn/cn/coding-plan/latest-model.md); the pay-as-you-go Model API is still pending.
+// docs.z.ai/guides/llm/glm-5.4.md: 1M context, 128K output, video/image/text/file input, and the
+// same low/high/max effort fold (default max) as GLM-5.3.
+export const ZAI_GLM_54_MODELS = ["glm-5.4", "glm-5.4[1m]"];
+export const ZAI_GLM_5X_MODELS = [...ZAI_GLM_54_MODELS, ...ZAI_GLM_53_MODELS, ...ZAI_GLM_52_MODELS];
+/** 5.x members whose effort ladder, default effort and output cap follow the 5.3 contract. */
+export const ZAI_GLM_53_CONTRACT_MODELS = [...ZAI_GLM_54_MODELS, ...ZAI_GLM_53_MODELS];
+/** Native VLMs in the 5.x family: images go straight to the model, never through the sidecar. */
+export const ZAI_GLM_5X_NATIVE_VISION_MODELS = ["glm-5.3-flash", ...ZAI_GLM_54_MODELS];
+/** Static roster of the Z.ai and BigModel Chat Coding Plan rows (one list, two hosts). */
+export const ZAI_CODING_PLAN_MODELS = [...ZAI_GLM_54_MODELS, "glm-5.3", "glm-5.3[1m]", "glm-5.3-flash", "glm-5.2", "glm-5.2[1m]", "glm-5.1", "glm-5", "glm-4.6"];
+/** Static roster of the BigModel Coding Plan Responses row. */
+export const BIGMODEL_RESPONSES_MODELS = ["glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5-turbo"];
+/** Static Gemini API (AI Studio) roster; Argon is retained in metadata for saved-request compatibility. */
+export const GOOGLE_GEMINI_API_MODELS = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"];
 /**
  * The 5.x rows whose images the PROXY has to describe, which is NOT the same set as
  * the 5.x rows themselves.
@@ -117,7 +137,7 @@ export const ZAI_GLM_5X_MODELS = [...ZAI_GLM_53_MODELS, ...ZAI_GLM_52_MODELS];
  * constant also drives `modelSupportsReasoningSummaries` and
  * `preserveReasoningContentModels`, where flash DOES belong.
  */
-export const ZAI_GLM_5X_SIDECAR_VISION_MODELS = ZAI_GLM_5X_MODELS.filter(id => id !== "glm-5.3-flash");
+export const ZAI_GLM_5X_SIDECAR_VISION_MODELS = ZAI_GLM_5X_MODELS.filter(id => !ZAI_GLM_5X_NATIVE_VISION_MODELS.includes(id));
 /**
  * Positive input-modality declaration for the Chat-path GLM rows.
  *
@@ -140,7 +160,7 @@ export const ZAI_GLM_5X_SIDECAR_VISION_MODELS = ZAI_GLM_5X_MODELS.filter(id => i
  */
 export const ZAI_GLM_5X_INPUT_MODALITIES: Record<string, string[]> = {
   ...Object.fromEntries(ZAI_GLM_5X_SIDECAR_VISION_MODELS.map(id => [id, ["text"]])),
-  "glm-5.3-flash": ["text", "image"],
+  ...Object.fromEntries(ZAI_GLM_5X_NATIVE_VISION_MODELS.map(id => [id, ["text", "image"]])),
 };
 export const ZAI_GLM_52_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /**
@@ -153,7 +173,7 @@ export const ZAI_GLM_52_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "
 export const ZAI_GLM_53_REASONING_EFFORTS = ["low", "high", "max"];
 /** Per-model ladders for the Coding Plan rows: 5.3 gets its three effective tiers, 5.2 keeps five. */
 export const ZAI_GLM_5X_REASONING_EFFORTS: Record<string, string[]> = {
-  ...Object.fromEntries(ZAI_GLM_53_MODELS.map(id => [id, ZAI_GLM_53_REASONING_EFFORTS])),
+  ...Object.fromEntries(ZAI_GLM_53_CONTRACT_MODELS.map(id => [id, ZAI_GLM_53_REASONING_EFFORTS])),
   ...Object.fromEntries(ZAI_GLM_52_MODELS.map(id => [id, ZAI_GLM_52_REASONING_EFFORTS])),
 };
 // 260710 MiniMax models and context windows: Tier-2 evidence in
@@ -161,35 +181,49 @@ export const ZAI_GLM_5X_REASONING_EFFORTS: Record<string, string[]> = {
 // 261021 MiniMax-M3.1-Flash: current global/CN text route, 1M context, thinking always on
 // (effort none or thinking disabled answers 400), omitted effort = max. It returns thinking as
 // reasoning_content and ignores reasoning_split. The live /v1/models roster may omit it.
+export const MINIMAX_M4 = "MiniMax-M4";
 export const MINIMAX_M31_FLASH = "MiniMax-M3.1-Flash";
 /** The preview id MiniMax retired when M3.1-Flash went GA (2026-10-19); see MODEL_RENAMES. */
 export const MINIMAX_M31_FLASH_PREVIEW_RETIRED = "MiniMax-M3.1-Flash-Preview";
 /** MiniMax's published M3.1-Flash output ceiling (512K). */
 export const MINIMAX_M31_FLASH_MAX_OUTPUT_TOKENS = 524_288;
-export const MINIMAX_MODELS = [
-  MINIMAX_M31_FLASH,
+export const MINIMAX_MODELS_BEFORE_M31 = [
   "MiniMax-M3",
   "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
   "MiniMax-M2.5", "MiniMax-M2.5-highspeed",
   "MiniMax-M2.1", "MiniMax-M2.1-highspeed",
   "MiniMax-M2",
 ];
-/** The eight-id roster every MiniMax preset seeded before Flash landed. */
-export const MINIMAX_MODELS_BEFORE_M31 = MINIMAX_MODELS.filter(id => id !== MINIMAX_M31_FLASH);
+export const MINIMAX_MODELS_BEFORE_M4 = [MINIMAX_M31_FLASH, ...MINIMAX_MODELS_BEFORE_M31];
+/** DeepSeek-Flash, served by MiniMax on the Token Plan / Coding Plan (M Plan). */
+export const MINIMAX_DEEPSEEK_FLASH = "DeepSeek-Flash";
+/** The MiniMax roster before DeepSeek-Flash was added. */
+export const MINIMAX_MODELS_BEFORE_DEEPSEEK_FLASH = [MINIMAX_M31_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
+export const MINIMAX_MODELS = [MINIMAX_M31_FLASH, MINIMAX_DEEPSEEK_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
 /** Models that honour reasoning_split and answer with structured reasoning_details. */
 export const MINIMAX_REASONING_SPLIT_MODELS = MINIMAX_MODELS_BEFORE_M31;
 export const MINIMAX_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.fromEntries(
-  MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH ? 1_000_000 : 204_800]),
+  MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH || id === MINIMAX_M4 || id === MINIMAX_DEEPSEEK_FLASH ? 1_000_000 : 204_800]),
 );
 /** MiniMax's OpenAI-compatible M3 endpoints accept image_url; keep video off Codex's input enum. */
 export const MINIMAX_MODEL_INPUT_MODALITIES: Record<string, string[]> = {
   "MiniMax-M3": ["text", "image"],
   [MINIMAX_M31_FLASH]: ["text", "image"],
+  [MINIMAX_M4]: ["text", "image"],
 };
 export const MINIMAX_M3_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** Identity efforts on the wire; no map, so none omits the field instead of disabling thinking. */
 export const MINIMAX_M31_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const MINIMAX_M31_DEFAULT_REASONING_EFFORT = "max";
+export const MINIMAX_MODEL_MAX_OUTPUT_TOKENS = { [MINIMAX_M31_FLASH]: MINIMAX_M31_FLASH_MAX_OUTPUT_TOKENS, [MINIMAX_M4]: 262_144 };
+export const MINIMAX_MODEL_REASONING_EFFORTS = {
+  "MiniMax-M3": MINIMAX_M3_REASONING_EFFORTS,
+  [MINIMAX_M31_FLASH]: MINIMAX_M31_REASONING_EFFORTS,
+  [MINIMAX_M4]: MINIMAX_M31_REASONING_EFFORTS,
+};
+export const MINIMAX_MODEL_DEFAULT_REASONING_EFFORTS = {
+  "MiniMax-M3": "medium", [MINIMAX_M31_FLASH]: MINIMAX_M31_DEFAULT_REASONING_EFFORT, [MINIMAX_M4]: "max",
+};
 export const MINIMAX_M3_REASONING_EFFORT_MAP: Record<string, string> = {
   none: "disabled",
   minimal: "disabled",
@@ -226,8 +260,8 @@ export const OPENAI_API_GPT56_REASONING_EFFORTS = ["low", "medium", "high", "xhi
  * (https://developers.openai.com/api/docs/models/gpt-6.1-sol, checked 2026-09-30).
  */
 // GPT-6.1 Terra (2026-10-26): same API limits; its none..max ladder is set per model.
-// GPT-6.2 Sol and Astra publish the same API limits and disallow none.
-export const OPENAI_GPT6_MODELS = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"];
+// GPT-6.2 Sol and Astra and GPT-6.3 Astra publish the same API limits and disallow none.
+export const OPENAI_GPT6_MODELS = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"];
 /*
  * Meta Model API (https://api.meta.ai/v1) — published ladder, deliberately NOT the
  * house set. dev.meta.ai/docs/reasoning lists "none", "minimal", "low", "medium",
@@ -260,9 +294,12 @@ export const META_MUSE_CODE_REASONING_EFFORTS = [...META_MUSE_REASONING_EFFORTS,
 export const META_MUSE_CODE_REASONING_EFFORT_MAP: Record<string, string> = Object.fromEntries(
   META_MUSE_CODE_REASONING_EFFORTS.map(effort => [effort, effort]),
 );
-/** Both Muse Spark 1.3 tiers publish a 1,048,576-token window (dev.meta.ai/docs/models). */
+/** Muse Ember 1.1 publishes a 1,048,576-token window and a 524,288-token output cap (dev.meta.ai/docs/muse-ember). */
 export const META_MUSE_CONTEXT_WINDOW = 1_048_576;
-export const META_MUSE_MODELS = ["muse-spark-1.3", "muse-spark-1.3-contributor"];
+export const META_MUSE_EMBER_MODEL = "muse-ember-1.1";
+export const META_MUSE_EMBER_MAX_OUTPUT_TOKENS = 524_288;
+export const META_MUSE_MODELS_BEFORE_EMBER = ["muse-spark-1.3", "muse-spark-1.3-contributor"];
+export const META_MUSE_MODELS = [...META_MUSE_MODELS_BEFORE_EMBER, META_MUSE_EMBER_MODEL];
 /*
  * Muse Wonder (preview), announced 2026-10-12 (research.meta.ai/blog/muse-wonder). Per
  * dev.meta.ai/docs/models and dev.meta.ai/docs/pricing-rate-limits, verified 2026-10-13:
@@ -271,15 +308,17 @@ export const META_MUSE_MODELS = ["muse-spark-1.3", "muse-spark-1.3-contributor"]
  * reachable only inside Muse Code subscriptions and has no Model API id, so it is absent.
  */
 export const META_MUSE_WONDER_MODEL = "muse-wonder-1.0";
-/** Roster both direct Meta providers serve: the Spark 1.3 tiers plus Muse Wonder. */
+export const META_MODEL_API_MODELS_BEFORE_EMBER = [...META_MUSE_MODELS_BEFORE_EMBER, META_MUSE_WONDER_MODEL];
+/** Roster both direct Meta providers serve: the Spark 1.3 tiers, Muse Ember and Muse Wonder. */
 export const META_MODEL_API_MODELS = [...META_MUSE_MODELS, META_MUSE_WONDER_MODEL];
-/** Model API ladders: Spark stops at xhigh; Wonder documents minimal..max. */
+/** Model API ladders: Spark stops at xhigh; Ember and Wonder document minimal..max. */
 export const META_MODEL_API_REASONING_EFFORTS: Record<string, string[]> = Object.fromEntries(
-  META_MODEL_API_MODELS.map(id => [id, id === META_MUSE_WONDER_MODEL ? META_MUSE_CODE_REASONING_EFFORTS : META_MUSE_REASONING_EFFORTS]),
+  META_MODEL_API_MODELS.map(id => [id, id === META_MUSE_WONDER_MODEL || id === META_MUSE_EMBER_MODEL ? META_MUSE_CODE_REASONING_EFFORTS : META_MUSE_REASONING_EFFORTS]),
 );
 export const META_MODEL_API_REASONING_EFFORT_MAPS: Record<string, Record<string, string>> = Object.fromEntries(
-  META_MODEL_API_MODELS.map(id => [id, id === META_MUSE_WONDER_MODEL ? META_MUSE_CODE_REASONING_EFFORT_MAP : META_MUSE_REASONING_EFFORT_MAP]),
+  META_MODEL_API_MODELS.map(id => [id, id === META_MUSE_WONDER_MODEL || id === META_MUSE_EMBER_MODEL ? META_MUSE_CODE_REASONING_EFFORT_MAP : META_MUSE_REASONING_EFFORT_MAP]),
 );
+export const META_MODEL_API_DEFAULT_REASONING_EFFORTS: Record<string, string> = { [META_MUSE_EMBER_MODEL]: "max" };
 /**
  * Daybreak program aliases. These `-latest` ids are the stable contract: OpenAI repoints
  * them at newer snapshots over time (red -> gpt-5.6-cyber, blue -> gpt-5.6-sol as of
@@ -311,7 +350,9 @@ export const OPENAI_DAYBREAK_MAX_INPUT_TOKENS: Record<string, number> = {
 export const OPENAI_DAYBREAK_REASONING_EFFORTS: Record<string, string[]> = Object.fromEntries(
   OPENAI_DAYBREAK_MODELS.map(id => [id, [] as string[]]),
 );
-export const OPENROUTER_GPT56_MODELS = OPENAI_GPT56_MODELS.map(id => `openai/${id}`);
+// OpenAI documents bare `gpt-5.6` as an alias of GPT-5.6 Sol; OpenRouter's public catalog lists
+// only the tier slugs (openrouter.ai/api/v1/models, 2026-11-26), so the alias is not seeded there.
+export const OPENROUTER_GPT56_MODELS = OPENAI_GPT56_MODELS.filter(id => id !== "gpt-5.6").map(id => `openai/${id}`);
 export const XAI_MODELS = [
   "grok-4.7",
   "grok-4.6",
@@ -335,6 +376,7 @@ export const OPENROUTER_GPT56_CONTEXT_WINDOWS = {
   "openai/gpt-6-luna": OPENROUTER_GPT56_CONTEXT_WINDOW,
   // Live /api/v1/models on 2026-09-30: context_length 1,050,000, max_completion_tokens 128,000.
   "openai/gpt-6.1-sol": OPENROUTER_GPT56_CONTEXT_WINDOW,
+  "openai/gpt-6.3-astra": 1_050_000,
   "openai/gpt-6.2-sol": 1_050_000,
   "openai/gpt-6.2-astra": 1_050_000,
   // OpenRouter listing checked 2026-10-27: context_length 1,050,000.
@@ -381,6 +423,11 @@ export const THINKING_BUDGET_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 // Qwen3.8-Max is the first Qwen3.x model with official direct `reasoning_effort` support.
 // Evidence: https://qwen.ai/blog?id=qwen3.8
 export const QWEN38_REASONING_EFFORTS = ["low", "medium", "xhigh"];
+// Qwen4-Max takes direct `reasoning_effort` low/high/xhigh (default high; minimal->low,
+// medium->high, max->xhigh) on Chat Completions, Responses and Anthropic Messages.
+// Evidence: https://www.alibabacloud.com/help/en/model-studio/qwen4-max (2026-11-26).
+export const QWEN4_MAX = "qwen4-max";
+export const QWEN4_MAX_REASONING_EFFORTS = ["low", "high", "xhigh"];
 export const THINKING_BUDGET_MODELS = [
   "qwen3.5-397b", "qwen3.6-35b",
   "qwen3.5-plus", "qwen3.6-plus", "qwen3.7-max", "qwen3.7-plus",
@@ -593,10 +640,15 @@ export const deepseekReasoningMapFor = (modelId: string): Record<string, string>
 // untested on this exact id. Published 1M context and 393K output use 393216 here,
 // consistent with the existing plan budget convention, not a measured boundary;
 // the lab's 384000 precision differs. Do not inherit the bare model's JSON fallback.
-export const ALIBABA_TOKEN_PLAN_MODELS = [
+export const ALIBABA_TOKEN_PLAN_MODELS_BEFORE_QWEN4 = [
   "qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus", "qwen3.6-flash",
   "deepseek-v4-pro", "deepseek-v4-pro-0813", "deepseek-v4-flash-0731", "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "glm-5.2", "glm-5.3",
 ];
+// 261126: qwen4-max is on the Personal Edition supported list
+// (https://help.aliyun.com/en/model-studio/token-plan-personal-quick-start). The International
+// Team overview publishes no equivalent, so it is Beijing-only: its window and output ceiling live
+// in the BEIJING maps below, not in the maps the International row shares.
+export const ALIBABA_TOKEN_PLAN_MODELS = [QWEN4_MAX, ...ALIBABA_TOKEN_PLAN_MODELS_BEFORE_QWEN4];
 export const ALIBABA_TOKEN_PLAN_QWEN_MODELS = [
   "qwen3.8-max", "qwen3.8-flash", "qwen3.7-max", "qwen3.7-plus", "qwen3.6-flash",
 ];
@@ -739,6 +791,11 @@ export const ALIBABA_TOKEN_PLAN_MAX_OUTPUT_TOKENS: Record<string, number> = {
   "glm-5.2": 131_072, "glm-5.3": 131_072, "glm-5.1": 128_000, "glm-5": 16_384,
   "MiniMax-M2.5": 32_768,
 };
+// qwen4-max model page: text/image/video input, 1,000,000 context, 131,072 maximum output (non-thinking).
+// The International modality map spreads the shared Beijing one, so qwen4-max gets its own map.
+export const ALIBABA_TOKEN_PLAN_BEIJING_INPUT_MODALITIES: Record<string, string[]> = { ...ALIBABA_TOKEN_PLAN_INPUT_MODALITIES, [QWEN4_MAX]: ["text", "image"] };
+export const ALIBABA_TOKEN_PLAN_BEIJING_CONTEXT_WINDOWS: Record<string, number> = { ...ALIBABA_TOKEN_PLAN_CONTEXT_WINDOWS, [QWEN4_MAX]: 1_000_000 };
+export const ALIBABA_TOKEN_PLAN_BEIJING_MAX_OUTPUT_TOKENS: Record<string, number> = { ...ALIBABA_TOKEN_PLAN_MAX_OUTPUT_TOKENS, [QWEN4_MAX]: 131_072 };
 export const ALIBABA_TOKEN_PLAN_NO_VISION = [
   "qwen3.7-max", "deepseek-v4-pro", "deepseek-v4-pro-0813",
   "deepseek-v4-flash-0731", "glm-5.2", "glm-5.3", "glm-5.1", "glm-5", "MiniMax-M2.5",
@@ -847,8 +904,12 @@ export const KIMI_AUTO_TOOL_CHOICE_ONLY_MODELS = ["kimi-for-coding"];
 export const KIMI_API_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.fromEntries(
   KIMI_API_MODELS.map(id => [id, KIMI_API_K3_SERIES_MODELS.includes(id) ? KIMI_K3_1M_CONTEXT_WINDOW : 262_144]),
 );
+// "kimi-k3.1-pro and kimi-k3 support text, image, and video input" (Kimi vision guide,
+// platform.moonshot.ai/docs/guide/use-kimi-vision-model, read 2026-11-25). Video rides the Chat
+// `video_url` part as base64 or an ms:// file id. Only the two documented ids declare it.
+const KIMI_API_VIDEO_INPUT_MODELS = ["kimi-k3", "kimi-k3.1-pro"];
 export const KIMI_API_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
-  KIMI_API_K3_SERIES_MODELS.map(id => [id, ["text", "image"]]),
+  KIMI_API_K3_SERIES_MODELS.map(id => [id, KIMI_API_VIDEO_INPUT_MODELS.includes(id) ? ["text", "image", "video"] : ["text", "image"]]),
 );
 
 // 260715 NVIDIA NIM kimi family (issue #126): documented served ids on integrate
@@ -938,12 +999,68 @@ export const KIMI_CODING_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.
 export const KIMI_CODING_MODEL_INPUT_MODALITIES = Object.fromEntries(
   KIMI_CODING_ADJUSTABLE_THINKING_MODELS.map(id => [id, ["text", "image"]]),
 );
-export const NEURALWATT_REASONING_HISTORY_MODELS = [
-  "glm-5.3", "glm-5.3-short", "glm-5.3-flash",
-  "glm-5.2", "glm-5.2-short",
-  "kimi-k2.6", "kimi-k2.7-code",
-  "qwen3.5-397b", "qwen3.6-35b",
+// 2026-11-20 live /v1/models: offline fallback for Neuralwatt's chat models.
+// mammoth-1 is a decision model, not a chat completion model, and is excluded.
+// Live discovery stays authoritative for the roster and its limits.
+// Evidence: https://api.neuralwatt.com/v1/models and https://docs.neuralwatt.com/api/chat-completions
+const NEURALWATT_FAMILIES: {
+  models: string[]; context: number; output?: number; efforts: string[];
+  defaultEffort?: string; textOnly?: boolean; replay?: boolean; fixedSampling?: boolean;
+}[] = [
+  { models: ["glm-5.3", "glm-5.3-flex"], context: 1_048_560, efforts: ["low", "high", "max"],
+    defaultEffort: "max", textOnly: true, replay: true },
+  { models: ["glm-5.3-flash", "glm-5.3-flash-flex"], context: 1_048_560, efforts: ["low", "high", "max"],
+    defaultEffort: "max", replay: true },
+  { models: ["deepseek-v4.1-flash", "deepseek-v4.1-flash-flex", "deepseek-v4.1-flash-speed", "nw-flash", "nw-flash-flex"],
+    context: 1_048_560, output: 393_216, efforts: ["none", "low", "high", "xhigh", "max"], defaultEffort: "high", replay: true },
+  // Moonshot fixes Kimi K3.1 sampling: https://platform.kimi.ai/docs/guide/use-kimi-k2-thinking-model
+  { models: ["kimi-k3.1-pro", "kimi-k3.1-pro-flex", "nw-large", "nw-large-flex"],
+    context: 1_048_560, efforts: ["none", "low", "medium", "high", "max"], defaultEffort: "max", replay: true, fixedSampling: true },
+  { models: ["mimo-v2.6-pro", "mimo-v2.6-pro-flex"], context: 1_048_560, output: 393_216,
+    efforts: ["none", "high"], defaultEffort: "high", replay: true },
+  { models: ["qwen-3.8-27b", "qwen-3.8-27b-flex", "nw-small", "nw-small-flex"],
+    context: 262_128, output: 131_072, efforts: ["none", "low", "medium", "xhigh"], defaultEffort: "xhigh", replay: true },
+  // qwen3.6-35b keeps the thinking_budget ladder from the earlier seed (THINKING_BUDGET_MODELS).
+  { models: ["qwen3.6-35b"], context: 262_128, efforts: THINKING_BUDGET_EFFORTS, replay: true },
+  { models: ["qwen3.6-35b-flex"], context: 262_128, efforts: ["none", "high"], defaultEffort: "high", replay: true },
+  { models: ["qwen3.6-35b-fast"], context: 262_128, efforts: [], defaultEffort: "none" },
+  { models: ["gemma-4-31b"], context: 262_128, output: 16_384, efforts: ["none", "max"], defaultEffort: "none" },
 ];
+
+// kimi-k2.7-code keeps its earlier rules; Neuralwatt now serves it with Kimi K3.1 Pro.
+const NEURALWATT_FIXED_SAMPLING_MODELS = [
+  ...NEURALWATT_FAMILIES.filter(family => family.fixedSampling).flatMap(family => family.models), "kimi-k2.7-code",
+];
+
+function neuralwattModelMap<T>(value: (family: typeof NEURALWATT_FAMILIES[number]) => T | undefined): Record<string, T> {
+  return Object.fromEntries(NEURALWATT_FAMILIES.flatMap(family => {
+    const hint = value(family);
+    return hint === undefined ? [] : family.models.map(id => [id, hint] as const);
+  }));
+}
+
+export const NEURALWATT_MODEL_HINTS = {
+  models: NEURALWATT_FAMILIES.flatMap(family => family.models),
+  modelContextWindows: neuralwattModelMap(family => family.context),
+  modelMaxOutputTokens: neuralwattModelMap(family => family.output),
+  modelInputModalities: neuralwattModelMap(family => family.textOnly ? ["text"] : ["text", "image"]),
+  modelReasoningEfforts: {
+    ...neuralwattModelMap(family => family.efforts),
+    "qwen3.5-397b": THINKING_BUDGET_EFFORTS, // Legacy explicit routes, not part of the seed roster.
+  },
+  modelDefaultReasoningEfforts: neuralwattModelMap(family => family.defaultEffort),
+  noReasoningModels: NEURALWATT_FAMILIES.filter(family => !family.efforts.length).flatMap(family => family.models),
+  noTemperatureModels: NEURALWATT_FIXED_SAMPLING_MODELS,
+  noTopPModels: NEURALWATT_FIXED_SAMPLING_MODELS,
+  noPenaltyModels: NEURALWATT_FIXED_SAMPLING_MODELS,
+  autoToolChoiceOnlyModels: ["kimi-k2.7-code"],
+  // https://docs.neuralwatt.com/api/chat-completions#preserving-reasoning-across-turns
+  // Keep replay for unlisted legacy ids still used by existing Chat clients.
+  preserveReasoningContentModels: [
+    ...NEURALWATT_FAMILIES.filter(family => family.replay).flatMap(family => family.models),
+    "glm-5.3-short", "glm-5.2", "glm-5.2-short", "kimi-k2.6", "kimi-k2.7-code", "qwen3.5-397b",
+  ],
+};
 
 // 260728 Baseten Model APIs: `/v1/models` owns the live lineup, while these hints
 // describe only capabilities that Baseten documents per slug. Unlisted live models
@@ -1123,6 +1240,7 @@ export const ORCAROUTER_MODEL_DISCOVERY: ProviderModelDiscoverySpec = {
 // selectors from the picker. `orcarouter/auto` is intentionally retained here even though the
 // public catalog did not enumerate it at the latest verification (2026-09-07).
 export const ORCAROUTER_MODELS = [
+  "openai/gpt-6.2-sol",
   "openai/gpt-5.5",
   "anthropic/claude-opus-4.8",
   "google/gemini-3.5-flash",
@@ -1176,9 +1294,11 @@ export const CLINE_PASS_MODEL_INPUT_MODALITIES: Record<string, string[]> = Objec
 // vision) read from the same catalogue endpoint the day after Anthropic's release.
 // 261110: `claude-fable-5-2` pool (api.opper.ai/v3/models?q=claude-fable-5-2: pooled, Anthropic US route,
 // 1M / 128K).
+// 261222 preemptive: claude-opus-5-6 mirrors the claude-opus-5-5 pool; the catalogue did not list it yet.
 export const OPPER_MODELS = [
   "claude-sonnet-4-6",
   "claude-fable-5-2",
+  "claude-opus-5-6",
   "claude-opus-5-5",
   "claude-opus-5",
   "gpt-5.5",
@@ -1193,6 +1313,7 @@ export const OPPER_MODELS = [
 export const OPPER_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
   "claude-sonnet-4-6": 1_000_000,
   "claude-fable-5-2": 1_000_000,
+  "claude-opus-5-6": 1_000_000,
   "claude-opus-5-5": 1_000_000,
   "claude-opus-5": 1_000_000,
   "gpt-5.5": 1_050_000,
@@ -1205,6 +1326,7 @@ export const OPPER_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
 export const OPPER_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
   "claude-sonnet-4-6": 64_000,
   "claude-fable-5-2": 128_000,
+  "claude-opus-5-6": 128_000,
   "claude-opus-5-5": 128_000,
   "claude-opus-5": 128_000,
   "gpt-5.5": 128_000,
@@ -1221,6 +1343,48 @@ export const OPPER_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fro
   OPPER_MODELS.map(id => [id, OPPER_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"]]),
 );
 
+/**
+ * Step Plan catalog as the StepCode CLI serves it (`GET {step_plan}/v1/models`, 2026-10-17).
+ *
+ * Verified against a signed-in `step_plan` login, including `max_input_tokens` and the per-model
+ * `reasoning_effort_support_list`. The four `stepaudio-*` entries the same endpoint returns are
+ * deliberately absent: they are speech models, they hold no chat tools, and a row that routes a text
+ * turn into them answers `model_invalid`. `liveModels` stays false on the registry row for the same
+ * reason Claude Code's row does — the CLI, not the adapter's own HTTP path, owns discovery.
+ */
+export const STEP_CLI_MODELS = [
+  "step-5-preview",
+  "step-3.7-flash",
+  "step-3.5-flash",
+  "step-3.5-flash-2603",
+  "step-router-v1",
+];
+
+export const STEP_CLI_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "step-5-preview": 1_024_000,
+  "step-3.7-flash": 262_144,
+  "step-3.5-flash": 262_144,
+  "step-3.5-flash-2603": 262_144,
+  "step-router-v1": 262_144,
+};
+
+/**
+ * Every published model is text-only for this route.
+ *
+ * `step-5-preview` and `step-3.7-flash` do accept images upstream, but nothing verifies that a
+ * headless StepCode turn hands those bytes to the model, and the adapter refuses image input for the
+ * same reason the Qoder and Claude Code rows do. Advertising a modality the route cannot honour makes
+ * route selection pick this row for a picture it then answers blind; the vision sidecar still
+ * captions images into text before they arrive.
+ */
+export const STEP_CLI_NO_VISION_MODELS = [...STEP_CLI_MODELS];
+
+/**
+ * The three档 Step advertises. `xhigh` and `max` are not advertised and must not be offered: the
+ * service maps them onto `high` server-side, so publishing them would let the client believe it chose
+ * a depth it did not.
+ */
+export const STEP_CLI_REASONING_EFFORTS = ["low", "medium", "high"];
 // AI Stupid Level routing modes, as listed by the authenticated GET /v1/models on 2026-10-26
 // (https://aistupidlevel.info/router/docs#strategies). Each mode picks a model per request, so it
 // declares conservative limits that hold for any pick: a 262,144-token window (the pool's smallest,
@@ -1348,4 +1512,97 @@ export const ABLITERATEDLLM_MODEL_INPUT_MODALITIES: Record<string, string[]> = O
   ABLITERATEDLLM_MODELS.map(id => [
     id, ABLITERATEDLLM_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"],
   ]),
+);
+
+/*
+ * Nodecode catalog checked 2026-12-10 against GET https://api.nodecode.ai/v1/models and
+ * https://nodecode.ai/docs/cyber. GET /v1/models also lists nodecode-decide-v1 (a 32k classifier)
+ * and nodecode-image-v1 (kind: "image"), so the preset seeds only the coding/chat model
+ * nodecode-cyber-v1 (liveModels: false). Context window (1,048,576) and max output (131,072) come
+ * from GET /v1/models; live probes on 2026-12-10 confirmed vision (image_url), tool calling, and
+ * reasoning_effort across none, minimal, low, medium, high, xhigh, and max.
+ */
+export const NODECODE_MODELS = ["nodecode-cyber-v1"];
+export const NODECODE_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "nodecode-cyber-v1": 1_048_576,
+};
+export const NODECODE_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
+  "nodecode-cyber-v1": 131_072,
+};
+export const NODECODE_MODEL_INPUT_MODALITIES: Record<string, string[]> = {
+  "nodecode-cyber-v1": ["text", "image"],
+};
+
+/*
+ * NodeHelix catalog checked 2026-12-19 against GET https://nodehelix.io/api/v1/models,
+ * https://nodehelix.io/pricing.json, and https://nodehelix.io/api/v1/openapi.json.
+ * GET /api/v1/models is public (no API key required; returns 200 for any Bearer value) and also
+ * lists image (seedream-*) and video (seedance-*) models, so the preset seeds only the 12 LLM
+ * chat models (liveModels: false) and sets apiKeyValidation: "unknown". Context windows,
+ * max output tokens (32,768 across all LLM models, matching the gateway cap in openapi.json),
+ * and input modalities come from pricing.json. deepseek-v4-pro, glm-5.2, and deepseek-v4-flash
+ * are text-only; the other nine models accept text and image input.
+ */
+export const NODEHELIX_MODELS = [
+  "deepseek-v4.1-flash-economy",
+  "deepseek-v4.1-flash",
+  "deepseek-v4-pro",
+  "glm-5.4",
+  "glm-5.3-flash",
+  "glm-5.2",
+  "seed-2.1-turbo",
+  "seed-2.0-pro",
+  "seed-2.0-lite",
+  "seed-2.0-mini",
+  "deepseek-v4-flash",
+  "seed-2.0-code",
+];
+export const NODEHELIX_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "deepseek-v4.1-flash-economy": 1_024_000,
+  "deepseek-v4.1-flash": 1_024_000,
+  "deepseek-v4-pro": 1_024_000,
+  "glm-5.4": 1_024_000,
+  "glm-5.3-flash": 1_024_000,
+  "glm-5.2": 1_024_000,
+  "seed-2.1-turbo": 256_000,
+  "seed-2.0-pro": 256_000,
+  "seed-2.0-lite": 256_000,
+  "seed-2.0-mini": 256_000,
+  "deepseek-v4-flash": 1_048_576,
+  "seed-2.0-code": 262_144,
+};
+export const NODEHELIX_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = Object.fromEntries(
+  NODEHELIX_MODELS.map(id => [id, 32_768]),
+);
+const NODEHELIX_TEXT_ONLY_MODELS = ["deepseek-v4-pro", "glm-5.2", "deepseek-v4-flash"];
+export const NODEHELIX_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
+  NODEHELIX_MODELS.map(id => [
+    id, NODEHELIX_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"],
+  ]),
+);
+
+/**
+ * NotHoly (https://docs.notholy.com/en/api/models). IDs, windows and modalities are each row's
+ * `id`, `context_length` and `input_modalities` in the public GET https://api.notholy.com/v1/models
+ * (2026-12-16), without the rows whose `status` is `deprecated`. notholy-vector is the catalog
+ * default (`default: true`). Every row lists `max_output_tokens` 131072. A model that does not list
+ * `image` answers an image part with 400, so text-only rows are seeded as text. The preset uses this
+ * seeded list (liveModels: false): the public model list answers without a key and cannot validate one.
+ */
+export const NOTHOLY_MODELS = [
+  "notholy-specter",
+  "notholy-pulse",
+  "notholy-vector",
+  "notholy-wraith",
+  "notholy-shade",
+];
+export const NOTHOLY_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.fromEntries(
+  NOTHOLY_MODELS.map(id => [id, 1_048_576]),
+);
+export const NOTHOLY_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = Object.fromEntries(
+  NOTHOLY_MODELS.map(id => [id, 131_072]),
+);
+const NOTHOLY_TEXT_ONLY_MODELS = ["notholy-specter"];
+export const NOTHOLY_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
+  NOTHOLY_MODELS.map(id => [id, NOTHOLY_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"]]),
 );

@@ -83,9 +83,12 @@ function clientRoleManagementRefusal(port: number): string {
   ].join("\n");
 }
 
-export async function runtimeBaseUrl(deps: RuntimeApiDeps = {}): Promise<string> {
+export async function runtimeBaseUrl(
+  deps: RuntimeApiDeps = {},
+  discovery?: Pick<LivenessIo, "deadlineAt" | "signal">,
+): Promise<string> {
   if (deps.baseUrl) return deps.baseUrl.replace(/\/$/, "");
-  const live = await (deps.findLiveProxy ?? findLiveProxy)();
+  const live = await (deps.findLiveProxy ?? findLiveProxy)(discovery);
   if (!live) throw new RuntimeApiError(PROXY_NOT_RUNNING_MESSAGE, 503, null, "proxy_not_running");
   // The role comes from the same identity-checked /healthz body liveness already parsed, so
   // this costs no extra request. Only the client role is refused: an absent role is a
@@ -191,7 +194,9 @@ export async function runtimeRequest<T = unknown>(
   path: string,
   init: RequestInit = {},
   deps: RuntimeApiDeps = {},
+  options: { readTimeoutMs?: number } = {},
 ): Promise<T> {
+  if (options.readTimeoutMs !== undefined && (init.method ?? "GET").toUpperCase() !== "GET") throw new Error("A read deadline requires GET");
   let baseUrl: string;
   try {
     baseUrl = await runtimeBaseUrl(deps);
@@ -214,17 +219,27 @@ export async function runtimeRequest<T = unknown>(
   const headers = runningProxyUpdateHeaders();
   for (const [key, value] of new Headers(init.headers).entries()) headers.set(key, value);
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const deadline = options.readTimeoutMs === undefined ? undefined : AbortSignal.timeout(options.readTimeoutMs);
+  const signal = deadline && init.signal ? AbortSignal.any([init.signal, deadline]) : deadline ?? init.signal;
   let response: Response;
+  let text: string;
+  let receivedHeaders = false;
   try {
-    response = await fetchImpl(`${baseUrl}${path.startsWith("/") ? path : `/${path}`}`, { ...init, headers });
+    response = await fetchImpl(`${baseUrl}${path.startsWith("/") ? path : `/${path}`}`, { ...init, headers, signal });
+    receivedHeaders = true;
+    text = await response.text();
   } catch (error) {
+    if (init.signal?.aborted && signal?.reason === init.signal.reason) throw init.signal.reason;
+    if (deadline?.aborted && signal?.reason === deadline.reason) {
+      throw new RuntimeApiError(`Management read timed out after ${options.readTimeoutMs} ms. Check \`ocx status\`.`, 503, null);
+    }
+    if (receivedHeaders) throw error;
     throw new RuntimeApiError(
       `Management API is unreachable: ${error instanceof Error ? error.message : String(error)}`,
       503,
       null,
     );
   }
-  const text = await response.text();
   let body: unknown = null;
   if (text) {
     try { body = JSON.parse(text); }

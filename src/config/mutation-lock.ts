@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { getConfigDir } from "./paths";
+import { chmodIfDrifted, getConfigDir } from "./paths";
 import { hardenSecretDir, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
@@ -23,6 +23,15 @@ import type {
 
 const CONFIG_MUTATION_DB_FILENAME = "config-mutation.sqlite";
 const CONFIG_MUTATION_DB_SIDECARS = ["-journal", "-wal", "-shm"] as const;
+/**
+ * How long COMMIT may wait for readers that already hold a SHARED lock. Acquisition stays at
+ * busy_timeout=0 so a competing writer still fails at once. Once this connection holds RESERVED, no
+ * other writer can enter, and the PENDING lock COMMIT takes stops new readers, so this bounds a
+ * wait for in-flight reads only (an observer, or a loser's BEGIN IMMEDIATE probing the file).
+ * Without it a transient read made COMMIT fail with SQLITE_BUSY after fn() had already applied its
+ * effects, and a won claim was reported as lost.
+ */
+const CONFIG_MUTATION_COMMIT_WAIT_MS = 2_000;
 let warnedConfigMutationDirectoryAcl = false;
 
 export class ConfigMutationLockError extends Error {
@@ -42,7 +51,7 @@ function configMutationDatabasePath(dir: string = getConfigDir()): string {
   if (!existsSync(dir)) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   } else if (!windowsAcl) {
-    try { chmodSync(dir, 0o700); } catch { /* best-effort on existing dir */ }
+    try { chmodIfDrifted(dir, 0o700); } catch { /* best-effort on existing dir */ }
   }
   // Windows chmod does not set a DACL and can invalidate its freshness memo.
   if (windowsAcl) {
@@ -122,6 +131,7 @@ export function withConfigMutationLockSync<T>(fn: () => T, dir?: string): T {
     }
     database.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
     transactionOpen = true;
+    database.exec(`PRAGMA busy_timeout = ${CONFIG_MUTATION_COMMIT_WAIT_MS}`);
     initializeConfigGeneration(database);
   } catch (cause) {
     if (transactionOpen) {
@@ -162,6 +172,54 @@ export function bumpGenerationForCooperatingConfigWrite(): void {
     throw new Error("A cooperating config write requires the config mutation transaction.");
   }
   bumpCurrentConfigGeneration(configMutationDatabase);
+}
+
+/** A nested lock can return before SQLite commits. It cannot grant permission to dispatch. */
+export function withIdleQuotaStartLock<T>(reserve: () => T): T | undefined {
+  if (configMutationLockDepth > 0) return;
+  return withConfigMutationLockSync(reserve);
+}
+
+/**
+ * A pre-upgrade server can retain the next reset when it saves an unrelated
+ * preference but drop a newer config section it never loaded. Preserve a
+ * second veto on an early start inside the existing config transaction.
+ * This never marks a request as successful or authorizes one.
+ */
+export function idleQuotaStartReserved(
+  historyIdentity: string, window: "weekly" | "fiveHour", now: number,
+): boolean {
+  const db = configMutationDatabase;
+  if (!db || !historyIdentity) return true;
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_idle_quota_claims'").get()) return false;
+  return !!db.query(`SELECT 1 FROM codex_idle_quota_claims
+    WHERE scope = ? AND window_kind = ? AND expires_at > ?`).get(historyIdentity, window, now);
+}
+
+/** A missing JSON hold can only be recovered from this exact unexpired reservation. */
+export function matchesIdleQuotaStart(
+  historyIdentity: string, window: "weekly" | "fiveHour", until: number, now: number,
+): boolean {
+  return until > now && !!configMutationDatabase?.query(`SELECT 1 FROM codex_idle_quota_claims
+    WHERE scope = ? AND window_kind = ? AND expires_at = ?`).get(historyIdentity, window, until);
+}
+
+/** Called once for the winning reservation, never during speculative config rebases. */
+export function recordIdleQuotaStart(
+  historyIdentity: string, window: "weekly" | "fiveHour", until: number, now: number,
+): void {
+  const db = configMutationDatabase;
+  if (!db || !historyIdentity || !Number.isSafeInteger(until) || until <= now) {
+    throw new Error("Idle quota reservation requires a valid config transaction and deadline");
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS codex_idle_quota_claims (
+    scope TEXT NOT NULL, window_kind TEXT NOT NULL, expires_at INTEGER NOT NULL,
+    PRIMARY KEY (scope, window_kind)
+  ) WITHOUT ROWID`);
+  db.query("DELETE FROM codex_idle_quota_claims WHERE expires_at <= ?").run(now);
+  const result = db.query("INSERT INTO codex_idle_quota_claims (scope, window_kind, expires_at) VALUES (?, ?, ?)")
+    .run(historyIdentity, window, until);
+  if (result.changes !== 1) throw new Error("Idle quota reservation was not inserted");
 }
 
 export const readConfigGeneration: ReadConfigGeneration = () => {
@@ -207,7 +265,7 @@ export const bumpConfigGeneration: BumpConfigGeneration = expected => {
   }
 };
 
-function configGenerationFailureReason(error: unknown): "busy" | "database" {
+export function configGenerationFailureReason(error: unknown): "busy" | "database" {
   const cause = error instanceof ConfigMutationLockError ? error.cause : error;
   const code = cause && typeof cause === "object" && "code" in cause
     ? String((cause as { code?: unknown }).code)

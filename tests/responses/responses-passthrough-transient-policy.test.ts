@@ -60,11 +60,11 @@ describe("the Responses passthrough lane reads the provider transient policy", (
     const prepaidInitial = occurrences(packed, "attempts:sendBudgetState.initialSendAllowance(transientSendAttempts())");
     expect(prepaidInitial).toBe(1);
     // Combo receipt mode settles directly and scopes recovery without reporting the initial
-    // send. Other sends keep the shared reporter, with Copilot deferring charge until dispatch.
+    // send. Credential-guarded Daybreak and negotiated Copilot sends defer the charge until dispatch.
     expect(packed).toContain(dense(
       "const initialAccounting = codexWsReceiptMode(sendBudgetState.adapterSendBudget, Boolean(options.comboInitialSend))\n"
       + "  ? { report: transientSendReporter(undefined, true), onPhysicalDispatch: sendBudgetState.noteInitialDispatch }\n"
-      + "  : copilotSendAccounting();",
+      + "  : sendAccounting();",
     ));
     expect(packed).toContain("onPhysicalDispatch:recordPhysicalSend(initialAccounting.onPhysicalDispatch)");
     expect(packed).toContain("onSendsConsumed:initialAccounting.report");

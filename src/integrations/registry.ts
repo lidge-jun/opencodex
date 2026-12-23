@@ -9,6 +9,7 @@
  * Design of record: devlog/_fin/260802_client_toggle_api/021 §1.
  */
 import { agentConfigPath, agentHomeDir } from "../clients/config-export/agent-clients";
+import { githubCopilotAppConfigPath } from "../clients/config-export/github-copilot-app";
 import { homedir } from "node:os";
 import { gentleShellPaths } from "../clients/gentle-shell-path";
 import { assertDroidSettingsUnambiguous } from "./droid-settings";
@@ -23,6 +24,8 @@ import {
   qoderHomeDir,
   t3codeConfigPath,
   t3codeHomeDir,
+  githubCopilotConfigPath,
+  githubCopilotHomeDir,
   clineConfigPath,
   clineSettingsDir,
   droidConfigPath,
@@ -146,6 +149,8 @@ export interface IntegrationClientSpec {
   };
   /** Patch only this block-map YAML leaf; never re-render the shared file. */
   sourcePreservingYaml?: { path: readonly string[] };
+  /** Replace only the owned TOML tables; never re-render the shared file (#9152). */
+  sourcePreservingToml?: true;
   /** Coordinate the complete mutation through a sibling config lock. */
   writerLock?: { suffix: ".lock" };
   /**
@@ -342,6 +347,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     // Kimi reads credentials only from config.toml — it never consults the
     // environment — so there is no way to point it at a remote bind without
     // serializing the user's key.
+    sourcePreservingToml: true,
   },
   gajae: {
     id: "gajae",
@@ -526,6 +532,21 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     // The state directory, not `~/.t3`: the server creates `userdata` on its first start,
     // while `~/.t3` alone can be left behind by the installer's `bin`.
     detectDir: (env = process.env, home = homedir()) => join(t3codeHomeDir(env, home), "userdata"),
+  },
+  "github-copilot-app": {
+    id: "github-copilot-app",
+    configPath: (_env, home) => githubCopilotAppConfigPath(home),
+    detectDir: (_env, home) => dirname(githubCopilotAppConfigPath(home)),
+  },
+  "github-copilot": {
+    id: "github-copilot",
+    configPath: (env = process.env, home = homedir()) => githubCopilotConfigPath(env, home),
+    /*
+     * The config directory, not the providers file: the CLI creates `~/.copilot`
+     * on its first run, which is the install signal. `COPILOT_PROVIDERS_CONFIG`
+     * relocates only the file, so detection stays on the directory.
+     */
+    detectDir: (env = process.env, home = homedir()) => githubCopilotHomeDir(env, home),
   },
 };
 

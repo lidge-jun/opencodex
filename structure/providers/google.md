@@ -10,6 +10,13 @@ UTF-8 encoding or rescanning of the growing prefix. The existing per-frame limit
 requirements and heartbeat batching remain in force. Replacement strings, including decoder
 EOF output, retain the [shared byte-accounting contract](../transports/byte-accounting.md#stream-buffer-accounting).
 
+## Reported usage
+
+`src/adapters/google-usage.ts` normalizes `usageMetadata` for the Google adapter and the native
+Gemini route. Prompt and tool-use prompt tokens count as input. Candidate and thought tokens
+count as output, with cached input and thought tokens also available as separate counters.
+The parser retains only valid numeric counters.
+
 ## Vertex API-key endpoint selection
 
 Vertex requests may use host ADC without an API key. The ambient API key stays out of generic provider configuration: `src/providers/vertex-environment-authority.ts` keeps a keyed process-local digest and observed generation with the selected route, and only the Google adapter reads the key. For ADC, routed project and location are captured and rechecked before dispatch. `src/lib/gcp-adc.ts` identifies file and marker sources by keyed content digest and observed generation, checks the source before and after token exchange, and binds its identity to the built request. Shared token refresh has independently cancellable waiters. `src/server/responses/request-transport.ts` checks the provider and request binding after pacing, transfers it on rebuild, and checks the final selection, target and credential after plugin rewrites. The `project: "auto"` auxiliary probe checks the same selection before sending. Unreadable credentials fail closed. A service-account marker selects its named credential instead of the ambient key. Metadata identity changes and an external A→B→A change entirely between observations cannot be detected locally. `tests/adapters/google/gcp-adc.test.ts` covers synthetic key, ADC and physical-dispatch boundaries.
@@ -152,6 +159,17 @@ AI Studio, Vertex and Antigravity retain their own transport contracts. Mocked d
 and thought-signature continuation coverage lives in `tests/providers/opencode-go-gemini-wire.test.ts`;
 these fixtures do not attest live upstream availability.
 
+## Cloud Code Assist Claude prompt compatibility
+
+For Cloud Code Assist, `src/adapters/google.ts` treats `gemini-4-neon` as a Claude SDK
+paragraph rejector alongside `gemini-3.7-flash` and `gemini-3.8-flash`, using the routed
+wire identity and canonical model identity. It removes exact double-newline-delimited paragraphs
+identifying the assistant as a Claude agent built on the Claude Agent SDK, as Claude Code's
+official CLI, or as that CLI running within the Claude Agent SDK. It also rewords the stock
+“Dual-use security tools” authorization sentence as “Dual-purpose security tools” and the
+stock “Text inside <pasted_content> tags” sentence as “Content inside <pasted_content> tags”.
+Other models and non-Cloud Code Assist requests retain these phrases.
+
 ## Google thought-text visibility boundary
 
 Google-family parts with `thought: true` stay separate from assistant output. After a CCA
@@ -236,21 +254,23 @@ For Cloud Code Assist routed `claude-*` models, the complete matched `functionRe
 precedes its sibling images in the same user turn; images keep call order, MIME types and bytes.
 Interleaving an image before the remaining responses makes CCA Claude reject the batch as missing
 later tool results. Single-call and text-only batches keep their existing shape. CCA Gemini,
-non-Claude CCA models, AI Studio and Vertex models other than Gemini 4 Argon, Carbon and Hydrogen retain interleaved image siblings.
+non-Claude CCA models, AI Studio, Vertex Gemini 2.x and non-Gemini Vertex models retain interleaved image siblings.
 `tests/adapters/google/google-tool-result-adjacency.test.ts` checks the final compiled request
 for three parallel calls, reversed results, distinct images and route isolation.
-For Vertex `gemini-4-argon`, `gemini-4-carbon` and `gemini-4-hydrogen`, matched results carry representable data-URL images inside
-`functionResponse.parts`, preserving each image's call ownership. Sibling images on that route can
+For Vertex Gemini 3 and later (`/^gemini-(?:[3-9]|\d{2,})(?:[.-]|$)/i`, including `gemini-3.8-flash`, `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon` and future live-discovered models), matched results carry representable data-URL images inside
+`functionResponse.parts`, preserving each image's call ownership. Non-`functionResponse` sibling parts (text or images) on that route can
 produce a misleading "Requests ending with a model turn are not supported" error even when the
-last turn is `user`. When an adjacent orphan batch contains representable images on that route,
-the entire marked orphan batch follows the complete function-response batch in a separate user
-turn, preserving orphan result order and image bytes without assigning an orphan image to another call. Text-only
-orphans, standalone orphans and other routes retain their existing representation.
+last turn is `user`. Any non-empty adjacent orphan batch (text-only or image-bearing) on that route
+follows the complete function-response batch in a separate user turn, preserving orphan result
+order, text, and image bytes without assigning an orphan result to another call. Standalone
+orphans and other routes retain their existing representation.
 `tests/adapters/google/google-vertex-thought-signature.test.ts` covers the scoped wire format.
 
 > Decision record: [ADR-0058](../decisions/ADR-0058-google-tool-result-adjacency-repair.md)
 > Decision record: [ADR-7279](../decisions/ADR-7279-vertex-argon-tool-images.md)
 > Decision record: [ADR-7280](../decisions/ADR-7280-vertex-argon-orphan-images.md)
+> Decision record: [ADR-8969](../decisions/ADR-8969-vertex-gemini3plus-tool-images.md)
+> Decision record: [ADR-9735](../decisions/ADR-9735-vertex-gemini3plus-text-only-orphans.md)
 
 ## Google opening functionCall repair
 
@@ -440,7 +460,15 @@ Vertex the daily-quota prose still decides. `src/adapters/google-http.ts` valida
 once per retryable response. RFC 9110 delta-seconds (including zero) and HTTP-date forms take precedence.
 On a 429, an invalid or missing header falls back to the body delay. The effective delay supplies replay evidence
 and a floor for the next send.
-If it exceeds the retry ceiling, the request ends with the 429 carrying that advice as Retry-After. AI Studio keeps
+For Vertex with same-target `retryOn429` enabled and `respectRetryAfter: true`, an effective
+429 delay above `maxIntervalMs` stops the adapter retry and marks the returned response with the
+existing same-target hold. The Responses and hosted-search loops skip same-key replay and may
+still rotate to an eligible key. Hosted search includes the formatted advice on its initial
+HTTP 429 and uses its existing terminal stream error after response headers are committed.
+The shared send budget and header and body deadlines apply independently. Coverage:
+`tests/server/server-rate-limit-retry-e2e.test.ts`.
+If the delay exceeds the adapter's retry ceiling, the adapter returns the 429 carrying that advice
+as Retry-After. AI Studio keeps
 Google's body and status on raw 429s, including quota exhaustion. A 403 whose body is an object with code 403, `PERMISSION_DENIED`
 and a typed `ErrorInfo` `TOS_VIOLATION` entry becomes the fixed message
 `Antigravity account suspended (TOS_VIOLATION): ...`, which never echoes Google's appeal text; dispatch trusts only
@@ -473,7 +501,7 @@ Codex does not retry and a combo does not fail over. It names only the reason en
 
 ## Google request media, tool errors and Vertex hosts
 
-`messagesToGeminiFormat` in `src/adapters/google.ts` sends WAV and MP3 audio parts as `inline_data` (`audio/wav`,
+`messagesToGeminiFormat` in `src/adapters/google-messages.ts` sends WAV and MP3 audio parts as `inline_data` (`audio/wav`,
 `audio/mp3`) on every Google mode except Claude models on Cloud Code Assist, which Antigravity translates into an
 Anthropic message with no audio block; those keep the part's text marker. `geminiToolResultParts` writes an
 `isError` tool result as `functionResponse.response.error` (Google's documented key for a failed call, and CPA's
@@ -484,3 +512,7 @@ unit did not have. `vertexHostForLocation` in `src/adapters/google-vertex-endpoi
 location to its inference authority: `global` → `aiplatform.googleapis.com`, `us`/`eu` →
 `aiplatform.<location>.rep.googleapis.com`, any region → `<location>-aiplatform.googleapis.com`; discovery and the
 express key-project probe stay on the global host. Coverage: `tests/adapters/google/google-request-fidelity.test.ts`.
+
+## Antigravity Claude tool-call ID synthesis and 403 concurrency caps
+
+`src/adapters/google-antigravity-tool-ids.ts` (`ensureAntigravityClaudeToolCallIds`, re-exported from `src/adapters/google-antigravity-wire.ts` and invoked on Antigravity Claude requests in `src/adapters/google.ts`) preserves every existing non-empty string `functionCall.id`/`functionResponse.id` verbatim and synthesizes unique paired `call_<N>` IDs when Gemini-shaped Claude histories omit them (single, parallel, partial-ID, nameless-result, and consecutive exchanges). Non-Claude models are untouched. `src/adapters/google-errors.ts` also delegates concurrency-cap detection to `isConcurrentRequestLimit` (`src/routing/concurrent-limit.ts`), so 403/429 in-flight concurrency caps classify as transient rate limits while concurrency prose alongside a daily/weekly/billing quota window remains quota-exhausted. Coverage: `tests/adapters/google/antigravity-claude-tool-ids.test.ts` and `tests/routing/concurrent-limit-classification.test.ts`.

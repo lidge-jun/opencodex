@@ -6,6 +6,7 @@ import { responseWithDeferredRequestLog, type RequestLogEntry } from "../../../s
 import { runWithWebSearch as runWithWebSearchProduction, type WebSearchLoopDeps } from "../../../src/web-search/loop";
 import type { OcxProviderConfig } from "../../../src/types";
 import { createTestTranslatorBudget } from "../../helpers/translator-budget";
+import { responseWithThrowingReader } from "../../helpers/throwing-response-reader";
 
 const originalFetch = globalThis.fetch;
 
@@ -148,17 +149,15 @@ describe("anthropic adapter through the web-search bridge", () => {
   });
 
   test("a body-read failure still falls back to the bare status (no formatter, no leak)", async () => {
-    const errorBody = new ReadableStream<Uint8Array>();
-    Object.defineProperty(errorBody, "getReader", {
-      value: () => { throw new Error("reader-secret"); },
-    });
+    const upstream = responseWithThrowingReader(400, "reader-secret");
     const adapter = createAnthropicAdapter(anthropicProvider);
-    adapter.fetchResponse = async () => new Response(errorBody, { status: 400 });
+    adapter.fetchResponse = async () => upstream.response;
 
     const response = await runWithWebSearch(deps(adapter));
     expect(response.status).toBe(400);
     const body = await response.json() as { error: { message: string } };
     expect(body.error.message).toBe("Provider error 400");
     expect(JSON.stringify(body)).not.toContain("reader-secret");
+    expect(upstream.getReader).toHaveBeenCalledTimes(1);
   });
 });

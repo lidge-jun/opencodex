@@ -20,6 +20,55 @@ response safety still happen at the proxy boundary. Configure the listener and a
 [Configuration](/reference/configuration/); use [Combos](/guides/combos/) when one public model id
 should select among several targets.
 
+## Replay refusals
+
+When an upstream failure carries `x-should-retry: false`, the proxy stops automatic retries and
+combo fallback. A Responses SSE error with `retryable: false` stops automatic recovery, including
+an opaque-state rebuild. A terminal refusal on an authorized Responses replacement uses fixed
+error text on both native and translated routes. Native Responses keeps an observed replacement
+refusal code even if the replacement body fails during delivery. Caller cancellation takes
+precedence. Native Responses stops on a recognized JSON refusal code even when the provider
+reports completion. A bare stream error carrying a veto ends the turn with one failure event.
+Direct and Combo routes use fixed error text for terminal replay refusals, including a veto in
+the incomplete details of a response that has no separate error record. When a recognized refusal is
+returned as an HTTP error, it defaults to 429 and `x-should-retry: false`. With [`replayRefusalRetryable`](/reference/configuration/server/)
+enabled, an ambiguous `upstream_reset_replay_refused` without an explicit veto uses HTTP 502
+and `x-should-retry: true`. A completed `upstream_response_refused` or an explicit veto on a
+recognized code always uses 429/false. Other explicit vetoes keep their existing status.
+Stream events carry the corresponding `response.retryable` value. Buffered replies omit `Retry-After`. Only recognized incomplete reason codes are exposed on these terminals.
+Native and translated Responses
+and native Messages honor recognized refusal codes in HTTP 429 bodies before retrying on the
+same key. Genuine upstream rate limits still inform the sending account's cooldown.
+Translated Responses also checks replacement errors for refusal codes before rotating credentials.
+
+When translated Messages receives a recognized refusal in `response.failed` with
+`response.retryable: false`, the SSE error includes the same fixed message and error code.
+The stream keeps the HTTP status already sent to the client.
+
+If the proxy cannot complete a retry-safety check on an upstream error body, it stops automatic
+retries for requests without an independent replay guarantee. This includes Compact account
+failover after HTTP 402.
+Responses, Compact, Chat Completions and routed Messages include `x-should-retry: false`
+and omit `Retry-After` on those errors. The original upstream headers still inform quota
+and cooldown tracking.
+
+If the proxy re-asks a provider to finish an incomplete turn, a replay refusal on that
+continuation also uses fixed error text. This applies to HTTP errors and to error events
+inside successful HTTP responses. Buffered Responses reports the failed turn and includes the
+corresponding retry directive. Buffered Chat Completions and routed Messages use the status
+for the recognized code and preserve the error status for an uncoded veto.
+
+Native Anthropic Messages passthrough preserves an explicit upstream `x-should-retry: false`
+when its body guard returns HTTP 504 for a stall or HTTP 502 for exceeding the byte limit.
+
+When a non-streaming Messages request folds a Responses stream or direct provider events with
+a recognized replay refusal, it returns the same code, fixed message and retry directive in the
+Messages error, with the status described above.
+
+If native Anthropic Messages inference was dispatched and its upstream response-header deadline
+expires, the proxy returns `error.code: "upstream_reset_replay_refused"` under the same policy.
+The inference may already have run upstream.
+
 ## Function tool strictness on Chat input
 
 When Chat Completions is translated to OpenAI's Responses API or the ChatGPT backend,
@@ -62,6 +111,10 @@ provider's terminal event. Buffered clients receive a JSON error with the mapped
 OpenCodex records the failure and any reported usage without saving the response for
 `previous_response_id` replay.
 Auto/none, incomplete results and unknown contracts retain their existing rules.
+
+Refusal text alone preserves a completed response. OpenCodex masks provider credentials in individual
+refusal fields as they arrive, including refusal parts in message items. Ordinary output and tool
+arguments keep their original content.
 
 ## Required tools on translated Chat routes
 
@@ -170,6 +223,19 @@ buffered JSON returns HTTP 502 with the same code. The refusal runs before the r
 enter continuation state, and it stands down only for `authMode: "forward"` providers or a
 request with no declared catalog.
 
+When the Responses bridge rejects an undeclared tool call on a direct request, both
+`error.type` and `error.code` are `invalid_request_error` in streamed and buffered
+replies. Clients can stop retrying the same request. The message ends with the name the
+model called, for example `(called tool: linear_list_issues)`, when that name is at most 64
+letters, digits, `_`, `.` or `-` and contains nothing that looks like a credential; otherwise
+it is the fixed sentence alone. In a combo, the bridge keeps the upstream error and the
+fixed sentence so the router can try a backup before any output reaches the client.
+
+On translated routes other than `authMode: "forward"`, the proxy checks tool calls
+before the bridge runs if the catalog is explicitly empty (`tools: []`) or the request
+replays history through `previous_response_id`. Calls rejected at this step keep
+`upstream_error` as the type and `undeclared_tool_call` as the code.
+
 The Chat Completions and Messages endpoints honor deferred tool catalogs: those clients may
 declare a partial catalog and discover the rest at runtime through their own tool registry,
 which — not the translated catalog snapshot — owns the full declaration boundary. A call
@@ -203,10 +269,11 @@ to the bare tool name the request declared (`default.Read` → `Read`).
 | --- | --- | --- | --- |
 | OpenAI Responses | `POST /v1/responses` | Responses JSON | Responses SSE, or Responses JSON text frames over WebSocket |
 | OpenAI Chat Completions | `POST /v1/chat/completions` | `chat.completion` JSON | `chat.completion.chunk` SSE ending in `[DONE]` |
+| OpenAI Embeddings | `POST /v1/embeddings` | Embeddings JSON | Not applicable |
 | Anthropic Messages | `POST /v1/messages` | Anthropic `message` JSON | Anthropic Messages SSE |
 | Anthropic token count | `POST /v1/messages/count_tokens` | `{ "input_tokens": number }` | Not applicable |
 | Model discovery | `GET /v1/models` | Catalog or explicit Desktop snapshot | Not applicable |
-| File transcription | `POST /v1/audio/transcriptions` | `{ "text": string }` or plain text | Not supported on this file endpoint |
+| File transcription | `POST /v1/audio/transcriptions` | `{ "text": string, "languages"?: [...] }` or plain text | Not supported on this file endpoint |
 | Streaming dictation | `WS /v1/audio/transcriptions/stream` | Not applicable | Desktop dictation JSON events |
 | Voice and Realtime | `POST /v1/live`, `POST /v1/realtime/calls` | Relayed call-creation response | A separate sideband WebSocket relays frames in both directions |
 | Responses compaction | `POST /v1/responses/compact` | Replacement-history JSON | Not applicable |
@@ -243,16 +310,23 @@ curl "$OPENCODEX_BASE_URL/audio/transcriptions" \
 
 Set `OPENCODEX_BASE_URL` to your proxy URL ending in `/v1`. Optional fields are
 `prompt`, `language`, and `response_format` (`json`, the default, or `text`). The
-JSON result contains `text` only. Files must be nonempty and no larger than
+JSON result contains `text`, plus `languages` (an array of `{ "code": string }`) when
+the upstream reports detected languages. Files must be nonempty and no larger than
 25,000,000 bytes; multipart bodies are limited to 32 MiB and text fields to
 16 KiB. The configured listener body limit can impose a smaller ceiling.
-Duplicate or unsupported fields, including `stream`, are rejected. This endpoint
+Duplicate scalar fields and unsupported fields, including `stream`, are rejected. This endpoint
 does not promise timestamps, diarization, subtitles, or token-usage metadata.
+
+With an OpenAI API-key provider, `model=gpt-transcribe` takes repeated `keywords[]`
+and `languages[]` fields (up to 100 entries each) instead of `language`; that model
+refuses the singular field, and every other model refuses the list fields. An upload
+whose filename has no extension is named and typed from its audio signature (WAV, MP3,
+M4A, Ogg, WebM or FLAC) before it is sent upstream; anything else keeps the `.webm` name.
 
 The ChatGPT subscription path uses `gpt-4o-transcribe` as a compatibility identifier
 and does not send a model name to the private transcription endpoint. It is not
 evidence of the backend's internal model. An enabled OpenAI API-key provider also
-supports `gpt-4o-mini-transcribe` and `whisper-1`; when a ChatGPT provider is selected,
+supports `gpt-transcribe`, `gpt-4o-mini-transcribe` and `whisper-1`; when a ChatGPT provider is selected,
 an authentication failure does not silently switch to that paid provider.
 Direct mode uses the stored main account under the existing profile admission
 rules; Pool mode uses the selected stored account. Missing, expired or draining
@@ -347,6 +421,13 @@ Use distinct markers for distinct conversations. This preserves conversation con
 for downstream consumers, but does not guarantee an upstream cache hit or measured savings.
 WebSocket frames, compact, and count_tokens do not use this promotion.
 
+A Responses client that sends neither a session header nor `x-session-id` can name its
+conversation with the body `prompt_cache_key` instead. On `POST /v1/responses`, over HTTP and
+WebSocket frames, opencodex then uses that key as `session_id` under the same character rules
+and the same loopback and principal scoping as a promoted `x-session-id`, so ChatGPT-backed
+models can reuse the warmed prompt prefix. Any session header or `x-session-id` the client
+sends wins, and Chat Completions and Messages requests keep their own identity rules.
+
 On canonical ChatGPT-backed Responses dispatch, a non-empty explicit `session_id` wins.
 Otherwise, the first non-empty alias among `session-id`, then `thread-id`, supplies
 `session_id` if its value is safe; an invalid winning alias suppresses weaker identity.
@@ -392,6 +473,9 @@ The same canonical boundary removes nested client-only `prompt_cache_breakpoint`
 `metadata` is removed on every forward route for compatibility with the canonical ChatGPT backend, which rejects it. `max_output_tokens`
 is removed only on that canonical route, which rejects the field outright; every other forward destination
 receives the caller's output cap unchanged, but the cap bounds the turn only when the destination enforces it.
+The canonical route also removes `presence_penalty` and `frequency_penalty` for every model. Other
+`authMode: forward` destinations preserve these fields; translated, non-forward routes apply per-model
+`noPenaltyModels` opt-outs at the adapter.
 
 Image file IDs are provider-scoped references, not portable image bytes. Responses passthrough
 retains them; translating adapters receive an `[image: file_id]` text marker for file-only image
@@ -517,7 +601,8 @@ These rules belong to the upstream WebSocket transport, independently of the sel
 adapter. HTTP fetch-based Responses requests, including SSE fallback, use the
 [configured outbound fetch](/reference/configuration/server/#server-fields). A server SOCKS5 proxy — set
 with `config.proxy` or inherited from a SOCKS5 `ALL_PROXY` — uses OpenCodex's built-in tunnel when
-`NO_PROXY`/`no_proxy` does not exempt the target. Scheme-specific
+`NO_PROXY`/`no_proxy` does not exempt the target; streamed chunked uploads skip zero-length request-body
+chunks so an empty chunk does not prematurely terminate the upload. Scheme-specific
 `HTTP_PROXY`/`HTTPS_PROXY` values retain Bun's native HTTP(S) handling, while a non-SOCKS
 `ALL_PROXY` is not a native HTTP fetch route. `config.proxy` fills missing
 `HTTP_PROXY`/`HTTPS_PROXY` values; the resulting scheme-specific value also takes precedence over
@@ -541,6 +626,33 @@ report those details:
 When available, `input_tokens_details` can also include `cache_write_tokens`. The always-present
 detail objects are a compatibility guarantee for strict Responses clients; zero can mean "not
 reported," not necessarily "the provider performed no such work."
+
+A failed continuation follows the [replay refusal policy](#replay-refusals).
+
+On direct Responses requests translated to Anthropic, a leading `::browser-complete` marker
+after Codex Browser Use is delivered as commentary. An answer following the marker is delivered
+separately. If the provider ends the turn with just the marker, the terminal guard can ask for
+the answer once. This extra request counts toward the send and spend limits. If the provider
+again ends without an answer or a tool call, the client receives `terminal_continuation_failed`.
+
+When the terminal continuation guard re-asks within a turn, a successful completion that reports
+usage shows the final leg's usage for that re-ask. In Chat Completions, this includes
+`prompt_tokens`, which reflects the context sent on the final leg. A hosted-search Chat re-ask
+follows the same rule. When an empty-completion retry re-asks, the reported usage also includes the
+discarded empty attempt. A response that ends incomplete or failed shows the usage summed across
+the legs, and so does a final leg that reports no usage of its own. An incomplete response includes
+one stopped at the output token limit. The request log includes reported usage from every leg once,
+and the send budget counts every leg. The spend ledger settles each leg's send with the usage that
+leg reported. A send that reported no usage stays unresolved at its reservation. If OAuth recovery
+switches accounts, each attempt records the usage reported by its own account. If a leg reports no
+usage, that attempt's provider credit total is marked incomplete. A provider retry sent while a
+response is still being read, such as Kiro's completion retry, settles with the usage its own
+response reported, and the first send keeps its own reading. A retry whose response reports no
+token usage of its own stays unresolved at its reservation, even when the client and the request
+log show a local estimate for it. A streamed Chat Completions turn that fails
+ends in an error frame instead of a finish chunk. If the client set
+`stream_options.include_usage`, a chunk with empty `choices` carrying the failed turn's usage comes
+right before that error frame. A non-streaming Chat error body has no usage field.
 
 For Anthropic upstreams, a reported `usage.output_tokens_details.thinking_tokens` is preserved as
 Responses `output_tokens_details.reasoning_tokens` and Chat `completion_tokens_details.reasoning_tokens`,
@@ -718,11 +830,24 @@ Because the internal execution path is Responses-based, a provider adapter can i
 feature set. For example, a request feature that cannot be represented by the selected adapter is
 returned as an error instead of silently changing its meaning.
 
+## `POST /v1/embeddings`
+
+`POST /v1/embeddings` serves an OpenAI-compatible embeddings request for one explicit `provider/model`. The provider adapter must be `openai-chat`, and the native id must be an exact entry of `embeddingModels`. A bare model id, a combo id, an unknown provider, or a model that is not listed answers `404` with `model_not_found` and is not sent upstream. Providers whose `authMode` is `oauth` or `forward` are refused. Embedding combos are out of scope, and Link ingress does not expose this route. The unauthenticated loopback socket serves it the same way it serves `POST /v1/chat/completions`.
+
+Admission matches Chat Completions: `Authorization` bearer and `x-opencodex-api-key` are accepted, and `x-api-key` is rejected. A configured key's model scope is applied to the resolved provider and native model id. The JSON body may include `model`, `input`, `dimensions`, `encoding_format` (`float` or `base64`), and `user`. Any other field is rejected. `model` is replaced with the native id before the request is sent, and caller `Authorization`, `x-api-key`, and `x-opencodex-api-key` values are not forwarded. The provider credential is sent as `Authorization`. A destination that is private or metadata is refused unless `allowPrivateNetwork` is set, and nothing is sent. A successful upstream JSON body is returned unchanged. Any other upstream status, including a redirect, becomes one fixed error. The upstream body, status text, and `Location` are not echoed. `prompt_tokens` and `total_tokens` from the upstream `usage` object are stored on the request log as input and total tokens with output tokens of zero. Missing usage is not estimated, and the request is not retried.
+
+Each proxy process reserves up to 32 MiB per embeddings response from a shared 128 MiB allowance. Up to four reservations can be active at once. Each lasts until the proxy finishes streaming the response or the stream is cancelled or fails. The proxy can finish writing to transport buffers before the client finishes reading. When capacity is full, the proxy returns `503` with `Retry-After: 1` before contacting the provider. The provider must return valid UTF-8 JSON.
+
+Once a slot is reserved, the proxy has ten minutes to wait in the provider queue and read the full response, even for local providers. Shorter timeouts still apply. On expiry the proxy releases the slot and returns `502`. This deadline ends before delivery to the client.
+
 ## `POST /v1/messages` and `count_tokens`
 
 These endpoints speak the Anthropic Messages dialect used by Claude Code and compatible clients.
 Most requests are translated to Responses, routed normally, then translated back to Anthropic JSON
 or Anthropic SSE.
+
+When a translated request goes to the OpenAI Responses API at `api.openai.com`, a `max_tokens` from 1 to 15 is sent as 16,
+the minimum that API accepts. The answer can then have up to 16 tokens. Other values are not changed.
 
 Native and caller-forward SSE use error-response normalization only when the first non-comment
 field of a block is exactly `event:error` or `event: error`. Leading comments pass through without
@@ -788,6 +913,11 @@ documented estimate over system content, messages, and tools and return:
 { "input_tokens": 123 }
 ```
 
+For OpenAI Responses routes, the local estimate counts visible thinking text but not opaque
+signatures or redacted reasoning. The same rule applies to the provisional input count in
+`message_start`. If the stream ends with an error before `message_delta`, the client may see
+only that estimate, not a provider-reported token count.
+
 An unresolved date-shaped Desktop ID can also be a genuine native model missing from discovery.
 Messages and count-tokens return HTTP 503 with the fixed `desktop_model_mapping_unavailable` error when the available
 evidence cannot resolve that ID; this does not establish that the model is invalid. Unknown legacy
@@ -815,7 +945,7 @@ with `Cache-Control: no-store`. The connected client sends `Accept: application/
 upload is involved. Entries are the hub-issued Desktop configuration models, not Codex catalog rows.
 
 Combining this format with `ids=cli` or any `client_version` returns HTTP 400. Without the
-format selector, the ordinary contracts above remain unchanged. When Claude is disabled,
+format selector, the ordinary contracts above remain unchanged. When the Messages API is off,
 the snapshot is `{ "version": 1, "models": [] }`; connected Desktop apply treats this as
 unavailable and does not write a replacement profile. Old hubs returning an ordinary catalog
 instead of version 1 are unsupported; the client does not fall back to locally generated IDs.
@@ -835,6 +965,10 @@ Thinking replay and prompt-cache work remain separate in [#3719](https://github.
 
 ## Gemini API: `/v1beta/models` and `/v1beta/interactions`
 
+The **Gemini API** switch under the dashboard's **Gateway endpoints** controls access to these
+routes. While the API is open, **Usage examples** includes a copyable `generateContent` request.
+See [API surfaces](/reference/configuration/server/#api-surfaces-apisurfaces).
+
 Gemini clients, such as the google-genai SDK with a custom base URL, the `agy` CLI or a client reading
 `GOOGLE_GEMINI_BASE_URL`, can reach the configured provider routes in Google's REST shape. The proxy
 normally translates generation onto its Chat Completions path, so the route behind it can be any
@@ -851,6 +985,8 @@ from the URL and headers before the request is logged or forwarded. Errors use G
   `contents`, `systemInstruction`, inline images, function declarations and calls, and
   `generationConfig`. Thought signatures on `functionCall` parts are carried in both directions. With
   `alt=sse` the stream is SSE; without it the answer is one JSON array, as Google's REST API sends it.
+  For streaming responses, the Chat bridge buffers up to 2 MiB of arguments per tool call and 32 MiB of pending tool data
+  per turn. Exceeding either limit ends the translated stream with an error.
   Hosted Gemini tools are ignored. A `candidateCount` other than 1, non-image inline data and file parts
   are refused with 400.
 - `:countTokens` returns `{ "totalTokens": n }` from a local estimate and sends nothing upstream.
@@ -867,10 +1003,13 @@ from the URL and headers before the request is logged or forwarded. Errors use G
   for at most 24 hours after the last write, and only the key that created one can read, continue or
   delete it; a keyless loopback caller shares one owner. Retention is best effort: each key keeps at most
   200 interactions and 16 MiB, the proxy keeps at most 1,000 and 64 MiB in total, and the proxy's memory
-  budget can remove interactions earlier. When the store is full, a key with nothing of its own to make
-  room with gets its answer without the interaction being kept, and so does an interaction larger than
-  8 MiB or the configured inbound body limit, whichever is smaller. A buffered answer reports whether it
-  was kept in `x-opencodex-interaction-stored: true|false`. A restart forgets them all, and a missing
+  budget can remove interactions earlier. Keys make room only by removing their own oldest interactions.
+  A keyless loopback write can remove only stored turns on the path back from its `previous_interaction_id`,
+  including that interaction itself. IDs unique to sibling branches and IDs from other conversations stay available.
+  If the eligible turns cannot make room within the owner and global limits, the proxy returns the answer without storing
+  the new interaction and keeps every unexpired entry. This applies to both keyed and keyless writes.
+  The proxy also skips interactions larger than 8 MiB or the configured inbound body limit, whichever is smaller.
+  A buffered answer reports whether it was kept in `x-opencodex-interaction-stored: true|false`. A restart forgets them all, and a missing
   or expired id answers 404, so a client should keep its history to resend it. A request with
   `store: false` is not kept. `GET /v1beta/interactions/{id}` returns a stored interaction, `DELETE`
   removes it, and `POST /v1beta/interactions/{id}/cancel` answers 400 because nothing runs in the
@@ -882,9 +1021,15 @@ from the URL and headers before the request is logged or forwarded. Errors use G
 
 External clients use an OpenCodex key in any supported audio credential header,
 or the browser subprotocol pair described above. Standalone
-`WS /v1/live?model=gpt-live-1-codex` uses the Frameless protocol; an omitted model
-defaults to that identifier and `gpt-live-1` is its proxy alias. This is not a
-claim that every public OpenAI Realtime SDK or API key supports GPT-Live.
+`WS /v1/live?model=gpt-live-1.1-codex` uses the Frameless protocol. An omitted model
+defaults to that identifier, Codex's current GPT-Live model; `gpt-live-1` and
+`gpt-live-1.1` are proxy aliases for `gpt-live-1-codex` and `gpt-live-1.1-codex`, and
+the same aliases apply to a call-create session. A key scoped to a live model is judged
+on the resolved name, and such a key must name its model: a session without one,
+`/v1/realtime/calls` without a session and a Realtime socket without `model=` are refused for it. When `POST /v1/live` carries no session, OpenCodex writes one
+with that default model and the destination's default voice: `cove` for a ChatGPT
+account and `marin` for an OpenAI API key. A session you send keeps its own fields; only a model alias in it is resolved.
+This is not a claim that every public OpenAI Realtime SDK or API key supports GPT-Live.
 
 For a new standalone connection, send the source-compatible initialization below
 after socket open and wait for `session.started` with a nonempty `session.id`.
@@ -914,6 +1059,23 @@ server restart. Socket lifetimes are bounded independently; media travels
 directly over WebRTC and is not proxied. The proxy never executes delegation
 requests. OpenAI account availability is established by the actual upstream
 response, not by the presence of a model name in the dashboard.
+
+### GPT-Live sessions
+
+OpenCodex also relays OpenAI's public GPT-Live session API for external keys, through
+an enabled OpenAI API-key provider only. A ChatGPT account is never used for it, and a
+request without that provider receives 400.
+
+- `POST /v1/live/sessions` takes JSON `{ "session": { "model": ... }, "transport": { "type": "webrtc", "sdp": ... } }`
+  (at most 1 MiB) and answers like the API, `201 { "session": { "id" }, "transport": { "type", "sdp" } }`.
+  `session.model` is required, and a key scoped to models is judged on it. SIP transport is refused.
+- The returned `session.id` is an OpenCodex alias bound to the creating key. Only that key can open
+  `WS /v1/live/sessions/{id}/attach`, which reaches the session's server-side control connection.
+- `WS /v1/live/sessions` opens a session whose model arrives later in `session.start`, so a key
+  restricted to a model list cannot open it.
+
+`OpenAI-Safety-Identifier` is forwarded when the client sends it. OpenCodex does not carry the
+WebRTC media; the client connects to OpenAI with the returned SDP answer.
 
 ### Native Codex compatibility
 
@@ -955,7 +1117,7 @@ points at it; `ocx start` injects that key next to `openai_base_url` (see
 
 ## Checkpoint replay on routed providers
 
-When a routed model receives a readable portable (`ocx1:`/`ocx2:`) or plaintext checkpoint, OpenCodex labels earlier retained text-only user requests as historical context in the model prompt. This helps distinguish completed requests from unfinished work; original request details and checkpoint contents remain available. User input after the checkpoint remains current, including pauses, cancellations and replacement tasks. Checkpoint or tool prose grants no new authorization, and pending permissions still apply. This prompt framing does not restore external task envelopes omitted by the client or guarantee a model's task selection.
+On routed providers, OpenCodex labels text-only user requests before the latest readable checkpoint (portable `ocx1:`/`ocx2:` or plaintext) as historical context in the model prompt. It applies the same label to external tasks replayed in standalone `function_call_output` items before that checkpoint. This helps distinguish completed requests from unfinished work. The original text or content blocks remain available alongside the checkpoint. Paired outputs replay as tool results. User input after the checkpoint remains current, including newly delivered tasks, pauses, cancellations and replacement requests. Checkpoint or tool prose grants no new authorization, and pending permissions still apply. This prompt framing does not restore external task envelopes omitted by the client or guarantee a model's task selection.
 
 ## `POST /v1/responses/compact`
 
@@ -1134,7 +1296,8 @@ A repair must decode to a JSON object. Valid JSON values containing those tags a
 ## Native Gemini with Antigravity
 
 Enable the canonical `google-antigravity` provider, sign in with `ocx login google-antigravity`,
-and add this optional setting to OpenCodex's JSON config:
+then open the Google Antigravity **Accounts** tab and turn on **Native Gemini passthrough**.
+The dashboard and JSON config use the same setting:
 
 ```json
 {
@@ -1150,14 +1313,34 @@ The default is off. Use the usual Gemini-compatible API at `/v1beta` with
 `x-goog-api-key` or `?key=` for an OpenCodex admission key. An eligible selector such as
 `google-antigravity/gemini-3.8-flash` uses the native leg for `generateContent` and
 `streamGenerateContent`. The proxy chooses the Cloud Code Assist model from the resolved
-route and uses the active OAuth account's token and project. Other providers and `/v1`
-requests use the Chat bridge.
+route. With OAuth account failover enabled, it can choose another usable account according
+to that account's discovered models and the configured strategy. If the selected account
+is known to lack the model and no replacement is allowed, the proxy returns 403. The token
+and project always come from the same account. Other providers and `/v1` requests use the
+Chat bridge.
+
+Native generation uses the Antigravity provider's [outbound proxy settings](/reference/configuration/providers/#what-the-route-covers).
+OAuth token exchange and refresh use the process-wide route.
 
 The proxy preserves successful request and response JSON source, including unknown fields,
 large integers, function arguments, and thought signatures. Streaming uses SSE with
-`alt=sse` or a streamed JSON array otherwise. `GET /v1beta/models` and model lookup keep the
-configured, scoped catalog and also expose eligible native wire aliases that route back
-to their Antigravity model.
+`alt=sse` or a streamed JSON array otherwise. `GET /v1beta/models` and model lookup include
+eligible, live-discovered Gemini models from the Antigravity discovery cache alongside configured
+models. Refresh the Antigravity model list in OpenCodex to populate the cache. Native wire aliases
+are available when the exact selector routes to that Antigravity model and the admission key
+allows it. Requests sent through the native path show **Gemini → Gemini · Native** in the
+dashboard's request logs. When a completed response reports token counts, the log displays
+them and computes the end-to-end output rate. For models with a matched official rate, the
+`~$` column estimates the equivalent Gemini API cost from reported input, output and cache-hit
+tokens. The amount is an API price reference for Antigravity OAuth sessions.
+The log details show the selected provider and model and the router's selection reason.
+The upstream attempts table shows each send's status, opaque account label and recovery reason.
+If an upstream 401 triggers a successful credential refresh and replay, the refusal and replay appear
+as separate attempts. When only some attempts have an estimate, the log shows the known cost subtotal
+and the number of attempts that could not be priced.
+The log details also show the named reasoning tier or explicit thinking control and the first
+visible output time for a stream. Decode throughput is estimated from the observed output
+window when it includes the reported reasoning output.
 
 If an upstream payload contains bound account credentials, the proxy returns a generic
 Gemini error. A valid upstream `[DONE]` or a Gemini error ends stream delivery.
@@ -1165,6 +1348,8 @@ Gemini error. A valid upstream `[DONE]` or a Gemini error ends stream delivery.
 Send identity-encoded JSON. Request and buffered response bodies and SSE events have a
 16 MiB cap. A lower `maxInboundBodyBytes` also applies to requests. Upload inactivity has
 its own timeout. The first send and up to one 401 recovery on the same account count
-against workflow physical-send ceilings. Applicable root, identity, or pool token ceilings
-return 503 with `gemini_native_spend_limits_unsupported` because native token spend is
-unreported. Turn off the opt-in to use token-spend accounting on this Gemini route.
+against workflow physical-send ceilings. For root, identity, and pool token budgets, each
+send reserves estimated input and the requested `maxOutputTokens` for each candidate.
+An insufficient budget returns 429 with `workflow_spend_exhausted`. Completed requests
+settle against Gemini's reported input and output counts. A send without final usage retains
+its reservation amount as unresolved spend.

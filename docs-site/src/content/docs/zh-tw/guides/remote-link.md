@@ -55,6 +55,7 @@ Host devbox
 
 - **Connected** 表示 SSH 通道已準備好，Child 可以使用 Home 連結。
 - **Reconnecting** 表示正在重試通道。重試期間請求可能暫時回傳帶有 `Retry-After` 的 `503`。在從自己的儀表板連線的 Child 上，請求會先最多等待 15 秒讓通道恢復。
+  在請求轉送至 Home 之前中斷連線時可以重試。開始轉送後，Home 可能已執行該請求。如果尚未送出回應標頭，預設會傳回 HTTP 429；如果已開始回應，串流可能中斷。請先確認原請求的結果，再決定是否重新傳送。
 - **Failed** 表示連結需要處理。請檢查 SSH 驗證、已確認的主機金鑰、轉送或逾時原因。建立 SSH 通道的一方會在睡眠、故障或重新啟動後自動重試（Home 新增的 Child 由 Home 重試，從自己的儀表板連線的 Child 由 Child 重試）：逾時或轉送錯誤後先在一分鐘後重試，之後每次重試失敗等待時間加倍，最長五分鐘一次；驗證錯誤後每五分鐘一次。主機金鑰變更時不會重試。要立即重新連線，請在 Home 的儀表板中選擇 **Retry**，或在 Home 上執行 `ocx link reconnect --link-id <id>`。這只會重新啟動該連結的通道，不會重新啟動 OpenCodex。
 
 連結失敗時不會靜默切換到本機供應商。
@@ -69,7 +70,7 @@ Host devbox
 ocx disconnect
 ```
 
-若要中斷由 Child 發起的連結，請在 Child 上執行 `ocx disconnect`。這個命令會中斷用戶端通道，並透過 SSH 在 Home 上撤銷連結。如果 Home 撤銷失敗，命令會輸出：`Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+若要中斷由 Child 發起的連結，請在 Child 上執行 `ocx disconnect`。這個命令會中斷用戶端通道，並透過 SSH 在 Home 上撤銷連結。如果 Home 撤銷失敗，命令會輸出：`Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` 此撤銷需要 Child 上的 `client-link.json`：若該檔案不存在或指向其他連結，就不會執行撤銷，也不會輸出相關訊息，因此請在重新連線前於 Home 上執行 `ocx link revoke --link-id <linkId>`。
 
 ## 安全性
 
@@ -140,7 +141,7 @@ ocx link restart-codex --link-id <id> [--scope app-server|codex] --yes [--no-wai
 | `updates` | `auto-when-idle` | `off`, `notify`, `auto-when-idle` |
 | `idleAfterMs` | `600000` (10 分鐘) | 1 到 60 分鐘 |
 
-`updates` 預設會自動讓閒置的 Child 維持與 Home 相同的版本。本版本中自動更新尚未生效；該設定現在就會儲存，因此以 `ocx link policy --updates notify` 或 `--updates off` 做出的退出選擇，在自動更新推出時依然有效。`idleAfterMs` 表示 Child 在沒有被中繼的模型請求的情況下持續多久才算閒置；它也決定 `ocx link status` 中的 `activity.idle`。
+`updates` 預設會自動讓閒置的 Child 維持與 Home 相同的版本。Windows Child 絕不會自動更新：已儲存的 `auto-when-idle` 在該處視為手動，`ocx link status --json` 中對應的項目會顯示 `update.mode: "manual"`。在 Home 不知道平台時不會顯示此欄位，例如由 Child 發起的連結。本版本中自動更新尚未生效；該設定現在就會儲存，因此以 `ocx link policy --updates notify` 或 `--updates off` 做出的退出選擇，在自動更新推出時依然有效。`idleAfterMs` 表示 Child 在沒有被中繼的模型請求的情況下持續多久才算閒置；它也決定 `ocx link status` 中的 `activity.idle`。
 
 ```text
 ocx link policy                                    # 讀取政策

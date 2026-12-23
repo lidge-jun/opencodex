@@ -22,7 +22,8 @@
 .claude-picker-state-trust_pending .claude-picker-state-dot,
 .claude-picker-state-restart_required .claude-picker-state-dot { background: var(--amber); }
 .claude-picker-state-trust_declined .claude-picker-state-dot,
-.claude-picker-state-profile_failed .claude-picker-state-dot { background: var(--red); }
+.claude-picker-state-profile_failed .claude-picker-state-dot,
+.claude-picker-state-ca_unverified .claude-picker-state-dot { background: var(--red); }
 .claude-picker-state code { color: var(--muted); }
 .claude-picker-models { color: var(--muted); }
 .claude-picker-offline-note {

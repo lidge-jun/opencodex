@@ -1,3 +1,4 @@
+import { CHATGPT_PLAN_TYPES } from "../../codex/plan";
 import {
   CODEX_QUOTA_FAMILIES, isSafeResponseHeader, normalizeSafeResponseHeader, safeResponseHeaders, type ResponseMetadataContext,
 } from "../safe-response-headers";
@@ -9,10 +10,42 @@ export const CODEX_WS_METADATA_MAX_VALUE_BYTES = 4096;
 
 export type CodexWsQuotaObserver = (headers: Headers) => void;
 const REASONING_INCLUDED_HEADER = "x-reasoning-included";
+/** Connection-scoped upload ceiling the backend may advertise on the 101 (openai/codex ed7ca22bb6). */
+export const CODEX_WS_MAX_MESSAGE_BYTES_HEADER = "x-codex-websocket-max-message-bytes";
 const HTTP_HEADER_TOKEN = /^[!#$%&'*+.^_`|~0-9a-z-]+$/i;
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * The advertised message ceiling, read like Codex's `usize` parse: an optional `+` and decimal
+ * digits, leading zeros allowed, zero included (nothing fits). Missing, repeated, malformed
+ * or unsafe integer values leave the connection on the conservative fallback.
+ */
+export function readCodexWsAdvertisedMessageLimit(payload: unknown): number | undefined {
+  try {
+    if (!record(payload) || payload.statusCode !== 101 || !Array.isArray(payload.rawHeaders)
+      || payload.rawHeaders.length % 2 !== 0 || payload.rawHeaders.length > CODEX_WS_METADATA_MAX_HEADERS * 2) return undefined;
+    let limit: number | undefined;
+    let seen = false;
+    for (let i = 0; i < payload.rawHeaders.length; i += 2) {
+      const name = payload.rawHeaders[i];
+      const value = payload.rawHeaders[i + 1];
+      if (typeof name !== "string" || typeof value !== "string") return undefined;
+      if (name.toLowerCase() !== CODEX_WS_MAX_MESSAGE_BYTES_HEADER) continue;
+      if (seen) return undefined;
+      seen = true;
+      const match = /^\+?(\d+)$/.exec(value.trim());
+      if (!match) return undefined;
+      const digits = match[1]!.replace(/^0+(?=\d)/, "");
+      const parsed = digits.length <= 16 ? Number(digits) : Number.POSITIVE_INFINITY;
+      limit = Number.isSafeInteger(parsed) ? parsed : undefined;
+    }
+    return limit;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Bun emits this payload before validating the upgrade; the session must wait for open. */
@@ -62,8 +95,6 @@ function boundedInteger(value: unknown, max: number): value is number {
 const NATIVE_LIMIT_IDS = new Map<string, string>([
   ["codex", "codex"], ...CODEX_QUOTA_FAMILIES.map(family => [`codex-${family}`, `codex_${family}`] as [string, string]),
 ]);
-// ChatGPT plan labels relayed in the native frame; anything else is omitted.
-const PLAN_TYPES = new Set(["free", "go", "plus", "pro", "team", "business", "enterprise", "edu"]);
 
 /** Canonical native limit id, undefined when absent, null when present but not a known id. */
 function nativeLimitId(raw: unknown): string | null | undefined {
@@ -103,7 +134,8 @@ function writeWindow(headers: Headers, prefix: string, window: QuotaWindow | und
  */
 function rateLimitsFrame(event: Record<string, unknown>): Record<string, unknown> {
   const frame: Record<string, unknown> = { type: "codex.rate_limits" };
-  if (typeof event.plan_type === "string" && PLAN_TYPES.has(event.plan_type)) frame.plan_type = event.plan_type;
+  // Known ChatGPT plan labels are relayed in the native frame; anything else is omitted.
+  if (typeof event.plan_type === "string" && CHATGPT_PLAN_TYPES.has(event.plan_type)) frame.plan_type = event.plan_type;
   for (const field of ["metered_limit_name", "limit_name"] as const) {
     const id = nativeLimitId(event[field]);
     if (id) frame[field] = id;

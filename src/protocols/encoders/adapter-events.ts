@@ -91,7 +91,7 @@ export interface EncodedTerminal {
 }
 
 const encoderTransportFailures = new WeakSet<object>();
-const originalErrorEvidence = new WeakMap<object, { status?: number; type?: string; code?: string; message: string }>();
+const originalErrorEvidence = new WeakMap<object, { status?: number; type?: string; code?: string; message: string; retryable?: boolean }>();
 /** Original adapter fields for a client writer; terminal classification stays independent. */
 export function encoderOriginalErrorEvidence(terminal: EncodedTerminal) {
   return originalErrorEvidence.get(terminal);
@@ -155,6 +155,7 @@ export interface ClientEncodeHooks {
 
 export interface AdapterEventEncodeOptions {
   translatorBudget: TranslatorBudget;
+  proxyErrorContext?: object;
   hideThinkingSummary?: boolean;
   /** Chat client delivery only, independent of upstream thinking/summary configuration. */
   chatRawReasoningVisible?: boolean;
@@ -801,7 +802,7 @@ export function encodeAdapterEventStream(
             flushHiddenRawReasoning();
             if (currentToolCall) failCurrentToolCall();
             if (currentWebSearch) closeCurrentWebSearch("failed", []);
-            const failure = adapterFailureFromEvent(event);
+            const failure = adapterFailureFromEvent(event, options.proxyErrorContext);
             const retryable = isCyberPolicyCode(failure.error.code) ? false : event.retryable;
             terminal = {
               status: "failed",
@@ -813,7 +814,7 @@ export function encodeAdapterEventStream(
               reportUsage: event.usage !== undefined,
               durable: true,
             };
-            originalErrorEvidence.set(terminal, { status: event.status, type: event.errorType, code: event.code, message: event.message });
+            originalErrorEvidence.set(terminal, { status: event.status, type: event.errorType, code: event.code, message: event.message, retryable: event.retryable });
             break;
           }
           default:

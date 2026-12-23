@@ -501,6 +501,63 @@ describe("oauth refresh hardening", () => {
     expect(getCredential("xai")?.source).toBe("oauth");
   });
 
+  test("an active named Grok row does not adopt a CLI file that cannot prove the same user", async () => {
+    for (const disk of [
+      { email: "other@example.test" },
+      {},
+    ]) {
+      await saveCredential("xai", {
+        access: "xai-ours", refresh: "rt-ours", expires: Date.now() - 1, accountId: "user-1", source: "local-cli",
+      });
+      seedGrokAuth({
+        key: "xai-disk", refresh_token: "rt-disk", expires_at: new Date(Date.now() + 3600_000).toISOString(), ...disk,
+      });
+      const mock = mockXaiRefreshFetch();
+
+      await expect(getValidAccessToken("xai")).resolves.toBe("xai-fresh");
+      expect(new URLSearchParams(mock.tokenBodies[0]).get("refresh_token")).toBe("rt-ours");
+      expect(getCredential("xai")?.accountId).toBe("user-1");
+      expect(getCredential("xai")?.email).toBeUndefined();
+    }
+  });
+
+  test("an active unnamed Grok row does not adopt a CLI file naming a user", async () => {
+    for (const disk of [
+      { user_id: "user-2" },
+      { email: "other@example.test" },
+    ]) {
+      await saveCredential("xai", {
+        access: "xai-ours", refresh: "rt-ours", expires: Date.now() - 1, source: "local-cli",
+      });
+      seedGrokAuth({
+        key: "xai-disk", refresh_token: "rt-disk", expires_at: new Date(Date.now() + 3600_000).toISOString(), ...disk,
+      });
+      const mock = mockXaiRefreshFetch();
+
+      await expect(getValidAccessToken("xai")).resolves.toBe("xai-fresh");
+      expect(new URLSearchParams(mock.tokenBodies[0]).get("refresh_token")).toBe("rt-ours");
+      expect(getCredential("xai")?.source).toBe("oauth");
+    }
+  });
+
+  test("adopting a Grok CLI file with a padded user_id persists the normalized id without duplicating accounts", async () => {
+    await saveCredential("xai", {
+      access: "xai-ours", refresh: "rt-ours", expires: Date.now() - 1, accountId: "user-1", source: "local-cli",
+    });
+    seedGrokAuth({
+      key: "xai-disk", refresh_token: "rt-disk", expires_at: new Date(Date.now() + 3600_000).toISOString(), user_id: "  user-1  ",
+    });
+
+    await expect(getValidAccessToken("xai")).resolves.toBe("xai-disk");
+    expect(getCredential("xai")?.accountId).toBe("user-1");
+
+    await saveCredential("xai", {
+      access: "xai-clean", refresh: "rt-clean", expires: Date.now() + 7200_000, accountId: "user-1", source: "local-cli",
+    });
+    expect(getAccountSet("xai")?.accounts).toHaveLength(1);
+    expect(getCredential("xai")?.accountId).toBe("user-1");
+  });
+
   test("concurrent xAI local-cli refreshes share reconciliation and one detach exchange", async () => {
     await saveCredential("xai", {
       access: "xai-old", refresh: "rt-old", expires: Date.now() - 1, accountId: "user-1", source: "local-cli",

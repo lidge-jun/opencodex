@@ -9,11 +9,15 @@ import { anthropicBodyElidesBlockedSkill } from "../claude/inbound";
 import { isClaudeWebSearchToolName } from "../claude/outbound";
 import type { ProtocolReasonCode } from "../protocols/contract";
 import { featuresFromMessagesBody } from "../protocols/features";
+import { forcedMessagesToolChoiceHandling } from "../protocols/forced-tool-choice";
 import { credentialDomainFor } from "../protocols/opaque-state";
 import { resolveProtocolSettings } from "../protocols/settings";
 import type { RouteResult } from "../router";
 import type { OcxConfig } from "../types";
+import { resolveAdvisorModelForRoute } from "./advisor-destination";
 import { configuredAnthropicInstance } from "../providers/anthropic-instance";
+import { isCommandCodeDecisionRoute } from "../providers/command-code-decision-models";
+import { isDeclaredEmbeddingModel } from "../providers/embedding-models";
 import { requiresVisionPreprocessing } from "../vision";
 import { resolvePinnedEffort } from "./effort-policy";
 
@@ -29,6 +33,8 @@ export type NativeMessagesDeclineReason = Extract<
   | "fast-row"
   | "vision-preprocessing"
   | "bridge-only-policy"
+  | "compatibility-reject"
+  | "forced-tool-choice"
 >;
 
 /** Request facts the body cannot carry. */
@@ -48,6 +54,8 @@ export interface NativeMessagesSelector {
    * and judges OAuth from config alone.
    */
   oauthFailoverQuorum?: boolean;
+  /** The client's User-Agent, read only by the forced `tool_choice` rule; a preview has none. */
+  clientUserAgent?: string | null;
   /** Runtime sidecar plan availability; absent for config-only callers. */
   webSearchBackendAvailable?: boolean;
 }
@@ -90,6 +98,9 @@ function bridgeOnlyPolicyApplies(
 ): boolean {
   if (resolvePinnedEffort(route, selector.routeSelector, config) !== undefined) return true;
   if (anthropicBodyElidesBlockedSkill(body, selector.claudeCode ?? config.claudeCode)) return true;
+  // Preserve explicit managedMessagesNativeOAuth first-party OAuth wire fidelity; only decline
+  // native Messages for advisor on API-key / local routes (OAuth default already uses the bridge).
+  if (route.provider.authMode !== "oauth" && config.advisor?.enabled === true && resolveAdvisorModelForRoute(route, config) !== null) return true;
   return selector.webSearchBackendAvailable !== false && webSearchSidecarMayEngage(body, config);
 }
 
@@ -126,7 +137,8 @@ function credentialDeclineReason(
  * - a synthetic effort or fast row needs the adapter that owns its wire rewrite;
  * - an image would reach a model the operator declared unable to read it;
  * - operator policy only the bridge applies would engage (pinned effort, blocked-skill elision,
- *   the web-search sidecar).
+ *   the web-search sidecar);
+ * - the model rejects the forced `tool_choice` and policy refuses it, which the bridge does.
  */
 export function nativeMessagesDeclineReason(
   route: RouteResult,
@@ -134,9 +146,12 @@ export function nativeMessagesDeclineReason(
   config: OcxConfig,
   selector: NativeMessagesSelector = {},
 ): NativeMessagesDeclineReason | undefined {
+  if (isDeclaredEmbeddingModel(route.provider, route.modelId)) return "compatibility-reject";
   if (!resolveProtocolSettings(config, route.providerName).rollout.managedMessagesNative) return "rollout-disabled";
   const provider = route.provider;
   if (provider.adapter !== "anthropic") return "cross-wire-ir";
+  // Command Code decision models are not chat models (#8997); the bridged path refuses them.
+  if (isCommandCodeDecisionRoute(provider, route.modelId)) return "compatibility-reject";
   const credentialDecline = credentialDeclineReason(route, config, selector);
   if (credentialDecline) return credentialDecline;
   if (route.combo || route.routeKind === "combo" || route.routeKind === "policy") return "combo-or-policy-route";
@@ -147,6 +162,8 @@ export function nativeMessagesDeclineReason(
     return "vision-preprocessing";
   }
   if (bridgeOnlyPolicyApplies(route, body, config, selector)) return "bridge-only-policy";
+  // The bridge refuses this choice. With "auto" the sender replaces it here, so no native tool is lost.
+  if (forcedMessagesToolChoiceHandling(body, route.modelId, config, selector.clientUserAgent)?.action === "refuse") return "forced-tool-choice";
   return undefined;
 }
 

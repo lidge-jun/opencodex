@@ -1,10 +1,13 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadConfig, saveConfig } from "../../src/config";
+import { armClaudeCodeBaseline, loadConfig, saveConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import { setPersistedConfigMutationBeforeCommitForTests } from "../../src/config/persisted-mutation";
 import { clearModelCache } from "../../src/codex/model-cache";
 import { readCodexCatalogPath } from "../../src/codex/catalog/parsing";
+import { captureCatalogAdmissionSnapshot, createCatalogConvergeRequest } from "../../src/codex/catalog-admission";
+import { convergeCodexCatalog } from "../../src/codex/convergence";
 import { refreshCodexModelCatalog } from "../../src/codex/refresh";
 import { syncModelsToCodex } from "../../src/codex/sync";
 import { syncCodexOnStartIfEnabled } from "../../src/codex/desired-state";
@@ -126,6 +129,120 @@ function catalogSlugs(): string[] {
   };
   return (catalog.models ?? []).flatMap(entry => typeof entry.slug === "string" ? [entry.slug] : []);
 }
+
+function selectionRefresh(arm = true) {
+  startUpstream();
+  seedCodexCatalog();
+  const initial = persistedConfig({ global: "on" });
+  initial.providers[provider]!.newModelPolicy = "admit";
+  initial.providers[provider]!.selectedModels = ["model-a"];
+  saveConfig(initial);
+  const live = loadConfig();
+  if (arm) armClaudeCodeBaseline(live);
+  ids = [...existing, arrival];
+  const refresh = () => convergeCodexCatalog(captureCatalogAdmissionSnapshot(live),
+    createCatalogConvergeRequest({ deadlineMs: SERVER_BUDGET_MS }));
+  return { live, refresh };
+}
+
+test.each(["edit", "failure"])("catalog publication reports a late %s", mode => lifecycle.run(async () => {
+  const { live, refresh } = selectionRefresh();
+  const previous = structuredClone(live.modelDiscovery);
+  let seen = false;
+  setPersistedConfigMutationBeforeCommitForTests(() => {
+    seen = true;
+    if (mode === "failure") throw new Error("fixture write failed");
+    const disk = loadConfig();
+    disk.providers[provider]!.selectedModels = ["model-b"];
+    writeFileSync(home.path("config.json"), JSON.stringify(disk));
+  });
+  const attempt = await refresh();
+  expect(seen).toBe(true);
+  expect(attempt.catalogRefresh).toMatchObject({ status: "failed", phase: "commit", partialWrite: true,
+    retryable: mode === "edit", reason: mode === "edit" ? "admission" : "disk" });
+  const winner = mode === "edit" ? "model-b" : "model-a";
+  expect(live.providers[provider]?.selectedModels).toEqual([winner]);
+  expect(live.modelDiscovery).toEqual(previous);
+  expect(loadConfig().modelDiscovery).toEqual(previous);
+  expect(loadConfig().providers[provider]?.selectedModels).toEqual([winner]);
+  clearModelCache(provider);
+  expect((await refresh()).catalogRefresh.status).toBe("committed");
+  expect(loadConfig().providers[provider]?.selectedModels).toEqual([winner, arrival]);
+  expect(catalogSlugs()).toContain(`${provider}/${arrival}`);
+}), SERVER_BUDGET_MS);
+
+test.each([true, false])("a stale refresh preserves a pending picker edit (armed %s)", armed => lifecycle.run(async () => {
+  const { live, refresh } = selectionRefresh(armed);
+  live.providers[provider]!.selectedModels = ["model-b"];
+  const attempt = await refresh();
+  expect(attempt.catalogRefresh).toMatchObject({ status: "failed", retryable: true });
+  expect(live.providers[provider]?.selectedModels).toEqual(["model-b"]);
+  expect(loadConfig().providers[provider]?.selectedModels).toEqual(["model-a"]);
+}), SERVER_BUDGET_MS);
+
+test("failure after config replacement reconciles the published picker and its baseline", () => lifecycle.run(async () => {
+  const { live, refresh } = selectionRefresh();
+  const path = home.path("config-mutation.sqlite");
+  const db = new Database(path, { create: false });
+  try {
+    const generation = () => db.query("SELECT value FROM config_generation WHERE singleton = 1").get();
+    const before = generation();
+    db.exec("CREATE TRIGGER reject_bump BEFORE UPDATE ON config_generation BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    const attempt = await refresh();
+    expect(attempt.catalogRefresh).toMatchObject({
+      status: "failed", phase: "commit", reason: "disk", retryable: false, partialWrite: true,
+    });
+    expect(generation()).toEqual(before);
+    const disk = loadConfig();
+    expect(disk.providers[provider]?.selectedModels).toEqual(["model-a", arrival]);
+    expect(live.providers[provider]?.selectedModels).toEqual(disk.providers[provider]?.selectedModels);
+    expect(live.modelDiscovery).toEqual(disk.modelDiscovery);
+    db.exec("DROP TRIGGER reject_bump");
+    clearModelCache(provider);
+    expect((await refresh()).catalogRefresh.status).toBe("committed");
+    // The server's guarded save must preserve the newer disk choice.
+    const newer = loadConfig();
+    newer.providers[provider]!.selectedModels = ["model-b"];
+    saveConfig(newer);
+    saveConfigPreservingClaudeCode(live);
+    expect(loadConfig().providers[provider]?.selectedModels).toEqual(["model-b"]);
+  } finally {
+    db.close();
+  }
+}), SERVER_BUDGET_MS);
+
+test("management convergence saves selection replacements with their policy history", () => lifecycle.run(async () => {
+  startUpstream();
+  seedCodexCatalog();
+  const initial = persistedConfig({ global: "on" });
+  initial.providers[provider]!.newModelPolicy = "admit";
+  initial.providers[provider]!.selectedModels = ["model-a"];
+  saveConfig(initial);
+  const refresh = async (config: OcxConfig) => {
+    clearModelCache(provider);
+    const result = await convergeCodexCatalog(captureCatalogAdmissionSnapshot(config),
+      createCatalogConvergeRequest({ deadlineMs: SERVER_BUDGET_MS }));
+    expect(result.catalogRefresh.status).toBe("committed");
+  };
+  ids = [...existing, arrival];
+  const config = loadConfig();
+  await refresh(config);
+  expect(loadConfig().providers[provider]?.selectedModels).toEqual(["model-a", arrival]);
+  expect(config.providers[provider]?.selectedModels).toEqual(["model-a", arrival]);
+  const saved = loadConfig();
+  const known = saved.modelDiscovery!.knownModels![provider]!;
+  known.ids = [...existing, "leaving"].sort();
+  known.removed = [arrival, ...Array.from({ length: 1_999 }, (_, i) => "old-" + i)];
+  known.missing = { leaving: 2 };
+  saveConfig(saved);
+  ids = [...existing, "replacement"];
+  const live = loadConfig();
+  await refresh(live);
+  expect(live.providers[provider]?.selectedModels).toEqual(["model-a", "replacement"]);
+  expect(loadConfig().providers[provider]?.selectedModels).toEqual(live.providers[provider]?.selectedModels);
+  expect(catalogSlugs()).toContain(`${provider}/replacement`);
+  expect(catalogSlugs()).not.toContain(`${provider}/${arrival}`);
+}), SERVER_BUDGET_MS);
 
 test("policy off: a sync-discovered arrival is hidden, disabled, and recorded", () => lifecycle.run(async () => {
     startUpstream();

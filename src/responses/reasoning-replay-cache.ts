@@ -43,10 +43,15 @@ export function nativeReasoningTagMatches(expected: string | undefined, presente
   if (!expected || !presented || !/^[a-f0-9]{64}$/.test(expected) || !/^[a-f0-9]{64}$/.test(presented)) return false;
   return timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(presented, "hex"));
 }
+
+/** Digest of one reasoning ciphertext a destination refused, in the selective rejection memo's format. */
+export function reasoningCiphertextFingerprint(blob: string): string {
+  return createHash("sha256").update("reasoning-ciphertext\0").update(blob).digest("hex");
+}
 const MAX_TOTAL_BYTES = 256 * 1024;
 const TTL_MS = 60 * 60 * 1000;
 const OPAQUE_BLOB_REJECTION_TTL_MS = 5 * 60 * 1000;
-const MAX_OPAQUE_BLOB_REJECTION_FINGERPRINTS = 256;
+export const MAX_OPAQUE_BLOB_REJECTION_FINGERPRINTS = 256;
 const replayIdentityKey = randomBytes(32);
 const CREDENTIAL_HEADER_NAMES = new Set([
   "authorization",
@@ -86,6 +91,17 @@ interface OpaqueBlobRejectionEntry {
 export type ReasoningReplayOpaqueBlobRejection =
   | { mode: "blanket" }
   | { mode: "selective"; fingerprints: ReadonlySet<string> };
+
+/** Display-only bridge copies reduced to summaries during route binding, for this send only. */
+const displayOnlyReasoningCopies = new WeakSet<object>();
+
+export function rememberReasoningDisplayCopyForSend(record: object): void {
+  displayOnlyReasoningCopies.add(record);
+}
+
+export function wasReasoningDisplayCopyStrippedForSend(record: object): boolean {
+  return displayOnlyReasoningCopies.has(record);
+}
 
 const entries = new Map<string, CacheEntry>();
 const servingIdentities = new Map<string, ServingIdentityEntry>();
@@ -348,10 +364,11 @@ function boundedRejectionFingerprints(fingerprints: ReadonlySet<string> | undefi
   return copy.size > 0 ? copy : undefined;
 }
 
-/** Record only after a blobless retry succeeded for this durable serving identity. */
+/** Only a successful retry can justify a blanket rejection for this serving identity. */
 export function rememberReasoningReplayOpaqueBlobRejection(
   scope: OcxReasoningReplayScopeRef | undefined,
   fingerprints?: ReadonlySet<string>,
+  evidence: "successful-retry" | "veto" = "successful-retry",
 ): void {
   const key = opaqueBlobRejectionKeyFor(scope);
   if (!key) return;
@@ -369,6 +386,8 @@ export function rememberReasoningReplayOpaqueBlobRejection(
   }
   // A near-limit key can still retain its existing blanket memo if the digest set will not fit.
   if (merged && keyBytes + merged.size * 64 > MAX_TOTAL_BYTES) merged = undefined;
+  // A veto cannot create a blanket rejection or refresh an existing blanket entry's expiry.
+  if (evidence === "veto" && !merged) return;
   const bytes = keyBytes + (merged?.size ?? 0) * 64;
   if (previous) deleteOpaqueBlobRejection(key);
   opaqueBlobRejections.set(key, { bytes, at, ...(merged ? { fingerprints: merged } : {}) });

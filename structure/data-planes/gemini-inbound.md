@@ -20,6 +20,13 @@ package-tree fence answers them in the Gemini error shape. The unauthenticated d
 allowlist admits each path with its own HTTP method only (a wrong method is a 404 there, not the
 405), because `ocx connect agy` points the CLI at that socket; admission still comes from the
 receiving listener's policy, as for the chat wire. OPTIONS takes data-plane origin policy.
+The gateway serves these routes by default. An explicit false or malformed Gemini surface setting
+returns a Gemini-shaped 403 for supported methods before credential handling, turn admission or
+body reads. `PATCH /api/protocols/settings` writes `apiSurfaces.gemini.enabled` from the boolean
+`geminiEnabled`. `GET /api/protocols` reports `geminiSurface` alongside the three planning
+surfaces. `GET /api/keys` returns `surfaces.gemini` and `geminiModelsEndpoint` for the
+dashboard card and usage example. See [Protocol Paths](protocol-paths.md#settings) for save
+and rollback behavior.
 
 Gemini clients authenticate with `x-goog-api-key` or a `?key=` query parameter. The dispatcher
 clones the request, moves that credential onto `x-opencodex-api-key` (an existing dedicated header
@@ -30,10 +37,12 @@ the Chat admission (drain, key, origin, caller session, active turn, workflow, r
 model-discovery admission `/v1/models` uses. `embedContent` and `batchEmbedContents` answer 501
 `UNIMPLEMENTED` after admission; `countTokens` is described below.
 
-The catalog is the same eligible route set as Ollama's `/api/tags` (`src/server/ollama-route-policy.ts`
+The catalog starts with the same eligible route set as Ollama's `/api/tags` (`src/server/ollama-route-policy.ts`
 and the key's model scope): `models/<provider>/<model>` with `generateContent` and
 `streamGenerateContent`. Unknown or ineligible models are 404 `NOT_FOUND`; synthetic, shadow, combo
-and caller-credential selectors are refused as for Ollama.
+and caller-credential selectors are refused as for Ollama. The [opt-in Antigravity catalog](gemini-native.md)
+also exposes visible cached Gemini models and their routable wire aliases. Native generation
+feeds its route decision, observed reasoning and streaming timing into the same Logs details.
 
 `src/protocols/codecs/gemini.ts` maps `contents`, `systemInstruction`, base64 image `inlineData`,
 `functionDeclarations` and `toolConfig`, `functionCall` and `functionResponse` (matched by id, then by
@@ -42,8 +51,10 @@ schema) onto one Chat body, reading camelCase or snake_case. Hosted Gemini tools
 that would change the answer (`candidateCount` other than 1, non-image inline data, file parts,
 more than 1,024 function calls) is a 400. Responses map Chat finish `stop` and `tool_calls` to
 `STOP`, `length` to `MAX_TOKENS` and `content_filter` to `SAFETY`; an unknown or missing finish is an
-error, never a success. A streamed tool call is accumulated and emitted as one whole `functionCall`
-part. Usage becomes `usageMetadata`, with reasoning tokens reported as `thoughtsTokenCount`.
+error, never a success. The Chat bridge assembles a streamed `functionCall` under the shared
+translator limits for each call's arguments and for all retained tool fields in the turn. It releases
+those buffers on emission, failure or cancellation. Usage becomes `usageMetadata`, with reasoning
+tokens reported as `thoughtsTokenCount`.
 
 `src/server/gemini-inbound.ts` owns translated delivery. With `alt=sse` a stream is `data: <json>\r\n\r\n`
 frames; without it, one streamed JSON array. The closing chunk (finish reason and usage) is emitted
@@ -126,10 +137,14 @@ mints a new principal, so its earlier chains answer 404. A lookup, delete or can
 indistinguishable from a missing id. The dispatcher sets `Cache-Control: no-store` on both
 Interactions aliases, including successes and owner-scoped misses. Bounds: 24 hours from the last write (expiry is lazy, on the next
 write or lookup), 1,000 entries and 64 MiB in total, 200 entries and 16 MiB per owner, and per entry the smaller of 8 MiB and the inbound body limit, since a larger history
-could never be chained. A write evicts only its own owner's oldest entries, at the owner and the global limits;
-when the store is full and the writer owns nothing to evict, the interaction is not kept (the answer is unaffected
-and `x-opencodex-interaction-stored` says `false`), so one key's traffic never removes another's history. Only the
-app-owned memory budget evicts across owners. The store is `gemini_interactions` on the app-owned memory roster (category
+could never be chained. A keyed write makes room at either limit by evicting only its owner's entries, oldest first.
+A keyless loopback write may evict only its `previous_interaction_id` and earlier turns on that branch
+that are still stored. IDs unique to sibling branches and IDs from other conversations survive the write.
+For either caller, the store evicts eligible entries only if doing so makes room under both limits.
+If capacity prevents storage, every unexpired entry survives and the caller receives the settled answer.
+Buffered answers report `x-opencodex-interaction-stored: false` when retention fails. Independently, the
+app-owned memory budget can evict across owners, and a restart clears the store.
+The store is `gemini_interactions` on the app-owned memory roster (category
 `continuation`, passively evictable).
 
 A chained turn sends `system` from this request, then the stored history (prior input and answers,

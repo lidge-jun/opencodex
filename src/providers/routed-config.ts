@@ -13,7 +13,7 @@ import { captureProviderApiKeySelection } from "./api-key-selection-capture";
 import { captureVertexEnvironmentKey } from "./vertex-environment-authority";
 import { assertProviderDestinationAllowed } from "../lib/destination-policy";
 import { redactSecretString, redactUrlForLog } from "../lib/redact";
-import { PROVIDER_REGISTRY, registryEntryForProviderDestination } from "./registry";
+import { PROVIDER_REGISTRY, registryEntryForProviderDestination, withoutRegistryStaticHeaderCopies } from "./registry";
 import { applyDirectReasoningEffortContracts, hasLegacyClinePassReasoningEfforts, registryInputModalitiesForDestination } from "./derive";
 import { cloneFastWire } from "./fastwire";
 import { fastSwitchOff } from "./fast-opt-in";
@@ -153,8 +153,11 @@ export function routedProviderConfig(providerName: string, provider: OcxProvider
     const destination = registryEntryForProviderDestination(provider);
     const inputModalities = provider.inputModalities === undefined
       ? registryInputModalitiesForDestination(providerName, provider) : undefined;
+    const headers = withoutRegistryStaticHeaderCopies(registryEntry, provider);
+    const { headers: _savedHeaders, ...rest } = provider;
     return withAnthropicModelOutputCaps(snapshotVertexEnvironment({
-      ...provider,
+      ...rest,
+      ...(headers ? { headers } : {}),
       ...(inputModalities ? { inputModalities } : {}),
       apiKey: usableResolvedApiKey(provider.apiKey),
       ...(destination?.modelReasoningEfforts ? {
@@ -358,6 +361,9 @@ export function routedProviderConfig(providerName: string, provider: OcxProvider
       : {}),
     ...(provider.singleLeadingSystemMessage === undefined && registryEntry.singleLeadingSystemMessage !== undefined
       ? { singleLeadingSystemMessage: registryEntry.singleLeadingSystemMessage } : {}),
+    // A config saved before the preset declared phase inference inherits it; an explicit false wins.
+    ...(provider.messagePhaseInference === undefined && registryEntry.messagePhaseInference !== undefined
+      ? { messagePhaseInference: registryEntry.messagePhaseInference } : {}),
     ...(provider.reasoningWireFormat === undefined && registryEntry.reasoningWireFormat !== undefined
       ? { reasoningWireFormat: registryEntry.reasoningWireFormat }
       : {}),

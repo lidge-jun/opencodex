@@ -4,6 +4,8 @@ import { acquireOwnershipMutationLease, inspectOwnershipMutationLease, ownership
 import { serviceStateFilesFor } from "../service/install-state-contract.mjs";
 import { homedir } from "node:os";
 import { assertNotRealHomeUnderTest, isTestHomeGuardArmed } from "./test-home-guard.mjs";
+import { observeRecordedHolder } from "../lib/process-holder.mjs";
+import { claimEmptyHome } from "../lib/config-ownership-create.mjs";
 
 
 function paths(home) { return [join(home, "sync-update")]; }
@@ -41,6 +43,21 @@ function mutexPath(home) {
 function holderKind(holder) {
   return holder?.alive === true && (holder.holderKind === "sync" || holder.holderKind === "update")
     ? holder.holderKind : "unknown";
+}
+
+/**
+ * Whether a path-based stat (lstat/stat) and an fstat of an open descriptor name the same file.
+ * On Windows, Node builds that bundle libuv 1.49 or 1.50 report `dev` 0 from path-based stats
+ * while fstat reports the volume serial for the same file (libuv fixed this in 1.51.0). A zero
+ * device on the path side is therefore not a mismatch; the file id must still match, and a zero
+ * device on the descriptor side still is one. Where both stats come from the same record, as on
+ * POSIX, the two devices are equal and the exception never applies.
+ */
+export function pathStatMatchesDescriptor(pathStat, descriptorStat) {
+  if (pathStat.ino !== descriptorStat.ino) return false;
+  if (pathStat.dev === descriptorStat.dev) return true;
+  const zero = value => value === 0 || value === 0n;
+  return zero(pathStat.dev) && !zero(descriptorStat.dev);
 }
 
 /** Non-blocking and never joins the separate service-ownership lease. */
@@ -91,6 +108,9 @@ export function refuseSync(reason, args, hint = []) {
 }
 
 export function acquireSyncGuard(home, args) {
+  assertNotRealHomeUnderTest(home);
+  // Before the mutex puts its lock in the home: a home that is not empty can no longer be claimed.
+  claimEmptyHome(home);
   const lease = tryAcquireUpdateSyncMutex(home, "sync");
   if (lease.kind !== "acquired") return { kind: "refused", exit: refuseSync(lease.holder === "sync" ? "sync-in-progress" : "update-in-flight", args) };
   const detail = {};
@@ -144,8 +164,10 @@ function inspectOwnershipLease(home) {
   } catch { return "unknown"; }
 }
 
-export function inspectUpdateMarker(home, { now = Date.now, platform = process.platform, signal, detail } = {}) {
+export function inspectUpdateMarker(home, { now = Date.now, platform = process.platform, signal, detail, holder } = {}) {
   const probe = signal ?? (id => process.kill(id, 0));
+  // Recorded processes are judged through the shared rule; an injected probe stands in for kill(0).
+  const holderIo = { ...holder, ...(holder?.kill === undefined && signal ? { kill: id => signal(id) } : {}) };
   const windows = platform === "win32";
   const path = join(home, "update-orchestrated.json");
   let found = false;
@@ -156,7 +178,7 @@ export function inspectUpdateMarker(home, { now = Date.now, platform = process.p
     if (!before.isFile() || before.size > 4096) return "unknown";
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) return "unknown";
+    if (!opened.isFile() || !pathStatMatchesDescriptor(before, opened) || opened.size !== before.size) return "unknown";
     const buffer = Buffer.alloc(4097);
     const count = readSync(fd, buffer, 0, buffer.length, 0);
     if (count > 4096 || count !== opened.size) return "unknown";
@@ -172,18 +194,36 @@ export function inspectUpdateMarker(home, { now = Date.now, platform = process.p
     if (!terminal && !["preflight", "mutating", "overrun"].includes(marker.phase)) return "unknown";
     if (marker.terminationUnconfirmed !== undefined && marker.terminationUnconfirmed !== true) return "unknown";
     if (marker.fenceUntil !== undefined && (!Number.isSafeInteger(marker.fenceUntil) || marker.fenceUntil < marker.startedAt)) return "unknown";
+    const text = value => typeof value === "string" && value.length > 0 && value.length <= 80;
+    if ((marker.startTime !== undefined && !text(marker.startTime))
+      || (marker.installerStartTime !== undefined && !text(marker.installerStartTime))
+      || (marker.ownerScope !== undefined && (typeof marker.ownerScope !== "object" || marker.ownerScope === null || Array.isArray(marker.ownerScope)))) return "unknown";
     if (marker.fenceUntil !== undefined && now() < marker.fenceUntil) return "active";
     const ids = [];
-    if (!terminal) ids.push(marker.pid);
+    // A marker that records the worker's scope (from this version on) names its worker and installer by
+    // creation identity: either is gone only on positive evidence, never on a PID number reused by another
+    // process. The POSIX group is probed as before: a surviving descendant keeps it alive after its leader.
+    const scoped = marker.ownerScope !== undefined;
+    const identities = [];
+    if (!terminal) {
+      if (scoped) identities.push({ pid: marker.pid, startTime: marker.startTime });
+      else ids.push(marker.pid);
+    }
     for (const key of ["installerPid", "installerPgid"]) {
       if (marker[key] === undefined) continue;
       if (!Number.isSafeInteger(marker[key]) || marker[key] <= 0 || (key === "installerPgid" && windows)) return "unknown";
       // A recorded installer pid is probed whenever present, on every platform: a live installer
       // keeps the marker fenced. On Windows confirmInstallerExit drops the supervisor pid, so a
       // finished update leaves none to be held by a reused pid (#8524).
-      ids.push(key === "installerPgid" ? -marker[key] : marker[key]);
+      if (key === "installerPid" && scoped) identities.push({ pid: marker[key], startTime: marker.installerStartTime });
+      else ids.push(key === "installerPgid" ? -marker[key] : marker[key]);
     }
     let unknown = false;
+    for (const recorded of identities) {
+      const observed = observeRecordedHolder({ ...recorded, ownerScope: marker.ownerScope }, holderIo);
+      if (observed === "alive") return "active";
+      if (observed === "unknown") unknown = true;
+    }
     for (const id of ids) {
       try { probe(id); return "active"; }
       catch (error) { if (error?.code !== "ESRCH") unknown = true; }

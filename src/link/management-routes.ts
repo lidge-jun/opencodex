@@ -18,6 +18,8 @@ export const LINK_MANAGEMENT_PREFIX = "/v1/link-management";
 export const LINK_CODEX_SETTINGS_PATH = `${LINK_MANAGEMENT_PREFIX}/codex-settings`;
 export const LINK_ROUTE_INTENT_PATH = `${LINK_MANAGEMENT_PREFIX}/route-intent`;
 export const LINK_ROUTE_CATALOG_PATH = `${LINK_MANAGEMENT_PREFIX}/route-catalog`;
+/** The Codex routing this link's own record asks for (src/link/codex-routing.ts), bound to the admitting link key. */
+export const LINK_CODEX_ROUTING_PATH = `${LINK_MANAGEMENT_PREFIX}/codex-routing`;
 
 export const LINK_MANAGEMENT_READ_PATHS: readonly string[] = [
   "/api/system/health",
@@ -35,6 +37,7 @@ export const LINK_MANAGEMENT_READ_PATHS: readonly string[] = [
   "/api/fallback",
   "/api/codex-auth/active",
   "/api/codex-auth/accounts",
+  "/api/codex-auth/quota/pool-windows",
   "/api/oauth/accounts",
   "/api/providers/keys",
   "/api/oauth/providers",
@@ -42,14 +45,24 @@ export const LINK_MANAGEMENT_READ_PATHS: readonly string[] = [
   "/api/system/memory",
   "/api/provider-presets",
   "/api/provider-context-caps",
+  // The Providers and Models pages (#9865). `/api/config` is the secret-stripped dashboard DTO;
+  // a passive read also omits the Vertex credential proof and the web-search bridge URL's query.
+  "/api/config",
+  "/api/models",
+  "/api/selected-models",
 ];
 const READ_PATHS = new Set(LINK_MANAGEMENT_READ_PATHS);
 /**
  * Query keys that make a read trigger upstream work on the Home: forced refreshes and the
  * per-account quota probes `?quota=1` starts on the OAuth-account and key-pool reads.
- * `/api/models`, `/api/model-presets`, `/api/subagent-models` and `/api/subagent-model-fallback`
- * are absent for the same reason: they run live provider discovery and may persist initial model
- * selection. The preset preview exists only to decide a write a Child cannot make.
+ * `/api/model-presets`, `/api/subagent-models` and `/api/subagent-model-fallback` are absent for
+ * the same reason: they run live provider discovery and may persist initial model selection. The
+ * preset preview exists only to decide a write a Child cannot make. `/api/models` and
+ * `/api/selected-models` are listed because a passive read skips discovery, the entitlement
+ * refresh and the price-catalog refresh (#9865). `/api/models` then lists the native and custom
+ * rows plus each provider's configured ids (`configuredProviderRoster`: default seed, `models`,
+ * `retainModels`); ids only discovery would find are absent. `/api/selected-models` answers the
+ * stored selections, with an empty `available` map.
  */
 const REFRESH_KEYS = ["refresh", "reload", "force", "quota"];
 
@@ -73,7 +86,8 @@ export function linkManagementTarget(url: URL): URL | null {
 /** Home side: may the hub-link listener dispatch this request to the link management handler? */
 export function linkManagementRouteAllowed(url: URL, req: Request): boolean {
   if (req.headers.has("upgrade")) return false;
-  if (url.pathname === LINK_CODEX_SETTINGS_PATH || url.pathname === LINK_ROUTE_INTENT_PATH || url.pathname === LINK_ROUTE_CATALOG_PATH) return req.method === "GET" && url.search === "";
+  if (url.pathname === LINK_CODEX_SETTINGS_PATH || url.pathname === LINK_ROUTE_INTENT_PATH || url.pathname === LINK_ROUTE_CATALOG_PATH
+    || url.pathname === LINK_CODEX_ROUTING_PATH) return req.method === "GET" && url.search === "";
   const target = linkManagementTarget(url);
   return target !== null && linkManagementReadAllowed(req.method, target.pathname, target.searchParams);
 }
@@ -86,8 +100,21 @@ export function isLinkManagementPath(pathname: string): boolean {
  * The one refusal every management surface on a link Child uses: the dashboard relay, the CLI,
  * and the Child's listener. It names the Home and the link and never suggests a relay transport.
  * `homePhrase` is "Home <name>" or "its Home" when the Child does not know the Home's name.
+ * A Windows Child cannot be updated from its Home (the Home refuses `windows-apply`), so an update
+ * request there gets local-update guidance instead of a pointer to the Home (#9172).
  */
-export function linkChildManagementRefusal(homePhrase: string, linkId: string, operation = "This management command"): string {
-  return `This machine is a Remote Link Child managed by ${homePhrase} (link ${linkId}). `
-    + `${operation} runs on the Home, not on this Child: use the Home's dashboard or run the command there. No request was sent.`;
+export function linkChildManagementRefusal(
+  homePhrase: string,
+  linkId: string,
+  operation = "This management command",
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const child = `This machine is a Remote Link Child managed by ${homePhrase} (link ${linkId}). `;
+  if (platform === "win32" && /^[A-Z]+ \/api\/update(?:\/|$)/.test(operation)) {
+    return `${child}${WINDOWS_CHILD_LOCAL_UPDATE} No request was sent.`;
+  }
+  return `${child}${operation} runs on the Home, not on this Child: use the Home's dashboard or run the command there. No request was sent.`;
 }
+
+/** The Home's dashboard shows the same guidance for a Windows Child (owner-action reason `windows-apply`). */
+export const WINDOWS_CHILD_LOCAL_UPDATE = "Remote updates aren't supported for this Windows device. Update OpenCodex directly on the Windows computer.";

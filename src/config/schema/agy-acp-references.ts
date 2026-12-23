@@ -41,7 +41,7 @@ export interface ConfigLike {
 export interface AgyAcpConfigIssue { path: (string | number)[]; message: string }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-const GEMINI_ID = /^gemini[-.]/i;
+const GEMINI_ID = /^(?:gemini|claude)[-.]/i;
 const EFFORT_SUFFIX = /(?:[-@:](?:minimal|low|medium|high|xhigh|max|none))$/i;
 
 export function isAgyAcpProvider(name: string, provider: unknown): boolean {
@@ -173,18 +173,39 @@ export function agyAcpProviderFieldIssues(config: ConfigLike): AgyAcpConfigIssue
     if (Array.isArray(provider.models)) {
       provider.models.forEach((model, i) => {
         if (typeof model !== "string" || !GEMINI_ID.test(model)) {
-          issues.push({ path: ["providers", name, "models", i], message: "The Antigravity CLI (ACP) provider serves Gemini models only." });
+          issues.push({ path: ["providers", name, "models", i], message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only." });
         }
       });
     }
     if (isRecord(provider.modelAliases)) {
       for (const native of Object.keys(provider.modelAliases)) {
-        if (!GEMINI_ID.test(native)) issues.push({ path: ["providers", name, "modelAliases", native], message: "The Antigravity CLI (ACP) provider serves Gemini models only." });
+        if (!GEMINI_ID.test(native)) issues.push({ path: ["providers", name, "modelAliases", native], message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only." });
       }
     }
     if (provider.defaultModel !== undefined && (typeof provider.defaultModel !== "string" || !GEMINI_ID.test(provider.defaultModel))) {
-      issues.push({ path: at("defaultModel"), message: "The Antigravity CLI (ACP) provider serves Gemini models only." });
+      issues.push({ path: at("defaultModel"), message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only." });
     }
+  }
+  return issues;
+}
+
+const AGY_LABEL = "Antigravity CLI (ACP)";
+
+/** Combo targets and combo decision models that select a local ACP provider; shared with Mistral Vibe (ACP). */
+export function localAcpComboIssues(config: ConfigLike, acp: ReadonlySet<string>, label: string): AgyAcpConfigIssue[] {
+  const issues: AgyAcpConfigIssue[] = [];
+  for (const [id, combo] of comboEntries(config)) {
+    // A JEV decision model runs an automated decision call on every request through the combo.
+    if (typeof combo.decisionModel === "string" && [...selectorCandidateProviders(config, combo.decisionModel)].some(name => acp.has(name))) {
+      issues.push({ path: ["combos", id, "decisionModel"], message: `The ${label} provider cannot decide for a combo: it serves interactive, user-directed turns only.` });
+    }
+    if (!Array.isArray(combo.targets)) continue;
+    combo.targets.forEach((target, i) => {
+      const provider = isRecord(target) && typeof target.provider === "string" ? target.provider.trim() : "";
+      if (provider && acp.has(provider)) {
+        issues.push({ path: ["combos", id, "targets", i, "provider"], message: `The ${label} provider cannot be a combo target: it serves interactive, user-directed turns only.` });
+      }
+    });
   }
   return issues;
 }
@@ -196,35 +217,32 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   const issues = agyAcpProviderFieldIssues(config);
   for (const row of customModelEntries(config)) {
     if (acp.has(row.provider) && (typeof row.modelId !== "string" || !GEMINI_ID.test(row.modelId))) {
-      issues.push({ path: ["customModels", row.index, "modelId"], message: "The Antigravity CLI (ACP) provider serves Gemini models only." });
+      issues.push({ path: ["customModels", row.index, "modelId"], message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only." });
     }
   }
-  for (const [id, combo] of comboEntries(config)) {
-    // A JEV decision model runs an automated decision call on every request through the combo.
-    if (typeof combo.decisionModel === "string" && [...selectorCandidateProviders(config, combo.decisionModel)].some(name => acp.has(name))) {
-      issues.push({ path: ["combos", id, "decisionModel"], message: "The Antigravity CLI (ACP) provider cannot decide for a combo: it serves interactive, user-directed turns only." });
-    }
-    if (!Array.isArray(combo.targets)) continue;
-    combo.targets.forEach((target, i) => {
-      const provider = isRecord(target) && typeof target.provider === "string" ? target.provider.trim() : "";
-      if (provider && acp.has(provider)) {
-        issues.push({ path: ["combos", id, "targets", i, "provider"], message: "The Antigravity CLI (ACP) provider cannot be a combo target: it serves interactive, user-directed turns only." });
-      }
-    });
-  }
-  return issues.concat(agyAcpUnattendedTargetIssues(config));
+  return issues.concat(localAcpComboIssues(config, acp, AGY_LABEL), agyAcpUnattendedTargetIssues(config));
 }
 
 /** Selectors the adapter refuses for unattended helpers and subagents. */
 export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
+  return localAcpUnattendedTargetIssues(config, isAgyAcpProvider, AGY_LABEL);
+}
+
+/**
+ * Unattended selectors (subagent fallback, managed subagent default, automatic compaction, memory
+ * phases, shadow-call target) that could resolve to a local ACP provider; shared with Mistral Vibe (ACP).
+ */
+export function localAcpUnattendedTargetIssues(
+  config: ConfigLike, isProvider: (name: string, provider: unknown) => boolean, label: string,
+): AgyAcpConfigIssue[] {
   const issues: AgyAcpConfigIssue[] = [];
-  if (!providerEntries(config).some(([name, provider]) => isAgyAcpProvider(name, provider))) return issues;
+  if (!providerEntries(config).some(([name, provider]) => isProvider(name, provider))) return issues;
   const selectsAcp = (selector: unknown): boolean =>
     typeof selector === "string" && [...selectorCandidateProviders(config, selector)].some(name => {
       const provider = config.providers?.[name];
-      return isRecord(provider) && isAgyAcpProvider(name, provider);
+      return isRecord(provider) && isProvider(name, provider);
     });
-  const fallbackMessage = "The Antigravity CLI (ACP) provider cannot be a subagent fallback: it serves interactive, user-directed turns only.";
+  const fallbackMessage = `The ${label} provider cannot be a subagent fallback: it serves interactive, user-directed turns only.`;
   const checkList = (list: unknown, path: (string | number)[]): void => {
     if (!Array.isArray(list)) return;
     list.forEach((entry, i) => {
@@ -236,22 +254,22 @@ export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIs
     for (const [model, list] of Object.entries(config.subagentModelFallbackByModel)) checkList(list, ["subagentModelFallbackByModel", model]);
   }
   if (config.syncCodexSubagentDefaults === true && selectsAcp(config.injectionModel)) {
-    issues.push({ path: ["injectionModel"], message: "The Antigravity CLI (ACP) provider cannot be the managed subagent default: it serves interactive, user-directed turns only." });
+    issues.push({ path: ["injectionModel"], message: `The ${label} provider cannot be the managed subagent default: it serves interactive, user-directed turns only.` });
   }
   const compaction = config.compactionRouting;
   if (isRecord(compaction) && Array.isArray(compaction.triggers) && compaction.triggers.includes("auto") && selectsAcp(compaction.model)) {
-    issues.push({ path: ["compactionRouting", "model"], message: "The Antigravity CLI (ACP) provider cannot run automatic compaction: it serves interactive, user-directed turns only." });
+    issues.push({ path: ["compactionRouting", "model"], message: `The ${label} provider cannot run automatic compaction: it serves interactive, user-directed turns only.` });
   }
   if (isRecord(config.memoryModels)) {
     for (const phase of ["extract", "consolidation"] as const) {
       const setting = config.memoryModels[phase];
       if (isRecord(setting) && selectsAcp(setting.model)) {
-        issues.push({ path: ["memoryModels", phase, "model"], message: "The Antigravity CLI (ACP) provider cannot run Codex memory turns: it serves interactive, user-directed turns only." });
+        issues.push({ path: ["memoryModels", phase, "model"], message: `The ${label} provider cannot run Codex memory turns: it serves interactive, user-directed turns only.` });
       }
     }
   }
   if (isRecord(config.shadowCallIntercept) && config.shadowCallIntercept.enabled === true && selectsAcp(config.shadowCallIntercept.model)) {
-    issues.push({ path: ["shadowCallIntercept", "model"], message: "The Antigravity CLI (ACP) provider cannot be the shadow-call target: it serves interactive, user-directed turns only." });
+    issues.push({ path: ["shadowCallIntercept", "model"], message: `The ${label} provider cannot be the shadow-call target: it serves interactive, user-directed turns only.` });
   }
   return issues;
 }

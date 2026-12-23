@@ -47,6 +47,27 @@ export type StopSharedTeardownOutcome =
  */
 export type StopServiceReason = "access-denied" | "evidence-unreadable" | "unbound-wrapper" | "unverified-budget";
 
+/** Additive stop-settlement evidence for updater recovery (#9273). */
+export type StopSettlementOwnership = "verified" | "unknown";
+export type StopSettlementManager = "settled" | "unsettled" | "unknown";
+export type StopSettlementTeardown = "certified" | "outstanding" | "unknown";
+export type StopSettlementEndpoint = "dead" | "live" | "foreign" | "unknown";
+
+export interface StopSettlement {
+  version: 1;
+  ownership: StopSettlementOwnership;
+  manager: StopSettlementManager;
+  teardown: StopSettlementTeardown;
+  endpoint: StopSettlementEndpoint;
+}
+
+/** Windows checked-stop facts recorded where their evidence is known. */
+export interface StopSettlementEvidence {
+  ownership: StopSettlementOwnership;
+  manager: StopSettlementManager;
+  endpoint: StopSettlementEndpoint;
+}
+
 /** Facts recorded where the stop path already decides them. */
 export interface StopRunRecord {
   /** What stopServiceIfInstalledDetailed returned, or "error" when it threw. */
@@ -61,8 +82,14 @@ export interface StopRunRecord {
   receiptClearFailed: boolean;
   /** Windows checked stop: the reason a Part A or Part B result was not a success. */
   serviceStopReason?: StopServiceReason;
+  /** Operator diagnostic from the checked stop, used in the existing summary message. */
+  serviceStopMessage?: string;
   /** Windows checked stop: Part B found another program on the port after ours were gone. */
   portHeldByForeign?: boolean;
+  /** Windows checked-stop evidence for the additive `settlement` field (#9273). */
+  settlementEvidence?: StopSettlementEvidence;
+  /** Any teardown obligation is still in the home after the stop, quarantined receipts included. */
+  teardownObligationsRemain?: boolean;
 }
 
 /** The internal booleans that already pick the process exit code. */
@@ -95,6 +122,13 @@ export interface StopSummaryJson {
   serviceStopReason?: StopServiceReason;
   /** Additive (#7771): true or false once Part B ran, omitted otherwise; never null. */
   portHeldByForeign?: boolean;
+  /** Additive (#9273): Windows stop settlement evidence; omitted when the stop path did not record it. */
+  settlement?: StopSettlement;
+  /**
+   * Additive (#9674), on `history-incomplete` only: whether any teardown obligation, quarantined
+   * receipts included, is still in the home. An update may continue only past a proven `false`.
+   */
+  teardownOutstanding?: boolean;
 }
 
 /** What handleStop returns: the pre-existing boolean plus the structured twin. */
@@ -126,8 +160,8 @@ function stopMessage(record: StopRunRecord, signals: StopRunSignals, outcome: St
   if (record.proxy === "ownership-refused") return "The proxy refused the stop; it belongs to a different opencodex home.";
   if (record.proxy === "unresolvable-pid") return "A proxy is answering, but its process id could not be resolved, so it was not stopped.";
   if (record.proxy === "stop-failed") return "The proxy process could not be stopped.";
-  if (record.service === "failed") return "The installed service manager did not stop and may respawn the proxy.";
-  if (record.service === "state-unknown") return "The service manager state could not be read.";
+  if (record.service === "failed") return record.serviceStopMessage ?? "The installed service manager did not stop and may respawn the proxy.";
+  if (record.service === "state-unknown") return record.serviceStopMessage ?? "The service manager state could not be read.";
   if (record.service === "error") return "Stopping the installed service failed.";
   if (record.inheritedTeardownBlocks) return "An earlier stop left an outstanding shared teardown that could not be confirmed.";
   if (record.sharedTeardown === "failed") return "The shared teardown failed; client configuration may still point at the stopped proxy.";
@@ -148,9 +182,43 @@ export function stopReasonFields(record: Partial<Pick<StopRunRecord, "serviceSto
   };
 }
 
+function stopTeardownSettlement(record: StopRunRecord): StopSettlementTeardown {
+  if (record.inheritedTeardownBlocks || record.receiptClearFailed || record.teardownObligationsRemain) return "outstanding";
+  if (record.sharedTeardown === "restored" || record.sharedTeardown === "performed-by-proxy") return "certified";
+  if (record.sharedTeardown === "refused" || record.sharedTeardown === "failed") return "outstanding";
+  return "unknown";
+}
+
+/**
+ * Settlement evidence from a Windows Part B result. A survivor reads `live` only when Part B
+ * identified our listener on the port; a late wrapper alone says nothing about the endpoint.
+ */
+export function partBSettlementEvidence(result: { outcome: string; listener?: { identity: string } | null }): StopSettlementEvidence {
+  const settled = result.outcome === "freed" || result.outcome === "port-held-by-foreign";
+  return {
+    ownership: "verified",
+    manager: settled ? "settled" : result.outcome === "survived" ? "unsettled" : "unknown",
+    endpoint: result.outcome === "freed" ? "dead"
+      : result.outcome === "port-held-by-foreign" ? "foreign"
+        : result.outcome === "survived" && result.listener?.identity === "ours" ? "live" : "unknown",
+  };
+}
+
+function stopSettlement(record: StopRunRecord): StopSettlement | undefined {
+  if (!record.settlementEvidence) return undefined;
+  return {
+    version: 1,
+    ownership: record.settlementEvidence.ownership,
+    manager: record.settlementEvidence.manager,
+    teardown: stopTeardownSettlement(record),
+    endpoint: record.settlementEvidence.endpoint,
+  };
+}
+
 /** Pure mapper from the recorded run to the wire document. */
 export function summarizeStopRun(record: StopRunRecord, signals: StopRunSignals): StopSummaryJson {
   const outcome = stopOutcome(record, signals);
+  const settlement = stopSettlement(record);
   return {
     schema: STOP_SUMMARY_SCHEMA,
     ok: signals.exitCode === 0,
@@ -162,6 +230,9 @@ export function summarizeStopRun(record: StopRunRecord, signals: StopRunSignals)
     sharedTeardown: record.sharedTeardown,
     message: stopMessage(record, signals, outcome),
     ...stopReasonFields(record),
+    ...(settlement ? { settlement } : {}),
+    ...(outcome === "history-incomplete" && typeof record.teardownObligationsRemain === "boolean"
+      ? { teardownOutstanding: record.teardownObligationsRemain } : {}),
   };
 }
 

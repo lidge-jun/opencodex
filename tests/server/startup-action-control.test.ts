@@ -85,7 +85,10 @@ describe("startup installer PATH under OpenCodex Desktop (#6971)", () => {
 
 describe("startup install actions", () => {
   test("maps the allowlisted actions to fixed CLI argv", () => {
-    expect(startupInstallArgv("install-service")).toEqual(["service", "install"]);
+    expect(startupInstallArgv("install-service", {}, () => "scheduler")).toEqual(
+      process.platform === "win32" ? ["service", "install", "--allow-uac"] : ["service", "install"],
+    );
+    expect(startupInstallArgv("install-service", {}, () => "native")).toEqual(["service", "install"]);
     expect(startupInstallArgv("install-service", { repair: true })).toEqual(["service", "repair"]);
     expect(startupInstallArgv("install-shim")).toEqual(["codex-shim", "install"]);
     expect(startupInstallArgv("install-shim", { repair: true })).toEqual(["codex-shim", "install"]);

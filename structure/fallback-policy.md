@@ -1,5 +1,7 @@
 # Fallback Policy
 
+`src/combos/failover.ts` stops a structured `daybreak_red_strong_session_required` 403 instead of hopping to another target.
+
 OCX-11. One resolver decides whether a request may be served from a different **model** or a
 different **provider** than the one chosen or requested, and every site that would make such a hop
 asks it first. Absent configuration allows every hop, which is the behavior before this policy existed.
@@ -20,6 +22,23 @@ fallback and transport fallbacks keep their target and are not hops. Claude Code
 `classifierFallbacks` (`src/claude/inbound-model-options.ts`) is a static mapping with no
 availability check, so it never hops.
 
+An explicit upstream replay refusal stops both retries and combo hops, including in quota-only mode with a matching backup model. A converted context-limit response retains the client retry veto. A zero-output
+`response.failed` with `response.retryable: false` stays on the original target. Routed
+compaction applies the same veto to a buffered failed Responses JSON result before reserving
+a fallback send. Native Chat, pooled native Compact and the web-search sidecar check a bounded
+copy of the upstream error body before recovery so a recognized refusal code can stop a resend
+even without `x-should-retry: false`. Native Messages and native Responses apply the same check
+before same-key 429 recovery, including when Messages uses the reset-only helper. These paths
+retain the original response for quota observation.
+
+A JEV decision from any supported decision service, including OpenAI Decisions, chooses among
+request-eligible candidates; it does not grant permission to bypass this fallback policy.
+
+[Auto speed](providers/jev-decision.md#loaded-advisory-quota) changes only the tier for the selected account.
+Missing evidence for the selected wire model in a still-running window keeps Auto at Standard on that account.
+An unavailable speed cannot enable a paid fallback. If a queued Auto upgrade loses its grant,
+the local refusal stops that send without cooling the Combo target or authorizing a hop.
+
 ## Configuration and precedence
 
 `fallback` in config.json (`src/types/fallback.ts`, read schema `src/config/schema/fallback-policy.ts`):
@@ -29,6 +48,85 @@ the load warning name the section. A whole-config write does not degrade: `valid
 (`src/config/diagnostics.ts`) rejects a malformed `fallback` section through `fallbackPolicyError`, so a
 save cannot silently drop a refusal. Map keys are validated by the resolver, so one bad key never drops its
 siblings.
+
+### Quota-only Combo execution
+
+For an ordered Combo with `quotaOnlyFallback`, `pickComboTarget` skips only exhausted targets.
+Evidence is a fresh routing quota reading bound to the current credential or a live cooldown
+explicitly marked by a confirmed upstream refusal. Existing cooldown rows without this marker
+retain their normal expiry and are temporary blocks in this mode. The picker stops at the first
+unattempted target blocked for another reason. It follows configured order and bypasses cooldown
+wait, reprobe and last-resort reordering. The quota reading belongs to the destination the target
+resolves to after model redirects. For the canonical Codex pool it is the pool's confirmed usage
+limits. Selection in the Combo loop, a Combo the router collapses to one pick and a pinned tool
+continuation all read this destination quota.
+
+The cooldown evidence is bound to the single key and route used for the send, including its model
+redirects, aliases, adapters, send paths and Vertex project and location. A one-entry key pool
+counts as a single key. The binding is private to the process. Replaced credentials,
+edited routes and reloaded advisory cooldowns are checked again.
+OAuth and key pools keep their native quota evaluation.
+
+After dispatch the Combo consumes bounded upstream failure evidence and trusted local pool
+exhaustion. A generic 429, temporary throttle, request-wide budget refusal and quota-policy
+hard lock carry no exhaustion evidence. A structured account or billing exhaustion code counts on
+HTTP 400, 402, 422, 429 and 5xx responses. A pool answers for its own accounts. The native Codex
+pool needs proof for each usable account. The native Anthropic pool supplies its own exhausted
+verdict, and a credit refusal advances once no Anthropic account remains eligible and none is
+held by a rate pause alone. A generic
+OAuth pool advances once no account other than the refused one is eligible for the model and the
+last refusal of every unavailable sibling proved a spent quota. An Antigravity sibling whose model
+roster omits the model does not count. A key pool advances once every
+enabled key refused with a spent quota or credit. The exception is a matching OpenRouter 402
+budget refusal (weight_exceeds_budget, or its maximum-cost wording on a 402). It proves only
+that this request exceeds the remaining balance, so a quota-only combo advances request-locally
+with no target or provider cooldown and no spent-key proof. A bare 402 keeps the ordinary rule.
+Both verdicts come from the refusal body on the
+adapter send path and last as long as the cooldown of that refusal. A rotation on another send path
+records none, which keeps the Combo on the pool. A committed output ceiling does not cool a quota-only target. Scoped fallback policy, consent, account selection and replay
+safeguards remain in force. Destinations outside recognized subscription channels and configured
+loopback local routes require consent, including custom API providers and redirected destinations.
+Without consent the Combo returns `combo_metered_consent_required`. The current dashboard
+reads provider billing classes from `GET /api/combos` and resolves draft targets through
+`GET /api/combos?fallbackTarget=…`.
+A tool continuation uses its remembered resolved target, including its send paths, per-model adapter
+and the Codex account and account mode it resolves to. It stops with `combo_tool_target_unavailable` when that target cannot be established or used,
+and with `combo_metered_consent_required` when the target still serves but lost paid-call consent. A pinned
+tool continuation waits on its serving target. It records confirmed exhaustion only for a target
+served by a single key of its own provider, a one-entry key pool included, so a redirected target,
+an OAuth account pool or a pool of several keys keeps no target cooldown from it.
+The lane keeps the last Combo turn only, without the IDs of the calls that turn issued, and a turn
+served outside a Combo does not replace it. A continuation of a call from another turn on the same
+lane therefore follows that last Combo turn.
+A request continues a tool loop when it ends with a tool output, after any trailing developer items. A
+request that ends with a user message starts a new turn. Turning `quotaOnlyFallback` off releases
+outstanding continuations to ordinary Combo behavior.
+`preserveFallbackModel` compares resolved model IDs even when the provider differs and returns
+a conflict on mismatch, including for a Combo the router collapses to one pick. A continuation
+compares against the model its lane recorded when that turn completed, even when the target can no longer be
+selected or its selector now resolves elsewhere.
+The lock also covers the model a Combo child settled on.
+A Combo the router collapses to one pick, such as a subagent fallback alias, re-reads the key's
+model scope and paid consent from the live config before its send, and a quota-only one that stops at a paid target without
+consent returns `combo_metered_consent_required`. A quota-only one records its serving lane when it
+completes, so its tool continuation stays on the target that lane remembers or stops like a
+continuation in the Combo loop. A subagent continuation on that lane stops with
+`combo_tool_target_unavailable` once its Combo is deleted or no longer in the request's fallback chain.
+Reconciling the live config keeps such a lane until it expires, so a retry is refused as well.
+A Combo child and a collapsed pick check the key's live model scope against the settled admission
+destination, which includes a wire override only when that override is part of admission, and check
+paid consent once more at the physical HTTP send and before each WebSocket frame or HTTP fallback,
+after preparation and provider pacing. Consent follows the live target, Combo rule and destination
+row as well as the admitted ones, and covers the destination a Combo child settled on. A Combo
+deleted during the wait keeps the strictest rule. A
+configured key removed since admission refuses every send, a native child's included. A
+scope narrowed during those waits returns the model-scope refusal, withdrawn consent returns
+`combo_metered_consent_required`, and a pinned target returns `combo_tool_target_unavailable` when it
+left its Combo, its selector now resolves to another route or its Combo child settled on another provider, model or Codex
+account. Nothing is sent in each case. A quota-only turn whose child settled on another destination
+records that destination for its lane. A quota refusal there is judged against that destination's own
+accounts and fallback policy, and leaves the planned target without a cooldown. A nested
+request, such as a decision call, adds its own checks to its own sends only.
 
 `resolveFallbackPolicy`: a device entry set to `false` for the kind refuses; a device `true` never
 reopens a hop. Otherwise the first route selector with a boolean decides, then the provider the hop
@@ -53,6 +151,11 @@ owns capture, capability authentication and child propagation.
 | Routing profiles, `src/server/responses/policy-fallback.ts` | before the next ranked candidate runs | the failure's status and `Retry-After` | — |
 | Subagent model fallback, `src/codex/subagent-model-fallback.ts` | `applySubagentModelFallback`, before the spawn's model is rewritten; the caller in `src/server/responses/request-prepare.ts` returns the refusal | — | `unavailable`, 503 |
 | Main-account hard-lock fallback, `src/server/responses/main-hard-lock-routing.ts` | before the body is rewritten; `FallbackRefusedError` carries the refusal to `request-prepare.ts` | — | `hard_lock`, 429 |
+| Hard-lock side reroute of a routed session, `src/server/responses/hard-lock-side-reroute.ts` | through the hard-lock fallback guard with the proven session target; the refusal returns from `request-prepare.ts` or `compact.ts` | — | `hard_lock`, 429 |
+
+In a quota-only combo, a temporary cooldown on the first target ends selection with `503`
+(`combo_unavailable`) before the proactive hop guard or any upstream send. The guard handles
+`quota_exhausted` when selection advances to a later target after confirmed exhaustion.
 
 A refused hop never contacts its refused destination. Hard-lock pre-admission refuses before
 rewriting the body; its first combo dispatch or profile selection can refuse after that rewrite.
@@ -100,12 +203,16 @@ path from it to Responses dispatch, the router or adapter resolution. When the H
 the Child's data relay (`src/client/link-relay.ts`) answers a retryable 503 and the Hub client's
 management relay (`src/client/hub-relay.ts`) a 502; both bodies keep their legacy `error` string and add
 `code: "home_unreachable"` and the message from `src/client/home-unreachable.ts`. That code means the
-connection is unavailable and nothing else: a failed connection-bound relay authentication answers
-`code: "link_relay_auth_failed"`, so an upgrade or re-link problem never reads as Home down to GOAT.
-A tunnel that drops after forwarding started also answers `home_unreachable`, and the Home may have
-received that request.
+connection is unavailable. A connection-bound authentication failure before data dispatch answers
+`code: "link_relay_auth_failed"`. A transport failure after dispatch, including an unexpected
+protocol upgrade in the data exchange, uses the [shared client projection](data-planes/replay-refusals.md#client-projection)
+with `code: "upstream_reset_replay_refused"` for a transport failure after dispatch, or
+`"upstream_response_refused"` when delivery is refused after the upstream call resolved (a caller abort or a relay response limit).
+Only a failure that provably sent nothing (the tunnel gate, the credential-free challenge or a
+refused connection) keeps `home_unreachable`; inside the hold window the relay may also send a
+refused request again itself, but only while its streamed body was never read.
 `devices.<id>.localFallback` is a permission GOAT reads (goat-si/goat ADR-0021 §1.6, "local fallback
-opt-in per device"); OpenCodex never acts on it and keeps answering `home_unreachable`.
+opt-in per device"); OpenCodex leaves that choice to GOAT and reports the dispatch outcome described above.
 
 ## State and surfaces
 
@@ -147,3 +254,18 @@ A Responses combo advances past a local hosted web-search deadline using a reque
 pick in `src/combos/resolve.ts`. This preserves the primary’s round-robin sticky state
 and leaves target cooldown unchanged. For a committed hosted web-search stream, the combo
 counts a sticky success and clears any matching reprobe cooldown only on successful completion.
+
+## Concurrent request limit 403/429 classification
+
+`src/routing/concurrent-limit.ts` (`isConcurrentRequestLimit`) distinguishes transient in-flight concurrency caps returned as HTTP 403 or 429 (such as Kimi Code's 403 `access_terminated_error` "concurrent request limit") from authorization refusals and quota/billing exhaustion. URLs are stripped before matching, and billing/credit words, explicit reset dates, and longer plan windows (daily/weekly/monthly/billing-cycle) stay non-transient whenever present within the bounded inspected refusal text (the 4 KiB prefix on key-pool rotation). `fallbackTriggerForStatus` in `src/routing/fallback-policy.ts` classifies matching 403 bodies as `rate_limited` (wired through `src/server/responses/policy-fallback.ts` and `src/server/responses/core-combo.ts`), and `src/providers/key-failover.ts` uses the short transient `CONCURRENT_LIMIT_COOLDOWN_MS` (5 s) without marking keys quota-spent across `adapter-dispatch.ts`, `passthrough-key-rotation.ts`, `chat-native.ts`, and `messages-native.ts`. Coverage: `tests/routing/concurrent-limit-classification.test.ts`, `tests/server/concurrent-limit-dispatch.test.ts`.
+
+## Codex pool health aggregation
+
+`codexPoolHealthEvidence` in `src/routing/health.ts` projects live Codex pool account state for an
+`openai` routing-policy candidate when `getEffectiveActiveCodexAccountId` returns no effective
+active account (including any runtime active cursor; when an effective active account is present,
+its cooldown or soft-avoid state is returned directly). When aggregating across live accounts, the
+pool is hard-cooled only when every live account is in cooldown, and degrades to `softAvoidUntilMs`
+only when every distinct live account is unavailable (in cooldown or soft-avoided) with at least one
+soft-avoided account; an account holding both a live cooldown and a live soft-avoid counts once so
+healthy peers keep the pool unpenalized. Coverage: `tests/server/health-scoring.test.ts`.

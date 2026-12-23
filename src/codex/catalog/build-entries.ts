@@ -16,6 +16,7 @@ import {
   normalizeServiceTiers,
 } from "./parsing";
 import type { CatalogModel, MultiAgentMode, RawEntry } from "./parsing";
+import type { MultiAgentModelMode } from "../../types/multi-agent";
 import {
   CODEX_NATIVE_ALIAS_CATALOG_KIND,
   NATIVE_OPENAI_MODELS,
@@ -49,8 +50,9 @@ import { NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection, type ReserveCatalogProjection } from "./reserve";
 import { deriveEntry, finishUpstreamNativeEntry, isExactComboCatalogEntry } from "./derive-entry";
 import { PICKER_ORDER_PRIORITY_BASE, SPAWN_PRIORITY_FIELD } from "./subagent-roster";
-import { applyConfiguredUltraFast, configuredUltraFastSlugs } from "./configured-tiers";
-import { applyNativeUltraFastTier } from "./native-ultrafast";
+import { resolveModelPickerPreset, type ModelPickerPreset } from "./picker-order-policy";
+import { applyConfiguredUltraFast, clearComboServiceTiers, configuredUltraFastSlugs } from "./configured-tiers";
+import { applyNativeUltraFastTier, nativeUltraFastTierEnabled } from "./native-ultrafast";
 import { applyNativePriority, retainedNativeSourcePriorities, type NativePrioritySource } from "./native-priority";
 import type { RoutedCatalogDefaults } from "../../config/schema/routed-catalog-defaults";
 
@@ -69,6 +71,8 @@ export interface ObservedCatalogEntryBuildInput {
   readonly disabledNativeAccountSlugs: ReadonlySet<string>;
   readonly multiAgentV2Enabled: boolean;
   readonly keepNativeChatGptOnV1?: boolean;
+  /** Resolved `multiAgentModeByModel` entries; see MultiAgentModeOptions.modelModes. */
+  readonly multiAgentModeByModel?: ReadonlyMap<string, MultiAgentModelMode>;
   readonly openaiContextCap?: NativeContextLimitsInput;
   /** Additional native ids to clone under account selectors, without creating bare rows. */
   readonly accountNativeSlugs?: readonly string[];
@@ -100,6 +104,8 @@ export function buildCatalogEntries(
   modelPickerOrder: readonly string[] = [],
   nativeSource?: NativePrioritySource,
   routedCatalogDefaults?: Readonly<RoutedCatalogDefaults>,
+  multiAgentModeByModel?: ReadonlyMap<string, MultiAgentModelMode>,
+  modelPickerOrderMode?: ModelPickerPreset,
 ): RawEntry[] {
   const entries = buildCatalogEntriesFromObservedState({
     template,
@@ -115,6 +121,7 @@ export function buildCatalogEntries(
     disabledNativeAccountSlugs,
     multiAgentV2Enabled: isMultiAgentV2Enabled(),
     keepNativeChatGptOnV1,
+    multiAgentModeByModel,
     openaiContextCap: contextCap,
     accountNativeSlugs,
     accountNativeSlugsBySelector,
@@ -129,7 +136,9 @@ export function buildCatalogEntries(
       || trustedAccountBoundNativeCatalogSlug(entry) !== undefined) continue;
     applyConfiguredUltraFast(entry, undefined, configured.has(entry.slug), false);
   }
-  applyFullModelPickerOrder(entries, modelPickerOrder);
+  if (!applyRoutedModelPickerPreset(entries, modelPickerOrder, modelPickerOrderMode)) {
+    applyFullModelPickerOrder(entries, modelPickerOrder);
+  }
   return entries;
 }
 
@@ -148,6 +157,7 @@ export function buildCatalogEntriesFromObservedState({
   disabledNativeAccountSlugs,
   multiAgentV2Enabled,
   keepNativeChatGptOnV1,
+  multiAgentModeByModel,
   openaiContextCap,
   accountNativeSlugs,
   accountNativeSlugsBySelector,
@@ -258,10 +268,9 @@ export function buildCatalogEntriesFromObservedState({
     for (const [nativeIndex, native] of accountNativeEntries.entries()) {
       const nativeSlug = String(native.slug);
       if (disabledNativeAccountSlugs.has(nativeSlug)) continue;
-      const e = JSON.parse(JSON.stringify(native)) as RawEntry;
       const catalogSlug = `${selector}/${nativeSlug}`;
       if (nativeSlug === NATIVE_RESERVE_MODEL && disabledNativeAccountSlugs.has(catalogSlug)) continue;
-      e.slug = catalogSlug;
+      const e = cloneForSelector(native, catalogSlug);
       e.display_name = accountBoundNativeDisplayName(selector, native);
       // Codex ignores this OpenCodex extension; preserve the native comp_hash unchanged.
       e.opencodex_catalog_kind = CODEX_ACCOUNT_BOUND_CATALOG_KIND;
@@ -337,6 +346,7 @@ export function buildCatalogEntriesFromObservedState({
   return applyMultiAgentMode(withCodexControlPlaneRows(out, template ? [template] : [], true, wsEnabled), multiAgentMode, multiAgentV2Enabled, {
     keepNativeChatGptOnV1,
     preserveDefaultMultiAgentVersion: isReserveCatalogProjection,
+    modelModes: multiAgentModeByModel,
   });
 }
 
@@ -373,8 +383,10 @@ export function orderForModelPicker(
   models: readonly CatalogModel[],
   order: readonly string[] = [],
   featured: readonly string[] = [],
+  mode?: ModelPickerPreset,
 ): CatalogModel[] {
-  const pickerOrder = normalizeModelPickerOrder(order);
+  const preset = resolveModelPickerPreset(mode, order, models.map(catalogModelSlug));
+  const pickerOrder = preset ?? normalizeModelPickerOrder(order);
   if (pickerOrder.length === 0) return [...models];
   const pickerRank = modelPickerRank(pickerOrder);
   const featuredRank = modelPickerRank(featured);
@@ -384,6 +396,7 @@ export function orderForModelPicker(
     const featuredIndex = featuredRank(slug) ?? featuredRank(`${model.provider}/${model.id}`);
     const natural = featuredIndex ?? 5;
     const index = pickerRank(slug) ?? pickerRank(`${model.provider}/${model.id}`);
+    if (preset !== null) return index === undefined ? natural : PICKER_ORDER_PRIORITY_BASE + index;
     if (complete) return index ?? pickerOrder.length + natural;
     // Preserve the legacy featured/alias bands, including unlisted rows before listed rows.
     if (featuredIndex !== undefined || model.nativeAlias === true) return natural;
@@ -405,6 +418,19 @@ export function isOcxAuthoredRoutedEntry(entry: RawEntry): boolean {
   if (isNativeAliasCatalogEntry(entry)) return true;
   const slug = typeof entry.slug === "string" ? entry.slug : "";
   return slug.includes("/") && hasOcxRoutedAuthorship(entry);
+}
+
+/** Fresh selectors and aligned selectors must both retain the source policy under their own slug. */
+function cloneForSelector(source: RawEntry, slug: string): RawEntry {
+  const entry = JSON.parse(JSON.stringify(source)) as RawEntry;
+  entry.slug = slug;
+  const reduction = entry.opencodex_native_compaction;
+  if (reduction && typeof reduction === "object" && "slug" in reduction && reduction.slug === source.slug) {
+    reduction.slug = slug;
+  } else {
+    delete entry.opencodex_native_compaction;
+  }
+  return entry;
 }
 
 function recoverableNativeSlug(entry: RawEntry): string | null {
@@ -495,9 +521,41 @@ export function applyFullModelPickerOrder(entries: RawEntry[], order: readonly s
   }
 }
 
+/** Apply a routed preset to the current visible catalog, preserving natural guidance ranks. */
+export function applyRoutedModelPickerPreset(
+  entries: RawEntry[],
+  savedOrder: readonly string[],
+  mode?: ModelPickerPreset,
+): boolean {
+  const routed = entries.filter(entry => entry.visibility === "list"
+    && typeof entry.slug === "string" && entry.slug.includes("/")
+    && !isNativeAliasCatalogEntry(entry)
+    && trustedAccountBoundNativeCatalogSlug(entry) === undefined
+    && isOcxAuthoredRoutedEntry(entry));
+  const order = resolveModelPickerPreset(mode, savedOrder, routed.map(entry => String(entry.slug)));
+  if (order === null) return false;
+  const ranked = new Set(routed);
+  const rankOf = modelPickerRank(order);
+  const naturalPriority = (entry: RawEntry): number => {
+    const value = entry[SPAWN_PRIORITY_FIELD] ?? entry.priority;
+    return typeof value === "number" && Number.isFinite(value) ? value : 9;
+  };
+  // Keep the routed block contiguous even when native or foreign rows have high priorities.
+  const start = entries.reduce((highest, entry) => entry.visibility === "list" && !ranked.has(entry)
+    ? Math.max(highest, naturalPriority(entry) + 1) : highest, PICKER_ORDER_PRIORITY_BASE);
+  for (const entry of routed) {
+    const rank = rankOf(String(entry.slug));
+    if (rank === undefined) continue;
+    entry[SPAWN_PRIORITY_FIELD] = naturalPriority(entry);
+    entry.priority = start + rank;
+  }
+  return true;
+}
+
 export interface ObservedCatalogMergeInput {
   /** Preserve operator-supplied Ultra Fast only from the exact persisted routed row. */
   readonly ultraFastTier?: boolean;
+  readonly observedUltraFastModelsBySelector?: ReadonlyMap<string, readonly string[]>;
   /** Current captured wire declarations; disk rows and templates never populate this set. */
   readonly configuredUltraFastSlugs?: ReadonlySet<string>;
   /** Current config-only verdict for persisted rows (not authority from the old disk tier). */
@@ -508,6 +566,7 @@ export interface ObservedCatalogMergeInput {
   readonly baseline: ReadonlyMap<string, number>;
   readonly featured: readonly string[];
   readonly modelPickerOrder?: readonly string[];
+  readonly modelPickerOrderMode?: ModelPickerPreset;
   readonly accountSelectors?: readonly string[];
   readonly wsEnabled: boolean;
   readonly template: RawEntry | null;
@@ -520,6 +579,8 @@ export interface ObservedCatalogMergeInput {
   readonly multiAgentMode: MultiAgentMode;
   readonly multiAgentV2Enabled: boolean;
   readonly keepNativeChatGptOnV1?: boolean;
+  /** Resolved `multiAgentModeByModel` entries; see MultiAgentModeOptions.modelModes. */
+  readonly multiAgentModeByModel?: ReadonlyMap<string, MultiAgentModelMode>;
   readonly exactComboSlugs: ReadonlySet<string>;
   /**
    * Current combo row descriptions by public slug (#7229). When supplied, retained combo rows
@@ -548,6 +609,7 @@ export interface ObservedCatalogMergeInput {
  */
 export function mergeCatalogEntriesFromObservedState({
   ultraFastTier = false,
+  observedUltraFastModelsBySelector = new Map(),
   configuredUltraFastSlugs = new Set(),
   retainedFlexPolicyBySlug = new Map(),
   catalogModels,
@@ -556,6 +618,7 @@ export function mergeCatalogEntriesFromObservedState({
   baseline,
   featured,
   modelPickerOrder = [],
+  modelPickerOrderMode,
   accountSelectors = [],
   wsEnabled,
   template,
@@ -568,6 +631,7 @@ export function mergeCatalogEntriesFromObservedState({
   multiAgentMode,
   multiAgentV2Enabled,
   keepNativeChatGptOnV1,
+  multiAgentModeByModel,
   exactComboSlugs,
   comboDescriptions,
   hasPhysicalComboProvider,
@@ -764,9 +828,8 @@ export function mergeCatalogEntriesFromObservedState({
     if (isReserveCatalogProjection(entry)) return entry;
     const nativeSlug = trustedAccountBoundNativeCatalogSlug(entry);
     const source = nativeSlug === undefined ? undefined : nativeSourceBySlug.get(nativeSlug);
-    if (!source) return entry;
-    const aligned = JSON.parse(JSON.stringify(source)) as RawEntry;
-    aligned.slug = entry.slug;
+    if (!source || typeof entry.slug !== "string") return entry;
+    const aligned = cloneForSelector(source, entry.slug);
     aligned.display_name = entry.display_name;
     aligned.priority = entry.priority;
     aligned.visibility = "list";
@@ -814,6 +877,7 @@ export function mergeCatalogEntriesFromObservedState({
   const featuredRankOf = modelPickerRank(featured);
   const priorityStride = Math.max(accountSelectors.length, 1);
   for (const entry of preservedRoutedEntries) {
+    if (isNativeAliasCatalogEntry(entry)) clearComboServiceTiers(entry);
     const natural = entry[SPAWN_PRIORITY_FIELD];
     if (typeof natural === "number") {
       entry.priority = natural;
@@ -965,7 +1029,8 @@ export function mergeCatalogEntriesFromObservedState({
     // without persisted provenance, only a healthy provider rebuild can distinguish and remove
     // an older synthetic rung from a real provider-declared rung. max only: 5.6 exact ladders
     // (luna: no ultra) stay intact.
-    if (!freshCustomEntries.has(m) && !exactCombo && !reserveProjection && !String(e.slug ?? "").startsWith("opencode-go/")) {
+    if (!freshCustomEntries.has(m) && !exactCombo && !reserveProjection && e.opencodex_acp_thought_levels !== true
+      && !String(e.slug ?? "").startsWith("opencode-go/")) {
       const levels = Array.isArray(e.supported_reasoning_levels)
         ? e.supported_reasoning_levels as Array<Partial<CodexReasoningLevel>>
         : [];
@@ -988,7 +1053,7 @@ export function mergeCatalogEntriesFromObservedState({
     // Native Astra/Sol rows (bare and account-bound) gain or lose the documented Ultrafast
     // choice with the switch; aliases, combos and reserve projections keep their own tiers.
     if (!reserveProjection && !exactCombo && m.owned_by !== COMBO_NAMESPACE && !isNativeAliasCatalogEntry(e)) {
-      applyNativeUltraFastTier(e, ultraFastTier);
+      applyNativeUltraFastTier(e, nativeUltraFastTierEnabled(e, ultraFastTier, observedUltraFastModelsBySelector));
     }
     if (wsEnabled) e.supports_websockets = true;
     else {
@@ -1008,9 +1073,12 @@ export function mergeCatalogEntriesFromObservedState({
     ),
     multiAgentMode,
     multiAgentV2Enabled,
-    { keepNativeChatGptOnV1, preserveDefaultMultiAgentVersion: isReserveCatalogProjection, nativeDefaults: nativeMultiAgentDefaults },
+    { keepNativeChatGptOnV1, preserveDefaultMultiAgentVersion: isReserveCatalogProjection, nativeDefaults: nativeMultiAgentDefaults,
+      modelModes: multiAgentModeByModel },
   );
-  applyFullModelPickerOrder(versionedEntries, modelPickerOrder);
+  if (!applyRoutedModelPickerPreset(versionedEntries, modelPickerOrder, modelPickerOrderMode)) {
+    applyFullModelPickerOrder(versionedEntries, modelPickerOrder);
+  }
   for (const entry of versionedEntries) {
     // Templates and account clones must not inherit the native row's overlay marker.
     delete entry.opencodex_native_display_name;

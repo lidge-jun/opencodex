@@ -16,8 +16,10 @@
  * All formulas are deterministic with documented constants; no ML.
  */
 
+import type { Database } from "bun:sqlite";
 import type { OcxConfig } from "../types";
 import { openRequestHistoryIndexSync, reportRequestHistoryCorruption, requestHistoryDb } from "./history/indexer";
+import { NAME_REF_SQL } from "./history/names";
 import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
 import {
   getCodexAccountCooldownUntil,
@@ -94,62 +96,52 @@ interface HealthSample {
 }
 
 interface HealthRow extends HealthSample {
-  rowJson?: string | null;
+  byteOffset: number;
+  attemptCount: number;
+  sentUpstream: number;
 }
 
+interface AttemptRow {
+  status: number | null;
+  durationMs: number | null;
+  sent: number;
+  finalSend: number;
+}
+
+/** Terminal facts of a row, as names. The index stores references. */
+const ROW_TERMINAL_COLUMNS = `
+  (SELECT value FROM history_names WHERE id = close_reason_ref) AS closeReason,
+  (SELECT value FROM history_names WHERE id = terminal_status_ref) AS terminalStatus`;
+
 /**
- * Per-attempt samples for a candidate from a row's persisted entry.
- * Combo/failover requests store each upstream try in `entry.attempts` while
- * the top-level row records the final outcome; a provider/model that failed
- * as a non-final attempt must still contribute its own health samples.
+ * The candidate's own samples from a row that made several attempts.
  *
- * Only physical sends are evidence: an attempt answered locally or refused
- * before it left the proxy says nothing about the target. The row's terminal
- * facts belong to its last physical send. Returns `undefined` when the row
- * itself is the sample (no attempts, a single attempt, or none named for this
- * candidate) and `[]` when the row sent nothing upstream at all.
+ * Combo/failover requests record each upstream try, while the row records the final outcome; a
+ * provider/model that failed as a non-final attempt must still contribute its own samples. Only
+ * physical sends count, and the row's terminal facts belong to its last send
+ * (`attemptFacts` in `history/ingest.ts` decides both). Undefined when no attempt names the
+ * candidate, so the row itself is the sample.
  */
-function attemptSamplesFor(
-  row: Pick<HealthRow, "timestamp" | "rowJson">,
+function attemptSamples(
+  handle: Database,
+  row: Pick<HealthRow, "byteOffset" | "timestamp" | "closeReason" | "terminalStatus">,
   provider: string,
   model: string,
 ): HealthSample[] | undefined {
-  if (!row.rowJson) return undefined;
-  try {
-    const parsed = JSON.parse(row.rowJson) as {
-      attempts?: unknown;
-      closeReason?: unknown;
-      terminalStatus?: unknown;
-      failureCause?: unknown;
-    };
-    // A local refusal logged before any attempt began never reached a target.
-    if (!Array.isArray(parsed.attempts)) return parsed.failureCause === "local-refusal" ? [] : undefined;
-    const attempts = parsed.attempts.filter(
-      (attempt): attempt is Record<string, unknown> =>
-        !!attempt && typeof attempt === "object" && !Array.isArray(attempt),
-    );
-    const sent = attempts.filter(attempt => attempt.locallyAnswered !== true && attempt.sendCount !== 0);
-    if (sent.length === 0) return [];
-    const mine = attempts.filter(attempt => attempt.provider === provider && attempt.model === model);
-    if (attempts.length <= 1 || mine.length === 0) return undefined;
-    const finalSend = sent.at(-1);
-    const samples: HealthSample[] = [];
-    for (const record of mine) {
-      if (!sent.includes(record)) continue;
-      if (typeof record.status !== "number" || typeof record.durationMs !== "number") continue;
-      const isFinal = record === finalSend;
-      samples.push({
-        status: record.status,
-        closeReason: isFinal && typeof parsed.closeReason === "string" ? parsed.closeReason : null,
-        terminalStatus: isFinal && typeof parsed.terminalStatus === "string" ? parsed.terminalStatus : null,
-        durationMs: record.durationMs,
-        timestamp: row.timestamp,
-      });
-    }
-    return samples;
-  } catch {
-    return undefined;
-  }
+  const attempts = handle.query<AttemptRow, [number, string, string]>(
+    `SELECT status, duration_ms AS durationMs, sent, final_send AS finalSend FROM history_attempts
+     WHERE byte_offset = ? AND provider_ref = ${NAME_REF_SQL} AND model_ref = ${NAME_REF_SQL} ORDER BY ordinal`,
+  ).all(row.byteOffset, provider, model);
+  if (attempts.length === 0) return undefined;
+  return attempts.flatMap(({ status, durationMs, sent, finalSend }) => sent === 1 && status !== null && durationMs !== null
+    ? [{
+      status,
+      durationMs,
+      closeReason: finalSend === 1 ? row.closeReason : null,
+      terminalStatus: finalSend === 1 ? row.terminalStatus : null,
+      timestamp: row.timestamp,
+    }]
+    : []);
 }
 
 /**
@@ -178,17 +170,20 @@ export function codexPoolHealthEvidence(
   if (live.length === 0) return undefined;
   const cooldowns: number[] = [];
   const softAvoids: number[] = [];
+  let unavailable = 0;
   for (const accountId of live) {
     const until = getCodexAccountCooldownUntil(accountId, now);
     if (until !== null) cooldowns.push(until);
     const softUntil = getCodexAccountSoftAvoidUntil(accountId, now);
-    if (softUntil !== null && softUntil > now) softAvoids.push(softUntil);
+    const isSoftAvoided = softUntil !== null && softUntil > now;
+    if (isSoftAvoided) softAvoids.push(softUntil);
+    if (until !== null || isSoftAvoided) unavailable += 1;
   }
   if (cooldowns.length === live.length) return { cooldownUntilMs: Math.max(...cooldowns) };
   // Every account is unavailable, but not uniformly hard-cooled (e.g. some in
   // cooldown, some soft-avoided): degrade to soft-avoid with the latest expiry
   // so scoring still penalizes the pool.
-  if (cooldowns.length + softAvoids.length >= live.length && softAvoids.length > 0) {
+  if (unavailable === live.length && softAvoids.length > 0) {
     return { softAvoidUntilMs: Math.max(...softAvoids, ...cooldowns) };
   }
   return undefined;
@@ -255,45 +250,44 @@ function computeHistoricalHealthEvidence(
   try {
     openRequestHistoryIndexSync();
     handle = requestHistoryDb();
-    const where: string[] = ["provider = ?", "model = ?", "timestamp >= ?"];
-    const values: Array<string | number> = [input.provider, input.model, now - HEALTH_WINDOW_MS];
+    const index = handle;
+    const since = now - HEALTH_WINDOW_MS;
+    const where = [`provider_ref = ${NAME_REF_SQL}`, `model_ref = ${NAME_REF_SQL}`, "timestamp >= ?"];
+    const values: Array<string | number> = [input.provider, input.model, since];
     if (input.accountRef) {
-      where.push("api_key_id = ?");
+      where.push(`api_key_ref = ${NAME_REF_SQL}`);
       values.push(input.accountRef);
     }
-    const rows = handle.query(
-      `SELECT status, close_reason AS closeReason, terminal_status AS terminalStatus,
-              duration_ms AS durationMs, timestamp, row_json AS rowJson
-       FROM requests WHERE ${where.join(" AND ")}
+    const rows = index.query<HealthRow, Array<string | number>>(
+      `SELECT byte_offset AS byteOffset, status, duration_ms AS durationMs, timestamp,
+              attempt_count AS attemptCount, sent_upstream AS sentUpstream, ${ROW_TERMINAL_COLUMNS}
+       FROM history_rows WHERE ${where.join(" AND ")}
        ORDER BY timestamp DESC LIMIT ?`,
-    ).all(...values, HEALTH_MAX_SAMPLES) as HealthRow[];
+    ).all(...values, HEALTH_MAX_SAMPLES);
     // Rows whose top-level target differs from this candidate may still carry
-    // candidate attempts (combo/failover): expand those too. The serialized
-    // provider/model LIKE prefilter keeps the LIMIT from being consumed by
-    // rows that cannot contribute samples for this candidate.
-    const escapeLike = (value: string): string => value.replace(/[\\%_]/g, match => `\\${match}`);
-    const attemptRows = handle.query(
-      `SELECT timestamp, row_json AS rowJson
-       FROM requests WHERE timestamp >= ? AND attempt_count > 1
-         AND row_json LIKE ? ESCAPE '\\'
-         AND row_json LIKE ? ESCAPE '\\'
-         AND NOT (provider = ? AND model = ?)
-       ORDER BY timestamp DESC LIMIT ?`,
-    ).all(
-      now - HEALTH_WINDOW_MS,
-      `%\"provider\":\"${escapeLike(input.provider)}\"%`,
-      `%\"model\":\"${escapeLike(input.model)}\"%`,
-      input.provider,
-      input.model,
-      HEALTH_MAX_SAMPLES,
-    ) as Array<Pick<HealthRow, "timestamp" | "rowJson">>;
+    // candidate attempts (combo/failover): expand those too.
+    const attemptRows = index.query<Omit<HealthRow, "status" | "durationMs" | "attemptCount" | "sentUpstream">, Array<string | number>>(
+      `SELECT r.byte_offset AS byteOffset, r.timestamp, ${ROW_TERMINAL_COLUMNS}
+       FROM (
+         SELECT DISTINCT timestamp, byte_offset FROM history_attempts
+         WHERE provider_ref = ${NAME_REF_SQL} AND model_ref = ${NAME_REF_SQL} AND timestamp >= ?
+           AND NOT EXISTS (
+             SELECT 1 FROM history_rows own WHERE own.byte_offset = history_attempts.byte_offset
+               AND own.provider_ref = history_attempts.provider_ref AND own.model_ref = history_attempts.model_ref
+           )
+         ORDER BY timestamp DESC, byte_offset DESC LIMIT ?
+       ) hit JOIN history_rows r ON r.byte_offset = hit.byte_offset
+       ORDER BY r.timestamp DESC, r.byte_offset DESC`,
+    ).all(input.provider, input.model, since, HEALTH_MAX_SAMPLES);
 
     const samples: HealthSample[] = [];
     for (const row of rows) {
-      samples.push(...(attemptSamplesFor(row, input.provider, input.model) ?? [row]));
+      if (row.sentUpstream === 0) continue;
+      const own = row.attemptCount > 1 ? attemptSamples(index, row, input.provider, input.model) : undefined;
+      samples.push(...(own ?? [row]));
     }
     for (const row of attemptRows) {
-      samples.push(...(attemptSamplesFor(row, input.provider, input.model) ?? []));
+      samples.push(...(attemptSamples(index, row, input.provider, input.model) ?? []));
     }
     // Newest first for the consecutive-failure walk; attempt samples inherit
     // their row's timestamp.

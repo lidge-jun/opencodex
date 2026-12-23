@@ -136,6 +136,48 @@ Redirected routes record `blocked-model-redirect`; omitting the setting leaves r
 }
 ```
 
+### Denied models
+
+`deniedModels` is an optional top-level array of model selectors this proxy refuses to route, unset
+by default. It is the permission boundary that `disabledModels` is not: `disabledModels` decides
+which rows a client's picker and catalog show, and a client that already knows an id — a Codex
+profile pin, an agent config, a wrapper script, a hand-written request — keeps routing after the row
+disappears from the list. A denied model instead fails closed.
+
+The check runs after alias, combo, policy and `blockedModelRedirects` resolution, at the point a
+route becomes concrete, so every path that produces a route is covered: an explicit
+`provider/model` selector, the one-slash slug a catalog row prints, a provider alias, a combo child,
+a policy candidate, a sub-agent fallback and a compact or helper call. A refusal is a `403` with
+wire type `model_denied` and the requested selector echoed back; it is deliberately not a `404`,
+which would invite a client to retry another spelling of the same denied destination.
+
+A denied model is never rewritten into a permitted one. Configure `blockedModelRedirects` when a
+substitution is what you want: it is evaluated first, so a redirect target that is itself denied
+still fails closed.
+
+Inside a Combo, a denied member is treated like a disabled provider: it is skipped during selection
+and an eligible sibling still serves the turn. The `403` above is reserved for a ladder with no
+permitted destination left, so a combo whose every member is denied answers `model_denied` rather
+than `combo_unavailable` — an availability refusal would read as a transient outage and invite a
+retry at the destination the policy refused.
+
+Entries are matched against the resolved destination, in either routed spelling:
+
+- `provider/model` — the raw provider-qualified selector.
+- `provider/encoded-model` — the Codex-facing one-slash slug, so a value copied out of a catalog or
+  picker matches the same destination.
+- a bare id — a native, slash-free model id, denied on any provider. A bare entry never matches the
+  model half of a routed destination, so `gemini-3.8-flash` does not silently deny
+  `vertex/google/gemini-3.8-flash`.
+
+Malformed lists are ignored with a warning on load and rejected on configuration writes.
+
+```json
+{
+  "deniedModels": ["command-code/google/gemini-3.8-flash", "claude-haiku-5-5"]
+}
+```
+
 ## Exact Codex account selectors
 
 `codexAccountNamespaces` maps a public selector such as `side` to one stored Codex account. A
@@ -174,7 +216,7 @@ namespace, and cannot use reserved bare native families such as `gpt-*`, `o1-*`,
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `targets` | `{ provider: string; model: string; weight?: number; lastResort?: boolean; metered?: boolean }[]` | required | Ordered concrete routes. `weight` is 1–10000 and defaults to `1`. `lastResort` marks an emergency-only target; see `cooldownWaitPolicy`. `metered: true` requires key consent or loopback-only combo consent; see [consent](/guides/combos/#metered-fallback-consent). |
+| `targets` | `{ provider: string; model: string; weight?: number; lastResort?: boolean; metered?: boolean; modelProfile?: string; costTier?: "low" \| "medium" \| "high" }[]` | required | Ordered concrete routes. `provider` may name a configured `codexAccountNamespaces` selector to bind a target to one stored Codex account; see [Codex account namespace targets](/guides/combos/#codex-account-namespace-targets). `weight` is 1–10000 and defaults to `1`. `lastResort` marks an emergency-only target; see `cooldownWaitPolicy`. `metered: true` requires key consent or loopback-only combo consent; see [consent](/guides/combos/#metered-fallback-consent). Optional JEV metadata: `modelProfile` is a validated note of up to 512 characters that becomes a trusted `instructions.model_profiles` entry for TypeSafe and System One when `decisionTrustModelProfiles` is true and no built-in profile exists; Decisions uses the resolved profile in choice descriptions and the model backend appends it to option descriptions when enabled; `costTier` is an operator-assigned relative resource-cost tier (API `null` clears) used only as decision evidence. See [Operator model profiles and cost tiers for JEV](/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev). |
 | `allowMeteredTargets?` | `boolean` | `false` | Operator consent for local callers on a loopback-only proxy. A non-loopback listener disables this flag; configured-key and linked callers still need key consent. |
 | `strategy?` | `"failover" \| "round-robin" \| "random" \| "least-used" \| "reset-window" \| "jev"` | `"failover"` | Selection strategy. Target order is failover priority; weights shape round-robin and random draws; least-used follows recorded successes; reset-window follows the soonest quota reset; JEV makes one bounded decision for the initial eligible target and effort, then uses ordinary ordered fallback. |
 | `stickyLimit?` | `number` | `1` | Successful requests retained in one round-robin batch. Range 1–100. Applies only to round-robin. |
@@ -196,12 +238,20 @@ namespace, and cannot use reserved bare native families such as `gpt-*`, `o1-*`,
 | `decisionTimeoutMs?` | `number` | `4000` | `strategy: "jev"` only. Decision deadline before failing open, 1000–120000 ms. |
 | `decisionQuotaSignals?` | `boolean` | `false` | JEV only. Explicit `true` sends loaded advisory quota evidence to the selected backend; never changes hard eligibility or account selection. |
 | `decisionQuotaTiers?` | `{ moderate?: number; limited?: number; nearlyExhausted?: number }` | `{ limited: 70, nearlyExhausted: 90 }` | JEV only. Partial overrides merge with defaults; finite 0–100 values must be strictly ascending. `moderate` is absent unless explicit. Does not enable signals by itself. |
+| `decisionTrustModelProfiles?` | `boolean` | `false` | JEV only. Explicit `true` uses each target's `modelProfile` note as its trusted `instructions.model_profiles` entry on TypeSafe and System One when no built-in profile exists; built-in profiles stay authoritative. Decisions uses the resolved profile in choice descriptions instead of the raw note, and the model backend appends it to option descriptions, only when enabled. Never changes eligibility or effort allowlists; unset or false adds no trusted-profile expansion, while configured cost tiers still affect the payload. |
 | `sessionPin?` | `{ ttlMs: number, effort?: "pinned" \| "per-turn" }` | off | JEV only. Keeps an explicit client session on the target JEV chose while the session stays active. `ttlMs` is the idle window, 60000–86400000. `effort: "per-turn"` asks JEV to choose effort on reused turns with multiple efforts available. `jevEffortMode: "client"` skips that decision. `null` clears. See [Session pin for JEV](/guides/combos/#session-pin-for-jev). |
 
 Quota settings, privacy and unknown-pool semantics are described in
-[Advisory quota signals for JEV](/guides/combos/#advisory-quota-signals-for-jev).
-Omitted settings survive JEV API updates/rename; `null` clears, `false` disables signals without
-clearing tiers, and switching to another strategy removes both settings.
+[Advisory quota signals for JEV](/guides/combos/#advisory-quota-signals-for-jev). Trusted profile
+notes and relative cost tiers are described in
+[Operator model profiles and cost tiers for JEV](/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev).
+Omitted settings survive JEV API updates/rename; `null` clears, `false` disables signals or profile
+trust without clearing tiers, and switching to another strategy removes JEV-only settings. Target
+`costTier` metadata stays with the target.
+When switching strategies through the API, omit JEV-only fields. Nullable fields can instead be
+cleared, for example with `decisionTrustModelProfiles: null`; sending that field as `true` is rejected.
+When resending a target, include its `modelProfile` to preserve the note; omitting it removes the
+note, and `modelProfile: null` is a validation error.
 
 ```json
 {
@@ -443,6 +493,20 @@ release the file before replacing it. Validation and recovery never rewrite the
 canonical ledger. The initial check still takes time proportional to index size;
 later background checks run only when the index is used.
 
+### Disk space
+
+The index stores where each request is in `usage.jsonl`, not a copy of it. In a
+test with 3.4 million requests it took 1 GB, compared with 16 GB in the previous
+format. After an update, OpenCodex removes an index in the old format and builds
+the new one the next time request history is used. It also removes an index that
+nothing has read for 30 days.
+
+An index is only removed while `usage.jsonl` still holds everything it was built
+from. Otherwise the old file is kept, renamed to for example
+`routing-history-v3.sqlite` when a new index is built. OpenCodex does not read
+that file again, but it may hold the only copy of requests that are missing from
+`usage.jsonl`. Delete it only if you do not need them, or back it up first.
+
 ## Migration
 
 `routingProfiles` is optional and additive: existing config files load
@@ -451,7 +515,8 @@ The history index is disposable - deleting `routing-history.sqlite` triggers
 an automatic rebuild from `usage.jsonl` on the next query; `ocx logs
 rebuild-index` forces one. Once `usage.jsonl` reaches 1 MiB, a rebuild runs on
 a worker thread, so the proxy keeps serving requests while it runs. Until it
-finishes, history queries wait for it and routing profiles treat historical
-health as unknown evidence (the profile's `unknownEvidence.health` policy
-applies). Nothing in this system auto-tunes weights, budgets, or candidate
+finishes, routing profiles treat historical health as unknown evidence (the
+profile's `unknownEvidence.health` policy applies). History queries wait up to
+5 seconds for it. After that they return HTTP 503 with the code
+`request_history_building` and the percentage read so far. Nothing in this system auto-tunes weights, budgets, or candidate
 sets.

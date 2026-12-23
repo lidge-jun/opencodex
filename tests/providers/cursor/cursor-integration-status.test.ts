@@ -194,7 +194,7 @@ describe("GET /api/native-integrations/cursor", () => {
         family: null,
         tableLess: false,
         effortRows: [],
-        context: { defaultWindow: 272000, longWindow: 922000 },
+        context: { defaultWindow: 272000, longWindow: 872000 },
       });
 
       const discovery = await fetch(new URL("/v1/models", server.url), { headers: { "user-agent": "Cursor/3.18.25" } });

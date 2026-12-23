@@ -1,3 +1,4 @@
+import { DEFAULT_VIDEO_MODEL } from "./video-capabilities";
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../types";
 import { toolChoiceToolPredicate } from "../types";
 import type { ImageBridgePlan, VideoBridgePlan } from "./types";
@@ -10,7 +11,7 @@ import { providerDestinationConfigError } from "../lib/destination-policy";
 import { IMAGE_GEN_TOOL_NAME, VIDEO_GEN_TOOL_NAME, isVideoGenName } from "./synthetic-tool";
 import type { VideoProviderAuth } from "./xai-video-client";
 
-const DEFAULT_MODEL = "grok-imagine-image-quality";
+import { XAI_DEFAULT_IMAGE_MODEL } from "./xai-client";
 /** Absolute ceiling for `images.timeoutMs` (matches /v1/images relay budget). */
 export const MAX_IMAGE_TIMEOUT_MS = 300_000;
 
@@ -94,7 +95,7 @@ export async function planImageBridge(
   return {
     provider: found.provider,
     auth: { baseUrl: pinnedBaseUrl, token },
-    model: config.images?.bridgeModel ?? DEFAULT_MODEL,
+    model: config.images?.bridgeModel ?? XAI_DEFAULT_IMAGE_MODEL,
     toolNames,
     ...(hostedSize ? { defaultSize: hostedSize } : {}),
     ...(hostedQuality ? { defaultQuality: hostedQuality } : {}),
@@ -103,7 +104,6 @@ export async function planImageBridge(
   };
 }
 
-const DEFAULT_VIDEO_MODEL = "grok-imagine-video";
 const XAI_HOSTS = new Set(["api.x.ai", "cli-chat-proxy.grok.com"]);
 
 function pinnedXaiBaseUrl(): string {
@@ -175,7 +175,17 @@ export function selectVideoProvider(config: OcxConfig): VideoProviderSelection |
     return { ok: false, error: "images.videoProvider must be a nonblank provider name" };
   }
   const providerName = configured.trim();
-  const label = `images.videoProvider "${providerName}"`;
+  return resolveVideoProviderRow(config, providerName, `images.videoProvider "${providerName}"`);
+}
+
+/**
+ * Validate one named row as a video destination. Shared by `images.videoProvider` and the public
+ * `/v1/videos` routes, so both apply the same refusals: registry rows other than the pinned `xai`,
+ * missing, disabled, non-key, paused, keyless or foreign-keychain rows, an unusable baseUrl, a
+ * private destination without the row's own opt-in, and an xAI credential bound for a non-xAI origin.
+ * `label` prefixes every error. The resolved destination carries the row's `videoApi`.
+ */
+export function resolveVideoProviderRow(config: OcxConfig, providerName: string, label: string): VideoProviderSelection {
   const isXai = providerName === "xai";
   if (!isXai && getProviderRegistryEntry(providerName)) {
     return { ok: false, error: `${label} must name a custom provider or xai` };
@@ -228,6 +238,7 @@ export function selectVideoProvider(config: OcxConfig): VideoProviderSelection |
       ...(provider.allowPrivateNetwork === true ? { allowPrivateNetwork: true } : {}),
       ...(provider.proxy !== undefined ? { proxy: provider.proxy } : {}),
       ...(provider.noProxy !== undefined ? { noProxy: provider.noProxy } : {}),
+      ...(provider.videoApi === "openai" ? { videoApi: "openai" as const } : {}),
     };
   return { ok: true, providerName, provider, auth };
 }

@@ -19,7 +19,7 @@
  * never assumed. A runtime from another installation, an unattested one, or a newer one is not
  * touched.
  */
-import { win32 } from "node:path";
+import { posix, win32 } from "node:path";
 import type { LiveProxy } from "../server/proxy-liveness";
 import type { ProxyRestartRequestOutcome } from "../cli/tray-proxy";
 import { computeVersionSkew } from "../cli/version-skew";
@@ -27,7 +27,7 @@ import { computeVersionSkew } from "../cli/version-skew";
 export interface RuntimeReplaceDeps {
   findLive(): Promise<LiveProxy | null>;
   /** Drive-qualified image path of the process, or null when it cannot be read. */
-  runtimeImage(pid: number): string | null;
+  runtimeImage(pid: number): string | null | Promise<string | null>;
   requestRestart(live: LiveProxy & { pid: number }, targetVersion: string): Promise<ProxyRestartRequestOutcome>;
   /** The Desktop app image proven to supervise exactly this runtime pid, or null. */
   desktopSupervisor(pid: number): string | null;
@@ -37,6 +37,25 @@ export interface RuntimeReplaceDeps {
   restartService(): Promise<{ ok: boolean; detail?: string }>;
   now(): number;
   wait(ms: number): Promise<void>;
+  /**
+   * Before an installation replaces files (POSIX), bind the attested runtime's identity: its image
+   * is the installed `ocx`, its supervisor, and what proves it is still the same process later.
+   */
+  capture?(live: LiveProxy & { pid: number }, installedExe: string): Promise<RuntimeCapture | null>;
+  /** The captured process is still the same one (start time and runtime record unchanged). */
+  revalidate?(capture: RuntimeCapture): boolean;
+}
+
+export interface RuntimeCapture {
+  pid: number;
+  port: number;
+  /** The runtime image was the installed executable when captured. */
+  imageMatches: boolean;
+  image: string | null;
+  /** The Desktop app proven to supervise exactly this runtime when captured, or null. */
+  supervisor: string | null;
+  /** Opaque identity (process start time and runtime-record secret digest) compared by `revalidate`. */
+  identity: string;
 }
 
 export type StaleRuntimeReason =
@@ -48,7 +67,8 @@ export type StaleRuntimeReason =
   | "restart-refused"
   | "drain-failed"
   | "service-restart-failed"
-  | "replacement-timeout";
+  | "replacement-timeout"
+  | "runtime-changed";
 
 export type RuntimeOutcome =
   | { kind: "serving-target"; live: LiveProxy; replaced: boolean }
@@ -86,10 +106,26 @@ export function isInstalledImage(image: string, installedExe: string): boolean {
  * `wasRunning` says whether a runtime answered before the install; without one this never starts
  * a runtime just to prove the update, and reports `not-running` instead.
  */
-export async function settleRuntime(
-  input: { installedExe: string; targetVersion: string; deadlineAt: number; wasRunning: boolean; expectedPort?: number },
-  deps: RuntimeReplaceDeps,
-): Promise<RuntimeOutcome> {
+export interface SettleInput {
+  installedExe: string;
+  targetVersion: string;
+  deadlineAt: number;
+  wasRunning: boolean;
+  expectedPort?: number;
+  /** POSIX paths compare exactly; Windows paths case-insensitively with either separator. */
+  pathStyle?: "windows" | "posix";
+  /** Identity bound before the installation replaced files; the runtime must still be that process. */
+  preverified?: RuntimeCapture | null;
+  /** Files were replaced under a path-identified runtime: act only on a bound identity. */
+  requirePreverified?: boolean;
+}
+
+function samePosixPath(left: string, right: string): boolean {
+  return posix.normalize(left) === posix.normalize(right);
+}
+
+export async function settleRuntime(input: SettleInput, deps: RuntimeReplaceDeps): Promise<RuntimeOutcome> {
+  const isPosix = input.pathStyle === "posix";
   const found = await deps.findLive();
   // Only this home's attested runtime record identifies the runtime this installation serves; a
   // proxy found on the configured port without it may belong to another home.
@@ -105,25 +141,58 @@ export async function settleRuntime(
   if (relation === "proxy-newer") return { kind: "stale", live, reason: "runtime-newer" };
   if (relation !== "cli-newer") return { kind: "stale", live, reason: "incomparable" };
   const pid = live.pid!;
-  let image: string | null;
-  try { image = deps.runtimeImage(pid); } catch { image = null; }
-  if (!image || !isInstalledImage(image, input.installedExe)) {
-    return { kind: "stale", live, reason: "foreign-image", ...(image ? { detail: image } : {}) };
+  const bound = input.preverified ?? null;
+  if (!bound && input.requirePreverified) return { kind: "stale", live, reason: "unattested" };
+  if (bound) {
+    // After files were replaced, a path names the new bytes: only the identity bound before counts.
+    if (bound.pid !== pid || bound.port !== live.port) return { kind: "stale", live, reason: "runtime-changed" };
+    if (!bound.imageMatches) return { kind: "stale", live, reason: "foreign-image", ...(bound.image ? { detail: bound.image } : {}) };
+  } else {
+    let image: string | null;
+    try { image = await deps.runtimeImage(pid); } catch { image = null; }
+    const matches = image !== null && (isPosix ? samePosixPath(image, input.installedExe) : isInstalledImage(image, input.installedExe));
+    if (!image || !matches) {
+      return { kind: "stale", live, reason: "foreign-image", ...(image ? { detail: image } : {}) };
+    }
+  }
+  if (bound) {
+    let same = false;
+    try { same = deps.revalidate?.(bound) === true; } catch { same = false; }
+    if (!same) return { kind: "stale", live, reason: "runtime-changed" };
   }
   const request = await deps.requestRestart({ ...live, pid }, input.targetVersion);
   if (!request.accepted && !request.uncertain) {
     const detail = request.error instanceof Error ? request.error.message : undefined;
+    // The owner fallbacks below (`ocx service restart`, `ocx stop`) act on this home's runtime by name, not
+    // by pid: right before one runs, the process refused above must still be the one serving.
+    const stillServing = async (): Promise<boolean> => {
+      if (bound) {
+        let same = false;
+        try { same = deps.revalidate?.(bound) === true; } catch { same = false; }
+        if (!same) return false;
+      }
+      const current = await deps.findLive();
+      return !!current && current.source === "runtime" && current.pid === pid && current.port === live.port;
+    };
     if (detail === "restart_supervised_service") {
       // The runtime's own image is this installation's, so its service runs the installed bytes;
       // `ocx service restart` is the owner path the refusal names.
+      if (!await stillServing()) return { kind: "stale", live, reason: "runtime-changed" };
       const restarted = await deps.restartService();
       if (!restarted.ok) return { kind: "stale", live, reason: "service-restart-failed", ...(restarted.detail ? { detail: restarted.detail } : {}) };
       return observe(input, deps, pid, live.port);
     }
     if (detail === "restart_supervised_desktop") {
       let app: string | null;
-      try { app = deps.desktopSupervisor(pid); } catch { app = null; }
-      if (app && sameWindowsPath(win32.dirname(app), win32.dirname(input.installedExe))) {
+      let current: string | null;
+      try { current = deps.desktopSupervisor(pid); } catch { current = null; }
+      // A bound runtime keeps the app bound with it, and that app must still be its supervisor now.
+      app = bound ? (bound.supervisor !== null && current === bound.supervisor ? bound.supervisor : null) : current;
+      const sameInstallation = app !== null && (isPosix
+        ? samePosixPath(posix.dirname(app), posix.dirname(input.installedExe))
+        : sameWindowsPath(win32.dirname(app), win32.dirname(input.installedExe)));
+      if (app && sameInstallation) {
+        if (!await stillServing()) return { kind: "stale", live, reason: "runtime-changed" };
         const drained = await deps.drainRuntime();
         if (!drained.ok) return { kind: "stale", live, reason: "drain-failed", ...(drained.detail ? { detail: drained.detail } : {}) };
         return observe(input, deps, pid, live.port);

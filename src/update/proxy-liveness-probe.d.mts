@@ -4,3 +4,9 @@ export declare function probeProxyLiveness(
   hostname?: string,
   timeoutMs?: number,
 ): "live" | "dead" | "unknown";
+
+export declare function probeProxyEndpoint(
+  port: number,
+  hostname?: string,
+  timeoutMs?: number,
+): "live" | "foreign" | "dead" | "unknown";

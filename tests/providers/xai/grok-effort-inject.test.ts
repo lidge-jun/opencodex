@@ -91,9 +91,9 @@ describe("Grok inject model catalog", () => {
 
     const groupOptIn = buildGrokInjectModels({
       ...baseConfig(),
-      providerContextCaps: { openai: 922_000 },
+      providerContextCaps: { openai: 872_000 },
     }, []);
-    expect(groupOptIn.find(model => model.id === NATIVE_SOL)?.contextWindow).toBe(922_000);
+    expect(groupOptIn.find(model => model.id === NATIVE_SOL)?.contextWindow).toBe(872_000);
 
     const perModelOptIn = buildGrokInjectModels({
       ...baseConfig(),

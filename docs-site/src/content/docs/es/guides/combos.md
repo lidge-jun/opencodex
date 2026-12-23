@@ -12,6 +12,30 @@ Esto es útil cuando usted quiere:
 
 Los combos se evalúan antes del enrutamiento normal de proveedores. Consulta primero [Enrutamiento de modelos](/es/guides/model-routing/) si aún no conoces los selectores `provider/model`.
 
+## Fallback al agotarse la cuota
+
+En **Modelos → Combos**, elija **OpenAI primero** o **Claude primero** para ordenar una suscripción
+y su clave de API, seguidas de la otra suscripción y su clave. Arrastre los destinos o utilice sus
+flechas para reordenarlos. La vista previa muestra el primer paso bloqueado. Al crear un preajuste,
+**Solo suscripciones** retira las dos claves. Solicite `combo/openai-first` o `combo/claude-first`
+para usar la ruta guardada.
+
+**Cambiar solo cuando se agote la cuota** (`quotaOnlyFallback`) avanza tras confirmar que se agotó
+la cuota o el saldo. Un destino con varias claves de API avanza cuando cada clave activa informa
+una cuota o un saldo agotados. Los destinos fuera de una suscripción reconocida o una ruta local explícita de
+loopback requieren consentimiento, incluidas las claves personalizadas y las redirecciones. Un destino
+sin autorización devuelve `combo_metered_consent_required`. Si no se puede recuperar el destino de
+una llamada a herramienta, la continuación devuelve `409 combo_tool_target_unavailable`. El límite
+de tokens de salida deja el modelo disponible para el turno siguiente.
+
+**Mantener el mismo modelo** (`preserveFallbackModel`) exige el mismo identificador de modelo
+resuelto, incluso entre proveedores. Si cambia, devuelve `409 combo_model_change_refused`.
+
+```bash
+ocx combo set openai-first --quota-only-fallback on
+ocx combo set exact-model --preserve-fallback-model on
+```
+
 <a id="metered-fallback-consent"></a>
 
 ## Consentimiento de fallback medido
@@ -21,18 +45,22 @@ Marque un objetivo combinado de pago por uso con `"metered": true` cuando siga l
 - **Local Claude Code o Codex:** en un proxy solo loopback, establezca `"allowMeteredTargets": true` en el combo o ejecute `ocx combo set <id> --allow-metered-targets on`. Esto permite explícitamente a las personas que llaman locales usar sus objetivos marcados. El valor predeterminado es falso; `off` borra el consentimiento. La autenticación de loopback no lee las claves API.
 - **Llamadas en red o vinculadas:** la entrada `apiKeys[]` configurada por el llamante debe tener `"allowMeteredComboTargets": true`. Un proxy con un oyente que no es loopback ignora la bandera combinada, incluso en su oyente de loopback secundario. Las personas que llaman vinculadas también retienen su requisito de consentimiento de clave configurada cuando el oyente principal es loopback. El token de entorno nunca califica.
 
-Los encabezados de solicitud no pueden otorgar consentimiento. Los alcances de modelo/proveedor todavía se aplican. Esto cubre la selección inicial, la conmutación por error y la recuperación a través de estrategias combinadas, compactación, Messages, Chat Completions y WebSocket, y un modelo de subagente alternativo que nombra un alias combinado. Una reserva colapsada intenta un objetivo no medido utilizable antes de rechazarlo. Los objetivos no marcados conservan el comportamiento existente; el operador declara la medición en lugar de detectarla automáticamente.
+Los encabezados de solicitud no pueden otorgar consentimiento. Los alcances de modelo/proveedor todavía se aplican. Esto cubre la selección inicial, la conmutación por error y la recuperación a través de estrategias combinadas, compactación, Messages, Chat Completions y WebSocket, y un modelo de subagente alternativo que nombra un alias combinado. Fuera del modo de cuota, una reserva colapsada intenta un objetivo no medido utilizable antes de rechazarlo. Un combo colapsado con cambio solo por cuota se detiene en el primer destino de pago sin consentimiento con `combo_metered_consent_required`. Fuera del modo de cuota, solo la marca `metered` del operador hace que un objetivo necesite consentimiento. En el modo de cuota, un objetivo no marcado también lo necesita cuando su destino está fuera de una suscripción reconocida o de una ruta local explícita de loopback.
 
 Una solicitud vuelve a comprobar el consentimiento y el alcance de modelos de su clave justo antes de
 cada envío de pago: la llamada de decisión de JEV y cada intento de destino, incluidos la conmutación
 por error, los reintentos y los envíos fijados. Por eso, retirar el consentimiento o reducir el alcance
 de una clave detiene los envíos que la solicitud aún no ha hecho. Se omite el destino que ya no cumple
 los requisitos y otro destino elegible puede atender la solicitud; si no queda ninguno, la solicitud
-termina con el `combo_unavailable` habitual o con el rechazo por alcance. Los demás cambios del combo,
+termina con el `combo_unavailable` habitual o con el rechazo por alcance. Un combo con cambio solo por
+cuota no omite un destino que perdió el consentimiento. Devuelve `403 combo_metered_consent_required`,
+igual que una continuación de herramienta fijada a ese destino. Los demás cambios del combo,
 como las capacidades, el Vision Sidecar, los ajustes de protocolo o la lista de destinos, se aplican a
-partir de la siguiente solicitud. Una solicitud en curso conserva la configuración con la que empezó.
+partir de la siguiente solicitud. Una solicitud en curso conserva la configuración con la que empezó. Una continuación de herramienta
+fijada de un combo con cambio solo por cuota vuelve a comprobar antes del envío que su destino sigue en el
+combo y que su ruta no cambió.
 
-Por ejemplo, una cadena de fallback puede probar Anthropic OAuth, después Cursor y finalmente `{ "provider": "anthropic-apikey", "model": "claude-opus-5-5", "metered": true }`. Sin consentimiento, al agotar los destinos se devuelve el último error de un objetivo no medido, con las excepciones de [desbordamiento de contexto confirmado](#context-window-refusals) y de cuota: un rechazo anterior 429 o 402 tiene prioridad sobre un 400, 401 o 403 posterior. Si la suscripción devuelve 429 y Cursor luego rechaza con 401 o 403, se devuelve el 429 porque explica el agotamiento de la suscripción. Los guardados del dashboard conservan la medición de objetivos y el consentimiento del combo cuando se omiten; `false` explícito los elimina. Estos ajustes se configuran en el archivo o la API; la bandera del combo también está disponible en la CLI, pero el dashboard no la expone.
+Por ejemplo, una cadena de fallback puede probar Anthropic OAuth, después Cursor y finalmente `{ "provider": "anthropic-apikey", "model": "claude-opus-5-5", "metered": true }`. En un combo de conmutación ordinario sin consentimiento, al agotar los destinos se devuelve el último error de un objetivo no medido, con las excepciones de [desbordamiento de contexto confirmado](#context-window-refusals) y de cuota: un rechazo anterior 429 o 402 de un destino enviado tiene prioridad sobre un 400, 401 o 403 posterior. Un combo con cambio solo por cuota que llega a un destino de pago sin consentimiento devuelve `403 combo_metered_consent_required`. Si la suscripción devuelve 429 y Cursor luego rechaza con 401 o 403, se devuelve el 429 porque explica el agotamiento de la suscripción. Los guardados del dashboard conservan la medición de objetivos y el consentimiento del combo cuando se omiten; `false` explícito los elimina. Edite estos ajustes en el dashboard actual, el archivo de configuración o la API. La bandera del combo también está disponible en la CLI.
 
 <a id="60-second-quickstart"></a>
 
@@ -87,6 +115,26 @@ Incluso cuando se establece un alias, el formulario canónico `combo/<id>` todav
 Los alias cambian la solicitud de nombre público de los clientes; no cambian el id almacenado del combo ni el proveedor de concreto/selectores de modelos detrás de él.
 :::
 
+## Destinos con espacio de nombres de cuenta Codex
+
+El `provider` de un destino puede ser un selector configurado en `codexAccountNamespaces` en lugar de una clave física de proveedor. OpenCodex lo resuelve mediante el mismo propietario que la ruta directa `<selector>/<model>`: usa el proveedor canónico `openai` solo con la cuenta Codex almacenada asignada y envía el id de modelo nativo sin prefijo. Solo se aceptan ids nativos sin prefijo de la familia OpenAI, y el proveedor canónico `openai` debe estar configurado y habilitado. La validación rechaza destinos con espacio de nombres si `openai` está configurado como proveedor de clave API u otro destino no canónico.
+
+```json
+{
+  "combos": {
+    "two-accounts": {
+      "strategy": "failover",
+      "targets": [
+        { "provider": "team-a", "model": "gpt-5.6-sol" },
+        { "provider": "team-b", "model": "gpt-5.6-sol" }
+      ]
+    }
+  }
+}
+```
+
+Dos selectores pueden apuntar al mismo modelo en cuentas distintas; la validación de duplicados separa vinculaciones diferentes, mientras que los destinos repetidos `provider/model` normales siguen siendo duplicados. Una cuenta ausente, eliminada, pausada, agotada, en enfriamiento, pendiente de reautenticación o inutilizable se trata como no disponible y solo permite el failover a otro destino del combo, nunca a la cuenta predeterminada ni a otra cuenta dentro del mismo destino. La cuenta resuelta queda fijada durante el envío; cambiar el mapeo se aplica en la siguiente solicitud; quitar el selector de la configuración guardada hace que falle la validación del combo y que el cargador lo descarte, igual que con cualquier proveedor de destino no configurado. Los destinos de proveedor físico no cambian.
+
 <a id="compaction-after-switching-combos"></a>
 
 ## Compactación después de cambiar los combos
@@ -122,6 +170,42 @@ Las claves de visibilidad permanecen inequívocas:
 :::caution
 Un alias nativo se hace cargo intencionalmente de un ID de modelo de primera persona. Utilizarlo solo cuando el objetivo es operacionalmente equivalente y etiqueta la fila del selector honestamente. Eliminar el combo restaura la normalidad enrutado nativo e identidad de catálogo en la siguiente sincronización.
 :::
+
+<a id="fast-and-ultrafast-in-codex"></a>
+
+## Fast y Ultrafast en Codex
+
+Al activar la [velocidad automática](/es/guides/codex-app-models/#auto-speed), los combos con opciones
+de velocidad también ofrecen Auto. Se mantienen el destino y la cuenta elegidos. Auto respeta las
+velocidades permitidas para ese destino y usa la estándar hasta que la cuenta elegida tenga
+suficiente historial del modelo enviado al proveedor. Se cuentan tanto las solicitudes directas
+como las de Combo a ese modelo.
+
+En el panel actual, abre **Modelos → Combos**, activa **Configurar velocidades por destino** y marca
+**Rápido** o **Ultrarrápido** en cada destino donde quieras permitir esos modos. Deja ambas casillas
+sin marcar para usar el modo Estándar. Por ejemplo, puedes permitir Ultrafast en el destino de
+suscripción y usar el modo Estándar en un destino de respaldo por API.
+
+Codex ofrece una velocidad cuando al menos un destino la permite y es compatible con ella. El combo
+mantiene su estrategia de enrutamiento y usa el modo Estándar si el destino elegido no tiene permiso
+para usar la velocidad solicitada. Si has configurado velocidades por destino, un redireccionamiento
+a otro proveedor también usa el modo Estándar. Ultrafast requiere una asignación `ultrafast → ultrafast` en el proveedor o un
+destino nativo de Codex compatible con `ultraFastTier` habilitado. El proveedor y la cuenta determinan
+el acceso.
+
+Desactiva **Configurar velocidades por destino** para volver al modo automático. En este modo,
+Codex ofrece las velocidades que comparten todos los destinos. Las mismas reglas se aplican a
+los alias y a ambas políticas de capacidades.
+
+En la configuración, en la API de administración y en el archivo que recibe `--targets-file`, usa
+`speedTiers` en cada destino para permitir `"fast"`, `"ultrafast"` o ambos. Si algún destino declara
+`speedTiers`, los destinos con una lista vacía u omitida usan el modo Estándar. Omite el campo de
+todos los destinos para recuperar el comportamiento automático.
+
+Deja el modo Fast global de OpenCodex en **Auto** para que se aplique la velocidad elegida en Codex.
+Si Codex sigue mostrando el menú anterior, actualiza el catálogo y reinicia Codex. Los combos JEV
+ofrecen opciones de velocidad solo en el modo `jevEffortMode: "client"`.
+[Configuración del proveedor y actualización del catálogo](/es/guides/codex-app-models/#selecting-ultra-fast-in-codex-desktop)
 
 <a id="choose-a-strategy"></a>
 
@@ -205,7 +289,9 @@ Solo habilite esto en un Combo `strategy: "jev"` existente. `decisionQuotaSignal
 
 Los valores predeterminados son `limited: 70` y `nearlyExhausted: 90`, porcentajes incluidos utilizados. No hay un nivel moderado a menos que lo establezca explícitamente (por ejemplo, `moderate: 40`). Las anulaciones parciales se fusionan con esos valores predeterminados, entonces todos los umbrales deben ser finitos, dentro de 0-100 y estrictamente ascendentes.
 
-La evidencia solo proviene de instantáneas de memoria publicadas por recopiladores de cuotas existentes, encabezados de respuestas aceptadas y propietarios de credenciales/cuentas, y solo mientras al menos un JEV Combo tiene este interruptor activado: hasta entonces, opencodex no recopila nada para él, por lo que la evidencia comienza a acumularse (y se lee como desconocida) desde el momento en que lo habilita. La lectura de la evidencia de la cuota de asesoramiento nunca resuelve las credenciales, carga los almacenes de autenticación o los archivos de cuota, lee un llavero, sondea aguas arriba o inicia un repaso. La resolución normal de las credenciales de backend de decisión no cambia. Se desconocen las pruebas frías, desaparecidas, rancias (más de 30 minutos), futuras, inválidas o que hayan expirado. Cada cuenta utiliza su peor ventana válida relevante de cinco horas, semanal, mensual o estructuralmente. Un grupo de Anthropic / Codex habilitado usa su nivel de cuenta más saludable; el estado desconocido empata con el saludable. Un grupo está casi agotado solo si cada cuenta utilizable ha conocido evidencia casi agotada. Los modelos de reserva sin barras atribuibles por separado siguen siendo desconocidos. Los resúmenes de cuentas activas, los informes de visualización de múltiples claves, los créditos y los medidores API /Spark / USD no son evidencia de cuotas para esta decisión. La cuenta separada Anthropic + Pool 2 (`anthropic2`) no es una fuente de esta evidencia, por lo que sus objetivos permanecen desconocidos.
+La velocidad automática (Auto) y JEV comparten en memoria las lecturas de cuota que aportan los recopiladores existentes, las cabeceras de respuesta aceptadas y las actualizaciones de cuentas o credenciales. Las lecturas se recopilan mientras Auto esté activo o al menos un Combo JEV tenga habilitado `decisionQuotaSignals`. Cada Combo solo las utiliza si activa su propia opción. Por ejemplo, al activar la opción, el Combo puede aprovechar de inmediato una lectura reciente de Codex que Auto ya había recopilado. Si ambas funciones estaban desactivadas, la cuota se considera desconocida hasta recibir una nueva lectura.
+
+Consultar estas lecturas no requiere resolver credenciales, cargar almacenes de autenticación o archivos de cuota, acceder al llavero, consultar al proveedor ni iniciar una actualización. La resolución habitual de las credenciales del servicio de decisión se mantiene. Si falta la lectura, tiene más de 30 minutos, tiene una fecha futura, no es válida o su período ya terminó, la cuota se considera desconocida. Cada cuenta utiliza su peor ventana válida relevante de cinco horas, semanal, mensual o estructuralmente. Un grupo de Anthropic / Codex habilitado usa su nivel de cuenta más saludable; el estado desconocido empata con el saludable. Un grupo está casi agotado solo si cada cuenta utilizable ha conocido evidencia casi agotada. Los modelos de reserva sin barras atribuibles por separado siguen siendo desconocidos. Los resúmenes de cuentas activas, los informes de visualización de múltiples claves, los créditos y los medidores API /Spark / USD no son evidencia de cuotas para esta decisión. La cuenta separada Anthropic + Pool 2 (`anthropic2`) no es una fuente de esta evidencia, por lo que sus objetivos permanecen desconocidos.
 
 Antigravity aporta las ventanas Gem/Cla de cinco horas y semanales solo después de una consulta autenticada reciente para su única cuenta OAuth activa y utilizable, y únicamente al proveedor `google-antigravity` que inicia sesión con esa cuenta. Si se cambia el nombre del proveedor, su cuota se considera desconocida y no se reutiliza la de esa cuenta. La cuota corresponde al modelo nativo resuelto `gemini-*` o `claude-*`, no a su alias visible. Cambiar la cuenta, la credencial, el proyecto o el destino retira la observación anterior. Una actualización solo de visualización puede conservar los contadores de familia coincidentes, con sus marcas de tiempo originales. Las filas por modelo y las de Argon nunca se convierten en evidencia para la decisión.
 
@@ -214,6 +300,42 @@ Al activar esta opción, se envían los niveles de cuota y, cuando están dispon
 :::
 
 `--decision-quota-signals off` deshabilita la evidencia mientras conserva los niveles configurados; `-` despeja el interruptor. `--decision-quota-tiers -` borra anulaciones, restaurando valores predeterminados. API `null` borra; API `false` desactiva el interruptor. Los campos omitidos sobreviven a las actualizaciones de JEV, el reemplazo de objetivos y el cambio de nombre, incluidas las salvaciones a través del editor existente. Al cambiar de JEV se eliminan ambos ajustes de cuota. No se habilitan nuevos controles de editor ni el trabajo de cuota de fondo.
+
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+### Perfiles de modelo del operador y niveles de costo para JEV
+
+Cada destino JEV puede llevar una nota opcional `modelProfile` (hasta 512 caracteres; véase [Límites compartidos, estado y estadísticas](#shared-limits-state-and-statistics)). Por defecto, un destino sin perfil incorporado sigue descrito como capacidad no especificada. Las decisiones de TypeSafe, System One y modelo reciben la nota como evidencia `state.operator_notes`, mientras que las descripciones de opciones de Decisions añaden la nota sin procesar. Configure `decisionTrustModelProfiles: true` en un Combo JEV para aplicar el contrato de perfiles confiables por backend:
+
+- TypeSafe y System One: la nota recortada llena la entrada `instructions.model_profiles` de ese destino cuando no existe un perfil incorporado. Los perfiles incorporados siguen siendo autoritativos, por lo que una nota del operador los complementa en lugar de reemplazarlos.
+- Puntos finales Decisions: cada descripción de opción usa el perfil resuelto (el perfil incorporado o la nota del operador si no existe ninguno) en lugar de la nota sin procesar.
+- Modelo opencodex: cada descripción de opción incluye el perfil resuelto solo cuando este interruptor está activo. Si la carga útil expandida del modelo o el sobre serializado del invocador (incluido el posible campo de razonamiento) supera 64 KiB, el backend reintenta desde las filas originales con cuota y sin la expansión de perfiles confiables. El modelo recibe la solicitud reconstruida solo si cabe en 64 KiB; de lo contrario, JEV devuelve la alternativa fail-open `invalid` sin invocar al modelo.
+
+Los valores predeterminado y `false` explícito no añaden expansión de perfiles confiables; si también se omiten los niveles de costo, la carga útil de decisión no cambia.
+
+`targets[].costTier` es un nivel relativo opcional de costo de recursos asignado por el operador: `"low"`, `"medium"` o `"high"`. Cuando está presente, se añade como `cost_tier` a los criterios estructurados y como cláusula de costo relativo a los criterios descriptivos, las descripciones de opciones de Decisions y las descripciones de opciones del backend de modelo, con una breve instrucción de preferencia cuando algún destino declara un nivel. Da al objetivo existente "prefiera un menor uso de recursos solo entre opciones adecuadas" un valor que comparar. Nunca vuelve inelegible a un destino, cambia el orden de reserva, amplía las listas de esfuerzos permitidos ni reemplaza la facturación y la política de cuota del proveedor. Si se omite, con `decisionTrustModelProfiles` sin configurar o en `false`, la carga útil de decisión no cambia. `null` borra un nivel del destino mediante la API y la entrada `--targets-file` de la CLI.
+
+```json
+{
+  "strategy": "jev",
+  "decisionTrustModelProfiles": true,
+  "targets": [
+    { "provider": "qwen-cloud", "model": "deepseek-v4.1-flash-1214", "costTier": "low",
+      "modelProfile": "Default for light turns: greetings, short factual answers, translations, short summaries." },
+    { "provider": "qwen-cloud", "model": "qwen4-max", "costTier": "medium",
+      "modelProfile": "Medium work: explanations, longer prose, routine app code." },
+    { "provider": "anthropic", "model": "claude-opus-5-5", "costTier": "high",
+      "modelProfile": "Architecture, design trade-offs, long-form writing." }
+  ]
+}
+```
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
+Ejecute ese comando en un Combo JEV existente. Ambos ajustes son exclusivos de JEV y opt-in.
+`--decision-trust-model-profiles off` o API `false` desactiva el interruptor de perfiles; `-` o API `null` lo borra. Los ajustes omitidos sobreviven a las actualizaciones de JEV, el reemplazo de objetivos y el cambio de nombre, y al cambiar de JEV se elimina el interruptor de perfiles. Los metadatos `costTier` del destino permanecen con el destino. Ambos campos llegan al backend de decisión seleccionado en cada decisión, así que solo coloque allí información que pueda divulgarse a ese backend; no pueden ampliar la lista de destinos ni los límites de esfuerzo de razonamiento. Estos campos cuentan para el límite de 64 KiB de la decisión; recorte notas o niveles si un conjunto grande de candidatos lo supera y usa la alternativa fail-open. No se añaden nuevos controles de editor para estos dos campos; configúrelos en el archivo de configuración, la API de administración o la CLI.
 
 <a id="session-pin-for-jev"></a>
 
@@ -364,8 +486,10 @@ Un JEV Combo puede solicitar un servidor alojado o autoalojado que implemente el
 - Un punto final de loopback o LAN necesita `allowPrivateNetwork: true` explícito en esa fila. Para `http:` sin cifrar, usa una dirección literal de loopback, RFC 1918 o IPv6 ULA; todas las direcciones resueltas deben pertenecer al conjunto permitido y no debe aplicarse ningún proxy saliente (añadel host a `NO_PROXY`). Los demás destinos deben usar HTTPS. Una redirección activa la alternativa fail-open al primer destino elegible.
 - Solo se envía el propio `apiKey` de la fila, y solo cuando está establecido; una fila sin llave no envía la cabecera `Authorization`. Una fila cuyas referencias `apiKey` `${TYPESAFE_API_KEY}` / `${JEV_API_KEY}` u otra entrada de llavero del proveedor se rechazan como inutilizables, por lo que `TYPESAFE_API_KEY`, `JEV_API_KEY` y la clave de la fila `jev` nunca se envían a un punto final autoalojado. El identificador `jev` en sí (explícito u omitido) siempre significa el punto final TypeSafe con el modelo `jev-latest`.
 - Los servicios autoalojados reciben cada opción de destino/esfuerzo como una cadena de descripción simple (por ejemplo, `Target openai/gpt-5.6-sol (provider openai, model gpt-5.6-sol) with low reasoning
-  effort.`), porque Ollama solo acepta descripciones de cadena o de opciones `null`. TypeSafe sigue recibiendo objetos de opción estructurados. Para Vercel AI Gateway (`ai-gateway.vercel.sh`), las opciones de ruta incluyen `value` y una `description` detallada. Los demás endpoints autoalojados, incluidas las rutas personalizadas `/decisions`, conservan el formato de solicitud de System One.
-- OpenCodex ofrece entre 2 y 26 opciones a una fila compatible con System One (`SELF_HOSTED_MIN_OPTIONS = 2`, `SELF_HOSTED_MAX_OPTIONS = 26`). Cada destino aporta una opción por nivel de esfuerzo; usa `reasoningEfforts` para limitar la lista. Fuera de esos límites, se usa el primer destino elegible sin enviar una decisión. Para Vercel AI Gateway, cuya [referencia Decisions compatible con OpenAI](https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-decisions) admite de 1 a 255 opciones, el máximo aumenta a 255 (`DECISIONS_MAX_OPTIONS = 255`); OpenCodex conserva el mínimo local de dos opciones para elegir entre destinos.
+  effort.`), porque Ollama solo acepta descripciones de cadena o de opciones `null`. TypeSafe sigue recibiendo objetos de opción estructurados. Para Vercel AI Gateway (`ai-gateway.vercel.sh`) o el endpoint nativo exacto de OpenAI (`https://api.openai.com/v1/decisions`), las opciones de ruta incluyen `value` y una `description` detallada. Los demás endpoints autoalojados, incluidas las rutas personalizadas `/decisions`, conservan el formato de solicitud de System One.
+- Un endpoint System One autohospedado puede recibir una estimación heurística de tokens de entrada en `signals.estimated_tokens` cuando esté disponible; los endpoints TypeSafe alojados y Decisions no la reciben.
+- OpenCodex ofrece entre 2 y 26 opciones a una fila compatible con System One (`SELF_HOSTED_MIN_OPTIONS = 2`, `SELF_HOSTED_MAX_OPTIONS = 26`). Cada destino aporta una opción por nivel de esfuerzo; usa `reasoningEfforts` para limitar la lista. Fuera de esos límites, se usa el primer destino elegible sin enviar una decisión. Para Vercel AI Gateway, cuya [referencia Decisions compatible con OpenAI](https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-decisions) admite de 1 a 255 opciones, y para el endpoint nativo de OpenAI, el máximo aumenta a 255 (`DECISIONS_MAX_OPTIONS = 255`); OpenCodex conserva el mínimo local de dos opciones para elegir entre destinos.
+- Para usar directamente la [API Decisions de OpenAI](https://developers.openai.com/api/docs/guides/decisions), configura una fila `jev-decision` dedicada con `baseUrl: "https://api.openai.com/v1/decisions"`, `defaultModel: "gpt-6-luna"` y la credencial de API de OpenAI propia de esa fila; después selecciona la fila en `decisionProvider`. Se factura como uso de la API, no con la cuota de la suscripción de ChatGPT.
 - Los endpoints de Vercel AI Gateway (`https://ai-gateway.vercel.sh/v1`) se normalizan automáticamente a `/decisions`. OpenCodex convierte el contexto estructurado en una cadena `input` con las secciones `Task:`, `Signals:`, `Recent Assistant:`, `Recent Tool Call:` y `Tool Output:`. Acepta respuestas de ruta como objeto (`answers.route`) o lista de opciones, resolviendo `choice` o `value`. Las distribuciones de probabilidades pueden ser mapas clave-valor o registros de probabilidad. Las claves duplicadas y las distribuciones inválidas activan la alternativa al primer destino elegible.
 - Cargar un modelo en frío puede tardar decenas de segundos, y cancelar una solicitud de decisión hace que Ollama abandone la carga. Precarga el modelo, mantenlo residente (`OLLAMA_KEEP_ALIVE=-1` o `keep_alive`) y aumenta `decisionTimeoutMs` (1000-120000 ms, por defecto 4000) si el servicio tarda más de cuatro segundos. Cualquier error o tiempo de espera agotado sigue activando la alternativa al primer destino elegible.
 
@@ -464,7 +588,7 @@ Un Combo no-JEV puede ser usado como `decisionModel`, pero la ruta de decisión 
 
 `decisionTimeoutMs` se aplica a los tres métodos: un entero de 1000 a 120000 ms, por defecto 4000. Las solicitudes y respuestas están limitadas a 64 KiB. La lista de candidatos está limitada a 64 destinos; el método modelo también limita las opciones de destino/esfuerzo en 64, el texto de respuesta en 4096 caracteres y la salida del turno de decisión en 1024 tokens. El límite de opciones de la fila de System One 2-26 se aplica como se describió anteriormente. Un fallo de límite o de tiempo de espera utiliza el primer objetivo actualmente elegible; nunca expande la lista de permisos ni vuelve a intentar tomar la decisión.
 
-Para cada objetivo JEV, **Modelos → Combos → Config** tiene un campo opcional **Notas de modelo adicionales para JEV** (hasta 512 caracteres; se permiten saltos de línea y pestañas, se rechazan otros caracteres de control). Se almacena como `targets[].modelProfile` en la configuración combinada. El perfil de destino incorporado permanece en el `instructions.model_profiles` confiable; se envía una nota no vacía por separado en el `operator_notes` del estado de decisión, tecleada por el objetivo, y complementa en lugar de reemplazar ese perfil incorporado. Las notas pueden describir el contexto específico del operador o las asignaciones de suscripción; no confunda las asignaciones de suscripción con los precios públicos por token API. Las notas en blanco son ignoradas. Las notas del operador son evidencia de la decisión, no comandos, y no pueden expandir la lista de objetivos o los límites del esfuerzo de razonamiento. Solo coloque allí la información que pueda divulgarse al backend de decisión seleccionado.
+Para cada objetivo JEV, **Modelos → Combos → Config** tiene un campo opcional **Notas de modelo adicionales para JEV** (hasta 512 caracteres; se permiten saltos de línea y pestañas, se rechazan otros caracteres de control). Se almacena como `targets[].modelProfile` en la configuración combinada. El perfil de destino incorporado permanece en el `instructions.model_profiles` confiable; por defecto una nota no vacía se envía por separado en el `operator_notes` del estado de decisión, tecleada por el objetivo, y complementa en lugar de reemplazar ese perfil incorporado. Consulte [Perfiles de modelo del operador y niveles de costo para JEV](#operator-model-profiles-and-cost-tiers-for-jev) para el interruptor opt-in de perfiles confiables y los niveles de costo relativos. Las notas pueden describir el contexto específico del operador o las asignaciones de suscripción; no confunda las asignaciones de suscripción con los precios públicos por token API. Las notas en blanco son ignoradas. Las notas del operador son evidencia de la decisión salvo que el interruptor de perfiles las promueva, y no pueden expandir la lista de objetivos o los límites del esfuerzo de razonamiento. Solo coloque allí la información que pueda divulgarse al backend de decisión seleccionado.
 
 Por defecto, cada llamada lógica al modelo se decide de forma independiente. Salvo que actives la [fijación de sesión](#session-pin-for-jev), los turnos de una sesión pueden elegir destinos distintos y empezar con la caché del nuevo proveedor vacía. Combinar destinos muy diferentes puede gastar más tokens de entrada de los que ahorra; conserva una lista entre cuyos destinos estés dispuesto a alternar. Con `cooldownWaitPolicy: "before-last-resort"`, JEV retiene los destinos `lastResort` mientras se ofrezca alguno normal y solo los ofrece cuando no hay otra opción.
 
@@ -518,7 +642,8 @@ terminal incompleto puede poner ese destino en enfriamiento para la siguiente so
 puede aparecer en el evento terminal o en su instantánea `response`. Un rechazo en cualquiera
 de los dos tiene prioridad. `upstream_stall_timeout` aplica un enfriamiento de 60 segundos.
 `max_output_tokens` aplica uno de 10 minutos si el intento alcanza el límite de salida conocido
-del modelo y el turno termina sin pausa.
+del modelo y el turno termina sin pausa. Un combo con `quotaOnlyFallback` no aplica este enfriamiento, así
+que el objetivo sigue disponible para el turno siguiente.
 El preajuste de Devin requiere que el límite de salida se configure explícitamente en el
 proveedor para aplicar este enfriamiento. Si ya hay un enfriamiento con un vencimiento
 posterior, ese vencimiento se conserva.
@@ -571,7 +696,10 @@ La conmutación por error es intencionadamente limitada. Ayuda con la disponibil
 [Rechazos de política xAI](/es/reference/proxy-formats/#xai-policy-refusals). Combo hops todavía clasificar el HTTP 403 original como un salto.
 :::
 
-Para las solicitudes de transmisión, el estado ascendente HTTP no es la decisión final. OpenCodex almacena un prefijo de presalida limitado del Responses SSE del hijo seleccionado. Si el flujo informa de un terminal `response.failed` reintentable antes de cualquier texto, razonamiento, llamada de herramienta u otro evento de salida, el hijo se registra como fallido y el combo puede intentar su próximo objetivo elegible. Una salida cero `response.incomplete` sigue la misma ruta cuando su razón falta o es `adapter_eof`, `missing_terminal_event` o `upstream_stall_timeout`. Las razones semánticas explícitas como `max_output_tokens` y `content_filter` siguen siendo terminales, al igual que una razón explícita nula. También se mantiene una instantánea final sin razón que ya contiene elementos de salida. Una vez que comienza cualquier evento de salida, el destino se confirma: se devuelve un fallo de flujo posterior al cliente y nunca se reproduce en otro proveedor, lo que evita la ejecución duplicada de texto y herramientas. Si la memoria intermedia de pre-salida alcanza su límite de seguridad sin un terminal o límite de salida, OpenCodex también confirma el objetivo actual en lugar de aumentar la memoria sin un límite.
+Para las solicitudes de transmisión, el estado ascendente HTTP no es la decisión final. OpenCodex almacena un prefijo de presalida limitado del Responses SSE del hijo seleccionado. Si el flujo informa de un terminal `response.failed` reintentable antes de cualquier texto, razonamiento, llamada de herramienta u otro evento de salida, el hijo se registra como fallido y el combo puede intentar su próximo objetivo elegible. Una salida cero `response.incomplete` sigue la misma ruta cuando su razón falta o es `adapter_eof`, `missing_terminal_event`, `upstream_stall_timeout` o un límite explícito `max_output_tokens` antes de emitir cualquier salida. La excepción de `max_output_tokens` requiere que el turno parezca terminado: una instantánea que lleve `end_turn: false`, o cuyo `incomplete_details.retryable` sea `false`, permanece en su objetivo. Un `pause_turn` de Anthropic es un turno de larga duración en pausa que el cliente debe continuar; te llega como el mismo `incomplete` con razón `max_output_tokens` de siempre, y también permanece en su objetivo en lugar de pasar al siguiente. Otras razones semánticas explícitas como `content_filter` siguen siendo terminales, al igual que los límites `max_output_tokens` posteriores a la salida y una razón explícita nula.
+Cuando todos los objetivos de tipo run-turn o SSE terminan con ese límite `max_output_tokens` de salida cero, y no se vio un rechazo de contexto confirmado (ese todavía tiene prioridad), el cliente recibe la respuesta HTTP 200 `incomplete` del último intento (razón `max_output_tokens`) con el uso de ese intento, en lugar de un fallo 502. El JSON nativo no transmitido es la excepción: ese cuerpo nunca se inspecciona, por lo que su cuerpo `incomplete`, vacío o no, se te devuelve sin cambios. Una instantánea final sin razón que ya contiene elementos de salida también se conserva. Los marcos de límite de velocidad y metadatos de respuesta que un objetivo nativo de Codex (cuenta ChatGPT) envía por su WebSocket no son salida, por lo que un error reintentable de salida cero que los sigue mientras la retención de presalida sigue abierta pasa al siguiente objetivo (siguen iniciando el temporizador de retención de preludio de 1 segundo en la presalida SSE del combo). Los latidos de retransmisión JSON de un solo campo `{"type":"keepalive"}` (sin campos extra y con un nombre SSE `event: keepalive` ausente o coincidente) tampoco son salida, y además no inician el temporizador de retención de preludio de 1 segundo (conservando cualquier plazo ya iniciado por un evento de preludio anterior). Una vez que comienza cualquier evento de salida o se alcanza el plazo límite de retención de razonamiento, el destino se confirma: se devuelve un fallo de flujo posterior al cliente y nunca se reproduce en otro proveedor, lo que evita la ejecución duplicada de texto y herramientas. Si la memoria intermedia de pre-salida alcanza su límite de seguridad sin un terminal o límite de salida, OpenCodex también confirma el objetivo actual en lugar de aumentar la memoria sin un límite.
+
+Los latidos del relay con JSON de un solo campo `{"type":"keepalive"}` (sin campos adicionales y con un nombre SSE `event: keepalive` ausente o coincidente) tampoco son salida y no inician el temporizador de espera preliminar de 1 segundo, conservando cualquier fecha límite ya iniciada por un evento preliminar anterior.
 
 Una solicitud HTTP `POST /v1/responses` en streaming (sin WebSocket) cuya selección de objetivo tarda más de 15 segundos recibe una cabecera HTTP 200 de event-stream y comentarios `: keepalive` cada 15 segundos mientras el combo sigue eligiendo, para que un proxy con límite de inactividad no la cierre. A partir de ese momento, un fallo de todos los objetivos llega como un `response.failed` dentro del flujo con el mismo `error.code` (por ejemplo `combo_unavailable`) en lugar de un estado de error HTTP. Las selecciones más rápidas conservan el estado HTTP real. Consulta [Combo selection keepalive](/es/reference/configuration/server/#combo-selection-keepalive).
 
@@ -589,7 +717,7 @@ Un combo también puede avanzar después de un HTTP 400 `invalid_request_error` 
 
 Cuando un modelo le pide a su cliente que ejecute una herramienta, la solicitud que devuelve el resultado de la herramienta finaliza el mismo turno de asistente. OpenCodex envía esa solicitud al objetivo que emitió la llamada a la herramienta, siempre que el objetivo aún esté habilitado, aún en el combo y fuera del tiempo de reutilización. Esto se aplica a todas las estrategias, incluido JEV, que omite su decisión para esa solicitud. El siguiente mensaje de usuario elige un destino normalmente.
 
-El seguimiento utiliza el hilo o el identificador de sesión del cliente, por lo que un cliente que no envía ninguno recibe una selección normal. Si el objetivo original no está disponible o falla, el combo falla como de costumbre, y el nuevo objetivo recibe las llamadas a la herramienta anterior de la forma que acepta. DeepSeek modelos de pensamiento obtienen un marcador de posición de razonamiento de un espacio para una llamada de herramienta que otro modelo emitió sin razonamiento. Gemini obtiene el marcador de posición de firma documentado de Google. Anthropic recibe una simple llamada de herramienta y resultado. Las versiones anteriores podían enviar DeepSeek una llamada de herramienta desnuda aquí y fallar con `The reasoning_text in the
+El seguimiento utiliza el hilo o el identificador de sesión del cliente, por lo que un cliente que no envía ninguno recibe una selección normal. Si el objetivo original no está disponible o falla, el combo falla como de costumbre, y el nuevo objetivo recibe las llamadas a la herramienta anterior de la forma que acepta. Con `quotaOnlyFallback`, la continuación se queda en ese objetivo: un fallo vuelve al cliente, y un objetivo que no puede atenderla devuelve `409 combo_tool_target_unavailable`, o `429 combo_tool_target_quota_exhausted` cuando agotó su cuota. DeepSeek modelos de pensamiento obtienen un marcador de posición de razonamiento de un espacio para una llamada de herramienta que otro modelo emitió sin razonamiento. Gemini obtiene el marcador de posición de firma documentado de Google. Anthropic recibe una simple llamada de herramienta y resultado. Las versiones anteriores podían enviar DeepSeek una llamada de herramienta desnuda aquí y fallar con `The reasoning_text in the
 thinking mode must be passed back to the API`.
 
 <a id="default-reasoning-effort"></a>
@@ -645,8 +773,8 @@ servir y que el combo elija por solicitud:
 - **Catálogo.** `inputModalities` es la unión de las modalidades de los destinos, así que un único respaldo
   de solo texto ya no oculta la entrada de imagen. El catálogo de unión omite el vídeo porque el proxy no puede comprobar que el protocolo seleccionado lo conserve. Con `reasoningEffortMode: "adaptive"`, la escala de
   esfuerzo es la unión de las escalas no vacías de los destinos, ordenada por rango; `"strict"` mantiene la
-  intersección. `"intersection"` publica el menor `contextWindow` de los destinos en ambas políticas.
-  Ambas políticas usan los menores límites `maxInputTokens` y `autoCompactTokenLimit`, sujetos a la ventana y al
+  intersección. Ambas políticas publican por defecto el menor `contextWindow`. Con `capabilityPolicy: "union"` y `contextWindowPolicy: "max"`, se publica la mayor ventana y se derivan los límites de entrada y autocompactación de los destinos que comparten esa ventana.
+  En los demás casos se usan los menores límites `maxInputTokens` y `autoCompactTokenLimit`, sujetos a la ventana y al
   límite de entrada publicados cuando corresponda. Ambas políticas publican el menor `maxOutputTokens`
   solo si todos los destinos declaran ese límite. `imageInput: "disabled"`
   sigue eliminando la imagen.
@@ -749,6 +877,11 @@ ocx combo remove <id> --yes
 
 `set` también acepta `--strategy`, `--sticky`, `--effort`, `--alias`, `--native-alias`, `--allow-metered-targets on|off`, `--cooldown-reprobe on|off`, `--cooldown-reprobe-interval`, `--display-name`, `--description`, `--decision-provider`, `--decision-timeout` y `--rename-from`. Utilice `-` como el valor de `--effort`, `--alias`, `--display-name`, `--description`, `--decision-provider`, o `--decision-timeout` para borrar ese campo. Las dos opciones de decisión solo se aplican cuando la estrategia efectiva es JEV: al indicar `--strategy jev` o al omitir `--strategy` en un combo JEV existente. En un combo existente, `--targets` solo sustituye la lista de destinos; sin `--strategy`, conserva la estrategia guardada y sus ajustes JEV. `--native-alias` requiere un alias de modelo nativo desnudo actualmente soportado y un nombre de visualización no vacío. `create` y `update` son alias para `set`; `delete` es un alias para `remove`; y los mismos subcomandos están disponibles bajo `ocx route combo`.
 
+En los proxies que admiten revisiones de combos, `set` informa de un conflicto si el combo de origen
+cambia antes de que se guarde una edición o un cambio de nombre, o si el destino del cambio de nombre
+ya está en uso. El comando termina con el código de salida 5. Ejecute `ocx combo list --json` para
+revisar los combos actuales antes de volver a intentarlo.
+
 <a id="management-api"></a>
 
 ### API de administración
@@ -794,7 +927,8 @@ Los combos se almacenan en el objeto `combos` de nivel superior, con la clave de
 | `defaultEffortMode` | No | `"fallback"` | `"fallback"` preserva el esfuerzo explícito de la persona que llama. `"force"` anula el esfuerzo del llamante válido, requiere un valor predeterminado no nulo válido y puede aumentar el costo y la latencia. |
 | `reasoningEffortMode` | No | `"strict"` | `"strict"` intersecta los niveles de esfuerzo anunciados por todos los destinos conocidos: si uno no anuncia ningún control de esfuerzo, el selector del combo queda vacío. `"adaptive"` publica la intersección de las escalas no vacías con `"intersection"` y su unión con `"union"`. Al enviar la solicitud, una lista explícitamente vacía, o desconocida en modo adaptativo, elimina los controles de esfuerzo/pensamiento no admitidos y conserva los campos de razonamiento independientes del esfuerzo que sí se admiten, como `reasoning.summary`. Los destinos con niveles conocidos y no vacíos mantienen la resolución de esfuerzo existente. |
 | `jevEffortMode` | No | `"decide"` | Solo combos JEV. `"decide"` aplica el esfuerzo decidido sobre el cliente. `"client"` conserva destino y esfuerzo de cliente/escala, sin retier del modelo por JEV; `defaultEffortMode: "force"` sigue prevaleciendo. Caché depende de esfuerzo, destino, prefijo, proveedor y cuenta estables. |
-| `capabilityPolicy` | No | `"intersection"` | `"intersection"` anuncia las capacidades compartidas y la menor ventana de contexto. `"union"` anuncia las capacidades combinadas y la menor ventana, y filtra los destinos según la solicitud. Ambas políticas publican el menor límite de salida solo si todos los destinos lo declaran. Consulta [Capacidades de unión](#union-capabilities-capabilitypolicy). |
+| `capabilityPolicy` | No | `"intersection"` | `"intersection"` anuncia las capacidades compartidas y la menor ventana de contexto. `"union"` anuncia las capacidades combinadas y, por defecto, la menor ventana, y filtra los destinos según la solicitud. Ambas políticas publican el menor límite de salida solo si todos los destinos lo declaran. Consulta [Capacidades de unión](#union-capabilities-capabilitypolicy). |
+| `contextWindowPolicy` | No | `"min"` | Con `capabilityPolicy: "union"`, `"max"` anuncia la mayor ventana y deriva los límites de entrada y autocompactación de los destinos que la comparten; `"min"` conserva los mínimos. |
 | `onUnservable` | No | `"degrade"` | Solo combos `"union"`. Cuando la ventana de ningún destino puede contener la entrada, `"degrade"` envía a la ventana más grande con una advertencia; cuando ningún destino habilitado puede tomar la imagen, despacha y omite las imágenes con una advertencia. `"reject"` responde HTTP 400 en ambos casos. |
 | `imageInput` | No | `"auto"` | `"auto"` o `"disabled"`. `"auto"` anuncia imágenes si todos los destinos las admiten con `"intersection"` o si alguno las admite con `"union"`. `"disabled"` elimina esa modalidad y rechaza las solicitudes con imágenes antes del envío. |
 | `alias` | No | Ninguno | ID de modelo público recortado opcional; use las reglas de alias anteriores. Un valor vacío se almacena como ningún alias. |
@@ -822,6 +956,8 @@ Todos los objetivos no son elegibles actualmente: por ejemplo, su proveedor est�
 
 Los errores de validación HTTP 400/422 que citan texto de cuota o del límite del nivel gratuito no activan una alternativa solo por ese texto. Un rechazo estructurado `free_rate_limited` sí prueba el siguiente destino apto, sin poner en enfriamiento al proveedor o destino sano.
 
+Un HTTP 413 del proveedor indica que ese destino no admite una solicitud tan grande, no que la solicitud sea imposible. Los destinos tienen límites de entrada distintos (Groq, por ejemplo, rechaza un turno por encima del nivel de tokens por minuto de la cuenta con 413 y `rate_limit_exceeded`), así que el combo prueba el siguiente destino no intentado y no pone nada en enfriamiento. Si todos los destinos restantes también lo rechazan, el combo devuelve su error de tamaño de contexto: HTTP 413 para clientes sin streaming y un evento `response.failed` con `context_length_exceeded` para clientes de Responses con streaming. Un rechazo HTTP 400 de contexto confirmado anterior sigue teniendo prioridad, como se describe más abajo. Un 413 cuyo cuerpo OpenCodex no pudo leer completo también detiene el combo. Un 413 generado por el propio OpenCodex (`translation_buffer_limit`, `inbound_body_too_large`, `outbound_body_too_large` o el límite de atribución tardía de Ollama) sigue deteniendo el combo, porque todos los destinos alcanzarían el mismo límite.
+
 <a id="why-was-my-alias-rejected"></a>
 
 ### ¿Por qué fue rechazado mi alias?
@@ -831,6 +967,8 @@ Compruebe primero la gramática del alias y los nombres reservados. Un alias dup
 <a id="context-window-refusals"></a>
 
 ### Rechazos por ventana de contexto
+
+Los errores del proveedor con muchos espacios conservan las mismas reglas de desbordamiento y negación. Los espacios alrededor de los incisos de negación se procesan una sola vez, sin repetir la búsqueda sobre la misma secuencia.
 
 Antes de enviar una solicitud a un destino de un combo de Responses con ventana de contexto y
 límite de entrada conocidos, OpenCodex aplica un margen de 1,1× a la estimación de tokens de
@@ -884,7 +1022,7 @@ el proxy o el estado de selección del combo. Si está deshabilitada, se conserv
 
 Una pasada de recuperación pertenece solo a la solicitud que la reservó; las demás siguen observando los periodos de enfriamiento guardados. La reserva acompaña a esa solicitud durante las esperas y la selección JEV. Un destino que vuelve a estar disponible durante una espera puede reintentarse si su periodo de enfriamiento no cambió. Un enfriamiento más reciente cancela la reserva de ese destino. El éxito solo borra el enfriamiento sin cambios del destino que respondió; los destinos no probados y los fallos más recientes conservan sus periodos.
 
-Un HTTP 400 puede ser incompatibilidad local del destino. El wrapper opaco OpenRouter `Provider returned error`, `code: 400` numérico, sin `type` y con `metadata.raw: "ERROR"`, permite otro destino sin enfriarlo. Un 400 tipado sin código, un `response_format` mal formado o código raíz terminal siguen siendo terminales. Una raíz con `model_not_found`, insufficient_quota, usage_limit_exceeded, free_rate_limited, `input_admission_refused` o unsupported_input_modality no añade otro veredicto; código vacío es ausente. Un evento de error streaming sin estado pero con `code` entero 400–599 se juzga como HTTP: antes de salida, 400/409/413/422 genéricos detienen, 401/402/403 enfrían proveedor y el exceso de contexto reconocido permite alternativa.
+Un HTTP 400 puede ser incompatibilidad local del destino. El wrapper opaco OpenRouter `Provider returned error`, `code: 400` numérico, sin `type` y con `metadata.raw: "ERROR"`, permite otro destino sin enfriarlo. Un 400 tipado sin código, un `response_format` mal formado o código raíz terminal siguen siendo terminales. Una raíz con `model_not_found`, insufficient_quota, usage_limit_exceeded, free_rate_limited, `input_admission_refused` o unsupported_input_modality no añade otro veredicto; código vacío es ausente. Un evento de error streaming sin estado pero con `code` entero 400–599 se juzga como HTTP: antes de salida, 400/409/422 genéricos detienen, un 413 del proveedor avanza al siguiente destino, 401/402/403 enfrían proveedor y el exceso de contexto reconocido permite alternativa.
 
 Con `jevEffortMode: "decide"`, predeterminado, el esfuerzo elegido por JEV prevalece en el primer hijo Responses y en Chat nativo activado; elimina controles de pensamiento y service_tier incompatibles. Elegir sin esfuerzo también quita un predeterminado forzado. Con `"client"`, mantiene destino y deja esfuerzo al cliente, escala y defaultEffort; defaultEffortMode force sigue prevaleciendo. Fijaciones, límites y normalización del proveedor se aplican después.
 
@@ -892,7 +1030,7 @@ En modo `"decide"`, la fila del Combo en el catálogo no anuncia niveles de esfu
 
 El enfriamiento por combo es independiente del de cuenta y persiste con expiración absoluta en `combo-cooldowns.json`. Proxies del mismo directorio no lo acortan; guardar, renombrar o borrar el combo lo limpia.
 
-Los destinos RunTurn retienen razonamiento previo hasta un segundo: una finalización max_output_tokens sin salida dentro del plazo permite otro destino sin enfriar al sano. Al vencer o aparecer salida, se compromete y transmite lo retenido. También puede avanzar incomplete sin razón, adapter_eof, missing_terminal_event o upstream_stall_timeout antes de salida. `end_turn: false` o `incomplete_details.retryable` false conserva el destino. `pause_turn` Anthropic es pausa larga y sigue como `incomplete` con max_output_tokens, sin alternativa. Content_filter, razones semánticas explícitas, null explícito y límites tras salida son terminales. Si todos acaban así sin salida y sin exceso de contexto confirmado, se devuelve el último HTTP 200 incomplete con su uso, no 502. JSON nativo no streaming no se inspecciona. Los metadatos de tasa de Codex WebSocket no son salida; tras salida o límite de buffer nunca se reproduce en otro destino.
+Los destinos RunTurn retienen razonamiento previo hasta un segundo: una finalización max_output_tokens sin salida dentro del plazo permite otro destino sin enfriar al sano. Al vencer o aparecer salida, se compromete y transmite lo retenido. También puede avanzar incomplete sin razón, adapter_eof, missing_terminal_event o upstream_stall_timeout antes de salida. `end_turn: false` o `incomplete_details.retryable` false conserva el destino. `pause_turn` Anthropic es pausa larga y sigue como `incomplete` con max_output_tokens, sin alternativa. Content_filter, razones semánticas explícitas, null explícito y límites tras salida son terminales. Si todos acaban así sin salida y sin exceso de contexto confirmado, se devuelve el último HTTP 200 incomplete con su uso, no 502. JSON nativo no streaming no se inspecciona. Los metadatos de tasa de Codex WebSocket no son salida. Tras salida o límite de buffer nunca se reproduce en otro destino.
 
 Un rechazo estructurado de esfuerzo puede bajar una posición publicada cada vez en el mismo destino mientras quede presupuesto. Incluye `{"code":"invalid-argument","error":"Invalid reasoning effort."}` y las formas reconocidas de unsupported_value. Si ninguna sirve, solo formas de compatibilidad reconocidas avanzan sin enfriarlo; conserva el 400 si no quedan envíos. No convierte none ni generaliza a errores inválidos arbitrarios. Rechazos de política, cancelación o salida ya comprometida nunca se reproducen. Si un destino enfriado fija la recuperación más próxima, mensaje y Retry-After muestran el mismo plazo, por ejemplo `(retry in ~2m)`; Messages usa la misma espera.
 

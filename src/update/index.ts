@@ -4,9 +4,9 @@ import { createSupervisionLatch, inspectDesktopSupervision } from "../service/de
 import { manualUpdateFailureGuidance } from "./update-failure-guidance.mjs";
 import { STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "./stop-contract.mjs";
 import { proxyIdentityAt } from "../server/proxy-liveness";
-import { probeProxyLiveness } from "./proxy-liveness-probe.mjs";
+import { probeProxyEndpoint, probeProxyLiveness } from "./proxy-liveness-probe.mjs";
 import { verifyOrchestratedInstall } from "./orchestrated-tree.mjs";
-import { decidePostStopUpdate } from "./stop-decision.mjs";
+import { decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance } from "./stop-decision.mjs";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -20,6 +20,8 @@ import { unprivilegedOwnershipMutationEnvironment } from "../service/ownership-m
 import { withUpdateOwnershipLease, readUpdateRuntimeTarget } from "./ownership-transaction";
 import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE } from "./service-home-policy.mjs";
 import { npmInvocation } from "./npm-invocation.mjs";
+import { probeInstallDirectoryWritable } from "./install-dir-access.mjs";
+import { detectWindowsPathShadowing } from "./windows-path-shadow.mjs";
 import { pnpmInvocation, pnpmInvocationForPath, resolvePnpmCommands } from "./pnpm-invocation.mjs";
 import { detectInstallOwnershipFromPath } from "./install-detection.mjs";
 import type {
@@ -76,7 +78,7 @@ export const PKG = "@bitkyc08/opencodex";
 const HERE = dirname(fileURLToPath(import.meta.url)); // .../opencodex/src/update
 
 export type Installer = DetectedInstall | "standalone";
-export const STANDALONE_UPDATE_HINT = "Update via OpenCodex Desktop (Check for Updates…), on a Windows Desktop installation from a terminal or remote session with 'ocx update --desktop', or reinstall the standalone binary from GitHub Releases.";
+export const STANDALONE_UPDATE_HINT = "Update via OpenCodex Desktop (Check for Updates…), on a Desktop installation (Windows, macOS, or the Linux Debian package) from a terminal or remote session with 'ocx update --desktop', or reinstall the standalone binary from GitHub Releases.";
 export type Channel = "latest" | "preview";
 export type InstallOwnership = PackageInstallOwnership | { installer: "standalone" };
 export type { MiseInstallOwner };
@@ -500,6 +502,10 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
   const current = currentVersion();
   const tag = updateTag(current);
   console.log(`opencodex v${current} (installed via ${installer}, tag ${tag})`);
+  if (process.platform === "win32") {
+    const shadow = detectWindowsPathShadowing({ env: process.env, currentPath: process.execPath });
+    if (shadow.shadowed && shadow.warning) console.warn(`⚠️  ${shadow.warning}`);
+  }
 
   if (installer === "mise") {
     const command = miseUpdateCommand(ownership);
@@ -515,7 +521,10 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
   }
 
   if (installer === "standalone") {
-    console.error(STANDALONE_UPDATE_HINT);
+    // A Debian package owns the desktop app's /usr/bin/ocx: name the package update, which needs root.
+    const deb = await import("./deb-ownership");
+    const debPackage = deb.debPackageOwning(process.execPath);
+    console.error(debPackage ? deb.debUpdateHint(debPackage) : STANDALONE_UPDATE_HINT);
     process.exitCode = 1;
     return;
   }
@@ -557,6 +566,15 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     if (!cachePreflight.ok) {
       console.error(`⚠️  ${npmCachePreflightFailureMessage(cachePreflight.reason)}. Aborting before stopping the proxy.`);
       process.exit(1);
+    }
+  }
+  if (installer === "npm" || installer === "bun") {
+    const installAccess = probeInstallDirectoryWritable(dirname(packageRoot()));
+    if (!installAccess.ok) {
+      console.error(`⚠️  ${installAccess.message}`);
+      session?.refuse("install-dir-not-writable");
+      process.exitCode = 1;
+      return;
     }
   }
 
@@ -774,6 +792,64 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     if (started) console.warn(unsupervisedRuntimeWarning(capturedListen.port));
     return started ? "started" : "failed";
   };
+  /**
+   * Restore the previous background service after a certified failed stop (#9273).
+   * Only one service repair runs, and success requires healthy/version-matched identity;
+   * failures are reported without starting a second or direct proxy.
+   */
+  const restoreCertifiedStoppedService = async (): Promise<{ ok: boolean; reason?: string; version?: string }> => {
+    try {
+      if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return { ok: false, reason: "runtime-authority-refused" };
+      const owner = await resolvedRuntimeOwnership();
+      if (!sameOwner(owner) || !planUpdateRuntimeHandling({ ...owner, serviceInstalled: true, supervision: observeSupervision() }).mayRestoreService) {
+        return { ok: false, reason: "runtime-ownership-changed" };
+      }
+      mutation.release();
+      if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return { ok: false, reason: "runtime-authority-refused" };
+      const currentOwner = await resolvedRuntimeOwnership();
+      if (!sameOwner(currentOwner) || !planUpdateRuntimeHandling({ ...currentOwner, serviceInstalled: true, supervision: observeSupervision() }).mayRestoreService) {
+        return { ok: false, reason: "runtime-ownership-changed" };
+      }
+      if (!postUpdateLauncherUsable || !existsSync(postUpdateLauncher)) return { ok: false, reason: "launcher-unavailable" };
+      if (!homePolicy.authorizeMutation("service")) return { ok: false, reason: "service-authority-refused" };
+      if (typeof current !== "string" || current === "?" || current === "unknown" || current === "0.0.0") {
+        return { ok: false, reason: "version-unverified" };
+      }
+      // Recheck the endpoint is still dead immediately before the only service mutation.
+      // Foreign and unreadable listeners are not absence: leave repair to manual recovery.
+      if (probeProxyEndpoint(capturedListen.port, capturedListen.hostname) !== "dead") return { ok: false, reason: "endpoint-reappeared" };
+      const { serviceReinstallArgs, isServiceViable, installedServiceListenPort } = await import("../service");
+      const prevBake = process.env.OCX_BAKE_PORT;
+      process.env.OCX_BAKE_PORT = String(capturedListen.port);
+      try {
+        const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
+          stdio: updateChildStdio(), windowsHide: true,
+          env: mutation.controlEnvironment({ ...process.env, OCX_BAKE_PORT: String(capturedListen.port) }),
+        });
+        if (service.status !== 0) return { ok: false, reason: "service-restore-failed" };
+        if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return { ok: false, reason: "runtime-authority-refused" };
+        if (!isServiceViable() || installedServiceListenPort() !== capturedListen.port) {
+          return { ok: false, reason: "service-unverified" };
+        }
+        const deadline = Date.now() + 30_000;
+        while (Date.now() < deadline) {
+          const identity = await proxyIdentityAt(capturedListen.port, { hostname: capturedListen.hostname });
+          if (identity) {
+            if (typeof identity.version !== "string" || identity.version !== current) return { ok: false, reason: "health-unverified" };
+            return { ok: true, version: identity.version };
+          }
+          await Bun.sleep(100);
+        }
+        return { ok: false, reason: "health-unverified" };
+      } finally {
+        if (prevBake === undefined) delete process.env.OCX_BAKE_PORT;
+        else process.env.OCX_BAKE_PORT = prevBake;
+      }
+    } catch {
+      return { ok: false, reason: "recovery-error" };
+    }
+  };
+
   const recoverStoppedRuntime = async (reason: string): Promise<void> => {
     try {
       const planRecovery = async () => {
@@ -876,34 +952,39 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     }
     stopAttempted = true;
     console.log("⏹  Stopping the running proxy before updating...");
-    const stopStdio = updateChildStdio();
+    const stopStdio = "pipe";
     if (!homePolicy.authorizeMutation("runtime")) return 1;
     if (serviceWasInstalled && !homePolicy.serviceAllowed) {
       console.warn("Service authority changed before proxy stop; check 'ocx service status' before retrying the update.");
       return 1;
     }
     if (!homePolicy.authorizeMutation(serviceWasInstalled ? "service" : "runtime")) return 1;
-    const stop = guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, selfLaunchArgv(["stop"]), {
-      env: mutation.controlEnvironment(),
+    const stop = guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, [...selfLaunchArgv(["stop"]), "--json"], {
+      // The pre-update marker the npm launcher also sets (#9270): on Windows the checked stop then
+      // lends its first Scheduler snapshot spare time and uses the update stop deadline by default.
+      env: process.platform === "win32" ? mutation.controlEnvironment({ ...process.env, OCX_WINDOWS_UPDATE_STOP: "1" }) : mutation.controlEnvironment(),
       stdio: stopStdio,
-      encoding: stopStdio === "pipe" ? "utf8" : undefined,
+      encoding: "utf8",
       windowsHide: true,
     });
-    if (stopStdio === "pipe") logSpawnOutput("", stop);
+    if (stopStdio === "pipe") logSpawnOutput("", { stderr: stop.stderr });
     // One decision, shared with the package launcher (#3008). The two lanes disagreeing about
     // the same situation is how this shipped fixed on one side only. Absent PID and runtime
     // files are weak evidence - a crashed-but-listening proxy leaves none - so the captured
     // endpoint is asked, and `null` from proxyIdentityAt covers refusal AND timeout alike.
     const identity = await proxyIdentityAt(capturedListen.port, { hostname: capturedListen.hostname });
+    let postStopLiveness = identity ? "live" : probeProxyLiveness(capturedListen.port, capturedListen.hostname);
+    // Re-checked AFTER the stop: a quarantined receipt lets the stop itself succeed
+    // (there is nothing left to stop), so a pre-stop check alone let the retry install
+    // over a teardown that never ran.
+    const teardownOutstanding = pendingTeardownOutstanding();
     const decision = decidePostStopUpdate({
       status: stop.status,
       hasRuntimeState: !!(readPid() || readRuntimePort()),
-      // Re-checked AFTER the stop: a quarantined receipt lets the stop itself succeed
-      // (there is nothing left to stop), so a pre-stop check alone let the retry install
-      // over a teardown that never ran.
-      teardownOutstanding: pendingTeardownOutstanding(),
-      liveness: identity ? "live" : probeProxyLiveness(capturedListen.port, capturedListen.hostname),
+      teardownOutstanding,
+      liveness: postStopLiveness,
     });
+    const settlement = readStopSettlement(stop.stdout, stop.status);
     const historyOnlyStop = decision.reason === "history-only";
     if (!decision.proceed) {
       if (trayWasRunning) {
@@ -912,6 +993,16 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
           if (homePolicy.authorizeMutation("own-tray")) guardedStartWindowsTray(homePolicy.authorizeMutation);
         } catch { /* preserve the proxy stop failure */ }
       }
+      if (canRecoverServiceAfterStop(decision, postStopLiveness, settlement, serviceWasInstalled, teardownOutstanding)) {
+        const restored = await restoreCertifiedStoppedService();
+        if (restored.ok) {
+          console.warn(`⚠️  Update stopped before replacing the package, but the previous background service was restored and is healthy on ${capturedListen.hostname}:${capturedListen.port} (version ${restored.version}).`);
+          return 1;
+        }
+        console.error(`⚠️  The previous background service could not be restored and verified (${restored.reason}).`);
+        const freshIdentity = await proxyIdentityAt(capturedListen.port, { hostname: capturedListen.hostname });
+        postStopLiveness = freshIdentity ? "live" : probeProxyLiveness(capturedListen.port, capturedListen.hostname);
+      }
       if (decision.reason === "teardown-outstanding") {
         console.error("⚠️  A shared teardown from an earlier stop is still outstanding and needs manual review; aborting the update.");
         console.error("    Confirm no proxy is running, run 'ocx restore', then remove the pending-teardown file in your opencodex home.");
@@ -919,6 +1010,10 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
         console.error(decision.reason === "proxy-unknown"
           ? `⚠️  Could not confirm the proxy on ${capturedListen.hostname}:${capturedListen.port} is stopped; aborting the update. Run 'ocx stop' and retry.`
           : "⚠️  Could not stop the running proxy; aborting the update. Run 'ocx stop' and retry.");
+      }
+      // #9273: same guidance as the npm launcher, from the same module.
+      if (stopFailedWithProxyDown(decision, postStopLiveness)) {
+        console.error(`    ${stoppedProxyGuidance({ hostname: capturedListen.hostname, port: capturedListen.port, serviceInstalled: serviceWasInstalled })}`);
       }
       return 1;
     }
@@ -1120,7 +1215,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
       if (isCodexShimInstalled?.()) {
         if (!homePolicy.authorizeMutation("shim")) { restoreOwnStoppedTray(); return 1; }
         const shim = guardedSpawnSync(homePolicy.authorizeMutation, "shim", process.execPath, [postUpdateLauncher, "codex-shim", "install"], {
-          stdio: "inherit",
+          stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
           windowsHide: true,
           env: mutation.unprivilegedEnvironment(),
         });
@@ -1132,7 +1227,11 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     if (trayWasInstalled) {
       const trayArgs = planWindowsTrayUpdate({ installed: trayWasInstalled, running: trayWasRunning }).installArgs;
       if (!homePolicy.authorizeMutation("tray")) { restoreOwnStoppedTray(); return 1; }
-      const tray = guardedSpawnSync(homePolicy.authorizeMutation, "tray", process.execPath, [postUpdateLauncher, ...trayArgs], { stdio: "inherit", windowsHide: true, env: mutation.unprivilegedEnvironment() });
+      const tray = guardedSpawnSync(homePolicy.authorizeMutation, "tray", process.execPath, [postUpdateLauncher, ...trayArgs], {
+        stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
+        windowsHide: true,
+        env: mutation.unprivilegedEnvironment(),
+      });
       if (tray.status === 0) {
         console.log("🔧 Refreshed Windows tray startup paths.");
       } else {
@@ -1207,12 +1306,14 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
           return homePolicy.authorizeMutation("publish") ? undefined : 1;
         }
         const svcStdio = updateChildStdio();
+        const svcBaseEnv = mutation.controlEnvironment();
+        const svcEnv = svcBaseEnv;
         if (!homePolicy.authorizeMutation("runtime")) return 1;
         if (!homePolicy.serviceAllowed) return [true, "vetoed"].includes(await startProxyDirectly()) && homePolicy.authorizeMutation("publish") ? undefined : 1;
         if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(await startProxyDirectly()) && homePolicy.authorizeMutation("publish") ? undefined : 1;
         const svc = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
-          env: mutation.controlEnvironment(),
-          stdio: svcStdio,
+          env: svcEnv,
+          stdio: svcStdio === "pipe" ? ["ignore", "pipe", "pipe"] : ["ignore", "inherit", "inherit"],
           encoding: svcStdio === "pipe" ? "utf8" : undefined,
           windowsHide: true,
         });
@@ -1228,6 +1329,9 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
           } catch {
             serviceViable = false;
           }
+        }
+        if (!serviceRefreshed && process.platform === "win32" && (process.env.OCX_UPDATE_NO_UAC === "1" || process.env.CI || process.env.SSH_CONNECTION !== undefined || process.env.SSH_CLIENT !== undefined || process.env.SSH_TTY !== undefined)) {
+          console.warn("⚠️  Service refresh failed without UAC. Run 'ocx service repair' from an elevated terminal (Run as administrator).");
         }
         if (!serviceRefreshed || !serviceViable) {
           // #7043: the manager first. Only a proxy it owns counts as recovered; everything

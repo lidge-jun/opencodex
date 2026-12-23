@@ -1,0 +1,172 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { createAnthropicAdapter } from "../../../src/adapters/anthropic";
+import { providerConfigSchema } from "../../../src/config/schema/leaf-validators";
+import type { OcxParsedRequest, OcxProviderConfig } from "../../../src/types";
+import {
+  normalizeAnthropicImages,
+  resetNormalizeStateForTests,
+  STABLE_IMAGE_DEMOTION_RATIO,
+  type EncodeFn,
+} from "../../../src/adapters/anthropic-image-normalize";
+import {
+  enforceAnthropicImageLimits,
+  MAX_IMAGES_PER_REQUEST,
+  STABLE_IMAGE_EVICTION_BLOCK,
+  TOTAL_IMAGE_BASE64_BUDGET,
+} from "../../../src/adapters/anthropic-image-guard";
+
+// #7307: Anthropic caches a request prefix byte for byte. These tests append one image
+// at a time to an image history at a limit and record which historical blocks change.
+
+type Block = { type: string; text?: string; source?: { data?: string } };
+
+function u32be(n: number): number[] { return [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff]; }
+
+/** Header-only PNG with sniffable dimensions; `seed` makes each image a distinct identity. */
+function fakePng(width: number, height: number, seed: number, bytes = 64): string {
+  const header = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...u32be(13), 0x49, 0x48, 0x44, 0x52,
+    ...u32be(width), ...u32be(height), 8, 6, 0, 0, 0];
+  const buf = Buffer.alloc(Math.max(header.length + 4, bytes));
+  Buffer.from(Uint8Array.from(header)).copy(buf);
+  buf.writeUInt32BE(seed, header.length);
+  return buf.toString("base64");
+}
+
+function messagesOf(images: string[]): unknown[] {
+  return images.map(data => ({ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data } }] }));
+}
+
+function blocksOf(messages: unknown[]): Block[] {
+  return messages.map(message => (message as { content: Block[] }).content[0]);
+}
+
+/** Indices of blocks present in both renders whose bytes differ. */
+function changedHistory(before: Block[], after: Block[]): number[] {
+  return before.flatMap((block, index) => JSON.stringify(block) === JSON.stringify(after[index]) ? [] : [index]);
+}
+
+function liveImages(blocks: Block[]): number {
+  return blocks.filter(block => block.type === "image").length;
+}
+
+describe("image count cap and prompt-cache prefix (#7307)", () => {
+  const images = Array.from({ length: 141 }, (_, i) => fakePng(100, 100, i));
+  const render = (count: number, stableHistory?: boolean) => {
+    const messages = messagesOf(images.slice(0, count));
+    enforceAnthropicImageLimits(messages, stableHistory === undefined ? undefined : { stableHistory });
+    return blocksOf(messages);
+  };
+
+  test("default: every append past the cap turns the next-oldest image into text", () => {
+    for (let count = 101; count < 141; count++) {
+      const before = render(count);
+      const after = render(count + 1);
+      expect(changedHistory(before, after)).toEqual([count - MAX_IMAGES_PER_REQUEST]);
+      expect(liveImages(after)).toBe(MAX_IMAGES_PER_REQUEST);
+    }
+  });
+
+  test("stableHistory: history changes only when the drop count crosses a block boundary", () => {
+    const changedAt: number[] = [];
+    for (let count = 100; count < 141; count++) {
+      const before = render(count, true);
+      const after = render(count + 1, true);
+      if (changedHistory(before, after).length > 0) changedAt.push(count + 1);
+      expect(liveImages(after)).toBeLessThanOrEqual(MAX_IMAGES_PER_REQUEST);
+      expect(liveImages(after)).toBeGreaterThan(MAX_IMAGES_PER_REQUEST - STABLE_IMAGE_EVICTION_BLOCK);
+    }
+    // 101 drops the first block, 121 the second; no other append rewrites history.
+    expect(changedAt).toEqual([101, 101 + STABLE_IMAGE_EVICTION_BLOCK, 101 + 2 * STABLE_IMAGE_EVICTION_BLOCK]);
+  });
+
+  test("stableHistory off is identical to the default", () => {
+    for (const count of [99, 100, 101, 117, 140]) expect(render(count, false)).toEqual(render(count));
+  });
+});
+
+describe("aggregate byte budget and prompt-cache prefix (#7307)", () => {
+  beforeEach(() => resetNormalizeStateForTests());
+
+  // Every encode returns exactly the tier's hard cap (terminal: 100KiB), as in the
+  // aggregate demotion tests in anthropic-image-normalize.test.ts.
+  const capFitting: EncodeFn = (_input, spec) => {
+    const size = Number.isFinite(spec.hardCap) ? spec.hardCap : 100 * 1024;
+    const edge = Math.min(spec.maxEdge, 500);
+    return Promise.resolve({ data: fakePng(edge, edge, spec.maxEdge, (size / 4) * 3), mediaType: "image/jpeg" });
+  };
+  // Distinct sources larger than every tier edge, so each image is encoded and keeps its
+  // own remembered position.
+  const sources = Array.from({ length: 60 }, (_, i) => fakePng(3000, 2000, 10_000 + i));
+
+  async function appendRun(stableHistory: boolean) {
+    const changedAt: number[] = [];
+    const totals: number[] = [];
+    let previous: Block[] | undefined;
+    for (let count = 24; count <= 60; count++) {
+      const messages = messagesOf(sources.slice(0, count));
+      await normalizeAnthropicImages(messages, { encode: capFitting, stableHistory });
+      enforceAnthropicImageLimits(messages, { stableHistory });
+      const blocks = blocksOf(messages);
+      totals.push(blocks.reduce((sum, block) => sum + (block.source?.data?.length ?? 0), 0));
+      expect(blocks.every(block => block.type === "image")).toBe(true);
+      if (previous && changedHistory(previous, blocks).length > 0) changedAt.push(count);
+      previous = blocks;
+    }
+    return { changedAt, totals };
+  }
+
+  test("default: under byte pressure every append re-encodes an older image", async () => {
+    const { changedAt, totals } = await appendRun(false);
+    expect(totals.every(total => total <= TOTAL_IMAGE_BASE64_BUDGET)).toBe(true);
+    expect(changedAt).toEqual(Array.from({ length: 36 }, (_, i) => 25 + i));
+  });
+
+  test("stableHistory: demoting to the lower target leaves room for later appends", async () => {
+    const { changedAt, totals } = await appendRun(true);
+    expect(totals.every(total => total <= TOTAL_IMAGE_BASE64_BUDGET)).toBe(true);
+    // Each new image enters at the top tier (2MiB here), so the 20% headroom absorbs two
+    // appends; history is rewritten only on the append that crosses the budget again.
+    expect(changedAt).toEqual(Array.from({ length: 12 }, (_, i) => 25 + 3 * i));
+    for (const count of changedAt) {
+      expect(totals[count - 24]).toBeLessThanOrEqual(Math.floor(TOTAL_IMAGE_BASE64_BUDGET * STABLE_IMAGE_DEMOTION_RATIO));
+    }
+  });
+});
+
+describe("anthropicStableImageHistory provider opt-in (#7307)", () => {
+  beforeEach(() => resetNormalizeStateForTests());
+
+  const ONE_PX_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const base = { adapter: "anthropic", baseUrl: "https://api.anthropic.com", apiKey: "sk-test-not-real" };
+
+  async function wireBlocks(provider: OcxProviderConfig, count: number): Promise<Block[]> {
+    const parsed = {
+      modelId: "claude-fable-5",
+      stream: false,
+      options: {},
+      context: { messages: [{
+        role: "user",
+        content: Array.from({ length: count }, () => ({ type: "image", imageUrl: "data:image/png;base64," + ONE_PX_PNG, detail: "high" })),
+        timestamp: 0,
+      }] },
+    } as unknown as OcxParsedRequest;
+    const built = await createAnthropicAdapter(provider).buildRequest(parsed, { headers: new Headers() });
+    const body = JSON.parse(built.body as string) as { messages: Array<{ content: Block[] }> };
+    return body.messages[0].content;
+  }
+
+  test("the adapter applies the opt-in and leaves the default unchanged", async () => {
+    const plain = base as OcxProviderConfig;
+    expect(changedHistory(await wireBlocks(plain, 101), await wireBlocks(plain, 102))).toEqual([1]);
+    const stable = { ...base, anthropicStableImageHistory: true } as OcxProviderConfig;
+    const before = await wireBlocks(stable, 101);
+    expect(changedHistory(before, await wireBlocks(stable, 102))).toEqual([]);
+    expect(liveImages(before)).toBe(101 - STABLE_IMAGE_EVICTION_BLOCK);
+  });
+
+  test("config accepts a boolean and rejects other values", () => {
+    expect(providerConfigSchema.safeParse({ ...base, anthropicStableImageHistory: true }).success).toBe(true);
+    expect(providerConfigSchema.safeParse({ ...base, anthropicStableImageHistory: false }).success).toBe(true);
+    expect(providerConfigSchema.safeParse({ ...base, anthropicStableImageHistory: "true" }).success).toBe(false);
+  });
+});

@@ -1,4 +1,5 @@
 import { projectLocalModelRefusalLog, recordUpstreamProviderErrorDetail } from "../request-log-failure-detail";
+import { createPacedDispatchGuard, createPacingDispatchObserver } from "./jev-quota-pacing-apply";
 import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-selection";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { createAnthropicImageRecovery, recoverAdapterImageContext, retainAdapterFailureResponse } from "./image-context-recovery";
@@ -19,7 +20,7 @@ import { anthropicRefusalCredentialChanged, rotateAnthropicAccountOnResponseForI
 import { authorizeResendForRecovery } from "../../lib/request-resend-gate";
 import { ambiguousResendAllowanceFor, selfContainedResponsesBody } from "./reset-replay";
 import { transientSendCapFor, type ResponsesSendBudget } from "./request-send-budget";
-import { sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
+import { observeResponsesRecoveryResponse, projectResponsesUpstreamRefusal, sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
 import { isLocalUpstream } from "../../lib/local-upstream";
 import { providerConnectTimeoutMs, providerStallTimeoutSec, resolveConnectTimeoutMs, resolveStallTimeoutMs } from "../../stall-timeout";
 import { responsesTimeoutProvider, type ResponsesRequestContext, type ResponsesAdmissionState } from "./core-options";
@@ -31,12 +32,8 @@ import type { AdapterRequest } from "../../adapters/base";
 import type { AdapterEvent } from "../../types";
 import { bridgeToResponsesSSE, buildResponseJSON, formatErrorResponse, formatUpstreamFailureResponse } from "../../bridge";
 import { trackStreamLifetime } from "../lifecycle";
-import {
-  recordAdapterReasoning,
-  recordAdapterTier,
-  sealRequestAttemptIdentity,
-  recordAttemptCredentialSource,
-} from "../request-log";
+import { recordAdapterReasoning, recordAdapterTier, sealRequestAttemptIdentity, recordAttemptCredentialSource } from "../request-log";
+import { recordSessionInspectorAdapterRequest } from "../../session-inspector/request-log-hook";
 import { credentialRecoveryStatus } from "../request-log-attempt-recovery";
 import { anthropicPoolCooldownResponse, clientCancelledResponse, readDisplaySafeErrorText } from "./core-errors";
 import { isTranslatorBudgetExceededError } from "../../lib/translator-budget";
@@ -51,15 +48,17 @@ import {
   resetReplayPolicyFor,
   rateLimitRetryPolicyFor,
   hasKeyPoolFailover,
+  QueuedMistralKeysExhaustedError,
   rotateProviderTransportOn401,
   rateLimitRetryDelayMs,
-  readQuotaResetAt,
-  rotateProviderTransportOn429,
+  rotateProviderTransportOn429, rotateProviderTransportOnConcurrentLimit, rotateProviderTransportOnMistralKeyScope,
 } from "../../providers/key-failover";
+import { applyMistralKeyScopeComboFailure, mistralKeyScopeRefusalResponse } from "../../providers/mistral-key-scope-refusal";
 import {
   fetchWithTransientRetry,
   fetchWithResetRetry,
-  isNonReplayableResponse, isSameTargetRetryHold,
+  carryReplayRefusal, isAutomaticReplayBlocked, isNonReplayableResponse, isReplayRefusalCode, isReplayRefusalResponse,
+  isSameTargetRetryHold, isTerminalResetReplacement,
   applyUpstreamRecoveryInit,
   SendBudgetExhaustedError, errorDestinationLabel,
   UpstreamRetryEvidenceError,
@@ -72,17 +71,18 @@ import type { OpaqueBlobRecoveryGuard } from "./core-opaque-recovery";
 import type { AttemptRecoveryKind } from "../../usage/log";
 import type { OAuthAccessSnapshot } from "../../oauth";
 import { publicOAuthErrorPresentation, OAuthAccountPausedError, OAuthLoginRequiredError, OAuthTokenRefreshBusyError, publicOAuthAuthenticationErrorMessage } from "../../oauth";
-import { getAccountSet, markAccountNeedsReauthIfGeneration } from "../../oauth/store";
+import { getAccountSet } from "../../oauth/store";
 import { tryKiroAlternateAfterTerminalRefresh } from "../../oauth/kiro-terminal-failover";
 import { classifyKiroRefusal } from "../../adapters/kiro-refusal";
 import { normalizeFinalKiroHttpError } from "../../adapters/kiro-retry";
 import { noteKiroMonthlyRefusal } from "../../providers/kiro-usage";
 import { persistKiroAccountState } from "../../providers/kiro-account-state-disk";
-import { isXaiGrokOAuth, isXaiLegacyPrivacyError, xaiPrivacyModeRefusal } from "../../providers/xai-privacy-mode";
+import { isXaiGrokOAuth } from "../../providers/xai-privacy-mode";
 import { isXaiResponsesDestination, resolveProviderTransport } from "../../providers/xai-transport";
 import { resolveCopilotApiBaseUrl } from "../../oauth/github-copilot";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
-import { bindRouteReasoningReplayScope } from "./core-replay";
+import { bindRouteReasoningReplayScope, COMPACT_CONTEXT_UNAVAILABLE_MESSAGE } from "./core-replay";
+import { compactReplayInputSnapshot, routedCompactLacksReadableHistory } from "./compact-readable-guard";
 import {
   AnthropicAccountCooldownError,
   anthropicRoutingFor,
@@ -99,6 +99,7 @@ import {
 } from "../../oauth/generic-account-failover";
 import {
   attemptOpaqueBlobRecovery,
+  rememberVetoedReasoningCiphertextRejection,
   consoleGoUploadRejectionBody,
   CONSOLE_GO_UPLOAD_RETRY_DELAY_MS,
   refusedReasoningEffortDowngrade,
@@ -107,21 +108,21 @@ import {
 import { createAnthropicThinkingRecovery } from "./anthropic-thinking-recovery";
 import { shouldAttemptImageTierRetry } from "../image-retry";
 import { isTransientConsoleGoUploadRejection } from "../../providers/opencode-zen-rate-limit";
-import { formatAdapterUpstreamFailure } from "./adapter-failure-message";
-import { consumeComboFailure } from "./core-combo-failure";
-import { streamingContextOverflowResponse, jsonContextOverflowResponse, lateAttributionLimitResponse } from "./context-overflow";
+import { formatAdapterUpstreamFailure, openRouterFreeEndpointUnavailable } from "./adapter-failure-message";
+import { consumeComboFailure, exhaustedAnthropicPoolLimit, readQuotaRefusal, recordGenericAccountRefusal } from "./core-combo-failure";
+import { streamingContextOverflowResponse, jsonContextOverflowResponse, jsonProviderContextOverflowResponse, lateAttributionLimitResponse, providerContextOverflowExit } from "./context-overflow";
 import { OllamaLateAttributionBudgetError } from "../../adapters/ollama-native";
 import { isFixedCodexAccount } from "./core-codex-account";
 import { recordSubagentQuotaFailureForThreadSpawn } from "../../codex/subagent-model-fallback";
 import { CYBER_POLICY_ERROR_CODE } from "../../lib/errors";
 import { resolveClientRetryAfter } from "../../lib/retry-after";
 import { cancelBodyOnAbort } from "../../lib/abort";
-import { createCodexAuthDispatchGuard, releaseCodexAuthContextProbeLease, unwrapUpstreamRetryEvidenceError } from "../../codex/auth-context";
+import { releaseCodexAuthContextProbeLease, unwrapUpstreamRetryEvidenceError } from "../../codex/auth-context";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { mapCodexAuthContextErrorToResponse } from "./codex-auth-error";
 import { chargeWorkflowSends } from "../../lib/workflow-budget";
 import { hasWorkflowSendObserver } from "../../lib/request-execution-budget";
-import { captureAntigravityQuarantineTrust, classifyAntigravityQuarantine, isAntigravityAccessDeniedRefusal, isAntigravityValidationRefusal } from "./antigravity-validation-refusal";
+import { captureAntigravityQuarantineTrust, quarantineAntigravityRefusal, isAntigravityAccessDeniedRefusal, isAntigravityValidationRefusal } from "./antigravity-validation-refusal";
 import { createAntigravityModelDenialRecovery, recoverAntigravityAccount } from "./antigravity-model-denial-recovery";
 import { isAntigravityFaultRotatable } from "./antigravity-fault-rotation";
 import { adapterSendBudgetRefusal } from "../workflow-refusal";
@@ -152,7 +153,7 @@ export async function prepareAdapterExchange(
     | "sameTargetParsed"
     | "sameTargetToken"
     | "transportToken"
-    | "oauthDispatch"
+    | "oauthDispatch" | "triedKeyPoolKeys"
     | "recoverAutoPausedSelection"
     | "imageTierBias"
     | "oauth401ReplayAttempted"
@@ -346,6 +347,7 @@ export async function prepareAdapterExchange(
       abortSignal: upstream.signal,
     });
     refreshRequestToolAliases(initialRequest);
+    recordSessionInspectorAdapterRequest(logCtx, parsed, initialRequest, route.providerName, transportState.activeAdapter.name);
     if (!handoffReplay && !transportState.activeAdapter.fetchResponse) {
       recordAdapterReasoning(logCtx, initialRequest); recordAdapterTier(logCtx, initialRequest);
     }
@@ -375,10 +377,12 @@ export async function prepareAdapterExchange(
     const msg = err instanceof Error ? err.message : String(err);
     return formatErrorResponse(400, "invalid_request_error", redactSecretString(msg));
   }
-  // The catch path above always returns, so the request is definitely assigned here.
-  // Capture it in a const so the fetch callbacks read a narrowed, immutable value
-  // (TypeScript drops narrowing for a `let` captured by a nested function).
+  // Keep the narrowed request immutable across fetch callbacks.
   const builtInitialRequest = initialRequest;
+  const observeDispatch = (request: AdapterRequest) => createPacingDispatchObserver(config, route, admissionState, parsed, () => request);
+  const dispatchGuard = () => isCanonicalOpenAiForwardProvider(route.provider)
+    ? createPacedDispatchGuard(parsed, undefined, admissionState.authCtx, options.codexAuthPolicy ?? config,
+      route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined;
   type CredentialReplay = ReturnType<typeof transportState.createCredentialReplayAttempt>;
   transportState.sameTargetRequest = builtInitialRequest;
   transportState.sameTargetParsed = parsed;
@@ -433,11 +437,11 @@ export async function prepareAdapterExchange(
             pacingSlotAcquired: true,
             pacingSlot,
             dispatchOverride: oauthDispatch(builtInitialRequest, parsed, "adapter", true),
+            onWireSend: observeDispatch(builtInitialRequest),
             onPhysicalDispatch: publish,
             providerName: route.providerName,
             modelId: route.modelId,
-            beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-              ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+            beforeDispatch: dispatchGuard(),
           }),
         }));
       } finally { producer?.close(); }
@@ -511,6 +515,7 @@ export async function prepareAdapterExchange(
               dispatchOverride: oauthDispatch(builtInitialRequest, parsed, "adapter", Boolean(handoffReplay)),
               providerName: route.providerName,
               modelId: route.modelId,
+              onWireSend: observeDispatch(builtInitialRequest),
               onPhysicalDispatch: () => {
                 if (deferredInitial) {
                   if (!deferredInitial.beforeDispatch()) throw new SendBudgetExhaustedError(errorDestinationLabel(builtInitialRequest.url));
@@ -527,8 +532,7 @@ export async function prepareAdapterExchange(
                 }
                 handoffReplay?.(builtInitialRequest, transportState.activeAdapter.name, recovery);
               },
-              beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+              beforeDispatch: dispatchGuard(),
             }));
         },
         {
@@ -642,6 +646,7 @@ export async function prepareAdapterExchange(
       onDispatch?: () => void,
       preserveFailureResponse?: Response,
       staged?: CredentialReplay,
+      queuedScopeRefusal?: Response,
     ): Promise<Response | { failed: Response }> => {
       const replay = staged ?? (!logCtx.activeAttempt?.sendCount || credentialRecoveryStatus(recovery) === undefined ? undefined
         : transportState.createCredentialReplayAttempt(upstreamResponse.status, recovery));
@@ -725,7 +730,7 @@ export async function prepareAdapterExchange(
             };
             const producer = adapterDispatchBudget?.beginSpendProducer?.();
             try {
-            return await withProviderRequestSlot(route.providerName, route.provider, route.modelId, upstream.signal, pacingSlot => {
+            const response = await withProviderRequestSlot(route.providerName, route.provider, route.modelId, upstream.signal, pacingSlot => {
               return transportState.activeAdapter.fetchResponse!(retryRequest, {
                 kiroPreferAccountFailover: route.providerName === "kiro" && isGenericOAuthFailoverEnabled(config, "kiro"),
                 abortSignal: upstream.signal,
@@ -744,14 +749,15 @@ export async function prepareAdapterExchange(
                   pacingSlotAcquired: true,
                   pacingSlot,
                   dispatchOverride: oauthDispatch(retryRequest, parsed, "adapter", true),
+                  onWireSend: observeDispatch(retryRequest),
                   onPhysicalDispatch: publish,
                   providerName: route.providerName,
                   modelId: route.modelId,
-                  beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                    ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                  beforeDispatch: dispatchGuard(),
                 }),
               });
             });
+            return await observeResponsesRecoveryResponse(response, upstream.signal);
             } finally { producer?.close(); }
           }
           // An opted-in 5xx ladder spends only the remainder of this request's budget.
@@ -777,7 +783,7 @@ export async function prepareAdapterExchange(
             : undefined;
           let refetchPermitUsed = false;
           const refetchReporter = refetchAllowance ? transientSendReporter(refetchAllowance.permit) : undefined;
-          const deferredRefetch = refetchReporter && (shouldDeferGenericSend(retryRequest) || options.comboAttempt) ? deferPhysicalSendReporter(refetchReporter) : undefined;
+          const deferredRefetch = refetchReporter && (queuedScopeRefusal || shouldDeferGenericSend(retryRequest) || options.comboAttempt) ? deferPhysicalSendReporter(refetchReporter) : undefined;
           const pendingKeyMetadata = !replay && deferredRefetch && transportState.attemptSendDeferred();
           try {
             const response = await refetchWithPolicy(
@@ -801,16 +807,17 @@ export async function prepareAdapterExchange(
                   }, recoveryKind), upstream.signal, sendConnectMs(), parsed.stream,
                   providerFetch(route.provider, options.codexWsRuntimeIdentity, {
                     dispatchOverride: oauthDispatch(retryRequest, parsed, "adapter", Boolean(replay)),
+                    onWireSend: observeDispatch(retryRequest),
                     onPhysicalDispatch: () => {
                       if (replay) upstream.signal.throwIfAborted();
                       if (deferredRefetch && !deferredRefetch.beforeDispatch()) throw new SendBudgetExhaustedError(errorDestinationLabel(retryRequest.url));
+                      if (queuedScopeRefusal) replacementAdmitted = true;
                       if (deferredRefetch || replay) confirmDispatch();
                       replay?.(retryRequest, transportState.activeAdapter.name, recoveryKind);
                     },
                     providerName: route.providerName,
                     modelId: route.modelId,
-                    beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                      ? createCodexAuthDispatchGuard(admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                    beforeDispatch: dispatchGuard(),
                   }));
               },
               {
@@ -829,7 +836,7 @@ export async function prepareAdapterExchange(
             if (parsed._anthropicImageOwner && sendBudgetState.adapterSendBudget?.spendEnforced) {
               bindAdapterResponseSpend(response, refetchReporter?.recordUsage);
             }
-            return response;
+            return await observeResponsesRecoveryResponse(response, upstream.signal);
           } finally {
             // Refund only a reservation whose send never reached its admission boundary.
             // A used or externally settled permit ignores this.
@@ -847,6 +854,8 @@ export async function prepareAdapterExchange(
           return { failed: storageRefusal };
         }
         const scopeRefusal = unwrapUpstreamRetryEvidenceError(err);
+        if (queuedScopeRefusal && !replacementAdmitted && scopeRefusal instanceof QueuedMistralKeysExhaustedError
+          && !options.abortSignal?.aborted && !upstream.signal.aborted && !req.signal.aborted) return { failed: queuedScopeRefusal };
         if (!options.abortSignal?.aborted && (scopeRefusal instanceof AdmissionModelDeniedError || scopeRefusal instanceof HostedAdvisorSpendRefusal)) {
           cleanupUpstreamAbort();
           upstream.abort();
@@ -927,16 +936,70 @@ export async function prepareAdapterExchange(
         },
       });
     };
+    const retryPoolKey = async (rotated: typeof route.provider, recovery: "key-401" | "key-429") => {
+      if (billingRecoveryActive && (options.abortSignal?.aborted || upstream.signal.aborted)) {
+        cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse();
+      }
+      const billingHop = (billingPoolRequest || billingRecoveryActive)
+        ? reserveCredentialHop("auth-recovery", `${route.providerName}|${route.modelId}|${recovery}`,
+          transportState.activeAdapter.fetchResponse === undefined)
+        : undefined;
+      if (billingHop && !billingHop.allowed) return "stop";
+      const refusedProvider = route.provider, refusedAdapter = transportState.activeAdapter;
+      // Drain the failed body before acquiring another pacing lease. Only billing
+      // recovery preserves general admission failures. Scope recovery requires exhaustion.
+      const scope = rotated._apiKeyAttempt?.requestLocal;
+      const failedResponse = billingPoolRequest || billingRecoveryActive || scope ? await retainFailureResponse() : undefined;
+      try {
+        if (!failedResponse) try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
+        route.provider = rotated;
+        const selectionFailure = await resolveRotatedCopilotSelection();
+        if (selectionFailure) return selectionFailure;
+        invalidateSameTargetRequest();
+        transportState.activeAdapter = resolveSelectionAdapter(
+          resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, inboundWire, route.staticPolicy),
+          config.cacheRetention,
+        );
+        const compactGuard = requestContext.options.compactionRecoveryKind === "compaction-v1" && parsed._compactionRequest === true;
+        const compactBefore = compactGuard ? compactReplayInputSnapshot(parsed) : undefined;
+        bindRouteReasoningReplayScope({
+          parsed, providerName: route.providerName, provider: route.provider, adapterName: transportState.activeAdapter.name,
+        });
+        // The rebind can strip refused reasoning for the new key; the rebuilt body must still be readable.
+        if (compactGuard && routedCompactLacksReadableHistory({
+          parsed, provider: route.provider, adapterName: transportState.activeAdapter.name, beforeInput: compactBefore,
+        })) { cleanupUpstreamAbort(); upstream.abort(); return jsonProviderContextOverflowResponse(COMPACT_CONTEXT_UNAVAILABLE_MESSAGE); }
+        if (billingHop) sendBudgetState.pendingHopPermit = billingHop.permit;
+        const result = await rebuildAndRefetch(recovery,
+          billingHop ? () => { if (billingHop.permit?.use() === false) throw new SendBudgetExhaustedError(); } : undefined,
+          scope ? undefined : failedResponse, undefined, scope ? failedResponse : undefined);
+        if ("failed" in result) {
+          if (result.failed !== failedResponse) return result.failed;
+          if (!scope) return "stop";
+          route.provider = refusedProvider;
+          transportState.activeAdapter = refusedAdapter;
+          return "exhausted";
+        }
+        if (failedResponse) try { void failedResponse.body?.cancel().catch(() => {}); } catch { /* closed */ }
+        upstreamResponse = result;
+        return "sent";
+      } finally {
+        if (billingHop) { sendBudgetState.pendingHopPermit = undefined; billingHop.permit?.release(); }
+      }
+    };
    // Keep recovery kinds in sync with the native Responses `passthroughRecovery:` loop above.
+   const { triedKeyPoolKeys } = transportState;
    recovery: for (;;) {
-      const modelRotation = await antigravityDenial.recover(upstreamResponse,
+      await observeResponsesRecoveryResponse(upstreamResponse, upstream.signal);
+      await rejectAnthropicPerMessageEffort(parsed, upstreamResponse, upstream.signal);
+      const modelRotation = isAutomaticReplayBlocked(upstreamResponse) ? undefined : await antigravityDenial.recover(upstreamResponse,
         transportState.replayOAuthCredentialSnapshot ?? transportState.sentOAuthSnapshot, {
           config, model: route.modelId, enabled: antigravityPoolActivated && transportState.activeAdapter.name === "google",
           remaining: transportState.genericFailovers < transportState.genericFailoverLimit, signal: options.abortSignal,
           rotate: id => rotateAntigravityAuth(upstreamResponse, "oauth-account-403", id),
         });
       if (modelRotation) { upstreamResponse = modelRotation; continue recovery; }
-      if (wasAccountAutoPaused(upstreamResponse) && route.provider.authMode !== "forward") {
+      if (!isAutomaticReplayBlocked(upstreamResponse) && wasAccountAutoPaused(upstreamResponse) && route.provider.authMode !== "forward") {
         const recovered = await recoverAutoPausedAccount({ requestKey: transportState, reserve: reserveCredentialHop,
           remaining: transientSendCapFor(transientRetryPolicyFor(route.provider)?.attempts, sendBudgetState.targetSendsUsed),
           mapRefreshError: createAutoPauseRefreshErrorMapper(upstreamResponse, upstream, cleanupUpstreamAbort, copilotRefusalResponse, () => (options.abortSignal ?? req.signal).aborted, clientCancelledResponse),
@@ -946,14 +1009,28 @@ export async function prepareAdapterExchange(
         upstreamResponse = recovered; continue recovery;
       }
 
-      // Preserve the terminal verdict through adapter and combo error formatting.
-      // This also covers a reset reached by a 401/429/413 recovery refetch.
-      await rejectAnthropicPerMessageEffort(parsed, upstreamResponse, upstream.signal);
+      // A genuine 429 still informs the issuer's cooldown when recovery is vetoed.
+      if (upstreamResponse.status === 429 && isAutomaticReplayBlocked(upstreamResponse)
+        && !isReplayRefusalResponse(upstreamResponse) && transportState.genericFailoverAccountId) {
+        rotateGenericOAuthAccountOn429(config, route.providerName, transportState.genericFailoverAccountId,
+          upstreamResponse.headers.get("retry-after"), Date.now(), route.modelId, false);
+      }
+      if (upstreamResponse.status === 400 && isAutomaticReplayBlocked(upstreamResponse)) {
+        await rememberVetoedReasoningCiphertextRejection({
+          response: upstreamResponse, outboundBody: transportState.sameTargetRequest?.body, parsed, signal: upstream.signal,
+        });
+      }
       if (isNonReplayableResponse(upstreamResponse)) {
         try {
-          return await sanitizeNonReplayableUpstreamError(upstreamResponse, upstream.signal,
-            isXaiGrokOAuth(route.providerName, route.provider) ? logCtx : undefined);
+          return await sanitizeNonReplayableUpstreamError(upstreamResponse, upstream.signal, {
+            grokOAuthLogCtx: isXaiGrokOAuth(route.providerName, route.provider) ? logCtx : undefined });
         } finally { cleanupUpstreamAbort(); }
+      }
+      if (isAutomaticReplayBlocked(upstreamResponse)) {
+        try { await quarantineAntigravityRefusal(upstreamResponse, route.providerName, route.provider,
+          transportState.genericFailoverAccountId, transportState.sentOAuthSnapshot, antigravityQuarantineTrust, upstream.signal); }
+        catch { /* Preserve the veto even if the fenced quarantine write fails. */ }
+        break recovery;
       }
       bindAnthropicRejectionResponse(transportState.sameTargetRequest, upstreamResponse);
       if (await thinkingSignatureRecovery.prepareHttp(
@@ -1112,63 +1189,22 @@ export async function prepareAdapterExchange(
         if (rotated) { upstreamResponse = rotated; continue recovery; }
       }
 
-      // Static API-key pools can recover a credential-scoped 401 without abandoning the
-      // provider: one revoked or mistyped key says nothing about its siblings. OAuth providers
-      // refresh above and never enter here — `hasKeyPoolFailover` rejects oauth/forward modes.
-      // Runs after the OAuth replay so a refreshable token is never treated as a dead key.
+      // Static pools recover a credential-scoped 401 after OAuth replay. A request-local
+      // scope hop retains its exclusions across status changes and recovery iterations.
       while (upstreamResponse.status === 401 && hasKeyPoolFailover(route.provider)) {
+        if (route.provider._apiKeyAttempt?.requestLocal && route.provider.apiKey) triedKeyPoolKeys.add(route.provider.apiKey);
         const rotated = rotateProviderTransportOn401(config, route.providerName, route.provider, {
           now: Date.now(),
           attemptedKey: route.provider.apiKey,
+          excludedKeys: triedKeyPoolKeys,
           promptCacheKey: parsed.options.promptCacheKey,
         });
         if (!rotated) break;
-        if (billingRecoveryActive && (options.abortSignal?.aborted || upstream.signal.aborted)) {
-          cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse();
-        }
-        const billingHop = (billingPoolRequest || billingRecoveryActive)
-          ? reserveCredentialHop("auth-recovery", `${route.providerName}|${route.modelId}|key-401`,
-            transportState.activeAdapter.fetchResponse === undefined)
-          : undefined;
-        if (billingHop && !billingHop.allowed) break;
-        const failedResponse = billingPoolRequest || billingRecoveryActive ? await retainFailureResponse() : undefined;
-        try {
-          // Release the failed response's socket before retrying; unread bodies otherwise linger
-          // until runtime cleanup (one per rotated key).
-          if (!failedResponse) try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
-          route.provider = rotated;
-          const selectionFailure = await resolveRotatedCopilotSelection();
-          if (selectionFailure) return selectionFailure;
-          invalidateSameTargetRequest();
-          transportState.activeAdapter = resolveSelectionAdapter(
-            resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, inboundWire, route.staticPolicy),
-            config.cacheRetention,
-          );
-          bindRouteReasoningReplayScope({
-            parsed,
-            providerName: route.providerName,
-            provider: route.provider,
-            adapterName: transportState.activeAdapter.name,
-          });
-          if (billingHop) sendBudgetState.pendingHopPermit = billingHop.permit;
-          const result = await rebuildAndRefetch("key-401",
-            billingHop ? () => { if (billingHop.permit?.use() === false) throw new SendBudgetExhaustedError(); } : undefined, failedResponse);
-          if ("failed" in result) {
-            if (result.failed !== failedResponse) return result.failed;
-            break;
-          }
-          if (failedResponse) {
-            try { void failedResponse.body?.cancel().catch(() => {}); } catch { /* closed */ }
-          }
-          upstreamResponse = result;
-          // A recovery refetch can itself die on an ambiguous pre-header reset, and the refusal
-          // that answers it is a 429. Every arm below keys on 429, so letting it fall through
-          // hands the marked refusal to the next waiting arm and replays the send it exists to
-          // stop. Re-enter the loop guard instead, which returns it unchanged.
-          if (isNonReplayableResponse(upstreamResponse)) continue recovery;
-        } finally {
-          if (billingHop) { sendBudgetState.pendingHopPermit = undefined; billingHop.permit?.release(); }
-        }
+        const outcome = await retryPoolKey(rotated, "key-401");
+        if (outcome instanceof Response) return outcome;
+        if (outcome === "exhausted") break recovery;
+        if (outcome === "stop") break;
+        if (isAutomaticReplayBlocked(upstreamResponse)) continue recovery;
       }
 
       while ((upstreamResponse.status === 400 || upstreamResponse.status === 402) && hasKeyPoolFailover(route.provider)) {
@@ -1249,7 +1285,7 @@ export async function prepareAdapterExchange(
 
       // Honor retryOn429 on the same key before rotating it (#487).
       while (
-        upstreamResponse.status === 429 && !isSameTargetRetryHold(upstreamResponse)
+        upstreamResponse.status === 429 && !isAutomaticReplayBlocked(upstreamResponse) && !isSameTargetRetryHold(upstreamResponse)
         && rateLimitPolicy !== null && providerAffinityGenerationIsCurrent(config, route.providerName, route.provider)
         && rateLimitRetries < rateLimitPolicy.attempts
         && !sendBudgetExhausted()
@@ -1282,7 +1318,7 @@ export async function prepareAdapterExchange(
        upstreamResponse = result;
         // The refusal is a 429 too: without this the while condition is still true and the
         // next configured attempt replays it on the same target.
-        if (isNonReplayableResponse(upstreamResponse)
+        if (isAutomaticReplayBlocked(upstreamResponse)
           || (isAnthropicBillingKeyPool(route.provider)
             && [400, 402].includes(upstreamResponse.status))) continue recovery;
      }
@@ -1290,81 +1326,32 @@ export async function prepareAdapterExchange(
       // Multi-key 429 failover: rotate to the next pool key (cooldown-aware) and retry the
       // SAME request once per remaining key. OAuth/forward providers and single-key pools
       // return null immediately, so this stays a no-op for them (src/providers/key-failover.ts).
-      while (upstreamResponse.status === 429 && hasKeyPoolFailover(route.provider)) {
+      while ((upstreamResponse.status === 429 || (upstreamResponse.status === 403 && !wasAccountAutoPaused(upstreamResponse))) && !isAutomaticReplayBlocked(upstreamResponse) && hasKeyPoolFailover(route.provider)) {
         // A quota exhaustion is dated in the BODY, not in `Retry-After` — OpenRouter
         // sends no header for it (#4024). Read a bounded prefix before the socket is
         // released below; a failed or slow read just leaves the header path in charge.
         // Peeks a bounded prefix and hands back a Response still carrying the whole
         // body, so the cancel below still releases the socket.
-        let peeked: Awaited<ReturnType<typeof readQuotaResetAt>>;
-        try {
-          peeked = await readQuotaResetAt(upstreamResponse, { signal: options.abortSignal });
-        } catch {
-          cleanupUpstreamAbort();
-          upstream.abort();
-          return clientCancelledResponse();
-        }
-        if (options.abortSignal?.aborted) {
-          cleanupUpstreamAbort();
-          upstream.abort();
-          return clientCancelledResponse();
-        }
+        // The same prefix tells a spent quota or concurrency cap from a rate limit, for a quota-only Combo leaving the pool.
+        const peeked = await readQuotaRefusal(upstreamResponse, options.abortSignal).catch(() => undefined);
+        if (!peeked || options.abortSignal?.aborted) { cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse(); }
         upstreamResponse = peeked.response;
-        const quotaResetAt = peeked.at;
-        const rotated = rotateProviderTransportOn429(config, route.providerName, route.provider, {
-          retryAfter: upstreamResponse.headers.get("retry-after"),
-          now: Date.now(),
-          attemptedKey: route.provider.apiKey,
-          promptCacheKey: parsed.options.promptCacheKey,
-          quotaResetAt,
-        });
-        if (!rotated) break;
-        if (billingRecoveryActive && (options.abortSignal?.aborted || upstream.signal.aborted)) {
-          cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse();
-        }
-        const billingHop = (billingPoolRequest || billingRecoveryActive)
-          ? reserveCredentialHop("auth-recovery", `${route.providerName}|${route.modelId}|key-429`,
-            transportState.activeAdapter.fetchResponse === undefined)
-          : undefined;
-        if (billingHop && !billingHop.allowed) break;
-        const failedResponse = billingPoolRequest || billingRecoveryActive ? await retainFailureResponse() : undefined;
-        try {
-          // Release the failed response's socket before retrying; unread bodies otherwise linger
-          // until runtime cleanup (one per rotated key under a rate-limit storm).
-          if (!failedResponse) try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
-          route.provider = rotated;
-          const selectionFailure = await resolveRotatedCopilotSelection();
-          if (selectionFailure) return selectionFailure;
-          invalidateSameTargetRequest();
-          transportState.activeAdapter = resolveSelectionAdapter(
-            resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, inboundWire, route.staticPolicy),
-            config.cacheRetention,
-          );
-          bindRouteReasoningReplayScope({
-            parsed,
-            providerName: route.providerName,
-            provider: route.provider,
-            adapterName: transportState.activeAdapter.name,
+        if (route.provider.apiKey) triedKeyPoolKeys.add(route.provider.apiKey);
+        const keyOpts = { retryAfter: upstreamResponse.headers.get("retry-after"), now: Date.now(), attemptedKey: route.provider.apiKey, promptCacheKey: parsed.options.promptCacheKey, excludedKeys: triedKeyPoolKeys };
+        const rotated = upstreamResponse.status === 403
+          ? rotateProviderTransportOnConcurrentLimit(config, route.providerName, route.provider, 403, peeked.text, keyOpts)
+            ?? rotateProviderTransportOnMistralKeyScope(config, route.providerName, route.provider, 403, peeked.text, keyOpts)
+          : rotateProviderTransportOn429(config, route.providerName, route.provider, {
+            ...keyOpts, quotaResetAt: peeked.at, quotaExhausted: peeked.quotaExhausted, errorBody: peeked.text,
           });
-          if (billingHop) sendBudgetState.pendingHopPermit = billingHop.permit;
-          const result = await rebuildAndRefetch("key-429",
-            billingHop ? () => { if (billingHop.permit?.use() === false) throw new SendBudgetExhaustedError(); } : undefined, failedResponse);
-          if ("failed" in result) {
-            if (result.failed !== failedResponse) return result.failed;
-            break;
-          }
-          if (failedResponse) {
-            try { void failedResponse.body?.cancel().catch(() => {}); } catch { /* closed */ }
-          }
-          upstreamResponse = result;
-          // Rotating on the refusal would also write a cooldown against a key that rate-limited
-          // nothing, which outlives the request.
-          if (isNonReplayableResponse(upstreamResponse)
-            || (billingRecoveryActive && upstreamResponse.status === 401)
-            || (route.provider.adapter === "anthropic" && [400, 402].includes(upstreamResponse.status))) continue recovery;
-        } finally {
-          if (billingHop) { sendBudgetState.pendingHopPermit = undefined; billingHop.permit?.release(); }
-        }
+        if (!rotated || (rotated.apiKey && triedKeyPoolKeys.has(rotated.apiKey))) break;
+        const outcome = await retryPoolKey(rotated, "key-429");
+        if (outcome instanceof Response) return outcome;
+        if (outcome === "exhausted") break recovery;
+        if (outcome === "stop") break;
+        if (isAutomaticReplayBlocked(upstreamResponse)
+          || upstreamResponse.status === 401
+          || (route.provider.adapter === "anthropic" && [400, 402].includes(upstreamResponse.status))) continue recovery;
       }
 
       // Anthropic OAuth: recover a rate limit or proven account entitlement refusal
@@ -1436,7 +1423,7 @@ export async function prepareAdapterExchange(
             return result.failed;
           }
           upstreamResponse = result;
-          if (isNonReplayableResponse(upstreamResponse)) continue recovery;
+          if (isAutomaticReplayBlocked(upstreamResponse)) continue recovery;
         } catch {
           // release() refunds a pre-send hop and is a no-op once the send settled it.
           hop.permit?.release();
@@ -1547,7 +1534,7 @@ export async function prepareAdapterExchange(
          upstreamResponse = result;
           // The hop's permit is already settled by the dispatch boundary above; continuing
           // only skips the remaining arms, it does not abandon a reservation.
-          if (isNonReplayableResponse(upstreamResponse)) continue recovery;
+          if (isAutomaticReplayBlocked(upstreamResponse)) continue recovery;
        } catch {
          // A throw before the send — snapshot fetch, credential application, adapter
           // resolution — must hand the reservation back. Without this the ladder charges the
@@ -1565,19 +1552,11 @@ export async function prepareAdapterExchange(
         && transportState.genericFailovers < transportState.genericFailoverLimit
         && isGenericOAuthFailoverEnabled(config, route.providerName)
       ) {
-        // Intersection with the shared request budget. This arm re-sends through
-        // rebuildAndRefetch, so the roster cap alone would let one request walk the roster on
-        // an allowance the rest of the request cannot see. A refusal ends the ladder with the
-        // real 429 already in hand, which is the decided exhaustion contract.
-        //
-        // Who settles this reservation depends on who dispatches the replay (#4709). An
-        // adapter that owns its ladder -- Kiro's reset loop, Cursor's transport loop --
-        // reserves once per physical send and would charge the same replay again; the helper
-        // path reports it again through `onSendsConsumed`. Both turned one physical send into
-        // two charges, and once the allowance was spent, into a synthetic error in place of
-        // the 429 this hop was recovering from. The wire protocol is resolved from the
-        // provider and model, not from the account, so an account rotation cannot move the
-        // replay between these two shapes.
+        // Record whether this refusal proved a spent quota, for a quota-only Combo's sibling check.
+        const refusal = await readQuotaRefusal(upstreamResponse, options.abortSignal).catch(() => undefined);
+        if (!refusal) { cleanupUpstreamAbort(); upstream.abort(); return clientCancelledResponse(); }
+        upstreamResponse = refusal.response;
+        // Same hop budget as the Kiro arm. Keep this 429 until the replacement send is admitted.
         const adapterOwnsDispatch = transportState.activeAdapter.fetchResponse !== undefined;
         const hop = reserveCredentialHop(
           "auth-recovery",
@@ -1587,6 +1566,8 @@ export async function prepareAdapterExchange(
           !adapterOwnsDispatch && genericRefetchCountsSends(),
         );
         if (!hop.allowed) break;
+        recordGenericAccountRefusal(route.providerName, transportState.genericFailoverAccountId,
+          route.modelId, upstreamResponse.headers.get("retry-after"), refusal.quotaExhausted);
         const nextAccountId = rotateGenericOAuthAccountOn429(
           config,
           route.providerName,
@@ -1599,13 +1580,19 @@ export async function prepareAdapterExchange(
           hop.permit?.release();
           break;
         }
-        try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
+        const failedResponse = upstreamResponse;
+        const refusedLabel = logCtx.accountLogLabel;
+        const refusedAccountId = transportState.genericFailoverAccountId;
+        const restoreRefusedIdentity = () => {
+          if (refusedLabel === undefined) delete logCtx.accountLogLabel;
+          else logCtx.accountLogLabel = refusedLabel;
+          transportState.genericFailoverAccountId = refusedAccountId;
+        };
         try {
           // The FULL snapshot, not just the bearer: Antigravity pairs an account-matched
           // projectId with its token and Kiro carries routing metadata, so a token-only swap
           // would mix one account's credential with another's routing data.
           const snapshot = await failoverAccountSnapshot(route.providerName, nextAccountId);
-            transportState.genericFailovers += 1;
           if (!await applyFailoverSnapshot(snapshot)) {
             hop.permit?.release();
             break;
@@ -1617,11 +1604,19 @@ export async function prepareAdapterExchange(
           );
           // Same contract as the Kiro refusal arm: the replay must carry the replacement
           // account's continuation owner and reasoning scope, never the account that just 429'd.
+          const oauthCompactBefore = requestContext.options.compactionRecoveryKind === "compaction-v1"
+            && parsed._compactionRequest === true ? compactReplayInputSnapshot(parsed) : undefined;
           bindRouteReasoningReplayScope({
             parsed, providerName: route.providerName, provider: route.provider,
             adapterName: transportState.activeAdapter.name,
             oauthCredentialSnapshot: transportState.replayOAuthCredentialSnapshot,
           });
+          if (oauthCompactBefore && routedCompactLacksReadableHistory({
+            parsed, provider: route.provider, adapterName: transportState.activeAdapter.name, beforeInput: oauthCompactBefore,
+          })) {
+            hop.permit?.release(); cleanupUpstreamAbort(); upstream.abort();
+            return jsonProviderContextOverflowResponse(COMPACT_CONTEXT_UNAVAILABLE_MESSAGE);
+          }
           // The replay IS this hop's send, so hand the reservation down and let the layer that
           // dispatches settle it: `adapterDispatchBudget` spends it on the adapter's first
           // reservation, and the retry helper's reporter settles the external booking.
@@ -1636,66 +1631,64 @@ export async function prepareAdapterExchange(
             // exhausted request and stops sending on.
             result = await rebuildAndRefetch("oauth-account-429", () => {
               if (!adapterOwnsDispatch && hop.permit?.use() === false) throw new SendBudgetExhaustedError();
-            });
+            }, failedResponse);
           } finally {
             sendBudgetState.pendingHopPermit = undefined;
           }
           if ("failed" in result) {
             // A no-op if the boundary was reached; a refund if the rebuild died before it.
             hop.permit?.release();
-            return result.failed;
+            if (result.failed !== failedResponse) {
+              try { void failedResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
+              return result.failed;
+            }
+            // The snapshot already named the rotated account. This 429 was still the refused account's.
+            restoreRefusedIdentity();
+            break;
           }
-         upstreamResponse = result;
+          transportState.genericFailovers += 1;
+          try { void failedResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
+          upstreamResponse = result;
           // The hop's permit is already settled by the dispatch boundary above; continuing
           // only skips the remaining arms, it does not abandon a reservation. A replacement's
           // surviving 502/503/504 re-enters recovery so the one-hop fault rotation can run.
-          if (isNonReplayableResponse(upstreamResponse) || antigravityFaultRotatable(upstreamResponse)) continue recovery;
+          if (isAutomaticReplayBlocked(upstreamResponse) || antigravityFaultRotatable(upstreamResponse)) continue recovery;
        } catch (err) {
           // A local admission denial is terminal for the whole request: rotating to another
           // account cannot re-scope the key, so the refusal answers in place of the 429.
           const scopeRefusal = unwrapUpstreamRetryEvidenceError(err);
           if (!options.abortSignal?.aborted && scopeRefusal instanceof AdmissionModelDeniedError) {
             hop.permit?.release();
+            try { void failedResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
             cleanupUpstreamAbort();
             upstream.abort();
             releaseCodexAuthContextProbeLease(admissionState.authCtx);
             return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(scopeRefusal, logCtx));
           }
-         // A throw before the send — snapshot fetch, credential application, adapter
-          // resolution — must hand the reservation back. Without this the ladder charges the
-          // request for a send it never made, and a later recovery in the same request is
-          // refused on an allowance nothing spent. release() is idempotent and a no-op once
-          // used, so a throw from the rebuild keeps its charge.
           hop.permit?.release();
+          restoreRefusedIdentity();
           break;
         }
       }
       // Antigravity verify-account quarantine: a 403 demanding account verification
       // is terminal for THAT account — its grant still refreshes, so only a manual
-      // verification followed by a re-login clears it. Mark it needsReauth (durable,
-      // shown as `needs-reauth(verify)` in `ocx account list` with a `verify_account`
-      // health reason in the management API, excluded from the pool until re-login)
-      // and replay the same request on the next eligible account so the pool keeps
+      // verification followed by a re-login clears it. Replay on the next eligible account so the pool keeps
       // serving.
       while (
         upstreamResponse.status === 403
         && route.providerName === "google-antigravity"
         && transportState.genericFailoverAccountId
       ) {
-        const refusal = await classifyAntigravityQuarantine(upstreamResponse, route.provider, antigravityQuarantineTrust, upstream.signal);
-        if (refusal.kind === "other") break;
-        const sent = transportState.sentOAuthSnapshot;
-        const failedAccountId = transportState.genericFailoverAccountId;
-        // Fenced write: a 403 arriving after the credential rotated (refresh or
-        // re-login) must not quarantine the new login. Without the matching sent
-        // snapshot there is no owner for this write, so skip marking.
-        if (!sent || sent.accountId !== failedAccountId) break;
+        let sent: typeof transportState.sentOAuthSnapshot;
         try {
-          await markAccountNeedsReauthIfGeneration(route.providerName, failedAccountId, sent.generation, undefined, refusal.kind);
+          sent = await quarantineAntigravityRefusal(upstreamResponse, route.providerName, route.provider,
+            transportState.genericFailoverAccountId, transportState.sentOAuthSnapshot, antigravityQuarantineTrust, upstream.signal);
         } catch {
           // A failed quarantine write must preserve the refusal, not authorize another send.
           break recovery;
         }
+        if (!sent) break;
+        const failedAccountId = sent.accountId;
         if (!antigravityPoolActivated || transportState.genericFailovers >= transportState.genericFailoverLimit) break;
         const adapterOwnsDispatch = transportState.activeAdapter.fetchResponse !== undefined;
         const hop = reserveCredentialHop(
@@ -1759,7 +1752,7 @@ export async function prepareAdapterExchange(
           transportState.genericFailovers += 1;
           try { void failedResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
           upstreamResponse = result;
-          if (isNonReplayableResponse(upstreamResponse) || antigravityFaultRotatable(upstreamResponse)) continue recovery;
+          if (isAutomaticReplayBlocked(upstreamResponse) || antigravityFaultRotatable(upstreamResponse)) continue recovery;
         } catch {
           hop.permit?.release();
           break;
@@ -1868,15 +1861,25 @@ export async function prepareAdapterExchange(
       if (route.providerName === "kiro")
         upstreamResponse = await normalizeFinalKiroHttpError(upstreamResponse, upstream.signal);
       const grokOAuth = isXaiGrokOAuth(route.providerName, route.provider);
+      const poolUsageLimit = !options.comboAttempt || logCtx.comboQuotaOnlyFallback
+        ? exhaustedAnthropicPoolLimit(upstreamResponse, route, anthropicInstance, transportState.anthropicRouteDecision)
+        : null;
       if (options.comboAttempt) {
-        // No pre-read guard: `consumeComboFailure` -> `readBoundedResponseBody` reads
-        // `response.body` itself with the abort signal threaded through, and the combo
-        // contract is that this body's getter is touched exactly once. A guard here would be
-        // a second `.body` access for no gain, since the bounded reader owns settlement.
+        if (poolUsageLimit) {
+          void upstreamResponse.body?.cancel().catch(() => {});
+          upstreamResponse = anthropicPoolCooldownResponse(poolUsageLimit, { comboAttempt: true, logCtx });
+        }
+        // The combo's abort-aware bounded reader owns the single response.body access.
         const failure = await consumeComboFailure(upstreamResponse, options.abortSignal, Date.now(), logCtx, !isProxyError(upstreamResponse), grokOAuth)
           .finally(cleanupUpstreamAbort);
+        const scoped = applyMistralKeyScopeComboFailure(route.provider, failure, logCtx);
+        if (scoped) failure.response = carryPolicyCandidateRefusal(upstreamResponse, scoped);
         options.onConsumedComboFailure?.(failure);
         return failure.response;
+      }
+      if (isTerminalResetReplacement(upstreamResponse)) {
+        return await sanitizeNonReplayableUpstreamError(upstreamResponse, upstream.signal, {
+          terminalReplacement: true, grokOAuthLogCtx: grokOAuth ? logCtx : undefined }).finally(cleanupUpstreamAbort);
       }
       let errorText: string;
       try {
@@ -1888,14 +1891,23 @@ export async function prepareAdapterExchange(
       } finally {
         cleanupUpstreamAbort();
       }
-      if (grokOAuth && isXaiLegacyPrivacyError(upstreamResponse.status, errorText)) return xaiPrivacyModeRefusal(logCtx);
+      const refusal = projectResponsesUpstreamRefusal(upstreamResponse, errorText, grokOAuth ? logCtx : undefined);
+      if (refusal) return refusal;
+      const mistralScopeRefusal = mistralKeyScopeRefusalResponse(route.provider, upstreamResponse.status, errorText, logCtx);
+      if (mistralScopeRefusal) return carryPolicyCandidateRefusal(upstreamResponse, carryReplayRefusal(upstreamResponse, mistralScopeRefusal.response));
       // The provider's own body (not a proxy-normalized one) may name its closed error class (#8446).
       if (!isProxyError(upstreamResponse)) recordUpstreamProviderErrorDetail(logCtx, upstreamResponse.status, errorText, upstreamResponse);
       if (upstreamResponse.status === 413) {
         if (options.clientModelLabel) projectLocalModelRefusalLog(logCtx, options.clientModelLabel);
-        return clientRequestedStream
+        return carryReplayRefusal(upstreamResponse, clientRequestedStream
           ? streamingContextOverflowResponse(clientFacingModelText(options.clientModelLabel), translatorBudget)
-          : jsonContextOverflowResponse();
+          : jsonContextOverflowResponse());
+      }
+      const providerOverflow = providerContextOverflowExit(upstreamResponse.status, errorText, clientRequestedStream,
+        clientFacingModelText(options.clientModelLabel), translatorBudget);
+      if (providerOverflow) {
+        options.onCompactionRecoveryAdapterEvent?.(providerOverflow.event);
+        return carryReplayRefusal(upstreamResponse, providerOverflow.response);
       }
       const policyRefusal = rewriteUpstreamPolicyRefusal({
         status: upstreamResponse.status,
@@ -1923,14 +1935,7 @@ export async function prepareAdapterExchange(
           requestState.subagentFallbackAccountId,
         );
       }
-      // The last pool account just refused on spent quota and recovery found no replacement:
-      // answer the usage limit now (#6991), so Codex stops instead of retrying into the local
-      // refusal that every later attempt meets until the first window reopens.
-      const poolUsageLimit = upstreamResponse.status === 429 && anthropicInstance && route.provider.authMode === "oauth"
-        ? anthropicRoutingFor(anthropicInstance).anthropicPoolUsageLimitAfterRefusal(Date.now(), transportState.anthropicRouteDecision, route.modelId)
-        : null;
-      // Combo children returned above; the flag is passed anyway so this site states the same rule.
-      if (poolUsageLimit) return anthropicPoolCooldownResponse(poolUsageLimit, { comboAttempt: options.comboAttempt, logCtx });
+      if (poolUsageLimit) return anthropicPoolCooldownResponse(poolUsageLimit, { logCtx });
       // Upstreams occasionally echo request details in error bodies — scrub token-shaped
       // material before it reaches the client-facing error surface.
       const upstreamRetryAfter = upstreamResponse.headers.get("retry-after");
@@ -1955,15 +1960,15 @@ export async function prepareAdapterExchange(
           upstreamRetryAfter,
           includeDefault: !(transportState.anthropicPoolAccountId && classifyAnthropic429(upstreamResponse.headers) === "request-scoped-unknown"),
         });
-      return carryPolicyCandidateRefusal(upstreamResponse, formatUpstreamFailureResponse(upstreamResponse, normalized.code,
-        upstreamResponse.status,
+      return carryPolicyCandidateRefusal(upstreamResponse, carryReplayRefusal(upstreamResponse, formatUpstreamFailureResponse(upstreamResponse, normalized.code,
+        openRouterFreeEndpointUnavailable(upstreamResponse.status, errorText, inboundWire, route) ? 529 : upstreamResponse.status,
         normalized.cyberPolicy ? (normalized.type ?? CYBER_POLICY_ERROR_CODE) : "upstream_error",
         message,
         {
-          ...(normalized.cyberPolicy ? { code: CYBER_POLICY_ERROR_CODE } : {}),
+          ...(normalized.cyberPolicy ? { code: CYBER_POLICY_ERROR_CODE } : isReplayRefusalCode(normalized.code) ? { code: normalized.code } : {}),
           ...(retryAfter !== undefined ? { retryAfter } : {}),
         },
-      ));
+      )));
     }
   }
 

@@ -31,9 +31,20 @@ function problems(text: string | undefined, ids = new Set(["codex", "qoder-cn"])
 }
 
 /** The "Runtime verified" cell of every table row on a rendered page. */
-function runtimeCells(page: string): string[] {
-  return page.split("\n").filter(line => line.startsWith("| ") && !line.startsWith("| ---"))
-    .slice(1).map(line => line.split(" | ")[6]!);
+function runtimeCells(page: string, runtimeHeading: string): string[] {
+  let column = -1;
+  return page.split("\n").flatMap(line => {
+    if (!line.startsWith("| ")) return [];
+    const cells = line.split(" | ");
+    if (cells.every(cell => cell.replace(/^\| | \|$/g, "") === "---")) return [];
+    const heading = cells.indexOf(runtimeHeading);
+    if (heading >= 0) {
+      column = heading;
+      return [];
+    }
+    if (column < 0 || cells[column] === undefined) throw new Error(`missing runtime column: ${line}`);
+    return [cells[column]];
+  });
 }
 
 const TEXT_RULE = (field: string) => `data.json results[0].${field} may only use letters, digits, spaces and . , : ; / + ' ! ? # % = -`;
@@ -48,14 +59,15 @@ describe("client support runtime results", () => {
     for (const locale of LOCALE_IDS) {
       const page = renderPage(rows, locale);
       expect(page).toContain(LOCALES[locale].runtimeDefinition);
-      expect(new Set(runtimeCells(page))).toEqual(new Set(["—"]));
+      expect(new Set(runtimeCells(page, LOCALES[locale].columns.runtime))).toEqual(new Set(["—"]));
     }
   });
 
-  test("a result renders product, both versions, scenario, date and evidence on native and export rows", () => {
+  test("a result renders product, both versions, scenario, date and evidence on native, export and gateway rows", () => {
     const rows = rowsWith(fileWith([
       result(),
       result({ client: "qoder-cn", product: "Qoder CN CLI", clientVersion: "1.1.70", scenario: "single chat turn" }),
+      result({ client: "agy", product: "agy CLI", clientVersion: "1.2.15", scenario: "gateway request with one tool call" }),
     ]));
     const codex = rows.find(row => row.id === "codex")!;
     const qoderCn = rows.find(row => row.id === "qoder-cn")!;
@@ -66,6 +78,7 @@ describe("client support runtime results", () => {
       const s = LOCALES[locale];
       expect(page).toContain(`Codex CLI 0.150.0 + opencodex 2.40.0: streamed reply with one tool call (2026-10-20, [${s.evidenceLink}](https://github.com/lidge-jun/opencodex/pull/1))`);
       expect(page).toContain("Qoder CN CLI 1.1.70 + opencodex 2.40.0: single chat turn (2026-10-20,");
+      expect(page.split("\n").find(line => line.startsWith("| agy (CLI) |"))).toContain("agy CLI 1.2.15 + opencodex 2.40.0: gateway request with one tool call (2026-10-20,");
       // The support level is independent of the runtime column: Qoder CN stays implemented.
       expect(page.split("\n").find(line => line.startsWith("| Qoder CN |"))).toContain("| implemented |");
     }

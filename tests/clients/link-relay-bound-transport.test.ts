@@ -57,6 +57,36 @@ async function withHttpPeer(handler: RequestListener, run: (port: number) => Pro
 }
 
 describe("connection-bound link relay", () => {
+  test.each(["preflight reset", "data reset", "data upgrade"])("real relay preserves the data-dispatch boundary on %s", async failure => {
+    const sent = failure !== "preflight reset";
+    let probes = 0, dataRequests = 0;
+    await withHttpPeer((req, res) => {
+      const url = new URL(req.url!, "http://peer");
+      if (url.pathname === LINK_RELAY_AUTH_PATH) {
+        probes++;
+        if (!sent) { req.socket.destroy(); return; }
+        res.writeHead(204, { "x-opencodex-link-proof": linkRelayProof(fp, "listener", keyId, linkId,
+          url.searchParams.get("nonce")!)! });
+        res.end(); return;
+      }
+      dataRequests++;
+      if (failure === "data upgrade") {
+        res.writeHead(101, { Connection: "Upgrade", Upgrade: "fixture" });
+        res.end();
+      } else req.socket.destroy();
+    }, async port => {
+      const response = await relayLinkDataRequest(new Request("http://127.0.0.1/v1/responses", {
+        method: "POST", headers: { "content-type": "application/json" }, body: '{"input":"fixture"}',
+      }), target(port), { tunnel: HOME_INITIATED_LINK_TUNNEL });
+      expect(probes).toBe(1); expect(dataRequests).toBe(sent ? 1 : 0);
+      expect(response.status).toBe(sent ? 429 : 503);
+      expect(response.headers.get("x-should-retry")).toBe(sent ? "false" : null);
+      if (sent) expect(response.headers.get("retry-after")).toBeNull();
+      const body = await response.json();
+      expect(sent ? body.error.code : body.code).toBe(sent ? "upstream_reset_replay_refused" : "home_unreachable");
+    });
+  });
+
   test("direction and both identities are authenticated", () => {
     const nonce = "c".repeat(64);
     const caller = linkRelayProof(fp, "caller", keyId, linkId, nonce);
@@ -141,6 +171,7 @@ describe("connection-bound link relay", () => {
   });
 
   test("a silent actual peer expires only the credential-free auth deadline without touching the body", async () => {
+    const authTimeoutMs = 20;
     const seen: Array<{ url: string; authorization: string | undefined; body: string }> = [];
     let bodyRead = false, bodyCancelled = false;
     const body = new ReadableStream({
@@ -150,10 +181,17 @@ describe("connection-bound link relay", () => {
       const record = { url: req.url!, authorization: req.headers.authorization, body: "" };
       seen.push(record);
       req.on("data", chunk => { record.body += chunk.toString(); });
+      // Keep the peer silent and expire the caller's clock after the real probe arrives.
+      req.once("end", () => jest.advanceTimersByTime(authTimeoutMs));
     }, async port => {
-      await expect(fetchBoundLinkRelay(target(port), `http://127.0.0.1:${port}/v1/responses`, {
-        method: "POST", headers: { authorization: `Bearer ${key}` }, body,
-      }, { authTimeoutMs: 20 })).rejects.toBeInstanceOf(LinkRelayAuthTimeoutError);
+      // A missing probe still releases the socket and restores real timers.
+      const signal = AbortSignal.timeout(2_000); // well inside the 5 s test timeout
+      jest.useFakeTimers();
+      try {
+        await expect(fetchBoundLinkRelay(target(port), `http://127.0.0.1:${port}/v1/responses`, {
+          method: "POST", headers: { authorization: `Bearer ${key}` }, body, signal,
+        }, { authTimeoutMs })).rejects.toBeInstanceOf(LinkRelayAuthTimeoutError);
+      } finally { jest.useRealTimers(); }
       expect(seen).toHaveLength(1);
       expect(new URL(seen[0]!.url, "http://peer").pathname).toBe(LINK_RELAY_AUTH_PATH);
       expect(seen[0]!.authorization).toBeUndefined(); expect(seen[0]!.body).toBe("");

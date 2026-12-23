@@ -9,9 +9,13 @@ Las entradas de OpenAI usan dos rutas de credenciales: la sesión nativa de Code
 
 `gpt-daybreak-blue-latest` depende del acceso de cada cuenta. opencodex comprueba la lista de modelos de Codex de cada cuenta ChatGPT autenticada antes de anunciarlo o enrutarlo. En modo Pool, la fila sin calificador existe solo si alguna cuenta Pool apta informa de ese identificador. En modo Direct, sigue la cuenta principal del catálogo local, y cada solicitud también comprueba la credencial reenviada del cliente, o la principal almacenada si se sustituyó un bearer de admisión de OpenCodex. Una fila `<selector>/gpt-daybreak-blue-latest` solo existe si la cuenta asignada a ese selector lo informa. Pool excluye las cuentas sin acceso. Si no se puede confirmar ninguna lista, la fila restringida rechaza la selección, en vez de gastar un prompt en un HTTP 400 del proveedor.
 
+Cuando el catálogo se reconstruye después de cambiar el inicio de sesión de una cuenta Pool o el inicio de sesión almacenado en modo Direct, opencodex ignora una lista en caché de modelos restringidos por cuenta si puede confirmar que el inicio de sesión almacenado difiere. El selector puede seguir mostrando una fila anterior hasta que se actualice el catálogo; ejecuta `ocx sync` para reconstruirlo. Si no se puede leer el inicio de sesión actual, la lista en caché puede seguir incluyéndose hasta que caduque. Ver un modelo en el selector no demuestra que tu inicio de sesión actual pueda usarlo; las comprobaciones de acceso en el momento de la solicitud no cambian.
+
 `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` y `gpt-6-astra` son deliberadamente **no** filtrados de esa manera: se enumeran en cada instalación, diga lo que diga la lista de derechos. opencodex pregunta aguas arriba bajo una versión de cliente lo suficientemente nueva como para devolverlos, pero no puede hacer que aparezca una respuesta: una cuenta no confirmada, una búsqueda que agota el tiempo o un fragmento que aún no se ha puesto al día haría desaparecer el modelo del selector sin explicación. Enumerarlos significa que se envía la solicitud y en su lugar se ve el estado ascendente real. Una cuenta que no tiene uno de estos modelos obtendrá un rechazo ascendente en el momento de la solicitud en lugar de una fila ausente, y en una cuenta múltiple Pool la solicitud ya no se dirige primero a la cuenta que posee el modelo. `disabledModels` es la palanca para ocultar cualquiera de ellos.
 
-Una entrada separada y explícita `customModels` puede exponer el mismo identificador de cable que `openai/gpt-daybreak-blue-latest` a través del proveedor de reenvío de inicio de sesión canónico Codex:
+Un modelo nativo que aparece en la lista de descubrimiento más reciente, pero no en la lista del cliente instalado, conserva los programas de acceso de esa fila de descubrimiento en su fila base del selector. Desktop puede tratar la fila como un modelo nativo normal cuando `cyber` es una lista de cadenas que incluye `standard`. Los valores que no son listas de cadenas se descartan. Un valor explícito de la lista del cliente instalado, incluida una concesión vacía explícita, prevalece. Una fila calificada por cuenta no hereda esta concesión de descubrimiento y usa únicamente la lista de la cuenta que selecciona esa fila.
+
+Una entrada separada y explícita `customModels` puede mostrar la misma selección como `openai/gpt-daybreak-blue-latest` a través del proveedor de reenvío de inicio de sesión canónico Codex:
 
 ```json
 {
@@ -25,7 +29,9 @@ Una entrada separada y explícita `customModels` puede exponer el mismo identifi
 }
 ```
 
-Solo ese proveedor exacto, el punto final y la identificación del modelo reciben la instantánea de capacidad de Sol fijada: 922.000 contexto, 829.800 compactación automática, la escalera de razonamiento nativa y los metadatos de la herramienta nativa Codex. La solicitud todavía envía `gpt-daybreak-blue-latest`; opencodex no lo reescribe a Sol ni otorga derecho a la cuenta. La fila `openai-apikey/daybreak-blue-latest` API facturada por separado es una ruta diferente y sus límites de 1.050.000 / 922.000 nunca se copian en la fila de inicio de sesión Codex.
+Solo ese proveedor exacto, el punto final y la identificación del modelo reciben la instantánea de capacidad de Sol fijada: una ventana predeterminada de 272.000 tokens con compactación automática a los 244.800 (784.800 si la ventana se amplía a 872.000), los niveles de razonamiento nativos y los metadatos de la herramienta nativa Codex. OpenCodex comprueba si la cuenta tiene acceso a `gpt-daybreak-blue-latest`. En modo automático elige el modelo más reciente de esa cuenta compatible con `daybreak_blue`. Si fijas un modelo en los ajustes del proveedor OpenAI (Codex login), solo se usa ese modelo. Si ninguna cuenta elegible lo ofrece con acceso a Blue, la solicitud se rechaza antes del envío. En el registro, `wireModel` identifica el modelo enviado y `servedModel` recoge el modelo que indica la respuesta cuando puede registrarse. El nombre en el selector no acredita el acceso a Daybreak. La fila `openai-apikey/daybreak-blue-latest` API facturada por separado es una ruta diferente y sus límites de 1.050.000 / 922.000 nunca se copian en la fila de inicio de sesión Codex.
+
+En la API pública de Responses, OpenAI documenta `gpt-6-sol` con `access_programs.cyber` en `daybreak_blue`. Se requiere una organización autorizada y una clave de un proyecto distinto del predeterminado en el que un propietario de la organización haya habilitado ese acceso. [Guía de Daybreak de OpenAI](https://developers.openai.com/api/docs/guides/daybreak)
 
 Para las filas personalizadas de Astra y Daybreak en ese destino canónico `openai` Codex-forward, las capacidades explícitas `reasoningEfforts` están limitadas por las capacidades del modelo Codex ancladas. Un `["none", "minimal", "low"]` personalizado se convierte en `["low"]` en el catálogo; una lista no vacía sin valores compatibles también vuelve al valor predeterminado nativo como una sola opción. Un `[]` explícito permanece vacío y no tiene anuncios predeterminados. Un valor predeterminado declarado se retiene solo si pertenece a la lista resultante; de lo contrario, se usa el valor predeterminado nativo cuando está presente, luego la primera opción sobreviviente. La configuración personalizada almacenada no cambia y las sincronizaciones repetidas no vuelven a agregar `max` a una lista personalizada estrecha.
 
@@ -41,7 +47,7 @@ Seleccione la ruta de credenciales representada por el identificador de selector
 gpt-5.6-sol                         # bare Codex-login route via Pool or Direct
 <selector>/gpt-5.6-sol              # stored Codex account mapped by that selector
 openai-apikey/gpt-5.6-sol           # API key
-openai/gpt-daybreak-blue-latest     # explicit Codex-forward custom row (922,000)
+openai/gpt-daybreak-blue-latest     # explicit Codex-forward custom row (272,000 by default, up to 872,000)
 <selector>/gpt-daybreak-blue-latest # account-qualified native id, only when that account reports it
 openai-apikey/daybreak-blue-latest  # separate API-key route (1,050,000 / 922,000)
 ```
@@ -125,20 +131,22 @@ El conjunto de reserva nativo incluye `gpt-5.5` y GPT-5.6 Sol / Terra / Luna. Pa
 
 | Ruta | Identificadores de selección y metadatos de catálogo |
 | --- | --- |
-| Inicio de sesión de Codex (filas por cuenta desactivadas) | Identificadores nativos sin prefijo como `gpt-5.6-sol`, `gpt-5.6-terra` y `gpt-5.6-luna`; `codexAccountMode` selecciona Pool o Direct. Las filas GPT-5.6 tienen una ventana de catálogo de 922.000 tokens. `gpt-6.1-terra` tiene 500,000 de forma predeterminada y 872,000 en contexto largo. |
+| Inicio de sesión de Codex (filas por cuenta desactivadas) | Identificadores nativos sin prefijo como `gpt-5.6-sol`, `gpt-5.6-terra` y `gpt-5.6-luna`; `codexAccountMode` selecciona Pool o Direct. Las filas GPT-5.6 tienen una ventana predeterminada de 272.000 tokens, ampliable a 872.000. `gpt-6.1-terra` tiene 500,000 de forma predeterminada y 872,000 en contexto largo. |
 | Codex inicio de sesión (filas calificadas por cuenta habilitadas con selectores elegibles) | Una fila `<selector>/<native-openai-model>` por selector elegible y modelo nativo compatible; cada fila usa solo su cuenta asignada, y las filas nativas desnudas están ocultas para el selector. Se conservan los metadatos nativos y las ventanas de contexto. |
-| Codex inicio de sesión (explícita fila de Daybreak forward) | `openai/gpt-daybreak-blue-latest` solo cuando la fila exacta `customModels` está configurada en el proveedor canónico `openai`. Mantiene el identificador de cable Daybreak y utiliza la instantánea de capacidad Sol fijada (922.000 contexto; 829.800 compactación automática). |
+| Codex inicio de sesión (explícita fila de Daybreak forward) | `openai/gpt-daybreak-blue-latest` solo cuando la fila exacta `customModels` está configurada en el proveedor canónico `openai`. Comprueba el acceso a Daybreak, envía el modelo compatible con Blue seleccionado y utiliza la instantánea de capacidad Sol fijada (ventana predeterminada de 272.000 con compactación a los 244.800, o ventana ampliada a 872.000 con compactación a los 784.800). |
 | OpenAI (clave API) | Los modelos con espacio de nombres incluyen `gpt-5.5`, `gpt-5.6`, Sol/Terra/Luna, los identificadores virtuales `*-pro` y los alias Daybreak (1.050.000 de contexto y 922.000 de entrada máxima). `openai-apikey/gpt-6.1-terra` añade 1,050,000 de contexto y 128,000 de salida máxima. |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-terra`, `openrouter/openai/gpt-5.6-luna` (922.000) |
 | OpenRouter | `openrouter/openai/gpt-6.1-terra` (1,050,000) |
 | Cursor | La reserva estática incluye `cursor/gpt-5.6-sol`, `cursor/gpt-5.6-terra` y `cursor/gpt-5.6-luna` (1.000.000), más filas regulares/rápidas para Grok 4.5, 4.6 y 4.7 (500.000); 4.6 y 4.7 agregan `xhigh`, y el descubrimiento de cuenta real decide qué filas permanecen visibles. |
 | xAI | El descubrimiento en vivo es autoritario. El catálogo alternativo incluye `xai/grok-4.6` y `xai/grok-4.7` y por defecto a `xai/grok-4.5`; los tres tienen ventanas de 500.000 tokens. Grok 4.6 y 4.7 exponen `low` / `medium` / `high` / `xhigh` (por defecto aguas arriba: `high` ), mientras que Grok 4.5 se detiene en `high`. |
 
-Las entradas GPT-5.6 fijadas preservan la escalera aguas arriba exacta. Sol y Terra exponen `low` a través de `ultra`; Luna se detiene en `max`. Sol tiene el valor predeterminado de `low`, mientras que Terra y Luna tienen el valor predeterminado de `medium`. La explícita fila Codex Daybreak Blue hereda la escalera y el valor predeterminado de Sol sin cambiar su identidad de cable. `ultra` es una opción orientada al cliente para un razonamiento máximo más delegación proactiva y llega al backend como `max`. Una entrada de selector solo significa que el catálogo está listo: la cuenta conectada o la clave API aún deben tener derecho a usar ese modelo.
+Las entradas GPT-5.6 fijadas preservan la escalera aguas arriba exacta. Sol y Terra exponen `low` a través de `ultra`; Luna se detiene en `max`. Sol tiene el valor predeterminado de `low`, mientras que Terra y Luna tienen el valor predeterminado de `medium`. La fila explícita de Daybreak Blue en Codex hereda los niveles de razonamiento y el valor predeterminado de Sol salvo que se configuren otros. Con `reasoningEfforts: []`, no se anuncia ningún nivel ni valor predeterminado. `ultra` es una opción orientada al cliente para un razonamiento máximo más delegación proactiva y llega al backend como `max`. Una entrada de selector solo significa que el catálogo está listo: la cuenta conectada o la clave API aún deben tener derecho a usar ese modelo.
 
 <a id="native-and-routed-model-toggles"></a>
 
 ## Conmutadores de modelo nativo y enrutado
+
+Cuando la detección oculta modelos nuevos o los añade a una selección personalizada, conserva esas decisiones automáticas mientras los modelos figuren en la lista activa o en el historial de bajas. Las actualizaciones posteriores pueden retirar las entradas automáticas que ya no figuran en ninguna de las dos listas. Se conservan las opciones anteriores sin marcar y las listas editadas.
 
 La página Modelos del panel de control expone `disabledModels` alterna para ids nativos desnudos y `provider/model` ids enrutados. Los identificadores `<selector>/<native-openai-model>` calificados para la cuenta también son compatibles con `disabledModels`, pero el panel de control no enumera ni cambia esas filas de selector exactas; agréguelas a la configuración manualmente:
 
@@ -168,6 +176,84 @@ El backend de ChatGPT acepta niveles desde `none` hasta `max`, así que una soli
 
 La publicidad del catálogo de los dos niveles superiores es incondicional: `ocx sync` ya no elimina `max` o `ultra` cuando el binario Codex instalado es demasiado viejo para ofrecerlos: las versiones Codex sin esos peldaños están fuera de soporte, y ocultarlos de los clientes actuales cuesta más de lo que compra. Otros peldaños todavía se intersectan con la escalera de entorno de ejecución observada, y un diagnóstico de pinza registrado por un binario anterior deja de aplicarse una vez que el binario en esa ruta informa una versión diferente (el caso de actualización en el lugar), por lo que `ocx status` y `ocx doctor` dejan de advertir sobre una pinza que el entorno de ejecución actualizado ya no necesita. La visibilidad del catálogo no es un derecho: la publicidad `max` / `ultra` no garantiza que la cuenta ascendente o el proveedor acepte el nivel, y para los modelos nativos más antiguos cuya escalera real se detenga en `xhigh`, la limitación aplicada al protocolo descrita antes aún mapea la selección en el momento de la solicitud.
 
+<a id="auto-speed"></a>
+
+Un modelo GPT recién publicado puede funcionar antes de que OpenCodex incluya sus datos. Cuando la lista de modelos de su cuenta ya lo contiene, OpenCodex usa los niveles de razonamiento de esa lista. Hasta entonces envía `max` sin cambios en GPT-5.6 y posteriores, y lo reduce a `xhigh` en modelos anteriores. OpenAI puede rechazar `max` si el modelo nuevo no lo admite. OpenCodex también lee el formato de `models_cache.json` que escriben las versiones actuales de Codex.
+
+## Velocidad automática
+
+Activa **Velocidad automática** en **Modelos → Configuración del modelo** y actualiza la lista de modelos
+del cliente. En los modelos con Fast o Ultrafast, elige **Auto** en el selector de velocidad
+del cliente. **Usar Auto por defecto** cambia la selección inicial del catálogo.
+El cliente puede conservar su propia elección.
+Si la solicitud omite `service_tier`, se sigue aplicando la política de Fast. Por ejemplo,
+si se fuerza Fast, una ruta compatible puede enviar `priority`. Las opciones manuales mantienen su comportamiento habitual.
+Al desactivar la función, solo se recupera la velocidad anterior si el modelo aún la admite.
+
+Al elegir **Auto**, OpenCodex selecciona primero la ruta y la cuenta habituales. Después elige la
+velocidad permitida más rápida que, según la previsión, respeta la reserva en todas las ventanas.
+La reserva inicial es del 5 %. Admite enteros de 0 a 99. Con la función activa, el comando
+`ocx config set autoSpeed.quotaReservePercent 10` fija un objetivo de consumo del 90 %.
+Si los ajustes de Auto no son válidos, `ocx config set` y `ocx config import` conservan la configuración guardada.
+Si ya se agotó la cuota de alguna ventana, Auto usa la velocidad estándar incluso con una reserva del 0 %.
+
+Los modelos de una misma cuenta de suscripción de Codex comparten la cuota. Auto conserva el consumo
+total de la cuenta y estima la velocidad a partir de los intervalos en que el proxy solo envió
+solicitudes al modelo elegido. Usa el modelo enviado al proveedor, de modo que una solicitud directa
+y un Combo con ese mismo destino pueden compartir datos. El consumo de un modelo en Fast no sirve
+para determinar el de otro en Fast.
+
+Para GPT-6.3 Astra, Auto usa el consumo observado en Fast cuando está disponible. En los intervalos
+etiquetados como GPT-6.3 Astra a velocidad estándar, estima que Fast consumiría el doble.
+La lectura de la cuenta ya refleja el coste de cada modelo. Auto nunca divide esa lectura por un
+multiplicador del modelo.
+
+Supongamos que Auto ha etiquetado **todos los intervalos** de la previsión como GPT-6.3 Astra
+a velocidad estándar. Si la cuenta ya ha usado el 60 % y al ritmo estándar consumiría otros
+16 puntos porcentuales, la previsión con Fast es del 92 % (60 + 2 × 16), dentro del objetivo
+predeterminado del 95 %. El uso de otros modelos o un intervalo sin etiqueta, como el primero
+tras un reinicio, pueden cambiar la estimación.
+
+El archivo local conserva las muestras recientes y los identificadores de los modelos en forma de hash
+hasta un máximo de 8 MiB. Cuentan los envíos con esa cuenta en modelos
+que comparten su cuota, incluidas las solicitudes manuales y las de compactación nativa. Se excluyen
+los rechazos locales y las pasarelas de pago por uso. La previsión abarca desde la última lectura
+hasta el reinicio de la cuota. Al renovar las credenciales de la misma cuenta se conserva el historial.
+Si baja el porcentaje de uso, Auto descarta la tendencia de esa ventana aunque falte la hora de
+reinicio. Si dos lecturas del mismo instante incluyen horas de reinicio válidas pero indican
+porcentajes distintos, también se reinicia la tendencia. Un aumento sin hora de reinicio no modifica el historial.
+Si una ventana deja de aparecer antes del reinicio previsto, Auto usa la velocidad estándar
+hasta que vuelva a tener datos suficientes o termine ese período.
+
+Cada ventana requiere al menos tres lecturas del período actual. Se necesitan al menos dos intervalos
+con el modelo elegido que sumen 30 minutos para una ventana de cinco horas o seis horas para una
+semanal o mensual. Pueden ser intervalos separados. Si se mezclan modelos o se desconoce su identidad,
+como en historiales antiguos, el consumo cuenta para la cuota de la cuenta, pero esos intervalos
+no sirven para alcanzar el mínimo. Si el consumo ha aumentado últimamente, Auto necesita que
+parte del aumento corresponda a un intervalo en el que solo se haya usado el modelo elegido.
+Por ejemplo, tras varios días de usar solo GPT-6.3 Astra, al volver a GPT-6.2 Astra, Auto
+puede empezar a velocidad estándar hasta que detecte consumo reciente de ese modelo.
+
+Si la lectura de la cuota no cambia y el intervalo no tiene una velocidad asignada, el intervalo
+no suma consumo a la previsión. Un envío realizado hasta 15 minutos antes de su inicio puede
+influir en la velocidad asignada. Si se usó otro modelo en ese envío, Auto puede incluir en la
+previsión el consumo estimado del modelo elegido durante ese intervalo.
+
+Con datos insuficientes o desactualizados, claves de API o cuotas que no se pueden comparar, Auto
+utiliza la velocidad estándar. Esto incluye las solicitudes directas y de Combo que usan Chat
+o Messages de forma nativa. El proxy quita la opción Auto antes de enviarlas y solo registra
+la velocidad estándar cuando comienza el envío.
+Ultrafast también requiere permiso para la credencial en uso.
+Si la política de la solicitud excluye a esa cuenta de Ultrafast, Auto usa Fast cuando está
+permitido y la cuota alcanza hasta el reinicio. En los demás casos usa la velocidad estándar.
+Auto vuelve a comprobar la política en cada reintento.
+Si el permiso de Ultrafast caduca mientras la solicitud espera en la cola, el proxy rechaza ese envío.
+El destino del Combo sigue disponible para la siguiente solicitud.
+
+Los detalles de las solicitudes enviadas muestran la velocidad elegida, la enviada y, cuando está disponible,
+la previsión de cada ventana. Si supera el 100 %, se prevé que la cuota se agote antes del reinicio.
+La demanda puede variar y otros clientes también pueden consumir cuota.
+
 <a id="fast-tier-rules"></a>
 
 ## Reglas de nivel rápido
@@ -187,7 +273,26 @@ Pero el catálogo de modelos y el identificador de nivel de solicitud en entorno
 
 ### Seleccionar Flex en Codex
 
-Para un proveedor y modelo enrutados cuya compatibilidad con `service_tier: "flex"` esté
+En la API oficial de OpenAI (Responses con una clave de API), elige tu modelo habitual y
+selecciona **Flex** en su menú de velocidad. No necesitas otro proveedor ni otra clave de API.
+Mantén el modo Fast global de OpenCodex en **Auto** (`fastMode` sin configurar): `true`
+envía `priority` y `false` elimina `service_tier`, aunque el selector siga ofreciendo Flex.
+El menú anuncia Flex solo para los modelos exactos de la
+[tabla de precios Flex de OpenAI](https://developers.openai.com/api/docs/pricing?latest-pricing=flex),
+como `gpt-6-sol`. GPT-6.2 Astra y Sol conservan sus opciones existentes. Standard sigue
+siendo el valor predeterminado. Batch es una API de trabajos asíncronos separada, no una
+velocidad interactiva.
+
+Si OpenAI devuelve **429 Resource Unavailable**, vuelve a intentarlo más tarde con Flex o
+elige Standard si te importa más la latencia que el precio. La ruta directa no cambia la
+velocidad ni rota claves de API por falta de capacidad compartida de Flex. Un reintento
+configurado con la misma clave conserva Flex. Las estimaciones de uso aplican los precios
+publicados de Flex cuando la respuesta oficial confirma ese nivel, salvo que tengan
+precedencia los precios de modelo definidos por el operador o los cargos por créditos del
+proveedor. Cuando se aplican los precios publicados de Flex, las escrituras de caché sin una
+duración de facturación distinguible quedan sin estimar.
+
+Para otros proveedores y modelos enrutados cuya compatibilidad con `service_tier: "flex"` esté
 verificada, declara Flex junto con la configuración existente de Fast. Combina estos campos
 con la entrada **existente** de `providers.nanogpt`; no reemplaces su URL ni sus credenciales:
 
@@ -225,7 +330,7 @@ dependen del proveedor; ni el menú ni una solicitud prueban por sí solos qué 
 
 ### Selección ultra rápida en el escritorio Codex
 
-Para un proveedor que admita `service_tier: "ultrafast"`, declare esa asignación de cables una vez. opencodex publica entonces **Ultra rápido** en el menú de velocidad nativo Codex del modelo enrutado; no hay necesidad de editar `opencodex-catalog.json` después de cada sincronización. Por ejemplo, fusione estos campos en un proveedor API configurado para GPT-6.1 Sol:
+Para un proveedor que admita `service_tier: "ultrafast"`, declare esa asignación de cables una vez. opencodex publica entonces **Ultrafast** en el menú de velocidad nativo Codex del modelo enrutado; no hay necesidad de editar `opencodex-catalog.json` después de cada sincronización. Por ejemplo, fusione estos campos en un proveedor API configurado para GPT-6.1 Sol:
 
 ```json
 {
@@ -239,13 +344,16 @@ Para un proveedor que admita `service_tier: "ultrafast"`, declare esa asignació
 }
 ```
 
-La asignación se aplica a todos los modelos Fast-elegibles en ese proveedor. Utilice una entrada de proveedor independiente si solo algunos de sus modelos son compatibles con Ultra Fast. Mantenga el modo rápido de opencodex en **Auto** (omit `fastMode` ) para que la selección de velocidad de la aplicación llegue al proveedor; forzó a Fast a enviar `priority`, y forzó a Default a dejar caer el nivel. Actualizar el catálogo de modelos, reiniciar el escritorio Codex si todavía tiene la lista anterior, seleccione el modelo enrutado y luego elija **Ultra rápido** en su menú de velocidad. El estándar sigue siendo el valor predeterminado.
+La asignación se aplica a todos los modelos Fast-elegibles en ese proveedor. Utilice una entrada de proveedor independiente si solo algunos de sus modelos son compatibles con Ultra Fast. Mantenga el modo rápido de opencodex en **Auto** (omit `fastMode` ) para que la selección de velocidad de la aplicación llegue al proveedor; forzó a Fast a enviar `priority`, y forzó a Default a dejar caer el nivel. Actualizar el catálogo de modelos, reiniciar el escritorio Codex si todavía tiene la lista anterior, seleccione el modelo enrutado y luego elija **Ultrafast** en su menú de velocidad. El estándar sigue siendo el valor predeterminado.
 
-Solo un cable `service-tier` elegible con una asignación explícita de `ultrafast → ultrafast` agrega esta opción a las filas enrutadas; el soporte Fast ordinario o un nombre similar a GPT es insuficiente. Esa asignación enrutada no se aplica a filas nativas/de cuenta o alias combinados. La eliminación de la asignación o la desactivación del soporte de nivel de servicio de ese modelo elimina la opción enrutada generada tanto del catálogo como de la caché en la siguiente sincronización exitosa. La declaración activa también controla la opción Ultra Fast cuando Codex carga su lista de modelos sobre HTTP.
+Solo un cable `service-tier` elegible con una asignación explícita de `ultrafast → ultrafast` agrega esta opción a las filas enrutadas; el soporte Fast ordinario o un nombre similar a GPT es insuficiente. La eliminación de la asignación o la desactivación del soporte de nivel de servicio de ese modelo elimina la opción enrutada generada tanto del catálogo como de la caché en la siguiente sincronización exitosa. La declaración activa también controla la opción Ultra Fast cuando Codex carga su lista de modelos sobre HTTP.
+[Fast y Ultrafast para combos](/es/guides/combos/#fast-and-ultrafast-in-codex)
 
-Para filas enrutadas, `ultraFastTier` conserva los niveles Ultra Fast suministrados de forma independiente desde la misma fila persistente exacta; los niveles enrutados generados no se tratan como proporcionados por el operador. Para las filas nativas sin calificar `gpt-6-astra` / `gpt-6.1-sol` y sus clones vinculados a la cuenta de confianza, habilitar `ultraFastTier` también genera una opción Ultrafast que falta sin cambiar el nivel predeterminado nativo. Al deshabilitarlo, solo se retiran los metadatos de nivel nativo rastreados según se generan; se conservan los descriptores de nivel nativo suministrados o editados de forma independiente.
+Para solicitudes del Pool nativo de Codex, Ultra Fast usa solo cuentas cuya lista autenticada concede ese nivel para el modelo. Las cuentas con una ventana de uso agotada quedan excluidas, incluso si tienen créditos habilitados. `ultraFastAccountIds` puede restringir las cuentas permitidas (por ejemplo, `["work-account"]`); si se omite permite todas las cuentas elegibles y una lista vacía desactiva Ultra Fast para el Pool. La lista en vivo se consulta con una versión de cliente suficientemente reciente para incluir todas las filas GPT-6.x fijadas. El editor del panel o `ocx system settings --ultra-fast-accounts <all|none|id[,id...]>` permite modificarla. Los valores incorrectos con identificadores recuperables se rescatan; los irrecuperables y `null` persistido desactivan Ultra Fast para el Pool y se señalan en el panel. OpenCodex vuelve a comprobar la lista permitida activa y la ventana de uso antes de enviar una solicitud. Si no hay ninguna cuenta elegible, la solicitud se rechaza antes de generar.
 
-La [guía de la API de OpenAI](https://developers.openai.com/api/docs/guides/ultrafast-mode) documenta Ultrafast para GPT-6 Astra y GPT-6.1 Sol. El acceso a la API y el [plan y acceso al espacio de trabajo de Codex](https://learn.chatgpt.com/docs/agent-configuration/speed) son independientes. La elección del menú no otorga acceso al proveedor ni garantiza la velocidad medida; Ultra Fast aumenta el uso / costo, y los requisitos de características propias de Codex aún se aplican.
+Para filas enrutadas, `ultraFastTier` conserva los niveles Ultra Fast suministrados de forma independiente desde la misma fila persistente exacta; los niveles enrutados generados no se tratan como proporcionados por el operador. Para las filas nativas sin calificar `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-astra` y `gpt-6.2-sol` y sus clones vinculados a la cuenta de confianza, habilitar `ultraFastTier` ofrece Ultrafast tanto en el catálogo generado como en la lista en vivo de `/v1/models?client_version=…`, sin cambiar el nivel predeterminado nativo. Si la lista observada y confirmada de una cuenta no incluye el modelo, se retira la opción Ultrafast generada para su fila; sin observación se mantiene el comportamiento del interruptor. Al deshabilitarlo, solo se retiran los metadatos de nivel nativo rastreados según se generan; se conservan los descriptores de nivel nativo suministrados o editados de forma independiente.
+
+La [guía de velocidad de OpenAI](https://learn.chatgpt.com/docs/agent-configuration/speed#ultrafast-mode) documenta Ultrafast para GPT-6.2 Astra y Sol, además de GPT-6 Astra y GPT-6.1 Sol. El acceso a la API y el [plan y acceso al espacio de trabajo de Codex](https://learn.chatgpt.com/docs/agent-configuration/speed) son independientes. La elección del menú no otorga acceso al proveedor ni garantiza la velocidad medida; Ultra Fast aumenta el uso / costo, y los requisitos de características propias de Codex aún se aplican.
 
 <a id="subagent-selection"></a>
 

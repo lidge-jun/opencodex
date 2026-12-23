@@ -78,7 +78,7 @@ Kapsanan POST uç noktaları `/v1/responses`, `/v1/responses/compact`,
 `/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`,
 `/v1/images/generations`, `/v1/images/edits` ve `/v1/alpha/search` yollarıdır.
 Görseller, arama ve belirteç sayımı mevcut yapılandırılabilir gövde başı
-sınırlarını korur. İç doğrudan çeviri ve kombo çağrıları ikinci bir HTTP alanı
+sınırlarını korur. xAI köprüsünden geçen görsel düzenleme istekleri için ayrıca 100 MiB sabit sınır vardır. İki sınırdan küçük olanı uygulanır. İç doğrudan çeviri ve kombo çağrıları ikinci bir HTTP alanı
 ayırmaz. Yönetim, ses, bağlam geçmişi ve WebSocket sınırları değişmez.
 
 Bu ek eşzamanlılık kapısı yalnızca etkin `maxInboundBodyBytes` 256 MiB'ı aştığında uygulanır.
@@ -110,6 +110,22 @@ kapasite tükenmesini çözmez.
 
 İstek başına sınırından büyük gövde mevcut HTTP **413** işlemesini izler.
 Bildirilen büyük boyut, meşgul ret yerine bu yolu korur.
+
+## Nesne ve dizi sayısı sınırı
+
+Bir JSON istek gövdesi en fazla **1.000.000 nesne ve dizi** içerebilir. Bu sınır sabittir ve `maxInboundBodyBytes` ayarından bağımsızdır. Proxy, gövdeyi ayrıştırmadan önce bunları sayar. Sınırı aşan gövdeyi HTTP **413** ile reddeder ve hiçbir sağlayıcıya bağlanmaz. `/v1/chat/completions`, okuyamadığı her gövdede olduğu gibi **400** döndürür. WebSocket istemcisi 413 durumlu bir hata mesajı alır. Zaten açık olan canlı ses bağlantısındaki mesajlar ayrı olarak işlenir.
+
+Dizgelerin içindeki parantezler sayılmaz, bu yüzden uzun metinler ve görseller etkilenmez. Bu sınır için ölçülen en büyük gerçek oturumda yaklaşık 11.000 tane vardı. Bir istek sınıra ulaşırsa daha az veya daha basit araç tanımı gönderin ya da daha kısa bir konuşma başlatın.
+
+## Aynı anda birden fazla çok büyük istek
+
+**20.000'den fazla nesne ve dizi** içeren istekler, tüm süreç için geçerli olan **4.000.000** değerindeki sabit bir sınırı da paylaşır. Bir istek, gövdesi okunduğu andan yanıtı bitene kadar sayılır. Daha küçük istekler hiçbir zaman sayılmaz. Tek başına olan büyük bir istek ise her zaman kabul edilir.
+
+Diğerlerinin yanına sığmayan büyük bir istek HTTP **503** ve `Retry-After: 5` ile reddedilir. Hiçbir sağlayıcıya bağlanılmaz ve bu ret sağlayıcı hatası sayılmaz. Belirtilen süreden sonra isteği yeniden gönderin. Hata gövdesi istemcinin kullandığı API'ye uyar. Çoğu istemci `server_busy` hata kodunu alır. Gemini istemcisi `error.code` 503 ile `error.status` `UNAVAILABLE` alır, Ollama istemcisi ise yalnızca `error` alanında bir metin alır. WebSocket istemcisi 503 durumlu ve `server_busy` kodlu bir hata mesajı alır. Reddedilen mesaj çalışan bir turu yönlendiriyor veya sürdürüyorsa o tur çalışmaya devam eder.
+
+Aynı turu yönlendiren veya sürdüren büyük mesajlar, o tur bitene kadar toplanır. Bu yüzden başka hiçbir istek çalışmasa bile sonraki bir mesaj reddedilebilir. Bu durumda beklemek işe yaramaz, çünkü yer ancak tur bittiğinde açılır.
+
+`GET /api/system/memory`, `requestContainers` altında geçerli toplamı, en yüksek toplamı ve ret sayısını gösterir.
 
 ## Bütçe neyi ölçer?
 

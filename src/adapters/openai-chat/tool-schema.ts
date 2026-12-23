@@ -3,8 +3,9 @@ import { isNativeOpenAIChatTarget } from "./wire";
 import { createOpenAIChatToolNameRegistry, type OpenAIChatToolNameRegistry } from "./tool-name-registry";
 import { isXaiSchemaTarget, lookupLocalJsonPointer, normalizeXaiToolParameters } from "../xai-tool-schema";
 import { stripResponsesOnlyEncryptedMarker, stripUnicodePropertyPatterns } from "../responses-tool-schema";
-import { isAllowedToolChoice, resolveToolChoiceWireName, toolChoiceToolPredicate } from "../../types";
+import { isAllowedToolChoice, requiresToolCall, resolveToolChoiceWireName, toolChoiceToolPredicate } from "../../types";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../types";
+import { chatOnlyToolChoiceRefusal, chatToolCallingDisabled } from "./tool-calling";
 
 const ZEN_SCHEMA_MAP_KEYS = new Set(["properties", "$defs", "definitions"]);
 const ZEN_DROPPED_SCHEMA_KEYS = new Set(["encrypted"]);
@@ -333,7 +334,16 @@ function unionRequired(target: unknown, sibling: unknown): unknown {
  * to carry a `"$ref"` string had that key stripped as if it were a schema reference, so a
  * value the tool declared as legal silently changed shape. These are copied through.
  */
-const MOONSHOT_DATA_VALUED_KEYWORDS = new Set(["enum", "const", "default", "examples"]);
+const MOONSHOT_DATA_VALUED_KEYWORDS = new Set(["enum", "const", "default", "examples", "dependentRequired"]);
+
+/**
+ * Keywords whose value is a map from caller-chosen names to schemas. The map itself is not a
+ * schema: its keys are names, so a property called `default` or `properties` must not be read
+ * as that keyword. Each member is normalized as a schema instead.
+ */
+const MOONSHOT_SCHEMA_MAP_KEYWORDS = new Set([
+  "properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies",
+]);
 
 /**
  * Numeric assertions whose intersection is a bound, and which direction tightens.
@@ -436,6 +446,29 @@ interface MoonshotNormalizeState {
   remainingNodes: number;
 }
 
+/**
+ * Normalize one keyword's value. Name-to-schema maps keep their names verbatim and charge the
+ * same depth and node budget the map would have cost as a node, so limits are unchanged.
+ */
+function normalizeMoonshotKeywordValue(
+  key: string,
+  value: unknown,
+  root: Record<string, unknown>,
+  state: MoonshotNormalizeState,
+  depth: number,
+): unknown {
+  if (!MOONSHOT_SCHEMA_MAP_KEYWORDS.has(key) || !isXaiObjectSchema(value)) {
+    return normalizeMoonshotSchemaNode(value, root, state, depth);
+  }
+  if (depth >= MOONSHOT_MAX_SCHEMA_DEPTH || state.remainingNodes <= 0) return {};
+  state.remainingNodes -= 1;
+  const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  for (const [name, member] of Object.entries(value)) {
+    out[name] = normalizeMoonshotSchemaNode(member, root, state, depth + 1);
+  }
+  return out;
+}
+
 function normalizeMoonshotSchemaNode(
   node: unknown,
   root: Record<string, unknown>,
@@ -509,7 +542,7 @@ function normalizeMoonshotSchemaNode(
           merged[key] = value;
           continue;
         }
-        const normalized = normalizeMoonshotSchemaNode(value, root, state, depth + 1);
+        const normalized = normalizeMoonshotKeywordValue(key, value, root, state, depth + 1);
         if (key === "required") {
           merged[key] = unionRequired(merged[key], normalized);
           continue;
@@ -557,7 +590,7 @@ function normalizeMoonshotSchemaNode(
   for (const [key, value] of Object.entries(node)) {
     out[key] = key === "$ref" || MOONSHOT_DATA_VALUED_KEYWORDS.has(key)
       ? value
-      : normalizeMoonshotSchemaNode(value, root, state, depth + 1);
+      : normalizeMoonshotKeywordValue(key, value, root, state, depth + 1);
   }
 
   // Moonshot MFJS requirements:
@@ -651,6 +684,12 @@ export function toolsToChatFormatForProvider(
   provider: OcxProviderConfig,
   registry: OpenAIChatToolNameRegistry = createOpenAIChatToolNameRegistry(parsed.context.tools),
 ): unknown[] | undefined {
+  // A chat-only model gets no tools, so the builder also omits tool_choice and parallel_tool_calls,
+  // and a choice that obliges a tool call is refused before the send (#9556).
+  if (chatToolCallingDisabled(provider, parsed.modelId)) {
+    if (requiresToolCall(parsed.options.toolChoice)) throw new Error(chatOnlyToolChoiceRefusal(parsed.modelId));
+    return undefined;
+  }
   const base = toolsToChatFormat(parsed, provider, registry);
   const azureChat = isAzureOpenAiChatTarget(provider);
   const zenChat = shouldSanitizeZenToolParameters(provider);

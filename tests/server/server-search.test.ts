@@ -6,19 +6,23 @@
  * spend a different paid backend than the one the operator named.
  */
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync} from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { encodeMessage, encodeString } from "../../src/adapters/devin/cloud-direct/wire";
 import { clearComboSelectionState } from "../../src/combos";
+import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/account-id";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountNeedsReauth, clearAccountQuota } from "../../src/codex/auth-api";
 import { setCodexAccountPaused } from "../../src/codex/account-pause";
 import {
+  CODEX_QUOTA_PROBE_INTERVAL_MS,
+  canAcquireCodexQuotaProbeLease,
   clearCodexUpstreamHealth,
   clearThreadAccountMap,
   getCodexUpstreamHealth,
   recordCodexUpstreamOutcome,
 } from "../../src/codex/routing";
+import { forgetRuntimeActiveCodexAccount } from "../../src/codex/routing/active-account";
 import { loadConfig, saveConfig } from "../../src/config";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { saveCredential } from "../../src/oauth/store";
@@ -323,9 +327,65 @@ test("an account-qualified search model uses that exact account and sends the ba
   }
 });
 
+test("search uses the selected account or provider network route and refuses an unavailable route locally", async () => {
+  const config = exactSearchConfig();
+  const providerProxy = "http://provider.invalid:8080/";
+  const accountProxy = "http://account.invalid:8080/";
+  config.providers.openai!.proxy = providerProxy;
+  config.codexAccounts!.find(account => account.id === "pool-a")!.egress = { proxy: accountProxy };
+  saveConfig(config);
+  saveExactSearchCredentials();
+
+  const calls: Array<{
+    proxy: unknown; redirect?: RequestRedirect; account: string | null; timeout?: BunFetchRequestInit["timeout"];
+  }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: BunFetchRequestInit) => {
+    if (new URL(input instanceof Request ? input.url : input.toString()).pathname !== "/backend-api/codex/alpha/search") {
+      return Response.json({});
+    }
+    calls.push({
+      proxy: init?.proxy, redirect: init?.redirect, account: new Headers(init?.headers).get("chatgpt-account-id"),
+      timeout: init?.timeout,
+    });
+    return Response.json({ output: "ok" });
+  }) as typeof fetch;
+  const envKeys = ["NO_PROXY", "no_proxy"] as const;
+  const saved = envKeys.map(key => process.env[key]);
+  const search = (model: string, headers?: Record<string, string>) =>
+    handleSearch(alphaSearchRequest({ model }, headers), config, { model: "", provider: "" });
+  try {
+    for (const key of envKeys) delete process.env[key];
+    const poolHealth = getCodexUpstreamHealth("pool-a");
+    process.env.NO_PROXY = "chatgpt.com";
+    const denied = await search("side/gpt-test");
+    expect(denied.status).toBe(503);
+    expect((await denied.json()).error.message).toBe("The configured search network route is unavailable");
+    expect(calls).toHaveLength(0);
+    expect(getCodexUpstreamHealth("pool-a")).toEqual(poolHealth);
+    delete process.env.NO_PROXY;
+    config.search = { timeoutMs: 450_000 };
+    expect((await search("side/gpt-test")).status).toBe(200);
+    delete config.search;
+    config.providers.openai!.codexAccountMode = "pool";
+    expect((await search("gpt-test")).status).toBe(200);
+    config.providers.openai!.codexAccountMode = "direct";
+    expect((await search("gpt-test", { authorization: `Bearer ${DIRECT_CHATGPT_TOKEN}`, "chatgpt-account-id": "acct-123" })).status).toBe(200);
+    expect(calls).toEqual([
+      { proxy: accountProxy, redirect: "manual", account: "acct-pool-a", timeout: 450_000 },
+      { proxy: providerProxy, redirect: "manual", account: "acct-pool-b", timeout: undefined },
+      { proxy: undefined, redirect: "manual", account: "acct-123", timeout: undefined },
+    ]);
+  } finally {
+    for (const [index, key] of envKeys.entries()) {
+      if (saved[index] === undefined) delete process.env[key];
+      else process.env[key] = saved[index];
+    }
+  }
+});
+
 test("an exact search 429 never switches to the active Pool account and reports only its public selector", async () => {
   const captured: CapturedRequest[] = [];
-  const upstream = fakeSearchUpstream(captured, 429, { error: { message: "rate limited" } });
+  const upstream = fakeSearchUpstream(captured, 429, { error: { type: "usage_limit_reached", message: "rate limited" } });
   const config = exactSearchConfig();
   saveConfig(config);
   saveExactSearchCredentials();
@@ -360,6 +420,112 @@ test("an exact search 429 never switches to the active Pool account and reports 
     expect(getCodexUpstreamHealth("pool-b")).toBeNull();
     expect(logCtx.provider).toBe("openai-side");
     expect(JSON.stringify(logCtx)).not.toContain("pool-a");
+  } finally {
+    await upstream.stop(true);
+  }
+});
+
+test.each([
+  ["rate_limit_exceeded", "a pool", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-main"]],
+  ["rate_limit_exceeded", "a single account", "gpt-test", [], {}, ["acct-main", "acct-main"]],
+  ["rate_limit_exceeded", "an exact selector", "side/gpt-test", ["pool-a"], {}, ["acct-pool-a", "acct-pool-a"]],
+  ["rate_limit_exceeded", "an output field", "gpt-test", ["pool-a"], { output: [] }, ["acct-main", "acct-main"]],
+  ["usage_limit_reached", "a pool", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"]],
+  ["usage_limit_reached", "an output field", "gpt-test", ["pool-a"], { output: [] }, ["acct-main", "acct-pool-a"]],
+  ["usage_limit_reached", "a 65535-byte body", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"], 65_535],
+  ["usage_limit_reached", "a 65537-byte body", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"], 65_537],
+  ["rate_limit_exceeded", "a 65537-byte body", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-main"], 65_537],
+  ["insufficient_quota", "a pool", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"]],
+  ["organization_usage_limit_exceeded", "a pool", "gpt-test", ["pool-a"], {}, ["acct-main", "acct-pool-a"]],
+])("a search 429 %s with %s cools the account only for a usage limit", async (type, _setup, model, pool, extra, accounts, bytes = 0) => {
+  const captured: CapturedRequest[] = [];
+  const body = { error: { type, message: "" }, ...extra };
+  body.error.message = bytes ? "x".repeat(bytes - JSON.stringify(body).length) : "refused";
+  const upstream = fakeSearchUpstream(captured, 429, body);
+  const exact = exactSearchConfig();
+  const config = {
+    ...exact,
+    codexMainAccountHardLock: false,
+    providers: { openai: { ...exact.providers.openai, codexAccountMode: "pool" } },
+    codexAccounts: exact.codexAccounts?.filter(account => account.isMain || pool.includes(account.id)),
+    activeCodexAccountId: MAIN_CODEX_ACCOUNT_ID,
+    activeCodexAccountPinned: MAIN_CODEX_ACCOUNT_ID,
+    accountPoolStrategy: "reset-first",
+  } as OcxConfig;
+  saveConfig(config);
+  saveExactSearchCredentials();
+  writeFileSync(join(isolatedCodexHome!.path, "auth.json"), JSON.stringify({
+    tokens: { access_token: fakeChatGptJwt({ chatgpt_account_id: "acct-main" }), account_id: "acct-main" },
+  }));
+
+  try {
+    for (let request = 0; request < 2; request++) {
+      const response = await handleSearch(
+        alphaSearchRequest({ id: "search-session", model }),
+        config,
+        { model: "", provider: "" },
+      );
+      expect(response.status).toBe(429);
+    }
+    expect(captured.map(request => request.headers.get("chatgpt-account-id"))).toEqual(accounts);
+  } finally {
+    await upstream.stop(true);
+    forgetRuntimeActiveCodexAccount();
+  }
+});
+
+test("a search rate limit leaves a cooled pool account eligible for its next quota probe", async () => {
+  const captured: CapturedRequest[] = [];
+  const upstream = fakeSearchUpstream(captured, 429, { error: { type: "rate_limit_exceeded" } });
+  const config = exactSearchConfig();
+  config.codexMainAccountHardLock = false;
+  config.codexAccounts = config.codexAccounts?.filter(account => account.id === "pool-a");
+  config.activeCodexAccountId = "pool-a";
+  config.providers.openai.codexAccountMode = "pool";
+  saveConfig(config);
+  saveExactSearchCredentials();
+
+  try {
+    recordCodexUpstreamOutcome(config, "pool-a", 429, {
+      now: Date.now() - CODEX_QUOTA_PROBE_INTERVAL_MS - 1_000,
+      resetAt: Date.now() + 3_600_000,
+    });
+
+    const response = await handleSearch(
+      alphaSearchRequest({ id: "search-session", model: "gpt-test" }),
+      config,
+      { model: "", provider: "" },
+    );
+
+    expect(response.status).toBe(429);
+    expect(captured.map(request => request.headers.get("chatgpt-account-id"))).toEqual(["acct-pool-a"]);
+    expect(canAcquireCodexQuotaProbeLease("pool-a")).toBe(false);
+    expect(canAcquireCodexQuotaProbeLease("pool-a", Date.now() + CODEX_QUOTA_PROBE_INTERVAL_MS)).toBe(true);
+  } finally {
+    await upstream.stop(true);
+    forgetRuntimeActiveCodexAccount();
+  }
+});
+
+test("an oversized search 429 returns 502 without cooling down the selected account", async () => {
+  const captured: CapturedRequest[] = [];
+  const upstream = fakeSearchUpstream(captured, 429, { message: "x".repeat(SEARCH_RESPONSE_MAX_BYTES) });
+  const config = exactSearchConfig();
+  saveConfig(config);
+  saveExactSearchCredentials();
+
+  try {
+    for (let request = 0; request < 2; request++) {
+      const response = await handleSearch(
+        alphaSearchRequest({ id: "search-session", model: "side/gpt-test" }),
+        config,
+        { model: "", provider: "" },
+      );
+
+      expect(response.status).toBe(502);
+    }
+
+    expect(captured.map(request => request.headers.get("chatgpt-account-id"))).toEqual(["acct-pool-a", "acct-pool-a"]);
   } finally {
     await upstream.stop(true);
   }
@@ -1094,7 +1260,7 @@ test("the proxy admission secret is never relayed to the search upstream", async
     });
     expect(response.status).toBe(401);
     const json = await response.json() as { error: { message: string } };
-    expect(json.error.message).toContain("admission credentials");
+    expect(json.error.message).toContain("ChatGPT auth");
     expect(captured).toHaveLength(0);
   } finally {
     await server.stop(true);

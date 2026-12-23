@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clearCodexUpstreamHealth } from "../../src/codex/routing";
 import { appendUsageEntry, resetUsageReadCacheForTests, type PersistedUsageEntry } from "../../src/usage/log";
 import { closeRequestHistoryIndex } from "../../src/routing/history/indexer";
 import {
@@ -47,6 +48,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Cooldowns are process-wide and would make the account ineligible for later files.
+  clearCodexUpstreamHealth();
   closeRequestHistoryIndex();
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousHome;
@@ -348,6 +351,27 @@ describe("health-aware scoring (RI-06)", () => {
     const evidence = codexPoolHealthEvidence(cfg, now + 3);
     expect(evidence?.softAvoidUntilMs).toBeDefined();
     expect(evidence?.cooldownUntilMs).toBeUndefined();
+  });
+
+  test("an account with both cooldown and soft-avoid is not double-counted against healthy peers", async () => {
+    const { clearCodexUpstreamHealth, getCodexAccountCooldownUntil, getCodexAccountSoftAvoidUntil, recordCodexUpstreamOutcome } = await import("../../src/codex/routing");
+    clearCodexUpstreamHealth();
+    const now = Date.now();
+    const cfg = config({
+      codexAccounts: [
+        { id: "pool-a", email: "pool-a@example.test", isMain: false },
+        { id: "pool-b", email: "pool-b@example.test", isMain: false },
+      ],
+    });
+    // pool-a accumulates both a live cooldown (429) and a live soft-avoid (503s),
+    // while pool-b stays completely healthy. The aggregate must remain usable.
+    recordCodexUpstreamOutcome(cfg, "pool-a", 429, { retryAfter: "3600", now });
+    recordCodexUpstreamOutcome(cfg, "pool-a", 503, { now: now + 1 });
+    recordCodexUpstreamOutcome(cfg, "pool-a", 503, { now: now + 2 });
+    recordCodexUpstreamOutcome(cfg, "pool-a", 503, { now: now + 3 });
+    expect(getCodexAccountCooldownUntil("pool-a", now + 4)).not.toBeNull();
+    expect(getCodexAccountSoftAvoidUntil("pool-a", now + 4)).not.toBeNull();
+    expect(codexPoolHealthEvidence(cfg, now + 4)).toBeUndefined();
   });
 
   test("unknown health under allow blends neutrally instead of outranking measured health", () => {

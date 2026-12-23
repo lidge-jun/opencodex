@@ -9,8 +9,13 @@ import type { UpstreamErrorPayload } from "./request-log-terminal-status";
 export interface CommittedComboLogFields {
   /** Serving combo target (as selected), its writer generation and output ceiling. */
   comboTarget?: { provider: string; model: string };
+  /** Resolved provider of a failed child, retained when its response wins on exhaustion. */
+  comboFailureProvider?: string;
+  /** Route selector of a failed child, retained for route-scoped policy without exposing it as an alias. */
+  comboFailureRoute?: string;
   comboWriterGeneration?: number;
   comboTargetOutputCeiling?: number | null;
+  comboQuotaOnlyFallback?: boolean;
   /** Closed capacity/health reason recognized from a committed terminal; null when none applies. */
   committedIncompleteReason?: CommittedIncompleteReason | null;
 }
@@ -64,6 +69,7 @@ export function reportCommittedTerminalCooldown(
   try {
     committedTerminalCooldownHandler?.({
       ...(logCtx.comboId !== undefined ? { comboId: logCtx.comboId } : {}),
+      ...(logCtx.comboQuotaOnlyFallback ? { quotaOnlyFallback: true } : {}),
       ...(meta?.terminalStatus !== undefined ? { terminalStatus: meta.terminalStatus } : {}),
       ...(logCtx.committedIncompleteReason ? { terminalReason: logCtx.committedIncompleteReason } : {}),
       ...(servingAttempt ? {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,8 +59,11 @@ beforeEach(() => {
   resetQuotaResetStoreForTests();
   clearProviderQuotaCache();
   setQuotaResetSink(event => events.push(event));
+  // Observe budget drops before the fixture's December 1 reset deadline.
+  setSystemTime(new Date("2026-11-30T12:00:00Z"));
 });
 afterEach(() => {
+  setSystemTime();
   globalThis.fetch = originalFetch;
   setProviderQuotaBeforePublishForTests(null);
   setQuotaResetSink(null);

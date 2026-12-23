@@ -34,6 +34,7 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "nav.codexSet", // Product name: the sidebar row reads "Codex" in every locale.
   "codexCliUpdate.tab", // Product name: the Codex CLI tab reads "Codex CLI" in every locale.
   "codexCliUpdate.provNpmGlobal", // "npm (global)": the tool name plus a word French spells the same.
+  "codexCliUpdate.fieldNode", // Product name: Node.js.
   "kiroLogin.iam", // AWS product name, retained in the original spelling.
   // The vendor name, and the Pool 2 label that de and pt also keep: "pool" is the French UI term here.
   "sidecar.poolA",
@@ -45,6 +46,7 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "integrations.cursor.noControl",
   "uptime.hour",
   "uptime.second",
+  "quotaLive.unit", // The SI symbol for seconds, "s" in French too.
   // "auto" is the same word in French, and it labels a machine-derived alias source rather
   // than prose. Translating it would invent a difference the UI does not have.
   "models.aliasAuto",
@@ -184,6 +186,9 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "integrations.tab.workbuddyAi",
   // T3 Code is a product name, identical in every locale.
   "integrations.tab.t3code",
+  // GitHub Copilot is a product name, identical in every locale.
+  "integrations.tab.githubCopilot",
+  "api.clientConfig.clientGithubCopilot",
   // Antigravity is a product name, identical in every locale.
   "gatewayClients.tab",
   "api.clientConfig.clientT3code",
@@ -357,6 +362,7 @@ describe("French auxiliary localization surfaces", () => {
       year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+      timeZoneName: "shortOffset",
     }).format(date);
 
     expect(formatCreditDate(iso, "fr-FR")).toBe(expectedDate);

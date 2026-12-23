@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 import { formatErrorResponse } from "../../src/bridge";
+import { jsonContextOverflowResponse } from "../../src/server/responses/context-overflow";
 import { isProxyError } from "../../src/lib/client-error-body";
 import { finalizeAccountLease } from "../../src/server/responses/core-lifetime";
 import { MandatoryToolChoiceUnavailableError, PolicyCandidateUnavailableError, policyCandidateRefusalResponse } from "../../src/server/responses/policy-request-scope";
@@ -12,7 +13,8 @@ import { RequestPacingQueueOverloadError } from "../../src/providers/request-pac
 import { fetchWithTransientRetry, isNonReplayableResponse, markResponseNonReplayable } from "../../src/lib/upstream-retry";
 import { shouldRetryCodexPoolAccountQuota } from "../../src/server/responses/core-codex-account";
 import type { OcxConfig } from "../../src/types";
-import { beginRequestAttempt, noteAttemptSend, type RequestLogContext } from "../../src/server/request-log";
+import { addFinalRequestLog, applyResponseLogMetadata, beginRequestAttempt, noteAttemptSend, type RequestLogContext } from "../../src/server/request-log";
+import { readUsageEntries } from "../../src/usage/log";
 import type { RouteDecisionTraceV1 } from "../../src/routing/trace";
 import { clearFallbackEventsForTests, recentFallbackEvents } from "../../src/routing/fallback-policy";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
@@ -79,6 +81,50 @@ describe("policy candidate fallback", () => {
   let previousHome: string | undefined;
   beforeEach(() => { previousHome = process.env.OPENCODEX_HOME; home = mkdtempSync(join(tmpdir(), "ocx-policy-fallback-")); process.env.OPENCODEX_HOME = home; });
   afterEach(() => { if (previousHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previousHome; removeTreeWithRetry(home); });
+  test.each([401, 402, 403, 429, 503])("an inconclusive HTTP %d body never opens a policy hop", async status => {
+    const payload = { padding: "x".repeat(70_000), error: { code: "upstream_response_refused" } };
+    const original = Response.json(payload, { status });
+    let sends = 0;
+    const response = await handleResponsesWithPolicyFallback(request(), fixtureConfig(), {}, {}, {
+      runCore: async (req, _config, context, options) => {
+        options.onRequestBodyParsed?.(await req.json());
+        context.routeDecision = policyTrace();
+        return ++sends === 1 ? original : Response.json({ status: "completed" });
+      },
+    });
+    expect(sends).toBe(1);
+    expect(response).toBe(original);
+    expect(await response.json()).toEqual(payload);
+  });
+
+  test.each(["long request id", "envelope limit", "over limit", "conflicting tail", "hostile diagnostic"] as const)(
+    "exact effort fallback checks the complete bounded envelope: %s", async kind => {
+      const error = { type: "invalid_request_error", param: "reasoning_effort", message: "Invalid reasoning effort." };
+      let body = JSON.stringify({ request_id: "x".repeat(1100), error,
+        ...(kind === "conflicting tail" ? { details: { param: "temperature", message: "Invalid temperature." } } : {}),
+        ...(kind === "hostile diagnostic" ? { details: { message: "parameter" + " ".repeat(1100) + "!" } } : {}),
+      });
+      if (kind === "envelope limit" || kind === "over limit") body = body.padEnd(16_384 + (kind === "over limit" ? 1 : 0), " ");
+      const shouldHop = kind === "long request id" || kind === "envelope limit";
+      const seenModels: string[] = [];
+      const response = await handleResponsesWithPolicyFallback(request(), fixtureConfig(), {}, {}, {
+        runCore: async (req, _config, context, options) => {
+          const parsed = await req.json();
+          options.onRequestBodyParsed?.(parsed);
+          context.routeDecision = policyTrace();
+          seenModels.push(parsed.model);
+          return seenModels.length === 1
+            ? new Response(body, { status: 400, headers: { "content-type": "application/json" } })
+            : Response.json({ status: "completed" });
+        },
+      });
+      expect(body.length).toBeGreaterThan(1024);
+      expect(seenModels).toEqual(shouldHop ? ["policy/daily", "provider-b/model-b"] : ["policy/daily"]);
+      expect(response.status).toBe(shouldHop ? 200 : 400);
+      if (shouldHop) expect(await response.json()).toEqual({ status: "completed" });
+      else expect(await response.text()).toBe(body);
+    },
+  );
   test.each([401, 402, 429, "local"] as const)("synthetic failure attribution across candidates (%s)", async outcome => {
     clearProviderCacheAffinityForTests();
     const lane = "policy-terminal-source";
@@ -448,6 +494,42 @@ describe("policy candidate fallback", () => {
     ]);
     expect(snapshots[1]).toBe(snapshots[0]);
   });
+  test.each(["standard", "undeclared", "skipped"] as const)("Daybreak evidence follows the retained policy response (%s)", async fallback => {
+    const trace = policyTrace();
+    trace.candidates[2]!.eligible = false;
+    const log: RequestLogContext = { model: "model-a", provider: "provider-a" };
+    const original = Response.json({ error: { message: "retry next candidate" } }, { status: 503 });
+    let calls = 0;
+    const response = await handleResponsesWithPolicyFallback(request(), fixtureConfig(), log, {}, {
+      runCore: async (req, _config, context, options) => {
+        options.onRequestBodyParsed?.(await req.json());
+        context.routeDecision = trace;
+        if (++calls === 1) {
+          context.daybreakProgramOutcome = "unconfirmed";
+          return original;
+        }
+        if (fallback === "skipped") return policyCandidateRefusalResponse(new PolicyCandidateUnavailableError())!;
+        context.provider = "provider-b";
+        context.model = "model-b";
+        const payload = { object: "response", status: "completed", ...(fallback === "standard" ? { access_programs: { cyber: "standard" } } : {}) };
+        applyResponseLogMetadata(context, payload);
+        return Response.json(payload);
+      },
+    });
+    expect(calls).toBe(2);
+    expect(response.status).toBe(fallback === "skipped" ? 503 : 200);
+    const requestId = `daybreak-fallback-${fallback}`;
+    addFinalRequestLog(requestId, Date.now(), log, response.status);
+    const row = readUsageEntries().find(entry => entry.requestId === requestId);
+    if (fallback === "skipped") {
+      expect(response).toBe(original);
+      expect(row).toMatchObject({ provider: "provider-a", daybreakProgramOutcome: "unconfirmed" });
+    } else {
+      expect(row).toMatchObject({ provider: "provider-b", model: "model-b" });
+      expect(row).not.toHaveProperty("daybreakProgramOutcome");
+    }
+  });
+
   test("a policy hop does not persist the previous candidate's cache-affinity outcome", async () => {
     const log: RequestLogContext = { model: "", provider: "" };
     let calls = 0;
@@ -813,6 +895,35 @@ describe("policy candidate fallback", () => {
     expect(response.status).toBe(200);
     expect(seenModels).toEqual(["policy/daily", "provider-b/model-b"]);
   });
+
+  test.each([
+    ["a readable provider 413", "provider"],
+    ["a 413 past the bounded read", "oversized"],
+    ["the proxy's rewritten context-overflow 413", "rewritten"],
+  ] as const)("%s keeps dev's stop on a routing-profile route (#9017)", async (_name, kind) => {
+    // Core delivery rewrites a provider 413 into the proxy's own envelope before this decision, so the
+    // original body is gone; the provider-413 hop is a combo rule and does not open policy candidates.
+    const trace = policyTrace();
+    const logCtx = { requestedModel: "policy/daily", routeDecision: trace, attempts: [] } as unknown as RequestLogContext;
+    const seenModels: string[] = [];
+    const runCore: NonNullable<PolicyFallbackDeps["runCore"]> = async (req, _config, ctx, options) => {
+      const body = await req.clone().json() as { model?: string };
+      options.onRequestBodyParsed?.(body);
+      seenModels.push(String(body.model));
+      ctx.routeDecision = trace;
+      seedAttempt(ctx, "provider", String(body.model));
+      if (seenModels.length === 1) {
+        if (kind === "rewritten") return jsonContextOverflowResponse();
+        return Response.json({ error: { message: "Request Entity Too Large", type: "invalid_request_error" },
+          ...(kind === "oversized" ? { padding: "x".repeat(70_000) } : {}) }, { status: 413 });
+      }
+      return Response.json({ id: "resp", object: "response", status: "completed", output: [] });
+    };
+    await handleResponsesWithPolicyFallback(request(), fixtureConfig(), logCtx, {}, { runCore });
+    expect(seenModels).toEqual(["policy/daily"]);
+  });
+
+
   test("retries the next policy candidate and keeps distinct physical attempts", async () => {
     const trace = policyTrace();
     const logCtx = { requestedModel: "policy/daily", routeDecision: trace, attempts: [] } as unknown as RequestLogContext;

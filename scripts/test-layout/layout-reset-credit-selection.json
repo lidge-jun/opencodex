@@ -1,0 +1,4 @@
+{
+  "cli-account-reset-credit-selection.test.ts": "cli",
+  "codex-reset-credit-selection.test.ts": "codex-integration"
+}

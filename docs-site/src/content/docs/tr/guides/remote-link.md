@@ -55,6 +55,7 @@ Bağlanmak bu bilgisayardaki OpenCodex'i yeniden başlatır. Zaten çalışan Co
 
 - **Connected**, SSH tünelinin hazır ve Child'ın Home bağlantısını kullanabilir olduğu anlamına gelir.
 - **Reconnecting**, tünelin yeniden denendiği anlamına gelir. Yeniden deneme sırasında istekler geçici olarak `Retry-After` ile birlikte `503` döndürebilir. Kendi panosundan bağlanan bir Child üzerinde istek önce tünelin geri gelmesi için en fazla 15 saniye bekler.
+  İstek Home’a iletilmeden bağlantı kesilirse yeniden denenebilir. İletim başladıktan sonra Home isteği çalıştırmış olabilir. Yanıt başlıkları henüz gönderilmediyse varsayılan sonuç HTTP 429’dur. Yanıt akışı başlamışsa kesilebilir. Yeniden göndermeden önce ilk isteğin sonucunu kontrol edin.
 - **Failed**, bağlantının ilgilenilmesi gerektiği anlamına gelir. SSH kimlik doğrulamasını, onaylanan ana bilgisayar anahtarını, yönlendirmeyi veya zaman aşımı nedenini kontrol edin. SSH tünelini açan taraf (eklediği Child için Home, kendi panosundan katıldığı bağlantı için Child); uyku, kesinti veya yeniden başlatmadan sonra kendiliğinden yeniden dener: zaman aşımı veya yönlendirme hatasından sonra bir dakika sonra, ardından her yeni başarısızlıkta bekleme ikiye katlanarak en fazla beş dakikada bir; kimlik doğrulama hatasından sonra beş dakikada bir. Değişmiş bir ana bilgisayar anahtarı asla yeniden denenmez. Hemen yeniden denemek için Home panosunda **Retry** düğmesini seçin veya Home üzerinde `ocx link reconnect --link-id <id>` komutunu çalıştırın. Bu, OpenCodex'i yeniden başlatmadan yalnızca o bağlantının tünelini yeniden başlatır.
 
 Bağlantı başarısız olduğunda sistem sessizce yerel bir sağlayıcıya geçmez.
@@ -69,7 +70,7 @@ Home, bağlantıyı kesme komutunu çalıştırmak için Child'a ulaşamıyorsa 
 ocx disconnect
 ```
 
-Child tarafından başlatılan bağlantıyı kesmek için Child üzerinde `ocx disconnect` komutunu çalıştırın. Komut istemci tünelinin bağlantısını keser ve SSH üzerinden Home üzerindeki bağlantıyı iptal eder. Home üzerindeki iptal başarısız olursa şu mesajı yazdırır: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+Child tarafından başlatılan bağlantıyı kesmek için Child üzerinde `ocx disconnect` komutunu çalıştırın. Komut istemci tünelinin bağlantısını keser ve SSH üzerinden Home üzerindeki bağlantıyı iptal eder. Home üzerindeki iptal başarısız olursa şu mesajı yazdırır: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` İptal için Child üzerindeki `client-link.json` gerekir: bu dosya yoksa veya başka bir bağlantıyı gösteriyorsa iptal çalışmaz ve bununla ilgili bir şey yazdırılmaz; yeniden bağlanmadan önce Home üzerinde `ocx link revoke --link-id <linkId>` komutunu çalıştırın.
 
 ## Güvenlik
 
@@ -140,7 +141,7 @@ Politika Home'da `<configDir>/link/child-policy.json` içinde tutulur, asla `con
 | `updates` | `auto-when-idle` | `off`, `notify`, `auto-when-idle` |
 | `idleAfterMs` | `600000` (10 dakika) | 1 ile 60 dakika arası |
 
-`updates` varsayılan olarak boştaki Child'ları otomatik olarak Home'un sürümünde tutar. Otomatik güncellemeler bu sürümde henüz etkin değildir; ayar şimdiden kaydedilir, böylece `ocx link policy --updates notify` veya `--updates off` ile yapılan bir vazgeçme, güncellemeler geldiğinde de geçerli kalır. `idleAfterMs`, bir Child'ın boşta sayılması için aktarılan model isteği olmadan geçmesi gereken süredir; `ocx link status` içindeki `activity.idle` değerini de belirler.
+`updates` varsayılan olarak boştaki Child'ları otomatik olarak Home'un sürümünde tutar. Windows Child hiçbir zaman otomatik güncellenmez: kayıtlı `auto-when-idle` orada elle güncelleme sayılır ve `ocx link status --json` içindeki satırında `update.mode: "manual"` görünür. Home platformu bilmediği sürece bu alan görünmez, örneğin Child'ın başlattığı bir bağlantıda. Otomatik güncellemeler bu sürümde henüz etkin değildir; ayar şimdiden kaydedilir, böylece `ocx link policy --updates notify` veya `--updates off` ile yapılan bir vazgeçme, güncellemeler geldiğinde de geçerli kalır. `idleAfterMs`, bir Child'ın boşta sayılması için aktarılan model isteği olmadan geçmesi gereken süredir; `ocx link status` içindeki `activity.idle` değerini de belirler.
 
 ```text
 ocx link policy                                    # politikayı oku

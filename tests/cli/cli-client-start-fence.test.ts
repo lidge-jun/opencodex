@@ -68,7 +68,7 @@ describe("connected-client start ownership fence", () => {
     expect(fence).toBeGreaterThan(start.indexOf("probeOwnerPastRestartParent("));
     expect(fence).toBeLessThan(start.indexOf("recoverStartJournalAfterOwnerRecheck(owner, siblingStart)"));
     const recovery = readFileSync(repoPath("src/cli/start-owner-fence.ts"), "utf8");
-    const steps = ["await observeProxyLiveness(START_OWNERSHIP_LIVENESS)", "if (owner.live) return sibling",
+    const steps = ["await observeProxyLiveness(START_OWNERSHIP_LIVENESS,", "if (owner.live) return sibling",
       "await markCrossHomeSibling()", "&& hasLiveStartupJournalOwner()", "removePidIfValueIs(owner.pidSnapshot)",
       "if (!sibling) reconcileStartupJournal()"].map(step => recovery.indexOf(step));
     expect(steps[0]).toBeGreaterThanOrEqual(0);
@@ -141,7 +141,7 @@ describe("connected-client start ownership fence", () => {
     // released only once the first serve() returned, i.e. after publication.
     const serve = runtime.slice(runtime.indexOf("const serve = async"), runtime.indexOf("const stopServing"));
     // Each publication also stamps a fresh servingGeneration (restart sync fence, #8416).
-    expect(serve).toMatch(/writePid\(process\.pid\);\s*\n(?:\s*\/\/[^\n]*\n)*\s*writeRuntimePort\(\{ \.\.\.clientRuntimeRecord\(process\.pid, boundPort, attestationSecret\), servingGeneration: randomUUID\(\),\s+clientLinkOwner \}\);/);
+    expect(serve).toMatch(/writePid\(process\.pid\);\s*\n(?:\s*\/\/[^\n]*\n)*\s*servingGeneration = randomUUID\(\);\s*writeRuntimePort\(\{ \.\.\.clientRuntimeRecord\(process\.pid, boundPort, attestationSecret\), servingGeneration,\s+clientLinkOwner \}\);/);
     expect(runtime).toMatch(/await serve\(\);\s*\n\s*options\.afterPublish\?\.\(\);/);
   });
 });

@@ -15,6 +15,39 @@ Ceci est utile lorsque vous souhaitez :
 Les combos interviennent en amont du routage normal des fournisseurs. Consultez d’abord [Routage des modèles](/fr/guides/model-routing/)
 si vous ne connaissez pas encore les sélecteurs `provider/model`.
 
+## Basculer quand le quota est épuisé
+
+Dans **Modèles → Combinaisons**, choisissez **OpenAI en premier** ou **Claude en premier** lorsque
+les quatre fournisseurs sont disponibles. Chaque modèle de configuration prépare l’abonnement
+choisi et sa clé API, puis l’autre abonnement et sa clé API. Réordonnez les cibles avec leur
+poignée ou les boutons fléchés. L’**Aperçu de la bascule** indique la première étape bloquée
+et les cibles qui suivent. L’interrupteur des appels payants se trouve sous l’état de l’aperçu.
+Il est désactivé par défaut dans les deux parcours. À la création, **Abonnements uniquement**
+retire les deux cibles API. Sélectionnez `combo/openai-first` ou
+`combo/claude-first` dans votre client pour utiliser la combinaison enregistrée.
+
+**Basculer uniquement si le quota est épuisé** (`quotaOnlyFallback`) suit l’ordre déclaré après
+confirmation d’un quota ou d’un crédit épuisé. Quand la cible essayée échoue sur une limite temporaire, un
+quota inconnu, une erreur d’authentification ou une requête incompatible, la chaîne s’arrête là. Une cible
+sans relevé de quota est quand même essayée dans l’ordre déclaré. Les règles de bascule, la rotation des comptes, les limites d’envoi et l’autorisation des appels
+payants continuent de s’appliquer. Une cible servie par plusieurs clés API bascule une fois que
+chaque clé active signale un quota ou un crédit épuisé. La bascule par quota exige un consentement pour toute destination
+hors abonnement reconnu ou route locale explicite en boucle locale. Les clés personnalisées, la
+facturation inconnue et les redirections sont couvertes. Un appel refusé renvoie
+`combo_metered_consent_required`. Si la cible retenue pour la conversation, celle de son dernier tour servi par la Combo, est
+inconnue ou indisponible, la continuation d’un appel d’outil renvoie `409 combo_tool_target_unavailable`. Un plafond de sortie laisse le modèle
+disponible au tour suivant.
+
+**Garder le même modèle lors de la bascule** (`preserveFallbackModel`) exige le même identifiant de
+modèle résolu entre deux cibles, même lorsque le fournisseur change. Un changement de modèle
+renvoie `409 combo_model_change_refused`. Laissez cette option décochée
+pour basculer entre familles de modèles.
+
+```bash
+ocx combo set openai-first --quota-only-fallback on
+ocx combo set exact-model --preserve-fallback-model on
+```
+
 ## Démarrage rapide en 60 secondes
 
 Cet exemple crée `combo/main`, avec Anthropic en premier et OpenAI en second. Les deux fournisseurs doivent
@@ -73,6 +106,26 @@ avant la correspondance d'alias, donc un alias ne peut pas reprendre l'identifia
 Les alias modifient le nom public demandé par les clients ; ils ne changent ni l’identifiant enregistré du combo ni les
 sélecteurs concrets fournisseur/modèle qui le composent.
 :::
+
+## Cibles avec espace de noms de compte Codex
+
+Le `provider` d’une cible peut nommer un sélecteur configuré dans `codexAccountNamespaces` au lieu d’une clé de fournisseur physique. OpenCodex le résout comme la route directe `<selector>/<model>` : la cible utilise le fournisseur canonique `openai` avec uniquement le compte Codex stocké associé et envoie l’identifiant de modèle natif nu en amont. Seuls les identifiants natifs nus de la famille OpenAI sont acceptés, et le fournisseur canonique `openai` doit être configuré et activé.
+
+```json
+{
+  "combos": {
+    "two-accounts": {
+      "strategy": "failover",
+      "targets": [
+        { "provider": "team-a", "model": "gpt-5.6-sol" },
+        { "provider": "team-b", "model": "gpt-5.6-sol" }
+      ]
+    }
+  }
+}
+```
+
+Deux sélecteurs peuvent viser le même modèle sur des comptes différents ; la validation des doublons distingue les liaisons différentes, tandis que les cibles répétées `provider/model` ordinaires restent des doublons. Un compte absent, supprimé, en pause, épuisé, en refroidissement, en réauthentification ou inutilisable est considéré comme indisponible et ne bascule que vers une autre cible du combo, jamais vers le compte par défaut ni un autre compte à l’intérieur de la même cible. Le compte résolu reste épinglé pendant l’envoi ; une modification du mappage s’applique à la requête suivante ; supprimer le sélecteur de la configuration enregistrée fait échouer la validation du combo et le chargeur l’écarte, comme pour tout fournisseur de cible non configuré. Les cibles de fournisseur physique restent inchangées.
 
 ## Compatibilité avec la liste d’autorisation native de Codex Desktop
 
@@ -280,6 +333,26 @@ Vous disposez de quatre options de récupération :
 
 Voir [Surface sous-agent](/fr/guides/sub-agent-surface/) pour les modes v1/base/v2 et le chiffrement complet
 flux de travail des tâches.
+
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+## Profils de modèle de l’opérateur et niveaux de coût pour JEV
+
+Chaque cible JEV accepte une note facultative `modelProfile` (512 caractères maximum) et un niveau de coût relatif facultatif `costTier` (`"low"`, `"medium"` ou `"high"`). Par défaut, une cible sans profil intégré reste décrite comme ayant des capacités non spécifiées. Les décisions TypeSafe, System One et modèle reçoivent la note dans `state.operator_notes` ; les descriptions de choix Decisions ajoutent la note brute. Définissez `decisionTrustModelProfiles: true` sur un combo JEV pour appliquer le contrat de profils fiables selon le backend :
+
+- TypeSafe et System One : la note recadrée remplit l’entrée `instructions.model_profiles` de cette cible lorsqu’aucun profil intégré n’existe. Les profils intégrés restent prioritaires ; une note d’opérateur les complète sans les remplacer.
+- Points de terminaison Decisions : chaque description de choix utilise le profil résolu (profil intégré, ou note d’opérateur à défaut) au lieu de la note brute.
+- Modèle opencodex : chaque description d’option inclut le profil résolu uniquement lorsque le commutateur est actif. Si la charge utile développée du modèle ou l’enveloppe sérialisée de l’invocateur (y compris l’éventuel champ de raisonnement) dépasse 64 KiB, le backend réessaie depuis les lignes d’origine avec quota et sans expansion des profils fiables. Le modèle ne reçoit la requête reconstruite que si elle tient dans 64 KiB ; sinon JEV renvoie le repli `invalid` sans invoquer le modèle.
+
+Le commutateur absent ou `false` n’ajoute aucune expansion de profils fiables ; lorsque les niveaux de coût sont aussi omis, la charge utile de décision est inchangée.
+
+`targets[].costTier` est un niveau relatif facultatif de coût des ressources attribué par l’opérateur : `"low"`, `"medium"` ou `"high"`. Présent, il ajoute `cost_tier` aux critères structurés et une clause de coût relatif aux descriptions de critères, de choix Decisions et d’options du backend modèle. Il ne change jamais l’éligibilité, l’ordre de repli, les listes d’effort ni la politique de facturation ou de quota du fournisseur. Omis, avec `decisionTrustModelProfiles` absent ou `false`, la charge utile reste inchangée ; `null` efface `costTier` via l’API ou `--targets-file`. Les deux sont réservés à JEV et opt-in.
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
+Exécutez cette commande sur un combo JEV existant.
 
 ## Gérer les combos
 

@@ -39,7 +39,7 @@ Video Bridge 讓你透過 opencodex 路由的任何非 OpenAI 模型，使用 xA
   "images": {
     "bridgeEnabled": true,
     "videoBridgeEnabled": true,
-    "videoBridgeModel": "grok-imagine-video",
+    "videoBridgeModel": "grok-imagine-video-1.5-lite",
     "videoMaxRounds": 2,
     "videoTimeoutMs": 300000
   }
@@ -49,7 +49,7 @@ Video Bridge 讓你透過 opencodex 路由的任何非 OpenAI 模型，使用 xA
 | 選項 | 預設值 | 說明 |
 |--------|---------|-------------|
 | `videoBridgeEnabled` | `false` | 總開關。必須明確啟用。 |
-| `videoBridgeModel` | `"grok-imagine-video"` | xAI 影片模型 id。 |
+| `videoBridgeModel` | `"grok-imagine-video-1.5-lite"` | xAI 影片模型 id。 |
 | `videoMaxRounds` | `2` | 強制最終回答前的最大 video-gen 回合數。 |
 | `videoTimeoutMs` | `300000`（5 分鐘） | 每支影片包含輪詢在內的逾時。 |
 | `videoProvider` | 未設定（xAI） | 選用的 API 金鑰提供者，以其自身的 `baseUrl` 與金鑰處理 `video_gen`。請參閱[選擇影片提供者](#選擇影片提供者)。 |
@@ -72,7 +72,7 @@ Video Bridge 讓你透過 opencodex 路由的任何非 OpenAI 模型，使用 xA
   "images": {
     "videoBridgeEnabled": true,
     "videoProvider": "my-video-bridge",
-    "videoBridgeModel": "grok-imagine-video"
+    "videoBridgeModel": "grok-imagine-video-1.5-lite"
   }
 }
 ```
@@ -82,7 +82,7 @@ Video Bridge 讓你透過 opencodex 路由的任何非 OpenAI 模型，使用 xA
 - 迴路或私人網路的 `baseUrl` 與其他提供者流量相同，需要在該提供者上設定 `allowPrivateNetwork: true`。
 - OpenCodex 能辨識為 xAI 的金鑰（`xai-` 格式的金鑰、任何 `xai` 項目持有的金鑰，或以 xAI、Grok 命名的環境變數參照）只會送往 `https://api.x.ai` 或 `https://cli-chat-proxy.grok.com`，其他來源一律拒絕。沒有這些特徵的金鑰無法辨識，因此請勿將 xAI 金鑰貼到其他提供者的項目中。指向其他提供者機密的鑰匙圈參照一律遭拒，已暫停的使用中金鑰同樣會遭拒，`baseUrl` 也不得包含憑證、查詢參數或片段。
 - 若提供者不存在、已停用、已暫停、沒有金鑰或遭拒絕，每次 `video_gen` 呼叫都會將該錯誤回傳給模型。不會送出任何內容，也不會改用 xAI。
-- 完成的影片仍只會從 base64 `data:` URL 或公開 `https:` URL 下載，因此本機橋接必須以 `video.url` 回傳其中之一。
+- 使用 xAI 協定時，完成的影片只會從 base64 `data:` URL 或公開 `https:` URL 下載，因此本機橋接必須以 `video.url` 回傳其中之一。從自身主機提供生成檔案的後端應改為設定 `"videoApi": "openai"`（請見[英文指南的 OpenAI Videos API 一節](/guides/video-bridge/#openai-videos-api-backends)）。
 
 ## 運作方式
 
@@ -99,16 +99,32 @@ Video Bridge 讓你透過 opencodex 路由的任何非 OpenAI 模型，使用 xA
 
 | 參數 | 型別 | 範圍 | 說明 |
 |-----------|------|-------|-------------|
-| `prompt` | string | 必填 | 詳細的影片生成 prompt |
+| `prompt` | string | 有影像或影格時為選填 | 文字提示 |
 | `duration` | integer | 1-15 | 影片長度（秒） |
-| `resolution` | string | `"480p"`、`"720p"` | 影片解析度 |
-| `aspect_ratio` | string | 7 種比例 | `16:9`、`9:16`、`1:1`、`4:3`、`3:4`、`3:2`、`2:3` |
+| `resolution` | string | `480p`, `720p`, `1080p` | 依模型而定；使用 `last_frame`、`keyframes` 或 `reference_images` 時最高為 720p |
+| `aspect_ratio` | string | 依模型而定 | `16:9`, `9:16`, `1:1`, `4:3`, `3:4`, `3:2`, `2:3`, `21:9`, `5:2`; 只為 `image` 加入動畫時會遭拒，影像保留原有比例 |
+| `image` | string | 首影格 | HTTPS URL、資料 URL 或已記錄的產物 |
+| `last_frame` | string | 僅限 1.5 | 末影格 |
+| `keyframes` | array | 1.5，最多 4 | `{image, timestamp_s}`; 時間戳必須嚴格位於片段內（省略 `duration` 時為 8 s） |
+| `reference_images` | array | 1.5: 14，經典版: 7 (≤ 10 s) | 參考影像；經典模型無法將其與 `image` 結合 |
+
+模型無法遵守的設定會在任何付費呼叫前遭到拒絕，而不會被忽略。
+
+### 模型與影像輸入
+
+| 模型 | 解析度 | 輸入 | 每秒 (480p / 720p / 1080p) |
+|-------|------------|--------|------------------|
+| `grok-imagine-video-1.5` | 480p / 720p / 1080p 原生 | 首/末影格, 4 關鍵影格, 14 參考圖 (720p 最多) | $0.08 / $0.14 / $0.25 |
+| `grok-imagine-video-1.5-lite` (預設) | 480p / 720p / 1080p 放大 | 首影格 | $0.02 / $0.03 / $0.14 |
+| `grok-imagine-video` | 480p / 720p | 首影格, 7 參考圖 | $0.05 / $0.07 / — |
+
+若要固定影格或使用參考圖，請將 `images.videoBridgeModel` 設為 `grok-imagine-video-1.5`。已知模型支援九種長寬比；未知模型保留七種比例與 480p/720p，不支援影像輸入。支援 HTTPS URL 和解碼後不超過 10 MiB 的 PNG/JPEG/WebP 資料 URL。影像橋下載的影像可在一小時內以產物 URL、絕對路徑或 `file:` URL 參照；橋接器使用記錄的來源 URL，絕不讀取本機檔案。此參照只適用於固定的 xAI 目的地，不適用於自訂 `images.videoProvider`。內嵌結果沒有來源 URL，暫時 URL 也可能提早過期。
+
 
 ## 限制
 
 - **預設為 xAI**：未設定 `videoProvider` 時，影片生成使用 xAI 的 Grok Imagine Video API；其他後端必須實作相同的非同步 API
 - **非同步**：影片生成需 30-120 秒
-- **費用**：影片生成是付費的 xAI 功能（~$0.05/秒 @480p、~$0.07/秒 @720p）
 - **每次呼叫一支影片**：每次 `video_gen` 呼叫產生一支影片
 - **與 Image Bridge 共存**：兩個 bridge 可同時啟用
 - **網頁搜尋優先**：當某回合有網頁搜尋 sidecar 啟用時（非 `runTurn` adapter），video bridge 會被略過 — 兩者無法並行執行。會發出 `console.warn` 讓你可在日誌中偵測到此情況。

@@ -5,12 +5,17 @@ import { dirname, join } from "node:path";
 import { repairService, type RepairServiceDeps } from "../../src/service/repair";
 import { buildWindowsTaskXml } from "../../src/service/windows-taskxml";
 import { snapshotWindowsSchedulerAssets } from "../../src/service/windows-ops";
-import { windowsLauncherVbsPath, windowsServiceScriptPath, windowsTaskXmlPath } from "../../src/service/state";
+import { preferredWindowsLauncherPath, windowsLauncherPaths, windowsLauncherVbsPath, windowsServiceScriptPath, windowsTaskXmlPath } from "../../src/service/state";
 import * as disconnectedCleanup from "../../src/service/disconnected-client-restart";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { stopProxyForServiceRestart, type HeldRestartReceipt } from "../../src/service/restart-proxy-stop";
 import { assertSchedulerRestartTargetAllowed, schedulerReplacementServing, stopTrackedProxyForServiceRestart } from "../../src/service/orchestration";
 import { ProxyOwnershipRefusedError } from "../../src/lib/process-control";
+import * as restartStop from "../../src/service/restart-proxy-stop";
+import { clearPendingTeardown, pendingTeardownPartA } from "../../src/config/pending-teardown";
+import { ROUTE_PART_A_CAP_MS, routeServiceStop } from "../../src/server/stop-service-route";
+import { WindowsCheckedStopRefusedError, type WindowsCheckedStopResult } from "../../src/service/windows-checked-stop";
+import { setStopDeadlineMs, windowsStopDeadlineAt } from "../../src/service/windows-stop-deadline";
 
 const sid = "S-1-5-21-111-222-333-1001", launcher = "C:\\fixture\\launcher.vbs";
 const healthy = buildWindowsTaskXml("fixture.cmd", launcher, undefined, sid);
@@ -122,6 +127,25 @@ test("unrecognized scheduler registration refuses before wrapper cleanup", async
   });
 });
 
+test("repair recognizes the other canonical launcher and preserves its registration if migration fails", async () => {
+  await scenario(async (deps, effects) => {
+    delete deps.schedulerLauncher;
+    const preferred = preferredWindowsLauncherPath();
+    const [vbs, js] = windowsLauncherPaths();
+    const original = buildWindowsTaskXml("fixture.cmd", preferred === vbs ? js : vbs, undefined, sid);
+    deps.readSchedulerXml = () => original;
+    deps.snapshotSchedulerAssets = () => () => {};
+    let captured: string | undefined;
+    deps.reregisterScheduler = async (_nonce, existing) => {
+      captured = existing;
+      throw new Error("fixture registration failed");
+    };
+    await expect(repairService(deps)).rejects.toThrow("fixture registration failed");
+    expect(captured).toBe(original);
+    expect(effects).toEqual(["stop", "tracked", "wrappers", "verify-stopped", "assets", "start"]);
+  });
+});
+
 test("ownership changing during awaited stop verification refuses replacement", async () => {
   await scenario(async (deps, effects) => {
     let revision = 0;
@@ -168,17 +192,19 @@ test("the asset snapshot restores changed bytes and removes an asset that did no
   const previousHome = process.env.OPENCODEX_HOME;
   const configHome = mkdtempSync(join(tmpdir(), "ocx-scheduler-assets-"));
   process.env.OPENCODEX_HOME = configHome;
-  const script = windowsServiceScriptPath(), vbs = windowsLauncherVbsPath(), xml = windowsTaskXmlPath();
+  const script = windowsServiceScriptPath(), [vbs, js] = windowsLauncherPaths(), xml = windowsTaskXmlPath();
   mkdirSync(dirname(script), { recursive: true });
   writeFileSync(script, "@echo old\r\n", "utf8");
   writeFileSync(vbs, "\uFEFFold vbs", "utf16le");
   try {
     const restore = snapshotWindowsSchedulerAssets();
     writeFileSync(script, "@echo new\r\n", "utf8");
+    writeFileSync(js, "\uFEFFnew launcher", "utf16le");
     writeFileSync(xml, "\uFEFF<Task/>", "utf16le");
     restore();
     expect(readFileSync(script, "utf8")).toBe("@echo old\r\n");
     expect(readFileSync(vbs, "utf16le")).toBe("\uFEFFold vbs");
+    expect(existsSync(js)).toBe(false);
     expect(existsSync(xml)).toBe(false);
   } finally {
     if (previousHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previousHome;
@@ -190,11 +216,13 @@ test("the asset snapshot restores changed bytes and removes an asset that did no
 test.each([
   { kind: "script", bytes: Buffer.from([0x40, 0x80, 0x0d, 0x0a]) },
   { kind: "launcher", bytes: Buffer.from([0xff, 0xfe, 0x41]) },
-])("the asset snapshot restores the original $kind byte for byte, even bytes its encoding cannot round-trip", ({ kind, bytes }) => {
+  { kind: "js", bytes: Buffer.from([0xff, 0xfe, 0x42]) },
+] as const)("the asset snapshot restores the original $kind byte for byte, even bytes its encoding cannot round-trip", ({ kind, bytes }) => {
   const previousHome = process.env.OPENCODEX_HOME;
   const configHome = mkdtempSync(join(tmpdir(), "ocx-scheduler-asset-bytes-"));
   process.env.OPENCODEX_HOME = configHome;
-  const path = kind === "script" ? windowsServiceScriptPath() : windowsLauncherVbsPath();
+  const paths = { script: windowsServiceScriptPath(), launcher: windowsLauncherVbsPath(), js: windowsLauncherPaths()[1] };
+  const path = paths[kind];
   mkdirSync(dirname(path), { recursive: true });
   // A lone 0x80 is not UTF-8 and an odd byte count is not UTF-16LE: decoding either and writing the
   // text back changed what the registered task runs.
@@ -323,6 +351,194 @@ describe("the restart's deferred-teardown receipt", () => {
       deps.assertSchedulerRestartTarget = async () => { throw new Error("refused linked Child"); };
       await expect(repairService(deps)).rejects.toThrow("refused linked Child");
       expect(effects).toEqual([]);
+    });
+  });
+});
+
+// #9270: on a slow host the proxy's own Part A, capped at 6 s inside /api/stop, ran out of time. The
+// restart now runs Part A itself under a stop deadline of its own and records it on the receipt, as
+// `ocx service stop` does. Only Part A and the process are simulated: the receipt is written and read
+// back by the real pending-teardown store, and the stop request is decided by the real route.
+describe("a Task Scheduler restart records its own Part A on the receipt (#9270)", () => {
+  const SLOW_PART_A_MS = 7_500; // the reporter's host: a 3.5 s enumeration, then the task end and wrapper bind/terminate
+  const result = (outcome: WindowsCheckedStopResult["outcome"], changed: boolean, reason: WindowsCheckedStopResult["reason"] = null): WindowsCheckedStopResult => ({
+    outcome, reason, changed, detail: "fixture",
+    registration: { scheduler: "present", winsw: "nonexistent" },
+    bound: outcome === "stopped" ? [{ pid: 7001, startTime: 11, image: "cmd.exe", parentPid: 7000, commandLineDigest: "d".repeat(16) }] : [],
+    unbound: [], terminated: outcome === "stopped" ? [7001] : [],
+  });
+  function harness(partA: () => Promise<WindowsCheckedStopResult>, opts: { routePartAMs?: number; claim?: boolean } = {}) {
+    const events: string[] = [];
+    const routeCaps: (number | undefined)[] = [];
+    const held: HeldRestartReceipt[] = [];
+    const nonces: string[] = [];
+    let admission: { deadlineAt: number } | undefined;
+    // The stop request, answered by the real route: its Part A takes routePartAMs, so a cap below that is state-unknown.
+    const post = async (_pid: number, io?: { deferSharedTeardownNonce?: string }) => {
+      events.push("stop");
+      const nonce = io?.deferSharedTeardownNonce ?? "";
+      nonces.push(nonce);
+      const url = new URL(`http://127.0.0.1:10100/api/stop?deferSharedTeardown=1&teardownNonce=${nonce}`);
+      const outcome = await routeServiceStop(url, true, {
+        platform: "win32", assertEnvironment: () => {},
+        registration: async () => ({ scheduler: "present", winsw: "nonexistent" }),
+        stop: async request => {
+          routeCaps.push(request.capMs);
+          return request.capMs !== undefined && request.capMs < (opts.routePartAMs ?? SLOW_PART_A_MS) ? "state-unknown" : "stopped";
+        },
+      });
+      if (outcome === "state-unknown") throw new ProxyOwnershipRefusedError("The Windows service or process state could not be verified", "service_state_unknown");
+      return true;
+    };
+    const run = () => stopProxyForServiceRestart(4242, receipt => { held.push(receipt); }, {
+      readRuntime: () => ({ port: 10100 }),
+      prove: async () => true,
+      verify: () => 4242,
+      stop: post as never,
+      ...(opts.claim === false ? { claim: () => { events.push("claim"); return "c".repeat(32); } } : {}),
+      windowsPartA: {
+        recheck: () => { events.push("recheck"); },
+        run: async request => {
+          await request.authorize!();
+          events.push("part-a");
+          admission = request.admission;
+          return partA();
+        },
+      },
+    });
+    const cleanup = () => { for (const nonce of nonces) if (/^[0-9a-f]{32}$/.test(nonce)) clearPendingTeardown(nonce); };
+    return { run, events, routeCaps, held, nonces, admission: () => admission, cleanup };
+  }
+
+  test("a stop the route's 6 s Part A cannot finish is accepted once the restart's Part A is on the receipt", async () => {
+    const h = harness(async () => result("stopped", true));
+    try {
+      expect(await h.run()).toBe(true);
+      expect(h.events).toEqual(["recheck", "part-a", "recheck", "stop"]);
+      expect(h.routeCaps).toEqual([]);
+      expect(pendingTeardownPartA(h.held[0]?.nonce ?? null)).toEqual({
+        partA: "stopped", manager: { scheduler: true, winsw: false }, wrappers: [{ pid: 7001, startTime: 11 }],
+      });
+    } finally { h.cleanup(); }
+  });
+
+  test("each restart stop gets the whole stop deadline, even late in a stop phase that is nearly spent", async () => {
+    setStopDeadlineMs(null);
+    const phase = windowsStopDeadlineAt(performance.now() - 59_000);
+    const h = harness(async () => result("stopped", true));
+    try {
+      await h.run();
+      expect((h.admission()?.deadlineAt ?? 0) - performance.now()).toBeGreaterThan(50_000);
+      expect(h.admission()).toMatchObject({ schedulerRestart: true });
+      expect(windowsStopDeadlineAt()).toBe(phase);
+    } finally { h.cleanup(); setStopDeadlineMs(null); }
+  });
+
+  test("a Part A that failed having changed nothing leaves today's record-less receipt to the route's own Part A", async () => {
+    const h = harness(async () => result("unknown", false, "evidence-unreadable"), { routePartAMs: 2_000 });
+    try {
+      expect(await h.run()).toBe(true);
+      expect(h.routeCaps).toEqual([ROUTE_PART_A_CAP_MS]);
+      expect(pendingTeardownPartA(h.held[0]?.nonce ?? null)).toBeNull();
+    } finally { h.cleanup(); }
+  });
+
+  test("a Part A that changed the service but could not prove it stopped sends nothing and claims nothing", async () => {
+    const h = harness(async () => result("unknown", true, "evidence-unreadable"), { claim: false });
+    const error = await h.run().then(() => null, (caught: unknown) => caught);
+    expect(String(error)).toContain("could not prove it stopped");
+    expect(restartStop.restartStopChangedService?.(error)).toBe(true);
+    expect(h.events).toEqual(["recheck", "part-a"]);
+  });
+
+  test("a recheck that refuses runs no Part A and sends nothing", async () => {
+    const h = harness(async () => result("stopped", true), { claim: false });
+    const deps = { recheck: () => { h.events.push("recheck"); throw new Error("Service ownership changed during restart."); } };
+    await expect(stopProxyForServiceRestart(4242, () => {}, {
+      readRuntime: () => ({ port: 10100 }), prove: async () => true,
+      claim: () => { h.events.push("claim"); return "c".repeat(32); }, stop: async () => { h.events.push("stop"); return true; },
+      windowsPartA: { ...deps, run: async request => { await request.authorize!(); h.events.push("part-a"); return result("stopped", true); } },
+    })).rejects.toThrow("Service ownership changed");
+    expect(h.events).toEqual(["recheck"]);
+  });
+
+  for (const changed of [false, true]) {
+    test(`a refused Part A boundary sends no stop and preserves changed=${changed}`, async () => {
+      const effects: string[] = [];
+      const refusal = new Error("Service ownership changed during restart.");
+      let current = true;
+      const failure = await stopProxyForServiceRestart(4242, () => { effects.push("hold"); }, {
+        readRuntime: () => ({ port: 10100 }), prove: async () => true,
+        claim: () => { effects.push("claim"); return "c".repeat(32); },
+        stop: async () => { effects.push("stop"); return true; },
+        windowsPartA: {
+          recheck: () => { if (!current) throw refusal; },
+          run: async request => {
+            await request.authorize?.();
+            current = false;
+            try { await request.authorize?.(); }
+            catch (cause) { throw new WindowsCheckedStopRefusedError(result("unknown", changed), { cause }); }
+            effects.push("mutation");
+            return result("stopped", true);
+          },
+        },
+      }).then(() => null, (error: unknown) => error);
+      expect(effects).toEqual([]);
+      expect(failure).toBe(refusal);
+      expect(restartStop.restartStopChangedService(failure)).toBe(changed);
+    });
+  }
+
+  test("rechecks after Part A resolves before claiming a receipt", async () => {
+    let finished = false;
+    const effects: string[] = [];
+    const failure = await stopProxyForServiceRestart(4242, () => { effects.push("hold"); }, {
+      readRuntime: () => ({ port: 10100 }), prove: async () => true,
+      claim: () => { effects.push("claim"); return "d".repeat(32); },
+      stop: async () => { effects.push("stop"); return true; },
+      windowsPartA: {
+        recheck: () => { if (finished) throw new Error("Registration changed"); },
+        run: async () => { finished = true; return result("stopped", true); },
+      },
+    }).then(() => null, (error: unknown) => error);
+    expect(effects).toEqual([]);
+    expect(String(failure)).toContain("Registration changed");
+    expect(restartStop.restartStopChangedService(failure)).toBe(true);
+  });
+
+  test("a failed receipt claim preserves the service change without sending a stop", async () => {
+    const failure = new Error("cannot save receipt");
+    let sent = false;
+    const error = await stopProxyForServiceRestart(4242, () => {}, {
+      readRuntime: () => ({ port: 10100 }), prove: async () => true,
+      windowsPartA: { recheck: () => {}, run: async () => result("stopped", true) },
+      claim: () => { throw failure; },
+      stop: async () => { sent = true; return true; },
+    }).then(() => null, (caught: unknown) => caught);
+    expect(error).toBe(failure);
+    expect(restartStop.restartStopChangedService(error)).toBe(true);
+    expect(sent).toBe(false);
+  });
+
+  test("a stop that fails after the restart's Part A ended the wrappers is not reported as leaving them in place", async () => {
+    const h = harness(async () => result("stopped", true), { routePartAMs: 0 });
+    let refused: unknown;
+    try {
+      // The route then refuses for another reason: the receipt is released, and the error says what changed.
+      await stopProxyForServiceRestart(4242, () => {}, {
+        readRuntime: () => ({ port: 10100 }), prove: async () => true,
+        claim: () => "e".repeat(32), clear: () => true,
+        stop: async () => { throw new ProxyOwnershipRefusedError("refused", "service_state_unknown"); },
+        windowsPartA: { recheck: () => {}, run: async () => result("stopped", true) },
+      });
+    } catch (error) { refused = error; } finally { h.cleanup(); }
+    expect(restartStop.restartStopChangedService?.(refused)).toBe(true);
+    await scenario(async (deps, effects) => {
+      deps.stopTrackedProxy = async () => { effects.push("tracked"); throw refused; };
+      const failure = await repairService(deps).then(() => null, (error: unknown) => String(error));
+      expect(failure).toContain("already ended this home's scheduler task or wrappers");
+      expect(failure).not.toContain("left in place");
+      expect(effects).toEqual(["stop", "tracked"]);
     });
   });
 });

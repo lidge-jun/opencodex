@@ -5,7 +5,15 @@ description: manual, preflight 및 증거 기반 adaptive 정책을 제공하는
 
 어드바이저는 워커의 작업을 검토하고 조언을 반환하는 독립 전문가 모델입니다. 상담은 OpenCodex가 엔드투엔드로 소유합니다. 프록시가 워커 턴에 합성 `advisor` 도구를 주입하고, 정상적인 라우팅 권위를 통해 상담을 직접 실행하며, 조언을 재주입해 원래 워커가 계속 진행하게 합니다. 워커는 위임하지 않고, 아무것도 spawn하지 않으며, 제공자 자격 증명도 가지지 않습니다.
 
-이는 서브에이전트 서피스([에이전트 구성](/ko/reference/configuration/agents/) 참조)와 다릅니다. 서브에이전트는 Codex 협업 도구를 통한 워커 주도 위임입니다. 어드바이저는 클라이언트에게 보이지 않는 프록시 측 사이드카입니다 — 아무것도 spawn하지 않는 워커도 조언을 받을 수 있습니다.
+이는 서브에이전트 서피스([에이전트 구성](/ko/reference/configuration/agents/) 참조)와 다릅니다. 서브에이전트는 Codex 협업 도구를 통한 워커 주도 위임입니다. 라우팅된 워커의 어드바이저는 클라이언트에게 보이지 않는 프록시 측 사이드카입니다 — 아무것도 spawn하지 않는 워커도 조언을 받을 수 있습니다.
+
+## 외부 클라이언트와 전체 맥락
+
+`autoMountMcp` 기본값은 `false`입니다. `ocx advisor set --auto-mount-mcp on`으로 호환 라우트를 자동 연결하거나 `--mcp-clients <ids>`로 직접 선택합니다. `auto`는 명시적 목록을 지우고 `none`은 아무 클라이언트도 선택하지 않습니다. 외부 클라이언트는 `ocx advisor mcp`의 `consult_advisor` 도구를 쓰거나 `ocx advisor consult --question "..."`로 시작하고 `ocx advisor consult --consultation-id <id>`로 결과를 확인할 수 있습니다. 현재 버전의 동의가 필요합니다.
+
+`context`는 제한된 맥락을 공유하고, `question-only`는 질문만 보내며 자동 상담을 중지합니다. `full`은 한도를 늘립니다. 운영자가 로컬 기록을 첨부하려면 `full` 모드를 사용해야 합니다. 첨부할 기록은 CLI의 `--task-id`로 지정하거나 관리 API의 `sessionId`, `taskId` 또는 `transcriptPath`(허용된 경로)로 지정합니다. MCP의 세션·작업 ID는 적응형 정책의 상담 횟수를 계산할 때만 사용합니다. MCP에서 상담에 필요한 내용은 `question-only` 모드일 때 `question`에, `context` 또는 `full` 모드일 때 `context`에 넣으세요. 기록을 찾으면 그 내용과 도구 결과가 어드바이저 제공자에게 전송될 수 있습니다.
+
+`timeoutMs`는 무응답 제한이며 데이터를 받으면 타이머가 초기화됩니다. 전체 상한은 `max(4 × timeoutMs, 600000 ms)`입니다. 기본값은 600000 ms, 설정 가능한 최대값은 1800000 ms입니다.
 
 ## 질문만 전송
 
@@ -39,9 +47,9 @@ ocx advisor set --context-mode question-only
 | `model?` | `string` | — | 전문가 모델. 라우터가 허용하는 모든 모델 문자열: 네이티브 모델(`gpt-6-astra`), 명시적 `provider/model`(`anthropic/claude-sonnet-4-6`, `xai/grok-...`), 계정 한정 네이티브 모델. 크로스 프로바이더를 완전히 지원합니다. |
 | `effort?` | `string` | `"max"` | 어드바이저 호출의 추론 강도(`low`~`ultra`). |
 | `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | 상담 시점. |
-| `contextMode?` | `"context" \| "question-only"` | `"context"` | 맥락 공유. `question-only`는 워커의 명시적 질문을 요구하며 자동 자문을 중지합니다. |
+| `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | 맥락 공유. `question-only`는 워커의 명시적 질문을 요구하며 자동 자문을 중지합니다. |
 | `maxConsultationsPerTask?` | `integer` | `3` | 적응형 작업 상담 한도(1–3회 시도, 수동 호출 포함). |
-| `timeoutMs?` | `number` | `120000` | 루프백 상담 타임아웃. |
+| `timeoutMs?` | `number` | `600000` | 루프백 상담 타임아웃. |
 | `contextSharingConsent?` | `"v1"` | 없음 | 설정된 어드바이저 프로바이더로 작업 맥락을 보내는 운영자 동의. 현재 값은 `"v1"`뿐입니다. 없거나, 오래되었거나, 다른 값이면 작업 내용을 보내지 않습니다. `enabled: true`만으로는 동의가 아닙니다. |
 
 대시보드 **Advisor** 페이지 또는 `ocx advisor status|on|off|set --model <model> --effort <effort> --policy <manual|preflight|adaptive>`로 관리합니다.
@@ -51,7 +59,7 @@ ocx advisor set --context-mode question-only
 ## 정책
 
 - **`manual`** — 워커가 합성 `advisor` 도구를 명시적으로 호출할 때만 상담합니다. 호출은 프록시가 가로채며 클라이언트에게 표시되지 않고 로컬 도구로 실행되지도 않습니다.
-- **`preflight`** — OpenCodex는 추가로 작업당 한 번의 상담을 자동으로 시도합니다. 실패한 상담은 조언으로 처리되지 않으며, 실패 원장 항목이 만료되면 다시 시도됩니다. 워커가 첫 방향 증거(최신 사용자 메시지 이후의 어시스턴트 도구 호출 또는 도구 결과)를 생성한 후, 워커가 도구를 호출하지 않아도 프록시는 전문가에게 상담하고 다음 턴 전에 조언을 주입합니다. 트리거는 결정론적이고 문서화된 근사이며, 의미 기반 "막힘" 감지기가 아닙니다.
+- **`preflight`** — OpenCodex는 추가로 작업당 한 번의 상담을 자동으로 시도합니다. 상담에 실패해도 워커는 작업을 계속합니다. 재시도 가능 시점은 실패 원인에 따라 달라집니다. 워커가 첫 방향 증거(최신 사용자 메시지 이후의 어시스턴트 도구 호출 또는 도구 결과)를 생성한 후, 워커가 도구를 호출하지 않아도 프록시는 전문가에게 상담하고 다음 턴 전에 조언을 주입합니다. 트리거는 결정론적이고 문서화된 근사이며, 의미 기반 "막힘" 감지기가 아닙니다.
 
 ## 동의
 
@@ -71,7 +79,7 @@ ocx advisor set --context-mode question-only
 
 설정된 어드바이저 프로바이더는 워커의 프로바이더와 다를 수 있습니다.
 
-상담은 호출자에게서 캡처한 API 키의 모델 범위, 유료 combo 동의, 디바이스 fallback 제한과 Advisor 자체 승인 키의 호스트 제한을 모두 따릅니다. 승인 키는 설정된 경우 `OPENCODEX_API_AUTH_TOKEN` 또는 이 프록시가 받아들이는 서비스 토큰 파일이고, 그렇지 않으면 첫 번째로 구성된 API 키입니다. 키 순서는 이 마지막 경우에만 의미가 있습니다. Advisor 모델에 접근할 수 있는 키를 맨 앞에 두지 않으면 모든 상담을 사용할 수 없습니다. 환경 토큰이나 서비스 토큰이 설정되어 있으면 그 토큰이 상담을 결정합니다. 이 규칙은 combo 선택, 중첩 판정 모델, 재시도에도 적용됩니다. 규칙을 충족하지 못한 상담은 worker에게 사용 불가 안내를 반환합니다.
+상담은 호출자에게서 캡처한 API 키의 모델 범위, 유료 combo 동의, 디바이스 fallback 제한과 Advisor 자체 승인 키의 호스트 제한을 모두 따릅니다. 승인 키는 설정된 경우 `OPENCODEX_API_AUTH_TOKEN` 또는 이 프록시가 받아들이는 서비스 토큰 파일이고, 그렇지 않으면 첫 번째로 구성된 API 키입니다. 키 순서는 이 마지막 경우에만 의미가 있습니다. Advisor 모델에 접근할 수 있는 키를 맨 앞에 두지 않으면 모든 상담을 사용할 수 없습니다. 환경 토큰이나 서비스 토큰이 설정되어 있으면 그 토큰이 상담을 결정합니다. 이 규칙은 combo 선택, 중첩 판정 모델, 재시도에도 적용됩니다. 이 규칙 때문에 상담할 수 없으면 워커는 조언 없이 작업을 계속합니다.
 
 예를 들어 `allowMeteredComboTargets: false`인 `laptop` 키는 Advisor를 통해 종량제 combo 대상에 비용을 쓸 수 없고, `fallback.devices.laptop.provider: false`는 Advisor의 프로바이더 fallback 홉도 막습니다. 키가 없는 loopback 호출자는 여전히 combo의 `allowMeteredTargets: true` 옵트인이 필요합니다. 두 키가 모두 `allowMeteredComboTargets: true`를 설정하고 combo가 `allowMeteredTargets: true`를 설정하면, 공개 바인드의 loopback 리스너를 거치더라도 Advisor가 종량제 대상을 사용할 수 있습니다. 서버는 본문 용량을 기다리거나 본문을 읽기 전, 요청을 인증할 때 호출자 정책을 캡처합니다. 이후 키나 fallback을 편집해도 그 상담의 범위는 넓어지지 않습니다. 라우팅된 비전 도우미, compact 요청과 그 판정 모델, WebSocket 턴 안의 모든 후보 재시도에도 똑같이 적용됩니다. 새 WebSocket 턴은 각자 자신의 정책을 캡처합니다.
 
@@ -97,7 +105,7 @@ fetch 기반 웹 검색 턴에서는 실제 적용되는 `tool_choice`가 합성
 
 ## 실패 동작
 
-어드바이저는 fail-open입니다. 디스패치된 상담이 실패하면(모델 사용 불가, 설정 오류, 타임아웃) 워커는 짧고 오해의 소지가 없는 "어드바이저 사용 불가" 알림(preflight에서는 `<opencodex_advisor_unavailable>` 메시지, manual에서는 오류 도구 결과)을 받고 작업을 계속합니다. 아무것도 주입되지 않는 경우는 상담이 취소된 때뿐입니다. 상담이 시작되지 않는 구성(비활성, 모델 미설정, 또는 현재 맥락 공유 동의 없음)에서는 preflight 알림도 전송되지 않습니다. 현재 동의가 없는 수동 `advisor()` 호출은 consent-required 도구 결과를 반환하며 외부로 보내지 않습니다. 상담 실패가 코딩 요청을 실패하게 하지 않으며, 세션의 주 모델도 전환하지 않습니다.
+호출 한도 초과, 접근 거부 또는 모델 거부가 확인되면 OpenCodex는 같은 작업과 설정에 대한 자동 상담 및 합성 Advisor 도구 호출을 최소 한 시간 쉽니다. `Retry-After`가 더 길면 그 기간을 따릅니다. 워커는 자동 실패 알림을 반복하지 않고 작업을 계속하며, 이미 요청한 도구 호출에는 짧은 결과를 받습니다. 안정적인 작업 식별자가 없으면 현재 요청에만 적용됩니다. 설정을 바꾸면 다시 시도할 수 있고 CLI 및 MCP에서 명시적으로 상담할 수도 있습니다. 시간 초과 등 다른 실패에는 기존 사용 불가 알림이 표시됩니다. 취소, 비활성화, 모델 미설정 또는 현재 동의가 없는 경우 자동 알림은 추가되지 않습니다. 동의 없는 수동 호출에는 동의 필요 결과를 반환하며 맥락은 전송하지 않습니다. 세션의 주 모델은 그대로 사용합니다.
 
 ## PR1 제한
 

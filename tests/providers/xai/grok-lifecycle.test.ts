@@ -121,7 +121,7 @@ describe("Grok fence lifecycle wiring", () => {
     expect(stopFn).toContain("const restoreBlocked = ownershipBlocked || inheritedBlocks || nativeRestoreHandledByProxy || stoppingSibling || connectedClientSkip !== null;");
     expect(stopFn).toContain("if (!restoreBlocked && boundary === \"restore\") {");
     expect(stopFn).toContain("await restoreSharedClientStateAfterStop(reportRetainedCodexProviderTable)");
-    expect(restoreFn).toContain("restoreNativeCodexAsync({ withWriteGuard: guard.run })");
+    expect(restoreFn).toContain("restoreNativeCodexAsync({ stopping: true, withWriteGuard: guard.run })");
     expect(restoreFn).toContain("guard.run(() => stripGrokConfig())");
     expect(restoreFn).not.toContain("revertSystemEnv()");
     expect(restoreFn).toContain("stripGrokConfig()");
@@ -341,10 +341,11 @@ describe("Grok fence lifecycle wiring", () => {
     expect(launcherSource).not.toContain('"pending-teardown.json"');
     expect(launcherSource).toContain("serviceWasInstalled || hasRuntimeState || hasPendingTeardown");
     // Checked AFTER the stop too: a quarantined receipt lets the stop succeed, so a
-    // pre-stop check alone let the retry install over a teardown that never ran.
-    expect(launcherSource).toContain("teardownOutstanding: hasPendingTeardownIn(readdirSync, configDir())");
+    // pre-stop check alone let the retry install over a teardown that never ran. Keep the
+    // result for both the decision and the recovery gate rather than probing twice.
+    expect(launcherSource).toContain("const teardownOutstanding = hasPendingTeardownIn(readdirSync, configDir());");
     const updateSource2 = readFileSync(repoPath("src", "update", "index.ts"), "utf8");
-    expect(updateSource2).toContain("teardownOutstanding: pendingTeardownOutstanding()");
+    expect(updateSource2).toContain("const teardownOutstanding = pendingTeardownOutstanding();");
     const decisionSource = readFileSync(repoPath("src", "update", "stop-decision.mjs"), "utf8");
     // The gate has exactly two exemptions, both the child saying it kept its own receipt on
     // purpose: after the Codex history preflight refused (#4718), and when an update hands
@@ -460,7 +461,7 @@ describe("POST /api/stop teardown", () => {
     expect(teardownSource).toContain("restoreNativeCodexAsync(options)");
   });
 
-  test("an unreadable scheduler state gets the same diagnosis from the CLI and the API", () => {
+  test("CLI and API distinguish an unverified stop from a service that stayed running", () => {
     const serviceSource = readFileSync(repoPath("src", "service", "orchestration.ts"), "utf8");
     // A manager that refused to stop and a query that could not answer are different
     // problems: reporting the second as "did not stop" sends the operator looking for the
@@ -490,6 +491,9 @@ describe("POST /api/stop teardown", () => {
     expect(handler).toContain('if (serviceStop === "state-unknown")');
     // The route answers the post-stop case with the same code as the pre-check.
     expect((handler.match(/service_state_unknown/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    const postStopUnknown = handler.slice(handler.indexOf('if (serviceStop === "state-unknown")'), handler.indexOf("await performStopTeardown"));
+    expect(postStopUnknown).toContain("service or process state could not be verified");
+    expect(postStopUnknown).not.toContain("repair Task Scheduler access");
   });
 
   test("maps a failed shutdown drain to a nonzero process exit", () => {

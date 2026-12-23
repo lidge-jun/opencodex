@@ -5,7 +5,15 @@ description: 獨立專家諮詢，支援 manual、preflight 與依據證據的 a
 
 顧問是一個獨立的專家模型，審閱 Worker 的任務並返回建議。OpenCodex 端到端地擁有整個諮詢過程：代理向 Worker 的回合注入合成的 `advisor` 工具，自己透過正常路由權威執行諮詢，並回注建議使原 Worker 繼續。Worker 無需委託、無需 spawn 任何東西、也不攜帶 provider 憑證。
 
-這與子代理面（見[代理設定](/zh-tw/reference/configuration/agents/)）不同：子代理是透過 Codex 協作工具由 Worker 發起的委託。顧問是客户端完全不可見的代理側 sidecar —— 即使從不 spawn 的 Worker 也能獲得建議。
+這與子代理面（見[代理設定](/zh-tw/reference/configuration/agents/)）不同：子代理是透過 Codex 協作工具由 Worker 發起的委託。對經代理路由的 Worker，顧問是用戶端不可見的代理側 sidecar —— 即使從不 spawn 的 Worker 也能獲得建議。
+
+## 外部用戶端與完整上下文
+
+`autoMountMcp` 預設為 `false`。使用 `ocx advisor set --auto-mount-mcp on` 跟隨相容路由，或以 `--mcp-clients <ids>` 指定用戶端。`auto` 清除明確清單，`none` 不選擇用戶端。外部用戶端可透過 `ocx advisor mcp` 使用 `consult_advisor`，或以 `ocx advisor consult --question "..."` 啟動並用 `ocx advisor consult --consultation-id <id>` 查詢。需要目前版本的同意。
+
+`context` 分享有限的上下文。`question-only` 只傳送問題，並暫停自動諮詢。`full` 放寬上下文限制。只有在 `full` 模式下，操作人員才能附加相符的本機紀錄。可透過 CLI 的 `--task-id` 指定紀錄，也可在管理 API 中提供 `sessionId`、`taskId`，或透過 `transcriptPath` 指定允許的路徑。MCP 的工作階段與任務 ID 僅用於計算調適型政策下的諮詢次數。透過 MCP 諮詢時，請在 `question-only` 模式下將所需資料填入 `question` 欄位，在 `context` 或 `full` 模式下填入 `context` 欄位。若找到紀錄，其內容與工具結果可能會傳送給顧問供應商。
+
+`timeoutMs` 是無資料逾時，收到資料會重設計時器。總上限為 `max(4 × timeoutMs, 600000 ms)`；預設 600000 ms，可設定最大值 1800000 ms。
 
 ## 僅傳送問題
 
@@ -39,9 +47,9 @@ ocx advisor set --context-mode question-only
 | `model?` | `string` | — | 專家模型。任何路由權威接受的模型字串：裸原生模型（`gpt-6-astra`）、明確 `provider/model`（`anthropic/claude-sonnet-4-6`、`xai/grok-...`）或帳戶限定的原生模型。完整支援跨 provider：Worker 與 Advisor 無需同屬一個 provider。 |
 | `effort?` | `string` | `"max"` | Advisor 呼叫的推理強度（`low` 至 `ultra`）。 |
 | `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | 何時諮詢顧問。 |
-| `contextMode?` | `"context" \| "question-only"` | `"context"` | 上下文共享方式。`question-only` 要求主模型主動提問，並暫停自動諮詢。 |
+| `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | 上下文共享方式。`question-only` 要求主模型主動提問，並暫停自動諮詢。 |
 | `maxConsultationsPerTask?` | `integer` | `3` | 自適應任務諮詢上限（1–3 次嘗試），包含手動呼叫。 |
-| `timeoutMs?` | `number` | `120000` | 回環諮詢逾時。 |
+| `timeoutMs?` | `number` | `600000` | 回環諮詢逾時。 |
 | `contextSharingConsent?` | `"v1"` | 缺省 | 操作者同意把任務上下文傳送給所設定的顧問 provider。只有 `"v1"` 是目前版本。缺省、過期或其他值都表示不傳送任務內容。`enabled: true` 本身不是同意。 |
 
 透過儀表板的 **Advisor** 頁面或 `ocx advisor status|on|off|set --model <model> --effort <effort> --policy <manual|preflight|adaptive>` 管理。
@@ -51,7 +59,7 @@ ocx advisor set --context-mode question-only
 ## 策略
 
 - **`manual`** — 僅當 Worker 明確呼叫合成的 `advisor` 工具時諮詢。該呼叫由代理攔截，客户端不可見，也不會作為本地工具執行。
-- **`preflight`** — OpenCodex 會在每個任務自動嘗試一次額外諮詢。失敗的諮詢不會被當作建議：任務會在失敗帳本條目過期後重試。當 Worker 產出第一份方向性證據（最新使用者訊息之後的助手工具呼叫或工具結果）時，代理會諮詢顧問並在 Worker 下一回合之前注入建議 —— 即使 Worker 從不呼叫該工具。觸發條件是確定性的、有文件記載的近似規則，不是語義級「模型卡住了」偵測器。
+- **`preflight`** — OpenCodex 會在每個任務自動嘗試一次額外諮詢。諮詢失敗時，Worker 會繼續執行任務。何時可以重試取決於失敗原因。當 Worker 產出第一份方向性證據（最新使用者訊息之後的助手工具呼叫或工具結果）時，代理會諮詢顧問並在 Worker 下一回合之前注入建議 —— 即使 Worker 從不呼叫該工具。觸發條件是確定性的、有文件記載的近似規則，不是語義級「模型卡住了」偵測器。
 
 ## 同意
 
@@ -71,7 +79,7 @@ ocx advisor set --context-mode question-only
 
 所設定的顧問 provider 可能與 Worker 的 provider 不同。
 
-諮詢同時遵守呼叫者擷取的 API key 模型範圍、付費 combo 同意與裝置 fallback 限制，以及 Advisor 自身准入金鑰的主機限制：設定時為 `OPENCODEX_API_AUTH_TOKEN` 或本代理接受的服務 token 檔案，否則為第一個設定的 API key。只有在最後這種情況下金鑰順序才有影響：請把能存取 Advisor 模型的金鑰放在第一位，否則每次諮詢都無法使用。設定了環境或服務 token 時，由該 token 決定諮詢。這些規則同樣適用於 combo 選擇、巢狀決策模型與重試。無法滿足這些規則的諮詢會向 worker 回傳不可用通知。
+諮詢同時遵守呼叫者擷取的 API key 模型範圍、付費 combo 同意與裝置 fallback 限制，以及 Advisor 自身准入金鑰的主機限制：設定時為 `OPENCODEX_API_AUTH_TOKEN` 或本代理接受的服務 token 檔案，否則為第一個設定的 API key。只有在最後這種情況下金鑰順序才有影響：請把能存取 Advisor 模型的金鑰放在第一位，否則每次諮詢都無法使用。設定了環境或服務 token 時，由該 token 決定諮詢。這些規則同樣適用於 combo 選擇、巢狀決策模型與重試。如果這些規則使諮詢無法進行，Worker 仍會繼續執行任務。
 
 例如，`allowMeteredComboTargets: false` 的 `laptop` 金鑰無法透過 Advisor 在計費 combo 目標上花費，`fallback.devices.laptop.provider: false` 也會阻擋 Advisor 的 provider fallback 跳轉。沒有金鑰的 loopback 呼叫者仍需要 combo 的 `allowMeteredTargets: true` 選擇加入。當兩個金鑰都設定 `allowMeteredComboTargets: true` 且 combo 設定 `allowMeteredTargets: true` 時，即使經由公開綁定的 loopback 監聽器，Advisor 也能使用計費目標。伺服器在驗證請求時擷取呼叫者政策，早於等待本文容量或讀取本文；之後的金鑰或 fallback 編輯無法擴大該次諮詢。這也涵蓋路由的視覺輔助、compact 請求及其決策模型，以及 WebSocket 回合內的每次候選重試。每個新的 WebSocket 回合會擷取自己的政策。
 
@@ -93,7 +101,7 @@ OpenCodex 不會把 provider API key、Authorization 標頭、OAuth token、僅�
 
 ## 失敗行為
 
-Advisor 失敗是 fail-open 的：已經發出的諮詢若失敗（模型不可用、設定錯誤、逾時），Worker 會收到簡短、無誤導性的「advisor 不可用」通知（preflight 為 `<opencodex_advisor_unavailable>` 訊息，manual 為錯誤工具結果）並繼續任務；只有諮詢被取消時才什麼都不注入，而計畫根本未發起諮詢（未啟用、未設定模型、或缺少目前上下文共享同意）時也不會送出 preflight 通知。沒有目前同意時，手動 `advisor()` 呼叫回傳 consent-required 工具結果，且不外送。Advisor 失敗不會讓編碼請求失敗，諮詢也不會切換會話的主模型。
+遇到限流、存取遭拒或模型遭拒時，OpenCodex 會暫停同一任務與設定下的自動諮詢和合成 Advisor 工具呼叫至少一小時。如果 `Retry-After` 要求等待更久，就採用較長的期限。Worker 繼續執行任務，不會反覆收到自動失敗通知。已請求的工具呼叫會收到簡短結果。若沒有穩定的任務識別碼，暫停僅在目前的請求內生效。變更設定後可以重試，也可以透過 CLI 或 MCP 明確要求諮詢。逾時等其他故障仍會傳回無法使用的通知。取消、停用、未設定模型或缺乏目前有效的同意時，不會加入自動通知。未經同意的手動呼叫會提示需要同意，不會傳送上下文。工作階段繼續使用原有的主要模型。
 
 ## PR1 限制
 

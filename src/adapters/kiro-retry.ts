@@ -2,6 +2,7 @@ import type { AdapterFetchContext, AdapterRequest } from "./base";
 import { fetchWithPhysicalSendReceipt } from "../lib/executor-physical-send-receipt";
 import type { AttemptRecoveryKind } from "../usage/log";
 import { classifyKiroHttpError, safeKiroHttpErrorMessage } from "./kiro-errors";
+import { classifyKiroRefusal } from "./kiro-refusal";
 import { normalizeUpstreamHttpErrorResponse } from "./upstream-http-error";
 import { readBoundedResponseBody } from "../lib/bounded-body";
 import { resolveClientRetryAfter } from "../lib/retry-after";
@@ -10,8 +11,18 @@ import {
   SendBudgetExhaustedError, errorDestinationLabel,
   abortError,
   cancelResponseBodyBestEffort,
+  carryReplayRefusal,
+  carryReplayRefusalToClient,
   fetchWithAttemptDeadline,
+  hasNoRetryDirective,
+  hasExplicitClientReplayVeto,
+  hasUpstreamReplayRefusal,
+  isAutomaticReplayBlocked,
   isConnectionResetError,
+  isReplayRefusalProjection,
+  observedReplayRefusalCode,
+  projectReplayRefusal,
+  replayRefusalBodyCode,
   retryBackoffDelayMs,
   sleepWithAbort,
 } from "../lib/upstream-retry";
@@ -21,6 +32,12 @@ const RESET_ATTEMPTS = 3;
 const RESET_RETRY_BASE_MS = 150;
 const RESET_RETRY_MAX_MS = 1_000;
 const THROTTLE_ATTEMPTS = 3;
+/**
+ * A pooled request still retries its own account once when the throttle is a short burst (#9307).
+ * Handing off on the first 429 moved the pool's active account for good on a refusal one quick
+ * retry would have absorbed; a longer stated delay is a real limit, and the sibling serves now.
+ */
+const POOLED_SAME_ACCOUNT_RETRY_MAX_MS = 5_000;
 // A throttle round can try both the runtime and legacy endpoint.
 export const KIRO_FETCH_SEND_LIMIT = THROTTLE_ATTEMPTS * 2 * RESET_ATTEMPTS;
 const CANONICAL_RUNTIME_HOST = /^runtime\.([a-z]{2}(?:-[a-z]+)+-\d)\.kiro\.dev$/i;
@@ -193,11 +210,12 @@ async function fetchWithResetRecovery(
       // admitted one is counted exactly once whichever way the fetch below settles.
       const permit = decision?.allowed ? decision.permit : undefined;
       const requestUrl = request.url;
+      let dispatched = false;
       try {
         const headers = new Headers(request.headers);
         const recovered = attempt > 0;
         if (recovered) headers.set("connection", "close");
-        return await sendTrackingRequestSlot(slot, () => fetchWithAttemptDeadline(destination, {
+        const response = await sendTrackingRequestSlot(slot, () => fetchWithAttemptDeadline(destination, {
           method: request.method,
           headers,
           body: request.body,
@@ -206,6 +224,7 @@ async function fetchWithResetRecovery(
           try {
             const run = () => fetchWithPhysicalSendReceipt(executor.unpacedFetch ?? executor, input, init, () => {
               if (permit && !permit.use()) throw new SendBudgetExhaustedError(errorDestinationLabel(destination));
+              dispatched = true;
               notePhysicalSend(attempt > 0);
             });
             return await (permit?.execute ? permit.execute(run) : run());
@@ -217,7 +236,10 @@ async function fetchWithResetRecovery(
             }
             throw error;
           }
-        }) as typeof globalThis.fetch));
+        }) as typeof globalThis.fetch, { wasDispatched: () => dispatched }));
+        await hasUpstreamReplayRefusal(response, ctx.abortSignal, { requireCompleteBody: true });
+        if (ctx.abortSignal?.aborted) throw abortError(ctx.abortSignal);
+        return response;
       } catch (error) {
         if (ctx.abortSignal?.aborted || !isConnectionResetError(error) || attempt === RESET_ATTEMPTS - 1) throw error;
         lastError = error;
@@ -260,17 +282,33 @@ async function inspectEndpointHttpFailure(
 }
 
 export async function normalizeFinalKiroHttpError(res: Response, signal?: AbortSignal): Promise<Response> {
-  return normalizeUpstreamHttpErrorResponse(res, {
+  if (isReplayRefusalProjection(res)) return res;
+  let refusalCode = observedReplayRefusalCode(res);
+  if (refusalCode !== undefined) {
+    cancelResponseBodyBestEffort(res);
+    return carryReplayRefusal(res, projectReplayRefusal(refusalCode, hasExplicitClientReplayVeto(res)));
+  }
+  const normalized = await normalizeUpstreamHttpErrorResponse(res, {
     signal,
-    formatMessage: payloadText => safeKiroHttpErrorMessage(res.status, res.headers, payloadText),
+    formatMessage: payloadText => {
+      // The wire directive settled replay at headers. The bounded display read can still
+      // recover the exact public code from the final response.
+      if (hasNoRetryDirective(res)) refusalCode = replayRefusalBodyCode(payloadText);
+      return safeKiroHttpErrorMessage(res.status, res.headers, payloadText);
+    },
   });
+  if (refusalCode !== undefined) {
+    cancelResponseBodyBestEffort(normalized);
+    return carryReplayRefusal(res, projectReplayRefusal(refusalCode, hasExplicitClientReplayVeto(res)));
+  }
+  return carryReplayRefusalToClient(res, normalized);
 }
 
 async function inspectKiroThrottle(
   response: Response,
   signal?: AbortSignal,
 ): Promise<{ response: Response; transient: boolean; delayMs: number } | undefined> {
-  if (response.status !== 429) return undefined;
+  if (response.status !== 429 || isAutomaticReplayBlocked(response)) return undefined;
   const body = await readBoundedResponseBody(response, { signal });
   const headers = new Headers(response.headers);
   headers.delete("content-encoding");
@@ -290,7 +328,10 @@ async function inspectKiroThrottle(
   const delayMs = retryAfter === "0" ? 0 : parseRetryAfterMs(retryAfter) ?? 2_000;
   return {
     response: rebuilt,
-    transient: failure.retryable && failure.code === "rate_limit_exceeded",
+    // A spent monthly or overage allowance can arrive as a 429 the generic classifier calls a rate
+    // limit; replaying it on the same account cannot succeed.
+    transient: failure.retryable && failure.code === "rate_limit_exceeded"
+      && classifyKiroRefusal(response.status, payloadText).kind === "rate",
     delayMs,
   };
 }
@@ -313,6 +354,7 @@ async function fetchKiroAttempt(
     return fetchWithResetRecovery(request, currentLegacy, ctx, timeoutMs, notePhysicalSend);
   }
 
+  if (isAutomaticReplayBlocked(response)) return response;
   if (!response.ok && (response.status === 502 || response.status === 503 || response.status === 504)) {
     const baseUrl = response.url || request.url || plannedUrl;
     const alternate = ctx.allowGatewayRotation === false ? undefined : legacyUrl(baseUrl);
@@ -363,6 +405,14 @@ export async function fetchKiroWithRetry(request: AdapterRequest, ctx: KiroFetch
       const throttle = await inspectKiroThrottle(response, ctx.abortSignal);
       if (throttle && ctx.kiroPreferAccountFailover) {
         releaseKiroThrottleProbe(probeToken);
+        probeToken = undefined;
+        // Waited out here, not through the process-wide gate: siblings serving other accounts
+        // must not queue behind one account's burst.
+        if (throttle.transient && attempt === 0 && throttle.delayMs <= POOLED_SAME_ACCOUNT_RETRY_MAX_MS) {
+          cancelResponseBodyBestEffort(throttle.response);
+          await sleepWithAbort(throttle.delayMs, ctx.abortSignal);
+          continue;
+        }
         return throttle.response;
       }
       if (!throttle || !throttle.transient) {

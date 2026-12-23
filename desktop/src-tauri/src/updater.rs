@@ -15,6 +15,7 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub enum UiProjection {
     Available(String),
+    Retry(String, &'static str),
     Current,
     Installing(String),
 }
@@ -119,6 +120,18 @@ impl CheckGeneration {
 
     // Call only inside application/inspect. This is an in-memory send, never a Tauri setter.
     fn queue_ui(&self, projection: UiProjection) {
+        // Reapply even an unchanged retry label: the last native setter may have
+        // missed the menu. Drop the watch borrow before sending the new revision.
+        let projection = {
+            let last = self.ui.borrow();
+            match (&projection, last.as_ref().map(|u| &u.projection)) {
+                (
+                    UiProjection::Available(version),
+                    Some(retry @ UiProjection::Retry(failed, _)),
+                ) if failed == version => retry.clone(),
+                _ => projection,
+            }
+        };
         let revision = self.latest_ui_revision.fetch_add(1, Ordering::AcqRel) + 1;
         self.ui.send_replace(Some(UiUpdate {
             revision,
@@ -148,7 +161,12 @@ pub fn start_ui_projection_worker(app: AppHandle) {
             };
             app.state::<CheckGeneration>()
                 .apply_ui_projection_if_current(update, |projection| match projection {
-                    UiProjection::Available(version) => tray::show_update_available(&app, &version),
+                    UiProjection::Available(version) => {
+                        tray::show_update_available(&app, update_label(&version))
+                    }
+                    UiProjection::Retry(version, reason) => {
+                        tray::show_update_available(&app, retry_label(&version, reason))
+                    }
                     UiProjection::Current => tray::show_up_to_date(&app),
                     UiProjection::Installing(version) => tray::show_installing(&app, &version),
                 });
@@ -288,7 +306,94 @@ pub fn page_status(app: &AppHandle) -> PageUpdateStatus {
     })
 }
 
-pub async fn install_pending(app: &AppHandle) -> Result<PageUpdateStatus, String> {
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallFailure {
+    message: String,
+    manual_download: bool,
+    #[serde(skip)]
+    retry_reason: &'static str,
+    #[serde(skip)]
+    diagnostic: Option<String>,
+}
+
+enum PackageStep {
+    Download,
+    Install,
+}
+
+impl InstallFailure {
+    fn new(message: &'static str) -> Self {
+        Self {
+            message: message.into(),
+            manual_download: false,
+            retry_reason: message,
+            diagnostic: None,
+        }
+    }
+
+    fn restart(readiness: RestartReadiness, tray_available: bool) -> Self {
+        let reason = readiness.describe();
+        let message = format!(
+            "The update was downloaded and verified, but {reason}. Installation has not started."
+        );
+        Self {
+            message: match readiness.recovery(tray_available) {
+                Some(step) => format!("{message} {step}"),
+                None => message,
+            },
+            ..Self::new(reason)
+        }
+    }
+
+    fn package(step: PackageStep, error: tauri_plugin_updater::Error) -> Self {
+        use tauri_plugin_updater::Error;
+        let (message, manual_download, retry_reason) = match (step, &error) {
+            (
+                _,
+                Error::Minisign(_)
+                | Error::Base64(_)
+                | Error::SignatureUtf8(_)
+                | Error::SignedVersionMismatch { .. }
+                | Error::MissingSignedVersion,
+            ) => (
+                "The update package failed signature verification. Installation was blocked.",
+                false,
+                "signature check failed",
+            ),
+            (PackageStep::Download, Error::Network(_) | Error::Reqwest(_)) => (
+                "The update package could not be downloaded.",
+                true,
+                "download failed",
+            ),
+            (PackageStep::Download, _) => (
+                "The updater could not acquire the update package.",
+                false,
+                "package unavailable",
+            ),
+            (PackageStep::Install, _) => (
+                "The platform installer could not install the verified update package.",
+                false,
+                "installer failed",
+            ),
+        };
+        Self {
+            message: message.into(),
+            manual_download,
+            retry_reason,
+            diagnostic: Some(error.to_string()),
+        }
+    }
+
+    pub fn log(&self) {
+        logging::log_once(
+            "updater install failed",
+            self.diagnostic.as_deref().unwrap_or(&self.message),
+        );
+    }
+}
+
+pub async fn install_pending(app: &AppHandle) -> Result<PageUpdateStatus, InstallFailure> {
     let state = app.state::<tray::TrayState>();
     let gate = app.state::<CheckGeneration>();
     match gate.claim_install(
@@ -304,8 +409,10 @@ pub async fn install_pending(app: &AppHandle) -> Result<PageUpdateStatus, String
         || app.state::<DesktopUpdateState>().retain_phase("installing"),
     ) {
         InstallClaim::Claimed => {}
-        InstallClaim::Busy => return Err("an update is already installing".into()),
-        InstallClaim::NoPending => return Err("no update is ready to install".into()),
+        InstallClaim::Busy => return Err(InstallFailure::new("An update is already installing.")),
+        InstallClaim::NoPending => {
+            return Err(InstallFailure::new("No update is ready to install."))
+        }
     }
     let pending = app.state::<PendingUpdate>();
     let update = pending
@@ -319,7 +426,7 @@ pub async fn install_pending(app: &AppHandle) -> Result<PageUpdateStatus, String
             app.state::<DesktopUpdateState>().retain_phase("current");
             gate.queue_ui(UiProjection::Current);
         });
-        return Err("no update is ready to install".into());
+        return Err(InstallFailure::new("No update is ready to install."));
     };
     let version = update.version.clone();
     let retry_update = update.clone();
@@ -335,7 +442,7 @@ pub async fn install_pending(app: &AppHandle) -> Result<PageUpdateStatus, String
             state.update_pending.store(true, Ordering::Release);
             app.state::<DesktopUpdateState>()
                 .retain_phase("install-failed");
-            gate.queue_ui(UiProjection::Available(version));
+            gate.queue_ui(UiProjection::Retry(version, error.retry_reason));
         });
         return Err(error);
     }
@@ -385,14 +492,14 @@ pub async fn check(app: &AppHandle) -> Result<Option<Update>, String> {
         .map_err(|error| error.to_string())
 }
 
-pub async fn install(app: &AppHandle, update: Update) -> Result<(), String> {
+pub async fn install(app: &AppHandle, update: Update) -> Result<(), InstallFailure> {
     // Download and verify first, and separately from installing. The pinned updater checks the
     // release signature inside `download`, so these bytes are the ones the key signed; nothing has
     // been replaced yet, and a failure here costs only the download.
     let package = update
         .download(|_, _| {}, || {})
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| InstallFailure::package(PackageStep::Download, error))?;
 
     // Then stop the runtime, and confirm it stopped, *before* anything is replaced. Asking for the
     // restart after `install` is the shape that does not work: the pinned Windows installer hands off
@@ -404,17 +511,17 @@ pub async fn install(app: &AppHandle, update: Update) -> Result<(), String> {
         // Not an ending after all: the app goes back to running, so a close hides again, Quit
         // works and Install can be retried. A drain somebody else owns is left alone.
         recover_after_failed_install(app);
-        return Err(format!(
-            "the update was downloaded but not installed: {}",
-            readiness.describe()
-        ));
+        let tray_available = app
+            .try_state::<ExitCoordinator>()
+            .is_some_and(|coordinator| coordinator.hides_to_tray());
+        return Err(InstallFailure::restart(readiness, tray_available));
     }
 
     if let Err(error) = crate::process_spawn::with_spawn(|| update.install(package)) {
         // The installer returned a failure. The runtime was stopped for an install that did not
         // happen, so the app brings one back instead of sitting drained.
         recover_after_failed_install(app);
-        return Err(error.to_string());
+        return Err(InstallFailure::package(PackageStep::Install, error));
     }
     // Only reached where the installer returns. On Windows it does not.
     crate::exit::complete_restart(app)
@@ -443,6 +550,10 @@ fn recover_after_failed_install(app: &AppHandle) {
 
 pub fn update_label(version: &str) -> String {
     format!("Install update v{version}")
+}
+
+fn retry_label(version: &str, reason: &'static str) -> String {
+    format!("Retry update v{version} ({reason})")
 }
 
 pub fn start_background_checks(app: AppHandle) {
@@ -512,10 +623,70 @@ mod tests {
         DesktopUpdateState, InstallClaim, UiProjection,
     };
     use crate::exit::{DrainVerdict, ExitCoordinator, ExitDecision, ExitReason};
+    use crate::runtime_stop::StopFailureCategory;
     use crate::tray_availability::TrayAvailability;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc};
     use tauri_utils::config::BundleType;
+
+    fn drain_failed() -> super::RestartReadiness {
+        super::RestartReadiness::DrainFailed(StopFailureCategory::Unknown)
+    }
+
+    #[test]
+    fn install_failures_publish_only_the_stage_and_download_advice() {
+        use super::{InstallFailure, PackageStep};
+        use tauri_plugin_updater::Error;
+        let private = "private-updater-detail";
+        for (step, error, stage, manual, reason) in [
+            (
+                PackageStep::Download,
+                Error::Network(private.into()),
+                "downloaded",
+                true,
+                "download failed",
+            ),
+            (
+                PackageStep::Download,
+                Error::Io(std::io::Error::other(private)),
+                "acquire",
+                false,
+                "package unavailable",
+            ),
+            (
+                PackageStep::Download,
+                Error::SignatureUtf8(private.into()),
+                "signature",
+                false,
+                "signature check failed",
+            ),
+            (
+                PackageStep::Install,
+                Error::MissingSignedVersion,
+                "signature",
+                false,
+                "signature check failed",
+            ),
+            (
+                PackageStep::Install,
+                Error::Io(std::io::Error::other(private)),
+                "installer",
+                false,
+                "installer failed",
+            ),
+        ] {
+            let failure = InstallFailure::package(step, error);
+            assert_eq!(
+                super::retry_label("2.66.0", failure.retry_reason),
+                format!("Retry update v2.66.0 ({reason})")
+            );
+            let value = serde_json::to_value(failure).unwrap();
+            assert!(value["message"].as_str().unwrap().contains(stage));
+            assert_eq!(value["manualDownload"], manual);
+            assert_eq!(value.as_object().unwrap().len(), 2);
+            assert!(!value.to_string().contains(private));
+        }
+    }
 
     #[test]
     fn a_failed_install_restarts_the_runtime_only_when_the_drain_had_stopped_it() {
@@ -529,7 +700,7 @@ mod tests {
         // A drain that failed left the runtime serving: back to running, nothing to start.
         let coordinator = ExitCoordinator::new();
         coordinator.claim_drain(ExitReason::CoordinatedRestart);
-        coordinator.finish_drain(DrainVerdict::Failed);
+        coordinator.finish_drain(DrainVerdict::Failed(StopFailureCategory::Unknown));
         assert!(!after_install_failure(&coordinator));
         assert!(coordinator.supervision_allowed());
 
@@ -576,7 +747,6 @@ mod tests {
         assert_eq!(value["phase"], "available");
         assert_eq!(value.as_object().unwrap().len(), 6);
     }
-
     #[test]
     fn wake_preserves_a_snapshot_published_during_notification() {
         let state = DesktopUpdateState::new("2.61.0".into());
@@ -589,7 +759,6 @@ mod tests {
         assert_eq!(snapshot.latest_version.as_deref(), Some("2.62.0"));
         assert_eq!(snapshot.checked_at_ms, Some(123));
     }
-
     #[test]
     fn wake_notifies_without_changing_the_snapshot() {
         let state = DesktopUpdateState::new("2.61.0".into());
@@ -600,7 +769,6 @@ mod tests {
         let after = serde_json::to_value(receiver.borrow_and_update().clone()).unwrap();
         assert_eq!(after, before);
     }
-
     #[test]
     fn a_delayed_older_none_cannot_clear_a_newer_pending_update() {
         let checks = CheckGeneration::default();
@@ -641,7 +809,6 @@ mod tests {
         );
         assert_eq!(pending, None);
     }
-
     #[test]
     fn checking_publication_rechecks_install_claim_inside_the_gate() {
         let checks = CheckGeneration::default();
@@ -659,7 +826,6 @@ mod tests {
         );
         assert!(!published);
     }
-
     #[test]
     fn install_claim_has_one_winner_and_can_retry_after_failure() {
         let gate = CheckGeneration::default();
@@ -878,6 +1044,96 @@ mod tests {
         let mut applied = false;
         assert!(gate.apply_ui_projection_if_current(newest, |_| applied = true));
         assert!(applied);
+    }
+
+    #[test]
+    fn service_preparation_failure_keeps_the_installer_blocked_without_claiming_a_live_runtime() {
+        let failure =
+            super::InstallFailure::restart(super::RestartReadiness::ServicePreparationFailed, true);
+        assert_eq!(
+            failure.retry_reason,
+            "background service preparation failed"
+        );
+        let page = serde_json::to_value(failure).unwrap();
+        assert_eq!(page["manualDownload"], false);
+        assert_eq!(page["message"], "The update was downloaded and verified, but background service preparation failed. Installation has not started.");
+        assert_eq!(page.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_drain_that_did_not_stop_the_runtime_names_the_tray_stop_recovery() {
+        // #9674: the page used to stop at "the runtime did not stop", and a retry met the runtime
+        // the supervisor had brought back. The tray retry keeps its short reason; the page adds the
+        // one step the app offers, and no manual installer (the runtime may still be serving).
+        let failure = super::InstallFailure::restart(drain_failed(), true);
+        assert_eq!(failure.retry_reason, "the runtime did not stop");
+        assert!(!failure.manual_download);
+        let page = serde_json::to_value(failure).unwrap();
+        assert_eq!(page["message"], "The update was downloaded and verified, but the runtime did not stop. Installation has not started. Choose Stop proxy in the tray menu, then select Install update again.");
+        assert_eq!(page["manualDownload"], false);
+        assert_eq!(page.as_object().unwrap().len(), 2);
+        // A session without a tray keeps the plain refusal: there is no Stop item to name.
+        let trayless = super::InstallFailure::restart(drain_failed(), false);
+        assert_eq!(serde_json::to_value(trayless).unwrap()["message"], "The update was downloaded and verified, but the runtime did not stop. Installation has not started.");
+        // The step names controls that exist: the tray's Stop item and the page's install button.
+        assert!(include_str!("tray.rs").contains(r#""stop-proxy", "Stop proxy""#));
+        assert!(include_str!("../../ui/update.html").contains(">Install update</button>"));
+    }
+
+    #[test]
+    fn rediscovering_the_failed_version_keeps_its_reason_until_retry() {
+        let gate = CheckGeneration::default();
+        let installing = AtomicBool::new(false);
+        let failure = super::InstallFailure::restart(drain_failed(), true);
+        assert_eq!(failure.retry_reason, "the runtime did not stop");
+        assert!(!failure.manual_download);
+        gate.inspect(|| gate.queue_ui(UiProjection::Retry("2.66.0".into(), failure.retry_reason)));
+        // The worker consumed this update while the native menu was unavailable.
+        let mut receiver = gate.ui.subscribe();
+        let missed = receiver.borrow_and_update().clone().unwrap();
+        gate.inspect(|| gate.queue_ui(UiProjection::Available("2.66.0".into())));
+        assert!(
+            receiver.has_changed().unwrap(),
+            "recheck must refresh the tray"
+        );
+        let retry = receiver.borrow_and_update().clone().unwrap();
+        assert!(!gate.apply_ui_projection_if_current(missed, |_| panic!("stale retry")));
+        assert!(gate.apply_ui_projection_if_current(retry.clone(), |view| {
+            assert!(matches!(
+                view,
+                UiProjection::Retry(_, "the runtime did not stop")
+            ));
+        }));
+        assert_eq!(
+            gate.claim_install(&installing, || Some("2.66.0".into()), || {}),
+            InstallClaim::Claimed
+        );
+        assert!(!gate.apply_ui_projection_if_current(retry, |_| panic!("stale retry")));
+        assert!(matches!(
+            gate.ui.borrow().as_ref().unwrap().projection,
+            UiProjection::Installing(_)
+        ));
+    }
+
+    #[test]
+    fn a_new_version_or_no_update_replaces_the_failed_install() {
+        let gate = CheckGeneration::default();
+        for next in [
+            UiProjection::Available("2.67.0".into()),
+            UiProjection::Current,
+        ] {
+            gate.inspect(|| gate.queue_ui(UiProjection::Retry("2.66.0".into(), "download failed")));
+            let retry = gate.ui.borrow().clone().unwrap();
+            gate.inspect(|| gate.queue_ui(next));
+            assert!(!gate.apply_ui_projection_if_current(retry, |_| panic!("stale retry")));
+            let newest = gate.ui.borrow().clone().unwrap();
+            assert!(gate.apply_ui_projection_if_current(newest, |view| {
+                assert!(matches!(
+                    view,
+                    UiProjection::Available(_) | UiProjection::Current
+                ));
+            }));
+        }
     }
 
     #[test]

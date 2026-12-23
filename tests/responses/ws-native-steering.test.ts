@@ -11,6 +11,7 @@ import { type WsData } from "../../src/server/ws-bridge";
 import { getRequestLogEntries, clearRequestLogsForTests } from "../../src/server/request-log";
 import { runOptionalShutdownHooks } from "../../src/lib/optional-shutdown-hooks";
 import { MAX_ACTIVE_TURNS, tryAdmitTurn } from "../../src/server/lifecycle";
+import { MAX_ACTIVE_REQUEST_CONTAINERS, requestContainerBudget } from "../../src/server/request-container-budget";
 import { configSchema } from "../../src/config/schema/config-schema";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { appOwnedBytesSnapshot, configureAppOwnedMemoryBudget, registerRetainedStore, resetAppOwnedMemoryForTests } from "../../src/lib/app-owned-memory";
@@ -285,6 +286,22 @@ test("pending submissions have a hard count bound and disconnect releases them",
   detach(); expect(channel.hasOutstanding).toBe(false);
 });
 
+test("steering uses the attached socket's limit before recording a submission", () => {
+  const channel = new NativeSteeringChannel({ model: "fixture" });
+  const frame = { type: "response.steer", previous_response_id: "r", input: "x".repeat(17 * 1024 * 1024) };
+  const limit = Buffer.byteLength(JSON.stringify(frame));
+  let sent = 0;
+  channel.setTransportMessageLimit(limit);
+  const detach = channel.attach(() => { sent++; }, () => {});
+  try {
+    channel.observe({ type: "response.created", response: { id: "r" } });
+    expect(() => channel.steer({ ...frame, input: frame.input + "x" })).toThrow("byte limit");
+    expect(channel.hasOutstanding).toBe(false);
+    channel.steer(frame);
+    expect(sent).toBe(1);
+  } finally { detach(); }
+});
+
 test("foreign lane or successor parent is a non-replayable protocol failure", () => {
   const channel = new NativeSteeringChannel({ stream_id: "one" });
   const detach = channel.attach(() => {}, () => {});
@@ -308,6 +325,111 @@ test("native controls obey configured inbound and reconstructed outbound body li
   const channel = new NativeSteeringChannel({}, 300_000, 256);
   expect(() => channel.assertOutboundFrame(JSON.stringify({ type: "response.create", input: "x".repeat(1024) })))
     .toThrow("configured upstream body limit");
+});
+
+const largeInput = () => [{ role: "user", content: Array.from({ length: 30_000 }, () => ({ type: "input_text", text: "x" })) }];
+const charged = () => requestContainerBudget.metrics().charged;
+
+test("a large steering frame that does not fit is refused alone, and the running turn goes on", async () => {
+  const { ws, socket, send, sent, id } = await begin();
+  const steer = { type: "response.steer", previous_response_id: id, input: largeInput() };
+  const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS)!;
+  try {
+    send(steer);
+    // A small frame is never counted, so it still goes through.
+    send({ type: "response.steer", previous_response_id: id, input: "small" });
+  } finally { others.release(); }
+  const refusals = sent.filter(frame => frame.type === "error");
+  expect(refusals).toHaveLength(1);
+  expect(refusals[0]).toMatchObject({ status: 503, error: { type: "server_error", code: "server_busy" }, headers: { "retry-after": "5" } });
+  expect(socket.frames.slice(1).map(frame => frame.input)).toEqual(["small"]);
+  expect(ws.data.nativeControl).toBeDefined();
+  expect(charged()).toBe(0);
+
+  send(steer);
+  expect(socket.frames).toHaveLength(3);
+  expect(charged()).toBeGreaterThanOrEqual(30_000);
+  accept(socket, id); accept(socket, id, "s2");
+  socket.emit({ type: "response.incomplete", response: { id, status: "incomplete", output: [], incomplete_details: { reason: "steered" } } });
+  socket.emit({ type: "response.created", response: { id: "successor", previous_response_id: id, output: [] } });
+  expect(charged()).toBeGreaterThanOrEqual(30_000);
+  complete(socket, "successor");
+  await waitFor(() => !ws.data.nativeControl);
+  await waitFor(() => charged() === 0);
+  expect(ws.data.nativeControlTurn).toBeUndefined();
+  expect(sent.at(-1)).toMatchObject({ type: "response.completed", response: { id: "successor" } });
+});
+
+test("large steering frames of one turn add up until it ends, and a later one can be refused", async () => {
+  const { ws, socket, send, sent, id } = await begin();
+  const steer = { type: "response.steer", previous_response_id: id, input: largeInput() };
+  send(steer);
+  const one = charged();
+  expect(one).toBeGreaterThanOrEqual(30_000);
+  send(steer);
+  expect(charged()).toBe(2 * one);
+  const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS - charged())!;
+  try { send(steer); } finally { others.release(); }
+  expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { code: "server_busy" } });
+  expect(socket.frames).toHaveLength(3);
+  expect(charged()).toBe(2 * one);
+  accept(socket, id); accept(socket, id, "s2");
+  socket.emit({ type: "response.incomplete", response: { id, status: "incomplete", output: [], incomplete_details: { reason: "steered" } } });
+  socket.emit({ type: "response.created", response: { id: "successor", previous_response_id: id, output: [] } });
+  expect(charged()).toBe(2 * one);
+  complete(socket, "successor");
+  await waitFor(() => !ws.data.nativeControl && charged() === 0);
+});
+
+test("a large steering frame that the channel rejects returns its charge at once", async () => {
+  const { ws, send, sent } = await begin();
+  send({ type: "response.steer", previous_response_id: "other", input: largeInput() });
+  expect(sent.at(-1)).toMatchObject({ type: "error", status: 400, error: { code: "response_not_active" } });
+  expect(charged()).toBe(0);
+  expect(ws.data.nativeControl).toBeDefined();
+});
+
+test("a large continuation that does not fit can be sent again, and is counted until the turn ends", async () => {
+  const { ws, socket, send, sent, id } = await begin();
+  send({ type: "response.steer", previous_response_id: id, input: "keep files" });
+  accept(socket, id);
+  complete(socket, id);
+  const stub = { type: "function_call_output", call_id: "call-1" };
+  socket.emit({ type: "response.steer.pending", steer: { id: "s1", previous_response_id: id }, reason: "waiting_for_required_input", required_input: [stub] });
+  const next = { type: "response.create", model: "gpt-5.5", previous_response_id: id, input: [{ ...stub, output: "saved" }, ...largeInput()] };
+  const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS)!;
+  try { send(next); } finally { others.release(); }
+  expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { code: "server_busy" } });
+  expect(socket.frames).toHaveLength(2);
+  expect(charged()).toBe(0);
+
+  send(next);
+  await waitFor(() => socket.frames.length === 3);
+  expect(charged()).toBeGreaterThanOrEqual(30_000);
+  expect(charged()).toBeLessThan(31_000);
+  socket.emit({ type: "response.created", response: { id: "r2", previous_response_id: id, output: [] } });
+  complete(socket, "r2");
+  await waitFor(() => !ws.data.nativeControl);
+  await waitFor(() => charged() === 0);
+});
+
+test("closing the socket returns the charge of an accepted steering frame", async () => {
+  const { ws, send, handler, id } = await begin();
+  send({ type: "response.steer", previous_response_id: id, input: largeInput() });
+  expect(charged()).toBeGreaterThanOrEqual(30_000);
+  handler.close(ws, 1000, "");
+  await waitFor(() => charged() === 0);
+});
+
+test("a large new create on a steering socket is counted once, as its own turn", async () => {
+  const { ws, send, id } = await begin();
+  send({ type: "response.create", model: "gpt-5.5", input: largeInput() });
+  await waitFor(() => Socket.all.length === 2 || charged() > 0);
+  expect(charged()).toBeGreaterThanOrEqual(30_000);
+  expect(charged()).toBeLessThan(31_000);
+  expect(id).toBeDefined();
+  ws.data.cancel?.();
+  await waitFor(() => charged() === 0);
 });
 
 test("replay journals share the application-owned memory budget", () => {
@@ -508,6 +630,39 @@ test("pending stub name is optional on a function output but a different supplie
   expect(channel.continue(continuation)).toBe(true);
   expect(sent).toHaveLength(2);
   detach();
+});
+
+test("a local shell continuation accepts function_call_output and the explicit stub", () => {
+  const open = (output: Frame) => {
+    const channel = new NativeSteeringChannel({ model: "fixture" });
+    const sent: Frame[] = [];
+    const detach = channel.attach(frame => sent.push(frame), () => {});
+    channel.observe({ type: "response.created", response: { id: "r" } });
+    channel.steer({ type: "response.steer", previous_response_id: "r", input: "constraint" });
+    channel.observe({ type: "response.steer.accepted", steer: { id: "s", previous_response_id: "r" } });
+    channel.observe({ type: "response.completed", response: { id: "r", output: [output] } });
+    return { channel, sent, detach };
+  };
+  const shell = { type: "local_shell_call", call_id: "shell-1", action: { command: ["pwd"] } };
+  for (const resultType of ["function_call_output", "local_shell_call_output"]) {
+    const { channel, sent, detach } = open(shell);
+    const input = [{ type: resultType, call_id: "shell-1", output: "ok" }];
+    expect(channel.continue({ type: "response.create", previous_response_id: "r", input })).toBe(true);
+    expect(sent.at(-1)?.input).toEqual(input);
+    detach();
+  }
+  const wrong = open(shell);
+  expect(() => wrong.channel.continue({
+    type: "response.create", previous_response_id: "r",
+    input: [{ type: "function_call_output", call_id: "other", output: "ok" }],
+  })).toThrow();
+  wrong.detach();
+  const fn = open({ type: "function_call", call_id: "fn-1", name: "read", arguments: "{}" });
+  expect(() => fn.channel.continue({
+    type: "response.create", previous_response_id: "r",
+    input: [{ type: "local_shell_call_output", call_id: "fn-1", output: "ok" }],
+  })).toThrow();
+  fn.detach();
 });
 
 test("a steering failure cannot close an already submitted explicit continuation", async () => {

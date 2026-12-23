@@ -11,7 +11,7 @@ El [servidor MCP de colas](#mcp-queue-host) descrito a continuación es independ
 
 ## Servidor MCP de colas
 
-Ejecuta `ocx message mcp` solo cuando quieras que un cliente MCP, como Claude Code o Claude Desktop, descubra hilos almacenados de Codex y les envíe texto a la cola. Este servidor se comunica mediante stdio, no abre ningún listener de red ni se registra automáticamente en clientes. Configura el cliente MCP con una CLI de Codex explícita y un directorio personal existente:
+Ejecuta `ocx message mcp` cuando quieras que un cliente MCP, como la CLI de Claude Code o la pestaña Code de Claude Desktop, descubra hilos almacenados de Codex y les envíe texto a la cola. Este servidor se comunica mediante stdio, no abre ningún listener de red ni se registra automáticamente en clientes. Configura el cliente MCP con una CLI de Codex explícita y un directorio personal existente:
 
 ```json
 {
@@ -29,6 +29,8 @@ Ejecuta `ocx message mcp` solo cuando quieras que un cliente MCP, como Claude Co
 ```
 
 Sustituye ambas rutas por las rutas locales reales y usa una ruta absoluta para `ocx` si el cliente no hereda PATH. Esta primera versión admite macOS y Linux; Windows se rechaza explícitamente.
+
+Consulta la [configuración de los clientes y la prueba de ida y vuelta](#send-from-claude-code-and-check-the-reply). El archivo de proyecto `.mcp.json` se aplica a las sesiones de Code.
 
 - `codex_threads` enumera como máximo 50 hilos almacenados y no archivados. Para obtener otra página, pasa `nextCursor` como `cursor`. Devuelve identificadores y nombres, sin historial, vista previa ni directorios de trabajo. `liveStateVerified: false` significa que no demuestra que el hilo esté abierto en la aplicación ni listo para procesar un mensaje.
 - `codex_queue_message` acepta un UUID exacto `threadId` y un `message`. Envía solo mensajes autorizados por el usuario. El texto junto con la etiqueta fija de par tiene un límite de 16 KiB; se rechazan el texto vacío y NUL. No se adivinan nombres ni se cambia el modelo. Tampoco se conceden permisos ni se generan respuestas automáticas.
@@ -71,6 +73,78 @@ Solo lee datos guardados; no despierta un hilo descargado. Para continuar trabaj
 
 En otro caso actualiza turno o repite posición hasta el límite, devolviendo `wait_exhausted` con la última observación válida. `attempts` cuenta intentos y `lastObservationAgeMs` su antigüedad. Solo cuenta una instantánea cuyas lecturas terminaron antes del plazo; la limpieza posterior no la invalida, pero datos leídos tarde caducan. Sin observación válida, ante error o cancelación, el resultado no está disponible; nunca es espera correcta vacía. Un `turnStatus` guardado puede diferir del servidor activo y no termina la espera. El cliente administra paginación e IDs; cancelar limpia pausas y helpers. No hay vigilancia en segundo plano, entrega automática ni creación o reanudación de sesiones.
 
+
+<a id="send-from-claude-code-and-check-the-reply"></a>
+
+### Enviar desde Claude Code y comprobar la respuesta
+
+Primero comprueba que `ocx help message mcp` muestra las opciones del servidor MCP en tu
+instalación de OpenCodex. Usa un ejecutable local explícito de Codex y un directorio personal
+de Codex existente, como en la configuración del servidor anterior. Registra el servidor para un
+espacio de trabajo local:
+
+- **CLI de Claude Code:** ejecuta esto desde ese espacio de trabajo. `--scope local` guarda el
+  registro en tu propia configuración de Claude Code para ese espacio de trabajo.
+
+  ```bash
+  claude mcp add --scope local --transport stdio opencodex-queue -- \
+    /absolute/path/to/ocx message mcp \
+    --codex /absolute/path/to/codex --codex-home /absolute/path/to/.codex \
+    --allow-reply-read
+  ```
+
+- **Pestaña Code de Claude Desktop:** añade el servidor del ejemplo JSON anterior al
+  `.mcp.json` del espacio de trabajo, usa la ruta absoluta de `ocx` como `command` y
+  añade `--allow-reply-read` a `args`. Selecciona ese espacio de trabajo local en la
+  pestaña Code, inicia una sesión de Code y aprueba el servidor del proyecto si se solicita.
+  Esta entrada de `.mcp.json` se aplica a las sesiones de Code. La superficie de chat de
+  Desktop usa [una configuración de Desktop independiente](https://code.claude.com/docs/en/desktop#mcp-servers-from-the-claude-desktop-chat-app).
+
+Activa `--allow-reply-read` solo si quieres compartir con el cliente el texto de las
+respuestas guardadas de Codex. Para una prueba de ida y vuelta:
+
+1. Abre una conversación de prueba en tu cliente nativo de Codex y déjala inactiva.
+   En Claude Code, comprueba que `opencodex-queue` está conectado con `/mcp` en la
+   CLI o en **Connectors** en la pestaña Code.
+2. Pide a Claude que llame a `codex_threads` para encontrar el UUID exacto de la
+   conversación y después a `codex_queue_message` una sola vez con un mensaje de prueba como
+   «Responde exactamente `OCX_MCP_OK`». Aprueba cada llamada de herramienta de esta prueba si
+   se solicita. El recibo `queued` contiene `clientMessageId`; no confirma que Codex haya
+   procesado el mensaje. Si el envío es `unknown`, no lo envíes de nuevo.
+3. Pide a Claude que llame a `codex_wait_reply` con el mismo `threadId` y
+   `clientMessageId`. `reply_observed` con la respuesta de prueba esperada confirma la ida
+   y vuelta. Si la espera vence, vuelve a comprobar el mismo recibo o revisa la conversación de
+   Codex. Un tiempo de espera agotado no justifica otro envío.
+
+<a id="list-local-claude-code-sessions"></a>
+
+## Listar sesiones locales de Claude Code
+
+En macOS o Linux, indica la ruta absoluta a un ejecutable de confianza de
+Claude Code. Debe admitir [`claude agents --json`](https://code.claude.com/docs/en/agent-view#list-sessions-as-json).
+
+```bash
+ocx message claude-sessions --claude /absolute/path/to/claude --json
+```
+
+El resultado `ocx-claude-sessions/1` incluye el UUID de cada sesión (`id`),
+su tipo (`kind`, con valor `interactive` o `background`) y el estado de
+actividad que informa Claude Code (`busy`, `waiting` o `idle`). Se omiten
+las filas cuyo identificador de sesión o PID sea nulo o esté ausente. Si
+ambos campos están presentes, un UUID de sesión abreviado o inválido, o
+un PID inválido, provoca un fallo en toda la consulta. Si se define
+`CLAUDE_CONFIG_DIR`, esta variable selecciona la configuración local de
+Claude. El resultado omite los nombres, las rutas, los PID y el historial.
+El comando ejecuta la CLI de Claude una vez con un plazo de cinco segundos,
+un límite de salida de 256 KiB y un máximo de 256 filas. Respeta
+`CLAUDE_CODE_DISABLE_AGENT_VIEW` y desactiva el tráfico no esencial de la CLI
+de Claude durante la consulta. Claude Code puede inicializar su propia
+configuración en el primer uso. Si la consulta falla, el comando devuelve
+un error sin datos sensibles y sin resultados parciales.
+
+La lista solo refleja las sesiones locales observadas. El comando no
+comprueba si pueden recibir mensajes, no envía mensajes y no usa los pares
+SSH registrados.
 
 <a id="discover-and-send"></a>
 
@@ -209,3 +283,38 @@ El socket debe ser un App Server Unix local, existente y de confianza, que infor
 Incluso cuando estas comprobaciones pasan, el resultado es `not_resumed` con `resume_atomicity_unsupported`. No se envía `thread/resume`. Otro cliente podría cargar la conversación y desuscribirse entre la lectura de metadatos y la reanudación; el servidor nativo revisado puede reemplazar esa entrada inactiva de la caché usando los permisos suministrados. Un bloqueo del lado del cliente o una segunda lectura no eliminan esta ventana. La ejecución requiere una condición nativa de «solo no cargado» aplicada de forma atómica antes de cambiar un hilo activo; no existe una API de reanudación condicional compatible en la versión revisada. No eludas este rechazo, no deduzcas seguridad de una cadena de versión ni trates un acuse de recibo como una forma de deshacer trabajo ya iniciado.
 
 `executionVerified` siempre es false. La herramienta no inicia ninguna conversación ni turno, no cambia ningún permiso y no responde a ninguna solicitud de aprobación. Cada llamada comparte un presupuesto de 20 segundos y el límite de cuatro operaciones del host; las llamadas superpuestas para un mismo UUID se rechazan. La desconexión cierra solo la conexión del puente. Los endpoints de red/SSH y Windows quedan fuera del alcance de esta herramienta.
+
+
+## Entregar una tarea a un hilo cargado
+
+`--allow-handoff` permite que otro agente, como Antigravity, entregue una tarea a un hilo exacto de Codex que tu App Server local de Codex ya tiene abierto, en el espacio de trabajo al que pertenece ese hilo. Nunca reanuda un hilo no cargado ni inicia uno nuevo o el más reciente. Para un hilo no cargado, la respuesta es `not_resumed` con `not_loaded_no_turn_started`; abre primero la conversación en Codex y vuelve a intentarlo.
+
+Añade `--allow-handoff` junto con `--handoff-socket`, el socket de control del App Server que ya está en ejecución para el mismo directorio de Codex (por ejemplo, `/absolute/path/to/.codex/app-server-control/app-server-control.sock`). Añade `--allow-reply-read` para que el agente pueda esperar la respuesta. Para registrar el host en Antigravity, agrégalo a `~/.gemini/config/mcp_config.json` (o al `.agents/mcp_config.json` de un proyecto):
+
+```json
+{
+  "mcpServers": {
+    "opencodex-codex-handoff": {
+      "command": "/absolute/path/to/ocx",
+      "args": [
+        "message", "mcp",
+        "--codex", "/absolute/path/to/codex",
+        "--codex-home", "/absolute/path/to/.codex",
+        "--allow-reply-read",
+        "--allow-handoff",
+        "--handoff-socket", "/absolute/path/to/.codex/app-server-control/app-server-control.sock"
+      ]
+    }
+  }
+}
+```
+
+`codex_handoff_task` recibe `threadId` (un UUID exacto), `workspace` (el directorio absoluto al que pertenece el hilo) y `task` (como máximo 16 KiB con su etiqueta fija). OpenCodex comprueba, en este orden:
+
+1. El socket es un App Server Unix local, existente y de confianza, que informa del mismo directorio canónico de Codex. No se inicia ningún servidor.
+2. El hilo exacto existe y está sano. Un hilo ausente o no saludable se rechaza.
+3. El directorio de trabajo guardado del hilo y `workspace` son el mismo directorio tras resolver los enlaces. Cualquier otro directorio, o uno que no se pueda leer, se rechaza con `handoff_workspace_mismatch`.
+4. El servidor tiene el hilo cargado (`idle` o `active`). Si no, el resultado es `not_resumed`, sin iniciar ningún turno y sin poner nada en cola.
+5. La tarea se pone en cola una sola vez con un `clientMessageId` nuevo, igual que con `codex_queue_message`.
+
+`queued` significa almacenamiento, **no procesamiento ni finalización**. Llama a `codex_wait_reply` con el mismo `threadId` y `clientMessageId` para leer el texto final guardado. Un rechazo explícito es `not_sent`; una respuesta perdida o inválida después de escribir en la cola es `unknown`, que conserva el `clientMessageId`. Nunca repitas una entrega incierta. El hilo puede descargarse entre la comprobación y la escritura en la cola; en ese caso, la tarea permanece en cola hasta que la conversación vuelva a ejecutarse. La tarea lleva una etiqueta fija que la marca como entrada de un par, no como aprobación del usuario. Las entregas superpuestas a un mismo hilo se rechazan con `handoff_busy`. La herramienta no usa `thread/resume`, `turn/start`, cambios de modelo ni cambios de permisos, y comparte el presupuesto de 20 segundos y el límite de cuatro operaciones del host.

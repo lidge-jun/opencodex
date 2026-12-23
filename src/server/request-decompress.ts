@@ -1,9 +1,11 @@
+import { chargeRequestContainers, countRequestContainersFrom } from "./request-container-budget";
 import { Buffer } from "node:buffer";
 import { gunzipSync, inflateRawSync, inflateSync, zstdDecompressSync } from "node:zlib";
+import { JsonContainerCounter, jsonContainerLimitMessage } from "../lib/json-container-count";
 import type { TranslatorBudget } from "../lib/translator-budget";
 import { updateInboundBodyReservation } from "./inbound-body-budget";
 import { serializedJsonByteLength } from "./json-serialized-bytes";
-import { recordRequestBodyFacts } from "./request-body-facts";
+import { recordRequestBodyFacts, recordRequestBodyReceiveMs } from "./request-body-facts";
 
 /**
  * Request-body decompression for the /v1/responses data plane.
@@ -138,8 +140,8 @@ export class DecompressedBodyTooLargeError extends Error {
  * wording deliberately avoids "context window"/"context length", which `classifyError` treats
  * as evidence of an upstream context verdict.
  */
-export function describeInboundBodyRefusal(error: DecompressedBodyTooLargeError): string {
-  if (error instanceof CompressionRatioExceededError) return error.message;
+export function describeInboundBodyRefusal(error: DecompressedBodyTooLargeError, limitSource?: "xai-edit"): string {
+  if (error instanceof CompressionRatioExceededError || error instanceof TooManyJsonContainersError) return error.message;
   // A lower-bound measurement stopped counting at the cap; reporting it as exact would be a lie.
   const approximate = error.measurement === "declared_wire" || error.measurement === "decoded_exact"
     ? "" : "at least ";
@@ -150,6 +152,9 @@ export function describeInboundBodyRefusal(error: DecompressedBodyTooLargeError)
     : observed === null
       ? `the body is above the ${limit} MB inbound admission limit`
       : `the body is ${approximate}${observed} MB, above the ${limit} MB inbound admission limit`;
+  if (limitSource === "xai-edit") {
+    return `OpenCodex refused this xAI image edit: ${sizes}. Reduce the edit payload to fit the fixed per-request limit.`;
+  }
   return `OpenCodex refused this request before reading it: ${sizes}. `
     + "This is a local proxy limit, not a provider refusal. Raise \"maxInboundBodyBytes\" in "
     + `config.json (ceiling ${INBOUND_CEILING_MB} MB) and restart the proxy, or compact the `
@@ -166,6 +171,29 @@ export class CompressionRatioExceededError extends DecompressedBodyTooLargeError
       + `expands past ${decoded} MB, more than ${COMPRESSED_BODY_RATIO_LIMIT} times its size. This is a local guard against `
       + "compression bombs, not a provider refusal; send the body uncompressed or with less repeated content.";
   }
+}
+
+/**
+ * A client body with more objects and arrays than the proxy accepts. It is a body that is too large, so
+ * every route answers it in the format it already uses for one.
+ */
+export class TooManyJsonContainersError extends DecompressedBodyTooLargeError {
+  constructor(readonly containerLimit: number, bytes: number, limit: number) {
+    super(bytes, limit, "decoded_lower_bound");
+    this.name = "TooManyJsonContainersError";
+    this.message = jsonContainerLimitMessage(containerLimit);
+  }
+}
+
+/**
+ * Requests the proxy builds for itself from a body it already accepted. Translation can add objects, so
+ * counting these again could refuse an accepted request halfway and look like a failed target.
+ */
+const internalBodies = new WeakSet<Request>();
+
+export function markInternalRequestBody(req: Request): Request {
+  internalBodies.add(req);
+  return req;
 }
 
 function assertBodySizeWithinLimit(
@@ -203,22 +231,30 @@ function cancelReaderWithoutWaiting(reader: ReadableStreamDefaultReader<Uint8Arr
   }
 }
 
-async function readRequestBodyBytesCapped(
+async function readRequestBodyBytesBoxCapped(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
   signal?: AbortSignal,
-): Promise<Uint8Array> {
+  largeJsonLength?: number,
+  containers?: JsonContainerCounter,
+  countFrom = 0,
+): Promise<{ bytes: Uint8Array | undefined }> {
   if (signal?.aborted) {
     cancelStreamWithoutWaiting(body, signal.reason);
     throw signal.reason;
   }
-  if (!body) return new Uint8Array(0);
+  if (!body) return { bytes: new Uint8Array(0) };
 
   const reader = body.getReader();
   // Keep one geometric buffer instead of one object per transport chunk. A
   // hostile peer can fragment a bounded payload into arbitrarily many chunks.
   let retained = new Uint8Array(Math.min(maxBytes, 64 * 1024));
+  // Limit virtual reservations even if the client lies. Larger bodies still
+  // use the ordinary geometric reader and the same configured byte limit.
+  let reserve = largeJsonLength !== undefined && largeJsonLength <= 16 * 1024 * 1024
+    && typeof ArrayBuffer.prototype.resize === "function" ? largeJsonLength : 0;
   let retainedBytes = 0;
+  let countedBytes = 0;
   let aborted = false;
   let abortReason: unknown;
   let cancellationStarted = false;
@@ -244,9 +280,15 @@ async function readRequestBodyBytesCapped(
       // original abort reason instead of misclassifying that as a clean body.
       if (aborted) throw abortReason;
       if (done) {
-        return retainedBytes === retained.byteLength
-          ? retained
-          : retained.slice(0, retainedBytes);
+        // JSON consumes the view locally. Multipart callers still get an exact backing buffer.
+        if (largeJsonLength !== undefined && retainedBytes >= 2 * 1024 * 1024) {
+          return { bytes: retained.subarray(0, retainedBytes) };
+        }
+        return {
+          bytes: retainedBytes === retained.byteLength
+            ? retained
+            : retained.slice(0, retainedBytes),
+        };
       }
       if (!value || value.byteLength === 0) continue;
 
@@ -258,12 +300,35 @@ async function readRequestBodyBytesCapped(
 
       const required = retainedBytes + value.byteLength;
       if (required > retained.byteLength) {
-        const grown = new Uint8Array(Math.min(maxBytes, Math.max(retained.byteLength * 2, required)));
-        grown.set(retained.subarray(0, retainedBytes));
-        retained = grown;
+        // For large JSON streams, commit pages as data arrives. Never trust a
+        // declared length as proof of bytes received or as an admission limit.
+        const capacity = Math.min(maxBytes, Math.max(retained.byteLength * 2, required));
+        if (retained.buffer.resizable && required <= retained.buffer.maxByteLength) {
+          retained.buffer.resize(Math.min(capacity, retained.buffer.maxByteLength));
+        } else {
+          let grown: Uint8Array<ArrayBuffer> | undefined;
+          if (reserve > capacity) {
+            try {
+              grown = new Uint8Array(new ArrayBuffer(capacity, { maxByteLength: reserve }));
+            } catch (error) {
+              if (!(error instanceof RangeError)) throw error;
+            }
+          }
+          reserve = 0;
+          grown ??= new Uint8Array(capacity);
+          grown.set(retained.subarray(0, retainedBytes));
+          retained = grown;
+        }
       }
       retained.set(value, retainedBytes);
       retainedBytes = required;
+      // A body has fewer containers than bytes, so a short one needs no count.
+      if (containers && retainedBytes > countFrom) {
+        if (containers.add(retained.subarray(countedBytes, retainedBytes))) {
+          throw new TooManyJsonContainersError(containers.limit, retainedBytes, maxBytes);
+        }
+        countedBytes = retainedBytes;
+      }
     }
   } catch (error) {
     const failure = aborted ? abortReason : error;
@@ -335,6 +400,7 @@ export async function readBoundedJsonRequestBody(
   budget?: TranslatorBudget,
   options?: { emptyBodyFallback?: unknown; signal?: AbortSignal },
 ): Promise<unknown> {
+  const readStartedAt = performance.now();
   const encoding = req.headers.get("content-encoding");
   const declaredLength = declaredBodyLength(req);
   // Reject an honest oversized declaration before reading. Missing, malformed,
@@ -347,25 +413,43 @@ export async function readBoundedJsonRequestBody(
   const releaseReservation = budget && declaredLength !== null && declaredLength > 0
     ? budget.observeAcceptedRequestCopy(declaredLength)
     : undefined;
-  let raw: Uint8Array;
+  let rawBox: { bytes: Uint8Array | undefined };
+  const containers = internalBodies.has(req) ? undefined : new JsonContainerCounter();
+  const countFrom = containers ? countRequestContainersFrom(req, containers.limit) : 0;
+  const identity = ["", "identity"].includes((encoding ?? "").trim().toLowerCase());
   try {
-    raw = await readRequestBodyBytesCapped(req.body, maxBytes, options?.signal ?? req.signal);
+    const largeJsonLength = declaredLength !== null && Number.isSafeInteger(declaredLength)
+      && declaredLength >= 2 * 1024 * 1024 ? declaredLength : undefined;
+    rawBox = await readRequestBodyBytesBoxCapped(req.body, maxBytes, options?.signal ?? req.signal, largeJsonLength,
+      identity ? containers : undefined, countFrom);
   } finally {
     releaseReservation?.();
   }
-  assertBodySizeWithinLimit(raw, maxBytes, "observed_wire_lower_bound");
-  const releaseRaw = budget?.observeAcceptedRequestCopy(raw.byteLength);
+  assertBodySizeWithinLimit(rawBox.bytes!, maxBytes, "observed_wire_lower_bound");
+  const rawBytes = rawBox.bytes!.byteLength;
+  const releaseRaw = budget?.observeAcceptedRequestCopy(rawBytes);
   let releaseDecoded: (() => void) | undefined;
   let releaseText: (() => void) | undefined;
   try {
-    const decoded = decodeRequestBody(raw, encoding, maxBytes);
-    recordRequestBodyFacts(req, raw.byteLength, encoding, decoded.byteLength);
-    releaseDecoded = decoded === raw ? undefined : budget?.observeAcceptedRequestCopy(decoded.byteLength);
+    let decoded: Uint8Array | undefined = decodeRequestBody(rawBox.bytes!, encoding, maxBytes);
+    const decodedBytes = decoded.byteLength;
+    if (!identity && containers && decodedBytes > countFrom && containers.add(decoded)) {
+      throw new TooManyJsonContainersError(containers.limit, decodedBytes, maxBytes);
+    }
+    if (containers) chargeRequestContainers(req, containers.count);
+    const rawDistinctFromDecoded = decoded !== rawBox.bytes;
+    // Release the wire copy once decoding produced its own buffer; clearing the box drops it
+    // from the async-resume frame too so it is collectable before TextDecoder.decode and JSON.parse.
+    if (rawDistinctFromDecoded) rawBox.bytes = undefined;
+    recordRequestBodyFacts(req, rawBytes, encoding, decodedBytes);
+    releaseDecoded = !rawDistinctFromDecoded ? undefined : budget?.observeAcceptedRequestCopy(decodedBytes);
     const text = new TextDecoder().decode(decoded);
+    decoded = undefined;
+    rawBox.bytes = undefined;
     // Count UTF-8 without allocating another request-sized byte array for diagnostics.
     releaseText = budget?.observeAcceptedRequestCopy(Buffer.byteLength(text, "utf8"));
     if (options && "emptyBodyFallback" in options && text.trim() === "") {
-      updateInboundBodyReservation(req, Math.max(raw.byteLength, decoded.byteLength));
+      updateInboundBodyReservation(req, Math.max(rawBytes, decodedBytes));
       return options.emptyBodyFallback;
     }
     const parsed = JSON.parse(text);
@@ -373,9 +457,11 @@ export async function readBoundedJsonRequestBody(
     // measurement walks iteratively, so a deeply nested valid body cannot overflow the stack.
     const parsedBytes = serializedJsonByteLength(parsed);
     budget?.observeAcceptedRequestCopy(parsedBytes);
-    updateInboundBodyReservation(req, Math.max(raw.byteLength, decoded.byteLength, parsedBytes));
+    updateInboundBodyReservation(req, Math.max(rawBytes, decodedBytes, parsedBytes));
+    recordRequestBodyReceiveMs(req, readStartedAt, performance.now());
     return parsed;
   } finally {
+    rawBox.bytes = undefined;
     releaseText?.();
     releaseDecoded?.();
     releaseRaw?.();
@@ -394,6 +480,27 @@ export function readJsonRequestBody(
   maxBytes: number = MAX_DECOMPRESSED_BODY_BYTES,
 ): Promise<unknown> {
   return readBoundedJsonRequestBody(req, maxBytes, budget);
+}
+
+/**
+ * Read a non-JSON data-plane body (multipart) as decoded bytes under the same cap, declared-length
+ * refusal and content-encoding handling as {@link readBoundedJsonRequestBody}.
+ */
+export async function readBoundedRequestBodyBytes(req: Request, maxBytes: number, signal: AbortSignal = req.signal): Promise<Uint8Array> {
+  const declaredLength = declaredBodyLength(req);
+  if (declaredLength !== null && declaredLength > maxBytes) {
+    const error = new DecompressedBodyTooLargeError(declaredLength, maxBytes, "declared_wire");
+    cancelStreamWithoutWaiting(req.body, error);
+    throw error;
+  }
+  const rawBox = await readRequestBodyBytesBoxCapped(req.body, maxBytes, signal);
+  const raw = rawBox.bytes!;
+  rawBox.bytes = undefined;
+  assertBodySizeWithinLimit(raw, maxBytes, "observed_wire_lower_bound");
+  const decoded = decodeRequestBody(raw, req.headers.get("content-encoding"), maxBytes);
+  recordRequestBodyFacts(req, raw.byteLength, req.headers.get("content-encoding"), decoded.byteLength);
+  updateInboundBodyReservation(req, Math.max(raw.byteLength, decoded.byteLength));
+  return decoded;
 }
 
 /**

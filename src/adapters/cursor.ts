@@ -50,6 +50,7 @@ import {
   shouldSurfaceCursorOverflowFirst,
 } from "./cursor/thread-continuity";
 import { CURSOR_RETRY_ATTEMPTS, runCursorTurnWithRetry } from "./cursor/transport-retry";
+import { cursorHeldRunTransportFactory } from "./cursor/held-run";
 import { cursorRequestHasShellAlias, cursorRequestUsesCodeMode } from "./cursor/tool-definitions";
 import {
   CURSOR_OUTPUT_GUARD_MAX_HOLD_BYTES,
@@ -67,6 +68,8 @@ import {
   type CursorTransportFactory,
 } from "./cursor/transport";
 import { cursorLiveRosterScope } from "./cursor/catalog";
+import { claimCursorClientToolTraceTurn, type ActiveCursorClientToolTraceTurn } from "./cursor/client-tool-trace";
+import type { CursorRunRequest } from "./cursor/types";
 import { cursorUsesPlainToolWording } from "./cursor/tool-wording";
 
 export const CURSOR_API_URL = "https://api2.cursor.sh";
@@ -175,8 +178,12 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
       // Captured after createCursorRequest so the catch block can apply the bare-RE
       // size prior (devlog 260) even though `request` is scoped inside the try.
       let requestSizeContext: CursorSizeContext | undefined;
+      let traceTurn: ActiveCursorClientToolTraceTurn | undefined;
       try {
         const makeTransport = deps.createTransport ?? createLiveCursorTransport;
+        const heldRunToken = (): string | undefined => {
+          try { return resolveCursorToken(provider, incoming.headers); } catch { return undefined; }
+        };
         let physicalSends = 0;
         const kv = deps.kv ?? createCursorKvStore({}, incoming.translatorBudget);
         const rekeyContextUsage = deps.rekeyContextUsage ?? rekeyCursorContextUsage;
@@ -207,10 +214,18 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
         }
         const inheritedCheckpointRef = _parsed._providerContinuation?.cursor?.checkpointRef;
         const previousConversationId = _parsed._cursorConversationId;
-        let request = {
+        // Eligibility is decided once at logical turn start. Physical retries and remint
+        // rebuilds carry this decision (and any claimed handle) instead of re-claiming a
+        // capture the operator armed after this turn had already started.
+        let request: CursorRunRequest = {
           ...createCursorRequest(_parsed, { liveRosterScope }),
           _cursorIdentityScope: _parsed._cursorIdentityScope?.trim() || "local",
+          _clientToolTraceDecided: true,
         };
+        const claimedTraceTurn = claimCursorClientToolTraceTurn(request);
+        traceTurn = claimedTraceTurn;
+        if (claimedTraceTurn) request._clientToolTraceTurn = claimedTraceTurn;
+        claimedTraceTurn?.markAdapterOwned();
         requestSizeContext = cursorRequestSizeContext(request);
         // The builder may derive a stable provider id from the client thread when Responses state
         // is unavailable. Rekey only existing state; there is nothing to migrate on a fresh turn,
@@ -340,11 +355,19 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
           // Exactly-once observation: every client-bound text delta passes through here
           // exactly once — held deltas only on release, ordinary deltas at emit time.
           const emitTextObserved = (event: AdapterEvent): void => {
+            if (event.type === "tool_call_start") {
+              traceTurn?.noteRelayedTool(event.name, event.id);
+              emit(event);
+              return;
+            }
             if (event.type !== "text_delta") { emit(event); return; }
             midstreamObserver?.feed(event.text);
             const text = midstreamFilter?.feed(event.text) ?? event.text;
             if (midstreamFilter?.matched) sawMidstreamEnvelopeEcho = true;
-            if (text) emit({ ...event, text });
+            if (text) {
+              traceTurn?.noteRelayedText();
+              emit({ ...event, text });
+            }
           };
           const releaseGuardHeld = () => {
             for (const held of guardHeld) {
@@ -399,7 +422,7 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
             (!echoSniffer || echoSniffer.settled)
             && (!routingCommentarySniffer || routingCommentarySniffer.settled);
           await runCursorTurnWithRetry(
-            makeTransport,
+            cursorHeldRunTransportFactory(makeTransport, activeRequest, provider, heldRunToken()),
             {
               provider,
               headers: incoming.headers,
@@ -478,7 +501,11 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
                   const suffix = midstreamFilter?.finish();
                   // A fenced marker released by hold overflow is unproven code: remint to be safe.
                   if (midstreamFilter?.matched || midstreamFilter?.unverifiedMarker) sawMidstreamEnvelopeEcho = true;
-                  if (suffix) emit({ type: "text_delta", text: suffix });
+                  if (suffix) {
+                    // Emitted directly (not re-filtered), but it still reached the client as text.
+                    traceTurn?.noteRelayedText();
+                    emit({ type: "text_delta", text: suffix });
+                  }
                   // The observer is diagnostic only: the fence-aware filter's verdict decides the
                   // remint, so a quoted marker in a closed code block does not rotate the thread.
                   const midstreamFindings = midstreamObserver?.findings() ?? [];
@@ -522,13 +549,16 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
           );
         };
 
-        const remintConversationId = (failedConversationId: string) => {
+        const remintConversationId = (failedConversationId: string): CursorRunRequest => {
           lastTransport = undefined;
           _parsed._cursorConversationId = undefined;
-          const next = {
+          const next: CursorRunRequest = {
             ...createCursorRequest(_parsed, { forceFreshConversation: true, liveRosterScope }),
             _cursorIdentityScope: _parsed._cursorIdentityScope?.trim() || "local",
+            _clientToolTraceDecided: true,
+            ...(traceTurn ? { _clientToolTraceTurn: traceTurn } : {}),
           };
+          traceTurn?.updateConversationId(next.conversationId);
           rekeyContextUsage(failedConversationId, next.conversationId);
           _parsed._cursorConversationId = next.conversationId;
           // Persist recovery for store:false clients that send any stable Cursor thread owner, so
@@ -720,6 +750,7 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
           }
         }
       } catch (err) {
+        if (!isCursorBenignCancelError(err)) traceTurn?.noteThrownError();
         if (isCursorBenignCancelError(err)) return;
         const partialUsage = (err as { partialUsage?: import("../types").OcxUsage }).partialUsage;
         emit({
@@ -738,6 +769,8 @@ export function createCursorAdapter(provider: OcxProviderConfig, deps: CursorAda
             : {}),
           ...(partialUsage ? { usage: partialUsage } : {}),
         });
+      } finally {
+        traceTurn?.finalize();
       }
     },
   };

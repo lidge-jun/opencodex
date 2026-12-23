@@ -20,6 +20,7 @@ Observe-only reports reconcile those starts once; already-sent legacy reports re
 The confirmed same-account gated-model ladder owns one non-renewable allowance of seven retries
 over the shared ledger. Each rung obtains fresh normal-capacity durable spend admission and a
 producer held across its fetch; root and token refusals retain the last upstream response.
+Daybreak account retries commit the permit after the final credential and cancellation checks, at the HTTP send or WebSocket create frame. Transient retries after a pre-output overload also charge only when the transport starts. A local refusal releases the unused booking. Once transport starts, its send remains charged even if the response is lost.
 Ordinary reservation refunds do not replenish this allowance. The exception does not increase
 the ordinary parent's send or target-change allowances.
 `tests/responses/responses-workflow-send-ceiling.test.ts` covers both spend modes and retry helpers.
@@ -171,6 +172,9 @@ A credential rotation inside one provider's roster reserves a hop from the reque
 budget before it knows whether a rotation is even possible, because the reservation is the charge:
 `reserveDispatch` spends, `permit.use()` only confirms which leg sent, and `permit.release()` is
 idempotent and a no-op once used. Every ladder therefore owes the budget an answer on every exit.
+Anthropic sidecar rotation releases its still-unused hop when rotation throws or returns `null`,
+without dispatching a replacement. A thrown error is rethrown unchanged; cancellation during the
+inline throttle wait makes rotation return `null`, so the sidecar releases the hop and returns `null`.
 
 Generic OAuth and Anthropic OAuth snapshot the eligible roster before dispatch. Their rotation ceiling
 is `max(3, min(eligibleCount, 6) - 1)`; live selection still removes accounts in cooldown, so the snapshot
@@ -287,8 +291,8 @@ or workflow observers, unverifiable reservations and unshareable prepaid receipt
 
 ## Durable spend reservations
 
-Azure's opt-in `minMaxOutputTokens` is resolved by `effectiveAzureOutputBudget` in
-`src/adapters/azure.ts` for both serialization and spend admission. Final Responses route
+Azure's opt-in `minMaxOutputTokens` and the minimum of 16 for translated Messages on the official OpenAI API
+are resolved by `src/adapters/output-budget.ts` for both serialization and spend admission. Final Responses route
 normalization reserves the effective explicit output cap; Combo prepayment computes it for
 each concrete target before booking. Neither path changes the caller-owned cap or carries
 one target's floor to the next. `tests/responses/responses-spend-anchor.test.ts` checks
@@ -307,6 +311,8 @@ the combo sets `usageFromBridge` and `usage` on its own context; a binding that 
 for the commit, and a child that fails or never commits forwards nothing. Without that, the row
 and the settlement would read the usage back off the bridged Responses wire, which carries no
 `providerCredits` and derives its input count from the context checkpoint. Native Responses children publish raw usage and `usageWireParsed` through the committed terminal callback before parent settlement, including terminals arriving after the commit copy. Their client-facing preflight leaves usage collection to the original inspector, including when it converts a zero-output terminal into a retryable failure. If selection already committed a keepalive head, the outer log tap also leaves usage to that raw observer once the selected native response is known; it still records terminal and error metadata. On zero-output exhaustion, the child log supplies settlement usage and the synthesized client terminal supplies only delivery metadata to the log tap. `tests/responses/responses-combo-estimated-usage-spend.test.ts` covers both relay modes, early and late terminals, actual usage, the durable journal and the next HTTP admission.
+
+On native SSE failover, the failed terminal's reported usage settles the send that produced it. After an account switch, usage belongs to the replacement send. Earlier sends without usage stay unresolved. The next target reports its usage independently.
 
 Unconfigured requests keep the legacy counter observer. Reservations increment the send counter,
 refunds decrement it, and named reports reconcile prepaid sends. Enforced Responses, native Messages
@@ -501,7 +507,7 @@ prune at startup ([Durable Codex Pool Affinity](../providers/codex-pool-affinity
 The ledger records the ownership it was built under and
 proves that exact identity on every accounting read and change, so a handle kept across a release
 and a reacquire of the same directory is refused rather than resuming over writes another owner
-may have made. File-backed journal and salt writers are owner-bound at construction, and a
+may have made. File-backed journal and salt writers in `src/lib/spend-reservation-journal.ts` are owner-bound at construction, and a
 directory entry that is a link -- including one whose target does not exist -- is refused instead
 of followed. The owner database `spend-ledger-owner.sqlite` and its SQLite sidecars pass the same
 `src/lib/private-sqlite-path.ts` check before the file is created and before SQLite opens it: a link, any

@@ -19,7 +19,9 @@ test("startup preference is absent by default, strict for writes and safely disa
   expect(getDefaultConfig().desktopCompatibility).toBeUndefined();
   const valid = { ...getDefaultConfig(), desktopCompatibility: { startOnProxyStart: true } };
   expect(validateConfigCandidate(valid).ok).toBe(true);
-  for (const setting of [{ startOnProxyStart: "true" }, { startOnProxyStart: true, apply: true }, { enabled: true }]) {
+  expect(validateConfigCandidate({ ...valid, desktopCompatibility: { startOnProxyStart: true, routedProviderUnlock: true } }).ok).toBe(true);
+  for (const setting of [{ startOnProxyStart: "true" }, { startOnProxyStart: true, apply: true }, { enabled: true },
+    { startOnProxyStart: true, routedProviderUnlock: "true" }]) {
     const value = { ...getDefaultConfig(), desktopCompatibility: setting };
     expect(validateConfigCandidate(value).ok).toBe(false); expect(configSchema.parse(value).desktopCompatibility).toBeUndefined();
   }
@@ -109,3 +111,34 @@ test("failed or timed-out readiness leaves optional observation off", async () =
     expect(loads).toBe(0); expect(warnings).toHaveLength(1);
   }
 });
+
+test("the routed-provider preference starts the standing policy after observation", async () => {
+  for (const routedProviderUnlock of [true, false, undefined]) {
+    const calls: unknown[][] = [], warnings: string[] = [];
+    const runtime = createDesktopCompatibilityRuntime({ platform: "linux" });
+    runtime.start = async () => { calls.push(["start"]); return runtime.status(); };
+    runtime.apply = async (...args) => { calls.push(["apply", ...args]); return { accepted: false, reason: "fixture-refusal" } as Awaited<ReturnType<typeof runtime.apply>>; };
+    const setting = routedProviderUnlock === undefined ? { startOnProxyStart: true } : { startOnProxyStart: true, routedProviderUnlock };
+    const handle = scheduleDesktopCompatibilityStartup({ ...getDefaultConfig(), desktopCompatibility: setting },
+      { platform: "win32", testGuard: false, sibling: false, warn: text => warnings.push(text),
+        load: async () => ({ getDesktopCompatibilityRuntime: () => runtime, shutdownDesktopCompatibility: async () => {} }) });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await handle.shutdown();
+    expect(calls).toEqual(routedProviderUnlock ? [["start"], ["apply", true, "routed-provider-capacity"]] : [["start"]]);
+    expect(warnings).toEqual(routedProviderUnlock ? [expect.stringContaining("fixture-refusal")] : []);
+  }
+});
+test("a rejected routed-provider activation is reported apart from observation startup", async () => {
+  const warnings: string[] = [];
+  const runtime = createDesktopCompatibilityRuntime({ platform: "linux" });
+  runtime.start = async () => runtime.status();
+  runtime.apply = async () => { throw new Error("fixture-sensitive-error"); };
+  const handle = scheduleDesktopCompatibilityStartup({ ...getDefaultConfig(), desktopCompatibility: { startOnProxyStart: true, routedProviderUnlock: true } },
+    { platform: "win32", testGuard: false, sibling: false, warn: text => warnings.push(text),
+      load: async () => ({ getDesktopCompatibilityRuntime: () => runtime, shutdownDesktopCompatibility: async () => {} }) });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await handle.shutdown();
+  expect(warnings).toEqual([expect.stringContaining("is observing, but the routed-provider usage policy did not start (activation-failed)")]);
+  expect(warnings[0]).not.toContain("fixture-sensitive-error");
+});
+

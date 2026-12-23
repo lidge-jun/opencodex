@@ -1,4 +1,4 @@
-import { JEV_MAX_CANDIDATE_FIELD_CHARS } from "../combos/types";
+import { isComboSpeedTiers, isJevCostTier, JEV_COST_TIERS, JEV_MAX_CANDIDATE_FIELD_CHARS } from "../combos/types";
 import { isCodexReasoningEffort } from "../reasoning-effort";
 import { readJsonInput } from "./json-input";
 import { CliUsageError, takeOptionWithSyntax, type RuntimeApiDeps } from "./runtime-api";
@@ -7,11 +7,14 @@ type ComboInput = {
   targets?: Array<Record<string, unknown>>;
   imageInput?: "auto" | "disabled";
   reasoningEffortMode?: "strict" | "adaptive";
+  contextWindowPolicy?: "min" | "max";
   jevEffortMode?: "decide" | "client";
   nativeAlias?: boolean;
   allowMeteredTargets?: boolean;
+  quotaOnlyFallback?: boolean;
+  preserveFallbackModel?: boolean;
 };
-const TARGET_KEYS = new Set(["provider", "model", "weight", "reasoningEfforts", "modelProfile", "lastResort", "metered"]);
+const TARGET_KEYS = new Set(["provider", "model", "weight", "reasoningEfforts", "speedTiers", "modelProfile", "costTier", "lastResort", "metered"]);
 
 export function parseComboTargets(value: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(value) || value.length === 0) throw new CliUsageError("Targets input must be a nonempty array");
@@ -35,10 +38,16 @@ export function parseComboTargets(value: unknown): Array<Record<string, unknown>
       || new Set(target.reasoningEfforts).size !== target.reasoningEfforts.length)) {
       throw new CliUsageError("Target reasoningEfforts must contain unique low, medium, high, xhigh, max or ultra values");
     }
+    if (Object.hasOwn(target, "speedTiers") && !isComboSpeedTiers(target.speedTiers)) {
+      throw new CliUsageError("Target speedTiers must be an array containing only unique fast or ultrafast values");
+    }
     if (Object.hasOwn(target, "modelProfile") && (typeof target.modelProfile !== "string"
       || !target.modelProfile.trim() || target.modelProfile.length > JEV_MAX_CANDIDATE_FIELD_CHARS
       || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(target.modelProfile))) {
       throw new CliUsageError("Target modelProfile must be nonblank, at most 512 characters, with no controls except tab or newline");
+    }
+    if (Object.hasOwn(target, "costTier") && target.costTier !== null && !isJevCostTier(target.costTier)) {
+      throw new CliUsageError(`Target costTier must be one of: ${JEV_COST_TIERS.join(", ")} or null`);
     }
     if (Object.hasOwn(target, "lastResort") && typeof target.lastResort !== "boolean") {
       throw new CliUsageError("Target lastResort must be a boolean");
@@ -69,17 +78,24 @@ function takeNativeAlias(args: string[]): boolean | undefined {
   return next === "on";
 }
 
+function takeOnOff(args: string[], flag: string): boolean | undefined {
+  const option = takeOptionWithSyntax(args, flag);
+  if (!option) return undefined;
+  if (option.value !== "on" && option.value !== "off") throw new CliUsageError(`${flag} must be on or off`);
+  return option.value === "on";
+}
+
 /** Consume only extension options, before the parent set flow resolves a target or reads HTTP. */
 export async function prepareComboInput(args: string[], deps: RuntimeApiDeps = {}): Promise<ComboInput> {
   const file = takeOptionWithSyntax(args, "--targets-file")?.value;
   const image = takeOptionWithSyntax(args, "--image-input")?.value;
   const reasoning = takeOptionWithSyntax(args, "--reasoning-effort-mode")?.value;
+  const contextWindowPolicyRaw = takeOptionWithSyntax(args, "--context-window-policy")?.value;
   const jevEffort = takeOptionWithSyntax(args, "--jev-effort-mode")?.value;
   const nativeAlias = takeNativeAlias(args);
-  const metered = takeOptionWithSyntax(args, "--allow-metered-targets")?.value;
-  if (metered !== undefined && metered !== "on" && metered !== "off") {
-    throw new CliUsageError("--allow-metered-targets must be on or off");
-  }
+  const metered = takeOnOff(args, "--allow-metered-targets");
+  const quotaOnlyFallback = takeOnOff(args, "--quota-only-fallback");
+  const preserveFallbackModel = takeOnOff(args, "--preserve-fallback-model");
   if (file !== undefined && args.some(arg => arg === "--targets" || arg.startsWith("--targets="))) {
     throw new CliUsageError("--targets-file cannot be combined with --targets");
   }
@@ -89,6 +105,15 @@ export async function prepareComboInput(args: string[], deps: RuntimeApiDeps = {
   if (reasoning !== undefined && reasoning !== "strict" && reasoning !== "adaptive") {
     throw new CliUsageError("--reasoning-effort-mode must be strict or adaptive");
   }
+  if (contextWindowPolicyRaw !== undefined
+    && contextWindowPolicyRaw !== "min"
+    && contextWindowPolicyRaw !== "max"
+    && contextWindowPolicyRaw !== "-") {
+    throw new CliUsageError("--context-window-policy must be min, max, or -");
+  }
+  const contextWindowPolicy = contextWindowPolicyRaw === undefined
+    ? undefined
+    : contextWindowPolicyRaw === "-" ? "min" : contextWindowPolicyRaw;
   if (jevEffort !== undefined && jevEffort !== "decide" && jevEffort !== "client") {
     throw new CliUsageError("--jev-effort-mode must be decide or client");
   }
@@ -96,8 +121,11 @@ export async function prepareComboInput(args: string[], deps: RuntimeApiDeps = {
     ...(file === undefined ? {} : { targets: parseComboTargets(await readJsonInput(file, deps)) }),
     ...(image === undefined ? {} : { imageInput: image }),
     ...(reasoning === undefined ? {} : { reasoningEffortMode: reasoning }),
+    ...(contextWindowPolicy === undefined ? {} : { contextWindowPolicy }),
     ...(jevEffort === undefined ? {} : { jevEffortMode: jevEffort }),
     ...(nativeAlias === undefined ? {} : { nativeAlias }),
-    ...(metered === undefined ? {} : { allowMeteredTargets: metered === "on" }),
+    ...(metered === undefined ? {} : { allowMeteredTargets: metered }),
+    ...(quotaOnlyFallback === undefined ? {} : { quotaOnlyFallback }),
+    ...(preserveFallbackModel === undefined ? {} : { preserveFallbackModel }),
   };
 }

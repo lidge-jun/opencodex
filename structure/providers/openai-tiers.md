@@ -218,24 +218,21 @@ replacement timestamps. It preserves
 newer failures, independent Reserve scope, explicit Retry-After, pause, pin and
 selection state. Replay and `already_redeemed` are not new-reset evidence. Failed usage
 recovery leaves the cooldown in place and preserves the confirmed consume success;
-retrying usage must not require another credit.
+retrying usage must not require another credit. Reset-credit selection: a manual consume targets one credit (`/consume-selected`, sent as `credit_id`) or upstream's choice (`/consume`, no `credit_id`). Automatic redemption forwards a validated `credit_id` from the pre-dispatch read when usable and journals reservations per credit id; without a usable id, or when replaying a legacy unnamed journal entry, it omits `credit_id` and still stands down if an older credit could be consumed first, and an id-less read stands down rather than minting a new unnamed request while a named reservation for the same timestamps exists. The dashboard uses `/consume-confirmed` for either choice, with an account receipt from its inventory read. The server checks the physical account before submitting the request. `src/codex/reset-credit-operation-ledger.ts` binds an explicit `operationId` to its first target by storing a SHA-256 digest of the credit id per canonical operation in `reset_credit_manual_operation_targets` (never the id; no row means upstream chooses, so earlier ledgers keep their meaning). A known id with a different target returns 409 `target_mismatch` before replay or resume, so no recorded outcome answers for another target and the durable id is never resent with one; a new id joins an unresolved operation only for the same target, otherwise 409 `target_conflict` records nothing while the unresolved operation still blocks a fresh spend. Generic requests without `operationId` keep the legacy random `redeem_request_id` and no ledger row; selected requests require an `operationId` (`tests/codex-integration/codex-reset-credit-selection.test.ts`). While any selected operation is pending or ambiguous, the ledger transaction maintains an exact schema index on the primary operation table. Older ledger readers reject the additional schema object and cannot resume the operation without its target. The reservation and index commit together; settlement removes the index in the same transaction only after the last selected operation resolves. Generic operations do not require the index.
 
-`codexQuotaAutoRefresh` is a separate default-off spending intent. For each explicitly enabled
-account/window, the one-minute state sweep compares the cached upstream reset timestamp, sends the
-existing minimal non-stored warmup through that exact account once the timestamp is due, then
-field-patches the completed timestamp. The next observed reset boundary is also retained in
-`nextFiveHourResetAt` / `nextWeeklyResetAt` until completed; later idle-window metadata cannot
-postpone it. Successful warmups publish quota headers under the captured credential/identity fence.
-Known deadlines suppress activation-owned WHAM queries regardless of snapshot age, including
-when only persisted deadlines survive a restart. Missing enabled-window deadlines use the existing
-WHAM recovery path after the five-minute freshness guard; unresolved discovery backs off from
-five minutes to an hour (5, 10, 20, 40, 60 minutes). Passive headers can satisfy discovery without
-a query. Completed warmups seed the next deadlines from response headers; missing next-window
-headers use the same discovery path. Retry delays are process-local; deadlines remain durable.
+`codexQuotaAutoRefresh` defaults off. A minute sweep activates opted-in accounts at the retained reset.
+Added accounts can start early after two recent passive WHAM readings on one credential show 0% and a full moving interval.
+After token preparation, recheck both windows and live and stored credit policy. An early-only start reserves one attempt.
+A due sibling keeps model fallback and needs fresh persisted authorization even if the optional early claim fails. Only success records completion.
+Definite route or provider rejections restore the same history’s deadline across token refresh. Unknown delivery stays reserved across restart until reset.
+An explicit login starts a new history. A late result from the previous login cannot release the slot’s hold, even on the same account.
+Two matching observations including a response header retire a stale deadline at any age. Completion headers use the captured credential and identity.
+Passive headers and successful warmups seed future deadlines. Known deadlines suppress activation-owned WHAM queries even after restart.
+Discovery of missing windows uses a five-minute freshness guard and backs off for 5, 10, 20, 40 and 60 minutes. Due retries are process-local.
 Dashboard queries and reset-notification polling are separate owners and retain their behavior.
 Inference 401s quarantine the rejected credential; failures log an opaque label and safe reason.
-Paused or reauthentication-required
-accounts are skipped, simultaneous 5-hour/weekly resets share one warmup, transient activation failures
+Paused and reauthentication-required accounts are skipped. Simultaneous five-hour and weekly starts
+share one warmup. Transient failures of scheduled activations
 back off from five minutes to an hour, and account deletion removes settings and retry/completion state.
 Retry records name the credential generation they were observed under (main quota generation, pool
 record generation). A record from a replaced or reauthenticated credential is dropped when read, and a
@@ -273,7 +270,7 @@ echoes must match. The max60s grant and single-flight are bound privately to the
 identity generation and a WeakMap-backed proof; refresh, revocation or identity replacement cannot
 reuse a spread/copied proof. Passive usage only revokes. Ordinary quota publication uses an injected
 callback to the existing validated parser/store; no runtime import of the quota/config facade is
-introduced into this leaf. Quota types live in `quota-types` to avoid a cache/facade type cycle.
+introduced into this leaf. Before that callback, a Team body reporting credits without an amount is filled from the workspace balance with the same owned token, using the body plan or the token plan strictly for the balance lookup without mutating parsed WHAM usage. That lookup has its own budget of at most two seconds, always inside the time left on the eight-second deadline, and its timeout does not abort the deadline. A failed or timed-out fill leaves the WHAM body intact, which is still published and can still authorize Reserve while ownership and the overall deadline hold. Aborting the read itself still publishes nothing, and the fill does not read the login file. Quota types live in `quota-types` to avoid a cache/facade type cycle.
 Final materializers require proof based on the exact model plus transport-scoped live config,
 including custom-named canonical-forward routes that synthesize a main context. The injected
 transport guard rechecks actual headers after pacing, at every HTTP attempt and WebSocket create;
@@ -300,7 +297,7 @@ refusal, so the two predicates can never both hold.
 
 WHAM `credits` is spendable usage capacity, separate from manually redeemed
 `rate_limit_reset_credits`. The quota store keeps normalized flags, a finite nonnegative balance,
-and a separate observation clock. When a Business or Enterprise workspace is reported as `business` without `rate_limit`, a usable credit summary without a usable balance can take its balance from finite, nonnegative `spend_control.individual_limit.remaining` with source `group_based_spend_controls`. Explicit zero/null replaces earlier evidence. Partial usage
+and a separate observation clock. When a Business or Enterprise workspace is reported as `business` without `rate_limit`, a usable credit summary without a usable balance can take its balance from finite, nonnegative `spend_control.individual_limit.remaining` with source `group_based_spend_controls`. A stored Team account or the main Team login that reports `has_credits: true` without a balance can fill the missing value from `GET /backend-api/accounts/{account_id}/remaining_balance`. The fallback uses the same credential, account egress and deadline as its WHAM probe. It preserves WHAM's spend-control and overage decisions. The main-login probe, the caller-owned main refusal read, and both stored-account and refresh-replay probes use `src/codex/workspace-credit-balance.ts` and check publication authority and credential generation after the read. A main read whose dispatch lost the publication race does not publish the balance it fetched. `tests/codex-integration/codex-credits-probes.test.ts` covers the fallback. A failed or unusable balance read leaves the original WHAM observation intact and does not affect credential health. Explicit zero/null replaces earlier evidence. Partial usage
 headers retain its original clock. A positive balance with `has_credits`, or unlimited credits,
 can keep an account selectable at 100% included usage for five minutes only when its id is in
 `creditCodexAccountIds`. Balance evidence never grants permission: unlisted accounts retain the
@@ -370,8 +367,8 @@ Regression coverage lives in `tests/codex-integration/codex-quota-parser-parity.
 `tests/usage/quota-reset-observation.test.ts`, and `tests/usage/quota-reset-seen-store.test.ts`.
 
 Codex pool display capacity in `src/providers/codex-capacity.ts` calibrates the observed Business Premium plan
-`self_serve_business_prolite` at five Standard-seat units. This estimate does not drive routing or create a
-missing five-hour window; unknown plans keep the conservative baseline and are counted in `unknownPlanAccounts`. An account given an explicit `weight` (the pooled Anthropic report, where every routable seat weighs 1) bypasses the plan table and is not counted there. The same weights (`codexCapacityWeight`) weight the Codex `pooled` windows of [`GET /api/quota-pool`](../quota-pool.md#pooled-windows).
+`self_serve_business_prolite` at five Standard-seat units, and Pro 100 (`prolite`), Pro 200 (`pro`), and Pro 500 (`promax`) at 10, 20, and 50 Plus-seat units respectively. This estimate does not drive routing or create a
+missing five-hour window. The five-hour denominator omits only fresh contributing seats with [confirmed short-window absence](../quota-snapshots.md#codex-short-window-coverage), revalidated against the current credential and observation before aggregation. Unknown plans keep the conservative baseline and are counted in `unknownPlanAccounts`. An account given an explicit `weight` (the pooled Anthropic report, where every routable seat weighs 1) bypasses the plan table and is not counted there. The same weights (`codexCapacityWeight`) weight the Codex `pooled` windows of [`GET /api/quota-pool`](../quota-pool.md#pooled-windows).
 
 `codexMainAccountHardLock` is a local admission policy that is **on by default** since #5694, at
 short 90% and long `MAIN_ACCOUNT_HARD_LOCK_PERCENT` = 98%, overridden by ordered integer
@@ -435,7 +432,7 @@ cannot prove that the short window disappeared. All-null credits-only and tertia
 the resulting weekly/monthly window still blocks at its long threshold (98% by default). This prevents old short-window exhaustion
 from surviving indefinitely on a now weekly/monthly account. A live main writer applies that same
 retirement proof to the display/rotation cache, so account selection cannot keep refusing the
-recovered main account on its old short tuple. Pool accounts get the same proof from a valid complete WHAM probe (#7961): `poolWhamPolicyObservation` marks the observation from its window topology only, so a Plus to Pro upgrade cannot keep a stored pool account on the old plan's 5-hour tuple, while partial WHAM, invalid or unparseable readings, an explicit `allowed: false` verdict and response headers keep carrying it. A pool probe retires the tuple only with a live captured pool writer for that account and credential generation, the same proof its history write needs; a missing, stale or other-account writer keeps the tuple. The login usage read marks its observation the same way, but reauthentication clears the row before writing and creation refuses existing ids, so it has nothing to retire. The same complete topology, when no window declares a monthly duration and no tertiary window is present, also retires a carried monthly tuple under the same writer proof (#8067), so a Free to Pro Lite change cannot keep a pool account on the old plan's exhausted monthly reading. A complete main WHAM read with a live main writer carries the same monthly proof into both the display cache and the identity-bound policy snapshot (#8596), so a stale monthly tuple with no upstream window cannot refuse every main request; an explicit `allowed: false`, invalid or unparseable readings (additional windows included), partial topology and response headers keep it. Main-only monthly filtering is not applied to pool observations, and a main observation without a live main writer still carries its tuple. Coverage lives in `tests/codex-integration/codex-credits-probes.test.ts` (pool),
+recovered main account on its old short tuple. Pool accounts get the same proof from a valid complete WHAM probe (#7961): `poolWhamPolicyObservation` marks the observation from its window topology only, so a Plus to Pro upgrade cannot keep a stored pool account on the old plan's 5-hour tuple, while partial WHAM, invalid or unparseable readings, an explicit `allowed: false` verdict and response headers keep carrying it. A pool probe retires the tuple only with a live captured pool writer for that account and credential generation, the same proof its history write needs; a missing, stale or other-account writer keeps the tuple. The login usage read marks its observation the same way, but reauthentication clears the row before writing and creation refuses existing ids, so it has nothing to retire. The same complete topology, when no window declares a monthly duration and no tertiary window is present, also retires a carried monthly tuple under the same writer proof (#8067), so a Free to Pro Lite change cannot keep a pool account on the old plan's exhausted monthly reading. A complete main WHAM read with a live main writer carries the same monthly proof into both the display cache and the identity-bound policy snapshot (#8596), so a stale monthly tuple with no upstream window cannot refuse every main request. A complete, allowed read with a 5-hour primary and a weekly or null secondary carries the same monthly proof for main and pool accounts, since Plus reports that shape; an explicit `allowed: false`, invalid or unparseable readings (additional windows included), partial topology and response headers keep it. Main-only monthly filtering is not applied to pool observations, and a main observation without a live main writer still carries its tuple. Coverage lives in `tests/codex-integration/codex-credits-probes.test.ts` (pool),
 `tests/codex-integration/main-quota-evidence-validation.test.ts`,
 `tests/codex-integration/main-account-hard-lock-retirement.test.ts`,
 `tests/codex-integration/main-quota-provenance.test.ts`, and
@@ -589,6 +586,7 @@ expression: a preview that scored main differently would hand subagent fallback 
 than the one that serves, which is the divergence #4850 closed.
 
 > Decision record: [ADR-0086](../decisions/ADR-0086-public-provider-contract.md)
+> Decision record: [ADR-9977](../decisions/ADR-9977-observed-idle-activation.md)
 
 ```text
 gpt-5.6-sol                         # openai; Pool or Direct follows the provider option
@@ -597,4 +595,4 @@ openai/gpt-daybreak-blue-latest     # Codex forward; explicit Daybreak row with 
 openai-apikey/gpt-5.6-sol           # OpenAI API key
 openai-apikey/daybreak-blue-latest  # API Daybreak alias; separate approval/provisioning
 openai-apikey/gpt-5.6-sol-pro       # API Pro virtual model
-```
+``` For an OpenAI-operated Responses destination, a caller's `default` service tier is omitted unless the operator forces Fast mode; other destinations retain their own tier policy.

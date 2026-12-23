@@ -120,6 +120,12 @@
         .spinner, #phases li[data-state="active"] .mark::before { animation: breathe 1.6s ease-in-out infinite; }
         .progress-bar, #steps summary, #steps summary::after { transition: none; }
       }
+      html[data-host-hidden] *,
+      html[data-host-hidden] *::before,
+      html[data-host-hidden] *::after {
+        animation: none !important;
+        transition: none !important;
+      }
       /*
         macOS draws its traffic lights over the webview (overlay title bar), so the window
         stays movable only if the page provides the grip. This strip is that grip; the
@@ -304,7 +310,8 @@ function apply(progress) {
     stayGuest.disabled = false;
   }
   const failed = progress.phase === "failed";
-  setSurface(failed ? "failed" : progress.consent ? "consent" : "running");
+  const ready = progress.phase === "ready";
+  setSurface(failed ? "failed" : progress.consent ? "consent" : ready ? "idle" : "running");
   failure.hidden = !failed;
   retry.disabled = !progress.canRetry;
   if (failed) {
@@ -408,6 +415,17 @@ if (invoke && macWebview) {
     }
   });
 }
+
+function syncHostHidden() {
+  const hidden = document.visibilityState === "hidden" || window.__OPENCODEX_HOST_VISIBLE__ === false;
+  document.documentElement.toggleAttribute("data-host-hidden", hidden);
+}
+document.addEventListener("visibilitychange", syncHostHidden);
+window.addEventListener("opencodex:host-visibility", (event) => {
+  if (typeof event.detail === "boolean") window.__OPENCODEX_HOST_VISIBLE__ = event.detail;
+  syncHostHidden();
+});
+syncHostHidden();
 
 start();
 </script>

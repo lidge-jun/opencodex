@@ -222,7 +222,7 @@ Inline JSON и лишние позиционные аргументы откло
 
 ## 3. Каталог API-ключей
 
-opencodex поставляется с 111 встроенными пресетами: 89 на основе ключей, 18 OAuth, три локальных и
+opencodex поставляется с 126 встроенными пресетами: 102 на основе ключей, 18 OAuth, пять локальных и
 один пресет ChatGPT-форварда по умолчанию. Селектор **Add provider** в дашборде открывает страницу
 выдачи ключей провайдера, проверяет ключ и сохраняет его; проверка зависит от провайдера.
 Наиболее заметные записи:
@@ -370,14 +370,14 @@ CLI. После входа каталог моделей загружается 
 через Anthropic Messages с `x-api-key`, поскольку Command Code предоставляет их только по адресу
 `/provider/v1/messages`. Если другой провайдер использует имя `commandcode` для иной конечной точки,
 он сохраняет собственный протокол. Пресет OAuth (`command-code`) использует сохранённый bearer-токен
-учётной записи для аутентифицированного discovery и передаёт поток генерации из `/alpha/generate`
+учётной записи для аутентифицированного discovery и передаёт поток генерации из `/v1/generate`
 в формате NDJSON. Разметка вызова инструментов MiMo, которую шлюз возвращает как текст, удаляется,
 если она дублирует настоящий вызов. Для моделей MiMo полный вызов объявленного инструмента без
 соответствующего нативного вызова восстанавливается только после штатного завершения; при прерывании
 или фильтрации ответа разметка остаётся текстом. Ключи Provider API создаются в
 [Command Code Studio](https://commandcode.ai/studio/).
 
-**Квота Command Code.** Дашборд и `ocx account refresh` опрашивают окна `/alpha/billing/credits` (5 часов и неделя) на каноническом хосте `https://api.commandcode.ai`. OAuth-пресет (`command-code`) использует сохранённый bearer аккаунта; пресет Provider-API ключа (`commandcode`) — активный настроенный ключ. Пользовательски изменённый похожий base URL не опрашивается. Если Command Code также сообщает расход за период, оставшиеся monthly / purchased / free credits показываются как USD-окно.
+**Квота Command Code.** Дашборд и `ocx account refresh` опрашивают окна `/v1/billing/credits` (5 часов и неделя) на каноническом хосте `https://api.commandcode.ai`. OAuth-пресет (`command-code`) использует сохранённый bearer аккаунта; пресет Provider-API ключа (`commandcode`) — активный настроенный ключ. Пользовательски изменённый похожий base URL не опрашивается. Если Command Code также сообщает расход за период, оставшиеся monthly / purchased / free credits показываются как USD-окно.
 
 При входе в OrcaRouter через браузер (`ocx login orcarouter-oauth`) тело успешного ответа при обмене
 кода на ключ должно быть корректным JSON в UTF-8 размером не более 64 KiB. Действующий 30-секундный
@@ -489,7 +489,7 @@ GPT-5.6 Sol/Terra/Luna заранее внесены в резервные сп�
 
 | Маршрут Codex | Предзаданные id моделей | Контекст, видимый Codex |
 | --- | --- | --- |
-| Вход Codex (Pool или Direct) | `gpt-5.6-*` | 922,000 |
+| Вход Codex (Pool или Direct) | `gpt-5.6-*` | 272,000 / 872,000 |
 | OpenAI (API key) | `openai-apikey/gpt-5.6-*` плюс `*-pro` | 922,000 (макс. вход 922,000) |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-terra`, `openrouter/openai/gpt-5.6-luna` | 922,000 |
 | Codex | `gpt-6.1-terra` | 500,000 / 872,000 |
@@ -518,7 +518,7 @@ Copilot предоставляет каталог со смешанными пр
 `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.5`, `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra`, `grok-4.5`, `grok-4.6`, `mai-code-1.1-flash`, `mai-code-1-flash-picker`)
 отклоняют `/chat/completions` для агентного трафика, поэтому opencodex по умолчанию
 маршрутизирует эти модели через Responses API, а все остальные модели Copilot остаются на
-chat completions. `gpt-6-sol`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra` тоже по умолчанию используют Responses как упреждающий встроенный default; отклонение для них не наблюдалось, а наличие моделей GPT-6.2 в Copilot не подтверждено. Приоритет: жёсткий wire-пин → явная запись
+chat completions. `gpt-6-sol`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.3-astra` тоже по умолчанию используют Responses как упреждающий встроенный default; отклонение для них не наблюдалось, а наличие моделей GPT-6.2/6.3 в Copilot не подтверждено. Приоритет: жёсткий wire-пин → явная запись
 [`modelAdapters`](/ru/reference/configuration/providers/) → дефолт реестра → adapter всего
 провайдера. Чтобы перевести модель без встроенного дефолта (например, `gpt-5.4-nano`) на
 Responses, задайте `"modelAdapters": { "gpt-5.4-nano": "openai-responses" }`.
@@ -577,6 +577,16 @@ Cloud. Поэтому для канонического `ollama-cloud` opencodex
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (Responses API, пресет включает определение фазы сообщений) |
+| Rapid-MLX | `http://localhost:8000/v1` |
+
+Встроенный провайдер `vllm` по умолчанию использует Chat Completions, даже если сохранить `adapter: "openai-responses"`.
+Для такой комбинации панель запрашивает подтверждение и показывает пояснение в настройках провайдера.
+Для одной модели добавьте `"modelAdapters": { "org/model": "openai-responses" }` в `providers.vllm`.
+Замените `org/model` точным ID из списка моделей исходного сервера (обычно `/v1/models`).
+Чтобы по умолчанию использовать Responses, создайте провайдер с другим ID, например `vllm-res`, и выберите
+`openai-responses`. Новый ID не наследует сетевые разрешения локального профиля. Укажите `"allowPrivateNetwork": true`
+для этого провайдера только при подключении к доверенному локальному серверу или серверу в частной сети.
 
 ## Любая OpenAI-совместимая конечная точка
 

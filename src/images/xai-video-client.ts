@@ -1,3 +1,5 @@
+import { DEFAULT_VIDEO_MODEL } from "./video-capabilities";
+import { readSafeXaiErrorDetail, safeVideoFailureCode, safeXaiErrorDetail } from "./xai-upstream-error";
 /**
  * xAI video generation client.
  *
@@ -13,7 +15,7 @@
  * bearer key without the opt-in and a later DNS answer cannot redirect it (rebinding).
  * The poll GET carries the same key as the submit POST, so it obeys the same cleartext rules.
  */
-import type { OcxProviderConfig } from "../types";
+import type { OcxProviderConfig, OcxVideoApi } from "../types";
 import { getProviderRegistryEntry } from "../providers/registry";
 import {
   providerOutboundGet,
@@ -33,6 +35,8 @@ export interface VideoProviderAuth {
   allowPrivateNetwork?: boolean;
   proxy?: OcxProviderConfig["proxy"];
   noProxy?: OcxProviderConfig["noProxy"];
+  /** Wire the destination speaks; absent means the xAI wire. The pinned xAI destination is always xAI. */
+  videoApi?: OcxVideoApi;
 }
 
 /** Test seam for DNS resolution and the pinned transport; production passes nothing. */
@@ -40,10 +44,14 @@ export type VideoOutboundDependencies = Pick<ProviderOutboundDependencies, "reso
 
 export interface XaiVideoSubmitRequest {
   prompt: string;
-  model?: string; // default "grok-imagine-video"
+  model?: string; // default grok-imagine-video-1.5-lite
   duration?: number; // 1-15 seconds
-  resolution?: string; // "480p" | "720p"
-  aspectRatio?: string; // "16:9" | "9:16" | "1:1" | "4:3" | "3:4" | "3:2" | "2:3"
+  resolution?: string; // model-dependent: 480p, 720p, or 1080p
+  aspectRatio?: string; // model-dependent aspect ratio
+  image?: string;
+  lastFrame?: string;
+  keyframes?: { image: string; timestampS: number }[];
+  referenceImages?: string[];
 }
 
 export interface XaiVideoSubmitResult {
@@ -54,11 +62,11 @@ export interface XaiVideoPollResult {
   status: "processing" | "done" | "failed" | "expired";
   videoUrl?: string;
   progress?: number;
+  error?: { code?: string; message?: string };
 }
 
 const SUBMIT_TIMEOUT_MS = 60_000;
 const POLL_TIMEOUT_MS = 30_000;
-const DEFAULT_VIDEO_MODEL = "grok-imagine-video";
 
 function xaiRegistryBaseUrl(): string {
   return (getProviderRegistryEntry("xai")?.baseUrl ?? "https://api.x.ai/v1").replace(/\/+$/, "");
@@ -72,7 +80,8 @@ function isCanonicalXaiVideoUrl(name: string, url: string): boolean {
   return name === "xai" && url.startsWith(`${xaiRegistryBaseUrl()}/videos/`);
 }
 
-function outboundConfig(auth: VideoProviderAuth) {
+/** The selected row's destination fields, as the provider outbound policy reads them. */
+export function videoOutboundConfig(auth: VideoProviderAuth) {
   return {
     baseUrl: auth.baseUrl,
     ...(auth.allowPrivateNetwork === true ? { allowPrivateNetwork: true } : {}),
@@ -81,7 +90,8 @@ function outboundConfig(auth: VideoProviderAuth) {
   };
 }
 
-function outboundDependencies(dependencies: VideoOutboundDependencies): ProviderOutboundDependencies {
+/** Outbound policy shared by every credentialed video request, whatever the wire. */
+export function videoOutboundDependencies(dependencies: VideoOutboundDependencies): ProviderOutboundDependencies {
   return {
     ...dependencies,
     isCanonicalUrl: isCanonicalXaiVideoUrl,
@@ -101,7 +111,7 @@ const MAX_RESPONSE_BYTES = 1024 * 1024; // 1 MiB — these endpoints return smal
  * Read an HTTP response body as text with a hard byte cap. Used for the non-streaming
  * video submit/poll endpoints.
  */
-async function readBoundedText(resp: Response): Promise<string> {
+export async function readBoundedText(resp: Response): Promise<string> {
   const reader = resp.body?.getReader();
   if (!reader) throw new Error("xAI video API returned no body");
   const decoder = new TextDecoder();
@@ -140,21 +150,26 @@ export async function submitVideoJob(
   if (typeof req.resolution === "string") body.resolution = req.resolution;
   if (typeof req.aspectRatio === "string") body.aspect_ratio = req.aspectRatio;
 
+  if (req.image !== undefined) body.image = { url: req.image };
+  if (req.lastFrame !== undefined) body.last_frame = { url: req.lastFrame };
+  if (req.keyframes !== undefined) body.keyframes = req.keyframes.map(frame => ({ image: { url: frame.image }, timestamp_s: frame.timestampS }));
+  if (req.referenceImages !== undefined) body.reference_images = req.referenceImages.map(url => ({ url }));
+
   const timeout = AbortSignal.timeout(SUBMIT_TIMEOUT_MS);
   const linkedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
 
-  const resp = await providerOutboundPost(auth.providerName, outboundConfig(auth), `${auth.baseUrl}/videos/generations`, {
+  const resp = await providerOutboundPost(auth.providerName, videoOutboundConfig(auth), `${auth.baseUrl}/videos/generations`, {
     headers: {
       "Authorization": `Bearer ${auth.token}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
     signal: linkedSignal,
-  }, outboundDependencies(dependencies));
+  }, videoOutboundDependencies(dependencies));
 
   if (!resp.ok) {
-    try { await resp.body?.cancel(); } catch { /* ignore */ }
-    const err = new Error("xAI videos API returned " + resp.status) as Error & { status: number };
+    const detail = await readSafeXaiErrorDetail(resp, linkedSignal);
+    const err = new Error("xAI videos API returned " + resp.status + (detail ? `: ${detail}` : "")) as Error & { status: number };
     err.status = resp.status;
     throw err;
   }
@@ -181,17 +196,18 @@ export async function pollVideoJob(
   const timeout = AbortSignal.timeout(POLL_TIMEOUT_MS);
   const linkedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
 
-  const resp = await providerOutboundGet(auth.providerName, outboundConfig(auth), `${auth.baseUrl}/videos/${encodeURIComponent(requestId)}`, {
+  const resp = await providerOutboundGet(auth.providerName, videoOutboundConfig(auth), `${auth.baseUrl}/videos/${encodeURIComponent(requestId)}`, {
     headers: {
       "Authorization": `Bearer ${auth.token}`,
     },
     signal: linkedSignal,
-  }, outboundDependencies(dependencies));
+  }, videoOutboundDependencies(dependencies));
 
   if (!resp.ok) {
-    try { await resp.body?.cancel(); } catch { /* ignore */ }
-    const err = new Error("xAI videos poll API returned " + resp.status) as Error & { status: number };
+    const detail = await readSafeXaiErrorDetail(resp, linkedSignal);
+    const err = new Error("xAI videos poll API returned " + resp.status + (detail ? `: ${detail}` : "")) as Error & { status: number; detail?: string };
     err.status = resp.status;
+    if (detail) err.detail = detail;
     throw err;
   }
 
@@ -202,6 +218,7 @@ export async function pollVideoJob(
     video?: { url?: string };
     videos?: Array<{ url?: string }>;
     progress?: number;
+    error?: { code?: unknown; message?: unknown };
   };
 
   // Normalize status — xAI uses "done"/"processing"/"failed"/"expired" but be lenient.
@@ -221,6 +238,7 @@ export async function pollVideoJob(
 
   return {
     status,
+    ...(json.error ? { error: { code: safeVideoFailureCode(json.error.code), message: safeXaiErrorDetail(json.error.message) } } : {}),
     ...(typeof videoUrl === "string" ? { videoUrl } : {}),
     ...(typeof json.progress === "number" ? { progress: json.progress } : {}),
   };

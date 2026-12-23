@@ -26,6 +26,8 @@ pub struct MockHomeState {
     pub fast_mode: Mutex<Option<bool>>,
     pub catalog_slug: Mutex<String>,
     pub catalog_status: AtomicU16,
+    pub routing_mode: AtomicU8,
+    pub responses_headers: Mutex<Vec<(String, String)>>,
     pub settings_status: AtomicU16,
     pub used_nonces: Mutex<HashSet<String>>,
     pub parity_reports: Mutex<Vec<LinkChildParityReport>>,
@@ -56,6 +58,8 @@ impl MockHomeServer {
             fast_mode: Mutex::new(None),
             catalog_slug: Mutex::new("home-initial".to_owned()),
             catalog_status: AtomicU16::new(200),
+            routing_mode: AtomicU8::new(0),
+            responses_headers: Mutex::default(),
             settings_status: AtomicU16::new(200),
             used_nonces: Mutex::new(HashSet::new()),
             parity_reports: Mutex::new(Vec::new()),
@@ -240,6 +244,25 @@ fn handle_mock_home_socket(
                 b.len()
             );
         }
+        ("GET", "/v1/link-management/codex-routing") => {
+            assert_eq!(
+                data_req.header("authorization"),
+                Some(format!("Bearer {raw_token}").as_str())
+            );
+            let (status,body)=match st.routing_mode.load(Ordering::SeqCst){
+                0 => (404,String::new()),
+                mode @ (1|2) => (200,serde_json::json!({"version":1,"mode":if mode==1 {"default"} else {"authless"},"provider":"opencodex"}).to_string()),
+                3 => (503,String::new()),
+                4 => (200,"{}".into()),
+                5 => (403,String::new()),
+                _ => (200," ".repeat(4097)),
+            };
+            let _ = write!(
+                writer,
+                "HTTP/1.1 {status} Mock\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
         ("GET", "/v1/link-management/codex-settings") => {
             let status = st.settings_status.load(Ordering::SeqCst);
             if status != 200 {
@@ -283,6 +306,7 @@ fn handle_mock_home_socket(
             );
         }
         ("POST", "/v1/responses") => {
+            *st.responses_headers.lock().unwrap() = data_req.headers.clone();
             let _ = writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
             let ev1 = b"event: response.created\ndata: {\"id\":\"resp_1\"}\n\n";
             let ev2 = b"event: response.completed\ndata: {\"ok\":true}\n\n";
@@ -310,20 +334,13 @@ pub fn run_bin(
     args: &[&str],
     stdin_bytes: Option<&[u8]>,
 ) -> (i32, String, String) {
-    let exe = env!("CARGO_BIN_EXE_ocx-child");
-    let mut cmd = Command::new(exe);
-    cmd.args(args)
-        .env("OPENCODEX_HOME", ocx_home)
-        .env("CODEX_HOME", codex_home)
-        .env("OCX_CHILD_LISTEN_PORT", listen_port.to_string())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut cmd = child_command(ocx_home, codex_home, listen_port, args);
     if stdin_bytes.is_some() {
         cmd.stdin(Stdio::piped());
     } else {
         cmd.stdin(Stdio::null());
     }
-    let mut child = cmd.spawn().unwrap();
+    let mut child = spawn_child(&mut cmd).unwrap();
     if let Some(input) = stdin_bytes {
         child.stdin.take().unwrap().write_all(input).unwrap();
     }
@@ -458,6 +475,8 @@ pub fn child_command(
     args: &[&str],
 ) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ocx-child"));
+    #[cfg(all(windows, debug_assertions))]
+    cmd.env("OCX_CHILD_TEST_KEEP_JOB", "1");
     cmd.args(args)
         .env("OPENCODEX_HOME", ocx_home)
         .env("CODEX_HOME", codex_home)
@@ -482,4 +501,71 @@ pub fn attach_args<'a>(
         "--listen-port",
         listen_port,
     ]
+}
+
+/// Executables a test writes and the children it spawns are serialized against each other. A fork on
+/// another test thread while a binary is still open for writing inherits that write descriptor until
+/// the child execs, and executing the binary inside that window fails with ETXTBSY ("Text file busy").
+/// `Command::spawn` returns only after the child has exec'd (or failed to), so holding the shared side
+/// across it guarantees no forked child can be holding a write descriptor when a written file is run.
+static EXEC_FILE_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Write `bytes` as an owner-executable file while no child can be mid-spawn.
+pub fn write_executable(path: &Path, bytes: &[u8]) {
+    let _guard = EXEC_FILE_LOCK
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fs::write(path, bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+/// Copy the executable `from` to `to`, keeping its mode, while no child can be mid-spawn.
+pub fn copy_executable(from: impl AsRef<Path>, to: impl AsRef<Path>) {
+    let _guard = EXEC_FILE_LOCK
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fs::copy(from, to).unwrap();
+}
+
+/// Spawn `cmd` while no executable is being written; see [`write_executable`].
+pub fn spawn_child(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    let _guard = EXEC_FILE_LOCK
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cmd.spawn()
+}
+
+/// `Command::output` through [`spawn_child`]: the lock is released once the child has exec'd, so a
+/// long-running child never blocks a test that is writing an executable. Like `output` by default,
+/// stdin is null and stdout and stderr are captured.
+pub fn output_child(cmd: &mut Command) -> std::io::Result<std::process::Output> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    spawn_child(cmd)?.wait_with_output()
+}
+
+/// Loopback listen ports already handed to a test in this process. `pick_ephemeral_link_port` only
+/// proves a port is free at that moment and then releases it, so two tests running in parallel could
+/// be handed the same port; the second detached serve then exits before readiness. A port is never
+/// handed out twice within one test process.
+static HANDED_OUT_LINK_PORTS: Mutex<std::collections::BTreeSet<u16>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+/// A free loopback listen port that no other test in this process has been given.
+pub fn unique_link_port() -> u16 {
+    let mut handed_out = HANDED_OUT_LINK_PORTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for _ in 0..1024 {
+        let port = ocx_child::daemon::pick_ephemeral_link_port().unwrap();
+        if handed_out.insert(port) {
+            return port;
+        }
+    }
+    panic!("no loopback listen port left that this test process has not already used");
 }

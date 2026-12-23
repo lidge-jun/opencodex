@@ -1,8 +1,10 @@
+import { googleThoughtSignatureExtraContent } from "./google-thought-signature";
 import { isMistralChatTarget, isNativeOpenAIChatTarget, stripBracketedModelSuffix } from "./wire";
 import { reasoningDetailSegmentForWire } from "./response-events";
 import { translatedChatDeveloperWireRole } from "./developer-role";
 import { singleLeadingSystemMessages } from "./single-system";
-import { limitMistralChatImages } from "./mistral-image-limit";
+import { prepareChatImages } from "./image-limit";
+import { qwenExecPollHint } from "./qwen-code-mode";
 import { isVolcengineArkPaygChatTarget } from "./tool-schema";
 import { contentPartsToText } from "../image";
 import { EMPTY_TOOL_OUTPUT_ANNOTATION, isWhitespaceOnlyTextPartArray } from "../empty-tool-output-annotation";
@@ -12,19 +14,9 @@ import { peekReasoningForCall } from "../../responses/reasoning-replay-cache";
 import { chatReasoningReplayPolicy, isReflectionThinkingModel } from "./reasoning-replay";
 import type { ClaudeThinkingProjection } from "../../lib/claude-request-projection";
 import { inlineDocumentDataUrl } from "../../responses/inline-document";
+import { inlineVideoRefusal, parseInlineVideo } from "../../responses/video-input";
 import type { OcxAssistantMessage, OcxContentPart, OcxParsedRequest, OcxProviderConfig, OcxTextContent, OcxThinkingContent, OcxToolCall } from "../../types";
 import { modelInList, namespacedToolName } from "../../types";
-
-/**
- * The translated Chat route has no video mapping: this adapter does not implement one,
- * and the marker records that fact so the payload is not dropped in silence.
- *
- * The wording is deliberately about opencodex's own translation, not the provider or
- * model. An earlier revision said "unsupported by this provider", which attributed an
- * opencodex mapping limit to upstream capability the proxy has not established. Native
- * Chat passthrough and Google inline video are unaffected by this route.
- */
-const VIDEO_UNSUPPORTED_MARKER = "[video omitted: the translated Chat route has no video mapping]";
 
 /**
  * Chat-completions image_url parts for images carried inside a tool result (issue #888). role:"tool"
@@ -225,6 +217,8 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
     out.push({ role: "system", content: sys });
   }
 
+  const poll = toolCatalogNudge && parsed.modelId === "qwen3.8-flash-sfnx-arena"
+    ? qwenExecPollHint(parsed) : undefined;
   for (const msg of context.messages) {
     switch (msg.role) {
       case "user":
@@ -232,16 +226,19 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
         const parts = typeof msg.content === "string" ? undefined : msg.content as OcxContentPart[];
         const hasImages = parts?.some(p => p.type === "image") ?? false;
         const hasAudio = parts?.some(p => p.type === "audio") ?? false;
-        // A document has a structured counterpart on this wire, so it needs the parts array for
-        // the same reason an image does: flattening it to a string would drop the bytes.
-        const hasStructured = hasImages || hasAudio || (parts?.some(p => p.type === "document") ?? false);
+        // Video is user content only on this wire (the input media guard refuses it elsewhere),
+        // so a developer message never switches to the structured branch for it.
+        const hasVideo = msg.role === "user" && (parts?.some(p => p.type === "video") ?? false);
+        // A document and a video have structured counterparts on this wire, so they need the
+        // parts array for the same reason an image does: flattening would drop the bytes.
+        const hasStructured = hasImages || hasAudio || hasVideo || (parts?.some(p => p.type === "document") ?? false);
         let chatMsg: Record<string, unknown>;
         if (msg.role === "developer" && !hasStructured) {
           const text = typeof msg.content === "string"
             ? msg.content
             : parts!.map(p => (p as OcxTextContent).text).join("");
-          // A non-text timeline part (video, for example) serializes to nothing here. The
-          // generic user path drops such a message, and emitting a content-free system
+          // A message whose parts carry no text serializes to nothing here. The generic
+          // user path drops such a message, and emitting a content-free system
           // message instead is rejected by some upstreams. Native OpenAI keeps its existing
           // empty-developer wire, which is a separate question from placement.
           if (!nativeOpenAI && text.length === 0) break;
@@ -249,18 +246,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
         } else if (typeof msg.content === "string") {
           chatMsg = { role: "user", content: msg.content };
         } else if (!hasStructured) {
-          // A video part has no `text`, so joining it produced "" and the whole message
-          // was dropped: a video-only or text-plus-video turn vanished silently. OpenAI's
-          // Chat Completions wire has no video content part, so state the omission
-          // instead of losing it. Scoped to this adapter's wire, not a claim about video
-          // support in general — native Chat passthrough and Google inline video are
-          // unaffected.
-          chatMsg = {
-            role: "user",
-            content: parts!.map(p => (p.type === "video"
-              ? VIDEO_UNSUPPORTED_MARKER
-              : (p as OcxTextContent).text)).join(""),
-          };
+          chatMsg = { role: "user", content: parts!.map(p => (p as OcxTextContent).text).join("") };
         } else {
           const chatParts = parts!.map(p => {
             if (p.type === "image") {
@@ -280,17 +266,26 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
                 },
               };
             }
-            // Previously this produced { type: "text", text: undefined } for a video
-            // part — a malformed part, worse than a drop because it can fail upstream
-            // schema validation.
-            if (p.type === "video") return { type: "text", text: VIDEO_UNSUPPORTED_MARKER };
+            // The Chat Completions video part OpenRouter, Qwen (DashScope) and Kimi document.
+            // The input media guard admits it only for a model that declares video input, so a
+            // Chat upstream without the part never receives it. `processing` is the caller's
+            // Gemini mode (OpenRouter forwards it) and is sent only when the caller sent it.
+            if (p.type === "video") {
+              // An inline clip goes through the shared decoder (the one the guard admitted it
+              // with) and is re-emitted in its canonical form; a remote URL is forwarded as is.
+              const inline = parseInlineVideo(p.videoUrl);
+              const inlineRefusal = inline.ok ? undefined : inlineVideoRefusal(p.videoUrl);
+              if (inlineRefusal) throw new Error(inlineRefusal);
+              const url = inline.ok ? `data:${inline.mime};base64,${inline.base64}` : p.videoUrl;
+              return { type: "video_url", video_url: { url, ...(p.processing ? { processing: p.processing } : {}) } };
+            }
             return { type: "text", text: (p as OcxTextContent).text };
           });
           // A developer message with images keeps the user-compatible shape it has always had on
           // this wire. One carrying only a document has no such precedent, and demoting it would
-          // undo the role this adapter just finished preserving.
+          // undo the role this adapter just finished preserving. Video is user content only.
           chatMsg = {
-            role: msg.role === "developer" && !hasImages && !hasAudio ? developerWireRole : "user",
+            role: msg.role === "developer" && !hasImages && !hasAudio && !hasVideo ? developerWireRole : "user",
             content: chatParts,
           };
           if (provider.singleLeadingSystemMessage === true && chatMsg.role !== "user") {
@@ -376,6 +371,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
             id,
             type: "function",
             function: { name: namespacedToolName(tc.namespace, tc.name), arguments: JSON.stringify(tc.arguments) },
+            ...googleThoughtSignatureExtraContent(tc, provider, replayCacheScope),
           }));
           if (!chatMsg.content) chatMsg.content = emptyAssistantContent(provider, parsed.modelId);
         }
@@ -389,11 +385,13 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
       case "toolResult": {
         let toolCallId = msg.toolCallId;
         const matchIdx = toolCallId ? pendingToolCalls.findIndex(c => c.id === toolCallId) : -1;
+        let text = toolResultTextForWire(msg.content, provider.annotateEmptyToolOutputs === true);
+        if (poll?.result === msg && (matchIdx >= 0 || answeredToolResults.has(toolCallId))) text += poll.hint;
         if (matchIdx >= 0 && toolCallId) {
           const toolMsg = {
             role: "tool",
             tool_call_id: toolCallId,
-            content: toolResultTextForWire(msg.content, provider.annotateEmptyToolOutputs === true),
+            content: text,
           };
           out.push(toolMsg);
           answeredToolResults.set(toolCallId, toolMsg);
@@ -411,7 +409,6 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
           && !pendingToolCalls.some(c => c.id === toolCallId)
         ) {
           const answer = answeredToolResults.get(toolCallId)!;
-          const text = toolResultTextForWire(msg.content, provider.annotateEmptyToolOutputs === true);
           if (out[out.length - 1] === answer && deferredBarrierMessages.length === 0) {
             // Adjacent results can share one reply without moving anything across a later turn.
             appendAnsweredToolResultText(answer, text);
@@ -476,7 +473,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
           const toolMsg = {
             role: "tool",
             tool_call_id: toolCallId,
-            content: toolResultTextForWire(msg.content, provider.annotateEmptyToolOutputs === true),
+            content: text,
           };
           out.push(toolMsg);
           answeredToolResults.set(toolCallId, toolMsg);
@@ -492,7 +489,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
 
   flushPendingToolCalls();
   releaseDeferredBarriers();
-  return limitMistralChatImages(singleLeadingSystemMessages(out, provider), provider, parsed.modelId) as unknown[];
+  return prepareChatImages(singleLeadingSystemMessages(out, provider), provider, parsed.modelId) as unknown[];
 }
 
 export function safeToolName(name: string | undefined): string {

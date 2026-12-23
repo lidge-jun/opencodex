@@ -1,3 +1,4 @@
+import { MODEL_DISCOVERY_MAX_MODELS } from "../../providers/model-discovery-limits";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { shouldInjectApiAuthHeader } from "../../codex/loopback-target";
@@ -41,35 +42,35 @@ function readInputModalities(raw: unknown): { values?: DeclaredInputModality[]; 
 }
 
 /**
- * Custom-row reasoning ladder. Labels are validated against the Codex ladder (low..ultra)
- * exactly like provider `modelReasoningEfforts` values; unknown labels would otherwise
- * surface in a catalog the upstream never accepts. An empty array is meaningful (explicit
+ * Custom-row reasoning ladder. A provider can add a level at any time, so a
+ * well-formed name this version does not know is accepted (#10031). Malformed names and words that
+ * switch reasoning instead of grading it, such as `auto`, are refused. An empty array is meaningful (explicit
  * "no reasoning" hides the effort control) and must be preserved, not cleared.
  */
-function readReasoningEfforts(raw: unknown): { values?: string[]; error?: string } {
+function readReasoningEfforts(raw: unknown, allowPersistent = false): { values?: string[]; error?: string } {
   if (raw === undefined) return {};
   if (!Array.isArray(raw)) return { error: "reasoningEfforts must be an array" };
   const rejected: string[] = [];
   const values: string[] = [];
   for (const value of raw) {
     if (typeof value !== "string") return { error: "reasoningEfforts must contain only strings" };
-    if (!isDeclaredReasoningEffort(value)) { rejected.push(value); continue; }
+    if (!isListableReasoningLevel(value) && !(allowPersistent && value === "persistent")) { rejected.push(value); continue; }
     if (!values.includes(value)) values.push(value);
   }
   if (rejected.length > 0) {
-    return { error: `unsupported reasoning effort: ${rejected.join(", ")} (allowed: none, minimal, low, medium, high, xhigh, max, ultra)` };
+    return { error: `unsupported reasoning effort: ${rejected.join(", ")} (allowed: none, minimal, low, medium, high, xhigh, max, ultra, or another level name the provider uses${allowPersistent ? ", persistent" : ""})` };
   }
   // Canonical order: the catalog writes supported_reasoning_levels in input order and the
   // fallback default picks the first entry, so a caller-chosen order must not leak through.
-  return { values: canonicalizeReasoningEfforts(values) };
+  return { values: [...canonicalizeListedReasoningLevels(values), ...(values.includes("persistent") ? ["persistent"] : [])] };
 }
 
 /** Default effort must be a ladder member that the declared ladder actually includes. */
 function readDefaultReasoningEffort(raw: unknown, efforts: string[] | undefined): { value?: string; error?: string } {
   if (raw === undefined) return {};
   if (raw === null) return { value: undefined };
-  if (typeof raw !== "string" || !isDeclaredReasoningEffort(raw)) {
-    return { error: "defaultReasoningEffort must be one of: none, minimal, low, medium, high, xhigh, max, ultra" };
+  if (typeof raw !== "string" || !isListableReasoningLevel(raw)) {
+    return { error: "defaultReasoningEffort must be a level name such as none, minimal, low, medium, high, xhigh, max or ultra" };
   }
   if (efforts === undefined || efforts.length === 0) {
     return { error: "defaultReasoningEffort requires a non-empty reasoningEfforts ladder" };
@@ -80,6 +81,8 @@ function readDefaultReasoningEffort(raw: unknown, efforts: string[] | undefined)
   return { value: raw };
 }
 import type { CatalogModel } from "../../codex/catalog";
+import { configuredProviderRoster } from "../../codex/catalog/provider-models";
+import { isPassiveRead } from "../../lib/passive-read";
 import { accountBoundNativeOpenAiSlugsBySelector, catalogModelSlug, configuredNativeAliasSlugs, disabledNativeSlugs, invalidateCodexModelsCache, nativeModelRows, shouldIncludeAccountBoundNativeOpenAi, uniqueCatalogModelsForPublicList } from "../../codex/catalog";
 import { CatalogGatherBusyError } from "../../codex/catalog/provider-fetch";
 import { clearModelCache, getProviderLiveModelCount, getStaleCached } from "../../codex/model-cache";
@@ -111,7 +114,7 @@ import {
 import { removeCredential } from "../../oauth/store";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
 import { redactSecretString } from "../../lib/redact";
-import { withModelCostRowReplacement } from "../../config/live-reconcile";
+import { withModelCostRowReplacement, withPriceMultiplierReplacement } from "../../config/live-reconcile";
 import { enrichProviderFromCatalog, listKeyLoginProviders } from "../../oauth/key-providers";
 import { deriveProviderPresets } from "../../providers/derive";
 import { providerCodexAccountMode } from "../../providers/registry";
@@ -121,7 +124,10 @@ import { effectiveModelAliases, MODEL_ALIAS_PATTERN, templateAliasPlan } from ".
 import { aliasTemplateError } from "../../providers/alias-template";
 import { isValidModelDiscoveryModelId } from "../../providers/model-discovery-limits";
 import { commitProviderPatch } from "./provider-patch-transaction";
+import { pruneModelCapabilityProbes } from "../../config/provider-validation";
 import { ConfigWritePublishedError } from "../../config/persist-unlocked";
+import { priceMultiplierConfigError } from "../../config/schema/leaf-validators";
+import { refreshPriceCatalogs, triggerPriceCatalogRefresh } from "../../usage/price-catalog";
 import type { CatalogDisposition } from "../../codex/convergence-types";
 import { comboPublicModelId } from "../../combos/types";
 import { COMBO_NAMESPACE, comboDisabledModelSelectors, comboModelId, preservesPhysicalComboProvider } from "../../combos";
@@ -137,7 +143,8 @@ import { parseRange, parseUsageSurface, summarizeUsage } from "../../usage/summa
 import { stripCodexRuntimeProviderFields } from "../../codex/auth-context";
 import { getProviderRegistryEntry } from "../../providers/registry";
 import { getDebugLogEntries } from "../../lib/debug-log-buffer";
-import { canonicalizeReasoningEfforts, isDeclaredReasoningEffort } from "../../reasoning-effort";
+import { canonicalizeListedReasoningLevels, isListableReasoningLevel } from "../../reasoning-effort";
+import { newReasoningLevelNotices } from "../new-reasoning-level";
 import { getInjectionDebugLogEntries } from "../../lib/injection-debug-log";
 import {
   clearDebugSettings,
@@ -174,7 +181,7 @@ import type { MetricUnavailableReason, TokPerSecondResult, CostEstimateReason, C
 import { managementInferencePort, type ManagementContext } from "./context";
 import { effectiveModelReasoningEfforts, inheritedModelReasoningEfforts, listManagementModelRows, loadExportModels, previewExportSnapshot, refreshProviderDiscovery } from "./model-rows";
 import { initialModelSelectionPending } from "../../providers/initial-model-selection";
-import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
+import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import {
   hasModelPreset,
   markModelPresetDiverged,
@@ -222,6 +229,15 @@ function arrivalState(
   return keys.has(slugEquivalenceKey(routedSlug(provider, row.id))) ? "enabled" : "not-selected";
 }
 
+const MODEL_ID_LIST_ERROR = "models must be an array of model ids";
+
+/** The model ids of a request that replaces a list. Only an empty array clears it, so anything without an id is refused. */
+function modelIdList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const ids = value.filter((entry): entry is string => typeof entry === "string");
+  return ids.length > 0 || value.length === 0 ? ids : null;
+}
+
 export async function handleModelRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, deps, convergeCodexCatalog, syncClaudeAgentDefsBestEffort } = ctx;
   // A handler persists the exact config object passed in. Production defaults to
@@ -259,7 +275,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
 
   if (url.pathname === "/api/model-discovery" && req.method === "PUT") {
     let body: { policy?: unknown; provider?: unknown };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     if (body.policy !== "on" && body.policy !== "off" && body.policy !== "admit") {
       return jsonResponse({ error: "policy must be on, off or admit" }, 400);
     }
@@ -277,7 +293,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
         const known = config.modelDiscovery.knownModels ??= {};
         const at = new Date().toISOString();
         for (const name of Object.keys(config.providers)) {
-          known[name] ??= { ids: [...new Set(models.filter(m => m.provider === name).map(m => m.id))].sort(), removed: [], updatedAt: at };
+          known[name] ??= { ids: [...new Set(models.filter(m => m.provider === name).map(m => m.id))].sort(), removed: [], updatedAt: at, separateLimits: true };
         }
         baselineBootstrapped = true;
       }
@@ -289,7 +305,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
 
   if (url.pathname === "/api/model-discovery/acknowledge" && req.method === "POST") {
     let body: { provider?: unknown; ids?: unknown };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     const provider = typeof body.provider === "string" ? body.provider.trim() : "";
     if (!provider || !Array.isArray(body.ids) || body.ids.some(id => typeof id !== "string")) {
       return jsonResponse({ error: "provider and string ids are required" }, 400);
@@ -328,7 +344,9 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       liveModelCount: getProviderLiveModelCount(provider) ?? null,
       newArrivals: recentArrivals.filter(row => !before.has(arrivalKey(row))),
       recentArrivals,
-      catalogRefresh: { status: "skipped", reason: "not-requested", retryable: false },
+      catalogRefresh: config.providers[provider]?.adapter === "agy-acp" && discovery.status === "ok"
+        ? await convergeCodexCatalog()
+        : { status: "skipped", reason: "not-requested", retryable: false },
     });
   }
 
@@ -459,7 +477,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   if (url.pathname === "/api/catalog" && req.method === "GET") {
     // Shared with GET|HEAD /v1/catalog (#809) so both planes emit identical bytes.
     const { serializePersistedCatalog, persistedCodexVersion } = await import("../catalog-download");
-    const serialized = await serializePersistedCatalog();
+    const serialized = await serializePersistedCatalog(config);
     // No size ceiling here on purpose: this route's behavior predates the shared serializer
     // and a 2,000-model catalog (~92 MB, within the supported bound) must keep working.
     if (serialized.body === null) return jsonResponse({ error: "catalog not found" }, 404, req, config);
@@ -474,7 +492,10 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   }
 
   if (url.pathname === "/api/models" && req.method === "GET") {
-    return jsonResponse(await listManagementModelRows(config, { allowSuperseded: true }));
+    triggerPriceCatalogRefresh();
+    // A passive read (a Remote Link Child, #9865) projects the configured roster without discovery.
+    const roster = isPassiveRead() ? { models: configuredProviderRoster(config) } : {};
+    return jsonResponse(await listManagementModelRows(config, { allowSuperseded: true, ...roster }));
   }
 
   const modelCostsMatch = url.pathname.match(/^\/api\/providers\/([^/]+)\/model-costs$/);
@@ -486,7 +507,11 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     }
     if (req.method === "GET") {
       const provider = config.providers[name]!;
-      return jsonResponse({ provider: name, modelCosts: sanitizeModelCostsForDisplay(provider.modelCosts) ?? {} }, 200, req, config);
+      return jsonResponse({
+        provider: name,
+        modelCosts: sanitizeModelCostsForDisplay(provider.modelCosts) ?? {},
+        ...(provider.priceMultiplier !== undefined ? { priceMultiplier: provider.priceMultiplier } : {}),
+      }, 200, req, config);
     }
     let body: unknown;
     try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
@@ -540,6 +565,45 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       throw error;
     }
     return jsonResponse({ ok: true, provider: name, modelId, cost }, 200, req, config);
+  }
+
+  const priceMultiplierMatch = url.pathname.match(/^\/api\/providers\/([^/]+)\/price-multiplier$/);
+  if (priceMultiplierMatch && req.method === "PUT") {
+    let name: string;
+    try { name = decodeURIComponent(priceMultiplierMatch[1]!); } catch { return jsonResponse({ error: "invalid provider encoding" }, 400); }
+    if (!hasOwnProvider(config.providers, name)) return jsonResponse({ error: "provider not found" }, 404, req, config);
+    let body: unknown;
+    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    if (!isPlainRecord(body) || !Object.hasOwn(body, "multiplier") || Object.keys(body).some(key => key !== "multiplier")) {
+      return jsonResponse({ error: "only multiplier (number or null) is allowed" }, 400, req, config);
+    }
+    const multiplier = body.multiplier;
+    const validationError = multiplier === null ? null : priceMultiplierConfigError(multiplier ?? "invalid", "multiplier");
+    if (validationError) return jsonResponse({ error: validationError }, 400, req, config);
+    if (!hasOwnProvider(config.providers, name)) return jsonResponse({ error: "provider not found" }, 404, req, config);
+    const provider = config.providers[name]!;
+    const hadMultiplier = Object.hasOwn(provider, "priceMultiplier");
+    const previous = provider.priceMultiplier;
+    // Sparse: null deletes the key, so an unset multiplier never appears in config.json.
+    if (multiplier === null) delete provider.priceMultiplier;
+    else provider.priceMultiplier = multiplier as number;
+    try {
+      // Applied again after reconciliation, so a disk edit of the same field cannot override it.
+      withPriceMultiplierReplacement(config, name, multiplier as number | null, () => persistConfig(config));
+    } catch (error) {
+      if (!(error instanceof ConfigWritePublishedError)) {
+        if (hadMultiplier) provider.priceMultiplier = previous;
+        else delete provider.priceMultiplier;
+      }
+      throw error;
+    }
+    return jsonResponse({ ok: true, provider: name, multiplier: multiplier as number | null }, 200, req, config);
+  }
+
+  if (url.pathname === "/api/pricing/refresh" && req.method === "POST") {
+    // Forced full refresh of both public price lists; clears miss cooldowns. Per-source status
+    // carries a short error code and never a response body.
+    return jsonResponse({ ok: true, sources: await refreshPriceCatalogs({ force: true }) }, 200, req, config);
   }
 
   const displayNameMatch = url.pathname.match(/^\/api\/providers\/([^/]+)\/model-display-names$/);
@@ -664,9 +728,9 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       if (!(error instanceof ClientPathError)) throw error;
       return jsonResponse({ error: error.message }, 400, req, config);
     }
-    if ((requested === "t3code" || requested === "raycast" || requested === "droid" || requested === "qoder" || requested === "qoder-cn" || requested === "workbuddy" || requested === "workbuddy-ai") && shouldInjectApiAuthHeader(config)) {
+    if ((requested === "t3code" || requested === "github-copilot-app" || requested === "github-copilot" || requested === "raycast" || requested === "droid" || requested === "qoder" || requested === "qoder-cn" || requested === "workbuddy" || requested === "workbuddy-ai") && shouldInjectApiAuthHeader(config)) {
       return jsonResponse({
-        error: `${requested === "t3code" ? "T3 Code" : requested === "droid" ? "Factory Droid" : requested.startsWith("qoder") ? "Qoder" : requested.startsWith("workbuddy") ? "WorkBuddy" : "Raycast"} export requires an unauthenticated loopback destination; this listener requires an admission header the client cannot supply.`,
+        error: `${requested === "github-copilot-app" ? "GitHub Copilot Desktop App" : requested === "github-copilot" ? "GitHub Copilot CLI" : requested === "t3code" ? "T3 Code" : requested === "droid" ? "Factory Droid" : requested.startsWith("qoder") ? "Qoder" : requested.startsWith("workbuddy") ? "WorkBuddy" : "Raycast"} export requires an unauthenticated loopback destination; this listener requires an admission header the client cannot supply.`,
         reason: "non_loopback",
       }, 400, req, config);
     }
@@ -697,6 +761,9 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       baseUrl,
       models,
       config,
+      // `baseUrl` is this server's own keyless listener when it is enabled (#9069), or its
+      // loopback bind, which checks no admission key either (#9293).
+      ...(!shouldInjectApiAuthHeader(config) ? { keylessInference: true } : {}),
       ...(modelNames === undefined ? {} : { modelNames }),
     });
     const document = built.document;
@@ -721,8 +788,9 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   // /v1/models and invalidates Codex's 5-min models cache so it applies on the next turn.
   if (url.pathname === "/api/disabled-models" && req.method === "PUT") {
     let body: { models?: unknown };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
-    const disabled = Array.isArray(body.models) ? body.models.filter((m): m is string => typeof m === "string") : [];
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    const disabled = modelIdList(body.models);
+    if (!disabled) return jsonResponse({ error: MODEL_ID_LIST_ERROR }, 400);
     config.disabledModels = disabled;
     persistConfig(config);
     return jsonResponse({ ok: true, disabled, ...await convergeVisibleCatalogs() });
@@ -936,7 +1004,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     if (body.reasoningEfforts !== undefined) {
       if (body.reasoningEfforts === null) ladder = null;
       else {
-        const parsed = readReasoningEfforts(body.reasoningEfforts);
+        const parsed = readReasoningEfforts(body.reasoningEfforts, true);
         if (parsed.error) return jsonResponse({ error: parsed.error }, 400);
         ladder = parsed.values ?? [];
       }
@@ -954,6 +1022,10 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       : (ladder ?? inheritedModelReasoningEfforts(config, provider, modelId));
     const defaultEffort = readDefaultReasoningEffort(body.defaultReasoningEffort, resultingLadder);
     if (defaultEffort.error) return jsonResponse({ error: defaultEffort.error }, 400);
+    const chosen = new Set(providerConfig.userReasoningEffortModels ?? []);
+    if (ladder && chosen.size >= MODEL_DISCOVERY_MAX_MODELS && !chosen.has(modelId)) {
+      return jsonResponse({ error: `this provider already has ${MODEL_DISCOVERY_MAX_MODELS} models with a reasoning list of your own; restore one of them first` }, 400);
+    }
 
     let changed = false;
     const writePerModel = (
@@ -980,6 +1052,16 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     };
     writePerModel("modelContextWindows", contextWindow);
     writePerModel("modelReasoningEfforts", ladder);
+    if (ladder !== undefined) {
+      const marks = new Set(providerConfig.userReasoningEffortModels ?? []);
+      const had = marks.has(modelId);
+      if (ladder === null) marks.delete(modelId); else marks.add(modelId);
+      if (had !== marks.has(modelId)) {
+        changed = true;
+        if (marks.size) providerConfig.userReasoningEffortModels = [...marks];
+        else delete providerConfig.userReasoningEffortModels;
+      }
+    }
     if (body.defaultReasoningEffort !== undefined) {
       writePerModel("modelDefaultReasoningEfforts", defaultEffort.value === undefined ? null : defaultEffort.value);
     } else if (ladder !== undefined) {
@@ -1046,6 +1128,12 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       }
     }
 
+    // Writing a probed axis here makes it a manual declaration: its probe provenance is dropped
+    // even when the value is unchanged, and a flag whose declaration was cleared goes with it.
+    if (pruneModelCapabilityProbes(providerConfig, [
+      ...(modalities !== undefined ? [[modelId, "inputModalities"] as const] : []),
+      ...(ladder !== undefined ? [[modelId, "reasoningEfforts"] as const] : []),
+    ])) changed = true;
     const hasOverrides = [providerConfig.modelContextWindows, providerConfig.modelReasoningEfforts,
       providerConfig.modelDefaultReasoningEfforts, providerConfig.modelInputModalities]
       .some(map => map !== undefined && Object.hasOwn(map, modelId))
@@ -1092,7 +1180,8 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       try { catalogRefresh = await convergeCodexCatalog(); }
       catch { catalogRefresh = { status: "failed", reason: "internal", phase: "gather", retryable: true, partialWrite: false }; }
     }
-    return jsonResponse({ ...state, changed: true, saved: true, catalogRefresh });
+    const notices = newReasoningLevelNotices(config, provider, modelId, ladder);
+    return jsonResponse({ ...state, changed: true, saved: true, ...(notices.length ? { notices } : {}), catalogRefresh });
   }
 
   if (url.pathname === "/api/custom-models" && req.method === "POST") {
@@ -1138,7 +1227,8 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     config.customModels = [...existing, entry];
     persistConfig(config);
     const catalogRefresh = await convergeCodexCatalog();
-    return jsonResponse({ ...entry, catalogRefresh }, 201);
+    const notices = newReasoningLevelNotices(config, provider, modelId, reasoning.values);
+    return jsonResponse({ ...entry, ...(notices.length ? { notices } : {}), catalogRefresh }, 201);
   }
 
   const customPutMatch = url.pathname.match(/^\/api\/custom-models\/([^/]+)$/);
@@ -1210,7 +1300,8 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     config.customModels = list;
     persistConfig(config);
     const catalogRefresh = await convergeCodexCatalog();
-    return jsonResponse({ ...cm, catalogRefresh });
+    const notices = body.reasoningEfforts === undefined ? [] : newReasoningLevelNotices(config, cm.provider, cm.modelId, cm.reasoningEfforts);
+    return jsonResponse({ ...cm, ...(notices.length ? { notices } : {}), catalogRefresh });
   }
 
   const customDelMatch = url.pathname.match(/^\/api\/custom-models\/([^/]+)$/);
@@ -1277,7 +1368,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   }
   if (url.pathname === "/api/model-presets" && req.method === "PUT") {
     let body: { provider?: unknown; mode?: unknown };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     const provider = typeof body.provider === "string" ? body.provider : "";
     if (!provider || !hasOwnProvider(config.providers, provider)) {
       return jsonResponse({ error: "unknown provider" }, provider ? 404 : 400);
@@ -1348,17 +1439,17 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   }
   if (url.pathname === "/api/selected-models" && req.method === "PUT") {
     let body: { provider?: unknown; models?: unknown };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     const provider = typeof body.provider === "string" ? body.provider : "";
     if (!provider || !hasOwnProvider(config.providers, provider)) {
       return jsonResponse({ error: "unknown provider" }, provider ? 404 : 400);
     }
+    const ids = modelIdList(body.models);
+    if (!ids) return jsonResponse({ error: MODEL_ID_LIST_ERROR }, 400);
     if (initialModelSelectionPending(config.providers[provider])) {
       return jsonResponse({ error: "Initial model discovery is pending. Refresh the model list and retry.", code: "initial_model_selection_pending" }, 409);
     }
-    const models = Array.isArray(body.models)
-      ? [...new Set(body.models.filter((m): m is string => typeof m === "string"))]
-      : [];
+    const models = [...new Set(ids)];
     // Empty list clears the allowlist (provider reverts to exposing all models).
     if (models.length > 0) config.providers[provider].selectedModels = models;
     else delete config.providers[provider].selectedModels;

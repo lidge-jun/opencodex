@@ -2,7 +2,7 @@
  * RSS memory watchdog (#314 WP3): ring bound, rate-limited warn, idempotent
  * start, singleton accessor, and the /api/system/memory endpoint shape.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import {
   getActiveMemoryWatchdog,
   observedMemoryCounter,
@@ -168,6 +168,158 @@ describe("startMemoryWatchdog", () => {
     first.stop(); // already superseded — must not null out `second`
     expect(getActiveMemoryWatchdog()).toBe(second);
   });
+
+  test("idle GC gates independently on reserve threshold, active turns, and 60s cooldown", () => {
+    jest.useFakeTimers();
+    try {
+      let nowMs = 10_000;
+      let turns = 0;
+      let reserveBytes = 16 * 1024 * 1024; // below default 32 MiB threshold
+      let gcCalls = 0;
+      const wd = startMemoryWatchdog({
+        intervalMs: 1_000,
+        ringSize: 20,
+        now: () => nowMs,
+        sample: () => sampleAt(nowMs, 100),
+        getActiveTurnCount: () => turns,
+        heapStats: () => ({ heapSize: 64 * 1024 * 1024, heapCapacity: 64 * 1024 * 1024 + reserveBytes }),
+        forceGc: () => { gcCalls += 1; },
+        warn: () => {},
+      });
+
+      // Phase 1: reserve below 32 MiB threshold — must not GC even when idle.
+      jest.advanceTimersByTime(1_000);
+      expect(gcCalls).toBe(0);
+      expect(wd.snapshot().gcRuns).toBe(0);
+
+      // Phase 2: reserve crosses 32 MiB while a turn is active — must not GC.
+      reserveBytes = 32 * 1024 * 1024;
+      turns = 1;
+      nowMs += 1_000;
+      jest.advanceTimersByTime(1_000);
+      expect(gcCalls).toBe(0);
+      expect(wd.snapshot().gcRuns).toBe(0);
+
+      // Phase 3: idle with reserve at threshold — fires once.
+      turns = 0;
+      nowMs += 1_000;
+      jest.advanceTimersByTime(1_000);
+      expect(gcCalls).toBe(1);
+      expect(wd.snapshot().gcRuns).toBe(1);
+
+      // Phase 4: within 60s cooldown (59,999ms later) while idle — suppressed.
+      nowMs += 59_999;
+      jest.advanceTimersByTime(1_000);
+      expect(gcCalls).toBe(1);
+      expect(wd.snapshot().gcRuns).toBe(1);
+
+      // Phase 5: past 60s cooldown, but a turn is active — suppressed by active-turn guard, not cooldown.
+      turns = 1;
+      nowMs += 1;
+      jest.advanceTimersByTime(1_000);
+      expect(gcCalls).toBe(1);
+      expect(wd.snapshot().gcRuns).toBe(1);
+
+      // Phase 6: turns return to zero after cooldown — fires a second time.
+      turns = 0;
+      nowMs += 1_000;
+      jest.advanceTimersByTime(1_000);
+      expect(gcCalls).toBe(2);
+      expect(wd.snapshot().gcRuns).toBe(2);
+
+      // Phase 7: replacing the watchdog resets gcRuns for the new instance.
+      const replacement = startMemoryWatchdog({
+        intervalMs: 60_000,
+        now: () => nowMs,
+        sample: () => sampleAt(nowMs, 100),
+        warn: () => {},
+      });
+      expect(replacement.snapshot().gcRuns).toBe(0);
+    } finally {
+      getActiveMemoryWatchdog()?.stop();
+      jest.useRealTimers();
+    }
+  });
+
+  test("idle GC stays disabled when getActiveTurnCount is omitted and tolerates throwing hooks", () => {
+    jest.useFakeTimers();
+    try {
+      let gcCalls = 0;
+      let nowMs = 1_000;
+      const withoutTurns = startMemoryWatchdog({
+        intervalMs: 1_000,
+        now: () => nowMs,
+        sample: () => sampleAt(nowMs, 100),
+        heapStats: () => ({ heapSize: 0, heapCapacity: 128 * 1024 * 1024 }),
+        forceGc: () => { gcCalls += 1; },
+        warn: () => {},
+      });
+      jest.advanceTimersByTime(2_000);
+      expect(gcCalls).toBe(0);
+      expect(withoutTurns.snapshot().gcRuns).toBe(0);
+
+      const throwing = startMemoryWatchdog({
+        intervalMs: 1_000,
+        now: () => (nowMs += 1_000),
+        sample: () => sampleAt(nowMs, 100),
+        getActiveTurnCount: () => 0,
+        heapStats: () => ({ heapSize: 0, heapCapacity: 128 * 1024 * 1024 }),
+        forceGc: () => { throw new Error("gc failed"); },
+        warn: () => {},
+      });
+      jest.advanceTimersByTime(1_000);
+      expect(throwing.snapshot().samples.length).toBe(1);
+      expect(throwing.snapshot().gcRuns).toBe(0);
+
+      // Non-finite heapStats fail closed even when gcReserveThresholdBytes is 0.
+      for (const badStats of [
+        { heapSize: Number.NaN, heapCapacity: 128 * 1024 * 1024 },
+        { heapSize: 0, heapCapacity: Number.POSITIVE_INFINITY },
+      ]) {
+        const bad = startMemoryWatchdog({
+          intervalMs: 1_000,
+          now: () => (nowMs += 60_000),
+          sample: () => sampleAt(nowMs, 100),
+          getActiveTurnCount: () => 0,
+          gcReserveThresholdBytes: 0,
+          heapStats: () => badStats,
+          forceGc: () => { gcCalls += 1; },
+          warn: () => {},
+        });
+        jest.advanceTimersByTime(1_000);
+        expect(gcCalls).toBe(0);
+        expect(bad.snapshot().gcRuns).toBe(0);
+      }
+    } finally {
+      getActiveMemoryWatchdog()?.stop();
+      jest.useRealTimers();
+    }
+  });
+
+  test("default bun:jsc heapStats loader runs idle GC once per minute and respects stop()", async () => {
+    let gcCalls = 0;
+    let nowMs = 100_000;
+    const wd = startMemoryWatchdog({
+      intervalMs: 10,
+      ringSize: 20,
+      now: () => nowMs,
+      sample: () => sampleAt(nowMs, 100),
+      getActiveTurnCount: () => 0,
+      gcReserveThresholdBytes: 0,
+      forceGc: () => { gcCalls += 1; },
+      warn: () => {},
+    });
+    const deadline = Date.now() + 2_000;
+    while (gcCalls < 1 && Date.now() < deadline) {
+      await Bun.sleep(5);
+    }
+    expect(gcCalls).toBe(1);
+    expect(wd.snapshot().gcRuns).toBe(1);
+    wd.stop();
+    nowMs += 120_000;
+    await Bun.sleep(30);
+    expect(gcCalls).toBe(1);
+  });
 });
 
 describe("GET /api/system/memory", () => {
@@ -214,7 +366,7 @@ describe("GET /api/system/memory", () => {
 	        itemCapEvictions: number; postCancelDrainStops: number;
 	      };
 	      streamMode: string; eagerRelay: unknown;
-	      watchdog: { samples: unknown[]; warnThresholdBytes: number; observedBytes: number; observedMetric: string } | null;
+	      watchdog: { samples: unknown[]; warnThresholdBytes: number; observedBytes: number; observedMetric: string; gcRuns: number } | null;
 	      activeTurnCount: number; isDraining: boolean;
 	    };
     expect(body.pid).toBe(process.pid);
@@ -297,6 +449,7 @@ describe("GET /api/system/memory", () => {
 	    expect(body.watchdog!.samples.length).toBeLessThanOrEqual(60);
 	    expect(typeof body.watchdog!.observedBytes).toBe("number");
 	    expect(["rss", "external", "arrayBuffers"]).toContain(body.watchdog!.observedMetric);
+	    expect(body.watchdog!.gcRuns).toBe(0);
 	    expect(typeof body.activeTurnCount).toBe("number");
 	    expect(body.activeTurnCount).toBeGreaterThanOrEqual(0);
 	    expect(typeof body.isDraining).toBe("boolean");
@@ -308,6 +461,33 @@ describe("GET /api/system/memory", () => {
     const res = await handleManagementAPI(req, new URL(req.url), config());
     const body = await res!.json() as { watchdog: unknown };
     expect(body.watchdog).toBeNull();
+  });
+
+  test("GET /api/system/memory reports watchdog.gcRuns for the active instance", async () => {
+    let nowMs = 5_000;
+    let gcCalls = 0;
+    jest.useFakeTimers();
+    try {
+      startMemoryWatchdog({
+        intervalMs: 1_000,
+        now: () => nowMs,
+        sample: () => sampleAt(nowMs, 100),
+        getActiveTurnCount: () => 0,
+        heapStats: () => ({ heapSize: 16 * 1024 * 1024, heapCapacity: 64 * 1024 * 1024 }),
+        forceGc: () => { gcCalls += 1; },
+        warn: () => {},
+      });
+      jest.advanceTimersByTime(1_000);
+      nowMs += 60_000;
+      jest.advanceTimersByTime(1_000);
+      expect(gcCalls).toBe(2);
+    } finally {
+      jest.useRealTimers();
+    }
+    const req = new Request("http://127.0.0.1:10100/api/system/memory");
+    const res = await handleManagementAPI(req, new URL(req.url), config());
+    const body = await res!.json() as { watchdog: { gcRuns: number } | null };
+    expect(body.watchdog?.gcRuns).toBe(2);
   });
 
   test("serializes only an allowlisted Bun runtime provenance, omitting it otherwise (#848)", async () => {

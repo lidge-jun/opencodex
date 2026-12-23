@@ -40,7 +40,7 @@ Establecer explícitamente `maxConcurrentInboundBodyBytes` en `2147483648` elige
 
 La reserva reducida se mantiene durante el trabajo asíncrono y la espera del proveedor hasta el fin del flujo, un error o la cancelación completada. Analizar el cuerpo no la libera. Si el cliente se desconecta, se conserva hasta que termina la cancelación del productor. Se libera exactamente una vez, incluso si compiten errores, abortos y cancelaciones.
 
-Los destinos POST cubiertos son `/v1/responses`, `/v1/responses/compact`, `/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`, `/v1/images/generations`, `/v1/images/edits` y `/v1/alpha/search`. Las imágenes, la búsqueda y el recuento de tokens conservan sus límites configurables por cuerpo. Las llamadas internas de traducción directa y de Combos no reservan una segunda capacidad HTTP. No cambian los límites de administración, audio, historial de contexto ni WebSocket.
+Los destinos POST cubiertos son `/v1/responses`, `/v1/responses/compact`, `/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`, `/v1/images/generations`, `/v1/images/edits`, `/v1/embeddings` y `/v1/alpha/search`. Las imágenes, la búsqueda y el recuento de tokens conservan sus límites configurables por cuerpo. Las ediciones enviadas mediante el puente de xAI también tienen un límite fijo de 100 MiB por solicitud. Se aplica el menor de los dos límites. Las llamadas internas de traducción directa y de Combos no reservan una segunda capacidad HTTP. No cambian los límites de administración, audio, historial de contexto ni WebSocket.
 
 Este control adicional solo se activa cuando `maxInboundBodyBytes` efectivo supera 256 MiB. Omitir esa opción o usar `0` conserva los 256 MiB predeterminados y deja el control inactivo. Omitir o poner a cero `maxConcurrentInboundBodyBytes` elige los 512 MiB compartidos predeterminados; no desactiva un control que ya esté activo. Se mantienen los demás límites de solicitudes y recursos.
 
@@ -57,6 +57,22 @@ Respeta el encabezado de reintento y la espera progresiva del cliente. La espera
 Un cuerpo que supere su límite por solicitud sigue recibiendo HTTP **413**. Si el tamaño declarado excede el límite, se mantiene esa respuesta en lugar del rechazo por capacidad ocupada.
 
 <a id="what-the-budget-measures"></a>
+
+## Límite de objetos y arrays
+
+El cuerpo JSON de una solicitud puede contener como máximo **1.000.000 de objetos y arrays**. Este límite es fijo e independiente de `maxInboundBodyBytes`. El proxy los cuenta antes de analizar el cuerpo. Si se supera el límite, responde con HTTP **413** y no se contacta con ningún proveedor. `/v1/chat/completions` responde **400**, igual que con cualquier cuerpo que no puede leer. Un cliente WebSocket recibe un mensaje de error con estado 413. Los mensajes de una conexión de voz en vivo que ya está abierta se tratan por separado.
+
+Los corchetes y llaves dentro de cadenas no cuentan, por lo que los textos largos y las imágenes no se ven afectados. La sesión real más grande medida para este límite tenía unos 11.000. Si una solicitud lo alcanza, envía menos definiciones de herramientas o más sencillas, o inicia una conversación más corta.
+
+## Varias solicitudes muy grandes a la vez
+
+Las solicitudes con más de **20.000 objetos y arrays** comparten además un límite fijo de **4.000.000** en todo el proceso. Una solicitud cuenta desde que se lee su cuerpo hasta que termina su respuesta. Las solicitudes más pequeñas nunca cuentan, y una solicitud grande que está sola siempre se acepta.
+
+Una solicitud grande que no cabe junto a las demás se rechaza con HTTP **503** y `Retry-After: 5`. No se contacta con ningún proveedor y el rechazo no cuenta como un fallo del proveedor. Repite la solicitud después del tiempo indicado. El cuerpo del error sigue la API del cliente. La mayoría de los clientes recibe el código de error `server_busy`. Un cliente Gemini recibe `error.code` 503 con `error.status` `UNAVAILABLE`, y un cliente Ollama solo recibe un texto en `error`. Un cliente WebSocket recibe un mensaje de error con el estado 503 y `server_busy`. Si el mensaje rechazado dirige o continúa un turno en curso, ese turno sigue.
+
+Los mensajes grandes que dirigen o continúan el mismo turno se suman hasta que ese turno termina. Por eso, uno posterior puede rechazarse aunque no haya ninguna otra solicitud en curso. En ese caso esperar no sirve, porque el espacio solo queda libre cuando termina el turno.
+
+`GET /api/system/memory` muestra en `requestContainers` el total actual, el total más alto y el número de rechazos.
 
 ## Qué mide el presupuesto
 

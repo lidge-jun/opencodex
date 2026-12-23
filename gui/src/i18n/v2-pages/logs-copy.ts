@@ -1,16 +1,16 @@
 import { copyTable, type Row } from "./copy-table";
 
 /*
- * Copy for the v2 Logs & Debug, Storage page. Columns: en, ko, de, fr, zh, zh-TW, ru, ja, tr, vi, pt.
+ * Copy for the v2 Logs & Debug, Storage page. Columns: en, ko, de, fr, zh, zh-TW, ru, ja, tr, vi, pt, es.
  * Keys render as `logsV2.<key>`.
  */
 const rows = {
-  client: ["Client", "클라이언트", "Client", "Application cliente", "客户端", "用戶端", "Клиент", "クライアント", "İstemci", "Ứng dụng", "Cliente"],
-  clientUnknown: ["Unknown", "알 수 없음", "Unbekannt", "Inconnu", "未知", "未知", "Неизвестно", "不明", "Bilinmiyor", "Không xác định", "Desconhecido"],
-  clientOther: ["Other", "기타", "Andere", "Autre", "其他", "其他", "Другое", "その他", "Diğer", "Khác", "Outro"],
-  requests: ["Requests", "요청", "Anfragen", "Requêtes", "请求", "請求", "Запросы", "リクエスト", "İstekler", "Yêu cầu", "Requisições"],
-  live: ["Live", "실시간", "Live", "En direct", "实时", "即時", "В эфире", "ライブ", "Canlı", "Trực tiếp", "Ao vivo"],
-  paused: ["Paused", "일시 정지됨", "Pausiert", "En pause", "已暂停", "已暫停", "Пауза", "一時停止中", "Duraklatıldı", "Đã tạm dừng", "Pausado"],
+  client: ["Client", "클라이언트", "Client", "Application cliente", "客户端", "用戶端", "Клиент", "クライアント", "İstemci", "Ứng dụng", "Cliente", "Cliente"],
+  clientUnknown: ["Unknown", "알 수 없음", "Unbekannt", "Inconnu", "未知", "未知", "Неизвестно", "不明", "Bilinmiyor", "Không xác định", "Desconhecido", "Desconocido"],
+  clientOther: ["Other", "기타", "Andere", "Autre", "其他", "其他", "Другое", "その他", "Diğer", "Khác", "Outro", "Otros"],
+  requests: ["Requests", "요청", "Anfragen", "Requêtes", "请求", "請求", "Запросы", "リクエスト", "İstekler", "Yêu cầu", "Requisições", "Solicitudes"],
+  live: ["Live", "실시간", "Live", "En direct", "实时", "即時", "В эфире", "ライブ", "Canlı", "Trực tiếp", "Ao vivo", "En vivo"],
+  paused: ["Paused", "일시 정지됨", "Pausiert", "En pause", "已暂停", "已暫停", "Пауза", "一時停止中", "Duraklatıldı", "Đã tạm dừng", "Pausado", "Detenido"],
   liveHint: [
     "New requests appear every 2 seconds",
     "2초마다 새 요청을 불러옵니다",
@@ -23,9 +23,10 @@ const rows = {
     "Yeni istekler 2 saniyede bir görünür",
     "Yêu cầu mới hiện sau mỗi 2 giây",
     "Novas requisições aparecem a cada 2 segundos",
+    "Las solicitudes nuevas aparecen cada 2 segundos",
   ],
-  filters: ["Filters", "필터", "Filter", "Filtres", "筛选", "篩選", "Фильтры", "フィルター", "Filtreler", "Bộ lọc", "Filtros"],
-  columns: ["Columns", "열", "Spalten", "Colonnes", "列", "欄位", "Столбцы", "列", "Sütunlar", "Cột", "Colunas"],
+  filters: ["Filters", "필터", "Filter", "Filtres", "筛选", "篩選", "Фильтры", "フィルター", "Filtreler", "Bộ lọc", "Filtros", "Filtros"],
+  columns: ["Columns", "열", "Spalten", "Colonnes", "列", "欄位", "Столбцы", "列", "Sütunlar", "Cột", "Colunas", "Columnas"],
   columnsMenu: [
     "Show or hide columns",
     "표시할 열 고르기",
@@ -38,6 +39,7 @@ const rows = {
     "Sütunları göster veya gizle",
     "Hiện hoặc ẩn cột",
     "Mostrar ou ocultar colunas",
+    "Mostrar u ocultar columnas",
   ],
   removeFilter: [
     "Remove filter: {name}",
@@ -51,6 +53,7 @@ const rows = {
     "Filtreyi kaldır: {name}",
     "Bỏ bộ lọc: {name}",
     "Remover filtro: {name}",
+    "Quitar filtro: {name}",
   ],
   countLine: [
     "{shown} of {total} requests",
@@ -64,12 +67,27 @@ const rows = {
     "{total} istekten {shown} tanesi",
     "{shown} / {total} yêu cầu",
     "{shown} de {total} requisições",
+    "{shown} de {total} solicitudes",
   ],
-  failedCount: ["{count} failed", "실패 {count}건", "{count} fehlgeschlagen", "{count} en échec", "{count} 个失败", "{count} 個失敗", "Ошибок: {count}", "失敗 {count} 件", "{count} başarısız", "{count} lỗi", "{count} com falha"],
-  debugLogging: ["Debug logging", "디버그 로깅", "Debug-Protokollierung", "Journalisation de débogage", "调试日志", "除錯日誌", "Отладочный журнал", "デバッグログ", "Hata ayıklama günlüğü", "Ghi log gỡ lỗi", "Registro de depuração"],
-  debugTail: ["Live tail", "실시간 로그", "Live-Protokoll", "Flux en direct", "实时日志", "即時日誌", "Журнал в реальном времени", "ライブログ", "Canlı akış", "Log trực tiếp", "Log ao vivo"],
-  debugLines: ["{count} lines", "{count}줄", "{count} Zeilen", "{count} lignes", "{count} 行", "{count} 行", "Строк: {count}", "{count} 行", "{count} satır", "{count} dòng", "{count} linhas"],
-  debugStream: ["Stream", "스트림", "Stream", "Flux", "数据流", "資料流", "Поток", "ストリーム", "Akış", "Luồng", "Fluxo"],
+  failedCount: ["{count} failed", "실패 {count}건", "{count} fehlgeschlagen", "{count} en échec", "{count} 个失败", "{count} 個失敗", "Ошибок: {count}", "失敗 {count} 件", "{count} başarısız", "{count} lỗi", "{count} com falha", "Fallidos: {count}"],
+  debugLogging: ["Debug logging", "디버그 로깅", "Debug-Protokollierung", "Journalisation de débogage", "调试日志", "除錯日誌", "Отладочный журнал", "デバッグログ", "Hata ayıklama günlüğü", "Ghi log gỡ lỗi", "Registro de depuração", "Registro de depuración"],
+  debugTail: ["Live tail", "실시간 로그", "Live-Protokoll", "Flux en direct", "实时日志", "即時日誌", "Журнал в реальном времени", "ライブログ", "Canlı akış", "Log trực tiếp", "Log ao vivo", "Últimas líneas en vivo"],
+  debugLines: ["{count} lines", "{count}줄", "{count} Zeilen", "{count} lignes", "{count} 行", "{count} 行", "Строк: {count}", "{count} 行", "{count} satır", "{count} dòng", "{count} linhas", "{count} líneas"],
+  debugStream: ["Stream", "스트림", "Stream", "Flux", "数据流", "資料流", "Поток", "ストリーム", "Akış", "Luồng", "Fluxo", "Flujo"],
+  pricingInputsMissing: [
+    "The reported total has no input/output token breakdown, which is required to estimate a cost.",
+    "보고된 총계에 비용을 추정하는 데 필요한 입력/출력 토큰 세부 정보가 없습니다.",
+    "Der gemeldete Gesamtwert enthält keine Aufschlüsselung in Eingabe- und Ausgabetokens, die zur Kostenschätzung erforderlich ist.",
+    "Le total communiqué ne comporte pas de ventilation des jetons d’entrée et de sortie, nécessaire pour estimer un coût.",
+    "上报的总数缺少估算费用所需的输入/输出 token 明细。",
+    "上報的總數缺少估算費用所需的輸入／輸出 token 明細。",
+    "В указанном итоге нет разбивки на входные и выходные токены, необходимой для оценки стоимости.",
+    "報告された合計には、費用を推定するために必要な入力／出力トークンの内訳がありません。",
+    "Bildirilen toplamda maliyet tahmini için gereken giriş/çıkış jeton dökümü yok.",
+    "Tổng được báo cáo không có chi tiết token đầu vào/đầu ra cần thiết để ước tính chi phí.",
+    "O total informado não tem detalhamento de tokens de entrada/saída, necessário para estimar um custo.",
+    "El total informado no incluye el desglose de tokens de entrada/salida necesario para estimar un coste.",
+  ],
 } satisfies Record<string, Row>;
 
 export const logsV2Copy = copyTable("logsV2", rows);

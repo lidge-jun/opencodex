@@ -169,27 +169,61 @@ pub fn shows_update_page(window: &WebviewWindow) -> bool {
     window.url().is_ok_and(|url| is_update_page_url(&url))
 }
 
+/// Synchronize the embedded WebView2 controller's visibility with its host window.
+///
+/// Tauri's `WebviewWindow::show`/`hide` and `WebviewWindowBuilder::visible(false)` only toggle
+/// the outer OS window (`tao`), leaving WebView2's `ICoreWebView2Controller` at `IsVisible = true`.
+/// While that stays true on Windows, Chromium keeps compositing CSS animations and burning GPU
+/// while the app sits hidden in the tray (#9596). Tauri's inner `Webview::show`/`hide` delegates
+/// to `wry`'s `set_visible`, which invokes `ICoreWebView2Controller::SetIsVisible`.
+///
+/// Gated at runtime with `cfg!(target_os = "windows")` rather than `#[cfg]` so non-Windows builds
+/// still typecheck the `tauri::Webview` calls; macOS WKWebView already suspends on window hide.
+pub fn set_webview_visible(window: &WebviewWindow, visible: bool) {
+    if !cfg!(target_os = "windows") {
+        return;
+    }
+    let webview: &tauri::Webview = window.as_ref();
+    let _ = if visible {
+        webview.show()
+    } else {
+        webview.hide()
+    };
+}
+
 pub fn show(window: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    if window
+        .app_handle()
+        .state::<crate::dock::Preference>()
+        .enabled()
+    {
+        // The status menu must also restore a minimized dashboard in menu bar mode.
+        let _ = window.unminimize();
+    }
+    set_webview_visible(window, true);
     let _ = window.show();
     let _ = window.set_focus();
     report_visibility(window, true);
-    apply_tray_policy(window.app_handle(), true);
+    refresh_tray_policy(window.app_handle());
 }
 
 pub fn hide(window: &WebviewWindow) {
     let _ = window.hide();
+    set_webview_visible(window, false);
     report_visibility(window, false);
-    apply_tray_policy(window.app_handle(), false);
+    refresh_tray_policy(window.app_handle());
 }
 
 /// Tell the main window's page whether its host window is visible.
 ///
-/// Windows WebView2 does not flip `document.visibilityState` when the host window is hidden
-/// (tauri issues #10592 and #6864), so the dashboard's pollers keep running while the app sits in
-/// the tray; macOS WKWebView does flip it. Publishing the host's own answer gives the GUI one
-/// signal on every platform instead of one that is correct on only some of them.
+/// Windows WebView2 does not flip `document.visibilityState` when only the outer window is hidden
+/// (tauri issues #10592 and #6864), so the dashboard's pollers and animations kept running while
+/// the app sat in the tray; macOS WKWebView does flip it. Publishing the host's own answer — plus
+/// mirroring `data-host-hidden` on `<html>` so CSS freezes animations — gives the GUI and bundled
+/// pages one signal on every platform instead of one that is correct on only some of them.
 ///
-/// Only the `main` window publishes: `exit::hide_windows` hides every window through `hide`,
+/// Only the `main` window publishes: `exit::hide_windows` hides the tray popup via `popup::hide`,
 /// and the tray popup carries its own equivalent bridge, so an unguarded report would claim the
 /// dashboard was hidden because a popup was. A page that has not loaded yet simply misses the eval;
 /// the page-load hook re-sends the current state.
@@ -198,28 +232,37 @@ pub fn report_visibility(window: &WebviewWindow, visible: bool) {
         return;
     }
     let script = format!(
-        "window.__OPENCODEX_HOST_VISIBLE__ = {visible}; window.dispatchEvent(new CustomEvent('opencodex:host-visibility', {{detail: {visible}}}));"
+        "window.__OPENCODEX_HOST_VISIBLE__ = {visible}; document.documentElement?.toggleAttribute('data-host-hidden', !{visible}); window.dispatchEvent(new CustomEvent('opencodex:host-visibility', {{detail: {visible}}}));"
     );
     let _ = window.eval(script);
 }
 
 #[cfg(target_os = "macos")]
-fn apply_tray_policy(app: &AppHandle, visible: bool) {
-    let policy = if visible {
-        tauri::ActivationPolicy::Regular
-    } else {
-        tauri::ActivationPolicy::Accessory
-    };
-    let _ = app.set_dock_visibility(visible);
-    let _ = app.set_activation_policy(policy);
+pub fn refresh_tray_policy(app: &AppHandle) {
+    let handle = app.clone();
+    // Read live state in the same main-thread turn as both native updates. Startup can
+    // queue this refresh from another thread while the user toggles the menu item.
+    let _ = app.run_on_main_thread(move || {
+        let visible = handle
+            .get_webview_window("main")
+            .is_some_and(|window| window.is_visible().unwrap_or(false));
+        let hide_dock = handle.state::<crate::dock::Preference>().enabled();
+        let has_tray = handle
+            .state::<crate::exit::ExitCoordinator>()
+            .hides_to_tray();
+        let show_dock = crate::dock::show_in_dock(visible, hide_dock, has_tray);
+        let policy = if show_dock {
+            tauri::ActivationPolicy::Regular
+        } else {
+            tauri::ActivationPolicy::Accessory
+        };
+        let _ = handle.set_dock_visibility(show_dock);
+        let _ = handle.set_activation_policy(policy);
+    });
 }
 
 #[cfg(not(target_os = "macos"))]
-fn apply_tray_policy(_app: &AppHandle, _visible: bool) {}
-
-pub fn set_tray_policy(app: &AppHandle, visible: bool) {
-    apply_tray_policy(app, visible);
-}
+pub fn refresh_tray_policy(_app: &AppHandle) {}
 
 #[cfg(test)]
 mod tests {

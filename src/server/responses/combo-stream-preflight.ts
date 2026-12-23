@@ -7,25 +7,27 @@ import {
   isMalformedResponseFormatRecord,
   isOpenRouterOpaque400EnvelopeRoot,
   isProviderModerationRefusal,
+  isProviderIntakeRefusalBody,
   isOpenRouterOpaque400Record,
   type CodexAccountModelRefusal,
 } from "../../combos/failover";
 import type { ResponsesTerminalStatus } from "../../bridge";
 import { comboFailureDecision } from "../../combos";
-import { httpStatusFromTerminalError } from "../../lib/errors";
+import { httpStatusFromTerminalError, isTerminalRefusalCode } from "../../lib/errors";
 import { hasResponseMediaType } from "../../lib/http-response-semantics";
 import type { RequestFailureStage } from "../../lib/request-failure-model";
 import type { RequestLogContext } from "../request-log";
 import { carryResponseToolOwnership } from "./response-tool-ownership";
-import { responsesFrameIsReplayUnsafe } from "./codex-ws-wire";
+import { responsesFrameIsReplayUnsafe, terminalErrorRecords } from "./codex-ws-wire";
 import { createSseInspector, isNativePassthroughSseResponse } from "../relay";
 import { sseDataPayload } from "../sse-payload-rewrite";
 import { MAX_CLIENT_SSE_FRAME_BYTES } from "../sse-frame-buffer";
 import { COMBO_DEGENERATE_COMPLETION_CODE, REQUIRED_TOOL_CONTRACT_CODE, responsesCompletionError } from "../../lib/errors";
 import { attachComboFailureEvidence, isPausedTurn } from "../../lib/client-error-body";
 import { requiredToolReasoningPrelude } from "./combo-required-tool-stream";
-import { ProtocolPreOutputEof } from "../../lib/upstream-retry";
+import { carryReplayRefusal, applyTerminalRefusalClientHeaders, isAutomaticReplayBlocked, isNonReplayableUpstreamCode, markTerminalResetReplacement, ProtocolPreOutputEof, replayRefusalVerdict } from "../../lib/upstream-retry";
 import { carryPacedStream, pacedQueuingStrategy } from "../../lib/paced-stream";
+import { recordCommittedPrivacyTerminal, sanitizeNonReplayableUpstreamError } from "./non-replayable-error";
 
 const COMBO_STREAM_PREFLIGHT_MAX_BYTES = MAX_CLIENT_SSE_FRAME_BYTES;
 // Bound the prelude hold from its first client-visible event, even if upstream goes quiet.
@@ -182,6 +184,17 @@ const CODEX_METADATA_CONTROL_EVENTS = new Set([
   "codex.response.metadata",
 ]);
 
+/**
+ * Narrow relay JSON heartbeat (`{"type":"keepalive"}` with no extra fields, #9927).
+ * Relays emit this like an SSE comment while waiting on upstream work, so it neither commits
+ * output nor starts the prelude hold timer. Any additional property keeps fail-closed commitment.
+ */
+function isMinimalJsonKeepalivePayload(payload: unknown): boolean {
+  if (!isRecord(payload)) return false;
+  const keys = Object.keys(payload);
+  return keys.length === 1 && keys[0] === "type" && payload.type === "keepalive";
+}
+
 const TERMINAL_EVENTS = new Set([
   "response.completed",
   "response.failed",
@@ -248,9 +261,8 @@ function comboStreamDegeneratePrelude(payload: unknown, commentaryItemIds: Set<s
   return requiredToolReasoningPrelude(payload);
 }
 
-function incompleteCarriersVetoReplay(...carriers: Array<Record<string, unknown> | undefined>): boolean {
-  return carriers.some(carrier => carrier?.end_turn === false
-    || recordValue(carrier?.incomplete_details)?.retryable === false);
+function incompleteCarriersVetoReplay(event: Record<string, unknown>, response: Record<string, unknown> | undefined): boolean {
+  return event.end_turn === false || response?.end_turn === false;
 }
 
 function classifyIncompleteReplayReason(
@@ -429,12 +441,15 @@ function bareErrorIsRetryable(payload: unknown): boolean {
   // The parsed event is the whole terminal record, so its moderation verdict is not cut short.
   const providerModerationRefusal = status === 400 || status === 422
     ? isProviderModerationRefusal(status, JSON.stringify(event), undefined, true) : undefined;
+  // The same whole-event reading for the provider-413 hop (#9017): terminal evidence in a sibling
+  // field must keep the turn on this target.
+  const providerIntakeRefusal = status === 413 ? isProviderIntakeRefusalBody(JSON.stringify(event)) : undefined;
   // A conflicting root and record code hop only when each would hop on its own, so a root hard
   // stop is never hidden behind a retryable record code (and a retryable pair keeps dev's hop).
   return comboFailureDecision(status, message, {
     code: recordCode ?? rootCode, rootCode,
     codexModelRefusal: terminalModelRefusal(status, event),
-    malformedResponseFormat, openRouterOpaque400, providerModerationRefusal,
+    malformedResponseFormat, openRouterOpaque400, providerModerationRefusal, providerIntakeRefusal,
   }) === "hop";
 }
 
@@ -452,6 +467,21 @@ function heldOnlyOutput(...outputs: unknown[]): boolean {
   });
 }
 
+export function failedTerminalReplayVerdict(payload: unknown): "blocked" | "policy" | undefined {
+  if (!isRecord(payload)) return;
+  const bare = payload.type === "error";
+  const failed = payload.type === "response.failed" || payload.status === "failed";
+  if (!bare && !failed && payload.type !== "response.incomplete" && payload.status !== "incomplete") return;
+  const errors = terminalErrorRecords(payload);
+  if (isNonReplayableUpstreamCode(payload.code) || errors.some(error => isNonReplayableUpstreamCode(error.code))) return "blocked";
+  const { refusalCode, explicitVeto } = replayRefusalVerdict(payload);
+  if (refusalCode !== undefined) return "blocked";
+  if (explicitVeto && (payload.retryable === false || recordValue(payload.response)?.retryable === false)) {
+    return !bare && failed && errors.some(error => typeof error.code === "string" && isTerminalRefusalCode(error.code)) ? "policy" : "blocked";
+  }
+  if (explicitVeto) return "blocked";
+}
+
 function retryableZeroOutputTerminal(payload: unknown, context?: object): boolean {
   const event = recordValue(payload);
   if (!event) return false;
@@ -462,7 +492,7 @@ function retryableZeroOutputTerminal(payload: unknown, context?: object): boolea
     && (!Array.isArray(target.output) || target.output.length === 0);
 
   if (event.type === "response.failed" || event.status === "failed") {
-    const error = recordValue(response?.error ?? event.error);
+    const error = terminalErrorRecords(event)[0];
     const code = error?.code;
     // The required-tool guard synthesizes this terminal over output it held back from the client,
     // so held text and reasoning are not evidence of anything sent; it keeps the retryability it
@@ -470,12 +500,16 @@ function retryableZeroOutputTerminal(payload: unknown, context?: object): boolea
     if (code === REQUIRED_TOOL_CONTRACT_CODE) {
       if (response?.error != null && event.error != null) return false;
       if (event.last_error != null || response?.last_error != null) return false;
-      return error?.retryable !== false && !incompleteCarriersVetoReplay(event, response)
+      return !incompleteCarriersVetoReplay(event, response)
         && classifyIncompleteReplayReason(event, response) !== "veto"
         && (emptyOutput || heldOnlyOutput(target.output, event.output));
     }
     if (!emptyOutput) return false;
-    return !(typeof code === "string" && NON_REPLAYABLE_FAILED_CODES.has(code));
+    if (typeof code === "string" && NON_REPLAYABLE_FAILED_CODES.has(code)) return false;
+    // A failed terminal that states 413 is judged on the whole frame, as a bare error is: a
+    // terminal code or marker beside the record (a root code, metadata) keeps it on this target,
+    // because the projection below carries only the error record (#9017).
+    return !(explicitErrorEventStatus(event) === 413 && !isProviderIntakeRefusalBody(JSON.stringify(event)));
   }
   const isIncomplete = event.type === "response.incomplete" || event.status === "incomplete";
   if (!isIncomplete) return false;
@@ -522,6 +556,7 @@ export function comboStreamPayloadCommitsOutput(payload: unknown): boolean {
         || (snapshot.store != null && snapshot.store !== false) || snapshot.previous_response_id != null) return true;
     }
   }
+  if (isMinimalJsonKeepalivePayload(payload)) return false;
   if (type === "response.output_text.delta") {
     const delta = (payload as { delta?: unknown }).delta;
     if (delta === undefined || (typeof delta === "string" && delta.length === 0)) return false;
@@ -610,13 +645,11 @@ function failedTerminalResponse(
   const terminalResponse = nested ?? terminalPayload;
   const zeroOutputLimit = (terminalPayload.type === "response.incomplete" || terminalPayload.status === "incomplete")
     && classifyIncompleteReplayReason(terminalPayload, nested) === "output-limit";
-  const nestedError = nested?.error;
-  const topLevelError = terminalPayload.error;
-  const error = nestedError && typeof nestedError === "object" && !Array.isArray(nestedError)
-    ? nestedError as Record<string, unknown>
-    : topLevelError && typeof topLevelError === "object" && !Array.isArray(topLevelError)
-      ? topLevelError as Record<string, unknown>
-    : isOpenRouterOpaque400Record(terminalPayload)
+  const errors = terminalErrorRecords(terminalPayload);
+  const terminalPolicy = failedTerminalReplayVerdict(terminalPayload) === "policy";
+  const selectedError = (terminalPolicy
+    ? errors.find(error => typeof error.code === "string" && isTerminalRefusalCode(error.code)) : undefined) ?? errors[0];
+  const error = selectedError ?? (isOpenRouterOpaque400Record(terminalPayload)
       ? {
         message: terminalPayload.message,
         code: terminalPayload.code,
@@ -640,11 +673,12 @@ function failedTerminalResponse(
         : zeroOutputLimit
           ? "Provider reached its output token limit before producing output"
           : logCtx.upstreamError ?? "Provider stream failed before producing output",
-    };
+    });
   const headers = new Headers(response.headers);
   headers.set("content-type", "application/json");
   headers.delete("content-length");
   headers.delete("content-encoding");
+  if (terminalPolicy) applyTerminalRefusalClientHeaders(headers);
   const usage = collectUsage && !logCtx.usageFromBridge && !logCtx.clientResponseUsage
     ? terminalResponse.usage : undefined;
   return new Response(JSON.stringify({
@@ -655,6 +689,7 @@ function failedTerminalResponse(
     // error envelope merely because they shared the terminal snapshot.
     response: {
       error,
+      ...(terminalPolicy ? { retryable: false } : {}),
       ...(usage && typeof usage === "object" && !Array.isArray(usage) ? { usage } : {}),
     },
   }), {
@@ -662,7 +697,14 @@ function failedTerminalResponse(
     // request-level 400 the HTTP and native readers judge it as. The verdict already vetoes any
     // stated status other than 400/422, so this only replaces a status the log tap inferred (the
     // synthetic 502 for an unrecognized code).
-    status: (logCtx.terminalHttpStatus !== 400 && logCtx.terminalHttpStatus !== 422
+    // An event that states 413 itself (a status field or a numeric code) keeps it when the whole
+    // frame reads as a provider intake refusal: the log tap may have inferred 400 from an
+    // invalid_request_error type or 429 from rate_limit_exceeded, and either would turn the
+    // provider-413 hop (#9017) into a stop or a target cooldown on the outer decision.
+    status: (explicitErrorEventStatus(terminalPayload) === 413 || bareErrorStatus(terminalPayload) === 413)
+      && isProviderIntakeRefusalBody(JSON.stringify(terminalPayload))
+      ? 413
+      : (logCtx.terminalHttpStatus !== 400 && logCtx.terminalHttpStatus !== 422
       && isProviderModerationRefusal(400, JSON.stringify(terminalPayload), undefined, true))
       ? 400
       : logCtx.terminalHttpStatus ?? bareErrorStatus(terminalPayload) ?? 502,
@@ -709,7 +751,7 @@ export async function preflightComboStreamResponse(
   const contentType = response.headers.get("content-type");
   const isEventStream = hasResponseMediaType(response.headers, "text/event-stream")
     || (!contentType && options?.allowMissingContentType === true);
-  if (!response.ok || !response.body) {
+  if (isAutomaticReplayBlocked(response) || !response.ok || !response.body) {
     return { kind: "accepted", response };
   }
   if (!isEventStream) {
@@ -756,10 +798,19 @@ export async function preflightComboStreamResponse(
           outputCommitted = true;
           return;
         }
+        // Minimal relay JSON keepalive (`{"type":"keepalive"}`, #9927): treat like an SSE
+        // comment heartbeat — do not commit output and do not start the prelude hold timer,
+        // while preserving any hold deadline already running from an earlier client-visible event.
+        if (isMinimalJsonKeepalivePayload(event)) return;
         if (event?.type === "response.created") responseCreated = true;
-        const retryable = retryableTerminalFor(payload);
-        const matchedBareError = retryable && payload !== null && typeof payload === "object"
-          && !Array.isArray(payload) && (payload as { type?: unknown }).type === "error";
+        const verdict = failedTerminalReplayVerdict(payload);
+        // The default combo classifier still projects a pre-output policy refusal to its
+        // HTTP 400 contract. A caller-provided recovery callback must never retry it.
+        const projectPolicy = verdict === "policy" && retryableTerminal === undefined;
+        const replay = replayRefusalVerdict(payload);
+        const retryable = (projectPolicy || (verdict === undefined && !replay.explicitVeto && !replay.refusalCode))
+          && retryableTerminalFor(payload);
+        const matchedBareError = retryable && event?.type === "error";
         // A zero-output bare error is terminal evidence. Explicit client errors stay
         // committed; unknown and retryable upstream failures may advance the combo.
         const heldReasoning = options?.degeneratePrelude === true
@@ -769,7 +820,8 @@ export async function preflightComboStreamResponse(
           holdTimer = setTimeout(() => resolve("hold-expired"), COMBO_STREAM_PRELUDE_HOLD_MS);
         });
         const degenerateTerminal = options?.degeneratePrelude === true
-          && isDegenerateStreamTerminal(payload, logCtx);
+          && verdict === undefined && event !== undefined && !replay.explicitVeto && !replay.refusalCode
+          && !isNonReplayableUpstreamCode(event.code) && isDegenerateStreamTerminal(event, logCtx);
         if (comboStreamPayloadCommitsOutput(payload) && !matchedBareError && !heldReasoning) outputCommitted = true;
         if (options?.requiredToolPrelude && payload && typeof payload === "object") {
           const event = payload as { type?: unknown; response?: { output?: unknown; error?: { code?: unknown; retryable?: unknown } } };
@@ -782,12 +834,12 @@ export async function preflightComboStreamResponse(
           // failure may discard a terminal-only text snapshot that was held in its entirety.
           if (output !== undefined && (!Array.isArray(output) || output.length > 0) && !contractFailure && !degenerateTerminal) outputCommitted = true;
         }
-        if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
-        if (retryable) retryableTerminalPayload = payload as Record<string, unknown>;
+        if (!event) return;
+        if (retryable) retryableTerminalPayload = event;
         if (degenerateTerminal && !degenerateTerminalPayload) {
-          const response = recordValue((payload as Record<string, unknown>).response);
+          const response = recordValue(event.response);
           degenerateTerminalPayload = {
-            ...(payload as Record<string, unknown>),
+            ...(event),
             response: {
               ...(response ?? {}),
               error: {
@@ -963,6 +1015,7 @@ export interface DeferredResetRecoveryOptions {
    * consumer whose silence clock sees only delivered bytes; its owner still bounds real silence.
    */
   keepalive?: "periodic" | "upstream-activity" | "none";
+  grokOAuthLogCtx?: Pick<RequestLogContext, "causeHint">;
 }
 
 /** Which physical attempt produced the head a reset selection published. */
@@ -1069,7 +1122,25 @@ function createResetSelection(
       const replacement = await recover(preflight.error, preflight.stage, preflightAbort.signal, accepts);
       if (replacement) {
         // Checked again here: the head may have been committed while the replacement was in flight.
-        if (!closed && accepts(replacement)) {
+        if (!closed && !replacement.ok) {
+          // Recovery only admits an HTTP failure when it carries a terminal refusal.
+          cancelBody(chosen.response.body, "using terminal replacement refusal");
+          markTerminalResetReplacement(replacement);
+          if (headCommitted) {
+            const refusal = await sanitizeNonReplayableUpstreamError(replacement, preflightAbort.signal, {
+              terminalReplacement: true, grokOAuthLogCtx: options?.grokOAuthLogCtx,
+            });
+            const { error } = await refusal.json();
+            const payload = { type: "response.failed", response: {
+              status: "failed", output: [], retryable: false, error, last_error: error,
+            } };
+            const json = JSON.stringify(payload);
+            recordCommittedPrivacyTerminal(held, refusal, json);
+            chosen = { response: carryReplayRefusal(replacement, new Response(`event: response.failed\ndata: ${json}\n\n`)), owner: "replacement" };
+          } else {
+            chosen = { response: replacement, owner: "replacement" };
+          }
+        } else if (!closed && accepts(replacement)) {
           cancelBody(chosen.response.body, "using protocol-safe replacement stream");
           chosen = { response: replacement, owner: "replacement" };
           replacementHeadPending = headCommitted && keepalive === "upstream-activity";
@@ -1083,6 +1154,9 @@ function createResetSelection(
       cancelBody(chosen.response.body, "downstream cancelled before protocol preflight completed");
       return;
     }
+    // A late selection cannot rewrite a committed wire head, but its verdict still fences
+    // every later internal recovery that consumes the held body.
+    carryReplayRefusal(chosen.response, held);
     selection = chosen;
   };
   const start = (): Promise<void> => initialization ??= initialize().then(

@@ -13,7 +13,7 @@ import { loadHostCandidates } from "../../link/ssh-config";
 import { effectiveLinkRoutes, newLinkId, type LinkStore } from "../../link/store";
 import { claimLinkRetirement, clearLinkRetirement, disownLinkRetirement, readLinkRetirement, reownLinkRetirement, type LinkRetirement, type LinkRetirementMode } from "../../link/retirement";
 import { sshFailureHint, sshRunnerErrorHint } from "../../link/ssh-runner";
-import { attachLinkPeers, attachLinkRelayHealth, attachLinkRoutes, attachLinkTransport, attachLinkTunnelDiagnostics, projectLinkStatus, type LinkStatusDto } from "../../link/status-projection";
+import { attachLinkCodexRouting, attachLinkLeases, attachLinkPeers, attachLinkRelayHealth, attachLinkRoutes, attachLinkTransport, attachLinkTunnelDiagnostics, projectLinkStatus, type LinkStatusDto } from "../../link/status-projection";
 import { homeLinkChildParity } from "../../link/child-parity";
 import { codexSettingsDigest, projectHomeCodexSettings } from "../../link/codex-settings";
 import { localLinkPeer } from "../../link/compatibility";
@@ -33,7 +33,7 @@ import { cleanupRecorded, journalInUse, journalOpenFailure, journalPathFor, jour
 import { findOperation, isOperationId, readOperationsJournal, revokeSuspendingLink } from "../../link/operations-journal";
 
 const LINK_ID = /^lnk_[0-9a-f]{16}$/;
-const isLinkPath = (path: string): boolean => path === "/api/link" || path.startsWith("/api/link/");
+export const isLinkPath = (path: string): boolean => path === "/api/link" || path.startsWith("/api/link/");
 
 const states = new WeakMap<object, LinkRouteState>();
 // One process runs at most one join: a join ends by restarting this process as a client.
@@ -276,6 +276,8 @@ async function remove(ctx: ManagementContext, state: LinkRouteState, id: string)
   if (!releaseLink) return fail("link_operation_in_progress", "A Child operation is running on this link; wait for it to finish, then remove the link.", 409);
   // The body is judged after the reservation, as it was before revokes were journalled (404, then 409, then 400).
   if (!valid) { releaseLink(); return fail("invalid_body", "force and purge must be booleans and cannot both be true.", 400); }
+  // An ephemeral lease (link.ephemeral/1) has no machine this Home reaches, so nothing could be purged: refuse before any change.
+  if (purge && target.record.lease) { releaseLink(); return fail("purge_unsupported", "An ephemeral lease link has no machine this Home can clean; revoke it without --purge.", 409); }
   try {
     // Enrollment and revoke of one alias are serialized: a force revoke cannot run between a purge and its receipt.
     // Also whenever a tombstone names this alias: recover may run against that machine under the alias lock.
@@ -408,8 +410,12 @@ async function resumeRetirementBeforeReplay(
   // A plain --force took this operation's receipt over and stopped (or died) before committing anything: the record is still
   // listed and its key still present, so the force removed nothing and this operation takes its receipt back and finishes
   // from its own evidence. Once the force has revoked the key or removed the record, the receipt stays the force's.
+  // A lease's key is its record (link.ephemeral/1): it is intact while that exact record is still listed.
+  const keyIntact = (held: LinkRetirement): boolean => held.link.lease
+    ? readStoreFor(ctx).links.some(link => JSON.stringify(link) === JSON.stringify(held.link))
+    : (ctx.config.apiKeys ?? []).some(key => key.id === held.link.apiKeyId);
   if (receipt && receipt.operationId === undefined && receipt.formerOwner === operation.id && receipt.mode === removalMode(force, purge)
-    && recordListed && (ctx.config.apiKeys ?? []).some(key => key.id === receipt!.link.apiKeyId)) {
+    && recordListed && keyIntact(receipt)) {
     try {
       if (reownLinkRetirement(receipt, operation.id)) receipt = readLinkRetirement(id);
     } catch { return fail("link_remove_failed", "The link retirement could not be updated.", 503); }
@@ -674,9 +680,12 @@ async function removeReserved(
           }
         }
         if (active && (ctx.config.apiKeys ?? []).some(key => key.id === record.apiKeyId) && !revokeKeyIdempotent(ctx, record.apiKeyId)) return "revoke_failed" as const;
-        journal.done("key_revoked");
+        // An ephemeral lease's key is its record (link.ephemeral/1): it is revoked only once the record is gone.
+        const keyGoesWithRecord = Boolean(active && record.lease);
+        if (!keyGoesWithRecord) journal.done("key_revoked");
         if (!intend("record_removed")) return "journal_failed" as const;
         if (active) writeStoreFor(ctx, { ...latest, links: latest.links.filter(link => link.id !== id) });
+        if (keyGoesWithRecord) journal.done("key_revoked");
         journal.done("record_removed");
         reconcileHomeRouteDevices(readStoreFor(ctx).links.map(link => link.id));
         return "ok" as const;
@@ -693,7 +702,8 @@ async function removeReserved(
       state.listener.closeLinkSockets?.(id);
       clearCompensationFailed(id, compensationPath());
       state.compensationFailures?.delete(id);
-      await state.supervisor.reload();
+      // Removing a lease needs no tunnel change; a stopped supervisor is not started by it (link.ephemeral/1).
+      if (!record.lease || state.supervisor.running?.() !== false) await state.supervisor.reload();
       await reconcileLinkListener(ctx, state.listener);
       try { journal.beforeReceiptCleared?.(); } catch {
         return fail("operation_journal_failed", "The link removal finished, but its operation journal could not be updated; repeat the request.", 500);
@@ -782,6 +792,10 @@ export async function handleLinkRoutes(ctx: ManagementContext, suppliedState?: L
     }
     // The same opt-in for the route each multi-route link uses and why the others rest.
     if (url.searchParams.get("routes") === "1") attachLinkRoutes(dto, supervisorStates);
+    // The same opt-in for each ephemeral row's lease (link.ephemeral/1).
+    if (url.searchParams.get("lease") === "1") attachLinkLeases(dto, store);
+    // The same opt-in for each ocx-child row's Codex routing (expected and applied digests).
+    if (url.searchParams.get("routing") === "1") attachLinkCodexRouting(dto, store, linkId => homeLinkChildParity.appliedRouting(linkId));
     // The same opt-in for each row's live link WebSocket counters and hold count (design 9.3).
     if (url.searchParams.get("transport") === "1") {
       attachLinkTransport(dto, linkId => state.listener.linkTransport?.(linkId) ?? null, linkId => {
@@ -826,6 +840,19 @@ export async function handleLinkRoutes(ctx: ManagementContext, suppliedState?: L
     if (denied) return denied;
     return issue(ctx);
   }
+  // link.ephemeral/1: SSH-free leased links for instances that come and go (link-ephemeral-routes.ts).
+  if (url.pathname === "/api/link/ephemeral" && req.method === "POST") {
+    const denied = auth(ctx, "admin");
+    if (denied) return denied;
+    const { issueEphemeralLink } = await import("./link-ephemeral-routes");
+    return issueEphemeralLink(ctx, state);
+  }
+  if (url.pathname === "/api/link/ephemeral/renew" && req.method === "POST") {
+    const denied = auth(ctx, "admin");
+    if (denied) return denied;
+    const { renewEphemeralLease } = await import("./link-ephemeral-routes");
+    return renewEphemeralLease(ctx, state);
+  }
   // Before the DELETE matcher, which would read "operations" as a link id.
   if (path === "/api/link/operations" || path.startsWith("/api/link/operations/")) {
     const denied = auth(ctx, "either");
@@ -851,6 +878,16 @@ export async function handleLinkRoutes(ctx: ManagementContext, suppliedState?: L
     return handleLinkChildOpsRoutes(ctx, state);
   }
   const reconnectPath = req.method === "POST" ? /^\/api\/link\/([^/]+)\/reconnect$/.exec(path) : null;
+  // Before the DELETE matcher, which would read "<id>/overrides" as a link id.
+  const overridesPath = req.method === "PUT" ? /^\/api\/link\/([^/]+)\/overrides$/.exec(path) : null;
+  if (overridesPath) {
+    const denied = auth(ctx, "either");
+    if (denied) return denied;
+    let id: string;
+    try { id = decodeURIComponent(overridesPath[1]!); } catch { return fail("invalid_link_id", "The link id is invalid.", 400); }
+    const { handleLinkOverrides } = await import("./link-override-routes");
+    return handleLinkOverrides(ctx, state, id);
+  }
   // Before the DELETE matcher, which would read "<id>/routes" as a link id.
   const routesPath = req.method === "GET" || req.method === "POST" ? /^\/api\/link\/([^/]+)\/routes$/.exec(path) : null;
   if (routesPath) {

@@ -175,7 +175,9 @@ describe("CLI update restart transaction", () => {
   });
   test("the CLI sends update restart failures to the reporting function", () => {
     const source = readFileSync(repoPath("src", "cli", "index.ts"), "utf8");
-    expect(source).toContain("else reportUpdateRestartFailure(update);");
+    // Failures go through finishUpdateRestartFailure, which reports them unless a CLI-owned
+    // service takes the restart over (tests/cli/cli-stale-proxy-takeover.test.ts).
+    expect(source).toContain("else return await finishUpdateRestartFailure(update, () => serviceCommand(\"restart\"));");
   });
   test.each([["127.0.0.1", "127.0.0.1"], ["localhost", "127.0.0.1"], ["::1", "::1"], ["0.0.0.0", "0.0.0.0"], ["::", "::"], ["[::]", "[::]"], ["*", "*"]])("preserves bind %s in the transaction with injected eligibility", async (hostname, expectedHost) => {
     const s = setup();

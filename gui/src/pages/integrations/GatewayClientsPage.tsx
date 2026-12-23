@@ -91,11 +91,9 @@ function describeOutcome(id: GatewayClientId, action: GatewayClientAction, outco
 function GatewayClientCard({
   apiBase,
   client,
-  onSettled,
 }: {
   apiBase: string;
   client: GatewayClientStatus;
-  onSettled: () => void;
 }) {
   const t = useT();
   // `null` until the user types: the field then shows what settings.json holds right now.
@@ -118,7 +116,6 @@ function GatewayClientCard({
     setResult(describeOutcome(client.id, action, outcome));
     if (outcome.ok) setModelDraft(null);
     setPending(null);
-    onSettled();
   };
 
   return (
@@ -210,7 +207,7 @@ export default function GatewayClientsPage({ apiBase, active }: { apiBase: strin
       {resource.state.showError && <Notice tone="err">{t("gatewayClients.unavailable")}</Notice>}
       {!clients && !resource.state.showError && <DataSurfaceSkeleton label={t("gatewayClients.loading")} rows={3} />}
       {clients?.map(client => (
-        <GatewayClientCard key={`${apiBase}:${client.id}`} apiBase={apiBase} client={client} onSettled={() => resource.refresh()} />
+        <GatewayClientCard key={`${apiBase}:${client.id}`} apiBase={apiBase} client={client} />
       ))}
     </section>
   );

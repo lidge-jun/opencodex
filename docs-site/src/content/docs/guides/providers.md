@@ -16,6 +16,17 @@ account selection or defaults.
 While a provider login is in progress, its Accounts panel offers **Cancel** once sign-in
 instructions appear.
 
+## Reasoning-effort rejection diagnostics
+
+Automatic retries of the same provider and model at a lower effort, and learned unsupported
+efforts, use a complete upstream error diagnostic of at most 1,024 UTF-16 code units, including
+any wrapper text. Larger diagnostics cannot authorize this retry or learning from their prefix.
+The original error body remains available to normal handling, including ordinary Combo failover;
+existing client error-display limits still apply. A long but legitimate effort error therefore
+does not trigger automatic effort repair or update the learned effort ladder. Short diagnostics such as
+`cannot use parameter 'reasoning_effort'` still identify effort; an actual unrelated field
+continues to block this retry and learning.
+
 ## OpenAI account modes
 
 | Provider id | Use | Credential/account rule |
@@ -28,6 +39,8 @@ Use bare `gpt-5.6-sol` with the Pool/Direct option on the Providers page, or
 The API route publishes 1,050,000 context / 922,000 max input metadata. Its
 `sol-pro`, `terra-pro`, and `luna-pro` virtual ids keep their selected public identity while the wire
 uses the base model plus `reasoning.mode: "pro"`.
+
+Run `ocx models discover openai-apikey` to refresh the OpenAI API model list. A new chat model returned by your key can appear before the next OpenCodex release. If you selected individual models, use the Models page to enable it or set the provider's new-model policy to `admit` for future arrivals. Known models keep their built-in limits. If the API is temporarily unavailable, existing models stay in the Codex catalog.
 
 If the built-in `openai` provider is missing or disabled, the dashboard Accounts picker and Codex
 Auth page can restore it: absent rows are created from the canonical preset, disabled canonical
@@ -55,7 +68,7 @@ reset is expected to recover as `+N% pool capacity`. **Incomplete coverage** mea
 accounts could not safely contribute to the estimate, for example because their plan or quota is
 unknown, their reading is stale, or the account is paused or needs reauthentication.
 
-Business Premium seats reported as `self_serve_business_prolite` count as five Standard-seat units in this estimate. This display weight does not select accounts or create a five-hour window when the upstream reports only weekly usage. The calibration follows the [official Business usage limits](https://help.openai.com/en/articles/12003714-chatgpt-business-models-and-limits), checked 2026-10-20; unknown plans continue to count at the baseline with the unknown-plan count disclosed. An enabled Anthropic OAuth account pool with two or more accounts gets the same kind of estimate, every routable account weighted equally: inactive accounts use their last measured reading (no extra usage requests), paused, reauthenticating or stale accounts count as incomplete coverage, and with the pool off or one account the row shows the active account's own reading as before.
+Pro 100 (`prolite`), Pro 200 (`pro`), and Pro 500 (`promax`) count as 10, 20, and 50 Plus-seat units respectively. Business Premium seats reported as `self_serve_business_prolite` count as five Standard-seat units in this estimate. This display weight does not select accounts or create a five-hour window when the upstream reports only weekly usage. The calibration follows the [official Business usage limits](https://help.openai.com/en/articles/12003714-chatgpt-business-models-and-limits), checked 2026-10-20; unknown plans continue to count at the baseline with the unknown-plan count disclosed. An enabled Anthropic OAuth account pool with two or more accounts gets the same kind of estimate, every routable account weighted equally: inactive accounts use their last measured reading (no extra usage requests), paused, reauthenticating or stale accounts count as incomplete coverage, and with the pool off or one account the row shows the active account's own reading as before.
 
 A **partial window coverage** warning means some included accounts reported one quota window but
 not another. The overview keeps those windows separate and marks each affected window incomplete
@@ -71,7 +84,7 @@ Shipped v1 configs migrate automatically to marker 2 and one option-aware row. T
 
 ## Claude Opus 5.5 progress updates
 
-When the `anthropic` adapter sends Claude Opus 5.5 to `api.anthropic.com` (OAuth or API key),
+When the `anthropic` adapter sends Claude Opus 5.5 or 5.6 to `api.anthropic.com` (OAuth or API key),
 OpenCodex defaults to Anthropic's [progress-update display mode](https://platform.claude.com/docs/en/build-with-claude/thinking#progress-updates).
 Progress updates and mid-turn acknowledgements appear as visible assistant commentary in Codex,
 even when thinking summaries are hidden. Reasoning summaries are omitted in this mode because
@@ -129,6 +142,22 @@ For xAI Responses requests, OpenCodex removes the unsupported `output.encrypted_
 from `include`, including on the [US regional endpoint](https://docs.x.ai/developers/advanced-api-usage/regions).
 Other include entries are preserved; an empty result omits the field. Other providers are unaffected.
 
+If xAI returns HTTP 400 because it cannot decrypt earlier reasoning and disallows a retry,
+OpenCodex returns the error without resending. When it receives that refusal, it fingerprints
+every reasoning ciphertext sent in the rejected outbound request. On a later request in the same
+thread, destination, model and account, it omits matching items and their IDs while the memo is
+still valid. xAI does not identify which ciphertext failed, so a valid ciphertext that accompanied
+the refused one can also be omitted. The memo keeps up to 256 distinct fingerprints for five
+minutes from when the refusal is recorded. If adding a refusal would exceed that limit, it keeps
+the previous selection unchanged, so the same error may recur. A fitting later refusal extends the
+shared five-minute deadline for its combined selection.
+The same memo applies to `/v1/responses/compact`: an independent follow-up in the same thread and
+serving route omits matching ciphertexts and their IDs before compaction. If only unreadable
+reasoning or an opaque compaction checkpoint that this destination cannot decode remains, the proxy
+returns `context_length_exceeded` advising you to resume on the original provider or start from a
+readable summary. This reasoning-decryption refusal records the same memo on
+`/v1/responses/compact` too. Errors decoding an opaque compaction item do not create these entries.
+
 ## Auth modes
 
 Provider configs accept three `authMode` values (`key` is the default). The built-in registry also
@@ -149,6 +178,12 @@ existing request-wide send allowance. Explicit `retryOn429` settings, including
 `enabled: false`, take precedence. The Mistral preset also forwards supplied prompt-cache
 keys by default; `promptCacheKey: false` disables forwarding. Cache affinity improves the
 chance of reuse, but does not guarantee a cache hit or remove token-throughput limits.
+
+When a replay is refused after an observed connection reset or response-header timeout, Logs shows the observed cause and, for a timeout, the wait duration. Compact and managed native Messages record these as transport failures. Older rows and refusals without an observed cause remain unknown. This detail does not change retry behavior.
+
+A no-retry directive or recognized replay-refusal code stops automatic recovery. The search and image sidecars also stop when a bounded error-body inspection cannot rule out a refusal; a large or slow ordinary error can therefore end that attempt without a same-key retry or account switch.
+
+On native Chat Completions and managed native Messages, an inconclusive upstream 429 body inspection stops same-key retry and credential rotation. The proxy returns HTTP 429 with `x-should-retry: false` and omits `Retry-After`.
 
 Mistral uses one API-key provider for both Studio and Vibe keys. Key types and plan allowances are
 described in [Mistral's API-key documentation](https://docs.mistral.ai/admin/identity-access/api-keys),
@@ -179,14 +214,26 @@ model's list omits it, and requests clamp those to the highest listed rung:
 
 | Model | Efforts |
 |---|---|
-| `zai-glm-5-3`, `zai-glm-5-3-flash` | `low`, `high`, `max` |
+| `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-4` | `low`, `high`, `max` |
 | `mistral-large-4`, `mistral-large-4-0` | `low`, `medium`, `high` |
+| `mistral-5-flash`, `mistral-5-0-flash`, `mistral-5-nano`, `mistral-5-0-nano` | `low`, `medium`, `high` |
 | `deepseek-v4-1-flash-1017` | `low`, `high`, `xhigh`, `max` |
 
 The GLM and Large 4 rows follow [Mistral's reasoning guide](https://docs.mistral.ai/capabilities/reasoning).
 Mistral documents no values for DeepSeek V4.1 Flash 1017, so its row is the set measured to
 answer HTTP 200 in November 2026 and may change. A `modelReasoningEfforts` entry of your own
 for a model replaces its row.
+
+On canonical Mistral Chat (`https://api.mistral.ai/v1`), some models listed by `/v1/models` (such as
+`zai-glm-5-4`) can return HTTP `403` with Mistral's recognized `APIKeyScope` model-scope refusal
+format (`Model <id> is not available for API key with scope APIKeyScope.<scope>`, for example
+`APIKeyScope.vibe`). Because that key still works for models inside its scope, the proxy never
+auto-pauses or globally cools it. When `mistral` has multiple keys in `apiKeyPool` (for example a
+Vibe key plus a standard Mistral API key), the proxy tries the remaining eligible enabled keys
+(subject to key cooldowns and the request send limit) for that request only while keeping the saved
+active key unchanged; if no eligible key in the pool can serve the model, the proxy returns HTTP
+`403` explaining that the key scope does not include that model and a standard Mistral API key is
+required.
 
 On native Chat Completions, for a model with reasoning enabled, a caller's `ultra` is sent as `max`, or as the model's highest
 declared rung below `max` (`high` on Large 4). This applies to every `openai-chat` provider
@@ -279,15 +326,24 @@ The Antigravity Accounts tab shows an observed membership tier as a badge beside
 label, using the upstream tier ID (for example `free-tier` or `gemini-pro`). No badge appears
 when the plan is unknown; it does not affect routing or quota.
 
-Gemini 4 Argon (`gemini-4-argon`) is listed on the `google` preset with low, medium (the
-default), and high thinking levels. Google offers it on the paid Gemini API tier only, not the free
-tier. On `google-antigravity`, Argon is listed with the same three levels, which map to the
+Gemini 4 Argon (`gemini-4-argon`) is deprecated on the `google` AI Studio preset. From
+December 15, 2026, existing projects route Argon requests to Gemini 4 Carbon, and new projects
+cannot call Argon. Saved `google` selections and defaults migrate to Carbon. On `google-antigravity`, Argon is listed with the same three levels, which map to the
 `gemini-4-argon-low`, `-medium`, and `-high` wire models. Google limits it there to AI Ultra and
 eligible Enterprise accounts. Cloud Code Assist serves Argon only to the Antigravity CLI client, so
 OpenCodex sends every Gemini 4 model request and model discovery with the CLI User-Agent
 (`antigravity/cli/1.3.4`) and keeps the IDE User-Agent for every other model. Gemini 4 Hydrogen (low, medium, high by default, and xhigh) appears on `google-antigravity` only when your account's model list includes it, each level mapping to its `gemini-4-hydrogen-*` wire model; requesting `max` or `ultra` also selects xhigh.
 
-Vertex AI model discovery, its credential rules and how Gemini 4 Argon, Carbon and Hydrogen
+The `google` preset lists Gemini 4 Neon, Hydrogen and Carbon, Gemini 3.8 Flash, Gemini 3.6
+Flash, Gemini 3.5 Flash-Lite and Gemini 3.1 Pro Preview, and defaults to `gemini-3.6-flash`.
+Google no longer offers `gemini-3.5-flash` or `gemini-3.7-flash` in AI Studio and routes their
+endpoints to `gemini-3.6-flash` and `gemini-3.8-flash`
+([deprecations](https://ai.google.dev/gemini-api/docs/deprecations), checked 2026-11-26), so new
+installs no longer list them. A saved model list keeps them, and a saved selection keeps working. Usage estimates for Gemini 4 Argon and
+Carbon use Google's list rate of $4 input, $20 output and $0.20 cached input per million tokens.
+The introductory rate that runs through November 30, 2026 is not applied.
+
+Vertex AI model discovery, its credential rules and how Vertex Gemini 3+ models (including Gemini 4 Argon, Carbon, Hydrogen and Neon)
 receive tool images are described in [Google Vertex AI](/guides/google-vertex/).
 
 For Gemini on Antigravity, including Argon, provider-marked thought summaries stay separate
@@ -496,7 +552,9 @@ endpoint migrate to `kimi-k3.1-pro`, refreshing old built-in context and reasoni
 preserving explicit overrides. Custom destinations keep their saved selections. `kimi-k2.6` and
 `kimi-k2.7-code` (including highspeed) remain selectable for existing users: Moonshot closes the
 K2 series to new accounts on 2026-10-31 and plans to retire it by the end of December 2026; see the
-[Kimi API model list](https://platform.kimi.ai/docs/models.md) (checked 2026-10-28).
+[Kimi API model list](https://platform.kimi.ai/docs/models.md) (checked 2026-10-28) and the
+[Kimi API pricing page](https://platform.kimi.ai/docs/pricing/chat), which still states that plan on
+2026-11-26. The seeds keep both ids until Moonshot publishes the retirement date.
 
 A custom `openai-chat` provider can opt in when its upstream documents support for
 `prompt_cache_key`:
@@ -647,6 +705,8 @@ so recovery can be detected without flooding the provider. Reset-derived native-
 keep shared native quota (including GPT-5.6 Terra/Luna) separate from `gpt-reserve`.
 Models in the shared group still protect one another; an ordinary success cannot clear a Reserve cooldown.
 Explicit `Retry-After` and default cooldowns always remain account-wide.
+Codex web search has its own rate limit: a search `429` cools the account down only when the
+response names a usage limit.
 
 **Session affinity.** Codex thread→account affinity is process-local (in-memory only; not persisted
 across proxy restarts). On credential failures (`401` / `403`) the account is quarantined for
@@ -783,6 +843,7 @@ On upgrade, startup adds Pro to a saved model list only when it exactly matches 
 - **Read-only DSH credential store:** OpenCodeX treats `~/.dsh/.credentials.yaml` as strictly read-only. OpenCodeX never writes, modifies, removes, or alters the permissions of any files belonging to DeepSeek Harness.
 - **Isolated credential copy & logout:** Upon import, OpenCodeX validates the token against DeepSeek's authoritative identity endpoint (`/auth-api/v0/users/current`) and saves its own copy to the OpenCodeX auth store. Logging out or removing the account in OpenCodeX only deletes the OpenCodeX local copy; it never triggers upstream remote session logout and will not sign you out of DeepSeek Harness Desktop.
 - **No background token rotation & 401 re-import:** DSH session grants do not feature an automatic background refresh endpoint. If upstream returns HTTP 401 (`ACCOUNT_TOKEN_INVALID`), OpenCodeX marks the account `needsReauth` and halts routing. To restore access, the user must explicitly re-import via `ocx login dsh-account`.
+- **Identity endpoint answers without a profile:** if the identity endpoint answers with a success status but no profile (for example an empty HTTP 202 from DeepSeek's CDN), the import stops without saving anything and reports `HTTP <status>` with "The grant was not rejected; retry later." This is not an invalid grant, so signing in to DeepSeek Harness again does not help; retry the import later.
 - **Third-party disclaimer:** OpenCodeX makes no claim of official endorsement or authorization by DeepSeek for third-party clients reusing session grants.
 
 ## 3. API-key catalog
@@ -794,6 +855,7 @@ are on the [API-key catalog](/guides/api-key-catalog/) page. Its sections:
 - [Official CodeBuddy Code CLI (Global & CN)](/guides/api-key-catalog/#official-codebuddy-code-cli-global--cn)
 - [Official Qoder CLI (Global & CN)](/guides/api-key-catalog/#official-qoder-cli-global--cn)
 - [Claude Code CLI (subscription)](/guides/api-key-catalog/#claude-code-cli-subscription)
+- [StepCode CLI (subscription)](/guides/step-cli/)
 - [Antigravity CLI (ACP, local)](/guides/api-key-catalog/#antigravity-cli-acp-local)
 - [A6API credit quota](/guides/api-key-catalog/#a6api-credit-quota)
 - [BigModel Coding Plan over Responses](/guides/api-key-catalog/#bigmodel-coding-plan-over-responses)
@@ -802,6 +864,33 @@ are on the [API-key catalog](/guides/api-key-catalog/) page. Its sections:
   - [Subscription tier in account listings](/guides/api-key-catalog/#subscription-tier-in-account-listings)
 - [GPT-5.6 preview paths](/guides/api-key-catalog/#gpt-56-preview-paths)
 - [Ollama Cloud](/guides/api-key-catalog/#ollama-cloud)
+
+### RunAPI
+
+[RunAPI](https://runapi.host/register?aff=5RJC) is a Standard sponsor; the link keeps its
+referral parameter. Select **RunAPI** in **Add provider** or run `ocx provider add runapi` and
+enter a RunAPI API key. The preset uses the base URL `https://runapi.host/v1` with OpenAI Chat
+Completions, and live `/v1/models` discovery lists the models your key can use; the preset pins
+no model list and no default model. RunAPI is a unified gateway to 200+ models from OpenAI,
+Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot and others, billed pay-as-you-go. It supports
+OpenAI Chat Completions, OpenAI Responses and Anthropic Messages, varying by model. A provider
+saved with the earlier `https://runapi.co/v1` base URL keeps that endpoint; change its base URL
+to `https://runapi.host/v1` to follow the preset.
+
+### CometAPI
+
+[CometAPI](https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main)
+is a Standard sponsor; the link keeps its campaign parameters. Select **CometAPI** in
+**Add provider** or `ocx init`, or run `ocx provider add cometapi` and enter a CometAPI API key
+(or `${COMETAPI_API_KEY}`). The preset targets `https://api.cometapi.com/v1` with `gpt-6.2-sol`
+as the default model. Live `/v1/models` discovery validates the key (`401` on missing or invalid
+keys) and lists chat models available to your key while filtering out image, video, speech,
+embedding and rerank entries. Verified GPT models (`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`,
+`gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`, `gpt-6-astra`, `gpt-6-luna`, `gpt-5.6-sol`,
+`gpt-5.6-terra`, `gpt-5.4`) default to OpenAI Responses for Codex and tool-calling compatibility;
+other models use OpenAI Chat Completions, and explicit per-model `modelAdapters` overrides still
+take precedence. CometAPI is a pay-as-you-go multi-model gateway to 480+ models including GPT,
+Claude, Gemini, Grok and DeepSeek.
 
 ## 4. Local providers
 
@@ -812,6 +901,16 @@ Point opencodex at a local OpenAI-compatible server — usually with a blank key
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (Responses API, the preset turns on message phase inference) |
+| Rapid-MLX | `http://localhost:8000/v1` |
+
+The built-in `vllm` ID uses Chat Completions by default even if you save `adapter: "openai-responses"`.
+The dashboard asks for confirmation when you set this combination and explains it in provider settings.
+For one model, add `"modelAdapters": { "org/model": "openai-responses" }` to `providers.vllm`.
+Replace `org/model` with the exact ID in the upstream server’s model list (usually `/v1/models`).
+For a Responses default across models, use a custom ID such as `vllm-res` with `adapter: "openai-responses"`.
+A custom ID does not inherit the local preset’s network permissions. Set `"allowPrivateNetwork": true`
+on that provider only when connecting to a trusted local or private endpoint.
 
 ## Any OpenAI-compatible endpoint
 
@@ -819,6 +918,12 @@ If a provider speaks Chat Completions, the `openai-chat` adapter handles it — 
 dashboard or `custom` in `ocx init` and enter the base URL. See the
 [Configuration reference](/reference/configuration/) for every provider field
 (`headers`, `noReasoningModels`, `noVisionModels`, `models`, …).
+
+JembatanAI appears in the free-provider directory under `signup-credit` for its
+[one-time trial per Telegram account](https://jembatanai.com/en/pricing.html).
+To configure it manually, use the base URL and model ID from the
+[JembatanAI API guide](https://jembatanai.com/en/docs.html) with a key that
+[permits gateway use](https://jembatanai.com/en/terms.html).
 
 For Claude models reached through the translated Chat adapter, opencodex flattens tool-schema root
 `oneOf`, `anyOf`, and `allOf` into an object. This uses the actual upstream model id whose final
@@ -882,10 +987,15 @@ no per-model override, leaving a valid provider-wide target as fallback. Whateve
 keep the root selector, or upstream behavior when that is unset. Removing the root selector leaves
 provider stamps alone, and removing a provider selector clears only that provider's stamps.
 
-Provider fields are available through configuration, `PATCH /api/providers?name=<provider>`, and
-the dashboard raw JSON provider editor; dedicated provider form controls are not present. The
-global override is available in Model settings. The canonical `openai` provider rejects provider
-reviewer fields. Field-by-field rules live in the
+Provider fields are available through configuration, `PATCH /api/providers?name=<provider>`, the
+dashboard raw JSON provider editor, and the **Auto-review model** panel in a provider's
+**Settings** tab. The panel sets the provider reviewer and a reviewer per model, and shows each
+model's effective reviewer with the setting that supplies it: a model override, the provider
+reviewer, the global override, Codex's `config.toml`, the catalog's own value, or native Codex
+reviewer selection. Clearing the provider reviewer keeps the per-model choices, and clearing one
+model keeps the others. The panel reads `GET /api/auto-review-settings/effective`, which runs the
+same resolution as the catalog sync. The global override is available in Model settings. The
+canonical `openai` provider rejects provider reviewer fields and has no panel. Field-by-field rules live in the
 [provider configuration reference](/reference/configuration/providers/#auto-review-approval-model-selection).
 
 ## Rate limits in the providers overview
@@ -897,8 +1007,10 @@ provider-specific) is already consumed.
 
 Providers with a live probe: OpenAI/Codex, Anthropic, xAI, Cursor, Kimi,
 Google Antigravity, OpenCode Go, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax,
-Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code, and any a6api-backed
-or Abliteration custom provider.
+Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code, and any a6api-backed,
+Abliteration, or bf16.ai custom provider.
+
+**Venice balances.** Any provider alias using the canonical `https://api.venice.ai/api/v1` endpoint can show separate DIEM and USD balance windows. The DIEM window also shows epoch usage when available. The probe reads `/billing/balance` first and falls back to `/api_keys/rate_limits` if billing fails or does not return a usable balance.
 
 **Anthropic monthly usage.** Usage-based seats such as Enterprise can show a monthly
 extra-usage bar when Anthropic reports enabled extra usage and no plan windows. The reading
@@ -926,12 +1038,23 @@ follow redirects. `total_credits` minus `total_usage` is the remaining USD balan
 credits bar of consumed spend. An account with no credits shows no bar. A rejected key clears the
 row; `503 credit_balance_unavailable`, 408, and 429 keep the last reading.
 
+**bf16.ai balance and concurrency.** A provider of any name whose `baseUrl` is
+`https://api.bf16.ai` or `https://api.bf16.ai/v1` reads `GET https://api.bf16.ai/v1/me` with its
+active key as a Bearer token and does not follow redirects. `balance.available_usd` renders as a
+USD balance window. When available, `concurrency.in_use` and `concurrency.limit` show the number
+of active requests and the limit. Both windows are for display only. They do not change provider
+or key selection or configured concurrency limits. A 4xx response clears the row except for 408
+and 429. Those two statuses, 5xx errors and replies without a valid balance keep the last reading.
+
 **OpenCode Go quota.** The canonical `opencode-go` preset reads
 `GET https://opencode.ai/zen/go/v1/usage` with the configured key as a Bearer token and
 does not follow redirects. The response's rolling, weekly, and monthly `percent` values are
 already-consumed utilization: rolling maps to the 5-hour bar, while weekly and monthly keep
 their matching bars. OpenCodex does not reconstruct dollar caps from local usage logs, and a
-provider using a non-canonical `baseUrl` is never sent the key for this probe.
+provider using a non-canonical `baseUrl` is never sent the key for this probe. Chat models
+that Go publishes with no monthly allowance stay eligible after those shared windows are spent:
+`beam-contributor`, `iceman-contributor-free`, `muse-ember-1.1-free`, and `subq-savant-1.4-free`.
+A paid Go model still stops, and the same model name on another provider does not inherit the exemption.
 
 **Z.AI GLM Coding Plan quota.** The `zai`, `glm`, `glm-cn`, and `zhipu-bigmodel-coding`
 presets read `GET /api/monitor/usage/quota/limit` and do not follow redirects. The probe
@@ -962,3 +1085,5 @@ An access-denied result does not by itself prove an expired login or an ineligib
 ## Large inline images on Chat providers
 
 Translated OpenAI-compatible Chat requests shrink inline images when their combined base64 data exceeds 3.5 MiB. Older images lose detail first. This is a best-effort image budget, so large text, schemas, or images that cannot be processed may still exceed an upstream request limit. Remote image URLs are not downloaded, and images that cannot be shrunk remain attached. Native Chat passthrough keeps its original image bytes.
+
+After budget normalization, Venice requests enlarge small inline images to a minimum edge of 64 pixels when their dimensions can be read and the image codec confirms that the source is at most 16 million pixels. If enlargement is skipped or fails, the request keeps the image from the budget step, which may already have re-encoded it. Venice may still reject an image below its minimum.

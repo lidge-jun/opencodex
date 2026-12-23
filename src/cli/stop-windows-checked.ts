@@ -35,7 +35,7 @@ import {
   windowsStopRemainingMs,
 } from "../service/windows-service-stop";
 import { WINDOWS_STOP_CAPS } from "../service/windows-stop-budget";
-import type { StopRunRecord } from "./stop-report";
+import { partBSettlementEvidence, type StopRunRecord } from "./stop-report";
 
 const EVIDENCE_SNAPSHOT_TIMEOUT_MS = 5_000;
 const SCHEDULE_PID_TIMEOUT_MS = 2_000;
@@ -105,9 +105,9 @@ export async function stopServiceForOcxStop(io: {
   begin(true);
   if (!windows()) return stopServiceIfInstalledDetailed();
   state.port = windowsServiceStopPort();
-  const report = await stopServiceIfInstalledReport({
-    admission: windowsStopAdmission({ orphanDiscovery: readPid() === null, inheritedReceipts: io.inheritedReceipts }),
-  }, state.platform);
+  const admission = windowsStopAdmission({ orphanDiscovery: readPid() === null, inheritedReceipts: io.inheritedReceipts });
+  admission.preUpdate = process.env.OCX_WINDOWS_UPDATE_STOP === "1";
+  const report = await stopServiceIfInstalledReport({ admission }, state.platform);
   state.result = report.windows;
   annotate(io.receiptNonce());
   return report.outcome;
@@ -173,20 +173,40 @@ export function windowsPartBOwnsPortWait(): boolean {
   return windows() && state.result?.outcome === "stopped";
 }
 
-/**
- * A Part A result other than stopped/absent holds the child stop (030 "Two parts"): no
- * POST, the shared teardown skipped, proxy unknown. Records the additive reason.
- */
-export function windowsPartAHolds(record: StopRunRecord): boolean {
+function failedWindowsPartA(): WindowsCheckedStopResult | null {
   const result = state.result;
-  if (!windows() || !result || result.outcome === "stopped" || result.outcome === "absent") return false;
+  return windows() && result && result.outcome !== "stopped" && result.outcome !== "absent" ? result : null;
+}
+
+export function windowsPartAFailureMessage(): string | undefined {
+  const result = failedWindowsPartA();
+  return result ? describeWindowsPartA(result) : undefined;
+}
+
+/** A refused Part A holds the child stop and records its diagnostic without repeating it. */
+export function windowsPartAHolds(record: StopRunRecord): boolean {
+  const result = failedWindowsPartA();
+  if (!result) return false;
+  record.settlementEvidence = { ownership: "unknown", manager: "unsettled", endpoint: "unknown" };
   const reason = windowsStopReason(result);
   if (reason) record.serviceStopReason = reason;
-  console.error("   " + describeWindowsPartA(result));
+  record.serviceStopMessage = describeWindowsPartA(result);
+  console.error("   " + record.serviceStopMessage);
   if (!state.snapshotless) return true;
   record.proxy = "unknown";
   console.error("   The proxy was left running and the shared teardown skipped: the service could relaunch it.");
   return true;
+}
+
+/**
+ * A held snapshotless Part A that changed nothing (#8960): no manager stop, no terminate, and,
+ * because the hold skips it, no POST. A receipt this run claimed before Part A (an update
+ * handover claims first) then describes a stop that never happened and owes no teardown.
+ */
+export function windowsPartAHeldUnchanged(): boolean {
+  const result = state.result;
+  return windows() && state.snapshotless && result !== null
+    && result.outcome !== "stopped" && result.outcome !== "absent" && !result.changed;
 }
 
 /** Orphan discovery after a checked Windows stop is capped at 3 s (030 "Time budget"). */
@@ -209,6 +229,7 @@ export async function stopWindowFailed(record: StopRunRecord): Promise<boolean> 
   }
   const result = await confirmWindowsServiceStop({ port: state.port ?? windowsServiceStopPort(), remainingMs: windowsStopRemainingMs() });
   record.portHeldByForeign = result.portHeldByForeign;
+  record.settlementEvidence = partBSettlementEvidence(result);
   if (result.outcome === "freed") return false;
   if (result.outcome === "port-held-by-foreign") {
     console.warn("⚠️  " + describeWindowsPartB(result));
@@ -284,6 +305,7 @@ export async function confirmGuardedFreed(record: StopRunRecord): Promise<boolea
     },
   });
   record.portHeldByForeign = result.portHeldByForeign;
+  record.settlementEvidence = partBSettlementEvidence(result);
   if (result.outcome === "freed") return true;
   if (result.outcome === "port-held-by-foreign") {
     console.warn("⚠️  " + describeWindowsPartB(result));

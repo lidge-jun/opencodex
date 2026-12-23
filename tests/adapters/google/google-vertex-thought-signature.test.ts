@@ -240,6 +240,27 @@ describe("Vertex Argon tool-result images", () => {
     expect(JSON.parse(followup.body).contents.at(-1).parts[0].functionResponse.parts).toEqual([inline()]);
   });
 
+  test("Neon continuation replays the signature, nests matched PNG/WebP images and separates duplicate images", async () => {
+    __resetAntigravityReplayCache();
+    const adapter = createGoogleAdapter(provider);
+    await adapter.buildRequest({ ...firstTurn(false), modelId: "gemini-4-neon" });
+    await adapter.parseResponse!(new Response(JSON.stringify(vertexResponseBody())));
+    const webp = { type: "image" as const, imageUrl: "data:image/webp;base64,UklGRg==" };
+    const messages = history([image(), webp]);
+    messages.push({ role: "toolResult", toolCallId: "call_shell_1", toolName: "shell_command",
+      content: [{ type: "text", text: "again" }, image("Yg==")], isError: false, timestamp: 0 });
+    const followup = await createGoogleAdapter(provider).buildRequest({ ...request(messages, false), modelId: "gemini-4-neon" });
+    const contents = JSON.parse(followup.body as string).contents;
+    expect(replayedFunctionCall(followup.body as string).thoughtSignature).toBe(SIGNATURE);
+    expect(contents.at(-2)).toEqual({ role: "user", parts: [{ functionResponse: {
+      id: "call_shell_1", name: "shell_command", response: { result: "[image][image]" },
+      parts: [inline(), { inline_data: { mime_type: "image/webp", data: "UklGRg==" } }],
+    } }] });
+    expect(contents.at(-1)).toEqual({ role: "user", parts: [
+      { text: "[tool_result without adjacent tool_use: shell_command (call_shell_1)]\nagain[image]" }, inline("Yg=="),
+    ] });
+  });
+
   test("Argon continuation replays the signature, nests the matched image and separates a duplicate image", async () => {
     __resetAntigravityReplayCache();
     const adapter = createGoogleAdapter(provider);
@@ -394,8 +415,8 @@ describe("Vertex Argon tool-result images", () => {
   });
 
   test.each([
-    ["vertex", "gemini-3.1-pro"],
-    ["vertex", "gemini-4-argon-preview"],
+    ["vertex", "gemini-2.5-pro"],
+    ["vertex", "claude-sonnet-4-6"],
     ["ai-studio", "gemini-4-argon"],
     ["cloud-code-assist", "gemini-4-argon"],
   ] as const)("other routes retain image siblings (%s, %s)", async (mode, model) => {
@@ -459,11 +480,48 @@ describe("Vertex Argon tool-result images", () => {
     ] });
   });
 
-  test.each(["vertex", "ai-studio", "cloud-code-assist"] as const)("text-only orphans retain their existing batch (%s)", async (mode) => {
+  test.each([
+    ["gemini-4-neon", "call_shell_1"],
+    ["gemini-4-neon", "unknown"],
+    ["gemini-4-argon", "call_shell_1"],
+    ["gemini-4-carbon", "call_shell_1"],
+    ["gemini-4-hydrogen", "call_shell_1"],
+    ["gemini-3.8-flash", "call_shell_1"],
+  ] as const)("separates text-only orphans after the complete response batch on Vertex Gemini 3+ (%s, %s)", async (model, id) => {
+    const messages = history("done");
+    messages.push({ role: "toolResult", toolCallId: id, toolName: "inspect", content: "orphan",
+      isError: false, timestamp: 0 });
+    const original = structuredClone(messages);
+    const body = await wire(messages, "vertex", model);
+    expect(body.contents.slice(2)).toEqual([
+      { role: "user", parts: [{ functionResponse: { id: "call_shell_1", name: "shell_command", response: { result: "done" } } }] },
+      { role: "user", parts: [{ text: `[tool_result without adjacent tool_use: inspect (${id})]\norphan` }] },
+    ]);
+    expect(messages).toEqual(original);
+  });
+
+  test("text-only orphans follow missing responses in a separate user turn on Vertex Gemini 3+", async () => {
+    const messages = continuation().context.messages;
+    messages[2] = { role: "toolResult", toolCallId: "unknown", toolName: "inspect", content: "orphan",
+      isError: false, timestamp: 0 };
+    const body = await wire(messages, "vertex", "gemini-4-neon");
+    expect(body.contents[2].parts).toEqual([{ functionResponse: {
+      id: "call_shell_1", name: "shell_command",
+      response: { result: "[missing tool_result for this tool_use in history]" },
+    } }]);
+    expect(body.contents[3]).toEqual({ role: "user", parts: [
+      { text: "[tool_result without adjacent tool_use: inspect (unknown)]\norphan" },
+    ] });
+  });
+
+  test.each([
+    ["vertex", "gemini-2.5-pro"], ["vertex", "claude-sonnet-4-6"],
+    ["ai-studio", "gemini-4-argon"], ["cloud-code-assist", "gemini-4-argon"],
+  ] as const)("other routes retain text-only orphan siblings (%s, %s)", async (mode, model) => {
     const messages = history("done");
     messages.push({ role: "toolResult", toolCallId: "unknown", toolName: "inspect", content: "orphan",
       isError: false, timestamp: 0 });
-    const body = await wire(messages, mode);
+    const body = await wire(messages, mode, model);
     expect(body.contents.at(-1).parts).toEqual([
       { functionResponse: { id: "call_shell_1", name: "shell_command", response: { result: "done" } } },
       { text: "[tool_result without adjacent tool_use: inspect (unknown)]\norphan" },
@@ -471,7 +529,7 @@ describe("Vertex Argon tool-result images", () => {
   });
 
   test.each([
-    ["vertex", "gemini-3.1-pro"], ["vertex", "gemini-4-argon-preview"],
+    ["vertex", "gemini-2.5-pro"], ["vertex", "claude-sonnet-4-6"],
     ["ai-studio", "gemini-4-argon"], ["cloud-code-assist", "gemini-4-argon"],
   ] as const)("other routes retain orphan image siblings (%s, %s)", async (mode, model) => {
     const messages = history("done");

@@ -15,13 +15,24 @@ export interface NativeResponseControl {
   configureToolAuthorization?: (active: boolean, names: ReadonlySet<string>, bareNames: ReadonlySet<string>, namelessCallTypes: ReadonlySet<string>, providerExecuted: ReadonlySet<ProviderExecutedCallType>) => void;
   readonly attached: boolean;
   readonly ended: boolean;
-  attach(send: (frame: Record<string, unknown>) => void, fail: (error: Error) => void): () => void;
+  attach(
+    send: (frame: Record<string, unknown>) => void,
+    fail: (error: Error) => void,
+    /** Validate the rebuilt steering continuation before reserving replay space. */
+    prepareContinuation?: (frame: Record<string, unknown>) => () => void,
+  ): () => void;
   observe(frame: Record<string, unknown>): boolean;
   steer(frame: Record<string, unknown>): void;
   inject?(frame: Record<string, unknown>): void;
   continue(frame: Record<string, unknown>): boolean;
   /** Apply operator-configured limits to the exact reconstructed upstream frame. */
   assertOutboundFrame?(text: string): void;
+  /**
+   * The upload ceiling the attached socket's handshake advertised (`x-codex-websocket-max-message-bytes`).
+   * A control that queues frames checks it before queuing, so a refusal reaches its caller as a known
+   * non-delivery instead of failing the channel when the queued frame is finally prepared.
+   */
+  setTransportMessageLimit?(bytes: number | undefined): void;
 }
 
 export const OPENAI_API_RESPONSES_URL = "https://api.openai.com/v1/responses";

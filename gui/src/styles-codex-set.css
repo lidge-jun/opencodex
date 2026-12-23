@@ -453,6 +453,8 @@
   color: var(--muted);
 }
 .codex-main-hard-lock-status.is-blocked { color: var(--amber); }
+.codex-main-hard-lock-banner { flex-direction: column; align-items: flex-start; justify-content: flex-start; align-self: stretch; text-align: start; gap: 6px; }
+.codex-main-hard-lock-window, .codex-main-hard-lock-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
 .codex-main-hard-lock-status .link-btn { min-height: 32px; display: inline-flex; align-items: center; }
 @media (max-width: 640px) {
   .codex-main-hard-lock-status .link-btn { min-height: 44px; }

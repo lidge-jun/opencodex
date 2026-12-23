@@ -1,3 +1,4 @@
+import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "../server/management/body";
 import { mutatePersistedConfig } from "../config";
 import { readConfigDiagnostics } from "../config/diagnostics";
 import { adoptPersistedTelemetry } from "../config/live-reconcile";
@@ -124,8 +125,9 @@ export async function handlePutTelemetryRoute(ctx: ManagementContext): Promise<R
   }
   let body: unknown;
   try {
-    body = await ctx.req.json();
-  } catch {
+    body = await readManagementJsonBody(ctx.req);
+  } catch (error) {
+    rethrowManagementBodyTooLarge(error);
     return jsonResponse({ error: "invalid JSON body", code: "invalid_json" }, 400, ctx.req, ctx.config);
   }
   const rawDecision = body && typeof body === "object" && !Array.isArray(body)

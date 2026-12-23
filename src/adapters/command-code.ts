@@ -11,10 +11,11 @@ import { readBoundedResponseBody } from "../lib/bounded-body";
 import { clearableDeadline } from "../lib/abort";
 import { debugDroppedFrame } from "../lib/debug";
 import { configuredReasoningEfforts, modelRecordValue } from "../reasoning-effort";
+import { COMMAND_CODE_GENERATE_PATH, commandCodeClientHeaders } from "../providers/command-code-client";
 import { commandCodeReasoningEfforts, refreshCommandCodeReasoningEfforts } from "../providers/command-code-efforts";
 import { identifyRoutedModel } from "./identity";
 import { buildNonOpenAIToolCatalogNudgeForTools } from "./tool-catalog-nudge";
-import { normalizeAnthropicInputSchema } from "./anthropic-input-schema";
+import { createAnthropicInputSchemaNormalizer } from "./anthropic-input-schema";
 import { parseDataUrl } from "./image";
 import { createAdapterPhysicalSend } from "./physical-send";
 import { SendBudgetExhaustedError } from "../lib/upstream-retry";
@@ -24,29 +25,20 @@ import {
   MODEL_NOT_IN_PLAN_CODE,
   MODEL_NOT_IN_PLAN_REFUSAL_MARKER,
 } from "../lib/errors";
-import { CommandCodeToolTextFilter, type CommandCodeDeclaredTools } from "./command-code-tool-text";
+import { CommandCodeToolTextFilter, type CommandCodeDeclaredTool, type CommandCodeDeclaredTools } from "./command-code-tool-text";
 import { EMPTY_COMMAND_CODE_PROJECT_CONTEXT, loadCommandCodeProjectContext } from "./command-code-project-context";
 
 /**
- * Text-call recovery matches markup against the schema the model was shown (`wireTools`), so a
+ * Text-call recovery matches markup against the schema the model was shown, so a
  * root-composed tool keeps the top-level `properties` its markup names. Definitions are dropped
  * because the restored-value validator accepts no `$ref`: a reference left in the normalized
  * schema still fails closed there. The original schema is validated too (`declaredSchema`),
  * because the wire view flattens root alternatives and would otherwise admit calls the tool
  * itself rejects.
  */
-function recoverySchema(tool: OcxTool): Record<string, unknown> {
-  const { $defs: _defs, definitions: _definitions, ...schema } = normalizeAnthropicInputSchema(tool.parameters);
+function recoverySchema(normalized: Record<string, unknown>): Record<string, unknown> {
+  const { $defs: _defs, definitions: _definitions, ...schema } = normalized;
   return schema;
-}
-
-function declaredTools(tools: OcxTool[]): CommandCodeDeclaredTools {
-  return new Map(tools.map(tool => [
-    namespacedToolName(tool.namespace, tool.name),
-    tool.freeform === true
-      ? { freeform: true, schema: tool.parameters }
-      : { freeform: false, schema: recoverySchema(tool), declaredSchema: tool.parameters },
-  ]));
 }
 
 // Retain the short ids emitted by the first local integration. New requests use the live catalog's
@@ -78,7 +70,7 @@ function mediaTypeFromUrl(url: string): string | undefined {
   return known[ext];
 }
 
-/** Wire image part: `{ type, image, mediaType? }` per the /alpha/generate ModelMessage schema. */
+/** Wire image part: `{ type, image, mediaType? }` per the /v1/generate ModelMessage schema. */
 function wireImagePart(imageUrl: string): Record<string, unknown> {
   const parsed = parseDataUrl(imageUrl);
   const mediaType = parsed?.mediaType ?? mediaTypeFromUrl(imageUrl);
@@ -86,7 +78,7 @@ function wireImagePart(imageUrl: string): Record<string, unknown> {
 }
 
 /**
- * The /alpha/generate wire pairs every assistant `tool-call` with a following `tool` message
+ * The /v1/generate wire pairs every assistant `tool-call` with a following `tool` message
  * whose `tool-result.toolCallId` matches it. Codex history is not guaranteed to carry that
  * pairing (interrupted turns, compacted threads, and multi-step tool rounds all can leave an
  * assistant call with no recorded result), and the upstream rejects an unpaired call with
@@ -107,7 +99,7 @@ function wireMessages(messages: OcxMessage[]): Array<Record<string, unknown>> {
   // adjacency of the assistant turn's tool results, so carriers are buffered and flushed
   // only after every declared call has its native or synthesized result.
   const pendingImageCarriers: Array<Record<string, unknown>> = [];
-  // The /alpha/generate wire requires every assistant tool-call to be closed by a matching
+  // The /v1/generate wire requires every assistant tool-call to be closed by a matching
   // `tool-result` immediately after the declaring assistant message. Close any declared call
   // that never received a result before a non-toolResult message moves the turn forward, so a
   // synthesized `tool` message never lands after a user message or a new assistant turn.
@@ -219,12 +211,18 @@ function toolChoiceInstruction(parsed: OcxParsedRequest): string | undefined {
   return undefined;
 }
 
-function wireTools(tools: OcxTool[]): Array<Record<string, unknown>> {
-  return tools.map(tool => ({
-    name: namespacedToolName(tool.namespace, tool.name),
-    description: tool.description,
-    input_schema: normalizeAnthropicInputSchema(tool.parameters),
-  }));
+function prepareTools(tools: OcxTool[]) {
+  const declared = new Map<string, CommandCodeDeclaredTool>();
+  const normalizeInputSchema = createAnthropicInputSchemaNormalizer();
+  const wire = tools.map(tool => {
+    const name = namespacedToolName(tool.namespace, tool.name);
+    const schema = normalizeInputSchema(tool.parameters);
+    declared.set(name, tool.freeform === true
+      ? { freeform: true, schema: tool.parameters }
+      : { freeform: false, schema: recoverySchema(schema), declaredSchema: tool.parameters });
+    return { name, description: tool.description, input_schema: schema };
+  });
+  return { wire, declared };
 }
 
 function currentWorkingDirectory(): string | undefined {
@@ -613,11 +611,69 @@ async function normalizeCommandCodePlanRefusal(
   }
 }
 
-/** Both Command Code refusal rewrites, in the order every send applies them. */
+const COMMAND_CODE_UPGRADE_REFUSAL_MARKER = "upgrade-required";
+// Strict SemVer core + standard release-channel prereleases only (no leading zeros,
+// no empty identifiers, and no arbitrary prose tags that could steer downstream
+// rate-limit/retry classifiers).
+const COMMAND_CODE_SEMVER_PATTERN = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:alpha|beta|rc|canary|dev|nightly|preview)(?:\.(?:0|[1-9]\d*))*)?$/i;
+const verifiedUpgradeRefusals = new WeakSet<Response>();
+
+function commandCodeUpgradeRefusalMessage(minVersion: string | undefined): string {
+  return minVersion
+    ? `Command Code refused this request because the configured CLI version header is below its minimum required version (${minVersion}). `
+      + `Update OpenCodex or set commandCodeVersion to ${minVersion} or later; retrying this request will not succeed.`
+    : "Command Code refused this request because the configured CLI version header is below its minimum required version. "
+      + "Update OpenCodex or set commandCodeVersion to a newer CLI version; retrying this request will not succeed.";
+}
+
+/**
+ * Command Code refuses an outdated `x-command-code-version` header with HTTP 403 and
+ * `{ success: false, error: { code: "upgrade_required", minVersion?: "..." } }` (#9687).
+ * Normalize it to a non-retryable 400 `invalid_request_error` with actionable OpenCodex
+ * guidance so Codex ends the turn instead of reconnecting through its retry budget on 403.
+ * Only a strictly validated semver `minVersion` is named; arbitrary upstream copy is dropped.
+ */
+async function normalizeCommandCodeUpgradeRefusal(
+  response: Response, signal?: AbortSignal,
+): Promise<Response> {
+  if (response.status !== 403) return response;
+  try {
+    const observed = await readBoundedResponseBody(response.clone(), {
+      signal,
+      maxBytes: 8 * 1024,
+      fatalUtf8: true,
+    });
+    if (!observed.displaySafe || observed.truncated) return response;
+    const payload = JSON.parse(observed.text);
+    if (payload?.success !== false || payload.error?.code !== "upgrade_required") return response;
+    const rawMin = typeof payload.error?.minVersion === "string" ? payload.error.minVersion.trim() : undefined;
+    const minVersion = rawMin && rawMin.length <= 32 && COMMAND_CODE_SEMVER_PATTERN.test(rawMin)
+      ? rawMin : undefined;
+    try { void response.body?.cancel().catch(() => {}); } catch { /* already closed */ }
+    const headers = new Headers({ "Content-Type": "application/json" });
+    headers.set("x-opencodex-upstream-status", "403");
+    headers.set("x-opencodex-refusal", COMMAND_CODE_UPGRADE_REFUSAL_MARKER);
+    const refusal = new Response(JSON.stringify({
+      error: {
+        type: "invalid_request_error",
+        message: commandCodeUpgradeRefusalMessage(minVersion),
+      },
+    }), { status: 400, statusText: "Bad Request", headers });
+    verifiedUpgradeRefusals.add(refusal);
+    return refusal;
+  } catch (error) {
+    if (signal?.aborted && error === signal.reason) throw error;
+    return response;
+  }
+}
+
+/** Command Code refusal rewrites, in the order every send applies them. */
 async function normalizeCommandCodeRefusal(
   response: Response, oauth: boolean, modelId: string | undefined, signal?: AbortSignal,
 ): Promise<Response> {
-  return normalizeCommandCodePlanRefusal(await normalizeCommandCodeCreditRefusal(response, oauth, signal), modelId, signal);
+  const afterCredit = await normalizeCommandCodeCreditRefusal(response, oauth, signal);
+  const afterPlan = await normalizeCommandCodePlanRefusal(afterCredit, modelId, signal);
+  return normalizeCommandCodeUpgradeRefusal(afterPlan, signal);
 }
 
 function requestModelId(request: AdapterRequest): string | undefined {
@@ -737,16 +793,19 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
       const projectContext = provider.projectContext === "on"
         ? await loadCommandCodeProjectContext(cwd)
         : EMPTY_COMMAND_CODE_PROJECT_CONTEXT;
+      const config = await commandCodeConfig(cwd);
+      const preparedTools = prepareTools(tools);
+      const sessionId = commandCodeSessionId(parsed);
       const body = {
-        config: await commandCodeConfig(cwd), ...projectContext,
-        permissionMode: "standard", mode: "agent",
+        config, ...projectContext,
+        permissionMode: "standard", threadId: sessionId, mode: "agent",
         params: {
           model: canonicalCommandCodeModelId(parsed.modelId),
           messages: wireMessages(parsed.context.messages),
-          tools: wireTools(tools),
+          tools: preparedTools.wire,
           system,
           max_tokens: parsed.options.maxOutputTokens ?? provider.defaultMaxOutputTokens ?? 64_000,
-          // The proprietary /alpha/generate endpoint is NDJSON-stream-only; the proxy converts
+          // The proprietary /v1/generate endpoint is NDJSON-stream-only; the proxy converts
           // the buffered/streamed events to the client's requested shape (parsed.stream).
           stream: true,
           ...(parsed.options.temperature !== undefined ? { temperature: parsed.options.temperature } : {}),
@@ -756,17 +815,14 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
       const headers: Record<string, string> = {
         Authorization: `Bearer ${provider.apiKey}`,
         "Content-Type": "application/json",
-        "User-Agent": "cli",
-        "x-command-code-version": provider.commandCodeVersion ?? "0.52.1",
-        "x-cli-environment": "production",
+        ...commandCodeClientHeaders(provider.commandCodeVersion),
         "x-taste-learning": "false",
-        "x-co-flag": "false",
-        "x-session-id": commandCodeSessionId(parsed),
+        "x-session-id": sessionId,
       };
       if (cwd) headers["x-project-slug"] = projectSlug(cwd);
-      lastDeclaredTools = declaredTools(tools);
+      lastDeclaredTools = preparedTools.declared;
       return {
-        url: `${provider.baseUrl.replace(/\/$/, "")}/alpha/generate`, method: "POST",
+        url: `${provider.baseUrl.replace(/\/$/, "")}${COMMAND_CODE_GENERATE_PATH}`, method: "POST",
         headers,
         body: JSON.stringify(body),
         ...(reasoningEffort ? { reasoningLog: { effectiveEffort: reasoningEffort, wireField: "reasoning_effort" as const, wireValue: reasoningEffort } } : {}),
@@ -778,8 +834,8 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
       const response = await normalizeCommandCodeRefusal(
         await send({ url: request.url, dispatch: physical => fetchCommandCode(request, ctx, physical) }), creditRefusalRotates, modelId, ctx?.abortSignal,
       );
-      // A plan refusal is final for this model: no effort downgrade can change the plan.
-      if (response.ok || isVerifiedModelNotInPlanResponse(response)) return response;
+      // Plan and CLI-version refusals are final: no effort downgrade can resolve them.
+      if (response.ok || isVerifiedModelNotInPlanResponse(response) || verifiedUpgradeRefusals.has(response)) return response;
       const currentEffort = (() => {
         try { return (JSON.parse(request.body) as { params?: { reasoning_effort?: unknown } }).params?.reasoning_effort; } catch { return undefined; }
       })();

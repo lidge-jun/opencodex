@@ -22,6 +22,7 @@ import {
 } from "../../adapters/cursor/discovery";
 import { cursorFastCapableBases } from "../../adapters/cursor/catalog";
 import { COMMAND_CODE_MODEL_REASONING_EFFORTS } from "../command-code-efforts";
+import { COMMAND_CODE_DECISION_MODEL_DISCOVERY_FILTER } from "../command-code-decision-models";
 import { isCanonicalOpenRouterTarget } from "../openrouter-routing";
 import type { ProviderRegistryEntry } from "./types";
 import { M365_COPILOT_BASE_URL } from "../m365-copilot-models";
@@ -35,6 +36,7 @@ import {
   ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
   ANTHROPIC_MODEL_MAX_OUTPUT_TOKENS,
   ANTHROPIC_MODEL_REASONING_EFFORTS,
+  GOOGLE_GEMINI_API_MODELS,
   ZAI_GLM_52_REASONING_EFFORTS,
   ZAI_GLM_53_REASONING_EFFORTS,
   OPENAI_GPT56_MODELS,
@@ -46,9 +48,12 @@ import {
   OPENAI_API_GPT56_REASONING_EFFORTS,
   META_MODEL_API_REASONING_EFFORTS,
   META_MODEL_API_REASONING_EFFORT_MAPS,
+  META_MODEL_API_DEFAULT_REASONING_EFFORTS,
   META_MUSE_CODE_REASONING_EFFORTS,
   META_MUSE_CODE_REASONING_EFFORT_MAP,
   META_MUSE_CONTEXT_WINDOW,
+  META_MUSE_EMBER_MAX_OUTPUT_TOKENS,
+  META_MUSE_EMBER_MODEL,
   META_MODEL_API_MODELS,
   OPENAI_DAYBREAK_MODELS,
   OPENAI_DAYBREAK_CONTEXT_WINDOWS,
@@ -84,7 +89,7 @@ import {
   KIMI_AUTO_TOOL_CHOICE_ONLY_MODELS,
   KIMI_CODING_MODEL_CONTEXT_WINDOWS,
   KIMI_CODING_MODEL_INPUT_MODALITIES,
-  NEURALWATT_REASONING_HISTORY_MODELS,
+  NEURALWATT_MODEL_HINTS,
   UMANS_MODELS,
   UMANS_REASONING_EFFORTS,
   UMANS_GLM_REASONING_EFFORTS,
@@ -114,6 +119,7 @@ const ANTHROPIC_FAST_WIRE = Object.freeze({
   foreignCallerTiers: "drop" as const,
   betas: Object.freeze([ANTHROPIC_FAST_MODE_BETA]),
 });
+// 261222: the Claude API has no fast mode for Opus 5.6 (fast-mode page), so it stays unlisted.
 const ANTHROPIC_FAST_MODELS: Readonly<Record<string, boolean>> = Object.freeze({
   // 261110: Fable 5.2 is the first Fable with Claude API fast mode (16 / 80, 2x); Fable 5 and 5.1
   // still reject `speed`. Source: platform.claude.com pricing and fast-mode pages.
@@ -130,10 +136,13 @@ const ANTHROPIC_FAST_MODELS: Readonly<Record<string, boolean>> = Object.freeze({
  * list it, and this unit has no evidence to change them. Gemini 4 Argon (GA 2026-10-13):
  * low/medium(default)/high; `minimal` and thinking_budget return HTTP 400 per
  * ai.google.dev/gemini-api/docs/models/gemini-4-argon. Gemini 4 Hydrogen: low/medium/high/xhigh,
- * default high, verified live on Vertex AI by the author of #8583 (2026-11-13).
+ * default high, verified live on Vertex AI by the author of #8583 (2026-11-13). Gemini 4 Neon
+ * (GA 2026-11-18): low/medium/high(default)/xhigh per Google Cloud Gemini thinking docs.
  */
 const GEMINI_MODEL_REASONING_EFFORTS: Readonly<Record<string, string[]>> = {
+  "gemini-4-neon": ["low", "medium", "high", "xhigh"],
   "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
+  "gemini-helium": ["minimal", "low", "medium", "high", "xhigh"],
   "gemini-4-carbon": ["low", "medium", "high"],
   "gemini-4-argon": ["low", "medium", "high"],
   "gemini-3.8-flash": ["low", "medium", "high"],
@@ -142,7 +151,16 @@ const GEMINI_MODEL_REASONING_EFFORTS: Readonly<Record<string, string[]>> = {
   "gemini-3.5-flash": ["minimal", "low", "medium", "high"],
   "gemini-3.1-pro-preview": ["low", "medium", "high"],
 };
-const GEMINI_MODEL_DEFAULT_REASONING_EFFORTS: Readonly<Record<string, string>> = { "gemini-4-hydrogen": "high" };
+const GEMINI_MODEL_DEFAULT_REASONING_EFFORTS: Readonly<Record<string, string>> = {
+  "gemini-4-neon": "high",
+  "gemini-4-hydrogen": "high",
+  "gemini-helium": "high",
+};
+// `requestToCodexEffort` collapses `minimal` to `low`, so Helium needs an explicit
+// identity mapping for `thinkingLevel: "minimal"` to reach the Google wire.
+const GEMINI_MODEL_REASONING_EFFORT_MAPS: Readonly<Record<string, Record<string, string>>> = {
+  "gemini-helium": { minimal: "minimal" },
+};
 
 const ANTHROPIC_FAST_TIER_DESCRIPTION =
   "Claude fast mode: faster output at 2x price; needs usage credits (subscription) or fast-mode access (API)";
@@ -227,7 +245,9 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     // default on `high`, the picker would send `high` explicitly, and the request builder's
     // no-effort fallback to `kimi-k3-max` would never be reached. Mirrors the other K3
     // routes (kimi, kimi-code, opencode-go).
-    modelDefaultReasoningEfforts: { "kimi-k3": "max" },
+    // Gemini 4 Hydrogen defaults to `high` (Cursor's docs, and the google/google-vertex rows);
+    // without this the medium fallback would win. Carbon's documented default is medium.
+    modelDefaultReasoningEfforts: { "kimi-k3": "max", "gemini-4-hydrogen": "high" },
     // Blind Cursor models (Auto routers, Composer, GLM-5.2, GLM-5.3) go through the vision sidecar;
     // multimodal hosts (Claude/Gemini/GPT/Kimi/Grok) take native SelectedImage. The catalog
     // still advertises image for noVision members so Codex can attach (sidecar option B).
@@ -286,7 +306,9 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     // only the old devin entry carried. Degraded-mode seed only either way —
     // `liveModels` discovers the account's real roster.
     // 261027 preemptive: GPT-6.1 Terra (same degraded seed policy as GPT-6.1 Sol).
-    models: ["swe-2", "swe-1-7", "gpt-5-6-sol", "gpt-6-astra", "gpt-6-2-sol", "gpt-6-2-astra", "gpt-6-1-sol", "gpt-6-1-terra", "gpt-6-sol", "gpt-6-luna", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5", "glm-5-3", "kimi-k3", "gemini-3-8-flash", "grok-4-6", "grok-4-7", "swe-1-7-lightning", "gpt-5-6-luna", "gpt-5-6-terra", "claude-opus-4-8", "glm-5-2", "kimi-k2-7", "grok-4-5"],
+    // 261222 preemptive: Claude Opus 5.6 and Sonnet 5.6 (Devin did not list them yet; mirror the 5.5 rows).
+    // 261125: SWE-2.1 leads the seed as Cognition's newest SWE model (uid from the live catalog).
+    models: ["swe-2-1", "swe-2", "swe-1-7", "gpt-5-6-sol", "gpt-6-astra", "gpt-6-3-astra", "gpt-6-2-sol", "gpt-6-2-astra", "gpt-6-1-sol", "gpt-6-1-terra", "gpt-6-sol", "gpt-6-luna", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5", "glm-5-3", "kimi-k3", "gemini-3-8-flash", "grok-4-6", "grok-4-7", "swe-1-7-lightning", "gpt-5-6-luna", "gpt-5-6-terra", "claude-opus-4-8", "glm-5-2", "kimi-k2-7", "grok-4-5"],
     liveModels: true,
     defaultModel: "swe-2",
     modelContextWindows: DEVIN_MODEL_CONTEXT_WINDOWS,
@@ -535,6 +557,9 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       url: "https://api.commandcode.ai/provider/v1/models",
       maxResponseBytes: 262_144,
       maxModels: 256,
+      // System One decision models (typesafe/jev*) are listed here but served only at
+      // /provider/v1/systemone (#8997).
+      filter: COMMAND_CODE_DECISION_MODEL_DISCOVERY_FILTER,
     },
     // These are capability facts from official Command Code model profiles, not seeded models.
     // Unknown/new live models deliberately do not advertise a reasoning picker.
@@ -590,7 +615,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     oauthId: "orcarouter-oauth",
     featured: true,
     allowBaseUrlOverride: true,
-    defaultModel: "openai/gpt-5.5",
+    defaultModel: "openai/gpt-6.2-sol",
     models: ORCAROUTER_MODELS,
     liveModels: true,
     modelDiscovery: ORCAROUTER_MODEL_DISCOVERY,
@@ -772,7 +797,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     supportsServiceTier: true,
     featured: true,
     dashboardUrl: "https://platform.openai.com/api-keys",
-    defaultModel: "gpt-5.5",
+    defaultModel: "gpt-6.2-sol",
     models: ["gpt-5.5", ...OPENAI_GPT56_MODELS, ...OPENAI_GPT56_PRO_MODELS, ...OPENAI_DAYBREAK_MODELS, "gpt-6-astra", ...OPENAI_GPT6_MODELS],
     liveModels: true,
     modelContextWindows: {
@@ -833,6 +858,8 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     modelInputModalities: Object.fromEntries(META_MODEL_API_MODELS.map(id => [id, ["text", "image"] as ["text", "image"]])),
     modelReasoningEfforts: META_MODEL_API_REASONING_EFFORTS,
     modelReasoningEffortMap: META_MODEL_API_REASONING_EFFORT_MAPS,
+    modelDefaultReasoningEfforts: META_MODEL_API_DEFAULT_REASONING_EFFORTS,
+    modelMaxOutputTokens: { [META_MUSE_EMBER_MODEL]: META_MUSE_EMBER_MAX_OUTPUT_TOKENS },
     // No defaultMaxOutputTokens: Meta publishes none. The only number in its docs
     // (131072) appears inside a third-party config sample, and the protocol pages call
     // the real limit "model-dependent".
@@ -875,6 +902,8 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     modelInputModalities: Object.fromEntries(META_MODEL_API_MODELS.map(id => [id, ["text", "image"] as ["text", "image"]])),
     modelReasoningEfforts: Object.fromEntries(META_MODEL_API_MODELS.map(id => [id, META_MUSE_CODE_REASONING_EFFORTS])),
     modelReasoningEffortMap: Object.fromEntries(META_MODEL_API_MODELS.map(id => [id, META_MUSE_CODE_REASONING_EFFORT_MAP])),
+    modelDefaultReasoningEfforts: META_MODEL_API_DEFAULT_REASONING_EFFORTS,
+    modelMaxOutputTokens: { [META_MUSE_EMBER_MODEL]: META_MUSE_EMBER_MAX_OUTPUT_TOKENS },
     note: "Signs in to Meta with a browser device code on any platform, then mints the Muse Code subscription key. That grant is reimplemented from the one the Muse Code CLI performs and has NOT been exercised against Meta from OpenCodex, so treat the first login as unverified. If the Muse Code CLI is already signed in on macOS, the existing key is imported instead of starting a new grant. A pasted key from https://dev.meta.ai still works as a fallback when a device login cannot complete, and faces the same format check and live validation. A device login authenticates as Meta own Muse Code client, which is a stronger claim than reusing a key the CLI already minted. Meta scopes that credential to the Muse Code CLI, so this is an UNSUPPORTED use: Meta does not authorize subscription coverage outside its own CLI, how these calls settle is not observable from the API, and you should treat every call as billable against your account. Meta may refuse another client outright with HTTP 403 and \"This API key is billed to a Muse Code subscription\"; OpenCodex reports that as a plan restriction on a valid credential, not a rejected or expired one, because no re-login can lift it. The key, imported or pasted, is copied into OpenCodex's auth store. For an account signed in with the device login, OpenCodex refreshes Meta's subscription windows on demand from the same key endpoint the login uses, at most once every five minutes. For an imported or pasted key there is no endpoint to query them on demand, so OpenCodex reads them from streaming responses and shows the last observed value with its age; refreshing one then requires another streaming turn, and translated (non-passthrough) turns report none. Rate limits apply per team, not per key. For a supported path use the meta-model provider with your own key (export it as META_MODEL_API_KEY); for direct Meta access that pay-as-you-go Meta API key is the supported key, and a Muse Code subscription key cannot replace it.",
   },
   {
@@ -933,6 +962,9 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       // Zen Go discovers only the gateway id, so carry DeepSeek's official 1M V4.1
       // window here or Codex falls back to its conservative 128k routed-model default.
       "deepseek-v4.1-flash": 1_048_576,
+      // OpenCode Go live /v1/models advertises deepseek-v4-pro with a 1,000,000-token context
+      // window (limit.context = 1000000, verified 2026-12-14, #9588).
+      "deepseek-v4-pro": 1_000_000,
       // The DeepSeek vision preview id is metadata-only here: the Go roster is
       // discovered live, so it applies the moment the gateway serves the id.
       [DEEPSEEK_VISION_PREVIEW_MODEL]: 1_048_576,
@@ -974,6 +1006,9 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       // stale-vision-classification-migration.ts; correcting the registry alone
       // would fix new installs and leave existing ones stripping images.
       "deepseek-v4.1-flash": ["text", "image"],
+      // OpenCode Go live /v1/models and models.dev declare deepseek-v4-pro text-only
+      // (modalities.input = ["text"], verified 2026-12-14, #9588).
+      "deepseek-v4-pro": ["text"],
       // Muse Spark Contributor is natively multimodal on Zen Go: it accepts input_image
       // parts over /responses (probed 2026-08-26). Without this declaration the catalog
       // advertises it text-only and the Codex app blocks image attachments client-side with
@@ -999,6 +1034,9 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       ...Object.fromEntries(OPENCODE_GO_THINKING_TOGGLE_MODELS.map(id => [id, THINKING_TOGGLE_EFFORTS])),
       ...Object.fromEntries(OPENCODE_GO_THINKING_BUDGET_MODELS.map(id => [id, THINKING_BUDGET_EFFORTS])),
       ...Object.fromEntries(DEEPSEEK_GATEWAY_THINKING_MODELS.map(id => [id, deepseekThinkingEffortsFor(id)])),
+      // OpenCode Go /v1/models (capabilities.reasoning.effort) and models.dev advertise
+      // high/max only for deepseek-v4-pro (verified 2026-12-14, #9588).
+      "deepseek-v4-pro": ["high", "max"],
     },
     modelDefaultReasoningEfforts: { "grok-4.6": "high", "grok-4.7": "high", "kimi-k3": "max" },
     // glm-5.2 uses identity labels now that `max` is a native Codex level (no alias map);
@@ -1015,6 +1053,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       "glm-5.1": true,
       "glm-5": true,
       ...Object.fromEntries(DEEPSEEK_GATEWAY_THINKING_MODELS.map(id => [id, true])),
+      "deepseek-v4-pro": true,
     },
     thinkingToggleModels: OPENCODE_GO_THINKING_TOGGLE_MODELS,
     /*
@@ -1035,6 +1074,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       // gateway 2026-09-19 (see the modelInputModalities note above). Its sibling
       // deepseek-v4-flash stays listed — that route rejects image_url upstream.
       "deepseek-v4-flash",
+      "deepseek-v4-pro",
       "mimo-v2-pro", "mimo-v2.5-pro",
       // V2.6 is multimodal first-party, but image forwarding on this gateway is unprobed:
       // the sidecar describes images until a route probe proves native input.
@@ -1047,7 +1087,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     noPenaltyModels: ["kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed"],
     autoToolChoiceOnlyModels: ["kimi-k2.7-code", "kimi-k2.7-code-highspeed"],
     // Issue #78: DeepSeek V4 thinking mode requires reasoning_content replay on tool-call turns.
-    preserveReasoningContentModels: ["glm-5.3", "glm-5.3-flash", "glm-5.2", "kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", ...DEEPSEEK_GATEWAY_THINKING_MODELS],
+    preserveReasoningContentModels: ["glm-5.3", "glm-5.3-flash", "glm-5.2", "kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", ...DEEPSEEK_GATEWAY_THINKING_MODELS, "deepseek-v4-pro"],
     /*
      * Issues #1338 / #1415: this gateway answers a `response_format` of type
      * `json_schema` with HTTP 400 `This response_format type is unavailable now`
@@ -1057,7 +1097,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
      * The reported rejection is type-specific, so this narrower list downgrades the
      * request to `json_object` instead of claiming the whole field is unavailable.
      */
-    noJsonSchemaModels: [...DEEPSEEK_GATEWAY_THINKING_MODELS],
+    noJsonSchemaModels: [...DEEPSEEK_GATEWAY_THINKING_MODELS, "deepseek-v4-pro"],
   },
   {
     id: "neuralwatt",
@@ -1067,49 +1107,11 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     authKind: "key",
     dashboardUrl: "https://portal.neuralwatt.com",
     defaultModel: "glm-5.3",
-    // 2026-07-10 live /v1/models: K2.5 rows were removed and GLM-5.2 short variants added.
-    // 260814: the glm-5.3 quartet is speculative; live discovery is authoritative and drops
-    // any id Neuralwatt has not published yet.
-    // Evidence: devlog/_plan/260710_provider_hardening/003_research_aggregators.md and https://api.neuralwatt.com/v1/models.
-    models: [
-      "glm-5.3", "glm-5.3-fast", "glm-5.3-short", "glm-5.3-short-fast",
-      "glm-5.3-flash",
-      "glm-5.2", "glm-5.2-fast", "glm-5.2-short", "glm-5.2-short-fast",
-      "kimi-k2.6", "kimi-k2.6-fast",
-      "kimi-k2.7-code",
-      "qwen3.5-397b", "qwen3.5-397b-fast", "qwen3.6-35b", "qwen3.6-35b-fast",
-    ],
-    // Neuralwatt's /v1/models metadata is authoritative; these static hints are the offline fallback.
-    modelReasoningEfforts: {
-      "glm-5.3": ZAI_GLM_53_REASONING_EFFORTS,
-      "glm-5.3-fast": [],
-      "glm-5.3-short": ZAI_GLM_53_REASONING_EFFORTS,
-      "glm-5.3-short-fast": [],
-      // No `-fast`/`-short` variants are asserted for the flash tier: those suffixes
-      // encode routing Neuralwatt documents per model, and this seed has no source for them.
-      "glm-5.3-flash": ZAI_GLM_53_REASONING_EFFORTS,
-      "glm-5.2": ZAI_GLM_52_REASONING_EFFORTS,
-      "glm-5.2-fast": [],
-      "glm-5.2-short": ZAI_GLM_52_REASONING_EFFORTS,
-      "glm-5.2-short-fast": [],
-      "kimi-k2.6": [],
-      "kimi-k2.6-fast": [],
-      "kimi-k2.7-code": [],
-      // Qwen3.x uses thinking_budget, NOT graded reasoning_effort; the adapter maps the five
-      // Codex picker levels onto budget fractions.
-      "qwen3.5-397b": THINKING_BUDGET_EFFORTS,
-      "qwen3.5-397b-fast": [],
-      "qwen3.6-35b": THINKING_BUDGET_EFFORTS,
-      "qwen3.6-35b-fast": [],
-    },
+    modelDiscovery: { path: "models", filter: { noneOf: [
+      { path: ["metadata", "capabilities", "task"], equalsAny: ["decision"] },
+    ] } },
+    ...NEURALWATT_MODEL_HINTS,
     thinkingBudgetModels: THINKING_BUDGET_MODELS,
-    noReasoningModels: ["glm-5.3-fast", "glm-5.3-short-fast", "glm-5.2-fast", "glm-5.2-short-fast", "kimi-k2.6-fast", "qwen3.5-397b-fast", "qwen3.6-35b-fast"],
-    noVisionModels: ["glm-5.3", "glm-5.3-fast", "glm-5.3-short", "glm-5.3-short-fast", "glm-5.2", "glm-5.2-fast", "glm-5.2-short", "glm-5.2-short-fast", "qwen3.5-397b", "qwen3.5-397b-fast"],
-    noTemperatureModels: ["kimi-k2.7-code"],
-    noTopPModels: ["kimi-k2.7-code"],
-    noPenaltyModels: ["kimi-k2.7-code"],
-    autoToolChoiceOnlyModels: ["kimi-k2.7-code"],
-    preserveReasoningContentModels: NEURALWATT_REASONING_HISTORY_MODELS,
   },
   {
     id: "openrouter",
@@ -1142,6 +1144,8 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       // Listed 2026-11-18 as OpenAI-backed routes like GPT-6.1 Sol.
       "openai/gpt-6.2-sol": true,
       "openai/gpt-6.2-astra": true,
+      // Listed 2026-12-11 with OpenAI Fast (openai/fast) endpoint on OpenRouter.
+      "openai/gpt-6.3-astra": true,
     },
     // Deliberately no OpenRouter route pin: it bills the endpoint actually used and reports the
     // actual service_tier. B0 confirmation therefore owns downgrade safety. Forcing `only` plus
@@ -1207,7 +1211,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     // Standard sponsor under SPONSORS.md (agreement signed 2026-09-07). Pins the row in the
     // picker and adds the chip; nothing about routing or defaults changes.
     sponsor: { tier: "standard", url: "https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme" },
-    defaultModel: "openai/gpt-5.5",
+    defaultModel: "openai/gpt-6.2-sol",
     models: ORCAROUTER_MODELS,
     liveModels: true,
     modelDiscovery: ORCAROUTER_MODEL_DISCOVERY,
@@ -1240,9 +1244,10 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     // streams, and GET /v1/models returns the per-API-key allowed catalog in the
     // OpenAI list shape, so live model discovery narrows to what the key can use.
     id: "bizrouter", label: "BizRouter", adapter: "openai-chat", baseUrl: "https://api.bizrouter.ai/v1",
-    authKind: "key", dashboardUrl: "https://bizrouter.ai/settings/keys",
-    defaultModel: "openai/gpt-5.6-sol",
-    models: ["openai/gpt-5.6-sol", "openai/gpt-6-sol", "openai/gpt-6-luna", "anthropic/claude-sonnet-5", "google/gemini-3.5-flash"],
+    authKind: "key", dashboardUrl: "https://bizrouter.ai/settings/keys", preserveCustomDestination: true,
+    defaultModel: "openai/gpt-6.2-sol",
+    modelWireDefaults: { "openai/gpt-6.2-sol": "openai-responses" },
+    models: ["openai/gpt-6.2-sol", "openai/gpt-5.6-sol", "openai/gpt-6-sol", "openai/gpt-6-luna", "anthropic/claude-sonnet-5", "google/gemini-3.5-flash"],
     note: "Korean enterprise LLM gateway. Per-key allowed models are discovered live from /v1/models. Full catalog: https://bizrouter.ai/models",
   },
   { id: "groq", label: "Groq", adapter: "openai-chat", baseUrl: "https://api.groq.com/openai/v1", authKind: "key", featured: true, dashboardUrl: "https://console.groq.com/keys" },
@@ -1250,11 +1255,15 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
   // devlog/_plan/260710_provider_hardening/001_research_frontier.md.
   {
     id: "google", label: "Google Gemini", adapter: "google", baseUrl: "https://generativelanguage.googleapis.com", authKind: "key", featured: true,
-    dashboardUrl: "https://aistudio.google.com/apikey", defaultModel: "gemini-3.5-flash", models: ["gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.7-flash"],
-    modelContextWindows: { "gemini-4-hydrogen": 1_048_576, "gemini-4-carbon": 1_048_576, "gemini-4-argon": 1_048_576, "gemini-3.8-flash": 1_048_576, "gemini-3.6-flash": 1_048_576, "gemini-3.5-flash": 1_000_000, "gemini-3.5-flash-lite": 1_048_576, "gemini-3.7-flash": 1_048_576 },
-    modelInputModalities: { "gemini-4-hydrogen": ["text", "image"], "gemini-4-carbon": ["text", "image"], "gemini-4-argon": ["text", "image"], "gemini-3.8-flash": ["text", "image"], "gemini-3.6-flash": ["text", "image"], "gemini-3.5-flash-lite": ["text", "image"], "gemini-3.7-flash": ["text", "image"] },
+    // 2026-12-15 (ai.google.dev deprecations): gemini-4-argon is no longer offered in AI Studio and
+    // existing projects route it to gemini-4-carbon, so it leaves the picker; its metadata row stays
+    // so saved requests keep resolving. Gemini 3.5/3.7 Flash follow the same compatibility posture.
+    dashboardUrl: "https://aistudio.google.com/apikey", defaultModel: "gemini-3.6-flash", models: GOOGLE_GEMINI_API_MODELS,
+    modelContextWindows: { "gemini-4-neon": 1_048_576, "gemini-4-hydrogen": 1_048_576, "gemini-helium": 1_048_576, "gemini-4-carbon": 1_048_576, "gemini-4-argon": 1_048_576, "gemini-3.8-flash": 1_048_576, "gemini-3.6-flash": 1_048_576, "gemini-3.5-flash": 1_000_000, "gemini-3.5-flash-lite": 1_048_576, "gemini-3.7-flash": 1_048_576 },
+    modelInputModalities: { "gemini-4-neon": ["text", "image"], "gemini-4-hydrogen": ["text", "image"], "gemini-helium": ["text", "image"], "gemini-4-carbon": ["text", "image"], "gemini-4-argon": ["text", "image"], "gemini-3.8-flash": ["text", "image"], "gemini-3.6-flash": ["text", "image"], "gemini-3.5-flash-lite": ["text", "image"], "gemini-3.7-flash": ["text", "image"] },
     modelReasoningEfforts: { ...GEMINI_MODEL_REASONING_EFFORTS },
     modelDefaultReasoningEfforts: { ...GEMINI_MODEL_DEFAULT_REASONING_EFFORTS },
+    modelReasoningEffortMap: { ...GEMINI_MODEL_REASONING_EFFORT_MAPS },
     jawcodeBundle: "google", extraMetadataAliases: ["gemini"],
   },
   // 2026-07-10: defaultModel is frozen pending Vertex-specific Tier-2 evidence; Gemini API
@@ -1262,10 +1271,11 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
   {
     id: "google-vertex", label: "Google Vertex AI", adapter: "google", baseUrl: "https://aiplatform.googleapis.com", authKind: "key", dashboardUrl: "https://console.cloud.google.com/vertex-ai", defaultModel: "gemini-3-pro", googleMode: "vertex", jawcodeBundle: "google", extraMetadataAliases: ["gemini-vertex"],
     modelDiscovery: { path: "/v1beta1/publishers/google/models", query: { pageSize: "300" } },
-    modelContextWindows: { "gemini-4-hydrogen": 1_048_576, "gemini-4-carbon": 1_048_576, "gemini-4-argon": 1_048_576, "gemini-3.8-flash": 1_048_576, "gemini-3.6-flash": 1_048_576, "gemini-3.5-flash": 1_048_576, "gemini-3.5-flash-lite": 1_048_576 },
-    modelInputModalities: { "gemini-4-hydrogen": ["text", "image"], "gemini-4-carbon": ["text", "image"], "gemini-4-argon": ["text", "image"], "gemini-3.8-flash": ["text", "image"], "gemini-3.6-flash": ["text", "image"], "gemini-3.5-flash": ["text", "image"], "gemini-3.5-flash-lite": ["text", "image"] },
+    modelContextWindows: { "gemini-4-neon": 1_048_576, "gemini-4-hydrogen": 1_048_576, "gemini-helium": 1_048_576, "gemini-4-carbon": 1_048_576, "gemini-4-argon": 1_048_576, "gemini-3.8-flash": 1_048_576, "gemini-3.6-flash": 1_048_576, "gemini-3.5-flash": 1_048_576, "gemini-3.5-flash-lite": 1_048_576 },
+    modelInputModalities: { "gemini-4-neon": ["text", "image"], "gemini-4-hydrogen": ["text", "image"], "gemini-helium": ["text", "image"], "gemini-4-carbon": ["text", "image"], "gemini-4-argon": ["text", "image"], "gemini-3.8-flash": ["text", "image"], "gemini-3.6-flash": ["text", "image"], "gemini-3.5-flash": ["text", "image"], "gemini-3.5-flash-lite": ["text", "image"] },
     modelReasoningEfforts: { ...GEMINI_MODEL_REASONING_EFFORTS },
     modelDefaultReasoningEfforts: { ...GEMINI_MODEL_DEFAULT_REASONING_EFFORTS },
+    modelReasoningEffortMap: { ...GEMINI_MODEL_REASONING_EFFORT_MAPS },
   },
   // Antigravity discovers models with a POST to the CCA `:fetchAvailableModels` RPC, which
   // `buildModelsRequest` already built by hand. Declaring it here changes no request URL — the
@@ -1279,6 +1289,10 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
   { id: "ollama", label: "Ollama (local)", adapter: "openai-chat", baseUrl: "http://localhost:11434/v1", authKind: "local", allowPrivateNetworkByDefault: true, allowBaseUrlOverride: true, featured: true, note: "Local — key usually blank" },
   { id: "vllm", label: "vLLM (local)", adapter: "openai-chat", baseUrl: "http://localhost:8000/v1", authKind: "local", allowPrivateNetworkByDefault: true, allowBaseUrlOverride: true, featured: true, note: "Local — key usually blank" },
   { id: "lm-studio", singleLeadingSystemMessage: true, label: "LM Studio (local)", adapter: "openai-chat", baseUrl: "http://localhost:1234/v1", authKind: "local", allowPrivateNetworkByDefault: true, allowBaseUrlOverride: true, featured: true, note: "Local — no key needed" },
+  // oMLX serves the Responses API natively on Apple Silicon. Its models never annotate
+  // commentary/final_answer, so the preset seeds phase inference for Codex Desktop progress rows.
+  { id: "omlx", messagePhaseInference: true, label: "oMLX (local)", adapter: "openai-responses", baseUrl: "http://localhost:8000/v1", authKind: "local", allowPrivateNetworkByDefault: true, allowBaseUrlOverride: true, featured: true, note: "Local Apple Silicon server — no key needed" },
+  { id: "rapid-mlx", label: "Rapid-MLX (local)", adapter: "openai-chat", baseUrl: "http://localhost:8000/v1", authKind: "local", allowPrivateNetworkByDefault: true, allowBaseUrlOverride: true, featured: true, note: "Local — no key needed" },
   {
     id: "deepseek",
     label: "DeepSeek",
@@ -1291,14 +1305,13 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     // back to the 128k strict-fields default (scripts/model-metadata.source.json,
     // verified 2026-08-08).
     jawcodeBundle: "deepseek",
-    // deepseek-chat/deepseek-reasoner were deprecated upstream on 2026-07-24 15:59 UTC;
-    // the current official identifier is deepseek-flash. They stay in
-    // the list only as compatibility aliases so existing saved configs and requests
-    // keep validating and routing (they previously mapped to v4-flash; devlog
-    // _fin/260710_provider_hardening/002_research_cn.md). The current offerings are
-    // V4.1-Flash and V4 Pro; Flash remains the default.
-    // Keep the legacy vision-preview alias; see DEEPSEEK_VISION_PREVIEW_MODEL.
-    models: ["deepseek-chat", "deepseek-reasoner", ...DEEPSEEK_NATIVE_THINKING_MODELS, DEEPSEEK_VISION_PREVIEW_MODEL],
+    // deepseek-chat/deepseek-reasoner were discontinued upstream on 2026-07-24, and the API
+    // reference's model enum is now deepseek-flash | deepseek-v4-pro (checked 2026-11-26:
+    // api-docs.deepseek.com/api/create-chat-completion), so they leave the seed. A saved config
+    // that still lists them keeps its list; their noVisionModels entries below stay for it.
+    // deepseek-v4-flash and the vision preview remain documented accepted names served by V4.1
+    // Flash (pricing page note 1); see DEEPSEEK_VISION_PREVIEW_MODEL. Flash remains the default.
+    models: [...DEEPSEEK_NATIVE_THINKING_MODELS, DEEPSEEK_VISION_PREVIEW_MODEL],
     // V4.1-Flash is the first-party default; `deepseek-v4-flash` now routes there
     // as a compatibility alias, so a new install should ask for the live id by name.
     defaultModel: "deepseek-flash",
@@ -1521,5 +1534,30 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       },
     },
     note: "Serverless Inference subscription API. Live discovery exposes only kimi-k2-instruct because Vultr documents it as the sole tool-calling model.",
+  },
+  {
+    // Atlara (Saara Inc., doing business as Atlara; https://atlara.ai/terms), checked 2026-12-16
+    // against https://cloud.atlara.ai/docs. GET /v1/models validates the key (401 without one) and
+    // types every row: `model_type` is chat, embedding, image or transcription, and `?type=chat`
+    // returns chat rows only. Rows carry `context_length`, `architecture.input_modalities` and
+    // `supported_parameters`. Env: ${ATLARA_API_KEY}.
+    id: "atlara", label: "Atlara", adapter: "openai-chat", baseUrl: "https://api.atlara.ai/v1",
+    authKind: "key", dashboardUrl: "https://cloud.atlara.ai",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "DeepSeek-V4.1-Flash",
+    modelDiscovery: {
+      path: "models",
+      query: { type: "chat" },
+      filter: {
+        // The query already narrows the list; the filter keeps the guarantee if it is ignored, and
+        // admits only rows that advertise tool calling, which Codex's agent loop needs.
+        allOf: [
+          { path: ["model_type"], equalsAny: ["chat"] },
+          { path: ["supported_parameters"], containsAny: ["tools"] },
+        ],
+      },
+    },
+    note: "Local-first, OpenAI-compatible API for open models: the Atlara desktop app runs open models on your own computer, and api.atlara.ai serves them in the cloud. Create an API key at cloud.atlara.ai. DeepSeek-V4.1-Flash is the default; live discovery lists Atlara's chat models that advertise tool calling. The preset sends every client through Chat Completions.",
   },
 ];

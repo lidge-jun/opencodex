@@ -5,11 +5,14 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::attach_plan::{Plan, Target};
 use crate::codex_home::{
     ClaimPolicy, CodexHomeError, CodexHomeGuard, OwnershipPhase, RestoreStepError,
 };
+use crate::codex_routing::{self, applied_digest};
 use crate::codex_settings::{
-    HomeCodexSettings, HomeCodexSettingsDocument, HomeIdentity, codex_settings_digest,
+    CodexRoutingDocument, HomeCodexSettings, HomeCodexSettingsDocument, HomeIdentity,
+    codex_routing_digest, codex_settings_digest, parse_codex_routing_document,
     parse_home_codex_settings_document,
 };
 use crate::daemon::{
@@ -17,7 +20,7 @@ use crate::daemon::{
     start_or_rollover_daemon, stop_owned_daemon,
 };
 use crate::journal::{
-    DetachError, apply_attach_or_sync, offline_detach_deferred, remove_optional_file,
+    DetachError, offline_detach_deferred, prepare_attach_or_sync, remove_optional_file,
     validate_existing_journal_paths,
 };
 use crate::parity::LinkChildParityReport;
@@ -61,7 +64,7 @@ fn default_listen_port() -> u16 {
         .unwrap_or(DEFAULT_LISTEN_PORT)
 }
 
-fn current_paths() -> ChildPaths {
+pub(crate) fn current_paths() -> ChildPaths {
     ChildPaths::new(resolve_opencodex_home(), resolve_codex_home())
 }
 
@@ -73,6 +76,7 @@ pub fn run_cli(args: &[String]) -> u8 {
         return 2;
     };
     match first {
+        "version" if args.get(1).map(String::as_str) == Some("--json") => cmd_version_json(),
         "--version" | "-V" | "version" => {
             println!("opencodex {OCX_PROTOCOL_COMPAT_VERSION}");
             0
@@ -113,11 +117,22 @@ pub fn run_cli(args: &[String]) -> u8 {
         "sync" => cmd_sync(&args[1..]),
         "detach" | "disconnect" => cmd_detach(&args[1..]),
         "status" => cmd_status(&args[1..]),
+        "replant" => crate::replant::cmd_replant(&args[1..]),
+        "install-plant" => crate::replant::cmd_install_plant(&args[1..]),
         other => {
             eprintln!("Unknown ocx-child subcommand: {other}");
             2
         }
     }
+}
+
+/// The protocol version plus this binary's build identity, as one JSON line.
+fn cmd_version_json() -> u8 {
+    let mut payload = serde_json::Map::new();
+    payload.insert("version".into(), OCX_PROTOCOL_COMPAT_VERSION.into());
+    payload.extend(crate::build_identity::RunningIdentity::capture().json_fields());
+    println!("{}", serde_json::Value::Object(payload));
+    0
 }
 
 fn cmd_port() -> u8 {
@@ -220,6 +235,38 @@ fn fetch_home_settings_doc(
     })
 }
 
+fn fetch_home_routing_doc(
+    tunnel_port: u16,
+    creds: &RelayCredentials,
+) -> Result<Option<CodexRoutingDocument>, SettingsFetchError> {
+    let (head, body, _) = fetch_home_authenticated(
+        tunnel_port,
+        creds,
+        "GET",
+        "/v1/link-management/codex-routing",
+        RelayAuthKind::Bearer,
+        None,
+        4096,
+    )
+    .map_err(|e| SettingsFetchError {
+        retryable: matches!(e, UpstreamError::HomeUnreachable(_)),
+        message: format!("codex-routing fetch failed: {e:?}"),
+    })?;
+    match head.status {
+        404 => Ok(None),
+        200 => parse_codex_routing_document(&body)
+            .map(Some)
+            .ok_or_else(|| SettingsFetchError {
+                retryable: false,
+                message: "Home codex-routing failed strict schema validation".into(),
+            }),
+        status => Err(SettingsFetchError {
+            retryable: status >= 500,
+            message: format!("Home codex-routing returned HTTP {status}"),
+        }),
+    }
+}
+
 pub struct AttachRollbackSnapshot {
     opencodex_home: String,
     codex_home: String,
@@ -228,6 +275,7 @@ pub struct AttachRollbackSnapshot {
     prior_state: Option<ChildStateV1>,
     prior_was_serving: bool,
     journal: Option<Vec<u8>>,
+    routing: Option<Vec<u8>>,
     config: Option<Vec<u8>>,
     catalog: Option<Vec<u8>>,
     catalog_backup: Option<Vec<u8>>,
@@ -295,7 +343,7 @@ impl Drop for AttachRollbackRecord {
     }
 }
 
-fn rollback_pending(paths: &ChildPaths) -> Result<bool, String> {
+pub(crate) fn rollback_pending(paths: &ChildPaths) -> Result<bool, String> {
     match fs::symlink_metadata(&paths.rollback_file) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -321,8 +369,17 @@ impl Drop for AttachRollbackSnapshot {
     }
 }
 
+// The v1 record is the commit point. Older binaries reject unknown keys,
+// so its optional routing backup must be durable first and removed last.
+fn clear_rollback(paths: &ChildPaths) -> Result<(), String> {
+    remove_optional_file(&paths.rollback_file)?;
+    remove_optional_file(&paths.rollback_routing_file)?;
+    remove_optional_file(&Plan::path(paths))
+}
+
 impl AttachRollbackSnapshot {
     fn read_optional(path: &std::path::Path) -> Result<Option<Vec<u8>>, String> {
+        reject_symlink(path)?;
         match fs::read(path) {
             Ok(b) => Ok(Some(b)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -359,6 +416,7 @@ impl AttachRollbackSnapshot {
             codex_home_identity,
             prior_state,
             prior_was_serving,
+            routing: Self::read_optional(&paths.routing_file)?,
             journal: Self::read_optional(&paths.journal_file)?,
             config: Self::read_optional(&paths.codex_config_path())?,
             catalog: Self::read_optional(&paths.codex_catalog_path())?,
@@ -435,17 +493,31 @@ impl AttachRollbackSnapshot {
             volatile_zero_bytes(&mut bytes);
             return Err("rollback snapshot exceeds size limit".to_owned());
         }
-        let result = write_private_atomic(&paths.rollback_file, &bytes);
+        let result = self.persist_records(paths, &bytes);
         volatile_zero_bytes(&mut bytes);
         result
     }
 
-    fn recover(guard: &CodexHomeGuard) -> Result<bool, String> {
-        let paths = guard.paths();
+    fn persist_records(&self, paths: &ChildPaths, bytes: &[u8]) -> Result<(), String> {
+        reject_symlink(&paths.rollback_routing_file)?;
+        match &self.routing {
+            Some(routing) => write_private_atomic(&paths.rollback_routing_file, routing)?,
+            None => remove_optional_file(&paths.rollback_routing_file)?,
+        }
+        let result = Plan::prepare(paths, self.routing.as_deref())
+            .and_then(|()| write_private_atomic(&paths.rollback_file, bytes));
+        if result.is_err() && !rollback_pending(paths)? {
+            remove_optional_file(&paths.rollback_routing_file)?;
+            remove_optional_file(&Plan::path(paths))?;
+        }
+        result
+    }
+
+    fn load(paths: &ChildPaths) -> Result<Option<Self>, String> {
         reject_symlink(&paths.rollback_file)?;
         let file = match fs::File::open(&paths.rollback_file) {
             Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("cannot open rollback snapshot: {e}")),
         };
         let mut bytes = Vec::new();
@@ -468,12 +540,13 @@ impl AttachRollbackSnapshot {
         {
             return Err("rollback snapshot belongs to a different home".to_owned());
         }
-        match read_child_state(&paths.state_file) {
-            StateReadOutcome::Valid(state) => stop_owned_daemon(&state)?,
-            StateReadOutcome::Absent => {}
-            StateReadOutcome::Invalid(_) => {
-                return Err("cannot recover rollback with invalid child state".to_owned());
-            }
+        let routing = Self::read_optional(&paths.rollback_routing_file)?;
+        if let Some(bytes) = &routing {
+            let prior = record
+                .prior_state
+                .as_ref()
+                .ok_or("routing rollback lacks prior state")?;
+            codex_routing::parse(bytes, &prior.link_id)?;
         }
         let snapshot = Self {
             opencodex_home: record.opencodex_home.clone(),
@@ -483,6 +556,7 @@ impl AttachRollbackSnapshot {
             prior_state: record.prior_state.take(),
             // A recovery requested by detach restores files without starting a daemon.
             prior_was_serving: false,
+            routing,
             journal: record.journal.take(),
             config: record.config.take(),
             catalog: record.catalog.take(),
@@ -492,68 +566,127 @@ impl AttachRollbackSnapshot {
             state_bytes: record.state_bytes.take(),
         };
         let _ = record.prior_was_serving;
-        snapshot.restore(guard)?;
-        Ok(true)
+        snapshot.verify_targets(paths)?;
+        Ok(Some(snapshot))
     }
 
-    /// Restore one file. An ordinary failure is collected in `errors` so the remaining files
-    /// are still attempted; a changed home stops restoration at once (`Err`).
-    fn restore_path(
-        guard: &CodexHomeGuard,
-        path: &std::path::Path,
-        bytes: Option<&[u8]>,
-        private: bool,
-        errors: &mut Vec<String>,
+    fn targets(&self, paths: &ChildPaths) -> [(Target, PathBuf, Option<&[u8]>); 8] {
+        [
+            (
+                Target::Config,
+                paths.codex_config_path(),
+                self.config.as_deref(),
+            ),
+            (
+                Target::Catalog,
+                paths.codex_catalog_path(),
+                self.catalog.as_deref(),
+            ),
+            (
+                Target::Cache,
+                paths.codex_models_cache_path(),
+                self.models_cache.as_deref(),
+            ),
+            (
+                Target::Backup,
+                paths.catalog_backup_file.clone(),
+                self.catalog_backup.as_deref(),
+            ),
+            (
+                Target::Key,
+                paths.key_file.clone(),
+                self.key.as_ref().map(SecretBytes::as_slice),
+            ),
+            (
+                Target::State,
+                paths.state_file.clone(),
+                self.state_bytes.as_deref(),
+            ),
+            (
+                Target::Routing,
+                paths.routing_file.clone(),
+                self.routing.as_deref(),
+            ),
+            (
+                Target::Journal,
+                paths.journal_file.clone(),
+                self.journal.as_deref(),
+            ),
+        ]
+    }
+
+    fn verify_target(
+        plan: Option<&Plan>,
+        target: Target,
+        path: &Path,
+        captured: Option<&[u8]>,
     ) -> Result<(), String> {
-        let result = guard.restore_step(|| match bytes {
-            Some(b) if private => write_private_atomic(path, b),
-            Some(b) => write_regular_atomic(path, b),
-            None => remove_optional_file(path),
-        });
-        match result {
-            Ok(()) => Ok(()),
-            Err(RestoreStepError::Failed(e)) => {
-                errors.push(format!("restore {}: {e}", path.display()));
-                Ok(())
-            }
-            Err(RestoreStepError::HomeChanged(e)) => Err(format!("attach rollback stopped: {e}")),
+        let current = Self::read_optional(path)?.map(SecretBytes::new);
+        let bytes = current.as_ref().map(SecretBytes::as_slice);
+        if bytes != captured && !plan.is_some_and(|plan| plan.permits(target, bytes)) {
+            return Err(format!(
+                "attach rollback conflict: {} changed",
+                path.display()
+            ));
         }
+        Ok(())
+    }
+
+    fn verify_targets(&self, paths: &ChildPaths) -> Result<Option<Plan>, String> {
+        let plan = Plan::load(paths)?;
+        if let Some(plan) = &plan {
+            plan.check_companion(self.routing.as_deref())?;
+        }
+        // Check the entire set before changing even the first file. Already
+        // restored files match the capture, so interrupted recovery can retry.
+        // Older snapshots without a plan can only prove their captured bytes.
+        for (target, path, captured) in self.targets(paths) {
+            Self::verify_target(plan.as_ref(), target, &path, captured)?;
+        }
+        Ok(plan)
+    }
+
+    fn recover(&self, guard: &CodexHomeGuard) -> Result<(), String> {
+        let paths = guard.paths();
+        match read_child_state(&paths.state_file) {
+            StateReadOutcome::Valid(state) => stop_owned_daemon(&state)?,
+            StateReadOutcome::Absent => {}
+            StateReadOutcome::Invalid(_) => {
+                return Err("cannot recover rollback with invalid child state".to_owned());
+            }
+        }
+        self.restore(guard)
     }
 
     pub fn restore(&self, guard: &CodexHomeGuard) -> Result<(), String> {
         let paths = guard.paths();
         self.validate_homes(paths)?;
+        let plan = self
+            .verify_targets(paths)
+            .map_err(|e| format!("attach rollback incomplete: {e}"))?;
         let mut errors = Vec::new();
-        for (path, bytes) in [
-            (paths.codex_config_path(), self.config.as_deref()),
-            (paths.codex_catalog_path(), self.catalog.as_deref()),
-            (
-                paths.codex_models_cache_path(),
-                self.models_cache.as_deref(),
-            ),
-        ] {
-            Self::restore_path(guard, &path, bytes, false, &mut errors)?;
-        }
-        if errors.is_empty() {
-            for (path, bytes) in [
-                (&paths.catalog_backup_file, self.catalog_backup.as_deref()),
-                (
-                    &paths.key_file,
-                    self.key.as_ref().map(SecretBytes::as_slice),
-                ),
-                (&paths.state_file, self.state_bytes.as_deref()),
-            ] {
-                Self::restore_path(guard, path, bytes, true, &mut errors)?;
+        for (target, path, bytes) in self.targets(paths) {
+            // Keep the private recovery material until the Codex files are
+            // restored, and the journal until all other writes succeed.
+            if matches!(target, Target::Backup | Target::Journal) && !errors.is_empty() {
+                break;
             }
-        }
-        if errors.is_empty() {
-            Self::restore_path(
-                guard,
-                &paths.journal_file,
-                self.journal.as_deref(),
-                true,
-                &mut errors,
-            )?;
+            let private = !matches!(target, Target::Config | Target::Catalog | Target::Cache);
+            let result = guard
+                .restore_step(|| {
+                    // An editor is not serialized by the lifecycle lock. Recheck
+                    // immediately before the write, including after daemon stop.
+                    Self::verify_target(plan.as_ref(), target, &path, bytes)?;
+                    Ok(match bytes {
+                        Some(b) if private => write_private_atomic(&path, b),
+                        Some(b) => write_regular_atomic(&path, b),
+                        None => remove_optional_file(&path),
+                    })
+                })
+                .map_err(|e| format!("attach rollback stopped: {}", e.into_message()))?;
+            if let Err(e) = result {
+                errors.push(format!("restore {}: {e}", path.display()));
+            }
         }
         let mut restarted = None;
         if let Some(mut prev) = self.prior_state.clone()
@@ -585,7 +718,7 @@ impl AttachRollbackSnapshot {
             // restarted prior relay is committed, so that relay never serves while recovery
             // could still restore files underneath it. Dropping an uncommitted relay stops it.
             guard
-                .restore_step(|| remove_optional_file(&paths.rollback_file))
+                .restore_step(|| clear_rollback(paths))
                 .map_err(RestoreStepError::into_message)?;
             if let Some(pending) = restarted {
                 pending.commit().map_err(|e| {
@@ -823,6 +956,26 @@ fn attach_locked(guard: &mut CodexHomeGuard, request: AttachRequest) -> Result<(
         }
     };
 
+    let prepared = match fetch_home_routing_doc(tunnel_port, &creds)
+        .map_err(|e| e.message)
+        .and_then(|routing| {
+            prepare_attach_or_sync(
+                guard,
+                &link_id,
+                &api_key_id,
+                listen_port,
+                &catalog_bytes,
+                &settings_doc.settings,
+                routing,
+            )
+        }) {
+        Ok(prepared) => prepared,
+        Err(e) => {
+            eprintln!("{e}");
+            return Err(refuse(1));
+        }
+    };
+    crate::test_hooks::barrier("attach-before-capture");
     let rollback = match AttachRollbackSnapshot::capture(guard, prior_state.clone()) {
         Ok(r) => r,
         Err(e) => {
@@ -836,14 +989,34 @@ fn attach_locked(guard: &mut CodexHomeGuard, request: AttachRequest) -> Result<(
         }
     };
 
-    let journal = match apply_attach_or_sync(
-        guard,
-        &link_id,
-        &api_key_id,
-        listen_port,
-        &catalog_bytes,
-        &settings_doc.settings,
+    crate::test_hooks::barrier("attach-before-publish");
+    if let Err(e) = guard.verify_homes() {
+        eprintln!("attach refused before publication: {e}");
+        return Err(AttachFailure {
+            code: 1,
+            left_no_changes: false,
+        });
+    }
+    if let Err(e) = prepared.verify_attach_inputs(
+        &paths,
+        rollback.config.as_deref(),
+        rollback.catalog.as_deref(),
+        rollback.models_cache.as_deref(),
+        rollback.routing.as_deref(),
     ) {
+        // Publication has not started. Restoring here would overwrite the
+        // user's edit with the older capture.
+        eprintln!("{e}");
+        if let Err(e) = clear_rollback(&paths) {
+            eprintln!("attach failed to clear rollback snapshot: {e}");
+            return Err(AttachFailure {
+                code: 1,
+                left_no_changes: false,
+            });
+        }
+        return Err(refuse(1));
+    }
+    let (journal, routing) = match prepared.publish(guard, None) {
         Ok(j) => j,
         Err(e) => {
             let restored = rollback.restore_and_report(guard);
@@ -855,7 +1028,9 @@ fn attach_locked(guard: &mut CodexHomeGuard, request: AttachRequest) -> Result<(
         }
     };
 
-    if let Err(e) = write_link_key(&paths.key_file, raw_key_str) {
+    if let Err(e) = Plan::record(&paths, [(Target::Key, Some(raw_key_str.as_bytes()))])
+        .and_then(|()| write_link_key(&paths.key_file, raw_key_str))
+    {
         let restored = rollback.restore_and_report(guard);
         eprintln!("{e}");
         return Err(AttachFailure {
@@ -918,7 +1093,7 @@ fn attach_locked(guard: &mut CodexHomeGuard, request: AttachRequest) -> Result<(
         }),
     };
     crate::test_hooks::barrier("attach-before-state-write");
-    if let Err(e) = write_child_state(&paths.state_file, &state) {
+    if let Err(e) = crate::state::write_lifecycle_state(&paths, &state) {
         let restored = rollback.restore_and_report(guard);
         eprintln!("{e}");
         return Err(AttachFailure {
@@ -944,7 +1119,10 @@ fn attach_locked(guard: &mut CodexHomeGuard, request: AttachRequest) -> Result<(
         None
     };
 
-    if let Err(e) = guard.set_phase(OwnershipPhase::Attached) {
+    if let Err(e) = guard
+        .set_phase(OwnershipPhase::Attached)
+        .and_then(|()| routing.commit(&paths))
+    {
         // Stop the uncommitted daemon before restoring files it could otherwise serve.
         drop(pending);
         let restored = rollback.restore_and_report(guard);
@@ -954,7 +1132,7 @@ fn attach_locked(guard: &mut CodexHomeGuard, request: AttachRequest) -> Result<(
             left_no_changes: restored,
         });
     }
-    if let Err(e) = remove_optional_file(&paths.rollback_file) {
+    if let Err(e) = clear_rollback(&paths) {
         drop(pending);
         eprintln!("attach failed to clear rollback snapshot: {e}");
         return Err(AttachFailure {
@@ -970,6 +1148,7 @@ fn attach_locked(guard: &mut CodexHomeGuard, request: AttachRequest) -> Result<(
                 state.parity_sequence += 1;
                 let _ = write_child_state(&paths.state_file, &state);
                 let report = LinkChildParityReport {
+                    applied_codex_routing_digest: applied_digest(&paths, &link_id),
                     link_id,
                     last_apply_at: Some(now_ms),
                     runtime_started_at: started_ms,
@@ -1147,42 +1326,84 @@ fn cmd_restart() -> u8 {
             return 1;
         }
     };
-    if !matches!(rollback_pending(&paths), Ok(false)) {
-        eprintln!("restart refused: incomplete attach requires detach recovery");
-        return 1;
-    }
-    let codex_guard = match CodexHomeGuard::acquire(&paths, true, false, ClaimPolicy::Continue) {
-        Ok(guard) => guard,
-        Err(e) => {
-            eprintln!("restart refused: {}", e.message());
-            return 1;
+    match restart_locked(&paths, None) {
+        Ok((pid, port)) => {
+            println!("ocx-child client relay active (PID {pid}, port {port}).");
+            0
         }
-    };
+        Err(e) => {
+            eprintln!("{}", e.message);
+            1
+        }
+    }
+}
+
+pub(crate) struct RestartError {
+    pub message: String,
+    pub spawned_pid: Option<u32>,
+}
+
+impl From<String> for RestartError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            spawned_pid: None,
+        }
+    }
+}
+
+/// Restart the relay with the current executable, or start it from the managed plant for replant.
+/// The caller holds the lifecycle lock. Replant already stopped the old relay under its activity
+/// policy. Returns the new PID and port.
+pub(crate) fn restart_locked(
+    paths: &ChildPaths,
+    exe: Option<&Path>,
+) -> Result<(u32, u16), RestartError> {
+    if !matches!(rollback_pending(paths), Ok(false)) {
+        return Err(
+            "restart refused: incomplete attach requires detach recovery"
+                .to_owned()
+                .into(),
+        );
+    }
+    let codex_guard = CodexHomeGuard::acquire(paths, true, false, ClaimPolicy::Continue)
+        .map_err(|e| format!("restart refused: {}", e.message()))?;
     let paths = codex_guard.paths().clone();
     let mut state = match read_child_state(&paths.state_file) {
         StateReadOutcome::Valid(st) if st.pending_operation.is_none() => *st,
         StateReadOutcome::Absent => {
-            eprintln!("restart refused: ocx-child is detached (no active link)");
-            return 1;
+            return Err("restart refused: ocx-child is detached (no active link)"
+                .to_owned()
+                .into());
         }
         _ => {
-            eprintln!("restart refused: child state is invalid or pending teardown");
-            return 1;
+            return Err(
+                "restart refused: child state is invalid or pending teardown"
+                    .to_owned()
+                    .into(),
+            );
         }
     };
     if !matches!(validate_existing_journal_paths(&paths), Ok(true)) {
-        eprintln!("restart refused: child recovery journal is missing or belongs to another home");
-        return 1;
+        return Err(
+            "restart refused: child recovery journal is missing or belongs to another home"
+                .to_owned()
+                .into(),
+        );
     }
     let floor_ms = state.applied_settings.as_ref().map(|a| a.applied_at_ms);
-    let (pid, started_ms) = match start_or_rollover_daemon(&paths, &mut state, floor_ms)
-        .and_then(|pending| pending.commit())
-    {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("{e}");
-            return 1;
+    let (pid, started_ms) = match exe {
+        Some(exe) => {
+            let pending =
+                crate::daemon::start_daemon_from(&paths, &mut state, floor_ms, Some(exe))?;
+            let spawned_pid = pending.pid();
+            pending.commit_replant().map_err(|message| RestartError {
+                message,
+                spawned_pid: Some(spawned_pid),
+            })?
         }
+        None => crate::daemon::start_or_rollover_daemon(&paths, &mut state, floor_ms)
+            .and_then(|pending| pending.commit())?,
     };
     if let Ok(raw_token) = read_verified_link_key(&paths.key_file, &state.token_fingerprint) {
         let creds = RelayCredentials {
@@ -1198,6 +1419,7 @@ fn cmd_restart() -> u8 {
             None => (None, None),
         };
         let report = LinkChildParityReport {
+            applied_codex_routing_digest: applied_digest(&paths, &state.link_id),
             link_id: state.link_id.clone(),
             last_apply_at,
             runtime_started_at: started_ms,
@@ -1206,11 +1428,7 @@ fn cmd_restart() -> u8 {
         };
         let _ = post_child_parity_report(state.tunnel_port, &creds, &report);
     }
-    println!(
-        "ocx-child client relay active (PID {pid}, port {}).",
-        state.listen_port
-    );
-    0
+    Ok((pid, state.listen_port))
 }
 
 fn emit_expectation_mismatch(phase: &str, reason: &str) -> u8 {
@@ -1464,14 +1682,33 @@ fn cmd_sync(args: &[String]) -> u8 {
         }
     };
 
-    let journal = match apply_attach_or_sync(
+    let routing_doc = match fetch_home_routing_doc(state.tunnel_port, &creds) {
+        Ok(doc) if !stale => doc,
+        Err(e) if !stale || !e.retryable => {
+            eprintln!("Connected sync failed without local fallback: {e}");
+            return 1;
+        }
+        _ => match codex_routing::stale_document(&paths, &state.link_id) {
+            Ok(doc) => doc,
+            Err(msg) => {
+                eprintln!("Connected sync failed: {msg}");
+                return 1;
+            }
+        },
+    };
+    let routing_changed =
+        applied_digest(&paths, &state.link_id) != routing_doc.as_ref().map(codex_routing_digest);
+    let (journal, routing) = match prepare_attach_or_sync(
         &codex_guard,
         &state.link_id,
         &state.api_key_id,
         state.listen_port,
         &catalog_bytes,
         &settings_doc.settings,
-    ) {
+        routing_doc,
+    )
+    .and_then(|prepared| prepared.publish(&codex_guard, crate::test_hooks::sync_fault()))
+    {
         Ok(j) => j,
         Err(e) => {
             eprintln!("Connected sync failed without local fallback: {e}");
@@ -1480,11 +1717,11 @@ fn cmd_sync(args: &[String]) -> u8 {
     };
 
     let new_digest = codex_settings_digest(&settings_doc.settings);
-    let (applied_at_iso, applied_at_ms) = match &state.applied_settings {
+    let (applied_at_iso, applied_at_ms, settings_changed) = match &state.applied_settings {
         Some(prev) if prev.link_id == state.link_id && prev.digest == new_digest => {
-            (prev.applied_at.clone(), prev.applied_at_ms)
+            (prev.applied_at.clone(), prev.applied_at_ms, false)
         }
-        _ => (now_iso.clone(), now_ms),
+        _ => (now_iso.clone(), now_ms, true),
     };
     state.catalog_fingerprint = journal.latest_catalog_sha256;
     state.catalog_synced_at = now_iso.clone();
@@ -1501,6 +1738,10 @@ fn cmd_sync(args: &[String]) -> u8 {
         return 1;
     }
 
+    if let Err(e) = routing.commit(&paths) {
+        eprintln!("Failed committing routing: {e}");
+        return 1;
+    }
     // OCX-6 freshness: ensure live ocx-child serve started >= applied_at_ms and POST child-parity
     let live = probe_local_healthz(state.listen_port, Duration::from_millis(500));
     let needs_rollover = match (&live, state.daemon_pid, state.daemon_started_at_ms) {
@@ -1511,7 +1752,7 @@ fn cmd_sync(args: &[String]) -> u8 {
         }
         _ => true,
     };
-    let runtime_started_ms = if needs_rollover {
+    let runtime_started_ms = if needs_rollover && (settings_changed || !routing_changed) {
         match start_or_rollover_daemon(&paths, &mut state, Some(applied_at_ms))
             .and_then(|pending| pending.commit())
         {
@@ -1525,10 +1766,11 @@ fn cmd_sync(args: &[String]) -> u8 {
         state.daemon_started_at_ms.unwrap_or(now_ms)
     };
 
-    if !stale {
+    if !stale && state.daemon_started_at_ms.is_some() {
         state.parity_sequence += 1;
         let _ = write_child_state(&paths.state_file, &state);
         let report = LinkChildParityReport {
+            applied_codex_routing_digest: applied_digest(&paths, &state.link_id),
             link_id: state.link_id.clone(),
             last_apply_at: Some(applied_at_ms),
             runtime_started_at: runtime_started_ms,
@@ -1666,6 +1908,19 @@ pub fn detach_with_exe(args: &[String], current_exe_override: Option<&Path>) -> 
         crate::test_hooks::barrier("expect-link-checked");
     }
     let paths = codex_guard.paths().clone();
+    let rollback = match AttachRollbackSnapshot::load(&paths) {
+        Ok(snapshot) => snapshot,
+        Err(e) => {
+            eprintln!("detach conflict: {e}");
+            return 4;
+        }
+    };
+    if rollback.is_none()
+        && let Err(e) = crate::journal::preflight_detach(&paths)
+    {
+        eprintln!("detach conflict: {e}");
+        return 4;
+    }
     if let Err(e) = codex_guard.set_phase(OwnershipPhase::Detaching) {
         eprintln!("detach failed recording Codex home ownership phase: {e}");
         return 1;
@@ -1678,7 +1933,9 @@ pub fn detach_with_exe(args: &[String], current_exe_override: Option<&Path>) -> 
             return 1;
         }
     };
-    if let Err(e) = AttachRollbackSnapshot::recover(&codex_guard) {
+    if let Some(snapshot) = rollback
+        && let Err(e) = snapshot.recover(&codex_guard)
+    {
         eprintln!("detach recovery failed: {e}");
         return 1;
     }
@@ -1735,6 +1992,9 @@ pub fn detach_with_exe(args: &[String], current_exe_override: Option<&Path>) -> 
         }
     };
     for path in [
+        &paths.rollback_routing_file,
+        &Plan::path(&paths),
+        &paths.routing_file,
         &paths.key_file,
         &paths.state_file,
         &paths.catalog_backup_file,
@@ -1821,6 +2081,7 @@ fn first_child_record(paths: &ChildPaths) -> Option<(&'static str, PathBuf)> {
         ("child-state", &paths.state_file),
         ("attach-rollback", &paths.rollback_file),
         ("codex-journal", &paths.journal_file),
+        ("codex-routing", &paths.routing_file),
         ("link-key", &paths.key_file),
         ("catalog-backup", &paths.catalog_backup_file),
     ]
@@ -1834,40 +2095,15 @@ fn first_child_record(paths: &ChildPaths) -> Option<(&'static str, PathBuf)> {
 /// snapshot is parsed and checked exactly as `AttachRollbackSnapshot::recover` will, so a
 /// record recovery would refuse is refused here, before anything changes.
 fn rollback_prior_link(paths: &ChildPaths) -> Result<Option<Option<String>>, String> {
-    reject_symlink(&paths.rollback_file)?;
-    let mut bytes = match fs::File::open(&paths.rollback_file) {
-        Ok(file) => {
-            let mut bytes = Vec::new();
-            file.take(MAX_ROLLBACK_BYTES + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|e| format!("cannot read rollback snapshot: {e}"))?;
-            bytes
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("cannot open rollback snapshot: {e}")),
+    let Some(record) = AttachRollbackSnapshot::load(paths)? else {
+        return Ok(None);
     };
-    let parsed = if bytes.len() as u64 > MAX_ROLLBACK_BYTES {
-        Err("rollback snapshot exceeds size limit".to_owned())
-    } else {
-        serde_json::from_slice::<AttachRollbackRecord>(&bytes)
-            .map_err(|e| format!("malformed rollback snapshot: {e}"))
-    };
-    volatile_zero_bytes(&mut bytes);
-    let record = parsed?;
-    let (ocx, codex) = AttachRollbackSnapshot::canonical_homes(paths)?;
-    if record.schema != "ocx.child.attach-rollback/1"
-        || record.opencodex_home != ocx
-        || record.codex_home != codex
-        || record.opencodex_home_identity != directory_identity(Path::new(&ocx))?
-        || record.codex_home_identity != directory_identity(Path::new(&codex))?
-    {
-        return Err("rollback snapshot belongs to a different home".to_owned());
-    }
     // Attach reads an unreadable state.json as no prior state but still snapshots its bytes: such a
     // snapshot would put back an earlier attachment whose link nobody can name, so it is refused.
     if record.prior_state.is_none()
         && (record.state_bytes.is_some()
             || record.journal.is_some()
+            || record.routing.is_some()
             || record.key.is_some()
             || record.catalog_backup.is_some())
     {
@@ -2113,6 +2349,7 @@ fn print_detached(
 /// Detach when `CODEX_HOME` does not exist: succeed only if nothing needs restoring.
 fn detach_without_codex_home(paths: &ChildPaths) -> Result<(), u8> {
     for path in [
+        &paths.routing_file,
         &paths.rollback_file,
         &paths.journal_file,
         &paths.state_file,
@@ -2180,11 +2417,15 @@ fn cmd_status(args: &[String]) -> u8 {
         "proxy": {
             "running": running,
             "pid": verified_live.as_ref().map(|h| h.pid),
+            "buildVersion": verified_live.as_ref().and_then(|h| h.build_version.clone()),
+            "binarySha256": verified_live.as_ref().and_then(|h| h.binary_sha256.clone()),
+            "exeReplaced": verified_live.as_ref().and_then(|h| h.exe_replaced),
             "health": {
                 "ok": running,
                 "url": format!("http://127.0.0.1:{port}/healthz"),
             }
         },
+        "build": crate::build_identity::RunningIdentity::capture().json_fields(),
         "listen": { "port": port, "hostname": "127.0.0.1" },
         "connection": match &state_opt {
             Some(st) => serde_json::json!({
@@ -2198,6 +2439,7 @@ fn cmd_status(args: &[String]) -> u8 {
             None => serde_json::json!({ "state": "disconnected" }),
         },
         "appliedCodexSettingsDigest": digest,
+        "appliedCodexRoutingDigest":state_opt.as_ref().and_then(|s|applied_digest(&paths,&s.link_id)),
         "lastApplyAt": last_apply_at,
         "runtimeStartedAt": runtime_started_at,
     });

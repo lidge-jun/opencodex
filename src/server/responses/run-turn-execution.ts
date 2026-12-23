@@ -26,7 +26,8 @@ import { providerFetch } from "./fetch-helpers";
 import { assignNativeLogConversationId, normalizeLogConversationId } from "../request-log-conversation";
 import { normalizeDeclaredToolName, type AdapterEvent, type OcxProviderContinuationState } from "../../types";
 import { adapterFailureFromMessage, SEND_BUDGET_EXHAUSTED_CODE, SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE, type OcxErrorPayload } from "../../lib/errors";
-import { SendBudgetExhaustedError, markResponseNonReplayable } from "../../lib/upstream-retry";
+import { SendBudgetExhaustedError, markLocalRefusalNonReplayable, markResponseNonReplayable } from "../../lib/upstream-retry";
+import { markRewrittenUpstreamError } from "../../adapters/upstream-http-error";
 import { hasKeyPoolFailover, rotateProviderTransportOn401, rotateProviderTransportOn429 } from "../../providers/key-failover";
 import {
   hasEligibleGenericOAuthFailoverTarget,
@@ -63,6 +64,8 @@ import { orderDevinMessagesOutput } from "../../claude/devin-output-order";
 import { unboundPoolSpendRefusalMessage } from "../workflow-refusal";
 import { claudeUsagePreflight } from "../../adapters/claude-cli/usage-admission";
 import { responsesHasInstructionImage } from "../../adapters/claude-cli/instruction-images";
+import { prepareClaudeStructuredOutput } from "../../adapters/claude-cli/structured-output";
+import { recordSessionInspectorPayload } from "../../session-inspector/request-log-hook";
 
 // LOCAL PATCH (runturn-websearch): top-level fields route binding or the
 // adapter itself may write during a turn. Iteration-local `turnParsed` objects
@@ -160,6 +163,16 @@ export async function executeResponsesRunTurn(
     rememberKiroDeliveredFinalAnswer,
     responseStateOptions,
   } = requestState;
+  recordSessionInspectorPayload(logCtx, {
+    replayedResponseId: parsed._previousResponseInputExpanded ? parsed.previousResponseId : undefined,
+    body: parsed._rawBody,
+    headers: requestState.selectedForwardHeaders,
+    provider: route.providerName,
+    model: parsed.modelId,
+    // Bridges can already have converted Chat or Messages to Responses at this point.
+    wireFormatHint: inboundWire === "responses" ? "openai-responses" : undefined,
+    payloadSource: "inbound-fallback",
+  });
   const {
     adapterDispatchBudget,
     noteAdapterPhysicalSend,
@@ -187,6 +200,9 @@ export async function executeResponsesRunTurn(
   // Publish the known subscription pause before headers or a CLI turn, preserving its reset
   // across both Responses and translated Chat instead of presenting a retryable generic 502.
   if (transportState.runTurnAdapter.name === "claude-cli") {
+    if (options.droppedMessagesJsonSchemaFormat && !parsed.options.textFormat) {
+      parsed._droppedMessagesJsonSchemaFormat = options.droppedMessagesJsonSchemaFormat;
+    }
     if (options.chatInstructionImage || options.responsesInstructionImage || responsesHasInstructionImage(parsed._rawBody)
       || parsed.context.messages.some(message => message.role === "developer"
         && Array.isArray(message.content) && message.content.some(part => part.type === "image"))) {
@@ -196,31 +212,39 @@ export async function executeResponsesRunTurn(
         type: "invalid_request_error", code: "unsupported_input_modality", param: null,
         message: "Claude Code CLI does not support images in developer instructions.",
       } }), { status: 400, headers: { "Content-Type": "application/json" } });
-      markResponseNonReplayable(refusal);
+      markLocalRefusalNonReplayable(refusal);
       return refusal;
     }
-    let usage: Awaited<ReturnType<typeof claudeUsagePreflight>>;
+    let schemaAdmissible = true;
     try {
-      usage = await claudeUsagePreflight(parsed.modelId);
-    } catch (error) {
-      // The outer cleanup does not own the sidecar's probe lease: hand it back before rethrowing.
-      releaseSearchProbeLease();
-      throw error;
+      prepareClaudeStructuredOutput(parsed);
+    } catch {
+      schemaAdmissible = false;
     }
-    if (usage.state === "exhausted") {
-      cancelResponseCompletion();
-      releaseSearchProbeLease();
-      const refusal = new Response(JSON.stringify({ error: {
-        type: "rate_limit_error", code: "claude_subscription_cooldown", param: null,
-        message: usage.message ?? "Claude subscription usage is exhausted.",
-      } }), {
-        status: 429,
-        headers: { "Content-Type": "application/json",
-          ...(usage.resetAt ? { "Retry-After": formatClientRetryAfter(Math.max(1, Math.ceil((usage.resetAt - Date.now()) / 1000)))! } : {}),
-        },
-      });
-      markResponseNonReplayable(refusal);
-      return refusal;
+    if (schemaAdmissible) {
+      let usage: Awaited<ReturnType<typeof claudeUsagePreflight>>;
+      try {
+        usage = await claudeUsagePreflight(parsed.modelId);
+      } catch (error) {
+        // The outer cleanup does not own the sidecar's probe lease: hand it back before rethrowing.
+        releaseSearchProbeLease();
+        throw error;
+      }
+      if (usage.state === "exhausted") {
+        cancelResponseCompletion();
+        releaseSearchProbeLease();
+        const refusal = new Response(JSON.stringify({ error: {
+          type: "rate_limit_error", code: "claude_subscription_cooldown", param: null,
+          message: usage.message ?? "Claude subscription usage is exhausted.",
+        } }), {
+          status: 429,
+          headers: { "Content-Type": "application/json",
+            ...(usage.resetAt ? { "Retry-After": formatClientRetryAfter(Math.max(1, Math.ceil((usage.resetAt - Date.now()) / 1000)))! } : {}),
+          },
+        });
+        markLocalRefusalNonReplayable(refusal);
+        return refusal;
+      }
     }
   }
   // When Codex declared hosted web_search and a sidecar plan resolves, drive
@@ -601,6 +625,7 @@ export async function executeResponsesRunTurn(
         const rotated = rotate(config, route.providerName, failed, {
           attemptedKey: failed.apiKey, attemptedSelection: failed._apiKeyAttempt,
           promptCacheKey: parsed.options.promptCacheKey,
+          ...(error.status === 429 ? { errorBody: error.message } : {}),
         });
         if (!rotated || failedKeys.size >= keyAttemptLimit || failedKeys.has(rotated.apiKey ?? "") || runTurnAbort.signal.aborted) {
           hop.permit?.release();
@@ -908,6 +933,9 @@ export async function executeResponsesRunTurn(
           // A replay-unsafe heartbeat means the adapter already ran a local side effect, so the
           // combo must not send this turn to another target: the failure stays with this child.
           if (preflight.replayUnsafe) markResponseNonReplayable(failure);
+          // A run-turn adapter reports a provider failure as an event, without the provider's body,
+          // so a 413 built here is not the provider's evidence for the provider-413 hop (#9017).
+          if (failure.status === 413) markRewrittenUpstreamError(failure);
           releaseSearchProbeLease();
           return failure;
         }
@@ -969,6 +997,7 @@ export async function executeResponsesRunTurn(
           declaredToolNames,
           bareCustomToolNames,
           enforceDeclaredToolNames,
+          comboAttempt: options.comboAttempt,
           // Same wire split: only a Responses client (Codex) needs the refusal as a failure.
           terminalRefusalAsFailed: enforceDeclaredToolNames,
           escapeMemoryCitationTags: enforceDeclaredToolNames,
@@ -1127,6 +1156,8 @@ export async function executeResponsesRunTurn(
               upstreamCode: classifiedError?.code ?? (firstMeaningful?.type === "error" ? firstMeaningful.code : null) ?? null,
             });
           if (replayUnsafe) markResponseNonReplayable(failure);
+          // The buffered path builds the same event-only 413 as the streaming preflight above.
+          if (failure.status === 413) markRewrittenUpstreamError(failure);
           return failure;
         }
       }
@@ -1141,6 +1172,7 @@ export async function executeResponsesRunTurn(
         toolNsMap,
         declaredToolNames,
         enforceDeclaredToolNames,
+        comboAttempt: options.comboAttempt,
         escapeMemoryCitationTags: enforceDeclaredToolNames,
         toolParameterSchemas,
         freeformToolNames,

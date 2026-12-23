@@ -1,3 +1,4 @@
+import { requestContainerBudget } from "../request-container-budget";
 import { currentUpstreamHistorySlim } from "../responses/history-slim";
 import { codexWsIncrementalStats } from "../responses/codex-ws-incremental";
 import { responseSpillCodecInfo } from "../../responses/state/spill-codec";
@@ -109,6 +110,7 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
 	          lastWarnAt: snap.lastWarnAt,
 	          observedBytes: snap.observedBytes,
 	          observedMetric: snap.observedMetric,
+	          gcRuns: snap.gcRuns,
 	          samples: snap.samples.slice(-ENDPOINT_SAMPLE_LIMIT),
 	        };
       })()
@@ -149,6 +151,7 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
       eagerRelay,
       watchdog,
       activeTurnCount: getActiveTurnCount(),
+      requestContainers: requestContainerBudget.metrics(),
       isDraining: isDraining(),
       upstreamHistorySlim: currentUpstreamHistorySlim(),
       codexWsIncremental: codexWsIncrementalStats(),

@@ -509,7 +509,11 @@ describe("CLI status JSON", () => {
     }
   });
 
-  test("status --json rejects additional flags", () => {
+  test.each([
+    ["--json", "--yaml"],
+    ["--yaml", "--json"],
+    ["--json", "--json"],
+  ])("status rejects extra arguments (%s %s) without emitting a report", (first, second) => {
     const opencodexHome = mkdtempSync(join(tmpdir(), "ocx-status-json-"));
     try {
       writeFileSync(join(opencodexHome, "config.json"), JSON.stringify({
@@ -518,7 +522,7 @@ describe("CLI status JSON", () => {
         defaultProvider: "openai",
       }), "utf8");
 
-      const result = spawnSync(process.execPath, [cliPath, "status", "--json", "--yaml"], {
+      const result = spawnSync(process.execPath, [cliPath, "status", first, second], {
         cwd: repoRoot,
         env: { ...process.env, OPENCODEX_HOME: opencodexHome },
         encoding: "utf8",
@@ -999,7 +1003,7 @@ describe("status reports stale process records end to end", () => {
     } finally {
       removeTreeWithRetry(home);
     }
-  });
+  }, SPAWN_BUDGET_MS);
 
   test("a clean home reports false and says nothing about a previous run", () => {
     const home = mkdtempSync(join(tmpdir(), "ocx-stale-clean-"));
@@ -1019,7 +1023,7 @@ describe("status reports stale process records end to end", () => {
     } finally {
       removeTreeWithRetry(home);
     }
-  });
+  }, SPAWN_BUDGET_MS);
 
   // Review blocker 3: a recycled pid must suppress rather than assert. This process is
   // certainly alive, so recording it stands in for a reused pid.

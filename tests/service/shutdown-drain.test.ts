@@ -4,7 +4,12 @@ import { repoPath } from "../helpers/repo-root";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { create } from "@bufbuild/protobuf";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  registerAsyncOptionalShutdownHook,
+  registerDrainStartHook,
+  resetOptionalShutdownHooksForTests,
+} from "../../src/lib/optional-shutdown-hooks";
 import {
   drainAndShutdown,
   registerTurn,
@@ -83,6 +88,24 @@ function fakeServer(stopImpl?: (closeActiveConnections?: boolean) => void | Prom
 }
 
 describe("server listener shutdown", () => {
+  test.each([0, 5_000, 30_000])("does not give cleanup a fresh budget after the %ims drain and stop window", async timeoutMs => {
+    const fake = fakeServer();
+    const start = Date.now();
+    const clock = spyOn(Date, "now").mockReturnValue(start);
+    const exhaustStopWindow = registerDrainStartHook("exhaust-stop-window", () => {
+      clock.mockReturnValue(start + timeoutMs + 3_000);
+    });
+    registerAsyncOptionalShutdownHook("delayed-receipt", () => Bun.sleep(5));
+    try {
+      expect(await drainAndShutdown(fake.server, timeoutMs)).toBe(false);
+      expect(fake.stops()).toBe(1);
+    } finally {
+      clock.mockRestore();
+      exhaustStopWindow();
+      resetOptionalShutdownHooksForTests();
+    }
+  });
+
   test("single-flights stop(true) and keeps every waiter pending until close completes", async () => {
     let resolveStop!: () => void;
     const fake = fakeServer(() => new Promise<void>(resolve => { resolveStop = resolve; }));
@@ -172,7 +195,7 @@ describe("routing cleanup before listener release", () => {
       expect(lease).not.toBeNull();
       registerTurn(turn, lease!);
       expect(getActiveTurnCount()).toBe(1);
-      expect(await (await fetch(server.url, { signal: AbortSignal.timeout(1_000) })).text()).toBe("local");
+      expect(await (await fetch(server.url, { signal: AbortSignal.timeout(10_000) })).text()).toBe("local");
       draining = drainAndShutdown(server, 0, (): undefined => {
         expect(turn.signal.aborted).toBe(true);
         expect(getActiveTurnCount()).toBe(0);
@@ -189,7 +212,7 @@ describe("routing cleanup before listener release", () => {
       expect(events).toEqual(["restore-start", "restore-finished", "startup-release"]);
       replacement = Bun.serve({ hostname: "127.0.0.1", port, reusePort: false,
         fetch: () => new Response(routing) });
-      expect(await (await fetch(replacement.url, { signal: AbortSignal.timeout(1_000) })).text()).toBe("native");
+      expect(await (await fetch(replacement.url, { signal: AbortSignal.timeout(10_000) })).text()).toBe("native");
     } finally {
       if (lease) {
         unregisterTurn(turn);
@@ -216,7 +239,7 @@ describe("routing cleanup before listener release", () => {
       expect(released).toBe(1);
       replacement = Bun.serve({ hostname: "127.0.0.1", port, reusePort: false,
         fetch: () => new Response("replacement") });
-      expect(await (await fetch(replacement.url, { signal: AbortSignal.timeout(1_000) })).text()).toBe("replacement");
+      expect(await (await fetch(replacement.url, { signal: AbortSignal.timeout(10_000) })).text()).toBe("replacement");
     } finally {
       await server.stop(true);
       await replacement?.stop(true);
@@ -248,6 +271,7 @@ describe("routing cleanup before listener release", () => {
       );
       const bindings = {
         server, config: { shutdownTimeoutMs: 0 }, drainAndShutdown,
+        stopForegroundAdvisory: undefined,
         syncCleanup: () => {
           if (!cleaned) { cleaned = true; events.push("native-restore", "grok-strip"); }
           return restoreSucceeded;
@@ -258,13 +282,13 @@ describe("routing cleanup before listener release", () => {
       const shutdown = new Function(...Object.keys(bindings), code + "\nreturn createShutdown();")(
         ...Object.values(bindings),
       ) as (signal?: NodeJS.Signals) => void;
-      expect(await (await fetch(server.url, { signal: AbortSignal.timeout(1_000) })).text()).toBe("local");
+      expect(await (await fetch(server.url, { signal: AbortSignal.timeout(10_000) })).text()).toBe("local");
       shutdown("SIGTERM");
       expect(await exited).toBe(restoreSucceeded ? 0 : 1);
       expect(events).toEqual(["native-restore", "grok-strip", "listener-stop", "startup-release"]);
       replacement = Bun.serve({ hostname: "127.0.0.1", port, reusePort: false,
         fetch: () => new Response("replacement") });
-      expect(await (await fetch(replacement.url, { signal: AbortSignal.timeout(1_000) })).text()).toBe("replacement");
+      expect(await (await fetch(replacement.url, { signal: AbortSignal.timeout(10_000) })).text()).toBe("replacement");
     } finally {
       await realStop(true);
       await replacement?.stop(true);

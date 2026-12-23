@@ -134,7 +134,7 @@ describe("sidecar-settings vision model filter", () => {
     const body = await response.json() as { vision: { model: string } };
     // Empty string clears the override; the effective reported model is the fallback.
     expect(config.visionSidecar?.model).toBeUndefined();
-    expect(body.vision.model).toBe("gpt-5.6-luna");
+    expect(body.vision.model).toBe("gpt-6-luna");
   });
 
   test("6. catalog failure degrades to baselines", async () => {

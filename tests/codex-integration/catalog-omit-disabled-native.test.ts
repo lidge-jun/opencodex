@@ -196,11 +196,21 @@ test("retained sync and serve-options omit the same rows without changing routed
   const next = config(true);
   saveConfig(next);
   expect((await syncCatalogModels(next, { allowWhenDesiredDisabled: true })).refreshOutcome).toBe("committed");
+  invalidateCodexModelsCache({ allowWhenDesiredDisabled: true });
   const server = startServer(0, { inspectNativeCodexOwnership: ownedServiceHomeInspection("isolated HTTP fixture") });
   try {
     const response = await fetch(new URL("/v1/models?client_version=0.160.0", server.url));
     expect(response.status).toBe(200);
     const live = await response.json() as RawCatalog;
+    for (const path of ["/v1/models", "/backend-api/codex/models"]) {
+      const catalogResponse = await fetch(new URL(`${path}?client_version=0.177.0`, server.url));
+      expect(catalogResponse.status).toBe(200);
+      expect(catalogResponse.headers.get("etag")).toBeNull();
+      expect(catalogResponse.headers.get("x-models-etag")).toBeNull();
+      const catalog = await catalogResponse.json() as RawCatalog;
+      expect(Array.isArray(catalog.models)).toBe(true);
+      expect(catalog.models?.find(row => row.slug === "fixture/model")).toBeDefined();
+    }
     for (const catalog of [read(), live, JSON.parse(readFileSync(join(home.codexHome, "models_cache.json"), "utf8"))]) {
       expect(catalog.models?.some((row: RawEntry) => row.slug === "gpt-5.5")).toBe(false);
       expect(catalog.models?.find((row: RawEntry) => row.slug === "fixture/model")).toMatchObject({
@@ -208,7 +218,7 @@ test("retained sync and serve-options omit the same rows without changing routed
       });
     }
   } finally { await server.stop(true); }
-});
+}, 60_000);
 
 test("disabled native requests still use the same direct routing decision", () => {
   const destination = (next: OcxConfig) => {

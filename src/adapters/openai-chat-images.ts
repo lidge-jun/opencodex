@@ -1,6 +1,6 @@
 import { parseDataUrl } from "./image";
 import { sniffImageDimensions } from "./anthropic-image-guard";
-import { MAX_INPUT_PIXELS } from "./anthropic-image-codec";
+import { MAX_INPUT_PIXELS, recordedEmittedPosition } from "./anthropic-image-codec";
 import { enterImageDecode } from "./anthropic-image-normalize";
 import {
   normalizeImageTargets,
@@ -18,12 +18,51 @@ export const OPENAI_CHAT_IMAGE_BASE64_BUDGET = 3_670_016; // 3.5MiB
 /** Longest edge an undersized image may be stretched to while reaching the minimum edge. */
 export const OPENAI_CHAT_UPSCALE_MAX_EDGE = 4096;
 
+/** Wire image formats OpenAI Chat destinations accept verbatim without transcoding. */
+const WIRE_PASSTHROUGH_IMAGE_MEDIA_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+
+/** Bounded LRU of Chat image occurrences that have already been normalized (paired with `emittedPositions`). */
+const NORMALIZED_OCCURRENCE_MAX_ENTRIES = 4_096;
+const normalizedOccurrences = new Set<string>();
+
+function imageIdentityDigest(base64: string, mediaType: string): string {
+  return new Bun.CryptoHasher("sha256").update(base64).update("\0").update(mediaType.trim().toLowerCase()).digest("hex");
+}
+
+function hasNormalizedOccurrence(key: string): boolean {
+  if (!normalizedOccurrences.has(key)) return false;
+  normalizedOccurrences.delete(key);
+  normalizedOccurrences.add(key);
+  return true;
+}
+
+function markNormalizedOccurrence(key: string): void {
+  if (normalizedOccurrences.has(key)) normalizedOccurrences.delete(key);
+  while (normalizedOccurrences.size >= NORMALIZED_OCCURRENCE_MAX_ENTRIES) {
+    const oldest = normalizedOccurrences.values().next().value;
+    if (oldest === undefined) break;
+    normalizedOccurrences.delete(oldest);
+  }
+  normalizedOccurrences.add(key);
+}
+
+/** Test hook: clear per-occurrence Chat normalization state between test cases. */
+export function resetOpenAIChatImageStateForTests(): void {
+  normalizedOccurrences.clear();
+}
+
 /** Resizes decoded image bytes to exactly `width` x `height` and returns base64 plus media type. */
 export type UpscaleFn = (input: Buffer, width: number, height: number) => Promise<{ data: string; mediaType: string }>;
 
 /** Default upscaler: Bun.Image resize, re-encoded as PNG so small text strips stay sharp. */
 export const bunImageUpscale: UpscaleFn = async (input, width, height) => {
-  const out = await new Bun.Image(input).resize(width, height).png().toBuffer();
+  const image = new Bun.Image(input);
+  const { width: sourceWidth, height: sourceHeight } = await image.metadata();
+  if (!Number.isSafeInteger(sourceWidth) || !Number.isSafeInteger(sourceHeight) ||
+      sourceWidth <= 0 || sourceHeight <= 0 || sourceWidth * sourceHeight > MAX_INPUT_PIXELS) {
+    throw new Error("image dimensions exceed the safe decode limit");
+  }
+  const out = await image.resize(width, height).png().toBuffer();
   return { data: Buffer.from(out).toString("base64"), mediaType: "image/png" };
 };
 
@@ -174,30 +213,124 @@ export async function normalizeOpenAIChatImages(
   messages: unknown,
   options: NormalizeOpenAIChatImagesOptions = {},
 ): Promise<void> {
-  const targets: NormalizeTarget[] = [];
+  interface TrackedTarget {
+    target: NormalizeTarget;
+    base64: string;
+    mediaType: string;
+    occurrenceKey: string;
+    size: number;
+  }
+  const tracked: TrackedTarget[] = [];
+  const seenCounts = new Map<string, number>();
   forEachImagePart(messages, (imageUrl, url) => {
     const source = parseDataUrl(url);
     if (!source) return;
-    targets.push({
+    const digest = imageIdentityDigest(source.base64, source.mediaType);
+    const occurrence = seenCounts.get(digest) ?? 0;
+    seenCounts.set(digest, occurrence + 1);
+    const item: TrackedTarget = {
       base64: source.base64,
       mediaType: source.mediaType,
-      replace: (data: string, mediaType: string) => {
-        imageUrl.url = `data:${mediaType};base64,${data}`;
+      occurrenceKey: `${digest}#${occurrence}`,
+      size: source.base64.length,
+      target: {
+        base64: source.base64,
+        mediaType: source.mediaType,
+        replace: (data: string, mediaType: string) => {
+          imageUrl.url = `data:${mediaType};base64,${data}`;
+          item.size = data.length;
+        },
+        drop: () => {
+          // Preserve the original image URL when it cannot be normalized.
+        },
+        // The drop above is a no-op, so these bytes are still on the wire and must keep
+        // counting against the budget. Without this the core would stop counting them and
+        // the demotion loop could stop early, shipping a body that is still oversized.
+        retainsBytesOnDrop: true,
       },
-      drop: () => {
-        // Preserve the original image URL when it cannot be normalized.
-      },
-      // The drop above is a no-op, so these bytes are still on the wire and must keep
-      // counting against the budget. Without this the core would stop counting them and
-      // the demotion loop could stop early, shipping a body that is still oversized.
-      retainsBytesOnDrop: true,
-    });
+    };
+    tracked.push(item);
   });
-  if (targets.length === 0) return;
+  if (tracked.length === 0) return;
 
-  await normalizeImageTargets(targets, {
-    budget: OPENAI_CHAT_IMAGE_BASE64_BUDGET,
-    overflowAction: "none",
-    ...options,
-  });
+  const totalRaw = tracked.reduce((sum, item) => sum + item.size, 0);
+  const explicitTierBias = options.tierBias !== undefined && options.tierBias !== 0;
+  if (explicitTierBias || totalRaw <= OPENAI_CHAT_IMAGE_BASE64_BUDGET) {
+    await normalizeImageTargets(tracked.map(item => item.target), {
+      budget: OPENAI_CHAT_IMAGE_BASE64_BUDGET,
+      overflowAction: "none",
+      ...options,
+    });
+    for (const item of tracked) markNormalizedOccurrence(item.occurrenceKey);
+    return;
+  }
+
+  const isRecorded = (item: TrackedTarget): boolean =>
+    recordedEmittedPosition(item.base64, item.mediaType) !== undefined
+    && hasNormalizedOccurrence(item.occurrenceKey);
+
+  // Preserve the leading prefix of never-normalized occurrences that already fit under the
+  // budget (#9670). Earlier turns under 3.5 MiB shipped those images raw; re-encoding image 0
+  // when a later screenshot crosses the budget busts upstream prompt prefix caches. Keying by
+  // occurrence stops a later duplicate image from retroactively evicting an earlier raw copy.
+  let prefixCount = 0;
+  let prefixBytes = 0;
+  while (prefixCount < tracked.length) {
+    const item = tracked[prefixCount]!;
+    if (isRecorded(item)) break;
+    if (!WIRE_PASSTHROUGH_IMAGE_MEDIA_TYPES.has(item.mediaType.trim().toLowerCase())) break;
+    if (prefixBytes + item.size > OPENAI_CHAT_IMAGE_BASE64_BUDGET) break;
+    prefixBytes += item.size;
+    prefixCount++;
+  }
+
+  const prefix = tracked.slice(0, prefixCount);
+  const suffix = tracked.slice(prefixCount);
+  const recordedSuffix: TrackedTarget[] = [];
+  const newSuffix: TrackedTarget[] = [];
+  for (const item of suffix) {
+    if (isRecorded(item)) recordedSuffix.push(item);
+    else newSuffix.push(item);
+  }
+
+  // 1. Replay already-normalized suffix occurrences at their recorded positions without
+  //    extra demotion so earlier emitted bytes stay identical across appends.
+  if (recordedSuffix.length > 0) {
+    await normalizeImageTargets(recordedSuffix.map(item => item.target), {
+      budget: Number.POSITIVE_INFINITY,
+      overflowAction: "none",
+      ...options,
+    });
+  }
+
+  // 2. Normalize newly appended suffix images in chronological order against the remaining
+  //    budget so the age-tier pyramid stays oriented (newest keeps highest fidelity) while
+  //    new images absorb budget pressure before earlier history is touched.
+  const recordedSuffixBytes = recordedSuffix.reduce((sum, item) => sum + item.size, 0);
+  if (newSuffix.length > 0) {
+    await normalizeImageTargets(newSuffix.map(item => item.target), {
+      budget: Math.max(0, OPENAI_CHAT_IMAGE_BASE64_BUDGET - prefixBytes - recordedSuffixBytes),
+      overflowAction: "none",
+      ...options,
+    });
+    for (const item of newSuffix) markNormalizedOccurrence(item.occurrenceKey);
+  }
+
+  // 3. If newly appended images hit terminal floor and the aggregate total still exceeds the
+  //    budget, shrink earlier images one at a time from newest to oldest (recorded suffix
+  //    first, then prefix) so the earliest prompt prefix stays intact as long as possible.
+  let actualTotal = tracked.reduce((sum, item) => sum + item.size, 0);
+  const fallbackCandidates = [...prefix, ...recordedSuffix];
+  for (let index = fallbackCandidates.length - 1; index >= 0 && actualTotal > OPENAI_CHAT_IMAGE_BASE64_BUDGET; index--) {
+    const candidate = fallbackCandidates[index]!;
+    const before = candidate.size;
+    const otherBytes = actualTotal - before;
+    await normalizeImageTargets([candidate.target], {
+      budget: Math.max(0, OPENAI_CHAT_IMAGE_BASE64_BUDGET - otherBytes),
+      overflowAction: "none",
+      ...options,
+    });
+    markNormalizedOccurrence(candidate.occurrenceKey);
+    actualTotal += candidate.size - before;
+  }
 }

@@ -9,6 +9,12 @@ export const JEV_DECISION_TIMEOUT_MIN_MS = 1_000;
 export const JEV_DECISION_TIMEOUT_MAX_MS = 120_000;
 /** Decision deadline when a combo sets no `decisionTimeoutMs`. */
 export const JEV_DECISION_TIMEOUT_DEFAULT_MS = 4_000;
+/** Operator-assigned relative resource-cost tiers a JEV target may declare. */
+export const JEV_COST_TIERS = ["low", "medium", "high"] as const;
+export type JevCostTier = (typeof JEV_COST_TIERS)[number];
+export function isJevCostTier(value: unknown): value is JevCostTier {
+  return typeof value === "string" && (JEV_COST_TIERS as readonly string[]).includes(value);
+}
 
 /** HTTPS decision services may use any path; local cleartext keeps the `/systemone` contract. */
 export function isSystemOneEndpoint(baseUrl: string): boolean {
@@ -53,11 +59,17 @@ export function jevDecisionEndpointUrl(baseUrl: string): string {
   return stripped.endsWith("/systemone") ? stripped : raw;
 }
 
-/** Check if endpoint path targets /decisions or Vercel AI Gateway */
+/** Recognize the supported Decisions wire format without changing custom System One endpoints. */
 export function isDecisionsEndpoint(url: string): boolean {
   try {
-    const parsed = new URL(url.trim());
-    return parsed.hostname === "ai-gateway.vercel.sh";
+    const raw = url.trim();
+    const parsed = new URL(raw);
+    // URL parsing drops an empty query, fragment or userinfo ("…?", "…#", "https://@…") and strips
+    // embedded tabs and newlines, so the exact OpenAI endpoint is also checked as written: none of
+    // those characters may appear at all.
+    return parsed.hostname === "ai-gateway.vercel.sh"
+      || (parsed.origin === "https://api.openai.com" && parsed.pathname === "/v1/decisions"
+        && !parsed.username && !parsed.password && !parsed.search && !parsed.hash && !/[?#@\s]/.test(raw));
   } catch {
     return false;
   }

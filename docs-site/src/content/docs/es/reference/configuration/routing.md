@@ -81,6 +81,32 @@ Un destino que nombra explícitamente un **proveedor configurado diferente** (po
 }
 ```
 
+<a id="denied-models"></a>
+
+### Modelos denegados
+
+`deniedModels` es una matriz opcional de nivel superior con selectores de modelo que este proxy se niega a enrutar; no está configurada por defecto. Es el límite de permisos que `disabledModels` no ofrece: `disabledModels` decide qué filas muestran el selector y el catálogo de un cliente, y un cliente que ya conoce un identificador (un modelo fijado en un perfil de Codex, la configuración de un agente, un script envoltorio o una solicitud escrita a mano) sigue enrutando después de que la fila desaparezca de la lista. Un modelo denegado, en cambio, falla de forma cerrada.
+
+La comprobación se ejecuta después de resolver alias, combos, políticas y `blockedModelRedirects`, en el punto en que una ruta se vuelve concreta, de modo que cubre cada camino que produce una ruta: un selector explícito `provider/model`, el slug de una sola barra que imprime una fila del catálogo, un alias de proveedor, un hijo de combo, un candidato de política, una alternativa de subagente y una llamada de compactación o auxiliar. Un rechazo es un `403` con el tipo `model_denied` y devuelve el selector solicitado; deliberadamente no es un `404`, que invitaría al cliente a reintentar otra forma de escribir el mismo destino denegado.
+
+Un modelo denegado nunca se reescribe como uno permitido. Configura `blockedModelRedirects` cuando quieras una sustitución: se evalúa primero, de modo que un destino de redirección que también esté denegado sigue fallando de forma cerrada.
+
+Dentro de un Combo, un miembro denegado se trata como un proveedor deshabilitado: se omite durante la selección y un hermano elegible sigue atendiendo el turno. El `403` anterior se reserva para una escala sin ningún destino permitido, así que un combo cuyos miembros están todos denegados responde `model_denied` en lugar de `combo_unavailable`; un rechazo por disponibilidad se leería como una interrupción transitoria e invitaría a reintentar en el destino que la política rechazó.
+
+Las entradas se comparan con el destino resuelto, en cualquiera de sus formas enrutadas:
+
+- `provider/model`: el selector sin procesar calificado por el proveedor.
+- `provider/encoded-model`: el slug de una sola barra que ve Codex, de modo que un valor copiado de un catálogo o selector coincide con el mismo destino.
+- un identificador desnudo: un identificador de modelo nativo sin barra, denegado en cualquier proveedor. Una entrada desnuda nunca coincide con la mitad de modelo de un destino enrutado, así que `gemini-3.8-flash` no deniega silenciosamente `vertex/google/gemini-3.8-flash`.
+
+Las listas mal formadas se ignoran con una advertencia al cargar y se rechazan en las escrituras de configuración.
+
+```json
+{
+  "deniedModels": ["command-code/google/gemini-3.8-flash", "claude-haiku-5-5"]
+}
+```
+
 <a id="exact-codex-account-selectors"></a>
 
 ## Selectores de cuenta Codex exactos
@@ -97,7 +123,7 @@ Cada tecla combinada es una identificación que coincide con `[A-Za-z0-9][A-Za-z
 
 | Clave | Tipo | Predeterminado | Descripción |
 | --- | --- | --- | --- |
-| `targets` | `{ provider: string; model: string; weight?: number; lastResort?: boolean; metered?: boolean }[]` | requerido | Rutas concretas ordenadas. `weight` es 1-10000 y por defecto `1`. `lastResort` marca un objetivo de emergencia solamente; ver `cooldownWaitPolicy`. `metered: true` requiere el consentimiento de la clave o el consentimiento combinado de solo loopback; ver [consentimiento](/es/guides/combos/#metered-fallback-consent). |
+| `targets` | `{ provider: string; model: string; weight?: number; lastResort?: boolean; metered?: boolean; modelProfile?: string; costTier?: "low" \| "medium" \| "high" }[]` | requerido | Rutas concretas ordenadas. `provider` puede nombrar un selector configurado en `codexAccountNamespaces` para fijar un destino a una cuenta Codex almacenada; ver [destinos con espacio de nombres de cuenta Codex](/guides/combos/#codex-account-namespace-targets). `weight` es 1-10000 y por defecto `1`. `lastResort` marca un objetivo de emergencia solamente; ver `cooldownWaitPolicy`. `metered: true` requiere el consentimiento de la clave o el consentimiento combinado de solo loopback; ver [consentimiento](/es/guides/combos/#metered-fallback-consent). Metadatos JEV opcionales: `modelProfile` es una nota validada de hasta 512 caracteres que se convierte en una entrada confiable `instructions.model_profiles` para TypeSafe y System One cuando `decisionTrustModelProfiles` es `true` y no existe un perfil incorporado; Decisions usa el perfil resuelto en las descripciones de opciones y el backend de modelo lo añade a las descripciones de opciones cuando está activado; `costTier` es un nivel relativo de costo de recursos asignado por el operador (API `null` lo borra) usado solo como evidencia de decisión. Véase [Perfiles de modelo del operador y niveles de costo para JEV](/es/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev). |
 | `allowMeteredTargets?` | `boolean` | `false` | Consentimiento del operador para llamadas locales en un proxy de solo loopback. Un oyente que no es de bucle de retorno deshabilita esta bandera; las personas que llaman con clave configurada y vinculada todavía necesitan el consentimiento de clave. |
 | `strategy?` | `"failover" \| "round-robin" \| "random" \| "least-used" \| "reset-window" \| "jev"` | `"failover"` | Estrategia de selección. El orden objetivo es la prioridad de conmutación por error; los pesos forman sorteos redondos y aleatorios; el menos utilizado sigue los éxitos registrados; la ventana de reinicio sigue el reinicio de cuota más rápido; JEV toma una decisión limitada para el objetivo inicial elegible y el esfuerzo, luego usa la reserva ordenada ordinaria. |
 | `stickyLimit?` | `number` | `1` | Solicitudes exitosas retenidas en un lote round-robin. Alcance 1-100. Solo se aplica a round-robin. |
@@ -119,9 +145,14 @@ Cada tecla combinada es una identificación que coincide con `[A-Za-z0-9][A-Za-z
 | `decisionTimeoutMs?` | `number` | `4000` | Solo `strategy: "jev"`. Plazo de la decisión antes de usar la alternativa fail-open al primer destino elegible, 1000-120000 ms. |
 | `decisionQuotaSignals?` | `boolean` | `false` | Sólo JEV. Explícito `true` envía evidencia de cuota de asesoramiento cargada al backend seleccionado; nunca cambia la elegibilidad dura o la selección de cuenta. |
 | `decisionQuotaTiers?` | `{ moderate?: number; limited?: number; nearlyExhausted?: number }` | `{ limited: 70, nearlyExhausted: 90 }` | Sólo JEV. Las anulaciones parciales se combinan con valores predeterminados; los valores finitos de 0-100 deben ser estrictamente ascendentes. `moderate` está ausente a menos que sea explícito. No permite señales por sí mismo. |
+| `decisionTrustModelProfiles?` | `boolean` | `false` | Sólo JEV. `true` explícito usa la nota `modelProfile` de cada destino como su entrada confiable `instructions.model_profiles` en TypeSafe y System One cuando no existe un perfil incorporado; los perfiles incorporados siguen siendo autoritativos. Decisions usa el perfil resuelto en las descripciones de opciones en lugar de la nota sin procesar, y el backend de modelo lo añade a las descripciones de opciones, solo al activarlo. Nunca cambia la elegibilidad ni las listas de esfuerzos; omitirlo o usar `false` no añade expansión de perfiles confiables, mientras que los niveles de costo configurados siguen afectando la carga útil. |
 | `sessionPin?` | `{ ttlMs: number, effort?: "pinned" \| "per-turn" }` | Desactivado | Solo JEV. Mantiene una sesión explícita del cliente en el destino elegido mientras siga activa. `ttlMs` es el plazo de inactividad, de 60000 a 86400000. `effort: "per-turn"` pide a JEV que elija el esfuerzo en cada turno fijado si hay varios niveles disponibles. `jevEffortMode: "client"` omite esa decisión. `null` borra el ajuste. Véase [Fijación de sesión para JEV](/es/guides/combos/#session-pin-for-jev). |
 
-La configuración de cuotas, la privacidad y la semántica de grupos desconocidos se describen en [Señales de cupos de asesoramiento para JEV](/es/guides/combos/#advisory-quota-signals-for-jev). La configuración omitida sobrevive a las actualizaciones/cambio de nombre de JEV API; `null` borra, `false` desactiva las señales sin borrar niveles, y cambiar a otra estrategia elimina ambas configuraciones.
+La configuración de cuotas, la privacidad y la semántica de grupos desconocidos se describen en [Señales de cupos de asesoramiento para JEV](/es/guides/combos/#advisory-quota-signals-for-jev). Las notas de perfiles confiables y los niveles de costo relativos se describen en [Perfiles de modelo del operador y niveles de costo para JEV](/es/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev). La configuración omitida sobrevive a las actualizaciones/cambio de nombre de JEV API; `null` borra, `false` desactiva las señales o la confianza en perfiles sin borrar niveles, y cambiar a otra estrategia elimina la configuración exclusiva de JEV. Los metadatos `costTier` del destino permanecen con el destino.
+
+Al cambiar de estrategia mediante la API, omite los campos exclusivos de JEV. Los campos que admiten `null` también pueden borrarse, por ejemplo con `decisionTrustModelProfiles: null`; se rechaza enviar ese campo con `true`.
+
+Al reenviar un destino, incluye su `modelProfile` para conservar la nota; omitirlo elimina la nota y `modelProfile: null` causa un error de validación.
 
 ```json
 {
@@ -269,7 +300,7 @@ Ambos son espacios de nombres virtuales con alias y validación de colisión; di
 
 El combo puede seguir disponible por su identificador aunque quede fuera de `ocx sync`, `/v1/models` o del selector de Codex. Para publicarlo se requieren:
 
-- un `contextWindow` positivo, a partir de metadatos activos, sugerencias de registro, proveedor `modelContextWindows` / `contextWindow`, un `maxInputTokens` positivo conocido en la fila de miembros, o - cuando el proveedor es conocido y habilitado pero cada fuente aún omite una ventana - una reserva conservadora de 128,000 tokens (fijada por `providerContextCaps` cuando se establece); y
+- un `contextWindow` positivo, a partir de metadatos activos, sugerencias de registro, proveedor `modelContextWindows` / `contextWindow`, un `maxInputTokens` positivo conocido en la fila de miembros, o - cuando el proveedor es conocido y habilitado pero cada fuente aún omite una ventana - una reserva conservadora de 128 000 tokens (fijada por `providerContextCaps` cuando se establece); y
 - una intersección `inputModalities` no vacía, tratando un valor de miembro omitido como `["text"]`.
   Un combo con `capabilityPolicy: "union"` requiere una unión publicada no vacía y excluye el vídeo. Consulta [Capacidades de unión](/es/guides/combos/#union-capabilities-capabilitypolicy).
 
@@ -298,8 +329,16 @@ Tras una comprobación o reconstrucción correcta, la primera lectura realizada 
 
 La corrupción detectada provoca una reconstrucción automática a partir de `usage.jsonl`, con un reintento para la lectura asíncrona de historial o analítica afectada. Cerrar o reconstruir el índice descarta los resultados antiguos y espera a que el comprobador libere el archivo antes de sustituirlo. La validación y recuperación nunca reescriben el registro canónico. La comprobación inicial sigue tardando un tiempo proporcional al tamaño del índice; las posteriores solo se ejecutan cuando se utiliza.
 
+<a id="disk-space"></a>
+
+### Espacio en disco
+
+El índice guarda la posición de cada solicitud en `usage.jsonl`, no una copia. En una prueba con 3,4 millones de solicitudes ocupó 1 GB, frente a los 16 GB del formato anterior. Tras una actualización, OpenCodex elimina el índice en el formato antiguo y crea el nuevo la próxima vez que se utiliza el historial. También elimina un índice que nadie ha leído durante 30 días.
+
+Un índice solo se elimina mientras `usage.jsonl` conserve todo aquello a partir de lo cual se creó. De lo contrario, el archivo antiguo se conserva y, al crear un índice nuevo, pasa a llamarse, por ejemplo, `routing-history-v3.sqlite`. OpenCodex no vuelve a leer ese archivo, pero puede contener la única copia de solicitudes que faltan en `usage.jsonl`. Bórralo solo si no las necesitas, o haz antes una copia de seguridad.
+
 <a id="migration"></a>
 
 ## Migración
 
-`routingProfiles` es opcional y aditivo: los archivos de configuración existentes se cargan sin cambios. Las filas antiguas de `usage.jsonl` que no incluyen `routeDecision` se siguen analizando sin cambios. El índice histórico se puede reconstruir: eliminar `routing-history.sqlite` provoca su reconstrucción automática desde `usage.jsonl` en la siguiente consulta; `ocx logs rebuild-index` permite forzarla. Cuando `usage.jsonl` alcanza 1 MiB, la reconstrucción se ejecuta en un hilo de trabajo para que el proxy siga atendiendo solicitudes. Las consultas del historial esperan a que termine y los perfiles de enrutamiento tratan mientras tanto el estado histórico como evidencia desconocida, según la política `unknownEvidence.health` del perfil. Este sistema no ajusta automáticamente los pesos, presupuestos ni conjuntos de candidatos.
+`routingProfiles` es opcional y aditivo: los archivos de configuración existentes se cargan sin cambios. Las filas antiguas de `usage.jsonl` que no incluyen `routeDecision` se siguen analizando sin cambios. El índice histórico se puede reconstruir: eliminar `routing-history.sqlite` provoca su reconstrucción automática desde `usage.jsonl` en la siguiente consulta; `ocx logs rebuild-index` permite forzarla. Cuando `usage.jsonl` alcanza 1 MiB, la reconstrucción se ejecuta en un hilo de trabajo para que el proxy siga atendiendo solicitudes. Mientras tanto, los perfiles de enrutamiento tratan el estado histórico como evidencia desconocida, según la política `unknownEvidence.health` del perfil. Las consultas del historial esperan hasta 5 segundos. Después devuelven HTTP 503 con el código `request_history_building` y el porcentaje leído hasta el momento. Este sistema no ajusta automáticamente los pesos, presupuestos ni conjuntos de candidatos.

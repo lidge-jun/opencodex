@@ -8,7 +8,12 @@
 
 // Version 2 rebuilds the derived projection so old raw requested-model selectors
 // are replaced by the bounded encoding already used by canonical JSONL reads.
-export const HISTORY_SCHEMA_VERSION = 2;
+// Version 3 ordered the conversation, API-key and profile indexes by page order (#9103).
+// Version 4 stops copying the ledger: a row keeps the byte span of its line instead of the line,
+// and repeated strings are stored once in `history_names`. The tables have new names, so an older
+// binary that runs its own DDL on this file before checking the version creates empty tables
+// instead of indexing these rows on its serving thread.
+export const HISTORY_SCHEMA_VERSION = 4;
 export const HISTORY_DB_FILENAME = "routing-history.sqlite";
 
 export const HISTORY_META_KEYS = {
@@ -23,51 +28,83 @@ export const HISTORY_META_KEYS = {
   indexedRows: "indexed_rows",
   builtAtMs: "built_at_ms",
   lastError: "last_error",
+  /** UTC day number of the newest read, written at most once a day. */
+  lastReadDay: "last_read_day",
 } as const;
 
-export const HISTORY_DDL = `
+/**
+ * `*_ref` columns point into `history_names`. `byte_offset` and `byte_length` span the row's ledger
+ * line without its LF, and `line_hash` is the hash of those bytes. `sent_upstream` is 0 for a request that never reached any target, and
+ * `history_attempts` holds the attempts of rows that made more than one, so health scoring needs
+ * no ledger read.
+ */
+export const HISTORY_TABLE_DDL = `
 CREATE TABLE IF NOT EXISTS schema_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS requests (
-  request_id       TEXT PRIMARY KEY,
-  timestamp        INTEGER NOT NULL,
-  provider         TEXT NOT NULL,
-  model            TEXT NOT NULL,
-  requested_model  TEXT,
-  status           INTEGER NOT NULL,
-  surface          TEXT,
-  inbound_protocol TEXT,
-  api_key_id       TEXT,
-  conversation_id  TEXT,
-  route_kind       TEXT,
-  profile_id       TEXT,
-  profile_revision TEXT,
-  fallback         INTEGER NOT NULL DEFAULT 0,
-  duration_ms      INTEGER NOT NULL,
-  first_output_ms  INTEGER,
-  usage_status     TEXT,
-  usage_json       TEXT,
-  total_tokens     INTEGER,
-  error_code       TEXT,
-  terminal_status  TEXT,
-  close_reason     TEXT,
-  attempt_count    INTEGER NOT NULL DEFAULT 1,
-  decision_json    TEXT,
-  row_json         TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS history_names (
+  id    INTEGER PRIMARY KEY,
+  value TEXT NOT NULL UNIQUE
 );
 
-CREATE INDEX IF NOT EXISTS idx_requests_ts ON requests(timestamp DESC, request_id DESC);
-CREATE INDEX IF NOT EXISTS idx_requests_provider ON requests(provider);
-CREATE INDEX IF NOT EXISTS idx_requests_model ON requests(model);
-CREATE INDEX IF NOT EXISTS idx_requests_requested_model ON requests(requested_model);
-CREATE INDEX IF NOT EXISTS idx_requests_status ON requests(status);
-CREATE INDEX IF NOT EXISTS idx_requests_conversation ON requests(conversation_id);
-CREATE INDEX IF NOT EXISTS idx_requests_api_key ON requests(api_key_id);
-CREATE INDEX IF NOT EXISTS idx_requests_profile ON requests(profile_id);
+CREATE TABLE IF NOT EXISTS history_rows (
+  byte_offset          INTEGER PRIMARY KEY,
+  byte_length          INTEGER NOT NULL,
+  line_hash            INTEGER NOT NULL,
+  request_id           TEXT NOT NULL,
+  timestamp            INTEGER NOT NULL,
+  provider_ref         INTEGER NOT NULL,
+  model_ref            INTEGER NOT NULL,
+  requested_model_ref  INTEGER,
+  status               INTEGER NOT NULL,
+  surface_ref          INTEGER,
+  inbound_protocol_ref INTEGER,
+  api_key_ref          INTEGER,
+  conversation_ref     INTEGER,
+  profile_ref          INTEGER,
+  profile_revision_ref INTEGER,
+  duration_ms          INTEGER NOT NULL,
+  first_output_ms      INTEGER,
+  usage_status_ref     INTEGER,
+  terminal_status_ref  INTEGER,
+  close_reason_ref     INTEGER,
+  attempt_count        INTEGER NOT NULL DEFAULT 1,
+  sent_upstream        INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS history_attempts (
+  byte_offset  INTEGER NOT NULL,
+  ordinal      INTEGER NOT NULL,
+  provider_ref INTEGER NOT NULL,
+  model_ref    INTEGER NOT NULL,
+  timestamp    INTEGER NOT NULL,
+  status       INTEGER,
+  duration_ms  INTEGER,
+  sent         INTEGER NOT NULL,
+  final_send   INTEGER NOT NULL,
+  PRIMARY KEY (byte_offset, ordinal)
+) WITHOUT ROWID;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_history_request_id ON history_rows(request_id);
 `;
+
+/** Every index ends in timestamp and, implicitly, byte_offset: the page order. */
+export const HISTORY_INDEX_DDL = `
+CREATE INDEX IF NOT EXISTS idx_history_ts ON history_rows(timestamp);
+CREATE INDEX IF NOT EXISTS idx_history_provider ON history_rows(provider_ref, timestamp);
+CREATE INDEX IF NOT EXISTS idx_history_target ON history_rows(provider_ref, model_ref, timestamp);
+CREATE INDEX IF NOT EXISTS idx_history_model ON history_rows(model_ref, timestamp);
+CREATE INDEX IF NOT EXISTS idx_history_requested_model ON history_rows(requested_model_ref, timestamp);
+CREATE INDEX IF NOT EXISTS idx_history_status ON history_rows(status, timestamp);
+CREATE INDEX IF NOT EXISTS idx_history_conversation ON history_rows(conversation_ref, timestamp) WHERE conversation_ref IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_history_api_key ON history_rows(api_key_ref, timestamp) WHERE api_key_ref IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_history_profile ON history_rows(profile_ref, timestamp) WHERE profile_ref IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_history_attempt_target ON history_attempts(provider_ref, model_ref, timestamp);
+`;
+
+export const HISTORY_DDL = HISTORY_TABLE_DDL + HISTORY_INDEX_DDL;
 
 export function historyIndexPath(configDir: string): string {
   return `${configDir.replace(/[\\/]+$/, "")}/${HISTORY_DB_FILENAME}`;

@@ -6,6 +6,7 @@ import { clearableDeadline } from "../lib/abort";
 import { BOUNDED_BODY_MAX_BYTES, BOUNDED_BODY_TIMEOUT_MS, readBoundedResponseBytes } from "../lib/bounded-body";
 import { redactSecretString } from "../lib/redact";
 import { errorDestinationText, providerErrorDestinationLabel } from "../lib/error-destination";
+import { generationAlreadyReconciled } from "../lib/generation-fence";
 
 export const REQUEST_PACING_MAX_QUEUE_DEPTH = 256;
 export const REQUEST_PACING_MAX_QUEUE_AGE_MS = 60_000;
@@ -41,6 +42,12 @@ let maxQueueAgeMs = REQUEST_PACING_MAX_QUEUE_AGE_MS;
 const responseProvenance = new Set<WeakMap<Response, unknown>>();
 export function registerProviderResponseProvenance(markers: WeakMap<Response, unknown>): void {
   responseProvenance.add(markers);
+}
+export function carryProviderResponseProvenance(source: Response, target: Response): Response {
+  for (const markers of responseProvenance) {
+    if (markers.has(source)) markers.set(target, markers.get(source));
+  }
+  return target;
 }
 
 export type RequestPacingQueueOverloadReason = "queue_full" | "queue_expired" | "keys_exhausted";
@@ -123,6 +130,11 @@ export interface ProviderRequestSlot {
    * closed) and re-acquire with concurrency, so the cap keeps counting its follow-ups.
    */
   readonly released: boolean;
+  /**
+   * Milliseconds this slot waited in the provider's pacing queue before it was granted (#9434).
+   * Absent on the inert slot an unpaced provider gets, which never queues.
+   */
+  readonly queuedMs?: number;
   /** Idempotent. Safe to call from body completion, cancellation, and error paths alike. */
   release(): void;
 }
@@ -267,6 +279,7 @@ function makeProviderRequestSlot(
   providerName: string,
   state: ProviderPacer,
   waiter: Waiter,
+  startedAt: number,
 ): BodyTrackableProviderRequestSlot {
   let released = false;
   let bodyTracked = false;
@@ -274,6 +287,7 @@ function makeProviderRequestSlot(
   const slot: BodyTrackableProviderRequestSlot = {
     providerName,
     leased,
+    queuedMs: Math.max(0, startedAt - waiter.queuedAt),
     get bodyTracked() {
       return bodyTracked;
     },
@@ -407,7 +421,7 @@ function runQueue(providerName: string, state: ProviderPacer): void {
   if (waiter.modelId && waiter.modelMaxConcurrent > 0) {
     state.modelInFlight.set(waiter.modelId, (state.modelInFlight.get(waiter.modelId) ?? 0) + 1);
   }
-  waiter.resolve(makeProviderRequestSlot(providerName, state, waiter));
+  waiter.resolve(makeProviderRequestSlot(providerName, state, waiter, startedAt));
   runtime.enqueueMicrotask(() => runQueue(providerName, state));
 }
 
@@ -656,9 +670,7 @@ export function trackProviderRequestSlotBody(
   // identity markers; the rewrap must not make a non-replayable response look replayable.
   const carryMarkers = (source: Response, target: Response): Response => {
     if (isNonReplayableResponse(source)) markResponseNonReplayable(target);
-    for (const markers of responseProvenance) {
-      if (markers.has(source)) markers.set(target, markers.get(source));
-    }
+    carryProviderResponseProvenance(source, target);
     return carryReplayRefusal(source, target);
   };
   registerPacedRetryResponse(wrapped, async (signal, readBody = readPacedRetryErrorBytes) => {
@@ -785,7 +797,7 @@ export function setProviderRequestPacingRuntimeForTest(nextRuntime: RequestPacin
 }
 
 export function reconcileProviderRequestPacing(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(context.generation, lastReconciledGeneration)) return 0;
   let removed = 0;
   for (const [providerName, state] of pacers) {
     if (context.providerNames.has(providerName)) continue;

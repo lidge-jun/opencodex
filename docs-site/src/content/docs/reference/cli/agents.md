@@ -172,7 +172,7 @@ An ignored subagent field does not remove a valid main cap. `ocx effort clear` c
 while retaining the separate injection-effort setting. See [Sub-agent surfaces](/guides/sub-agent-surface/)
 for the request surfaces where caps apply.
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Manage the Codex `multi_agent_v2` feature flag and the multi-agent surface mode.
 These operate locally by default. `--live` uses the selected running proxy with no
@@ -184,10 +184,12 @@ after a change and distinguish stored settings from new-session behavior.
 | `status` (default) | Report the current v2 flag, multi-agent mode, and thread concurrency. |
 | `on` | Enable the global `multi_agent_v2` feature; local changes resync the catalog. Rejected while the v2 hybrid pin is active because the global override would defeat it. |
 | `off` | Disable the `multi_agent_v2` feature and resync the catalog. |
-| `mode v1` | Force all models to v1, disable native v2, and preserve the active thread limit. |
-| `mode default` | Respect upstream model surface pins. |
-| `mode v2` | Force models to v2 and preserve the active thread limit. With `keep-native-v1` off, enable global native v2; with it on, disable the global override and use catalog pins. |
-| `mode v2-plaintext` | Force models to v2 through catalog pins with the global override off and enable experimental plaintext task delivery. Requires `--acknowledge-plaintext-agent-messages`. |
+| `mode v1` | Force every model without its own `model-mode` entry to v1, disable native v2, and preserve the active thread limit. |
+| `mode default` | Respect upstream model surface pins for every model without its own `model-mode` entry. |
+| `mode v2` | Force every model without its own `model-mode` entry to v2 and preserve the active thread limit. With `keep-native-v1` off, enable global native v2; with it on, disable the global override and use catalog pins. |
+| `mode v2-plaintext` | Force every model without its own `model-mode` entry to v2 through catalog pins with the global override off and enable experimental plaintext task delivery. Requires `--acknowledge-plaintext-agent-messages`. |
+| `model-mode <model> v1\|v2\|v2-plaintext` | Give one catalog model its own surface; every other model keeps following `mode`. `v1` also turns the global V2 override off (refused under `mode default` while that override is on). `v2-plaintext` requires `--acknowledge-plaintext-agent-messages`. |
+| `model-mode <model> default` | Remove the model's entry so it follows `mode` again. |
 | `keep-native-v1 on\|off` | Under `mode v2`, keep ChatGPT-native models on v1 and routed models on v2. Enabling it disables the global V2 override before catalog sync. |
 | `threads <n>` | Set the active v1/v2 thread limit to an integer of at least 1. |
 | `mode-hint <text>` | Set the Proactive delegation hint (Ultra mode) for every model and effort. |
@@ -199,6 +201,8 @@ ocx v2 mode v1
 ocx v2 mode default
 ocx v2 on
 ocx v2 threads 16
+ocx v2 model-mode opencode-go/deepseek-v4.1-flash v2
+ocx v2 model-mode opencode-go/deepseek-v4.1-flash default
 ocx v2 mode-hint "Proactive multi-agent delegation is active."
 ocx v2 mode-hint --clear
 ```
@@ -211,6 +215,10 @@ running sessions keep their pinned surface.
 Codex resolves an enabled global `multi_agent_v2` override before the selected model's catalog
 pin. The hybrid `keep-native-v1` contract therefore keeps that global override off; otherwise a
 native row stamped `v1` would still start on V2 and produce backend-encrypted child tasks.
+A `model-mode` entry set to `v1` is the same kind of pin and follows the same rule: `on` is rejected
+while one is stored, and `status` lists every entry. Model ids are catalog ids, matched exactly or,
+for a routed id, in its raw or encoded spelling; an id that matches no catalog model is stored and
+reported, since it changes nothing until that model appears.
 
 `mode-hint` writes `features.multi_agent_v2.multi_agent_mode_hint_text` in Codex's
 `$CODEX_HOME/config.toml` even when `multi_agent_v2` is currently disabled. The
@@ -287,13 +295,19 @@ decision deadline (1000–120000, default 4000); `-` clears any of the three.
 
 `ocx combo set <id> --decision-quota-signals on|off|-` controls per-Combo advisory evidence.
 `--decision-quota-tiers '{"limited":80}'` sets partial threshold overrides; `-` clears them.
-Both are JEV-only. Omitted policy survives `--targets-file` or `--targets` replacement and rename. Without
+`--decision-trust-model-profiles on|off|-` controls whether target `modelProfile` notes fill
+trusted `instructions.model_profiles` entries for TypeSafe and System One when no built-in profile
+exists; built-in profiles stay authoritative and `-` clears the switch. When enabled, Decisions uses
+the resolved profile in choice descriptions and the model backend appends it to option descriptions.
+All three are JEV-only. Omitted policy survives
+`--targets-file` or `--targets` replacement and rename. Without
 `--strategy`, replacing the targets of an existing Combo keeps its stored strategy, so a JEV Combo stays JEV with
-its decision method, quota settings and session pin; a new Combo defaults to failover. If the kept JEV
+its decision method, quota settings, model-profile trust and session pin; a new Combo defaults to failover. If the kept JEV
 policy rejects the new targets, the command fails, names that policy, and saves nothing. Off retains thresholds;
 switching away from JEV removes both settings. This adds quota data to the selected decision
 backend, not probes, new account selection or hard exclusions. See
-[quota defaults, freshness and privacy](/guides/combos/#advisory-quota-signals-for-jev).
+[quota defaults, freshness and privacy](/guides/combos/#advisory-quota-signals-for-jev) and
+[operator model profiles and cost tiers](/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev).
 
 `ocx combo set <id> --session-pin <duration|->` (JEV only) keeps each client session on the target
 JEV chose for it while the session stays active, so the provider prompt cache stays warm. The
@@ -318,10 +332,11 @@ A `--targets-file` document is a nonempty ordered array, for example this shape
 with provider/model values replaced by actual configured candidates:
 
 ```json
-[{"provider":"example","model":"raw/model","weight":1,"reasoningEfforts":["high"],"modelProfile":"Reasoning tasks","lastResort":false}]
+[{"provider":"example","model":"raw/model","weight":1,"reasoningEfforts":["high"],"modelProfile":"Reasoning tasks","costTier":"low","lastResort":false}]
 ```
 
-Optional fields are `weight`, `reasoningEfforts`, `modelProfile` and `lastResort`.
+Optional fields are `weight`, `reasoningEfforts`, `modelProfile`, `costTier` and `lastResort`.
+`costTier` is `low`, `medium`, `high`, or `null` to clear a stored tier.
 Efforts are a unique nonempty list of `low`, `medium`, `high`, `xhigh`, `max`, `ultra`;
 empty/none/minimal custom-model semantics do not apply. Files or explicit piped
 `-` have a 4 MiB limit and 30-second read deadline; the serialized management body
@@ -532,6 +547,7 @@ mismatch and asks you to retry instead of printing a comparison.
 
 ```bash
 ocx logs history --provider xai --status 200 --limit 50 --json
+ocx logs history --conversation 'codex://threads/<thread-id>' --json
 ocx logs history --cursor '<nextCursor>' --json
 ocx logs get <request-id> --json
 ```
@@ -545,6 +561,10 @@ more pages exist, `nextCursor=…` is printed on stderr so a caller can resume
 without mixing the token into the row stream. Empty matches succeed. `get`
 returns one canonical row by request ID; `ocx logs explain` remains the
 route-decision view for that same ID.
+
+Use the same conversation ID, stored digest, or copied Codex chat link as in the
+recent Logs filter. Requests attributed to the parent conversation can include
+subagent work. To narrow the page further, add a model or time filter.
 
 ### Filter a bounded log snapshot
 
@@ -597,6 +617,8 @@ An explicit blank query (`--search=`) selects the top-100 view; omitting search
 preserves the existing output. Exact `--provider`/`--model` still scope the
 underlying report. Search does not broaden selected-key or connected-client
 self scope and is never sent as a new Hub API query parameter.
+
+OpenViking clients can send the `originator` HTTP header with `openviking-vlm`, `openviking-planner`, or `vikingbot`. The `apps` array in `ocx usage --json` reports usage for each label.
 
 `ocx usage --top 25` (also `ocx observe usage --top 25`) sets the human model table limit to an integer from 1 to 1000. The default is 10, or 100 with `--search`; the limit applies after search filtering. It changes local display only: report totals, provider/account rows and API parameters stay unchanged. With `--json`, a valid `--top` is ignored; JSON retains its existing full report or 100-row search view. Invalid limits return exit 2 before fetching.
 
@@ -844,7 +866,7 @@ Inspect and set how requests travel between the client APIs and provider wires. 
 | `ocx api protocols [--provider <name>] [--json]` | `GET /api/protocols` | No |
 | `ocx api explain --model <id> --inbound <responses\|chat\|messages> [--feature <key>]... [--json]` | `POST /api/protocols/plan` | No |
 | `ocx api policy [--json]` | `GET /api/protocols` | No |
-| `ocx api policy [--messages <on\|off>] [--unrepresentable <legacy\|reject>] [--rollout <switch>=<on\|off>]... [--json]` | `PATCH /api/protocols/settings` | Yes |
+| `ocx api policy [--messages <on\|off>] [--unrepresentable <legacy\|reject>] [--forced-tool-choice <default\|refuse\|auto>] [--rollout <switch>=<on\|off>]... [--json]` | `PATCH /api/protocols/settings` | Yes |
 
 - `protocols` prints the contract version, whether each client API is served and why, the
   unrepresentable policy, every rollout switch, and the policy revision. `--provider` adds the
@@ -1198,8 +1220,8 @@ provider Fast. `--reserve` controls Luna Reserve compatibility independently of
 `--desktop-authless` and grants no upstream entitlement.
 
 Ultra Fast is an opt-in setting, default off. With `--ultra-fast-tier on`, the
-generated catalog adds the Ultrafast speed choice to native `gpt-6-astra` and
-`gpt-6.1-sol` (including account-bound rows), so the Codex picker offers it next to
+generated catalog adds the Ultrafast speed choice to native `gpt-6-astra`,
+`gpt-6.1-sol`, `gpt-6.2-astra` and `gpt-6.2-sol` (including account-bound rows), so the Codex picker offers it next to
 Fast. Ultrafast requires an eligible ChatGPT plan; the catalog cannot check that,
 so turn the setting on only if your plan includes it. Other models and the default
 speed are unchanged.
@@ -1280,7 +1302,17 @@ persisted. It refuses downgrades, already-current versions, active Codex session
 process observation. Supported Windows metadata queries use the observed Node/npm under matching
 held handles. Windows x64 can be applicable only for a bounded npm prefix with verified
 write authority; other observed prefixes retain `windows_apply_disabled`. Active/unknown sessions still refuse earlier. Unsupported
-Windows layouts return `windows_inspection_deferred` before registry/process queries.
+Windows layouts return `windows_inspection_deferred` before registry/process queries. When Windows takes too long
+to check the permissions, plan and apply report `permission_check_timeout`: try again when the computer is less busy.
+On Windows the Node.js that npm uses must be 22.15, 23.5 or newer. With an older one, plan and apply report
+`node_unsupported`. The rest of OpenCodex works with older versions. They report `node_not_trusted`, without starting
+that Node.js, when another account may change its files or a folder above them, or when a link leads to them. Use a Node.js in a
+folder that only you and administrators can change, then check again. In both cases the plan names the Node.js.
+`target_unresolved` means that the latest version could not be read: try again, and check network and proxy.
+With `node_unsupported` and `target_unresolved` the plan also shows the npm command to update Codex yourself. Make sure that no update is running, and close Codex first.
+It updates the Codex of the npm in your terminal. If you have several, `npm prefix -g` shows the folder that it updates.
+While an earlier update is open or its record cannot be read, no plan shows a command. `ocx doctor` then says what to do.
+`target_unverified` means that the registry entry has no valid checksum or official address. Do not install that version by hand.
 A refusal exits 0: inspect `applicable` and `refusal`. The printed install argv is indicative; this
 command installs nothing, changes no application state and never signals a session.
 A plan ID alone is not installation authorization: apply requires separate explicit confirmation.
@@ -1301,7 +1333,9 @@ Windows supports shared prefixes with verified ACLs and no reparse paths. Observ
 unrelated packages and shims, capped at 4,096 entries, 512 MiB total and 384 MiB per file. Their
 bytes and identities must be preserved. Larger or unsafe prefixes, ARM64, shim repair, native apps
 and other installation managers remain unsupported. Unknown child lifetime or incomplete handle cleanup retains staging and
-the installation lease; do not retry by deleting its lock. Readback includes auxiliary files,
+the installation lease. Do not delete its lock while a process of that update can still be running: when a later
+update or a Codex setting is refused, `ocx doctor` names what is left and gives the steps to clear it. If the update used an explicit `CODEX_CLI_PATH`, set the
+same value for `ocx doctor`, so that it looks at the same installation. Readback includes auxiliary files,
 new/absent backing roots and npm's hidden lockfile. `not_applied` means scoped installation state
 was observed unchanged, not that npm performed no I/O anywhere.
 Installation directories and staging require trusted POSIX ownership and permissions throughout their
@@ -1332,10 +1366,13 @@ Apply exits 0 only for an `applied` job; `not_applied`, `refused`, `ambiguous` a
 exit 1, including with `--json`. Status reads the
 same private job record without a running proxy or GUI token. Reuse the same optional request ID after
 a lost response: the same key and plan return the original job; a changed plan with that key refuses.
-The private ledger retains up to 64 jobs, including finished jobs, without automatic pruning. At that
-limit, new request IDs are refused with `store_full`; existing matching retries still return their
-original job. Capacity and operator recovery remain a separate follow-up that must preserve this
-deduplication contract. A busy admission ledger reports `job_store_busy` (HTTP 503 with `Retry-After: 1`);
+A repeated request gets its old job back for at least 24 hours. After that it may count as new.
+The private list holds up to 64 jobs. When it is full, the next update removes the oldest jobs that ended more than
+24 hours ago with a clear result, until 32 are left. Jobs that are running, unclear or left something behind stay, and
+all jobs stay while an update has an open recovery record. If another update opens its record at the very same moment, old
+finished jobs can still go. If no job can go, the update is refused with `store_full`.
+`ocx doctor` then says when there is room again and, if no update is open, names the check that shows the npm command for an update by hand.
+The recovery records of finished updates are removed shortly after OpenCodex starts, except for the newest 5. A busy admission ledger reports `job_store_busy` (HTTP 503 with `Retry-After: 1`);
 permanent admission failures have no retry-delay header. Missing or unreadable CLI
 status returns `job_unavailable` and a nonzero exit. Completion persistence failures do not rerun the
 installer or turn an uncertain job into a confirmed success.

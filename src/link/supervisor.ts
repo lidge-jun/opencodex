@@ -1,6 +1,8 @@
 import { mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
+import type { RuntimeOwnerScope } from "../config/process-state";
+import { ownerScope as currentOwnerScope, provableOwnerScope, samePidSpace, startIdentityOf, UNPROVABLE_OWNER_SCOPE } from "../lib/process-holder.mjs";
 import { linkDir, linkKnownHostsPath, linkStorePath } from "./paths";
 import { buildTunnelArgv } from "./ssh-argv";
 import { nextLinkConnectionGeneration } from "./relay-auth";
@@ -22,6 +24,7 @@ import { effectiveLinkRoutes, emptyLinkStore, readLinkStore, type LinkRecord, ty
 import { CANDIDATE_KILL_GRACE_MS, createRouteRounds, type LinkRouteStatus } from "./route-rounds";
 import { linkSuspendedByRevoke, operationsJournalPath, revokeSuspensions } from "./operations-journal";
 import type { RouteProofRegistry } from "./route-proof";
+import { hasExpiredLease, hasLeaseRecords, LEASE_SWEEP_INTERVAL_MS } from "./ephemeral-lease";
 
 export type LinkTunnelStatus =
   | {
@@ -50,6 +53,8 @@ export interface LinkSupervisor {
   start(): void;
   ensureStarted(): Promise<void>;
   reload(): Promise<void>;
+  /** True once started and until stopped; a caller that must not start tunnels (the lease fallback sweep) checks it. */
+  running?(): boolean;
   stopLink(linkId: string): Promise<void>;
   /** Reserve a link against reconnects and automatic spawns for a removal transaction. */
   holdLink?(linkId: string): () => void;
@@ -66,10 +71,29 @@ export interface LinkSupervisor {
   stop(): Promise<void>;
 }
 
+export interface LinkSupervisorBookkeepingForTests {
+  states: string[];
+  connectionNames: string[];
+  generations: string[];
+  linkRevisions: string[];
+  holds: string[];
+  reconnects: string[];
+}
+
+const supervisorBookkeepingForTests = new WeakMap<LinkSupervisor, () => LinkSupervisorBookkeepingForTests>();
+
+export function inspectLinkSupervisorBookkeepingForTests(
+  supervisor: LinkSupervisor,
+): LinkSupervisorBookkeepingForTests | null {
+  return supervisorBookkeepingForTests.get(supervisor)?.() ?? null;
+}
+
 interface WatchedProcess {
   pid: number;
   argv: readonly string[];
   startTime?: number;
+  startIdentity?: string;
+  ownerScope?: object;
   /** Set while this supervisor is stopping the process it identified. */
   signal?: { at: number; killed: boolean };
 }
@@ -81,7 +105,7 @@ interface OrphanWatch {
    */
   instance: string;
   /** The pidfile content the watch last saw; only this file is ever removed by it. */
-  file: { pid: number; argv: readonly string[]; startTime?: number };
+  file: ProcessRef;
   /** Every process this pidfile has named since the watch began; the link stays blocked until all are gone. */
   processes: WatchedProcess[];
   /** Set once its record was replaced: it never signals or removes the pidfile, also when it ends. */
@@ -93,8 +117,26 @@ interface Pidfile {
   linkId: string;
   pid: number;
   argv: string[];
-  /** Multi-route tunnels only: the process start time (/proc/<pid>/stat field 22) written right after spawn. */
+  /** The process start time (/proc/<pid>/stat field 22) written right after spawn, when readable. */
   startTime?: number;
+  /**
+   * The ssh child's boot-qualified creation identity and this supervisor's owner scope
+   * (src/lib/process-holder.mjs), written right after spawn; absent in older pidfiles.
+   */
+  startIdentity?: string;
+  ownerScope?: object;
+}
+
+/** The process a pidfile or watch names, with whatever identity it recorded. */
+type ProcessRef = { pid: number; argv: readonly string[]; startTime?: number; startIdentity?: string; ownerScope?: object };
+
+function refOf(file: ProcessRef): ProcessRef {
+  return {
+    pid: file.pid, argv: file.argv,
+    ...(file.startTime === undefined ? {} : { startTime: file.startTime }),
+    ...(file.startIdentity === undefined ? {} : { startIdentity: file.startIdentity }),
+    ...(file.ownerScope === undefined ? {} : { ownerScope: file.ownerScope }),
+  };
 }
 
 export interface LinkSupervisorDeps {
@@ -107,6 +149,10 @@ export interface LinkSupervisorDeps {
   readProcessArgv?: (pid: number) => readonly string[] | null;
   /** Start time of a live process (Linux /proc/<pid>/stat field 22), null when unreadable or gone. */
   readProcessStartTime?: (pid: number) => number | null;
+  /** Boot-qualified creation identity of a process (`startIdentityOf`), undefined when unreadable. */
+  readProcessStartIdentity?: (pid: number) => string | undefined;
+  /** This supervisor's owner scope (`ownerScope` in src/lib/process-holder.mjs). */
+  ownerScope?: RuntimeOwnerScope;
   killProcess?: (pid: number, signal?: NodeJS.Signals) => void;
   /** false when the pid does not exist, true when it does, null when that cannot be told. */
   processAlive?: (pid: number) => boolean | null;
@@ -130,6 +176,11 @@ export interface LinkSupervisorDeps {
   routeProof?: RouteProofRegistry;
   /** The operation journal; a link with an unsettled revoke there is not reconnected (src/link/operations-journal.ts). */
   operationsJournalPath?: string;
+  /**
+   * Removes every expired ephemeral lease with its key (link.ephemeral/1). The supervisor calls it from a timer that
+   * runs only while a lease exists, and only once one has expired; one call at a time. It opens no SSH.
+   */
+  sweepExpiredLeases?: () => Promise<void> | void;
 }
 
 const TIMER_MS = 1_000;
@@ -172,9 +223,13 @@ function parsePidfile(text: string): Pidfile | null {
       || !Number.isSafeInteger(body.pid) || body.pid < 1 || !Array.isArray(body.argv)
       || body.argv.some(value => typeof value !== "string")
       || (body.startTime !== undefined && (typeof body.startTime !== "number" || !Number.isSafeInteger(body.startTime) || body.startTime < 0))) return null;
+    if (body.startIdentity !== undefined && (typeof body.startIdentity !== "string" || body.startIdentity.length > 80)) return null;
+    if (body.ownerScope !== undefined && (typeof body.ownerScope !== "object" || body.ownerScope === null || Array.isArray(body.ownerScope))) return null;
     return {
       version: 1, linkId: body.linkId, pid: body.pid, argv: body.argv as string[],
       ...(typeof body.startTime === "number" ? { startTime: body.startTime } : {}),
+      ...(typeof body.startIdentity === "string" ? { startIdentity: body.startIdentity } : {}),
+      ...(body.ownerScope ? { ownerScope: body.ownerScope } : {}),
     };
   } catch {
     return null;
@@ -229,6 +284,21 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
   const platform = deps.platform ?? process.platform;
   const readProcessArgv = deps.readProcessArgv ?? (platform === "linux" ? linuxProcessArgv : () => null);
   const readProcessStartTime = deps.readProcessStartTime ?? (platform === "linux" ? linuxProcessStartTime : () => null);
+  const readProcessStartIdentity = deps.readProcessStartIdentity ?? (platform === "linux" ? (pid: number) => startIdentityOf(pid) : () => undefined);
+  const ownScope = deps.ownerScope ?? currentOwnerScope();
+  /** Identity fields for a just-spawned child's pidfile. */
+  const spawnIdentity = (pid: number): Pick<Pidfile, "startTime" | "startIdentity" | "ownerScope"> => {
+    const startTime = readProcessStartTime(pid);
+    const startIdentity = readProcessStartIdentity(pid);
+    // Every new pidfile carries a scope. Where this PID space cannot be proven it is the unprovable marker,
+    // which no reader matches: such a pidfile is never signalled or dropped by another process, only removed
+    // by its own supervisor or by hand.
+    const scope = provableOwnerScope(ownScope, platform);
+    return {
+      ...(startTime === null ? {} : { startTime }),
+      ...(scope ? { ownerScope: scope, ...(startIdentity ? { startIdentity } : {}) } : { ownerScope: { ...UNPROVABLE_OWNER_SCOPE } }),
+    };
+  };
   const killProcess = deps.killProcess ?? defaultKillProcess;
   const processAlive = deps.processAlive ?? defaultProcessAlive;
   const loadPidfile = deps.readPidfile ?? ((path: string): Pidfile | null => {
@@ -275,9 +345,12 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
   const draining = new Set<{ linkId: string; child: SshChild; stopAt: number; killed: boolean; warned: boolean }>();
   /** Per-link generation, advanced by spawns and explicit stop/removal reservations. */
   const generations = new Map<string, number>();
+  /** Global monotonic generation counter so removed and re-added link IDs never reuse an older generation. */
+  let nextGeneration = 0;
   /** The process-unique connection name of each link's current ssh child, minted at spawn. */
   const connectionNames = new Map<string, string>();
   const linkRevisions = new Map<string, number>();
+  let nextLinkRevision = 0;
   /** Reconnects in flight, so overlapping requests for one link restart it once. */
   const reconnects = new Map<string, Promise<boolean | "suspended">>();
   /** Only a manual reconnect that drained an owned child can open this short retry window. */
@@ -348,6 +421,20 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         orphanUnverified.add(record.id);
         continue;
       }
+      // A pidfile with a recorded identity is signalled only when pid, argv and creation identity all
+      // still name its process in its own PID space; a pid now naming another one (or gone) only drops
+      // the pidfile. A pidfile from an older version keeps the argv match it was written for.
+      if (identified(pidfile)) {
+        const identity = processIdentity(pidfile);
+        if (identity === "same") {
+          try { killProcess(pidfile.pid); } finally { dropStalePidfile(record.id); }
+        } else if (identity === "gone" || identity === "different") {
+          dropStalePidfile(record.id);
+        } else {
+          orphanUnverified.add(record.id);
+        }
+        continue;
+      }
       const actualArgv = readProcessArgv(pidfile.pid);
       if (actualArgv && sameArgv(actualArgv, pidfile.argv)) {
         try { killProcess(pidfile.pid); } finally { dropStalePidfile(record.id); }
@@ -358,16 +445,32 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
   };
 
   /**
-   * The pidfile's own process, identified by pid, exact argv and start time. "gone" and "different"
-   * both mean the recorded process has exited (a different one may reuse the pid); "unreadable" means
-   * a live pid whose identity could not be read, which never counts as gone.
+   * The pidfile's own process, identified by pid, exact argv and creation identity. "gone" and
+   * "different" both mean the recorded process has exited (a different one may reuse the pid);
+   * "unreadable" means a live pid whose identity could not be read, which never counts as gone. A
+   * pidfile that states its PID space is judged only in that space: elsewhere its PID names nothing
+   * here, so the answer is "unreadable" whatever this PID space holds.
    */
-  const processIdentity = (pid: number, argv: readonly string[], startTime: number): "same" | "gone" | "different" | "unreadable" => {
-    const actualArgv = readProcessArgv(pid);
-    const actualStart = readProcessStartTime(pid);
-    if (actualArgv === null || actualStart === null) return processAlive(pid) === false ? "gone" : "unreadable";
-    return sameArgv(actualArgv, argv) && actualStart === startTime ? "same" : "different";
+  const processIdentity = (ref: ProcessRef): "same" | "gone" | "different" | "unreadable" => {
+    if (ref.ownerScope !== undefined && !samePidSpace(ref.ownerScope, ownScope)) return "unreadable";
+    // A scoped pidfile without a creation identity is never matched by pid, argv or ticks: only ESRCH
+    // in its own PID space releases it, and nothing is signalled.
+    if (ref.ownerScope !== undefined && ref.startIdentity === undefined) return processAlive(ref.pid) === false ? "gone" : "unreadable";
+    const actualArgv = readProcessArgv(ref.pid);
+    if (ref.startIdentity !== undefined) {
+      const actualStart = readProcessStartIdentity(ref.pid);
+      if (actualArgv === null || actualStart === undefined) return processAlive(ref.pid) === false ? "gone" : "unreadable";
+      return sameArgv(actualArgv, ref.argv) && actualStart === ref.startIdentity ? "same" : "different";
+    }
+    if (ref.startTime === undefined) return processAlive(ref.pid) === false ? "gone" : "unreadable";
+    const actualStart = readProcessStartTime(ref.pid);
+    if (actualArgv === null || actualStart === null) return processAlive(ref.pid) === false ? "gone" : "unreadable";
+    return sameArgv(actualArgv, ref.argv) && actualStart === ref.startTime ? "same" : "different";
   };
+
+  /** Whether a pidfile or watch recorded anything beyond pid and argv to identify its process by. */
+  const identified = (ref: ProcessRef): boolean =>
+    ref.startTime !== undefined || ref.startIdentity !== undefined || ref.ownerScope !== undefined;
 
   /**
    * Remove a link's pidfile once its process is gone, or has been sent SIGTERM (an earlier one-route
@@ -392,10 +495,10 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
    * instance's watch only observes, as no watch acts for a replaced instance.
    */
   const reapMultiRouteOrphan = (record: LinkRecord, pidfile: Pidfile, act = true): void => {
-    const watched: WatchedProcess = { pid: pidfile.pid, argv: pidfile.argv, ...(pidfile.startTime === undefined ? {} : { startTime: pidfile.startTime }) };
+    const watched: WatchedProcess = refOf(pidfile);
     if (processGone(watched)) { if (act) dropStalePidfile(record.id); return; }
     orphanUnverified.add(record.id);
-    const identity = platform === "linux" && pidfile.startTime !== undefined ? processIdentity(pidfile.pid, pidfile.argv, pidfile.startTime) : "unreadable";
+    const identity = platform === "linux" && identified(pidfile) ? processIdentity(pidfile) : "unreadable";
     if (act && identity === "same") {
       killProcess(pidfile.pid, "SIGTERM");
       watched.signal = { at: now(), killed: false };
@@ -424,19 +527,23 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     if (!orphanWatches.has(record.id)) orphanUnverified.delete(record.id);
   };
 
-  const fileIdentity = (pidfile: Pidfile): OrphanWatch["file"] => ({ pid: pidfile.pid, argv: pidfile.argv, ...(pidfile.startTime === undefined ? {} : { startTime: pidfile.startTime }) });
+  const fileIdentity = (pidfile: Pidfile): OrphanWatch["file"] => refOf(pidfile);
 
-  /** True when the process has exited (or, with a recorded start time on Linux, its pid names another one). */
+  /** True when the process has exited (or, with a recorded identity on Linux, its pid names another one). */
   const processGone = (watched: WatchedProcess): boolean => {
-    if (watched.startTime !== undefined && platform === "linux") {
-      const identity = processIdentity(watched.pid, watched.argv, watched.startTime);
+    if (identified(watched) && platform === "linux") {
+      const identity = processIdentity(watched);
       return identity === "gone" || identity === "different";
     }
     return processAlive(watched.pid) === false;
   };
 
-  const sameFile = (file: Pidfile, seen: OrphanWatch["file"]): boolean =>
-    file.pid === seen.pid && sameArgv(file.argv, seen.argv) && file.startTime === seen.startTime;
+  /** Pid, argv and every recorded identity field, owner scope included: any difference is another process. */
+  const sameProcess = (left: ProcessRef, right: ProcessRef): boolean =>
+    left.pid === right.pid && sameArgv(left.argv, right.argv) && left.startTime === right.startTime
+    && left.startIdentity === right.startIdentity && JSON.stringify(left.ownerScope ?? null) === JSON.stringify(right.ownerScope ?? null);
+
+  const sameFile = (file: Pidfile, seen: OrphanWatch["file"]): boolean => sameProcess(file, seen);
 
   /** A watch belongs to one record instance; it never acts for a removed, replaced or one-route link. */
   const watchCurrent = (linkId: string, watch: OrphanWatch): boolean => {
@@ -456,9 +563,10 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         // the watched processes; the link stays blocked until every one of them is gone.
         for (const watched of watch.processes) delete watched.signal;
         watch.file = fileIdentity(file);
-        // Identity is pid, argv and start time together: a replacement that reuses an old pid is a new process.
-        if (!watch.processes.some(watched => watched.pid === file.pid && sameArgv(watched.argv, file.argv) && watched.startTime === file.startTime)) {
-          watch.processes.push({ pid: file.pid, argv: file.argv, ...(file.startTime === undefined ? {} : { startTime: file.startTime }) });
+        // Identity is pid, argv, start time, creation identity and scope together: a replacement that
+        // reuses an old pid is a new process.
+        if (!watch.processes.some(watched => sameProcess(watched, file))) {
+          watch.processes.push(refOf(file));
         }
       }
       watch.processes = watch.processes.filter(watched => !processGone(watched));
@@ -481,8 +589,8 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       }
       for (const watched of watch.processes) {
         const signal = watched.signal;
-        if (!signal || watched.startTime === undefined || watch.observeOnly) continue;
-        if (file === null || processIdentity(watched.pid, watched.argv, watched.startTime) !== "same") {
+        if (!signal || !identified(watched) || watch.observeOnly) continue;
+        if (file === null || processIdentity(watched) !== "same") {
           // Cannot tell it is ours any more: no further signal; the watch goes on.
           delete watched.signal;
         } else if (!signal.killed && current - signal.at >= 2_000) {
@@ -521,7 +629,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
 
   const registerGeneration = (linkId: string): number => {
     const previous = generations.get(linkId) ?? 0;
-    const generation = previous + 1;
+    const generation = ++nextGeneration;
     generations.set(linkId, generation);
     const release = forwardReleases.get(linkId);
     if (release?.generation === previous) release.generation = generation;
@@ -552,14 +660,14 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       if (children.get(linkId)?.child !== child) return;
       children.delete(linkId);
       conditionalRemovePidfile(linkId, child.pid);
-      if (stopping) return;
+      if (stopping || generations.get(linkId) !== generation) return;
       exiting.set(linkId, generation);
       try {
         let stderr = "";
         // An unreadable stderr (the runner rejects it past its size cap) still reports the exit.
         try { stderr = child.stderr ? await child.stderr : ""; } catch { /* classified as unknown */ }
         // A reconnect may have started a fresh child meanwhile; its own lifecycle owns the state.
-        if (generations.get(linkId) !== generation) return;
+        if (stopping || generations.get(linkId) !== generation) return;
         if (rounds.exited(linkId, child, stderr, resume => scheduleForwardRelease(linkId, generation, resume))) {
           if (forwardReleases.get(linkId)?.pending) history.recordFailure(linkId, "remote_forward_conflict", now());
           else forwardReleases.delete(linkId);
@@ -574,15 +682,20 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         setEvent(linkId, { type: "exit", now: now(), stderrClass }, exitCause(stderrClass));
       } finally {
         if (exiting.get(linkId) === generation) exiting.delete(linkId);
+        pruneRemovedLink(linkId);
       }
     }).catch(() => {
       if (children.get(linkId)?.child !== child) return;
       children.delete(linkId);
       conditionalRemovePidfile(linkId, child.pid);
-      if (stopping) return;
+      if (stopping || generations.get(linkId) !== generation) return;
       forwardReleases.delete(linkId);
-      if (rounds.exited(linkId, child, "")) return;
+      if (rounds.exited(linkId, child, "")) {
+        pruneRemovedLink(linkId);
+        return;
+      }
       setEvent(linkId, { type: "exit", now: now(), stderrClass: "network" }, "network");
+      pruneRemovedLink(linkId);
     });
   };
 
@@ -620,8 +733,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       // Owned and watched before anything else can fail, so a failed pidfile write never leaves an untracked tunnel.
       watchExit(record.id, child, generation);
       try {
-        const startTime = readProcessStartTime(child.pid);
-        writePidfile(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv, ...(startTime === null ? {} : { startTime }) });
+        writePidfile(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv, ...spawnIdentity(child.pid) });
       } catch {
         forwardReleases.delete(record.id);
         return { child, generation: connection, setupFailed: true };
@@ -686,7 +798,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       setEvent(record.id, { type: "spawn", now: now() });
       // Watched before the pidfile write can fail, so a child whose write failed still has its exit seen.
       watchExit(record.id, child, generation);
-      writePidfile(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv });
+      writePidfile(pidfilePath(record.id), { version: 1, linkId: record.id, pid: child.pid, argv, ...spawnIdentity(child.pid) });
     } catch {
       failAttempt(record.id, prior, "forward", "spawn_failed");
     }
@@ -789,6 +901,31 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       clearTimer(timer);
       timer = undefined;
     }
+    syncLeaseTimer();
+  };
+
+  // Lease expiry (link.ephemeral/1). Admission already refuses an expired lease; this only cleans it up.
+  let leaseTimer: ReturnType<typeof setInterval> | undefined;
+  let leaseSweep: Promise<void> | undefined;
+  const leaseTick = (): void => {
+    if (stopping || leaseSweep || !deps.sweepExpiredLeases) return;
+    // Judged on the file, not the loaded store: a lease is due whatever wrote links.json last.
+    let current: LinkStore;
+    try { current = readStore(); } catch { current = store; }
+    if (!hasExpiredLease(current, now())) return;
+    const sweep = deps.sweepExpiredLeases;
+    leaseSweep = Promise.resolve()
+      .then(() => sweep())
+      .catch(error => { warn(`[link] lease sweep failed: ${error instanceof Error ? error.name : "unknown"}`); })
+      .finally(() => { leaseSweep = undefined; });
+  };
+  const syncLeaseTimer = (): void => {
+    const wanted = Boolean(deps.sweepExpiredLeases) && hasLeaseRecords(store) && !stopping;
+    if (wanted && leaseTimer === undefined) leaseTimer = setTimer(leaseTick, LEASE_SWEEP_INTERVAL_MS);
+    if (!wanted && leaseTimer !== undefined) {
+      clearTimer(leaseTimer);
+      leaseTimer = undefined;
+    }
   };
 
   const begin = (): void => {
@@ -833,11 +970,40 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     if (generations.get(linkId) === generation) put(linkId, IDLE);
   };
 
-  const invalidateLink = (linkId: string): void => {
+  const invalidateTunnel = (linkId: string): void => {
     forwardReleases.delete(linkId);
-    linkRevisions.set(linkId, (linkRevisions.get(linkId) ?? 0) + 1);
-    generations.set(linkId, (generations.get(linkId) ?? 0) + 1);
+    exiting.delete(linkId);
+    generations.set(linkId, ++nextGeneration);
     rounds.cancel(linkId);
+  };
+
+  const invalidateLink = (linkId: string): void => {
+    linkRevisions.set(linkId, ++nextLinkRevision);
+    invalidateTunnel(linkId);
+  };
+
+  /**
+   * A removed record loses its tunnel state even if a hold or reconnect still
+   * needs its generation fence. A new record with the same ID starts fresh.
+   */
+  const pruneRemovedLink = (linkId: string): void => {
+    if (
+      recordInstances.has(linkId)
+      || store.links.some(link => link.id === linkId)
+      || children.has(linkId)
+      || exiting.has(linkId)
+    ) {
+      return;
+    }
+    states.delete(linkId);
+    connectionNames.delete(linkId);
+    forwardReleases.delete(linkId);
+    history.forget(linkId);
+    rounds.forget(linkId);
+    if (!holds.has(linkId) && !reconnects.has(linkId)) {
+      generations.delete(linkId);
+      linkRevisions.delete(linkId);
+    }
   };
 
   const holdLink = (linkId: string): (() => void) => {
@@ -847,14 +1013,18 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       if (released) return;
       released = true;
       const remaining = (holds.get(linkId) ?? 1) - 1;
-      if (remaining) holds.set(linkId, remaining); else holds.delete(linkId);
+      if (remaining) holds.set(linkId, remaining);
+      else {
+        holds.delete(linkId);
+        pruneRemovedLink(linkId);
+      }
     };
     // A cancellation that throws must not leave a hold nobody can release.
     try { invalidateLink(linkId); } catch (error) { release(); throw error; }
     return release;
   };
 
-  return {
+  const supervisor: LinkSupervisor = {
     start() {
       if (lifecycleFlight) return;
       begin();
@@ -862,6 +1032,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     connectionGeneration(linkId) {
       return children.has(linkId) ? connectionNames.get(linkId) : undefined;
     },
+    running: () => started && !stopping,
     ensureStarted() {
       return runLifecycle(begin);
     },
@@ -919,8 +1090,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         // a replaced instance); one with nothing watched is settled again from its pidfile below.
         const flaggedChanged = [...changed].filter(linkId => orphanUnverified.has(linkId));
         for (const linkId of changed) {
-          forwardReleases.delete(linkId);
-          rounds.cancel(linkId);
+          invalidateTunnel(linkId);
           const watch = orphanWatches.get(linkId);
           const next = nextStore.links.find(link => link.id === linkId);
           if (watch && orphanUnverified.has(linkId) && next && rounds.isMultiRoute(next)) {
@@ -934,8 +1104,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         // A removed link takes its block with it; a link added again later is settled from its pidfile below.
         for (const linkId of recordInstances.keys()) {
           if (nextInstances.has(linkId)) continue;
-          forwardReleases.delete(linkId);
-          rounds.cancel(linkId);
+          invalidateTunnel(linkId);
           orphanWatches.delete(linkId);
           orphanUnverified.delete(linkId);
           unreadablePidfiles.delete(linkId);
@@ -986,11 +1155,17 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         }
         // A link new to this process settles from its pidfile as it would at startup.
         for (const record of nextStore.links) if (!knownBefore.has(record.id) && rounds.isMultiRoute(record)) recheckPidfile(record);
-        for (const linkId of [...states.keys()]) {
-          if (!nextInstances.has(linkId)) { history.forget(linkId); rounds.forget(linkId); }
-        }
         recordInstances.clear();
         for (const [linkId, instance] of nextInstances) recordInstances.set(linkId, instance);
+        const trackedIds = new Set([
+          ...states.keys(),
+          ...connectionNames.keys(),
+          ...generations.keys(),
+          ...linkRevisions.keys(),
+        ]);
+        for (const linkId of trackedIds) {
+          if (!nextInstances.has(linkId)) pruneRemovedLink(linkId);
+        }
         for (const record of nextStore.links) {
           if (stopping || record.direction !== "hub-initiated" || children.has(record.id)) continue;
           spawnFor(record);
@@ -1000,7 +1175,9 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     },
     stopLink(linkId: string) {
       invalidateLink(linkId);
-      return runLifecycle(() => stopChild(linkId));
+      return runLifecycle(async () => {
+        try { await stopChild(linkId); } finally { pruneRemovedLink(linkId); }
+      });
     },
     holdLink,
     reconnect(linkId: string) {
@@ -1038,7 +1215,10 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         }
         spawnFor(fresh);
         restarted = true;
-      }).then(() => restarted).finally(() => { reconnects.delete(linkId); });
+      }).then(() => restarted).finally(() => {
+        reconnects.delete(linkId);
+        pruneRemovedLink(linkId);
+      });
       reconnects.set(linkId, flight);
       return flight;
     },
@@ -1086,6 +1266,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     },
     async stop() {
       stopping = true;
+      syncLeaseTimer();
       forwardReleases.clear();
       rounds.stop();
       try {
@@ -1109,6 +1290,15 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       try { await deps.flushDiagnostics?.(); } catch { /* best effort */ }
     },
   };
+  supervisorBookkeepingForTests.set(supervisor, () => ({
+    states: [...states.keys()],
+    connectionNames: [...connectionNames.keys()],
+    generations: [...generations.keys()],
+    linkRevisions: [...linkRevisions.keys()],
+    holds: [...holds.keys()],
+    reconnects: [...reconnects.keys()],
+  }));
+  return supervisor;
 }
 
 export type { Pidfile };

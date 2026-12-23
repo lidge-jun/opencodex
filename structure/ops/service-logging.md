@@ -22,11 +22,24 @@ combo, target or model. Operational
 selection and cooldown keys remain internal. `tests/responses/chat-error-body-normalization.test.ts`
 covers failure, wait, last-resort, reprobe and effort diagnostic output.
 
+The same child log decides whether a 429 cools the combo target or only the serving account.
+`core-combo.ts` reads the serving account from it, using the pool provider label
+(`<provider>-p<hex>`), or the `main` account label that only pool and main-pool contexts stamp
+(the main account logs under the bare provider name). It spares the target when the pool already
+holds that account's own cooldown. For the main account this applies only in effective pool mode
+(`providerCodexAccountMode`, which defaults to pool), where selection skips a cooled main. Direct
+mode serves the caller-owned main without a local cooldown check, so a direct-mode 429 still cools
+the target. `tests/server/server-combo-main-account-cooldown.test.ts` covers both modes end to
+end, including main's recovery without a stale target cooldown (#8880).
+
 The combo's request outcome and its child's [sealed upstream refusal](../usage-client-attribution.md#credential-recovery-attempts)
 can have different statuses. Child finalization preserves the refusal's physical attempt.
 
-When ladder exhaustion returns a child response, the combo's logical row takes diagnostics from that
-child. A synthetic exhaustion response can retain child diagnostics. For example, the quota-cooldown
+When ladder exhaustion returns a child response, `adoptComboFailureLog` in
+`src/server/responses/core-combo-failure.ts` finalizes that child's active attempt before copying its
+diagnostics to the combo's logical row. The request context retains its resolved provider in `comboFailureProvider` and its failed child's route selector in `comboFailureRoute` for pre-turn
+compaction policy checks. Both fields stay internal and the route trace keeps the initial pick.
+A synthetic exhaustion response can retain child diagnostics. For example, the quota-cooldown
 snapshot exit can adopt the last failed child's diagnostics before returning a synthetic 503 with
 quota cooldown advice. Only HTTP 402 and 429 qualify as retained quota responses, and the replay
 refusal marker excludes those refusals from quota retention. An HTTP 504 from a
@@ -71,3 +84,9 @@ leaves, controlled identity replacements, exclusive archive creation, parent
 aliases, and partial-copy/flush failures.
 
 Union routing checks whether a destination can forward a named hosted Advisor before it counts that target toward the request’s media capability.
+
+Upstream failure warnings from `src/server/request-log-terminal-status.ts` include provider and model identifiers only when bounded, identifier-shaped and credential-safe. The wire model is preferred; a distinct client selector is labeled separately and subject to the same checks.
+
+## Refused service starts
+
+A start refused because proxy ownership cannot be verified (the text `startupOwnershipRefusal` in `src/cli/start-owner-fence.ts` and the client fence in `src/cli/client-start-fence.ts` begin with, recognised by `isPacedStartRefusal`), or because client state is invalid, mismatched or awaiting a person (`client startup refused: …`, an interrupted disconnect or an unsafe rotation), prints its reason on one line and exits 1. Every service manager restarts a failed start within seconds (systemd `Restart=on-failure` with `RestartSec=5`, launchd `KeepAlive` on a failed exit, the Windows task wrapper on any child exit), so as a service (`OCX_SERVICE`) the refused process first waits (`src/service/start-refusal-backoff.ts`): 5 s, doubling for each consecutive refusal, at most 15 minutes, with the count in `service-start-refusals.json` beside the log. A refusal an hour after the previous one starts the series again; a count that cannot be written waits the longest step. Each attempt still re-checks ownership, so the service starts by itself once the condition clears. The pacing lives in the process, so service definitions installed by older versions get it without a repair. `tests/service/service-start-refusal-backoff.test.ts` covers the schedule, the record and the dispatch.

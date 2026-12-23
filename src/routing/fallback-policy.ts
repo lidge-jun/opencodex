@@ -14,6 +14,7 @@
  * body, credential, account id, label or email reaches the ring or the refusal body.
  */
 import { formatClientRetryAfter } from "../lib/client-retry-after";
+import { isConcurrentRequestLimit } from "./concurrent-limit";
 import type { OcxConfig } from "../types";
 import type { OcxFallbackConfig, OcxFallbackKind, OcxFallbackSwitches } from "../types/fallback";
 import { FALLBACK_DEVICE_ID, FALLBACK_SELECTOR } from "../config/schema/fallback-policy";
@@ -150,9 +151,10 @@ export function fallbackDeviceIds(config: Pick<OcxConfig, "fallback">, admission
   return linkId ? [linkId, admission.keyId] : [admission.keyId];
 }
 
-/** A coarse trigger code for a failed upstream status. */
-export function fallbackTriggerForStatus(status: number): FallbackTrigger {
+/** A coarse trigger code for a failed upstream status (and optional bounded error body). */
+export function fallbackTriggerForStatus(status: number, body?: string): FallbackTrigger {
   if (status === 429) return "rate_limited";
+  if (status === 403 && body !== undefined && isConcurrentRequestLimit(status, body)) return "rate_limited";
   if (status === 402) return "quota_exhausted";
   if (status === 401 || status === 403) return "auth_refused";
   if (status >= 500) return "upstream_5xx";

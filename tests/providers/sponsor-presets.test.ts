@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildInitProviders } from "../../src/cli/init";
 import { deriveProviderPresets } from "../../src/providers/derive";
-import { PROVIDER_REGISTRY } from "../../src/providers/registry";
+import { PROVIDER_REGISTRY, registryEntryForProviderDestination } from "../../src/providers/registry";
 import { pinSponsorRows, pinSponsorsWithinKind } from "../../src/providers/sponsor-order";
 
 /**
@@ -10,6 +10,45 @@ import { pinSponsorRows, pinSponsorsWithinKind } from "../../src/providers/spons
  * dashboard and `ocx provider presets` read, and that every sponsor entry carries a landing URL.
  */
 describe("sponsor presets", () => {
+  test("CometAPI exposes its Standard sponsor key preset", () => {
+    const cometUrl =
+      "https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main";
+    expect(deriveProviderPresets().find(preset => preset.id === "cometapi")).toMatchObject({
+      label: "CometAPI",
+      adapter: "openai-chat",
+      auth: "key",
+      baseUrl: "https://api.cometapi.com/v1",
+      dashboardUrl: cometUrl,
+      sponsor: "standard",
+      sponsorUrl: cometUrl,
+    });
+    const entry = PROVIDER_REGISTRY.find(candidate => candidate.id === "cometapi");
+    expect(entry?.liveModels).toBe(true);
+    expect(entry?.defaultModel).toBe("gpt-6.2-sol");
+    expect(entry?.preserveCustomDestination).toBe(true);
+  });
+
+  test("RunAPI exposes its Standard sponsor key preset", () => {
+    expect(deriveProviderPresets().find(preset => preset.id === "runapi")).toMatchObject({
+      label: "RunAPI",
+      adapter: "openai-chat",
+      auth: "key",
+      baseUrl: "https://runapi.host/v1",
+      dashboardUrl: "https://runapi.host/register?aff=5RJC",
+      sponsor: "standard",
+      sponsorUrl: "https://runapi.host/register?aff=5RJC",
+    });
+    const entry = PROVIDER_REGISTRY.find(candidate => candidate.id === "runapi");
+    // Live /v1/models discovery is the catalog; no pinned list and no default model.
+    expect(entry?.liveModels).toBe(true);
+    expect(entry?.defaultModel).toBeUndefined();
+    expect(entry?.models).toBeUndefined();
+    expect(entry?.note).toContain("OpenAI Chat Completions, OpenAI Responses and Anthropic Messages");
+    // A provider saved against the first base URL still resolves to this row.
+    expect(registryEntryForProviderDestination({ baseUrl: "https://runapi.co/v1", adapter: "openai-chat" })?.id)
+      .toBe("runapi");
+  });
+
   test("registry sponsor entries surface tier and URL on the derived preset", () => {
     const sponsors = PROVIDER_REGISTRY.filter(entry => entry.sponsor);
     const presets = deriveProviderPresets();

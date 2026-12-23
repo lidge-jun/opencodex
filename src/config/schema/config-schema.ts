@@ -1,7 +1,10 @@
+import { poolAccountEgressConfigError } from "../../lib/provider-egress";
 import { dashboardTrustedProxySchema } from "../dashboard-trusted-proxy";
 import { MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "../../codex/quota-types";
 import { validRemainingQuotaAccountIds } from "../../codex/account-use-remaining";
 import * as z from "zod/v4";
+import { isValidCodexAccountId } from "../../codex/account-id";
+import { autoSpeedSchema } from "./auto-speed";
 import { isToolLoadingModelSelectors } from "../../claude/inbound-tool-loading";
 import { accountPauseStateSchema } from "./account-auto-pause";
 import { anthropicAccountPoolSchema } from "./anthropic-account-pool";
@@ -11,6 +14,7 @@ import { workflowBudgetSchema } from "./workflow-budget";
 import { routedCatalogDefaultsSchema } from "./routed-catalog-defaults";
 import { desktopCompatibilitySchema } from "./desktop-compatibility";
 import { blockedModelRedirectsSchema } from "./blocked-model-redirects";
+import { deniedModelsSchema } from "./denied-models";
 import { mainAccountHardLockFallbackSchema } from "./main-account-hard-lock-fallback";
 import { fallbackPolicySchema } from "./fallback-policy";
 import { subscriptionReserveSchema } from "./subscription-reserve";
@@ -44,11 +48,13 @@ import {
   codexAccountNamespacesSchema,
   modelPinnedEffortsSchema,
   autoReviewOverrideSchema,
+  compactionAdditionalInstructionsSchema,
   compactionRoutingSchema,
   reasoningRetentionSchema,
   memoryModelSettingSchema,
   memoryModelsSchema,
   modelPreferHostedToolsConfigError,
+  priceMultiplierConfigError,
   providerModelCostsConfigError,
   providerRelativeSendPathConfigError,
   isValidCreditPriceUsd,
@@ -57,6 +63,7 @@ import { MAX_CREDIT_PRICE_USD } from "../../usage/credit-billing";
 import { isValidProviderName, hasOwnProvider } from "../provider-name";
 import {
   apiKeyTransportConfigError,
+  isCanonicalCodexLoginConfig,
   booleanRecordConfigError,
   modelAdapterRecordConfigError,
   modelDisplayNamesConfigError,
@@ -84,6 +91,7 @@ import { MIN_USAGE_LEDGER_MAX_BYTES } from "../../usage/retention-contract";
 import { COMBO_NAMESPACE, comboConfigIssues, lexicalDecisionModelBase } from "../../combos/types";
 import { routingProfileIssues } from "../../routing/profile";
 import { agyAcpConfigIssues } from "./agy-acp-references";
+import { vibeAcpConfigIssues } from "./vibe-acp-references";
 import { POLICY_NAMESPACE } from "../../routing/profile-namespace";
 import { providerDestinationConfigError } from "../../lib/destination-policy";
 import { providerTlsProfileConfigError } from "../../lib/provider-tls-profile";
@@ -102,6 +110,7 @@ import { DEFAULT_APP_OWNED_MEMORY_BUDGET_BYTES, MAX_APP_OWNED_MEMORY_BUDGET_MB, 
 /** Strict write contract; file-load recovery is applied only by the enclosing schema. */
 export const protocolConfigSchema = z.object({
   unrepresentable: z.enum(["legacy", "reject"]).optional(),
+  forcedToolChoice: z.enum(["refuse", "auto"]).optional(),
   rollout: z.object({
     nativeChatCombos: z.boolean().optional(),
     managedMessagesNative: z.boolean().optional(),
@@ -112,6 +121,32 @@ export const protocolConfigSchema = z.object({
     shadowPlan: z.boolean().optional(),
   }).strict().optional(),
 }).strict();
+
+export const ultraFastAccountIdsSchema = z.array(z.string().min(1).refine(value => value.trim() === value)).optional();
+
+export function salvageUltraFastAccountIds(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  const values = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  return [...new Set(values.filter((item): item is string => typeof item === "string")
+    .map(item => item.trim()).filter(Boolean))];
+}
+
+/** Recover each replay guard independently, including the other window on the same account. */
+function salvageQuotaActivationHolds(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const result: Record<string, { fiveHour?: number; weekly?: number }> = {};
+  for (const [id, raw] of Object.entries(value)) {
+    if (!isValidCodexAccountId(id) || !raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const row: (typeof result)[string] = {};
+    for (const key of ["fiveHour", "weekly"] as const) {
+      if (!Object.hasOwn(raw, key)) continue;
+      const until = (raw as Record<string, unknown>)[key];
+      if (typeof until === "number" && Number.isSafeInteger(until) && until > 0) row[key] = until;
+    }
+    if (row.weekly || row.fiveHour) result[id] = row;
+  }
+  return Object.keys(result).length ? result : undefined;
+}
 
 export const configSchema = z.object({
   // Malformed hand edits disable only this opt-in. Candidate writes reject them.
@@ -136,6 +171,19 @@ export const configSchema = z.object({
   skills: skillsConfigSchema.optional().catch(undefined),
   // Malformed hand edits disable this opt-in exporter. Live writes reject them in diagnostics.ts.
   metricsExport: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
+  // Same contract: a malformed hand edit leaves the Batch CLI off; live writes reject it.
+  openaiBatch: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
+  // Older writers preserve unknown top-level keys but discard unfamiliar fields in openaiBatch.
+  openaiBatchAccess: z.literal("read-only").optional().catch(undefined),
+  // Malformed hand edits disable opt-in Antigravity task delegation; live writes reject them in diagnostics.ts.
+  agyDelegation: z.object({
+    enabled: z.boolean().optional(),
+    binaryPath: z.string().min(1).optional(),
+    allowedWorkspaces: z.array(z.string().min(1)).max(64).optional(),
+    defaultTimeoutMs: z.number().int().min(5_000).max(1_800_000).optional(),
+    maxConcurrentTasks: z.number().int().min(1).max(4).optional(),
+    executionMode: z.enum(["default", "plan", "accept-edits", "auto"]).optional(),
+  }).strict().optional().catch(undefined),
   telemetry: telemetryConfigSchema.optional().catch(undefined),
   // Same contract as metricsExport: a malformed hand edit leaves recovery off; live writes reject it.
   serviceHealthRecovery: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
@@ -151,6 +199,8 @@ export const configSchema = z.object({
     const fields = rollout && typeof rollout === "object" && !Array.isArray(rollout) ? rollout as Record<string, unknown> : {};
     return {
       unrepresentable: protocols.unrepresentable === "reject" ? "reject" as const : "legacy" as const,
+      ...(protocols.forcedToolChoice === "refuse" || protocols.forcedToolChoice === "auto"
+        ? { forcedToolChoice: protocols.forcedToolChoice } : {}),
       rollout: {
         nativeChatCombos: fields.nativeChatCombos === true,
         managedMessagesNative: false,
@@ -176,6 +226,7 @@ export const configSchema = z.object({
     .max(Number.MAX_SAFE_INTEGER)
     .optional()
     .catch(undefined),
+  usageLedgerCompression: z.boolean().optional().catch(undefined),
   // Invalid hand edits disable only this opt-in circuit. Live writes remain strict.
   upstreamHostCircuitThreshold: z.number().int()
     .min(0)
@@ -191,6 +242,9 @@ export const configSchema = z.object({
   // Opt-in outbound request compression (#7247). An unknown codec degrades to identity, matching
   // the guards above: a hand-edit typo must not change what the proxy sends or refuse traffic.
   upstreamRequestCompression: z.enum(["off", "gzip", "zstd"]).optional().catch(undefined),
+  // Opt-in retryable status for an ambiguous reset this proxy refuses to replay. Codex
+  // retries 5xx but never 429; enabling this accepts a possible duplicate inference.
+  replayRefusalRetryable: z.boolean().optional().catch(undefined),
   upstreamHistorySlim: z.enum(["off", "codex"]).optional().catch(undefined),
   // Opt-in inbound body ceiling (#3573). An invalid hand edit degrades to the 256 MiB default
   // rather than failing the parse, matching the outbound guard above: a malformed number must
@@ -238,8 +292,11 @@ export const configSchema = z.object({
   // stripped by load degradation so it cannot reject the providers that carry it.
   autoReviewOverride: autoReviewOverrideSchema.optional(),
   modelPinnedEfforts: modelPinnedEffortsSchema.optional(),
+  compactionAdditionalInstructions: compactionAdditionalInstructionsSchema.optional().catch(undefined),
   compactionRouting: compactionRoutingSchema.optional().catch(undefined),
   compactionRecovery: compactionRecoverySchema.optional().catch(undefined),
+  // Only a literal true enables the same-route overflow shrink; a bad hand edit leaves it off.
+  compactionOverflowShrink: z.boolean().optional().catch(undefined),
   // A bad hand edit disables only this block; writes validate the catch-free leaf first.
   reasoningRetention: reasoningRetentionSchema.optional().catch(undefined),
   nativeReasoningRetention: nativeReasoningRetentionSchema.optional().catch(undefined),
@@ -271,6 +328,9 @@ export const configSchema = z.object({
   // Ultra Fast is opt-in for the same reason and degrades the same way: a malformed hand
   // edit turns the tier off rather than rejecting the config that carries it.
   ultraFastTier: z.boolean().optional().catch(false),
+  autoSpeed: autoSpeedSchema.optional().catch(undefined),
+  // An absent allowlist leaves the eligible pool unrestricted. An invalid one disables it.
+  ultraFastAccountIds: z.preprocess(salvageUltraFastAccountIds, ultraFastAccountIdsSchema),
   // Default-on policy (#5694): absence and malformed hand edits both mean "on", and only an
   // explicit `false` written by the settings PUT opts out.
   codexMainAccountHardLock: z.boolean().optional().catch(undefined),
@@ -303,6 +363,8 @@ export const configSchema = z.object({
   openaiProviderTierVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   // Invalid hand edits must not discard an otherwise usable config.
   googleAntigravityStaticCatalogVersion: z.union([z.literal(1), z.literal(2)]).optional().catch(undefined),
+  providerDefaultModelsVersion: z.number().int().positive().optional().catch(undefined),
+  helperModelDefaultsVersion: z.number().int().positive().optional().catch(undefined),
   subagentModelsVersion: z.number().int().positive().optional().catch(undefined),
   subagentModels: z.array(z.string().min(1)).optional().catch(undefined),
   // A hand-edited advisory version must not cost the operator their providers; a bad
@@ -390,6 +452,8 @@ export const configSchema = z.object({
   // Silently ignoring it would be its own trap, so the write path rejects it and loadConfig warns.
   codexPool: codexPoolSchema.optional().catch(undefined),
   codexQuotaAutoRefresh: codexQuotaAutoRefreshSchema.optional().catch(undefined),
+  // Keep operational state separate from the strict map of user choices, including across rollback.
+  codexQuotaActivationHolds: z.unknown().optional().transform(salvageQuotaActivationHolds),
   codexAccountNamespaces: codexAccountNamespacesSchema.optional(),
   // Selection order is a preference, not a safety control like pause: a malformed
   // map degrades to "no ordering" rather than failing the parse, so a hand-edited
@@ -436,6 +500,7 @@ export const configSchema = z.object({
   // path below and wipe providers/pool accounts. Warning emitted in loadConfig.
   streamMode: z.enum(["auto", "legacy-tee", "eager-relay"]).optional().catch(undefined),
   blockedModelRedirects: blockedModelRedirectsSchema.optional().catch(undefined),
+  deniedModels: deniedModelsSchema.optional().catch(undefined),
   // Degrade malformed hand edits locally; candidate writes reject them before parsing.
   // An invalid native preference retains the legacy route instead of enabling native by default.
   anthropicAccountPool: anthropicAccountPoolSchema,
@@ -470,7 +535,7 @@ export const configSchema = z.object({
   if (claudeCode !== undefined && (!claudeCode || typeof claudeCode !== "object" || Array.isArray(claudeCode))) {
     ctx.addIssue({ code: "custom", path: ["claudeCode"], message: "claudeCode must be an object" });
   } else if (claudeCode) {
-    const claude = claudeCode as { desktopProfile?: unknown; desktopModelVisibility?: unknown; desktopMode?: unknown; intercept?: unknown; appendOnlyToolLoadingModels?: unknown; chatToolDispatchModels?: unknown };
+    const claude = claudeCode as { desktopProfile?: unknown; desktopModelVisibility?: unknown; desktopMode?: unknown; intercept?: unknown; remoteHosts?: unknown; appendOnlyToolLoadingModels?: unknown; chatToolDispatchModels?: unknown };
     if (claude.appendOnlyToolLoadingModels !== undefined && !isToolLoadingModelSelectors(claude.appendOnlyToolLoadingModels)) {
       ctx.addIssue({ code: "custom", path: ["claudeCode", "appendOnlyToolLoadingModels"], message: "appendOnlyToolLoadingModels must be up to 128 provider/model selectors (max 512 characters each), optionally ending in a single wildcard" });
     }
@@ -485,12 +550,15 @@ export const configSchema = z.object({
       if (!intercept || typeof intercept !== "object" || Array.isArray(intercept)) {
         ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept"], message: "intercept must be an object" });
       } else {
-        const { enabled, port, picker, modelMap } = intercept as { enabled?: unknown; port?: unknown; picker?: unknown; modelMap?: unknown };
+        const { enabled, port, picker, routeRemoteDesktopAsCli, modelMap } = intercept as { enabled?: unknown; port?: unknown; picker?: unknown; routeRemoteDesktopAsCli?: unknown; modelMap?: unknown };
         if (enabled !== undefined && typeof enabled !== "boolean") {
           ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept", "enabled"], message: "intercept.enabled must be a boolean" });
         }
         if (picker !== undefined && typeof picker !== "boolean") {
           ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept", "picker"], message: "intercept.picker must be a boolean" });
+        }
+        if (routeRemoteDesktopAsCli !== undefined && typeof routeRemoteDesktopAsCli !== "boolean") {
+          ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept", "routeRemoteDesktopAsCli"], message: "intercept.routeRemoteDesktopAsCli must be a boolean" });
         }
         if (port !== undefined && (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535)) {
           ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept", "port"], message: "intercept.port must be an integer between 1 and 65535" });
@@ -508,6 +576,36 @@ export const configSchema = z.object({
             }
           }
         }
+      }
+    }
+    if (claude.remoteHosts !== undefined) {
+      if (!Array.isArray(claude.remoteHosts) || claude.remoteHosts.length > 64) {
+        ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts"], message: "remoteHosts must be an array of up to 64 remote host entries" });
+      } else {
+        const seenHosts = new Set<string>();
+        claude.remoteHosts.forEach((entry, index) => {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index], message: "remote host entry must be an object" });
+            return;
+          }
+          const rec = entry as { host?: unknown; remotePort?: unknown; enabled?: unknown; provisionedAt?: unknown };
+          if (typeof rec.host !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9._@%+:\[\]-]{0,252}$/.test(rec.host)) {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "host"], message: "remote host must be a valid SSH host alias without leading '-'" });
+          } else if (seenHosts.has(rec.host)) {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "host"], message: "duplicate remote host alias" });
+          } else {
+            seenHosts.add(rec.host);
+          }
+          if (typeof rec.remotePort !== "number" || !Number.isInteger(rec.remotePort) || rec.remotePort < 1 || rec.remotePort > 65535) {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "remotePort"], message: "remotePort must be an integer between 1 and 65535" });
+          }
+          if (rec.enabled !== undefined && typeof rec.enabled !== "boolean") {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "enabled"], message: "enabled must be a boolean" });
+          }
+          if (rec.provisionedAt !== undefined && typeof rec.provisionedAt !== "string") {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "provisionedAt"], message: "provisionedAt must be an ISO string" });
+          }
+        });
       }
     }
     if (claude.desktopProfile !== undefined) {
@@ -534,6 +632,12 @@ export const configSchema = z.object({
     }
   }
 
+  // A pool account's own route follows the provider egress rules (src/lib/provider-egress.ts).
+  if (Array.isArray(config.codexAccounts)) config.codexAccounts.forEach((account: unknown, index: number) => {
+    const { id, egress } = (account ?? {}) as { id?: unknown; egress?: unknown };
+    const error = poolAccountEgressConfigError(`codexAccounts.${typeof id === "string" ? id : index}.egress`, egress);
+    if (error) ctx.addIssue({ code: "custom", path: ["codexAccounts", index, "egress"], message: error });
+  });
   const accountNamespaces = config.codexAccountNamespaces;
   if (accountNamespaces) {
     const configuredAccountIds = configuredCodexPoolAccountIds(config.codexAccounts);
@@ -676,6 +780,14 @@ export const configSchema = z.object({
         // before schemaDiagnosticsError serializes the path (ocx config validate/import).
         path: ["providers", redactSecretString(name), "modelCosts"],
         message: modelCostsError,
+      });
+    }
+    const priceMultiplierError = priceMultiplierConfigError((provider as { priceMultiplier?: unknown }).priceMultiplier);
+    if (priceMultiplierError) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["providers", redactSecretString(name), "priceMultiplier"],
+        message: priceMultiplierError,
       });
     }
     const modelDisplayNamesError = modelDisplayNamesConfigError(
@@ -897,6 +1009,17 @@ export const configSchema = z.object({
         message: retainModelsError,
       });
     }
+    const embeddingModelsError = nonBlankStringArrayConfigError(
+      (provider as { embeddingModels?: unknown }).embeddingModels,
+      "embeddingModels",
+    );
+    if (embeddingModelsError) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["providers", redactSecretString(name), "embeddingModels"],
+        message: embeddingModelsError,
+      });
+    }
     const toolReasoningOptOutError = nonBlankStringArrayConfigError(
       (provider as { omitReasoningEffortWithToolsModels?: unknown }).omitReasoningEffortWithToolsModels,
       "omitReasoningEffortWithToolsModels",
@@ -908,20 +1031,16 @@ export const configSchema = z.object({
         message: toolReasoningOptOutError,
       });
     }
-    if (Object.hasOwn(provider, "codexAccountMode") && provider.codexAccountMode !== undefined) {
+    if (provider.codexAccountMode !== undefined || provider.codexDaybreakModel !== undefined) {
       // Persisted account mode is valid ONLY on the canonical built-in `openai` forward provider.
       // Old openai-multi rows stay parseable (they never carry a mode) so startup can migrate them.
-      const canonicalOpenAiShape = name === "openai"
-        && provider.adapter === "openai-responses"
-        && (provider as { authMode?: unknown }).authMode === "forward"
-        && typeof provider.baseUrl === "string"
-        && provider.baseUrl.replace(/\/+$/, "") === "https://chatgpt.com/backend-api/codex";
-      if (!canonicalOpenAiShape) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["providers", redactSecretString(name), "codexAccountMode"],
-          message: "codexAccountMode is valid only on the canonical built-in openai provider",
-        });
+      if (!isCanonicalCodexLoginConfig(name, provider)) {
+        for (const field of ["codexAccountMode", "codexDaybreakModel"] as const) {
+          if (provider[field] !== undefined) ctx.addIssue({
+            code: "custom", path: ["providers", redactSecretString(name), field],
+            message: `${field} is valid only on the canonical built-in openai provider`,
+          });
+        }
       }
     }
   }
@@ -952,6 +1071,7 @@ export const configSchema = z.object({
         // too, not just via the management API; each combo is excluded from its own check.
         for (const issue of comboConfigIssues(id, raw, config.providers, {
           combos: combos as Record<string, import("../../types").OcxComboConfig>,
+          codexAccountNamespaces: accountNamespaces,
           excludeComboId: id,
           normalizeDecisionModel: model => lexicalDecisionModelBase(model, config.cursorEffortRows === true),
         })) {
@@ -964,7 +1084,8 @@ export const configSchema = z.object({
       }
     }
   }
-  for (const issue of agyAcpConfigIssues(config as Parameters<typeof agyAcpConfigIssues>[0])) {
+  const acpConfig = config as Parameters<typeof agyAcpConfigIssues>[0];
+  for (const issue of [...agyAcpConfigIssues(acpConfig), ...vibeAcpConfigIssues(acpConfig)]) {
     // Preserve non-provider identifiers for load-time salvage; diagnostics mask them at serialization.
     const path = issue.path[0] === "providers"
       ? issue.path.map(segment => typeof segment === "string" ? redactSecretString(segment) : segment)

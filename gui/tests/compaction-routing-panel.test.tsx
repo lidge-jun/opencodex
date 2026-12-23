@@ -12,9 +12,13 @@ let win: Window;
 let root: Root | undefined;
 let container: HTMLDivElement;
 let setting: { model: string; reasoningEffort?: string; triggers?: string[]; sourceModels?: string[] } | null;
+let additionalInstructions: string | null;
+let supportsPromptSettings: boolean;
+const promptDefaults = { standard: "built-in standard prompt", preservePrefix: "built-in cache-preserving prompt", maxAdditionalInstructionsLength: 8192 };
 let failLoad: boolean;
 let failSave: boolean;
 let combosUnavailable: boolean;
+let combosDelay: Promise<void> | null;
 let writes: unknown[];
 const models = [{ id: "cheap", provider: "gateway", namespaced: "gateway/cheap" }, { id: "compact", provider: "combo", namespaced: "combo/compact" }];
 // A combo reached through an alias carries no `combo/` prefix, which is the shape #5216 was
@@ -29,9 +33,10 @@ beforeEach(() => {
   }
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
   win.localStorage.setItem("ocx-lang", "en");
-  setting = null; failLoad = false; failSave = false; combosUnavailable = false; writes = [];
+  setting = null; additionalInstructions = null; supportsPromptSettings = false; failLoad = false; failSave = false; combosUnavailable = false; combosDelay = null; writes = [];
   Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: async (_input: unknown, init?: RequestInit) => {
     if (String(_input).endsWith("/api/combos")) {
+      if (combosDelay) await combosDelay;
       if (combosUnavailable) return Response.json({ error: "unavailable" }, { status: 503 });
       return Response.json({ combos: [
         { id: "compact", model: "combo/compact", targets: [{ provider: "gateway", model: "a" }, { provider: "openai-apikey", model: "b" }, { provider: "gateway", model: "c" }] },
@@ -42,9 +47,16 @@ beforeEach(() => {
       const body = JSON.parse(String(init.body));
       writes.push(body);
       if (failSave) return Response.json({ error: "fixture failure" }, { status: 500 });
-      setting = body.compactionRouting;
+      if ("compactionRouting" in body) setting = body.compactionRouting;
+      if ("compactionAdditionalInstructions" in body) additionalInstructions = body.compactionAdditionalInstructions;
     } else if (failLoad) return Response.json({ error: "unavailable" }, { status: 503 });
-    return Response.json({ compactionRouting: setting });
+    return Response.json({
+      compactionRouting: setting,
+      ...(supportsPromptSettings ? {
+        compactionAdditionalInstructions: additionalInstructions,
+        ...(init?.method !== "PUT" ? { routedCompactionPromptDefaults: promptDefaults } : {}),
+      } : {}),
+    });
   } });
 });
 
@@ -93,6 +105,92 @@ test("saves model and optional effort, reloads, removes effort, and clears overr
   await save();
   expect(writes.at(-1)).toEqual({ compactionRouting: null });
   expect(container.querySelector<HTMLButtonElement>('#compaction-routing-effort')!.disabled).toBe(true);
+});
+
+test("shows server-provided defaults and saves or clears additional instructions without a routing override", async () => {
+  supportsPromptSettings = true;
+  await render();
+  const field = () => container.querySelector<HTMLTextAreaElement>("#compaction-additional-instructions")!;
+  const change = (value: string) => act(async () => {
+    const target = field();
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(target, value);
+    target.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  const details = field().parentElement!.querySelector("details")!;
+  expect(details.open).toBe(false);
+  expect([...details.querySelectorAll("pre")].map(pre => pre.textContent)).toEqual([promptDefaults.standard, promptDefaults.preservePrefix]);
+  expect(field().parentElement!.textContent).toContain("Native compaction is unchanged.");
+  expect(saveButton().disabled).toBe(true);
+  // The server caps code points, not UTF-16 units, so an emoji-heavy paste must reach the same limit.
+  await change("🙂".repeat(8193));
+  expect([...field().value].length).toBe(8192);
+  await change("Keep unresolved tasks and failed checks.");
+  await save();
+  expect(writes).toEqual([{ compactionAdditionalInstructions: "Keep unresolved tasks and failed checks." }]);
+  expect(field().parentElement!.querySelector("details")).not.toBeNull();
+  await render("/reloaded");
+  expect(field().value).toBe("Keep unresolved tasks and failed checks.");
+  await change("   ");
+  await save();
+  expect(writes.at(-1)).toEqual({ compactionAdditionalInstructions: null });
+  expect(field().value).toBe("");
+});
+
+test("keeps Save disabled until the combo catalog settles so the first save is never lost", async () => {
+  supportsPromptSettings = true;
+  let release!: () => void;
+  combosDelay = new Promise<void>(resolve => { release = resolve; });
+  await render();
+  const field = container.querySelector<HTMLTextAreaElement>("#compaction-additional-instructions")!;
+  expect(field.disabled).toBe(true);
+  expect(saveButton().disabled).toBe(true);
+  release();
+  await flush();
+  expect(field.disabled).toBe(false);
+  expect(saveButton().disabled).toBe(true);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(field, "draft");
+    field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  expect(saveButton().disabled).toBe(false);
+});
+
+test("saves routing and additional instructions together, keeps draft on failure, and tolerates null prompt defaults", async () => {
+  supportsPromptSettings = true;
+  await render();
+  const field = () => container.querySelector<HTMLTextAreaElement>("#compaction-additional-instructions")!;
+  const change = (value: string) => act(async () => {
+    const target = field();
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(target, value);
+    target.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  await choose("model", "gateway/cheap");
+  await change("Preserve rejected options.");
+  failSave = true;
+  await save();
+  expect(field().value).toBe("Preserve rejected options.");
+  failSave = false;
+  await save();
+  expect(writes.at(-1)).toEqual({
+    compactionRouting: { model: "gateway/cheap" },
+    compactionAdditionalInstructions: "Preserve rejected options.",
+  });
+
+  // Reloading when prompt defaults are omitted or explicitly null hides the prompt controls without breaking routing.
+  supportsPromptSettings = false;
+  await render("/legacy");
+  expect(container.querySelector("#compaction-additional-instructions")).toBeNull();
+  expect(container.querySelector('#compaction-routing-model')).not.toBeNull();
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    if (String(input).endsWith("/api/settings")) {
+      return Response.json({ compactionRouting: setting, compactionAdditionalInstructions: null, routedCompactionPromptDefaults: null });
+    }
+    return prevFetch(input as RequestInfo, init);
+  }) as typeof fetch;
+  await render("/null-defaults");
+  expect(container.querySelector("#compaction-additional-instructions")).toBeNull();
+  expect(container.querySelector('#compaction-routing-model')).not.toBeNull();
 });
 
 test("names each control and the source grid so the summarizer and the covered sources are unmistakable", async () => {

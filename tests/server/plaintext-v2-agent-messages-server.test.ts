@@ -168,6 +168,46 @@ function overLimitResponsePayload(id = "resp-plaintext-v2-overflow") {
 }
 
 describe("plaintext v2 agent messages at the Responses server boundary", () => {
+  test("a per-model entry compiles that model's requests and leaves the others encrypted (#8953)", async () => {
+    takeInheritedSpendHome();
+    const sent: Array<{ model: string; namespace: string }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.origin !== "https://chatgpt.com" || !url.pathname.endsWith("/responses")) {
+        throw new Error("Unexpected destination in per-model fixture");
+      }
+      const body = JSON.parse(String(init?.body));
+      sent.push({ model: body.model, namespace: body.tools[0].name });
+      const response = completedResponsePayload(`resp-by-model-${sent.length}`);
+      if (body.tools[0].name !== PLAINTEXT_V2_COLLABORATION_NAMESPACE) {
+        Object.assign(response.output[0]!, { namespace: "collaboration", name: "spawn_agent" });
+      }
+      return new Response(`event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response })}\n\ndata: [DONE]\n\n`,
+        { headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch;
+    const dispatch = async (cfg: OcxConfig, model: string) => {
+      const response = await handleResponses(collaborationRequest({ model }), cfg, { model: "", provider: "" });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('"name":"spawn_agent"');
+    };
+
+    // v1 is the install default: one native model opts in, its sibling does not.
+    const optIn = { ...config(false), multiAgentMode: "v1", multiAgentModeByModel: { "native/gpt-5.6-sol": "v2-plaintext" } } as OcxConfig;
+    await dispatch(optIn, "native/gpt-5.6-sol");
+    await dispatch(optIn, "native/gpt-5.6-terra");
+    // Under the plaintext mode, a model moved to encrypted v2 is left alone.
+    const optOut = { ...config(false), multiAgentMode: "v2-plaintext", multiAgentModeByModel: { "native/gpt-5.6-terra": "v2" } } as OcxConfig;
+    await dispatch(optOut, "native/gpt-5.6-sol");
+    await dispatch(optOut, "native/gpt-5.6-terra");
+
+    expect(sent).toEqual([
+      { model: "gpt-5.6-sol", namespace: PLAINTEXT_V2_COLLABORATION_NAMESPACE },
+      { model: "gpt-5.6-terra", namespace: "collaboration" },
+      { model: "gpt-5.6-sol", namespace: PLAINTEXT_V2_COLLABORATION_NAMESPACE },
+      { model: "gpt-5.6-terra", namespace: "collaboration" },
+    ]);
+  });
+
   test("the same existing V2 request follows the current compiler setting without deleting retained messages", async () => {
     takeInheritedSpendHome();
     const existingMessage = { type: "agent_message", author: "prior-child", recipient: "existing-parent",
@@ -1034,4 +1074,58 @@ test("concurrent native requests do not share plaintext alias metadata", async (
   expect(disabledText).toContain('"namespace":"foreign"');
   expect(disabledText).toContain('"name":"start_delegated_task"');
   expect(pending).toHaveLength(2);
+});
+
+test("a streamed official-API combo accepts a forced plaintext send_message and still rejects another tool", async () => {
+  takeInheritedSpendHome();
+  const flag = "OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT";
+  const previous = process.env[flag];
+  process.env[flag] = "1";
+  const message = { type: "object", properties: { message: { type: "string", encrypted: true } }, required: ["message"] };
+  const cfg = {
+    defaultProvider: "api",
+    providers: { api: { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", authMode: "key",
+      apiKey: "fixture-key", upstreamWebsocket: false } },
+    combos: { fixture: { strategy: "failover", targets: [{ provider: "api", model: "gpt-5.6-sol" }] } },
+    plaintextV2AgentMessages: true,
+  } as OcxConfig;
+  const sent: Array<Record<string, any>> = [];
+  let answerWithChoice = true;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.origin !== "https://api.openai.com" || url.pathname !== "/v1/responses") {
+      throw new Error("Unexpected destination in official-API combo fixture");
+    }
+    const body = JSON.parse(String(init?.body));
+    sent.push(body);
+    const name = answerWithChoice ? body.tool_choice.name
+      : body.tools.find((tool: { name: string }) => tool.name !== body.tool_choice.name).name;
+    const response = { id: `resp-api-combo-${sent.length}`, object: "response", model: "gpt-5.6-sol", status: "completed",
+      output: [{ type: "function_call", id: "fc-api", call_id: "call-api", name,
+        arguments: JSON.stringify({ message: "plain reply" }), status: "completed" }] };
+    return new Response(`event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response })}\n\ndata: [DONE]\n\n`,
+      { headers: { "content-type": "text/event-stream" } });
+  }) as typeof fetch;
+  const dispatch = async () => (await handleResponses(new Request("http://localhost/v1/responses", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "combo/fixture", stream: true, store: false, input: "reply to the parent",
+      tools: [{ type: "namespace", name: "collaboration", tools: [
+        { type: "function", name: "spawn_agent", parameters: message },
+        { type: "function", name: "send_message", parameters: message },
+      ] }],
+      tool_choice: { type: "function", namespace: "collaboration", name: "send_message" } }),
+  }), cfg, { model: "", provider: "" })).text();
+  try {
+    const accepted = await dispatch();
+    expect(sent[0]!.tool_choice.name).toBe("collaboration-optimize__deliver_delegated_message");
+    expect(accepted).toContain("response.completed");
+    expect(accepted).not.toContain("required_tool_contract_unsatisfied");
+    const terminal = JSON.parse(accepted.split("\n").find(line => line.startsWith("data: {"))!.slice(6));
+    expect(terminal).toMatchObject({ type: "response.completed",
+      response: { output: [{ namespace: "collaboration", name: "send_message", call_id: "call-api" }] } });
+    answerWithChoice = false;
+    expect(await dispatch()).toContain("required_tool_contract_unsatisfied");
+  } finally {
+    if (previous === undefined) delete process.env[flag]; else process.env[flag] = previous;
+  }
 });

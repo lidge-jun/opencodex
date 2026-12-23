@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
@@ -35,6 +36,8 @@ import {
 import { InvalidCursorError } from "../../src/routing/history/cursor";
 import { metaValue, recordSourceMeta, resetAndCreateSchema, setMeta } from "../../src/routing/history/ingest";
 import { HISTORY_DB_FILENAME, HISTORY_SCHEMA_VERSION } from "../../src/routing/history/schema";
+import { NAME_REF_SQL } from "../../src/routing/history/names";
+import { HISTORY_PAGE_ORDER, ROW_LOCATION_COLUMNS } from "../../src/routing/history/query-sql";
 import { getConfigDir } from "../../src/config";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
@@ -286,7 +289,7 @@ describe("request-history index (RI-02)", () => {
     closeRequestHistoryIndex();
     const { Database } = await import("bun:sqlite");
     const db = new Database(join(getConfigDir(), HISTORY_DB_FILENAME));
-    db.query("UPDATE requests SET requested_model = ? WHERE request_id = 'legacy-selector'").run(selector);
+    db.query("UPDATE history_names SET value = ? WHERE id = (SELECT requested_model_ref FROM history_rows WHERE request_id = 'legacy-selector')").run(selector);
     db.query("UPDATE schema_meta SET value = '1' WHERE key = 'schema_version'").run();
     db.close();
 
@@ -294,6 +297,96 @@ describe("request-history index (RI-02)", () => {
     expect(page.rows.map(row => row.requestId)).toEqual(["legacy-selector"]);
     expect(page.meta.schemaVersion).toBe(HISTORY_SCHEMA_VERSION);
     expect(page.meta.lastError).toContain("rebuilt");
+  });
+
+  test("conversation lookups page raw, hashed and linked identities in one stable order", async () => {
+    const digest = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 32);
+    const raw = "fixture-chat";
+    const link = `codex://threads/${raw}?hostId=fixture`;
+    for (const [id, timestamp, key, provider] of [
+      ["c", 100, digest(raw), "one"], ["b", 100, digest(link), "one"], ["a", 99, raw, "one"],
+      ["other", 105, digest("another-chat"), "one"], ["filtered", 103, digest(raw), "two"],
+      ["old", 88, digest(raw), "one"],
+    ] as const) appendUsageEntry(entry(id, timestamp, provider, "model", { conversationId: key }));
+    const search = (query: string, cursor?: string) =>
+      queryRequestHistory({ conversationId: query, provider: "one", from: 90 }, cursor, 2);
+    const first = await search(link);
+    // Rows sharing a timestamp come in reverse ledger order.
+    expect(first.rows.map(r => r.requestId)).toEqual(["b", "c"]);
+    expect(first.hasMore).toBe(true);
+    const last = await search(link, first.nextCursor);
+    expect(last.rows.map(r => r.requestId)).toEqual(["a"]);
+    expect(last.hasMore).toBe(false);
+    expect((await search(raw)).rows.map(r => r.requestId)).toEqual(["c", "a"]);
+    expect((await search(digest(raw))).rows.map(r => r.requestId)).toEqual(["c"]);
+    expect((await search("missing")).rows).toEqual([]);
+    const params = new URLSearchParams({ conversationId: link, provider: "one", from: "90", limit: "2" });
+    const response = await apiGet(`/api/request-history?${params}`);
+    expect(response.status).toBe(200);
+    const body = await response.json() as { entries: Array<{ requestId: string }>; nextCursor: string };
+    expect(body.entries.map(row => row.requestId)).toEqual(["b", "c"]);
+    expect(body.nextCursor).toBe(first.nextCursor!);
+  });
+
+  test("keeps digest-shaped original IDs and Claude session forms distinct", async () => {
+    const digest = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 32);
+    const raw = digest("other-session");
+    appendUsageEntry(entry("literal", 10, "one", "model", { conversationId: raw }));
+    appendUsageEntry(entry("hashed", 11, "one", "model", { conversationId: digest(raw) }));
+    const metadata = { session: "example-session" };
+    appendUsageEntry(entry("claude", 12, "one", "model", { conversationId: digest(JSON.stringify(metadata)) }));
+    const lookup = async (conversationId: string) =>
+      (await queryRequestHistory({ conversationId }, undefined, 10)).rows.map(row => row.requestId);
+    expect(await lookup(raw)).toEqual(["hashed", "literal"]);
+    expect(await lookup(JSON.stringify({ ...metadata, tk: "example-turn" }))).toEqual(["claude"]);
+    expect(await lookup("")).toEqual([]);
+  });
+
+  test("every single-filter page reads its index in order without a sort (#9103)", async () => {
+    // Equal timestamps check that ledger order still breaks ties across cursor pages.
+    for (const [id, timestamp, key] of [["k1", 1000, "key-a"], ["k2", 2000, "key-b"], ["k3", 3000, "key-a"], ["k4", 3000, "key-a"], ["k5", 4000, "key-a"]] as const) {
+      appendUsageEntry(entry(id, timestamp, "a", "m1", { apiKeyId: key, conversationId: `conv-${key}` }));
+    }
+    const first = await queryRequestHistory({ apiKeyId: "key-a", from: 1000, to: 4000 }, undefined, 2);
+    expect(first.rows.map(row => row.requestId)).toEqual(["k5", "k4"]);
+    const second = await queryRequestHistory({ apiKeyId: "key-a", from: 1000, to: 4000 }, first.nextCursor, 2);
+    expect(second.rows.map(row => row.requestId)).toEqual(["k3", "k1"]);
+    expect(second.hasMore).toBe(false);
+    const querySpy = spyOn(Database.prototype, "query");
+    let conversationSql: string | undefined;
+    let byConversation;
+    try {
+      byConversation = await queryRequestHistory({ conversationId: "conv-key-a" }, undefined, 10);
+      conversationSql = querySpy.mock.calls.map(([sql]) => sql)
+        .find(sql => sql.includes("conversation_ref = ") && sql.includes("ORDER BY timestamp DESC"));
+    } finally {
+      querySpy.mockRestore();
+    }
+    expect(byConversation.rows.map(row => row.requestId)).toEqual(["k5", "k4", "k3", "k1"]);
+
+    const db = new Database(join(getConfigDir(), HISTORY_DB_FILENAME), { readonly: true });
+    try {
+      expect(conversationSql).toBeDefined();
+      const lookupPlan = db.query(`EXPLAIN QUERY PLAN ${conversationSql!}`).all(
+        ...Array.from(conversationSql!.matchAll(/\?/g), () => 1),
+      ) as Array<{ detail: string }>;
+      expect(lookupPlan.some(row => row.detail.includes("idx_history_conversation"))).toBe(true);
+      expect(lookupPlan.some(row => row.detail.includes("TEMP B-TREE"))).toBe(false);
+      for (const [column, index] of [
+        ["api_key_ref", "idx_history_api_key"], ["conversation_ref", "idx_history_conversation"], ["profile_ref", "idx_history_profile"],
+        ["provider_ref", "idx_history_provider"], ["model_ref", "idx_history_model"], ["requested_model_ref", "idx_history_requested_model"],
+      ]) {
+        for (const extra of ["", " AND timestamp >= 0 AND timestamp <= 9999", " AND (timestamp < 3000 OR (timestamp = 3000 AND byte_offset < 400))"]) {
+          const plan = (db.query(
+            `EXPLAIN QUERY PLAN SELECT ${ROW_LOCATION_COLUMNS} FROM history_rows WHERE ${column} = ${NAME_REF_SQL}${extra} ${HISTORY_PAGE_ORDER} LIMIT ?`,
+          ).all("x", 51) as Array<{ detail: string }>).map(row => row.detail).join("\n");
+          expect(plan).toContain(`USING INDEX ${index} (${column}=?`);
+          expect(plan).not.toContain("TEMP B-TREE");
+        }
+      }
+    } finally {
+      db.close();
+    }
   });
 
   test("partial final JSONL line is skipped until it completes", async () => {
@@ -446,13 +539,34 @@ describe("request-history index (RI-02)", () => {
       entries: Array<{ requestId?: string }>;
       nextCursor?: string;
       hasMore: boolean;
-      index: { schemaVersion: number; indexedRows: number };
+      index: { schemaVersion: number; indexedRows: number; indexedOffset: number; sourceSize: number };
     };
     expect(body.entries.length).toBe(2);
     expect(body.hasMore).toBe(true);
     expect(typeof body.nextCursor).toBe("string");
     expect(body.index.schemaVersion).toBe(HISTORY_SCHEMA_VERSION);
     expect(body.index.indexedRows).toBe(5);
+    expect(body.index.sourceSize).toBe(statSync(usageLogPath()).size);
+    expect(body.index.indexedOffset).toBe(body.index.sourceSize);
+  });
+
+  test("API index offset stops at the last newline until the tail is terminated", async () => {
+    const prefix = JSON.stringify(entry("first", 1000, "a", "모델")) + "\n";
+    const tail = JSON.stringify(entry("second", 2000));
+    writeFileSync(usageLogPath(), prefix + tail);
+    const partial = await apiGet("/api/request-history");
+    expect(partial.status).toBe(200);
+    expect(await partial.json()).toMatchObject({
+      index: { indexedRows: 1, indexedOffset: Buffer.byteLength(prefix), sourceSize: Buffer.byteLength(prefix + tail) },
+    });
+
+    appendFileSync(usageLogPath(), "\n");
+    const complete = await apiGet("/api/request-history");
+    expect(complete.status).toBe(200);
+    const size = Buffer.byteLength(prefix + tail + "\n");
+    expect(await complete.json()).toMatchObject({
+      index: { indexedRows: 2, indexedOffset: size, sourceSize: size },
+    });
   });
 
   test("invalid cursor returns 400 invalid_cursor; invalid limit returns 400", async () => {

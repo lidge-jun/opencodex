@@ -1,3 +1,5 @@
+import { currentTurnReplayState } from "../lib/turn-replay-gate";
+import { recordUpstreamReplayVerdict } from "../lib/turn-replay-receipt";
 import type { MessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { MessagesSseFrameContext, messagesSseLocalFrame, type MessagesSseLocalOrigin } from "../lib/messages-sse-error-presentation";
 import { markProxyError } from "../lib/client-error-body";
@@ -119,6 +121,10 @@ export function tapAnthropicSseForLog(
   frames?: MessagesSseFrameContext,
   clientFilter?: MessagesSseErrorFilter,
 ): ReadableStream<Uint8Array> {
+  // This relay is the first reader of a native Messages upstream body (it keeps exact read
+  // pacing, so the generic body tap stays off): it records each event's replay verdict on the
+  // turn before any frame is sanitized for the client (src/lib/turn-replay-gate.ts).
+  const turnReplay = currentTurnReplayState();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let frameParts: string[] = [];
@@ -169,6 +175,7 @@ export function tapAnthropicSseForLog(
     if (!dataLine) return;
     let data: unknown;
     try { data = JSON.parse(dataLine); } catch { data = null; }
+    recordUpstreamReplayVerdict(data, turnReplay);
     if (errorSeen && !(isRec(data) && named(event, data, "ping"))) logCtx.streamErrorFollowed = true;
     if (!isRec(data)) {
       // A malformed event after a stop reason means the turn kept going and was cut.
@@ -520,6 +527,60 @@ export function sanitizePassthroughToolCallIds(messages: unknown[]): void {
     if (wire === undefined) throw markProxyError(new AnthropicRequestError(field === "id" ? "tool_use block has an empty id" : "tool_result block has an empty tool_use_id"));
     block[field] = wire;
   }
+}
+
+const CACHE_SCOPE_MAX_DEPTH = 16;
+/** Tool inputs, schemas and examples are caller data, not cache breakpoints. */
+const isCacheScopeDataKey = (key: string): boolean => key === "cache_control" || key === "input"
+  || key === "input_schema" || key === "input_examples";
+
+/**
+ * Enforce Anthropic's global cache scope ordering rule on managed native Messages bodies:
+ * `cache_control.scope: "global"` is valid only when every preceding breakpoint in evaluation
+ * order (`tools` -> `system` -> `messages`, then top-level `cache_control`) is also global.
+ * Once a narrower (non-global) breakpoint is seen, any later global breakpoint drops `scope`
+ * while preserving `type` and `ttl`. Valid layouts are left untouched.
+ */
+export function normalizeNativeCacheControlScope(body: Rec): boolean {
+  let seenNarrower = false;
+  let modified = false;
+  const handleBreakpoint = (container: Rec): void => {
+    const cc = container.cache_control;
+    if (!isRec(cc) || typeof cc.type !== "string" || cc.type.trim() === "") return;
+    if (cc.scope !== "global") {
+      seenNarrower = true;
+      return;
+    }
+    if (!seenNarrower) return;
+    const { scope: _dropped, ...rest } = cc;
+    container.cache_control = rest;
+    modified = true;
+  };
+  const visit = (node: unknown, depth: number): void => {
+    if (depth > CACHE_SCOPE_MAX_DEPTH) return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item, depth + 1);
+      return;
+    }
+    if (!isRec(node)) return;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "source") {
+        // Document content sources carry nested content blocks that may hold cache breakpoints;
+        // binary/opaque sources (base64, url, file) are data only.
+        if (isRec(value) && value.type === "content" && Array.isArray(value.content)) {
+          visit(value.content, depth + 1);
+        }
+        continue;
+      }
+      if (!isCacheScopeDataKey(key) && (Array.isArray(value) || isRec(value))) visit(value, depth + 1);
+    }
+    handleBreakpoint(node);
+  };
+  visit(body.tools, 0);
+  visit(body.system, 0);
+  visit(body.messages, 0);
+  handleBreakpoint(body);
+  return modified;
 }
 
 const DEFAULT_BODY_STALL_SEC = 90;

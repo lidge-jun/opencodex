@@ -1,18 +1,21 @@
 import { isAgyAcpProvider } from "../config/schema/agy-acp-references";
+import { isVibeAcpProvider } from "../config/schema/vibe-acp-references";
 import type { CodexAccountMode, OcxProviderConfig } from "../types";
 import { COST_VENDOR_PRIORITY, getModelMetadata, getModelMetadataCaseInsensitive } from "../generated/model-metadata";
 import { cloneFastWire } from "./fastwire";
 import { isAzureModelMetadataDestination, publishedAzureModelMetadata, type AzureModelMetadata } from "./azure-model-metadata";
 import { resolveModelPolicy } from "./resolved-model-policy";
 import { mapFill, nestedMapFill, stableUnion } from "./resolved-model-policy-merge";
-import { mergeReasoningModelCapabilities } from "./reasoning-capabilities";
+import { copyCapabilityOrigins, mergeReasoningModelCapabilities } from "./reasoning-capabilities";
 import {
   PROVIDER_REGISTRY,
+  getProviderRegistryEntry,
   normalizedProviderEndpoint,
   registryEntryForProviderDestination,
   registryModelServiceTierCapabilityApplies,
   type ProviderRegistryEntry,
 } from "./registry";
+import { volcengineArkPlanRegistryId } from "./volcengine-ark-plan";
 import {
   providerMatchesRegistryTransportWithStaticGuards,
   registryEntrySupportsLiveModelDiscovery,
@@ -63,6 +66,7 @@ export interface DerivedKeyLoginProvider {
   openaiChatEofTolerance?: boolean;
   foldDeveloperRoleToSystem?: boolean;
   singleLeadingSystemMessage?: boolean;
+  messagePhaseInference?: boolean;
   googleMode?: "ai-studio" | "vertex" | "cloud-code-assist";
   project?: string;
   location?: string;
@@ -269,7 +273,7 @@ export function providerConfigSeed(entry: ProviderRegistryEntry): OcxProviderCon
     ...(staticPolicy.modelContextWindows ? { modelContextWindows: { ...staticPolicy.modelContextWindows } } : {}),
     ...(staticPolicy.modelDisplayNames ? { modelDisplayNames: { ...staticPolicy.modelDisplayNames } } : {}),
     ...(staticPolicy.modelInputModalities ? { modelInputModalities: cloneRecordOfArrays(staticPolicy.modelInputModalities) } : {}),
-    ...(staticPolicy.modelCapabilities ? { modelCapabilities: structuredClone(staticPolicy.modelCapabilities) } : {}),
+    ...(staticPolicy.modelCapabilities ? { modelCapabilities: copyCapabilityOrigins(staticPolicy.modelCapabilities, structuredClone(staticPolicy.modelCapabilities)) } : {}),
     ...(staticPolicy.modelMaxInputTokens ? { modelMaxInputTokens: { ...staticPolicy.modelMaxInputTokens } } : {}),
     ...(entry.defaultMaxOutputTokens !== undefined ? { defaultMaxOutputTokens: entry.defaultMaxOutputTokens } : {}),
     ...(staticPolicy.modelMaxOutputTokens ? { modelMaxOutputTokens: { ...staticPolicy.modelMaxOutputTokens } } : {}),
@@ -291,6 +295,7 @@ export function providerConfigSeed(entry: ProviderRegistryEntry): OcxProviderCon
     ...(entry.openaiChatEofTolerance !== undefined ? { openaiChatEofTolerance: entry.openaiChatEofTolerance } : {}),
     ...(entry.foldDeveloperRoleToSystem !== undefined ? { foldDeveloperRoleToSystem: entry.foldDeveloperRoleToSystem } : {}),
     ...(entry.singleLeadingSystemMessage !== undefined ? { singleLeadingSystemMessage: entry.singleLeadingSystemMessage } : {}),
+    ...(entry.messagePhaseInference !== undefined ? { messagePhaseInference: entry.messagePhaseInference } : {}),
     ...(entry.responsesPath !== undefined ? { responsesPath: entry.responsesPath } : {}),
     ...(entry.chatCompletionsPath !== undefined ? { chatCompletionsPath: entry.chatCompletionsPath } : {}),
     ...(entry.statelessResponses !== undefined ? { statelessResponses: entry.statelessResponses } : {}),
@@ -325,7 +330,7 @@ export function deriveKeyLoginMap(): Record<string, DerivedKeyLoginProvider> {
     if (entry.authKind !== "key") continue;
     // A deprecated route cannot complete a login, but its entry must stay resolvable for
     // configs saved while it still worked.
-    if (entry.deprecated || isAgyAcpProvider(entry.id, entry)) continue;
+    if (entry.deprecated || isAgyAcpProvider(entry.id, entry) || isVibeAcpProvider(entry.id, entry)) continue;
     if (!entry.dashboardUrl) throw new Error(`Registry key provider missing dashboardUrl: ${entry.id}`);
     const liveModels = registryEntrySupportsLiveModelDiscovery(entry) ? entry.liveModels : false;
     out[entry.id] = {
@@ -372,6 +377,7 @@ export function deriveKeyLoginMap(): Record<string, DerivedKeyLoginProvider> {
       ...(entry.openaiChatEofTolerance !== undefined ? { openaiChatEofTolerance: entry.openaiChatEofTolerance } : {}),
       ...(entry.foldDeveloperRoleToSystem !== undefined ? { foldDeveloperRoleToSystem: entry.foldDeveloperRoleToSystem } : {}),
       ...(entry.singleLeadingSystemMessage !== undefined ? { singleLeadingSystemMessage: entry.singleLeadingSystemMessage } : {}),
+      ...(entry.messagePhaseInference !== undefined ? { messagePhaseInference: entry.messagePhaseInference } : {}),
       ...(entry.googleMode ? { googleMode: entry.googleMode } : {}),
       ...(entry.project ? { project: entry.project } : {}),
       ...(entry.location ? { location: entry.location } : {}),
@@ -558,6 +564,27 @@ export function enrichProviderFromRegistry(name: string, prov: OcxProviderConfig
     enrichReasoningMetadataByDestination(prov);
     applyServiceTierModelDefaults(prov, serviceTierModelDefaultsFor(registryEntryForProviderDestination(prov), prov));
     applyVerbosityDefaults(prov, registryEntryForProviderDestination(prov));
+    // Custom providers pointed at Volcengine Ark's Agent Plan (/api/plan*) or Coding Plan
+    // (/api/coding*) have no usable /models listing (/api/plan/v3/models 401/404s; /api/coding/v3
+    // returns the PAYG catalog), so populate the plan's static catalog when unconfigured.
+    if (
+      (prov.authMode === undefined || prov.authMode === "key")
+      && (prov.adapter === "openai-responses" || prov.adapter === "openai-chat")
+    ) {
+      const arkPlanId = volcengineArkPlanRegistryId(prov.baseUrl);
+      const arkEntry = arkPlanId ? getProviderRegistryEntry(arkPlanId) : undefined;
+      if (arkEntry) {
+        if ((!prov.models || prov.models.length === 0) && arkEntry.models) prov.models = [...arkEntry.models];
+        if (!prov.defaultModel && arkEntry.defaultModel) prov.defaultModel = arkEntry.defaultModel;
+        if (prov.liveModels === undefined) prov.liveModels = false;
+        if (!prov.modelInputModalities && arkEntry.modelInputModalities) {
+          prov.modelInputModalities = cloneRecordOfArrays(arkEntry.modelInputModalities);
+        }
+        if (!prov.noVisionModels && arkEntry.noVisionModels) prov.noVisionModels = [...arkEntry.noVisionModels];
+      }
+    }
+    // A custom row on the local Mistral Vibe ACP adapter has no model listing to discover.
+    if (prov.adapter === "vibe-acp" && prov.liveModels === undefined) prov.liveModels = false;
     return;
   }
   const explicitDirectReasoning: DirectReasoningEffortOverrides = {
@@ -601,7 +628,7 @@ export function enrichProviderFromRegistry(name: string, prov: OcxProviderConfig
   // (mapFill in src/providers/resolved-model-policy-merge.ts), so the wire honored the effort while /v1/models and
   // every client export showed no effort control at all.
   if (resolvedStatic.modelReasoningEfforts) prov.modelReasoningEfforts = cloneRecordOfArrays(resolvedStatic.modelReasoningEfforts);
-  if (resolvedStatic.modelCapabilities) prov.modelCapabilities = structuredClone(resolvedStatic.modelCapabilities);
+  if (resolvedStatic.modelCapabilities) prov.modelCapabilities = copyCapabilityOrigins(resolvedStatic.modelCapabilities, structuredClone(resolvedStatic.modelCapabilities));
   if (!prov.modelDefaultReasoningEfforts && seed.modelDefaultReasoningEfforts) prov.modelDefaultReasoningEfforts = { ...seed.modelDefaultReasoningEfforts };
   if (!prov.reasoningEffortMap && seed.reasoningEffortMap) prov.reasoningEffortMap = { ...seed.reasoningEffortMap };
   if (!prov.modelReasoningEffortMap && seed.modelReasoningEffortMap) prov.modelReasoningEffortMap = cloneNestedRecord(seed.modelReasoningEffortMap);
@@ -623,6 +650,9 @@ export function enrichProviderFromRegistry(name: string, prov: OcxProviderConfig
   }
   if (prov.singleLeadingSystemMessage === undefined && seed.singleLeadingSystemMessage !== undefined) {
     prov.singleLeadingSystemMessage = seed.singleLeadingSystemMessage;
+  }
+  if (prov.messagePhaseInference === undefined && seed.messagePhaseInference !== undefined) {
+    prov.messagePhaseInference = seed.messagePhaseInference;
   }
   // Fill-only: a hand-edited path must survive, and a config saved before the registry
   // learned this route still gets backfilled.
@@ -769,6 +799,7 @@ function customPreset(): DerivedProviderPreset {
 function formatInitLabel(entry: ProviderRegistryEntry): string {
   if (entry.authKind === "forward") return "OpenAI — ChatGPT login (no key; account pool default, Direct selectable)";
   if (entry.adapter === "agy-acp") return `${entry.label} — subscription CLI (no API key)`;
+  if (entry.adapter === "vibe-acp") return `${entry.label} — local Vibe agent (no API key)`;
   if (entry.authKind === "oauth") {
     if (entry.id === "xai") return "xAI (Grok) — account login";
     if (entry.id === "anthropic") return "Anthropic (Claude) — account login";

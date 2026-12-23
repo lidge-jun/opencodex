@@ -36,6 +36,12 @@ export function recordRequestBodyFacts(req: Request, wireBytes: number, contentE
   if (facts) requestBodyFactsHolder(req).facts = facts;
 }
 
+/** #9434: once the body is parsed, how long reading, decoding and parsing it took. */
+export function recordRequestBodyReceiveMs(req: Request, startedAt: number, endedAt: number): void {
+  const facts = requestBodyFactsHolder(req).facts;
+  if (facts) facts.receiveMs = Math.max(0, Math.round(endedAt - startedAt));
+}
+
 /** The log context side: the facts of the request the turn read, if it read one. */
 export interface RequestBodyLogContext {
   /** Internal holder; never serialized. */

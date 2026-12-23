@@ -81,6 +81,25 @@ describe("CCA Claude tool-result image ordering", () => {
     return { contents: (body.request ?? body).contents as GeminiTurn[], built, body };
   }
 
+  test("Vertex Gemini 3.8 keeps orphan text outside the matched response turn", async () => {
+    const vertex: OcxProviderConfig = {
+      ...provider, googleMode: "vertex", baseUrl: "https://aiplatform.googleapis.com",
+    };
+    const { contents } = await build([
+      user("inspect"),
+      assistant([{ id: "call_A", name: "first" }]),
+      result("call_A", "first"),
+      result("call_extra", "extra", "orphan text"),
+    ], vertex, "gemini-3.8-flash");
+    expect(contents.map(turn => turn.role)).toEqual(["user", "model", "user", "user"]);
+    expect(contents[2].parts).toEqual([
+      { functionResponse: { name: "first", id: "call_A", response: { result: "ok" } } },
+    ]);
+    expect(contents[3].parts).toEqual([
+      { text: "[tool_result without adjacent tool_use: extra (call_extra)]\norphan text" },
+    ]);
+  });
+
   for (const model of ["claude-sonnet-4-6", "claude-opus-5-5-high"]) {
     for (const stream of [false, true]) {
       test.each([false, true])(`${model} puts all three responses before both images (stream=${stream}, reversed=%p)`, async reversed => {
@@ -117,15 +136,22 @@ describe("CCA Claude tool-result image ordering", () => {
     ["ai-studio", "gemini-4-argon"],
     ["ai-studio", "gemini-4-hydrogen"],
     ["ai-studio", "claude-sonnet-4-6"],
-    ["vertex", "gemini-3.1-pro"],
+    ["vertex", "gemini-2.5-pro"],
     ["vertex", "claude-sonnet-4-6"],
   ] as const)("other routes keep interleaved siblings (%s, %s)", async (googleMode, model) => {
     const { contents } = await build(parallelHistory(true), { ...cca, googleMode }, model);
     expect(contents.at(-1)?.parts).toEqual([responseA, imageA, responseB, imageB, responseC]);
   });
 
-  // #8583 extended the Argon contract to Carbon and Hydrogen on Vertex (ADR-7279 amendment).
-  test.each(["gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen"])("Vertex %s keeps each image nested in its matching response", async model => {
+  // ADR-7279: Vertex Gemini 3+ models (including live-discovered 4+ ids) nest images inside functionResponse.parts.
+  test.each([
+    "gemini-3.8-flash",
+    "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+    "gemini-4-future",
+  ])("Vertex %s keeps each image nested in its matching response", async model => {
     const { contents } = await build(parallelHistory(true), { ...cca, googleMode: "vertex" }, model);
     expect(contents.at(-1)?.parts).toEqual([
       { functionResponse: { ...responseA.functionResponse, parts: [imageA] } },

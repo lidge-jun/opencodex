@@ -7,27 +7,94 @@ export const REASONING_CAPABILITY_FIELDS = [
   "supportsReasoning", "supportsThinkingToggle", "supportsReasoningEffort", "defaultThinkingEnabled",
 ] as const;
 
-/** Case-equal model declarations merge per axis; unrelated axes retain registry defaults. */
+import {
+  RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS,
+  type ResponseCompatibilityCapability,
+  declaredModelCapabilities,
+  isLegacyCapabilityRow,
+  legacyCapabilities,
+} from "./declared-model-capabilities";
+export {
+  RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS,
+  type ResponseCompatibilityCapability,
+  declaredModelCapabilities,
+} from "./declared-model-capabilities";
+
+/** Read a Responses compatibility declaration only from the exact model id. */
+export function exactModelCapability(
+  rows: Readonly<Record<string, ModelCapabilities>> | undefined,
+  modelId: string,
+  field: ResponseCompatibilityCapability,
+): boolean | undefined {
+  const value = rows?.[modelId]?.[field];
+  return typeof value === "boolean" ? value : undefined;
+}
+
+// Runtime-only origin marks distinguish inherited fields from equal-valued explicit overrides.
+// The row itself remains the only source of effective values.
+const inheritedFields = new WeakMap<ModelCapabilities, Partial<Record<ResponseCompatibilityCapability, boolean>>>();
+
+export function inheritedResponseField(row: Readonly<ModelCapabilities> | undefined, field: ResponseCompatibilityCapability): boolean {
+  return row?.[field] !== undefined && inheritedFields.get(row)?.[field] === row[field];
+}
+
+export function copyCapabilityOrigins<T extends OcxProviderConfig["modelCapabilities"]>(source: OcxProviderConfig["modelCapabilities"], clone: T): T {
+  for (const [id, row] of Object.entries(source ?? {})) {
+    const target = clone?.[id];
+    if (!target || !inheritedFields.has(row)) continue;
+    for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) {
+      if (inheritedResponseField(row, field) && target[field] === row[field]) {
+        inheritedFields.set(target, { ...inheritedFields.get(target), [field]: row[field] });
+      }
+    }
+  }
+  return clone;
+}
+
+/** Keep legacy fields on the folded row and overlay Responses declarations at exact model ids. */
 export function mergeReasoningModelCapabilities(
   registry: Record<string, ModelCapabilities> | undefined,
   explicit: Record<string, ModelCapabilities> | undefined,
 ): Record<string, ModelCapabilities> | undefined {
   if (!registry && !explicit) return undefined;
-  const merged: Record<string, ModelCapabilities> = {};
-  const keys = new Map<string, string>();
+  const legacyByModel = new Map<string, {
+    key: string;
+    capabilities: Partial<ModelCapabilities>;
+    hasLegacyRow: boolean;
+  }>();
+  const exactRows = new Map<string, Partial<ModelCapabilities>>();
   for (const rows of [registry, explicit]) {
     for (const [id, row] of Object.entries(rows ?? {})) {
-      const key = keys.get(id.toLowerCase()) ?? id;
-      keys.set(id.toLowerCase(), key);
-      merged[key] = { ...merged[key], ...structuredClone(row) };
+      const normalizedId = id.toLowerCase();
+      const legacy = legacyCapabilities(row);
+      const previous = legacyByModel.get(normalizedId);
+      const rowIsLegacy = isLegacyCapabilityRow(row);
+      legacyByModel.set(normalizedId, {
+        // Empty legacy rows retain their key; rows with only exact axes do not.
+        key: previous?.hasLegacyRow ? previous.key : rowIsLegacy ? id : previous?.key ?? id,
+        capabilities: { ...previous?.capabilities, ...legacy },
+        hasLegacyRow: previous?.hasLegacyRow || rowIsLegacy,
+      });
+      for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) {
+        const value = row[field];
+        if (typeof value !== "boolean") continue;
+        exactRows.set(id, { ...exactRows.get(id), [field]: value });
+      }
+    }
+  }
+  const merged: Record<string, ModelCapabilities> = {};
+  for (const { key, capabilities } of legacyByModel.values()) merged[key] = { ...capabilities };
+  for (const [id, exact] of exactRows) {
+    const row = merged[id] = { ...(merged[id] ?? {}), ...exact };
+    for (const field of RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS) {
+      const value = exact[field];
+      if (value === undefined) continue;
+      if (exactModelCapability(explicit, id, field) === undefined || inheritedResponseField(explicit?.[id], field)) {
+        inheritedFields.set(row, { ...inheritedFields.get(row), [field]: value });
+      }
     }
   }
   return merged;
-}
-
-/** Match a declared model case-insensitively, without inheriting suffix or family aliases. */
-export function declaredModelCapabilities(rows: Readonly<Record<string, ModelCapabilities>> | undefined, modelId: string): ModelCapabilities | undefined {
-  return rows?.[modelId] ?? Object.entries(rows ?? {}).find(([id]) => id.toLowerCase() === modelId.toLowerCase())?.[1];
 }
 
 /** Captured-policy variant: never reads the live registry after admission. */

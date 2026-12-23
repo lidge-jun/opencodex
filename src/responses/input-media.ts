@@ -2,7 +2,7 @@ import { isInlineDocumentDataUrl } from "./inline-document";
 import { audioContentFromRaw } from "./audio";
 
 /** Input kinds for which the normalized request has no lossless content carrier. */
-export type UntranslatedInputMedia = "audio" | "file";
+export type UntranslatedInputMedia = "audio" | "file" | "video";
 
 type RecordValue = Record<string, unknown>;
 
@@ -26,6 +26,14 @@ export function chatAudioToResponsesPart(part: RecordValue): RecordValue | undef
  * would turn today's explicit refusal into the silent drop this scanner exists to prevent.
  */
 type CarrierPosition = "user-content" | "developer-content" | "tool-output" | "flattened";
+
+const VIDEO_UNDERSTANDING_TYPES: ReadonlySet<string> = new Set([
+  "input_video_reference",
+  "video_metadata_call",
+  "video_metadata_call_output",
+  "video_read_call",
+  "video_read_call_output",
+]);
 
 function mediaKind(value: unknown, position: CarrierPosition, allowAudio: boolean): UntranslatedInputMedia | undefined {
   if (!isRecord(value)) return undefined;
@@ -51,6 +59,17 @@ function mediaKind(value: unknown, position: CarrierPosition, allowAudio: boolea
   // A file-id-only image is not pixels: translated adapters cannot dereference it.
   if (value.type === "input_image" && typeof value.file_id === "string" && value.file_id.length > 0
       && !(typeof value.image_url === "string" && value.image_url.length > 0)) return "file";
+  // Only user and developer content builds a video part; every other converter reduces its
+  // content to text and dropped the clip in silence. `video_url` is the Chat spelling, which
+  // reaches this scan for every Chat content part before either Chat conversion. Whether the
+  // routed wire can carry a video that did become a part is decided on the normalized request
+  // (`src/adapters/video-input-carrier.ts`).
+  if (value.type === "input_video" || value.type === "video_url") {
+    return position === "user-content" || position === "developer-content" ? undefined : "video";
+  }
+  // OpenAI video understanding (#9564): a video reference and the video_read tool's metadata and
+  // read history are interpreted by that tool only; no translated wire can carry or dereference them.
+  if (typeof value.type === "string" && VIDEO_UNDERSTANDING_TYPES.has(value.type)) return "video";
   return undefined;
 }
 
@@ -66,13 +85,36 @@ function carriesInlineDocumentBytes(value: RecordValue): boolean {
     && value.source.data.length > 0;
 }
 
-function contentMedia(content: unknown, position: CarrierPosition, allowAudio: boolean): UntranslatedInputMedia | undefined {
+function contentMedia(
+  content: unknown,
+  position: CarrierPosition,
+  allowAudio: boolean,
+  describeAudio = false,
+): UntranslatedInputMedia | undefined {
   if (!Array.isArray(content)) return undefined;
   for (const part of content) {
+    // The parser keeps a text marker for every `input_audio` that names a source.
+    if (describeAudio && isRecord(part) && part.type === "input_audio"
+        && typeof part.audio_url === "string" && part.audio_url.length > 0) continue;
     const kind = mediaKind(part, position, allowAudio);
     if (kind) return kind;
   }
   return undefined;
+}
+
+/**
+ * The parser drops a part it has no branch for from every container it flattens (`agent_message`
+ * content, shell outputs), so a video understanding part there would vanish while sibling text
+ * is still answered. Only these types are checked here; other media keep their positional rules.
+ */
+function carriesVideoUnderstanding(item: RecordValue): boolean {
+  for (const container of [item.content, item.output]) {
+    if (!Array.isArray(container)) continue;
+    for (const part of container) {
+      if (isRecord(part) && typeof part.type === "string" && VIDEO_UNDERSTANDING_TYPES.has(part.type)) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -82,15 +124,21 @@ function contentMedia(content: unknown, position: CarrierPosition, allowAudio: b
  */
 export function untranslatedResponsesInputMedia(
   body: unknown,
-  options: { allowAudio?: boolean } = {},
+  options: { allowAudio?: boolean; describeToolOutputAudio?: boolean } = {},
 ): UntranslatedInputMedia | undefined {
   if (!isRecord(body) || !Array.isArray(body.input)) return undefined;
   for (const item of body.input) {
     if (!isRecord(item)) continue;
     const direct = mediaKind(item, "flattened", options.allowAudio === true);
     if (direct) return direct;
+    if (carriesVideoUnderstanding(item)) return "video";
     if (item.type === "function_call_output" || item.type === "custom_tool_call_output") {
-      const kind = contentMedia(item.output, "tool-output", options.allowAudio === true);
+      const kind = contentMedia(
+        item.output,
+        "tool-output",
+        options.allowAudio === true,
+        options.describeToolOutputAudio === true,
+      );
       if (kind) return kind;
     } else if (item.type === "message" || item.type === undefined) {
       // `inputContentParts` runs for user and developer messages only; a system message is

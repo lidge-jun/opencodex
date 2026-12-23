@@ -102,6 +102,26 @@ context 上限或覆寫已宣告的能力。它會改變精確路由的優先順
 移除 combo 會在下次 sync 時恢復正常原生路由與目錄身份。
 :::
 
+## Codex 帳號命名空間目標
+
+目標的 `provider` 可以填寫 `codexAccountNamespaces` 中設定的選擇器，而不是實體供應商鍵。OpenCodex 透過與直接 `<selector>/<model>` 路由相同的帳號解析所有者解析：目標使用標準 `openai` 供應商，且只使用對應的已儲存 Codex 帳號，並將裸原生模型 ID 送往上游。只有裸原生 OpenAI 系列模型 ID 有效，且標準 `openai` 供應商必須已設定並啟用。
+
+```json
+{
+  "combos": {
+    "two-accounts": {
+      "strategy": "failover",
+      "targets": [
+        { "provider": "team-a", "model": "gpt-5.6-sol" },
+        { "provider": "team-b", "model": "gpt-5.6-sol" }
+      ]
+    }
+  }
+}
+```
+
+兩個選擇器可以把同一模型指向不同帳號；重複校驗會區分不同綁定，而一般重複的 `provider/model` 目標仍視為重複。若對應帳號缺失、已移除、已暫停、額度耗盡、冷卻中、需要重新驗證或不可用，該目標會視為不可用，只會故障切換到 combo 的其他目標，絕不會回退到預設帳號或同一目標中的其他帳號。解析出的帳號在派送期間保持固定；修改對應從下一個請求生效；從已儲存設定中移除選擇器會使 combo 驗證失敗，載入器會像處理未設定的目標供應商一樣丟棄該 combo。實體供應商目標維持原有行為。
+
 ## 選擇策略
 
 ### Failover：有序的主與後備
@@ -221,6 +241,26 @@ Codex v2 子代理有一個重要限制（[issue #92](https://github.com/lidge-j
 4. 若你控制呼叫者，將任務以明文 v2 `agent_message` 內容重送。
 
 關於 v1/base/v2 模式與完整的加密任務工作流程，請見[子代理介面](/zh-tw/guides/sub-agent-surface/)。
+
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+## JEV 的營運者模型設定檔與成本層級
+
+每個 JEV 目標可帶有選用的 `modelProfile` 備註（最多 512 個字元）與選用的相對成本層級 `costTier`（`"low"`、`"medium"` 或 `"high"`）。預設情況下，沒有內建設定檔的目標仍描述為能力未指定。TypeSafe、System One 與模型決策會透過 `state.operator_notes` 收到備註，而 Decisions 選項描述會附加原始備註。在 JEV combo 上設定 `decisionTrustModelProfiles: true` 後，會依後端套用受信任設定檔契約：
+
+- TypeSafe 與 System One：若不存在內建設定檔，去除前後空白的備註會填入該目標的 `instructions.model_profiles` 項目。內建設定檔仍具權威，營運者備註只補充而不取代它。
+- Decisions 端點：各選項描述改用解析後的設定檔（內建設定檔，不存在時則為營運者備註）取代原始備註。
+- opencodex 模型：僅在開關啟用時，各選項描述才包含解析後的設定檔。若擴充後的模型酬載或序列化呼叫封套（包含選用 reasoning 欄位）超過 64 KiB，後端會從原始含配額資料的列重試且不定義受信任設定檔擴充。重建的請求只有在不超過 64 KiB 時才會傳給模型；否則 JEV 不呼叫模型，直接傳回 `invalid` 備援結果。
+
+開關未設定或為 `false` 時不會加入受信任設定檔擴充；若成本層級也省略，決策酬載保持不變。
+
+`costTier` 是營運者選用的相對資源成本層級：`"low"`、`"medium"` 或 `"high"`。存在時會作為 `cost_tier` 加入結構化條件，並在描述條件、Decisions 選項描述與模型後端選項描述中加入相對成本說明；絕不會改變資格、fallback 順序、effort 允許清單或供應商計費與配額政策。`decisionTrustModelProfiles` 未設定或為 `false` 且省略 `costTier` 時，決策酬載保持不變；`null` 可透過 API 或 `--targets-file` 清除 `costTier`。兩者都僅適用於 JEV 且需明確啟用。
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
+請在現有 JEV combo 上執行此命令。
 
 ## 管理 combo
 

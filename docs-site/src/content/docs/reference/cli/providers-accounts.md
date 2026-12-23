@@ -5,6 +5,83 @@ description: Provider configuration, credentials, quota, and model catalog comma
 
 These commands configure upstream providers, authenticate accounts, manage credential pools, and control the model catalog exposed to Codex.
 
+## Deferred text work with OpenAI Batch
+
+Batch is off by default. For a machine that only needs to retrieve existing jobs, use this setting in `config.json`.
+
+```json
+{ "openaiBatchAccess": "read-only" }
+```
+
+This allows `list`, `status` and `results` through the local Batch CLI. Review and dry runs still work offline. Both paid commands stop before key lookup or upload. Use a [project key with only the required read permissions](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform). The local setting cannot restrict other software that has the key.
+
+For the operator's separate environment, choose the following setting instead. Use only one form. Combining `openaiBatchAccess` with `openaiBatch` is invalid, even with `enabled` set to `false`. Older CLIs preserve `openaiBatchAccess` on export without enabling reads. Before switching modes, update and restart any older proxy sharing this file. Otherwise, saving an unrelated setting in that proxy can overwrite the change.
+
+```json
+{ "openaiBatch": { "enabled": true } }
+```
+
+The operator's `ocx batch submit` command uses the active key of the official `openai-apikey` provider. Independent text requests run asynchronously and spend API project credit separately from a ChatGPT subscription.
+
+Choose a native model that [supports Batch](https://platform.openai.com/docs/guides/batch). Preview first. The preview needs no configuration, key or network access:
+
+```sh
+ocx batch submit --model gpt-4.1-mini --prompt "Summarize in three lines" --file one.txt --file two.txt --dry-run
+```
+
+To hand off the exact Batch input, add `--output FILE` to the preview command. `--output` is available only with `--dry-run`. The CLI writes the exact UTF-8 JSONL bytes to a new private file at the path you specify, refuses to overwrite an existing file, and reports the SHA-256 digest of those bytes. If you plan to use the exported file for a separate submission, review its contents, verify its digest, and confirm the intended API project independently. The `--json` preview also reports `creation` with `endpoint`, `completion_window`, and `metadata.source`. Use those values for the batch creation request so the batch can appear in `ocx batch list` for that project.
+
+Export requires hard-link support. Choose an existing output directory where only your account and system administrators can write. OpenCodex checks the directory and its ancestors before staging and verifies the same destination again before saving. If the check fails, inspect permissions up to the volume root or choose a trusted directory on another volume. On Windows, the error message says whether the directory itself or one above it was refused, if OpenCodex can determine it.
+
+For temporary files, OpenCodex tries the destination directory first, then your home directory, then the current working directory. It uses the first trusted, writable location on the destination filesystem. This fallback applies only to temporary files. To preview without saving, keep `--dry-run` and omit `--output FILE`.
+
+The preview reports names and count without uploading. For a paid submission from the original inputs, run the command in your own terminal without `--dry-run` or `--output FILE`. The CLI submits once and returns a `batch_…` ID. It refuses a submission started by a coding agent or a CI runner, so Codex can prepare the preview and read results but cannot spend the credit. With no files it submits one prompt. Each named UTF-8 text file becomes a separate request: its contents, a shortened basename and the shared instruction go to OpenAI. No chat history or folder is included. OpenAI handles jobs within the 24-hour processing window; jobs can expire with partial results. You can close Codex or turn off the PC after submission. Interactive tools and follow-up turns are not batched.
+
+For prompt text that literally starts with `--`, use the inline `--prompt=TEXT` form:
+
+```sh
+ocx batch submit --model gpt-4.1-mini --prompt="-- Summarize in three lines" --file one.txt --dry-run
+```
+
+Without `--dry-run`, check the model, request count, byte count and SHA-256 digest in your terminal. Choose **Yes** to charge the project associated with the active API key. The default is **No**. Standard input and standard error must both be terminals, even with `--json`. You can redirect the JSON result on standard output. To pin a project, use `batch review` and `batch approve`.
+
+Save the submission output. It names the batch ID, its status and the input file ID. Add `--json > batch-receipt.json` to keep a JSON receipt containing `job.id` and `job.input_file_id`.
+
+Only the OpenCodex installation that submits the batch writes an `ocx-batch` usage entry on `openai-apikey` for each item. Usage is initially recorded as unreported. For a batch submitted elsewhere with the preview's metadata, `ocx batch list`, `status` and `results` read the project data without adding local usage entries. Check the final cost on the API project's usage page.
+
+Batch commands that contact OpenAI connect directly to `api.openai.com`. If a provider proxy, the global `proxy`, or an `HTTPS_PROXY`/`ALL_PROXY` variable applies to that host, those commands refuse before reading the key. To allow the direct connection, set the `openai-apikey` provider's `proxy` to `"direct"` or list `api.openai.com` in `noProxy`.
+
+### Review and approve an existing JSONL file
+
+Use a regular UTF-8 JSONL file of at most 16 MiB with one text-only Responses request per line, no byte order mark, and a final line feed. A file can contain up to 500 requests.
+
+- Each row must contain exactly `custom_id`, `method` (the string `"POST"`), `url` (the string `"/v1/responses"`), and `body` (an object).
+- Each `custom_id` must be unique in the file and match `/^item-\d{4}(?:-[\p{L}\p{N}._-]{1,20})?$/u`. Use `item-` followed by four ASCII digits and, optionally, a hyphen and 1–20 Unicode letters, numbers, periods, underscores, or hyphens.
+- Each `body` must contain `model` (the same native Batch-capable model in every row), `input` (a nonblank text string at most 2 MiB in UTF-8), and `store` (the boolean `false`). The only optional field is `instructions`, a text string at most 64 KiB in UTF-8. Duplicate JSON properties are rejected.
+
+For example, `requests.jsonl` can contain this single line:
+
+```jsonl
+{"custom_id":"item-0001","method":"POST","url":"/v1/responses","body":{"model":"gpt-4.1-mini","input":"Summarize this note: The library will open at noon on Friday.","store":false}}
+```
+
+Replace `PROJECT` with your OpenAI API project ID. Save the offline review receipt and check the model, item IDs, count and project. It binds the exact input bytes by SHA-256 and records the `/v1/responses` endpoint and 24-hour completion window. Use Bash or PowerShell 7.4+ for the receipt redirection shown below.
+
+```sh
+ocx batch review --input requests.jsonl --project PROJECT --json > review.json
+ocx batch approve --input requests.jsonl --receipt review.json --project PROJECT --dry-run --json
+```
+
+Both commands run without configuration, credentials or network access. If another tool supplied the JSONL without a receipt for your project, review the file with `ocx batch review` to create that receipt.
+
+Keep the project key in an OS account or environment controlled by the operator when handing off work from an agent. For paid approval, enable Batch and set the project key as the active key in the local official `openai-apikey` provider. Run `approve` without `--dry-run` in your own terminal with the same `--project` as the receipt. Check the displayed project and review details, then choose Yes to submit. Pressing Enter with the initial No selection cancels. Keep standard input and standard error attached to the terminal. You can redirect standard output with `--json > batch-receipt.json` to save the batch and input file IDs.
+
+The CLI checks both files again after confirmation and sends the project ID in the `OpenAI-Project` header on upload and creation. A cancellation or mismatch sends no requests.
+
+Use `ocx batch status BATCH_ID --project PROJECT` or `ocx batch results BATCH_ID --project PROJECT --json` later with the same API project. Results are matched to item IDs, including failures. `ocx batch list --project PROJECT` lists that project's OpenCodex jobs. Add `--after BATCH_ID` to read the next page. The project flag is optional for these reads. Job files remain subject to the project's retention policy.
+
+The offline review receipt can be reused by another explicitly confirmed `approve` command. Each confirmed command makes at most one create attempt, so check whether an earlier attempt created a batch before retrying. If a creation error supplied an `input_file_id`, compare that known ID with `ocx batch list --project PROJECT` before considering another submission. If you lost a successful receipt and have neither its batch ID nor its input file ID, inspect candidate IDs with `status` and `results` and compare their details and outputs with the original task. If the match remains uncertain, do not resubmit the same work.
+
 Leftover-argument errors from `account list`, `account current`, native main profiles,
 and provider commands redact values of credential options, including `--code`, `--token`,
 `--api-key`, `--key`, `--secret`, `--password`, and `--admin-token`, in both
@@ -49,6 +126,10 @@ ocx provider edit github-copilot --model-context-tier gpt-5.6-luna=long_context
 ocx models --provider anthropic --json
 ocx models live --provider ark --json
 ```
+
+In Codex Pool mode, `ocx provider quota --json` excludes a fresh contributing seat from five-hour coverage when
+its current quota observation confirms it has no short limit. Paused seats still count as missing coverage. Unknown or unreadable five-hour
+quota still counts as missing coverage when the pool reports a five-hour window.
 
 `--jsonl` writes only configured providers, one JSON object per line, and omits the
 `registryCount` summary from `--json`. Each object has the same fields as an item in the `configured` array.
@@ -148,8 +229,11 @@ This test may incur provider charges. An interactive terminal asks for confirmat
 sends no request and exits 1. The command uses the running proxy's management API.
 
 The completion test sends the fixed prompt `Reply exactly OK.`, requests a 32-token output cap, stops after 20 seconds or 64 KiB, and never retries or fails over.
-It supports key-auth or local OpenAI Chat and Responses providers, including
-per-model wire overrides. Disabled, OAuth, forwarded-auth and unsupported adapter
+It supports key-auth providers on the OpenAI Chat, Responses and Anthropic wires, and
+local or key-optional rows on the OpenAI wires, including per-model wire overrides.
+Anthropic probes require a non-empty key and post to `/v1/messages` with the default
+`anthropic-version: 2023-06-01`; a configured `anthropic-version` header replaces it. They
+send the key as `x-api-key` or as a `Bearer` token according to `apiKeyTransport`. Disabled, OAuth, forwarded-auth and unsupported adapter
 or transport configurations return an applicability reason without sending a completion.
 TLS profiles, HTTP version pins, enabled request pacing and custom executors with
 a provider proxy override are currently unsupported.
@@ -452,7 +536,7 @@ Only fields named by `supported` may be written; null is not false, and an inert
 policy is not active pooling. Threshold zero and `enabled:false` are independent.
 Use `--enabled on|off`, `--threshold 0..100`, `--strategy`, `--sticky 1..100`, and
 `--quota-window` only where supported. OpenAI does not support pool enabled/window
-writes; `reset-first` is for OpenAI and generic OAuth pools (never Anthropic), `reset-near-weighted` is for Codex and Anthropic only, `least-loaded` Kiro-only, and Anthropic windows
+writes; `reset-first` is for OpenAI and generic OAuth pools (never Anthropic), `reset-near-weighted` is for Codex and Anthropic only, `preserve-long-quota` is Codex-only, `least-loaded` Kiro-only, and Anthropic windows
 are `five-hour`, `weekly`, `max-utilization`. Omitted fields stay unchanged.
 Read DTO fields such as routes, per-account concurrency or Anthropic `nativeMessages`
 do not imply a setter in this command; use only the listed CLI options. A save that
@@ -517,12 +601,12 @@ ocx account use-remaining openai main off
 
 Replace `main` with a unique pool-account ID or alias to target an added account.
 Enabling this disables proactive usage switching for that account. For the main login, it also
-moves both effective hard-lock thresholds to 100%, so a 95% reading can still admit a request.
+bypasses the main-account hard lock, including at 100%.
 The preference persists across restarts until turned off; original threshold settings remain
 stored and resume applying when it is disabled. It does not select an account itself or override
 round-robin scheduling, manual/automatic pause, entitlement checks, reauthentication, or upstream
 cooldowns. Paid-credit permission remains a separate setting; enabling this never opts an account
-into credits or redeems a reset grant. The default-on main hard lock still refuses at 100%.
+into credits or redeems a reset grant. At 100% Codex Desktop disables Send for every model.
 
 `GET /api/codex-auth/accounts/use-remaining?id=<account-id>` reads the live policy.
 `PUT /api/codex-auth/accounts/use-remaining` accepts `{ id, useRemainingQuota: boolean }`.
@@ -538,19 +622,35 @@ monitoring, unknown usage, or a current policy block even when Advanced settings
 
 The default follows from what a drained main account does to Codex Desktop: once the ChatGPT
 account window reports **0%** remaining, Desktop disables its send button and the account stops
-accepting turns until the window resets. Holding ocx's own traffic below that point keeps the
-account usable ([#5694](https://github.com/lidge-jun/opencodex/issues/5694)). The cost is Luna
+accepting turns until the window resets. The lock can reduce ocx's own traffic before that point ([#5694](https://github.com/lidge-jun/opencodex/issues/5694)). The cost is Luna
 Reserve: while the block is in force, Reserve on that main account cannot activate. To let the main
 account run to exhaustion and hand over to Reserve, turn the switch off.
 
-The **5h window and the weekly window each block on their own**: the 5h window reaching 90% or the weekly window reaching 98% blocks
-immediately, even while the other still has headroom. Monthly-only accounts use their monthly
-window. The block releases automatically, with the switch still on, once every blocking window
-reports a fresh reading below its threshold (a 0% reset counts); the next observation at the threshold blocks again.
-Configure `codexMainAccountHardLockThresholds` in `config.json` with optional `short` and `long`
-percentages, for example `{ "short": 90, "long": 98 }`. Both must be integers from 80 through 100,
-and `short` must not exceed `long`; omitted fields use the defaults. The settings API accepts the
-same object and returns the effective values in `mainAccountHardLock.thresholds`.
+The **5h and weekly windows each block independently**, at 98% by default; monthly-only
+accounts use the monthly window. `codexMainAccountHardLockThresholds` accepts `short` and `long`
+integers from 80 through 100, with `short <= long`. The main card's threshold editor, settings API,
+and `ocx system settings --main-account-hard-lock-short 95 --main-account-hard-lock-long 98`
+can change them. Invalid persisted settings appear in startup diagnostics and
+`GET /api/settings` as `mainAccountHardLock.configIssues`.
+
+A window releases when its own known reset passes and OpenCodex requests a fresh usage reading.
+The main card can show a measured window as blocked with **reset time unknown** when its reset
+time is unavailable or unusable. Choose **Refresh quotas** to request a new reading. A fresh
+reading can supply a reset time or clear the block if usage is below the threshold.
+
+On the main card, **Use until 100% for this window** temporarily unlocks that window until its
+reset. If the reset time is unknown, the card asks for confirmation and uses a fallback expiry
+of at most one window length. An observed reset can end that unlock sooner. A main login change,
+an OpenCodex restart, or a different observed window can also end an unlock. The other window
+can still block.
+
+`ocx system settings --main-account-hard-lock-unlock short` and
+`--main-account-hard-lock-resume short` unlock or resume protection (`short`, `long`, or `both`).
+Send unlock or resume alone. `PUT /api/settings` accepts `codexMainAccountHardLockUnlock` or
+`codexMainAccountHardLockResume` with the same values. The persistent `use-remaining` preference
+for `__main__` and enabled, spendable credits after limit bypass the lock. Paid credits still
+require permission. At 100% Codex Desktop disables Send for every model. The lock does not
+reserve quota against concurrent or outside use.
 
 **While the lock blocks, requests can fall back to another model instead of failing.** The
 **Fallback while blocked** row sits beside the protection switch and works like the shadow-call
@@ -568,6 +668,17 @@ reroute while keeping the model. An absent section, an omitted model, or a malfo
 requests are refused as usual; `reasoningEffort` must be a declared effort. The settings API
 accepts the same object, rejects invalid writes before mutation, and `null` clears the section.
 
+**Routed sessions keep working while the lock blocks.** When you switch a conversation to a routed model
+(Claude, Gemini, any non-native provider model) while the lock is in force, Codex may still send a
+compaction on the previous native model, or a compaction routed to a native model by `compactionRouting`.
+OpenCodex sends that compaction to the conversation's routed model instead of refusing it, as long as an
+earlier turn of the same conversation thread, from the same client, was routed. A conversation whose
+latest turn you sent to a native model keeps the lock's refusal. The first compaction right after
+switching from a native model, before any routed turn, is refused; current Codex versions then retry it
+on the newly selected model.
+The same applies to the automatic review Codex runs on a routed conversation, to review and helper threads it starts from that conversation (for example the thread title), and to subagents: while the lock is in force and no Pool account can serve native models (or the main account is used in Direct mode), OpenCodex's subagent roster suggestions for a routed conversation leave out the native models nothing can serve, keeping routed models and models pinned to another account. A subagent that is explicitly started on a native model is not redirected: it is served wherever the lock allows and otherwise receives the lock's refusal.
+Codex's built-in web search follows the same rule: in a routed conversation, a search the lock refuses is served by the web-search backend you configured for OpenCodex, when that backend is not OpenAI and is ready; otherwise the search is refused as before.
+
 The dashboard and `ocx status` show **possible usage outside opencodex** when fresh readings rise
 by at least one point in the same reset episode without recent main-account activity through this
 proxy. This is an advisory observation, not proof: a long-running turn can also cause it. The lock
@@ -577,12 +688,11 @@ reset changes and expires after six hours or at the observed reset, whichever co
 `externalUsage` warning under `mainAccountHardLock` when live management evidence is available.
 
 An unreadable 5h reading cannot hide a weekly block. Unknown usage does not fabricate a zero, and a missing reading does
-not erase an already measured blocking tuple. A predicted reset time alone does not unlock it.
+not erase an already measured blocking tuple. A window whose known reset has passed no longer blocks and prompts a fresh usage read.
 While blocked, recovery checks owned usage metadata on a capped 5/10/20/40/60-minute schedule, so a reset
 redeemed outside opencodex is noticed before the predicted reset; the first check waits five minutes, checks
 stay at least five minutes apart, and the next check is pulled in to the latest known blocking reset. A paused
-or reauthentication-required main receives no checks before its predicted reset. A longer `Retry-After` also delays profile and token preparation. Only fresh valid usage or authoritative window-absence evidence
-can lift the block. In Pool mode, a quota `--refresh` bypasses cache freshness but still honors failed-read pacing;
+or reauthentication-required main receives no checks before its predicted reset. A longer `Retry-After` also delays profile and token preparation. Fresh valid usage or authoritative window-absence evidence can also lift the block. In Pool mode, a quota `--refresh` bypasses cache freshness but still honors failed-read pacing;
 a deferred read makes no new diagnostic attempt. Other pause, reauthentication, and upstream limits remain independent.
 Before refusing a request, if the usage behind the block was last measured more than 60 seconds ago, OpenCodex may read usage once more. When that fresh reading no longer blocks under the configured thresholds, for example after a reset redeemed outside OpenCodex cleared every blocking window, the request is resolved again; a reading that still blocks, or a failed or deferred read, keeps the refusal. Concurrent refusals share that read, the main account gets at most one such read per minute, and failed-read pacing, a paused or reauthentication-required main, and native-main maintenance skip it. A request that authenticates as the main login itself uses its own credential for that read and never the stored one.
 
@@ -659,8 +769,7 @@ Each compatibility request checks a credential-bound server authorization, cache
 requires ordinary usage to be disallowed, the Luna Reserve banner, and exactly one allowed Reserve
 bucket. Missing, denied, stale or mismatched evidence refuses the request; it does not switch accounts
 or silently use ordinary Luna. Passive usage can revoke authorization but cannot create it.
-Global cooldown, pause, reauthentication and the main-account hard lock still apply. Turn the hard lock off if
-you want to use Reserve on an exhausted main account; doing so does not grant server entitlement.
+Global cooldown, pause, reauthentication and the main-account hard lock still apply, subject to the bypasses described above. Changing the lock does not grant server entitlement.
 This compatibility path supports conversation requests and compaction, not Reserve as a vision or
 web-search helper or a standalone search-relay model. Choose another model for those helpers.
 
@@ -690,14 +799,14 @@ resume <provider> <id|alias|main>  Return a paused account to automatic selectio
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first>]  Pool placement strategy; least-loaded is Kiro-only.
+strategy <provider> [<quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first|preserve-long-quota>]  Pool placement strategy; least-loaded is Kiro-only.
 sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes]  Inspect or consume Codex reset credits.
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
+reset-credits <id|main> [--confirm-account] [--json]  Inspect Codex reset credits.
+grok-reset-coupons [<id>] [--json]  Inspect Grok reset coupons.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
 main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App login the pool calls 'main'.
@@ -1049,8 +1158,9 @@ An Anthropic 429 quota cooldown that names its rejected usage windows also lifts
 enabled OAuth instances, the proxy re-reads the account's usage on its background sweep (about once a
 minute, backing off to every ten minutes while the window stays spent) and returns the account to
 selection as soon as every rejected window shows headroom, for example after a reset spent in the
-Claude app or a plan upgrade. A 429 that carries only `Retry-After`, with no window to re-read, keeps
-its cooldown until that deadline. `clear-cooldown` remains the manual override for both.
+Claude app or a plan upgrade. A 429 that names no window is matched to the window its first re-read
+finds spent; if that read finds every window open, usage does not explain the refusal and the
+cooldown is kept until its deadline. `clear-cooldown` remains the manual override for both.
 
 ### `ocx account refresh <provider> [--json]`
 
@@ -1075,7 +1185,7 @@ locally and send nothing: `paused` (the account is paused; resume it to test it)
 (the stored token has expired). The probe never refreshes a token, never writes the auth store and
 never changes pause, active, cooldown or health state. The dashboard's **Test** and **Test all**
 buttons on the Antigravity account quota table call the same endpoint, `POST /api/oauth/accounts/probe`.
-The table shows each account’s plan, remaining quota by pool, reset times, and account actions.
+The table shows each account’s plan, quota consumed by pool, reset times, and account actions.
 If a quota refresh fails, the table keeps the cached quota and shows the failure and read times.
 A batch runs up to four checks at a time. Wait for the current check to finish before starting another.
 
@@ -1141,9 +1251,12 @@ desktop composer or promise to fix client-side quota gating.
 
 ### `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 
-Reads or sets one Codex pool account's selection order: **higher is used earlier**, the default is
-`0`, and the range is `-100` through `100`. Only the `openai` Codex pool is ordered, so other
-providers exit 1. `main` targets the Codex Desktop login, which is ordered like any other pool
+Reads or sets one pool account's selection order: **higher is used earlier**, the default is
+`0`, and the range is `-100` through `100`. The `openai` Codex pool and the Anthropic OAuth pools
+(`anthropic`, `anthropic2`) are ordered; other providers exit 1. The paragraphs below describe the
+Codex pool. For an Anthropic pool the command takes an account id or alias, and, while the pool is enabled, the order applies
+to new sessions and recovery picks: a session already bound to an account, a manual selection, and
+a strict model route are unaffected, and no pin is released. `main` targets the Codex Desktop login, which is ordered like any other pool
 account. `ocx account priority openai main last` lowers only that entry; use
 `preserve-signed-in` above to reserve its matching ordinary pool entries too.
 
@@ -1273,40 +1386,28 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 `--json` returns `{ ok: true, id: string | null, label?: string }` and never includes the key.
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Inspect Codex reset credits for an account. Consuming a credit is destructive and requires both
-`--consume` and `--yes`.
+Inspect Codex reset credits. Inspection works with an admin token. The legacy `--consume --yes` flags cannot authorize redemption.
 
-After a confirmed `reset`, fresh usage can recover the same account's eligible existing
-shared reset-derived cooldown. Paused accounts, accounts needing reauthentication and
-cooldowns owned by an in-flight probe remain excluded from this recovery. A failed or busy
-usage refresh after confirmed consumption does not require another credit: check usage
-again instead of repeating `--consume`. Consume success does not guarantee routability;
-see the [management API recovery contract](/reference/management-api/#codex-authentication-delegation)
-for reset/replay, freshness and scope limits.
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
+To redeem, open **Reset Credits** for the account in the OCX dashboard. The read-only `--confirm-account` option requires an `accountReceipt` for the inspected account; if the server cannot supply one, inspection fails. A receipt does not authorize spending.
 
-Inspects remaining reset coupons or redeems one for an xAI / Grok account.
+After a confirmed reset, refresh usage to check availability rather than spending another credit. See the [management API recovery contract](/reference/management-api/#codex-authentication-delegation).
 
-When invoked without `--consume`, returns the available coupon tokens and validity windows:
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
+
+Inspect remaining Grok reset coupons and their validity windows. Omit the account ID to inspect the selected xAI account. Inspection works with an admin token. The legacy `--consume --yes` flags cannot authorize redemption.
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-Redeeming a reset coupon mutates billing state and permanently exhausts one coupon token. `--consume` strictly requires `--yes`:
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-Pass `--operation-id <uuid>` (must be a valid UUIDv4) to guarantee idempotent settlement. If the network drops or the command is retried, identical operation IDs replay the durably recorded outcome instead of consuming a second coupon.
-
-The command exits nonzero unless the settled code is `redeemed` (including a replayed `redeemed`). When the outcome is unconfirmed (a missing or unrecognized settled code, `attempt_unresolved`, `attempt_in_progress`, `attempt_reconcile_failed`, `operation_state_changed`, `operation_token_mismatch`, `attempt_mark_failed`, or `ledger_unavailable`/`capacity` with an operation ID), it prints the `--operation-id` to preserve; rerun with that same ID instead of starting a new operation. A recorded refusal (`auth_failed`, `fetch_resets_failed`, `no_coupons_available`, `coupon_unavailable`, or `token_unresolved`), such as a replayed failure, prints `Coupon was not redeemed (<code>)`; any other settled code counts as unconfirmed.
+To redeem, open **Providers > xAI Grok > Accounts** in the OCX dashboard and select the account’s ticket badge.
 
 ### `ocx account main <subcommand>`
 
@@ -1456,6 +1557,9 @@ and rejects an entire catalog containing any other value, so `add`, `edit`, and 
 all refuse the bad value rather than storing something the catalog writer would have to strip later
 (#759).
 
+For `models add`, `--reasoning-efforts=` explicitly declares an empty reasoning-effort list,
+both locally and with `--live`.
+
 ### Live custom models and local save outcomes
 
 Use configured provider names and raw upstream model IDs. For an authorized
@@ -1549,10 +1653,11 @@ tickets. Spending remains off by default: enable **Use credits** for that accoun
 unlimited credits can keep an account eligible after included usage reaches 100%; an upstream refusal or overage limit still
 blocks that evidence. Credit evidence expires after five minutes, and usage headers do not
 renew its clock. `pause-exhausted` uses this rule. Reset tickets alone never grant automatic
-headroom, and a credits-only response cannot clear a request cooldown. The default-on main-account
-hard lock remains a separate local policy and is not lifted by the credits switch.
+headroom, and a credits-only response cannot clear a request cooldown. For the main account, enabled spendable credits after limit bypass the local hard lock.
 
 `ocx account history openai <pool-account-id> [--limit 1-200] [--json]` reads stored observations without contacting the provider. The output separates actual observation time, WHAM or response-header source, window family and usage percentage. At most 200 observations per account are retained for 30 days, with global storage bounds.
+
+`ocx account history openai --pool-windows [--json]` reads a read-only pool-wide diagnostic backed by `GET /api/codex-auth/quota/pool-windows`. It includes only selectable accounts with a fresh (at most 30 minutes old) current-credential shared five-hour window whose duration is exactly 18,000 seconds and whose weekly headroom is known. Stale, missing, weekly-blocked, weekly-unverified, unsupported or ambiguous, and excluded rows are reported separately. For comparable accounts it shows the implied window start (reset minus five hours) and cyclic phase gaps, then a separately labelled hypothetical target gap of `300 / N` minutes for at least two accounts. The diagnostic treats provider activation semantics as unverified, does not propose an activation time, and never refreshes, warms up, schedules, starts or spends quota. A change to account membership or credential generation during the read fails safely so evidence from different generations is never combined.
 
 When the same pool account keeps reporting two different seven-day windows (for example 100% used
 with a reset in a few hours, then 24% used with a reset next week), the account row carries

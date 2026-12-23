@@ -1,17 +1,18 @@
 /**
  * Use policy for the Antigravity ACP provider (plan 080).
  *
- * Google permits a personal app to launch the official `agy acp` binary for the user's own account
- * when use is interactive and user-directed, not an unattended worker pool or automated agent loop,
- * and points programmatic workloads to a Gemini API key or Vertex AI. OpenCodex documents that and
- * enforces only signals it can know for certain: a subagent turn (`x-codex-parent-thread-id`), an
+ * This OpenCodex preset serves local, interactive use. It checks the signals available at
+ * admission: a subagent turn (`x-codex-parent-thread-id`), an
  * unattended Codex turn that Codex itself labels (a memory-pipeline turn, an automatic compaction or a spawned thread), a
  * combo member or a combo's internal decision call, a route chosen by subagent fallback, and a
  * request the listener classified as remote. No heuristic beyond those is applied.
+ * `OCX_AGY_ACP_DELEGATION=1` at process startup lifts both refusals for every admitted request. Config selector
+ * rules for this provider are unchanged.
  */
 import { detectMemoryModelPhase } from "../../server/responses/memory-models";
 import { isThreadSpawnRequest, isThreadSpawnTurnMetadata } from "../../server/effort-policy";
 import { currentRequestIsLocal } from "../../lib/request-peer-scope";
+import { AGY_ACP_DELEGATION } from "./acp";
 
 export const AGY_ACP_INTERACTIVE_ONLY = "agy_acp_interactive_only";
 export const AGY_ACP_LOCAL_ONLY = "agy_acp_local_only";
@@ -38,8 +39,13 @@ export interface AgyAcpPolicyRefusal {
   message: string;
 }
 
-const INTERACTIVE_MESSAGE = "The Antigravity CLI (ACP) provider is for interactive, user-directed turns only: it refuses subagent and spawned-thread turns, Codex memory and automatic compaction turns, combo members and combo decision calls, and subagent-fallback routing, per Google's terms for the agy acp binary. Use a Gemini API key or Vertex AI for programmatic workloads.";
-const LOCAL_MESSAGE = "The Antigravity CLI (ACP) provider requires a local connection to the proxy host. Hub links and connections classified as remote are refused. Use a Gemini API key or Vertex AI for shared or programmatic workloads.";
+const INTERACTIVE_MESSAGE = "OpenCodex reserves the Antigravity CLI (ACP) provider for interactive, user-directed turns only. This preset refuses subagent, memory, automatic compaction, and combo or fallback requests. For automated Gemini model requests, use a Gemini API key or Gemini Enterprise Agent Platform.";
+/**
+ * Codex compacts automatically once a thread nears its window. The preset still refuses that
+ * request, so the refusal names the two ways forward instead of the generic API-key advice.
+ */
+const AUTO_COMPACTION_MESSAGE = "OpenCodex does not send Codex's automatic compaction to the Antigravity CLI (ACP) provider, which serves interactive, user-directed turns only. Run /compact to compact this conversation, or set compactionRouting with \"auto\" in its triggers to compact it automatically on another model.";
+const LOCAL_MESSAGE = "The Antigravity CLI (ACP) provider requires a local connection to the proxy host. Hub links and connections classified as remote are refused. Use a Gemini API key or Gemini Enterprise Agent Platform for shared or programmatic workloads.";
 
 /** Codex labels its own automatic compaction (`request_kind: "compaction"`, `trigger: "auto"`); a manual /compact is user-directed. */
 function isAutoCompactionMetadata(value: unknown): boolean {
@@ -50,6 +56,15 @@ function isAutoCompactionMetadata(value: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+/** Codex labelled this turn as its own automatic compaction, in the frame's copy or (HTTP) the header. */
+function isAutoCompactionTurn({ headers, body, inboundTransport }: AgyAcpPolicySignals): boolean {
+  const client = body && typeof body === "object" && "client_metadata" in body ? body.client_metadata : undefined;
+  const turn = client && typeof client === "object" && "x-codex-turn-metadata" in client
+    ? client["x-codex-turn-metadata"] : undefined;
+  return isAutoCompactionMetadata(turn)
+    || (inboundTransport !== "websocket" && isAutoCompactionMetadata(headers.get("x-codex-turn-metadata")));
 }
 
 function isExplicitUserTurn(value: unknown): boolean {
@@ -95,9 +110,17 @@ export function isUnattendedAgyAcpHttpTurn(headers: Headers, body?: unknown): bo
 
 /** The refusal for a turn this provider must not serve, or undefined when it may run. */
 export function agyAcpPolicyRefusal(signals: AgyAcpPolicySignals): AgyAcpPolicyRefusal | undefined {
+  return AGY_ACP_DELEGATION ? undefined : localInteractiveAcpRefusal(signals);
+}
+
+/** Shared turn classification. Each provider owns any exception to these restrictions. */
+export function localInteractiveAcpRefusal(signals: AgyAcpPolicySignals): AgyAcpPolicyRefusal | undefined {
   if (signals.headers.has("x-codex-parent-thread-id") || signals.comboAttempt === true || signals.internalDecisionCall === true
     || signals.subagentFallback === true || signals.unattendedHttpTurn === true || isUnattendedCodexTurn(signals)) {
-    return { status: 403, errorType: "permission_error", code: AGY_ACP_INTERACTIVE_ONLY, message: INTERACTIVE_MESSAGE };
+    const delegated = signals.headers.has("x-codex-parent-thread-id") || signals.comboAttempt === true
+      || signals.internalDecisionCall === true || signals.subagentFallback === true;
+    const message = !delegated && isAutoCompactionTurn(signals) ? AUTO_COMPACTION_MESSAGE : INTERACTIVE_MESSAGE;
+    return { status: 403, errorType: "permission_error", code: AGY_ACP_INTERACTIVE_ONLY, message };
   }
   const local = signals.local ?? currentRequestIsLocal();
   if (!local) return { status: 403, errorType: "permission_error", code: AGY_ACP_LOCAL_ONLY, message: LOCAL_MESSAGE };

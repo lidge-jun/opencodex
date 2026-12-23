@@ -6,7 +6,7 @@ import * as desktopSupervision from "../../src/service/desktop-supervision.mjs";
 import * as cliHelp from "../../src/cli/help";
 import { getDefaultConfig } from "../../src/config";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import {
@@ -26,9 +26,9 @@ import {
   probeWham,
   proxyDownRestartHint,
   resolveCodexHomeDir,
-  runDoctor,
   type ServiceMemoryData,
 } from "../../src/cli/doctor";
+import { runDoctor } from "../../src/cli/doctor-command";
 import { collectOrcaCodexHomeDiagnostic } from "../../src/codex/home";
 import { NativeProfileError } from "../../src/codex/native-profile-types";
 import {
@@ -41,7 +41,7 @@ import {
 } from "../../src/lib/local-management-capability";
 import { createLocalAttestationProof, LOCAL_ATTESTATION_PROOF_HEADER } from "../../src/lib/local-management-attestation";
 import { readRuntimePort, removeRuntimePort, writeRuntimePort } from "../../src/config/process-state";
-import { fetchNativeMainAdmission, formatNativeMainAdmissionLines } from "../../src/cli/doctor";
+import { fetchNativeMainAdmission, formatNativeMainAdmissionLines, isOwnershipFence, localOwnershipRecheck } from "../../src/cli/doctor";
 import { findDeadPid } from "../helpers/dead-pid";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { STORE_BUDGET_MS } from "../helpers/test-budget";
@@ -89,6 +89,38 @@ describe("doctor", () => {
     else process.env.OPENCODEX_ADMIN_AUTH_TOKEN = prevAdminToken;
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
   });
+
+  test("offline doctor explains a hashless routed journal without exposing or changing either state", async () => {
+    const configPath = join(TEST_CODEX_HOME, "config.toml");
+    const journalPath = join(TEST_CODEX_HOME, "opencodex-journal.json");
+    const original = "# private original comment\n";
+    const current = '# Auto-injected by opencodex\nopenai_base_url = "http://127.0.0.1:10100/v1"\n# private later edit\n';
+    const journal = JSON.stringify({ version: 1, originalConfig: Buffer.from(original).toString("base64"),
+      originalProfile: null, pid: 99, owner: { kind: "process", pid: 99 } });
+    writeFileSync(configPath, current);
+    writeFileSync(journalPath, journal);
+    const lines: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((...args) => { lines.push(args.join(" ")); });
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 503 }));
+    const live = spyOn(proxyLiveness, "findLiveProxy").mockResolvedValue(null);
+    const previousExitCode = process.exitCode;
+    try {
+      await runDoctor([]);
+      const output = lines.join("\n");
+      expect(output).toContain("config.toml: differs from original. Injected state not recorded.");
+      expect(output).toContain("opencodex.config.toml: absent in both states. Injected state not recorded.");
+      expect(output).not.toContain("private original comment");
+      expect(output).not.toContain("private later edit");
+      expect(readFileSync(configPath, "utf8")).toBe(current);
+      expect(readFileSync(journalPath, "utf8")).toBe(journal);
+      expect(existsSync(join(TEST_CODEX_HOME, "opencodex.config.toml"))).toBe(false);
+    } finally {
+      process.exitCode = previousExitCode;
+      live.mockRestore();
+      fetch.mockRestore();
+      log.mockRestore();
+    }
+  }, STORE_BUDGET_MS);
 
   test("path report flips auth.json/config.json from absent to present", () => {
     let rows = collectPaths();
@@ -510,6 +542,25 @@ describe("live native-main admission in doctor", () => {
     expect(formatNativeMainAdmissionLines(report)).toEqual([]);
   });
 
+  test("names the local ownership re-check under an ownership fence", () => {
+    const report = { status: "blocked", reason: "ownership-unknown" } as const;
+    const recheck = {
+      ownership: "unknown",
+      reason: "the launcher wrapper does not look like a generated opencodex service wrapper: C:\ocx\opencodex-service.cmd",
+    } as const;
+    expect(isOwnershipFence(report)).toBe(true);
+    expect(isOwnershipFence({ status: "blocked", reason: "foreign-ownership" })).toBe(true);
+    expect(isOwnershipFence({ status: "blocked", reason: "recovery-pending" })).toBe(false);
+    expect(isOwnershipFence({ status: "ready" })).toBe(false);
+    expect(formatNativeMainAdmissionLines(report, recheck)).toContain(`       Local re-check (unknown): ${recheck.reason}`);
+    expect(formatNativeMainAdmissionLines(report)).toHaveLength(2);
+  });
+
+  test("reports a re-check that throws instead of failing doctor", () => {
+    expect(localOwnershipRecheck(() => { throw new Error("schtasks timed out"); }))
+      .toEqual({ ownership: "unknown", reason: "inspection failed: schtasks timed out" });
+  });
+
   test("runDoctor reports a separate fenced service process, not its local gate", async () => {
     const secret = "A".repeat(43);
     const home = mkdtempSync(join(tmpdir(), "ocx-doctor-admission-"));
@@ -591,6 +642,7 @@ describe("live native-main admission in doctor", () => {
       const report = logs.join("\n");
       expect(report).toContain("native-main admission is fenced (reason: foreign-ownership)");
       expect(report).toContain("Native model requests return 503 until this clears.");
+      expect(report).toContain("Local re-check (");
     } finally {
       for (const cleanup of restore.reverse()) cleanup();
       if (proxy.exitCode === null) {

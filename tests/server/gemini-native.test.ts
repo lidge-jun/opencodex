@@ -1,10 +1,20 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import * as oauthStore from "../../src/oauth/store";
+import * as proxyEnv from "../../src/lib/proxy-env";
+import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import { configureSharedSpendLedger, sharedSpendLedger, spendPolicyFromConfig } from "../../src/lib/spend-reservation-ledger";
+import { MAX_JSON_BODY_CONTAINERS } from "../../src/lib/json-container-count";
+import { estimateTokens } from "../../src/lib/token-estimate";
 import type { OcxConfig } from "../../src/types";
 import { handleGeminiNative, type GeminiNativeDeps } from "../../src/server/gemini-native";
+import {
+  bindRequestContainerOwner, MAX_ACTIVE_REQUEST_CONTAINERS, requestContainerBudget, RequestContainerCapacityError,
+} from "../../src/server/request-container-budget";
 import { getActiveTurnCount, tryAdmitTurn } from "../../src/server/lifecycle";
 import { rawJsonMember } from "../../src/server/gemini-native-wire";
-import type { OAuthAccessSnapshot } from "../../src/oauth";
+import { OAuthLoginRequiredError, type OAuthAccessSnapshot } from "../../src/oauth";
+import { logGeminiNativeDelivery } from "../../src/server/gemini-native-log";
+import { getRequestLogEntries, nextRequestLogId } from "../../src/server/request-log";
 
 const config = { providers: { "google-antigravity": { adapter: "google", baseUrl: "https://daily-cloudcode-pa.googleapis.com", authMode: "oauth" } } } as OcxConfig;
 const old: OAuthAccessSnapshot = { provider: "google-antigravity", accountId: "fixture-account", generation: "old", accessToken: "fixture-old-token", projectId: "fixture-project" };
@@ -18,8 +28,16 @@ const fixtureAccount = () => ({
 });
 let accountStatus: ReturnType<typeof oauthStore.getAccountCredentialWithStatus>;
 let accountStatusSpy: ReturnType<typeof spyOn<typeof oauthStore, "getAccountCredentialWithStatus">>;
-beforeEach(() => { accountStatus = fixtureAccount(); accountStatusSpy = spyOn(oauthStore, "getAccountCredentialWithStatus").mockImplementation(() => accountStatus); });
-afterEach(() => accountStatusSpy.mockRestore());
+let releaseSpendHome: () => void;
+beforeEach(() => {
+  releaseSpendHome = acquireOwnedSpendHome();
+  accountStatus = fixtureAccount();
+  accountStatusSpy = spyOn(oauthStore, "getAccountCredentialWithStatus").mockImplementation(() => accountStatus);
+});
+afterEach(() => {
+  accountStatusSpy.mockRestore();
+  releaseSpendHome();
+});
 
 function request(body = '{"contents":[],"future":9007199254740993123}', signal?: AbortSignal) {
   return new Request("http://localhost/v1beta/models/gemini-test:generateContent", { method: "POST", body, signal, headers: { Authorization: "Bearer fixture-client-key" } });
@@ -63,6 +81,83 @@ const safeUpstreamError = { error: { code: 502, message: "Antigravity upstream r
 const safeInBandUpstreamError = { error: { ...safeUpstreamError.error, status: "INTERNAL" } };
 const event = (response: string) => `data: {"response":${response}}\n\n`;
 const fixtureChunk = (text: string) => new TextEncoder().encode(text);
+
+const fixtureProxy = "http://proxy.example.test:8080/";
+const relayBaseUrl = "https://relay.example.test/cca";
+// Both spellings can affect a provider route on a developer or CI host.
+function setFixtureNoProxy(value: string): () => void {
+  const keys = ["NO_PROXY", "no_proxy"] as const;
+  const saved = keys.map(key => process.env[key]);
+  for (const key of keys) process.env[key] = value;
+  return () => keys.forEach((key, i) => {
+    if (saved[i] === undefined) delete process.env[key];
+    else process.env[key] = saved[i];
+  });
+}
+
+for (const { name, providerRoute, expected } of [
+  { name: "inherits", providerRoute: {}, expected: undefined },
+  { name: "uses its proxy", providerRoute: { proxy: fixtureProxy }, expected: fixtureProxy },
+  { name: "goes direct", providerRoute: { proxy: "direct" }, expected: false },
+  { name: "matches noProxy on the configured relay", providerRoute: { proxy: fixtureProxy, noProxy: ["relay.example.test"] }, expected: false },
+]) {
+  test(`native streaming ${name} on both sends across a credential refresh`, async () => {
+    const provider = { ...config.providers[old.provider]!, ...providerRoute, baseUrl: relayBaseUrl };
+    const routes: Array<string | false | undefined> = [];
+    const outbound = spyOn(proxyEnv, "configuredOutboundFetch").mockImplementation(async (url, init) => {
+      expect(String(url)).toBe(relayBaseUrl + "/v1internal:streamGenerateContent?alt=sse");
+      expect(init?.redirect).toBe("manual");
+      routes.push((init as proxyEnv.ProxyCapableRequestInit).proxy);
+      return routes.length === 1
+        ? new Response(null, { status: 401 })
+        : new Response(event(finishedPayload));
+    });
+    const restoreNoProxy = setFixtureNoProxy("");
+    try {
+      const response = await run(request(), { access: async () => old, refresh: async () => fresh },
+        true, { ...config, providers: { [old.provider]: provider } });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain(finishedPayload);
+      expect(routes).toEqual([expected, expected]);
+    } finally {
+      restoreNoProxy();
+      outbound.mockRestore();
+    }
+  });
+}
+
+test("native generation reports an explicit proxy conflict with process NO_PROXY before dispatch", async () => {
+  const provider = { ...config.providers[old.provider]!, baseUrl: relayBaseUrl, proxy: fixtureProxy };
+  const outbound = spyOn(proxyEnv, "configuredOutboundFetch").mockResolvedValue(new Response());
+  const restoreNoProxy = setFixtureNoProxy("relay.example.test");
+  try {
+    const response = await run(request(), { access: async () => old, refresh: async () => fresh },
+      false, { ...config, providers: { [old.provider]: provider } });
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.message).toBe("Antigravity provider proxy conflicts with process NO_PROXY. Remove the destination from NO_PROXY to use the proxy, or add it to the provider's noProxy to connect directly.");
+    expect(outbound).not.toHaveBeenCalled();
+  } finally {
+    restoreNoProxy();
+    outbound.mockRestore();
+  }
+});
+
+test("native generation refuses a configured proxy on an opaque executor before dispatch", async () => {
+  const provider = { ...config.providers[old.provider]!, proxy: fixtureProxy };
+  let sends = 0;
+  const restoreNoProxy = setFixtureNoProxy("");
+  try {
+    const response = await run(request(), {
+      access: async () => old, refresh: async () => fresh,
+      fetch: transport(() => { sends++; return new Response('{"response":{}}'); }),
+    }, false, { ...config, providers: { [old.provider]: provider } });
+    expect(response.status).toBe(503);
+    expect(await response.text()).toContain("egress configuration");
+    expect(sends).toBe(0);
+  } finally {
+    restoreNoProxy();
+  }
+});
 
 for (const { name, wire } of fixtureCredentials) {
   const payload = `{"future":[{"text":"prefix ${wire} suffix","text":"replacement"}]}`;
@@ -151,6 +246,45 @@ test("401 refreshes the rejected snapshot once and cancels its response", async 
   expect(calls).toBe(2); expect(refreshes).toBe(1); expect(cancelled).toBe(true);
 });
 
+test("native logs distinguish a 401 replay from a refresh that never resends", async () => {
+  for (const refreshSucceeds of [true, false]) {
+    const req = request();
+    const lease = tryAdmitTurn(undefined, req.signal)!;
+    const context = { model: "gemini-test", provider: old.provider };
+    const start = Date.now(), id = nextRequestLogId(start);
+    let sends = 0;
+    try {
+      const response = await handleGeminiNative(req, config, "gemini-test", undefined, lease, {
+        access: async () => old,
+        refresh: async () => {
+          if (!refreshSucceeds) throw new OAuthLoginRequiredError(old.provider);
+          return fresh;
+        },
+        fetch: transport(() => ++sends === 1
+          ? new Response("private upstream rejection", { status: 401 })
+          : new Response('{"response":{"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":7}}}')),
+      }, context, start);
+      const delivery = logGeminiNativeDelivery(response, req, id, start, context);
+      expect(delivery.status).toBe(refreshSucceeds ? 200 : 503);
+      await delivery.text();
+      const row = getRequestLogEntries().find(entry => entry.requestId === id);
+      expect(sends).toBe(refreshSucceeds ? 2 : 1);
+      expect(row?.spend).toMatchObject({ sends, settled: sends, unresolved: 0 });
+      expect(row?.attempts?.map(attempt => [attempt.status, attempt.sendCount, attempt.recoveryKinds]))
+        .toEqual(refreshSucceeds ? [[401, 1, []], [200, 1, ["oauth-401"]]] : [[401, 1, []]]);
+      expect(row?.attempts?.[0]).toMatchObject({ failureCause: "credential-rejected", usageStatus: "unreported" });
+      if (refreshSucceeds) {
+        expect(row?.attempts?.[1]).toMatchObject({ usageStatus: "reported", totalTokens: 18,
+          accountLogLabel: row?.attempts?.[0]?.accountLogLabel });
+        expect(row?.totalTokens).toBe(18);
+      }
+      expect(JSON.stringify(row)).not.toContain("private upstream rejection");
+    } finally {
+      lease.release();
+    }
+  }
+});
+
 for (const [name, echoed] of [["previous", old.accessToken], ["refreshed", fresh.accessToken]] as const) {
   test(`401 recovery still rejects the ${name} access token in a successful reply`, async () => {
     let calls = 0;
@@ -207,6 +341,35 @@ test("invalid input, configured byte cap and disabled provider never acquire OAu
   expect((await run(request(), deps, false, { ...config, maxInboundBodyBytes: 2 })).status).toBe(413);
   expect((await run(request(), deps, false, { ...config, providers: { "google-antigravity": { ...config.providers["google-antigravity"], disabled: true } } })).status).toBe(503);
   expect(accessCalls).toBe(0);
+});
+test("a body with too many objects and arrays is refused while it arrives, without OAuth", async () => {
+  const baseline = getActiveTurnCount();
+  let accessCalls = 0, sent = 0, cancelled = false;
+  const deps = { access: async () => { accessCalls++; return old; }, refresh: async () => fresh, fetch: transport(() => { throw new Error("unexpected send"); }) };
+  const chunk = new TextEncoder().encode("[".repeat(65_536));
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) { sent += chunk.length; controller.enqueue(chunk); },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const response = await run(new Request("http://localhost/v1beta/models/gemini-test:generateContent", { method: "POST", body, duplex: "half" } as RequestInit), deps);
+  expect(response.status).toBe(413);
+  expect((await response.json() as { error: { message: string } }).error.message).toContain("objects and arrays");
+  expect(accessCalls).toBe(0);
+  expect(sent).toBeLessThan(MAX_JSON_BODY_CONTAINERS + 8 * chunk.length);
+  expect(cancelled).toBe(true);
+  expect(getActiveTurnCount()).toBe(baseline);
+});
+test("a large body waits for the shared budget before OAuth and frees its turn", async () => {
+  const baseline = getActiveTurnCount();
+  let accessCalls = 0;
+  const deps = { access: async () => { accessCalls++; return old; }, refresh: async () => fresh, fetch: transport(() => { throw new Error("unexpected send"); }) };
+  const req = request('{"contents":[],"list":[' + Array.from({ length: 30_000 }, () => "[]").join(",") + "]}");
+  bindRequestContainerOwner(req, { attach() { throw new Error("unexpected charge"); } });
+  const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS)!;
+  try { await expect(run(req, deps)).rejects.toBeInstanceOf(RequestContainerCapacityError); }
+  finally { others.release(); }
+  expect(accessCalls).toBe(0);
+  expect(getActiveTurnCount()).toBe(baseline);
 });
 test("stream cancellation releases upstream and active turn without a resend", async () => {
   const baseline = getActiveTurnCount();
@@ -320,34 +483,65 @@ test("native physical sends consume the workflow ceiling across requests and 401
   }
 });
 
-test("native requests fail closed before OAuth when applicable token spend limits are configured", async () => {
-  let accessCalls = 0, sends = 0;
-  const deps = { access: async () => { accessCalls++; return old; }, refresh: async () => fresh,
-    fetch: transport(() => { sends++; return new Response('{"response":{}}'); }) };
-  for (const scope of ["root", "identity", "pool"] as const) {
-    const req = request();
-    req.headers.set("x-codex-parent-thread-id", "gemini-token-limit-fixture");
-    const response = await run(req, deps, false, { ...config, spend: { [scope]: { maxTokens: 100 } } });
-    expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ error: { details: [{ reason: "gemini_native_spend_limits_unsupported" }] } });
+test.each([true, false])("native Gemini admits each OAuth replay against its own reservation (funded: %s)", async funded => {
+  const raw = '{"contents":[],"generationConfig":{"maxOutputTokens":16}}';
+  const reservation = estimateTokens(raw, "gemini-test") + 16;
+  const rootId = `native-replay-budget-${crypto.randomUUID()}`;
+  const cfg = { ...config, spend: { root: { maxTokens: reservation * (funded ? 2 : 1) } } };
+  configureSharedSpendLedger(spendPolicyFromConfig(cfg.spend));
+  const req = request(raw);
+  req.headers.set("x-codex-parent-thread-id", rootId);
+  const lease = tryAdmitTurn(undefined, req.signal)!;
+  const context = { model: "gemini-test", provider: old.provider };
+  const start = Date.now();
+  const id = nextRequestLogId(start);
+  let sends = 0;
+  try {
+    const response = await handleGeminiNative(req, cfg, "gemini-test", undefined, lease, {
+      access: async () => old, refresh: async () => fresh,
+      fetch: transport(() => ++sends === 1
+        ? new Response(null, { status: 401 })
+        : new Response('{"response":{"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":7}}}')),
+    }, context, start);
+    const delivery = logGeminiNativeDelivery(response, req, id, start, context);
+    expect(delivery.status).toBe(funded ? 200 : 429);
+    if (!funded) expect(delivery.headers.get("x-opencodex-local-refusal")).toBe("workflow_spend_exhausted");
+    await delivery.text();
+    expect(sends).toBe(funded ? 2 : 1);
+    const row = getRequestLogEntries().find(entry => entry.requestId === id);
+    expect(row?.attempts?.map(attempt => attempt.status)).toEqual(funded ? [401, 200] : [401]);
+    expect(sharedSpendLedger().snapshot("root", rootId)).toMatchObject({
+      reserved: 0, settled: funded ? 18 : 0, unresolved: reservation,
+    });
+  } finally {
+    lease.release();
   }
-  expect(accessCalls).toBe(0); expect(sends).toBe(0);
-  // Without a workflow root the root-only ceiling does not apply to this request.
-  expect((await run(request(), deps, false, { ...config, spend: { root: { maxTokens: 100 } } })).status).toBe(200);
-  expect(sends).toBe(1);
 });
 
-test("a token spend ceiling enabled during setup is rechecked before physical dispatch", async () => {
-  const baseline = getActiveTurnCount();
-  const liveConfig = { ...config };
+test("the live Token ceiling applies if it changes before the first physical send", async () => {
+  const req = request();
+  const lease = tryAdmitTurn(undefined, req.signal)!;
+  const context = { model: "gemini-test", provider: old.provider };
+  const start = Date.now();
+  const id = nextRequestLogId(start);
   let sends = 0;
-  const response = await run(request(), {
-    access: async () => { liveConfig.spend = { pool: { maxTokens: 100 } }; return old; },
-    refresh: async () => fresh,
-    fetch: transport(() => { sends++; return new Response('{"response":{}}'); }),
-  }, false, liveConfig);
-  expect(response.status).toBe(503); expect(sends).toBe(0);
-  expect(getActiveTurnCount()).toBe(baseline);
+  try {
+    const response = await handleGeminiNative(req, config, "gemini-test", undefined, lease, {
+      access: async () => {
+        configureSharedSpendLedger(spendPolicyFromConfig({ pool: { maxTokens: 1 } }));
+        return old;
+      },
+      refresh: async () => fresh,
+      fetch: transport(() => { sends++; return new Response('{"response":{}}'); }),
+    }, context, start);
+    const delivery = logGeminiNativeDelivery(response, req, id, start, context);
+    expect(delivery.status).toBe(429);
+    expect(delivery.headers.get("x-opencodex-local-refusal")).toBe("workflow_spend_exhausted");
+    await delivery.text();
+    expect(sends).toBe(0);
+  } finally {
+    lease.release();
+  }
 });
 
 test("native SSE errors redact upstream diagnostics and delivery logs record failure", async () => {

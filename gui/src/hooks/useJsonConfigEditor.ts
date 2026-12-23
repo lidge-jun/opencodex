@@ -1,6 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { deepEqualJson, threeWayMergeJson } from "../provider-workspace/provider-draft-merge";
 import { captureApiTarget, targetFetch } from "../api";
+import { vllmAdapterMismatch } from "../provider-payload";
+import { withoutProviderConfigDtoDerivedFields } from "../../../src/lib/provider-editor-dto-fields";
 
 export interface Config {
   port: number;
@@ -8,32 +10,18 @@ export interface Config {
   providers: Record<string, Record<string, unknown> & { adapter: string; baseUrl: string; hasApiKey?: boolean; hasHeaders?: boolean; xaiResponsesOptInState?: boolean | "mixed" }>;
 }
 
-const PROVIDER_EDITOR_DERIVED_FIELDS = [
-  "hasApiKey",
-  "hasHeaders",
-  "vertexCredentialKind",
-  "vertexCredentialVerified",
-  "xaiResponsesOptInState",
-  "initialModelSelection",
-] as const;
-
 type ProviderEditorConfig = {
   defaultProvider: string;
   providers: Record<string, Record<string, unknown>>;
 };
 
-const PROVIDER_EDITOR_DERIVED_FIELD_SET = new Set<string>(PROVIDER_EDITOR_DERIVED_FIELDS);
-
 function projectProviderEditorConfig(config: Config): ProviderEditorConfig {
   return {
     defaultProvider: config.defaultProvider,
-    providers: Object.fromEntries(Object.entries(config.providers).map(([name, provider]) => {
-      const projected: Record<string, unknown> = {};
-      for (const [field, value] of Object.entries(provider)) {
-        if (!PROVIDER_EDITOR_DERIVED_FIELD_SET.has(field)) projected[field] = structuredClone(value);
-      }
-      return [name, projected];
-    })),
+    // Display-only fields (credential presence, OAuth recognition, the canonical ChatGPT forward
+    // check, ...) come from one shared list: PUT /api/providers rejects any it cannot store.
+    providers: Object.fromEntries(Object.entries(config.providers).map(([name, provider]) =>
+      [name, structuredClone(withoutProviderConfigDtoDerivedFields(provider))])),
   };
 }
 
@@ -60,6 +48,7 @@ export function useJsonConfigEditor(deps: {
   apiBase: string;
   /** Stable logical dashboard target; apiBase can be the same relay URL for two servers. */
   targetKey?: string;
+  vllmCatalogAdapter?: string;
   config: Config | null;
   notify: (msg: string, ok?: boolean) => void;
   fetchConfig: () => Promise<void>;
@@ -73,6 +62,8 @@ export function useJsonConfigEditor(deps: {
   const targetKeyRef = useRef(targetKey);
   useLayoutEffect(() => { targetKeyRef.current = targetKey; }, [targetKey]);
   const [states, setStates] = useState<Map<string, JsonEditorTargetState>>(() => new Map());
+  const [pendingVllm, setPendingVllm] = useState<JsonEditorTargetState | null>(null);
+  const { vllmCatalogAdapter } = deps;
   const savedBaseline = useMemo(
     () => config ? JSON.stringify(projectProviderEditorConfig(config), null, 2) : "",
     [config],
@@ -97,7 +88,7 @@ export function useJsonConfigEditor(deps: {
     });
   }, [targetKey]);
 
-  const saveConfig = useCallback(async (): Promise<boolean> => {
+  const saveConfig = useCallback(async (confirmedDraft?: JsonEditorTargetState): Promise<boolean> => {
     const saveTargetKey = targetKey;
     const saveApiBase = apiBase;
     const saveCapture = captureApiTarget("shared", apiBase);
@@ -106,6 +97,7 @@ export function useJsonConfigEditor(deps: {
       return false;
     }
     const current = states.get(saveTargetKey) ?? EMPTY_EDITOR;
+    if (confirmedDraft && current !== confirmedDraft) return false;
     // Every entry point, including the leave dialog's Save, must honor the conflict gate.
     if (hasJsonConflict(current, savedBaseline) || current.conflicts.length > 0) {
       notify(t("pws.draftConflictResolveFirst"), false);
@@ -113,7 +105,6 @@ export function useJsonConfigEditor(deps: {
     }
     const draft = current.draft;
     const baselineText = current.baseline;
-    update(previous => ({ ...previous, saving: true }), saveTargetKey);
     let parsed: unknown;
     try {
       parsed = JSON.parse(draft);
@@ -130,6 +121,14 @@ export function useJsonConfigEditor(deps: {
         if (apiBaseRef.current === saveApiBase && targetKeyRef.current === saveTargetKey) notify(t("prov.saved"), true);
         return true;
       }
+      // The JSON editor saves every provider together. Don't prompt for an untouched adapter.
+      const adapter = (parsed as ProviderEditorConfig | null)?.providers?.vllm?.adapter;
+      if (!confirmedDraft && adapter !== (baseline as ProviderEditorConfig)?.providers?.vllm?.adapter &&
+          vllmAdapterMismatch("vllm", adapter, vllmCatalogAdapter)) {
+        setPendingVllm(current);
+        return false;
+      }
+      update(previous => ({ ...previous, saving: true }), saveTargetKey);
       const res = await targetFetch(saveCapture, `${saveApiBase}/api/providers`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -167,7 +166,7 @@ export function useJsonConfigEditor(deps: {
       update(previous => ({ ...previous, saving: false }), saveTargetKey);
       return false;
     }
-  }, [apiBase, fetchConfig, fetchProviderQuotas, notify, onSaved, savedBaseline, states, t, targetKey, update]);
+  }, [apiBase, fetchConfig, fetchProviderQuotas, notify, onSaved, savedBaseline, states, t, targetKey, update, vllmCatalogAdapter]);
 
   const openJsonEditor = useCallback(() => {
     const baseline = savedBaseline || state.draft;
@@ -249,7 +248,11 @@ export function useJsonConfigEditor(deps: {
     jsonBaseline: state.baseline,
     jsonSaving: state.saving,
     jsonLeaveOpen: state.leaveOpen,
-    saveConfig,
+    saveConfig: () => saveConfig(),
+    vllmConfirmation: pendingVllm === state ? {
+      onBack: () => setPendingVllm(null),
+      onConfirm: () => { setPendingVllm(null); void saveConfig(state); },
+    } : null,
     openJsonEditor,
     discardJsonEditor,
     requestCloseJsonEditor,

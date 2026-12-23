@@ -1,6 +1,9 @@
 import { CYBER_POLICY_FALLBACK_MESSAGE, classifyError } from "./errors";
 import { classifyUpstreamCondition, upstreamConditionMessage, type UpstreamConditionEvidence } from "./upstream-condition";
+import { REPLAY_REFUSAL_MESSAGE } from "./upstream-retry";
 import { isDeveloperRoleRejection } from "./developer-role-rejection";
+import { AGY_FORCED_TOOL_CHOICE_MESSAGE } from "../adapters/agy-acp/messages";
+import { COMMAND_CODE_DECISION_MODEL_MESSAGE } from "../providers/command-code-decision-models";
 
 const openaiTypes = ["invalid_request_error", "authentication_error", "permission_error", "not_found_error", "rate_limit_error", "server_error", "upstream_error", "insufficient_quota", "client_cancelled", "cyber_policy", "model_not_allowed_for_key", "api_error", "overloaded_error"] as const;
 const openaiCodes = [
@@ -9,8 +12,9 @@ const openaiCodes = [
   "rate_limit_exceeded", "insufficient_quota", "request_send_budget_exhausted", "origin_rejected", "upstream_server_error",
   "invalid_api_key", "permission_denied", "location_not_supported", "subscription_required", "server_is_overloaded", "invalid_request_error",
   "usage_limit_reached", "slow_down", "misalignment_policy_violation", "invalid_prompt", "bio_policy", "model_not_in_plan",
-  "upstream_reset_replay_refused", "upstream_no_response", "upstream_closed_before_response", "claude_subscription_cooldown",
+  "upstream_reset_replay_refused", "upstream_response_refused", "upstream_no_response", "upstream_closed_before_response", "claude_subscription_cooldown",
   "model_not_found", "model_not_allowed_for_key", "undeclared_tool_call", "required_tool_contract_unsatisfied",
+  "structured_output_not_conforming", "structured_output_schema_invalid",
   "translation_buffer_limit", "invalid_refusal", "unsupported_feature", "agent_assertion_unsupported", "upstream_error",
   "upstream_sse_truncated", "upstream_sse_error", "upstream_sse_unterminated", "upstream_sse_invalid", "upstream_stream_incomplete", "upstream_stream_error", "upstream_stall_timeout",
   "upstream_incomplete", "server_busy", "outbound_body_too_large", "codex_no_account", "memory_model_target_unavailable", "intercept_target_unavailable",
@@ -34,11 +38,13 @@ export const CLIENT_ERROR_CONTRACTS = {
   misalignment_policy_violation: "The provider refused this request under its policy.",
   bio_policy: "The provider refused this request under its policy.",
   model_not_in_plan: "The selected model is not included in your provider plan (MODEL_NOT_IN_PLAN). Choose a model the plan includes or change the plan; retrying this request will not succeed.",
-  replay_refused: "The provider connection closed after the request was sent. This proxy refused to replay the request automatically.",
+  replay_refused: REPLAY_REFUSAL_MESSAGE,
   translation_buffer_limit: "upstream translation buffer exceeded the safe limit",
   invalid_refusal: "upstream refusal representations are inconsistent",
   undeclared_tool_call: "Upstream emitted a client tool call outside this request's declared tool catalog.",
   required_tool_contract_unsatisfied: "The provider did not return the tool call required by this request.",
+  structured_output_not_conforming: "The provider's final output did not conform to the requested structured output format.",
+  structured_output_schema_invalid: "The requested structured output schema is invalid or unsupported by the provider.",
   transport_failed: "The proxy could not reach or read the provider.",
   stream_incomplete: "The provider stream ended before the request completed.",
 } as const;
@@ -82,7 +88,8 @@ const CODE_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["upstream_incomplete", CLIENT_ERROR_CONTRACTS.stream_incomplete],
   ["upstream_stream_incomplete", CLIENT_ERROR_CONTRACTS.stream_incomplete],
   ["upstream_reset_replay_refused", CLIENT_ERROR_CONTRACTS.replay_refused],
-  ...["cyber_policy", "invalid_prompt", "misalignment_policy_violation", "bio_policy", "model_not_in_plan", "translation_buffer_limit", "invalid_refusal", "undeclared_tool_call", "required_tool_contract_unsatisfied"].map(code => [code, CLIENT_ERROR_CONTRACTS[code as ClientErrorContract]] as const),
+  ["upstream_response_refused", CLIENT_ERROR_CONTRACTS.replay_refused],
+  ...["cyber_policy", "invalid_prompt", "misalignment_policy_violation", "bio_policy", "model_not_in_plan", "translation_buffer_limit", "invalid_refusal", "undeclared_tool_call", "required_tool_contract_unsatisfied", "structured_output_not_conforming", "structured_output_schema_invalid"].map(code => [code, CLIENT_ERROR_CONTRACTS[code as ClientErrorContract]] as const),
 ]);
 export function clientErrorCodeMessage(code: string | undefined): string | undefined {
   return CODE_MESSAGES.get(code ?? "");
@@ -160,12 +167,15 @@ export function comboFailureEvidence(response: Response): string | undefined { r
 
 /** Identity belongs to the locally constructed object, never to serialized fields. */
 const proxyErrors = new WeakSet<object>();
-export type ProxyErrorPresentation = "roster" | "pacing" | "input" | "outbound" | "inbound" | "send" | "cooldown" | "cooldown_pinned" | "hard_lock" | "recovery" | "usage" | "model_availability" | "oauth_login" | "discovery" | "muse_http" | "config" | "workflow" | "workflow_unbound" | "scope" | "body_stall" | "body_overflow" | "combo" | "copilot" | "pool_refresh";
+export type ProxyErrorPresentation = "roster" | "pacing" | "input" | "outbound" | "inbound" | "send" | "cooldown" | "cooldown_pinned" | "hard_lock" | "recovery" | "usage" | "model_availability" | "oauth_login" | "discovery" | "muse_http" | "config" | "workflow" | "workflow_unbound" | "scope" | "body_stall" | "body_overflow" | "combo" | "copilot" | "pool_refresh" | "upstream_failed";
 const proxyPresentations = new WeakMap<object, ProxyErrorPresentation>();
+const proxyErrorCodes = new WeakMap<object, string>();
 export function proxyErrorPresentation(value: object): ProxyErrorPresentation | undefined { return proxyPresentations.get(value); }
-export function markProxyError<T extends object>(value: T, presentation?: ProxyErrorPresentation): T {
+export function proxyErrorCode(value: object): string | undefined { return proxyErrorCodes.get(value); }
+export function markProxyError<T extends object>(value: T, presentation?: ProxyErrorPresentation, code?: string): T {
   proxyErrors.add(value);
   if (presentation !== undefined) proxyPresentations.set(value, presentation);
+  if (code !== undefined) proxyErrorCodes.set(value, code);
   return value;
 }
 export function carryProxyErrorPresentation<T extends object>(source: object, target: T): T {
@@ -175,8 +185,17 @@ export function carryProxyErrorPresentation<T extends object>(source: object, ta
   return target;
 }
 export function isProxyError(value: object): boolean { return proxyErrors.has(value); }
+const proxyQuotaExhaustions = new WeakSet<Response>();
+export function isProxyQuotaExhaustion(response: Response): boolean { return proxyQuotaExhaustions.has(response); }
+export function markProxyQuotaExhaustion(response: Response): Response {
+  proxyQuotaExhaustions.add(response);
+  return markProxyError(response);
+}
 export function carryProxyError<T extends object>(source: object, target: T): T {
-  return isProxyError(source) ? carryProxyErrorPresentation(source, markProxyError(target)) : target;
+  if (source instanceof Response && target instanceof Response
+    && source.status === target.status && isProxyQuotaExhaustion(source)) markProxyQuotaExhaustion(target);
+  const code = source instanceof Response && target instanceof Response && source.status !== target.status ? undefined : proxyErrorCode(source);
+  return isProxyError(source) ? carryProxyErrorPresentation(source, markProxyError(target, undefined, code)) : target;
 }
 /** The tool guard records only messages it constructs for this response's request context. */
 export interface ProxyErrorMessageFields { type?: string; code?: string | null; presentation?: ProxyErrorPresentation }
@@ -230,6 +249,8 @@ const PROXY_FIXED_MESSAGES: ReadonlyMap<string, string> = literalMap([
   "upstream stream stalled without meaningful progress",
   "routed provider emitted a client tool call outside the current request's explicit tool catalog",
   "upstream stream ended before a terminal frame (truncated response)",
+  COMMAND_CODE_DECISION_MODEL_MESSAGE,
+  AGY_FORCED_TOOL_CHOICE_MESSAGE,
 ] as const);
 export function fixedProxyErrorMessage(message: unknown): string | undefined {
   return typeof message === "string" ? PROXY_FIXED_MESSAGES.get(message) : undefined;

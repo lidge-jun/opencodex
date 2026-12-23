@@ -26,6 +26,7 @@ import {
   OPENCODE_PROVIDER_BLOCK_DEFAULT_CONFIG,
   OPENCODE_PROVIDER_ID,
   buildOpencodeProviderBlockFromCatalog,
+  isBareNativeRow,
   opencodeGlobalConfigPath,
   opencodeProviderBlocks,
   opencodeProxyBaseUrl,
@@ -41,7 +42,7 @@ import type {
 } from "../clients/config-export";
 import type { EffectiveModelExportMetadata } from "../clients/config-export/contracts";
 import { resolveExportReasoningAxes } from "../clients/config-export/reasoning-metadata";
-import { filterCatalogVisibleModels, visibleNativeSlugs } from "../codex/catalog";
+import { filterCatalogVisibleModels, isNativeOpenAiProviderEnabled, visibleNativeSlugs } from "../codex/catalog";
 import { commandInvocation } from "../lib/win-exec";
 import { configuredAdminToken, opencodeCatalogToken } from "../lib/admin-secrets";
 import { localManagementOrigin } from "../lib/local-destinations";
@@ -55,6 +56,7 @@ import { selfLaunchArgv } from "../lib/self-launch-argv";
 import { withoutSiblingMarker } from "../codex/sibling-start";
 import { parseJsonc } from "../lib/jsonc";
 import { withoutSupervisorMarkers } from "../lib/supervisor-markers";
+import { classifyOpencodeLaunch, probeOpencodeService, withStandalone, type OpencodeServiceState } from "./opencode-service";
 export { parseJsonc };
 
 /**
@@ -161,10 +163,16 @@ export function opencodeModelKey(provider: string, id: string): string {
 }
 
 /**
- * Native OpenAI slugs advertised to opencode. Omitted in Codex Direct mode because native
- * chat-completions require the caller's real ChatGPT OAuth bearer, not proxy admission.
+ * Native OpenAI slugs advertised to opencode.
+ *
+ * Omitted in Codex Direct mode because native chat-completions require the caller's real
+ * ChatGPT OAuth bearer, not proxy admission — the same reason the Pi, DSH and shared export
+ * rosters drop them. Also omitted when the canonical OpenAI provider is disabled, because then
+ * the router refuses every bare `gpt-*` selector with `NoEnabledOpenAiProviderError` no matter
+ * which account mode is configured.
  */
 export function opencodeLaunchNativeSlugs(config: OcxConfig): string[] {
+  if (!isNativeOpenAiProviderEnabled(config)) return [];
   if (providerCodexAccountMode("openai", config.providers?.openai) === "direct") return [];
   return [...visibleNativeSlugs(config)];
 }
@@ -369,7 +377,8 @@ export function opencodeCatalogFromProxyRows(
   rows: readonly OpencodeProxyModelRow[],
   config: OcxConfig,
 ): OpencodeCatalogModel[] {
-  const omitNative = providerCodexAccountMode("openai", config.providers?.openai) === "direct";
+  const omitAllNative = !isNativeOpenAiProviderEnabled(config);
+  const omitBareNative = providerCodexAccountMode("openai", config.providers?.openai) === "direct";
   const routedRows = rows.filter((row): row is OpencodeProxyModelRow & { provider: string; id: string } =>
     row.native !== true && typeof row.provider === "string" && typeof row.id === "string");
   const visibleRouted = new Set<OpencodeProxyModelRow>(filterCatalogVisibleModels(routedRows, config));
@@ -378,7 +387,7 @@ export function opencodeCatalogFromProxyRows(
   for (const row of rows) {
     const namespaced = row.namespaced?.trim();
     if (!namespaced || row.disabled === true) continue;
-    if (omitNative && row.native === true) continue;
+    if (row.native === true && (omitAllNative || (omitBareNative && isBareNativeRow({ native: true, namespaced }, config)))) continue;
     if (row.native !== true && typeof row.provider === "string" && typeof row.id === "string"
       && !visibleRouted.has(row)) continue;
     if (seen.has(namespaced)) continue;
@@ -652,7 +661,12 @@ export function opencodeNotFoundHint(
   return platform === "win32" && code === 9009 && !signal ? OPENCODE_INSTALL_HINT : null;
 }
 
-export async function cmdOpencode(args: string[]): Promise<number> {
+export interface OpencodeLaunchDeps {
+  /** Whether an opencode background service is running (#9045); stubbed in tests. */
+  serviceStatus?: (env: NodeJS.ProcessEnv) => Promise<OpencodeServiceState>;
+}
+
+export async function cmdOpencode(args: string[], deps: OpencodeLaunchDeps = {}): Promise<number> {
   const startupConfig = loadConfig();
   const live = await ensureProxyForOpencode(startupConfig);
   if (!live) {
@@ -679,21 +693,45 @@ export async function cmdOpencode(args: string[]): Promise<number> {
   const blocks = buildOpencodeProviderBlocksFromCatalog(live.port, catalog, live.hostname, config);
   const baseUrl = blocks.v1.options.baseURL;
   const modelCount = Object.keys(blocks.v1.models).length;
-  console.error(`✅ opencode wired to ${baseUrl} — ${modelCount} model(s) under provider \`${OPENCODE_PROVIDER_ID}\`.`);
-  console.error("   Your existing opencode config files are left untouched; only the runtime provider blocks are injected.");
-  const providerOverride = opencodeProviderOverridePath(process.cwd());
-  if (providerOverride) {
-    console.error(`ℹ ${providerOverride} also defines our provider key; the runtime layer from ocx opencode overrides it for this launch.`);
-  }
-
   const builtEnv = buildOpencodeEnv(blocks, apiKey, process.env);
   if ("error" in builtEnv) {
     console.error(`❌ ${builtEnv.error}`);
     return 1;
   }
   const env = builtEnv;
+
+  // An opencode v2 client attaches to a running background service, which never sees the runtime
+  // layer in this environment (#9045). Move launches that accept it to a private --standalone server.
+  let launchArgs = args;
+  let reachesService = true;
+  const mode = classifyOpencodeLaunch(args);
+  if (mode !== "standalone") {
+    const probeEnv = Object.fromEntries(Object.entries(env).filter(([name]) =>
+      name !== OPENCODE_CONFIG_CONTENT_ENV && name !== OPENCODE_API_KEY_ENV)) as NodeJS.ProcessEnv;
+    const service = await (deps.serviceStatus ?? probeOpencodeService)(probeEnv);
+    if (service.kind === "running") {
+      const where = service.url ? ` at ${service.url}` : "";
+      if (mode === "eligible") {
+        launchArgs = withStandalone(args);
+        console.error(`ℹ An opencode background service is running${where}; launching with --standalone so this instance loads the OpenCodex provider.`);
+      } else {
+        reachesService = false;
+        console.error(`⚠ An opencode background service is running${where}; it will not load the OpenCodex provider for this command. `
+          + "Run an interactive or `run` launch through ocx opencode, or write a static block with `ocx export --client opencode`.");
+      }
+    }
+  }
+  if (reachesService) {
+    console.error(`✅ opencode wired to ${baseUrl} — ${modelCount} model(s) under provider \`${OPENCODE_PROVIDER_ID}\`.`);
+    console.error("   Your existing opencode config files are left untouched; only the runtime provider blocks are injected.");
+    const providerOverride = opencodeProviderOverridePath(process.cwd());
+    if (providerOverride) {
+      console.error(`ℹ ${providerOverride} also defines our provider key; the runtime layer from ocx opencode overrides it for this launch.`);
+    }
+  }
+
   return await new Promise<number>(resolve => {
-    const inv = commandInvocation("opencode", args);
+    const inv = commandInvocation("opencode", launchArgs);
     const child = spawn(inv.file, inv.args, { stdio: "inherit", env: env as NodeJS.ProcessEnv, ...inv.options });
     child.on("error", (err: NodeJS.ErrnoException) => {
       if (err.code === "ENOENT") {

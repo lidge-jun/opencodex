@@ -1,5 +1,6 @@
 import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "./base";
 import { randomUUID } from "node:crypto";
+import { OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE } from "./ollama-late-attribution";
 import type {
   AdapterEvent,
   OcxAssistantMessage,
@@ -17,7 +18,7 @@ import {
   namespacedToolName,
   toolChoiceToolPredicate,
 } from "../types";
-import { configuredReasoningEfforts, isReasoningEffortOmitted, mapReasoningEffort, modelRecordValue, reasoningEffortMapFor } from "../reasoning-effort";
+import { configuredReasoningEfforts, isNewReasoningLevel, isReasoningEffortOmitted, mapReasoningEffort, modelRecordValue, reasoningEffortMapFor } from "../reasoning-effort";
 import {
   readBoundedResponseBytes,
 } from "../lib/bounded-body";
@@ -30,6 +31,8 @@ import {
   type TranslatorBudget,
 } from "../lib/translator-budget";
 import { redactSecretString, SENSITIVE_KEY_PATTERN } from "../lib/redact";
+import { stripBracketedModelSuffix } from "../lib/model-suffix";
+import { isProviderHeaderReference, resolveProviderHeaderValue } from "../providers/provider-header-resolve";
 import { parseDataUrl } from "./image";
 import { jsonStringPartsUtf8Bytes, jsonUtf8Bytes } from "../lib/json-byte-size";
 import {
@@ -112,10 +115,7 @@ const NATIVE_TOOL_ID_MAX_LENGTH = 256;
 const NATIVE_TOOL_NAME_MAX_BYTES = 1024;
 const NATIVE_MAX_PENDING_TOOL_CALLS = 128;
 const NATIVE_MAX_LATE_ATTRIBUTION_BYTES = 256 * 1024;
-/** Proxy-owned refusal text for an exhausted late-attribution budget. A compaction on the same
- *  Ollama route resends the same history, so the only reliable recovery is a new thread. */
-export const OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE =
-  "Late tool-output attribution for this conversation exceeded the 256 KiB per-request limit. Start a new thread to continue.";
+export { OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE };
 
 /** The late-attribution budget refusal, reporting the full limit rather than the bytes left. */
 export class OllamaLateAttributionBudgetError extends TranslatorBudgetExceededError {
@@ -233,11 +233,7 @@ function translationBudgetEvent(usage?: OcxUsage): Extract<AdapterEvent, { type:
 }
 
 function wireModelId(provider: OcxProviderConfig, modelId: string): string {
-  if (!provider.modelSuffixBracketStrip) return modelId;
-  const end = modelId.trimEnd();
-  if (!end.endsWith("]")) return modelId;
-  const start = end.lastIndexOf("[");
-  return start > 0 ? end.slice(0, start) : modelId;
+  return provider.modelSuffixBracketStrip ? stripBracketedModelSuffix(modelId) : modelId;
 }
 
 function assertObjectArguments(value: unknown, label: string): Record<string, unknown> {
@@ -563,7 +559,7 @@ function buildNativeTools(parsed: OcxParsedRequest): OllamaNativeTool[] | undefi
 function nativeThink(
   provider: OcxProviderConfig,
   parsed: OcxParsedRequest,
-): false | true | "low" | "medium" | "high" | "max" | undefined {
+): boolean | string | undefined {
   const requested = parsed.options.reasoning;
   // The Responses parser leaves reasoning undefined when the caller made no reasoning decision.
   // Ollama distinguishes an omitted think field from think:false; preserve that distinction.
@@ -592,7 +588,9 @@ function nativeThink(
     if (value === "xhigh" || value === "ultra") value = "max";
     if (value === "enabled" || value === "adaptive" || value === "true") return true;
     if (value === "disabled" || value === "false") return false;
-    if (NATIVE_THINK_VALUES.has(value)) return value as "low" | "medium" | "high" | "max";
+    if (NATIVE_THINK_VALUES.has(value)) return value;
+    // A new level the model lists goes out as written; Ollama takes level names here (#10031).
+    if (value === requested && isNewReasoningLevel(value)) return value;
     throw new Error(`ollama-native does not support reasoning level "${redactSecretString(value)}"`);
   }
   // mapReasoningEffort() returned undefined. For an ordinary Codex label against a declared
@@ -609,7 +607,7 @@ function nativeThink(
   if (value === "minimal") value = "low";
   if (value === "enabled" || value === "adaptive" || value === "true") return true;
   if (value === "disabled" || value === "false") return false;
-  if (NATIVE_THINK_VALUES.has(value)) return value as "low" | "medium" | "high" | "max";
+  if (NATIVE_THINK_VALUES.has(value)) return value;
   throw new Error(`ollama-native does not support reasoning level "${redactSecretString(value)}"`);
 }
 
@@ -902,9 +900,10 @@ function buildHeaders(
   // A copied provider row can carry credential headers even when apiKey is empty, and a
   // key-optional custom row would otherwise ship them to a plaintext remote. Detect them with
   // the shared credential-bearing name authority instead of a narrower local list.
-  const credentialHeaders = Object.keys(provider.headers ?? {}).filter(key =>
-    SENSITIVE_KEY_PATTERN.test(key.trim()),
-  );
+  // An environment reference carries a secret under any header name.
+  const credentialHeaders = Object.entries(provider.headers ?? {}).filter(([key, value]) =>
+    SENSITIVE_KEY_PATTERN.test(key.trim()) || isProviderHeaderReference(value),
+  ).map(([key]) => key);
   if (plaintextRemote && (hasApiKey || credentialHeaders.length > 0)) {
     throw new Error(
       "ollama-native refuses to send credentials over plaintext non-loopback HTTP"
@@ -922,10 +921,13 @@ function buildHeaders(
   // handling is case-insensitive and leaves exactly ONE effective credential spelling on the wire.
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (!local && hasCredential) headers.Authorization = `Bearer ${provider.apiKey!.trim()}`;
-  for (const [key, value] of Object.entries(provider.headers ?? {})) {
+  for (const [key, configured] of Object.entries(provider.headers ?? {})) {
     // Loopback/local targets get no credentials at all — not even ones the row already carried —
     // so a shared provider object cannot leak a shared credential to a local endpoint.
-    if (local && SENSITIVE_KEY_PATTERN.test(key.trim())) continue;
+    // An environment reference is a credential whatever its header name.
+    if (local && (SENSITIVE_KEY_PATTERN.test(key.trim()) || isProviderHeaderReference(configured))) continue;
+    const value = resolveProviderHeaderValue(configured);
+    if (value === undefined) continue;
     const lower = key.toLowerCase();
     for (const existing of Object.keys(headers)) {
       if (existing.toLowerCase() === lower && existing !== key) delete headers[existing];

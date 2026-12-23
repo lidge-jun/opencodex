@@ -32,6 +32,32 @@ export function hostDocumentHidden(): boolean {
   return typeof window !== "undefined" && window.__OPENCODEX_HOST_VISIBLE__ === false;
 }
 
+/** Mirror the combined hidden predicate onto `<html>` so CSS freezes animations while hidden (#9596). */
+export function syncHostVisibilityAttribute(): boolean {
+  const hidden = hostDocumentHidden();
+  if (typeof document !== "undefined") {
+    document.documentElement?.toggleAttribute("data-host-hidden", hidden);
+  }
+  return hidden;
+}
+
+/**
+ * Keep `html[data-host-hidden]` synchronized with both `document.visibilityState` and
+ * `opencodex:host-visibility` for the lifetime of the dashboard shell.
+ */
+export function installHostVisibilityAttribute(): () => void {
+  syncHostVisibilityAttribute();
+  const unsubscribe = onHostVisibilityChange(() => {
+    syncHostVisibilityAttribute();
+  });
+  return () => {
+    unsubscribe();
+    if (typeof document !== "undefined") {
+      document.documentElement?.removeAttribute("data-host-hidden");
+    }
+  };
+}
+
 /**
  * Call `callback` on every real host-visibility transition, and return the unsubscribe.
  *

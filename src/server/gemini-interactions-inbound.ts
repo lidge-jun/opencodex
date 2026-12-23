@@ -6,6 +6,7 @@
  * final request-log row, and errors use the Google {error:{code,message,status}} body with a fixed
  * message chosen by status. Streams use the Interactions SSE vocabulary.
  */
+import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import {
   InteractionsCodecError,
   chatCompletionAnswer,
@@ -31,7 +32,7 @@ import type { OcxConfig } from "../types";
 import { geminiError } from "./gemini-inbound";
 import { commitCancelled, drainedInnerErrorMessage, handleNativeChat, streamNativeFromChat, type NativeLogIds } from "./native-chat-bridge";
 import { createNativeFinalLog, type NativeFinalLog } from "./native-final-log";
-import { forgetInteraction, interactionEntryBytes, MAX_INTERACTION_BYTES, recallInteraction, rememberInteraction } from "./gemini-interactions-store";
+import { forgetInteraction, interactionEntryBytes, KEYLESS_INTERACTION_OWNER, MAX_INTERACTION_BYTES, recallInteraction, rememberInteraction } from "./gemini-interactions-store";
 import { resolveContextPrincipal, type DataPlaneAdmission } from "./auth-cors";
 import { preflightOllamaRoute } from "./ollama-route-policy";
 import { DecompressedBodyTooLargeError, readJsonRequestBody, resolveInboundBodyLimitBytes } from "./request-decompress";
@@ -56,7 +57,7 @@ export const INTERACTION_STORED_HEADER = "x-opencodex-interaction-stored";
  * a keyless loopback caller. Rotating a key mints a new principal, so its chains then answer 404.
  */
 export function interactionOwner(req: Request, config: OcxConfig, admission: DataPlaneAdmission | undefined): string | undefined {
-  return resolveContextPrincipal(req, config, admission) ?? (admission?.kind === "loopback" ? "loopback" : undefined);
+  return resolveContextPrincipal(req, config, admission) ?? (admission?.kind === "loopback" ? KEYLESS_INTERACTION_OWNER : undefined);
 }
 
 /** POST /v1beta/interactions. `req` is the admitted, session-promoted request. */
@@ -75,6 +76,7 @@ export async function handleGeminiInteraction(
     plan = interactionsToChat(originalBody);
   } catch (error) {
     if (req.signal.aborted) return failBeforeInner(ids, logCtx, 499, "request cancelled");
+    rethrowRequestContainerCapacity(error);
     if (error instanceof DecompressedBodyTooLargeError) return failBeforeInner(ids, logCtx, 413, "request body too large");
     if (isTranslatorBudgetExceededError(error)) return failBeforeInner(ids, logCtx, 502, "request translation buffer exceeded the safe limit");
     return failBeforeInner(ids, logCtx, 400, error instanceof InteractionsCodecError ? error.message : "invalid JSON body");
@@ -141,6 +143,7 @@ function remember(keep: Keep, meta: InteractionMeta, answer: InteractionAnswer, 
       owner: keep.owner,
       history: assistant ? [...keep.history, assistant] : keep.history,
       resource: { ...resource, steps: [...keep.inputSteps, ...(resource.steps as Record<string, unknown>[])] },
+      ...(keep.previous ? { previous: keep.previous } : {}),
     }, Date.now(), keep.maxBytes);
   } catch {
     // Storing is best effort; the settled answer still goes out.

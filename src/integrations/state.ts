@@ -9,12 +9,14 @@
  * Design of record: devlog/_fin/260802_client_toggle_api/021 §3.
  */
 import { createClineIO } from "./cline-io";
+import { createGithubCopilotAppIO } from "./github-copilot-app-io";
 import { parseClineDocument } from "./cline-document";
-import { ClientPathError, EXPORT_CLIENTS, opencodeProxyBaseUrl, droidDefaultsFromOwnedRows, type ExportModel, type ManagedContribution } from "../clients/config-export";
+import { ClientPathError, EXPORT_CLIENTS, opencodeProxyBaseUrl, droidDefaultsFromOwnedRows, type ExportContext, type ExportModel, type ManagedContribution } from "../clients/config-export";
 import { qoderLegacyCatalogCollision } from "../clients/config-export/qoder";
 import { resolveModelNames, type ExportModelNames } from "../clients/config-export/model-names";
 import { namedExportContext } from "../clients/config-export/alias-selectors";
 import type { ConfigFormat } from "../clients/config-export";
+import { shouldInjectApiAuthHeader } from "../codex/loopback-target";
 import type { OcxConfig } from "../types";
 import { PARSE_FAILED, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
 import { SNAPSHOT_RETENTION } from "./journal";
@@ -348,7 +350,7 @@ export function classifyIntegration(input: {
    * sibling edit harmless. Like `format`, it belongs to the target; omitted, the
    * client's config-file declaration answers.
    */
-  sourcePreservingYaml?: boolean;
+  sourcePreserving?: boolean;
 }): { state: IntegrationState; reason?: StateReason } {
   if (input.fileText !== null && !input.fileIsRegular) {
     return { state: "unsafe", reason: "not-regular-file" };
@@ -454,7 +456,8 @@ export function classifyIntegration(input: {
     && !isHermesAffinityUpgrade(input.parsed, input.record, input.contribution)) {
     return { state: "conflict", reason: "foreign-edit" };
   }
-  if (!(input.sourcePreservingYaml ?? INTEGRATION_CLIENTS[clientId].sourcePreservingYaml !== undefined)
+  if (!(input.sourcePreserving ?? (INTEGRATION_CLIENTS[clientId].sourcePreservingYaml !== undefined
+      || INTEGRATION_CLIENTS[clientId].sourcePreservingToml === true))
     && fingerprint(input.fileText ?? "") !== input.record.fileFingerprint
     && !droidNormalizedFileMatchesRecord(input.parsed, input.record)) {
     /*
@@ -519,7 +522,9 @@ export function exportContextOf(input: {
   port: number;
   droidReasoningDefaults?: Record<string, string>;
   document?: unknown;
-}): { baseUrl: string; models: readonly ExportModel[]; config: OcxConfig; droidReasoningDefaults?: Record<string, string>; document?: unknown } {
+}): { baseUrl: string; models: readonly ExportModel[]; config: OcxConfig; keylessInference?: boolean; droidReasoningDefaults?: Record<string, string>; document?: unknown } {
+  // No admission on this bind: the enabled keyless listener, or a plain loopback bind (#9293).
+  const keylessDestination = !shouldInjectApiAuthHeader(input.config);
   return {
     /*
      * Composed through the SAME helper `ocx export` uses. Interpolating the
@@ -533,6 +538,9 @@ export function exportContextOf(input: {
     baseUrl: opencodeProxyBaseUrl(input.port, input.config.hostname, input.config),
     models: input.models,
     config: input.config,
+    // `opencodeProxyBaseUrl` above dials the keyless listener whenever it is enabled, and
+    // otherwise this loopback bind, which checks no admission key either.
+    ...(keylessDestination ? { keylessInference: true } : {}),
     ...(input.droidReasoningDefaults === undefined ? {} : { droidReasoningDefaults: input.droidReasoningDefaults }),
     // Forwarded only when the caller parsed a target: a client that resolves
     // between two document roots (Command Code) needs the bytes on disk.
@@ -545,11 +553,14 @@ export function buildIntegrationContribution(
   effective: IntegrationTarget,
   parsed: unknown,
   record: OwnershipRecord | null,
+  io?: IntegrationIO,
 ): ManagedContribution {
   // The parsed target travels with the context: a client whose reader picks
   // between two document roots (Command Code) must see the bytes on disk, and
   // routing it through this one builder keeps classify, plan and write agreeing.
-  const context = exportContextOf({ ...input, document: parsed });
+  const context: ExportContext = exportContextOf({ ...input, document: parsed });
+  const activeModels = io?.readActiveModels?.();
+  if (activeModels && activeModels.length > 0) context.activeSessionModels = activeModels;
   const mode = resolveModelNames(input.clientId, input.modelNames,
     record?.configPath === effective.configPath ? record.modelNames : undefined);
   context.models = namedExportContext(input.clientId, { ...context, modelNames: mode }).models;
@@ -673,6 +684,10 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
   }
 
   const configPath = effective.configPath;
+  if (input.clientId === "github-copilot-app") {
+    io = createGithubCopilotAppIO(io, configPath);
+    installed = io.statKind(configPath) === "file";
+  }
   if (effective.pathError) return {
     clientId: input.clientId, state: "unsafe", installed, configPath,
     reason: "unresolvable-path",
@@ -710,7 +725,7 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
     : parseConfig(loaded.before, effective.format, EXPORT_CLIENTS[input.clientId].jsonc ? { jsonc: true } : undefined);
   let contribution: ManagedContribution;
   try {
-    contribution = buildIntegrationContribution(input, effective, parsed, record);
+    contribution = buildIntegrationContribution(input, effective, parsed, record, io);
   } catch (error) {
     // One catalog row can make this client's ownership unaddressable. Keep its
     // refusal visible without hiding every other client in a collection read.
@@ -734,7 +749,7 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
     configPath,
     clientId: input.clientId,
     format: effective.format,
-    sourcePreservingYaml: effective.sourcePreservingYaml !== null,
+    sourcePreserving: effective.sourcePreservingYaml !== null || effective.sourcePreservingToml,
   });
   if (input.clientId === "droid" && record && (state === "current" || state === "stale")) {
     try { assertDroidRecordedSettingsUnambiguous(spec.detectDir(input.env, input.home), parsed, record); }

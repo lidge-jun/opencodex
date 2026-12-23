@@ -82,6 +82,7 @@ Usage:
   ocx alias <sub>             Short names for providers and models (list, set, rm, defaults)
   ocx combo <sub>             Combo routing strategies and failover
   ocx agent <sub>             Subagents, injection, effort caps, and sidecars
+  ocx batch <sub>             Submit and retrieve asynchronous OpenAI Batch jobs
   ocx message <sub>           Codex queued messages, explicit SSH peers and foreground ownership
   ocx effort [sub]            Inspect and configure reasoning effort caps and defaults
   ocx fallback <sub>          Turn model or provider fallback off per scope; per-device local fallback
@@ -101,10 +102,11 @@ Usage:
   ocx grok <sub>              Grok Build model selection and apply
   ocx system <sub>            Runtime settings, startup, sync, OpenCodex updates, and Codex CLI inspection
   ocx config [sub]            Validated configuration show/get/set/import/export
-  ocx advisor <status|on|off|set|consent>  Advisor sidecar settings and context-sharing consent
+  ocx advisor <status|consult|mcp|on|off|set|consent>  Advisor sidecar settings, consultation and MCP host
   ocx companion <show|set|reset>  Menu-bar and widget companion usage settings
   ocx telemetry <sub>         Anonymous usage telemetry status, preview, enable, and disable
   ocx lab <sub>               Inspect Lab evidence and control local automation
+  ocx agy-task <sub>          Explicit Antigravity task delegation (status|enable|disable|config|run|mcp)
   ocx codex-provider <sub>    Confirm custom Codex provider routing: status|allow|revoke
   ocx chatgpt <sub>          Experimental app-server shim: launch|restore|status (macOS)
   ocx claude [args...]        Launch Claude Code wired to the proxy (model discovery on)
@@ -133,6 +135,56 @@ Examples:
 export function hasHelpFlag(values: string[]): boolean {
   return values.some(value => value === "--help" || value === "-h" || value === "help");
 }
+
+// Human-readable navigation only: keep the versioned capability payload and command grammar unchanged.
+const OPERATOR_HELP_GUIDANCE: Readonly<Record<string, readonly string[]>> = {
+  account: [
+    "Inspect first: ocx account pool openai --json",
+    "This reads live pool policy, not account availability. Read the roster and selection with ocx account list openai --json.",
+    "Operating guide: recipe 17, Inspect pool policy before changing account scope.",
+  ],
+  "account strategy": [
+    "Inspect first: ocx account pool openai --json",
+    "For Codex: quota prefers lower usage when choosing a replacement; fill-first keeps placing new work on the active account until its threshold, cooldown, or unavailability; round-robin spreads new work across eligible accounts.",
+    "Reset-first prefers the nearest future five-hour or weekly reset among eligible accounts with threshold headroom; reset-near-weighted gives accounts closer to reset more weight for new work.",
+    "Codex only: preserve-long-quota prefers confirmed short-only accounts, then weekly, then monthly, with unknown windows last. Each group favors the earliest reset of its longest window.",
+    "These choices are for new or unbound Codex work. Existing bindings follow affinity and recovery policy. Strategy support varies by provider.",
+  ],
+  "account pool": [
+    "Inspect first: ocx account pool openai --json",
+    "Omit policy flags to read the selected runtime without changing it. Check supported and effective values before choosing flags.",
+    "Compare placement strategies: ocx help account strategy",
+  ],
+  config: [
+    "Inspect first: ocx config show --source",
+    "This explains how the local settings were loaded; it is not a complete view of the running proxy. For live settings, start with the relevant feature's status command.",
+  ],
+  "config get": [
+    "Inspect first: ocx config show --source",
+    "Reads validated local settings, which may include defaults, not the running hub's feature status.",
+    "Setting meanings and defaults: https://opencodex.me/reference/configuration/",
+  ],
+  connect: [
+    "Inspect first: ocx connect status --json",
+    "Check the saved/local link and the reported readiness separately. Being connected does not make every management command target the remote server.",
+    "Operating guide: Remote hub, Discover locally, manage the intended machine.",
+  ],
+  models: [
+    "Inspect first: ocx models list --json",
+    "This is a local model view. For recorded discoveries use ocx models new-arrivals --json; live catalogue reads such as models selected may fetch upstream and reconcile discovery state.",
+    "Operating guide: recipe 11, Choose a model preset and inspect new arrivals.",
+  ],
+  "models new-policy": [
+    "Inspect first: ocx models new-policy --json",
+    "Add --provider <name> to inspect the provider policy before changing it. This read does not refresh discovery.",
+    "Without an allowlist, off disables new arrivals and on leaves them eligible. admit extends custom selections without widening preset-derived selections.",
+  ],
+  provider: [
+    "Inspect first: ocx provider snapshot --json",
+    "This reads the running proxy's non-secret provider configuration, not provider reachability. Use ocx provider show <name> for authored local settings.",
+    "Operating guide: recipe 6, Save locally or change the running provider configuration.",
+  ],
+};
 
 function printCapabilityDetails(capability: Capability, write: (text: string) => void, shown: readonly string[] = []): void {
   if (capability.flags.length) {
@@ -165,6 +217,8 @@ export function printSubcommandUsage(
   if (result.kind === "entry") {
     write(`Usage: ${result.entry.usage}\n\n${result.entry.summary}`);
     if (result.entry.details?.length) write(`\n${result.entry.details.join("\n")}`);
+    const guidance = OPERATOR_HELP_GUIDANCE[result.canonicalName];
+    if (guidance) write(`\n${guidance.join("\n")}`);
     if (result.capability) printCapabilityDetails(result.capability, write, result.entry.details);
     if (result.children.length) {
       write("\nDeclared commands (incomplete):");
@@ -180,6 +234,8 @@ export function printSubcommandUsage(
     const { capability } = result;
     const heading = capability.usage !== undefined ? `Usage: ${capability.usage}` : `Command: ocx ${result.path.join(" ")}`;
     write(`${heading}\n\n${capability.summary}`);
+    const guidance = OPERATOR_HELP_GUIDANCE[capability.command.join(" ")];
+    if (guidance) write(`\n${guidance.join("\n")}`);
     printCapabilityDetails(capability, write);
     if (result.children.length) {
       write("\nDeclared commands (incomplete):");

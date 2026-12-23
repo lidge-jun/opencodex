@@ -1,4 +1,5 @@
 import { handleOwnedResponses } from "../helpers/response-replay-owner";
+import { clearResponseStateMemoryForTests, expandPreviousResponseInput, flushResponseState, replayOverlapSkipsForTests } from "../../src/responses/state";
 import { getAccountQuotaHistory } from "../../src/codex/quota";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { sessionLaneIdFromRequest } from "../../src/server/request-log-conversation";
@@ -62,6 +63,22 @@ afterEach(async () => {
     dropSpendHome();
     globalThis.fetch = originalFetch;
   }
+});
+
+test.each([undefined, { sourceModel: "gw/original" }])("compact preserves the selector on a model denial (%j)", async (compactionRoutingOverride) => {
+  const log: RequestLogContext = { model: "", provider: "" };
+  const response = await handleResponsesCompact(
+    compactionRequest({ model: "gw/some-model", input: [] }),
+    { ...keyProviderConfig(), deniedModels: ["gw/some-model"] },
+    log,
+    undefined,
+    undefined,
+    { compactionRoutingOverride },
+  );
+  const model = compactionRoutingOverride?.sourceModel ?? "gw/some-model";
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({ error: { type: "model_denied", code: "model_denied", model } });
+  expect(log.requestedModel).toBe(model);
 });
 
 describe("supportsNativeResponsesCompactEndpoint (#422)", () => {
@@ -599,9 +616,12 @@ describe("routed compaction for key-mode openai-responses (#422)", () => {
       });
     }) as typeof fetch;
 
+    const config = keyProviderConfig({ adapter: "openai-chat" });
+    const marker = "extra chat summary instructions";
+    config.compactionAdditionalInstructions = marker;
     const res = await handleResponses(
       compactionRequest(baseCompactionBody({ text: { format: { type: "json_object" } } })),
-      keyProviderConfig({ adapter: "openai-chat" }),
+      config,
       { model: "", provider: "" },
     );
 
@@ -609,6 +629,7 @@ describe("routed compaction for key-mode openai-responses (#422)", () => {
     // The compaction turn is a prose summary; the caller's structured-output request must not
     // constrain it (core.ts routedCompaction deletes options.textFormat).
     expect(bodies[0]!.response_format).toBeUndefined();
+    expect(JSON.stringify(bodies[0]!.messages).split(marker)).toHaveLength(2);
     const json = await res.json() as { output?: Array<{ type?: string }> };
     expect((json.output ?? []).filter(item => item.type === "compaction").length).toBe(1);
   });
@@ -2425,33 +2446,66 @@ describe("established-history external task input (#3807)", () => {
     expectHistory(captured[0]!);
   });
 
-  test("stored-ID continuation replays the established tool pair and inter-task delivery in order", async () => {
+  test("Codex namespace-less external notification preserves established tool history", async () => {
     const captured = captureChat(acknowledged);
-    const config = keyProviderConfig({ adapter: "openai-chat" });
-    const first = await handleOwnedResponses(compactionRequest({ ...requestBody(), store: true }),
-      config, { model: "", provider: "" });
-    expect(first.status).toBe(200);
-    const saved = await first.json() as { id: string; status?: string };
-    expect(saved.status).toBe("completed");
-    expect(typeof saved.id).toBe("string");
-    expect(saved.id.length).toBeGreaterThan(0);
+    const body = requestBody();
+    body.input[4] = {
+      type: "function_call_output", id: "fco_01234567-89ab-7cde-8f01-23456789abcd",
+      name: "ci_notification", output: deliveryText,
+    };
+    const res = await handleResponses(compactionRequest(body),
+      keyProviderConfig({ adapter: "openai-chat" }), { model: "", provider: "" });
+    expect(res.status).toBe(200);
+    await res.text();
     expect(captured).toHaveLength(1);
     expectHistory(captured[0]!);
-
-    // Send only the new user turn: the handler must retrieve the previous raw history.
-    const res = await handleOwnedResponses(compactionRequest({
-      ...requestBody(), previous_response_id: saved.id,
-      input: [{ type: "message", role: "user", content: continuationText }],
-    }), config, { model: "", provider: "" });
-    expect(res.status).toBe(200);
-    const json = await res.json() as { status?: string };
-    expect(json.status).toBe("completed");
-    expect(captured).toHaveLength(2);
-    expectHistory(captured[1]!, [
-      { role: "assistant", content: acknowledged },
-      { role: "user", content: continuationText },
-    ]);
   });
+
+  for (const namespaceLess of [false, true]) {
+    test("stored-ID continuation replays the established pair and delivery (namespace omitted: " + namespaceLess + ")", async () => {
+      const captured = captureChat(acknowledged);
+      const config = keyProviderConfig({ adapter: "openai-chat" });
+      const body = { ...requestBody(), store: true };
+      if (namespaceLess) body.input[4] = {
+        type: "function_call_output", id: "fco_01234567-89ab-7cde-8f01-23456789abcd",
+        name: "ci_notification", output: deliveryText,
+      };
+      const first = await handleOwnedResponses(compactionRequest(body), config, { model: "", provider: "" });
+      expect(first.status).toBe(200);
+      const saved = await first.json() as { id: string; status?: string; output: unknown[] };
+      expect(saved.status).toBe("completed");
+      expect(typeof saved.id).toBe("string");
+      expect(saved.id.length).toBeGreaterThan(0);
+      expect(captured).toHaveLength(1);
+      expectHistory(captured[0]!);
+
+      // Restart the reader: retained history must use the original envelope, not a
+      // synthesized namespace or user message that changes the client replay fingerprint.
+      await flushResponseState();
+      clearResponseStateMemoryForTests();
+      const newInput = { type: "message", role: "user", content: continuationText };
+      const delta = { ...body, previous_response_id: saved.id, input: [newInput] };
+      const carried = [...body.input, ...saved.output, newInput];
+      expect((expandPreviousResponseInput(delta) as { input: unknown[] }).input).toEqual(carried);
+      const full = { ...delta, input: carried };
+      const skips = replayOverlapSkipsForTests();
+      expect(expandPreviousResponseInput(full)).toEqual(full);
+      expect(replayOverlapSkipsForTests()).toBe(skips + 1);
+
+      // Both a delta and the client carrying the full original history must send
+      // exactly one delivery and one real tool pair to the provider after reload.
+      for (const request of [delta, full]) {
+        const res = await handleOwnedResponses(compactionRequest(request), config, { model: "", provider: "" });
+        expect(res.status).toBe(200);
+        expect((await res.json() as { status?: string }).status).toBe("completed");
+        expectHistory(captured.at(-1)!, [
+          { role: "assistant", content: acknowledged },
+          { role: "user", content: continuationText },
+        ]);
+      }
+      expect(captured).toHaveLength(3);
+    });
+  }
 
   for (const version of ["v2 trigger", "v1 compact"] as const) {
     test(`${version} preserves established-history delivery and pairing before summarization`, async () => {

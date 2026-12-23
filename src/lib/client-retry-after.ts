@@ -20,8 +20,12 @@ function utcMs(day: string, monthName: string, year: number, hour: string, minut
   const month = MONTHS.get(monthName.toLowerCase());
   const [d, h, m, s] = [Number(day), Number(hour), Number(minute), Number(second)];
   if (month === undefined || d < 1 || h > 23 || m > 59 || s > 60) return undefined;
-  const at = Date.UTC(year, month, d, h, m, s);
-  return new Date(at).getUTCDate() === d ? at : undefined;
+  if (s === 60 && (h !== 23 || m !== 59)) return undefined;
+  // Validate the calendar before carrying a month-end leap second into the following day.
+  const at = Date.UTC(year, month, d, h, m, Math.min(s, 59));
+  if (new Date(at).getUTCDate() !== d) return undefined;
+  if (s === 60) return new Date(at + 1000).getUTCDate() === 1 ? at + 1000 : undefined;
+  return at;
 }
 
 /** Milliseconds since the epoch for an RFC 9110 HTTP-date, or undefined. */
@@ -30,9 +34,18 @@ function httpDateMs(value: string, now: number): number | undefined {
   if (match) return utcMs(match[1]!, match[2]!, Number(match[3]), match[4]!, match[5]!, match[6]!);
   match = RFC850_DATE.exec(value);
   if (match) {
-    // A two-digit year more than 50 years ahead is read as the previous century (RFC 9110 5.6.7).
+    // A two-digit year outside the RFC 9110 5.6.7 50-year window is read as the other century.
+    const current = new Date(now);
+    const month = MONTHS.get(match[2]!.toLowerCase());
+    if (month === undefined) return undefined;
     let year = 2000 + Number(match[3]);
-    if (year > new Date(now).getUTCFullYear() + 50) year -= 100;
+    const yearDelta = year - current.getUTCFullYear();
+    const candidateTimeOfYear = Date.UTC(2000, month, Number(match[1]), Number(match[4]), Number(match[5]), Number(match[6]));
+    const currentTimeOfYear = Date.UTC(
+      2000, current.getUTCMonth(), current.getUTCDate(),
+      current.getUTCHours(), current.getUTCMinutes(), current.getUTCSeconds(), current.getUTCMilliseconds(),
+    );
+    if (yearDelta > 50 || (yearDelta === 50 && candidateTimeOfYear > currentTimeOfYear)) year -= 100;
     return utcMs(match[1]!, match[2]!, year, match[4]!, match[5]!, match[6]!);
   }
   match = ASCTIME_DATE.exec(value);

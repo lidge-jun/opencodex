@@ -19,7 +19,7 @@ test("transport rejects remote URLs and unsupported platforms without opening a 
 });
 
 test("importing the unactivated subsystem allocates no listener, timer, child or socket", async () => {
-  const modules = ["types", "budget", "socket", "rpc", "discovery", "envelope", "input", "send", "mcp-queue-rpc", "mcp-queue-tools", "mcp-queue-server", "mcp-reply-tools", "mcp-reply-cursor", "mcp-reply-wait", "mcp-resume-tools", "resume-permissions"].map(name => repoPath("src", "messaging", `${name}.ts`));
+  const modules = ["types", "budget", "socket", "rpc", "discovery", "claude-discovery", "envelope", "input", "send", "mcp-queue-rpc", "mcp-queue-tools", "mcp-queue-server", "mcp-reply-tools", "mcp-reply-cursor", "mcp-reply-wait", "mcp-resume-tools", "resume-permissions"].map(name => repoPath("src", "messaging", `${name}.ts`));
   const script = `
     const forbidden = () => { throw new Error("unexpected messaging resource allocation"); };
     globalThis.setTimeout = forbidden;
@@ -33,16 +33,25 @@ test("importing the unactivated subsystem allocates no listener, timer, child or
   expect(errors).toBe(""); expect(output).toBe(""); expect(exitCode).toBe(0);
 });
 
-test("messaging activation is command-local, never on an ordinary proxy startup path", async () => {
+test("local messaging and restart probes stay off the ordinary proxy startup path", async () => {
   // Native parser inventory, not graph completeness: catches static/dynamic literal imports.
-  const allowed = new Set(["src/cli/message-args.ts", "src/cli/message-command.ts", "src/cli/message-remote-args.ts", "src/cli/message-remote-command.ts", "src/cli/message-mcp-command.ts"]);
+  const allowed = new Set(["src/cli/message-args.ts", "src/cli/message-command.ts", "src/cli/message-remote-args.ts", "src/cli/message-remote-command.ts", "src/cli/message-mcp-command.ts", "src/cli/message-claude-command.ts"]);
   const transpiler = new Bun.Transpiler({ loader: "ts" });
   for await (const scanned of new Bun.Glob("src/**/*.{ts,mts}").scan({ cwd: repoPath() })) {
     const path = scanned.replaceAll("\\", "/"); // Bun.Glob yields native separators on Windows.
     if (path.startsWith("src/messaging/") || /\.d\.(?:ts|mts)$/.test(path)) continue;
     const imports = transpiler.scanImports(readFileSync(repoPath(path), "utf8").replace(/^#![^\n]*\n/, ""));
     const incoming = imports.filter(entry => /(?:^|\/)messaging(?:\/|$)/.test(entry.path));
-    if (!allowed.has(path)) expect(incoming, path).toEqual([]);
+    if (path === "src/codex/app-server-macos-ssh.ts") {
+      for (const entry of incoming) {
+        expect(["../messaging/budget", "../messaging/rpc", "../messaging/socket"]).toContain(entry.path);
+        expect(entry.kind).toBe("dynamic-import");
+      }
+    } else if (!allowed.has(path)) expect(incoming, path).toEqual([]);
+    for (const entry of imports.filter(entry => entry.path.endsWith("/message-claude-command"))) {
+      expect(path).toBe("src/cli/message-command.ts");
+      expect(entry.kind).toBe("dynamic-import");
+    }
     for (const entry of imports.filter(entry => /(?:^|\/)message-(?:command|args|runtime)$/.test(entry.path))) {
       expect(["src/cli/dispatch.ts", "src/cli/message-command.ts", "src/cli/message-remote-command.ts", "src/cli/message-remote-args.ts"], path).toContain(path);
       if (path === "src/cli/dispatch.ts") {

@@ -47,6 +47,8 @@ Host devbox
 
 连接会重启这台电脑上的 OpenCodex。已在运行的 Codex 请求会先完成，重启期间新的请求可能在最多一分钟内失败。随后控制台会自动重新加载并显示子机链接。Codex 继续使用这台电脑上的 `http://127.0.0.1:<port>/v1`，无需设置令牌或环境变量：本地 OpenCodex 会把每个请求转发给主机，由主机用它自己的提供商和账户提供服务。
 
+如果通过 CLI 重启失败且无法恢复原有监听器，OpenCodex 会报告恢复失败。请在子机运行 `ocx start`，并检查 `~/.opencodex/restart-handoff.log`。从控制台断开连接时，如果锁被占用，OpenCodex 会重试最多 30 秒。如果锁仍未释放，独立进程不会启动。请运行 `ocx status` 检查状态，再重启 OpenCodex。
+
 如果 **Child** 提示先配对这台电脑，请在这台电脑上打开配置的 HTTP 回环 IP 地址控制台，例如 `http://127.0.0.1:<configured-port>`。只有在缺少配对且控制台与 API 使用同一个回环源时，才会显示本地配对表单。复制表单中的 `ocx gui pair --origin "http://127.0.0.1:<configured-port>"` 命令，在这台电脑的终端中运行，再将一次性代码粘贴到表单中。必须使用表单显示的确切源；提供商 API 密钥或管理员令牌不是配对代码。缺少配对与配置端口不匹配是不同的原因。
 
 选择 **Child** 角色还要求 OpenCodex 以独立运行模式在其配置的端口上运行，因为子机会在正好这个端口上重启。如果控制台提示 OpenCodex 未在其配置的端口上运行，请先在该端口上重启它。
@@ -55,6 +57,7 @@ Host devbox
 
 - **Connected** 表示 SSH 隧道已就绪，子机可以使用主机链接。
 - **Reconnecting** 表示正在重试隧道。重试期间请求可能暂时返回带有 `Retry-After` 的 `503`。在从自己的仪表板连接的 Child 上，请求会先最多等待 15 秒让隧道恢复。
+  请求转发到 Home 之前断开连接时可以重试。转发开始后，Home 可能已经执行了请求。如果尚未发送响应头，默认返回 HTTP 429；如果已经开始响应，数据流可能中断。请先检查原请求的结果，再决定是否重新发送。
 - **Failed** 表示链接需要处理。请检查 SSH 身份验证、已确认的主机密钥、转发或超时原因。建立 SSH 隧道的一方会在睡眠、故障或重启后自动重试（Home 添加的 Child 由 Home 重试，从自己的仪表板连接的 Child 由 Child 重试）：超时或转发错误后先在一分钟后重试，之后每次重试失败等待时间翻倍，最长五分钟一次；身份验证错误后每五分钟一次。主机密钥变更时不会重试。要立即重连，请在 Home 的仪表板中选择 **Retry**，或在 Home 上运行 `ocx link reconnect --link-id <id>`。这只会重启该链接的隧道，不会重启 OpenCodex。
 
 链接失败时不会静默切换到本地提供商。
@@ -69,7 +72,7 @@ Host devbox
 ocx disconnect
 ```
 
-要断开由子机发起的链接，请在子机上运行 `ocx disconnect`。该命令会断开客户端隧道，并通过 SSH 在 Home 上撤销链接。如果 Home 撤销失败，命令会输出：`Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+要断开由子机发起的链接，请在子机上运行 `ocx disconnect`。该命令会断开客户端隧道，并通过 SSH 在 Home 上撤销链接。如果 Home 撤销失败，命令会输出：`Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` 该撤销依赖子机上的 `client-link.json`：如果该文件缺失或指向其他链接，则不会执行撤销，也不会输出相关提示，因此请在重新连接之前在 Home 上运行 `ocx link revoke --link-id <linkId>`。
 
 ## 安全
 
@@ -140,7 +143,7 @@ ocx link restart-codex --link-id <id> [--scope app-server|codex] --yes [--no-wai
 | `updates` | `auto-when-idle` | `off`, `notify`, `auto-when-idle` |
 | `idleAfterMs` | `600000` (10 分钟) | 1 到 60 分钟 |
 
-`updates` 默认会自动让空闲的子机保持与 Home 相同的版本。本版本中自动更新尚未生效；该设置现在就会保存，因此用 `ocx link policy --updates notify` 或 `--updates off` 做出的退出选择，在自动更新到来时依然有效。`idleAfterMs` 表示子机在没有被中继的模型请求的情况下持续多久才算空闲；它也决定 `ocx link status` 中的 `activity.idle`。
+`updates` 默认会自动让空闲的子机保持与 Home 相同的版本。Windows 子机从不自动更新：已保存的 `auto-when-idle` 在那里视为手动，`ocx link status --json` 中对应的条目会显示 `update.mode: "manual"`。在 Home 不知道平台时不会显示该字段，例如由子机发起的链接。本版本中自动更新尚未生效；该设置现在就会保存，因此用 `ocx link policy --updates notify` 或 `--updates off` 做出的退出选择，在自动更新到来时依然有效。`idleAfterMs` 表示子机在没有被中继的模型请求的情况下持续多久才算空闲；它也决定 `ocx link status` 中的 `activity.idle`。
 
 ```text
 ocx link policy                                    # 读取策略

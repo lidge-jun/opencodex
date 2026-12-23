@@ -12,7 +12,7 @@ export const standaloneTargets = [
   "bun-linux-arm64",
 ] as const;
 
-export function isStandaloneTarget(value: string): boolean {
+export function isStandaloneTarget(value: string): value is typeof standaloneTargets[number] {
   return (standaloneTargets as readonly string[]).includes(value);
 }
 

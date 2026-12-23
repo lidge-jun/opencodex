@@ -19,7 +19,8 @@ import { handleAgentSettingsRoutes } from "../../src/server/management/agent-set
 import type { ManagementContext } from "../../src/server/management/context";
 import { readFileSync } from "node:fs";
 import { MANAGEMENT_JSON_BODY_MAX_BYTES, managementBodyTooLargeResponse } from "../../src/server/management/body";
-import { saveConfig } from "../../src/config";
+import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
+import { runModelRenameStartupMigration } from "../../src/providers/model-rename-startup";
 import { startServer } from "../../src/server";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
 import { remoteConfig } from "../helpers/management-auth-fixture";
@@ -385,8 +386,57 @@ describe("per-model settings API", () => {
 
   test("an explicit empty ladder is stored as the no-reasoning override", async () => {
     const h = harness();
+    const mixed = await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["minimal", "none"] });
+    expect((await mixed.json() as { reasoningEfforts: string[] }).reasoningEfforts).toEqual(["none", "minimal"]);
     await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: [] });
     expect(h.config.providers[PROVIDER]!.modelReasoningEfforts).toEqual({ [MODEL]: [] });
+  });
+
+  test("an explicit ladder write records ownership even when unchanged, and restore removes it", async () => {
+    const h = harness();
+    h.config.providers[PROVIDER]!.modelReasoningEfforts = { [MODEL]: ["low", "medium", "high"] };
+    const saved = await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["low", "medium", "high"] });
+    expect(saved.status).toBe(200);
+    expect(h.config.providers[PROVIDER]).toHaveProperty("userReasoningEffortModels", [MODEL]);
+    const cleared = await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: null });
+    expect(cleared.status).toBe(200);
+    expect(h.config.providers[PROVIDER]).not.toHaveProperty("userReasoningEffortModels");
+  });
+
+  test("a ladder write at the limit of recorded choices is refused and changes nothing", async () => {
+    const h = harness();
+    const marks = Array.from({ length: 2000 }, (_, index) => `chosen-${index}`);
+    h.config.providers[PROVIDER]!.userReasoningEffortModels = marks;
+    const before = JSON.stringify(h.config);
+    const refused = await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["low", "high"] });
+    expect(refused.status).toBe(400);
+    expect((await refused.json() as { error: string }).error).toContain("2000");
+    expect(JSON.stringify(h.config)).toBe(before);
+    // Repeated ids count once.
+    h.config.providers[PROVIDER]!.userReasoningEffortModels = Array.from({ length: 2000 }, () => "chosen-0");
+    expect((await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["low", "high"] })).status).toBe(200);
+    expect(h.config.providers[PROVIDER]!.userReasoningEffortModels).toEqual(["chosen-0", MODEL]);
+    h.config.providers[PROVIDER]!.userReasoningEffortModels = [...marks.slice(1), MODEL];
+    expect((await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["low", "high"] })).status).toBe(200);
+  });
+
+  test("a dashboard choice equal to an old shipped list survives two starts", async () => {
+    const model = "deepseek-v4-pro";
+    const old = ["high", "xhigh", "max"];
+    const config = { port: 10100, defaultProvider: "deepseek", providers: { deepseek: {
+      adapter: "openai-chat", baseUrl: "https://api.deepseek.com", apiKey: "fixture", models: [model],
+      modelReasoningEfforts: { [model]: old },
+      modelReasoningEffortMap: { [model]: { low: "high", medium: "high", high: "high", xhigh: "max", max: "max" } },
+    } } } as OcxConfig;
+    const h = harness(config, undefined, saveConfig);
+    expect((await h.call({ provider: "deepseek", modelId: model, reasoningEfforts: old })).status).toBe(200);
+    expect(loadConfig().providers.deepseek!.userReasoningEffortModels).toEqual([model]);
+    runModelRenameStartupMigration(loadConfig());
+    expect(loadConfig().providers.deepseek!.modelReasoningEfforts![model]).toEqual(old);
+    const first = readFileSync(getConfigPath(), "utf8");
+    runModelRenameStartupMigration(loadConfig());
+    expect(readFileSync(getConfigPath(), "utf8")).toBe(first);
+    expect(loadConfig().providers.deepseek!.modelReasoningEfforts![model]).toEqual(old);
   });
 
   test("ingress validation rejects what the catalog could not represent", async () => {
@@ -400,7 +450,7 @@ describe("per-model settings API", () => {
       ...["__proto__", "constructor", "prototype", " leading", "control\u0000char", "x".repeat(1025)]
         .map(id => [{ provider: PROVIDER, modelId: id, contextWindow: 200000 }, "modelId"] as [unknown, string]),
       [{ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["low"], defaultReasoningEffort: "max" }, "not in the declared reasoningEfforts ladder"],
-      [{ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["turbo"] }, "unsupported reasoning effort"],
+      [{ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["Turbo Mode"] }, "unsupported reasoning effort"],
       [{ provider: PROVIDER }, "provider and modelId are required"],
       [{ provider: "nope", modelId: MODEL }, "unknown model settings provider"],
       [{ provider: "openai", modelId: "gpt-5.6-luna" }, "only available for routed providers"],
@@ -468,6 +518,41 @@ describe("per-model settings API", () => {
 
     expect(row.reasoningEfforts).toEqual([]);
     expect(row.reasoningOverridden).toBe(true);
+  });
+
+  test("registry-enriched input modalities are labeled reported, not manual, until saved", async () => {
+    const h = harness();
+    // google-antigravity matches a registry seed that populates modelCapabilities/modelInputModalities during enrichment.
+    const config: OcxConfig = {
+      port: h.config.port,
+      providers: {
+        "google-antigravity": {
+          adapter: "google",
+          baseUrl: "https://daily-cloudcode-pa.googleapis.com",
+          authMode: "oauth",
+          googleMode: "cloud-code-assist",
+          models: ["gemini-3.8-flash"],
+        },
+      },
+    };
+    const roster: CatalogModel[] = [{
+      id: "gemini-3.8-flash",
+      provider: "google-antigravity",
+      inputModalities: ["text", "image"],
+      contextWindow: 1_048_576,
+    }];
+    const before = (await listManagementModelRows(config, { models: roster, entitlementWaitMs: 0 }))
+      .find(row => row.provider === "google-antigravity" && row.id === "gemini-3.8-flash")!;
+    expect(before.inputModalitiesDeclared).toContain("image");
+    expect(before.capabilitySources?.inputModalities).toBe("reported");
+
+    config.providers["google-antigravity"]!.modelCapabilities = {
+      "gemini-3.8-flash": { inputModalities: ["text"] },
+    };
+    const after = (await listManagementModelRows(config, { models: roster, entitlementWaitMs: 0 }))
+      .find(row => row.provider === "google-antigravity" && row.id === "gemini-3.8-flash")!;
+    expect(after.inputModalitiesDeclared).toEqual(["text"]);
+    expect(after.capabilitySources?.inputModalities).toBe("manual");
   });
 
   /*

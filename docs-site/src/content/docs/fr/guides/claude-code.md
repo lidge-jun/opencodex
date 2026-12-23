@@ -62,7 +62,7 @@ ocx claude
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | Seuil de compactage du contexte automatique (par défaut `829800`) ; injecté uniquement lorsque le contexte automatique est activé |
 | `ANTHROPIC_MODEL` | `claudeCode.model` (facultatif) |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claudeCode.tierModels.haiku ?? claudeCode.smallFastModel` (facultatif ; ancien `ANTHROPIC_SMALL_FAST_MODEL` également) |
-| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. Lors d’un lancement local par abonnement, avec `nativePassthrough` activé et le mode de comptabilisation du contexte à 1M (par défaut), chaque emplacement non configuré éligible au marquage automatique reçoit son modèle natif : `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]`. Fable utilise `claude-fable-5-2[1m]` avec Claude Code 2.1.290 ou ultérieur, et `claude-fable-5-1[1m]` si la version est antérieure ou inconnue. Régler `claudeCode.contextAccounting` sur `200k` désactive le marquage automatique `[1m]` et laisse vides les emplacements non configurés. Le bloc d’environnement manuel du tableau de bord exporte Fable uniquement si son emplacement est configuré. Sinon, le modèle Fable est choisi par Claude Code dans le terminal où le bloc est collé. |
+| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. Lors d’un lancement local par abonnement, avec `nativePassthrough` activé et le mode de comptabilisation du contexte à 1M (par défaut), chaque emplacement non configuré éligible au marquage automatique reçoit son modèle natif : `claude-opus-5-6[1m]` / `claude-sonnet-5-6[1m]` avec Claude Code 2.1.354 ou ultérieur, et `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]` si la version est antérieure ou inconnue. Fable utilise `claude-fable-5-2[1m]` avec Claude Code 2.1.290 ou ultérieur, et `claude-fable-5-1[1m]` si la version est antérieure ou inconnue. Régler `claudeCode.contextAccounting` sur `200k` désactive le marquage automatique `[1m]` et laisse vides les emplacements non configurés. Le bloc d’environnement manuel du tableau de bord exporte Fable uniquement si son emplacement est configuré. Sinon, le modèle Fable est choisi par Claude Code dans le terminal où le bloc est collé. |
 | `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE,HAIKU}_MODEL_NAME` | Libellé `/model` d'un emplacement de niveau qu'OpenCodex règle sur un alias routé (par exemple `ocx-claude-native--gpt-6.1-sol` → `gpt-6.1-sol (native)`). La même paire est écrite dans l'environnement système launchd et dans le hook shell. L'identifiant du modèle reste l'alias. Un emplacement ou un libellé que vous définissez vous-même n'est pas modifié |
 | `CLAUDE_CODE_ALWAYS_ENABLE_EFFORT` | `1` lorsque `alwaysEnableEffort` est activé (conditionnel) |
 | `ENABLE_TOOL_SEARCH` | `claudeCode.toolSearch` lorsqu'il est défini (conditionnel ; non injecté par défaut, la valeur par défaut de Claude Code s’applique) |
@@ -76,6 +76,19 @@ remplacer silencieusement un abonnement claude.ai valide par la facturation API.
 ignore les identifiants Anthropic introduits uniquement par un fichier dotenv du projet. Une valeur réellement exportée
 dans votre shell reste toujours prioritaire, quel que soit le mode d'authentification. Pour utiliser volontairement une clé API,
 exportez-la (`export ANTHROPIC_API_KEY=...`) au lieu de la laisser dans un fichier de projet.
+
+Il en va de même pour toute autre variable introduite par un dotenv de projet, comme un `PORT`
+ou une URL de base de données destinés aux outils du projet lui-même. Claude Code lancé
+directement ne charge jamais de dotenv de projet : `ocx claude` tient donc ces valeurs à
+l'écart de la session routée comme de la session native, tandis qu'OpenCodex peut toujours
+les lire pour sa propre interpolation de configuration. Exportez la variable dans votre shell
+si la session de l'agent doit la voir. Pour des réglages Claude Code propres à un projet, utilisez le bloc
+`env` du fichier `.claude/settings.json` du projet, que Claude Code applique lui-même.
+Ce filtrage repose sur la liste des noms de variables que le lanceur `ocx` publié transmet à
+l'environnement d'exécution Bun. Un lancement direct via `bun src/cli/index.ts`, ou un
+environnement trop volumineux pour être listé (sous Windows, proche de la limite de 32 767
+caractères du bloc d'environnement), laisse en place les valeurs du dotenv de projet, et les
+noms `OCX_*` ne sont jamais filtrés.
 
 ### Lancement natif de repli quand le routage Claude est désactivé
 
@@ -297,6 +310,10 @@ seules les clés injectées par opencodex sont supprimées). Le proxy écrit ég
 présent dans le `PATH`. Au démarrage et avec `ocx ensure`, le hook appartenant à OpenCodex est supprimé
 si aucun exécutable du CLI Claude Code n’est trouvé dans le `PATH` ou si l’intégration de l’environnement
 système est inactive. Claude Desktop utilise son propre profil et ne déclenche pas l’installation du hook shell.
+
+Tant que les emplacements Opus et Sonnet ne sont pas définis, les valeurs partagées suivent la version de Claude Code trouvée par le proxy. Si le `claude` d'un nouveau shell est antérieur à 2.1.354, `claude-env.sh` fait passer ce shell à `claude-opus-5-5[1m]` et `claude-sonnet-5-5[1m]`. Il lit la version dans les fichiers installés sans lancer Claude Code, avec le `PATH` en vigueur au chargement du fichier. S'il ne peut pas déterminer la version, les valeurs partagées restent en place. Les applications qui reçoivent leur environnement uniquement de `launchctl` utilisent toujours les valeurs partagées. Si l'une d'elles exécute un Claude Code plus ancien, définissez les deux emplacements dans OpenCodex. Une valeur que vous avez exportée dans votre shell, ou définie avec `launchctl` avant qu'opencodex n'injecte cette clé, reste prioritaire : modifiez-la ou supprimez-la d'abord.
+
+Chaque emplacement est traité séparément. `claude-env.sh` ne le modifie que s'il n'est pas défini dans OpenCodex et contient exactement la valeur automatique. Une valeur que vous exportez vous-même est conservée, sauf si elle est identique à la valeur automatique.
 
 Désactivez cette intégration avec `claudeCode.systemEnv: false` dans la configuration ou avec le commutateur de l'interface.
 La fonctionnalité est réservée à macOS ; sur les autres plateformes, utilisez `ocx claude`.
@@ -674,8 +691,8 @@ Le proxy traduit chaque requête Anthropic Messages API au format Codex Response
 
 | Entrée Messages | Sortie Responses |
 | --- | --- |
-| Niveau supérieur `system` | `instructions` (blocs de texte joints par `\n\n`) |
-| `messages[].role: "system"` | Également plié en `instructions` |
+| Niveau supérieur `system` | `instructions` (blocs de texte joints par `\n\n`). Pour GPT-6.2 Sol/Astra et GPT-6.3 Astra via la connexion Codex, envoyé comme premier message `developer` afin d'être mis en cache |
+| `messages[].role: "system"` | Traduits en messages `developer` à leur position d'origine |
 | Texte/image utilisateur | `input_text` / `input_image` (base64 → données URL) |
 | Texte assistant | `output_text` |
 | Assistant `tool_use` | `function_call` (`input` → JSON-stringifié `arguments`) |

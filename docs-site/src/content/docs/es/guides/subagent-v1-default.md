@@ -31,10 +31,12 @@ La creación del subagente se rechaza para evitar que reciba una tarea vacía si
 {
   "error": {
     "code": "unreadable_encrypted_agent_task",
-    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery or select a native ChatGPT model."
+    "message": "Routed V2 worker task is encrypted for the native ChatGPT backend and cannot be read by the selected provider. Use plaintext V2 agent-message delivery, select a native ChatGPT model, or run 'ocx v2 model-mode <model> v1' for the parent model that spawned this task, then start a new thread (if the old surface persists, run 'ocx sync' and restart the Codex App)."
   }
 }
 ```
+
+Para recuperarte, fija en V1 el modelo padre que creó la tarea con `ocx v2 model-mode <model> v1` y abre un hilo nuevo, porque un hilo existente conserva sus mensajes de agente cifrados. Si una Codex App que lleva tiempo abierta sigue usando la interfaz anterior, ejecuta `ocx sync` y reinicia la aplicación. Esto cambia el destino local. Para un runtime en vivo independiente, ejecuta `ocx v2 model-mode <model> v1 --live` y confirma con `ocx v2 status --live --json`. En el modo base, la fijación se rechaza mientras la anulación global `multi_agent_v2` de Codex esté activa, así que ejecuta antes `ocx v2 off` (`ocx v2 off --live` para un runtime en vivo). Con un `ocx v2 mode` explícito, la propia fijación desactiva esa anulación, y los modelos no fijados conservan la interfaz que selecciona su modo.
 
 La respuesta es HTTP 400 y nunca devuelve el texto cifrado. El rechazo es deliberado: reenviar una carga ilegible entregaría al subagente instrucciones vacías y podría producir una respuesta incorrecta presentada con seguridad.
 
@@ -106,6 +108,8 @@ Además de `v2-plaintext`, hay cuatro opciones:
 2. **Delegar dentro del mismo proveedor.** Un agente enrutado que crea otro subagente enrutado utiliza texto sin cifrar en v2 y funciona normalmente.
 3. **Confiar en un relay directo de Responses con clave API.** Un proveedor marcado explícitamente con `allowEncryptedV2AgentTasks: true` recibe la carga opaca en lugar de HTTP 400. Utilícelo únicamente con un destino que sepa que puede procesarla.
 4. **Activar `agentTaskRecovery`.** Es experimental y está desactivado de forma predeterminada. Recupera los elementos cifrados ilegibles `NEW_TASK`, `MESSAGE`, `FOLLOWUP_TASK` y `FINAL_ANSWER` mediante el backend de ChatGPT, con consumo de cuota, latencia y dependencia de un comportamiento no documentado. La recuperación de Combo sigue limitada a los turnos de subagentes creados; los fragmentos de tokens divididos no son compatibles.
+
+No tiene que ser todo o nada. `ocx v2 model-mode <model> <v1|v2|v2-plaintext>` da a un modelo su propia interfaz mientras los demás siguen el modo. Puede mantenerse en v1 y pasar a v2 un único agente principal enrutado, o usar v2 y devolver a v1 un agente principal cuyas tareas llegan cifradas a sus subagentes. Eso incluye un modelo GPT servido por un relay de Responses de terceros: sus tareas se cifran como las de un agente principal de ChatGPT y el compilador de texto sin cifrar no llega a esa ruta.
 
 Consulte [Interfaz de subagentes](/es/guides/sub-agent-surface/) para conocer su funcionamiento y [Configuración de agentes](/es/reference/configuration/agents/) para los ajustes.
 

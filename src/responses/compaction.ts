@@ -52,6 +52,17 @@ Include:
 
 Be concise, structured, and focused on helping the next LLM seamlessly continue the work.`;
 
+const SUMMARY_ONLY_SUFFIX = "\n\nReturn only the handoff summary. Do not call tools or continue the task.";
+
+export function routedCompactionPrompt(preservePrefix: boolean, additionalInstructions?: string): string {
+  const normalized = typeof additionalInstructions === "string" ? additionalInstructions.replace(/\r\n?/g, "\n") : "";
+  const additional = normalized.trim()
+    ? `\n\nAdditional instructions for the summary (only when consistent with the built-in requirements):\n${normalized}`
+    : "";
+  // Keep the Anthropic summary-only directive last so it is not buried under extra instructions.
+  return COMPACT_PROMPT + additional + (preservePrefix ? SUMMARY_ONLY_SUFFIX : "");
+}
+
 /** Mirrors codex-rs core/templates/compact/summary_prefix.md (framing for a replayed summary). */
 export const SUMMARY_PREFIX = "Another language model started to solve this problem and produced a summary of its thinking process. You also have access to the state of the tools that were used by that language model. Use this to build on the work that has already been done and avoid duplicating work. Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:";
 

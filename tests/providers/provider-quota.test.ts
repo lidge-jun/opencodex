@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
+import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { tmpdir } from "node:os";
@@ -87,6 +88,7 @@ beforeEach(() => {
   opencodexHome = mkdtempSync(join(tmpdir(), "ocx-quota-"));
   codexHome = mkdtempSync(join(tmpdir(), "codex-quota-"));
   process.env.OPENCODEX_HOME = opencodexHome;
+  bindStoredCodexPoolRoutingForTests();
   process.env.CODEX_HOME = codexHome;
   mkdirSync(codexHome, { recursive: true });
   writeFileSync(join(codexHome, "auth.json"), JSON.stringify({
@@ -1789,10 +1791,38 @@ describe("fetchProviderQuotaReports", () => {
 
     expect(result.reports).toHaveLength(1);
     expect(result.reports[0]?.source).toBe("venice:billing-balance");
-    expect(result.reports[0]?.quota.customWindows?.[0]?.label).toContain("DIEM balance (250)");
+    expect(result.reports[0]?.quota.customWindows?.[0]?.label).toContain("DIEM balance (250.00)");
     expect(result.reports[0]?.quota.customWindows?.[0]?.percent).toBe(30);
     expect(seen[0]?.url).toBe("https://api.venice.ai/api/v1/billing/balance");
     expect(seen[0]?.authorization).toBe("Bearer venice-secret");
+  });
+
+  test("Venice quota supports custom aliases and rate_limits USD/DIEM balances", async () => {
+    const seen: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      seen.push(url);
+      if (url.endsWith("/billing/balance")) {
+        return new Response(JSON.stringify({ error: "admin key required" }), { status: 403 });
+      }
+      return new Response(JSON.stringify({
+        data: { balances: { USD: 25, DIEM: 90.5 } },
+      }), { status: 200 });
+    }) as typeof fetch;
+
+    const result = await fetchProviderQuotaReports(keyQuotaConfig("venice-custom", "https://api.venice.ai/api/v1"), true);
+
+    expect(result.reports).toHaveLength(1);
+    expect(result.reports[0]?.provider).toBe("venice-custom");
+    expect(result.reports[0]?.source).toBe("venice:rate-limits");
+    expect(result.reports[0]?.quota.customWindows).toEqual([
+      { label: "DIEM balance (90.50)", percent: 0 },
+      { label: "USD balance ($25.00)", percent: 0 },
+    ]);
+    expect(seen).toEqual([
+      "https://api.venice.ai/api/v1/billing/balance",
+      "https://api.venice.ai/api/v1/api_keys/rate_limits",
+    ]);
   });
 
   test("Synthetic quota maps rolling 5-hour and weekly token lanes", async () => {
@@ -2188,7 +2218,7 @@ describe("fetchProviderQuotaReports", () => {
 
     const result = await fetchProviderQuotaReports(config, true);
     const openai = result.reports.find(row => row.provider === "openai");
-    expect(openai?.quota.weeklyPercent).toBe(66);
+    expect(openai?.quota.weeklyPercent).toBeCloseTo(71, 8);
     expect(openai?.aggregation).toMatchObject({
       includedAccounts: 2,
       excludedAccounts: 0,
@@ -2398,7 +2428,7 @@ describe("fetchProviderQuotaReports", () => {
       }), { status: 200, headers: { "content-type": "application/json" } });
     }) as typeof fetch;
 
-    expect((await fetchProviderQuotaReports(config, true)).reports[0]?.quota.weeklyPercent).toBe(66);
+    expect((await fetchProviderQuotaReports(config, true)).reports[0]?.quota.weeklyPercent).toBeCloseTo(71, 8);
     config.pausedCodexAccountIds = ["added"];
     const paused = (await fetchProviderQuotaReports(config)).reports[0];
     expect(paused?.quota.weeklyPercent).toBe(11);

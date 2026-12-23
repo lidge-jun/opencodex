@@ -302,8 +302,8 @@ test("combo aliases decode against the independently generated Home registry, ev
     const target=readRouteIntentReceipt().outcomes.find(row=>row.client==='claude-desktop').target;
     const child=JSON.parse(readFileSync(target,'utf8')).inferenceModels;
     const homeRegistry=generateDesktop3pModels([],[{provider:'combo',id:'fixture-bare'},{provider:'combo',id:'fixture-slash'}]);
-    let unsafeSent=0;let refused=false;try{await fetchLinkHomeManagement(connection,'fixture','/api/models',{}, {fetchImpl:async()=>{unsafeSent++;return Response.json([]);}});}catch{refused=true;}
-    const badUrl=new URL('http://127.0.0.1:22001/v1/link-management/api/models');
+    let unsafeSent=0;let refused=false;try{await fetchLinkHomeManagement(connection,'fixture','/api/model-presets',{}, {fetchImpl:async()=>{unsafeSent++;return Response.json([]);}});}catch{refused=true;}
+    const badUrl=new URL('http://127.0.0.1:22001/v1/link-management/api/model-presets');
     const denied=await handleLinkManagementRequest(new Request(badUrl),badUrl,factsConfig,{},undefined,'fixture-key');
     const factsUrl=new URL('http://127.0.0.1:22001/v1/link-management/route-catalog');
     const facts=await (await handleLinkManagementRequest(new Request(factsUrl),factsUrl,factsConfig,{},undefined,'fixture-key')).json();
@@ -369,11 +369,19 @@ test("older Home enrollment stores explicit initial choices and applies them aft
 test("a local-only opt-out never invents an applied Home receipt for an unsupported Home", () => {
   const result = scenario(`
     routeSupported=false;setLocalRouteIntentOff('pi',true);
+    const { spyOn } = await import('bun:test');
+    const state = await import('./src/integrations/route-intent-state');
+    const receipts = [];
+    const write = state.writeRouteIntentReceipt;
+    spyOn(state, 'writeRouteIntentReceipt').mockImplementation((receipt, ...args) => {
+      write(receipt, ...args);
+      receipts.push(receipt.catalogPending === true);
+    });
     await syncConnectedClient({},deps);
-    console.log(JSON.stringify({local:readRouteIntentReceipt().catalogPending,home:existsSync(homeRouteIntentPath()),
+    console.log(JSON.stringify({receipts,local:readRouteIntentReceipt().catalogPending,home:existsSync(homeRouteIntentPath()),
       file:JSON.parse(readFileSync(path,'utf8'))}));
   `);
-  expect(result).toEqual({ local: true, home: false, file: {} });
+  expect(result).toEqual({ receipts: [false, false, true], local: true, home: false, file: {} });
 });
 
 test("disconnect resumes after token removal without rerunning completed generic cleanup", () => {

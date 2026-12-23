@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { EXPORT_CLIENT_IDS } from "../../src/clients/client-ids";
+import { GATEWAY_CLIENT_IDS } from "../../src/integrations/gateway-clients";
 import { INTEGRATION_CLIENTS } from "../../src/integrations/registry";
 import {
   MatrixError,
@@ -11,7 +12,7 @@ import {
   renderAll,
   type MatrixInputs,
 } from "../../scripts/generate-client-support-matrix";
-import { EXPORT_CLIENT_METADATA, NATIVE_CLIENT_METADATA } from "../../scripts/client-support-matrix/metadata";
+import { EXPORT_CLIENT_METADATA, GATEWAY_CLIENT_METADATA, NATIVE_CLIENT_METADATA } from "../../scripts/client-support-matrix/metadata";
 import { LOCALES } from "../../scripts/client-support-matrix/locales";
 import { repoPath } from "../helpers/repo-root";
 
@@ -64,12 +65,39 @@ describe("client support matrix", () => {
     }
   });
 
-  test("rows cover the export roster, the managed integrations and the native union", () => {
+  test("rows cover the export roster, managed integrations, the native union and gateway connectors", () => {
     const rows = collectRows();
     const nativeIds = parseNativeRoster(readFileSync(repoPath(NATIVE_ROSTER_FILE), "utf8"));
-    expect(rows.map(row => row.id).sort()).toEqual([...EXPORT_CLIENT_IDS, ...nativeIds].sort());
+    expect(rows.map(row => row.id).sort()).toEqual([...EXPORT_CLIENT_IDS, ...nativeIds, ...GATEWAY_CLIENT_IDS].sort());
     expect(rows.filter(row => row.managed).map(row => row.id).sort()).toEqual(Object.keys(INTEGRATION_CLIENTS).sort());
     expect(rows.filter(row => row.native).map(row => row.id).sort()).toEqual([...nativeIds].sort());
+    expect(rows.filter(row => row.gateway).map(row => row.id).sort()).toEqual([...GATEWAY_CLIENT_IDS].sort());
+    expect(rows.filter(row => row.gateway && (row.managed || row.native || row.configExport))).toEqual([]);
+  });
+
+  test("gateway rows render in their own section with setup commands, not as runtime-verified", () => {
+    for (const [path, page] of Object.entries(renderAll())) {
+      const tableRows = page.split("\n").filter(line => /^\| (Antigravity \(desktop\)|agy \(CLI\)) /.test(line));
+      expect(tableRows, path).toHaveLength(2);
+      expect(tableRows[0], path).toContain("| — | \`ocx connect antigravity\` |");
+      expect(tableRows[1], path).toContain("| — | \`ocx connect agy\` |");
+      const locale = Object.values(LOCALES).find(candidate => page.includes(`## ${candidate.gatewayHeading}\n`));
+      expect(locale, path).toBeDefined();
+      const heading = page.indexOf(`## ${locale!.gatewayHeading}\n`);
+      expect(page.indexOf(tableRows[0]!)).toBeGreaterThan(heading);
+    }
+  });
+
+  test("gateway roster and curated protocol changes do not silently ship stale docs", () => {
+    expect(problemsWith({ gatewayIds: [...GATEWAY_CLIENT_IDS, "newgateway"] }))
+      .toContain("newgateway: gateway client without metadata; add it to GATEWAY_CLIENT_METADATA");
+    expect(problemsWith({ gatewayIds: ["agy"] }))
+      .toContain("antigravity: gateway metadata for a client that is no longer in GATEWAY_CLIENT_IDS; remove it");
+    expect(problemsWith({ gatewayIds: [...GATEWAY_CLIENT_IDS, "grok"] }))
+      .toContain("grok: gateway client id also appears in another client row");
+    const anchor = GATEWAY_CLIENT_METADATA.agy!.anchors[0]!;
+    const changed = problemsWith({ readRepoFile: withFile(anchor.file, text => text.replace(anchor.text, "replacement")) });
+    expect(changed.some(problem => problem.startsWith("agy: reviewed code"))).toBe(true);
   });
 
   test("a new export client without metadata fails with its id", () => {

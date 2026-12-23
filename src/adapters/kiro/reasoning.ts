@@ -3,7 +3,7 @@ import type { OcxParsedRequest } from "../../types";
 
 export type KiroReasoningMode = "native" | "emulated";
 
-// Kiro takes a verified native effort field for these models, and each model family names it
+// Kiro takes a native effort field for these models, and each model family names it
 // differently: the GPT-5.6 family's `reasoning.effort` versus the Claude-specific
 // `output_config.effort`. Models absent from this table fall back to emulated thinking
 // instructions.
@@ -33,6 +33,11 @@ export const KIRO_NATIVE_EFFORT_FIELDS: Record<string, "reasoning" | "output_con
   // 261118 preemptive: GPT-6.2 Sol and Astra (mirror GPT-6.1 Sol; see kiro-models.ts).
   "gpt-6.2-sol": "reasoning",
   "gpt-6.2-astra": "reasoning",
+  // 261212 preemptive: GPT-6.3 Astra (mirrors GPT-6.1 Sol; see kiro-models.ts).
+  "gpt-6.3-astra": "reasoning",
+  // 261222 preemptive: 5.6 fields mirror the corresponding 5.5 rows; not live-probed.
+  "claude-opus-5.6": "output_config",
+  "claude-sonnet-5.6": "output_config",
   // Claude models whose output_config.effort was accepted by a live probe on 2026-11-07, at every
   // ladder rung except xhigh on the 4.6 pair. Haiku 4.5, Opus 4.5 and Sonnet 4.5 reject the field
   // (HTTP 400). The probe covered these nine ids individually; no other Claude id was measured, so
@@ -69,6 +74,8 @@ const KIRO_EMULATED_EXTRA_EFFORT_MODELS = new Set([
   "claude-opus-4.8",
   "claude-opus-4.7",
   "claude-opus-4.6",
+  // 261222 preemptive: retain the Sonnet 5.5 emulation path for minimal.
+  "claude-sonnet-5.6",
   "claude-sonnet-5.5",
   "claude-sonnet-5",
   "claude-sonnet-4.6",

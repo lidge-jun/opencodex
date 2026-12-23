@@ -1,3 +1,4 @@
+import { runOutsideTurnReplay } from "../lib/turn-replay-gate";
 import { resolveAnthropicHelperSnapshot, fetchAnthropicHelper, anthropicHelperMessagesUrl } from "../sidecar/anthropic-binding";
 import { isAnthropicInstanceId } from "../providers/anthropic-instance-id";
 import type { OAuthAccessSnapshot } from "../oauth";
@@ -6,6 +7,7 @@ import { publicOAuthAuthenticationErrorMessage } from "../oauth";
 import { getAnthropicSidecarAccessToken } from "../oauth/anthropic-routing";
 import { ANTHROPIC_OAUTH_BETA, CLAUDE_CODE_SYSTEM_INSTRUCTION } from "../oauth/anthropic";
 import { CLAUDE_CLI_USER_AGENT } from "../providers/claude-cli-identity";
+import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 import { sidecarThinkingOff } from "../adapters/anthropic-model-contract";
 import { CLAUDE_CODE_HEADERS, claudeCodeSessionId } from "../adapters/client-fingerprint";
 import { signalWithTimeout, cancelBodyOnAbort } from "../lib/abort";
@@ -246,7 +248,7 @@ export async function parseAnthropicSidecarSSE(res: Response): Promise<SidecarOu
  * headers, stable session id) so the request is first-party-shaped. Never throws — returns `{error}`
  * so the caller injects a graceful tool result.
  */
-export async function runAnthropicWebSearch(
+async function runAnthropicWebSearchInHelperScope(
   query: string,
   providerName: string,
   provider: OcxProviderConfig,
@@ -280,7 +282,13 @@ export async function runAnthropicWebSearch(
     "X-Claude-Code-Session-Id": claudeCodeSessionId(token),
     "x-client-request-id": crypto.randomUUID(),
   };
-  if (provider.headers) Object.assign(headers, provider.headers);
+  const providerHeaders = resolveProviderHeaders(provider.headers);
+  for (const name of Object.keys(providerHeaders)) {
+    for (const existing of Object.keys(headers)) {
+      if (existing.toLowerCase() === name.toLowerCase() && existing !== name) delete headers[existing];
+    }
+  }
+  Object.assign(headers, providerHeaders);
 
   const instruction = settings.describeImages ? BASE_INSTRUCTION + IMAGE_INSTRUCTION : BASE_INSTRUCTION;
   const body = {
@@ -360,4 +368,9 @@ export async function runAnthropicWebSearch(
     sidecarExit();
     linkedSignal.cleanup();
   }
+}
+
+/** A search sidecar is a separate request: its refusals never seal the caller's turn (src/lib/turn-replay-gate.ts). */
+export function runAnthropicWebSearch(...args: Parameters<typeof runAnthropicWebSearchInHelperScope>): ReturnType<typeof runAnthropicWebSearchInHelperScope> {
+  return runOutsideTurnReplay(() => runAnthropicWebSearchInHelperScope(...args));
 }

@@ -28,11 +28,15 @@ const USAGE = `Usage:
       [--effort <low|medium|high|xhigh|max|ultra|->] [--effort-mode <fallback|force|->]
       (force overrides valid client effort and can increase cost/latency) [--alias <name|->]
       [--native-alias [on|off]] [--allow-metered-targets <on|off>] [--display-name <label|->]
+      [--quota-only-fallback <on|off>] [--preserve-fallback-model <on|off>]
+      (quota-only mode requires consent for any paid target, including the first target)
       [--description <text|->]
       [--image-input <auto|disabled>] [--reasoning-effort-mode <strict|adaptive>]
+      [--context-window-policy <min|max|->]
       [--jev-effort-mode <decide|client>]
       [--decision-provider <provider|-> | --decision-model <route|->] [--decision-timeout <ms|->]
       [--decision-quota-signals <on|off|->] [--decision-quota-tiers <JSON|->]
+      [--decision-trust-model-profiles <on|off|->]
       [--session-pin <duration|->] (e.g. 20m; keeps a session on JEV's target while active)
       [--session-pin-effort <pinned|per-turn>] (per-turn decides the pinned target's effort each turn)
       (jev only; the provider must be a configured jev-decision row)
@@ -44,14 +48,15 @@ const USAGE = `Usage:
       (one synthetic decision probe through the decision method; may spend a decision call)
   ocx combo discover [--query <text>] [--json]`;
 
-type ComboRow = Record<string, unknown> & { id?: string; model?: string; strategy?: string };
+type ComboRow = Record<string, unknown> & { id?: string; model?: string; strategy?: string; revision?: string };
 const STRATEGIES = ["failover", "round-robin", "random", "least-used", "reset-window", "jev"] as const;
 const isComboStrategy = (value: string): value is typeof STRATEGIES[number] => (STRATEGIES as readonly string[]).includes(value);
 // Combo writes print fixed messages instead of server text. When --targets kept a stored JEV
 // strategy the user did not name, a refusal of the targets or a JEV setting says so (#7579).
 const KEPT_JEV_REJECTED = "combo_targets_rejected_by_kept_jev";
-const KEPT_JEV_FIELDS = new Set(["targets", "decisionProvider", "decisionModel", "decisionTimeoutMs", "decisionQuotaSignals", "decisionQuotaTiers", "sessionPin"]);
+const KEPT_JEV_FIELDS = new Set(["targets", "decisionProvider", "decisionModel", "decisionTimeoutMs", "decisionQuotaSignals", "decisionQuotaTiers", "decisionTrustModelProfiles", "sessionPin"]);
 const SET_ERRORS = {
+  combo_revision_conflict: "The combo changed or the destination ID is already in use. Review the current combos with ocx combo list --json before retrying.",
   [KEPT_JEV_REJECTED]: "The selected target rejected the new targets or the kept jev settings. Without --strategy, --targets keeps the stored jev strategy with its decision method, quota policy and session pin, and the save checks the new targets together with them. Inspect the combo with ocx combo show <id> --json, then fix the targets or those settings, or pass --strategy to change the strategy.",
 };
 
@@ -107,7 +112,8 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   const additional = await prepareComboInput(args, deps);
   const targetsRaw = takeOption(args, "--targets");
   const parsedTargets = targetsRaw === undefined ? undefined : parseTargets(targetsRaw);
-  const renameFrom = takeOption(args, "--rename-from");
+  const renameFrom = takeOption(args, "--rename-from")?.trim();
+  if (renameFrom === "") throw new CliUsageError("--rename-from requires a nonblank combo ID", USAGE);
   const replacingTargets = parsedTargets !== undefined || additional.targets !== undefined;
   const strategyRaw = takeOption(args, "--strategy");
   if (strategyRaw !== undefined && !isComboStrategy(strategyRaw)) throw new CliUsageError("--strategy must be failover, round-robin, random, least-used, reset-window, or jev", USAGE);
@@ -144,6 +150,8 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   const quotaSignals = takeOption(args, "--decision-quota-signals");
   const quotaTiers = takeOption(args, "--decision-quota-tiers");
   if (quotaSignals !== undefined && !["on", "off", "-"].includes(quotaSignals)) throw new CliUsageError("--decision-quota-signals must be on, off or -", USAGE);
+  const trustModelProfiles = takeOption(args, "--decision-trust-model-profiles");
+  if (trustModelProfiles !== undefined && !["on", "off", "-"].includes(trustModelProfiles)) throw new CliUsageError("--decision-trust-model-profiles must be on, off or -", USAGE);
   let parsedQuotaTiers: ReturnType<typeof normalizeJevQuotaTiers> | null;
   try { parsedQuotaTiers = quotaTiers === undefined || quotaTiers === "-" ? null : normalizeJevQuotaTiers(JSON.parse(quotaTiers)); } catch { throw new CliUsageError("invalid --decision-quota-tiers JSON", USAGE); }
   if (quotaTiers !== undefined && quotaTiers !== "-" && !parsedQuotaTiers) throw new CliUsageError("quota tiers must be finite 0..100 and strictly ascending", USAGE);
@@ -174,11 +182,15 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   // Flags that belong to one strategy. An explicit --strategy is checked before any request; an
   // omitted one is the stored strategy, so it is checked once the row has been read.
   const requireStrategyFlags = (strategy: string): void => {
+    if (strategy !== "failover" && (additional.quotaOnlyFallback === true || additional.preserveFallbackModel === true)) {
+      throw new CliUsageError("Enabling quota-only fallback or model preservation requires the failover strategy", USAGE);
+    }
     if (stickyLimit !== undefined && strategy !== "round-robin") throw new CliUsageError("--sticky applies only to round-robin", USAGE);
     if (strategy === "jev") return;
     if (decisionModel !== undefined && decisionModel !== "-") throw new CliUsageError("--decision-model applies only to the jev strategy", USAGE);
     if (decisionProvider !== undefined && decisionProvider !== "-") throw new CliUsageError("--decision-provider applies only to the jev strategy", USAGE);
     if (quotaSignals !== undefined && quotaSignals !== "-" || quotaTiers !== undefined && quotaTiers !== "-") throw new CliUsageError("quota settings apply only to jev", USAGE);
+    if (trustModelProfiles !== undefined && trustModelProfiles !== "-") throw new CliUsageError("--decision-trust-model-profiles applies only to the jev strategy", USAGE);
     if (sessionPinMs !== undefined) throw new CliUsageError("--session-pin applies only to the jev strategy", USAGE);
     if (sessionPinEffort !== undefined) throw new CliUsageError("--session-pin-effort applies only to the jev strategy", USAGE);
     if (decisionTimeoutMs != null) throw new CliUsageError("--decision-timeout applies only to the jev strategy", USAGE);
@@ -191,6 +203,10 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   const existing = current.combos?.find(row => row.id === (renameFrom ?? id));
   if (!replacingTargets && !existing) {
     throw new CliUsageError("--targets is required when creating a combo", USAGE);
+  }
+  const ifRevision = existing?.revision;
+  if (ifRevision !== undefined && (typeof ifRevision !== "string" || !ifRevision)) {
+    throw new Error("Invalid combo revision");
   }
   const strategy = strategyRaw ?? existing?.strategy ?? "failover";
   if (!isComboStrategy(strategy)) throw new CliUsageError(`combo ${renameFrom ?? id} has an unsupported stored strategy; pass --strategy`, USAGE);
@@ -208,6 +224,7 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   }
   delete combo.id;
   delete combo.model;
+  delete combo.revision;
   if (replacingTargets) combo.targets = additional.targets ?? parsedTargets;
   combo.strategy = strategy;
   if (stickyLimit !== undefined) combo.stickyLimit = stickyLimit;
@@ -216,8 +233,13 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   if (alias !== undefined) combo.alias = alias === "-" ? "" : alias;
   if (additional.nativeAlias !== undefined) combo.nativeAlias = additional.nativeAlias;
   if (additional.allowMeteredTargets !== undefined) combo.allowMeteredTargets = additional.allowMeteredTargets;
+  for (const key of ["quotaOnlyFallback", "preserveFallbackModel"] as const) {
+    if (strategy !== "failover") delete combo[key];
+    else if (additional[key] !== undefined) combo[key] = additional[key];
+  }
   if (additional.imageInput !== undefined) combo.imageInput = additional.imageInput;
   if (additional.reasoningEffortMode !== undefined) combo.reasoningEffortMode = additional.reasoningEffortMode;
+  if (additional.contextWindowPolicy !== undefined) combo.contextWindowPolicy = additional.contextWindowPolicy;
   if (additional.jevEffortMode !== undefined) combo.jevEffortMode = additional.jevEffortMode;
   if (displayName !== undefined) combo.displayName = displayName === "-" ? "" : displayName;
   if (description !== undefined) combo.description = description === "-" ? "" : description;
@@ -228,6 +250,7 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   if (decisionTimeoutMs !== undefined) combo.decisionTimeoutMs = decisionTimeoutMs;
   if (quotaSignals !== undefined) combo.decisionQuotaSignals = quotaSignals === "-" ? null : quotaSignals === "on";
   if (quotaTiers !== undefined) combo.decisionQuotaTiers = parsedQuotaTiers;
+  if (trustModelProfiles !== undefined) combo.decisionTrustModelProfiles = trustModelProfiles === "-" ? null : trustModelProfiles === "on";
   if (sessionPinRaw !== undefined || sessionPinEffort !== undefined) {
     // A new TTL keeps the stored effort mode, and an effort mode alone keeps the stored TTL.
     const previous = normalizeJevSessionPin(combo.sessionPin);
@@ -246,6 +269,7 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
     delete combo.decisionTimeoutMs;
     delete combo.decisionQuotaSignals;
     delete combo.decisionQuotaTiers;
+    delete combo.decisionTrustModelProfiles;
     delete combo.sessionPin;
     delete combo.jevEffortMode;
   }
@@ -256,7 +280,7 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   try {
     result = await runtimeRequest("/api/combos", {
       method: "PUT", redirect: "error",
-      body: serializeManagementJson({ id, combo, ...(renameFrom ? { renameFrom } : {}) }),
+      body: serializeManagementJson({ id, combo, ...(renameFrom ? { renameFrom } : {}), ifRevision }),
     }, deps);
   } catch (error) {
     const field = error instanceof RuntimeApiError && error.body !== null && typeof error.body === "object"

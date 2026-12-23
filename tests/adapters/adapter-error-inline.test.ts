@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter as createOpenAIChatAdapterProduction } from "../../src/adapters/openai-chat";
+import { createAnthropicAdapter } from "../../src/adapters/anthropic";
 import { createGoogleAdapter as createGoogleAdapterProduction } from "../../src/adapters/google";
 import { adapterFailureFromMessage, bridgeToResponsesSSE, buildResponseJSON } from "../../src/bridge";
 import { adapterFailureFromEvent } from "../../src/bridge/internal";
@@ -115,6 +116,59 @@ async function collectSse(stream: ReadableStream<Uint8Array>): Promise<{ event?:
 }
 
 describe("inline error envelope in a 200 stream (F1)", () => {
+  test.each([
+    { scenario: "bare reset", code: "upstream_reset_replay_refused", retryable: undefined, expected: undefined },
+    { scenario: "explicit reset veto", code: "upstream_reset_replay_refused", retryable: false, expected: false },
+    { scenario: "refused completed response", code: "upstream_response_refused", retryable: undefined, expected: false },
+  ] as const)("both adapters preserve usage and retry evidence for $scenario", async ({ code, retryable, expected }) => {
+    const anthropic = withTestTranslatorBudget(createAnthropicAdapter({ ...provider, adapter: "anthropic" }));
+    const chat = createOpenAIChatAdapter(provider);
+    for (const [adapter, usage] of [
+      [anthropic, { input_tokens: 3, output_tokens: 2 }],
+      [chat, { prompt_tokens: 3, completion_tokens: 2 }],
+    ] as const) {
+      const body = { type: "error", error: { code, message: "connection ended" }, retryable, usage };
+      const streamed = await collect(adapter.parseStream(new Response(`data: ${JSON.stringify(body)}\n\n`)));
+      const buffered = await adapter.parseResponse!(Response.json(body));
+      for (const events of [streamed, buffered]) {
+        const error = events.find(event => event.type === "error");
+        expect(error).toMatchObject({ code, usage: { inputTokens: 3, outputTokens: 2 } });
+        expect(error?.retryable).toBe(expected);
+      }
+    }
+  });
+
+  test("anthropic buffered ordinary error envelope fails like the stream, not as an empty success", async () => {
+    const adapter = withTestTranslatorBudget(createAnthropicAdapter({ ...provider, adapter: "anthropic" }));
+    const body = { type: "error", error: { type: "overloaded_error", message: "Overloaded" } };
+    const streamed = await collect(adapter.parseStream(new Response(`data: ${JSON.stringify(body)}\n\n`)));
+    const buffered = await adapter.parseResponse!(Response.json(body));
+    for (const events of [streamed, buffered]) {
+      expect(events.find(event => event.type === "error")).toMatchObject({ message: "Overloaded", errorType: "overloaded_error" });
+      expect(events.some(event => event.type === "done")).toBe(false);
+    }
+
+    const withMetadata = await adapter.parseResponse!(Response.json({
+      error: { type: "rate_limit_error", code: "rate_limit_exceeded", status: 429, message: "Too many requests" },
+    }));
+    expect(withMetadata).toEqual([{
+      type: "error",
+      message: "Too many requests",
+      errorType: "rate_limit_error",
+      code: "rate_limit_exceeded",
+      status: 429,
+    }]);
+
+    expect(await adapter.parseResponse!(Response.json({ last_error: { message: "Backend failed", status: 503 } })))
+      .toEqual([{ type: "error", message: "Backend failed", status: 503 }]);
+    expect(await adapter.parseResponse!(Response.json({ type: "error", error: "string error" })))
+      .toEqual([{ type: "error", message: "Anthropic error" }]);
+    for (const badStatus of [200, 600, 429.5]) {
+      const events = await adapter.parseResponse!(Response.json({ type: "error", error: { message: "Bad", status: badStatus } }));
+      expect(events).toEqual([{ type: "error", message: "Bad" }]);
+    }
+  });
+
   test("openai-chat yields a terminal error, not silent truncation", async () => {
     const adapter = createOpenAIChatAdapter(provider);
     const response = new Response([

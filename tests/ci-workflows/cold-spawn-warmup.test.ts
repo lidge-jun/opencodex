@@ -56,6 +56,10 @@ type Disposition = WarmupDisposition;
  * `tests/helpers/cold-spawn-warmup.ts`. `warmed: false` needs a reason that survives review.
  */
 const DISPOSITIONS: Readonly<Record<string, Disposition>> = {
+  "tests/adapters/step-cli-cleanup-ownership.test.ts": {
+    warmed: true,
+    why: "the isolated quarantine fixture loads the StepCode session registry and its runtime imports",
+  },
   "tests/ci-workflows/ci-gui-typecheck-gate.test.ts": {
     warmed: false,
     why:
@@ -88,6 +92,10 @@ const DISPOSITIONS: Readonly<Record<string, Disposition>> = {
   "tests/cli/cli-update-badge.test.ts": {
     warmed: true,
     why: "the badge child loads the same src/cli/index.ts static graph as the other ocx commands",
+  },
+  "tests/clients/client-catalog-adjustment.test.ts": {
+    warmed: true,
+    why: "every sync and disconnect child loads the same src/client/connect graph",
   },
   "tests/clients/client-connect.test.ts": {
     warmed: true,

@@ -6,6 +6,7 @@
 import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "../../src/codex/catalog/native-models";
 import { PROVIDER_QUOTA_MAX_AGE_MS } from "../../src/providers/quota-types";
 import { normalizeJevSessionPin, type JevSessionPinConfig } from "../../src/combos/jev-session-pin-config";
+import { isComboSpeedTiers, type OcxComboSpeedTier } from "../../src/types/combo-speed-tier";
 import type { TKey } from "./i18n/shared";
 import {
   CANONICAL_JEV_DECISION_PROVIDER,
@@ -112,6 +113,7 @@ export interface ComboTarget {
   weight?: number;
   /** Exact efforts JEV may choose; omitted means every currently advertised effort. */
   reasoningEfforts?: ComboEffort[];
+  speedTiers?: OcxComboSpeedTier[];
   /** Optional operator note that supplements the built-in JEV profile. */
   modelProfile?: string;
   /** UI-only stable key for React lists; never sent to the API. */
@@ -128,16 +130,29 @@ let comboTargetKeySeq = 0;
 
 export function newComboTarget(partial: Partial<ComboTarget> = {}): ComboTarget {
   return {
-    ...(partial.metered === true ? { metered: true } : {}),
+    ...(partial.metered !== undefined ? { metered: partial.metered } : {}),
     provider: partial.provider ?? "",
     model: partial.model ?? "",
     ...(partial.weight !== undefined ? { weight: partial.weight } : {}),
     ...(partial.reasoningEfforts !== undefined
       ? { reasoningEfforts: [...partial.reasoningEfforts] }
       : {}),
+    ...(partial.speedTiers !== undefined ? { speedTiers: [...partial.speedTiers] } : {}),
     ...(partial.modelProfile !== undefined ? { modelProfile: partial.modelProfile } : {}),
     clientKey: partial.clientKey ?? `ct-${++comboTargetKeySeq}`,
   };
+}
+
+export function withTargetSpeedRules(targets: readonly ComboTarget[], enabled: boolean): ComboTarget[] {
+  return targets.map(({ speedTiers, ...target }) =>
+    enabled ? { ...target, speedTiers: speedTiers ?? [] } : target);
+}
+
+export function retargetComboTarget(target: ComboTarget, selector: Pick<ComboTarget, "provider" | "model">): ComboTarget {
+  if (target.provider === selector.provider && target.model === selector.model) return target;
+  const { reasoningEfforts: _reasoningEfforts, speedTiers, modelProfile: _modelProfile, ...rest } = target;
+  // Speed permission belongs to the old destination. An explicit rule stays in standard-only mode.
+  return { ...rest, ...selector, ...(speedTiers !== undefined ? { speedTiers: [] } : {}) };
 }
 
 
@@ -151,6 +166,7 @@ function normalizeReasoningEffortMode(value: unknown): "strict" | "adaptive" {
 
 export interface ComboItem {
   id: string;
+  revision?: string;
   /** Wire id shown to clients, e.g. combo/free */
   model: string;
   /** Optional public model name replacing the default combo/<id> slug; null = default. */
@@ -177,6 +193,8 @@ export interface ComboItem {
   /** `jev` only: undefined preserves an omitted setting; null explicitly turns the pin off. */
   sessionPin?: JevSessionPinConfig | null;
   allowMeteredTargets?: boolean;
+  quotaOnlyFallback?: boolean;
+  preserveFallbackModel?: boolean;
   targets: ComboTarget[];
 }
 
@@ -295,12 +313,14 @@ export function parseComboList(payload: unknown): ComboItem[] {
       if (!provider || !model) continue;
       const weight = normalizeWeight(tr.weight);
       const reasoningEfforts = normalizeTargetReasoningEfforts(tr.reasoningEfforts);
+      const speedTiers = isComboSpeedTiers(tr.speedTiers) ? tr.speedTiers : undefined;
       targets.push(newComboTarget({
         provider,
         model,
-        metered: tr.metered === true,
+        ...(tr.metered === true ? { metered: true } : {}),
         ...(weight !== undefined ? { weight } : {}),
         ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
+        ...(speedTiers !== undefined ? { speedTiers } : {}),
         ...(typeof tr.modelProfile === "string" ? { modelProfile: tr.modelProfile } : {}),
       }));
     }
@@ -310,12 +330,15 @@ export function parseComboList(payload: unknown): ComboItem[] {
     const sessionPin = r.sessionPin === null ? null : normalizeJevSessionPin(r.sessionPin);
     out.push({
       id,
+      ...(typeof r.revision === "string" ? { revision: r.revision } : {}),
       model: typeof r.model === "string" && r.model.trim()
         ? r.model.trim()
         : comboPublicModelId(id, normalizeAlias(r.alias)),
       alias: normalizeAlias(r.alias),
       nativeAlias: r.nativeAlias === true,
       ...(r.allowMeteredTargets === true ? { allowMeteredTargets: true } : {}),
+      ...(r.quotaOnlyFallback === true ? { quotaOnlyFallback: true } : {}),
+      ...(r.preserveFallbackModel === true ? { preserveFallbackModel: true } : {}),
       displayName: normalizeAlias(r.displayName),
       strategy: normalizeStrategy(r.strategy),
       stickyLimit: normalizeStickyLimit(r.stickyLimit),
@@ -485,6 +508,13 @@ function targetReasoningEffortsEqual(a: ComboTarget, b: ComboTarget): boolean {
     && a.reasoningEfforts.every((effort, index) => effort === b.reasoningEfforts![index]);
 }
 
+function targetSpeedTiersEqual(a: ComboTarget, b: ComboTarget): boolean {
+  if (a.speedTiers === undefined || b.speedTiers === undefined) return a.speedTiers === b.speedTiers;
+  if (a.speedTiers.length !== b.speedTiers.length) return false;
+  const savedTiers = new Set(b.speedTiers);
+  return a.speedTiers.every(tier => savedTiers.has(tier));
+}
+
 export function draftEquals(a: ComboItem, b: ComboItem): boolean {
   if (
     a.id !== b.id
@@ -492,6 +522,9 @@ export function draftEquals(a: ComboItem, b: ComboItem): boolean {
     || a.nativeAlias !== b.nativeAlias
     || a.displayName !== b.displayName
     || a.strategy !== b.strategy
+    || Boolean(a.allowMeteredTargets) !== Boolean(b.allowMeteredTargets)
+    || (a.strategy === "failover" && (Boolean(a.quotaOnlyFallback) !== Boolean(b.quotaOnlyFallback)
+      || Boolean(a.preserveFallbackModel) !== Boolean(b.preserveFallbackModel)))
     || a.stickyLimit !== b.stickyLimit
     || a.defaultEffort !== b.defaultEffort
     || (a.imageInput ?? "auto") !== (b.imageInput ?? "auto")
@@ -511,17 +544,34 @@ export function draftEquals(a: ComboItem, b: ComboItem): boolean {
     const o = b.targets[i]!;
     return t.provider === o.provider
       && t.model === o.model
+      && Boolean(t.metered) === Boolean(o.metered)
       && (t.weight ?? 1) === (o.weight ?? 1)
       && targetReasoningEffortsEqual(t, o)
+      && targetSpeedTiersEqual(t, o)
       && (t.modelProfile ?? "") === (o.modelProfile ?? "");
   });
 }
 
 export function toPutBody(
   item: ComboItem,
-  options: { renameFrom?: string; visionSidecarTargets?: Array<{ provider: string; model: string }> } = {},
+  options: {
+    renameFrom?: string;
+    visionSidecarTargets?: Array<{ provider: string; model: string }>;
+    /**
+     * The combo as stored when this edit began, or null for a new combo. The server keeps an
+     * omitted target `metered`, `allowMeteredTargets`, `quotaOnlyFallback` or
+     * `preserveFallbackModel` and clears an explicit false, so only the settings that differ
+     * from `stored` are sent. Without it none are sent, and a stale editor cannot restore a
+     * value the CLI or API changed in the meantime.
+     */
+    stored?: ComboItem | null;
+    /** Create only: the server refuses when a combo with this id exists. */
+    ifAbsent?: true;
+  } = {},
 ): {
   id: string;
+  ifRevision?: string;
+  ifAbsent?: true;
   renameFrom?: string;
   visionSidecarTargets?: Array<{ provider: string; model: string }>;
   combo: {
@@ -533,6 +583,9 @@ export function toPutBody(
     reasoningEffortMode: "strict" | "adaptive";
     alias?: string;
     nativeAlias?: true;
+    allowMeteredTargets?: boolean;
+    quotaOnlyFallback?: boolean;
+    preserveFallbackModel?: boolean;
     displayName?: string;
     decisionProvider?: string | null;
     decisionModel?: string | null;
@@ -541,23 +594,45 @@ export function toPutBody(
   };
 } {
   const weighted = item.strategy === "round-robin" || item.strategy === "random";
+  const failover = item.strategy === "failover";
+  const { stored } = options;
+  const changed = (value: boolean | undefined, before: boolean | undefined) =>
+    stored !== undefined && Boolean(value) !== Boolean(before);
+  // The server carries an omitted flag over per target, matched on trimmed provider+model.
+  const storedMetered = new Map(stored?.targets.map(target =>
+    [`${target.provider.trim()}/${target.model.trim()}`, target.metered]));
   return {
     id: item.id.trim(),
+    ...(stored?.revision !== undefined ? { ifRevision: stored.revision } : {}),
+    ...(options.ifAbsent ? { ifAbsent: true as const } : {}),
     ...(options.renameFrom ? { renameFrom: options.renameFrom } : {}),
     ...(options.visionSidecarTargets?.length ? { visionSidecarTargets: options.visionSidecarTargets } : {}),
     combo: {
       targets: item.targets.map((target) => ({
         provider: target.provider.trim(),
         model: target.model.trim(),
+        ...(changed(target.metered, storedMetered.get(`${target.provider.trim()}/${target.model.trim()}`))
+          ? { metered: Boolean(target.metered) }
+          : {}),
         ...(weighted ? { weight: target.weight ?? 1 } : {}),
         ...(target.reasoningEfforts !== undefined
           ? { reasoningEfforts: [...target.reasoningEfforts] }
           : {}),
+        ...(target.speedTiers !== undefined ? { speedTiers: [...target.speedTiers] } : {}),
         ...(target.modelProfile?.trim()
           ? { modelProfile: target.modelProfile.trim() }
           : {}),
       })),
       strategy: item.strategy,
+      ...(changed(item.allowMeteredTargets, stored?.allowMeteredTargets)
+        ? { allowMeteredTargets: Boolean(item.allowMeteredTargets) }
+        : {}),
+      ...(failover && changed(item.quotaOnlyFallback, stored?.quotaOnlyFallback)
+        ? { quotaOnlyFallback: Boolean(item.quotaOnlyFallback) }
+        : {}),
+      ...(failover && changed(item.preserveFallbackModel, stored?.preserveFallbackModel)
+        ? { preserveFallbackModel: Boolean(item.preserveFallbackModel) }
+        : {}),
       defaultEffort: item.defaultEffort,
       // The server preserves an omitted field from the stored combo (#5687), so the dashboard
       // must send both explicitly or switching back to auto/strict would never take effect.

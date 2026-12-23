@@ -1,6 +1,6 @@
 ---
-title: Windows File Permission Timeouts
-description: How atomic file writes recover after a temporary icacls stall.
+title: Windows File Permissions
+description: How file writes recover after a temporary icacls stall, and how to repair a private file that cannot be opened.
 ---
 
 On Windows, opencodex uses `icacls` to protect temporary files before writing
@@ -23,3 +23,45 @@ Every recovery attempt must complete permission hardening before publishing the
 file. Permission-denied errors remain failures and do not trigger an automatic
 retry. Cleanup of a failed write does not consume the next write's recovery
 attempt. Other file destinations have independent timeout tracking.
+
+If launching `icacls` is slow, you can set
+`OPENCODEX_ACL_BATCH_RESTRICTIONS=1` in the environment of the process
+that runs opencodex. This experimental option keeps the owner grant first,
+then uses one command to remove inheritance and broad group grants for private
+files and directories. A failed combined command fails the hardening attempt,
+including when it cannot identify which part failed. Remove the setting to
+use the default three-command sequence. Elevated staging keeps its separate
+permission sequence.
+
+## A private file cannot be opened
+
+OpenCodex keeps its private files readable only for your Windows account. It sets the permissions
+of a folder and of the files in it one after another, checks the result and repeats the step once.
+If the result is still wrong, a required write fails and reports `EACLVERIFY`.
+
+A private file can still end up without any permissions. Windows then refuses to open or delete it,
+although it belongs to you. Signs are:
+
+- A request for the native main account answers with 503 and `NATIVE_MAIN_CLAIM_UNAVAILABLE`, and
+  the message says that Windows refuses access to a lock file in the Codex home.
+- `service.log` has a line with `native main claim unavailable` and `repair=`.
+
+OpenCodex repairs such a file when it needs it. You do not have to restart the proxy, the content
+stays unchanged, and administrator rights are not required. If a file is still refused, run:
+
+```powershell
+ocx doctor
+```
+
+The **Private files** section repairs what it can. For every other file it gives the reason and the
+command that helps:
+
+| Reason | What to do |
+| --- | --- |
+| The file belongs to the Administrators group | Open a terminal with **Run as administrator** and run `ocx doctor` there once |
+| The file belongs to another Windows account | Run `takeown /F "<file>"` in a terminal opened with **Run as administrator**, then `ocx doctor` again |
+| The file is a link or has a second name | Remove the link, then run `ocx doctor` again |
+| The permission list has entries, but none of them lets your account read the file | Run `icacls "<file>" /reset` to give it the permissions of its folder |
+
+OpenCodex never asks for administrator rights for this repair. In the Codex home it touches only the
+two lock files it creates there, never the `auth.json` of Codex.

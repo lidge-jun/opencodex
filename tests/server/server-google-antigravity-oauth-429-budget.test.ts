@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { saveConfig } from "../../src/config";
 import { clearGenericFailoverHealth } from "../../src/oauth/generic-account-failover";
 import { getAccountSet, saveCredential, setActiveAccount } from "../../src/oauth/store";
+import * as resolver from "../../src/server/adapter-resolve";
+import type { RequestLogContext } from "../../src/server/request-log";
 import { handleResponses } from "../../src/server/responses";
-import type { OcxConfig } from "../../src/types";
+import type { AdapterEvent, OcxConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -210,6 +212,51 @@ describe("Google Antigravity OAuth 429 retry and multi-account budget (#5880)", 
     expect(await response.text()).toContain("Antigravity account validation required");
     expect(observedSends).toEqual([{ auth: accounts[0]!.auth, project: accounts[0]!.project }]);
     expect(sendBudget.used).toBe(1);
+  });
+
+  test.each([
+    { stream: false, retried: false }, { stream: false, retried: true },
+    { stream: true, retried: false }, { stream: true, retried: true },
+  ])("a reported charge needs a reading from every OAuth send (stream=$stream, retried=$retried)", async ({ stream, retried }) => {
+    await seedAntigravityAccounts(1);
+    const cfg = antigravityConfig();
+    saveConfig(cfg);
+    const providerCost = { input: 2, output: 1, cacheRead: 0, cacheWrite: 0 };
+    const charge = (event: AdapterEvent): AdapterEvent => "usage" in event && event.usage
+      ? { ...event, usage: { ...event.usage, providerCost } } as AdapterEvent : event;
+    const originalResolve = resolver.resolveAdapter;
+    const adapterSpy = spyOn(resolver, "resolveAdapter").mockImplementation((...args) => {
+      const adapter = originalResolve(...args);
+      const parseStream = adapter.parseStream.bind(adapter);
+      const parseResponse = adapter.parseResponse!.bind(adapter);
+      return { ...adapter,
+        async *parseStream(...params) { for await (const event of parseStream(...params)) yield charge(event); },
+        parseResponse: async (...params) => (await parseResponse(...params)).map(charge) };
+    });
+    try {
+      let sends = 0;
+      installAntigravityFetchMock(({ sendIndex }) => {
+        sends = sendIndex;
+        if (retried && sendIndex === 1) {
+          return Response.json(transient429ErrorBody(), { status: 429, headers: { "retry-after": "1" } });
+        }
+        return stream
+          ? new Response(`data: ${JSON.stringify(jsonSuccessBody("ok"))}\n\n`, { headers: { "content-type": "text/event-stream" } })
+          : Response.json(jsonSuccessBody("ok"));
+      });
+      const log: RequestLogContext = { model: "gemini-3.8-flash", provider: "google-antigravity" };
+      const response = await handleResponses(createResponsesRequest({ stream }), cfg, log);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("ok");
+      expect(sends).toBe(retried ? 2 : 1);
+      expect(log.activeAttempt?.sendCount).toBe(sends);
+      for (const usage of [log.usage, log.activeAttempt?.usage]) {
+        expect(usage).toMatchObject({ inputTokens: 5, outputTokens: 3 });
+        expect(usage?.providerCost).toEqual(retried ? undefined : providerCost);
+      }
+    } finally {
+      adapterSpy.mockRestore();
+    }
   });
 
   test.each([4, 5])("%i accounts each receive three transient sends before terminal 429", async accountCount => {

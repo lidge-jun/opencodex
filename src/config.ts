@@ -29,7 +29,7 @@ export {
   type AtomicWriteAsyncTestSeam,
   type AtomicWriteIO,
 } from "./config/atomic-write";
-export { expandUserPath, getConfigDir, getConfigPath, hardenConfigDir } from "./config/paths";
+export { chmodIfDrifted, expandUserPath, getConfigDir, getConfigPath, hardenConfigDir } from "./config/paths";
 export {
   getPidPath,
   getRuntimePortPath,
@@ -172,7 +172,7 @@ import {
   normalizeClaudeSubagentEffort,
   normalizeNativeSubagentSync,
   sanitizeAliasesForLoad,
-  sanitizeReasoningPinsForLoad,
+  sanitizeModelPinsForLoad,
   sanitizeModelDisplayNamesForLoad,
   sanitizeAutoReviewForLoad,
   sanitizeRetryOn429ForLoad,
@@ -180,6 +180,7 @@ import {
   sanitizeAgyAcpForLoad,
   sanitizeModelCostsForLoad,
   sanitizeCreditPriceForLoad,
+  sanitizeBatchAccessForLoad,
   sanitizeCapabilityDeclarationsForLoad,
   warnInheritedFastWireConflicts,
   warnDegradedTopLevelOptIns,
@@ -193,6 +194,7 @@ import {
   warnDegradedCodexAccountPicker,
   warnDegradedUpstreamHostCircuitThreshold,
   warnDegradedPlaintextV2AgentMessages,
+  warnDegradedMultiAgentModeByModel,
   warnDegradedAgentTaskRecovery,
   warnDegradedRuntimeRole,
   warnDegradedOptionalRemoteBlocks,
@@ -231,7 +233,7 @@ function loadConfigUnobserved(): OcxConfig {
     projectRemovedOpenCodeFreeSnapshot(parsed, { path: configPath, bytes });
     sanitizeOpenCodeOverridesForLoad(parsed);
     sanitizeAliasesForLoad(parsed);
-    sanitizeReasoningPinsForLoad(parsed);
+    sanitizeModelPinsForLoad(parsed);
     sanitizeModelDisplayNamesForLoad(parsed);
     sanitizeAutoReviewForLoad(parsed);
     sanitizeRetryOn429ForLoad(parsed);
@@ -239,6 +241,7 @@ function loadConfigUnobserved(): OcxConfig {
     sanitizeAgyAcpForLoad(parsed);
     sanitizeModelCostsForLoad(parsed);
     sanitizeCreditPriceForLoad(parsed);
+    sanitizeBatchAccessForLoad(parsed);
     sanitizeCapabilityDeclarationsForLoad(parsed);
     const result = configSchema.safeParse(parsed);
     if (result.success) {
@@ -255,6 +258,7 @@ function loadConfigUnobserved(): OcxConfig {
       warnDegradedCodexAccountPicker(parsed);
       warnDegradedUpstreamHostCircuitThreshold(parsed);
       warnDegradedPlaintextV2AgentMessages(parsed);
+      warnDegradedMultiAgentModeByModel(parsed);
       warnDegradedAgentTaskRecovery(parsed);
       warnDegradedRuntimeRole(parsed);
       warnDegradedOptionalRemoteBlocks(parsed);
@@ -292,6 +296,7 @@ function loadConfigUnobserved(): OcxConfig {
       warnDegradedCodexAccountPicker(parsed);
       warnDegradedUpstreamHostCircuitThreshold(parsed);
       warnDegradedPlaintextV2AgentMessages(parsed);
+      warnDegradedMultiAgentModeByModel(parsed);
       warnDegradedAgentTaskRecovery(parsed);
       warnDegradedRuntimeRole(parsed);
       warnDegradedOptionalRemoteBlocks(parsed);
@@ -322,6 +327,7 @@ function loadConfigUnobserved(): OcxConfig {
         warnDegradedCodexAccountPicker(parsed);
         warnDegradedUpstreamHostCircuitThreshold(parsed);
         warnDegradedPlaintextV2AgentMessages(parsed);
+        warnDegradedMultiAgentModeByModel(parsed);
         warnDegradedAgentTaskRecovery(parsed);
         warnDegradedRuntimeRole(parsed);
         warnDegradedOptionalRemoteBlocks(parsed);

@@ -141,6 +141,9 @@ const REFUSAL_GUIDANCE: Readonly<Record<string, string>> = {
   not_installed: "Install or locate the client before applying its integration.",
   conflict: "Inspect the conflicting client configuration; review an overwrite preview before choosing --overwrite-conflict.",
   unsafe: "Inspect the client configuration and resolve its unsafe path or contents before retrying.",
+  copilot_linked_sessions: "GitHub Copilot Desktop App sessions still use this provider. Archiving them does not remove the association.",
+  copilot_active_models: "Archive the GitHub Copilot Desktop App sessions that use the models this operation would remove, then retry.",
+  copilot_unsafe_settings: "OpenCodex cannot safely back up and restore these GitHub Copilot Desktop App provider settings. Leave them unchanged and manage the provider in the desktop app.",
   non_loopback: "This integration requires a loopback proxy listener.",
   superseded_store: "Inspect integration status for the configuration store the client now reads.",
   drift_requires_confirm: "The client file changed. Review restore --preview --confirm-drift before explicitly confirming drift.",
@@ -170,7 +173,8 @@ function reportError(error: unknown): number {
     // Local discovery found no proxy: nothing was sent, so name the start command instead of
     // the generic management-host guidance. Server 503s always carry a body; this one has none.
     const stopped = error.status === 503 && error.body === null && error.message.startsWith("Proxy is not running");
-    console.error(stale ? "Error: Integration preview is stale. Run the explicit preview again and review its changes before retrying."
+    console.error(error.code === "link_child_management_unavailable" ? `Error: ${terminalSafeText(error.message)}`
+      : stale ? "Error: Integration preview is stale. Run the explicit preview again and review its changes before retrying."
       : unavailable ? "Error: Integration preview is unavailable. Load the model catalog, then run the preview again."
       : stopped ? "Error: Proxy is not running. Start the intended proxy with: ocx start. No request was sent."
       : error.status === 404 ? "Error: Integration operation or profile was not found. Inspect integration history and the selected profile."

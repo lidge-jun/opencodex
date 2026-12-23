@@ -1,3 +1,4 @@
+import { projectThoughtLevels } from "../../adapters/agy-acp/options";
 import { canInferVendorContext } from "./vendor-context";
 import { effectiveProviderAlias, effectiveProviderAliasDecision } from "../../providers/default-aliases";
 import { initialModelSelectionPending } from "../../providers/initial-model-selection";
@@ -103,12 +104,18 @@ import type {
   CatalogTrustedOpenAiApiPolicySnapshot,
 } from "../convergence-types";
 import type { CatalogGatherProviderAuthOutcome, CatalogGatherProviderModelOutcome, GatherFlightCapture, ModelsAuthResolverFactory } from "./gather-capture";
-import { applyProviderConfigHints, configuredAutoCompactTokenLimit, configuredMaxInputTokens, configuredModelDisplayName, configuredReasoningSummarySupport, copyReasoningHintSource, modelInputModalities, routedMaxOutputTokens, withVisionSidecarInput } from "./model-hints";
-import { resolveComboCatalogMember } from "./combo-member";
+import { applyProviderConfigHints, catalogModelPolicy, hostedSearchType, configuredAutoCompactTokenLimit, configuredMaxInputTokens, configuredModelDisplayName, configuredReasoningSummarySupport, copyReasoningHintSource, modelInputModalities, routedMaxOutputTokens, withVisionSidecarInput } from "./model-hints";
+import { comboMemberSpeed, resolveComboCatalogMember } from "./combo-member";
+import { resolveComboTargetProvider } from "../../combos/target-provider";
+import { hasConcreteRouteResolver, loadConcreteRouteResolver } from "./concrete-route";
+import { comboHasSpeedPolicy } from "../../combos/speed";
+import { ultraFastTierEnabled } from "../../config/feature-flags";
 import { captureGatherFlight, captureTrustedOpenAiApiPolicy, gatherFlightKey, keyedGatherBytesIdentity, withCanonicalOpenAiForwardAuthDefault } from "./gather-capture";
 import { fetchProviderModelsWithAuth, observedModelsAuthResolver, refreshingModelsAuthResolver } from "./provider-models";
 
 export interface GatherRoutedModelsOptions {
+  /** Do not start a Codex bundled-catalog probe while a non-Codex owner refreshes provider rows. */
+  skipCodexRuntimeProbe?: boolean;
   comboOmissions?: ComboCatalogOmission[];
   providerAuthOutcomes?: CatalogGatherProviderAuthOutcome[];
   /** Flight-local authority of each provider's returned model rows. */
@@ -200,7 +207,7 @@ export async function gatherRoutedModels(
     if (!lease) throw new CatalogGatherBusyError();
     try {
       const capture = captureGatherFlight(config, () => refreshingModelsAuthResolver, options.onlyProvider);
-      return projectGatherResult(await gatherRoutedModelsUncached(config, capture, options.onlyProvider), options);
+      return projectGatherResult(await gatherRoutedModelsUncached(config, capture, options.onlyProvider, options), options);
     } finally {
       lease.release();
     }
@@ -233,10 +240,12 @@ export async function gatherRoutedModelsForCatalogGather(
 
 async function gatherRoutedModelsWithAuth(
   config: OcxConfig,
-  key: string,
+  authKey: string,
   createAuthResolver: ModelsAuthResolverFactory,
   options?: GatherRoutedModelsOptions,
 ): Promise<CatalogModel[]> {
+  // A gather that must not start Codex can have fewer native rows, so it shares no flight with others.
+  const key = options?.skipCodexRuntimeProbe === true ? `${authKey}:skip-codex-runtime` : authKey;
   const capture = captureGatherFlight(config, createAuthResolver);
   const bucket = gatherInflight.get(key) ?? [];
   let entry = bucket.find(candidate => (
@@ -250,7 +259,7 @@ async function gatherRoutedModelsWithAuth(
     // Claim the slot synchronously before any await so same-key callers join this flight.
     // Distinct authorities retain separate entries even when their legacy bucket matches.
     let ownedEntry!: GatherInflightEntry;
-    const flight = gatherRoutedModelsUncached(config, capture).finally(() => {
+    const flight = gatherRoutedModelsUncached(config, capture, undefined, options).finally(() => {
       const current = gatherInflight.get(key);
       const index = current?.indexOf(ownedEntry) ?? -1;
       if (current && index >= 0) current.splice(index, 1);
@@ -334,13 +343,20 @@ async function gatherRoutedModelsUncached(
   config: OcxConfig,
   capture: GatherFlightCapture,
   onlyProvider?: string,
+  options?: GatherRoutedModelsOptions,
 ): Promise<GatherFlightResult> {
+  // Combo speed resolves members through the router. A serving process has already loaded it,
+  // so this only yields in a process that has not, and before any flight-local state is read.
+  if (onlyProvider === undefined && !hasConcreteRouteResolver() && listComboIds(config).length > 0) {
+    await loadConcreteRouteResolver();
+  }
   // Flight-local list: joiners copy from the resolved promise, not a process-global last write.
   const localOmissions: ComboCatalogOmission[] = [];
   const localProviderAuthOutcomes = capture.providerAuthOutcomes;
   const resolveAuth = capture.authResolver;
   const ttlMs = config.modelCacheTtlMs ?? DEFAULT_MODEL_CACHE_TTL_MS;
   const visionSidecarEnabled = config.visionSidecar?.enabled !== false;
+  const nativeUltraFastEnabled = ultraFastTierEnabled(config);
   // Persisted provider entries can predate newer registry fields (noVisionModels,
   // modelInputModalities, ...). The ROUTER merges registry seeds at request time
   // (routedProviderConfig), so the proxy behaves correctly — the catalog listing must see the
@@ -350,6 +366,18 @@ async function gatherRoutedModelsUncached(
   const activeProviders = capture.providers;
   // Use admission-time provider clones for sidecar advertisement, custom rows and combo members.
   const enrichedByName = new Map(activeProviders.map(provider => [provider.name, provider.provider]));
+  const combos = (onlyProvider === undefined ? listComboIds(config) : []).flatMap(id => {
+    const combo = getCombo(config, id);
+    return combo ? [{ id, combo }] : [];
+  });
+  // Capture concrete speed policy before discovery yields. Concurrent edits can change the
+  // next flight's alias/redirect resolution, and must not change this flight's declarations.
+  const fastPolicyAuthorities = new Map(activeProviders.map(provider => [provider.name, provider.fastPolicyAuthority]));
+  const comboSpeeds = new Map<string, ReturnType<typeof comboMemberSpeed>>();
+  for (const { combo } of combos) for (const target of combo.targets) {
+    const key = targetKey(target);
+    if (!comboSpeeds.has(key)) comboSpeeds.set(key, comboMemberSpeed(target, config, fastPolicyAuthorities, nativeUltraFastEnabled));
+  }
   const providerResults = await Promise.all(
     activeProviders.map(provider => fetchProviderModelsWithAuth(
       provider,
@@ -363,6 +391,7 @@ async function gatherRoutedModelsUncached(
     lists.flat(),
     config,
     capture.openAiApiPolicy,
+    enrichedByName.get(OPENAI_API_PROVIDER_ID),
     activeProviders.find(provider => provider.name === OPENAI_API_PROVIDER_ID)?.metadataConfigDir,
   );
   const apiProvider = activeProviders.find(provider => provider.name === OPENAI_API_PROVIDER_ID);
@@ -426,13 +455,12 @@ async function gatherRoutedModelsUncached(
   } else {
     const disabled = disabledNativeSlugs(config);
     const openaiContextCap = nativeContextLimits(config);
-    const requiredNativeComboTargets = new Set(listComboIds(config).flatMap(id => {
-      const combo = getCombo(config, id);
-      return combo?.targets.flatMap(target => (
-        target.provider === "openai" ? [target.model] : []
-      )) ?? [];
-    }));
-    for (const slug of nativeOpenAiSlugs()) {
+    const requiredNativeComboTargets = new Set(combos.flatMap(({ combo }) =>
+      combo.targets.flatMap(target => (
+        resolveComboTargetProvider(config, target).providerName === OPENAI_CODEX_PROVIDER_ID ? [target.model] : []
+      ))
+    ));
+    for (const slug of nativeOpenAiSlugs({ allowCodexRuntimeProbe: options?.skipCodexRuntimeProbe !== true })) {
       // A bare native disable key hides the native row, not a combo that targets it.
       // Keep synthetic native metadata available to those combos.
       if (disabled.has(slug) && !requiredNativeComboTargets.has(slug)) continue;
@@ -498,9 +526,7 @@ async function gatherRoutedModelsUncached(
       ...(custom.codexToolMode !== undefined ? { codexToolMode: custom.codexToolMode } : {}),
     });
   }
-  for (const id of onlyProvider === undefined ? listComboIds(config) : []) {
-    const combo = getCombo(config, id);
-    if (!combo) continue;
+  for (const { id, combo } of combos) {
     const comboNativeLimits = nativeContextLimits(config);
     const nativeContextWindow = combo.nativeAlias && combo.alias
       ? nativeOpenAiContextWindow(combo.alias, comboNativeLimits)
@@ -525,18 +551,33 @@ async function gatherRoutedModelsUncached(
         reasoningEfforts: nativeReasoningEfforts(combo.alias),
       }
       : undefined;
+    const hasSpeedPolicy = comboHasSpeedPolicy(combo.targets);
     const members = combo.targets
-      .map(target => resolveComboCatalogMember(
-        target,
-        memberByKey,
-        enrichedByName,
-        providerContextCap(config, target.provider),
-        nativeAliasFallback,
-        metadataModelIdCaseFoldByProvider.get(target.provider),
-        metadataConfigDirByProvider.get(target.provider),
-        visionSidecarEnabled,
-      ))
-      .filter((member): member is CatalogModel => member !== undefined);
+      .map(target => {
+        const resolved = resolveComboTargetProvider(config, target);
+        const lookup = resolved.namespaced ? { ...target, provider: resolved.providerName } : target;
+        const member = resolveComboCatalogMember(
+          lookup,
+          memberByKey,
+          enrichedByName,
+          providerContextCap(config, lookup.provider),
+          nativeAliasFallback,
+          metadataModelIdCaseFoldByProvider.get(lookup.provider),
+          metadataConfigDirByProvider.get(lookup.provider),
+          visionSidecarEnabled,
+        );
+        return member && resolved.namespaced ? { ...member, provider: target.provider } : member;
+      })
+      .filter((member): member is CatalogModel => member !== undefined)
+      .map(member => {
+        const speed = comboSpeeds.get(targetKey({ provider: member.provider, model: member.id }));
+        const allowed = speed && !(hasSpeedPolicy && speed.changedProvider);
+        return {
+          ...member,
+          supportsServiceTier: allowed ? speed.supportsServiceTier : false,
+          supportsUltraFastTier: allowed ? speed.supportsUltraFastTier : false,
+        };
+      });
     const derived = deriveComboCatalogModel(id, combo, members);
     if (derived) {
       const nativeDefault = combo.nativeAlias && combo.alias
@@ -726,19 +767,40 @@ async function gatherRoutedModelsUncached(
       ...(base.supportsReasoningSummaries === undefined && replaced.supportsReasoningSummaries !== undefined ? { supportsReasoningSummaries: replaced.supportsReasoningSummaries } : {}),
       ...(base.codexToolMode === undefined && replaced.codexToolMode !== undefined ? { codexToolMode: replaced.codexToolMode } : {}),
       ...(base.capabilities === undefined && replaced.capabilities !== undefined ? { capabilities: replaced.capabilities } : {}),
+      ...(replaced.agyThoughtLevels ? {
+        agyThoughtLevels: replaced.agyThoughtLevels,
+        ...projectThoughtLevels({ efforts: replaced.reasoningEfforts ?? [], current: replaced.defaultReasoningEffort },
+          cm.reasoningEfforts, cm.defaultReasoningEffort),
+      } : {}),
     } : base;
+    const customProviderHints = effectiveProvider
+      && (replaced?.webSearchToolType === undefined
+        || (merged.contextWindow === undefined && canInferVendorContext(cm.provider, effectiveProvider)))
+      ? applyProviderConfigHints(
+        cm.provider,
+        effectiveProvider,
+        { provider: cm.provider, id: cm.modelId },
+        providerContextCap(config, cm.provider),
+        metadataModelIdCaseFoldByProvider.get(cm.provider),
+        undefined,
+        metadataConfigDirByProvider.get(cm.provider),
+        false,
+      )
+      : undefined;
+    const customWebSearchToolType = replaced?.webSearchToolType ?? customProviderHints?.webSearchToolType;
+    const mergedWithSearchType = customWebSearchToolType !== undefined
+      ? { ...merged, webSearchToolType: customWebSearchToolType }
+      : merged;
     // A custom-only model may never appear in /models or the provider's configured roster.
     // Fill only its absent context; a full hint overlay would overwrite custom capabilities.
     const customContextHints = merged.contextWindow === undefined && effectiveProvider && canInferVendorContext(cm.provider, effectiveProvider)
-      ? applyProviderConfigHints(cm.provider, effectiveProvider, { provider: cm.provider, id: cm.modelId },
-        providerContextCap(config, cm.provider), metadataModelIdCaseFoldByProvider.get(cm.provider),
-        undefined, metadataConfigDirByProvider.get(cm.provider), false)
+      ? customProviderHints
       : undefined;
     const contextResolved: CatalogModel = customContextHints?.contextWindow !== undefined
-      ? { ...merged, contextWindow: customContextHints.contextWindow,
+      ? { ...mergedWithSearchType, contextWindow: customContextHints.contextWindow,
         ...(customContextHints.contextWindowInference ? { contextWindowInference: customContextHints.contextWindowInference } : {}),
         ...(customContextHints.contextCap !== undefined ? { contextCap: customContextHints.contextCap, contextCapped: customContextHints.contextCapped } : {}) }
-      : merged;
+      : mergedWithSearchType;
     // Catalog-advertised efforts are bounded whenever the model id is a pinned native
     // slug. Desktop validates that id, so a gateway such as YYLJ/gpt-6-astra still cannot
     // advertise none/minimal. Full native identity stays behind the alias predicate.
@@ -816,13 +878,6 @@ async function gatherRoutedModelsUncached(
         : [];
     });
   }));
-  const providerModelOutcomes = providerResults.map(result => (
-    result.outcome.provider === OPENAI_API_PROVIDER_ID
-      && capture.openAiApiPolicy.state === "captured"
-      && capture.openAiApiPolicy.models !== undefined
-      ? { provider: result.outcome.provider, state: "authoritative" as const }
-      : result.outcome
-  ));
   return {
     models: models.map(model => {
       const displayName = aliasDisplayNames.get(`${model.provider}/${model.id}`);
@@ -839,7 +894,7 @@ async function gatherRoutedModelsUncached(
     }),
     comboOmissions: localOmissions,
     providerAuthOutcomes: localProviderAuthOutcomes,
-    providerModelOutcomes,
+    providerModelOutcomes: providerResults.map(result => result.outcome),
     discoveryPolicySnapshots: capture.discoveryPolicySnapshots,
     // Stamped by each provider at the moment it chose its rows, not sampled here.
     providerContentRevisions: new Map(providerResults.map(result => [result.outcome.provider, result.contentRevision])),
@@ -856,6 +911,7 @@ export function augmentRoutedModelsWithRegistryOpenAiApiRows(
     models,
     config,
     captureTrustedOpenAiApiPolicy(OPENAI_API_PROVIDER_ID, true),
+    configured,
   );
 }
 
@@ -863,6 +919,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
   models: CatalogModel[],
   config: OcxConfig,
   policy: CatalogTrustedOpenAiApiPolicySnapshot,
+  capturedProvider: OcxProviderConfig | undefined,
   metadataConfigDir?: string,
 ): CatalogModel[] {
   if (policy.state !== "captured" || !policy.models) return models;
@@ -873,6 +930,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
     models.filter(model => model.provider === OPENAI_API_PROVIDER_ID).map(model => [model.id, model]),
   );
   const trustedRows = policy.models.map((id): CatalogModel => {
+    const search = capturedProvider && hostedSearchType(catalogModelPolicy(OPENAI_API_PROVIDER_ID, capturedProvider, id));
     const officialContext = policy.modelContextWindows?.[id];
     const officialMaxInput = policy.modelMaxInputTokens?.[id];
     const userContext = configured.modelContextWindows?.[id] ?? configured.contextWindow;
@@ -912,6 +970,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
       ...(maxInputTokens ? { maxInputTokens } : {}),
       ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
       ...(autoCompactTokenLimit !== undefined ? { autoCompactTokenLimit } : {}),
+      ...(search ? { webSearchToolType: search } : {}),
       ...(policy.modelInputModalities?.[id] ? { inputModalities: [...policy.modelInputModalities[id]!] } : {}),
       ...(policy.modelReasoningEfforts?.[id] ? { reasoningEfforts: [...policy.modelReasoningEfforts[id]!] } : {}),
     };
@@ -920,6 +979,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
   for (const trusted of trustedRows) {
     const live = existingById.get(trusted.id);
     if (!live) continue;
+    existingById.delete(trusted.id);
     const liveSignature = normalizedOpenAiApiSignature(live);
     const trustedSignature = normalizedOpenAiApiSignature(trusted);
     if (liveSignature === trustedSignature) continue;
@@ -932,6 +992,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
   return [
     ...models.filter(model => model.provider !== OPENAI_API_PROVIDER_ID),
     ...trustedRows,
+    ...existingById.values(),
   ];
 }
 

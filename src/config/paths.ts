@@ -1,36 +1,22 @@
 import { chmodSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { flushWindowsSecretAclReapsBeforeRemoval, hardenSecretDirAsync, windowsSecretAclApplies, withWindowsSecretAclSettled } from "../lib/windows-secret-acl";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { isPassiveRead } from "../lib/passive-read";
 import { trackBackgroundWork } from "../lib/background-work";
+import { getConfigDir } from "./config-dir";
 
-/**
- * Expand a leading `~` in user-supplied paths without interpreting shell
- * variables or `~user` forms that belong to the caller's shell.
- */
-export function expandUserPath(raw: string): string {
-  if (raw === "~") return homedir();
-  if (raw.startsWith("~/") || raw.startsWith("~\\")) return join(homedir(), raw.slice(2));
-  return raw;
-}
-let resolvedConfigDirCache: { raw: string | undefined; path: string } | null = null;
+export { expandUserPath, getConfigDir } from "./config-dir";
+
 const configDirHardeningFlights = new Map<string, Promise<void>>();
-
-export function getConfigDir(): string {
-  const raw = process.env["OPENCODEX_HOME"]?.trim() || undefined;
-  if (raw === "undefined" || raw === "./undefined") {
-    throw new Error('OPENCODEX_HOME resolved to "undefined"; set it to a config directory');
-  }
-  if (resolvedConfigDirCache && resolvedConfigDirCache.raw === raw) return resolvedConfigDirCache.path;
-  const path = raw ? resolve(expandUserPath(raw)) : join(homedir(), ".opencodex");
-  resolvedConfigDirCache = { raw, path };
-  return path;
-}
 
 export function getConfigPath(): string {
   return join(getConfigDir(), "config.json");
+}
+
+/** chmod only when the mode drifted: an unchanged chmod still bumps ctime and wakes the credential observer (#9477). */
+export function chmodIfDrifted(path: string, mode: number): void {
+  if ((statSync(path).mode & 0o7777) !== mode) chmodSync(path, mode);
 }
 
 export function hardenConfigDir(): void {
@@ -41,11 +27,17 @@ export function hardenConfigDir(): void {
   // have changed the protected directory used by the test-home boundary.
   assertNotRealHomeUnderTest(dir);
   // Follow directory links as before, but never apply directory permissions to a file.
-  try { if (!statSync(dir).isDirectory()) return; } catch { return; }
+  let dirMode: number;
+  try {
+    const stat = statSync(dir);
+    if (!stat.isDirectory()) return;
+    dirMode = stat.mode & 0o7777;
+  } catch { return; }
   // Windows privacy is enforced by NTFS ACLs. chmod only changes DOS attributes there;
   // doing it before the ACL lookup can invalidate its ctime-based successful observation.
   if (!windowsSecretAclApplies()) {
-    try { chmodSync(dir, 0o700); } catch { /* best-effort */ }
+    // An unchanged mode is not re-applied: chmod bumps ctime even when nothing changes (#9477).
+    try { if (dirMode !== 0o700) chmodSync(dir, 0o700); } catch { /* best-effort */ }
   }
   if (windowsSecretAclApplies() && !configDirHardeningFlights.has(dir)) {
     // This is an optional read-path harden. Waiting synchronously here used to stop the Bun

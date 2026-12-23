@@ -4,7 +4,7 @@ import { isOrchestratedUpdateArgv } from "../update/orchestrated-arguments.mjs";
 export function skipsCodexShimAutoRestore(command: string | undefined, args: string[]): boolean {
   if (command === "uninstall" || command === "remove") return true;
   // Contract discovery and orchestrated update must validate before any repair.
-  if (command === "capabilities") return true;
+  if (command === "capabilities" || command === "batch") return true;
   // Reading the bounded link diagnostics file must not repair, harden or create anything first.
   if (command === "link" && args[1] === "diagnostics") return true;
   if (command === "update" && isOrchestratedUpdateArgv(args)) return true;
@@ -25,6 +25,8 @@ export function skipsCodexShimAutoRestore(command: string | undefined, args: str
   if (command === "lab") return true;
   // Local messaging owns its helpers; even malformed usage must not repair/start anything.
   if (command === "message") return true;
+  // Explicit Antigravity task delegation owns its stdio MCP and CLI subcommands without shim repair.
+  if (command === "agy-task") return true;
   // `resolve` is read-only inspection for embedding shells: a lookup made to populate
   // a consent surface must not trigger a shim repair side effect first.
   if (command === "resolve") return true;

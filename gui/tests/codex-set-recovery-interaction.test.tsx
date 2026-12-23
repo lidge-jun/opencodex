@@ -83,6 +83,10 @@ beforeEach(() => {
       if (url.pathname.startsWith("/api/codex-auth/active")) {
         return Response.json({ activeCodexAccountId: null, autoSwitchThreshold: 80 });
       }
+      // Main-account protection renders outside Advanced, so the page reads it on mount.
+      if (url.pathname === "/api/settings") {
+        return Response.json({ codexMainAccountHardLock: true, mainAccountHardLock: { enabled: true, state: "ready" } });
+      }
       return Response.json({});
     },
   });

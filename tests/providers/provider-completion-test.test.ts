@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { frame, chat, fixture } from "../helpers/provider-completion-fixture";
+import { frame, chat, anthropic, fixture } from "../helpers/provider-completion-fixture";
 import { runProviderCompletionTest, COMPLETION_TEST_PROMPT, COMPLETION_TEST_MAX_BYTES } from "../../src/server/management/provider-completion-test";
 import { setProviderKeychainEntryFactoryForTests } from "../../src/providers/key-store";
 import * as keyResolver from "../../src/providers/api-key-resolve";
@@ -30,7 +30,9 @@ describe("completion test applicability and input", () => {
   });
   for (const [overrides, reason] of [
     [{ disabled: true, authMode: "oauth" }, "disabled"], [{ authMode: "forward" }, "forward_auth"],
-    [{ authMode: "oauth" }, "oauth_auth"], [{ adapter: "anthropic" }, "unsupported_adapter"], [{ adapter: "google" }, "unsupported_adapter"],
+    [{ authMode: "oauth" }, "oauth_auth"], [{ adapter: "google" }, "unsupported_adapter"],
+    [{ adapter: "anthropic", disabled: true }, "disabled"], [{ adapter: "anthropic", authMode: "forward" }, "forward_auth"],
+    [{ adapter: "anthropic", authMode: "oauth" }, "oauth_auth"],
   ] as const) test(`${reason} runs before resolving any stored key`, async () => {
     let reads = 0;
     setProviderKeychainEntryFactoryForTests(() => { reads++; throw new Error("must not read"); });
@@ -77,6 +79,20 @@ describe("completion test applicability and input", () => {
     expect(await f.run()).toMatchObject({ error: { code: "credential_missing" } });
     expect(f.calls).toHaveLength(0);
   });
+  test("anthropic missing key refuses without a send", async () => {
+    const f = fixture({ adapter: "anthropic", apiKey: undefined });
+    expect(await f.run()).toMatchObject({ error: { code: "credential_missing" } });
+    expect(f.calls).toHaveLength(0);
+  });
+  for (const overrides of [
+    { adapter: "anthropic" as const, authMode: "local" as const, apiKey: undefined },
+    { adapter: "anthropic" as const, keyOptional: true, apiKey: undefined },
+    { adapter: "anthropic" as const, keyOptional: true, apiKey: "   " },
+  ]) test(`anthropic keyless ${overrides.authMode ?? "key"} row refuses like the adapter`, async () => {
+    const f = fixture(overrides);
+    expect(await f.run()).toMatchObject({ error: { code: "credential_missing" } });
+    expect(f.calls).toHaveLength(0);
+  });
   test("invalid per-model adapter is ignored by the shared resolver", async () => {
     const f = fixture({ modelAdapters: { "test-model": "anthropic" as any } });
     expect(await f.run()).toMatchObject({ ok: true, wire: "openai-chat" });
@@ -85,11 +101,178 @@ describe("completion test applicability and input", () => {
   test("alias to a hard-pinned unsupported wire is rejected before credentials", async () => {
     let reads = 0;
     setProviderKeychainEntryFactoryForTests(() => { reads++; throw new Error("must not read"); });
-    const f = fixture({ apiKey: "keychain:fixture", modelAliases: { "minimax-m2.7": "friendly" } });
+    const f = fixture({ baseUrl: "https://opencode.ai/zen/go/v1", apiKey: "keychain:fixture",
+      modelAliases: { "gemini-4-argon-contributor": "friendly" } });
     f.config.providers["opencode-go"] = f.row;
     expect(await runProviderCompletionTest({ config: f.config, name: "opencode-go", model: "friendly" }))
-      .toEqual({ applicable: false, reason: "unsupported_adapter", adapter: "anthropic" });
+      .toEqual({ applicable: false, reason: "unsupported_adapter", adapter: "google" });
     expect(reads).toBe(0);
+    expect(f.calls).toHaveLength(0);
+  });
+});
+
+describe("anthropic messages wire", () => {
+  for (const [apiKeyTransport, header, value] of [
+    [undefined, "x-api-key", "opaque-fixture-key"],
+    ["x-api-key", "x-api-key", "opaque-fixture-key"],
+    ["bearer", "authorization", "Bearer opaque-fixture-key"],
+  ] as const) test(`key auth transport ${apiKeyTransport ?? "default"} reaches /v1/messages with bounded body and headers`, async () => {
+    const f = fixture({ adapter: "anthropic", apiKeyTransport, headers: { "X-Provider": "fixture" } },
+      () => new Response(anthropic("test-model", ["O", "K"])));
+    const result = await f.run();
+    expect(result).toMatchObject({ applicable: true, ok: true, requestedModel: "test-model", wireModel: "test-model",
+      wire: "anthropic", upstreamModel: "test-model", modelComparison: "match", identityVerified: false,
+      outputTokenCap: 32, termination: "completed", error: null });
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]!.url).toBe("https://provider.example/v1/messages");
+    const init = f.calls[0]!.init!;
+    expect(JSON.parse(String(init.body))).toEqual({ model: "test-model", max_tokens: 32,
+      messages: [{ role: "user", content: COMPLETION_TEST_PROMPT }], stream: true });
+    const headers = new Headers(init.headers);
+    expect(headers.get("anthropic-version")).toBe("2023-06-01");
+    expect(headers.get("content-type")).toBe("application/json");
+    expect(headers.get("accept")).toBe("text/event-stream");
+    expect(headers.get("x-provider")).toBe("fixture");
+    expect(headers.get(header)).toBe(value);
+    expect(headers.get(header === "authorization" ? "x-api-key" : "authorization")).toBeNull();
+    expect(init.redirect).toBe("manual");
+    expect(init.signal!.aborted).toBe(true);
+  });
+  test("two visible text deltas complete after message_stop and TTFT starts at the first", async () => {
+    let clock = 0;
+    const frames = [
+      frame({ type: "message_start", message: { model: "test-model" } }, "message_start"),
+      frame({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "opaque-private-thought" } }, "content_block_delta"),
+      frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "O" } }, "content_block_delta"),
+      frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "K" } }, "content_block_delta"),
+      frame({ type: "message_stop" }, "message_stop"),
+    ];
+    const f = fixture({ adapter: "anthropic" }, () => new Response(new ReadableStream({ pull(c) {
+      clock += 50;
+      const next = frames.shift(); if (next) c.enqueue(new TextEncoder().encode(next)); else c.close();
+    } }, { highWaterMark: 0 }), { headers: { "content-type": "text/event-stream" } }));
+    const result = await f.run("test-model", { now: () => clock });
+    expect(result).toMatchObject({ ok: true, wire: "anthropic", termination: "completed", ttftMs: 150, totalLatencyMs: 250 });
+    expect(JSON.stringify(result)).not.toContain("opaque-private-thought");
+  });
+  test("model mismatch is reported from message_start metadata", async () => {
+    const f = fixture({ adapter: "anthropic" }, () => new Response(anthropic("other-model")));
+    expect(await f.run()).toMatchObject({ ok: true, wire: "anthropic",
+      upstreamModel: "other-model", modelComparison: "mismatch", identityVerified: false });
+  });
+  test("message_start metadata is redacted when it contains a configured secret", async () => {
+    const f = fixture({ adapter: "anthropic" }, () => new Response(anthropic("opaque-fixture-key")));
+    const result = await f.run();
+    expect(result).toMatchObject({ ok: true, wire: "anthropic", upstreamModel: "[redacted]", modelComparison: "mismatch" });
+    expect(JSON.stringify(result)).not.toContain("opaque-fixture-key");
+  });
+  test("missing message_start model is unknown metadata", async () => {
+    const payload = frame({ type: "message_start", message: {} }, "message_start")
+      + frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } }, "content_block_delta")
+      + frame({ type: "message_stop" }, "message_stop");
+    const f = fixture({ adapter: "anthropic" }, () => new Response(payload));
+    expect(await f.run()).toMatchObject({ ok: true, wire: "anthropic",
+      upstreamModel: null, modelComparison: "unknown", comparisonNote: "missing_metadata" });
+  });
+  test("hard-pinned anthropic alias resolves the native model and Go session header", async () => {
+    const f = fixture({ baseUrl: "https://opencode.ai/zen/go/v1", modelAliases: { "minimax-m2.7": "friendly" } },
+      () => new Response(anthropic("minimax-m2.7")));
+    f.config.providers["opencode-go"] = f.row;
+    const result = await runProviderCompletionTest({ config: f.config, name: "opencode-go", model: "friendly" });
+    expect(result).toMatchObject({ ok: true, wire: "anthropic", requestedModel: "friendly",
+      wireModel: "minimax-m2.7", modelComparison: "match" });
+    expect(f.calls[0]!.url).toBe("https://opencode.ai/zen/go/v1/messages");
+    expect(new Headers(f.calls[0]!.init!.headers).get("x-opencode-session")).toMatch(/^ocx_[a-f0-9]{32}$/);
+  });
+  test("canonical Command Code anthropic probe mints a session header", async () => {
+    const f = fixture({ adapter: "anthropic", baseUrl: "https://api.commandcode.ai/provider/v1" },
+      () => new Response(anthropic("claude-fixture")));
+    const result = await f.run("claude-fixture");
+    expect(result).toMatchObject({ ok: true, wire: "anthropic" });
+    expect(f.calls[0]!.url).toBe("https://api.commandcode.ai/provider/v1/messages");
+    expect(new Headers(f.calls[0]!.init!.headers).get("commandcode-session-id"))
+      .toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-8[a-f0-9]{3}-[a-f0-9]{12}$/);
+  });
+  test("configured Anthropic headers replace default names case-insensitively", async () => {
+    const f = fixture({ adapter: "anthropic", headers: {
+      "anthropic-version": "2024-01-01",
+      "user-agent": "relay-client",
+      "content-type": "application/json; charset=utf-8",
+    } }, () => new Response(anthropic("test-model")));
+    const result = await f.run();
+    expect(result).toMatchObject({ ok: true, wire: "anthropic" });
+    const headers = new Headers(f.calls[0]!.init!.headers);
+    expect(headers.get("anthropic-version")).toBe("2024-01-01");
+    expect(headers.get("user-agent")).toBe("relay-client");
+    expect(headers.get("content-type")).toBe("application/json; charset=utf-8");
+  });
+  test("configured Anthropic header env references resolve like the adapter; unset ones are omitted", async () => {
+    const set = "OCX_PROBE_RELAY_TOKEN_FIXTURE";
+    const unset = "OCX_PROBE_RELAY_UNSET_FIXTURE";
+    const previous = process.env[set];
+    process.env[set] = "relay-secret-value";
+    delete process.env[unset];
+    try {
+      const f = fixture({ adapter: "anthropic", headers: { "X-Relay-Auth": `\${${set}}`, "X-Relay-Unset": `\${${unset}}` } },
+        () => new Response(anthropic("test-model")));
+      const result = await f.run();
+      expect(result).toMatchObject({ ok: true, wire: "anthropic" });
+      const headers = new Headers(f.calls[0]!.init!.headers);
+      expect(headers.get("x-relay-auth")).toBe("relay-secret-value");
+      expect(headers.has("x-relay-unset")).toBe(false);
+      expect(JSON.stringify(result)).not.toContain("relay-secret-value");
+    } finally {
+      if (previous === undefined) delete process.env[set];
+      else process.env[set] = previous;
+    }
+  });
+  test("a padded header env value echoed as the upstream model is masked in its transmitted spelling", async () => {
+    const name = "OCX_PROBE_RELAY_PADDED_FIXTURE";
+    const previous = process.env[name];
+    process.env[name] = "  opaque-relay-credential  ";
+    try {
+      const f = fixture({ adapter: "anthropic", headers: { "X-Relay-Auth": `\${${name}}` } },
+        () => new Response(anthropic("opaque-relay-credential")));
+      const result = await f.run();
+      expect(new Headers(f.calls[0]!.init!.headers).get("x-relay-auth")).toBe("opaque-relay-credential");
+      expect(JSON.stringify(result)).not.toContain("opaque-relay-credential");
+    } finally {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    }
+  });
+  test("EOF after message_delta stop_reason completes like the adapter", async () => {
+    const payload = frame({ type: "message_start", message: { model: "test-model" } }, "message_start")
+      + frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } }, "content_block_delta")
+      + frame({ type: "message_delta", delta: { stop_reason: "end_turn" } }, "message_delta");
+    const f = fixture({ adapter: "anthropic" }, () => new Response(payload));
+    expect(await f.run()).toMatchObject({ ok: true, wire: "anthropic", termination: "completed" });
+  });
+  test("anthropicEofTolerance completes visible text on EOF", async () => {
+    const payload = frame({ type: "message_start", message: { model: "test-model" } }, "message_start")
+      + frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } }, "content_block_delta");
+    const f = fixture({ adapter: "anthropic", anthropicEofTolerance: true }, () => new Response(payload));
+    expect(await f.run()).toMatchObject({ ok: true, wire: "anthropic", termination: "completed" });
+  });
+  for (const terminated of [true, false]) test(`stop_reason error after text is stream_error (message_stop: ${terminated})`, async () => {
+    const payload = frame({ type: "message_start", message: { model: "test-model" } }, "message_start")
+      + frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } }, "content_block_delta")
+      + frame({ type: "message_delta", delta: { stop_reason: "error" } }, "message_delta")
+      + (terminated ? frame({ type: "message_stop" }, "message_stop") : "");
+    const f = fixture({ adapter: "anthropic" }, () => new Response(payload));
+    expect(await f.run()).toMatchObject({ ok: false, termination: "failed", error: { code: "stream_error" } });
+  });
+  test("anthropic keeps a bracketed model suffix despite modelSuffixBracketStrip", async () => {
+    const f = fixture({ adapter: "anthropic", modelSuffixBracketStrip: true }, () => new Response(anthropic("native[1m]")));
+    const result = await f.run("native[1m]");
+    expect(result).toMatchObject({ ok: true, wire: "anthropic", wireModel: "native[1m]", modelComparison: "match" });
+    expect(JSON.parse(String(f.calls[0]!.init!.body)).model).toBe("native[1m]");
+  });
+  test("narrow allowedWires refuses anthropic without a send", async () => {
+    const f = fixture({ adapter: "anthropic" });
+    expect(await runProviderCompletionTest({ config: f.config, name: "fixture", model: "test-model",
+      allowedWires: ["openai-chat", "openai-responses"] }))
+      .toEqual({ applicable: false, reason: "unsupported_adapter", adapter: "anthropic" });
     expect(f.calls).toHaveLength(0);
   });
 });
@@ -236,6 +419,19 @@ describe("failure classification and cleanup", () => {
     expect(f.calls).toHaveLength(1);
     expect(cancelled).toBe(true);
   });
+  for (const status of [401, 500, 302]) test(`anthropic HTTP ${status} never reads a secret body or follows Location`, async () => {
+    let cancelled = false;
+    const f = fixture({ adapter: "anthropic" }, () => new Response(new ReadableStream({ start(c) {
+      c.enqueue(new TextEncoder().encode("opaque-fixture-key"));
+    }, cancel() { cancelled = true; } }), { status, headers: { location: "https://other.example/secret" } }));
+    const result = await f.run();
+    expect(result).toMatchObject({ wire: "anthropic", ok: false, termination: "failed",
+      error: { code: status === 302 ? "redirect" : "http_status", ...(status === 302 ? {} : { status }) } });
+    expect(JSON.stringify(result)).not.toContain("opaque-fixture-key");
+    expect(JSON.stringify(result)).not.toContain("other.example");
+    expect(f.calls).toHaveLength(1);
+    expect(cancelled).toBe(true);
+  });
   test("network throw has fixed safe error", async () => {
     const f = fixture({}, () => { throw new Error("opaque-fixture-key https://secret.example"); });
     expect(await f.run()).toMatchObject({ error: { code: "network", message: "Upstream network request failed." } });
@@ -249,6 +445,17 @@ describe("failure classification and cleanup", () => {
     ["openai-responses", frame({ type: "response.output_text.delta", delta: "OK" }), "premature_eof"],
     ["openai-chat", frame("[DONE]"), "no_content"],
     ["openai-responses", frame({ type: "response.completed" }), "no_content"],
+    ["anthropic", frame({ type: "message_start", message: { model: "test-model" } }) + frame({ type: "message_stop" }), "no_content"],
+    ["anthropic", frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } }), "premature_eof"],
+    ["anthropic", frame({ type: "message_start", message: { model: "test-model" } })
+      + frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } })
+      + frame({ type: "message_delta", delta: { stop_reason: "error" } })
+      + frame({ type: "message_stop" }), "stream_error"],
+    ["anthropic", frame({ type: "message_start", message: { model: "test-model" } })
+      + frame({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "opaque-fixture-key" } })
+      + frame({ type: "message_stop" }), "no_content"],
+    ["anthropic", frame({ type: "error", error: { type: "overloaded_error", message: "opaque-fixture-key" } }), "stream_error"],
+    ["anthropic", "event: content_block_delta\ndata: {\"error\":\"opaque-fixture-key\"\n\n", "stream_error"],
   ] as const) test(`${wire} ${code} ${payload.length}`, async () => {
     let cancelled = false;
     const f = fixture({ adapter: wire }, () => new Response(new ReadableStream({ start(c) {
@@ -310,4 +517,30 @@ describe("failure classification and cleanup", () => {
     expect(await f.run("test-model", {}, AbortSignal.abort())).toMatchObject({ error: { code: "aborted" } });
     expect(f.calls).toHaveLength(0);
   });
+  test("opencode-go completion test sends deterministic x-opencode-session header", async () => {
+    const f = fixture({ baseUrl: "https://opencode.ai/zen/go/v1" });
+    f.config.providers["opencode-go"] = f.row;
+    const res = await runProviderCompletionTest({ config: f.config, name: "opencode-go", model: "glm-5" });
+    expect(res).toMatchObject({ ok: true, wire: "openai-chat" });
+    expect(f.calls).toHaveLength(1);
+    expect(new Headers(f.calls[0]?.init?.headers).get("x-opencode-session")).toBeTruthy();
+  });
+  for (const wire of ["openai-chat", "openai-responses"] as const) test(`Go ${wire} session is stable and respects explicit headers`, async () => {
+    const payload = wire === "openai-chat" ? chat() : frame({ type: "response.output_text.delta", delta: "OK" }) + frame({ type: "response.completed" });
+    const f = fixture({ adapter: wire, baseUrl: "https://opencode.ai/zen/go/v1" }, () => new Response(payload));
+    expect(await f.run()).toMatchObject({ ok: true, wire });
+    expect(await f.run()).toMatchObject({ ok: true, wire });
+    const header = (i: number) => new Headers(f.calls[i]!.init!.headers).get("x-opencode-session");
+    expect(header(0)).toMatch(/^ocx_[a-f0-9]{32}$/);
+    expect(header(1)).toBe(header(0));
+    f.row.headers = { "X-OpenCode-Session": "explicit-session" };
+    expect(await f.run()).toMatchObject({ ok: true });
+    expect(header(2)).toBe("explicit-session");
+  });
+  for (const baseUrl of ["https://provider.example/v1", "https://opencode.ai/zen/go/v1/other"]) test(`no Go session for ${baseUrl}`, async () => {
+    const f = fixture({ adapter: "openai-responses", baseUrl }, () => new Response(frame({ type: "response.output_text.delta", delta: "OK" }) + frame({ type: "response.completed" })));
+    expect(await f.run()).toMatchObject({ ok: true });
+    expect(new Headers(f.calls[0]!.init!.headers).has("x-opencode-session")).toBe(false);
+  });
+
 });

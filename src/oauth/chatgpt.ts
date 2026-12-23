@@ -188,19 +188,14 @@ export function extractAccountIdClaims(token?: string): { accountId: string | un
   if (!token) return { accountId: undefined, conflict: false };
   const payload = decodeJwtPayload(token);
   if (!payload) return { accountId: undefined, conflict: false };
-  const top = typeof payload.chatgpt_account_id === "string" ? payload.chatgpt_account_id : undefined;
-  const ns = payload["https://api.openai.com/auth"];
-  const namespaced = ns && typeof ns === "object"
-    && typeof (ns as Record<string, unknown>).chatgpt_account_id === "string"
-    ? (ns as Record<string, unknown>).chatgpt_account_id as string
-    : undefined;
+  const top = payload.chatgpt_account_id;
+  const ns = payload[CHATGPT_AUTH_NAMESPACE];
+  const nested = ns && typeof ns === "object" ? (ns as Record<string, unknown>).chatgpt_account_id : undefined;
   const orgs = payload.organizations;
-  const org = Array.isArray(orgs) && orgs[0] && typeof orgs[0].id === "string"
-    ? orgs[0].id as string
-    : undefined;
+  const org = Array.isArray(orgs) ? usableAccountId(orgs[0]?.id) : undefined;
   return {
-    accountId: top ?? namespaced ?? org,
-    conflict: top !== undefined && namespaced !== undefined && top !== namespaced,
+    accountId: usableAccountId(top) ?? usableAccountId(nested) ?? org,
+    conflict: typeof top === "string" && typeof nested === "string" && top.trim() !== nested.trim(),
   };
 }
 

@@ -9,6 +9,7 @@
  * Design of record: devlog/_fin/260802_client_toggle_api/040_wp4_management_api.md.
  */
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { LinkApplyBusyError, withLinkApply } from "../../client/link-home";
 import { saveConfigPreservingClaudeCode } from "../../config";
 import { listAsideProfileStates, type AsideProfilesInput } from "../../integrations/aside-profiles";
@@ -94,8 +95,8 @@ export interface IntegrationStateListEnvelope {
 }
 
 export type IntegrationToggleEnvelope =
-  | ({ clientId: IntegrationClientId } & ApplyResult)
-  | ({ clientId: IntegrationClientId } & DisableResult);
+  | ({ clientId: IntegrationClientId; advisorMcp?: unknown } & ApplyResult)
+  | ({ clientId: IntegrationClientId; advisorMcp?: unknown } & DisableResult);
 
 export type IntegrationRestoreEnvelope = {
   clientId: IntegrationClientId;
@@ -617,7 +618,8 @@ function writerFailureResponse(
     ...(result.residual ? { residual: true } : {}),
   };
 
-  if (result.reason === "unsafe") {
+  if (result.reason === "unsafe" || result.reason === "copilot_linked_sessions"
+    || result.reason === "copilot_active_models" || result.reason === "copilot_unsafe_settings") {
     return jsonResponse({
       error: "integration config is unsafe",
       code: "integration_unsafe",
@@ -1083,6 +1085,7 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
         }, 404, req, ctx.config);
       }
       restoreClientId = operation.clientId;
+      const recordsDecision = restoreDecides && isRouteClientId(operation.clientId);
       const snapshot = store.readSnapshot(operation);
       if (snapshot.kind === "expired") {
         return jsonResponse({
@@ -1112,7 +1115,7 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
         integrationMutationTestHooks?.io?.now ?? Date.now,
         async () => {
           const apply = async () => {
-            if (restoreDecides) {
+            if (recordsDecision) {
               const refused = prepareHomeIntegrationDecision(ctx, operation.clientId);
               if (refused) return refused;
             }
@@ -1141,9 +1144,9 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
             if (stale) return stale;
             if (!result.ok) return writerFailureResponse(operation.clientId, result, ctx);
             const restored = jsonResponse(result satisfies IntegrationRestoreEnvelope, 200, req, ctx.config);
-            return restoreDecides ? recordHomeIntegrationDecision(ctx, operation.clientId, restored, () => ownedIntent(store, operation.clientId)) : restored;
+            return recordsDecision ? recordHomeIntegrationDecision(ctx, operation.clientId, restored, () => ownedIntent(store, operation.clientId)) : restored;
           };
-          return restoreDecides ? withLinkApply(apply) : apply();
+          return recordsDecision ? withLinkApply(apply) : apply();
         },
       );
       return jsonResponse(await response.clone().json(), response.status, req, ctx.config);
@@ -1302,7 +1305,40 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
           const stale = guard?.response();
           if (stale) return stale;
           if (!result.ok) return writerFailureResponse(requestedClient, result, ctx);
-          const toggled = jsonResponse(result satisfies IntegrationToggleEnvelope, 200, req, ctx.config);
+          let advisorMcp: unknown;
+          if (!integrationMutationTestHooks?.io && !hermesRequestScope(req)) {
+            try {
+              const { isAdvisorMcpClientId, reconcileAdvisorMcpForRoutedClient } =
+                await import("../../advisor/client-mcp");
+              if (isAdvisorMcpClientId(requestedClient)) {
+                const overrides = pathOverrides();
+                const customStore = integrationMutationTestHooks?.store;
+                const mcpOptions = {
+                  ...(overrides.home ? { homeDir: overrides.home } : {}),
+                  ...(overrides.env ? { env: overrides.env } : {}),
+                  ...(customStore ? { configDir: dirname(customStore.root) } : {}),
+                };
+                advisorMcp = reconcileAdvisorMcpForRoutedClient(
+                  requestedClient,
+                  parsed.enabled === true,
+                  ctx.config,
+                  mcpOptions,
+                );
+              }
+            } catch (error) {
+              // Optional Advisor MCP reconciliation must degrade without interrupting a committed
+              // Routing change or skipping Home route-intent recording below.
+              advisorMcp = {
+                ok: false,
+                changed: false,
+                error: error instanceof Error ? error.message : String(error),
+              };
+            }
+          }
+          const envelope: IntegrationToggleEnvelope = advisorMcp === undefined
+            ? (result satisfies IntegrationToggleEnvelope)
+            : { ...(result satisfies IntegrationToggleEnvelope), advisorMcp };
+          const toggled = jsonResponse(envelope, 200, req, ctx.config);
           return recordsDecision ? recordHomeIntegrationDecision(ctx, requestedClient, toggled, () => ({ enabled: parsed.enabled === true,
             ...(modelNames !== undefined && (requestedClient === "hermes" || requestedClient === "commandcode") ? { modelNames } : {}) })) : toggled;
         };

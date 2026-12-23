@@ -1,40 +1,16 @@
 import { markProxyError } from "../lib/client-error-body";
-import type { OcxConfig, OcxClaudeCodeConfig } from "../types";
+import type { OcxConfig, OcxClaudeCodeConfig, OcxRequestOptions } from "../types";
 import { isAnthropicOutputSchema, satisfiesOpenAiStrictSchema } from "../adapters/anthropic-output-schema";
 import { resolveAlias } from "./alias";
+import { configuredClassifierRoute } from "./classifier-routing";
 import { stripOneMillionMarker } from "./context-windows";
 import { isUnresolvedDesktop3pAlias, resolveDesktop3pAlias } from "./desktop-3p";
-import { validDateAlias } from "./desktop-profile";
+import { desktopProfileRouteForAlias, validDateAlias } from "./desktop-profile";
 import { AnthropicRequestError, DesktopModelMappingUnavailableError, isRec, type Rec } from "./inbound-records";
 
 function isClaudeClassifierModel(model: string): boolean {
   const stripped = model.replace(/-\d{8}$/, "");
   return /^claude-opus-[45]/.test(stripped);
-}
-
-/**
- * Explicitly configured classifier route for Claude Code Auto Mode safety checks (#1697).
- *
- * Only OPERATOR-DECLARED targets are used: `classifierModel`, then the ordered
- * `classifierFallbacks`. Both are qualified `provider/model` strings the operator chose, so
- * routing them crosses no boundary the operator did not ask for.
- *
- * Deliberately NOT here: inferring a provider from `claudeCode.model`. That value is the
- * injected/default config slot, not the provider the live session actually selected, so it goes
- * stale the moment the user changes the model picker -- and acting on it would silently move a
- * classifier turn onto a provider with its own privacy and billing consequences. Live session
- * affinity needs the request/session state this function does not have; it is tracked as
- * follow-up work rather than approximated from static config.
- */
-function configuredClassifierRoute(cc?: OcxClaudeCodeConfig): string | undefined {
-  const explicit = typeof cc?.classifierModel === "string" ? cc.classifierModel.trim() : "";
-  if (explicit.length > 0) return explicit;
-  if (Array.isArray(cc?.classifierFallbacks)) {
-    for (const candidate of cc.classifierFallbacks) {
-      if (typeof candidate === "string" && candidate.trim().length > 0) return candidate.trim();
-    }
-  }
-  return undefined;
 }
 
 /** Alias first, then modelMap: exact id, then date-suffix-stripped (`-\d{8}$`), then classifier affinity/config, else passthrough. */
@@ -58,9 +34,11 @@ export function resolveInboundModel(model: string, cc?: OcxClaudeCodeConfig): st
   if (typeof exact === "string" && exact.length > 0) return exact;
   if (isUnresolvedDesktop3pAlias(model)) {
     const base = model.endsWith("--fast") ? model.slice(0, -"--fast".length) : model;
-    // A missing date-shaped ID is ambiguous even after a successful but partial
-    // discovery. Never infer that a genuine native model is invalid or reroute it.
-    if (validDateAlias(base)) throw new DesktopModelMappingUnavailableError();
+    // A missing date-shaped ID or an alias listed in the active Desktop profile could not
+    // be established from discovery. Never guess or reroute it; report a recoverable 503.
+    if (validDateAlias(base) || desktopProfileRouteForAlias(cc?.desktopProfile, base) !== null) {
+      throw new DesktopModelMappingUnavailableError();
+    }
     throw markProxyError(new AnthropicRequestError("Unknown Claude Desktop alias; reapply the Desktop profile from the connected hub"));
   }
   const stripped = model.replace(/-\d{8}$/, "");
@@ -89,8 +67,10 @@ export function effortForThinkingBudget(budget: number): string {
  * `thinking:{type:"adaptive"}` + `output_config:{effort:"..."}` (verified by local
  * capture of claude 2.1.207 and CLIProxyAPI#1540). Forward the level verbatim when it
  * is a known Responses effort; unknown strings are dropped so downstream defaults win.
+ * `persistent` reaches here only through the generated-agent effort directive; the route's
+ * Persistent capability decides its wire value downstream.
  */
-const OUTPUT_CONFIG_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+const OUTPUT_CONFIG_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 export function effortFromOutputConfig(outputConfig: unknown): string | undefined {
   if (!isRec(outputConfig)) return undefined;
   const effort = outputConfig.effort;
@@ -129,6 +109,22 @@ export function formatFromOutputConfig(outputConfig: unknown, resolvedModel?: st
 }
 
 /**
+ * The raw Messages `json_schema` format when the shared translator cannot represent its schema.
+ * Kept out of the translated body for other destinations; the Claude CLI adapter receives it
+ * process-locally and refuses the request before usage admission or spawn.
+ */
+export function rawMessagesJsonSchemaFormat(outputConfig: unknown): OcxRequestOptions["textFormat"] | undefined {
+  if (!isRec(outputConfig) || !isRec(outputConfig.format)) return undefined;
+  const format = outputConfig.format;
+  if (format.type !== "json_schema") return undefined;
+  return {
+    type: "json_schema",
+    name: "response",
+    ...(isRec(format.schema) ? { schema: format.schema } : {}),
+  };
+}
+
+/**
  * ocx-route directive (devlog 072): injected agent-definition bodies carry
  * `<!-- ocx-route: <model> -->` because Claude Code 2.1.207 ignores custom
  * gateway ids in agent frontmatter (live-proven fallback to sonnet). The body
@@ -136,7 +132,7 @@ export function formatFromOutputConfig(outputConfig: unknown, resolvedModel?: st
  * FIRST directive wins; the scan is bounded to the system field.
  */
 const OCX_ROUTE_RE = /<!--\s*ocx-route:\s*([^\s]+)\s*-->/;
-const OCX_EFFORT_RE = /<!--\s*ocx-effort:\s*(low|medium|high|xhigh|max)\s*-->/;
+const OCX_EFFORT_RE = /<!--\s*ocx-effort:\s*(low|medium|high|xhigh|max|persistent)\s*-->/;
 
 function systemText(body: unknown): string | null {
   if (!isRec(body)) return null;

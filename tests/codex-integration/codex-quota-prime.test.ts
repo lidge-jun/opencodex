@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, spyOn } from "bun:test";
+import { bindCodexPoolRoutingConfigForTests, bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
+import { codexAccountFetch, CodexAccountRouteUnavailableError } from "../../src/codex/account-egress-runtime";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,11 +18,13 @@ import {
   setCodexPoolQuotaTokenResolverForTests,
 } from "../../src/codex/auth-api";
 import {
+  capturePoolQuotaWriter,
   CodexCredentialGenerationConflictError,
   CodexCredentialRefreshLockTimeoutError,
   readCodexAccountRecord,
   saveCodexAccountCredential,
 } from "../../src/codex/account-store";
+import { applyAccountQuotaFromUpstreamHeaders } from "../../src/codex/quota";
 import { resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
 import { isCodexAccountHeldForCredits } from "../../src/codex/account-credit-use";
 import * as sweeper from "../../src/lib/state-store-sweeper";
@@ -115,6 +119,7 @@ describe("primeCodexPoolQuotas", () => {
     setAsyncIcaclsRunnerForTests(async () => aclSuccess);
     mkdirSync(TEST_CODEX_HOME, { recursive: true });
     process.env.OPENCODEX_HOME = TEST_DIR;
+    bindStoredCodexPoolRoutingForTests();
     // Isolate the main-account source: TEST_CODEX_HOME has no auth.json, so the
     // main account is deterministically absent and priming only touches the pool.
     process.env.CODEX_HOME = TEST_CODEX_HOME;
@@ -143,6 +148,39 @@ describe("primeCodexPoolQuotas", () => {
     if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
     else process.env.CODEX_HOME = previousCodexHome;
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
+  });
+
+  test("normal background prime renews pool topology independently of fresh usage headers", async () => {
+    const config = makeConfig({ codexAccounts: [{ id: "p1", email: "p1@example.test", isMain: false }] });
+    const start = Date.now();
+    const credential = { accessToken: "access-p1", refreshToken: "refresh-p1", chatgptAccountId: "acct-p1", expiresAt: start + 3600_000 };
+    const generation = saveCodexAccountCredential("p1", credential);
+    const writer = capturePoolQuotaWriter("p1", { ...credential, generation });
+    if (!writer) throw new Error("fixture writer not captured");
+    let now = start;
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const upstream = spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      expect(String(input)).toContain("/backend-api/wham/usage");
+      expect(new Headers(init?.headers).get("chatgpt-account-id")).toBe("acct-p1");
+      return Response.json({ rate_limit: { allowed: true,
+        primary_window: { used_percent: 30, limit_window_seconds: 604800 }, secondary_window: null } });
+    });
+    const headers = new Headers({ "x-codex-primary-window-minutes": "10080", "x-codex-primary-used-percent": "31" });
+    try {
+      await primeCodexPoolQuotas(config, "startup");
+      now = start + 4 * 60_000;
+      applyAccountQuotaFromUpstreamHeaders("p1", headers, undefined, undefined, { poolWriter: writer, poolResponse: true });
+      await primeCodexPoolQuotas(config, "pre-route");
+      expect(upstream).toHaveBeenCalledTimes(1);
+      now = start + 6 * 60_000;
+      applyAccountQuotaFromUpstreamHeaders("p1", headers, undefined, undefined, { poolWriter: writer, poolResponse: true });
+      await primeCodexPoolQuotas(config, "pre-route");
+      expect(upstream).toHaveBeenCalledTimes(2);
+      expect(getAccountQuota("p1")?.weeklyPercent).toBe(30);
+    } finally {
+      upstream.mockRestore();
+      clock.mockRestore();
+    }
   });
 
   test.each([180_000, 360_000])("credit renewal at %d ms reads WHAM despite fresh traffic headers and never touches native main (#7377)", async age => {
@@ -791,6 +829,7 @@ describe("primeCodexPoolQuotas", () => {
   test("removing an account from the pool purges its failed-prime backoff", async () => {
     const config = makeConfig();
     seedPoolAccount(config, "p1");
+    bindCodexPoolRoutingConfigForTests(config);
     const originalPool = [...(config.codexAccounts ?? [])];
     const originalFetch = globalThis.fetch;
     let calls = 0;
@@ -810,6 +849,9 @@ describe("primeCodexPoolQuotas", () => {
       config.codexAccounts = [];
       clearCodexQuotaPrimeSingleFlightForTests();
       await primeCodexPoolQuotas(config, "removed");
+      // A removed account's stored credential is refused at the routing boundary, not sent.
+      await expect(codexAccountFetch("p1")("https://chatgpt.com/backend-api/wham/usage")).rejects.toBeInstanceOf(CodexAccountRouteUnavailableError);
+      expect(calls).toBe(1);
 
       config.codexAccounts = originalPool;
       upstreamHealthy = true;

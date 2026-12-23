@@ -7,6 +7,8 @@ import { repoPath } from "../helpers/repo-root";
 import { createTempHome } from "../helpers/temp-home";
 import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE, type UpdateServiceHomeAuthority } from "../../src/update/service-home-policy.mjs";
 import { inspectPackageRuntimeLiveness, planUpdateRuntimeHandling, planStoppedRuntimeRecovery } from "../../src/update/runtime-ownership.mjs";
+import { decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance } from "../../src/update/stop-decision.mjs";
+import { dashboardStopMarker } from "../../src/update/update-failure-guidance.mjs";
 import { npmUpdateFailureGuidance } from "../../src/update/update-failure-guidance.mjs";
 import { prepareWorkerUpdateHome } from "../../src/update/job-update-home";
 import { createSupervisionLatch } from "../../src/service/desktop-supervision.mjs";
@@ -75,6 +77,8 @@ for (const platform of ["win32", "linux"] as const) {
           spawnSync: (_bin: string, args: string[]) => args[0] === "view" ? { status: 0, stdout: "2.0.0\n" } : stage(args),
           checkRegistryPackageIntegrity: () => ({ ok: true, integrity: "sha512-fixture" }),
           resolveNpmCachePath: () => ({ ok: true, path: temp.root }), runNpmCachePreflight: () => ({ ok: true }),
+          probeInstallDirectoryWritable: (dir: string) => ({ ok: true, dir }),
+          detectWindowsPathShadowing: () => ({ shadowed: false, first: null, others: [], currentIsShadowed: false, warning: null }),
           unprivilegedOwnershipMutationEnvironment: (env: object) => env,
           serviceStateFilesFor: () => [], configDir: () => temp.root, homedir: () => temp.root,
           createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE,
@@ -210,7 +214,7 @@ for (const caller of callers) for (const outcome of ["vetoed", "refused", true] 
       observeSupervision: () => false, planUpdateRuntimeHandling,
       postInstallPlan: { mayStopRuntime: true, mayRestoreService: true }, stopAttempted: true,
       authorityLauncher: "old", postUpdateLauncher: "new", postUpdateLauncherUsable: true,
-      existsSync: () => true, launcherStartHint: () => "fixture start", bakePort: 19001,
+      existsSync: () => true, launcherStartHint: () => "fixture start", bakePort: 19001, bakeHostname: "127.0.0.1",
       mutation: { reacquire: acquire, release() {}, controlEnvironment: () => ({}) },
       reacquireUpdateLease: acquire, releaseUpdateLease() {}, mutationChildEnvironment: () => ({}),
       process: { env: {}, execPath: "fixture-runtime", exit: (code: number) => { throw code; } },
@@ -240,6 +244,453 @@ for (const caller of callers) for (const outcome of ["vetoed", "refused", true] 
   });
 }
 
+// #9273: a failed pre-update stop whose endpoint the probe proved dead says the proxy is down and
+// how to recover, and starts nothing: a dead endpoint does not prove the manager will not respawn it.
+const dashboardToken = "c".repeat(32);
+for (const [liveness, serviceInstalled, dashboard] of [["dead", true, false], ["dead", false, false], ["unknown", true, false], ["live", true, false],
+  ["dead", true, true], ["dead", false, true], ["unknown", true, true]] as const) {
+  test(`production Node failed stop with the proxy ${liveness} (service ${serviceInstalled}, dashboard ${dashboard}) restarts nothing`, async () => {
+    const stop = section(node, "    const stopNeeded =", "    const replacementOwnership =");
+    const errors: string[] = [], logs: string[] = [], exits: number[] = [];
+    let spawns = 0, recoveries = 0;
+    const deps = {
+      homePolicy: createUpdateServiceHomePolicy(() => ({ kind: serviceInstalled ? "same" : "absent" }), () => {}),
+      serviceWasInstalled: serviceInstalled, hasRuntimeState: true, hasPendingTeardown: false, dashboardStopToken: dashboard ? dashboardToken : null,
+      runtimePlan: { mayStopRuntime: true }, readOwnership: () => ({ ownership: null, ownershipUnknown: false }),
+      observeSupervision: () => false, planUpdateRuntimeHandling, stopAttempted: false,
+      releaseUpdateLease() {}, console: { log: (line: string) => logs.push(line), warn() {}, error: (line: string) => errors.push(line) },
+      process: { platform: "win32", execPath: "fixture", exit: (code: number) => { exits.push(code); throw code; } },
+      launcher: "fixture", mutationChildEnvironment: () => ({}),
+      spawnSync: (_file: string, args: string[]) => { spawns++; expect(args).toContain("--json"); return { status: 1, signal: null, stdout: "not a stop report" }; },
+      existsSync: () => false, join, configDir: () => "fixture", readdirSync: () => [], hasPendingTeardownIn: () => false,
+      probeProxyLiveness: () => liveness, bakePort: 10100, bakeHostname: "127.0.0.1",
+      decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance,
+      restoreCertifiedStoppedService: () => { recoveries++; return { ok: true, version: "1.2.3" }; },
+      trayBeforeUpdate: { restoreOnFailure: false }, runTrayLifecycle: () => { throw new Error("tray"); },
+      dashboardStopMarker,
+    };
+    await execute(stop, deps).catch((error: unknown) => { if (error !== 1) throw error; });
+    expect(exits).toEqual([1]);
+    expect(spawns).toBe(1);
+    expect(recoveries).toBe(0);
+    const guidance = errors.find(line => line.includes("is no longer answering"));
+    if (liveness === "dead") {
+      expect(guidance).toBe("opencodex: " + stoppedProxyGuidance({ hostname: "127.0.0.1", port: 10100, serviceInstalled }));
+      expect(guidance).toContain(serviceInstalled ? "Run 'ocx service restart' to serve again" : "Run 'ocx start' to serve again");
+    } else expect(guidance).toBeUndefined();
+    // The dashboard withholds stderr: only the token-bound marker reaches it.
+    const marker = logs.find(line => line.includes("ocx-dashboard-pre-stop/1"));
+    expect(marker?.trim()).toBe(dashboard && liveness === "dead"
+      ? `ocx-dashboard-pre-stop/1 ${dashboardToken} unclassified proxy-down=${serviceInstalled ? "service" : "direct"}`
+      : undefined);
+  });
+}
+
+for (const lane of ["Node", "Bun"] as const) {
+  test(`production ${lane} refused post-stop decision terminates before package replacement`, async () => {
+    const source = lane === "Node" ? node : bun;
+    const indent = lane === "Node" ? "      " : "    ";
+    const start = source.indexOf(`${indent}const historyOnlyStop = decision.reason === "history-only";`);
+    const end = source.indexOf(`${indent}if (historyOnlyStop || historyRestoreIncomplete()) {`, start);
+    expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
+    const events = { packageReplacements: 0, exits: [] as number[], errors: [] as string[] };
+    const terminal = new Error("fixture process exit");
+    const run = async (decision: { proceed: boolean; reason: string }) => {
+      const code = `${source.slice(start, end)}\npackageReplacement();\nreturn "continued";`;
+      return execute(code, {
+        decision, trayWasRunning: false, trayBeforeUpdate: { restoreOnFailure: false },
+        console: { log() {}, warn() {}, error: (line: string) => events.errors.push(line) },
+        stopFailedWithProxyDown: () => true, stoppedProxyGuidance: () => "fixture guidance",
+        capturedListen: { port: 19001, hostname: "127.0.0.1" }, bakePort: 19001, bakeHostname: "127.0.0.1", serviceWasInstalled: true,
+        postStopLiveness: "dead", historyRestoreIncomplete: () => false,
+        settlement: undefined, teardownOutstanding: false, canRecoverServiceAfterStop: () => false,
+        releaseUpdateLease() {}, dashboardStopToken: null, dashboardStopMarker: () => null, stopRes: { status: 1 },
+        process: { exit(code: number) { events.exits.push(code); throw terminal; } },
+        packageReplacement: () => { events.packageReplacements++; },
+      }).catch((error: unknown) => { if (error !== terminal) throw error; return "terminated"; });
+    };
+
+    expect(await run({ proceed: false, reason: "stop-failed" })).toBe(lane === "Node" ? "terminated" : 1);
+    expect(events.packageReplacements).toBe(0);
+    expect(events.exits).toEqual(lane === "Node" ? [1] : []);
+    expect(events.errors.join("\n").toLowerCase()).toContain("could not stop the running proxy");
+    expect(events.errors.join("\n")).toContain("fixture guidance");
+
+    expect(await run({ proceed: true, reason: "ok" })).toBe("continued");
+    expect(events.packageReplacements).toBe(1);
+  });
+}
+
+const certifiedSettlement = {
+  version: 1 as const, ownership: "verified" as const, manager: "settled" as const,
+  teardown: "certified" as const, endpoint: "dead" as const,
+};
+function stopReportJson(status: number, settlement: unknown = certifiedSettlement) {
+  return JSON.stringify({
+    schema: "ocx-stop/1", ok: status === 0, outcome: status === 0 ? "stopped" : "failed",
+    exitCode: status, message: "The stop failed.", ...(settlement === undefined ? {} : { settlement }),
+  });
+}
+async function runNodeStopScenario(options: {
+  status?: number;
+  stdout?: string;
+  liveness?: "live" | "dead" | "unknown";
+  serviceInstalled?: boolean;
+  dashboard?: boolean;
+  hasRuntimeState?: boolean;
+  runtimeStateFiles?: boolean;
+  teardownOutstanding?: boolean;
+  livenessAfterRestore?: "live" | "dead" | "unknown";
+  restore?: () => { ok: boolean; version?: string; reason?: string };
+} = {}) {
+  const stop = section(node, "    const stopNeeded =", "    const replacementOwnership =");
+  const errors: string[] = [], logs: string[] = [], warnings: string[] = [], exits: number[] = [];
+  let spawns = 0, recoveries = 0, livenessCalls = 0;
+  const spawnArgs: string[][] = [];
+  const serviceInstalled = options.serviceInstalled ?? true;
+  const deps = {
+    homePolicy: createUpdateServiceHomePolicy(() => ({ kind: serviceInstalled ? "same" : "absent" }), () => {}),
+    serviceWasInstalled: serviceInstalled, hasRuntimeState: options.hasRuntimeState ?? true, hasPendingTeardown: false,
+    dashboardStopToken: options.dashboard ? dashboardToken : null,
+    runtimePlan: { mayStopRuntime: true }, readOwnership: () => ({ ownership: null, ownershipUnknown: false }),
+    observeSupervision: () => false, planUpdateRuntimeHandling, stopAttempted: false,
+    releaseUpdateLease() {},
+    console: { log: (line: string) => logs.push(line), warn: (line: string) => warnings.push(line), error: (line: string) => errors.push(line) },
+    process: { platform: "win32", execPath: "fixture", env: {}, exit: (code: number) => { exits.push(code); throw code; } },
+    launcher: "fixture", mutationChildEnvironment: () => ({}),
+    spawnSync: (_file: string, args: string[]) => {
+      spawns++; spawnArgs.push(args);
+      return { status: options.status ?? 1, signal: null, stdout: options.stdout ?? "not a stop report" };
+    },
+    existsSync: () => options.runtimeStateFiles ?? false, join, configDir: () => "fixture", readdirSync: () => [],
+    hasPendingTeardownIn: () => options.teardownOutstanding ?? false,
+    probeProxyLiveness: () => {
+      livenessCalls++;
+      return livenessCalls === 1
+        ? (options.liveness ?? "dead")
+        : (options.livenessAfterRestore ?? options.liveness ?? "dead");
+    }, bakePort: 10100, bakeHostname: "127.0.0.1",
+    decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance,
+    restoreCertifiedStoppedService: () => {
+      recoveries++;
+      return options.restore ? options.restore() : { ok: true, version: "1.2.3" };
+    },
+    trayBeforeUpdate: { restoreOnFailure: false }, runTrayLifecycle: () => { throw new Error("tray"); },
+    dashboardStopMarker,
+  };
+  await execute(stop, deps).catch((error: unknown) => { if (error !== 1) throw error; });
+  return { errors, logs, warnings, exits, spawns, spawnArgs, recoveries };
+}
+
+test("production Node certified failed stop restores the previous service once and verifies version", async () => {
+  const run = await runNodeStopScenario({ stdout: stopReportJson(1), dashboard: true });
+  expect(run.exits).toEqual([1]);
+  expect(run.spawns).toBe(1);
+  expect(run.spawnArgs[0]).toContain("--json");
+  expect(run.recoveries).toBe(1);
+  expect(run.warnings.some(line => line.includes("restored and is healthy") && line.includes("version 1.2.3"))).toBe(true);
+  expect(run.errors.some(line => line.includes("is no longer answering"))).toBe(false);
+  expect(run.logs.some(line => line.trim() === `ocx-dashboard-pre-stop/1 ${dashboardToken} unclassified proxy-restored=service`)).toBe(true);
+});
+
+test("production Node certified failed stop with stale runtime state still restores once", async () => {
+  const run = await runNodeStopScenario({
+    status: 0, stdout: stopReportJson(0), runtimeStateFiles: true,
+  });
+  expect(run.exits).toEqual([1]);
+  expect(run.recoveries).toBe(1);
+  expect(run.warnings.some(line => line.includes("restored and is healthy"))).toBe(true);
+});
+
+test("production Node failed restoration reports failure and keeps proxy-down guidance", async () => {
+  const run = await runNodeStopScenario({
+    stdout: stopReportJson(1), dashboard: true,
+    restore: () => ({ ok: false, reason: "health-unverified" }),
+  });
+  expect(run.exits).toEqual([1]);
+  expect(run.recoveries).toBe(1);
+  expect(run.errors.some(line => line.includes("could not be restored and verified") && line.includes("health-unverified"))).toBe(true);
+  expect(run.errors.some(line => line.includes("is no longer answering"))).toBe(true);
+  expect(run.logs.some(line => line.includes(`ocx-dashboard-pre-stop/1 ${dashboardToken} unclassified proxy-down=service`))).toBe(true);
+});
+
+test("production Node failed restoration re-probes liveness before claiming the proxy is down", async () => {
+  const run = await runNodeStopScenario({
+    stdout: stopReportJson(1), dashboard: true, livenessAfterRestore: "live",
+    restore: () => ({ ok: false, reason: "health-unverified" }),
+  });
+  expect(run.exits).toEqual([1]);
+  expect(run.recoveries).toBe(1);
+  expect(run.errors.some(line => line.includes("could not be restored and verified"))).toBe(true);
+  expect(run.errors.some(line => line.includes("is no longer answering"))).toBe(false);
+  expect(run.logs.some(line => line.includes("proxy-down=service"))).toBe(false);
+});
+
+for (const [name, options] of [
+  ["unknown endpoint", { stdout: stopReportJson(1, { ...certifiedSettlement, endpoint: "unknown" }) }],
+  ["live endpoint", { stdout: stopReportJson(1, { ...certifiedSettlement, endpoint: "live" }) }],
+  ["foreign endpoint", { stdout: stopReportJson(1, { ...certifiedSettlement, endpoint: "foreign" }) }],
+  ["outstanding teardown", { stdout: stopReportJson(1, { ...certifiedSettlement, teardown: "outstanding" }) }],
+  ["unsettled manager", { stdout: stopReportJson(1, { ...certifiedSettlement, manager: "unsettled" }) }],
+  ["unknown ownership", { stdout: stopReportJson(1, { ...certifiedSettlement, ownership: "unknown" }) }],
+  ["outstanding receipt scan", { stdout: stopReportJson(1), teardownOutstanding: true }],
+  ["direct install", { stdout: stopReportJson(1), serviceInstalled: false }],
+  ["live probe", { stdout: stopReportJson(1), liveness: "live" as const }],
+  ["unknown probe", { stdout: stopReportJson(1), liveness: "unknown" as const }],
+] as const) {
+  test(`production Node certified stop never recovers when unsafe: ${name}`, async () => {
+    const run = await runNodeStopScenario(options);
+    expect(run.exits).toEqual([1]);
+    expect(run.recoveries).toBe(0);
+    expect(run.spawns).toBe(1);
+    expect(run.warnings.some(line => line.includes("restored and is healthy"))).toBe(false);
+  });
+}
+
+test("production Node certified service recovery verifies healthy version and fails closed on mismatch", async () => {
+  const recover = section(node, "    function restoreCertifiedStoppedService() {", "\n    // An outstanding pending-teardown receipt");
+  const code = recover + "\nreturn restoreCertifiedStoppedService();";
+  const healthyStatus = {
+    proxy: { running: true, health: { ok: true } },
+    versionSkew: { proxyVersion: "1.2.3" },
+    listen: { port: 10100, hostname: "127.0.0.1" },
+    startup: { serviceInstalled: true, serviceRunning: true, serviceViable: true },
+  };
+  async function runRecovery(options: {
+    serviceStatus?: number;
+    statusDoc?: unknown;
+    currentOwner?: { ownership: unknown; ownershipUnknown: boolean };
+    launcherUsable?: boolean;
+    preEndpoint?: "live" | "dead" | "foreign" | "unknown";
+  } = {}) {
+    const calls: Array<{ args: string[]; env: Record<string, string | undefined>; bake: string | undefined }> = [];
+    let releases = 0;
+    const processEnv: Record<string, string | undefined> = {};
+    const deps = {
+      homePolicy: createUpdateServiceHomePolicy(() => ({ kind: "same" }), () => {}),
+      readOwnership: () => options.currentOwner ?? { ownership: null, ownershipUnknown: false },
+      ownershipIdentity: (value: { ownership: unknown }) => JSON.stringify(value.ownership ?? null),
+      stoppedOwnershipIdentity: "null",
+      planUpdateRuntimeHandling, observeSupervision: () => false,
+      releaseUpdateLease: () => { releases++; },
+      postUpdateLauncherUsable: options.launcherUsable ?? true,
+      postUpdateLauncher: "launcher", existsSync: () => true,
+      process: { execPath: "fixture-runtime", env: processEnv, platform: "win32" },
+      serviceRefreshArgs: () => ["launcher", "service", "repair"],
+      mutationChildEnvironment: () => ({}),
+      currentPackageVersion: () => "1.2.3",
+      UPDATED_STATUS_PROBE_MS: 12_345, bakePort: 10100, bakeHostname: "127.0.0.1",
+      probeProxyEndpoint: () => options.preEndpoint ?? "dead",
+      spawnSync: (_file: string, args: string[], spawnOptions: { env?: Record<string, string | undefined>; windowsHide?: boolean }) => {
+        calls.push({ args, env: spawnOptions.env ?? {}, bake: processEnv.OCX_BAKE_PORT });
+        if (args[1] === "service") return { status: options.serviceStatus ?? 0 };
+        return { status: 0, stdout: JSON.stringify(options.statusDoc ?? healthyStatus) };
+      },
+    };
+    const result = await execute(code, deps);
+    return { result, calls, releases, processEnv };
+  }
+  const healthy = await runRecovery();
+  expect(healthy.result).toEqual({ ok: true, version: "1.2.3" });
+  expect(healthy.calls.map(call => call.args)).toEqual([
+    ["launcher", "service", "repair"],
+    ["launcher", "status", "--json"],
+  ]);
+  expect(healthy.calls[0]!.bake).toBe("10100");
+  expect(healthy.releases).toBe(1);
+  expect(healthy.processEnv.OCX_BAKE_PORT).toBeUndefined();
+  expect((await runRecovery({ statusDoc: { ...healthyStatus, versionSkew: { proxyVersion: "9.9.9" } } })).result)
+    .toEqual({ ok: false, reason: "health-unverified" });
+  expect((await runRecovery({ statusDoc: { ...healthyStatus, proxy: { running: false, health: { ok: false } } } })).result)
+    .toEqual({ ok: false, reason: "health-unverified" });
+  expect((await runRecovery({ statusDoc: { ...healthyStatus, listen: { port: 10101, hostname: "127.0.0.1" } } })).result)
+    .toEqual({ ok: false, reason: "health-unverified" });
+  expect((await runRecovery({ statusDoc: { ...healthyStatus, startup: { serviceInstalled: true, serviceRunning: true, serviceViable: false } } })).result)
+    .toEqual({ ok: false, reason: "health-unverified" });
+  const serviceFailed = await runRecovery({ serviceStatus: 1 });
+  expect(serviceFailed.result).toEqual({ ok: false, reason: "service-restore-failed" });
+  expect(serviceFailed.calls.map(call => call.args)).toEqual([["launcher", "service", "repair"]]);
+  const ownershipChanged = await runRecovery({ currentOwner: { ownership: { owner: "desktop" }, ownershipUnknown: false } });
+  expect(ownershipChanged.result).toEqual({ ok: false, reason: "runtime-ownership-changed" });
+  expect(ownershipChanged.calls).toEqual([]);
+  for (const preEndpoint of ["live", "foreign", "unknown"] as const) {
+    const endpointReappeared = await runRecovery({ preEndpoint });
+    expect(endpointReappeared.result).toEqual({ ok: false, reason: "endpoint-reappeared" });
+    expect(endpointReappeared.calls).toEqual([]);
+  }
+});
+
+async function runBunStopScenario(options: {
+  stdout?: string;
+  liveness?: "live" | "dead" | "unknown";
+  livenessAfterRestore?: "live" | "dead" | "unknown";
+  serviceInstalled?: boolean;
+  teardownOutstanding?: boolean;
+  restore?: () => Promise<{ ok: boolean; version?: string; reason?: string }>;
+} = {}) {
+  const stopBlock = section(bun, "  if (!homePolicy.packageOnly && runtimePlan.mayStopRuntime", "  const installStdio = updateChildStdio();");
+  const errors: string[] = [], warnings: string[] = [];
+  let stopCalls = 0, recoveries = 0, livenessCalls = 0;
+  const stopArgs: string[][] = [];
+  const serviceInstalled = options.serviceInstalled ?? true;
+  const owner = { ownership: null, ownershipUnknown: false, subjectToken: JSON.stringify(["none", 0]) };
+  const result = await execute(stopBlock, {
+    homePolicy: createUpdateServiceHomePolicy(() => ({ kind: serviceInstalled ? "same" : "absent" }), () => {}),
+    runtimePlan: { mayStopRuntime: true }, serviceWasInstalled: serviceInstalled,
+    readPid: () => serviceInstalled ? null : 1, readRuntimePort: () => null,
+    pendingTeardownOutstanding: () => options.teardownOutstanding ?? false,
+    resolvedRuntimeOwnership: async () => owner, supervisionLatch: { observe: (value: boolean) => value },
+    inspectDesktopSupervision: () => false, runtimeTrusted: false, livePid: null,
+    planUpdateRuntimeHandling, console: { log() {}, warn: (line: string) => warnings.push(line), error: (line: string) => errors.push(line) },
+    process: { execPath: "fixture-bun", platform: "win32", env: {} },
+    selfLaunchArgv: (args: string[]) => args, mutation: { controlEnvironment: (env: object) => env },
+    logSpawnOutput: () => {},
+    spawnSync: (_file: string, args: string[]) => {
+      stopCalls++; stopArgs.push(args);
+      return { status: 1, signal: null, stdout: options.stdout ?? "not a stop report", stderr: "human stop output" };
+    },
+    proxyIdentityAt: async () => null,
+    probeProxyLiveness: () => {
+      livenessCalls++;
+      return livenessCalls === 1
+        ? (options.liveness ?? "dead")
+        : (options.livenessAfterRestore ?? options.liveness ?? "dead");
+    },
+    decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance,
+    restoreCertifiedStoppedService: async () => {
+      recoveries++;
+      return options.restore ? options.restore() : { ok: true, version: "1.2.3" };
+    },
+    capturedListen: { port: 10100, hostname: "127.0.0.1" }, trayWasRunning: false,
+    historyRestoreIncomplete: () => false,
+  }).catch((error: unknown) => { if (error !== 1) throw error; return error; });
+  return { result, errors, warnings, stopCalls, stopArgs, recoveries };
+}
+
+test("production Bun certified failed stop restores the previous service once and verifies version", async () => {
+  const run = await runBunStopScenario({ stdout: stopReportJson(1) });
+  expect(run.result).toBe(1);
+  expect(run.stopCalls).toBe(1);
+  expect(run.stopArgs[0]).toEqual(["stop", "--json"]);
+  expect(run.recoveries).toBe(1);
+  expect(run.warnings.some(line => line.includes("restored and is healthy") && line.includes("version 1.2.3"))).toBe(true);
+  expect(run.errors.some(line => line.includes("is no longer answering"))).toBe(false);
+});
+
+test("production Bun failed restoration reports failure and keeps proxy-down guidance", async () => {
+  const run = await runBunStopScenario({
+    stdout: stopReportJson(1), restore: async () => ({ ok: false, reason: "health-unverified" }),
+  });
+  expect(run.result).toBe(1);
+  expect(run.recoveries).toBe(1);
+  expect(run.errors.some(line => line.includes("could not be restored and verified") && line.includes("health-unverified"))).toBe(true);
+  expect(run.errors.some(line => line.includes("is no longer answering"))).toBe(true);
+});
+
+test("production Bun failed restoration re-probes liveness before claiming the proxy is down", async () => {
+  const run = await runBunStopScenario({
+    stdout: stopReportJson(1), livenessAfterRestore: "live",
+    restore: async () => ({ ok: false, reason: "health-unverified" }),
+  });
+  expect(run.result).toBe(1);
+  expect(run.recoveries).toBe(1);
+  expect(run.errors.some(line => line.includes("could not be restored and verified"))).toBe(true);
+  expect(run.errors.some(line => line.includes("is no longer answering"))).toBe(false);
+});
+
+for (const [name, options] of [
+  ["unknown endpoint", { stdout: stopReportJson(1, { ...certifiedSettlement, endpoint: "unknown" }) }],
+  ["outstanding teardown", { stdout: stopReportJson(1, { ...certifiedSettlement, teardown: "outstanding" }) }],
+  ["unsettled manager", { stdout: stopReportJson(1, { ...certifiedSettlement, manager: "unsettled" }) }],
+  ["unknown ownership", { stdout: stopReportJson(1, { ...certifiedSettlement, ownership: "unknown" }) }],
+  ["outstanding receipt scan", { stdout: stopReportJson(1), teardownOutstanding: true }],
+  ["direct install", { stdout: stopReportJson(1), serviceInstalled: false }],
+  ["live probe", { stdout: stopReportJson(1), liveness: "live" as const }],
+  ["unknown probe", { stdout: stopReportJson(1), liveness: "unknown" as const }],
+] as const) {
+  test(`production Bun certified stop never recovers when unsafe: ${name}`, async () => {
+    const run = await runBunStopScenario(options);
+    expect(run.result).toBe(1);
+    expect(run.recoveries).toBe(0);
+    expect(run.stopCalls).toBe(1);
+    expect(run.warnings.some(line => line.includes("restored and is healthy"))).toBe(false);
+  });
+}
+
+test("production Bun certified service recovery verifies healthy version and fails closed on mismatch", async () => {
+  const recover = section(bun, "  const restoreCertifiedStoppedService = async", "  const recoverStoppedRuntime = async");
+  const code = recover + "\nreturn await restoreCertifiedStoppedService();";
+  async function runRecovery(options: {
+    serviceStatus?: number;
+    identity?: { pid: number; version?: string } | null;
+    ownershipChanged?: boolean;
+    current?: string;
+    preEndpoint?: "live" | "dead" | "foreign" | "unknown";
+    serviceViable?: boolean;
+    servicePort?: number;
+  } = {}) {
+    const calls: string[][] = [];
+    let releases = 0, identityCalls = 0;
+    const processEnv: Record<string, string | undefined> = {};
+    const deps = {
+      homePolicy: createUpdateServiceHomePolicy(() => ({ kind: "same" }), () => {}),
+      resolvedRuntimeOwnership: async () => ({
+        ownership: options.ownershipChanged ? { owner: "desktop", installId: "x", consentGeneration: 1 } : null,
+        ownershipUnknown: false, subjectToken: "fixture",
+      }),
+      sameOwner: (owner: { ownership: { owner?: string } | null }) => owner.ownership === null,
+      planUpdateRuntimeHandling, observeSupervision: () => false,
+      mutation: { release: () => { releases++; }, controlEnvironment: (env: object) => env },
+      postUpdateLauncherUsable: true, postUpdateLauncher: "launcher", existsSync: () => true,
+      current: options.current ?? "1.2.3",
+      capturedListen: { hostname: "127.0.0.1", port: 10100 },
+      process: { execPath: "fixture-bun", env: processEnv },
+      updateChildStdio: () => "pipe",
+      probeProxyEndpoint: () => options.preEndpoint ?? "dead",
+      moduleIo: { service: async () => ({
+        serviceReinstallArgs: () => ["service", "repair"],
+        isServiceViable: () => options.serviceViable ?? true,
+        installedServiceListenPort: () => options.servicePort ?? 10100,
+      }) },
+      spawnSync: (_file: string, args: string[], spawnOptions: { env?: Record<string, string | undefined> }) => {
+        calls.push(args);
+        return { status: options.serviceStatus ?? 0, env: spawnOptions.env };
+      },
+      proxyIdentityAt: async () => {
+        identityCalls++;
+        return options.identity === undefined ? { pid: 123, version: "1.2.3" } : options.identity;
+      },
+    };
+    const result = await execute(code, deps);
+    return { result, calls, releases, identityCalls, processEnv };
+  }
+  const healthy = await runRecovery();
+  expect(healthy.result).toEqual({ ok: true, version: "1.2.3" });
+  expect(healthy.calls).toEqual([["launcher", "service", "repair"]]);
+  expect(healthy.releases).toBe(1);
+  expect(healthy.identityCalls).toBe(1);
+  expect(healthy.processEnv.OCX_BAKE_PORT).toBeUndefined();
+  expect((await runRecovery({ identity: { pid: 123, version: "9.9.9" } })).result)
+    .toEqual({ ok: false, reason: "health-unverified" });
+  expect((await runRecovery({ serviceStatus: 1 })).result).toEqual({ ok: false, reason: "service-restore-failed" });
+  expect((await runRecovery({ serviceStatus: 1 })).identityCalls).toBe(0);
+  expect((await runRecovery({ current: "unknown" })).result).toEqual({ ok: false, reason: "version-unverified" });
+  const serviceUnverified = await runRecovery({ serviceViable: false });
+  expect(serviceUnverified.result).toEqual({ ok: false, reason: "service-unverified" });
+  expect(serviceUnverified.identityCalls).toBe(0);
+  const wrongPort = await runRecovery({ servicePort: 10101 });
+  expect(wrongPort.result).toEqual({ ok: false, reason: "service-unverified" });
+  expect(wrongPort.identityCalls).toBe(0);
+  const changed = await runRecovery({ ownershipChanged: true });
+  expect(changed.result).toEqual({ ok: false, reason: "runtime-ownership-changed" });
+  expect(changed.calls).toEqual([]);
+  for (const preEndpoint of ["live", "foreign", "unknown"] as const) {
+    const endpointReappeared = await runRecovery({ preEndpoint });
+    expect(endpointReappeared.result).toEqual({ ok: false, reason: "endpoint-reappeared" });
+    expect(endpointReappeared.calls).toEqual([]);
+  }
+});
+
 test("production Node full stop refuses lost service permission before Windows wrapper cleanup", async () => {
   const stop = section(node, "    const stopNeeded =", "    const replacementOwnership =");
   const childStop = section(readFileSync(repoPath("src/service/orchestration.ts"), "utf8"),
@@ -254,11 +705,12 @@ test("production Node full stop refuses lost service permission before Windows w
     home = { kind: changed };
     const deps = {
       homePolicy, serviceWasInstalled: captured, hasRuntimeState: !captured, hasPendingTeardown: false,
+      dashboardStopToken: null,
       runtimePlan: { mayStopRuntime: true }, readOwnership: () => ({ ownership: null, ownershipUnknown: false }),
       observeSupervision: () => false, planUpdateRuntimeHandling, stopAttempted: false,
       releaseUpdateLease() {}, console: { log() {}, warn: (line: string) => warnings.push(line), error() {} },
       process: { platform: "win32", execPath: "fixture", exit: (code: number) => { exits.push(code); throw code; } },
-      launcher: "fixture", mutationChildEnvironment: () => ({}),
+      launcher: "fixture", mutationChildEnvironment: () => ({ OCX_OWNERSHIP_MUTATION_LEASE_TOKEN: "fixture-lease" }),
       resolveServiceState: () => ({ kind: changed === "same" ? "state" : "none", state: {} }),
       currentCodexHome: () => "", serviceCodexHomeMatchesInstall: () => true,
       currentOpenCodexHome: () => "", servicePathMatchesInstall: () => true,
@@ -266,7 +718,8 @@ test("production Node full stop refuses lost service permission before Windows w
       // synchronously at the first await, so a lost permission must refuse before it.
       runWindowsServiceStopPartA: async () => { wrappers++; return { outcome: "absent" }; },
       serviceStopOutcomeFromWindows: () => "absent",
-      spawnSync: () => {
+      spawnSync: (_command: string, _args: string[], options: { env: NodeJS.ProcessEnv }) => {
+        expect(options.env).toMatchObject({ OCX_OWNERSHIP_MUTATION_LEASE_TOKEN: "fixture-lease", OCX_WINDOWS_UPDATE_STOP: "1" });
         stops++;
         const js = new Bun.Transpiler({ loader: "ts" }).transformSync(guard + childStop);
         updateSourceFunction("deps", `with (deps) { ${js}; return stopServiceIfInstalledDetailed(); }`)(deps);

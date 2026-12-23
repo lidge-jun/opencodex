@@ -112,6 +112,64 @@ function success(result: Awaited<ReturnType<typeof start>>, index: number) {
   expect(seen[0]!.url).toBe("https://api.openai.com/v1/responses/compact");
   expect(result.logCtx.accountLogLabel).toBe(apiKeyAccountLogLabel(NAME, { entryId: `k${index + 1}`, reference: KEYS[index] }));
 }
+test("compact key reselection resolves configured header references", async () => {
+  const env = "OCX_TEST_COMPACT_HEADER_ENV_REF";
+  const missing = "OCX_TEST_COMPACT_HEADER_ENV_REF_MISSING";
+  process.env[env] = "resolved-compact-header";
+  delete process.env[missing];
+  const config = fixture();
+  config.providers[NAME]!.headers = {
+    "x-env-ref": "${" + env + "}", "x-missing-ref": "$" + missing, "ChatGPT-Account-Id": "configured-account",
+  };
+  saveConfig(config);
+  const first = await waitForProviderRequestSlot(NAME, config.providers[NAME]!);
+  const abort = new AbortController();
+  const pending = start(config, abort);
+  try {
+    await queue(config, "k1"); cool(config, 0); first.release();
+    const result = await pending;
+    expect(result.response.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.key).toBe("Bearer " + KEYS[1]);
+    expect(seen[0]!.headers.get("x-env-ref")).toBe("resolved-compact-header");
+    expect(seen[0]!.headers.has("x-missing-ref")).toBe(false);
+    expect(seen[0]!.headers.has("chatgpt-account-id")).toBe(false);
+  } finally { delete process.env[env]; abort.abort(); first.release(); await pending.catch(() => undefined); }
+}, 10_000);
+test("the first native compact send carries configured headers without overriding the selected key", async () => {
+  const env = "OCX_TEST_COMPACT_FIRST_SEND_HEADER";
+  process.env[env] = "resolved-first-send";
+  const config = fixture();
+  config.providers[NAME]!.headers = { "x-env-ref": "$" + env, "x-literal": "fixed" };
+  saveConfig(config);
+  const abort = new AbortController();
+  try {
+    const result = await start(config, abort);
+    expect(result.response.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.headers.get("x-env-ref")).toBe("resolved-first-send");
+    expect(seen[0]!.headers.get("x-literal")).toBe("fixed");
+    expect(seen[0]!.key).toBe("Bearer " + KEYS[0]);
+  } finally { delete process.env[env]; abort.abort(); }
+}, 10_000);
+test("compact key reselection keeps JSON when a Content-Type reference is unset", async () => {
+  const missing = "OCX_TEST_COMPACT_CONTENT_TYPE_MISSING";
+  delete process.env[missing];
+  const config = fixture();
+  config.providers[NAME]!.headers = { "Content-Type": "$" + missing };
+  saveConfig(config);
+  const first = await waitForProviderRequestSlot(NAME, config.providers[NAME]!);
+  const abort = new AbortController();
+  const pending = start(config, abort);
+  try {
+    await queue(config, "k1"); cool(config, 0); first.release();
+    const result = await pending;
+    expect(result.response.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.key).toBe("Bearer " + KEYS[1]);
+    expect(seen[0]!.headers.get("content-type")).toBe("application/json");
+  } finally { abort.abort(); first.release(); await pending.catch(() => undefined); }
+}, 10_000);
 for (const cancel of [false, true]) test(`compact cooled queued A readmits B (abort=${cancel})`, async () => {
   const config = fixture();
   const first = await waitForProviderRequestSlot(NAME, config.providers[NAME]!);
@@ -264,6 +322,24 @@ test("a synthetic non-replayable compact 429 never cools a distributed key", asy
   const result = await start(config, new AbortController());
   expect(result.response.status).toBe(429);
   for (let index = 0; index < 3; index++) expect(getKeyCooldownUntil(NAME, `k${index + 1}`)).toBeNull();
+  unchanged(config); noLeaks(config);
+});
+
+test("a Compact upstream 429 with a no-retry header still cools only the sending key", async () => {
+  const config = fixture();
+  let sends = 0;
+  globalThis.fetch = (async () => {
+    sends++;
+    return Response.json({ error: { message: "fixture quota" } }, {
+      status: 429, headers: { "x-should-retry": "false", "retry-after": "60" },
+    });
+  }) as typeof fetch;
+  const result = await start(config, new AbortController());
+  expect(result.response.status).toBe(429);
+  expect(sends).toBe(1);
+  expect(getKeyCooldownUntil(NAME, "k1")).not.toBeNull();
+  expect(getKeyCooldownUntil(NAME, "k2")).toBeNull();
+  expect(getKeyCooldownUntil(NAME, "k3")).toBeNull();
   unchanged(config); noLeaks(config);
 });
 

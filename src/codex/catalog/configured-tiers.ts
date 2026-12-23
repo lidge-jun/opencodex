@@ -5,14 +5,25 @@ import { fastPolicyForModel } from "../../providers/service-tier";
 import type { ResolvedFastPolicy } from "../../providers/fastwire";
 import { catalogModelSlug, type CatalogModel, type RawEntry } from "./parsing";
 import { preserveOperatorUltraFastTiers } from "./operator-tiers";
+import { NATIVE_ULTRAFAST_PROVENANCE_FIELD, NATIVE_ULTRAFAST_SERVICE_TIER } from "./native-ultrafast";
 
 const MANAGED_ULTRAFAST = "opencodex_managed_ultrafast";
+
+/** A combo only publishes tiers from its current members, never a template or old alias. */
+export function clearComboServiceTiers(entry: RawEntry): void {
+  delete entry.service_tiers;
+  delete entry.additional_speed_tiers;
+  delete entry.service_tier;
+  delete entry.default_service_tier;
+  delete entry[MANAGED_ULTRAFAST];
+  delete entry[NATIVE_ULTRAFAST_PROVENANCE_FIELD];
+}
 
 /** Advertise Flex only when the final route can forward the caller's exact flex tier. */
 export function supportsConfiguredFlex(policy: ResolvedFastPolicy | undefined): boolean {
   return policy?.eligibility === "eligible"
     && policy.fastWire?.kind === "service-tier"
-    && policy.fastWire.canonicalToWire.flex === "flex"
+    && (policy.officialOpenAiFlex ?? policy.fastWire.canonicalToWire.flex === "flex")
     && policy.forwardCallerTier;
 }
 
@@ -50,7 +61,8 @@ export function applyConfiguredUltraFast(
   if (!configured) return;
   entry.service_tiers = [...(Array.isArray(entry.service_tiers) ? entry.service_tiers : []), {
     id: "ultrafast",
-    name: "Ultra Fast",
+    // Clients key on the name: Codex CLI makes it a slash command, T3 Code matches "Ultrafast".
+    name: NATIVE_ULTRAFAST_SERVICE_TIER.name,
     description: "Higher speed and usage; provider access required",
   }];
   entry.additional_speed_tiers = [

@@ -1,15 +1,15 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { statusWinswRaw, winswStatusSummary } from "../lib/winsw";
 import { cachedCurrentWindowsIdentity, resolveCurrentWindowsPrincipal, WINDOWS_PRINCIPAL_LOOKUP_TIMEOUT_MS } from "../lib/windows-user-principal";
 import { sh } from "./guards";
 import { installedServiceListenPort, confirmServiceServing } from "./health";
 import { expectedLaunchdCommand, launchdJobMatchesPlist, probeLaunchdLoadState } from "./launchd";
 import type { LaunchdLoadProbe } from "./launchd";
-import { plistPath, windowsServiceScriptPath, windowsLauncherVbsPath, windowsTaskXmlPath, readServiceInstallState, serviceLauncherPathDiagnostic } from "./state";
+import { plistPath, windowsServiceScriptPath, preferredWindowsLauncherPath, windowsTaskXmlPath, readServiceInstallState, serviceLauncherPathDiagnostic } from "./state";
 import type { ServiceBackend } from "./state";
 import { unitPath, isSystemd } from "./systemd";
 import { statusWindowsXml } from "./windows-ops";
-import { cachedWindowsTaskUserIds, taskXmlSection, taskXmlWithoutCommentsAndCdata, taskXmlElementCount, readWindowsSchedulerXmlState } from "./windows-taskxml";
+import { cachedWindowsTaskUserIds, taskXmlSection, taskXmlWithoutCommentsAndCdata, taskXmlElementCount, readWindowsSchedulerXmlState, windowsTaskLaunchMode } from "./windows-taskxml";
 import type { ExpectedWindowsTaskUserId } from "./windows-taskxml";
 import { join, win32 } from "node:path";
 import { WINSW_VERSION } from "../lib/winsw";
@@ -61,6 +61,8 @@ export interface ServiceDiagnostic {
   conflict: boolean;
   backend: ServiceBackend | "launchd" | "systemd" | null;
   summary: string;
+  /** Set only by a backend that positively verified a stopped registration. */
+  confirmedStopped?: boolean;
 }
 
 /** Windows tray may restart a healthy-but-stopped native service; stale/conflicting installs remain blocked. */
@@ -74,9 +76,11 @@ export interface WindowsTaskDiagnosticIdentityDeps {
 }
 
 /**
- * Resolve the effective account only when the registered task carries an explicit unprefixed
- * trigger scope. Empty/unscoped tasks do not need identity and must not pay a repeated sync
- * lookup timeout; prefixed scopes remain unreadable and fail closed in the XML validator.
+ * Resolve the effective account only when the registered task names one: an explicit unprefixed
+ * trigger scope, or the run-as principal of a headless (S4U, at-startup) task, whose BootTrigger
+ * carries no scope at all. Empty/unscoped interactive tasks do not need identity and must not pay
+ * a repeated sync lookup timeout; prefixed scopes remain unreadable and fail closed in the XML
+ * validator.
  */
 export function resolveWindowsTaskDiagnosticUserId(
   schedulerXml: string,
@@ -88,7 +92,7 @@ export function resolveWindowsTaskDiagnosticUserId(
 
   const scrubbed = taskXmlWithoutCommentsAndCdata(schedulerXml);
   const triggers = taskXmlSection(scrubbed, "Triggers");
-  if (taskXmlElementCount(triggers, "UserId") === 0) return null;
+  if (taskXmlElementCount(triggers, "UserId") === 0 && windowsTaskLaunchMode(schedulerXml).kind !== "headless") return null;
 
   try {
     (deps.resolvePrincipal ?? resolveCurrentWindowsPrincipal)(WINDOWS_PRINCIPAL_LOOKUP_TIMEOUT_MS);
@@ -109,8 +113,10 @@ export interface WindowsServiceDiagnosticInputs {
   schedulerXml: string;
   /** Resolved effective account for explicit scheduler trigger scopes; null means unknown. */
   schedulerExpectedUserId?: ExpectedWindowsTaskUserId | null;
-  /** Whether the on-disk service assets exist. A filesystem concern, not an XML one. */
-  schedulerAssetsPresent: boolean;
+  /** null means the launcher or its assets could not be inspected. */
+  schedulerAssetsPresent: boolean | null;
+  /** Use the same inspected launcher for the XML and disk checks. null means its selection failed. */
+  schedulerLauncher?: string | null;
   nativeStatus: "started" | "stopped" | "nonexistent" | "unknown";
   recordedBackend: ServiceBackend | null;
   staleBakedPaths: boolean;
@@ -125,19 +131,20 @@ export function deriveWindowsServiceDiagnostic(inputs: WindowsServiceDiagnosticI
   const schedulerState = readWindowsSchedulerXmlState(
     inputs.schedulerXml,
     undefined,
-    undefined,
+    inputs.schedulerLauncher,
     expectedUserId,
   );
   const schedulerInstalled = schedulerState.installed;
   const schedulerEnabled = schedulerState.enabled;
-  const schedulerAssetsHealthy = inputs.schedulerAssetsPresent && schedulerState.registrationHealthy;
+  const schedulerAssetsHealthy = inputs.schedulerAssetsPresent === true && schedulerState.registrationHealthy;
   const nativeInstalled = inputs.nativeStatus !== "nonexistent";
   const conflict = schedulerInstalled && nativeInstalled;
   const backendStateMismatch = schedulerInstalled
     ? inputs.recordedBackend !== "scheduler"
     : nativeInstalled && inputs.recordedBackend !== "native";
   const stale = inputs.staleBakedPaths
-    || (schedulerInstalled && !schedulerAssetsHealthy)
+    || (schedulerInstalled && (inputs.schedulerAssetsPresent === false
+      || (inputs.schedulerLauncher !== null && !schedulerState.registrationHealthy)))
     || backendStateMismatch
     || (inputs.nativeStatus === "nonexistent" && inputs.nativeRepairAssetsOnly);
   const backend = schedulerInstalled ? "scheduler" : nativeInstalled ? "native" : null;
@@ -158,7 +165,9 @@ export function deriveWindowsServiceDiagnostic(inputs: WindowsServiceDiagnosticI
         : nativeInstalled
           ? `native (WinSW ${WINSW_VERSION}): ${inputs.nativeStatus}`
           : "not installed";
-  const summary = backend ? `installed, ${detail} (${inputs.diagnostics})` : `not installed (${inputs.diagnostics})`;
+  const diagnostics = schedulerInstalled && inputs.schedulerAssetsPresent === null
+    ? `${inputs.diagnostics}; could not verify the Task Scheduler launcher or service assets` : inputs.diagnostics;
+  const summary = backend ? `installed, ${detail} (${diagnostics})` : `not installed (${diagnostics})`;
   return {
     supported: true,
     installed: schedulerInstalled || nativeInstalled,
@@ -182,6 +191,18 @@ export function deriveWindowsServiceDiagnosticForCurrentUser(
     ...inputs,
     schedulerExpectedUserId: resolveWindowsTaskDiagnosticUserId(inputs.schedulerXml, identityDeps),
   });
+}
+
+function schedulerDiagnosticAssets(xml: string): Pick<WindowsServiceDiagnosticInputs, "schedulerLauncher" | "schedulerAssetsPresent"> {
+  if (!xml) return { schedulerAssetsPresent: false };
+  let schedulerLauncher: string | null = null;
+  try {
+    schedulerLauncher = preferredWindowsLauncherPath();
+    const assets = [schedulerLauncher, windowsServiceScriptPath(), windowsTaskXmlPath()];
+    return { schedulerLauncher, schedulerAssetsPresent: assets.every(path => statSync(path, { throwIfNoEntry: false })?.isFile()) };
+  } catch {
+    return { schedulerLauncher, schedulerAssetsPresent: null };
+  }
 }
 
 export interface LaunchdServiceDiagnosticInputs {
@@ -236,6 +257,7 @@ export function deriveLaunchdServiceDiagnostic(inputs: LaunchdServiceDiagnosticI
     conflict: false,
     backend: "launchd",
     summary,
+    ...(installed && load.state === "not-loaded" ? { confirmedStopped: true } : {}),
   };
 }
 
@@ -258,8 +280,6 @@ export function diagnoseService(): ServiceDiagnostic {
   }
   if (process.platform === "win32") {
     const schedulerXml = statusWindowsXml();
-    const schedulerAssetsPresent = [windowsServiceScriptPath(), windowsLauncherVbsPath(), windowsTaskXmlPath()]
-      .every(existsSync);
     const nativeStatus = statusWinswRaw();
     const installState = readServiceInstallState();
     const recordedBackend: ServiceBackend | null = !installState
@@ -267,7 +287,7 @@ export function diagnoseService(): ServiceDiagnostic {
       : installState.backend === "native" ? "native" : "scheduler";
     return deriveWindowsServiceDiagnosticForCurrentUser({
       schedulerXml,
-      schedulerAssetsPresent,
+      ...schedulerDiagnosticAssets(schedulerXml),
       nativeStatus,
       recordedBackend,
       staleBakedPaths: bakedServicePathsDiagnostic() !== null,
@@ -285,6 +305,36 @@ export function diagnoseService(): ServiceDiagnostic {
     return deriveSystemdServiceDiagnostic({ installed, enabled, running, stale, diagnostics });
   }
   return { supported: false, installed: false, enabled: false, running: false, viable: false, startable: false, stale: false, conflict: false, backend: null, summary: `unsupported on ${process.platform}` };
+}
+
+/**
+ * Only verified stops may suggest repair. Inconclusive backend diagnostics can include
+ * recovery instructions themselves; never echo that summary in the unknown branch.
+ */
+export function foregroundStartServiceAdvisoryLines(service: ServiceDiagnostic): readonly string[] {
+  if (!service.supported || !service.installed || service.running || service.conflict) return [];
+  if (!service.confirmedStopped) {
+    return [
+      "⚠️  Could not confirm that the managed background service is serving.",
+      "   This foreground proxy does not verify supervision; check 'ocx status' for service details.",
+    ];
+  }
+  return [
+    `⚠️  The managed background service is not loaded (${service.summary}).`,
+    "   This foreground proxy ends with this terminal and nothing restarts it. After stopping it, consider 'ocx service repair' to restore the supervised service.",
+  ];
+}
+
+/** Best effort, not asynchronous: a diagnostic or warning failure must not affect the foreground proxy. */
+export function warnForegroundStartService(
+  probe: () => ServiceDiagnostic,
+  warn: (line: string) => void,
+): void {
+  try {
+    for (const line of foregroundStartServiceAdvisoryLines(probe())) warn(line);
+  } catch {
+    // Diagnostics are advisory only.
+  }
 }
 
 export interface SystemdServiceDiagnosticInputs {

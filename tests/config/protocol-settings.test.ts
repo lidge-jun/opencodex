@@ -53,6 +53,7 @@ describe("protocol settings resolution", () => {
   test("defaults are legacy policy with every rollout switch off except the Antigravity direct lane", () => {
     expect(resolveProtocolSettings(cfg({}))).toEqual({
       unrepresentable: "legacy",
+      forcedToolChoice: "default",
       rollout: {
         nativeChatCombos: false,
         managedMessagesNative: false,
@@ -83,6 +84,14 @@ describe("protocol settings resolution", () => {
     expect(settings.unrepresentable).toBe("reject");
     expect(settings.rollout.directEncoders).toBe(false);
     expect(settings.rollout.managedMessagesNativeOAuth).toBe(false);
+  });
+
+  test("forced tool choice accepts only its two values and anything else is the default", () => {
+    const policy = (forcedToolChoice: unknown) => resolveProtocolSettings(cfg({ protocols: { forcedToolChoice } } as never)).forcedToolChoice;
+    expect(policy("refuse")).toBe("refuse");
+    expect(policy("auto")).toBe("auto");
+    for (const value of [undefined, null, true, "on", "default"]) expect(policy(value)).toBe("default");
+    expect(protocolPolicyRevision(cfg({ protocols: { forcedToolChoice: "auto" } }))).not.toBe(protocolPolicyRevision(cfg({})));
   });
 
   test("policy revision changes with a relevant setting and ignores unrelated config", () => {

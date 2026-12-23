@@ -1,4 +1,5 @@
 import { REDACTED_SECRET, SENSITIVE_KEY_PATTERN, redactSecretString, redactSecrets } from "../../lib/redact";
+import { isResolvedProviderHeaderSecret, resolvedProviderHeaderSecretsWithin } from "../../providers/provider-header-resolve";
 import {
   CREDENTIAL_SUBSTRING_MIN_LENGTH,
   SENT_VALUE_GUARD_SCAN_CHARS,
@@ -11,12 +12,16 @@ import {
 import { replaceSseDataPayload, sseDataPayload, type SseBlockRewrite } from "../sse-payload-rewrite";
 import { isUntypedBareUpstreamError } from "../bare-upstream-error";
 import { CYBER_POLICY_ERROR_CODE, isCyberPolicyCode, isCyberPolicyMessage, isTerminalRefusalCode, recognizedUpstreamError } from "../../lib/errors";
+import { isReplayRefusalCode } from "../../lib/upstream-retry";
 
 /**
  * A custom header carries a credential when a credential word is a whole segment of its name
  * (x-auth-token, x-proxy-secret), so a name that merely contains one (x-author) is not swept in.
  */
-const CREDENTIAL_HEADER_SEGMENT = /(?:^|[-_])(?:api[-_]?key|secret|passwd|password|credentials?|auth|token)(?:$|[-_])/i;
+// `key` alone covers vendor names such as Azure APIM's `ocp-apim-subscription-key`.
+const CREDENTIAL_HEADER_SEGMENT = /(?:^|[-_])(?:api[-_]?key|key|secret|passwd|password|credentials?|auth|token)(?:$|[-_])/i;
+// Protocol headers carry fixed vocabulary, never a credential, even when every value is masked.
+const PROTOCOL_HEADER = /^(?:content-type|accept|accept-encoding|user-agent)$/i;
 /** A split-out part made only of letters, dots and underscores reads as protocol vocabulary (response, type). */
 const PROTOCOL_WORD = /^[A-Za-z._]+$/;
 /** An SSE event line naming a protocol event, which masking never rewrites. */
@@ -28,7 +33,7 @@ const PROTOCOL_EVENT_LINE = /^event:[ \t]*(?:response\.[a-z_.]+|error|done|ping)
 const PROTOCOL_KEYS = new Set([
   "type", "response", "error", "last_error", "message", "code", "param", "status", "id", "object",
   "incomplete_details", "reason", "output", "usage", "metadata", "sequence_number", "model", "created_at",
-  "retryable",
+  "retryable", "refusal",
 ]);
 
 function withEscapedSpelling(part: string): string[] {
@@ -43,7 +48,10 @@ function withEscapedSpelling(part: string): string[] {
  */
 function isPublicClassValue(key: string, value: unknown): boolean {
   if (typeof value !== "string") return false;
-  if (key === "code") return isTerminalRefusalCode(value) || isCyberPolicyCode(value) || recognizedUpstreamError({ code: value }) !== undefined;
+  if (key === "code") {
+    return isReplayRefusalCode(value) || isTerminalRefusalCode(value) || isCyberPolicyCode(value)
+      || recognizedUpstreamError({ code: value }) !== undefined;
+  }
   if (key === "type") return recognizedUpstreamError({ type: value }) !== undefined;
   return false;
 }
@@ -88,9 +96,13 @@ function keepPolicyEvidence(original: unknown, masked: unknown): unknown {
  * to occur in copy by chance and is not a protocol word. The full credential is masked at any
  * length. Spans are merged before replacement, so overlapping credentials leave nothing between them.
  */
-export function createOutboundCredentialMask(outboundHeaders: Record<string, string>): (text: string) => string {
+export function createOutboundCredentialMask(
+  outboundHeaders: Record<string, string>,
+  options: { includeAllValues?: boolean } = {},
+): (text: string) => string {
   const secrets = Object.entries(outboundHeaders)
-    .filter(([name]) => SENSITIVE_KEY_PATTERN.test(name) || CREDENTIAL_HEADER_SEGMENT.test(name))
+    .filter(([name, value]) => (options.includeAllValues === true && !PROTOCOL_HEADER.test(name))
+      || SENSITIVE_KEY_PATTERN.test(name) || CREDENTIAL_HEADER_SEGMENT.test(name) || isResolvedProviderHeaderSecret(value))
     .flatMap(([name, value]) => {
       const credential = /^(?:authorization|proxy-authorization)$/i.test(name)
         ? value.replace(/^\S+\s+/, "")
@@ -100,8 +112,11 @@ export function createOutboundCredentialMask(outboundHeaders: Record<string, str
         .filter(part => part.length >= CREDENTIAL_SUBSTRING_MIN_LENGTH && !PROTOCOL_WORD.test(part))]);
       return [...parts].flatMap(withEscapedSpelling);
     });
+  // A resolved environment value stays a secret after a merge joins it with other values
+  // (for example a configured anthropic-beta combined with caller betas).
+  const embedded = Object.values(outboundHeaders).flatMap(resolvedProviderHeaderSecretsWithin).flatMap(withEscapedSpelling);
   // Indexed once per request: masking each string of a frame is then linear in that string alone.
-  const index = new SecretIndex(secrets);
+  const index = new SecretIndex([...secrets, ...embedded]);
   return (text) => maskSecretSpans(text, REDACTED_SECRET, index);
 }
 
@@ -195,6 +210,79 @@ function createRedactionTools(outboundHeaders: Record<string, string>, maskCrede
   return { redactDiagnostic, maskExtensionLines, maskUnstructuredBlock, redactUpstreamCopyBlock };
 }
 
+const EARLY_REFUSAL_EVENTS = new Set([
+  "response.refusal.delta", "response.refusal.done", "response.content_part.added",
+  "response.content_part.done", "response.output_item.added", "response.output_item.done",
+]);
+
+/** Refusal diagnostics can share a frame with ordinary output and tool arguments. */
+function maskResponseDiagnostics(
+  event: Record<string, unknown>,
+  redactDiagnostic: (value: unknown) => unknown,
+): { present: boolean; changed: boolean } {
+  let present = false;
+  let changed = false;
+  const maskPart = (part: unknown): unknown => {
+    if (!part || typeof part !== "object" || !("type" in part) || part.type !== "refusal") return part;
+    present = true;
+    const safe = redactDiagnostic(part);
+    if (JSON.stringify(part) !== JSON.stringify(safe)) changed = true;
+    return safe;
+  };
+  const maskItem = (item: unknown) => {
+    if (!item || typeof item !== "object" || !("type" in item) || item.type !== "message"
+      || !("content" in item) || !Array.isArray(item.content)) return;
+    for (const [index, part] of item.content.entries()) item.content[index] = maskPart(part);
+  };
+  switch (event.type) {
+    case "response.refusal.delta":
+    case "response.refusal.done": {
+      const key = event.type === "response.refusal.delta" ? "delta" : "refusal";
+      if (typeof event[key] !== "string") return { present: false, changed: false };
+      // Each wire field is independent here. Ordinary output deltas take no diagnostic rewrite.
+      const safe = redactDiagnostic({ refusal: event[key] }) as { refusal: string };
+      changed = safe.refusal !== event[key];
+      event[key] = safe.refusal;
+      return { present: true, changed };
+    }
+    case "response.content_part.added":
+    case "response.content_part.done":
+      event.part = maskPart(event.part);
+      return { present, changed };
+    case "response.output_item.added":
+    case "response.output_item.done":
+      maskItem(event.item);
+      return { present, changed };
+    case "response.completed": break;
+    default: return { present: false, changed: false };
+  }
+  const maskField = (entry: Record<string, unknown>, key: string) => {
+    if (entry[key] == null) return;
+    present = true;
+    // Use a diagnostic envelope so the error's type is treated as an error class,
+    // not the protocol type of the SSE event.
+    const envelope = { error: entry[key] };
+    const safe = keepPolicyEvidence(envelope, redactDiagnostic(envelope)) as { error: unknown };
+    if (JSON.stringify(entry[key]) !== JSON.stringify(safe.error)) {
+      entry[key] = safe.error;
+      changed = true;
+    }
+  };
+  for (const carrier of [event, event.response]) {
+    if (!carrier || typeof carrier !== "object" || Array.isArray(carrier)) continue;
+    const entry = carrier as Record<string, unknown>;
+    maskField(entry, "error");
+    maskField(entry, "last_error");
+    const details = entry.incomplete_details;
+    if (carrier === event.response && details && typeof details === "object" && !Array.isArray(details)) {
+      const diagnostic = details as Record<string, unknown>;
+      if (typeof diagnostic.message === "string") maskField(diagnostic, "message");
+    }
+    if (Array.isArray(entry.output)) for (const item of entry.output) maskItem(item);
+  }
+  return { present, changed };
+}
+
 /**
  * Redaction the terminal boundary applies to a typed bare `error` frame it forwards to the client,
  * after it has reduced the frame's verdict from the original. Running it inside the boundary keeps
@@ -238,6 +326,11 @@ export function createTerminalErrorRedactionBlockRewrite(
       return [terminalFrame ? maskUnstructuredBlock(block, payload) : block];
     }
     if (isUntypedBareUpstreamError(event) || event?.type === "error") return [block];
+    if (!terminalFrame && (event?.type === "response.completed"
+      || (typeof event?.type === "string" && EARLY_REFUSAL_EVENTS.has(event.type)))) {
+      const { present, changed } = maskResponseDiagnostics(event, redactDiagnostic);
+      if (present) return [maskExtensionLines(changed ? replaceSseDataPayload(block, JSON.stringify(event)) : block)];
+    }
     if (event?.type !== "response.failed" && event?.type !== "response.incomplete") {
       // A terminal event line over another JSON payload is upstream copy throughout, masked field by
       // field so recognized classes survive for every reader.

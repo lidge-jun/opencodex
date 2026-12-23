@@ -46,6 +46,8 @@ ocx start --socks5-off
 
 감독 프로세스 없이 실행되는 Link Child는 종료 신호 처리 시 각 쓰기 직전에 연결을 재확인하고 리스너를 닫기 전에 Codex 기본 설정과 관리 Grok 설정을 복원합니다. 서비스·Desktop 감독, sibling, 재시작·재활용 인계, 부모 stop 영수증이 있으면 설정을 보존합니다. 종료 중 재시작 요청은 `409 runtime_stopping`입니다. 강제 종료는 신호 처리를 건너뛸 수 있어 부모 `ocx stop`의 복원도 필요합니다.
 
+Windows x64에서 WMI가 서비스 래퍼의 소유자를 반환하지 않으면 OpenCodex가 실행 중인 프로세스의 핸들로 Windows 계정과 생성 시각을 확인할 수 있습니다. 소유권을 확인할 수 없는 래퍼는 계속 실행됩니다. 오류가 작업 스케줄러 등록을 명시하면 `ocx service status`로 등록 상태를 확인하세요.
+
 실행 중인 프록시를 PID 기준으로 중지하고 PID 파일을 삭제합니다. 독립 실행 소유자라면 기본 Codex를 복원합니다. 관리형
 백그라운드 서비스가 설치되어 있으면 `ocx stop`이 먼저 그 서비스를 중지하므로 프록시가 다시
 올라올 수 없습니다. 웹 대시보드 사이드바의 프록시 레버를 끝까지 당기는 정지도 같은 동작(`POST /api/stop`)을 하지만, Windows 작업 스케줄러는 예외입니다. 작업이 끝나도 래퍼가 프록시를 다시 띄울 수 있어서, 대시보드는 `respawnable_service`로 거절하고 아무것도 바꾸지 않은 채 `ocx stop` 실행을 안내합니다.
@@ -116,6 +118,8 @@ ocx eject back
 thread를 `openai`로 바꾸고, `exec`를 `cli`로 정규화하며 event marker를 설정합니다. 정상적인
 dedicated-provider history도 포함됩니다. 상태를 백업하고 이 전체 범위를 의도한 경우에만 실행하세요.
 
+스레드 기록이 `.jsonl.zst`로만 남아 있거나, 마지막 레코드 끝에 줄바꿈이 없거나, 파일 끝에서 최대 16 MiB를 읽어도 마지막 레코드의 형식을 판별할 수 없으면, 사전 검사에서 `history_rollout_uninspectable`을 표시하고 태그를 바꾸기 전에 중단합니다. 기존 파일은 그대로 두세요. 이 명령으로 모바일 앱의 대화 색인을 다시 만들 수는 없습니다.
+
 ### `ocx recover-history --ocx-compaction <thread-id> --yes`
 
 라우팅된 provider를 통해 압축된 작업을 native Codex에서 다시 열기 전에 해당 기록을 복구합니다. 이 명령은 UUID로 정확히 하나의 작업을 선택하고 비공개 바이트 단위 백업을 저장한 뒤, OpenCodeX가 소유한 `ocx1:`/`ocx2:` 압축 상태만 native Codex가 재생할 수 있는 일반 요약으로 변환합니다. native 암호화 콘텐츠와 다른 작업은 변경하지 않습니다. 실행 전에 선택한 작업을 닫으십시오. 처리 중 rollout이 변경되면 파일을 교체하지 않고 복구를 중단합니다.
@@ -144,7 +148,15 @@ dedicated-provider history도 포함됩니다. 상태를 백업하고 이 전체
 status와 `ocx doctor`는 현재 CLI와 실행 중인 프록시의 버전을 비교합니다. CLI가 더 새로우면
 원하는 최신 설치로 프록시를 재시작하십시오. 백그라운드 서비스라면 `ocx service restart`를
 실행합니다. macOS에서는 버전 불일치가 서비스 정의를 바이트 단위로 그대로 두기 때문에 `ocx service repair`는 아무것도
-reload하지 않고 예전 프로세스가 계속 서비스합니다. 프록시가 더 새로우면 CLI를 업그레이드하거나
+reload하지 않고 예전 프로세스가 계속 서비스합니다. 작업 스케줄러로 실행되며 Remote Link로 연결된 Windows Child에서는
+`ocx service restart`가 거부되므로, `ocx status`(`ocx doctor`는 아님)가 대신 동작하는 순서를 안내합니다. Home이 추가한
+링크라면 Home에서 `ocx link revoke --link-id <id>`(Home에 링크가 더 이상 없으면 Child에서 `ocx disconnect --expect-link <id>`),
+그다음 `ocx service restart`, 그리고 링크를 다시 추가합니다. Child가 시작한 링크라면 Child에서 `ocx disconnect`, 그다음
+`ocx service restart`, 그리고 다시 연결합니다. Child의 `client-link.json`이 더 이상 그 링크를 가리키지 않으면 연결 해제가
+Home에서 링크를 취소하지 못하므로, 연결 해제 직후 Home에서 `ocx link revoke --link-id <id>`를 실행하라는 단계가 추가됩니다.
+Home에 링크가 남아 있는 동안 다시 연결하면 `link_exists`로 실패합니다. Child의 링크 기록을 읽을 수 없고 어느 기록도 그 링크를 가리키지 않으면 누가
+시작했는지 알 수 없고 `--expect-link`도 거부되므로, 연결 해제 단계를 안내하지 않고 먼저 Child에서 `ocx connect status --json`,
+Home에서 `ocx link status`로 링크를 확인하라고 안내합니다. Desktop 설치에서는 기존 Desktop 안내가 제시하는 해결 방법이 대신 유지됩니다. 프록시가 더 새로우면 CLI를 업그레이드하거나
 `PATH`가 원하는 설치를 가리키도록 수정하십시오. 이 진단은 서비스를 복구하거나 요청 허용
 여부를 바꾸지 않습니다.
 
@@ -239,13 +251,26 @@ probe이며, `--wait`는 준비 또는 timeout까지 polling하지만 종단 `fa
 `unreachable` 중 하나입니다. 종료 코드는 ready가 0, not-ready/pending/failed/timeout/unreachable이
 1, 잘못된 인수가 64입니다.
 
+프록시 시작 로그에 Codex 홈 디렉터리가 없다고 나오면 Codex를 한 번 실행하거나 `CODEX_HOME`을 Codex가 이미 초기화한 디렉터리로 지정한 다음 `ocx sync`를 실행하세요. 동기화에 성공하면 라우팅이 복구됩니다. `failed`는 현재 프로세스의 시작 결과이므로 프록시를 재시작한 뒤 `ocx ready`로 새 프로세스의 준비 상태를 확인하세요.
+
+CLI로 설치한 서비스에서는 등록된 `CODEX_HOME`과 `OPENCODEX_HOME`을 사용하세요. 구버전 서비스 정의에 두 경로가 빠져 있다면 같은 설정으로 `ocx service repair`를 한 번 실행하세요. 필요하면 Codex 홈을 초기화하고 `ocx sync` 후 서비스를 재시작하세요. 데스크톱 앱이 관리하는 프록시는 앱에서 재시작하세요.
+
+CLI 서비스를 다른 기존 Codex 홈으로 옮기려면 원래 설정으로 `ocx service uninstall`을 실행하세요. 서비스는 제거됐는데 네이티브 Codex 복원에 실패했다면 표시된 오류를 해결하고 같은 설정으로 `ocx restore`를 실행하세요.
+
+Windows에서 복원 실패로 정리 대기 기록이 남았다면, 홈을 바꾸기 전에 기존 서비스를 관리하던 설치본에서 원래 홈 설정으로 `ocx stop`을 실행하세요. 이 기록이 남아 있으면 `ocx update`가 패키지 교체를 거부합니다.
+
+제거와 복원이 모두 성공하면 `OPENCODEX_HOME`을 유지하고 새 `CODEX_HOME`을 선택한 뒤 원래 백엔드와 옵션으로 `ocx service install`을 실행하세요. 새 설정에서 `ocx sync`를 실행하고 `ocx ready`로 확인하세요. 시작에 실패했다면 위의 복구 절차를 따르세요.
+
 ### `ocx doctor`
 
 읽기 전용 환경 및 연결 진단을 실행합니다. 상태 경로와 파일시스템 유형, WSL 이중 설치, 프록시
 환경/설정, ChatGPT 도달 가능성, Codex 플러그인 및 프로젝트 설정 경고, 보류 중인 기록 마이그레이션이
 포함됩니다. Codex 앱 홈 대상 지정 섹션은 좁은 범위의 Windows Orca 런타임 홈 불일치도 감지하고,
 해당할 때 서비스 마이그레이션을 설명합니다. 이 진단에 표시되는 경로는 OS 사용자 이름을 마스킹합니다.
-doctor는 복구 힌트를 보여 주지만 직접 적용하지는 않습니다.
+doctor는 복구 힌트를 보여 주지만 직접 적용하지는 않습니다. 단, Windows에는 한 가지 예외가 있습니다.
+**Private files** 섹션은 OpenCodex가 쓴 파일을 Windows가 열지 못하게 할 때 그 파일의 권한을 복원합니다.
+내용은 바꾸지 않습니다. 자세한 내용은 [Windows File Permissions](/troubleshooting/windows-acl-timeouts/#a-private-file-cannot-be-opened)(영문)를
+참고하세요.
 
 프로젝트 설정 진단은 `developer_instructions` 같은 TOML 여러 줄 문자열 안의 공급자 예시를
 무시합니다. 종료 구분자 바로 앞에 이스케이프된 따옴표가 있어도, 문자열이 끝난 뒤의 실제
@@ -254,7 +279,8 @@ doctor는 복구 힌트를 보여 주지만 직접 적용하지는 않습니다.
 **OAuth 안정성** 섹션은 자격 증명 저장소에 쓰기 가능한지, `OPENCODEX_HOME` 아래에 refresh
 single-flight/lock 파일을 만들 수 있는지, 건강하지 않은 OAuth 또는 Codex pool 계정(마스킹된 ID)과
 복구용 `Action:`, 그리고 Codex 전달 경로가 공식 클라이언트 메타데이터를 꾸며 내지 않는다는
-정적 OK를 보고합니다. doctor는 자격 증명을 변경하거나 복구를 적용하지 않습니다.
+정적 OK를 보고합니다. doctor는 자격 증명의 내용을 변경하지 않습니다. 위에서 설명한 Windows 파일 권한을
+제외하면 복구를 적용하지 않습니다.
 
 ## 카탈로그 동기화
 
@@ -383,13 +409,11 @@ Windows에서는 `ocx service status`가 Task Scheduler 등록 상태를 ID가 �
 도달 가능성과 별도로 보고합니다. 로컬라이즈된 `schtasks` 표는 출력하지 않으므로, 요약은 Windows
 코드 페이지에서도 읽기 쉽습니다.
 
-Windows에서 Task Scheduler 항목을 만들려면 권한 상승이 필요합니다. 인식되는 로컬라이즈된
-접근 거부 텍스트는 기존 안내 경로를 유지합니다. 그 텍스트를 읽을 수 없으면, 대체 경로는 소유된
-명령 형태 `/create /tn opencodex-proxy /xml <non-empty-path> /f`, 상태 1, 그리고 상승하지
-않은 토큰의 확인이 필요합니다. 그러면 대시보드의 Startup Safety 작업이 UAC를 자동으로 요청할 수
-있습니다. 그 대체 경로로도 토큰 상태를 판별할 수 없으면 원래 스케줄러 오류를 유지합니다. 외부
-작업이나 외부 연산은 자동 권한 상승 표시를 절대 내지 못합니다. 대시보드 UAC 프롬프트를 승인하거나
-상승된 PowerShell 창에서 `ocx service install`을 다시 실행해 주세요.
+Windows 작업 스케줄러에 새로 설치할 때 CLI는 먼저 현재 권한으로 작업 등록을 시도합니다. 접근이 거부되면 관리자 권한으로 연 PowerShell에서 `ocx service install --scheduler`를 실행하거나, `ocx service install --scheduler --allow-uac`로 Windows가 권한 상승 승인을 요청하도록 허용하세요. 옵션을 생략하면 등록할 때와 설치 실패 후 작업을 정리할 때 모두 UAC 창이 뜨지 않습니다. 롤백 중에 작업 삭제를 시도한 경우, CLI는 결과를 확인할 수 있으면 작업이 여전히 등록되어 있는지 알려줍니다. 설치가 실패하면 재시도 전에 `ocx service status`로 상태를 확인하세요. 이 옵션은 작업 스케줄러를 사용해 `service install`을 명시적으로 실행할 때만 적용됩니다. 권한 상승에는 승인이 필요하며 설치는 여전히 실패할 수 있습니다.
+
+Windows 작업 스케줄러에 OpenCodex 작업이 없으면 `/f` 없이 등록합니다. 작업 스케줄러가 `오류: 액세스가 거부되었습니다.`를 반환하면 CLI는 위의 두 가지 설치 방법을 안내합니다. `ocx service install`은 접근 거부를 확인하면 UAC 창을 띄우지 않고 오류를 알립니다. 대시보드에서 작업 스케줄러 **설치**를 선택하면 `ocx service install --allow-uac`가 실행되어, Windows가 등록을 거부했을 때 CLI가 권한 상승을 요청할 수 있습니다.
+
+OpenCodex가 `/f`로 자신의 기존 작업을 교체할 때는 실행 중인 프로세스에 관리자 권한이 없음을 확인한 경우 종료 코드 1도 접근 거부로 해석합니다. 대시보드가 별도로 권한 상승을 요청해 재시도하는 동작은 **설치**에만 적용됩니다. **복구**는 복구 절차 안에서 필요한 권한 상승을 요청합니다.
 
 시작할 때 `another process owns the runtime mutation lease`가 보고되거나 `ocx service status`에 `Runtime mutation lease busy`가 표시되면, 프록시가 실행 중이 아니더라도 이 리스가 시작이나 서비스 변경을 막고 있는 것입니다. 메시지에는 잠금 경로, 기록된 PID, 그 PID가 현재 살아 있는지 여부, 확인할 수 있는 경우 실행 파일 이름, 리스 경과 시간이 들어 있습니다. 프로세스의 신원은 검증되지 않습니다. PID가 재사용되었을 수 있으므로, 생존 여부와 실행 파일 이름은 지금 그 PID를 쓰고 있는 프로세스에 대한 정보입니다. 작업이 끝날 때까지 기다린 뒤 다시 시도하세요. 이 PID만 보고 잠금을 삭제하거나 프로세스를 중지하지 마세요. 리스 경과 시간이 30초를 넘고 기록된 PID가 더 이상 살아 있지 않으면 이후의 변경 시도가 오래된 리스를 회수할 수 있습니다. `ocx service status`는 리스를 확인만 합니다.
 
@@ -491,6 +515,8 @@ Unix 전용 검사를 명시적으로 건너뜁니다. 검사에 실패하면 �
 서비스는 자동으로 다시 빌드해 시작하며, 포그라운드 설치에서는 다음 단계로 `ocx start`를 출력합니다.
 대시보드 업데이트 기록은 저장 전에 프로필/캐시 경로와 UID/GID 값을 가립니다.
 
+프리뷰 버전의 이름은 `X.Y.Z-preview.<date>` 또는 `X.Y.Z-preview.<date>.<attempt>`입니다(예: `2.100.6-preview.20261119.1`). 시도는 해당 날짜의 게시 차수입니다. preview 채널에서는 프리뷰 버전을 기본 버전, 날짜, 시도 순으로 비교하며, 시도가 없는 버전은 시도 0으로 봅니다. 어느 채널에서든 안정 릴리스는 기본 버전이 프리뷰보다 높을 때만 프리뷰 설치에 제안되고, 안정 채널은 프리뷰 버전을 제안하지 않습니다. 이 규칙은 업데이트 확인, 알림, 대시보드의 업데이트 제안에 적용됩니다. `ocx update` 자체는 선택한 태그가 가리키는 버전이 설치된 버전과 다르면 그 버전을 설치하므로, 프리뷰 설치에서 `ocx update --tag latest`를 실행하면 기본 버전이 더 높지 않아도 현재 안정 릴리스로 바뀝니다.
+
 ```bash
 ocx update
 ocx update --tag preview
@@ -498,6 +524,53 @@ ocx update --tag preview
 
 새 버전은 [Release workflow](https://github.com/lidge-jun/opencodex/actions/workflows/release.yml)가
 npm에 게시하면 사용할 수 있게 됩니다.
+
+#### Windows에서 업데이트가 중단될 때
+
+**데스크톱 앱(MSI)**의 설치 버전과 대상 버전을 확인하려면 PowerShell에서 데스크톱 앱에 포함된
+`ocx.exe`를 직접 실행하세요. 기본 설치 경로의 명령은 다음과 같습니다.
+
+```powershell
+& "C:\Program Files\OpenCodex\ocx.exe" update --desktop --check --json
+```
+
+다른 폴더에 설치했다면 `opencodex-desktop.exe`와 같은 폴더의 `ocx.exe` 경로를 사용하세요.
+이 명령은 설치를 시작하지 않습니다. `outcome`이 `up-to-date`이면 현재 설치할 새 버전이 없습니다.
+
+**npm·pnpm·Bun 패키지** 업데이트에서 파일 교체 전에 프록시를 중지해야 할 때, Windows의 기본 중지 한도는
+75초입니다. 일반 `ocx stop`의 기본값은 60초입니다. 두 경우 모두 유효한 `OCX_STOP_DEADLINE_MS` 값이 있으면
+그 값을 사용하고, `ocx stop`에 직접 지정한 `--deadline-ms`가 최우선입니다.
+패키지 업데이트가 시작한 중지에서만 등록된 예약 작업의 프로세스 목록을 한 번 더 읽을 수 있습니다.
+첫 조회가 시간 초과나 접근 거부 없이 끝났지만 쓸 수 있는 목록이 없고, 이후 중지·검증 시간을 확보한 뒤에도
+조회에 쓸 시간이 5초 이상 남아 있어야 합니다. 직접 실행한 `ocx stop`에서는 이 조회를 재시도하지 않습니다.
+
+대시보드에서 중지 검증이 실패하면 표시된 사유를 확인하세요. 프록시를 설치한 Windows 계정에서 진행합니다.
+
+- **접근 거부(`access-denied`)**. 관리자 권한으로 등록된 예약 작업을 중지할 수 없다면 같은 계정으로
+  PowerShell을 관리자 권한으로 열고 `ocx stop`을 실행하세요. 중지가 확인된 뒤 업데이트를 다시 시도하세요.
+- **검증 시간 부족(`unverified-budget`)**. `ocx stop --deadline-ms <밀리초>`는 해당 중지 명령에만 적용됩니다.
+  `ocx update`가 실행하는 중지 명령에는 별도의 기본 한도 75초가 적용되므로 수동 중지가 성공해도 업데이트가
+  거부될 수 있습니다. 업데이트의 한도를 늘리려면 새 PowerShell 창에서 아래 예시처럼 환경 변수를 설정한 뒤
+  같은 창에서 업데이트하세요. 예시는 120초이며, 필요한 시간은 서비스 구성에 따라 달라집니다.
+- **프록시가 응답하지 않음**. [Windows 업데이트 복구 안내(영문)](/troubleshooting/update-failed/)에 따라
+  서비스 상태부터 확인하세요.
+
+검증 시간이 부족할 때만 다음 예시를 사용하세요.
+
+```powershell
+$env:OCX_STOP_DEADLINE_MS = "120000"
+ocx update
+```
+
+업데이트가 끝나면 예시에 사용한 창을 닫으세요. 업데이터가 직접 시작한 프록시는 창을 닫아도 상속받은 값을 유지합니다.
+서비스를 설치하지 않아 업데이트가 정상적으로 프록시를 다시 시작한 경우와 서비스 복구에 실패해 대신 직접 시작한 경우가
+모두 해당합니다. 이 값을 해제하려면 진행 중인 작업이 끝난 뒤 같은 계정으로 `OCX_STOP_DEADLINE_MS`가 설정되지 않은
+새 PowerShell 창을 여세요. `ocx service status`로 상태를 확인하고 해당 환경 변수 없이 프록시를 다시 시작하세요.
+
+- 서비스를 사용하지 않는 경우에는 기존 프록시의 중지를 확인한 뒤 원래 포트로 `ocx start`를 실행하세요.
+  중지에 더 많은 시간이 필요하면 `ocx stop --deadline-ms <밀리초>`를 사용하세요.
+- 서비스 복구 실패로 `UNSUPERVISED` 경고가 표시됐다면 `ocx service repair`로 서비스가 다시 프록시를 관리하게 하세요.
+  프록시를 하나 더 실행하지 말고 `ocx status`로 결과를 확인하세요.
 
 ## Remote Hub 클라이언트 라이프사이클
 
