@@ -152,11 +152,13 @@ async function run(old: readonly OldFile[], current: Current, work: Work, at: nu
 
 /**
  * Every pair of neighbours for one kind of work. `windows` is the platform check.
- * CI picks the tests for Windows by what a test file says itself, so each of them passes this.
+ * CI picks the tests for Windows by what a test file says itself, so each of them passes this. The size limit
+ * takes minutes there, so its cases are dealt out to several files: `part` of `parts`.
  */
-export function testLineEnds(windows: boolean, work: Work): void {
+export function testLineEnds(windows: boolean, work: Work, part = 1, parts = 1): void {
   onWindows = windows;
-  test.each(Object.keys(CURRENT) as Current[])(work + ", while usage.jsonl holds %s, keeps every row on its own line", async current => {
+  const mine = (Object.keys(CURRENT) as Current[]).filter((_, index) => index % parts === part - 1);
+  test.each(mine)(work + ", while usage.jsonl holds %s, keeps every row on its own line", async current => {
     const problems: string[] = [];
     for (const old of OLD) {
       const steps = await run(old, current, work, -1, problems);
