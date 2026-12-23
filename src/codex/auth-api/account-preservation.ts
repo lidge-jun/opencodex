@@ -1,3 +1,4 @@
+import { readManagementJsonBodyOr } from "../../server/management/body";
 import { getSignedInCodexIdentity } from "../signed-in-identity";
 import type { OcxConfig } from "../../types";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
@@ -13,7 +14,7 @@ import { jsonResponse } from "./http";
 export async function handleCodexAccountPreservation(req: Request, config: OcxConfig): Promise<Response> {
   let update: { enabled: boolean; applyToBound: boolean } | undefined;
   if (req.method === "PUT") {
-    const body: unknown = await req.json().catch(() => null);
+    const body: unknown = await readManagementJsonBodyOr(req, null);
     if (!body || typeof body !== "object" || Array.isArray(body)
       || !("enabled" in body) || typeof body.enabled !== "boolean"
       || Object.keys(body).some(key => key !== "enabled" && key !== "applyToBound")

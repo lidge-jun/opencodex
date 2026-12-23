@@ -15,6 +15,7 @@ import {
   type CodexCliUpdateChannel,
   type CodexCliUpdatePlan,
   type CodexCliUpdatePlanDeps,
+  type CodexCliUpdateRefusal,
 } from "../codex/cli-update-plan";
 import { runCodexCliUpdateApplyInWorker, runCodexCliUpdatePlanInWorker } from "../codex/cli-update-job-worker";
 import {
@@ -91,6 +92,13 @@ function installSummary(report: CodexCliInstallReport): string[] {
   ];
 }
 
+const REFUSAL_HELP: Partial<Record<CodexCliUpdateRefusal, string>> = {
+  node_unsupported: "this Node.js is too old for the update. Update it to 22.15, 23.5 or newer. Or close Codex first, then run the command below yourself.",
+  node_not_trusted: "OpenCodex does not start this Node.js, because it cannot rule out that another account changes its files. Codex was not updated. Use a Node.js in a folder that only you and administrators can change, then check again.",
+  target_unresolved: "the latest version could not be read. Try again. If it stays like this, check your network and proxy. Or close Codex first, then run the command below yourself.",
+  target_unverified: "the registry entry of the latest version could not be verified. Do not install it by hand. If it stays like this, please report it.",
+};
+
 function planSummary(plan: CodexCliUpdatePlan): string[] {
   const lines = [
     `applicable: ${plan.applicable ? "yes" : "no"}`,
@@ -104,7 +112,11 @@ function planSummary(plan: CodexCliUpdatePlan): string[] {
     `session: ${plan.session.state}${plan.session.matches === null ? "" : ` (${plan.session.matches})`}`,
   ];
   if (plan.planId) lines.push(`plan: ${plan.planId}`);
-  if (plan.command) lines.push(`command: ${plan.command.join(" ")} (indicative — apply verifies both packed archives and installs their local files)`);
+  if (plan.node) lines.push(`node: ${plan.node.version ? plan.node.version + " at " : ""}${plan.node.path}`);
+  if (plan.node?.refusedPath) lines.push(`not-accepted: ${plan.node.refusedPath}`);
+  const help = plan.refusal ? REFUSAL_HELP[plan.refusal] : undefined;
+  if (help) lines.push(`help: ${help}`);
+  if (plan.command) lines.push(`command: ${plan.command.join(" ")}${plan.refusal ? "" : " (indicative — apply verifies both packed archives and installs their local files)"}`);
   return lines;
 }
 

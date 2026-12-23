@@ -791,7 +791,13 @@ async function rebuildManually(lifetime: number): Promise<RequestHistoryIndexMet
   if (lifetime !== indexLifetime) throw new RequestHistoryIndexClosedError();
   while (workerRebuild) await workerRebuild.promise.catch(() => undefined);
   if (lifetime !== indexLifetime) throw new RequestHistoryIndexClosedError();
-  const handle = openIndexDb();
+  let handle = openIndexDb();
+  const storedVersion = storedSchemaVersion(handle);
+  if (storedVersion !== null && storedVersion !== String(HISTORY_SCHEMA_VERSION)) {
+    // The same as after an upgrade: a file in an old format may hold rows the ledger lost.
+    retireOldFormat(handle, storedVersion);
+    handle = openIndexDb();
+  }
   const revision = sourceIdentity();
   if (revision !== null && Number(revision.size) >= workerRebuildMinBytes) {
     workerFailure = null;

@@ -12,13 +12,15 @@
  * an older binary then keeps reading `claudeCode.enabled`, which errs closed.
  */
 import { commitClaudeCodeBlock } from "../../claude/claude-code-block";
-import type { ProtocolRolloutSettings, UnrepresentablePolicy } from "../../protocols/settings";
+import type { ForcedToolChoicePolicy, ProtocolRolloutSettings, UnrepresentablePolicy } from "../../protocols/settings";
 import type { OcxConfig } from "../../types";
 
 export interface ProtocolSettingsPatch {
   messagesEnabled?: boolean;
   geminiEnabled?: boolean;
   unrepresentable?: UnrepresentablePolicy;
+  /** `default` removes the setting. */
+  forcedToolChoice?: ForcedToolChoicePolicy;
   rollout?: Partial<ProtocolRolloutSettings>;
 }
 
@@ -26,7 +28,7 @@ export type ParsedProtocolSettingsPatch =
   | { ok: true; patch: ProtocolSettingsPatch }
   | { ok: false; code: string; message: string };
 
-const PATCH_KEYS = new Set(["messagesEnabled", "geminiEnabled", "unrepresentable", "rollout"]);
+const PATCH_KEYS = new Set(["messagesEnabled", "geminiEnabled", "unrepresentable", "forcedToolChoice", "rollout"]);
 export const PROTOCOL_ROLLOUT_KEYS = [
   "nativeChatCombos",
   "managedMessagesNative",
@@ -51,9 +53,9 @@ function invalid(code: string, message: string): ParsedProtocolSettingsPatch {
 export function parseProtocolSettingsPatch(body: unknown): ParsedProtocolSettingsPatch {
   if (!isRec(body)) return invalid("invalid_body", "body must be a JSON object");
   const keys = Object.keys(body);
-  if (keys.length === 0) return invalid("empty_body", "body must set messagesEnabled, geminiEnabled, unrepresentable or rollout");
+  if (keys.length === 0) return invalid("empty_body", "body must set messagesEnabled, geminiEnabled, unrepresentable, forcedToolChoice or rollout");
   for (const key of keys) {
-    if (!PATCH_KEYS.has(key)) return invalid("unknown_field", "body accepts only messagesEnabled, geminiEnabled, unrepresentable and rollout");
+    if (!PATCH_KEYS.has(key)) return invalid("unknown_field", "body accepts only messagesEnabled, geminiEnabled, unrepresentable, forcedToolChoice and rollout");
   }
   const patch: ProtocolSettingsPatch = {};
   if (body.messagesEnabled !== undefined) {
@@ -69,6 +71,12 @@ export function parseProtocolSettingsPatch(body: unknown): ParsedProtocolSetting
       return invalid("invalid_unrepresentable", "unrepresentable must be \"legacy\" or \"reject\"");
     }
     patch.unrepresentable = body.unrepresentable;
+  }
+  if (body.forcedToolChoice !== undefined) {
+    if (body.forcedToolChoice !== "default" && body.forcedToolChoice !== "refuse" && body.forcedToolChoice !== "auto") {
+      return invalid("invalid_forced_tool_choice", "forcedToolChoice must be \"default\", \"refuse\" or \"auto\"");
+    }
+    patch.forcedToolChoice = body.forcedToolChoice;
   }
   if (body.rollout !== undefined) {
     if (!isRec(body.rollout)) return invalid("invalid_rollout", "rollout must be an object");
@@ -131,7 +139,9 @@ export function applyProtocolSettingsPatch(config: OcxConfig, patch: ProtocolSet
     protocols.rollout = rollout;
   }
   if (patch.unrepresentable !== undefined) protocols.unrepresentable = patch.unrepresentable;
-  if (patch.unrepresentable !== undefined || patch.rollout) {
+  if (patch.forcedToolChoice === "default") delete protocols.forcedToolChoice;
+  else if (patch.forcedToolChoice !== undefined) protocols.forcedToolChoice = patch.forcedToolChoice;
+  if (patch.unrepresentable !== undefined || patch.forcedToolChoice !== undefined || patch.rollout) {
     config.protocols = protocols as OcxConfig["protocols"];
   }
 

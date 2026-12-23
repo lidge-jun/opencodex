@@ -866,7 +866,7 @@ Inspect and set how requests travel between the client APIs and provider wires. 
 | `ocx api protocols [--provider <name>] [--json]` | `GET /api/protocols` | No |
 | `ocx api explain --model <id> --inbound <responses\|chat\|messages> [--feature <key>]... [--json]` | `POST /api/protocols/plan` | No |
 | `ocx api policy [--json]` | `GET /api/protocols` | No |
-| `ocx api policy [--messages <on\|off>] [--unrepresentable <legacy\|reject>] [--rollout <switch>=<on\|off>]... [--json]` | `PATCH /api/protocols/settings` | Yes |
+| `ocx api policy [--messages <on\|off>] [--unrepresentable <legacy\|reject>] [--forced-tool-choice <default\|refuse\|auto>] [--rollout <switch>=<on\|off>]... [--json]` | `PATCH /api/protocols/settings` | Yes |
 
 - `protocols` prints the contract version, whether each client API is served and why, the
   unrepresentable policy, every rollout switch, and the policy revision. `--provider` adds the
@@ -1302,7 +1302,15 @@ persisted. It refuses downgrades, already-current versions, active Codex session
 process observation. Supported Windows metadata queries use the observed Node/npm under matching
 held handles. Windows x64 can be applicable only for a bounded npm prefix with verified
 write authority; other observed prefixes retain `windows_apply_disabled`. Active/unknown sessions still refuse earlier. Unsupported
-Windows layouts return `windows_inspection_deferred` before registry/process queries.
+Windows layouts return `windows_inspection_deferred` before registry/process queries. When Windows takes too long
+to check the permissions, plan and apply report `permission_check_timeout`: try again when the computer is less busy.
+On Windows the Node.js that npm uses must be 22.15, 23.5 or newer. With an older one, plan and apply report
+`node_unsupported`. The rest of OpenCodex works with older versions. They report `node_not_trusted`, without starting
+that Node.js, when another account may change its files or a folder above them, or when a link leads to them. Use a Node.js in a
+folder that only you and administrators can change, then check again. In both cases the plan names the Node.js.
+`target_unresolved` means that the latest version could not be read: try again, and check network and proxy.
+With `node_unsupported` and `target_unresolved` the plan also shows the npm command to update Codex yourself. Close Codex first.
+`target_unverified` means that the registry entry has no valid checksum or official address. Do not install that version by hand.
 A refusal exits 0: inspect `applicable` and `refusal`. The printed install argv is indicative; this
 command installs nothing, changes no application state and never signals a session.
 A plan ID alone is not installation authorization: apply requires separate explicit confirmation.
@@ -1323,7 +1331,9 @@ Windows supports shared prefixes with verified ACLs and no reparse paths. Observ
 unrelated packages and shims, capped at 4,096 entries, 512 MiB total and 384 MiB per file. Their
 bytes and identities must be preserved. Larger or unsafe prefixes, ARM64, shim repair, native apps
 and other installation managers remain unsupported. Unknown child lifetime or incomplete handle cleanup retains staging and
-the installation lease; do not retry by deleting its lock. Readback includes auxiliary files,
+the installation lease. Do not delete its lock while a process of that update can still be running: when a later
+update or a Codex setting is refused, `ocx doctor` names what is left and gives the steps to clear it. If the update used an explicit `CODEX_CLI_PATH`, set the
+same value for `ocx doctor`, so that it looks at the same installation. Readback includes auxiliary files,
 new/absent backing roots and npm's hidden lockfile. `not_applied` means scoped installation state
 was observed unchanged, not that npm performed no I/O anywhere.
 Installation directories and staging require trusted POSIX ownership and permissions throughout their

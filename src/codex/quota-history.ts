@@ -15,6 +15,8 @@ export interface QuotaHistorySample {
   source: "wham" | "response-header";
   credentialGeneration: number;
   windows: QuotaHistoryWindow[];
+  /** A complete WHAM read proved there is no short window. A window missing from `windows` alone may only be unmeasured. */
+  shortWindowAbsent?: true;
 }
 /** A stored sample handed out without a copy; the compiler, not a comment, keeps it unmodified. */
 export type ReadonlyQuotaHistorySample = Readonly<Omit<QuotaHistorySample, "windows">> & { readonly windows: readonly Readonly<QuotaHistoryWindow>[] };
@@ -52,7 +54,9 @@ function parseSample(value: unknown, now: number): QuotaHistorySample | undefine
       ...(item.monthlyIsPrimaryWindow === true && item.family === "account" && item.window === "monthly" ? { monthlyIsPrimaryWindow: true } : {}),
     });
   }
-  return { observedAt: value.observedAt, source: value.source, credentialGeneration: value.credentialGeneration as number, windows };
+  const provenShortAbsence = value.shortWindowAbsent === true && value.source === "wham" && !seen.has("account:short");
+  return { observedAt: value.observedAt, source: value.source, credentialGeneration: value.credentialGeneration as number, windows,
+    ...(provenShortAbsence ? { shortWindowAbsent: true as const } : {}) };
 }
 
 /** Bounded in-process observations. The quota cache owns persistence and credential admission. */

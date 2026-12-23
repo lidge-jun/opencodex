@@ -193,6 +193,11 @@ export function applyProviderPatchFields(
     next.upstreamWebsocket = rawBody.upstreamWebsocket;
     touched = true;
   }
+  if (Object.hasOwn(rawBody, "upstreamWebsocketCooldown")) {
+    if (typeof rawBody.upstreamWebsocketCooldown !== "boolean") return { error: "upstreamWebsocketCooldown must be a boolean" };
+    next.upstreamWebsocketCooldown = rawBody.upstreamWebsocketCooldown;
+    touched = true;
+  }
   // The Models page edits the catalog hints in place; keep them on the existing
   // provider mutation path so validation, cache invalidation, and convergence stay unified (#1073).
   if (Object.hasOwn(rawBody, "contextWindow")) {

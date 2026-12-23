@@ -235,6 +235,13 @@
       "documents": ["src/adapters/", "src/chat/", "src/lib/", "src/server/", "src/responses/"]
     },
     {
+      "path": "transports/request-container-budget.md",
+      "tier": 3,
+      "title": "Request Container Budget",
+      "scope": "The shared limit on JSON objects and arrays of large client requests in progress, its owner, release and refusal.",
+      "documents": ["src/server/request-container-budget.ts", "src/server/admitted-http-turn.ts", "src/server/index/websocket-handler.ts", "src/lib/json-container-count.ts"]
+    },
+    {
       "path": "transports/anthropic-thinking-recovery.md",
       "tier": 3,
       "title": "Anthropic Thinking-Signature Recovery",
@@ -408,6 +415,20 @@
       "title": "Provider Signatures on the Chat Wire",
       "scope": "The reasoning_details carrier that lets Chat Completions clients round-trip signed Anthropic thinking across tool steps (#7429), and the extra_content carrier for Gemini thought signatures on tool calls, including the native Chat decline for non-Google destinations.",
       "documents": ["src/chat/reasoning-details.ts", "src/server/chat-native-eligibility.ts"]
+    },
+    {
+      "path": "data-planes/forced-tool-choice.md",
+      "tier": 4,
+      "title": "Forced Tool Choice on Claude",
+      "scope": "Refusal, the auto setting and the OpenCode 1.x exception for Claude models that reject a forced tool_choice.",
+      "documents": ["src/protocols/forced-tool-choice.ts", "src/server/responses/mandatory-tool-choice.ts"]
+    },
+    {
+      "path": "data-planes/policy-task-recovery.md",
+      "tier": 4,
+      "title": "Encrypted Task Recovery Across Policy Candidates",
+      "scope": "How a routing profile reads an encrypted agent task once per request and passes no ChatGPT login to its candidates.",
+      "documents": ["src/server/responses/agent-task-recovery.ts"]
     },
     {
       "path": "data-planes/protocol-paths.md",

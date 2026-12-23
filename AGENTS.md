@@ -387,9 +387,9 @@ than nudged.
   runs the tests closest to the diff, up to about 600 recorded test-seconds, and its job summary says how
   many it deferred (`scripts/ci/affected-tests.ts`). A CI, harness, toolchain or dependency change runs the
   five full Ubuntu shards instead.
-- Heavier checks on a pull request are **opt-in, by label**. Adding or removing any label starts a new run
-  and cancels the one in progress, so set the labels before a long run. A requested job that did not run
-  fails the `ci` check.
+- Heavier checks on a pull request are **opt-in, by label**. Set the labels when you create the pull
+  request. Changing one of them later cancels the run in progress and starts it again, if that run had read
+  the labels already. Other labels do not touch a run. A requested job that did not run fails the `ci` check.
 
   | Label | Adds |
   | --- | --- |
@@ -406,6 +406,9 @@ than nudged.
 - The Windows part of `lane=all` runs the tests that can differ on Windows plus core paths
   (`scripts/ci/windows-test-set.ts`). `windows-full.yml` runs the complete suite there. It blocks nothing;
   file and fix what it finds.
+- To check single test files on a hosted Windows runner before `ci:windows`, run
+  `gh workflow run windows-files.yml --ref <branch> -f files="tests/windows/x.test.ts"`. It is a diagnosis
+  and replaces no required check.
 - A shard runs all its batches after a test failure and repeats a failed batch once, whole and in the same
   order. A pass is reported as flaky in the job summary. Fix a flaky test instead of relying on the repeat.
   A crash or a timeout is never repeated.

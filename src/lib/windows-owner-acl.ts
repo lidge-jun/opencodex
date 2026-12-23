@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveTrustedWindowsPowerShellExe } from "./windows-elevation";
 import { waitForSubprocessExit } from "./bounded-subprocess";
 
@@ -340,11 +341,24 @@ function entryMatchesPolicy(parsed: ParsedEntry | null, entry: WindowsAclEntry, 
   }
 }
 
+interface TimeoutScope { count: number; readonly outer?: TimeoutScope }
+const timeoutScope = new AsyncLocalStorage<TimeoutScope>();
+/** Runs one operation that asks later whether one of its own checks ran out of time. Checks of others do not count. */
+export function withWindowsOwnerAclTimeouts<T>(run: () => T): T {
+  return timeoutScope.run({ count: 0, outer: timeoutScope.getStore() }, run);
+}
+/** Whether a check of the surrounding operation did not finish in time. A refusal alone does not say that. */
+export const windowsOwnerAclTimedOut = (): boolean => (timeoutScope.getStore()?.count ?? 0) > 0;
+function noted(result: WindowsOwnerAclResult): WindowsOwnerAclResult {
+  if (result.timedOut) for (let scope = timeoutScope.getStore(); scope; scope = scope.outer) scope.count++;
+  return result;
+}
+
 /** Fresh, read-only verification; runner failures never disclose paths, SIDs or ACL output. */
 export function verifyWindowsPrivateEntries(entries: readonly WindowsPrivateEntry[], timeoutMs: number): boolean {
   if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
   try {
-    const result = ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
+    const result = noted(ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs)))));
     return result.success && !result.timedOut && windowsPrivateEntriesAclMatches(result.stdout, entries);
   } catch { return false; }
 }
@@ -405,7 +419,7 @@ export function setWindowsOwnerAclAsyncRunnerForTests(runner: WindowsOwnerAclAsy
 export async function verifyWindowsEntriesAclAsync(entries: readonly WindowsAclEntry[], timeoutMs: number): Promise<boolean> {
   if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
   try {
-    const result = await ownerAclAsyncRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
+    const result = noted(await ownerAclAsyncRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs)))));
     return result.success && !result.timedOut && windowsEntriesAclMatches(result.stdout, entries);
   } catch { return false; }
 }
@@ -423,7 +437,7 @@ export function verifyWindowsEntriesAcl(entries: readonly WindowsAclEntry[], tim
 export function refusedWindowsEntry(entries: readonly WindowsAclEntry[], timeoutMs: number): number | null | undefined {
   if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return undefined;
   try {
-    const result = ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
+    const result = noted(ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs)))));
     return result.success && !result.timedOut ? firstRefusedWindowsEntry(result.stdout, entries) : undefined;
   } catch { return undefined; }
 }

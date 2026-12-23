@@ -531,7 +531,7 @@ Inspeccione y establezca cómo viajan las solicitudes entre las API del cliente 
 | `ocx api protocols [--provider <name>] [--json]` | `GET /api/protocols` | No |
 | `ocx api explain --model <id> --inbound <responses\|chat\|messages> [--feature <key>]... [--json]` | `POST /api/protocols/plan` | No |
 | `ocx api policy [--json]` | `GET /api/protocols` | No |
-| `ocx api policy [--messages <on\|off>] [--unrepresentable <legacy\|reject>] [--rollout <switch>=<on\|off>]... [--json]` | `PATCH /api/protocols/settings` | Sí |
+| `ocx api policy [--messages <on\|off>] [--unrepresentable <legacy\|reject>] [--forced-tool-choice <default\|refuse\|auto>] [--rollout <switch>=<on\|off>]... [--json]` | `PATCH /api/protocols/settings` | Sí |
 
 - `protocols` imprime la versión del contrato, si cada cliente API está atendido y por qué, la política no representable, cada interruptor de implementación y la revisión de la política. `--provider` agrega el cable ascendente que recibe el proveedor, quién lo decidió y los modelos en otro cable.
 - `explain` previsualiza la ruta que tomaría un modelo de un cliente API. `--feature` es repetible y acepta una lista separada por comas; `ocx api protocols --json` enumera las claves de características conocidas. La vista previa se calcula a partir de la configuración: no se envía nada aguas arriba, no se avanza en la rotación combinada y la entrada no se registra.
@@ -912,7 +912,16 @@ admitidas en Windows usan el Node/npm observado con handles coincidentes manteni
 Windows x64 solo puede producir un plan aplicable para un prefijo npm acotado con permisos de
 escritura verificados; otros prefijos observados conservan `windows_apply_disabled`. Las sesiones
 activas o desconocidas siguen causando rechazo antes. Los diseños de Windows no admitidos devuelven
-`windows_inspection_deferred` antes de consultar el registro o los procesos. Un rechazo termina con 0:
+`windows_inspection_deferred` antes de consultar el registro o los procesos. Si Windows tarda demasiado en
+comprobar los permisos, el plan y la aplicación informan `permission_check_timeout`: inténtalo de nuevo cuando el
+equipo esté menos ocupado. En Windows, el Node.js que usa npm debe ser 22.15, 23.5 o posterior. Con uno más
+antiguo, el plan y la aplicación informan `node_unsupported`. El resto de OpenCodex funciona con versiones
+anteriores. Informan `node_not_trusted`, sin iniciar ese Node.js, cuando otra cuenta puede cambiar sus archivos o una
+carpeta superior, o cuando un enlace lleva a ellos. Usa un Node.js en una carpeta que solo tú y los administradores
+podáis cambiar y vuelve a comprobar. En ambos casos el plan indica cuál es ese Node.js. `target_unresolved` significa que
+no se pudo leer la última versión: inténtalo de nuevo y comprueba la red y el proxy. Con `node_unsupported` y
+`target_unresolved`, el plan también muestra el comando npm para actualizar Codex por tu cuenta. Cierra antes Codex. `target_unverified` significa que la entrada del registro no tiene una suma de
+comprobación válida o una dirección oficial. No instales esa versión a mano. Un rechazo termina con 0:
 inspecciona `applicable` y `refusal`. Los argumentos de instalación mostrados son orientativos.
 Este comando no instala nada, no cambia el estado de la aplicación ni envía señales a las sesiones.
 Un identificador de plan por sí solo no autoriza instalar: aplicar exige una confirmación explícita adicional.
@@ -938,7 +947,10 @@ La observación incluye paquetes y shims ajenos, con límites de 4096 entradas, 
 y 384 MiB por archivo. Deben conservarse sus bytes e identidades. Los prefijos mayores o inseguros,
 ARM64, la reparación de shims, las aplicaciones nativas y otros gestores de instalación siguen sin
 admitirse. Si no se conoce la duración de los hijos o la limpieza de handles queda incompleta,
-se conservan la preparación y el bloqueo de instalación; no borres el bloqueo para reintentar.
+se conservan la preparación y el bloqueo de instalación. No borres el bloqueo mientras pueda seguir activo
+un proceso de esa actualización: si después se rechaza otra actualización o un ajuste de Codex, `ocx doctor`
+indica qué ha quedado y da los pasos para eliminarlo. Si la actualización usó un `CODEX_CLI_PATH` explícito,
+usa el mismo valor con `ocx doctor` para que examine la misma instalación.
 La lectura posterior incluye archivos auxiliares, raíces de respaldo nuevas o ausentes y el archivo
 de bloqueo oculto de npm. `not_applied` significa que se observó sin cambios el estado de instalación
 dentro del ámbito inspeccionado, no que npm no haya hecho E/S en ningún lugar.

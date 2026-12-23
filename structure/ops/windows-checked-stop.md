@@ -297,7 +297,7 @@ stop instead of sliding forward.
   A refusal aborts the restart and preserves evidence of any partial stop. Part A uses its own full deadline
   (`OCX_STOP_DEADLINE_MS` or 60 s from that stop, no Part B or orphan discovery in its budget, since the
   restart verifies the respawn window itself), so a slow host no longer meets the route's 6 s cap.
-  An inconclusive Part A with no changes may use the route's capped stop after revalidation.
+  Its initial process snapshot can use spare deadline up to the 10 s cold-evidence ceiling, while reserving all later work. An inconclusive Part A with no changes may use the route's capped stop after revalidation; a checked-stop refusal aborts.
   A failed Part A that already changed the service sends no proxy stop.
 - `ocx service stop` (`src/service/cli-windows-stop.ts`) refuses on a Part A other than stopped or
   absent, claims a teardown receipt before the deferred tracked-proxy stop when this home owns the

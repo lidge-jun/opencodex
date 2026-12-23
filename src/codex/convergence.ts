@@ -439,6 +439,7 @@ function prepareCatalog(
     source.runtimeSupport.kind === "available"
       ? supportedCodexReasoningEffortsFromObservedCatalog(source.runtimeSupport.catalog, source.runtimeSupport.version)
       : null,
+    source.runtimeSupport.kind === "available" ? source.runtimeSupport.version : null,
   );
   finalizeAutoReviewModelOverride(mergedModels, catalogModels, config);
   advanceNativeInheritanceTemplate(catalog, mergedModels, shouldUpgradeToUpstreamEntry);
