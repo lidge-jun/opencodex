@@ -10,7 +10,14 @@ function readShimMarker(path: string): boolean | undefined {
   try {
     if (!statSync(path).isFile()) return undefined;
     accessSync(path, constants.X_OK);
-    const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    let fd: number;
+    try {
+      fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    } catch (error) {
+      // Execute-only native binaries are valid. The shell needs read access to run a shim script.
+      if ((error as NodeJS.ErrnoException).code === "EACCES") return false;
+      throw error;
+    }
     try {
       if (!fstatSync(fd).isFile()) return undefined;
       const prefix = Buffer.alloc(160);

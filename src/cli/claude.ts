@@ -1001,7 +1001,7 @@ function spawnClaude(executable: string, args: string[], env: ClaudeLaunchEnv, f
     const inv = commandInvocation(executable, args);
     // A terminal already delivers interrupts to the foreground group. Background
     // shim consumers may signal only the launcher PID.
-    const forwarding = fromShim && ![0, 1, 2].some(fd => isatty(fd)) ? forwardLauncherSignals() : undefined;
+    const forwarding = fromShim && !isatty(0) && !isatty(1) ? forwardLauncherSignals() : undefined;
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(inv.file, inv.args, { stdio: "inherit", env: env as NodeJS.ProcessEnv, ...inv.options });

@@ -28,7 +28,7 @@ test.skipIf(!supportsClaudeShim())("ocx claude and Remote Workspace only discove
 
     const child = Bun.spawn([process.execPath, "--no-env-file", "-e", `
       import assert from "node:assert/strict";
-      import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+      import { chmodSync, copyFileSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
       import { manageClaudeShim } from ${JSON.stringify(shimModule)};
       import { cmdClaude } from ${JSON.stringify(claudeModule)};
       import { ClaudeRemoteWorkspaceRuntimeFactory } from ${JSON.stringify(runtimeModule)};
@@ -61,10 +61,25 @@ test.skipIf(!supportsClaudeShim())("ocx claude and Remote Workspace only discove
       symlinkSync(shim, legacy);
       assert.equal(findClaudeCliBinary("claude"), undefined);
 
+      if (process.getuid() !== 0) {
+        mkdirSync("execute-only");
+        copyFileSync("/bin/sh", "execute-only/claude");
+        chmodSync("execute-only/claude", 0o100);
+        process.env.PATH += ${JSON.stringify(delimiter + join(home, "execute-only"))};
+        assert.equal((await runtime.available()).available, true);
+        assert.equal(findClaudeCliBinary("claude"), ${JSON.stringify(join(home, "execute-only", "claude"))});
+        chmodSync("execute-only/claude", 0o700);
+      }
+
       renameSync("bin/ocx", "bin/ocx-moved");
       const failedLaunch = Bun.spawnSync([shim, "--help"], { stderr: "pipe" });
       assert.equal(failedLaunch.exitCode, 127);
       assert.match(failedLaunch.stderr.toString(), /launcher is unavailable/);
+      assert.equal(manageClaudeShim(["status"]), 1);
+      assert.equal(manageClaudeShim(["install"]), 1);
+      const receiptPath = ${JSON.stringify(join(ocxHome, "claude-shim", "receipt.json"))};
+      const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+      writeFileSync(receiptPath, JSON.stringify(receipt.slice(0, 2)));
       assert.equal(manageClaudeShim(["status"]), 1);
       assert.equal(manageClaudeShim(["install"]), 1);
       assert.equal(manageClaudeShim(["uninstall"]), 0);
@@ -123,6 +138,7 @@ test.skipIf(!supportsClaudeShim())("bare Claude uses the connected route without
         process.exit(23);
       }
       if (args[0] === 'doctor') {
+        if (args[1] === 'partial-tty' && (process.stdin.isTTY || process.stdout.isTTY || !process.stderr.isTTY)) process.exit(92);
         for (const signal of ['SIGINT', 'SIGHUP']) process.on(signal, () => { console.log(signal); process.exit(23); });
         console.log('ready');
         await Bun.sleep(8_000);
@@ -200,6 +216,28 @@ test.skipIf(!supportsClaudeShim())("bare Claude uses the connected route without
         reader.releaseLock();
       }
     }));
+    const python = Bun.which("python3");
+    if (python) {
+      const partialTty = await run([python, "-c", `
+import os, pty, select, signal, subprocess, sys
+master, terminal = pty.openpty()
+with subprocess.Popen([sys.argv[1], "doctor", "partial-tty"], stdin=subprocess.PIPE,
+                      stdout=subprocess.PIPE, stderr=terminal) as child:
+    os.close(terminal)
+    try:
+        assert select.select([child.stdout], [], [], 20)[0], "Timed out waiting for Claude"
+        assert child.stdout.readline().strip() == b"ready"
+        child.send_signal(signal.SIGINT)
+        stdout, _ = child.communicate(timeout=10)
+        assert stdout.strip() == b"SIGINT", stdout
+        assert child.returncode == 23, child.returncode
+    finally:
+        if child.poll() is None:
+            child.terminate()
+        os.close(master)
+`, join(shim, "claude")], active);
+      expect(partialTty.status, partialTty.stderr).toBe(0);
+    }
     const routed = await run(["claude", "-p", "--", "--help", "", "two words", "å\nnext"], active, "from stdin");
     expect(routed.status, routed.stderr).toBe(23);
     expect(JSON.parse(routed.stdout)).toEqual({ args: ["-p", "--", "--help", "", "two words", "å\nnext"], cwd });

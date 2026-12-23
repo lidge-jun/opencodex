@@ -30,7 +30,7 @@ function contents(path: string, mode: number): string {
   return readFileSync(path, "utf8");
 }
 
-function inspect(root: string): { launcher?: string } | null {
+function inspect(root: string): { launcher: string | null } | null {
   try { privateEntry(root, true, 0o700); } catch (error) { if (missing(error)) return null; throw error; }
   if (readdirSync(root).sort().join(",") !== [...names].sort().join(",")) {
     throw new Error("Unexpected Claude shim directory contents; leaving them untouched.");
@@ -40,7 +40,7 @@ function inspect(root: string): { launcher?: string } | null {
   const activation = contents(join(root, "activate.sh"), 0o600);
   const hashes = [digest(wrapper), digest(activation)];
   if (wrapper.startsWith(`#!/bin/sh\n${CLAUDE_SHIM_MARKER}\n`)) {
-    if (receipt === JSON.stringify(hashes)) return {};
+    if (receipt === JSON.stringify(hashes)) return { launcher: null };
     try {
       const saved: unknown = JSON.parse(receipt);
       const launcher: unknown = Array.isArray(saved) ? saved[2] : undefined;
@@ -52,8 +52,10 @@ function inspect(root: string): { launcher?: string } | null {
   throw new Error("Claude shim no longer matches its receipt; leaving it untouched.");
 }
 
-function assertLauncherAvailable(launcher: string | undefined): void {
-  if (!launcher) return;
+function assertLauncherAvailable(launcher: string | null): void {
+  if (!launcher) {
+    throw new Error("Claude shim receipt does not record the launcher. Run ocx claude-shim uninstall, then reinstall the shim.");
+  }
   try {
     if (statSync(launcher).isFile()) {
       accessSync(launcher, constants.X_OK);
