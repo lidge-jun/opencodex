@@ -241,8 +241,9 @@ enrutamiento, añada un proveedor `jev-decision` cuyo `baseUrl` sea ese endpoint
   presupuesto de bytes, las antiguas se reducen hasta que el total queda en el 80% del presupuesto. Para alcanzar ese
   presupuesto más tarde, las imágenes PNG y JPEG de más de 256 KiB en base64 se envían como WebP (calidad 90) cuando
   eso ahorra al menos una cuarta parte y cabe en el límite por imagen, y ninguna imagen se reduce por su
-  antigüedad. Una imagen que deba reducirse por el presupuesto o tras un HTTP 413 sigue siendo WebP, con el
-  tamaño y la calidad inferiores. Desactivado por defecto; sin la opción, cada imagen nueva por encima de un límite cambia una imagen antigua.
+  antigüedad. Cuando una de esas imágenes debe reducirse por el presupuesto o tras un HTTP 413, se intenta de
+  nuevo como WebP con el tamaño y la calidad inferiores y las mismas condiciones; las demás siguen la normalización
+  habitual. Desactivado por defecto; sin la opción, cada imagen nueva por encima de un límite cambia una imagen antigua.
 - `anthropicImageContextRecovery: true` habilita un intento de recuperación tras un HTTP 413 del proveedor por contexto con imágenes.
   El proxy resume una parte anterior y completa de la conversación con las herramientas y el razonamiento
   deshabilitados y reenvía una solicitud más pequeña que conserva la imagen más reciente y el turno actual.
