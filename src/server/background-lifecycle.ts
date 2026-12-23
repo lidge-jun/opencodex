@@ -36,6 +36,8 @@ import {
 import { getActiveTurnCount } from "./lifecycle";
 import { createRequestHistoryMaintenance } from "./request-history-maintenance";
 import { homeServesKeyedPassiveUsage, startUsageIndexMaintenance, type UsageIndexMaintenance } from "./usage-index-maintenance";
+import { startConfiguredLedgerCompaction } from "./usage-ledger-retention";
+import type { UsageLedgerCompaction } from "./usage-ledger-compaction";
 import { ensureQuotaPoolIdentity } from "../quota-pool/identity";
 import { installApiKeyCooldownPersistence, uninstallApiKeyCooldownPersistence } from "../providers/api-key-cooldown-store";
 import { getConfigDir } from "../config/paths";
@@ -83,6 +85,8 @@ let processLoops: ProcessLoops | null = null;
 let cleanupInProgress = false;
 /** The stopped index maintenance unwinding; the final release waits for it. */
 let usageIndexMaintenanceDrain: Promise<void> | null = null;
+let ledgerCompaction: UsageLedgerCompaction | null = null;
+let ledgerCompactionDrain: Promise<void> | null = null;
 let telemetryLoopGeneration = 0;
 /** Finished Codex CLI updates are cleaned up once, this long after the start, so that the start does not wait for it. */
 const CODEX_UPDATE_RECORD_CLEANUP_DELAY_MS = 5_000;
@@ -125,6 +129,16 @@ async function refreshConnectedClientsAfterCatalogChange(isCurrent: () => boolea
   // An explicit catalog tick on a hub is not permission to enroll its local clients.
   if (!runtime || !current() || !localClientSyncAllowed(config)) return [];
   return syncEnabledClientIntegrations(runtime.port, config, {}, { unattended: { isCurrent: current } });
+}
+
+/** The opt-in compression of old usage rows. Its code loads only when there is something to do. */
+function startLedgerCompaction(generation: number): void {
+  void startConfiguredLedgerCompaction(() => getActiveTurnCount() === 0)
+    .then(compaction => {
+      if (generation === telemetryLoopGeneration) ledgerCompaction = compaction;
+      else compaction?.stop();
+    })
+    .catch(error => { console.warn("[usage] compression of old request history did not start:", error instanceof Error ? error.message : error); });
 }
 
 function startProcessLoops(applyPolicy: PolicyApply): ProcessLoops {
@@ -214,6 +228,7 @@ function startProcessLoops(applyPolicy: PolicyApply): ProcessLoops {
           // Optional background loop.
         });
     }
+    startLedgerCompaction(generation);
     return { memoryWatchdog, stateStoreSweeper, usageIndexMaintenance };
   } catch (error) {
     telemetryLoopGeneration += 1;
@@ -259,6 +274,9 @@ function stopProcessLoops(): void {
   loops?.stateStoreSweeper.stop();
   loops?.usageIndexMaintenance.stop();
   if (loops) usageIndexMaintenanceDrain = loops.usageIndexMaintenance.drain();
+  ledgerCompaction?.stop();
+  ledgerCompactionDrain = ledgerCompaction?.drain() ?? null;
+  ledgerCompaction = null;
   stopStorageCleanupScheduler();
   stopQuotaResetPoller();
   stopCatalogAutoRefresh();
@@ -376,7 +394,9 @@ export function acquireServerBackgroundLifecycle(
     // config directory is free once shutdown reports complete.
     const drain = usageIndexMaintenanceDrain ?? Promise.resolve();
     usageIndexMaintenanceDrain = null;
-    return Promise.all([stopStoragePolicyWorker(), drain]).then(() => {}).finally(() => { cleanupInProgress = false; });
+    const compactionDrain = ledgerCompactionDrain ?? Promise.resolve();
+    ledgerCompactionDrain = null;
+    return Promise.all([stopStoragePolicyWorker(), drain, compactionDrain]).then(() => {}).finally(() => { cleanupInProgress = false; });
   }
   return {
     revokeClientFanout() { owner.fanoutRevoked = true; },
