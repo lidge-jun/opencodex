@@ -390,6 +390,7 @@ const OPERATIONS = [
  * What `renameDurably` does on Windows, decided at once: it does not replace a file that anybody has open, and
  * without "replace" none at all. The real one tries five times, with a wait that the clock here does not shorten.
  */
+const moves = { all: 0, blocked: 0, waited: 0 };
 function moveAsWindows(from: unknown, to: unknown, options: unknown = {}): void {
   const target = real.statSync(to as string, { bigint: true, throwIfNoEntry: false });
   const replace = (options as { replace?: boolean }).replace === true;
@@ -404,7 +405,18 @@ function useLedgerModel(onWindows: boolean): void {
     const wrapped = { ...real, ...Object.fromEntries(OPERATIONS.map(name => [name, wrap(name === "renameSync" ? "rename" : name, real[name] as (...args: unknown[]) => unknown)])) };
     mock.module("node:fs", () => ({ ...wrapped, default: wrapped }));
     const flush = wrap("flush", () => {});
-    const move = windows ? moveAsWindows : (from: unknown, to: unknown) => real.renameSync(from as string, to as string);
+    // OCX_LEDGER_REAL_MOVES takes the real ones on Windows, to see how long they wait.
+    const rename = windows && process.env.OCX_LEDGER_REAL_MOVES ? durable.renameDurably as typeof moveAsWindows
+      : windows ? moveAsWindows : (from: unknown, to: unknown) => real.renameSync(from as string, to as string);
+    const move = (...args: unknown[]): void => {
+      const begun = performance.now();
+      moves.all += 1;
+      try { rename(args[0], args[1], args[2]); } catch (error) {
+        moves.blocked += 1;
+        moves.waited += performance.now() - begun;
+        throw error;
+      }
+    };
     mock.module("../../src/lib/durable-sync", () => ({ ...durable, flushFileToDisk: flush, flushPathToDisk: flush, flushDirectoryToDisk: flush, renameDurably: wrap("rename", move) }));
     spyOn(console, "warn").mockImplementation(() => {});
     // Not with spyOn, which keeps a list of every call. There are many millions of them.
@@ -415,6 +427,7 @@ function useLedgerModel(onWindows: boolean): void {
     parts = await import("../../src/usage/ledger-part");
   });
   afterAll(() => {
+    if (process.env.OCX_LEDGER_PROGRESS) console.log("renames: " + moves.all + ", blocked: " + moves.blocked + ", waited for them: " + Math.round(moves.waited) + " ms");
     active = null;
     mock.restore();
     Date.now = realNow;
