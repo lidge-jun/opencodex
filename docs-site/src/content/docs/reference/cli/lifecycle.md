@@ -1970,13 +1970,14 @@ for eligibility, restore behavior and transport preservation.
 
 For Windows update permissions, unattended service repair and PATH warnings, see [update troubleshooting](/troubleshooting/update-failed/).
 
-### Claude Code command shim (Linux and macOS)
+## Claude Code command shim (Linux and macOS)
 
 Use `ocx claude-shim install` to let callers that look up `claude` on PATH use
 OpenCodex. Source the printed activation script after PATH setup, or configure
 an application to run the printed absolute shim path. Install changes neither
 your shell startup files nor the vendor executable. `ocx claude-shim status`
-reports whether the current process's PATH resolves to the shim.
+reports whether the current process's PATH resolves to the shim. With the shim
+inactive, `ocx claude` and Remote Workspace continue to look up Claude on PATH.
 
 When active, `claude -p` uses the same routing and authentication as `ocx claude`.
 Native help, version and maintenance commands do not start the proxy. Callers

@@ -11,6 +11,10 @@ const quote = (s: string): string => "'" + s.replaceAll("'", "'\\''") + "'";
 const digest = (s: string): string => createHash("sha256").update(s).digest("hex");
 const missing = (e: unknown): boolean => (e as NodeJS.ErrnoException)?.code === "ENOENT";
 
+function lockRecoveryMessage(lock: string): string {
+  return `Claude shim lock is busy or its owner cannot be verified: ${lock}. Retry after the owner exits. For an empty lock, verify that no shim operation is running before removing the directory.`;
+}
+
 function privateEntry(path: string, directory: boolean, mode: number): void {
   const s = lstatSync(path);
   if ((directory ? !s.isDirectory() : !s.isFile() || s.nlink !== 1)
@@ -60,9 +64,11 @@ export function manageClaudeShim(args: readonly string[]): number {
   const root = claudeShimRoot();
   const activation = join(root, "activate.sh");
   const wrapper = join(root, "claude");
+  const lock = `${root}.lock`;
   const action = args[0];
   try {
     if (action === "status") {
+      if (lstatSync(lock, { throwIfNoEntry: false })) console.warn(lockRecoveryMessage(lock));
       if (!inspect(root)) { console.log("Claude shim: not installed"); return 0; }
       const selected = findExecutableOnPath("claude");
       const target = selected ? statSync(selected, { bigint: true }) : undefined;
@@ -78,9 +84,8 @@ export function manageClaudeShim(args: readonly string[]): number {
     if (!parent.isDirectory() || parent.uid !== process.getuid?.() || (parent.mode & 0o022)) {
       throw new Error("Claude shim requires a user-owned OpenCodex home that is not group/world writable.");
     }
-    const lock = `${root}.lock`;
     const lease = tryAcquireShimRestoreLock(undefined, lock);
-    if (!lease) throw new Error(`Claude shim lock is busy or its owner cannot be verified: ${lock}. Retry after the owner exits. For an ownerless lock, verify that no shim operation is running before removing the empty lock directory.`);
+    if (!lease) throw new Error(lockRecoveryMessage(lock));
     try {
       const installed = inspect(root);
       if (action === "install") {

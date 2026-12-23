@@ -868,8 +868,8 @@ export async function resolveHubRosterForClaude(
 }
 
 export async function cmdClaude(args: string[], fromShim = false): Promise<number> {
-  const { findNativePosixClaude, supportsClaudeShim } = await import("../claude/native-executable");
-  const executable = supportsClaudeShim() ? findNativePosixClaude() : "claude";
+  const { claudeShimOnPath, findNativePosixClaude } = await import("../claude/native-executable");
+  const executable = fromShim || claudeShimOnPath() ? findNativePosixClaude() : "claude";
   if (!executable) { console.error(CLAUDE_INSTALL_HINT); return 1; }
   if (fromShim && (args[0] === "-h" || args[0] === "--help" || args[0] === "--version" || args[0] === "-v"
     || ["auth", "update", "doctor", "config", "desktop", "intercept"].includes(args[0] ?? ""))) {

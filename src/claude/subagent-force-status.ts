@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { claudeConfigDir } from "./gateway-cache";
-import { findNativePosixClaude, supportsClaudeShim } from "./native-executable";
+import { claudeShimOnPath, findNativePosixClaude } from "./native-executable";
 import { commandInvocation } from "../lib/win-exec";
 
 const VERSION_PROBE_TIMEOUT_MS = 1_500;
@@ -31,7 +31,7 @@ export function probeInstalledClaudeCodeVersion(): Promise<string | null> {
   const now = performance.now();
   if (cachedProbe?.key === key && cachedProbe.expiresAt > now) return cachedProbe.result;
 
-  const executable = supportsClaudeShim() ? findNativePosixClaude() : "claude";
+  const executable = claudeShimOnPath() ? findNativePosixClaude() : "claude";
   if (!executable) return Promise.resolve(null);
   const invocation = commandInvocation(executable, ["--version"]);
   const result = new Promise<string | null>(resolve => {

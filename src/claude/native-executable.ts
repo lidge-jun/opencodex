@@ -1,32 +1,40 @@
 import { accessSync, closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { findExecutableOnPath } from "../remote-control/workspace-executable";
 
 export const CLAUDE_SHIM_MARKER = "# OpenCodex Claude command shim v1";
 
-/** Follow vendor symlinks, but reject our own wrappers even through aliases or other OCX homes. */
-export function isNativePosixClaude(path: string): boolean {
-  if (!isAbsolute(path)) return false;
+/** Follow symlinks so aliases of managed wrappers are also recognized. */
+function readShimMarker(path: string): boolean | undefined {
   try {
-    if (!statSync(path).isFile()) return false;
+    if (!statSync(path).isFile()) return undefined;
     accessSync(path, constants.X_OK);
     const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
-      if (!fstatSync(fd).isFile()) return false;
+      if (!fstatSync(fd).isFile()) return undefined;
       const prefix = Buffer.alloc(160);
       const count = readSync(fd, prefix, 0, prefix.length, 0);
-      return !prefix.subarray(0, count).toString().includes(CLAUDE_SHIM_MARKER);
+      return prefix.subarray(0, count).toString().includes(CLAUDE_SHIM_MARKER);
     } finally {
       closeSync(fd);
     }
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+export function isClaudeShimExecutable(path: string | null | undefined, platform = process.platform): boolean {
+  return supportsClaudeShim(platform) && !!path && readShimMarker(path) === true;
+}
+
+export function claudeShimOnPath(): boolean {
+  return supportsClaudeShim() && isClaudeShimExecutable(findExecutableOnPath("claude"));
 }
 
 export function findNativePosixClaude(path = process.env.PATH ?? "", home = homedir()): string | undefined {
   return [...path.split(delimiter).filter(Boolean).map(dir => resolve(dir, "claude")), join(home, ".local", "bin", "claude")]
-    .find(isNativePosixClaude);
+    .find(candidate => isAbsolute(candidate) && readShimMarker(candidate) === false);
 }
 
 export function supportsClaudeShim(platform = process.platform): boolean {
