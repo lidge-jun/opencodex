@@ -92,7 +92,7 @@ export type CodexAccountUnusableReason =
   | "duplicate_main";
 
 export type CodexPoolCandidateExclusion = CodexAccountUnusableReason
-  | "paused" | "plan_excluded" | "usage_limit" | "failure_streak" | "cooldown"
+  | "paused" | "plan_excluded" | "usage_limit" | "failure_streak" | "transient_streak" | "cooldown"
   | "soft_avoid" | "failure_window" | "quota_avoided" | "refresh_cooldown"
   | "candidate_scope" | "observed_model_refusal";
 

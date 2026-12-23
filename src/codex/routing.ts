@@ -8,7 +8,7 @@ import { handOffThreadAffinityGeneration } from "./routing/thread-affinity";
 import { codexAccountLogLabel } from "./account-label";
 import { isCodexAccountPaused } from "./account-pause";
 import { clearCodexAccountPin, pinnedCodexAccountId } from "./account-priority";
-import { isCodexAccountUsable, type CodexAccountUsabilityOptions } from "./account-usability";
+import { codexAccountUnusableReason, isCodexAccountUsable, type CodexAccountUsabilityOptions } from "./account-usability";
 import { markAccountNeedsReauth } from "./account-runtime-state";
 import { codexAccountPinDrainReason } from "./routing/pin-drain";
 import { POOL_KEY_CODEX, notePoolRotationFailure } from "./pool-rotation";
@@ -234,16 +234,23 @@ export type { CodexPinDrainReason } from "./routing/pin-drain";
 // handoff with the flight so a detached G -> G+1 commit cannot strand bindings at G.
 registerCodexRefreshGenerationHandoff(handOffThreadAffinityGeneration);
 
+function configuredPoolAccountExclusion(
+  config: OcxConfig,
+  accountId: string,
+  selectionOptions?: CodexAccountUsabilityOptions,
+) {
+  if (accountId === MAIN_CODEX_ACCOUNT_ID) return codexAccountUnusableReason(config, accountId, selectionOptions);
+  const configured = (config.codexAccounts ?? [])
+    .some(account => isSelectableCodexPoolAccount(account) && account.id === accountId);
+  return configured ? undefined : "not_in_pool" as const;
+}
+
 function hasConfiguredPoolAccount(
   config: OcxConfig,
   accountId: string,
   selectionOptions?: CodexAccountUsabilityOptions,
 ): boolean {
-  if (accountId === MAIN_CODEX_ACCOUNT_ID) {
-    return isCodexAccountUsable(config, accountId, selectionOptions);
-  }
-  return (config.codexAccounts ?? [])
-    .some(account => isSelectableCodexPoolAccount(account) && account.id === accountId);
+  return configuredPoolAccountExclusion(config, accountId, selectionOptions) === undefined;
 }
 
 export function clearCodexUpstreamHealth(): void {
@@ -1139,7 +1146,6 @@ export function resolveCodexAccountForThreadDetailed(
     && !shouldFailover(config, active, now);
   const activeExclusion = codexPoolAccountExclusion(config, active, now, quotaScope, selectionOptions);
   if (activeExclusion) {
-    selectionOptions?.onCandidateExcluded?.(activeExclusion);
     const fallback = pickLowestUsageCodexAccount(config, active, now, quotaScope, selectionOptions);
     if (fallback) {
       const modelOnlyMove = modelScopedSelection
@@ -1159,13 +1165,16 @@ export function resolveCodexAccountForThreadDetailed(
       // classify maintenance. Do not fall through to the configured-but-ineligible
       // active account or persist/bind this synthetic selection.
       return { status: "selected", accountId: MAIN_CODEX_ACCOUNT_ID, affinity: affinityAfterRelease(threadId, releaseReason) };
-    } else if (
-      hasConfiguredPoolAccount(config, active, selectionOptions)
-      && !isCodexAccountPaused(config, active)
-      && !isCodexAccountRotationExcluded(config, active, now, selectionOptions)
-    ) {
-      return { status: "selected", accountId: active, affinity: affinityAfterRelease(threadId, releaseReason) };
     } else {
+      const unavailable = configuredPoolAccountExclusion(config, active, selectionOptions);
+      if (!unavailable && !isCodexAccountPaused(config, active)
+        && !isCodexAccountRotationExcluded(config, active, now, selectionOptions)) {
+        return { status: "selected", accountId: active, affinity: affinityAfterRelease(threadId, releaseReason) };
+      }
+      // Retention checks health before credentials. A stale cursor cannot supply
+      // evidence that waiting will restore a route that no longer exists.
+      const held = activeExclusion === "soft_avoid" || activeExclusion === "refresh_cooldown";
+      selectionOptions?.onCandidateExcluded?.(held && unavailable ? unavailable : activeExclusion);
       return { status: "none", affinity: affinityOnNoAccount(threadId, releaseReason) };
     }
   }

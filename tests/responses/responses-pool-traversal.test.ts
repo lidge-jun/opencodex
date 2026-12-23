@@ -273,6 +273,72 @@ test.each([
   },
 );
 
+test.each([MAIN_CODEX_ACCOUNT_ID, "b"])(
+  "a model refusal on %s does not mask another account's temporary hold", async denied => {
+    const fixture = linkPoolFixture("b");
+    const held = denied === "b" ? MAIN_CODEX_ACCOUNT_ID : "b";
+    for (let i = 0; i < 20; i++) noteCodexFailureWindowSample(fixture.cfg, denied, i < 6, fixture.now - 2_000 + i);
+    recordCodexModelDenialEvidence(denied, model, denied === "b" ? readCodexAccountRecord("b")!.generation : undefined);
+    setAccountHealth(held, { consecutiveFailures: 1, softAvoidUntil: fixture.now + 60_000 });
+    const harness = installHarness();
+    const response = await callLink(fixture);
+    expect(response.status).toBe(503);
+    expect(response.nonReplayable).toBe(true);
+    expect(response.retryAfter).toBe("30");
+    expect(harness.sends).toEqual([]);
+    setAccountHealth(held, { consecutiveFailures: 0 });
+    expect((await callLink(fixture)).status).toBe(200);
+    expect(harness.sends).toEqual([held === "b" ? "Bearer access-b" : fixture.mainBearer]);
+  },
+);
+
+test.each([
+  [503, 50_000, 503], ["timeout", 50_000, 503], ["connect_error", 50_000, 503],
+  [403, 50_000, 400], [503, 320_000, 200],
+] as const)(
+  "a refusal on Main and a %s streak on another account aged %i ms return %i", async (outcome, age, expected) => {
+    const fixture = linkPoolFixture("b");
+    recordCodexModelDenialEvidence(MAIN_CODEX_ACCOUNT_ID, model, undefined);
+    for (let i = 0; i < 3; i++) {
+      recordCodexUpstreamOutcome(fixture.cfg, "b", outcome, {
+        now: fixture.now - age + i, modelId: model, denial: outcome === 403 ? "workspace" : undefined,
+      });
+    }
+    const harness = installHarness();
+    const response = await callLink(fixture);
+    expect(response.status).toBe(expected);
+    if (expected === 503) expect(response.nonReplayable).toBe(true);
+    if (expected === 400) expect(JSON.parse(response.body).error.code).toBe("permission_denied");
+    expect(harness.sends).toEqual(expected === 200 ? ["Bearer access-b"] : []);
+  },
+);
+
+test.each(["removed", "missing-native"] as const)(
+  "a stale health hold on a %s active account cannot mask the remaining model refusal", async cause => {
+    const fixture = linkPoolFixture("b");
+    const active = cause === "removed" ? "b" : MAIN_CODEX_ACCOUNT_ID;
+    fixture.cfg.activeCodexAccountId = active;
+    if (cause === "removed") {
+      fixture.cfg.codexAccounts = fixture.cfg.codexAccounts!.filter(account => account.id !== "b");
+      recordCodexModelDenialEvidence(MAIN_CODEX_ACCOUNT_ID, model, undefined);
+    } else {
+      unlinkSync(join(home, "auth.json"));
+      recordCodexModelDenialEvidence("b", model, readCodexAccountRecord("b")!.generation);
+    }
+    setAccountHealth(active, { consecutiveFailures: 1, softAvoidUntil: fixture.now + 60_000 });
+    const info = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const harness = installHarness();
+      const response = await callLink(fixture);
+      expect(JSON.parse(response.body).error.code).toBe("permission_denied");
+      expect(harness.sends).toEqual([]);
+      const trace = info.mock.calls.find(args => args[0] === "[codex] pool_selection_empty");
+      const reason = cause === "removed" ? "not_in_pool" : "main_credential_unavailable";
+      expect(JSON.parse(String(trace?.[1])).reasons).toEqual(["cooldown", reason, "observed_model_refusal"]);
+    } finally { info.mockRestore(); }
+  },
+);
+
 test("a failed native credential lookup reports an empty initial pool without the cause text", async () => {
   const { cfg } = linkPoolFixture();
   unlinkSync(join(home, "auth.json"));

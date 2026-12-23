@@ -22,7 +22,7 @@ import { CODEX_UNKNOWN_USAGE_SCORE, getAccountQuota, resetAtToMs } from "../quot
 import { codexPlanKey } from "../plan";
 import { MAIN_CODEX_ACCOUNT_ID, getMainAccountPlan } from "../main-account";
 import type { OcxConfig } from "../../types";
-import { CODEX_FAILURE_WINDOW_MS, computeCodexUsageScore } from "./cooldown-math";
+import { classifyCodexUpstreamOutcome, CODEX_FAILURE_WINDOW_MS, computeCodexUsageScore } from "./cooldown-math";
 import { failureWindowSteersNewThreads } from "./failure-window";
 import {
   codexPoolKeyForScope,
@@ -222,7 +222,16 @@ export function codexPoolAccountExclusion(
   if (isCodexAccountSoftAvoided(accountId, now)) return "soft_avoid";
   if (isCodexPoolRefreshCooling(accountId, now)) return "refresh_cooldown";
   if (!placement) return codexAccountUnusableReason(config, accountId, selectionOptions);
-  if (placement.excludeFailedCandidates && shouldFailover(config, accountId, now)) return "failure_streak";
+  if (placement.excludeFailedCandidates && shouldFailover(config, accountId, now)) {
+    // The streak can outlast soft avoidance. Only transient outcomes justify
+    // waiting. The outcome recorder stores zero for timeout and connect errors.
+    const health = getAccountHealth(accountId);
+    const status = health?.lastFailureStatus;
+    if (health?.lastFailureAt && health.lastFailureAt <= now && status !== undefined
+      && (status === 0 || classifyCodexUpstreamOutcome(status) === "transient")
+      && !hasUnrecoveredCodexQuotaRefusal(accountId, quotaScope)) return "transient_streak";
+    return "failure_streak";
+  }
   if (failureWindowSteersNewThreads(config, accountId, now)) return "failure_window";
   return undefined;
 }

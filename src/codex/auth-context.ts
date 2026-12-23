@@ -1180,7 +1180,13 @@ async function resolveCodexAuthContextUnannotated(
         });
       }
       reportInitialPoolEmpty();
-      if (candidateExclusions.has("observed_model_refusal")) {
+      const unsupported = entitledAccountIds?.size === 0 && !mainModelGrantUnobserved;
+      // An exact refusal excludes that account before its health is checked. A
+      // different eligible account may still serve this model once its hold clears.
+      const healthHold = !options.excludeAccountId && !unsupported
+        && (candidateExclusions.has("failure_window") || candidateExclusions.has("transient_streak")
+          || candidateExclusions.has("soft_avoid") || candidateExclusions.has("refresh_cooldown"));
+      if (!healthHold && candidateExclusions.has("observed_model_refusal")) {
         throw new CodexModelAvailabilityError("unsupported", REPEATED_MODEL_REFUSAL_MESSAGE);
       }
       // Recovery or a turn drain deliberately makes physical main unobservable.
@@ -1197,13 +1203,7 @@ async function resolveCodexAuthContextUnannotated(
         && (!modelEligibleAccountIds || modelEligibleAccountIds.has(MAIN_CODEX_ACCOUNT_ID))) {
         assertMainAccountPolicy(policy);
       }
-      const unsupported = entitledAccountIds?.size === 0 && !mainModelGrantUnobserved;
-      // A granted account held by transient health is not missing a grant. Never
-      // promote an alternate-attempt refusal to a new first-placement verdict.
-      if (!options.excludeAccountId && !unsupported && (candidateExclusions.has("failure_window")
-        || candidateExclusions.has("soft_avoid") || candidateExclusions.has("refresh_cooldown"))) {
-        throw new CodexPoolAuthenticationError(undefined, { placement: "health" });
-      }
+      if (healthHold) throw new CodexPoolAuthenticationError(undefined, { placement: "health" });
       if (modelEligibleAccountIds !== undefined) {
         const unavailableMessage = entitledAccountIds?.size
           ? "Codex accounts that support this model are currently unavailable"
