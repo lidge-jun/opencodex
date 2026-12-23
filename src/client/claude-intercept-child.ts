@@ -9,7 +9,7 @@ import {
 } from "../claude/intercept/client-class";
 import type { startConnectProxy } from "../claude/intercept/connect-proxy";
 import { normalizeBindingTarget, readInterceptBindings } from "../claude/intercept/model-bindings";
-import { claudeInterceptEnabled, isLinkedChildConfig } from "../claude/intercept/port-policy";
+import { claudeInterceptConfigured, claudeInterceptEnabled, isLinkedChildConfig } from "../claude/intercept/port-policy";
 import { startClaudeIntercept, type ClaudeInterceptHandle } from "../claude/intercept/runtime";
 import type { OcxClaudeCodeConfig, OcxConfig } from "../types";
 import { handleLinkIngress, type LinkIngress } from "./link-ingress";
@@ -127,7 +127,7 @@ export async function startLinkedChildClaudeIntercept(
     startProxy: options.startProxy,
     fetchImpl: options.fetchImpl,
     routeRequest: async (req, peekModel) => {
-      if (!claudeInterceptEnabled(options.config, options.publicPort)) return "relay-native";
+      if (!claudeInterceptConfigured(options.config)) return "relay-native";
       const client = classifyInterceptClient(req.headers.get("user-agent"));
       const desired = firstPartyDesired(options.config, observed);
       const routeRemoteDesktopAsCli = shouldRouteRemoteDesktopAsCli(options.config, platform, hostEnv);

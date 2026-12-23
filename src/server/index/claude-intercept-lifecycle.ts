@@ -12,6 +12,7 @@ import type { CatalogModel } from "../../codex/catalog";
 import type { CodexModelEntitlementSnapshot } from "../../codex/model-entitlements";
 import { firstPartyDesired, type ClaudeFirstPartyDesired } from "../../claude/first-party-settings";
 import {
+  claudeInterceptConfigured,
   claudeInterceptEnabled,
   startClaudeIntercept,
   type ClaudeInterceptHandle,
@@ -38,10 +39,9 @@ export interface ClaudeInterceptLifecycle<T> {
 export function buildInterceptDesiredClients(
   config: OcxConfig,
   observed?: ClaudeDesktopModeObservation | (() => ClaudeDesktopModeObservation),
-  publicPort?: number,
 ): () => ClaudeFirstPartyDesired {
   return () => {
-    if (!claudeInterceptEnabled(config, publicPort)) return { desktop: false, cli: false };
+    if (!claudeInterceptConfigured(config)) return { desktop: false, cli: false };
     if (isClaudeDesktopMode(config.claudeCode?.desktopMode)) return firstPartyDesired(config);
     const liveObserved = typeof observed === "function"
       ? observed()
@@ -142,7 +142,6 @@ export function createClaudeInterceptLifecycle<T>(): ClaudeInterceptLifecycle<T>
         const desiredClients = buildInterceptDesiredClients(
           opts.config,
           () => observeClaudeDesktopMode(opts.config, opts.configDir ? { opencodexConfigDir: opts.configDir } : {}),
-          opts.publicPort,
         );
         handle = await startClaudeIntercept<T>({
           ...opts,

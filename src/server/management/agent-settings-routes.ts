@@ -1024,8 +1024,8 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       const gatewayApplied = observed.kind === "gateway_ours" || observed.kind === "gateway_drifted";
       // A gateway profile on disk is what Desktop actually runs, whatever the saved mode says.
       const mode = gatewayApplied ? "gateway" : resolveClaudeDesktopApplyMode(persisted, observeClaudeDesktopMode(persisted));
-      const firstPartySeen = inspectDesktopFirstParty(persisted);
-      const intercept = getClaudeInterceptState();
+      const intercept = (deps.getClaudeInterceptState ?? getClaudeInterceptState)();
+      const firstPartySeen = inspectDesktopFirstParty(persisted, {}, intercept?.proxyPort);
       const proxyPort = intercept?.proxyPort ?? firstPartySeen.proxyPort;
       const firstParty = {
         settingsState: firstPartySeen.settings.kind,
@@ -1247,10 +1247,10 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
     const helperVisionBackend = helperVision.backend ?? (sidecarOptionsAuth(config, helperVisionInstance).isAnthropicAuth ? "anthropic" : "openai");
     const { firstPartyDesired, readFirstPartyProxyStatus } = await import("../../claude/first-party-settings");
     const { observeClaudeDesktopMode } = await import("../../claude/desktop-first-party");
-    const { claudeInterceptEnabled, getClaudeInterceptState } = await import("../../claude/intercept/runtime");
+    const { claudeInterceptConfigured, claudeInterceptEnabled, getClaudeInterceptState } = await import("../../claude/intercept/runtime");
     const desired = firstPartyDesired(config, observeClaudeDesktopMode(config));
     const bound = (deps.getClaudeInterceptState ?? getClaudeInterceptState)();
-    const eligible = claudeInterceptEnabled(config);
+    const eligible = bound ? claudeInterceptConfigured(config) : claudeInterceptEnabled(config);
     const sharedProxy = readFirstPartyProxyStatus(config, bound?.proxyPort ?? null);
     return jsonResponse({
       ...launchState,

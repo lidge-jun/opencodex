@@ -18,12 +18,14 @@ export function isLinkedChildConfig(config: Pick<OcxConfig, "runtimeRole" | "cli
 
 type InterceptConfig = Pick<OcxConfig, "claudeCode" | "runtimeRole" | "client"> & { port?: number };
 
+/** A bound listener follows live routing switches regardless of the next bind port. */
 export function claudeInterceptConfigured(config: InterceptConfig): boolean {
   if (config.runtimeRole === "client" && !isLinkedChildConfig(config)) return false;
   if (config.claudeCode?.enabled === false) return false;
   return config.claudeCode?.intercept?.enabled !== false;
 }
 
+/** Starting a new pair or applying settings also requires a usable target port. */
 export function claudeInterceptEnabled(config: InterceptConfig, publicPort = config.port ?? 10100): boolean {
   return claudeInterceptConfigured(config) && claudeInterceptProxyPort(config, publicPort) !== null;
 }

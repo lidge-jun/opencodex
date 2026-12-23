@@ -215,6 +215,26 @@ test("a high public port keeps gateway status readable and blocks first-party ap
   expect(existsSync(join(claudeDir, "settings.json"))).toBe(false);
 });
 
+test("removing a port override does not report an active intercept as stopped", async () => {
+  const high = config({ port: 65475, claudeCode: { cliFirstParty: true, intercept: { port: 17421 } } });
+  expect(applyDesktopFirstParty(high).ok).toBe(true);
+  delete high.claudeCode!.intercept!.port;
+  writeFileSync(join(root, "config.json"), JSON.stringify(high));
+  const read = (path = "/api/claude-code", port = 17421) => dispatch(path, {}, high, {
+    getClaudeInterceptState: () => ({ proxyPort: port, caCertPath: claudeInterceptCaCertPath(root), pickerProxyPort: null }),
+  });
+  expect((await read()).body).toMatchObject({ interceptRunning: true, interceptEligible: true, sharedProxy: "live" });
+  expect((await read(undefined, 17422)).body.sharedProxy).toBe("broken");
+  const desktop = await read("/api/claude-desktop/status");
+  expect(desktop.body.firstParty).toMatchObject({ proxyPort: 17421, interceptRunning: true, applied: true });
+  const { connections } = (await read("/api/connections")).body;
+  expect(connections).toContainEqual(expect.objectContaining({ client: "claude-code", observed: "proxy", driftReasons: [] }));
+  // A bound port is evidence for status only. It never authorizes a fresh apply.
+  expect(applyDesktopFirstParty(high).ok).toBe(false);
+  high.claudeCode!.enabled = false;
+  expect((await read()).body).toMatchObject({ interceptRunning: false, interceptEligible: false, sharedProxy: "disabled" });
+});
+
 test("first-party apply refuses foreign proxy env and disabled intercept", () => {
   mkdirSync(claudeDir, { recursive: true });
   writeFileSync(join(claudeDir, "settings.json"), JSON.stringify({ env: { HTTPS_PROXY: "http://corp-proxy:3128" } }));

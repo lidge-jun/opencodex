@@ -26,7 +26,7 @@ import type { OcxConfig } from "../types";
 import { claudeConfigDir } from "./auth-detect";
 import { inspectDesktop3pConfigLibrary } from "./desktop-3p";
 import { claudeInterceptCaCertPath, ensureLocalInterceptCa } from "./intercept/local-ca";
-import { claudeInterceptEnabled, claudeInterceptProxyPort } from "./intercept/port-policy";
+import { claudeInterceptConfigured, claudeInterceptEnabled, claudeInterceptProxyPort } from "./intercept/port-policy";
 import { ensureClaudeInterceptProxyToken, readClaudeInterceptProxyToken } from "./intercept/proxy-auth";
 import {
   applyClaudeInterceptSettings,
@@ -168,9 +168,11 @@ export function captureDesktopFirstPartyRollback(
 export function inspectDesktopFirstParty(
   config: Pick<OcxConfig, "claudeCode" | "port" | "runtimeRole" | "client">,
   options: DesktopFirstPartyOptions = {},
+  boundProxyPort: number | null = null,
 ): DesktopFirstPartyInspection {
   const opencodexConfigDir = options.opencodexConfigDir ?? getConfigDir();
-  const proxyPort = claudeInterceptProxyPort(config, config.port ?? 10100);
+  // Only status readers can supply a live listener. Never infer a target from settings.json.
+  const proxyPort = claudeInterceptProxyPort(config, config.port ?? 10100) ?? boundProxyPort;
   const caCertPath = claudeInterceptCaCertPath(opencodexConfigDir);
   const token = proxyPort === null ? null : readClaudeInterceptProxyToken(opencodexConfigDir);
   // Without a target, still recognize an owned env as stale so it can be removed.
@@ -180,7 +182,7 @@ export function inspectDesktopFirstParty(
   const settings = inspectClaudeInterceptSettings(expected, options.claudeConfigDir,
     { maxBytes: options.settingsReadLimit });
   return {
-    interceptEnabled: claudeInterceptEnabled(config),
+    interceptEnabled: claudeInterceptConfigured(config) && proxyPort !== null,
     proxyPort,
     caCertPath,
     settings,
