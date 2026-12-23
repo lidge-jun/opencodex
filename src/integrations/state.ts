@@ -45,6 +45,7 @@ import {
   assertDroidPathsUnambiguous,
   assertDroidRecordedSettingsUnambiguous,
   resolveIntegrationPaths,
+  sharedLegacyPeerBlockOwner,
   type ResolvedIntegrationPaths,
   unresolvedPathHintFor,
   type IntegrationClientId,
@@ -351,6 +352,8 @@ export function classifyIntegration(input: {
    * client's config-file declaration answers.
    */
   sourcePreserving?: boolean;
+  /** Another client that owns the same shared legacy block in this file. */
+  sharedOwner?: IntegrationClientId | null;
 }): { state: IntegrationState; reason?: StateReason } {
   if (input.fileText !== null && !input.fileIsRegular) {
     return { state: "unsafe", reason: "not-regular-file" };
@@ -384,6 +387,7 @@ export function classifyIntegration(input: {
     }
     throw error;
   }
+  if (input.sharedOwner) return { state: "conflict", reason: "unowned-key" };
   // Before `absent`: none of our paths is occupied, yet Qoder would reject the provider.
   if (qoderLegacyCatalogConflict(input.parsed, input.record, input.contribution)) {
     return { state: "conflict", reason: "unowned-key" };
@@ -635,6 +639,7 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
   let installed: boolean;
   let effective: IntegrationTarget;
   let record: OwnershipRecord | null = null;
+  let records: Partial<Record<IntegrationClientId, OwnershipRecord>> = {};
   try {
     // One resolution for both, so a client whose paths come from mutable state
     // cannot report one account's install beside another account's config path.
@@ -647,7 +652,8 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
      * whichever file the next mutation would act on; reading a different one
      * would let the badge and the switch disagree.
      */
-    record = store.readRecords()[input.clientId] ?? null;
+    records = store.readRecords();
+    record = records[input.clientId] ?? null;
     const recordedPath = boundIntegrationConfigPath({
       clientId: input.clientId, record, resolvedPath: paths.configPath,
       statKind: io.statKind, env: input.env, home: input.home,
@@ -740,6 +746,12 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
     return { clientId: input.clientId, state: "unsafe", installed, configPath,
       reason: "unresolvable-path", ...retention };
   }
+  const sharedOwner = parsed === PARSE_FAILED ? null : sharedLegacyPeerBlockOwner({
+    clientId: input.clientId,
+    configPath,
+    parsed,
+    records,
+  });
   const { state, reason } = classifyIntegration({
     fileText: loaded.before,
     fileIsRegular: true,
@@ -750,6 +762,7 @@ export function readIntegrationState(input: IntegrationStateInput): IntegrationS
     clientId: input.clientId,
     format: effective.format,
     sourcePreserving: effective.sourcePreservingYaml !== null || effective.sourcePreservingToml,
+    sharedOwner,
   });
   if (input.clientId === "droid" && record && (state === "current" || state === "stale")) {
     try { assertDroidRecordedSettingsUnambiguous(spec.detectDir(input.env, input.home), parsed, record); }

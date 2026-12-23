@@ -150,6 +150,7 @@ const FILE_LABEL_KEY: Record<FileIntegrationClientId, TKey> = {
   kimi: "integrations.tab.kimi",
   gajae: "integrations.tab.gajae",
   dsh: "integrations.tab.dsh",
+  "dsh-tui": "integrations.tab.dshTui",
   mcode: "integrations.tab.mcode",
   zcode: "integrations.tab.zcode",
   commandcode: "integrations.tab.commandcode",

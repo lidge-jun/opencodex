@@ -19,6 +19,7 @@ Windows'ta mutlak yol gerektiren geçersiz kılmalar bir sürücü harfi (`C:\Us
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | yeniden başlatmada veya `/reload` ile | geri döngü (loopback) yer tutucusu |
 | gjc | `~/.gjc/agent/models.yml` | YAML | yeni oturumlarda veya `/model` açtığınızda | non-secret loopback placeholder |
 | DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (varsayılan `~/.dsh/profiles/desktop/cordis.patch.yml`); DSH Desktop bu profili oluşturana kadar `$DSH_HOME/settings.yaml` | YAML | çalışırken yeniden yükleme | gizli olmayan geri döngü bearer yer tutucusu |
+| DeepSeek Harness TUI (DSH TUI) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (varsayılan `~/.dsh/profiles/dsh-tui/cordis.patch.yml`); yalnızca hiç DSH profili yoksa `$DSH_HOME/settings.yaml` | YAML | çalışırken yeniden yükleme | gizli olmayan geri döngü bearer yer tutucusu |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | yeni oturumlarda veya model seçici açıldıktan sonra | geri döngü (loopback) yer tutucusu |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | yeni oturumlarda | geri döngü yer tutucusu |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1); eski biçim için yedek yol: `~/.zcode/v2/config.json` | JSON | yeniden başlatmada | geri döngü yer tutucusu |
@@ -33,16 +34,24 @@ Windows'ta mutlak yol gerektiren geçersiz kılmalar bir sürücü harfi (`C:\Us
 Desteklenen akıl yürütme düzeylerine sahip GJC modelleri, GJC'nin düzey seçimi sunabilmesi için `reasoning: true`, `thinking.levels` ve `compat.supportsReasoningEffort` alanlarını dışa aktarır. Yerel Codex modelleri, katalogda belirtilmese bile standart düzeylerini alır. Bilinen düzeyi olmayan modellerde bu alanlar bulunmaz. `none` düzey göndermez ve `ultra` gönderimde `max` düzeyine dönüşür; bu yüzden seçeneklerde yer almazlar. Model seçeneklerini güncellemek için entegrasyonu yenileyin.
 
 Yönetilen DSH desteğinin en düşük uyumlu sürümü **DSH 0.1.0-rc.6**'dır. DSH 0.1.7 ve üzeri, sağlayıcı rotalarını
-`$DSH_HOME/profiles/desktop/cordis.patch.yml` dosyasındaki `[id=llm-pi-ai].config.providers.opencodex` satırından okur.
-Desktop profili ve yaması varsa OpenCodex yalnızca bu satırı yazar.
-`$DSH_HOME/profiles/desktop/package.json` varsa ancak `cordis.patch.yml` yoksa Uygula işlemi reddedilir:
+`$DSH_HOME/profiles/desktop/cordis.patch.yml` (Desktop `dsh` entegrasyonu) ve
+`$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (TUI `dsh-tui` entegrasyonu) dosyalarındaki
+`[id=llm-pi-ai].config.providers.opencodex` satırından okur ve değişiklikleri çalışırken yeniden yükler.
+Profil ve yaması varsa OpenCodex yalnızca bu satırı yazar. `$DSH_HOME/profiles/desktop/package.json` veya
+`$DSH_HOME/profiles/dsh-tui/package.json` varsa ancak `cordis.patch.yml` yoksa Uygula işlemi reddedilir:
 `[]` içeren bir `cordis.patch.yml` oluşturun (DSH’nin yeni bir profil için yazdığı boş yama), ardından
-entegrasyonu yeniden etkinleştirin. Yalnızca Desktop profili yoksa
-`$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü kullanır. Uygula ve Yenile seçilen yönetilen bölümü değiştirir, Devre Dışı
-Bırak yalnızca bu bölümü kaldırır, Geri Yükle ise kaydedilmiş bir anlık görüntüyü geri koyar. DSH
-sağlayıcı değişikliklerini çalışırken yeniden yükler. Bu işlemler kullanıcının varsayılan modelini
-veya yerel `deepseek-official` sağlayıcısını değiştirmez. Yönetilen DSH entegrasyonu şu anda yalnızca
-geri döngü içindir ve asla gerçek bir kimlik bilgisi yazmaz.
+entegrasyonu yeniden etkinleştirin. Başka bir DSH profili varsa ancak TUI profili henüz oluşturulmadıysa,
+entegrasyonu etkinleştirmeden önce profilini oluşturması için DSH TUI’yi bir kez başlatın. TUI entegrasyonu
+`$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü yalnızca hiç DSH profili yoksa
+geri dönüş olarak kullanır (Desktop entegrasyonu Desktop profili oluşana kadar mevcut geri dönüşünü korur).
+İki entegrasyon da `settings.yaml` geri dönüşünü kullanıyorsa tek bir `opencodex` bloğunu paylaşır ve aynı anda
+yalnızca biri sahip olabilir; diğeri o entegrasyon devre dışı bırakılana kadar çakışma bildirir. OpenCodex
+`settings.yaml` içindeki bir bloğa sahipken ilgili profil yaması sonradan oluşursa eski hedefi korur ve Uygula
+`superseded_store` ile reddeder; eski bloğu kaldırmak için entegrasyonu devre dışı bırakın, ardından profil
+yamasına yazmak için yeniden etkinleştirin. Uygula ve Yenile seçilen yönetilen bölümü değiştirir, Devre Dışı
+Bırak yalnızca bu bölümü kaldırır, Geri Yükle ise kaydedilmiş bir anlık görüntüyü geri koyar. Bu işlemler
+kullanıcının varsayılan modelini veya yerel `deepseek-official` sağlayıcısını değiştirmez. Yönetilen DSH
+entegrasyonu şu anda yalnızca geri döngü içindir ve asla gerçek bir kimlik bilgisi yazmaz.
 
 MiniMax Code önce `MINIMAX_DATA_DIR`, ardından `MAVIS_DATA_DIR` yolunu izler ve
 son olarak `~/.minimax` dizinine geri döner. Yönetilen blok yalnızca
@@ -196,8 +205,8 @@ sayfasında değiştirilir.
 ayrıştırır ve geri yazar, bu nedenle JSON ve JSON5 yeniden
 biçimlendirilebilir ve JSON5 içindeki yorumlar kaybolur. OMP, DSH, Hermes ve Kimi Code
 istisnadır: OMP ve Hermes YAML yazıcıları yalnızca `providers.opencodex` bölümünü yamalar.
-DSH yazıcısı, Desktop profili varsa `$DSH_HOME/profiles/desktop/cordis.patch.yml` içindeki
-`[id=llm-pi-ai].config.providers.opencodex` satırını, profil yoksa
+DSH yazıcısı, uygulama profil yaması (Desktop veya TUI) varsa ilgili `cordis.patch.yml` içindeki
+`[id=llm-pi-ai].config.providers.opencodex` satırını, eski geri dönüş kullanılıyorsa
 `$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü yamalar;
 ilgisiz sağlayıcı yorumlarını ve biçimlendirmesini bayt bayt korur. Bu tam
 kaynak aralığı güvenli bir şekilde tanımlanamazsa işlem bunun yerine reddeder.

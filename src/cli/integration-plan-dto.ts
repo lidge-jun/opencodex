@@ -16,6 +16,7 @@ export const FILE_INTEGRATION_CLIENTS = [
   "kimi",
   "gajae",
   "dsh",
+  "dsh-tui",
   "mcode",
   "zcode",
   "prime",

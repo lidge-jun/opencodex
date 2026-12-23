@@ -1080,7 +1080,7 @@ An alias change during Apply or refresh can cause a conflict before any write;
 retry against the current catalog. Removed/renamed aliases migrate at the next successful refresh, with foreign-edit
 refusal. See [the integration guide](/guides/integrations/#opt-in-alias-model-names).
 
-### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid>`
+### `ocx export --client <opencode|pi|omp|hermes|openclaw|kimi|gajae|dsh|dsh-tui|mcode|zcode|prime|aside|raycast|omo|cline|kilo|commandcode|droid>`
 
 Print a client config wired to the running proxy. The command serializes the
 `opencodex` provider block — base URL, model list, and the client's credential
@@ -1097,7 +1097,7 @@ See [client integrations](/guides/integrations/) for managed refresh and upgrade
 
 | Flag | Action |
 | --- | --- |
-| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid>` | Required. Selects the client config dialect. |
+| `--client <opencode\|pi\|omp\|hermes\|openclaw\|kimi\|gajae\|dsh\|dsh-tui\|mcode\|zcode\|prime\|aside\|raycast\|omo\|cline\|kilo\|commandcode\|droid>` | Required. Selects the client config dialect. |
 | `--json` | Print the generated document as JSON on stdout for scripts. This is JSON even when the selected client's native format is YAML, TOML, or JSON5. |
 | `--out <path>` | Write the client's native config format to `<path>`. Refuses to replace an existing file. |
 | `--force` | Allow `--out` to replace an existing file. |
@@ -1123,6 +1123,7 @@ client applies its own defaults for those).
 | `kimi` | `~/.kimi-code/config.toml` | `kimi-config.toml` | none — loopback placeholder |
 | `gajae` | `~/.gjc/agent/models.yml` | `gajae-models.yaml` | non-secret loopback placeholder |
 | `dsh` | `$DSH_HOME/settings.yaml` (default `~/.dsh/settings.yaml`) | `settings.yaml` | none — non-secret loopback bearer placeholder |
+| `dsh-tui` | `$DSH_HOME/settings.yaml` (default `~/.dsh/settings.yaml`; legacy fallback mapping; use the managed DSH TUI integration for `profiles/dsh-tui/cordis.patch.yml`) | `settings.yaml` | none — non-secret loopback bearer placeholder |
 | `mcode` | `~/.minimax/config.yaml` (`MINIMAX_DATA_DIR`, then the legacy `MAVIS_DATA_DIR`, win when set; a relative value is refused) | `mcode-config.yaml` | none — loopback placeholder |
 | `zcode` | `~/.zcode/v2/config.json` (`dataBaseDir` in the default-home `setting.json` relocates the root; `ZCODE_DATA_DIR` wins when set; relative values are refused) | `config.json` | none — loopback placeholder |
 | `prime` | `~/.prime/agent/models.json` (`PRIME_AGENT_CODING_AGENT_DIR` wins when set; a relative value is refused) | `prime-models.json` | none — loopback placeholder |
@@ -1138,7 +1139,10 @@ The managed DSH export requires DSH 0.1.0-rc.6 or newer and owns only
 `deepseek-official` remain untouched. This export is loopback-only and carries no real credential.
 DSH 0.1.7 and newer import `settings.yaml` once into the first profile that boots and then rename
 it, so the dashboard integration writes the same provider into the `llm-pi-ai` row of the Desktop
-profile's `$DSH_HOME/profiles/desktop/cordis.patch.yml` once that profile exists.
+profile's `$DSH_HOME/profiles/desktop/cordis.patch.yml` once that profile exists, and into the
+`$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` patch for the `dsh-tui` integration. The
+`dsh-tui` export command emits the legacy `settings.yaml` mapping; use the DSH TUI integration
+to configure an established TUI profile.
 
 opencode interpolates `{env:OPENCODEX_OPENCODE_API_KEY}`. The generated Pi and OMP exports do
 not require an environment variable: each carries the literal `opencodex-loopback` placeholder.

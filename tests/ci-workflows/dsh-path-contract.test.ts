@@ -7,6 +7,7 @@ import {
   EXPORT_CLIENTS,
   dshConfigPath,
   dshHomeDir,
+  dshProfilePatchPath,
 } from "../../src/clients/config-export";
 import { INTEGRATION_CLIENTS } from "../../src/integrations/registry";
 
@@ -48,8 +49,14 @@ describe("DSH 0.1.0-rc.6 path contract", () => {
     const expectedHome = join(HOME, "profiles", "work");
     expect(INTEGRATION_CLIENTS.dsh.detectDir(env, HOME)).toBe(expectedHome);
     expect(INTEGRATION_CLIENTS.dsh.configPath(env, HOME)).toBe(join(expectedHome, "settings.yaml"));
+    expect(dshProfilePatchPath(env, HOME)).toBe(join(expectedHome, "profiles", "desktop", "cordis.patch.yml"));
+    expect(INTEGRATION_CLIENTS["dsh-tui"].detectDir(env, HOME)).toBe(expectedHome);
+    expect(INTEGRATION_CLIENTS["dsh-tui"].configPath(env, HOME)).toBe(join(expectedHome, "settings.yaml"));
+    expect(INTEGRATION_CLIENTS["dsh-tui"].currentStore!.path(env, HOME)).toBe(join(expectedHome, "profiles", "dsh-tui", "cordis.patch.yml"));
     expect(EXPORT_CLIENTS.dsh.filename).toBe("settings.yaml");
     expect(EXPORT_CLIENTS.dsh.destination(env)).toBe(dshConfigPath(env));
+    expect(EXPORT_CLIENTS["dsh-tui"].filename).toBe("settings.yaml");
+    expect(EXPORT_CLIENTS["dsh-tui"].destination(env)).toBe(dshConfigPath(env));
   });
 
   test("checked-in fixture is a secret-free parseable rc.6 settings namespace", () => {

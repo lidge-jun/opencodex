@@ -171,6 +171,7 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   "integrations.tab.kimi",
   "integrations.tab.gajae",
   "integrations.tab.dsh",
+  "integrations.tab.dshTui",
   "integrations.tab.mcode",
   "integrations.tab.zcode",
   "api.clientConfig.clientMcode",

@@ -55,6 +55,7 @@ export const INTEGRATION_MARKS: Record<OverviewClientId | "antigravity", string 
   kimi: CLIENT_MARKS.kimi ?? null,
   gajae: CLIENT_MARKS.gajae ?? null,
   dsh: CLIENT_MARKS.dsh ?? null,
+  "dsh-tui": CLIENT_MARKS["dsh-tui"] ?? null,
   mcode: CLIENT_MARKS.mcode ?? null,
   zcode: CLIENT_MARKS.zcode ?? null,
   prime: CLIENT_MARKS.prime ?? null,

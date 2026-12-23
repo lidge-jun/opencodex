@@ -16,6 +16,7 @@ import {
   disableIntegration,
   disableIntegrationCoordinated,
   refreshIntegration,
+  restoreIntegration,
   restoreIntegrationCoordinated,
   overwriteIntegration,
   type IntegrationWriteInput,
@@ -77,7 +78,9 @@ const LIVED_IN = [
 ].join("\n");
 
 const spec = () => INTEGRATION_CLIENTS.dsh;
+const tuiSpec = () => INTEGRATION_CLIENTS["dsh-tui"];
 const storePath = () => spec().currentStore!.path(TEST_ENV, home);
+const tuiStorePath = () => tuiSpec().currentStore!.path(TEST_ENV, home);
 const settingsPath = () => spec().configPath(TEST_ENV, home);
 const readStore = () => readFileSync(storePath(), "utf8");
 const parsedStore = () => Bun.YAML.parse(readStore());
@@ -91,6 +94,10 @@ function installDesktop(contents: string): string {
 
 function input(overrides: Partial<IntegrationWriteInput> = {}): IntegrationWriteInput {
   return { clientId: "dsh", models: MODELS, config: CONFIG, port: 10100, env: TEST_ENV, home, store, ...overrides };
+}
+
+function tuiInput(overrides: Partial<IntegrationWriteInput> = {}): IntegrationWriteInput {
+  return { clientId: "dsh-tui", models: MODELS, config: CONFIG, port: 10100, env: TEST_ENV, home, store, ...overrides };
 }
 
 // Observe actual filesystem locks at the mutation boundary, including undo.
@@ -453,5 +460,136 @@ describe("DSH Desktop profile patch", () => {
     expect(readStore()).toBe(managed);
     expect(existsSync(`${settingsPath()}.lock`)).toBe(false);
     expect(existsSync(join(dirname(storePath()), "package.json.lock"))).toBe(false);
+  });
+});
+
+describe("DSH TUI profile patch", () => {
+  test("dsh-tui writes the TUI profile patch and leaves the Desktop profile alone", () => {
+    const desktopPath = installDesktop(TEMPLATE);
+    const path = tuiStorePath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, TEMPLATE);
+
+    expect(applyIntegration(tuiInput()).ok).toBe(true);
+
+    expect(readFileSync(desktopPath, "utf8")).toBe(TEMPLATE);
+    const text = readFileSync(path, "utf8");
+    expect(text.startsWith(TEMPLATE.slice(0, TEMPLATE.indexOf("[]")))).toBe(true);
+    expect(text).toContain("- id: llm-pi-ai\n  config:\n    providers:\n      opencodex:\n");
+    const parsed = Bun.YAML.parse(text);
+    expect(readPath(parsed, [...DSH_PROFILE_PROVIDER_PATH, "api"])).toBe("openai-responses");
+    expect(store.readRecords()["dsh-tui"]?.configPath).toBe(path);
+    expect(readIntegrationState(tuiInput())).toMatchObject({ state: "current", configPath: path });
+    // The Desktop record was untouched, and no legacy settings file was written.
+    expect(store.readRecords().dsh).toBeUndefined();
+    expect(existsSync(settingsPath())).toBe(false);
+  });
+
+  test("dsh-tui catalog refresh updates only its owned TUI profile", async () => {
+    installDesktop(TEMPLATE);
+    expect(applyIntegration(input()).ok).toBe(true);
+    const desktopManaged = readStore();
+    const path = tuiStorePath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, TEMPLATE);
+    expect(applyIntegration(tuiInput()).ok).toBe(true);
+
+    const outcomes = await refreshOwnedCatalogIntegrations(tuiInput({ models: MORE_MODELS }), ["dsh-tui"]);
+
+    expect(outcomes).toEqual([{ client: "dsh-tui", ok: true, changed: true }]);
+    const tuiModels = readPath(Bun.YAML.parse(readFileSync(path, "utf8")), [...DSH_PROFILE_PROVIDER_PATH, "models"]) as Array<{ id: string }>;
+    expect(tuiModels.map(model => model.id)).toEqual(MORE_MODELS.map(model => model.namespaced));
+    expect(readStore()).toBe(desktopManaged);
+    const desktopModels = readPath(parsedStore(), [...DSH_PROFILE_PROVIDER_PATH, "models"]) as Array<{ id: string }>;
+    expect(desktopModels.map(model => model.id)).toEqual(MODELS.map(model => model.namespaced));
+  });
+
+  test("dsh and dsh-tui own independent operations", () => {
+    installDesktop(TEMPLATE);
+    const path = tuiStorePath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, TEMPLATE);
+
+    expect(applyIntegration(input()).ok).toBe(true);
+    expect(applyIntegration(tuiInput()).ok).toBe(true);
+    expect(disableIntegration(tuiInput()).ok).toBe(true);
+
+    expect(readFileSync(path, "utf8")).toBe(TEMPLATE);
+    const desktopModels = readPath(parsedStore(), [...DSH_PROFILE_PROVIDER_PATH, "models"]) as Array<{ id: string }>;
+    expect(desktopModels.map(model => model.id)).toEqual(MODELS.map(model => model.namespaced));
+    expect(store.listOperations("dsh")).toHaveLength(1);
+    expect(store.listOperations("dsh-tui").map(operation => operation.kind)).toEqual(["disable", "apply"]);
+  });
+
+  test("without a TUI profile the legacy settings file is still the target", () => {
+    expect(applyIntegration(tuiInput()).ok).toBe(true);
+    expect(existsSync(settingsPath())).toBe(true);
+    expect(existsSync(tuiStorePath())).toBe(false);
+  });
+
+  test("a Desktop profile makes the TUI legacy fallback refuse instead of writing settings.yaml", () => {
+    const desktopProfile = join(dirname(settingsPath()), "profiles", "desktop");
+    mkdirSync(desktopProfile, { recursive: true });
+    writeFileSync(join(desktopProfile, "package.json"), "{}\n");
+
+    const result = applyIntegration(tuiInput());
+    expect(result).toMatchObject({ ok: false, reason: "superseded_store" });
+    if (!result.ok) expect(result.message).toContain("dsh-tui");
+    expect(existsSync(settingsPath())).toBe(false);
+  });
+
+  test("legacy settings fallback has a single owner across dsh and dsh-tui", () => {
+    expect(applyIntegration(input()).ok).toBe(true);
+    const settingsText = readFileSync(settingsPath(), "utf8");
+
+    expect(readIntegrationState(tuiInput())).toMatchObject({ state: "conflict", reason: "unowned-key" });
+    expect(previewIntegration(tuiInput(), { operation: "overwrite" })).toMatchObject({
+      canApply: false,
+      refusalReason: "conflict",
+    });
+    const overwritten = overwriteIntegration(tuiInput());
+    expect(overwritten).toMatchObject({ ok: false, reason: "conflict" });
+    if (!overwritten.ok) expect(overwritten.message).toContain("owned by the dsh integration");
+    const disabled = disableIntegration(tuiInput());
+    expect(disabled).toMatchObject({ ok: false, reason: "conflict" });
+    if (!disabled.ok) expect(disabled.message).toContain("owned by the dsh integration");
+
+    expect(readFileSync(settingsPath(), "utf8")).toBe(settingsText);
+    expect(readIntegrationState(input())).toMatchObject({ state: "current" });
+  });
+
+  test("restoring a legacy operation after the TUI profile owns the integration is refused", () => {
+    const legacy = applyIntegration(tuiInput());
+    expect(legacy.ok).toBe(true);
+    if (!legacy.ok || !legacy.opId) throw new Error("missing legacy apply operation");
+    const legacyOpId = legacy.opId;
+    expect(disableIntegration(tuiInput()).ok).toBe(true);
+    const path = tuiStorePath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, TEMPLATE);
+    expect(applyIntegration(tuiInput()).ok).toBe(true);
+
+    const request = { operation: "restore", opId: legacyOpId, confirmDrift: true } as const;
+    expect(previewIntegration(tuiInput(), request)).toMatchObject({ canApply: false, refusalReason: "conflict" });
+    expect(restoreIntegration({ ...tuiInput(), opId: legacyOpId, confirmDrift: true })).toMatchObject({
+      ok: false,
+      reason: "conflict",
+    });
+  });
+
+  test("restoring the other DSH client's legacy operation is refused while this client owns settings.yaml", () => {
+    const legacy = applyIntegration(input());
+    expect(legacy.ok).toBe(true);
+    if (!legacy.ok || !legacy.opId) throw new Error("missing legacy apply operation");
+    const legacyOpId = legacy.opId;
+    expect(disableIntegration(input()).ok).toBe(true);
+    expect(applyIntegration(tuiInput()).ok).toBe(true);
+
+    const request = { operation: "restore", opId: legacyOpId, confirmDrift: true } as const;
+    expect(previewIntegration(input(), request)).toMatchObject({ canApply: false, refusalReason: "conflict" });
+    expect(restoreIntegration({ ...input(), opId: legacyOpId, confirmDrift: true })).toMatchObject({
+      ok: false,
+      reason: "conflict",
+    });
   });
 });
