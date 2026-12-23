@@ -45,9 +45,9 @@ const sameName = (left: string, right: string): boolean => {
 
 /**
  * Reads owner and list of an object on a local fixed drive with no link on the way to it. "unknown" for everything
- * else, so that the caller asks PowerShell. The folders are looked at from the drive down before the object is opened,
- * so a link to a slow network share is not followed. All answers then come from one handle, whose final path has to be
- * the path that was asked for. So a folder that is replaced in between cannot lead the read to another object.
+ * else, so that the caller asks PowerShell. The folders are looked at from the drive down before the object is opened.
+ * A link that is put there after that can still be followed by the open, but what it leads to is never used: all
+ * answers come from one handle, whose final path has to be the path that was asked for.
  * It looks at every folder once until forget() is called, which belongs before every pause between two reads.
  */
 export interface WindowsHeldPermissionReader { read(path: string, directory: boolean): WindowsPermissionRead; forget(): void }

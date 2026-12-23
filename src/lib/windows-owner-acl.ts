@@ -400,13 +400,15 @@ const NATIVE_BATCH = 64;
  * Whether every entry clearly passes its policy when read in this process. Anything else, also an
  * owner whose rights depend on group membership, is no verdict: PowerShell then reads the whole
  * batch again and decides as before. Yields between batches, so a caller may let other work run.
+ * No read starts after the time is over. The caller looks at the same clock next and answers "late".
  */
-function* nativeEntriesPass(source: WindowsNativeAclSource, entries: readonly WindowsAclEntry[]): Generator<void, boolean, void> {
+function* nativeEntriesPass(source: WindowsNativeAclSource, entries: readonly WindowsAclEntry[], left: () => number): Generator<void, boolean, void> {
   try {
     if (!entries.every(entry => plainWindowsDrivePath(entry.path))) return false;
     const run: ParsedAclRun = { user: source.userSid().toUpperCase(), acceptsAdministrators: false, administratorsEnabled: false, entries: [] };
     for (let i = 0; i < entries.length; i++) {
       if (i > 0 && i % NATIVE_BATCH === 0) { yield; source.forget?.(); }
+      if (left() <= 0) return false;
       if (!entryMatchesPolicy(nativeEntry(source.read(entries[i]!.path, entries[i]!.directory)), entries[i]!, run)) return false;
     }
     return true;
@@ -418,9 +420,10 @@ function* nativeEntriesPass(source: WindowsNativeAclSource, entries: readonly Wi
  */
 type NativeAclVerdict = { answer: "pass" | "late" } | { answer: "undecided"; leftMs: number };
 const checkLimit = (timeoutMs: number): number => Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, timeoutMs);
+const timeLeft = (limitMs: number): (() => number) => { const started = performance.now(); return () => limitMs - (performance.now() - started); };
 /** The next batch, unless the time is over already: other work can take long while an asynchronous check waits. */
-function nativeStep(steps: Generator<void, boolean, void>, started: number, limitMs: number): NativeAclVerdict | null {
-  const left = () => limitMs - (performance.now() - started), late = (): NativeAclVerdict => { noted({ success: false, timedOut: true, stdout: "" }); return { answer: "late" }; };
+function nativeStep(steps: Generator<void, boolean, void>, left: () => number): NativeAclVerdict | null {
+  const late = (): NativeAclVerdict => { noted({ success: false, timedOut: true, stdout: "" }); return { answer: "late" }; };
   if (left() <= 0) return late();
   const step = steps.next(), leftMs = left();
   if (leftMs <= 0) return late();
@@ -429,18 +432,18 @@ function nativeStep(steps: Generator<void, boolean, void>, started: number, limi
 function nativeVerdict(source: WindowsNativeAclSource | null, entries: readonly WindowsAclEntry[], timeoutMs: number): NativeAclVerdict {
   const limitMs = checkLimit(timeoutMs);
   if (!source) return { answer: "undecided", leftMs: Math.max(1, Math.floor(limitMs)) };
-  const started = performance.now(), steps = nativeEntriesPass(source, entries);
-  for (;;) { const verdict = nativeStep(steps, started, limitMs); if (verdict) return verdict; }
+  const left = timeLeft(limitMs), steps = nativeEntriesPass(source, entries, left);
+  for (;;) { const verdict = nativeStep(steps, left); if (verdict) return verdict; }
 }
 async function nativeVerdictAsync(source: WindowsNativeAclSource | null, entries: readonly WindowsAclEntry[], timeoutMs: number): Promise<NativeAclVerdict> {
   const limitMs = checkLimit(timeoutMs);
   if (!source) return { answer: "undecided", leftMs: Math.max(1, Math.floor(limitMs)) };
-  const started = performance.now(), steps = nativeEntriesPass(source, entries);
+  const left = timeLeft(limitMs), steps = nativeEntriesPass(source, entries, left);
   for (;;) {
     // Before each batch, also the first: callers rely on other work running while they wait here,
     // and nothing is put between the last read and their use of the answer.
     await new Promise<void>(resolve => setImmediate(resolve));
-    const verdict = nativeStep(steps, started, limitMs);
+    const verdict = nativeStep(steps, left);
     if (verdict) return verdict;
   }
 }

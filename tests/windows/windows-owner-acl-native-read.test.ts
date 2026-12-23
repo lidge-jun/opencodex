@@ -154,6 +154,20 @@ describe("permission checks that this process can read itself", () => {
     expect(calls).toEqual([]);
   });
 
+  test("no further read starts when an earlier one of the same check used up the time", async () => {
+    let reads = 0;
+    use(() => { reads++; Bun.sleepSync(130); return list([allow(USER)]); }, accepted([list([allow(USER)]), list([allow(USER)])]));
+    const entries = [at("first"), at("second")], ways: [string, () => unknown, unknown][] = [
+      ["whole batch", () => verifyWindowsEntriesAcl(entries, 100), false], ["refused entry", () => refusedWindowsEntry(entries, 100), undefined],
+      ["private", () => verifyWindowsPrivateEntries(entries, 100), false], ["asynchronous", () => verifyWindowsEntriesAclAsync(entries, 100), false]];
+    for (const [way, ask, refused] of ways) {
+      reads = 0;
+      const [answer, timedOut] = await withWindowsOwnerAclTimeouts(async () => [await ask(), windowsOwnerAclTimedOut()]);
+      expect({ way, reads, answer, timedOut }).toEqual({ way, reads: 1, answer: refused, timedOut: true });
+    }
+    expect(calls).toEqual([]);
+  });
+
   test("nothing remembered about the folders outlives a pause", async () => {
     const steps: string[] = [];
     use(() => "unknown");

@@ -240,14 +240,17 @@ every entry clearly passes ends there. The whole batch goes to one PowerShell re
 - a link in the path, a network path, a short name, a device name or another name the two readers could resolve differently
 - an object of another kind than expected, or a closing backslash after the name of a file
 
-The folders on the way are checked from the drive down, so a link to a network share is not followed. An
+The folders on the way are checked from the drive down before the object is opened. An
 asynchronous check pauses after every 64 entries and then checks the folders again. The
 object is opened once, for its attributes and permissions only, and without the backup privilege. Kind, final path, owner and list all come from that
-handle, and the final path has to be the one that was asked for. So a folder that is replaced in between cannot
-make the check read another object. Known limit: a folder that is replaced during a check by another real folder
-with the same name is not noticed. The PowerShell read has the same gap, because it looks up one path after the other.
+handle, and the final path has to be the one that was asked for. The check of the folders does not guarantee that a
+link is never followed: a program that may change such a folder can put one there between the check and the open.
+What the link leads to is never used, because its final path is another one. Known limit: a folder that is replaced
+during a check by another real folder with the same name is not noticed. The PowerShell read has the same gap, because
+it looks up one path after the other.
 
-Both reads share one limit, the caller's or five seconds, whichever is shorter. Reading that takes longer is a failed
-check and counts as one that ran out of time. A read in the process cannot be interrupted. That is why only local
-fixed drives are read there. `tests/windows/windows-held-permissions.test.ts` covers the order of these steps and
+Both reads share one limit, the caller's or five seconds, whichever is shorter. It is checked before every object. Reading
+that takes longer is a failed check and counts as one that ran out of time. A read in the process cannot be interrupted,
+and nothing else runs on that thread until it is over. That is why only local fixed drives are read there.
+`tests/windows/windows-held-permissions.test.ts` covers the order of these steps and
 `tests/windows/windows-owner-acl-readers-native.test.ts` compares both readers on real files.
