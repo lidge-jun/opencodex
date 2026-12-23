@@ -12,7 +12,7 @@ afterAll(async () => { await vite.close(); });
 test("classic Multi-auth shows the accounts in its Ultra Fast card when the advanced settings open", async () => {
   const page = new Window({ url: "http://localhost/classic/" });
   const keys = ["window", "document", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-  const previous = Object.fromEntries(keys.map(key => [key, Reflect.get(globalThis, key)]));
+  const previous = keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   const originalFetch = globalThis.fetch;
   for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: key === "IS_REACT_ACT_ENVIRONMENT" ? true : Reflect.get(page, key) });
   globalThis.fetch = (async input => {
@@ -48,6 +48,10 @@ test("classic Multi-auth shows the accounts in its Ultra Fast card when the adva
     if (root) await act(async () => root!.unmount());
     globalThis.fetch = originalFetch;
     page.close();
-    for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
   }
-});
+  // Vite transforms the whole classic page on the first load, which takes long on a busy machine.
+}, 60_000);

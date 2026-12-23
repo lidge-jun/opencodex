@@ -219,7 +219,7 @@ function CodexSetMultiauthForProxy({ apiBase, targetKey }: { apiBase: string; ta
           <CodexAccountPickerSetting apiBase={apiBase} />
           <DefaultModeRequestUserInputSetting apiBase={apiBase} />
           <UltraFastTierSetting apiBase={apiBase} controller={poolController} />
-          <MainAccountHardLockSetting apiBase={apiBase} onSaved={onHardLockSaved} />
+          <MainAccountHardLockSetting apiBase={apiBase} targetKey={targetKey} onSaved={onHardLockSaved} />
         </>}
       />
     </>
