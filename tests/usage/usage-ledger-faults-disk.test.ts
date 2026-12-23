@@ -47,7 +47,7 @@ describe("a disk that fills up while late rows are moved", () => {
   test("a row that another program appends before the file is shortened stays, whenever it comes", async () => {
     const world = new World();
     const steps = await cutOff(world, () => {});
-    expect(steps).toEqual(["fstatSync", "readSync", "writeSync", "readSync", "openSync", "fstatSync", "ftruncateSync"]);
+    expect(steps).toEqual(["fstatSync", "readSync", "readSync", "writeSync", "readSync", "readSync", "openSync", "fstatSync", "ftruncateSync"]);
     // The row that was moved as a whole stays, because an index may know it. Only the started one is gone.
     expect(real.readFileSync(world.ledger, "utf8")).toBe("\n" + world.written.at(-3) + "\n");
     await everyRowOnce(world);
@@ -162,6 +162,81 @@ describe("late rows start on a line of their own", () => {
       moveRows(fd, 0, (first + last).length, world.ledger, 0, true);
       expect(world.seen()).toEqual([first, foreign, last].map(row => row.trim()));
     } finally { real.closeSync(fd); world.remove(); }
+  });
+
+  describe("usage.jsonl ends inside a row that another program is still writing", () => {
+    type Room = "enough" | "one byte" | "none" | "nothing is stored";
+    /** Moves the late rows once more, with so much room, and returns what usage.jsonl then holds. */
+    async function moveAgain(late: string, moved: string, started: string, room: Room): Promise<{ failed: string; text: string; again: (rest: string) => string[] }> {
+      const { moveRows } = await import("../../src/usage/ledger-outgoing");
+      const world = new World();
+      const old = join(world.home, "old.jsonl");
+      real.writeFileSync(old, late);
+      real.writeFileSync(world.ledger, moved + started);
+      const move = (): void => {
+        const fd = real.openSync(old, "r");
+        try { moveRows(fd, 0, late.length, world.ledger, 0, true); } finally { real.closeSync(fd); }
+      };
+      let failed = "";
+      hook.room = room === "none" ? 0 : null;
+      hook.before = operation => {
+        if (operation !== "writeSync") return false;
+        if (room === "nothing is stored") hook.cutAt = 0;
+        // The rows do not fit, and one line feed does.
+        if (room === "one byte") { hook.room = failed === "" ? 0 : null; failed = "first write"; }
+        return false;
+      };
+      try { move(); failed = ""; } catch (error) { failed = String(error); } finally { hook.before = null; hook.cutAt = null; hook.room = null; }
+      const text = real.readFileSync(world.ledger, "utf8");
+      return { failed, text, again: rest => {
+        real.appendFileSync(world.ledger, rest);
+        move();
+        const lines = world.seen();
+        world.remove();
+        return lines;
+      } };
+    }
+    const row = (id: string): string => JSON.stringify({ requestId: id, note: "a row" });
+    const [late, foreign] = [row("late"), row("foreign")];
+    const begin = '{"requestId":"';
+    const middle = foreign.slice(0, 25);
+
+    test("only a line feed is late, so nothing is written and nothing fails", async () => {
+      for (const started of [begin, middle, foreign]) {
+        const { failed, text, again } = await moveAgain("\n", "", "\n" + started, "enough");
+        expect([failed, text]).toEqual(["", "\n" + started]);
+        expect(again(foreign.slice(started.length) + "\n")).toEqual([foreign]);
+      }
+    });
+
+    test("all late rows arrived in an earlier try, so nothing is written", async () => {
+      for (const started of [begin, middle]) {
+        const { failed, text, again } = await moveAgain(late + "\n", "\n" + late + "\n", started, "enough");
+        expect([failed, text]).toEqual(["", "\n" + late + "\n" + started]);
+        expect(again(foreign.slice(started.length) + "\n")).toEqual([late, foreign]);
+      }
+    });
+
+    test.each(["none", "nothing is stored", "one byte"] as const)("no byte of it is removed, and it stays whole if nothing says that it is ours (room: %s)", async room => {
+      const { failed, text, again } = await moveAgain(late + "\n", "\n", middle, room);
+      expect(failed).not.toBe("");
+      expect(text).toBe("\n" + middle);
+      expect(again(foreign.slice(middle.length) + "\n")).toEqual([foreign, late]);
+    });
+
+    test.each(["none", "nothing is stored"] as const)("no byte is removed if it begins like the next late row (room: %s)", async room => {
+      const { failed, text, again } = await moveAgain(late + "\n", "\n", begin, room);
+      expect(failed).not.toBe("");
+      expect(text).toBe("\n" + begin);
+      expect(again(foreign.slice(begin.length) + "\n")).toEqual([foreign, late]);
+    });
+
+    test("with room for one byte, a beginning that both rows share gets a line feed: known limit", async () => {
+      const { text, again } = await moveAgain(late + "\n", "\n", begin, "one byte");
+      expect(text).toBe("\n" + begin + "\n");
+      // The other program's row is split here. If the beginning had been ours, its next row would have been lost instead.
+      expect(again(foreign.slice(begin.length) + "\n")).toEqual([begin, foreign.slice(begin.length), late]);
+    });
   });
 
   test("no order of partial, empty and failed writes costs a row or adds one", async () => {
