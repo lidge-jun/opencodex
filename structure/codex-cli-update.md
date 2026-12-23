@@ -5,8 +5,10 @@
 [Explicit Windows observation](runtime.md#explicit-codex-cli-installation-observation) neither
 discovers a Codex home nor reads or writes its state.
 
-The plan selects npm from the inspected launcher PATH. For exact versions and the manual fallback,
-the displayed command sets both `--registry` and `--@openai:registry` to the official npm registry.
+The plan finds npm on the inspected launcher PATH. [Windows](#windows-read-only-plan-predicate) first
+checks the selected prefix for its own `node.exe` and npm, even off PATH. Only a confirmed missing
+`node.exe` permits PATH fallback. For exact versions and the manual fallback, the displayed command
+sets both `--registry` and `--@openai:registry` to the official npm registry.
 Managed apply separately verifies its bound archives before installation.
 Before Bun loads project dotenv, `bin/ocx.mjs` captures HTTP_PROXY, HTTPS_PROXY, ALL_PROXY,
 NO_PROXY (any case) and NODE_EXTRA_CA_CERTS, preserving spelling, aliases and empty values.
