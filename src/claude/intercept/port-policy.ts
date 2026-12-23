@@ -16,23 +16,33 @@ export function isLinkedChildConfig(config: Pick<OcxConfig, "runtimeRole" | "cli
   return config.runtimeRole === "client" && config.client?.transport === "link";
 }
 
-export function claudeInterceptEnabled(config: Pick<OcxConfig, "claudeCode" | "runtimeRole" | "client">): boolean {
+type InterceptConfig = Pick<OcxConfig, "claudeCode" | "runtimeRole" | "client"> & { port?: number };
+
+export function claudeInterceptConfigured(config: InterceptConfig): boolean {
   if (config.runtimeRole === "client" && !isLinkedChildConfig(config)) return false;
   if (config.claudeCode?.enabled === false) return false;
   return config.claudeCode?.intercept?.enabled !== false;
 }
 
-export function claudeInterceptProxyPort(config: Pick<OcxConfig, "claudeCode">, publicPort: number): number {
+export function claudeInterceptEnabled(config: InterceptConfig, publicPort = config.port ?? 10100): boolean {
+  return claudeInterceptConfigured(config) && claudeInterceptProxyPort(config, publicPort) !== null;
+}
+
+/** An out-of-range default has no endpoint. Never redirect clients to a guessed port. */
+export function claudeInterceptProxyPort(config: Pick<OcxConfig, "claudeCode">, publicPort: number): number | null {
   const configured = config.claudeCode?.intercept?.port;
-  if (typeof configured === "number" && Number.isInteger(configured) && configured >= 1 && configured <= 65535) return configured;
-  // A kernel-assigned public port can be within 100 of the TCP limit.
-  // Keep the usual spacing without clamping either proxy onto the public listener.
-  const preferred = publicPort + CLAUDE_INTERCEPT_PORT_OFFSET;
-  return preferred <= 65535 ? preferred : publicPort - CLAUDE_INTERCEPT_PORT_OFFSET;
+  if (validPort(configured)) return configured;
+  const derived = publicPort + CLAUDE_INTERCEPT_PORT_OFFSET;
+  return validPort(derived) ? derived : null;
+}
+
+function validPort(port: number | undefined): port is number {
+  return typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535;
 }
 
 /** Desktop's egress proxy for picker mode: the port after the intercept proxy (before it at 65535). */
-export function claudePickerProxyPort(config: Pick<OcxConfig, "claudeCode">, publicPort: number): number {
+export function claudePickerProxyPort(config: Pick<OcxConfig, "claudeCode">, publicPort: number): number | null {
   const interceptPort = claudeInterceptProxyPort(config, publicPort);
+  if (interceptPort === null) return null;
   return interceptPort < 65535 ? interceptPort + 1 : interceptPort - 1;
 }

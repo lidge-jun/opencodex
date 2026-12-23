@@ -106,7 +106,7 @@ export interface StartLinkedChildClaudeInterceptOptions {
 export async function startLinkedChildClaudeIntercept(
   options: StartLinkedChildClaudeInterceptOptions,
 ): Promise<ClaudeInterceptHandle<unknown> | null> {
-  if (!isLinkedChildConfig(options.config) || !claudeInterceptEnabled(options.config)) return null;
+  if (!isLinkedChildConfig(options.config) || !claudeInterceptEnabled(options.config, options.publicPort)) return null;
   const explicitPort = typeof options.config.claudeCode?.intercept?.port === "number";
   if (options.requestedPort === 0 && !explicitPort) return null;
 
@@ -127,7 +127,7 @@ export async function startLinkedChildClaudeIntercept(
     startProxy: options.startProxy,
     fetchImpl: options.fetchImpl,
     routeRequest: async (req, peekModel) => {
-      if (!claudeInterceptEnabled(options.config)) return "relay-native";
+      if (!claudeInterceptEnabled(options.config, options.publicPort)) return "relay-native";
       const client = classifyInterceptClient(req.headers.get("user-agent"));
       const desired = firstPartyDesired(options.config, observed);
       const routeRemoteDesktopAsCli = shouldRouteRemoteDesktopAsCli(options.config, platform, hostEnv);

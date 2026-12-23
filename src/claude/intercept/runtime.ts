@@ -19,7 +19,7 @@ import { discardPickerCaKey } from "./picker-ca";
 import { preparePersistentPickerAuthority } from "./picker-ca-startup";
 import type { PickerCaStore } from "./picker-ca-store";
 import type { PickerRouteInput } from "./picker-models";
-import { CLAUDE_INTERCEPT_PORT_OFFSET, claudeInterceptEnabled, claudeInterceptProxyPort, claudePickerProxyPort } from "./port-policy";
+import { claudeInterceptConfigured, claudeInterceptProxyPort, claudePickerProxyPort } from "./port-policy";
 import { createPickerRuntime, pickerDesired, type CreatePickerRuntimeOptions, type PickerRuntime } from "./picker-runtime";
 import type { SecurityRunner } from "./picker-trust";
 import { ensureClaudeInterceptProxyToken, readClaudeInterceptProxyToken } from "./proxy-auth";
@@ -173,9 +173,13 @@ export async function startClaudeIntercept<T>(options: StartClaudeInterceptOptio
   // start, even when the intercept or the picker is off, so an upgrade with the picker disabled
   // does not keep the key of a CA that may still be trusted. Failure here must not block startup.
   try { discardPickerCaKey(options.configDir ?? getConfigDir()); } catch { /* retried on the next start */ }
-  if (!claudeInterceptEnabled(options.config)) return null;
+  if (!claudeInterceptConfigured(options.config)) return null;
   const explicitPort = typeof options.config.claudeCode?.intercept?.port === "number";
   if (options.requestedPort === 0 && !explicitPort) return null;
+  // Resolve both ports before preparing secrets or starting either listener.
+  const proxyPort = claudeInterceptProxyPort(options.config, options.publicPort);
+  const pickerPort = claudePickerProxyPort(options.config, options.publicPort);
+  if (proxyPort === null || pickerPort === null) return null;
   const configDir = options.configDir ?? getConfigDir();
   const ca = await ensureLocalInterceptCaForStartup(configDir);
   const startProxy = options.startProxy ?? startConnectProxy;
@@ -212,7 +216,7 @@ export async function startClaudeIntercept<T>(options: StartClaudeInterceptOptio
   });
   let proxy: ConnectProxyHandle;
   try {
-    proxy = await startProxy(claudeInterceptProxyPort(options.config, options.publicPort), {
+    proxy = await startProxy(proxyPort, {
       interceptPort: listener.port!,
       // A real apply may recreate a missing token while this listener remains live.
       // Read current validated authority per CONNECT; absent/invalid means deny, not mint.
@@ -220,7 +224,7 @@ export async function startClaudeIntercept<T>(options: StartClaudeInterceptOptio
     });
   } catch (error) {
     await listener.stop(true);
-    throw new ClaudeInterceptProxyBindError(error, claudeInterceptProxyPort(options.config, options.publicPort));
+    throw new ClaudeInterceptProxyBindError(error, proxyPort);
   }
   let remoteProxy = null as ConnectProxyHandle | null;
   let remoteProxyInflight = null as Promise<ConnectProxyHandle> | null;
@@ -330,7 +334,6 @@ export async function startClaudeIntercept<T>(options: StartClaudeInterceptOptio
       if (picker) {
         const runtime = picker;
         const interceptPort = listener.port!;
-        const pickerPort = claudePickerProxyPort(options.config, options.publicPort);
         const bindPickerProxy = async (): Promise<void> => {
           if (stopped || pickerProxyLive) return;
           try {

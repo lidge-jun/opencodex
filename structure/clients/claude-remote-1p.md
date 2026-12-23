@@ -26,9 +26,11 @@ On headless Linux hosts (`cliFirstParty: true`, `desktopMode: "gateway"`), SSH-s
 - `src/claude/remote-provision.ts` transmits only the public intercept CA certificate (`assertPublicCaPemOnly` refuses any private key material) to `~/.opencodex-remote/ca.pem` (`0600`) and updates remote `~/.claude/settings.json` (`0600`) via POSIX `sh` over SSH stdin (preferring `python3` with `node` fallback). Provisioning enforces a strict foreign-proxy guard and invalid-JSON guard, merges loopback `NO_PROXY` with a receipt for clean restoration, and supports read-only drift/port-forward inspection (`inspectRemoteHost`) and removal (`deprovisionRemoteHost`).
 - `src/server/management/claude-remote-routes.ts` exposes `GET /api/claude-remote`, `GET /api/claude-remote/status`, `POST /api/claude-remote`, and `DELETE /api/claude-remote/{host}` (mutations require local management authority on trusted loopback ingress). `src/cli/claude-remote.ts` exposes `ocx claude remote add|remove|list|status` through `src/cli/dispatch.ts`.
 - Coverage: `tests/claude-integration/claude-remote-tunnel.test.ts`.
+- Remote add defaults to the live CONNECT port or the configured or derived port. If none is available, the API reports `interceptPort: null` and rejects an omitted `remotePort` before provisioning or saving a host.
 
 ## Unified 1P doctor diagnostics
 
 - `src/cli/claude-first-party-doctor.ts` provides the observe-only "Claude Desktop / CLI 1P & SSH Remote" section wired into `src/cli/doctor-command.ts`.
+- When the [default CONNECT port](../runtime.md#claude-intercept-pair) exceeds 65535, doctor skips the local probe and suggests an explicit port. Other checks still run.
 - It probes local CONNECT proxy and TLS listener liveness (authenticated CONNECT + TLS handshake when a local proxy token exists), inspects `~/.claude/settings.json` ownership/token/port/loopback `NO_PROXY`, checks Desktop `configLibrary/_meta.json` mode consistency and read-only picker CA trust, and audits configured SSH remote hosts for tunnel liveness, remote port forward reachability, and CA/`settings.json` drift with actionable remediation hints.
 - Coverage: `tests/cli/cli-doctor-claude-first-party.test.ts`.

@@ -121,28 +121,22 @@ export interface DesktopFirstPartyTarget {
   env: ClaudeInterceptEnv;
 }
 
-function firstPartyTarget(
-  config: Pick<OcxConfig, "claudeCode" | "port">,
-  opencodexConfigDir: string,
-  authToken: string,
-): DesktopFirstPartyTarget {
-  const proxyPort = claudeInterceptProxyPort(config, config.port ?? 10100);
-  const caCertPath = claudeInterceptCaCertPath(opencodexConfigDir);
-  return { proxyPort, caCertPath, env: buildClaudeInterceptEnv(proxyPort, caCertPath, authToken) };
-}
-
 /** The settings env a first-party apply on this machine writes (CA and token are created on demand). */
 export function desktopFirstPartyTarget(
   config: Pick<OcxConfig, "claudeCode" | "port">,
   opencodexConfigDir = getConfigDir(),
 ): DesktopFirstPartyTarget {
-  return firstPartyTarget(config, opencodexConfigDir, ensureClaudeInterceptProxyToken(opencodexConfigDir));
+  const proxyPort = claudeInterceptProxyPort(config, config.port ?? 10100);
+  if (proxyPort === null) throw new RangeError("Set claudeCode.intercept.port to a valid TCP port.");
+  const caCertPath = claudeInterceptCaCertPath(opencodexConfigDir);
+  const authToken = ensureClaudeInterceptProxyToken(opencodexConfigDir);
+  return { proxyPort, caCertPath, env: buildClaudeInterceptEnv(proxyPort, caCertPath, authToken) };
 }
 
 export interface DesktopFirstPartyInspection {
-  /** False when the server will not run the intercept pair (client role, intercept disabled). */
+  /** False when the server cannot run the pair, including an unavailable default port. */
   interceptEnabled: boolean;
-  proxyPort: number;
+  proxyPort: number | null;
   caCertPath: string;
   settings: ClaudeInterceptSettingsState;
   /** settings.json carries exactly the env the current config would write. */
@@ -176,16 +170,19 @@ export function inspectDesktopFirstParty(
   options: DesktopFirstPartyOptions = {},
 ): DesktopFirstPartyInspection {
   const opencodexConfigDir = options.opencodexConfigDir ?? getConfigDir();
-  // Inspection is read-only: a missing token means no apply or runtime start produced one,
-  // so an owned env can never match the empty credential — it classifies stale, and a real
-  // apply is what refreshes it.
-  const target = firstPartyTarget(config, opencodexConfigDir, readClaudeInterceptProxyToken(opencodexConfigDir) ?? "");
-  const settings = inspectClaudeInterceptSettings(target.env, options.claudeConfigDir,
+  const proxyPort = claudeInterceptProxyPort(config, config.port ?? 10100);
+  const caCertPath = claudeInterceptCaCertPath(opencodexConfigDir);
+  const token = proxyPort === null ? null : readClaudeInterceptProxyToken(opencodexConfigDir);
+  // Without a target, still recognize an owned env as stale so it can be removed.
+  const expected = proxyPort === null || token === null
+    ? { HTTPS_PROXY: null, NODE_EXTRA_CA_CERTS: caCertPath }
+    : buildClaudeInterceptEnv(proxyPort, caCertPath, token);
+  const settings = inspectClaudeInterceptSettings(expected, options.claudeConfigDir,
     { maxBytes: options.settingsReadLimit });
   return {
     interceptEnabled: claudeInterceptEnabled(config),
-    proxyPort: target.proxyPort,
-    caCertPath: target.caCertPath,
+    proxyPort,
+    caCertPath,
     settings,
     applied: settings.kind === "applied",
     stale: settings.kind === "stale",

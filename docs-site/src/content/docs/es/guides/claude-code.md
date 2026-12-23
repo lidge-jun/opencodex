@@ -217,9 +217,12 @@ El escritorio en sí no está reconfigurado: permanece conectado a claude.ai, y 
 }
 ```
 
-El ejemplo usa el puerto público predeterminado `10100`. Si no configuras
-`claudeCode.intercept.port`, OpenCodex suma 100 al puerto público. Para los puertos
-públicos del `65436` al `65535`, resta 100 para no superar el límite de TCP.
+El ejemplo usa el puerto público `10100` y el puerto CONNECT predeterminado `10200`.
+OpenCodex suma 100 al puerto público. Si usas un puerto público entre `65436` y
+`65535`, configura `claudeCode.intercept.port` con un puerto TCP disponible en
+este equipo para usar el modo first-party. De lo contrario, la interceptación y el
+selector permanecen desactivados y `ocx doctor` omite la comprobación de conexión.
+El proxy principal sigue funcionando.
 
 `NO_PROXY` mantiene el tráfico de bucle, como un servidor local HTTP MCP en `127.0.0.1`, `localhost`, un nombre `*.localhost`, `::1` o `0.0.0.0`, fuera del proxy, que solo tuneliza HTTPS a hosts remotos. Un servidor en otra dirección `127.x` necesita que esa dirección se agregue a `NO_PROXY` usted mismo. Si ya ha establecido `NO_PROXY`, OpenCodex agrega solo las entradas de bucle invertido que faltan y registra su cambio en `opencodex-no-proxy.json` junto a `settings.json`. Desactivar first-party devuelve su valor original cuando OpenCodex podría registrarlo y no lo ha cambiado desde entonces; de lo contrario, se mantiene el valor actual, incluidas las entradas agregadas.
 

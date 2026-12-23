@@ -38,9 +38,10 @@ export interface ClaudeInterceptLifecycle<T> {
 export function buildInterceptDesiredClients(
   config: OcxConfig,
   observed?: ClaudeDesktopModeObservation | (() => ClaudeDesktopModeObservation),
+  publicPort?: number,
 ): () => ClaudeFirstPartyDesired {
   return () => {
-    if (!claudeInterceptEnabled(config)) return { desktop: false, cli: false };
+    if (!claudeInterceptEnabled(config, publicPort)) return { desktop: false, cli: false };
     if (isClaudeDesktopMode(config.claudeCode?.desktopMode)) return firstPartyDesired(config);
     const liveObserved = typeof observed === "function"
       ? observed()
@@ -134,13 +135,14 @@ export function createClaudeInterceptLifecycle<T>(): ClaudeInterceptLifecycle<T>
       // Legacy key cleanup is independent of listener eligibility, including on-demand retries.
       try { discardPickerCaKey(opts.configDir ?? getConfigDir()); } catch { /* best-effort; retried on the next attempt */ }
       if (opts.config.runtimeRole === "client" && opts.config.client?.transport !== "link") return { ok: false, reason: "client_role" };
-      if (!claudeInterceptEnabled(opts.config)) return { ok: false, reason: "disabled" };
+      if (!claudeInterceptEnabled(opts.config, opts.publicPort)) return { ok: false, reason: "disabled" };
       if (opts.requestedPort === 0 && typeof opts.config.claudeCode?.intercept?.port !== "number")
         return { ok: false, reason: "ephemeral_port" };
       try {
         const desiredClients = buildInterceptDesiredClients(
           opts.config,
           () => observeClaudeDesktopMode(opts.config, opts.configDir ? { opencodexConfigDir: opts.configDir } : {}),
+          opts.publicPort,
         );
         handle = await startClaudeIntercept<T>({
           ...opts,
