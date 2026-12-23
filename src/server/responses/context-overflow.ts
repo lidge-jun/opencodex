@@ -2,6 +2,7 @@ import { bridgeToResponsesSSE, buildResponseJSON, formatErrorResponse } from "..
 import { OLLAMA_LATE_ATTRIBUTION_LIMIT_MESSAGE } from "../../adapters/ollama-native";
 import { isThroughputLimitText } from "../../claude/outbound";
 import { isDefiniteContextOverflow } from "../../combos/failover";
+import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { classifyError, MODEL_NOT_IN_PLAN_STREAM_CODE } from "../../lib/errors";
 import type { TranslatorBudget } from "../../lib/translator-budget";
 import type { AdapterEvent, OcxUsage } from "../../types";
@@ -51,6 +52,18 @@ export function providerContextOverflowMessage(status: number, errorText: string
   if ((status !== 400 && status !== 422) || !errorText) return undefined;
   if (isThroughputLimitText(errorText) || !isDefiniteContextOverflow(status, errorText)) return undefined;
   return normalizeUpstreamErrorText(errorText, "").message || PROVIDER_INPUT_TOO_LARGE_MESSAGE;
+}
+
+/** Whether the provider refused the input for its size: HTTP 413 or a worded 400/422 overflow. The body stays readable. */
+export async function isInputSizeRefusal(response: Response, signal: AbortSignal): Promise<boolean> {
+  if (response.status === 413) return true;
+  if (response.status !== 400 && response.status !== 422) return false;
+  try {
+    const body = await readBoundedResponseBody(response.clone(), { signal });
+    return body.displaySafe && !body.truncated && providerContextOverflowMessage(response.status, body.text) !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 /**

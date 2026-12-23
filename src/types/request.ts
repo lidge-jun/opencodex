@@ -264,6 +264,11 @@ export interface OcxParsedRequest {
    * (see src/responses/compaction.ts).
    */
   _compactionRequest?: boolean;
+  /**
+   * This summary still carries images that `omitEarlierCompactionImages` would replace with notes, kept
+   * for the prompt cache. A size refusal replaces them and sends the summary once more.
+   */
+  _compactionImagesKept?: boolean;
   /** Proxy-authored summary prompt for raw Responses renderers; never read from the client. */
   _routedCompactionPrompt?: string;
   /** Request-owned encoding of readable routed v2 retention; never used for native ciphertext. */
