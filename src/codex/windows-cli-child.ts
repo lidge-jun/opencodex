@@ -147,7 +147,7 @@ export class WindowsCliChild {
     try {
       for (;;) {
         this.pipe.pump(this.consume);
-        if (this.pipe.error) { this.fail("pipe_read_failed"); if (this.policy.terminate) this.stop("pipe_read_failed"); }
+        if (this.pipe.error) { this.fail("pipe_read_failed_" + this.pipe.failure); if (this.policy.terminate) this.stop("pipe_read_failed"); }
         const observed = this.observe();
         if (observed.terminal && this.pipe.eof) {
           if (this.recoveryGuardian) {

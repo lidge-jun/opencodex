@@ -22,6 +22,8 @@ export class WindowsChildPipe {
   pending = false;
   eof = false;
   error = false;
+  /** Which call failed and with which status, as a code for the log. */
+  failure: string | null = null;
   private disposed = false;
   constructor(readonly native: WindowsChildNative) {}
   open(): void {
@@ -50,7 +52,7 @@ export class WindowsChildPipe {
           const status = this.status();
           if (status === STATUS_PENDING) return; // Retain buffers and operation.
           if (succeeded(status)) continue; // It ended between the two looks.
-          this.pending = false; this.finish(status); return;
+          this.pending = false; this.finish("getoverlappedresult", status); return;
         }
         this.pending = false;
         done = this.count.readUInt32LE();
@@ -60,7 +62,7 @@ export class WindowsChildPipe {
         const status = Number(this.native.n.NtReadFile!(this.handle, this.event, null, null, ptr(this.overlapped), ptr(this.buffer),
           this.buffer.length, ptr(this.overlapped, 16), null)) >>> 0;
         if (status === STATUS_PENDING) { this.pending = true; return; }
-        if (!succeeded(status)) { this.finish(status); return; }
+        if (!succeeded(status)) { this.finish("ntreadfile", status); return; }
         done = this.overlapped.readUInt32LE(8);
       }
       if (!done) { this.eof = true; return; }
@@ -68,7 +70,10 @@ export class WindowsChildPipe {
     }
   }
   private status(): number { return this.overlapped.readUInt32LE(0); }
-  private finish(status: number): void { this.eof = true; this.error = status !== STATUS_PIPE_BROKEN; }
+  private finish(call: string, status: number): void {
+    this.eof = true; this.error = status !== STATUS_PIPE_BROKEN;
+    if (this.error) this.failure = call + "_0x" + status.toString(16);
+  }
   /** Cancel is only a request. Keep the OVERLAPPED, event and bytes until settlement. */
   async dispose(): Promise<void> {
     if (this.disposed) return;

@@ -40,12 +40,12 @@ describe("the pipe that a Windows child writes to", () => {
   }, 20_000);
 
   test.skipIf(!windows)("a failed read is an error, and the end of the child is none", async () => {
-    for (const [status, error] of [[0xc0000185, true], [0xc00000b0, true], [0xc000014b, false]] as const) {
+    for (const [status, failure] of [[0xc0000185, "ntreadfile_0xc0000185"], [0xc00000b0, "ntreadfile_0xc00000b0"], [0xc000014b, null]] as const) {
       const native = new WindowsChildNative(), pipe = new WindowsChildPipe(native);
       pipe.open();
       native.n.NtReadFile = () => status | 0;
       pipe.pump(() => { throw new Error("no data"); });
-      expect(pipe).toMatchObject({ pending: false, eof: true, error });
+      expect(pipe).toMatchObject({ pending: false, eof: true, error: failure !== null, failure });
       await pipe.dispose();
       expect(native.dispose()).toBe(true);
     }
@@ -65,10 +65,10 @@ describe("the pipe that a Windows child writes to", () => {
     const pipe = fakeWindows(3, 0xc000014b);
     for (let i = 0; i < 4; i++) { pipe.pump(() => {}); expect(pipe).toMatchObject({ pending: true, eof: false, error: false }); }
     pipe.pump(() => {});
-    expect(pipe).toMatchObject({ pending: false, eof: true, error: false });
+    expect(pipe).toMatchObject({ pending: false, eof: true, error: false, failure: null });
     const failed = fakeWindows(0, 0xc0000120);
     failed.pump(() => {}); failed.pump(() => {});
-    expect(failed).toMatchObject({ pending: false, eof: true, error: true });
+    expect(failed).toMatchObject({ pending: false, eof: true, error: true, failure: "getoverlappedresult_0xc0000120" });
   });
 
   test("a read that ends between the two looks is read, not failed", () => {

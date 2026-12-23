@@ -295,7 +295,9 @@ describe.skipIf(!windows)("Windows x64 actual owned native child", () => {
     const child = launch(["gate", gate], "pack", native);
     child.pipe.pump(() => {}); expect(child.pipe.error).toBe(true); expect(child.observe().terminal).toBe(false);
     native.n.NtReadFile = readFile; writeFileSync(gate, "release");
-    expect((await finish(child))!.failed).toBe(true);
+    const read = (await finish(child))!;
+    // The update log prints only codes of this form.
+    expect(read.failed).toBe(true); expect(read.reason).toBe("pipe_read_failed_ntreadfile_0xc0000001"); expect(read.reason).toMatch(/^[a-z0-9_]{1,64}$/);
 
     const io = new WindowsChildNative(), pipe = new WindowsChildPipe(io); pipe.open();
     pipe.pump(() => {}); expect(pipe.pending).toBe(true);
