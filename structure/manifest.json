@@ -312,6 +312,13 @@
       "documents": ["src/providers/reasoning-metadata.ts", "src/providers/reasoning-effort-diagnostic.ts", "src/server/"]
     },
     {
+      "path": "transports/reply-labels.md",
+      "tier": 3,
+      "title": "Routed Reply Labels",
+      "scope": "Opt-in Codex reply labels, final-attempt evidence, localized dashboard settings and history replay.",
+      "documents": ["src/combos/reply-label.ts", "src/server/management/reply-label-routes.ts", "src/server/responses/reply-labels.ts", "gui/src/reply-label-settings.ts"]
+    },
+    {
       "path": "transports/policy-fallback.md",
       "tier": 3,
       "title": "Policy Candidate Fallback",

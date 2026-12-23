@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { updateReplyLabels } from "./reply-label-settings";
 import { useKeyedClientResource } from "./client-resource";
 import { retryableLazy } from "./lib/retryable-lazy";
 import Home from "./pages/Home";
@@ -238,6 +239,24 @@ export default function App() {
   const machineBase = apiBaseForPlane("machine", targets);
   const sharedBase = apiBaseForPlane("shared", targets);
   const sharedTarget = apiTargetIdentity(targets);
+  // Only a successful, explicit selection may change the hub preference.
+  // Initial English, async catalog loading and stale tabs must not write it.
+  const labelChoice = useRef<{ base: string; locale: Locale } | null>(null);
+  useEffect(() => {
+    if (labelChoice.current?.base !== sharedBase) labelChoice.current = null;
+    if (labelChoice.current?.locale === locale) {
+      labelChoice.current = null;
+      void updateReplyLabels(sharedBase, { locale });
+    }
+  }, [sharedBase, locale]);
+  const selectLanguage = (next: Locale) => {
+    labelChoice.current = null;
+    if (targetsSettled && !targetError && (!targets.connected || sharedSessionReady)) {
+      if (next === locale) void updateReplyLabels(sharedBase, { locale });
+      else labelChoice.current = { base: sharedBase, locale: next };
+    }
+    setLocale(next);
+  };
 
   const remoteWorkspaceAvailable = useRemoteWorkspaceAvailability(sharedBase, sharedTarget.key, sharedSessionReady, page);
   // The sidebar row that owns this page, and the members its switcher may offer.
@@ -538,7 +557,7 @@ export default function App() {
           <Select
             value={locale}
             options={LOCALES.map(l => ({ value: l.code, label: localeDisplayName(l.code) }))}
-            onChange={v => setLocale(v as Locale)}
+            onChange={v => selectLanguage(v as Locale)}
             label={t("lang.label")}
             placement="right"
             portal={false}

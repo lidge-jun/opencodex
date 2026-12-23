@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReplyLabelSetting } from "../components/route-board/ReplyLabelSetting";
 import { WorkspaceSuggestions } from "../components/route-board/WorkspaceSuggestions";
 import ComboWorkspace from "../components/ComboWorkspace";
 import { comboVisionSidecarTargets } from "../combo-capabilities";
@@ -481,6 +482,7 @@ export default function Combos({
         <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {state.refreshing ? t("common.loading") : ""}
         </span>
+        {active && <ReplyLabelSetting key={apiBase} apiBase={apiBase} />}
         <ComboWorkspace
           apiBase={apiBase}
           routingRevision={data?.routingRevision}

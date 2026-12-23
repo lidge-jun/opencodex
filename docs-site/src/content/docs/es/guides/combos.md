@@ -12,6 +12,18 @@ Esto es útil cuando usted quiere:
 
 Los combos se evalúan antes del enrutamiento normal de proveedores. Consulta primero [Enrutamiento de modelos](/es/guides/model-routing/) si aún no conoces los selectores `provider/model`.
 
+## Ver qué modelo respondió
+
+En **Modelos → Combos**, activa **Mostrar el modelo que respondió**. Está desactivado de forma predeterminada.
+En combos y rutas dinámicas, la etiqueta muestra el modelo del último intento correcto.
+El esfuerzo de enrutamiento indica lo solicitado. El valor enviado figura sin confirmar y se indica si falta información.
+
+Al activar la opción o cambiar el idioma del panel se elige el idioma de las nuevas etiquetas del hub.
+Las copias y el historial conservan las etiquetas. Al reenviar el historial por una vía compatible se puede
+eliminar un final idéntico escrito a mano. Solo se etiquetan respuestas completas de Codex mediante Responses HTTP
+local, con o sin transmisión. Se omiten WebSocket, modelos fijos, herramientas, salidas estructuradas,
+cancelaciones y resultados de procedencia incierta.
+
 ## Fallback al agotarse la cuota
 
 En **Modelos → Combos**, elija **OpenAI primero** o **Claude primero** para ordenar una suscripción

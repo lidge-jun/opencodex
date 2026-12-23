@@ -1,3 +1,4 @@
+import { replyLabelLocales } from "../../combos/reply-label";
 import { poolAccountEgressConfigError } from "../../lib/provider-egress";
 import { dashboardTrustedProxySchema } from "../dashboard-trusted-proxy";
 import { MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "../../codex/quota-types";
@@ -491,6 +492,10 @@ export const configSchema = z.object({
   }).optional().catch(undefined),
   // Model ids excluded from the Grok Build managed block (dashboard switches).
   grokExcludedModels: z.array(z.string()).optional(),
+  routedReplyLabels: z.strictObject({
+    enabled: z.boolean(),
+    locale: z.enum(replyLabelLocales),
+  }).optional().catch(undefined),
   // Providers the dashboard's suggested combos leave out (Combos page).
   comboSuggestionExcludedProviders: z.array(z.string().trim().min(1).max(256)).max(256)
     .transform((names) => [...new Set(names)]).optional().catch(undefined),

@@ -202,7 +202,7 @@ import {
   conversationCarriesUploadedFiles,
 } from "./account-change-state";
 
-import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display";
+import { cleanClientHistory } from "./reply-label-history";
 import { eagerCodexToolCatalogSurface, warnEagerCodexToolCatalog } from "./codex-tool-catalog";
 import { codexTurnStartsNewHistory } from "../../adapters/anthropic/per-message-effort";
 
@@ -240,7 +240,7 @@ export async function prepareResponsesRequest(
       || options.visionDescribeTerminal || options.shadowCallIntercepted ? undefined
       : body && typeof body === "object" ? (body as { model?: unknown }).model : undefined);
   options.clientModelLabel ??= clientFacingModelLabel(originalSelector);
-  redactHostedImageDisplayPaths(body);
+  cleanClientHistory(body, req.headers, config, options.admission, inboundWire === "responses" && !concreteSelection);
   observeCacheDiagnosticInbound(
     logCtx,
     body,

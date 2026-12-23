@@ -19,6 +19,17 @@ Kombolar normal sağlayıcı yönlendirmesinin önünde yer alır. `sağlayıcı
 seçicileri sizin için yeniyse önce [Model
 Yönlendirme](/tr/guides/model-routing/) sayfasını okuyun.
 
+## Yanıt veren modeli görme
+
+**Modeller → Kombolar** bölümünde **Yanıtı veren modeli göster** seçeneğini açın. Varsayılan olarak kapalıdır.
+Kombolarda ve dinamik yönlendirmede etiket son başarılı denemenin modelini gösterir.
+Yönlendirme düzeyi istenen değerdir. Gönderilen değer doğrulanmamış olarak gösterilir. Eksik bilgi ayrıca belirtilir.
+
+Açarken kullanılan dil ve daha sonra panelde seçilen dil bu merkezdeki yeni etiketlere uygulanır.
+Kopyalarda ve geçmişte etiketler korunur. Desteklenen geçmiş aktarımında elle yazılmış aynı son ek de kaldırılabilir.
+Yalnızca yerel Responses HTTP üzerinden tamamlanan normal ve akışlı Codex yanıtları etiketlenir.
+WebSocket, sabit model, araç çağrıları, yapılandırılmış çıktı, iptal veya belirsiz sonuçlarda etiket eklenmez.
+
 ## 60 saniyelik hızlı başlangıç
 
 Bu örnek, birinci olarak Anthropic ve ikinci olarak OpenAI ile `combo/main`
