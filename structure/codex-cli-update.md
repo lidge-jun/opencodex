@@ -167,10 +167,10 @@ The output pipe uses an unpredictable name, a protected current-token-user DACL,
 rejection, and a real overlapped read buffer/event. Cancellation retains that memory until native
 completion settles; neither `PeekNamedPipe` nor a Worker script URL is used. Whether a read is pending, over or failed is
 decided by the status that Windows returns or writes into that memory, never by `GetLastError`: that is a second call, and Bun
-can make a Windows call of its own in between. The log names a failed read with the call and its status. The memory comes from `src/lib/fixed-buffer.ts`, so Bun does not move it while
-a read is pending. Captured bytes are
-decoded together as UTF-8. Installer output is discarded; pack captures 1 MiB and continues draining
-excess without termination. Neither policy adds an overall deadline or running-abort kill. Version
+can make a Windows call of its own in between. The log names a failed read with the call and its status, unless the child
+already had another reason to fail, such as its deadline. The log keeps the first one. The memory comes from
+`src/lib/fixed-buffer.ts`, so Bun does not move it while a read is pending. Captured bytes are decoded together
+as UTF-8. Installer output is discarded; pack captures 1 MiB and continues draining excess without termination. Neither policy adds an overall deadline or running-abort kill. Version
 alone has the existing 16 KiB, 8 second deadline and 1 second reap policy and may terminate its Job.
 A termination acknowledgment, timeout, I/O error, failed wait/query or PID absence is not terminal.
 The original primary handle must signal and a successful Job accounting query must report zero
