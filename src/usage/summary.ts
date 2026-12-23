@@ -11,6 +11,7 @@ import {
   type CacheTelemetryProvenance,
   type PersistedUsageEntry,
   type UsageStatus,
+  usageAttemptCount,
 } from "./log";
 import {
   addEstimatedCost,
@@ -399,6 +400,8 @@ export interface UsageAttribution {
   durationMs?: number;
   /** Attempt provenance when the row has one, else the entry's; never assumed observed. */
   cacheProvenance?: CacheTelemetryProvenance;
+  /** How many attempts this stands for, if more than one. */
+  attempts?: number;
 }
 
 
@@ -431,8 +434,19 @@ function usageModelKey(providerKey: string, model: string): string {
   return `${providerKey}\0${model}`;
 }
 
+/** Attempts known to have happened, but not what they used. */
+function missingAttributions(entry: PersistedUsageEntry): UsageAttribution[] {
+  return (entry.droppedAttempts ?? []).flatMap(group => group.missing ? [{
+    requestId: entry.requestId, provider: group.provider, ...usageModelIdentity(group.provider, group.model),
+    usageStatus: "unreported" as const, attempts: group.missing,
+  }] : []);
+}
+
 export function usageAttributions(entry: PersistedUsageEntry): UsageAttribution[] {
   if (!entry.attempts?.length) {
+    // Only a filtered row names nothing but missing attempts, and it has no tokens of its own.
+    const missing = entry.usage || entry.totalTokens !== undefined ? [] : missingAttributions(entry);
+    if (missing.length > 0) return missing;
     return [{
       requestId: entry.requestId,
       provider: entry.provider,
@@ -451,7 +465,7 @@ export function usageAttributions(entry: PersistedUsageEntry): UsageAttribution[
     // attempt-level provenance existed. A child carrying no cache fields still resolves to
     // unknown in cacheObservationFromUsage, so it cannot inherit a sibling's observation.
     const cacheProvenance = attempt.cacheProvenance ?? entry.cacheProvenance;
-    return {
+    const attribution: UsageAttribution = {
       requestId: entry.requestId,
       provider: attempt.provider,
       ...usageModelIdentity(attempt.provider, attempt.model),
@@ -460,10 +474,12 @@ export function usageAttributions(entry: PersistedUsageEntry): UsageAttribution[
       usageStatus: attempt.usageStatus,
       ...(attempt.usage ? { usage: attempt.usage } : {}),
       ...(attempt.totalTokens !== undefined ? { totalTokens: attempt.totalTokens } : {}),
-      durationMs: attempt.durationMs,
+      durationMs: attempt.durationMs + (attempt.merged?.durationMs ?? 0),
       ...(cacheProvenance ? { cacheProvenance } : {}),
+      ...(attempt.merged ? { attempts: 1 + attempt.merged.attempts } : {}),
     };
-  });
+    return attribution;
+  }).concat(missingAttributions(entry));
 }
 
 function projectedComboUsage(
@@ -607,12 +623,12 @@ function finalizeCoverage(totals: UsageSummaryTotals): void {
 function addThroughputTotals(totals: UsageSummaryTotals, entry: PersistedUsageEntry): void {
   const samples = entry.attempts?.length
     ? entry.attempts
-    : [{ usage: entry.usage, durationMs: entry.durationMs }];
+    : [{ usage: entry.usage, durationMs: entry.durationMs, merged: undefined }];
   for (const sample of samples) {
     if (!sample.usage || tokensPerSecond(sample.usage.outputTokens, sample.durationMs) === null) continue;
     totals.throughputOutputTokens = (totals.throughputOutputTokens ?? 0) + sample.usage.outputTokens;
-    totals.throughputDurationMs = (totals.throughputDurationMs ?? 0) + sample.durationMs;
-    totals.throughputSamples = (totals.throughputSamples ?? 0) + 1;
+    totals.throughputDurationMs = (totals.throughputDurationMs ?? 0) + sample.durationMs + (sample.merged?.durationMs ?? 0);
+    totals.throughputSamples = (totals.throughputSamples ?? 0) + 1 + (sample.merged?.attempts ?? 0);
   }
 }
 
@@ -1020,19 +1036,25 @@ function projectedEntryForFilter(
     const identity = usageModelIdentity(attempt.provider, attempt.model);
     return filterMatchesAttribution(filter, attempt.provider, identity.model);
   });
-  if (attempts.length === 0) return null;
+  const droppedAttempts = entry.droppedAttempts?.filter(group => filterMatchesAttribution(filter, group.provider, usageModelIdentity(group.provider, group.model).model));
+  const missing = droppedAttempts?.find(group => group.missing);
+  if (attempts.length === 0 && !missing) return null;
   const projectedStatus = attempts.length !== entry.attempts.length;
-  const { usage: _parentUsage, totalTokens: _parentTotalTokens, spend: parentSpend, ...withoutParentUsage } = entry;
+  const { usage: _parentUsage, droppedAttempts: _parentDropped, totalTokens: _parentTotalTokens, spend: parentSpend, ...withoutParentUsage } = entry;
   return {
     entry: {
       ...withoutParentUsage,
       // The spend record counts the whole logical request. A projection that dropped a combo
       // child no longer describes it, so the record is dropped with the child rather than
       // reporting a full-request send count against a partial row.
-      ...(parentSpend && attempts.length === entry.attempts.length ? { spend: parentSpend } : {}),
-      attempts,
+      ...(parentSpend && attempts.length === entry.attempts.length && droppedAttempts?.length === entry.droppedAttempts?.length ? { spend: parentSpend } : {}),
+      // Without an attempt of its own, the row itself has to name the target.
+      ...(attempts.length > 0 ? { attempts } : { attempts: undefined, provider: missing!.provider, model: missing!.model, resolvedModel: undefined }),
+      ...(droppedAttempts?.length ? { droppedAttempts } : {}),
       ...(projectedStatus ? { usageStatus: statusFromRequestFacts(attempts.reduce((facts, attempt) => facts | attemptStatusFact(attempt), 0)) } : {}),
       ...projectedComboUsage(attempts),
+      // The sum above lacks their tokens, so the request must not count as measured.
+      ...(missing ? { usageStatus: "unreported" as const } : {}),
     },
     comboOverlap: entry.attempts.length > 1,
   };
@@ -1378,7 +1400,8 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     estimate: AttemptCostEstimate | CostEstimate | null,
   ): void {
     if (attribution.hasUnresolvedRequestedModel) breakdown.hasUnresolvedRequestedModel = true;
-    breakdown.attemptCount += 1;
+    const attempts = attribution.attempts ?? 1;
+    breakdown.attemptCount += attempts;
     const displayTotal = usageDisplayTotalTokens(attribution.usage, attribution.totalTokens);
     // Coverage uses the attribution unit and trusts the request log's status: a measured
     // status with a defined display total counts even when that total is an explicit zero.
@@ -1391,7 +1414,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       if (tokensPerSecond(attribution.usage.outputTokens, attribution.durationMs ?? 0) !== null) {
         breakdown.throughputOutputTokens += attribution.usage.outputTokens;
         breakdown.throughputDurationMs += attribution.durationMs!;
-        breakdown.throughputSamples += 1;
+        breakdown.throughputSamples += attempts;
       }
       const { read, creation, provenance } = cacheObservationFromUsage(
         attribution.usage,
@@ -1409,12 +1432,12 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     }
     breakdown.summaryTotalTokens += displayTotal ?? 0;
     if (measured) {
-      breakdown.summaryMeasuredAttempts += 1;
+      breakdown.summaryMeasuredAttempts += attempts;
       breakdown.summaryMeasuredTotalTokens += displayTotal!;
     }
     breakdown.dayTotalTokens += displayTotal ?? 0;
     if (measured) {
-      breakdown.dayMeasuredAttempts += 1;
+      breakdown.dayMeasuredAttempts += attempts;
       breakdown.dayMeasuredTotalTokens += displayTotal!;
     }
     if (estimate) breakdown.estimatedCostUsd = (breakdown.estimatedCostUsd ?? 0) + estimate.cost.total;
@@ -1518,16 +1541,17 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       partition.accounts.set(label, account);
       this.estimatedRetainedBytes += ESTIMATED_BREAKDOWN_BYTES + label.length * 2;
     }
-    account.attemptCount += 1;
+    const attempts = attribution.attempts ?? 1;
+    account.attemptCount += attempts;
     const displayTotal = usageDisplayTotalTokens(attribution.usage, attribution.totalTokens);
     if (displayTotal !== undefined) account.totalTokens += displayTotal;
     if (!isMeasuredStatus(attribution.usageStatus) || displayTotal === undefined) {
-      account.unmeteredAttempts += 1;
+      account.unmeteredAttempts += attempts;
       return label;
     }
-    account.measuredAttempts += 1;
-    if (attribution.usageStatus === "reported") account.reportedAttempts += 1;
-    else if (attribution.usageStatus === "estimated") account.estimatedAttempts += 1;
+    account.measuredAttempts += attempts;
+    if (attribution.usageStatus === "reported") account.reportedAttempts += attempts;
+    else if (attribution.usageStatus === "estimated") account.estimatedAttempts += attempts;
     if (attribution.usage) {
       account.inputTokens += attribution.usage.inputTokens;
       account.outputTokens += attribution.usage.outputTokens;
@@ -1542,7 +1566,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       account.pricedAttempts += 1;
       account.estimatedCostUsd = (account.estimatedCostUsd ?? 0) + estimate.cost.total;
     } else {
-      account.unpricedAttempts += 1;
+      account.unpricedAttempts += attempts;
     }
     return label;
   }
@@ -1573,7 +1597,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     const displayTotal = usageDisplayTotalTokens(entry.usage, entry.totalTokens);
     bumpStatus(partition.totals, entry.usageStatus);
     if (isMeasuredStatus(entry.usageStatus) && displayTotal === undefined) partition.totals.measuredRequests -= 1;
-    partition.totals.attemptCount += entry.attempts?.length ?? 1;
+    partition.totals.attemptCount += usageAttemptCount(entry) ?? 1;
     addTokens(partition.totals, entry, displayTotal);
     addSpendTotals(partition.totals, entry);
     addCacheProvenanceTotals(partition.totals, entry);
@@ -1610,11 +1634,12 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       // Request facts OR repeated rows and rewrite them for combo overlap, so they need an
       // explicit validated-measurement bit rather than deriving it from the raw status.
       const measured = isMeasuredStatus(attribution.usageStatus) && displayTotal !== undefined;
-      const facts = (entry.attempts?.length
-        ? attemptStatusFact(entry.attempts[index]!)
+      const attempt = entry.attempts?.[index];
+      const facts = (attempt
+        ? attemptStatusFact(attempt)
         : requestStatusFact(attribution.usageStatus))
         | (measured ? REQUEST_MEASURED : 0)
-        | (estimate ? REQUEST_PRICED : spentNothing(entry.attempts?.[index]) ? 0 : REQUEST_UNPRICED);
+        | (estimate ? REQUEST_PRICED : spentNothing(attempt) ? 0 : REQUEST_UNPRICED);
       const modelKey = this.addModelAttribution(partition, attribution, estimate, ordinal);
       modelFacts.set(modelKey, (modelFacts.get(modelKey) ?? 0) | facts);
       if (this.mode === "row-unique") {

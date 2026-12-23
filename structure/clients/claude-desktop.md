@@ -41,17 +41,15 @@ signature-only thinking block. Reasoning and transport progress remain live; ans
 tool dispatch incur turn-completion latency. Responses and Chat retain their original ordering,
 and routed compaction is excluded.
 
-Retained events own deep snapshots, including nested usage, so producer/consumer mutations
-cannot alter their measured payload. They share the request translator budget and drain on demand without a synchronous
-burst into the adapter queue. They are released on terminal, cancellation, overflow, or adapter
-EOF. Overflow emits one typed `translation_buffer_limit` error and aborts only active Devin
-producers, preserving error classification through hosted search. Cancellation drops held
-semantic output; this consumer preserves error terminals and maps cancelled success/incomplete
-terminals to a 499 with their original usage, so partial output cannot commit completed replay
-state. Hosted search retains its existing independent cancellation mapping.
-Adapter error and incomplete terminals retain partial output and their original usage.
-Ordering occurs before hosted-search interception, independently for each physical iteration,
-so one iteration's signature cannot be attached to another iteration's answer.
+Retained events own deep snapshots, including nested usage, so producer/consumer mutations cannot alter their measured
+payload. They share the request translator budget and drain on demand without a synchronous burst into the adapter
+queue. They are released on terminal, cancellation, overflow, or adapter EOF. Overflow emits one typed
+`translation_buffer_limit` error and aborts only active Devin producers, preserving error classification through
+hosted search. Cancellation drops held semantic output; this consumer preserves error terminals and maps cancelled
+success/incomplete terminals to a 499 with their original usage, so partial output cannot commit completed replay
+state. Hosted search retains its existing independent cancellation mapping. Adapter error and incomplete terminals
+retain partial output and their original usage. Ordering occurs before hosted-search interception, independently for
+each physical iteration, so one iteration's signature cannot be attached to another iteration's answer.
 
 ## Desktop modes: gateway and first-party
 
@@ -377,7 +375,8 @@ and sent with `Cache-Control: no-store`. `src/client/hub-client.ts` downloads it
 data credential; `src/cli/claude-desktop.ts` selects connected apply, and `src/claude/desktop-3p.ts`
 writes the resulting local Desktop configuration. No admin token, hub-profile upload or local
 alias regeneration is part of this flow. A [retryable snapshot error](claude-desktop-model-visibility.md#where-it-applies),
-unsupported hub, invalid snapshot or unavailable model leaves the applied profile in place.
+unsupported hub, invalid snapshot or unavailable model leaves the applied profile in place. Like the
+Anthropic model list, the snapshot is empty while the [Messages surface](../data-planes/protocol-paths.md#settings) is closed.
 
 Managed profile assignments persist `claude-opus-4-8-YYYYMMDD` slots across 2026-2035, not 2026
 alone. The original 2026-only design held 365 slots and failed with "all 365 encoded date slots are
