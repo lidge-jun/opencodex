@@ -801,6 +801,15 @@ function orphanToolResultText(msg: OcxToolResultMessage): string {
   return `[tool_result without adjacent tool_use: ${label}]\n${content}`;
 }
 
+function conversationalContent(content: string | OcxContentPart[]): string | unknown[] {
+  // Anthropic rejects empty string text content blocks.
+  if (typeof content === "string") return content || "(empty)";
+  const parts = content
+    .map(toAnthropicContentPart)
+    .filter(p => !((p as { type?: string }).type === "text" && !(p as { text?: string }).text));
+  return parts.length > 0 ? parts : "(empty)";
+}
+
 function orphanToolResultContent(msg: OcxToolResultMessage): string | unknown[] {
   if (typeof msg.content === "string" || !msg.content.some(p => p.type === "image" || p.type === "audio")) {
     return orphanToolResultText(msg);
@@ -895,20 +904,9 @@ export function messagesToAnthropicFormat(
     const msg = parsed.context.messages[i];
     switch (msg.role) {
       case "user":
-      case "developer": {
-        let content: string | unknown[];
-        if (typeof msg.content === "string") {
-          // Anthropic rejects empty string text content blocks.
-          content = msg.content || "(empty)";
-        } else {
-          const parts = (msg.content as OcxContentPart[])
-            .map(toAnthropicContentPart)
-            .filter(p => !((p as { type?: string }).type === "text" && !(p as { text?: string }).text));
-          content = parts.length > 0 ? parts : "(empty)";
-        }
-        messages.push({ role: "user", content });
+      case "developer":
+        messages.push({ role: "user", content: conversationalContent(msg.content) });
         break;
-      }
       case "assistant": {
         const aMsg = msg as OcxAssistantMessage;
         const preface: unknown[] = [];
@@ -977,9 +975,26 @@ export function messagesToAnthropicFormat(
           const resultBlocks: Record<string, unknown>[] = [];
           const orphanBlocks: unknown[] = [];
           const seen = new Set<string>();
-          let j = i + 1;
-          while (j < parsed.context.messages.length && parsed.context.messages[j].role === "toolResult") {
-            const tr = parsed.context.messages[j] as OcxToolResultMessage;
+          // Codex records developer messages of a running turn (a PostToolUse hook note, a context
+          // notice) between a call and that call's own result. Hold them and release them in order
+          // after the last awaited result, as the openai-chat and ollama-native adapters do. A user
+          // or assistant message still ends the search, so a result behind it stays an orphan.
+          const awaited = new Set(toolUseIds);
+          let end = i + 1;
+          for (let k = end; k < parsed.context.messages.length; k++) {
+            const next = parsed.context.messages[k];
+            if (next.role === "developer") continue;
+            if (next.role !== "toolResult") break;
+            const id = callIds.lookup(next.toolCallId);
+            if ((id !== undefined && awaited.delete(id)) || k === end) end = k + 1;
+          }
+          const deferred: unknown[] = [];
+          for (let j = i + 1; j < end; j++) {
+            const tr = parsed.context.messages[j];
+            if (tr.role !== "toolResult") {
+              if (tr.role === "developer") deferred.push({ role: "user", content: conversationalContent(tr.content) });
+              continue;
+            }
             // Match on the WIRE id. requiredIds holds normalized ids, so comparing the raw result id
             // made every rewritten pair lose its result to orphan text and gain a synthetic
             // missing-result block. lookup() never mints an id: a result with no call stays orphan.
@@ -991,7 +1006,6 @@ export function messagesToAnthropicFormat(
               const orphan = orphanToolResultContent(tr);
               orphanBlocks.push(...(typeof orphan === "string" ? [{ type: "text", text: orphan }] : orphan));
             }
-            j++;
           }
           for (const id of toolUseIds) {
             if (!seen.has(id)) {
@@ -1003,8 +1017,8 @@ export function messagesToAnthropicFormat(
               });
             }
           }
-          messages.push({ role: "user", content: [...resultBlocks, ...orphanBlocks] });
-          i = j - 1;
+          messages.push({ role: "user", content: [...resultBlocks, ...orphanBlocks] }, ...deferred);
+          i = end - 1;
         }
         break;
       }
