@@ -441,18 +441,18 @@ export function createResponsesSendBudget(
     /**
      * A new native continuation cannot consume an initial or recovery booking. Its
      * reservation is priced on the exact successor frame about to leave — the
-     * production dispatch path always supplies it. The merged outgoing body's
-     * max_output_tokens replaces the output reservation when present, including null.
-     * When the wire omits it, retain the caller's local output reservation: the
-     * canonical backend strips unsupported output caps. Input is always remeasured.
+     * production dispatch path always supplies it. For other destinations, the merged outgoing
+     * body's max_output_tokens replaces the output reservation when present,
+     * including null. Canonical forwarding strips this field and uses the model ceiling.
+     * Input is always remeasured.
      */
     continuationSendReporter: (frame: { body: Record<string, unknown>; text: string }) =>
       physicalSendReporter(undefined, true, {
         inputTokens: Math.max(1, estimateTokens(frame.text, logCtx.model)),
-        outputCeilingTokens: typeof frame.body.max_output_tokens === "number"
+        outputCeilingTokens: logCtx.spendNativeOutputCeilingTokens ?? (typeof frame.body.max_output_tokens === "number"
           && Number.isFinite(frame.body.max_output_tokens) && frame.body.max_output_tokens > 0
           ? Math.trunc(frame.body.max_output_tokens)
-          : Object.hasOwn(frame.body, "max_output_tokens") ? 0 : logCtx.spendOutputCeilingTokens ?? 0,
+          : Object.hasOwn(frame.body, "max_output_tokens") ? 0 : logCtx.spendOutputCeilingTokens ?? 0),
       }),
     remainingTransientSendBudget,
     /** Only this child's prepaid send, not every pending external booking, is spendable here. */

@@ -1,6 +1,8 @@
 import { effectiveOutputBudget } from "../../adapters/output-budget";
 import { normalizeThinkingOptions } from "../../clients/reasoning-controls";
-import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/catalog";
+import { nativeEffortClamp, nativeOpenAiMaxOutputTokens, shouldApplyNativeEffortClamp } from "../../codex/catalog";
+import { estimateTokens } from "../../lib/token-estimate";
+import { estimateInputTokens } from "./input-admission";
 import { sanitizeLogMetadataString } from "../../lib/redact";
 import { stripBracketedModelSuffix } from "../../lib/model-suffix";
 import { isNewReasoningLevel } from "../../reasoning-effort";
@@ -248,7 +250,19 @@ export async function applyFinalRouteRequestNormalization(args: {
   const outputBudget = effectiveOutputBudget(route.provider,
     route.provider.adapter === "azure" || route.provider.adapter === "azure-openai"
       ? rawBudget : parsed.options.maxOutputTokens, inboundWire === "anthropic");
-  if (typeof outputBudget === "number" && outputBudget > 0) {
+  const nativeOutputCeiling = isCanonicalOpenAiForwardProvider(route.provider)
+    ? nativeOpenAiMaxOutputTokens(route.modelId) : undefined;
+  if (logCtx.spendNativeOutputCeilingTokens !== undefined) {
+    delete logCtx.spendInputEstimateTokens;
+    delete logCtx.spendOutputCeilingTokens;
+  }
+  logCtx.spendNativeOutputCeilingTokens = nativeOutputCeiling;
+  if (nativeOutputCeiling !== undefined) {
+    // The ChatGPT backend strips caller output caps, so only the model limit applies.
+    logCtx.spendOutputCeilingTokens = nativeOutputCeiling;
+    logCtx.spendInputEstimateTokens = Math.max(1, estimateInputTokens(parsed, route.modelId, route.provider),
+      estimateTokens(JSON.stringify(parsed._rawBody ?? {}), route.modelId));
+  } else if (typeof outputBudget === "number" && outputBudget > 0) {
     logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
   }
   logCtx.providerAdapter = route.provider.adapter;

@@ -41,9 +41,7 @@ successor reserves a fresh token seed before claiming its root slot, priced on t
 reconstructed successor frame, never reusing the opening input estimate. The reporter resolves
 the selected candidate's spend identity at physical admission for both initial and successor
 sends; `tests/responses/responses-workflow-send-ceiling.test.ts` covers that pairing.
-An explicit successor
-`max_output_tokens` replaces its output reservation (null removes it); when the wire omits that
-field, the caller's existing local output reservation remains, including canonical-backend stripping.
+For noncanonical destinations an explicit successor `max_output_tokens` replaces its output reservation (null removes it); an omitted field retains the caller's existing local reservation. The canonical ChatGPT backend removes caller output caps, so a known native model reserves its catalog maximum for every successor.
 Explicit starts have separate physical
 allowance; ordinary retry and bounded recovery grants are not replenished, including when recovery
 is created after earlier successors. A refused successor sends no upstream frame and ends the chain with
@@ -297,6 +295,8 @@ normalization reserves the effective explicit output cap; Combo prepayment compu
 each concrete target before booking. Neither path changes the caller-owned cap or carries
 one target's floor to the next. `tests/responses/responses-spend-anchor.test.ts` checks
 both Azure aliases, direct and Combo dispatch, refusal below the floor and wire-time reservation.
+
+For canonical ChatGPT forwarding, route normalization and Combo prepayment use a known native model's catalog output maximum because the backend strips caller output caps. Input is estimated from the request, and native preflight refreshes the estimate after goal advice is injected. The estimate is heuristic and the catalog is a local snapshot. Unknown models, hidden input, remote replay state and estimation errors may make a reservation smaller than actual usage. These ceilings are admission controls rather than guaranteed billing or token limits. `tests/responses/responses-spend-ledger-wiring.test.ts` covers direct reservations, concurrent admission and continuation output caps.
 
 The request's send budget bounds how many times it may reach upstream; the spend ledger bounds
 what those sends may cost, and it is the only bound here that survives a restart. Its production

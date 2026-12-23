@@ -11,6 +11,8 @@ import { carryProxyErrorContext, hasProxyErrorMessage, isPausedTurn, isProxyQuot
 import { isXaiPrivacyModeRefusal } from "../../providers/xai-privacy-mode";
 import { classifyUpstreamCondition } from "../../lib/upstream-condition";
 import { effectiveOutputBudget } from "../../adapters/output-budget";
+import { nativeOpenAiMaxOutputTokens } from "../../codex/catalog";
+import { estimateTokens } from "../../lib/token-estimate";
 import { resolveOutputCeiling } from "./input-admission";
 import { buildResponsesTransport } from "../../adapters/openai-responses/transport";
 import { isMetaAiResponsesDestination } from "../../responses/muse-tool-name-alias";
@@ -1032,6 +1034,7 @@ export async function executeComboResponses(
   const callerOutputCeilingTokens = logCtx.spendOutputCeilingTokens
     ?? (typeof callerBudget === "number" && Number.isFinite(callerBudget) && callerBudget > 0
       ? Math.trunc(callerBudget) : undefined);
+  const callerInputEstimateTokens = logCtx.spendInputEstimateTokens;
   while (pick) {
     if (options.abortSignal?.aborted) return clientCancelledResponse();
     const firstComboTarget = comboTargetsDispatched === 0;
@@ -1137,7 +1140,13 @@ export async function executeComboResponses(
     const spendProvider = resolveWireProtocolOverride(targetRoute.providerName, targetRoute.modelId,
       targetRoute.provider, options.inboundWire ?? "responses", targetRoute.staticPolicy);
     const outputBudget = effectiveOutputBudget(spendProvider, callerBudget, options.inboundWire === "anthropic");
-    if (outputBudget !== callerBudget && typeof outputBudget === "number" && outputBudget > 0) {
+    const nativeOutputCeiling = isCanonicalOpenAiForwardProvider(spendProvider)
+      ? nativeOpenAiMaxOutputTokens(targetRoute.modelId) : undefined;
+    logCtx.spendInputEstimateTokens = callerInputEstimateTokens;
+    if (nativeOutputCeiling !== undefined) {
+      logCtx.spendOutputCeilingTokens = nativeOutputCeiling;
+      logCtx.spendInputEstimateTokens = Math.max(1, estimateTokens(JSON.stringify(body), targetRoute.modelId));
+    } else if (outputBudget !== callerBudget && typeof outputBudget === "number" && outputBudget > 0) {
       logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
     } else if (callerOutputCeilingTokens === undefined) {
       delete logCtx.spendOutputCeilingTokens;

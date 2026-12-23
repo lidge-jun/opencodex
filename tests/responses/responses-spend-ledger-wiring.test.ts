@@ -262,6 +262,38 @@ describe("the request path books every physical send on the durable ledger", () 
     expect(ledger.snapshot("root", "root-account-b")).toBeUndefined();
   });
 
+  test.each([undefined, 768])("native Codex reserves its model output ceiling with caller cap %s", async cap => {
+    const config: OcxConfig = { port: 0, defaultProvider: "openai", providers: {
+      openai: { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex" },
+    } };
+    const parsed = parseRequest({ model: "gpt-6.1-terra", input: [{ role: "user", content: "Check the goal" }],
+      ...(cap === undefined ? {} : { max_output_tokens: cap }) });
+    const log: RequestLogContext = { model: "", provider: "" };
+    await applyFinalRouteRequestNormalization({ parsed, route: routeModel(config, parsed.modelId), config,
+      req: new Request("http://localhost/v1/responses"), logCtx: log, inboundWire: "responses" });
+    expect(log.spendOutputCeilingTokens).toBe(128_000);
+    expect(log.spendInputEstimateTokens).toBeGreaterThan(0);
+
+    const ledger = createSpendReservationLedger({ journal: memoryJournal(), policy: {
+      ...DEFAULT_SPEND_RESERVATION_POLICY, pool: { maxTokens: 200_000 },
+    } });
+    const first = createRequestSpendTracker(log, undefined, ledger);
+    const second = createRequestSpendTracker({ ...log }, undefined, ledger);
+    const firstBudget = createRequestExecutionBudget(undefined, undefined, first);
+    const secondBudget = createRequestExecutionBudget(undefined, undefined, second);
+    const reservation = firstBudget.reserveDispatch({ sendClass: "initial", targetKey: "openai/gpt-6.1-terra" });
+    expect(reservation.allowed).toBe(true);
+    expect(ledger.snapshot("pool", "openai")?.reserved).toBe(128_000 + log.spendInputEstimateTokens!);
+    expect(secondBudget.reserveDispatch({ sendClass: "initial", targetKey: "openai/gpt-6.1-terra" }).allowed).toBe(false);
+    if (reservation.allowed) reservation.permit.release();
+
+    const smallLedger = createSpendReservationLedger({ journal: memoryJournal(), policy: {
+      ...DEFAULT_SPEND_RESERVATION_POLICY, pool: { maxTokens: 50_000 },
+    } });
+    const smallBudget = createRequestExecutionBudget(undefined, undefined, createRequestSpendTracker(log, undefined, smallLedger));
+    expect(smallBudget.reserveDispatch({ sendClass: "initial", targetKey: "openai/gpt-6.1-terra" }).allowed).toBe(false);
+  });
+
   test("a fallback updates the pool for new sends without moving earlier spend", async () => {
     const config: OcxConfig = { port: 0, defaultProvider: "first", providers: {
       first: { adapter: "openai-chat", baseUrl: "https://first.example.test/v1" },
@@ -343,6 +375,32 @@ describe("the request path books every physical send on the durable ledger", () 
       clearComboSelectionState();
       clearComboTargetCooldowns();
     }
+  });
+
+  test("combo prepays the native model ceiling before dispatching its child", async () => {
+    const config: OcxConfig = { port: 0, defaultProvider: "openai", providers: {
+      openai: { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex" },
+    }, combos: { spend: { strategy: "failover", targets: [{ provider: "openai", model: "gpt-6.1-terra" }] } } };
+    const ledger = createSpendReservationLedger({ journal: memoryJournal(), policy: {
+      ...DEFAULT_SPEND_RESERVATION_POLICY, pool: { maxTokens: 50_000 },
+    } });
+    const log: RequestLogContext = { model: "", provider: "" };
+    const sendBudget = createRequestExecutionBudget(undefined, "native-combo", createRequestSpendTracker(log, undefined, ledger));
+    const translatorBudget = createTranslatorBudget();
+    let children = 0;
+    const body = { model: "combo/spend", max_output_tokens: 768, input: [{ role: "user", content: "check" }] };
+    try {
+      const response = await executeComboResponses(new Request("http://localhost/v1/responses", {
+        method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" },
+      }), body, "spend", config, log, { sendBudget, translatorBudget }, {
+        handleResponses: async () => { children++; return Response.json({ output: [] }); },
+        handleComboResponses: async () => { throw new Error("unexpected nested combo"); },
+      });
+      expect(response.status).toBe(429);
+      expect(children).toBe(0);
+      expect(log.spendOutputCeilingTokens).toBe(128_000);
+      expect(log.spendInputEstimateTokens).toBeGreaterThan(0);
+    } finally { translatorBudget.dispose(); clearComboSelectionState(); clearComboTargetCooldowns(); }
   });
 
   test("a reservation the budget hands back releases its tokens instead of booking spend", () => {
@@ -531,7 +589,7 @@ describe("the request path books every physical send on the durable ledger", () 
  */
 describe("explicit native-continuation spend identity", () => {
   const rootId = `root-native-${crypto.randomUUID()}`;
-  function nativeFixture() {
+  function nativeFixture(canonical = false) {
     const journal = memoryJournal();
     const ledger = createSpendReservationLedger({ journal, policy: {
       ...DEFAULT_SPEND_RESERVATION_POLICY, root: { maxTokens: 1_000_000 },
@@ -539,7 +597,8 @@ describe("explicit native-continuation spend identity", () => {
     // A full RequestLogContext: createResponsesSendBudget prices the successor frame on model.
     const log = { model: "gpt-5.6-sol", provider: "test-pool",
       accountLogLabel: "k0123456789abcdef0123456789abcdef",
-      usageLogInputTokens: 100, spendOutputCeilingTokens: 400 };
+      usageLogInputTokens: 100, spendOutputCeilingTokens: 400,
+      ...(canonical ? { spendNativeOutputCeilingTokens: 128_000 } : {}) };
     const tracker = createRequestSpendTracker(log, rootId, ledger);
     const budget = createRequestExecutionBudget(undefined, "native-continuation-test", tracker);
     const owner = createResponsesSendBudget({ req: new Request("http://localhost/v1/responses"),
@@ -578,6 +637,18 @@ describe("explicit native-continuation spend identity", () => {
     expect(reserve.tokens).toBe(estimateTokens(frame.text, "gpt-5.6-sol") + output);
     reporter(1); reporter.close!(); f.tracker.settle(undefined);
   });
+
+  test.each([{}, { max_output_tokens: null }, { max_output_tokens: 768 }])(
+    "canonical continuation retains the model ceiling for %j", body => {
+      const f = nativeFixture(true);
+      const frame = { body, text: "x".repeat(1200) };
+      const reporter = f.owner.continuationSendReporter(frame);
+      expect(reporter.beforeSend!()).toBe(true);
+      const reserve = f.journal.lines.map(line => JSON.parse(line)).find(row => row.kind === "reserve");
+      expect(reserve.tokens).toBe(estimateTokens(frame.text, "gpt-5.6-sol") + 128_000);
+      reporter(1); reporter.close!(); f.tracker.settle(undefined);
+    },
+  );
 
   test("an explicit-estimate successor neither retires nor is retired by another leg", () => {
     const f = nativeFixture();

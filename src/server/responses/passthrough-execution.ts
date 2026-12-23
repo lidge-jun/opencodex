@@ -19,6 +19,7 @@ import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-forward
 import { noteDeliveredCodexQuota } from "../hub-upstream-account";
 import { createRegisteredAdvisorPlan } from "./advisor-plan-slot";
 import { isBodyNonPersistable } from "../../responses/state";
+import { estimateTokens } from "../../lib/token-estimate";
 
 async function injectNativeGoalAssessment(
   context: ResponsesRequestContext,
@@ -70,6 +71,12 @@ export async function executePassthroughResponse(
   admissionState.pendingHostAdmissionLease = null;
   try {
     await injectNativeGoalAssessment(requestContext, requestState);
+    if (requestContext.logCtx.spendNativeOutputCeilingTokens !== undefined) {
+      requestContext.logCtx.spendInputEstimateTokens = Math.max(
+        requestContext.logCtx.spendInputEstimateTokens ?? 0,
+        estimateTokens(JSON.stringify(requestState.parsed._rawBody ?? {}), requestState.route.modelId),
+      );
+    }
     const nativeExchange = await preparePassthroughExchange(
       requestContext,
       admissionState,
