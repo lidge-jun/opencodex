@@ -1311,6 +1311,8 @@ folder that only you and administrators can change, then check again. In both ca
 `target_unresolved` means that the latest version could not be read: try again, and check network and proxy.
 With `node_unsupported` and `target_unresolved` the plan also shows the npm command to update Codex yourself. Make sure that no update is running, and close Codex first.
 It updates the Codex of the npm in your terminal. If you have several, `npm prefix -g` shows the folder that it updates.
+The command selects `https://registry.npmjs.org` for both the default registry and the `@openai` scope for this invocation.
+If your organization requires a mirror, check with your administrator before running it.
 While an earlier update is open or its record cannot be read, no plan shows a command. `ocx doctor` then says what to do.
 `target_unverified` means that the registry entry has no valid checksum or official address. Do not install that version by hand.
 A refusal exits 0: inspect `applicable` and `refusal`. The printed install argv is indicative; this

@@ -8,6 +8,8 @@ and explicit Windows observation follows its [separate read-only contract](runti
 Explicit Codex CLI installation observation does not discover a Codex home or read/write its state. See the [read-only observation contract](runtime.md#explicit-codex-cli-installation-observation).
 
 The read-only CLI update plan binds npm executable selection to the inspected launcher PATH.
+The displayed install command sets both `--registry` and `--@openai:registry` to the official npm registry
+for an exact version or the manual fallback. Managed apply separately verifies its bound archives before installation.
 `bin/ocx.mjs` captures proxy variables (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY,
 in any case) and NODE_EXTRA_CA_CERTS before Bun loads project dotenv. The proof-bound
 snapshot preserves each key's spelling and value, including aliases and empty strings;
