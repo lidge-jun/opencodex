@@ -238,7 +238,9 @@ enrutamiento, añada un proveedor `jev-decision` cuyo `baseUrl` sea ese endpoint
 - `anthropicStableImageHistory: true` mantiene idéntico byte a byte el historial de imágenes anterior mientras
   la conversación supera los límites de imágenes de Anthropic, para que la caché de prompts no se reescriba en cada
   turno. Por encima de 100 imágenes, las más antiguas se sustituyen por texto en bloques de 20; por encima del
-  presupuesto de bytes, las antiguas se reducen hasta que el total queda en el 80% del presupuesto. Desactivado por
+  presupuesto de bytes, las antiguas se reducen hasta que el total queda en el 80% del presupuesto. Para alcanzar ese
+  presupuesto más tarde, las imágenes PNG y JPEG de más de 256 KiB en base64 se envían como WebP (calidad 90) cuando
+  eso ahorra al menos una cuarta parte, y ninguna imagen se reduce por su antigüedad. Desactivado por
   defecto; sin la opción, cada imagen nueva por encima de un límite cambia una imagen antigua.
 - `anthropicImageContextRecovery: true` habilita un intento de recuperación tras un HTTP 413 del proveedor por contexto con imágenes.
   El proxy resume una parte anterior y completa de la conversación con las herramientas y el razonamiento

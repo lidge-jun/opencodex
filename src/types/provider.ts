@@ -1323,7 +1323,8 @@ export interface OcxProviderConfig {
   /**
    * Opt in to prompt-cache-stable image history (#7307): over the 100-image cap or the
    * image byte budget, drop and demote older images in blocks so appending an image
-   * does not change earlier history. Omits up to 19 more older images. Absent = off.
+   * does not change earlier history. Large PNG and JPEG images are sent as WebP and none is
+   * shrunk for its age, so the budget is reached later. Omits up to 19 more older images. Absent = off.
    */
   anthropicStableImageHistory?: boolean;
   /**

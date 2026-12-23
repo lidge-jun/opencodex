@@ -31,6 +31,19 @@ export const TERMINAL_POS = TIER_SPECS.length - 1;
 export const TIER0_COUNT = 6;
 export const TIER1_COUNT = 14;
 
+/**
+ * Same-size WebP for large screenshots (#7307, provider opt-in anthropicStableImageHistory). The byte
+ * budget is what forces old images down the ladder, and every step rewrites the cached prefix, while a
+ * PNG or high-quality JPEG screenshot is several times larger than a visually equal WebP. Such an image
+ * is therefore sent as WebP from its first appearance, at the size tier 0 gives it anyway. Smaller
+ * images pass unchanged, so a tight PNG crop stays lossless.
+ */
+export const RECODE_MIN_BASE64_LENGTH = 256 * KiB;
+export const RECODE_WEBP_QUALITY = 90;
+/** Keep the original unless WebP saves at least a quarter: a compact JPEG gains nothing from a second loss. */
+export const RECODE_MAX_RATIO = 0.75;
+const RECODE_MEDIA = new Set(["image/png", "image/jpeg"]);
+
 /** Decode-bomb guards: refuse to decode absurd inputs (020 guards; "extreme values excluded"). */
 export const MAX_INPUT_BASE64_LENGTH = 64 * MiB;
 
@@ -52,6 +65,8 @@ const PASSTHROUGH_MEDIA = new Set(["image/jpeg", "image/png", "image/gif", "imag
 export interface NormalizeOptions {
   /** Shift every image's starting ladder position down (413 retry tightening; 030). */
   tierBias?: number;
+  /** Send a large PNG or JPEG as WebP at position 0 (see RECODE_MIN_BASE64_LENGTH). */
+  recodeLargeImages?: boolean;
   /** Cancels queued native decode work and stops pulling more images. */
   abortSignal?: AbortSignal;
   /** Test seam: replaces the Bun.Image encode path (audit round 1, blocker 6). */
@@ -64,6 +79,7 @@ export type EncodeFn = (
   input: Uint8Array,
   spec: TierSpec,
   quality: number,
+  format?: "jpeg" | "webp",
 ) => Promise<{ data: string; mediaType: string }>;
 
 /** Proves the payload fully decodes; must throw for corrupt/truncated data. */
@@ -311,7 +327,7 @@ export function evictOldestAnthropicImageNormalizeForBudget(): number {
 }
 
 /** Default encoder: Bun.Image resize-to-fit + JPEG at the given quality. */
-export const bunImageEncode: EncodeFn = async (input, spec, quality) => {
+export const bunImageEncode: EncodeFn = async (input, spec, quality, format = "jpeg") => {
   const image = new Bun.Image(input);
   const meta = await image.metadata();
   const w = typeof meta.width === "number" ? meta.width : 0;
@@ -324,8 +340,8 @@ export const bunImageEncode: EncodeFn = async (input, spec, quality) => {
     const scale = spec.maxEdge / Math.max(w, h);
     pipeline = pipeline.resize(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)));
   }
-  const out = await pipeline.jpeg({ quality }).toBuffer();
-  return { data: Buffer.from(out).toString("base64"), mediaType: "image/jpeg" };
+  const out = await (format === "webp" ? pipeline.webp({ quality }) : pipeline.jpeg({ quality })).toBuffer();
+  return { data: Buffer.from(out).toString("base64"), mediaType: "image/" + format };
 };
 
 /**
@@ -361,6 +377,7 @@ export async function processAt(
   encode: EncodeFn,
   validate: ValidateFn,
   signal?: AbortSignal,
+  recodeLargeImages = false,
 ): Promise<ProcessResult & { pos: number }> {
   signal?.throwIfAborted();
   const dims = sniffImageDimensions(b64);
@@ -373,11 +390,27 @@ export async function processAt(
   }
   for (let pos = startPos; pos <= TERMINAL_POS; pos++) {
     const spec = TIER_SPECS[pos];
-    const key = `${hash}:${mediaType}:${pos}`;
+    const recode = recodeLargeImages && pos === 0 && RECODE_MEDIA.has(mediaType) && b64.length > RECODE_MIN_BASE64_LENGTH;
+    const key = `${hash}:${mediaType}:${pos}${recode ? ":webp" : ""}`;
     const cached = cacheGet(key);
     if (cached === "pass") return { kind: "pass", b64Length: b64.length, pos };
     if (cached === "miss") continue; // known cap miss: skip to the next position
     if (cached) return { kind: "encoded", data: cached.data, mediaType: cached.mediaType, pos };
+
+    if (recode) {
+      try {
+        encodeCalls++;
+        const webp = await encode(input, spec, RECODE_WEBP_QUALITY, "webp");
+        signal?.throwIfAborted();
+        if (webp.data.length <= b64.length * RECODE_MAX_RATIO && webp.data.length <= spec.hardCap) {
+          cachePut(key, webp);
+          return { kind: "encoded", data: webp.data, mediaType: webp.mediaType, pos };
+        }
+      } catch {
+        signal?.throwIfAborted();
+        // Not fatal here: the ordinary path below validates the payload and reports real corruption.
+      }
+    }
 
     const fitsDims = dims !== null && dims.width <= spec.maxEdge && dims.height <= spec.maxEdge;
     if (PASSTHROUGH_MEDIA.has(mediaType) && fitsDims && b64.length <= spec.hardCap) {

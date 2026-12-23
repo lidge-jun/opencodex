@@ -504,8 +504,10 @@ a JEV combo's `decisionProvider` (see [Combos](/guides/combos/)).
 - `anthropicStableImageHistory: true` keeps earlier image history byte-identical while a
   conversation grows past Anthropic's image limits, so the prompt cache is not rewritten on every
   turn. Past 100 images, the oldest are replaced with text in blocks of 20; past the image byte
-  budget, older images are shrunk until the total is at 80% of the budget. Off by default; without it
-  each new image past a limit changes one older image.
+  budget, older images are shrunk until the total is at 80% of the budget. To reach that budget later,
+  PNG and JPEG images over 256 KiB of base64 are sent as WebP (quality 90) when that saves at least a
+  quarter, and no image is shrunk because of its age. Off by default; without it each new image past a
+  limit changes one older image.
 - `anthropicImageContextRecovery: true` enables one recovery after an upstream image-context HTTP 413.
   The proxy summarizes an older complete part of the conversation with tools and reasoning disabled,
   then makes one smaller resend that retains the newest image and the current turn. The billable
