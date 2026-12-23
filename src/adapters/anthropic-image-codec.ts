@@ -69,7 +69,7 @@ const PASSTHROUGH_MEDIA = new Set(["image/jpeg", "image/png", "image/gif", "imag
 export interface NormalizeOptions {
   /** Shift every image's starting ladder position down (413 retry tightening; 030). */
   tierBias?: number;
-  /** Send a large PNG or JPEG as WebP at position 0 (see RECODE_MIN_BASE64_LENGTH). */
+  /** Send a large PNG or JPEG as WebP (see RECODE_MIN_BASE64_LENGTH and RECODE_WEBP_QUALITY). */
   recodeLargeImages?: boolean;
   /** Cancels queued native decode work and stops pulling more images. */
   abortSignal?: AbortSignal;
