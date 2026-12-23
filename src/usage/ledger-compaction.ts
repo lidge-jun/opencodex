@@ -627,6 +627,14 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
 
   let current: number | undefined;
   let output = openSync(temporary, "wx+", 0o600);
+  /** Closing one twice would close whatever file has its number by then. */
+  const open = new Set([output]);
+  const close = (): void => {
+    for (const fd of open) {
+      open.delete(fd);
+      try { closeSync(fd); } catch { /* everything in it was flushed, or is not needed any more */ }
+    }
+  };
   /** Set when the file was opened again, where writing would start at the front. */
   let outputEnd: number | undefined;
   const hash = createHash("sha256");
@@ -676,7 +684,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
         await copy((target, offset, length, position) => readSync(fd, target, offset, length, position), 0, end);
       } finally { closeSync(fd); }
     }
-    try { current = openSync(ledgerPath, "r"); } catch (error) {
+    try { open.add(current = openSync(ledgerPath, "r")); } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     const readCurrent: LedgerRead = (target, offset, length, position) => readSync(current!, target, offset, length, position);
@@ -732,8 +740,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
       run.step("restore-linked");
       if (process.platform === "win32") {
         // Windows does not replace a file that anybody has open, this process included.
-        if (current !== undefined) closeSync(current);
-        closeSync(output);
+        close();
       }
       try {
         // Windows cannot flush a folder. Flushing the file under its second name makes that name durable.
@@ -751,9 +758,11 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
         if (!isInUse(error)) throw error;
         if (attempt === SWITCH_ATTEMPTS) throw new LedgerCompactionError("another program has usage.jsonl open; run the command again when it has ended");
         await Bun.sleep(SWITCH_RETRY_MS);
+        // Both are only closed on Windows, which is also the only system that gets here.
         output = openSync(temporary, "r+");
+        open.add(output);
         outputEnd = bytes;
-        if (current !== undefined) current = openSync(ledgerPath, "r");
+        if (current !== undefined) open.add(current = openSync(ledgerPath, "r"));
       }
     }
     flushDirectoryToDisk(dirname(ledgerPath));
@@ -764,7 +773,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     // Rows that arrived during the switch came on top.
     return { kind: "restored", bytes: statSync(ledgerPath, { throwIfNoEntry: false })?.size ?? bytes };
   } finally {
-    for (const fd of [current, output]) try { if (fd !== undefined) closeSync(fd); } catch { /* closed before the switch on Windows */ }
+    close();
     if (!committed) try { removeIfPresent(temporary); } catch { /* swept by the next run */ }
   }
 }
