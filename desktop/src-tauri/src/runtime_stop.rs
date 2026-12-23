@@ -137,6 +137,7 @@ pub enum StopFailureCategory {
     UnboundWrapper,
     EvidenceUnreadable,
     ForeignPortHolder,
+    SharedTeardownFailed,
     #[default]
     Unknown,
 }
@@ -171,6 +172,9 @@ impl StopFailureCategory {
                  confirmed"
             }
             Self::ForeignPortHolder => "another program is holding the runtime's port",
+            Self::SharedTeardownFailed => {
+                "the proxy stopped and client configuration cleanup failed"
+            }
             Self::Unknown => "the runtime did not stop",
         }
     }
@@ -188,6 +192,9 @@ pub struct StopSummary {
     pub runtime_down: bool,
     pub proxy: Proxy,
     pub message: String,
+    /// Only the literal "failed" is diagnostic; tolerate other shapes from mixed CLI versions.
+    #[serde(default)]
+    shared_teardown: serde_json::Value,
     /// Why the Windows service stop did not succeed, when the CLI knows: `access-denied`,
     /// `evidence-unreadable`, `unbound-wrapper` or `unverified-budget`. Additive within
     /// `ocx-stop/1`, so an older CLI leaves it out; an unknown reason stays in the local diagnostic
@@ -207,7 +214,7 @@ pub struct StopSummary {
 
 impl StopSummary {
     /// The bounded category this summary supports for the updater's tray and page. A recognized
-    /// service reason wins; otherwise a proven foreign port holder names it, else `Unknown`.
+    /// service reason or proven foreign port holder takes precedence over a cleanup failure.
     pub fn failure_category(&self) -> StopFailureCategory {
         match self
             .service_stop_reason
@@ -217,6 +224,13 @@ impl StopSummary {
             Some(category) => category,
             None if self.port_held_by_foreign == Some(true) => {
                 StopFailureCategory::ForeignPortHolder
+            }
+            None if self.outcome == Outcome::Failed
+                && self.runtime_down
+                && matches!(self.proxy, Proxy::Stopped | Proxy::StoppedOrphan)
+                && self.shared_teardown.as_str() == Some("failed") =>
+            {
+                StopFailureCategory::SharedTeardownFailed
             }
             None => StopFailureCategory::Unknown,
         }
@@ -351,10 +365,8 @@ impl StopResult {
 /// while the proxy happened to stop satisfies that and not the others, and it is exactly the case
 /// that may respawn the runtime a moment later.
 ///
-/// The fifth is that the document agrees with itself. The CLI's own summarizer cannot emit a
-/// `failed` outcome beside a `stopped` proxy, but a reader that assumes that is trusting a
-/// document to be self-consistent rather than checking. Only the two shapes that mean a runtime is
-/// down are accepted, and an outcome or a proxy state this shell does not know fails to parse —
+/// The fifth is that the document agrees with itself. A stopped proxy can accompany a failed teardown.
+/// Only the outcome and proxy pairs that mean a clean stop are accepted, and an outcome or a proxy state this shell does not know fails to parse —
 /// which is the same answer as a stop that did not happen.
 pub fn read(exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> StopResult {
     let text = String::from_utf8_lossy(stdout);
@@ -542,7 +554,7 @@ mod tests {
         format!(
             r#"{{"schema":"ocx-stop/1","ok":{ok},"outcome":"{outcome}","exitCode":{exit},
                "runtimeDown":{down},"service":"absent","proxy":"{proxy}",
-               "sharedTeardown":"restored","message":"a message"}}"#
+               "message":"a message"}}"#
         )
     }
 
@@ -717,6 +729,41 @@ mod tests {
         let category = raw.failure_category().expect("unreadable stop category");
         assert_eq!(category, StopFailureCategory::Unknown);
         assert_eq!(category.describe(), "the runtime did not stop");
+    }
+
+    #[test]
+    fn failed_shared_teardown_requires_a_stopped_proxy() {
+        for (down, proxy, teardown, expected) in [
+            (
+                true,
+                "stopped",
+                Some(r#""failed""#),
+                StopFailureCategory::SharedTeardownFailed,
+            ),
+            (true, "stopped", None, StopFailureCategory::Unknown),
+            (
+                true,
+                "stopped",
+                Some(r#""future""#),
+                StopFailureCategory::Unknown,
+            ),
+            (true, "stopped", Some("false"), StopFailureCategory::Unknown),
+            (
+                false,
+                "respawned",
+                Some(r#""failed""#),
+                StopFailureCategory::Unknown,
+            ),
+        ] {
+            let mut output = document(false, "failed", 1, down, proxy);
+            if let Some(value) = teardown {
+                output = with_fields(&output, &format!(r#""sharedTeardown":{value}"#));
+            }
+            let result = read(Some(1), output.as_bytes(), b"");
+            assert!(matches!(result, StopResult::Failed(_)));
+            assert!(result.describe().contains("a message"));
+            assert_eq!(result.failure_category(), Some(expected));
+        }
     }
 
     #[test]

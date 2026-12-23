@@ -1061,20 +1061,25 @@ mod tests {
     }
 
     #[test]
-    fn a_drain_that_did_not_stop_the_runtime_names_the_tray_stop_recovery() {
-        // #9674: the page used to stop at "the runtime did not stop", and a retry met the runtime
+    fn a_failed_cleanup_names_the_tray_stop_recovery() {
+        // #9674: after a failed cleanup, a retry met the runtime
         // the supervisor had brought back. The tray retry keeps its short reason; the page adds the
         // one step the app offers, and no manual installer (the runtime may still be serving).
-        let failure = super::InstallFailure::restart(drain_failed(), true);
-        assert_eq!(failure.retry_reason, "the runtime did not stop");
+        let readiness =
+            super::RestartReadiness::DrainFailed(StopFailureCategory::SharedTeardownFailed);
+        let failure = super::InstallFailure::restart(readiness, true);
+        assert_eq!(
+            failure.retry_reason,
+            "the proxy stopped and client configuration cleanup failed"
+        );
         assert!(!failure.manual_download);
         let page = serde_json::to_value(failure).unwrap();
-        assert_eq!(page["message"], "The update was downloaded and verified, but the runtime did not stop. Installation has not started. Choose Stop proxy in the tray menu, then select Install update again.");
+        assert_eq!(page["message"], "The update was downloaded and verified, but the proxy stopped and client configuration cleanup failed. Installation has not started. Choose Stop proxy in the tray menu, then select Install update again.");
         assert_eq!(page["manualDownload"], false);
         assert_eq!(page.as_object().unwrap().len(), 2);
         // A session without a tray keeps the plain refusal: there is no Stop item to name.
-        let trayless = super::InstallFailure::restart(drain_failed(), false);
-        assert_eq!(serde_json::to_value(trayless).unwrap()["message"], "The update was downloaded and verified, but the runtime did not stop. Installation has not started.");
+        let trayless = super::InstallFailure::restart(readiness, false);
+        assert_eq!(serde_json::to_value(trayless).unwrap()["message"], "The update was downloaded and verified, but the proxy stopped and client configuration cleanup failed. Installation has not started.");
         // The step names controls that exist: the tray's Stop item and the page's install button.
         assert!(include_str!("tray.rs").contains(r#""stop-proxy", "Stop proxy""#));
         assert!(include_str!("../../ui/update.html").contains(">Install update</button>"));
