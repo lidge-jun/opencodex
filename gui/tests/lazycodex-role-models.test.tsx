@@ -325,6 +325,14 @@ function roleRow(role: string): HTMLElement {
   return [...container.querySelectorAll("tbody tr")].find(tr => tr.querySelector("td")?.textContent === role) as HTMLElement;
 }
 
+test("the model picker carries the full model id as its title, since a narrow cell truncates the visible one", async () => {
+  await mount();
+  expect(container.querySelector('[aria-label="Model for explorer"]')!.getAttribute("title")).toBe("gpt-5.5");
+  expect(container.querySelector('[aria-label="Model for librarian"]')!.hasAttribute("title")).toBe(false);
+  await pick("librarian", "xai/grok-4.5");
+  expect(container.querySelector('[aria-label="Model for librarian"]')!.getAttribute("title")).toBe("xai/grok-4.5");
+});
+
 function current(role: string): string | null {
   return roleRow(role).querySelectorAll("td")[1]!.textContent;
 }

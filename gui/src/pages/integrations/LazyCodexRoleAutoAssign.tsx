@@ -112,8 +112,10 @@ export default function LazyCodexRoleAutoAssign({
       {result && (
         <section className="lazycodex-auto-assign-panel" aria-labelledby="lazycodex-auto-assign-title">
           <div className="lazycodex-auto-assign-bar">
-            <h5 id="lazycodex-auto-assign-title">{t("integrations.lazycodexRoles.auto.title")}</h5>
-            <span className="integration-meta">{t("integrations.lazycodexRoles.auto.sizedWith", { model: result.sizingModel })}</span>
+            <div className="lazycodex-auto-assign-title">
+              <h5 id="lazycodex-auto-assign-title">{t("integrations.lazycodexRoles.auto.title")}</h5>
+              <span className="integration-meta">{t("integrations.lazycodexRoles.auto.sizedWith", { model: result.sizingModel })}</span>
+            </div>
             <div className="lazycodex-auto-assign-actions">
               <button type="button" className="btn btn-primary btn-sm" disabled={locked || applicable.length === 0} onClick={() => void applyAll()}>
                 {t("integrations.lazycodexRoles.auto.applyAll")}
@@ -128,43 +130,47 @@ export default function LazyCodexRoleAutoAssign({
           <ul className="lazycodex-auto-assign-list">
             {result.proposals.map(proposal => (
               <li key={proposal.role} aria-label={t("integrations.lazycodexRoles.auto.proposalFor", { role: proposal.role })}>
-                <div className="lazycodex-auto-assign-head">
-                  <code>{proposal.role}</code>
-                  {proposal.tier && proposal.effortIntent && (
-                    <span className="integration-meta">
-                      {t("integrations.lazycodexRoles.auto.tierEffort", {
-                        tier: t(TIER_LABEL[proposal.tier]),
-                        effort: t(EFFORT_LABEL[proposal.effortIntent]),
-                      })}
-                    </span>
+                <div className="lazycodex-auto-assign-body">
+                  <div className="lazycodex-auto-assign-head">
+                    <code>{proposal.role}</code>
+                    {proposal.tier && proposal.effortIntent && (
+                      <span className="badge badge-muted">
+                        {t("integrations.lazycodexRoles.auto.tierEffort", {
+                          tier: t(TIER_LABEL[proposal.tier]),
+                          effort: t(EFFORT_LABEL[proposal.effortIntent]),
+                        })}
+                      </span>
+                    )}
+                  </div>
+                  {proposal.status === "unsized" ? (
+                    <p className="integration-meta">{t("integrations.lazycodexRoles.auto.unsized", { reason: proposal.reason ?? "" })}</p>
+                  ) : (
+                    <>
+                      <div className="lazycodex-auto-assign-change">
+                        <span>{proposal.model ? <code>{proposal.model}</code> : t("integrations.lazycodexRoles.none")}{proposal.effort && <code>{` · ${proposal.effort}`}</code>}</span>
+                        <span aria-hidden="true">→</span>
+                        {proposal.proposedModel
+                          ? <code>{proposal.proposedModel}{proposal.proposedEffort ? ` · ${proposal.proposedEffort}` : ""}</code>
+                          : <span className="integration-meta">{t("integrations.lazycodexRoles.auto.unassigned", { reason: proposal.reason ?? "" })}</span>}
+                      </div>
+                      {proposal.rationale && <p>{proposal.rationale}</p>}
+                      {proposal.moveUpIf && <p className="integration-meta">{t("integrations.lazycodexRoles.auto.moveUp", { text: proposal.moveUpIf })}</p>}
+                      {proposal.moveDownIf && <p className="integration-meta">{t("integrations.lazycodexRoles.auto.moveDown", { text: proposal.moveDownIf })}</p>}
+                    </>
                   )}
                 </div>
-                {proposal.status === "unsized" ? (
-                  <p className="integration-meta">{t("integrations.lazycodexRoles.auto.unsized", { reason: proposal.reason ?? "" })}</p>
-                ) : (
-                  <>
-                    <div className="lazycodex-auto-assign-change">
-                      <span>{proposal.model ? <code>{proposal.model}</code> : t("integrations.lazycodexRoles.none")}</span>
-                      <span aria-hidden="true">→</span>
-                      {proposal.proposedModel
-                        ? <code>{proposal.proposedModel}{proposal.proposedEffort ? ` · ${proposal.proposedEffort}` : ""}</code>
-                        : <span className="integration-meta">{t("integrations.lazycodexRoles.auto.unassigned", { reason: proposal.reason ?? "" })}</span>}
-                      {proposal.status === "proposed" && (applied[proposal.role] || alreadySet(proposal)
-                        ? (
-                          <span className="lazycodex-auto-assign-done">
-                            {applied[proposal.role] ? t("integrations.lazycodexRoles.auto.applied") : t("integrations.lazycodexRoles.auto.alreadySet")}
-                          </span>
-                        )
+                {proposal.status === "proposed" && (
+                  <div className="lazycodex-auto-assign-action">
+                    {applied[proposal.role]
+                      ? <span className="badge badge-green">{t("integrations.lazycodexRoles.auto.applied")}</span>
+                      : alreadySet(proposal)
+                        ? <span className="badge badge-muted">{t("integrations.lazycodexRoles.auto.alreadySet")}</span>
                         : (
                           <button type="button" className="btn btn-sm" disabled={locked} onClick={() => void applyOne(proposal)}>
                             {t("integrations.lazycodexRoles.auto.apply")}
                           </button>
-                        ))}
-                    </div>
-                    {proposal.rationale && <p>{proposal.rationale}</p>}
-                    {proposal.moveUpIf && <p className="integration-meta">{t("integrations.lazycodexRoles.auto.moveUp", { text: proposal.moveUpIf })}</p>}
-                    {proposal.moveDownIf && <p className="integration-meta">{t("integrations.lazycodexRoles.auto.moveDown", { text: proposal.moveDownIf })}</p>}
-                  </>
+                        )}
+                  </div>
                 )}
               </li>
             ))}

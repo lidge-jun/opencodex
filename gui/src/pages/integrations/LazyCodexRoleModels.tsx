@@ -226,6 +226,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
                           value={draft}
                           options={optionsFor(row, draft)}
                           label={t("integrations.lazycodexRoles.modelFor", { role: row.role })}
+                          title={draft || undefined}
                           disabled={pending !== null}
                           onChange={value => setDrafts(current => ({ ...current, [row.role]: value }))}
                         />
