@@ -152,11 +152,12 @@ export function finalizeModelDiscovery(
   revisions: Map<string, string>,
   /** Read consumers may publish detached policy state; writers require persisted decisions. */
   publishProjection?: (projection: OcxConfig) => void,
+  isCurrent: () => boolean = () => true,
 ): boolean {
   const filePath = fileBackedConfigPath(config);
   const rows = [...models];
   const now = new Date().toISOString();
-  const current = () => (filePath === undefined || filePath === getConfigPath())
+  const current = () => isCurrent() && (filePath === undefined || filePath === getConfigPath())
     && isDeepStrictEqual(baseline.identity, inventory(config))
     && [...revisions].every(([provider, revision]) => observeModelCacheRevision(provider) === revision);
   if (!current()) return false;

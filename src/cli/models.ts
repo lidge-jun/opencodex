@@ -50,6 +50,7 @@ function printJson(value: unknown): void {
 }
 
 import { parseReasoningArgs } from "./models-custom-input";
+import { newReasoningLevelNotices } from "../server/new-reasoning-level";
 import { redactSecretArgs } from "./secret-args";
 export { parseReasoningArgs } from "./models-custom-input";
 
@@ -318,6 +319,7 @@ async function handleCustomAdd(args: string[], deps: ModelsCommandDeps): Promise
     return { config, entry };
   });
   const sync = await syncCustomModelsIfLive(config, deps);
+  for (const notice of newReasoningLevelNotices(config, entry.provider, entry.modelId, entry.reasoningEfforts)) console.error(notice);
   printCustomMutation("added", entry, sync, wantsJson);
 }
 

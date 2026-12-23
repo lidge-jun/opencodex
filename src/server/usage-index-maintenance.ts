@@ -38,7 +38,7 @@ export interface UsageIndexMaintenanceOptions {
   intervalMs?: number;
   maxLagBytes?: number;
   /** Other upkeep of derived usage files, run after each inspection on the same timer. */
-  afterInspection?: () => Promise<void>;
+  afterInspection?: (stopped: () => boolean) => Promise<void>;
 }
 
 export interface UsageIndexMaintenance {
@@ -93,6 +93,7 @@ export function startUsageIndexMaintenance(options: UsageIndexMaintenanceOptions
   let stopped = false;
   const abort = new AbortController();
   let running: Promise<UsageIndexMaintenanceOutcome> | null = null;
+  let afterInspection: Promise<void> = Promise.resolve();
 
   const inspectAndRefresh = async (): Promise<UsageIndexMaintenanceOutcome> => {
     const { inspectUsageFilterIndexHealth, refreshUsageFilterIndexForHome } = await import("../usage/filter-index");
@@ -122,7 +123,11 @@ export function startUsageIndexMaintenance(options: UsageIndexMaintenanceOptions
       .finally(() => { if (running === run) running = null; });
     running = run;
     // Kept out of `run`: a Child read waiting for the first inspection does not wait for this.
-    if (options.afterInspection) void run.then(() => stopped ? undefined : options.afterInspection!()).catch(warnOnce);
+    if (options.afterInspection) {
+      const upkeep = Promise.all([afterInspection, run.then(() => stopped ? undefined : options.afterInspection!(() => stopped))])
+        .then(() => undefined, warnOnce);
+      afterInspection = upkeep;
+    }
     return run;
   };
 
@@ -147,6 +152,7 @@ export function startUsageIndexMaintenance(options: UsageIndexMaintenanceOptions
     },
     async drain() {
       await running;
+      await afterInspection;
     },
   };
 }

@@ -43,6 +43,7 @@ import { comboStripsReasoningControls, stripUnsupportedReasoningControls } from 
 import { comboBlocksSpeedTier } from "../../combos/speed";
 import { clampComboCallerEffort } from "../../combos/request-capability";
 import { supportedLadderFor } from "../effort-policy";
+import { isNewReasoningLevel } from "../../reasoning-effort";
 import { applyDroidReasoningDefault } from "../droid-reasoning-default";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { resolveOpenCodeGoTransport } from "../../providers/opencode-go-transport";
@@ -84,11 +85,12 @@ function hasUnnamedInlineToolDefinition(body: Record<string, unknown>): boolean 
 import { isRequestExecutionBudget } from "../../lib/request-execution-budget";
 import { markResponseNonReplayable } from "../../lib/upstream-retry";
 import { redactSecretString } from "../../lib/redact";
-import { upstreamWireForAdapter } from "../../protocols/contract";
+import { upstreamWireForAdapter, type ProtocolReasonCode } from "../../protocols/contract";
+import { forcedMessagesToolChoiceHandling, withAutoMessagesToolChoice } from "../../protocols/forced-tool-choice";
 import { checkRepresentable, unrepresentableMessage } from "../../protocols/guard";
 import { deliveryModeForLane, requestPathForLane } from "../../protocols/path";
 import { resolveProtocolSettings } from "../../protocols/settings";
-import { addProtocolEntryReason, markAttemptProtocolPath, markProtocolBlocked } from "../../protocols/trace";
+import { addProtocolEntryReason, addProtocolReason, markAttemptProtocolPath, markProtocolBlocked } from "../../protocols/trace";
 import { markClientWire } from "../inference/client-wire";
 
 type Rec = Record<string, unknown>;
@@ -139,6 +141,8 @@ export interface NativeComboChildPlan {
   body: Rec;
   sendBudget: RequestExecutionBudget;
   comboSpeedTiers?: readonly OcxComboSpeedTier[];
+  /** Why this child's forced `tool_choice` was replaced with "auto". */
+  forcedChoiceReason?: ProtocolReasonCode;
 }
 
 export interface ComboProtocolLanes {
@@ -318,7 +322,12 @@ export function createComboProtocolLanes(input: {
       if (inbound === "messages") {
         const callerTier = typeof body.service_tier === "string" ? body.service_tier : undefined;
         if (comboBlocksSpeedTier(comboSpeedTiers, undefined, callerTier)) delete body.service_tier;
-        return { route, body, sendBudget: targetSendBudget, quotaPacing };
+        const forcedChoice = forcedMessagesToolChoiceHandling(body, route.modelId, config,
+          source.inbound === "messages" ? source.selector?.clientUserAgent : undefined);
+        if (forcedChoice?.action !== "auto") return { route, body, sendBudget: targetSendBudget, quotaPacing };
+        // In place, because releaseBody knows this copy by identity.
+        Object.assign(body, withAutoMessagesToolChoice(body));
+        return { route, body, sendBudget: targetSendBudget, quotaPacing, forcedChoiceReason: forcedChoice.reason };
       }
       applyDroidReasoningDefault(body, droidDefaultEffort, {
         provider: targetRoute.provider,
@@ -377,8 +386,10 @@ function applyComboEffort(
   const hadEffort = Object.hasOwn(body, "reasoning_effort");
   // With no string anywhere, a present top-level value (an explicit null) is passed on as before.
   const callerEffort = typeof body.reasoning_effort === "string" ? body.reasoning_effort
-    // The parser reads a nested effort only when it is a level it knows; anything else is no effort.
-    : typeof nested === "string" && OUTPUT_CONFIG_EFFORTS.has(nested) ? nested
+    // A nested effort counts when it is a level name; the target decides about a new one (#10031).
+    // A forced default wins over a new one here, as it did when the name was ignored.
+    : typeof nested === "string" && (OUTPUT_CONFIG_EFFORTS.has(nested)
+      || (isNewReasoningLevel(nested) && combo.defaultEffortMode !== "force")) ? nested
     : hadEffort ? body.reasoning_effort : undefined;
   const shaped = concreteComboRequestBody(
     callerEffort !== undefined || hadEffort ? { reasoning: { effort: callerEffort } } : {},
@@ -438,6 +449,7 @@ export async function dispatchNativeComboChild(input: {
     mode: deliveryModeForLane(inbound, "native", inbound),
     requestPath: requestPathForLane(inbound, "native", inbound),
   });
+  if (plan.forcedChoiceReason) addProtocolReason({ activeAttempt: attempt }, plan.forcedChoiceReason);
   let outputSeen = false;
   const finishLog: NativeChatFinishLog = (status, message, closeReason = "non_stream") => {
     if (message) childLog.upstreamError = redactSecretString(message).slice(0, 500);

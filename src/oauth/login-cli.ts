@@ -14,6 +14,7 @@ import {
 import { DEPRECATED_OAUTH_PROVIDER_ALIASES, isPublicOAuthProvider, listOAuthProviders, publicOAuthAuthenticationErrorMessage, runLogin, supportsCodeLoginMode, supportsDeviceLoginMode } from "./index";
 import { classifyLoginCodeError } from "./login-flow-state";
 import { KEY_LOGIN_PROVIDERS, isKeyLoginProvider, validateApiKey, type KeyLoginProvider } from "./key-providers";
+import { carryUserReasoningLadders } from "../providers/user-reasoning-ladders";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import { configuredAdminToken } from "../lib/admin-secrets";
 import { codexAccountNamespaceProviderCollisionError } from "../codex/account-namespace-match";
@@ -416,6 +417,9 @@ export function keyLoginRowForCommit(
     && normalizedProviderEndpoint(existing.baseUrl) === normalizedProviderEndpoint(merged.baseUrl)) {
     if (existing.responsesPath !== undefined) merged.responsesPath = existing.responsesPath;
     if (existing.chatCompletionsPath !== undefined) merged.chatCompletionsPath = existing.chatCompletionsPath;
+    if (existing.adapter === merged.adapter && (existing.authMode === undefined || existing.authMode === "key")) {
+      carryUserReasoningLadders(merged, {}, existing);
+    }
   }
   return merged;
 }

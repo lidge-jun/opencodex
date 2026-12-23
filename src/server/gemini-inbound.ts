@@ -8,6 +8,7 @@
  * the ordinary Chat path, and this handler owns the final request-log row. Errors use the Gemini
  * `{ error: { code, message, status } }` body with a fixed message chosen by HTTP status.
  */
+import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { GeminiCodecError, chatToGeminiResponse, consumeGeminiChatChunk, createGeminiStreamState, disposeGeminiStreamTools, geminiStreamTerminal, geminiToChat } from "../protocols/codecs/gemini";
 import { createTranslatorBudget, isTranslatorBudgetExceededError } from "../lib/translator-budget";
 import type { OcxConfig, OcxParsedRequest } from "../types";
@@ -137,6 +138,7 @@ export async function handleGeminiCountTokens(config: OcxConfig, req: Request, a
     return Response.json({ totalTokens });
   } catch (error) {
     if (req.signal.aborted) return geminiError(499, "request cancelled");
+    rethrowRequestContainerCapacity(error);
     if (error instanceof DecompressedBodyTooLargeError) return geminiError(413, "request body too large");
     if (isTranslatorBudgetExceededError(error)) return geminiError(502, "request translation buffer exceeded the safe limit");
     if (error instanceof GeminiCodecError || error instanceof ChatCompletionsRequestError) return geminiError(400, error.message);
@@ -176,6 +178,7 @@ export async function handleGeminiGeneration(
     chat = geminiToChat(model, originalBody, stream);
   } catch (error) {
     if (req.signal.aborted) return failBeforeInner(ids, logCtx, 499, "request cancelled");
+    rethrowRequestContainerCapacity(error);
     if (error instanceof DecompressedBodyTooLargeError) return failBeforeInner(ids, logCtx, 413, "request body too large");
     if (isTranslatorBudgetExceededError(error)) return failBeforeInner(ids, logCtx, 502, "request translation buffer exceeded the safe limit");
     return failBeforeInner(ids, logCtx, 400, error instanceof GeminiCodecError ? error.message : "invalid JSON body");

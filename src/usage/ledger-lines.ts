@@ -6,8 +6,7 @@
  * compares the hash and request id it recorded on top, so an index can be stale but never answers
  * with another row or with a row that changed after it was indexed.
  */
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
-import { exactFileIdentity, type UsageLogRevision } from "./log";
+import { openUsageLedger, type UsageLedgerFile, type UsageLogRevision } from "./ledger-file";
 
 export interface UsageLedgerSpan {
   /** Absolute offset of the line's first byte. */
@@ -49,17 +48,16 @@ export async function readUsageLedgerLines(
   onLine: (line: Buffer, index: number) => void,
 ): Promise<void> {
   if (spans.length === 0) return;
-  let fd: number;
+  let ledger: UsageLedgerFile;
   try {
-    fd = openSync(source.path, "r");
+    ledger = openUsageLedger(source.path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new UsageLedgerSpanError("usage log is missing");
     throw error;
   }
   try {
-    const stat = fstatSync(fd);
-    const opened = exactFileIdentity(fd);
-    if (opened.dev !== source.dev || opened.ino !== source.ino || Number(stat.birthtimeMs) !== source.birthtimeMs) {
+    const opened = ledger.revision();
+    if (opened.dev !== source.dev || opened.ino !== source.ino || opened.birthtimeMs !== source.birthtimeMs) {
       throw new UsageLedgerSpanError("usage log was replaced");
     }
     const order = spans.map((_, index) => index).sort((a, b) => spans[a]!.offset - spans[b]!.offset);
@@ -70,7 +68,7 @@ export async function readUsageLedgerLines(
       const span = spans[order[at]!]!;
       const start = span.offset;
       const end = start + span.length;
-      if (!Number.isSafeInteger(start) || start < 0 || span.length <= 0 || end + 1 > stat.size) {
+      if (!Number.isSafeInteger(start) || start < 0 || span.length <= 0 || end + 1 > opened.size) {
         throw new UsageLedgerSpanError("usage log is shorter than a recorded row");
       }
       // One byte before the line and its LF prove the span still frames a whole line.
@@ -83,10 +81,10 @@ export async function readUsageLedgerLines(
           if (ahead.offset - to > COALESCE_GAP_BYTES || aheadEnd - from > MAX_WINDOW_BYTES) break;
           to = Math.max(to, aheadEnd);
         }
-        window = Buffer.allocUnsafe(Math.min(to, stat.size) - from);
+        window = Buffer.allocUnsafe(Math.min(to, opened.size) - from);
         windowStart = from;
         for (let filled = 0; filled < window.length;) {
-          const read = readSync(fd, window, filled, window.length - filled, from + filled);
+          const read = ledger.read(window, filled, window.length - filled, from + filled);
           if (read <= 0) throw new UsageLedgerSpanError("usage log shrank while it was read");
           filled += read;
         }
@@ -102,6 +100,6 @@ export async function readUsageLedgerLines(
       }
     }
   } finally {
-    closeSync(fd);
+    ledger.close();
   }
 }

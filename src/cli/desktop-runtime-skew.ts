@@ -15,6 +15,7 @@
 import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { detectDesktopInstall, type DetectProbe } from "../desktop-update/install";
+import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import type { SupervisionEvidence } from "../service/desktop-supervision.mjs";
 import { resolveServiceOwnership, resolveServiceState, type ServiceOwnershipResolution, type ServiceStateResolution } from "../service/state";
 import type { VersionSkew } from "./version-skew";
@@ -62,7 +63,7 @@ function defaultSamePath(platform: NodeJS.Platform): (left: string, right: strin
 
 function quoted(bundle: DesktopBundleCli): string {
   return bundle.platform === "win32"
-    ? `& "${bundle.ocx}"`
+    ? "& " + quotePowerShell(bundle.ocx)
     : `'${bundle.ocx.replaceAll("'", "'\\''")}'`;
 }
 
@@ -163,7 +164,7 @@ export function withDesktopSkewRemedy(skew: VersionSkew, context: DesktopSkewCon
   const found = remedyFor(skew, context);
   if (!found) return skew;
   // The call-operator form is PowerShell's; cmd.exe rejects it, and the app's page names no shell.
-  const shell = context.bundle?.platform === "win32" && found.warning.includes('& "')
+  const shell = context.bundle?.platform === "win32" && found.warning.includes("& '")
     ? " Run that command in PowerShell."
     : "";
   return { ...skew, warning: found.warning + shell, remedy: found.remedy };

@@ -25,9 +25,13 @@ describe("ocx models add --reasoning-efforts parsing", () => {
     });
   });
 
-  test("an unknown effort is rejected and names the offending value", () => {
-    const parsed = parseReasoningArgs("low,deep", undefined);
-    expect(parsed.error).toContain("deep");
+  test("a new level is kept after the known ones, and can be the default", () => {
+    expect(parseReasoningArgs("future,high,low", "future")).toEqual({ reasoningEfforts: ["low", "high", "future"], defaultReasoningEffort: "future" });
+  });
+
+  test.each(["auto", "Deep Think", "x".repeat(40)])("%s is not a level: it is rejected and named", value => {
+    const parsed = parseReasoningArgs(`low,${value}`, undefined);
+    expect(parsed.error).toContain(value);
     expect(parsed.reasoningEfforts).toBeUndefined();
   });
 

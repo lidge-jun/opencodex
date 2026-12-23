@@ -136,7 +136,7 @@ The bounds are 8,192 entries, 128 MiB per file and 512 MiB total; unsupported au
 `src/codex/windows-npm-execution.ts` installs an argv-bound synchronous Node resolution hook before
 npm's entrypoint. Both CommonJS and ESM may load only builtins and files within the held npm tree;
 ancestor/global fallback, including a later-created volume-root node_modules, refuses before module
-execution. Node versions without synchronous hooks fail closed. Executable-local DLLs are pinned too.
+execution. Node before 22.15 (and 23.0 to 23.4) lacks these hooks and stops before npm; metadata and pack read the marker that the module then prints (`npmNodeUnsupported`), Node before 18.18 is asked for its version, and the plan refuses with `node_unsupported`, that Node's version and path, and the npm command. The install runs only after both on the same pinned Node. A toolchain whose permissions or layout are not accepted is never started and refuses with `node_not_trusted` and the refused path, without a command, which would start the same Node; one that could not be opened just now stays `target_unresolved`, and registry metadata that fails verification is `target_unverified`, without a command. Executable-local DLLs are pinned too.
 A completed Windows plan has a deterministic ID. Only the bounded x64 prefix predicate below
 may set `applicable: true`; other observed layouts retain `windows_apply_disabled`.
 Active/unknown sessions still refuse earlier. Apply never overrides a refused plan.
@@ -475,8 +475,19 @@ opens only that random global Job for query and verifies the original process li
 before primary resume. It inherits only a query-only Job handle and a pre-opened private proof file;
 it cannot terminate the installer. Only zero Job members permits its flushed terminal proof. This
 proof is also required after restart: name disappearance alone cannot prove descendant termination.
-Observer failure leaves armed evidence fenced. Normal settlement also joins the observer before
-staging cleanup. Its HOME/profile/AppData, compiler temp and PowerShell analysis-cache paths all
+An observer that dies or fails leaves its armed evidence fenced for a restart. Normal settlement also
+joins the observer before staging cleanup, for at most 60 seconds counted from the end of the child, whose
+own deadline does not include that wait. An observer that ended with an error does not change the result,
+because the updater has seen the end of the child itself; one that does not end in time, or whose state
+cannot be read, makes the result ambiguous and keeps the lock, also when the observer ends later: nothing
+releases such a lock by itself. If the recovery record cannot be armed before a child is created, no process
+exists, so the lock and the record are released; before npm the result is then refused. Removing the staging
+folder is tried three times with all checks repeated, and only then leaves the lock.
+`src/cli/doctor-codex-update.ts` lets `ocx doctor` name a leftover lock and open records with the steps to clear them. It
+removes nothing, because a lock without a record can belong to an update that is still preparing. A
+permission check that ran out of time is reported as `permission_check_timeout` once nothing is retained. The log names the step and a fixed code for each of these.
+The observer loads the module of `Add-Type` by its path below `$PSHOME`, since finding it by name with the
+empty analysis cache took over 20 seconds, and falls back to the name. Its HOME/profile/AppData, compiler temp and PowerShell analysis-cache paths all
 resolve inside that private staging root. Access/query failure, missing identity and
 unproven armed or partial publication remain fenced. Parent admission additionally requires owner-process
 absence; same-process closed-worker recovery first seals its exact generation against another spawn.

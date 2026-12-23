@@ -53,6 +53,13 @@ function normalizedSid(value: string): string {
 /** Reading or writing content, or any generic right. A deny of deletion alone does not matter here. */
 const CONTENT_RIGHTS = 0xf0000003;
 const READ_RIGHTS = 0x120089;
+const GENERIC_ALL = 0x10000000, GENERIC_READ = 0x80000000, GENERIC_EXECUTE = 0x20000000;
+
+/** What the read entries grant: "(R)" on a file, "(RX)" on a folder, which also has to be entered. */
+function grantsReading(mask: number, directory: boolean): boolean {
+  const has = (rights: number) => ((mask & rights) >>> 0) === rights;
+  return has(GENERIC_ALL) || (directory ? has(READ_RIGHTS | 0x20) || has(GENERIC_READ + GENERIC_EXECUTE) : has(READ_RIGHTS) || has(GENERIC_READ));
+}
 
 /**
  * What the permission steps promise: inheritance is off, the user has full control that no deny
@@ -72,7 +79,7 @@ export function judgeWindowsAclStepResult(
     && relevantSids.has(entry.sid.toUpperCase()) && (entry.mask & CONTENT_RIGHTS) !== 0);
   const readersPresent = extraReadAces.every(ace => read.entries.some(entry => entry.type === 0 && applies(entry)
     && entry.sid.toUpperCase() === normalizedSid(ace.slice(0, ace.indexOf(":")))
-    && ((entry.mask & READ_RIGHTS) === READ_RIGHTS || (entry.mask & 0x90000000) !== 0)
+    && grantsReading(entry.mask, directory)
     && (!directory || (entry.flags & toChildren) === toChildren)));
   if (blocked || !readersPresent) return "other";
   const entries = read.entries.filter(entry => (entry.flags & inherited) !== 0

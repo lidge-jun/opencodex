@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
-import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, poolQuotaRefreshObservedAt, poolWhamPolicyObservation, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
+import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, getAccountQuotaHistory, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, peekAccountQuotaHistory, poolQuotaRefreshObservedAt, poolWhamPolicyObservation, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
+import type { WhamUsageResponse } from "../../src/codex/quota-types";
 import { codexQuotaHasFreshUsage } from "../../src/codex/quota-observation-freshness";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
@@ -139,6 +140,28 @@ describe("Codex quota snapshot persistence", () => {
     writeFileSync(join(home, FILE), JSON.stringify({ version: 1, quotas, poolTopologyUnknownAt: { other: now - 60_000 } }));
     const observedAt = (id: string) => poolQuotaRefreshObservedAt(getAccountQuota(id)!, null);
     expect([observedAt("toString"), observedAt("other")]).toEqual([now, now - 60_000]);
+  });
+
+  test("history records proven short absence but not an unmeasured short window", () => {
+    saveCodexAccountCredential("pool-a", {
+      accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
+      expiresAt: Date.now() + 3600_000,
+    });
+    const record = readCodexAccountRecord("pool-a");
+    const writer = record?.credential && capturePoolQuotaWriter("pool-a", { ...record.credential, generation: record.generation });
+    if (!writer) throw new Error("missing writer");
+    const week = { limit_window_seconds: 604800, used_percent: 30 };
+    const observe = (rate_limit: WhamUsageResponse["rate_limit"]) => {
+      const usage = { rate_limit };
+      const parsed = parseUsageQuota(usage);
+      if (!parsed) throw new Error("fixture did not parse");
+      setAccountQuotaFromParsed("pool-a", parsed, undefined, undefined, poolWhamPolicyObservation(usage, parsed),
+        { writer, raw: parsed, observedAt: Date.now(), source: "wham" });
+    };
+    observe({ allowed: true, primary_window: { limit_window_seconds: 18000 }, secondary_window: week });
+    observe({ allowed: true, primary_window: week, secondary_window: null });
+    expect(peekAccountQuotaHistory("pool-a", record).map(row => row.shortWindowAbsent)).toEqual([undefined, true]);
+    expect(JSON.stringify(getAccountQuotaHistory("pool-a"))).not.toContain("shortWindowAbsent");
   });
 
   test("a weekly-only WHAM observation retains absence through the existing disk format", async () => {

@@ -335,7 +335,7 @@ La corrupción detectada provoca una reconstrucción automática a partir de `us
 
 El índice guarda la posición de cada solicitud en `usage.jsonl`, no una copia. En una prueba con 3,4 millones de solicitudes ocupó 1 GB, frente a los 16 GB del formato anterior. Tras una actualización, OpenCodex elimina el índice en el formato antiguo y crea el nuevo la próxima vez que se utiliza el historial. También elimina un índice que nadie ha leído durante 30 días.
 
-Un índice solo se elimina mientras `usage.jsonl` conserve todo aquello a partir de lo cual se creó. De lo contrario, el archivo antiguo se conserva y, al crear un índice nuevo, pasa a llamarse, por ejemplo, `routing-history-v3.sqlite`. OpenCodex no vuelve a leer ese archivo, así que puedes borrarlo.
+Un índice solo se elimina mientras `usage.jsonl` conserve todo aquello a partir de lo cual se creó. De lo contrario, el archivo antiguo se conserva y, al crear un índice nuevo, pasa a llamarse, por ejemplo, `routing-history-v3.sqlite`. OpenCodex no vuelve a leer ese archivo, pero puede contener la única copia de solicitudes que faltan en `usage.jsonl`. Bórralo solo si no las necesitas, o haz antes una copia de seguridad.
 
 <a id="migration"></a>
 

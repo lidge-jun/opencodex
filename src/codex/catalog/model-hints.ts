@@ -38,7 +38,9 @@ import {
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
 import { declaredModelCapabilities, REASONING_CAPABILITY_FIELDS } from "../../providers/reasoning-capabilities";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
+import shippedReasoningLists from "../../providers/data/shipped-reasoning-lists.json";
+import { isReasoningEffortLearnedUnsupported } from "../../providers/reasoning-metadata";
+import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordKey, modelRecordValue } from "../../reasoning-effort";
 import { isModelVisionSidecarConsumer } from "../../vision/eligibility";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
 import { azureVendorModelMetadata, enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
@@ -305,7 +307,52 @@ export function captureCatalogModelPolicy(name: string, provider: OcxProviderCon
   }));
 }
 
+const userReasoningLists = new WeakMap<OcxProviderConfig, (modelId: string) => boolean>();
+
+/**
+ * Remember, for a captured provider, which models have a list of levels that the user wrote. The
+ * captured provider mixes them with OpenCodex's own lists, and adding a provider from a preset saves
+ * a copy of those. So a list counts as the user's only when no release had it built in for the model,
+ * or when the user declared the lists of this provider authoritative.
+ */
+export function captureUserReasoningLists(provider: OcxProviderConfig, configured: OcxProviderConfig, registryId: string): void {
+  const shipped = Object.hasOwn(shippedReasoningLists, registryId)
+    ? (shippedReasoningLists as Record<string, Record<string, string[]>>)[registryId]! : {};
+  const key = (efforts: readonly string[]) => [...new Set(efforts)].toSorted().join(",");
+  // A mark belongs to the entry that holds the list. A variant that takes its list from the base
+  // model takes the mark with it, and a variant with a list of its own needs its own mark.
+  const marked = (modelId: string) => {
+    const owner = modelRecordKey(configured.modelReasoningEfforts, modelId)?.toLowerCase();
+    return owner !== undefined && configured.userReasoningEffortModels?.some(id => id.toLowerCase() === owner) === true;
+  };
+  userReasoningLists.set(provider, modelId => {
+    const forModel = modelRecordValue(configured.modelReasoningEfforts, modelId);
+    const own = forModel ?? configured.reasoningEfforts;
+    if (own === undefined) return false;
+    if (configured.modelReasoningEffortsAuthoritative === true || marked(modelId)) return true;
+    const builtIn = forModel ? modelRecordValue(shipped, modelId) : shipped["*"];
+    return !builtIn?.some(list => key(list.split(",")) === key(own));
+  });
+}
+
+/**
+ * New levels the provider reports for a model whose list came from OpenCodex or a public catalog.
+ * Those lists can be older than the model. Only names without a rank are added: a known level that
+ * a shipped list leaves out can be missing because the provider refused it.
+ */
+function newlyReportedLevels(prov: OcxProviderConfig, modelId: string, list: readonly string[], reported: readonly string[] | undefined): string[] {
+  const writtenByUser = userReasoningLists.get(prov);
+  if (list.length === 0 || !reported || !writtenByUser || writtenByUser(modelId)) return [];
+  return reported.filter(effort => isNewReasoningLevel(effort) && !list.includes(effort)
+    && !isReasoningEffortLearnedUnsupported(prov, modelId, effort));
+}
+
 const reasoningHintSources = new WeakMap<CatalogModel, Partial<CatalogModel>>();
+
+/** The levels the provider itself reported for a discovered row, before configured lists replaced them. */
+export function reportedReasoningEfforts(model: CatalogModel): readonly string[] | undefined {
+  return (reasoningHintSources.get(model) ?? model).reasoningEfforts;
+}
 
 type ModelLimits = Pick<CatalogModel, "contextWindow" | "maxInputTokens">;
 /** Limits before output headroom was reserved. A symbol key: object spreads copy it, JSON omits it. */
@@ -391,8 +438,11 @@ export function applyProviderConfigHints(
     reasoningCapabilities.supportsReasoningEffort = false;
     reasoningCapabilities.defaultThinkingEnabled = false;
   }
+  const shippedOrConfigured = configuredReasoningEfforts(prov, model.id);
   const reasoningEfforts = reasoningCapabilities.supportsReasoningEffort === false ? []
-    : configuredReasoningEfforts(prov, model.id) ?? reasoningSource.reasoningEfforts;
+    : shippedOrConfigured
+      ? [...shippedOrConfigured, ...newlyReportedLevels(prov, model.id, shippedOrConfigured, reasoningSource.reasoningEfforts)]
+      : reasoningSource.reasoningEfforts;
   const suppressSyntheticMax = modelRecordValue(prov.modelSuppressSyntheticMax, model.id)
     ?? (model.antigravityEffortWireModelIds !== undefined);
   const defaultReasoningEffort = reasoningCapabilities.supportsReasoningEffort === false ? undefined
@@ -967,10 +1017,11 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
     ?? item.reasoning_efforts
     ?? reasoningParameters?.efforts
     ?? anthropic?.efforts;
-  const listedReasoningEfforts = normalizedStringList(rawReasoningEfforts, 8, 24);
+  // One character more than a level name can have, so that a longer one is dropped and not cut to fit.
+  const listedReasoningEfforts = normalizedStringList(rawReasoningEfforts, 16, 33);
   const reasoningEfforts = reasoningCapabilities.supportsReasoning === false || reasoningCapabilities.supportsReasoningEffort === false ? []
     : listedReasoningEfforts
-    ? sanitizeCodexReasoningEfforts(listedReasoningEfforts)
+    ? keepReasoningLevels(listedReasoningEfforts)
     : typeof rawReasoningEfforts === "boolean"
       ? (rawReasoningEfforts
         ? ((providerName === "neuralwatt" || providerName === "zai") && isGlm53ModelId(item.id)

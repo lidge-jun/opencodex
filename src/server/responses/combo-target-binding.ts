@@ -1,9 +1,10 @@
 import type { OcxConfig } from "../../types";
 import type { NormalizedComboTarget } from "../../combos/types";
 import { targetKey } from "../../combos";
-import { copyComboPickQuotaBinding } from "../../combos/resolve";
 import { routeComboTargetModel, type RouteResult } from "../../router";
 import { comboCodexAccountBindingForTarget, type ComboCodexAccountBinding } from "../../combos/target-provider";
+import { hasCodexAccountNamespace } from "../../codex/account-namespace-match";
+import { comboUnavailableResponse } from "./core-errors";
 
 /** Freeze each target's request-start Codex account namespace binding. */
 export function captureComboTargetBindings(
@@ -30,10 +31,33 @@ export function withComboTargetBinding<
   if (pick === null || pick === undefined || typeof pick === "string") return pick;
   const bindable = pick as BindableComboPick;
   const binding = bindable.codexAccountBinding ?? bindings.get(targetKey(bindable.target));
-  if (!binding) return pick;
-  const decorated = { ...bindable, codexAccountBinding: binding };
-  copyComboPickQuotaBinding(bindable, decorated);
-  return decorated as T;
+  if (binding) bindable.codexAccountBinding = binding;
+  return pick;
+}
+
+/** Refuse a bound Combo route/child once its admitted namespace leaves the live config. */
+export function comboExpectedBindingRemoval(
+  expected: { namespace: string; accountId: string } | undefined,
+  route: { codexAccountNamespace?: string; codexAccountId?: string },
+  config: OcxConfig,
+): Response | undefined {
+  const binding = expected ?? (route.codexAccountNamespace !== undefined && route.codexAccountId !== undefined
+    ? { namespace: route.codexAccountNamespace, accountId: route.codexAccountId } : undefined);
+  if (!binding || hasCodexAccountNamespace(config.codexAccountNamespaces, binding.namespace)) return undefined;
+  return comboUnavailableResponse("No available targets for combo");
+}
+
+function admittedSelectionConfig(config: OcxConfig, admitted: Map<string, string>): OcxConfig {
+  if (admitted.size === 0) return config;
+  return new Proxy(config, {
+    get(target, property, receiver) {
+      if (property !== "codexAccountNamespaces") return Reflect.get(target, property, receiver);
+      const live = target.codexAccountNamespaces;
+      return live && Object.fromEntries(Object.entries(live).map(([namespace, accountId]) => [
+        namespace, admitted.get(namespace) ?? accountId,
+      ]));
+    },
+  });
 }
 
 /** Selection view that keeps admitted accounts while still seeing live namespace existence. */
@@ -44,15 +68,17 @@ export function admittedBindingSelectionConfig(
   if (bindings.size === 0) return config;
   const admitted = new Map<string, string>();
   for (const binding of bindings.values()) admitted.set(binding.namespace, binding.accountId);
-  return new Proxy(config, {
-    get(target, property, receiver) {
-      if (property !== "codexAccountNamespaces") return Reflect.get(target, property, receiver);
-      const live = target.codexAccountNamespaces;
-      return live && Object.fromEntries(Object.entries(live).map(([namespace, accountId]) => [
-        namespace, admitted.get(namespace) ?? accountId,
-      ]));
-    },
-  });
+  return admittedSelectionConfig(config, admitted);
+}
+
+/** Selection view pinned to the namespace binding carried by one already-admitted route. */
+export function admittedRouteSelectionConfig(
+  config: OcxConfig,
+  route: { codexAccountNamespace?: string; codexAccountId?: string },
+): OcxConfig {
+  return route.codexAccountNamespace !== undefined && route.codexAccountId !== undefined
+    ? admittedSelectionConfig(config, new Map([[route.codexAccountNamespace, route.codexAccountId]]))
+    : config;
 }
 
 export function routeAdmittedComboTarget(
