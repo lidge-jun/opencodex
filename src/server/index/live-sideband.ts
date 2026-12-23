@@ -1,3 +1,4 @@
+import { exceedsJsonContainerLimit } from "../../lib/json-container-count";
 import {
   buildWarmupCompletionFrames,
   buildWsErrorFrame,
@@ -127,6 +128,8 @@ function releaseLiveSidebandAdmission(ws: ServerWebSocket<WsData>): void {
  */
 export function sendUpstreamFrame(upstream: WebSocket, frame: string | Buffer, context?: WsData["authContext"]): void {
   if (context?.kind === "pool") {
+    // Unparsed it could carry another account's metadata upstream, so it is refused like a failed send.
+    if (exceedsJsonContainerLimit(frame)) throw new Error("live frame has too many JSON objects and arrays");
     let parsed: unknown;
     try { parsed = JSON.parse(typeof frame === "string" ? frame : new TextDecoder("utf-8", { fatal: true }).decode(frame)); }
     catch { /* Non-JSON frames retain their original bytes. */ }

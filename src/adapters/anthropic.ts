@@ -6,7 +6,7 @@ import {
 import { captureAnthropicRejectionPayloads } from "./anthropic-rejection-memo";
 import { createAnthropicReplayCapture } from "./anthropic-replay";
 import { withAnthropicProgressUpdates } from "./anthropic-progress";
-import type { IncomingMeta, ProviderAdapter } from "./base";
+import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "./base";
 import { createAdapterTierMetadata, type AdapterTierMetadata } from "../providers/fastwire";
 import { mergeAnthropicBetaHeader } from "../providers/anthropic-fast";
 import { applyCommandCodeProviderSessionHeader } from "../providers/command-code-session";
@@ -30,7 +30,7 @@ import {
   retainTranslatedEventBatch,
   type TranslatorBudget,
 } from "../lib/translator-budget";
-import { modelRecordValue } from "../reasoning-effort";
+import { isNewReasoningLevel, modelRecordValue } from "../reasoning-effort";
 import { resolveThinkingEnabled } from "../clients/reasoning-controls";
 import { resolveReasoningCapabilities } from "../providers/reasoning-capabilities";
 import {
@@ -232,6 +232,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       const requestedReasoning = parsed.options.reasoning ?? defaultReasoningEffort(provider, parsed.modelId);
       // Native Claude wire constraints outrank a generic toggle declaration. Decode the boolean
       // into native effort intent, then let the family contract choose budget/adaptive/off shapes.
+      let reasoningLog: AdapterRequest["reasoningLog"];
       const effectiveReasoning = nativeThinkingContract && thinkingEnabled !== undefined
         ? thinkingEnabled ? (requestedReasoning && requestedReasoning !== "none" ? requestedReasoning : "high") : "none"
         : requestedReasoning;
@@ -309,6 +310,10 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
           const budget = Math.max(MIN_THINKING_BUDGET, Math.min(wantBudget, maxTokens - OUTPUT_FLOOR));
           body.max_tokens = maxTokens;
           body.thinking = { type: "enabled", budget_tokens: budget };
+          // A token budget cannot express a new level, so it gets the medium one. The log says so (#10031).
+          if (isNewReasoningLevel(effectiveReasoning)) {
+            reasoningLog = { effectiveEffort: "medium", wireField: "thinking_budget", wireValue: budget };
+          }
         }
         // Extended thinking disallows temperature != 1 and top_p — drop both or the API 400s.
         delete body.temperature;
@@ -439,6 +444,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
         method: "POST",
         headers,
         body: JSON.stringify(body),
+        ...(reasoningLog ? { reasoningLog } : {}),
         // Adapter-owned: the registry wrapper would otherwise report the exact absence of a
         // tier field and mislabel every fast turn as downgraded.
         tierLog: createAdapterTierMetadata(

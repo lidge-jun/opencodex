@@ -266,6 +266,8 @@ must still be entitled to use that model.
 
 ## Native and routed model toggles
 
+When discovery automatically hides new models or adds them to a custom selection, it keeps those choices while the models remain in the active list or removal history. Later updates can retire automatic entries once both lists forget a model. Existing unmarked choices and edited lists are preserved.
+
 The dashboard Models page exposes `disabledModels` toggles for bare native ids and routed
 `provider/model` ids. Account-qualified `<selector>/<native-openai-model>` ids are also supported by
 `disabledModels`, but the dashboard does not list or toggle those exact selector rows; add them to

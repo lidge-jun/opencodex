@@ -1,4 +1,4 @@
-import { canonicalizeReasoningEfforts, isDeclaredReasoningEffort } from "../../reasoning-effort";
+import { canonicalizeReasoningEfforts } from "../../reasoning-effort";
 import { knownReasoningSupport, type OpencodeCatalogModel } from "./contracts";
 
 type ReasoningMetadata = Pick<OpencodeCatalogModel, "reasoningEfforts" | "defaultReasoningEffort"
@@ -24,10 +24,16 @@ export function resolveExportReasoningAxes(effective: ReasoningMetadata | undefi
   };
 }
 
-/** Effort-enum client compatibility only; never write these choices back into model facts. */
-export function exportReasoningEfforts(model: ReasoningMetadata): string[] | undefined {
+/** Which of a model's levels a client can read, in the order it shows them. */
+type ReadableEfforts = (efforts: readonly string[]) => string[];
+
+/**
+ * Effort-enum client compatibility only; never write these choices back into model facts.
+ * A client gets known levels unless its caller says that it can read others.
+ */
+export function exportReasoningEfforts(model: ReasoningMetadata, readable: ReadableEfforts = canonicalizeReasoningEfforts): string[] | undefined {
   if (model.supportsReasoning === false) return [];
-  const efforts = model.reasoningEfforts === undefined ? undefined : canonicalizeReasoningEfforts(model.reasoningEfforts);
+  const efforts = model.reasoningEfforts === undefined ? undefined : readable(model.reasoningEfforts);
   if (model.supportsReasoningEffort === false) {
     return model.supportsThinkingToggle === true ? ["none", "high"] : [];
   }
@@ -39,17 +45,17 @@ export function exportReasoningEfforts(model: ReasoningMetadata): string[] | und
 }
 
 /** Encode the declared effort/default-thinking choice without inventing a strength. */
-export function exportDefaultReasoningEffort(model: ReasoningMetadata): string | undefined {
-  const efforts = exportReasoningEfforts(model);
+export function exportDefaultReasoningEffort(model: ReasoningMetadata, readable: ReadableEfforts = canonicalizeReasoningEfforts): string | undefined {
+  const efforts = exportReasoningEfforts(model, readable);
   if (model.supportsThinkingToggle === true && model.supportsReasoning !== false) {
     if (model.defaultThinkingEnabled === false) return "none";
     const toggleOnly = model.supportsReasoningEffort === false
-      || !model.reasoningEfforts?.some(effort => isDeclaredReasoningEffort(effort) && effort !== "none");
+      || !readable(model.reasoningEfforts ?? []).some(effort => effort !== "none");
     if (toggleOnly) return model.defaultThinkingEnabled === true ? "high" : undefined;
     if (model.defaultThinkingEnabled === true && model.defaultReasoningEffort === "none") return undefined;
   }
   const effort = model.defaultReasoningEffort;
-  if (typeof effort !== "string" || !isDeclaredReasoningEffort(effort)) return undefined;
+  if (typeof effort !== "string" || readable([effort]).length === 0) return undefined;
   return efforts === undefined || efforts.includes(effort) ? effort : undefined;
 }
 

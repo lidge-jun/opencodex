@@ -125,5 +125,5 @@ export async function handleLinkManagementRequest(
       return refused(403, "link_usage_scope_refused");
     }
   }
-  return dispatchPassiveManagementRead(req.method, target.pathname + target.search, config, deps, sessionControl, undefined, req.headers.get("accept"));
+  return dispatchPassiveManagementRead(req.method, target.pathname + target.search, config, deps, sessionControl, undefined, req.headers.get("accept"), req.signal);
 }

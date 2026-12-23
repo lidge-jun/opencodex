@@ -63,6 +63,87 @@ describe("removed model history", () => {
     expect(config.disabledModels).toContain("vendor/family");
     expect(config.modelDiscovery!.recentArrivals).toBeUndefined();
   });
+  test.each(["off", "admit"] as const)("only automatic %s choices age out with provider history", policy => {
+    const config = makeConfig(["initial"], [], policy);
+    config.disabledModels = ["vendor/manual", "other/fixed"];
+    const current = () => policy === "off" ? config.disabledModels! : config.providers.vendor.selectedModels!;
+    const choice = (id: string) => policy === "off" ? "vendor/" + id : id;
+    for (let i = 0; i < 6; i++) {
+      const ids = list("v" + i + "-", 2_000);
+      expect(reconcile(config, ids, i % 2 ? "discovery" : "converge")).toBe(true);
+      if (i === 1) config.disabledModels!.push("other/after");
+      expect(current().length).toBeLessThanOrEqual(4_000 + (policy === "off" ? 3 : 1));
+      expect(current()).toContain(choice(ids[0]!));
+      expect(reconcile(config, ids, "discovery")).toBe(false);
+    }
+    expect(current()).not.toContain(choice("v0-0000"));
+    expect(config.disabledModels!.slice(0, 3)).toEqual(["vendor/manual", "other/fixed", "other/after"]);
+    if (policy === "admit") expect(current()[0]).toBe("keep");
+    expect(reconcile(config, ["manual", "v0-0000"], "discovery")).toBe(true);
+    expect(current()).toContain(choice("v0-0000"));
+    expect(config.disabledModels!.filter(id => id === "vendor/manual")).toHaveLength(1);
+  });
+
+  test.each(["off", "admit"] as const)("retire an automatic %s choice on a refresh with no additions", policy => {
+    const config = makeConfig(["seed"], [], policy);
+    const manual = [...list("old-", 1_999), "outgoing"].map(id => "vendor/" + id);
+    if (policy === "off") config.disabledModels = manual;
+    reconcile(config, ["seed", "old"]);
+    const baseline = config.modelDiscovery!.knownModels!.vendor!;
+    baseline.removed = ["old", ...list("old-", 1_999)];
+    baseline.ids = ["seed", "outgoing"];
+    baseline.missing = { outgoing: 2 };
+    expect(reconcile(config, ["seed"])).toBe(true);
+    if (policy === "admit") expect(config.providers.vendor.selectedModels).toEqual(["keep"]);
+    else expect(config.disabledModels).toEqual(manual);
+    expect(reconcile(config, ["seed"])).toBe(false);
+  });
+
+  test("normalizing a complete effort family preserves its selected wire tier", () => {
+    const config = makeConfig(["seed"], [], "admit");
+    reconcile(config, ["seed", "family-high"]);
+    const models = [
+      { provider: "vendor", id: "family", antigravityEffortWireModelIds: {
+        low: "family-low", medium: "family-medium", high: "family-high",
+      } },
+      { provider: "vendor", id: "another" },
+    ];
+    reconcileSuccessfulModelDiscoveries({ config, models, authoritativeProviders: ["vendor"], now });
+    expect(config.providers.vendor.selectedModels).toEqual(["keep", "family-high", "another"]);
+    for (const mode of ["discovery", "converge", "converge", "converge"] as const) {
+      reconcile(config, ["another"], mode);
+      expect(config.providers.vendor.selectedModels).toEqual(["keep", "family-high", "another"]);
+    }
+    expect(config.modelDiscovery!.knownModels!.vendor!.removed).toContain("family");
+    const baseline = config.modelDiscovery!.knownModels!.vendor!;
+    baseline.removed = list("other-", 2_000);
+    reconcile(config, ["another"]);
+    expect(config.providers.vendor.selectedModels).toEqual(["keep", "another"]);
+  });
+
+  test.each(["off", "admit"] as const)("a same-size manual edit cancels %s ownership", policy => {
+    const config = makeConfig(["seed"], [], policy);
+    reconcile(config, ["seed", "old"]);
+    const entries = policy === "off" ? config.disabledModels! : config.providers.vendor.selectedModels!;
+    const manual = policy === "off" ? "vendor/pinned" : "pinned";
+    entries[entries.length - 1] = manual;
+    reconcile(config, list("first", 2_000));
+    reconcile(config, list("second", 2_000));
+    reconcile(config, list("third", 2_000));
+    const retained = policy === "off" ? config.disabledModels : config.providers.vendor.selectedModels;
+    expect(retained).toContain(manual);
+  });
+
+  test("legacy choices, duplicate provider ids and slash aliases retain their original spelling", () => {
+    const config = makeConfig(["seed"], []);
+    config.disabledModels = ["vendor/team/old", "other/team-old"];
+    reconcile(config, ["team/old", "team/new", "team/new", "team-new"]);
+    expect(config.disabledModels).toEqual(["vendor/team/old", "other/team-old", "vendor/team-new"]);
+    for (const prefix of ["a", "b", "c"]) reconcile(config, list(prefix, 2_000));
+    expect(config.disabledModels!.slice(0, 2)).toEqual(["vendor/team/old", "other/team-old"]);
+    expect(config.disabledModels).not.toContain("vendor/team-new");
+  });
+
   test("history stays bounded even when every id in it is disabled", () => {
     const old = list("old", 2005); const config = makeConfig(["a"], old);
     config.disabledModels = old.map(id => `vendor/${id}`);

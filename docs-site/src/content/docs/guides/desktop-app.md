@@ -397,7 +397,7 @@ startup page stops at **Attaching**, shows both versions and names the command t
 machine. Run it (the Windows commands are written for PowerShell), then choose **Retry**:
 
 - **On Windows, the proxy is older and is a background service running the separately installed
-  `opencodex` package**: `& "<install folder>\ocx.exe" service install` moves the service onto the
+  `opencodex` package**: `& '<install folder>\ocx.exe' service install` moves the service onto the
   app's own runtime (see below), so later app updates update it too.
 - **Elsewhere, or for a native (WinSW) service, the proxy is older and runs from the `opencodex`
   package**: `opencodex update --yes --json --version <app version>`. Unless its JSON result shows both
@@ -408,8 +408,8 @@ machine. Run it (the Windows commands are written for PowerShell), then choose *
   Taking the proxy over from the app is not a lasting fix for either, because the service starts
   it again at the next sign-in.
 - **The proxy is older and is a background service already running the app's bundled `ocx`**:
-  `& "<install folder>\ocx.exe" service restart` (on macOS and Linux, the bundled `ocx` path).
-- **The proxy is older and no service manages it**: `& "<install folder>\ocx.exe" stop`; the app
+  `& '<install folder>\ocx.exe' service restart` (on macOS and Linux, the bundled `ocx` path).
+- **The proxy is older and no service manages it**: `& '<install folder>\ocx.exe' stop`; the app
   then starts its own proxy.
 - **The proxy is older and another running OpenCodex Desktop from this installation started it**:
   choose **Quit** in that app's tray menu, which also stops its proxy. Stopping the proxy alone does

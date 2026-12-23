@@ -36,7 +36,7 @@ try {
       fetched = true;
       // A deterministic transport seam: test ordering, not a production network deadline.
       await pause("catalog");
-      return Response.json({ models: [{ slug: "fixture/late-sync" }] });
+      return Response.json({ models: [{ slug: "fixture/late-sync", supported_reasoning_levels: [] }] });
     }) as typeof fetch,
     now: () => new Date("2026-10-31T01:00:00.000Z"),
     catalogCompatibility: { supportedEfforts: () => new Set(["low", "medium", "high"]) },

@@ -124,3 +124,10 @@ No equivalent 4.5/4.6 boundary probe is recorded here. Effort and Fast/Flex poli
 independent of context parsing; xAI rows retain `supportsFlexTier: false` unless explicitly eligible.
 
 The ACP model selector supplies an exact per-model reasoning ladder and selected level. Provider-wide seeds do not widen it. Model-specific settings and custom rows can narrow it. A retained Codex row keeps its exact ladder across rebuilds.
+
+## NanoGPT reasoning headroom
+
+NanoGPT reasoning models reserve their known output limit from effective context when it is
+positive and at most half the known window. Discovery caches raw evidence so repeated
+projection does not subtract the reservation again. Both NanoGPT hosts and Chat/Responses
+adapters share this policy. Covered by `tests/providers/resolved-model-policy.test.ts`.

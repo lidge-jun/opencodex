@@ -22,7 +22,8 @@ import {
   isChatCompletionsStreamError,
 } from "../chat/outbound";
 import { applyChatEffortCap, chatCollabSurface, effortCapAppliesTo, resolvePinnedEffort, supportedLadderFor, supportsPersistent } from "./effort-policy";
-import { isPersistentReasoningEffort, mapReasoningEffort } from "../reasoning-effort";
+import { isNewReasoningLevel, isPersistentReasoningEffort, mapReasoningEffort } from "../reasoning-effort";
+import { newReasoningLevelVerdict } from "./new-reasoning-level";
 import {
   classifyError,
   cyberPolicyErrorType,
@@ -175,6 +176,11 @@ function normalizePinnedChatEffort(options: HandleNativeChatOptions): void {
     ? resolvePinnedEffort(route, selector, config)
     : undefined;
   let normalizeForWire = persistent;
+  // A level this target does not list is left out, as on the Responses route (#10031).
+  if (from !== undefined && isNewReasoningLevel(from) && newReasoningLevelVerdict(route, config, from) === "not-listed") {
+    delete chatBody.reasoning_effort;
+    logCtx.requestedEffort = `${from}->none`;
+  }
   if (pinned !== undefined) {
     logCtx.requestedEffort = from ? `${from}->${pinned}` : pinned;
     if (pinned === "none") delete chatBody.reasoning_effort;

@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import type { OcxProviderConfig } from "../../src/types";
+import type { OcxConfig, OcxProviderConfig } from "../../src/types";
+import { gatherRoutedModels } from "../../src/codex/catalog";
 import { captureWireAdapterHardPins } from "../../src/types";
 import type { ProviderRegistryEntry } from "../../src/providers/registry/types";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
@@ -8,8 +9,11 @@ import { resolveOpenAiVirtualModel } from "../../src/providers/openai-virtual-mo
 import { captureRouteStaticPolicy, routedProviderConfig } from "../../src/router";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
 import { mergeModelCapabilities } from "../../src/config/provider-validation";
+import { fetchProviderModels } from "../../src/codex/catalog/provider-models";
+import { clearModelCache } from "../../src/codex/model-cache";
 import { captureProviderGather } from "../../src/codex/catalog/gather-capture";
-import { applyProviderConfigHints, catalogModelPolicy } from "../../src/codex/catalog/model-hints";
+import { applyProviderConfigHints, copyReasoningHintSource, catalogModelPolicy } from "../../src/codex/catalog/model-hints";
+import { applyCatalogModelMetadata } from "../../src/codex/catalog/effort";
 import { declaredModelCapabilities, mergeReasoningModelCapabilities } from "../../src/providers/reasoning-capabilities";
 import { enrichProviderFromRegistry } from "../../src/providers/derive";
 import { captureFastPolicyAuthority } from "../../src/providers/service-tier";
@@ -981,6 +985,41 @@ describe("independent reasoning policy", () => {
     });
     expect(applyProviderConfigHints("synthetic", { adapter: entry.adapter, baseUrl: entry.baseUrl }, discovered)).toMatchObject(discovered);
   });
+
+  test("NanoGPT reasoning models reserve their advertised output cap from effective context", () => {
+    const nanoGpt: OcxProviderConfig = {
+      adapter: "openai-chat",
+      baseUrl: "https://nano-gpt.com/api/v1",
+      apiKey: "test-nanogpt-headroom",
+    };
+    const model = {
+      provider: "nanogpt",
+      id: "deepseek/deepseek-v4.1-flash-1214-uncensored:thinking",
+      contextWindow: 1_048_576,
+      maxOutputTokens: 256_000,
+      reasoningEfforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+      capabilities: ["vision", "reasoning", "tools"],
+    };
+    const hinted = applyProviderConfigHints("nanogpt", nanoGpt, model);
+    expect(hinted).toMatchObject({
+      contextWindow: 792_576,
+      maxInputTokens: 792_576,
+      maxOutputTokens: 256_000,
+    });
+    expect(applyProviderConfigHints("nanogpt", nanoGpt, hinted)).toMatchObject({ contextWindow: 792_576, maxInputTokens: 792_576 });
+    expect(applyProviderConfigHints("nanogpt", { ...nanoGpt, modelMaxInputTokens: { [model.id]: 100_000 } }, model).maxInputTokens).toBe(100_000);
+    const entry: Record<string, unknown> = {};
+    applyCatalogModelMetadata(entry, hinted);
+    expect(entry).toMatchObject({
+      context_window: 792_576,
+      max_context_window: 792_576,
+      auto_compact_token_limit: 713_318,
+    });
+
+    expect(applyProviderConfigHints("nanogpt", nanoGpt, { ...model, supportsReasoning: false }).contextWindow).toBe(1_048_576);
+    expect(applyProviderConfigHints("nanogpt", nanoGpt, { ...model, maxOutputTokens: 900_000 }).contextWindow).toBe(1_048_576);
+    expect(applyProviderConfigHints("gateway", { adapter: "openai-chat", baseUrl: "https://gateway.example/v1" }, model).contextWindow).toBe(1_048_576);
+  });
   test.each(["operator", "registry"])("%s noReasoningModels remains authoritative over every independent declaration", source => {
     const provider: OcxProviderConfig = { adapter: entry.adapter, baseUrl: entry.baseUrl,
       modelCapabilities: { [id]: { supportsThinkingToggle: true } },
@@ -1370,4 +1409,99 @@ test("Responses provenance survives registry enrichment and actual route and cat
     if (original === undefined) delete entry.modelCapabilities;
     else entry.modelCapabilities = original;
   }
+});
+
+
+describe("NanoGPT discovery headroom regression", () => {
+  test("cold, warm, and reloaded discovery agree for both hosts and adapters", async () => {
+    const originalFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      return Response.json({ data: [{ id: "reasoning-test", context_window: 1_048_576, max_output_tokens: 256_000, reasoning_efforts: ["high"] }] });
+    }) as typeof fetch;
+    try {
+      for (const host of ["nano-gpt.com", "api.nano-gpt.com", "gateway.example"]) {
+        for (const adapter of ["openai-chat", "openai-responses"] as const) {
+          const name = `headroom-${host}-${adapter}`;
+          const provider: OcxProviderConfig = { adapter, baseUrl: `https://${host}/api/v1`, apiKey: "test", liveModels: true, fetch: globalThis.fetch };
+          const expected = host === "gateway.example" ? 1_048_576 : 792_576;
+          clearModelCache(name);
+          const before = calls;
+          for (let i = 0; i < 3; i++) {
+            if (i === 2) clearModelCache(name);
+            const rows = await fetchProviderModels(name, provider, 60_000);
+            const row = rows.find(row => row.id === "reasoning-test");
+            expect(row?.contextWindow).toBe(expected);
+            if (host !== "gateway.example") expect(row?.maxInputTokens).toBe(expected);
+          }
+          expect(calls - before).toBe(2);
+          clearModelCache(name);
+        }
+      }
+    } finally { globalThis.fetch = originalFetch; }
+  });
+
+  test("an undated configured alias of a dated live model reserves the headroom once", async () => {
+    const name = "headroom-dated-alias";
+    const fetchModels = (async () => Response.json({ data: [
+      { id: "alias-test-20261201", context_window: 1_048_576, max_output_tokens: 256_000, reasoning_efforts: ["high"] },
+    ] })) as unknown as typeof fetch;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchModels;
+    const provider: OcxProviderConfig = {
+      adapter: "openai-chat", baseUrl: "https://nano-gpt.com/api/v1", apiKey: "test",
+      liveModels: true, models: ["alias-test"], fetch: fetchModels,
+    };
+    clearModelCache(name);
+    try {
+      for (const cache of ["cold", "warm"]) {
+        const rows = await fetchProviderModels(name, provider, 60_000);
+        expect({ cache, windows: Object.fromEntries(rows.map(row => [row.id, row.contextWindow])) })
+          .toEqual({ cache, windows: { "alias-test-20261201": 792_576, "alias-test": 792_576 } });
+      }
+    } finally { globalThis.fetch = originalFetch; clearModelCache(name); }
+  });
+
+  test("a custom row and a vision combo reserve the headroom once", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({ data: [
+      { id: "m", context_window: 1_048_576, max_output_tokens: 256_000, reasoning_efforts: ["high"] },
+    ] })) as unknown as typeof fetch;
+    const provider: OcxProviderConfig = {
+      adapter: "openai-chat", baseUrl: "https://nano-gpt.com/api/v1", apiKey: "test", liveModels: true, noVisionModels: ["m"],
+      fetch: globalThis.fetch,
+    };
+    try {
+      for (const customModels of [undefined, [{ provider: "headroom-combo", modelId: "m" }]]) {
+        clearModelCache("headroom-combo");
+        const rows = await gatherRoutedModels({
+          port: 10100, defaultProvider: "headroom-combo", providers: { "headroom-combo": provider },
+          combos: { one: { targets: [{ provider: "headroom-combo", model: "m" }] } },
+          ...(customModels ? { customModels } : {}),
+        } as OcxConfig);
+        expect(rows.map(row => [row.id, row.contextWindow]).sort()).toEqual([["m", 792_576], ["one", 792_576]]);
+      }
+    } finally { globalThis.fetch = originalFetch; clearModelCache("headroom-combo"); }
+  });
+
+  test("a clone with a replaced window reserves headroom from the new window", () => {
+    const provider: OcxProviderConfig = { adapter: "openai-chat", baseUrl: "https://nano-gpt.com/api/v1" };
+    const row = applyProviderConfigHints("headroom-clone", provider,
+      { id: "m", provider: "headroom-clone", contextWindow: 1_048_576, maxOutputTokens: 256_000, supportsReasoning: true });
+    const replaced = copyReasoningHintSource(row, { ...row, contextWindow: 2_097_152, maxInputTokens: undefined });
+    expect(applyProviderConfigHints("headroom-clone", provider, replaced).contextWindow).toBe(1_841_152);
+  });
+
+  test("a captured gather keeps its discovery headroom policy when the registry changes", () => {
+    const entry = PROVIDER_REGISTRY.find(item => item.id === "nanogpt")!;
+    const previous = entry.reserveReasoningOutputHeadroom;
+    const provider: OcxProviderConfig = { adapter: "openai-chat", baseUrl: "https://nano-gpt.com/api/v1" };
+    const captured = captureProviderGather("headroom-snapshot", provider, { kind: "refreshing" });
+    try {
+      entry.reserveReasoningOutputHeadroom = false;
+      expect(captured.policy.reserveReasoningOutputHeadroom).toBe(true);
+      expect(applyProviderConfigHints("headroom-snapshot", captured.provider, { id: "m", provider: "headroom-snapshot", contextWindow: 1_048_576, maxOutputTokens: 256_000, supportsReasoning: true }).contextWindow).toBe(792_576);
+    } finally { entry.reserveReasoningOutputHeadroom = previous; }
+  });
 });

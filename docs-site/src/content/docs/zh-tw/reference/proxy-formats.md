@@ -163,6 +163,8 @@ canonical ChatGPT Codex 路由的上游只接受 SSE，因此僅對上游請求�
 
 這些端點說 Claude Code 與相容客戶端使用的 Anthropic Messages 方言。多數請求被轉譯為 Responses、正常路由，然後轉譯回 Anthropic JSON 或 Anthropic SSE。
 
+轉譯後的請求傳送到 `api.openai.com` 的 OpenAI Responses API 時，1 到 15 的 `max_tokens` 會以 16 傳送，這是該 API 接受的最小值。因此回應最多可能有 16 個 token。其他值維持不變。
+
 原生 Anthropic passthrough 僅在以下全部為真時合格：
 
 - 原生 passthrough 未在 Claude Code 設定中被停用；
@@ -206,7 +208,7 @@ user-agent。回應為 `{ "version": 1, "models": [...] }`，帶有 `Cache-Contr
 不需要管理員權杖，也不上傳設定檔。項目是 hub 發出的 Desktop 設定模型，不是 Codex 目錄列。
 
 此格式與 `ids=cli` 或任何 `client_version` 一起使用時回傳 HTTP 400。未指定格式時，上述一般
-契約維持不變。Claude 關閉時回傳 `{ "version": 1, "models": [] }`；已連接的 Desktop apply
+契約維持不變。Messages API 關閉時回傳 `{ "version": 1, "models": [] }`；已連接的 Desktop apply
 會視為無法使用，不寫入替代設定。回傳一般目錄而非版本 1 的舊 hub 不受支援，客戶端不會改用
 本機產生的 ID。
 

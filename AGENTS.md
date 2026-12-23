@@ -383,17 +383,37 @@ than nudged.
 
 ## CI policy (maintainer decision — do not change)
 
-- Pull requests run **only the fast Ubuntu subset**. By default that is `gates` plus
-  `test changed` (import-graph tests for the diff); the four full Ubuntu shards run on a
-  pull request only with the `ci:full` label or a CI/harness/toolchain/dependency change.
-  Merged pull requests are verified in batches by a manual `dev` dispatch
-  (`MAINTAINERS.md`, "Batched merges"). Because `test changed` follows the module graph,
-  add `ci:full` for changes it cannot see (subprocesses, files read as data, generated output).
-- Full cross-platform (macOS/Windows) CI runs **only** via manual
-  `workflow_dispatch` on `dev`. A successful complete `lane=all` run establishes
-  evidence for its exact dev commit; a PR run or narrower manual lane does not.
+- Pull requests run the **fast Ubuntu subset by default**: `gates` plus `test changed`. `test changed`
+  runs the tests closest to the diff, up to about 600 recorded test-seconds, and its job summary says how
+  many it deferred (`scripts/ci/affected-tests.ts`). A CI, harness, toolchain or dependency change runs the
+  five full Ubuntu shards instead.
+- Heavier checks on a pull request are **opt-in, by label**. Set the labels when you create the pull
+  request. Changing one of them later cancels the run in progress and starts it again, if that run had read
+  the labels already. Other labels do not touch a run. A requested job that did not run fails the `ci` check.
+
+  | Label | Adds |
+  | --- | --- |
+  | `ci:full` | the five full Ubuntu shards, for any changed path |
+  | `ci:windows` | the Windows release set, eight shards |
+  | `ci:macos` | the four macOS shards |
+
+  Use `ci:full` when a change reaches shared contracts in ways the selection cannot see, such as a
+  subprocess or a file that a script reads as data. Use a platform label for one risky change. The account
+  has five macOS slots, so do not add `ci:macos` by habit.
+- Merged pull requests are verified in batches by a manual `dev` dispatch (`MAINTAINERS.md`, "Batched
+  merges"). Only a successful complete `lane=all` run is release evidence, for its exact dev commit. A pull
+  request run, with or without labels, and a narrower manual lane are not.
+- The Windows part of `lane=all` runs the tests that can differ on Windows plus core paths
+  (`scripts/ci/windows-test-set.ts`). `windows-full.yml` runs the complete suite there. It blocks nothing;
+  file and fix what it finds.
+- To check single test files on a hosted Windows runner before `ci:windows`, run
+  `gh workflow run windows-files.yml --ref <branch> -f files="tests/windows/x.test.ts"`. It is a diagnosis
+  and replaces no required check.
+- A shard runs all its batches after a test failure and repeats a failed batch once, whole and in the same
+  order. A pass is reported as flaky in the job summary. Fix a flaky test instead of relying on the repeat.
+  A crash or a timeout is never repeated.
 - A manual `lane=all` dispatch is a **batch check on `dev`**, never a per-PR gate.
-  One run is 46 jobs (18 Windows, 9 macOS, 19 Linux) and more than five runner-hours, and the
+  One run is 40 jobs (12 Windows, 9 macOS, 19 Linux) and several runner-hours, and the
   account has only five macOS slots (a macOS job can queue), so per-PR dispatches starve
   every other check. On 2026-10-27, parallel agent lanes dispatched 48 of them in twelve hours (about 13,000
   runner-minutes). The queue passed 200 runs, and ordinary PR checks waited hours to start.
@@ -405,8 +425,8 @@ than nudged.
     own superseded dispatches with `gh run cancel`.
   - Every description edit or label change starts a `PR gates` run with three gate jobs. Batch
     those edits, and keep the number of agents working pull requests in parallel small.
-- **Never** add a `dev` push trigger, or `pull_request` runs for macOS/Windows
-  jobs, to any workflow. PRs that change this policy will be closed.
+- **Never** add a `dev` push trigger, or macOS/Windows jobs that run on a pull request
+  without a label, to any workflow. PRs that change this policy will be closed.
 
 ## Branch policy
 
