@@ -237,6 +237,8 @@ with subprocess.Popen([sys.argv[1], "doctor", "partial-tty"], stdin=subprocess.P
         os.close(master)
 `, join(shim, "claude")], active);
       expect(partialTty.status, partialTty.stderr).toBe(0);
+    } else {
+      console.warn("Skipping the Claude shim check with terminal stderr because python3 is unavailable.");
     }
     const routed = await run(["claude", "-p", "--", "--help", "", "two words", "å\nnext"], active, "from stdin");
     expect(routed.status, routed.stderr).toBe(23);
