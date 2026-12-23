@@ -244,6 +244,9 @@ Ces points de terminaison parlent le dialecte Anthropic Messages utilisé par Cl
 La plupart des requêtes sont traduites en réponses, acheminées normalement, puis retraduites en Anthropic JSON
 ou Anthropic SSE.
 
+Quand une requête traduite est envoyée à l'API OpenAI sur `api.openai.com`, un `max_tokens` de 1 à 15 devient 16,
+le minimum accepté par cette API. La réponse peut alors compter jusqu'à 16 jetons. Les autres valeurs ne changent pas.
+
 Le relais Anthropic natif n'est éligible que lorsque tous les éléments suivants sont vrais :
 
 - le passthrough natif n'a pas été désactivé dans la configuration Claude Code ;

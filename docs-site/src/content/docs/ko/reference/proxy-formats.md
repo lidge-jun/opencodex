@@ -212,6 +212,9 @@ provider 실패를 속도 제한, 할당량 또는 크레딧 소진, 컨텍스�
 이 엔드포인트는 Claude Code와 호환 클라이언트가 사용하는 Anthropic Messages 방언을 말합니다. 대부분의 요청은
 Responses로 변환되어 일반적으로 라우팅된 뒤, Anthropic JSON 또는 Anthropic SSE로 다시 변환됩니다.
 
+변환된 요청을 `api.openai.com`의 OpenAI API로 보낼 때 1~15인 `max_tokens`는 이 API가 받는 최솟값인 16으로 보냅니다.
+그래서 응답이 최대 16토큰까지 나올 수 있습니다. 다른 값은 바꾸지 않습니다.
+
 변환되는 Messages 요청의 reasoning 재전송은 요청 전체의 번역 예산을 공유합니다. 이 예산에는
 인코딩·디코딩 과정에서 생기는 복사본도 포함됩니다. 한도를 초과하면 `translation_buffer_limit`과
 HTTP 413을 반환하며, 한도에 맞추려고 서명이나 불투명 reasoning 데이터를 자르지 않습니다.

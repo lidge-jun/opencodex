@@ -163,6 +163,8 @@ canonical ChatGPT Codex 路由的上游只接受 SSE，因此僅對上游請求�
 
 這些端點說 Claude Code 與相容客戶端使用的 Anthropic Messages 方言。多數請求被轉譯為 Responses、正常路由，然後轉譯回 Anthropic JSON 或 Anthropic SSE。
 
+轉譯後的請求傳送到 `api.openai.com` 的 OpenAI API 時，1 到 15 的 `max_tokens` 會以 16 傳送，這是該 API 接受的最小值。因此回應最多可能有 16 個 token。其他值維持不變。
+
 原生 Anthropic passthrough 僅在以下全部為真時合格：
 
 - 原生 passthrough 未在 Claude Code 設定中被停用；
