@@ -664,6 +664,10 @@ To put everything back into one plain `usage.jsonl`, run `ocx stop` and then
   already waiting to be compressed.
 - **Disks without hard links**, for example exFAT, cannot be restored safely, so compression does not
   start there. The status command says so.
+- **On Windows**, a program that opens `usage.jsonl` and does not let others rename it keeps
+  compression from starting. OpenCodex tries again every minute for ten minutes, and then once a day
+  or after a restart. Nothing is lost, but `usage.jsonl` keeps growing. The status command says why.
+  Close that program and run `ocx restart`.
 - **Backups** need both `usage.jsonl` and `usage-segments/` from the same moment. A run between two
   copies moves rows from one to the other, and the backup can then lack them. Run `ocx stop` and end
   every `ocx batch` first, or use a snapshot of the whole disk.
