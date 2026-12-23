@@ -154,10 +154,24 @@ test("apply all writes each remaining proposal once and skips unsized roles", as
   expect(button("Apply all").disabled).toBe(true);
 });
 
-test("a proposal without an effort keeps the latest saved effort even if sizing saw an older one", async () => {
-  roleRows = roleRows.map(row => row.role === "worker" ? { ...row, effort: "medium" } : row);
+test("a newer sizing read wins over role data cached before the request", async () => {
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, model: "a/small", effort: "low" } : row);
   await mount();
   await click(button("Auto-assign"));
+  expect(proposal("explorer").textContent).toContain("gpt-5.5 · high");
+  expect(proposal("explorer").textContent).not.toContain("Already set");
+  await click(button("Apply all"));
+  expect(requests[1]?.url).toBe(`${apiBase}/api/codex-agent-roles/explorer`);
+});
+
+test("a proposal without an effort keeps a local save confirmed after sizing started", async () => {
+  await mount();
+  await click(button("Auto-assign"));
+  const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Reasoning effort (worker)"]')!;
+  await click(trigger);
+  const medium = [...testWindow.document.querySelectorAll('[role="option"]')].find(node => node.textContent === "medium")!;
+  await act(async () => { medium.click(); });
+  await click(roleRow("worker").querySelector<HTMLButtonElement>("button.btn-primary")!);
   expect(proposal("worker").textContent).toContain("a/mid · medium");
   await click(button("Apply", proposal("worker")));
   expect(roleRow("worker").querySelectorAll("td")[1]!.textContent).toBe("a/mid · medium");

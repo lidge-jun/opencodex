@@ -32,12 +32,12 @@ function alreadySet(p: RoleProposal): boolean {
 
 export default function LazyCodexRoleAutoAssign({
   apiBase,
-  roles,
+  savedRoles,
   busy,
   apply,
 }: {
   apiBase: string;
-  roles: readonly Pick<RoleProposal, "role" | "model" | "effort">[];
+  savedRoles: Record<string, Pick<RoleProposal, "model" | "effort">>;
   busy: boolean;
   apply: (role: string, model: string, effort: string | undefined, batch?: string) => Promise<SavedRole | null>;
 }) {
@@ -45,7 +45,7 @@ export default function LazyCodexRoleAutoAssign({
   const [running, setRunning] = useState(false);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<Proposals | null>(null);
+  const [result, setResult] = useState<(Proposals & { baseline: typeof savedRoles }) | null>(null);
   const [applied, setApplied] = useState<Record<string, boolean>>({});
   const [summary, setSummary] = useState<string | null>(null);
 
@@ -60,7 +60,7 @@ export default function LazyCodexRoleAutoAssign({
         body: "{}",
       });
       const payload = await readJsonOrThrow<Proposals>(response, t("integrations.lazycodexRoles.auto.failed"));
-      setResult(payload ?? null);
+      setResult(payload ? { ...payload, baseline: savedRoles } : null);
       setApplied({});
     } catch (caught) {
       setResult(null);
@@ -70,11 +70,10 @@ export default function LazyCodexRoleAutoAssign({
     }
   };
 
-  // A save can finish while sizing is in flight. An omitted effort keeps the saved value.
-  const savedByRole = new Map(roles.map(row => [row.role, row]));
+  // Sizing reads the files afresh. Only a local save since the request began can supersede that read.
   const proposals = (result?.proposals ?? []).map(proposal => {
-    const saved = savedByRole.get(proposal.role);
-    return saved && !applied[proposal.role]
+    const saved = savedRoles[proposal.role];
+    return saved && saved !== result?.baseline[proposal.role] && !applied[proposal.role]
       ? { ...proposal, model: saved.model, effort: saved.effort }
       : proposal;
   });
