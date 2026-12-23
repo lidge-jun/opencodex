@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { dlopen, ptr, toArrayBuffer, type Pointer } from "bun:ffi";
+import { rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { childGoneWithCalls, windowsCodexCliChildGone, type WindowsLifetimeCalls } from "../../src/codex/windows-cli-recovery";
 import { securityAttributes, wide, WindowsChildNative } from "../../src/codex/windows-cli-child-native";
 import { cleanupUnstartedWindowsChild, startWindowsCliChildWithNative, type WindowsCliChild } from "../../src/codex/windows-cli-child";
@@ -76,8 +79,16 @@ describe.skipIf(!windows)("the Job of a Codex update, here and in released versi
     try { return BigInt(kernel.CreateJobObjectW(ptr(security), ptr(text))); }
     finally { native.k.LocalFree!(descriptor as never); native.dispose(); }
   };
-  const start = (name: string, script: string): WindowsCliChild => startWindowsCliChildWithNative({ executable: process.execPath, args: ["-e", script],
-    cwd: process.cwd(), env: { SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP }, policy: "installer", recoveryJobName: name }, new WindowsChildNative());
+  /** A child in a Job of this name. It ends when the test says so, also after a failed check. */
+  const start = (name: string): { child: WindowsCliChild; end: () => Promise<boolean> } => {
+    const gate = join(tmpdir(), "ocx-job-gate-" + crypto.randomUUID());
+    const child = startWindowsCliChildWithNative({ executable: process.execPath, args: ["-e", "while (!require('fs').existsSync(" + JSON.stringify(gate) + ")) await Bun.sleep(10)"],
+      cwd: process.cwd(), env: { SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP }, policy: "installer", recoveryJobName: name }, new WindowsChildNative());
+    return { child, end: async () => {
+      writeFileSync(gate, "");
+      try { return child.process ? (await child.wait()).terminal : await cleanupUnstartedWindowsChild(child); } finally { rmSync(gate, { force: true }); }
+    } };
+  };
   const describeHandle = (handle: bigint) => {
     const nt = dlopen("ntdll.dll", { NtQueryObject: { args: ["u64", "i32", "ptr", "u32", "ptr"], returns: "i32" } });
     const advapi = dlopen("advapi32.dll", { GetKernelObjectSecurity: { args: ["u64", "u32", "ptr", "u32", "ptr"], returns: "i32" } });
@@ -86,68 +97,68 @@ describe.skipIf(!windows)("the Job of a Codex update, here and in released versi
       expect(Number(nt.symbols.NtQueryObject(handle, 0, ptr(basic), basic.length, ptr(size)))).toBe(0);
       // Owner, group, permission list and integrity label.
       expect(advapi.symbols.GetKernelObjectSecurity(handle, 0x17, ptr(security), security.length, ptr(size))).not.toBe(0);
-      return { attributes: basic.readUInt32LE(0), access: "0x" + basic.readUInt32LE(4).toString(16), security: security.subarray(0, size.readUInt32LE()).toString("hex") };
+      // Only a digest: the descriptor names the account, and a failed comparison is printed.
+      return { attributes: basic.readUInt32LE(0), access: "0x" + basic.readUInt32LE(4).toString(16),
+        security: new Bun.CryptoHasher("sha256").update(security.subarray(0, size.readUInt32LE())).digest("hex") };
     } finally { nt.close(); advapi.close(); }
   };
 
-  test("a Job from a released version is found, and one from here is found by a released version", async () => {
-    const lib = load(), kernel = lib.symbols, session = Buffer.alloc(4);
+  test("a Job from a released version is found by this one", async () => {
+    const lib = load(), kernel = lib.symbols, session = Buffer.alloc(4), name = jobName(), job = createThroughKernel32(kernel, name);
+    const live = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    const process_ = BigInt(kernel.OpenProcess(0x101, 0, live.pid)); // Terminate and set quota, which a Job needs.
     try {
       kernel.ProcessIdToSessionId(process.pid, ptr(session));
-      const old = jobName(), oldJob = createThroughKernel32(kernel, old);
-      const live = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-      const process_ = BigInt(kernel.OpenProcess(0x101, 0, live.pid)); // Terminate and set quota, which a Job needs.
-      try {
-        expect(kernel.AssignProcessToJobObject(oldJob, process_)).toBe(1);
-        // The process number is unknown, so only the Job can say that something still runs.
-        expect(windowsCodexCliChildGone(NO_PROCESS, "1", old)).toBe(false);
-        expect(windowsCodexCliChildGone(NO_PROCESS, "1", jobName())).toBe(true);
-        console.log("session " + session.readUInt32LE() + ", released Job " + queryWindowsFixtureObjectName(oldJob));
-        expect(queryWindowsFixtureObjectName(oldJob)?.endsWith(nativeCodexCliJobPath(old))).toBe(true);
-      } finally { live.kill(); await live.exited; kernel.CloseHandle(process_); }
-      for (let i = 0; i < 200 && !windowsCodexCliChildGone(NO_PROCESS, "1", old); i++) await Bun.sleep(10);
-      expect(windowsCodexCliChildGone(NO_PROCESS, "1", old)).toBe(true);
-      kernel.CloseHandle(oldJob);
+      expect(kernel.AssignProcessToJobObject(job, process_)).toBe(1);
+      // The process number is unknown, so only the Job can say that something still runs.
+      expect(windowsCodexCliChildGone(NO_PROCESS, "1", name)).toBe(false);
+      expect(windowsCodexCliChildGone(NO_PROCESS, "1", jobName())).toBe(true);
+      console.log("session " + session.readUInt32LE() + ", released Job " + queryWindowsFixtureObjectName(job));
+      expect(queryWindowsFixtureObjectName(job)?.endsWith(nativeCodexCliJobPath(name))).toBe(true);
+      live.kill(); await live.exited;
+      for (let i = 0; i < 1_000 && !windowsCodexCliChildGone(NO_PROCESS, "1", name); i++) await Bun.sleep(10);
+      expect(windowsCodexCliChildGone(NO_PROCESS, "1", name)).toBe(true);
+    } finally { live.kill(); await live.exited; kernel.CloseHandle(process_); kernel.CloseHandle(job); lib.close(); }
+  }, 30_000);
 
-      const name = jobName(), text = wide(name), child = start(name, "await Bun.sleep(1500)");
+  test("a Job from this version is found by a released one", async () => {
+    const lib = load(), kernel = lib.symbols, name = jobName(), text = wide(name), { child, end } = start(name);
+    try {
       expect(child.setupFailure).toBeNull();
       const seen = BigInt(kernel.OpenJobObjectW(4, 0, ptr(text)));
       expect(seen).not.toBe(0n);
-      expect(queryWindowsFixtureObjectName(seen)).toBe(queryWindowsFixtureObjectName(child.job));
+      const names = [queryWindowsFixtureObjectName(seen), queryWindowsFixtureObjectName(child.job)];
       kernel.CloseHandle(seen);
+      expect(names[0]).toBe(names[1]!);
       expect(windowsCodexCliChildGone(NO_PROCESS, "1", name)).toBe(false);
       expect(windowsCodexCliChildGone(child.pid, child.creationTime!, jobName())).toBe(false);
       const pid = child.pid, created = child.creationTime!;
-      expect((await child.wait()).terminal).toBe(true);
+      expect(await end()).toBe(true);
       expect(windowsCodexCliChildGone(pid, created, name)).toBe(true);
-    } finally { lib.close(); }
+    } finally { await end(); lib.close(); }
   }, 30_000);
 
   test("an existing name is refused and never opened", async () => {
-    const lib = load(), kernel = lib.symbols;
+    const lib = load(), kernel = lib.symbols, name = jobName(), text = wide(name);
+    let existing = createThroughKernel32(kernel, name);
+    const { child, end } = start(name);
     try {
-      const name = jobName(), text = wide(name), existing = createThroughKernel32(kernel, name);
-      const child = start(name, "process.exit(0)");
       expect(child.setupFailure).toBe("windows_child_job_exists");
       expect({ job: child.job, process: child.process, handles: child.native.handles.size }).toEqual({ job: 0n, process: 0n, handles: 0 });
-      await cleanupUnstartedWindowsChild(child);
       // Nobody else holds it, so it is gone with its only handle.
-      kernel.CloseHandle(existing);
+      kernel.CloseHandle(existing); existing = 0n;
       expect(BigInt(kernel.OpenJobObjectW(4, 0, ptr(text)))).toBe(0n);
       expect(windowsCodexCliChildGone(NO_PROCESS, "1", name)).toBe(true);
-    } finally { lib.close(); }
+    } finally { if (existing) kernel.CloseHandle(existing); await end(); lib.close(); }
   });
 
   test("rights, permission list and inheritance are those of a released version", async () => {
-    const lib = load(), kernel = lib.symbols;
+    const lib = load(), kernel = lib.symbols, released = createThroughKernel32(kernel, jobName()), { child, end } = start(jobName());
     try {
-      const released = createThroughKernel32(kernel, jobName()), child = start(jobName(), "await Bun.sleep(300)");
       expect(child.setupFailure).toBeNull();
       const here = describeHandle(child.job);
-      console.log("Job " + JSON.stringify(here));
+      console.log("Job attributes " + here.attributes + ", access " + here.access);
       expect(here).toEqual(describeHandle(released));
-      kernel.CloseHandle(released);
-      expect((await child.wait()).terminal).toBe(true);
-    } finally { lib.close(); }
-  });
+    } finally { kernel.CloseHandle(released); await end(); lib.close(); }
+  }, 30_000);
 });
