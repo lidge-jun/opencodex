@@ -169,16 +169,19 @@ const requestPacingSchema = z.object({
 /** Upper bounds for provider-scoped upstream budgets: the largest setTimeout delay, in ms. */
 export const PROVIDER_CONNECT_TIMEOUT_MAX_MS = 2_147_483_647;
 export const PROVIDER_STALL_TIMEOUT_MAX_SEC = 2_147_483;
+export const PROVIDER_TURN_TIMEOUT_MAX_MS = 2_147_483_647;
 
 /**
- * Validate provider-scoped `connectTimeoutMs` / `stallTimeoutSec` on a strict write. Absent is
- * valid (inherit the global value); otherwise each must be an integer from 0 (disabled for this
- * provider) to its maximum. Returns null when valid, else a human-readable error.
+ * Validate provider-scoped `connectTimeoutMs` / `stallTimeoutSec` / `turnTimeoutMs` on a strict
+ * write. Absent is valid (inherit the global value or adapter default); otherwise each must be an
+ * integer from 0 (disabled for this provider) to its maximum. Returns null when valid, else a
+ * human-readable error.
  */
 export function providerTimeoutOverrideConfigError(provider: Record<string, unknown>): string | null {
   for (const [field, max] of [
     ["connectTimeoutMs", PROVIDER_CONNECT_TIMEOUT_MAX_MS],
     ["stallTimeoutSec", PROVIDER_STALL_TIMEOUT_MAX_SEC],
+    ["turnTimeoutMs", PROVIDER_TURN_TIMEOUT_MAX_MS],
   ] as const) {
     const value = provider[field];
     if (value === undefined) continue;
@@ -406,6 +409,7 @@ export const providerConfigSchema = z.object({
   // Provider-scoped header/body budgets; a malformed hand edit degrades to "inherit the global".
   connectTimeoutMs: z.number().int().min(0).max(PROVIDER_CONNECT_TIMEOUT_MAX_MS).optional().catch(undefined),
   stallTimeoutSec: z.number().int().min(0).max(PROVIDER_STALL_TIMEOUT_MAX_SEC).optional().catch(undefined),
+  turnTimeoutMs: z.number().int().min(0).max(PROVIDER_TURN_TIMEOUT_MAX_MS).optional().catch(undefined),
   mcpMaxTools: z.number().int().positive().optional(),
   mcpMaxSchemaBytes: z.number().int().positive().optional(),
   mcpMaxResultBytes: z.number().int().positive().optional(),

@@ -394,6 +394,12 @@ export interface OcxProviderConfig {
    * The web-search plan also uses the setting to size its independent bridge watchdog.
    */
   stallTimeoutSec?: number;
+  /**
+   * Wall-clock ceiling (ms) for one turn of a coding-agent CLI adapter (`claude-cli`, `codebuddy`,
+   * `qoder`). Omitted keeps the 300000 default and `0` disables the ceiling. Other adapters ignore
+   * it. Client cancellation and `stallTimeoutSec` still apply.
+   */
+  turnTimeoutMs?: number;
   /** Cursor MCP compatibility bounds; positive integers when configured. */
   mcpMaxTools?: number;
   mcpMaxSchemaBytes?: number;

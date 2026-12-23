@@ -877,7 +877,7 @@ export function refuseLossyClaudeReplay(input: PersistentClaudeTurnInput, busy =
 export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput): Promise<void> {
   const { provider, parsed, incoming, emit, owner, toolBridge, stagedSystemPrompt, deps } = input;
   const spawnFn = deps.spawn ?? nodeSpawn;
-  const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = deps.timeoutMs ?? provider.turnTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   const killGraceMs = deps.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const reapTimeoutMs = deps.reapTimeoutMs ?? (killGraceMs * 2 + 250);
   const initializeTimeoutMs = deps.initializeTimeoutMs ?? DEFAULT_INITIALIZE_TIMEOUT_MS;
@@ -1361,7 +1361,7 @@ async function executeTurnOnProcess(ctx: {
     finishTurn("aborted");
   };
   incoming.abortSignal?.addEventListener("abort", onAbort, { once: true });
-  const timeoutTimer = ctx.setTimeoutFn(() => {
+  const timeoutTimer = ctx.timeoutMs === 0 ? undefined : ctx.setTimeoutFn(() => {
     timedOut = true;
     finishTurn("error");
   }, ctx.timeoutMs);
@@ -1680,7 +1680,7 @@ async function executeTurnOnProcess(ctx: {
   }
 
   await turnFinished;
-  ctx.clearTimeoutFn(timeoutTimer);
+  if (timeoutTimer !== undefined) ctx.clearTimeoutFn(timeoutTimer);
   incoming.abortSignal?.removeEventListener("abort", onAbort);
   releaseOpenToolBlocks(state);
 
