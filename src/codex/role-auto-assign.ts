@@ -109,7 +109,7 @@ export function classifyRoleModelCandidates(
       .filter(({ candidate }) => candidate.unitPrice !== null)
       .sort((a, b) => a.candidate.unitPrice! - b.candidate.unitPrice! || a.order - b.order)
       .map(({ candidate }) => candidate.model));
-  const byFamily = byScore.size > 0 ? new Map<string, SizingTier>() : tierByFamily(unmapped);
+  const byFamily = byScore.size > 0 ? new Map<string, SizingTier>() : tierByFamily(candidates);
   return candidates.map((candidate): ClassifiedCandidate => {
     const fromMapping = mapped.get(candidate.model);
     if (fromMapping) return { ...candidate, tier: fromMapping, tierSource: "mapping", score: null };
@@ -152,7 +152,7 @@ function supersededModels(classified: readonly ClassifiedCandidate[]): Set<strin
   const known = familyTiered(classified);
   return new Set(known
     .filter(entry => known.some(other => isOlderInFamily(entry.family, other.family)
-      && (other.unitPrice ?? Infinity) <= (entry.unitPrice ?? Infinity)))
+      && other.unitPrice !== null && entry.unitPrice !== null && other.unitPrice <= entry.unitPrice))
     .map(entry => entry.model));
 }
 

@@ -119,6 +119,18 @@ describe("family capability in tiering", () => {
     expect(pick([candidate("a/claude-sonnet-5-6", null), candidate("b/claude-sonnet-5-6", 12)], "standard")).toBe("b/claude-sonnet-5-6");
   });
 
+  test("a mapped successor still determines the generation of its older sibling", () => {
+    const pool = [candidate("claude-opus-4-8", null), candidate("claude-opus-5-6", null)];
+    const mapped = classifyRoleModelCandidates(pool, { standard: ["claude-opus-5-6"] });
+    expect(mapped.map(entry => entry.tier)).toEqual(["standard", "standard"]);
+    expect(mapped[1]?.tierSource).toBe("mapping");
+  });
+
+  test("an unknown price cannot displace the current model as a cheaper upgrade", () => {
+    const pool = [candidate("claude-opus-5-5", null), candidate("claude-opus-5-6", null)];
+    expect(pick(pool, "frontier", "claude-opus-5-5")).toBe("claude-opus-5-5");
+  });
+
   test("a user mapping and measured scores both outrank the family", () => {
     const pool = [candidate("claude-haiku-5-5", 0.6), candidate("claude-opus-5-6", 24)];
     const mapped = classifyRoleModelCandidates(pool, { frontier: ["claude-haiku-5-5"] });
