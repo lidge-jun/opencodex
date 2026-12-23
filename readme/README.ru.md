@@ -166,6 +166,10 @@ ocx start                         # прокси + панель управлен
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>Спасибо <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> за поддержку проекта! RunAPI — единый шлюз к API ИИ: один API-ключ открывает каталог из более чем 200 моделей OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot и других. В зависимости от модели поддерживаются форматы OpenAI Chat Completions и Responses, Anthropic Messages и нативный API Gemini. Умная маршрутизация обеспечивает быстрый и стабильный доступ с автоматическим переключением при сбоях. Оплата идёт по факту использования, а цены начинаются всего от 10% официальных тарифов API. Выберите <code>RunAPI</code> в селекторе Add provider или выполните <code>ocx provider add runapi</code>.</td>
 </tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>Спасибо <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> за поддержку проекта! CometAPI — совместимый с OpenAI мультимодельный шлюз API, который даёт разработчикам доступ к более чем 480 моделям ИИ, включая GPT, Grok, Gemini и DeepSeek, через одну конечную точку и один API-ключ. Переключайте модели в рабочих процессах разработки, не жонглируя отдельными ключами и настройками оплаты для каждого провайдера. Оплата прозрачная, по факту использования. Выберите <code>CometAPI</code> в селекторе Add provider или выполните <code>ocx provider add cometapi</code>.</td>
+</tr>
 </tbody>
 </table>
 

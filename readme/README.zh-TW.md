@@ -162,6 +162,10 @@ WidgetKit 擴充套件，可顯示代理狀態、今日用量與供應商配額�
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>感謝 <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> 贊助本專案！RunAPI 是統一的 AI API 閘道，一組 API 金鑰即可使用涵蓋 OpenAI、Anthropic、Google、xAI、DeepSeek、阿里巴巴、Moonshot 等廠商 200 多個模型的目錄。依模型不同，支援 OpenAI Chat Completions 與 Responses、Anthropic Messages 以及 Gemini 原生 API 格式。智慧路由確保快速穩定的存取，並支援自動故障切換。按量計費，價格低至官方 API 價格的 10%。在「新增供應商」選擇器選 <code>RunAPI</code>，或執行 <code>ocx provider add runapi</code>。</td>
 </tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>感謝 <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> 贊助本專案！CometAPI 是相容 OpenAI 的多模型 API 閘道，開發者只需一個端點和一組 API 金鑰，即可使用包括 GPT、Grok、Gemini 和 DeepSeek 在內的 480 多個 AI 模型。在程式開發工作流程中切換模型時，無需分別管理各供應商的金鑰和計費設定，並採用透明的按量計費。在「新增供應商」選擇器選 <code>CometAPI</code>，或執行 <code>ocx provider add cometapi</code>。</td>
+</tr>
 </tbody>
 </table>
 
