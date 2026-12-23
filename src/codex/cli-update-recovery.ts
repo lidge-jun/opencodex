@@ -9,7 +9,7 @@ import { windowsCodexCliChildGone } from "./windows-cli-recovery";
 export interface CodexCliUpdateNativeChildIdentity { jobName: string; creationTime: string }
 export interface CodexCliUpdateNativeRecoveryProof { path: string; terminal: string }
 
-interface RecoveryRecord {
+export interface RecoveryRecord {
   version: 1; token: string; parentPid: number;
   phase: "armed" | "child" | "terminal"; pgid: number | null;
   windows?: { jobName: string | null; creationTime: string | null };
@@ -20,15 +20,17 @@ export function codexCliUpdateGroupGone(pgid: number): boolean {
   try { process.kill(-pgid, 0); return false; }
   catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
 }
-function processGone(pid: number): boolean {
+export function codexCliUpdateProcessGone(pid: number): boolean {
   try { process.kill(pid, 0); return false; }
   catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
 }
-function syncDirectory(dir: string): void {
+const processGone = codexCliUpdateProcessGone;
+export function syncDirectory(dir: string): void {
   const fd = openSync(dir, constants.O_RDONLY);
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
-function directory(configDir: string, create: boolean): string {
+/** The checked folder of the records. Also the only way in for the removal of finished ones. */
+export function codexCliUpdateRecoveryDirectory(configDir: string, create: boolean): string {
   if (process.platform === "win32") return withWindowsCliRecoveryStore(configDir, create, io => io.dir);
   assertTrustedCodexCliAncestry(configDir);
   const dir = join(configDir, "codex-cli-update-recovery");
@@ -43,6 +45,7 @@ function directory(configDir: string, create: boolean): string {
   if (create) syncDirectory(configDir);
   return dir;
 }
+const directory = codexCliUpdateRecoveryDirectory;
 function read(dir: string, token: string, suffix = ".json"): RecoveryRecord {
   if (!/^[0-9a-f-]{36}$/.test(token)) throw new Error("invalid_recovery_owner");
   if (process.platform === "win32") {
@@ -51,6 +54,15 @@ function read(dir: string, token: string, suffix = ".json"): RecoveryRecord {
     return record;
   }
   const path = join(dir, token + suffix);
+  const { fd, body } = openRecoveryFile(path);
+  try {
+    const record = JSON.parse(body) as RecoveryRecord;
+    if (!validRecord(record, token)) throw new Error("invalid_recovery_owner");
+    return record;
+  } finally { closeSync(fd); }
+}
+/** POSIX: a private file of this user without a second name, still open, with its text. */
+export function openRecoveryFile(path: string): { fd: number; body: string } {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd), lexical = lstatSync(path);
@@ -58,12 +70,10 @@ function read(dir: string, token: string, suffix = ".json"): RecoveryRecord {
       || (stat.mode & 0o077) !== 0 || lexical.isSymbolicLink() || lexical.dev !== stat.dev || lexical.ino !== stat.ino) {
       throw new Error("unsafe_recovery_store");
     }
-    const record = JSON.parse(readFileSync(fd, "utf8")) as RecoveryRecord;
-    if (!validRecord(record, token)) throw new Error("invalid_recovery_owner");
-    return record;
-  } finally { closeSync(fd); }
+    return { fd, body: readFileSync(fd, "utf8") };
+  } catch (error) { closeSync(fd); throw error; }
 }
-function validRecord(record: RecoveryRecord, token: string): boolean {
+export function validRecord(record: RecoveryRecord, token: string): boolean {
   return !!record && record.version === 1 && record.token === token && Number.isSafeInteger(record.parentPid) && record.parentPid > 0
     && ["armed", "child", "terminal"].includes(record.phase)
     && (record.pgid === null || (Number.isSafeInteger(record.pgid) && record.pgid > 0))
@@ -162,13 +172,13 @@ export function codexCliUpdateRecoveryBlocksAdmission(configDir = getConfigDir()
     // Mutation eligibility still requires the original canonical ancestry.
     const canonical = realpathSync.native(configDir);
     if (process.platform === "win32") return withWindowsCliRecoveryStore(canonical, false, io =>
-      inspectRecoveryFiles(io.names(), (token, suffix = ".json") => {
+      inspectRecoveryFiles(io.names, (token, suffix = ".json") => {
         const record = JSON.parse(io.read(token + suffix)) as RecoveryRecord;
         if (!validRecord(record, token)) throw new Error("invalid_recovery_owner");
         return record;
       }, readOnly ? undefined : record => io.write(record.token + ".json", record.token + ".pending", JSON.stringify(record), true)), !readOnly);
     const dir = directory(canonical, false);
-    return inspectRecoveryFiles(readdirSync(dir), (token, suffix) => read(dir, token, suffix));
+    return inspectRecoveryFiles(() => readdirSync(dir), (token, suffix) => read(dir, token, suffix));
   } catch { return true; } // Existing evidence that disappears/is unreadable stays fenced.
 }
 
@@ -188,8 +198,17 @@ export async function codexCliUpdateRecoveryBlocksAdmissionAsync(configDir = get
           await io.write(effect.record.token + ".json", effect.record.token + ".pending", JSON.stringify(effect.record), true);
           step = steps.next(undefined);
         } else {
-          const record = JSON.parse(await io.read(effect.token + (effect.suffix ?? ".json"))) as RecoveryRecord;
-          if (!validRecord(record, effect.token)) throw new Error("invalid_recovery_owner");
+          let record: RecoveryRecord | undefined;
+          try {
+            record = JSON.parse(await io.read(effect.token + (effect.suffix ?? ".json"))) as RecoveryRecord;
+            if (!validRecord(record, effect.token)) throw new Error("invalid_recovery_owner");
+          } catch (error) {
+            for (let attempt = 0; !recordRemoved(io.names, effect.token); attempt++) {
+              if (attempt >= REMOVAL_CHECKS) throw error;
+              await Bun.sleep(REMOVAL_PAUSE_MS);
+            }
+            record = undefined;
+          }
           step = steps.next(record);
         }
       }
@@ -201,20 +220,34 @@ export async function codexCliUpdateRecoveryBlocksAdmissionAsync(configDir = get
 type RecoveryInspectionStep = { kind: "read"; token: string; suffix?: string }
   | { kind: "publish"; record: RecoveryRecord };
 type RecoveryInspectionSteps = Generator<RecoveryInspectionStep, boolean, RecoveryRecord | undefined>;
+/**
+ * Another process may remove a finished record while this one looks. Its deciding file goes last, so once a read
+ * fails the whole record is gone, or it is gone a moment later. Then it counts as if it had not been listed.
+ */
+const REMOVAL_CHECKS = 3, REMOVAL_PAUSE_MS = 10;
+const recordRemoved = (names: () => string[], token: string): boolean => !names().some(name => name.startsWith(token));
 function* childGoneSteps(record: RecoveryRecord): RecoveryInspectionSteps {
   if (process.platform !== "win32") return childGone(record);
   if (record.pgid === null || !record.windows?.jobName || !record.windows.creationTime) return false;
-  const proof = (yield { kind: "read", token: record.token, suffix: ".proof" })!;
-  return childGone(record, () => proof);
+  const proof = yield { kind: "read", token: record.token, suffix: ".proof" };
+  return !!proof && childGone(record, () => proof);
 }
-function inspectRecoveryFiles(files: string[], readRecord: (token: string, suffix?: string) => RecoveryRecord,
+function inspectRecoveryFiles(names: () => string[], readRecord: (token: string, suffix?: string) => RecoveryRecord,
   publishChild?: (record: RecoveryRecord) => void): boolean {
-  const steps = inspectRecoveryFilesSteps(files, !!publishChild);
+  const steps = inspectRecoveryFilesSteps(names(), !!publishChild);
   let step = steps.next();
   while (!step.done) {
     const effect = step.value;
-    if (effect.kind === "publish") { publishChild!(effect.record); step = steps.next(undefined); }
-    else step = steps.next(readRecord(effect.token, effect.suffix));
+    if (effect.kind === "publish") { publishChild!(effect.record); step = steps.next(undefined); continue; }
+    let record: RecoveryRecord | undefined;
+    try { record = readRecord(effect.token, effect.suffix); }
+    catch (error) {
+      for (let attempt = 0; !recordRemoved(names, effect.token); attempt++) {
+        if (attempt >= REMOVAL_CHECKS) throw error;
+        Bun.sleepSync(REMOVAL_PAUSE_MS);
+      }
+    }
+    step = steps.next(record);
   }
   return step.value;
 }
@@ -223,13 +256,15 @@ function* inspectRecoveryFilesSteps(files: string[], publishChild: boolean): Rec
     const terminal = new Set<string>();
     const active = new Map<string, RecoveryRecord>();
     for (const file of files.filter(file => file.endsWith(".terminal"))) {
-      const record = (yield { kind: "read", token: file.slice(0, -9), suffix: ".terminal" })!;
+      const record = yield { kind: "read", token: file.slice(0, -9), suffix: ".terminal" };
+      if (!record) { terminal.add(file.slice(0, -9)); continue; }
       if (record.phase !== "terminal") return true;
       terminal.add(record.token);
     }
     for (const file of files.filter(file => file.endsWith(".json"))) {
       if (terminal.has(file.slice(0, -5))) continue;
-      const record = (yield { kind: "read", token: file.slice(0, -5) })!;
+      const record = yield { kind: "read", token: file.slice(0, -5) };
+      if (!record) { terminal.add(file.slice(0, -5)); continue; }
       if (record.phase === "terminal") { terminal.add(record.token); continue; }
       active.set(record.token, record);
     }
@@ -250,7 +285,10 @@ function* inspectRecoveryFilesSteps(files: string[], publishChild: boolean): Rec
       if (terminal.has(token)) continue; // Published terminal authority shadows late writes.
       const suffix = file.slice(token.length);
       if (suffix !== ".pending" && suffix !== ".terminal.pending") return true;
-      const record = (yield { kind: "read", token, suffix })!;
+      const record = yield { kind: "read", token, suffix };
+      // Only a finished record is removed, and that one has a deciding file. An unfinished write alone can also
+      // vanish because its writer starts it again, so it still counts as open.
+      if (!record) return true;
       const previous = active.get(token) ?? reconciled.get(token);
       if (process.platform === "win32" && suffix === ".pending" && record.phase === "child") {
         const armed = active.get(token);

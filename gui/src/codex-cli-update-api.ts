@@ -23,6 +23,8 @@ export interface CodexCliUpdatePlanView {
   command: readonly string[] | null;
   /** The Node.js that is too old or not started. Only with the refusals node_unsupported and node_not_trusted. */
   node: { version: string | null; path: string } | null;
+  /** An earlier update may still be open, so there is no command. */
+  openUpdate: boolean;
 }
 
 export interface CodexCliUpdateJobView {
@@ -69,6 +71,7 @@ export function readPlan(value: unknown): CodexCliUpdatePlanView | null {
     installedVersion: str(row.installedVersion), targetVersion: str(row.targetVersion), location: str(row.location),
     session: { state: session.state as CodexCliSessionState, matches: typeof session.matches === "number" ? session.matches : null },
     command, node: node && typeof node.path === "string" ? { version: str(node.version), path: node.path } : null,
+    openUpdate: row.openUpdate === true,
   };
 }
 

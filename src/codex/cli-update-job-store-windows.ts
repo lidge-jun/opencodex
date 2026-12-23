@@ -366,6 +366,14 @@ function markDelete(ctx: Ctx, handle: bigint): void {
   if (!ctx.kernel.symbols.SetFileInformationByHandle!(handle, 4, ctx.ffi.ptr(d), 1)) throw unsafe();
 }
 
+/** As markDelete, but the name is free as soon as this handle closes, also while another process still reads the file. */
+function markDeleteNow(ctx: Ctx, handle: bigint): void {
+  const flags = Buffer.alloc(4);
+  flags.writeUInt32LE(0x3, 0); // FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS
+  // Not every file system knows this (FileDispositionInfoEx).
+  if (!ctx.kernel.symbols.SetFileInformationByHandle!(handle, 21, ctx.ffi.ptr(flags), 4)) markDelete(ctx, handle);
+}
+
 /**
  * Rename the held file to an absolute destination. Handle-bound, so the object
  * moved is provably the one verified; the verbatim \?\ path is the fully
@@ -697,6 +705,11 @@ export interface WindowsCliRecoveryAsyncIo {
   names(): string[];
   read(name: string): Promise<string>;
   write(name: string, pendingName: string, body: string, adoptPending?: boolean): Promise<void>;
+  /**
+   * Holds all these files at once and removes the ones that `choose` names after it has read them, stage by
+   * stage, each through the handle that was checked and read. Nothing is removed when one file is refused.
+   */
+  remove(names: readonly string[], choose: (bodies: ReadonlyMap<string, string>) => readonly (readonly string[])[]): Promise<void>;
 }
 type RecoveryStoreStep = { kind: "acl"; entries: readonly WindowsAclEntry[] }
   | { kind: "harden"; path: string; directory: boolean };
@@ -760,6 +773,7 @@ export async function withWindowsCliRecoveryStoreAsync<T>(config: string, create
     return await run({ dir: io.dir, names: io.names,
       read: name => runRecoveryStoreStepsAsync(io.read(name)),
       write: (name, pending, body, adopt) => runRecoveryStoreStepsAsync(io.write(name, pending, body, adopt)),
+      remove: (names, choose) => runRecoveryStoreStepsAsync(io.remove(names, choose)),
     });
   } finally { ctx.pins.closeAll(ctx.kernel); ctx.nt.close(); ctx.kernel.close(); }
 }
@@ -789,16 +803,23 @@ function* recoveryStoreSteps(ctx: Ctx, config: string, create: boolean, publish:
     yield { kind: "acl", entries: [{ path: dir, directory: true, policy: "private" }] } satisfies RecoveryStoreStep;
     checkDirectory();
     if (create) flushDir(ctx, configPin.handle);
-    const leaf = function* (name: string, access = ACCESS_READ, sharing = SHARE_LEAF_VERIFY): RecoveryStoreSteps<{ handle: bigint; stat: StoreInspection }> {
+    type Leaf = { handle: bigint; stat: StoreInspection };
+    const open = (name: string, access: number, sharing: number): Leaf => {
       if (!/^[0-9a-f-]{36}(?:\.(?:terminal|proof))?(?:\.pending|\.json|\.terminal|\.proof)$/.test(name)) throw unsafe();
       const handle = relOpen(ctx, directoryPin, name, false, access, sharing);
       const stat = inspect(ctx, handle, false);
       if (stat.links !== 1 || stat.size > 1024) throw unsafe();
-      yield { kind: "acl", entries: [{ path: join(dir, name), directory: false, policy: "private" }] };
-      checkDirectory();
+      return { handle, stat };
+    };
+    const unchanged = ({ handle, stat }: Leaf) => {
       const current = inspect(ctx, handle, false);
       if (!sameIdentity(stat, current) || current.links !== 1 || current.size !== stat.size) throw unsafe();
-      return { handle, stat };
+    };
+    const leaf = function* (name: string, access = ACCESS_READ, sharing = SHARE_LEAF_VERIFY): RecoveryStoreSteps<Leaf> {
+      const file = open(name, access, sharing);
+      yield { kind: "acl", entries: [{ path: join(dir, name), directory: false, policy: "private" }] };
+      checkDirectory(); unchanged(file);
+      return file;
     };
     return { dir,
       names: () => readdirSync(dir),
@@ -811,6 +832,25 @@ function* recoveryStoreSteps(ctx: Ctx, config: string, create: boolean, publish:
         if (!/^[0-9a-f-]{36}\.proof$/.test(name)) throw unsafe();
         const file = yield* leaf(name, 0x40100080, 7);
         try { return use(file.handle); } finally { ctx.pins.release(file.handle, kernel); }
+      },
+      *remove(names: readonly string[], choose: (bodies: ReadonlyMap<string, string>) => readonly (readonly string[])[]): RecoveryStoreSteps<void> {
+        if (!(create || publish)) throw unsafe();
+        const files = new Map<string, Leaf>();
+        try {
+          for (const name of names) files.set(name, open(name, ACCESS_LEAF, SHARE_LEAF));
+          yield { kind: "acl", entries: names.map(name => ({ path: join(dir, name), directory: false, policy: "private" })) };
+          checkDirectory();
+          for (const file of files.values()) unchanged(file);
+          const bodies = new Map([...files].map(([name, file]) => [name, readAll(ctx, file.handle, file.stat.size).toString("utf8")]));
+          for (const stage of choose(bodies)) {
+            for (const name of stage) {
+              const file = files.get(name); if (!file) throw unsafe();
+              markDeleteNow(ctx, file.handle);
+              ctx.pins.release(file.handle, kernel); files.delete(name);
+            }
+            if (stage.length) flushDir(ctx, directoryPin);
+          }
+        } finally { for (const file of files.values()) ctx.pins.release(file.handle, kernel); }
       },
       *write(name: string, pendingName: string, body: string, adoptPending = false): RecoveryStoreSteps<void> {
         if (!(create || publish) || Buffer.byteLength(body) > 1024 || !/^[0-9a-f-]{36}(?:\.terminal|\.proof)?$/.test(name.replace(/\.json$/, ""))

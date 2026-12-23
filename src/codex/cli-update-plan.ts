@@ -125,6 +125,13 @@ export interface CodexCliUpdatePlan {
   readonly command: readonly string[] | null;
   /** Only with the refusals node_unsupported and node_not_trusted. */
   readonly node?: CodexCliUpdateNode;
+  /** An earlier update may still be open, or its record cannot be read. Then there is no command, and ocx doctor says what to do. */
+  readonly openUpdate?: true;
+}
+
+/** For the plan that a person sees: no command may lead around an update that is still open, whatever the plan says. */
+export function withoutCommandWhileUpdateIsOpen(plan: CodexCliUpdatePlan, open: boolean): CodexCliUpdatePlan {
+  return open ? Object.freeze({ ...plan, command: null, openUpdate: true as const }) : plan;
 }
 
 export interface CodexCliUpdatePlanDeps {
@@ -742,7 +749,7 @@ async function createPlan(deps: CodexCliUpdatePlanDeps): Promise<CodexCliUpdateP
     if (target.node) return refusedPlan("node_unsupported", report, channel, target, NOT_EVALUATED, { node: target.node, command: true });
     if (windowsEvidence && refusedPath) {
       const shown = (path: string) => shownNodePath(path, deps.inspectionDeps?.env);
-      // No command: in the shell of the user it would start the same Node.js that is refused here.
+      // No command: in the shell of the user it could start the same Node.js that is refused here.
       return refusedPlan("node_not_trusted", report, channel, target, NOT_EVALUATED,
         { command: false, node: Object.freeze({ version: null, path: shown(windowsEvidence.node), refusedPath: shown(refusedPath) }) });
     }
