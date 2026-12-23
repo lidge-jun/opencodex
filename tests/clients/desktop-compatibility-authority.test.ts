@@ -183,6 +183,16 @@ describe("Codex Desktop compatibility authority lifecycle", () => {
     await expect(windowsAuthorityKeyProtection.unprotect(corrupted)).rejects.toThrow("desktop_compatibility_key_protection_failed");
   }, 65_000); // ARM64 still takes the PowerShell path: three calls, each bounded at 20s
 
+  test.skipIf(process.platform !== "win32" || process.arch !== "x64")("secrets of every size come back unchanged while memory is collected", async () => {
+    // Windows gets raw addresses of the secret, the purpose and the result. Small buffers are the ones that Bun can move.
+    for (let round = 0; round < 400; round++) {
+      const original = crypto.getRandomValues(new Uint8Array([1, 16, 32, 100, 1_700, 65_000][round % 6]!));
+      const encrypted = await windowsAuthorityKeyProtection.protect(Uint8Array.from(original));
+      if (round % 5 === 0) Bun.gc(true);
+      if (!Buffer.from(await windowsAuthorityKeyProtection.unprotect(encrypted)).equals(original)) throw new Error("changed in round " + round);
+    }
+  }, 60_000);
+
   test.skipIf(process.platform !== "win32" || process.arch !== "x64")("a key protected by the PowerShell helper still opens in-process", async () => {
     // Every key stored before the native path was written by ProtectedData through PowerShell.
     const original = Buffer.from("synthetic legacy authority secret; no real credentials");
