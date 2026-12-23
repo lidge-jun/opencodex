@@ -140,3 +140,22 @@ test("safe account failure categories reach both current and all-account quota v
   const recovered = render(<ProviderAccountQuota {...reading} quotaUnavailable={false} />);
   expect(recovered).not.toContain("hostname");
 });
+
+test("Kiro credit counts accompany the pooled percentage and the separate bonus bar", () => {
+  const quota = { monthlyPercent: 25, updatedAt: observedAt, customWindows: [{ label: "Bonus credits", percent: 0 }],
+    kiroCreditPools: { total: { used: 125.25, limit: 501 }, bonus: { used: 0, limit: 300 } } };
+  const markup = render(<ProviderCurrentQuota report={{ quota }} />);
+  expect(markup).toContain("25% used");
+  expect(markup).toContain("125.25 / 501 Credits");
+  expect(markup).toContain("0 / 300 Credits");
+  expect(markup.match(/class="kiro-credit-pair"/g)).toHaveLength(2);
+});
+
+test("legacy or malformed credit data leaves the percentage alone", () => {
+  for (const kiroCreditPools of [undefined, { total: { used: NaN, limit: 500 } }, { total: { used: 5, limit: 0 } }]) {
+    const quota = { monthlyPercent: 45, updatedAt: observedAt, kiroCreditPools };
+    const markup = render(<ProviderCurrentQuota report={{ quota }} />);
+    expect(markup).toContain("45% used");
+    expect(markup).not.toContain("kiro-credit-pair");
+  }
+});

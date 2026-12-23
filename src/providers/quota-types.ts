@@ -8,6 +8,22 @@
  * blocks any later attempt to load one side without the other.
  */
 
+export type KiroCreditPools = Partial<Record<"total" | "bonus" | "trial", { used: number; limit: number }>>;
+
+/** Accept only finite, displayable counts from disk or a management response. */
+export function normalizeKiroCreditPools(raw: unknown): KiroCreditPools | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const pools: KiroCreditPools = {};
+  for (const key of ["total", "bonus", "trial"] as const) {
+    const pair = (raw as Record<string, unknown>)[key];
+    if (!pair || typeof pair !== "object" || Array.isArray(pair)) continue;
+    const { used, limit } = pair as Record<string, unknown>;
+    if (typeof used === "number" && Number.isFinite(used) && used >= 0
+      && typeof limit === "number" && Number.isFinite(limit) && limit > 0) pools[key] = { used, limit };
+  }
+  return pools.total ? pools : undefined;
+}
+
 export const PROVIDER_QUOTA_MAX_AGE_MS = 30 * 60_000;
 
 // Process-local authority: display readings must not acquire key-selection authority.
@@ -83,6 +99,8 @@ export interface ProviderQuota {
   weeklyPercent?: number;
   weeklyResetAt?: number;
   monthlyPercent?: number;
+  /** Display-only credit counts matching Kiro's pooled and individual percentages. */
+  kiroCreditPools?: KiroCreditPools;
   monthlyResetAt?: number;
   /** Observed Kiro plan credits, independent of token and currency estimates. */
   kiroCreditsUsed?: number;
