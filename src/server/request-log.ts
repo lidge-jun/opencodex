@@ -87,6 +87,7 @@ import {
   type AttemptRecoveryKind,
   type CacheTelemetryProvenance,
   type PersistedRequestSpend,
+  type DroppedUsageAttempts,
   type PersistedUsageAttempt,
   type PersistedUsageEntry,
   type PersistedClaudeCompatibilityLog,
@@ -433,6 +434,8 @@ export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDia
   usage?: OcxUsage;
   totalTokens?: number;
   attempts?: PersistedUsageAttempt[];
+  /** Attempts a ledger row had no room for; only on rows read back from the ledger. */
+  droppedAttempts?: DroppedUsageAttempts[];
   /** True when persistence normalization drops any attempt. */
   attemptNormalizationDropped?: boolean;
   /**
@@ -601,6 +604,7 @@ export function requestLogEntryFromPersistedUsage(entry: PersistedUsageEntry): R
     ...(entry.usage ? { usage: entry.usage } : {}),
     ...(entry.totalTokens !== undefined ? { totalTokens: entry.totalTokens } : {}),
     ...(attempts !== undefined ? { attempts } : {}),
+    ...(entry.droppedAttempts?.length ? { droppedAttempts: entry.droppedAttempts } : {}),
     ...(entry.attemptNormalizationDropped === true
       ? { attemptNormalizationDropped: true } : {}),
     ...(spend ? { spend } : {}),

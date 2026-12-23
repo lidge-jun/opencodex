@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { currentUsageLogRevision, openUsageLedger, type UsageLedgerFile, type UsageLogRevision } from "./ledger-file";
+import { USAGE_LEDGER_MAX_ROW_BYTES } from "./ledger-layout";
 import {
   normalizePersistedUsageRow,
   usageLogIdentityKey,
@@ -14,7 +15,7 @@ export const USAGE_LEDGER_ROW_READ_WINDOW_BYTES = 64 * 1024;
 // upstream error, so 1 MiB leaves wide headroom even for an extreme multi-attempt row.
 // Hand-edited rows can still exceed it; those are reported separately instead of making
 // one unterminated line an unbounded allocation.
-export const USAGE_LEDGER_MAX_LINE_BYTES = 1024 * 1024;
+export const USAGE_LEDGER_MAX_LINE_BYTES = USAGE_LEDGER_MAX_ROW_BYTES;
 export const USAGE_LEDGER_BOUNDARY_DIGEST_BYTES = 64 * 1024;
 const MAX_SCAN_SLICE_MS = 8;
 

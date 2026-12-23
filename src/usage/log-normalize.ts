@@ -162,7 +162,50 @@ export function isKnownCacheTelemetryProvenance(value: unknown): value is CacheT
   return typeof value === "string" && KNOWN_CACHE_PROVENANCE.has(value as CacheTelemetryProvenance);
 }
 
+/** Attempts of one target that a ledger row had no room for. */
+export interface DroppedUsageAttempts {
+  provider: string;
+  model: string;
+  count: number;
+  sends: number;
+  /** Some of them may have been billed, so the cost of the request is unknown. */
+  costUnknown?: true;
+  /** How many of them no remaining attempt stands for, so totals by target or key are incomplete. */
+  missing?: number;
+}
+
+/** Attempts folded into a remaining one like them. Its usage includes theirs, its own duration does not. */
+export interface FoldedUsageAttempts { attempts: number; durationMs: number }
+
+function foldedAttemptsField(raw: unknown): { merged?: FoldedUsageAttempts } {
+  if (raw === null || typeof raw !== "object") return {};
+  const { attempts, durationMs } = raw as Partial<Record<keyof FoldedUsageAttempts, unknown>>;
+  return Number.isSafeInteger(attempts) && (attempts as number) > 0 && isNonNegativeFiniteNumber(durationMs)
+    ? { merged: { attempts: attempts as number, durationMs } } : {};
+}
+
+function normalizeDroppedAttempts(raw: unknown): DroppedUsageAttempts[] {
+  if (!Array.isArray(raw)) return [];
+  return (raw as unknown[]).flatMap(value => {
+    if (value === null || typeof value !== "object") return [];
+    const { provider, model, count, sends, costUnknown, missing } = value as Partial<Record<keyof DroppedUsageAttempts, unknown>>;
+    if (typeof provider !== "string" || !provider || typeof model !== "string" || !model
+      || !Number.isSafeInteger(count) || (count as number) < 1 || !Number.isSafeInteger(sends) || (sends as number) < 0) return [];
+    return [{ provider, model, count: count as number, sends: sends as number, ...(costUnknown === true ? { costUnknown: true as const } : {}),
+      ...(Number.isSafeInteger(missing) && (missing as number) > 0 ? { missing: Math.min(missing as number, count as number) } : {}) }];
+  });
+}
+
+/** How many attempts a request made, including those its row had no room for. */
+export function usageAttemptCount(entry: Pick<PersistedUsageEntry, "attempts" | "droppedAttempts">): number | undefined {
+  // Some callers read rows from the file without normalizing them, and a damaged one must not stop them.
+  const dropped = entry.droppedAttempts === undefined ? 0 : normalizeDroppedAttempts(entry.droppedAttempts).reduce((sum, group) => sum + group.count, 0);
+  return entry.attempts || dropped > 0 ? (entry.attempts?.length ?? 0) + dropped : undefined;
+}
+
 export interface PersistedUsageAttempt extends InferenceProviderFields {
+  /** Set when the ledger row had no room for every attempt. The usage then has no price of its own. */
+  merged?: FoldedUsageAttempts;
   ordinal: number;
   provider: string;
   /** Absent on historic attempts and routes whose subscription attribution is unknown. */
@@ -402,6 +445,8 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
   attempts?: PersistedUsageAttempt[];
   /** A persisted attempt roster lost at least one malformed entry during normalization. */
   attemptNormalizationDropped?: boolean;
+  /** Attempts left out because the row was too long for the ledger. Counters add them back. */
+  droppedAttempts?: DroppedUsageAttempts[];
   /** Aggregated upstream spend for this logical request; additive, older rows omit it. */
   spend?: PersistedRequestSpend;
   /** Provenance of this row's cache detail; absent rows are reconstructed, never assumed observed. */
@@ -899,6 +944,7 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
     ...inferenceProviderField(attempt),
     ...(deliverySummary ? { deliverySummary } : {}),
     ...normalizeRequestFailureAttribution(attempt),
+    ...foldedAttemptsField(attempt.merged),
   };
 }
 
@@ -1088,6 +1134,7 @@ export function normalizeUsageEntryForTest(entry: PersistedUsageEntry): Persiste
 
 export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageEntry {
   const attempts = normalizedAttempts(entry.attempts);
+  const droppedAttempts = normalizeDroppedAttempts(entry.droppedAttempts);
   const tierOutcome = entry.tierOutcome ? normalizeAttemptTierOutcome(entry.tierOutcome) : undefined;
   const callerServiceTier = sanitizeLogMetadataString(entry.callerServiceTier);
   const responseServiceTier = boundedServiceTier(entry.responseServiceTier);
@@ -1195,6 +1242,7 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
     ...(entry.usage ? { usage: normalizeUsageValue(entry.usage) } : {}),
     ...(typeof entry.totalTokens === "number" ? { totalTokens: entry.totalTokens } : {}),
     ...(Array.isArray(entry.attempts) ? { attempts } : {}),
+    ...(droppedAttempts.length ? { droppedAttempts } : {}),
     ...(entry.attemptNormalizationDropped === true
       && Object.prototype.propertyIsEnumerable.call(entry, "attemptNormalizationDropped")
       ? { attemptNormalizationDropped: true } : {}),
