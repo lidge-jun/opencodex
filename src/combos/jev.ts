@@ -1,4 +1,4 @@
-import { isLoweredAgentMessage } from "../responses/item-provenance";
+import { hasUnknownAgentOrigin, isLoweredAgentMessage } from "../responses/item-provenance";
 import { jevQuotaClause, jevQuotaCriterion, JEV_QUOTA_INSTRUCTION, type JevQuotaSignal } from "./jev-quota";
 import type { JevQuotaTiers, JevQuotaDecisionSummary } from "./jev-quota-config";
 import { boundedJevQuotaPayload, jevQuotaCandidates, withJevQuotaSummary } from "./jev-quota-route";
@@ -432,6 +432,10 @@ export interface BuildJevStateOptions extends JevAgentContext {
   estimatedInputTokens?: number;
 }
 
+function isJevInputItem(item: unknown): item is Record<string, unknown> {
+  return isRecord(item) && !hasUnknownAgentOrigin(item);
+}
+
 /** Extract bounded task/assistant/tool evidence, omit protected envelopes, and attach configured target notes. */
 export function buildJevState(
   body: unknown,
@@ -450,14 +454,14 @@ export function buildJevState(
     step.type = "user_turn";
   } else if (Array.isArray(input)) {
     for (const raw of input.slice(-6)) {
-      if (!isRecord(raw)) continue;
+      if (!isJevInputItem(raw)) continue;
       if (raw.type === "function_call_output" || raw.type === "custom_tool_call_output") toolHistory = true;
       if (hasImageContent(raw)) hasImage = true;
     }
     let atTurnEnd = true;
     for (let index = input.length - 1; index >= 0 && (task === undefined || !previousAssistant); index -= 1) {
       const raw = input[index];
-      if (!isRecord(raw)) continue;
+      if (!isJevInputItem(raw)) continue;
       if (raw.type === "configuration_update" || raw.type === "additional_tools" || raw.type === "compaction_trigger") continue;
       if (task === undefined && (raw.type === "agent_message" || raw.role === "user")) {
         task = messageTask(raw, options);
@@ -470,7 +474,7 @@ export function buildJevState(
     }
 
     const last = input.at(-1);
-    if (isRecord(last)
+    if (isJevInputItem(last)
       && (last.type === "function_call_output" || last.type === "custom_tool_call_output")) {
       step.type = "tool_step";
       step.last_tool_output_tail = tailWithoutProtectedEnvelopes(outputText(last.output), TOOL_OUTPUT_TAIL_CHARS);
@@ -478,13 +482,13 @@ export function buildJevState(
       if (callId) {
         for (let index = input.length - 2; index >= 0; index -= 1) {
           const call = input[index];
-          if (!isRecord(call) || call.call_id !== callId) continue;
+          if (!isJevInputItem(call) || call.call_id !== callId) continue;
           if (call.type !== "function_call" && call.type !== "custom_tool_call") continue;
           step.tool_call = { name: String(call.name ?? "").slice(0, TOOL_NAME_CHARS) };
           break;
         }
       }
-    } else if (isRecord(last) && last.role === "user") {
+    } else if (isJevInputItem(last) && last.role === "user") {
       step.type = "user_turn";
     }
   }

@@ -1,4 +1,4 @@
-import { copyLoweredAgentMarks, loweredAgentMetadata } from "./item-provenance";
+import { copyLoweredAgentMarks, loweredAgentIndices, restoreLoweredAgentMessages } from "./item-provenance";
 import { existsSync, mkdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { atomicWriteFileAsync, chmodIfDrifted, getConfigDir, resolveWriteTarget } from "../config";
@@ -281,18 +281,19 @@ function serializedBytes(value: unknown): number | null {
 }
 
 function measureResidentEntry(id: string, entry: ResidentInput): ResidentResponseState | null {
+  const indices = loweredAgentIndices(entry.items);
   const sizeBytes = serializedBytes({
     responseId: id,
     createdAt: entry.createdAt,
     ...(entry.clientThreadId ? { clientThreadId: entry.clientThreadId } : {}),
     ...(entry.replayOwnerKey ? { replayOwnerKey: entry.replayOwnerKey } : {}),
     items: entry.items,
-    ...loweredAgentMetadata(entry.items),
+    loweredAgentIndices: indices,
     ...(entry.providerOutputStart !== undefined ? { providerOutputStart: entry.providerOutputStart } : {}),
     ...(entry.providers ? { providers: entry.providers } : {}),
     ...(entry.unforcedStoreFalse ? { unforcedStoreFalse: entry.unforcedStoreFalse } : {}),
   });
-  return sizeBytes === null ? null : { kind: "resident", ...entry, sizeBytes };
+  return sizeBytes === null ? null : { kind: "resident", ...entry, loweredAgentIndices: indices, sizeBytes };
 }
 
 function considerBudgetCandidate(id: string, entry: StoredResponseState): void {
@@ -385,6 +386,21 @@ function replaceWithSpillFailure(
   }
 }
 
+function spillStub(id: string, entry: ResidentResponseState, ref: ResponseSpillRef): SpilledResponseState {
+  const base: Omit<SpilledResponseState, "sizeBytes"> = {
+    kind: "spill",
+    createdAt: entry.createdAt,
+    ...(entry.clientThreadId ? { clientThreadId: entry.clientThreadId } : {}),
+    ...(entry.replayOwnerKey ? { replayOwnerKey: entry.replayOwnerKey } : {}),
+    ...(entry.providerOutputStart !== undefined ? { providerOutputStart: entry.providerOutputStart } : {}),
+    ...(entry.providers ? { providers: entry.providers } : {}),
+    ...(entry.unforcedStoreFalse ? { unforcedStoreFalse: entry.unforcedStoreFalse } : {}),
+    loweredAgentIndices: entry.loweredAgentIndices,
+    spill: ref,
+  };
+  return { ...base, sizeBytes: stubSize(id, base) };
+}
+
 function swapResidentForSpill(id: string, expected: ResidentResponseState, ref: ResponseSpillRef): boolean {
   if (expected.connectionOwned === true) {
     // Memory-only entries can never become stubs. A queued write reaching this sink is
@@ -393,17 +409,7 @@ function swapResidentForSpill(id: string, expected: ResidentResponseState, ref: 
     deleteResponseSpill(ref);
     return false;
   }
-  const base: Omit<SpilledResponseState, "sizeBytes"> = {
-    kind: "spill",
-    createdAt: expected.createdAt,
-    ...(expected.clientThreadId ? { clientThreadId: expected.clientThreadId } : {}),
-    ...(expected.replayOwnerKey ? { replayOwnerKey: expected.replayOwnerKey } : {}),
-    ...(expected.providerOutputStart !== undefined ? { providerOutputStart: expected.providerOutputStart } : {}),
-    ...(expected.providers ? { providers: expected.providers } : {}),
-    ...(expected.unforcedStoreFalse ? { unforcedStoreFalse: expected.unforcedStoreFalse } : {}),
-    spill: ref,
-  };
-  const next: SpilledResponseState = { ...base, sizeBytes: stubSize(id, base) };
+  const next = spillStub(id, expected, ref);
   if (!replaceMapEntry(id, next, expected)) {
     deleteResponseSpill(ref);
     return false;
@@ -430,17 +436,7 @@ function replaceSpillEntryAtomically(
       ...(candidate.providers ? { providers: candidate.providers } : {}),
       ...(candidate.unforcedStoreFalse ? { unforcedStoreFalse: candidate.unforcedStoreFalse } : {}),
     });
-    const base: Omit<SpilledResponseState, "sizeBytes"> = {
-      kind: "spill",
-      createdAt: candidate.createdAt,
-      ...(candidate.clientThreadId ? { clientThreadId: candidate.clientThreadId } : {}),
-      ...(candidate.replayOwnerKey ? { replayOwnerKey: candidate.replayOwnerKey } : {}),
-      ...(candidate.providerOutputStart !== undefined ? { providerOutputStart: candidate.providerOutputStart } : {}),
-      ...(candidate.providers ? { providers: candidate.providers } : {}),
-      ...(candidate.unforcedStoreFalse ? { unforcedStoreFalse: candidate.unforcedStoreFalse } : {}),
-      spill: ref,
-    };
-    const next: SpilledResponseState = { ...base, sizeBytes: stubSize(id, base) };
+    const next = spillStub(id, candidate, ref);
     if (!replaceMapEntry(id, next, expected)) {
       deleteResponseSpill(ref);
       return;
@@ -547,7 +543,10 @@ function admitOversizedCandidate(
   candidate: ResidentResponseState,
   expected?: StoredResponseState,
 ): void {
-  if (candidate.sizeBytes > responseSpillPayloadCap()) {
+  // The resident measurement includes snapshot-only indices. Only reject a definite
+  // overflow here; the publisher checks the exact encoded spill size below.
+  const snapshotBytes = serializedBytes({ loweredAgentIndices: candidate.loweredAgentIndices }) ?? 0;
+  if (candidate.sizeBytes - snapshotBytes > responseSpillPayloadCap()) {
     admissionCounters.oversizedDrops += 1;
     replaceWithSpillFailure(id, expected, { deferSpillUnlink: true });
     return;
@@ -575,17 +574,7 @@ function admitOversizedCandidate(
       replaceWithSpillFailure(id, expected, { deferSpillUnlink: true });
       return;
     }
-    const base: Omit<SpilledResponseState, "sizeBytes"> = {
-      kind: "spill",
-      createdAt: candidate.createdAt,
-      ...(candidate.clientThreadId ? { clientThreadId: candidate.clientThreadId } : {}),
-      ...(candidate.replayOwnerKey ? { replayOwnerKey: candidate.replayOwnerKey } : {}),
-      ...(candidate.providerOutputStart !== undefined ? { providerOutputStart: candidate.providerOutputStart } : {}),
-      ...(candidate.providers ? { providers: candidate.providers } : {}),
-      ...(candidate.unforcedStoreFalse ? { unforcedStoreFalse: candidate.unforcedStoreFalse } : {}),
-      spill: ref,
-    };
-    const next: SpilledResponseState = { ...base, sizeBytes: stubSize(id, base) };
+    const next = spillStub(id, candidate, ref);
     if (!replaceMapEntry(id, next, expected)) {
       deleteResponseSpill(ref);
       return;
@@ -1091,6 +1080,11 @@ function materializeEntry(
     || entry.providerOutputStart !== result.payload.providerOutputStart)) {
     spillCounters.readFailures += 1;
     replaceWithSpillFailure(id, entry);
+    return { ok: false, failure: { code: "previous_response_not_found", reason: "spill_corrupt" } };
+  }
+  if (result.payload.loweredAgentIndices === undefined
+    && !restoreLoweredAgentMessages(result.payload.items, entry.loweredAgentIndices)) {
+    spillCounters.readFailures += 1;
     return { ok: false, failure: { code: "previous_response_not_found", reason: "spill_corrupt" } };
   }
   const state = measureResidentEntry(id, {

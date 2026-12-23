@@ -1,4 +1,3 @@
-import { loweredAgentMetadata } from "../item-provenance";
 import type { StoredResponseState } from "../state";
 
 /**
@@ -39,7 +38,7 @@ export function selectSnapshotEntries(
     // Connection-owned state is memory-only: it must never reach the snapshot.
     if (state.connectionOwned === true) continue;
     const { sizeBytes: _sizeBytes, kind: _kind, ...resident } = state;
-    const entry = JSON.stringify([id, { ...resident, ...loweredAgentMetadata(resident.items) }]);
+    const entry = JSON.stringify([id, resident]);
     const size = Buffer.byteLength(entry, "utf8");
     if (size > residentEntryMaxBytes) continue;
     if (total + size > totalMaxBytes) break;

@@ -1,4 +1,4 @@
-import { loweredAgentMetadata, restoreLoweredAgentMessages } from "./item-provenance";
+import { restoreLoweredAgentMessages } from "./item-provenance";
 import { validReplayOwnerKey } from "./state/replay-owner";
 import {
   chmodSync,
@@ -501,7 +501,6 @@ function serializedSpill(
     ...(state.clientThreadId ? { clientThreadId: state.clientThreadId } : {}),
     ...(state.replayOwnerKey ? { replayOwnerKey: state.replayOwnerKey } : {}),
     items: state.items,
-    ...loweredAgentMetadata(state.items),
     ...(state.providerOutputStart !== undefined ? { providerOutputStart: state.providerOutputStart } : {}),
     ...(state.providers ? { providers: state.providers } : {}),
     ...(state.unforcedStoreFalse ? { unforcedStoreFalse: state.unforcedStoreFalse } : {}),
@@ -584,7 +583,8 @@ function validPayload(value: unknown, responseId: string): value is ResponseSpil
       if (!providerState || typeof providerState !== "object" || Array.isArray(providerState)) return false;
     }
   }
-  return restoreLoweredAgentMessages(payload.items, payload.loweredAgentIndices);
+  // Earlier pilot builds stored indices here. New writes keep them in the snapshot stub.
+  return payload.loweredAgentIndices === undefined || restoreLoweredAgentMessages(payload.items, payload.loweredAgentIndices);
 }
 
 export function writeResponseSpillDurably(

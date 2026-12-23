@@ -80,9 +80,12 @@ payload is empty or opaque. The task sample excludes the routing header. A later
 takes precedence. For a model opted into `v2-plaintext`, the server can also supply one
 readable plaintext slot after the header. Mixed and opaque slots are excluded using the
 existing ciphertext classifiers. The proxy marks converted agent messages privately and stores
-their indices in continuation snapshots and spills. Restored slots require the same model opt-in.
-An ambiguous legacy entry without provenance requires full client replay. User text resembling a
-routing header remains user text, including after replay.
+their indices in the snapshot, including the stub for a spilled entry. The spill payload stays
+readable by older versions. An empty list identifies known history with no converted messages.
+With no list, the proxy restores the history for inference but excludes it from all JEV samples.
+The chain stays unmarked on save, so another restart cannot promote unknown history to trusted
+user text. JEV can still sample fresh input. Restored slots with known origins require the same
+model opt-in. A known user quotation of a routing header remains user text across replay.
 The input dispatched to the target is unchanged.
 When routing to a Decisions endpoint (`isDecisionsEndpoint`), `formatDecisionsInput` projects this state into
 a formatted plain-text `input` string: `Task:` with user task text, `Signals:` (`has_image`, `tool_history`

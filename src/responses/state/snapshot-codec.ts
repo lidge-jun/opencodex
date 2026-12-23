@@ -144,6 +144,7 @@ function loadSnapshotEntry(id: string, value: unknown, store: SnapshotLoadStore,
       ...(anchorFor(Number.MAX_SAFE_INTEGER) !== undefined ? { providerOutputStart: anchorFor(Number.MAX_SAFE_INTEGER) } : {}),
       ...(rec.providers ? { providers: rec.providers } : {}),
       ...(rec.unforcedStoreFalse === true ? { unforcedStoreFalse: true } : {}),
+      loweredAgentIndices: rec.loweredAgentIndices,
       spill: rec.spill,
     };
     store.replaceMapEntry(id, { ...base, sizeBytes: store.stubSize(id, base) });

@@ -81,6 +81,11 @@ export function computeReplayPrefixLength(input: unknown[], fallback = 0): numbe
 // A client can send the exact wire shape of a lowered agent message. Only the proxy
 // can mark it, and only the continuation cache serializes the mark.
 const loweredAgentMessages = new WeakSet<object>();
+const unknownOrigins = new WeakSet<object>();
+
+export function hasUnknownAgentOrigin(item: object): boolean {
+  return unknownOrigins.has(item);
+}
 
 export function markLoweredAgentMessage(item: object): void {
   loweredAgentMessages.add(item);
@@ -93,30 +98,31 @@ export function isLoweredAgentMessage(item: unknown): boolean {
 export function copyLoweredAgentMarks(original: unknown[], input: unknown[], prefixLength: number): void {
   for (let i = 0; i < prefixLength; i++) {
     const item = input[i];
-    if (isLoweredAgentMessage(original[i]) && isPlainObject(item)) markLoweredAgentMessage(item);
+    const source = original[i];
+    if (!isPlainObject(source) || !isPlainObject(item)) continue;
+    if (unknownOrigins.has(source)) unknownOrigins.add(item);
+    else if (isLoweredAgentMessage(source)) markLoweredAgentMessage(item);
   }
 }
 
-function resemblesLoweredAgent(item: unknown): boolean {
-  return isPlainObject(item) && item.type === "message" && item.role === "user"
-    && Array.isArray(item.content) && item.content[0]?.type === "input_text"
-    && typeof item.content[0].text === "string" && /^\s*Message Type: (NEW_TASK|FOLLOWUP_TASK|MESSAGE|FINAL_ANSWER)\r?\n/.test(item.content[0].text);
-}
-
-export function loweredAgentMetadata(items: unknown[]): { loweredAgentIndices?: number[] } {
+export function loweredAgentIndices(items: unknown[]): number[] | undefined {
   const indices: number[] = [];
-  let ambiguous = false;
   for (let i = 0; i < items.length; i++) {
-    if (isLoweredAgentMessage(items[i])) indices.push(i);
-    else if (!ambiguous && resemblesLoweredAgent(items[i])) ambiguous = true;
+    const item = items[i];
+    if (!isPlainObject(item)) continue;
+    // Never upgrade an unknown chain to a known empty list on the next save.
+    if (unknownOrigins.has(item)) return undefined;
+    if (loweredAgentMessages.has(item)) indices.push(i);
   }
-  return indices.length || ambiguous ? { loweredAgentIndices: indices } : {};
+  return indices;
 }
 
 export function restoreLoweredAgentMessages(items: unknown[], indices: unknown): boolean {
-  // Older caches cannot distinguish an assignment from an identical user turn. Require
-  // a full client replay for that entry instead of disclosing a possible plaintext slot.
-  if (indices === undefined) return !items.some(resemblesLoweredAgent);
+  if (indices === undefined) {
+    // Older caches can replay the history but cannot attest its origin to JEV.
+    for (const item of items) if (isPlainObject(item)) unknownOrigins.add(item);
+    return true;
+  }
   if (!Array.isArray(indices) || indices.length > items.length) return false;
   for (const index of indices) {
     if (!Number.isSafeInteger(index) || index < 0 || index >= items.length) return false;
