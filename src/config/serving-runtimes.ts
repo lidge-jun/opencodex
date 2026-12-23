@@ -78,6 +78,8 @@ export interface ServedRuntimeRecord {
 /** Bound on retained installs; the file is operator-facing state, not a log. */
 const MAX_SERVING_RUNTIME_RECORDS = 16;
 const MAX_SEEN_RUNTIME_RECORDS = 64;
+/** How long a start waits for others that write their entry. On Windows each of them can take more than 100 ms. */
+const RECORD_WAIT_MS = 2_000;
 
 /**
  * Probe budget for re-verifying a recorded binary. Runs once per service-child start,
@@ -184,7 +186,7 @@ export function recordServingRuntime(
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
     // The complete read/merge/replace is one cross-process transaction. Briefly retry
     // SQLITE_BUSY because this best-effort startup write must not drop a concurrent serve.
-    for (let attempt = 0; attempt < 20; attempt++) {
+    for (const begun = performance.now(); ;) {
       try {
         withConfigMutationLockSync(() => {
           if (stillOwner && !stillOwner()) return;
@@ -201,7 +203,7 @@ export function recordServingRuntime(
         }, dir);
         break;
       } catch (error) {
-        if (!(error instanceof ConfigMutationLockError) || attempt === 19) throw error;
+        if (!(error instanceof ConfigMutationLockError) || performance.now() - begun > RECORD_WAIT_MS) throw error;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
       }
     }

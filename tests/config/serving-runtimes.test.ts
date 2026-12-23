@@ -214,6 +214,21 @@ recordServingRuntime({ command: [process.argv[3]], version: "2.68.0", servedAt: 
     expect(readServingRuntimes(dir).map(entry => entry.command[0]).sort()).toEqual(binaries.sort());
   }, 30_000);
 
+  test("an entry waits for a slow writer and is not dropped", async () => {
+    const dir = freshDir();
+    const script = join(dir, "holder.ts");
+    writeFileSync(script, `import { withConfigMutationLockSync } from ${JSON.stringify(repoPath("src", "config", "mutation-lock.ts"))};
+withConfigMutationLockSync(() => { require("node:fs").writeSync(1, "held"); Bun.sleepSync(600); }, process.argv[2]);
+`);
+    const holder = Bun.spawn([process.execPath, script, dir], { stdout: "pipe", stderr: "inherit" });
+    const { value } = await holder.stdout.getReader().read();
+    expect(new TextDecoder().decode(value)).toBe("held");
+    const current = record([fakeBinary(dir, "current")], "2.68.0");
+    recordServingRuntime(current, dir);
+    expect(await holder.exited).toBe(0);
+    expect(readServingRuntimes(dir)).toEqual([current]);
+  }, 30_000);
+
   test("a malformed file reads as an empty census", () => {
     const dir = freshDir();
     writeFileSync(servingRuntimesPath(dir), "{not json");
