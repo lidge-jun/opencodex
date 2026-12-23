@@ -178,7 +178,6 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
   return (
     <section id="lazycodex-role-models" className="lazycodex-role-models" aria-labelledby="lazycodex-role-models-title">
       <h4 id="lazycodex-role-models-title">{t("integrations.lazycodexRoles.title")}</h4>
-      <p className="page-sub">{t("integrations.lazycodexRoles.hint")}</p>
       {data.omoJsonc?.state === "comments" && <Notice tone="warn">{t("integrations.lazycodexRoles.omoCommentsState")}</Notice>}
       {result && <Notice tone={result.tone}>{result.text}</Notice>}
       {data.roles.length === 0 ? (
@@ -187,6 +186,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
         <>
         <LazyCodexRoleAutoAssign
           apiBase={apiBase}
+          roles={data.roles}
           busy={pending !== null}
           apply={(role, model, effort, batch) => save(role, model, effort, undefined, batch)}
         />

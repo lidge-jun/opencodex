@@ -32,10 +32,12 @@ function alreadySet(p: RoleProposal): boolean {
 
 export default function LazyCodexRoleAutoAssign({
   apiBase,
+  roles,
   busy,
   apply,
 }: {
   apiBase: string;
+  roles: readonly Pick<RoleProposal, "role" | "model" | "effort">[];
   busy: boolean;
   apply: (role: string, model: string, effort: string | undefined, batch?: string) => Promise<SavedRole | null>;
 }) {
@@ -68,7 +70,15 @@ export default function LazyCodexRoleAutoAssign({
     }
   };
 
-  const applicable = (result?.proposals ?? []).filter(p =>
+  // A save can finish while sizing is in flight. An omitted effort keeps the saved value.
+  const savedByRole = new Map(roles.map(row => [row.role, row]));
+  const proposals = (result?.proposals ?? []).map(proposal => {
+    const saved = savedByRole.get(proposal.role);
+    return saved && !applied[proposal.role]
+      ? { ...proposal, model: saved.model, effort: saved.effort }
+      : proposal;
+  });
+  const applicable = proposals.filter(p =>
     p.status === "proposed" && p.proposedModel && !applied[p.role] && !alreadySet(p));
 
   const applyOne = async (proposal: RoleProposal, batch?: string): Promise<SavedRole | null> => {
@@ -128,7 +138,7 @@ export default function LazyCodexRoleAutoAssign({
           {result.sizingError && <Notice tone="warn">{t("integrations.lazycodexRoles.auto.sizingFailed", { error: result.sizingError })}</Notice>}
           {summary && <Notice tone="ok">{summary}</Notice>}
           <ul className="lazycodex-auto-assign-list">
-            {result.proposals.map(proposal => (
+            {proposals.map(proposal => (
               <li key={proposal.role} aria-label={t("integrations.lazycodexRoles.auto.proposalFor", { role: proposal.role })}>
                 <div className="lazycodex-auto-assign-body">
                   <div className="lazycodex-auto-assign-head">

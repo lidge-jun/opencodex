@@ -142,7 +142,9 @@ async function pick(role: string, model: string, label = `Model for ${role}`): P
 
 test("lists roles with their pins and saves a picked model for one row", async () => {
   await mount();
-  expect(container.textContent).toContain("omo (Codex / LazyCodex)");
+  expect(container.querySelector("#lazycodex-role-models-title")?.textContent).toBe("omo (LazyCodex)");
+  expect(container.querySelectorAll("#lazycodex-role-models .page-sub")).toHaveLength(1);
+  expect(container.querySelector(".lazycodex-auto-assign-bar")?.textContent).toContain("before applying");
   expect(container.textContent).toContain("explorer");
   expect(container.textContent).toContain("gpt-5.5");
   expect(container.textContent).toContain("No model pin");

@@ -154,7 +154,17 @@ test("apply all writes each remaining proposal once and skips unsized roles", as
   expect(button("Apply all").disabled).toBe(true);
 });
 
+test("a proposal without an effort keeps the latest saved effort even if sizing saw an older one", async () => {
+  roleRows = roleRows.map(row => row.role === "worker" ? { ...row, effort: "medium" } : row);
+  await mount();
+  await click(button("Auto-assign"));
+  expect(proposal("worker").textContent).toContain("a/mid · medium");
+  await click(button("Apply", proposal("worker")));
+  expect(roleRow("worker").querySelectorAll("td")[1]!.textContent).toBe("a/mid · medium");
+});
+
 test("a proposal that matches the role's current model and effort is shown as already set", async () => {
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, model: "a/small", effort: "low" } : row);
   PROPOSALS.proposals[0] = { ...PROPOSALS.proposals[0]!, model: "a/small", effort: "low" };
   try {
     await mount();
