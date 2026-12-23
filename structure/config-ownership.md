@@ -249,7 +249,8 @@ What the link leads to is never used, because its final path is another one. Kno
 during a check by another real folder with the same name is not noticed. The PowerShell read has the same gap, because
 it looks up one path after the other.
 
-Both reads share one limit, the caller's or five seconds, whichever is shorter. It is checked before every object. Reading
+Both reads share one limit, the caller's or five seconds, whichever is shorter. It includes the setup of the reader and is
+checked before every object. Reading
 that takes longer is a failed check and counts as one that ran out of time. A read in the process cannot be interrupted,
 and nothing else runs on that thread until it is over. That is why only local fixed drives are read there.
 `tests/windows/windows-held-permissions.test.ts` covers the order of these steps and

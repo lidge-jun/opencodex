@@ -168,6 +168,25 @@ describe("permission checks that this process can read itself", () => {
     expect(calls).toEqual([]);
   });
 
+  test("the time to set up the reader counts, with a reader and without one", async () => {
+    let reads = 0;
+    const entries = [at("file")], reader = { userSid: () => USER, read: () => { reads++; return list([allow(USER)]); } };
+    const ways: [() => unknown, unknown][] = [[() => verifyWindowsEntriesAcl(entries, 100), false], [() => refusedWindowsEntry(entries, 100), undefined],
+      [() => verifyWindowsPrivateEntries(entries, 100), false], [() => verifyWindowsEntriesAclAsync(entries, 100), false]];
+    use(() => "unknown", accepted([list([allow(USER)])]));
+    for (const found of [reader, null]) {
+      setWindowsNativeAclSourceForTests(() => { Bun.sleepSync(130); return found; });
+      for (const [ask, refused] of ways) {
+        const [answer, timedOut] = await withWindowsOwnerAclTimeouts(async () => [await ask(), windowsOwnerAclTimedOut()]);
+        expect({ answer, timedOut, reads, started: calls.length }).toEqual({ answer: refused, timedOut: true, reads: 0, started: 0 });
+      }
+    }
+    setWindowsNativeAclSourceForTests(() => { Bun.sleepSync(40); return null; });
+    expect(await both(entries)).toBe(true);
+    expect(calls).toHaveLength(2);
+    for (const { timeoutMs } of calls) { expect(timeoutMs).toBeLessThanOrEqual(4_961); expect(timeoutMs).toBeGreaterThan(4_000); }
+  });
+
   test("nothing remembered about the folders outlives a pause", async () => {
     const steps: string[] = [];
     use(() => "unknown");
