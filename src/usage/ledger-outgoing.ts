@@ -164,22 +164,50 @@ function countArrivedRows(path: string, from: number, rows: Buffer[]): number {
   }
 }
 
+/** What usage.jsonl ends with, as far as it is known to come from here. */
+interface OwnEnd { written: Buffer; removable: boolean }
+const NOT_OURS: OwnEnd = { written: Buffer.alloc(0), removable: false };
+
+/**
+ * What an earlier try left at the end of the ledger: a whole late row without its line feed, or the beginning of
+ * the next one. Every row begins alike, so such a beginning can be another program's and must not be removed.
+ */
+function endOfEarlierTry(fd: number, from: number, to: number, last: Buffer | undefined, next: Buffer | undefined): OwnEnd {
+  const start = Math.max(from, to - Math.max(last?.length ?? 0, next?.length ?? 0) - 1);
+  const bytes = readExactly(fd, start, to - start);
+  const lineFeed = bytes.lastIndexOf(LF);
+  // An append of late rows begins with one.
+  if (lineFeed < 0) return NOT_OURS;
+  const written = bytes.subarray(lineFeed + 1);
+  if (last?.equals(written)) return { written, removable: true };
+  return next?.subarray(0, written.length).equals(written) ? { written, removable: false } : NOT_OURS;
+}
+
 /**
  * After a failed append, usually on a full disk: the ledger must not end inside a row, because the next
- * program's row would continue it and be lost with it. What the append reported says little about that, so
- * this looks at the file. Without room for a line feed it takes the started row back, which the old file has.
+ * program's row would continue it and be lost with it. It can also end inside a row that another program is
+ * still writing, so nothing happens unless the file ends with `written`. Without room for a line feed it takes
+ * the started row back, which the old file has. `removable` says that those bytes are certainly not another
+ * program's.
  */
-function endCutOffRow(fd: number, ledgerPath: string, before: number, written: Buffer): void {
+function endCutOffRow(fd: number, ledgerPath: string, before: number, { written, removable }: OwnEnd): void {
   const { size, dev, ino } = fstatSync(fd, { bigint: true });
   const end = Number(size);
-  if (end <= before || readExactly(fd, end - 1, 1)[0] === LF) return;
+  // One byte more shows whether another program has appended since.
+  const bytes = Buffer.allocUnsafe(written.length + 1);
+  const isLast = (): boolean => {
+    let filled = 0;
+    for (let count = 1; count > 0 && filled < bytes.length; filled += count) count = readSync(fd, bytes, filled, bytes.length - filled, end - written.length + filled);
+    return filled === written.length && bytes.subarray(0, filled).equals(written);
+  };
+  if (written.length === 0 || written.at(-1) === LF || end - written.length < before || !isLast()) return;
   try {
     if (writeSync(fd, "\n") === 1) return;
   } catch { /* not even one byte */ }
   // Only if the file ends exactly where this append ended, and only the row it started. Whole rows stay: an
   // index may know them.
+  if (!removable || !isLast()) return;
   const started = written.length - (written.lastIndexOf(LF) + 1);
-  if (started === 0 || end - written.length < before || !readExactly(fd, end - written.length, written.length).equals(written)) return;
   const writable = openSync(ledgerPath, "r+");
   try {
     // What another program appends between this check and the shortening goes as well. Its first row continues
@@ -246,14 +274,12 @@ export function moveRows(fd: number, from: number, to: number, ledgerPath: strin
   const target = openSync(ledgerPath, "a+", 0o600);
   try {
     const before = fstatSync(target).size;
-    // An earlier try may have ended inside a row, or have stored a whole one and ended right before its line feed.
-    const open = resumed && before > movingTo && readExactly(target, before - 1, 1)[0] !== LF;
-    let last: Buffer = open && arrived > 0 ? rows[arrived - 1]! : Buffer.alloc(0);
+    let end = resumed && before > movingTo ? endOfEarlierTry(target, movingTo, before, rows[arrived - 1], rows[arrived]) : NOT_OURS;
     try {
       // A write that stored nothing says nothing about how the file ends.
-      appendRows(target, rows.slice(arrived), open, bytes => { if (bytes.length > 0) last = bytes; });
+      appendRows(target, rows.slice(arrived), end.removable, bytes => { if (bytes.length > 0) end = { written: bytes, removable: true }; });
     } catch (error) {
-      try { endCutOffRow(target, ledgerPath, open ? movingTo : before, last); } catch { /* the first error says why */ }
+      try { endCutOffRow(target, ledgerPath, resumed ? movingTo : before, end); } catch { /* the first error says why */ }
       throw error;
     }
     // Also when nothing was missing: an earlier try may have ended before its flush.
