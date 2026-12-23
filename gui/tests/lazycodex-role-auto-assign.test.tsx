@@ -21,7 +21,7 @@ const PROPOSALS = {
   sizingError: null,
   proposals: [
     { role: "explorer", model: "gpt-5.5", effort: "high", status: "proposed", tier: "fast", effortIntent: "glance", rationale: "Read-only search.", moveUpIf: "It edits.", moveDownIf: "Never.", proposedModel: "a/small", proposedEffort: "low", reason: null },
-    { role: "worker", model: null, effort: null, status: "proposed", tier: "standard", effortIntent: "measured", rationale: "Writes code.", moveUpIf: "Cross-module.", moveDownIf: "Renames only.", proposedModel: "a/mid", proposedEffort: null, reason: null },
+    { role: "worker", model: null, effort: "high", status: "proposed", tier: "standard", effortIntent: "measured", rationale: "Writes code.", moveUpIf: "Cross-module.", moveDownIf: "Renames only.", proposedModel: "a/mid", proposedEffort: null, reason: null },
     { role: "vague", model: null, effort: null, status: "unsized", reason: "the sizing model did not answer with JSON" },
   ],
   candidates: [],
@@ -129,6 +129,7 @@ test("auto-assign shows proposals for review and writes nothing until a row is a
   expect(requests).toEqual([{ method: "POST", url: `${apiBase}/api/codex-agent-roles/auto-assign`, body: {} }]);
   expect(container.textContent).toContain("Sized with gpt-5.5");
   expect(proposal("explorer").textContent).toContain("a/small · low");
+  expect(proposal("worker").textContent).toContain("a/mid · high");
   expect(proposal("explorer").textContent).toContain("Fast tier, glance effort");
   expect(proposal("explorer").textContent).toContain("Move up if: It edits.");
   expect(proposal("vague").textContent).toContain("Not sized: the sizing model did not answer with JSON");

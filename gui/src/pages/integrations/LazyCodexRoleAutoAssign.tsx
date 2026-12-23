@@ -150,7 +150,7 @@ export default function LazyCodexRoleAutoAssign({
                         <span>{proposal.model ? <code>{proposal.model}</code> : t("integrations.lazycodexRoles.none")}{proposal.effort && <code>{` · ${proposal.effort}`}</code>}</span>
                         <span aria-hidden="true">→</span>
                         {proposal.proposedModel
-                          ? <code>{proposal.proposedModel}{proposal.proposedEffort ? ` · ${proposal.proposedEffort}` : ""}</code>
+                          ? <code>{[proposal.proposedModel, proposal.proposedEffort ?? proposal.effort].filter(Boolean).join(" · ")}</code>
                           : <span className="integration-meta">{t("integrations.lazycodexRoles.auto.unassigned", { reason: proposal.reason ?? "" })}</span>}
                       </div>
                       {proposal.rationale && <p>{proposal.rationale}</p>}
