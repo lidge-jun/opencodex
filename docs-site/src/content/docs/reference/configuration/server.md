@@ -666,6 +666,11 @@ To put everything back into one plain `usage.jsonl`, run `ocx stop` and then
   moves late rows from an old file to `usage.jsonl` at that moment, the row can no longer be read,
   and there is no message. OpenCodex writes each row in one step, so this needs a full disk, a
   program that is stopped at exactly that point, or another tool that writes a row in pieces.
+- **On a full disk**, two rare cases can cost another program a row while OpenCodex moves late rows,
+  without a message. A line feed from OpenCodex can land inside a row that the other program is still
+  writing, and that row can no longer be read. And if a write stores a part and then reports an error,
+  OpenCodex can remove the first few characters of the other program's row. We have seen the second
+  case only in a simulation, and do not know whether a real disk does this.
 - **Disks without hard links**, for example exFAT, cannot be restored safely, so compression does not
   start there. The status command says so.
 - **On Windows**, a program that opens `usage.jsonl` and does not let others rename it keeps
