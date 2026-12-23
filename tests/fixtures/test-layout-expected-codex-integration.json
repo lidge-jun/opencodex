@@ -110,6 +110,7 @@
   "codex-cli-update-old-node.test.ts": "codex-integration",
   "codex-cli-update-job-read-race.test.ts": "codex-integration",
   "codex-cli-update-launcher-policy.test.ts": "codex-integration",
+  "codex-cli-update-limits.test.ts": "codex-integration",
   "codex-cli-update-parent-async.test.ts": "codex-integration",
   "codex-cli-update-paths.test.ts": "codex-integration",
   "codex-cli-update-plan.test.ts": "codex-integration",

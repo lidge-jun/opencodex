@@ -67,6 +67,7 @@
       "src/codex/cli-update-selection-gate.ts",
       "src/codex/shim.ts",
       "src/codex/cli-update-recovery.ts",
+      "src/codex/cli-update-recovery-cleanup.ts",
       "src/codex/cli-update-worker-recovery.ts",
       "src/codex/windows-cli-recovery.ts",
       "src/codex/windows-cli-recovery-guardian.ts",

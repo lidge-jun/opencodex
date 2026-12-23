@@ -1395,7 +1395,9 @@ On Windows the Node.js that npm uses must be 22.15, 23.5 or newer. With an older
 that Node.js, when another account may change its files or a folder above them, or when a link leads to them. Use a Node.js in a
 folder that only you and administrators can change, then check again. In both cases the plan names the Node.js.
 `target_unresolved` means that the latest version could not be read: try again, and check network and proxy.
-With `node_unsupported` and `target_unresolved` the plan also shows the npm command to update Codex yourself. Close Codex first.
+With `node_unsupported` and `target_unresolved` the plan also shows the npm command to update Codex yourself. Make sure that no update is running, and close Codex first.
+It updates the Codex of the npm in your terminal. If you have several, `npm prefix -g` shows the folder that it updates.
+While an earlier update is open or its record cannot be read, no plan shows a command. `ocx doctor` then says what to do.
 `target_unverified` means that the registry entry has no valid checksum or official address. Do not install that version by hand.
 A refusal exits 0: inspect `applicable` and `refusal`. The printed install argv is indicative; this
 command installs nothing, changes no application state and never signals a session.
@@ -1450,10 +1452,12 @@ Apply exits 0 only for an `applied` job; `not_applied`, `refused`, `ambiguous` a
 exit 1, including with `--json`. Status reads the
 same private job record without a running proxy or GUI token. Reuse the same optional request ID after
 a lost response: the same key and plan return the original job; a changed plan with that key refuses.
-The private ledger retains up to 64 jobs, including finished jobs, without automatic pruning. At that
-limit, new request IDs are refused with `store_full`; existing matching retries still return their
-original job. Capacity and operator recovery remain a separate follow-up that must preserve this
-deduplication contract. A busy admission ledger reports `job_store_busy` (HTTP 503 with `Retry-After: 1`);
+A repeated request gets its old job back for at least 24 hours. After that it may count as new.
+The private list holds up to 64 jobs. When it is full, the next update removes the oldest jobs that ended more than
+24 hours ago with a clear result, until 32 are left. Jobs that are running, unclear or left something behind stay, and
+all jobs stay while an update has an open recovery record. If no job can go, the update is refused with `store_full`.
+`ocx doctor` then says when there is room again and, if no update is open, names the check that shows the npm command for an update by hand.
+The recovery records of finished updates are removed shortly after OpenCodex starts, except for the newest 5. A busy admission ledger reports `job_store_busy` (HTTP 503 with `Retry-After: 1`);
 permanent admission failures have no retry-delay header. Missing or unreadable CLI
 status returns `job_unavailable` and a nonzero exit. Completion persistence failures do not rerun the
 installer or turn an uncertain job into a confirmed success.
