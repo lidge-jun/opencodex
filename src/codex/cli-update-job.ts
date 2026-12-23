@@ -349,7 +349,8 @@ export async function admitCodexCliUpdateJob(input: { requestId: string; planId:
   const admitted = await admit(false);
   if (admitted) return admitted;
   // A job does not name its recovery record, so one open record keeps all jobs. This is asked without the lock: a job
-  // that may go ended a day ago and cannot open a record any more.
+  // that may go ended a day ago and cannot open a record any more. Another update can still open one before the second
+  // attempt. It keeps its own job, and only such old jobs go.
   const { codexCliUpdateRecoveryBlocksAdmissionAsync } = await import("./cli-update-recovery");
   if (await codexCliUpdateRecoveryBlocksAdmissionAsync(input.configDir)) throw new Error("store_full");
   return (await admit(true))!;
@@ -367,12 +368,16 @@ function removableJobs(jobs: readonly StoredJob[]): StoredJob[] {
   return jobs.filter(job => (endedFor(job) ?? 0) > JOB_KEPT_MS).sort((a, b) => endedFor(b)! - endedFor(a)!);
 }
 
-/** For ocx doctor: what a full list consists of. Null while there is room, or when the next update makes room. */
-export async function readFullCodexCliUpdateJobList(configDir?: string): Promise<{ finished: number; unclear: number; freeAt: string | null } | null> {
-  const { jobs } = await readLedgerStore(configDir);
-  if (jobs.length < MAX_JOBS || removableJobs(jobs).length > 0) return null;
+/**
+ * For ocx doctor: what a full list consists of. Null while there is room, or when the next update makes room.
+ * With blocked the next update cannot make room yet. Then waiting says that it can once nothing blocks it any more.
+ */
+export async function readFullCodexCliUpdateJobList(configDir?: string, blocked = false):
+  Promise<{ finished: number; unclear: number; freeAt: string | null; waiting: boolean } | null> {
+  const { jobs } = await readLedgerStore(configDir), waiting = removableJobs(jobs).length > 0;
+  if (jobs.length < MAX_JOBS || (waiting && !blocked)) return null;
   const ages = jobs.map(endedFor).filter((age): age is number => age !== null);
-  return { finished: ages.length, unclear: jobs.length - ages.length,
+  return { finished: ages.length, unclear: jobs.length - ages.length, waiting,
     freeAt: ages.length ? new Date(Date.now() - Math.max(...ages) + JOB_KEPT_MS).toISOString() : null };
 }
 

@@ -297,7 +297,7 @@ administrateur ni envoi de profil. Les entrées sont les modèles de configurati
 par le hub, pas les lignes du catalogue Codex.
 
 Avec `ids=cli` ou un paramètre `client_version`, ce format renvoie HTTP 400. Sans le sélecteur
-de format, les contrats ordinaires ci-dessus restent inchangés. Si Claude est désactivé,
+de format, les contrats ordinaires ci-dessus restent inchangés. Si l'API Messages est désactivée,
 `{ "version": 1, "models": [] }` indique l'indisponibilité à Desktop apply, qui n'écrit aucun
 profil de remplacement. Un ancien hub renvoyant un catalogue ordinaire au lieu de la version 1
 n'est pas pris en charge ; aucun identifiant local de secours n'est généré.

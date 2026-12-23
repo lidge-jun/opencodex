@@ -206,7 +206,7 @@ user-agent。回應為 `{ "version": 1, "models": [...] }`，帶有 `Cache-Contr
 不需要管理員權杖，也不上傳設定檔。項目是 hub 發出的 Desktop 設定模型，不是 Codex 目錄列。
 
 此格式與 `ids=cli` 或任何 `client_version` 一起使用時回傳 HTTP 400。未指定格式時，上述一般
-契約維持不變。Claude 關閉時回傳 `{ "version": 1, "models": [] }`；已連接的 Desktop apply
+契約維持不變。Messages API 關閉時回傳 `{ "version": 1, "models": [] }`；已連接的 Desktop apply
 會視為無法使用，不寫入替代設定。回傳一般目錄而非版本 1 的舊 hub 不受支援，客戶端不會改用
 本機產生的 ID。
 
