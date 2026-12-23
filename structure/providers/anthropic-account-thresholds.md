@@ -67,3 +67,14 @@ Model-scoped weekly evidence follows the [family admission contract](anthropic-a
 The configured quota window still determines the shared usage preference, with the requested
 family's weekly counter also contributing to that preference. Numeric all-drained fallback
 continues to exist; a fresh explicit upstream family rejection excludes only that family.
+
+The same `ProviderAccount.autoSwitchThresholdOverride` field and strict 0..100 parser
+(`src/oauth/account-auto-switch.ts`) are shared with generic OAuth account pools; Anthropic keeps
+its per-instance `anthropicAccountPool.autoSwitchThreshold` defaults. `isAnthropicPoolAtAutoSwitchThreshold`
+in `src/oauth/anthropic-routing.ts` reports whether every eligible account has reached its own
+effective threshold (or model exhaustion) for the requested model while the pool is enabled, and
+`src/routing/provider-usage-cap.ts` uses that verdict in combo target selection. Management
+`PUT /api/oauth/accounts/auto-switch` also accepts generic OAuth providers through
+`src/server/management/anthropic-account-threshold.ts`; Anthropic validation, selection revision,
+policy-event ordering and response fields remain unchanged. Coverage:
+`tests/routing/combo-usage-cap.test.ts`.

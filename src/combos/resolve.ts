@@ -2,12 +2,13 @@ import { errorDestinationText, providerErrorDestinationLabel } from "../lib/erro
 import type { OcxComboTarget, OcxConfig } from "../types";
 import { getCachedProviderRoutingQuota, providerQuotaRoutingBinding } from "../providers/quota-routing-cache";
 import { openCodeGoSkipsSharedAllowance } from "../providers/opencode-go-allowance";
+import { providerUsageCapReached } from "../routing/provider-usage-cap";
 import type { ProviderQuota, ProviderQuotaWindow } from "../providers/quota-types";
 import { sleepWithAbort } from "../lib/upstream-retry";
 import { codexAccountUnusableReason } from "../codex/account-usability";
 import { isCodexAccountPaused } from "../codex/account-pause";
 import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot, scopedHealthFor } from "../codex/routing/health-store";
-import { isCodexAccountHeldAtUsageLimit } from "../codex/routing/selection";
+import { hasCodexQuotaHeadroom, isCodexAccountHeldAtUsageLimit } from "../codex/routing/selection";
 import { comboAccountNamespaceTargetUsable, resolveComboTargetProvider, type ComboCodexAccountBinding } from "./target-provider";
 import {
   clearComboTargetCooldownIfUnchanged,
@@ -157,6 +158,9 @@ function codexAccountTargetExclusionReason(
   if (isCodexAccountHeldAtUsageLimit(config, accountId, now)) return "quota exhausted";
   const cooldown = getCodexQuotaHealthSnapshot(accountId, quotaScope, now);
   if (cooldown !== null) return cooldown.cooldownSource === "reset-derived" ? "quota exhausted" : "cooldown";
+  // Unknown usage and a zero threshold count as headroom; only a confirmed reading at or
+  // above this fixed account's own cap excludes a namespace target.
+  if (!hasCodexQuotaHeadroom(config, accountId, undefined, now)) return "quota exhausted";
   return undefined;
 }
 
@@ -173,7 +177,7 @@ function providerExclusionReason(config: OcxConfig, target: OcxComboTarget, now:
   }
   return cachedProviderQuotaIsExhausted(getCachedProviderRoutingQuota(resolved.providerName, provider, now), now, target.model, {
     ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(provider, target.model, config, resolved.providerName),
-  })
+  }) || providerUsageCapReached(config, resolved.providerName, target.model, now)
     ? "quota exhausted"
     : undefined;
 }
@@ -207,6 +211,7 @@ function comboTargetWaitExpiry(
   const targetExpiry = comboTargetCooldownExpiry(comboId, target, now);
   if (!resolved.namespaced) return targetProviderIsUsable(config, target, now) ? targetExpiry : undefined;
   if (!resolved.codexAccountId || !comboAccountNamespaceTargetUsable(resolved, target)) return undefined;
+  if (!hasCodexQuotaHeadroom(config, resolved.codexAccountId, undefined, now)) return undefined;
   const reason = codexAccountTargetExclusionReason(config, resolved.codexAccountId, target.model, now);
   if (reason === "account unavailable") return undefined;
   if (reason === undefined) return targetExpiry;

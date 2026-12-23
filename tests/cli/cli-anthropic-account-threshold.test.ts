@@ -45,6 +45,32 @@ test("status is read-only and reports inheritance instead of guessing on an old 
   } finally { console.log = log; console.error = error; }
 });
 
+test("generic OAuth --account threshold writes and status use the shared route and identity", async () => {
+  const calls: { path: string; body: unknown }[] = [];
+  const deps: AccountDeps = { baseUrl: "http://127.0.0.1:10100",
+    loadConfigImpl: () => ({ providers: { "google-antigravity": { adapter: "google", authMode: "oauth" } } }) as never,
+    fetchImpl: (async (url, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ path: new URL(String(url)).pathname, body });
+      if (init?.method === "PUT") {
+        return Response.json({ ok: true, provider: body.provider, accountId: body.accountId,
+          autoSwitchThresholdOverride: body.threshold, effectiveAutoSwitchThreshold: body.threshold ?? 80, autoSwitchThreshold: 80 });
+      }
+      return Response.json({ accounts: [{ id: "ga1", autoSwitchThresholdOverride: 70, effectiveAutoSwitchThreshold: 70 }] });
+    }) as typeof fetch };
+  const log = console.log; const error = console.error; const output: string[] = [];
+  console.log = value => { output.push(String(value)); }; console.error = () => {};
+  try {
+    expect(await cmdAutoSwitch(["google-antigravity", "threshold", "70", "--account", "ga1", "--json"], deps)).toBe(0);
+    expect(JSON.parse(output.at(-1)!)).toEqual({ provider: "google-antigravity", accountId: "ga1",
+      autoSwitchThresholdOverride: 70, effectiveAutoSwitchThreshold: 70 });
+    expect(calls.at(-1)).toEqual({ path: "/api/oauth/accounts/auto-switch", body: { provider: "google-antigravity", accountId: "ga1", threshold: 70 } });
+    expect(await cmdAutoSwitch(["google-antigravity", "status", "--account", "ga1", "--json"], deps)).toBe(0);
+    expect(JSON.parse(output.at(-1)!)).toMatchObject({ provider: "google-antigravity", autoSwitchThresholdOverride: 70 });
+    expect(calls.at(-1)).toEqual({ path: "/api/oauth/accounts", body: undefined });
+  } finally { console.log = log; console.error = error; }
+});
+
 test("malformed status responses fail without throwing or displaying an invented threshold", async () => {
   const log = console.log; const error = console.error; console.log = () => {}; console.error = () => {};
   try {

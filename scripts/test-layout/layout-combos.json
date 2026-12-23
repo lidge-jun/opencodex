@@ -20,5 +20,6 @@
   "combo-request-capability.test.ts": "codex-integration",
   "combo-capability-policy-config.test.ts": "config",
   "combo-selection-keepalive.test.ts": "routing",
+  "combo-usage-cap.test.ts": "routing",
   "server-combo-selection-keepalive.test.ts": "server"
 }

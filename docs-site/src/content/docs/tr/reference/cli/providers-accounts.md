@@ -145,7 +145,7 @@ current <provider>  Show the active account or key.
 use <provider> <id|alias|main|auto> Switch the active credential; 'main' selects the Codex App login, 'auto' clears the selection unless an account carries that id.
 clear <provider>  Clear the manual Codex account selection unconditionally.
 refresh <provider>  Force-refresh Codex or provider quota reports.
-auto-switch <provider> <on|off|status|threshold N>  Control the Codex pool threshold.
+auto-switch <provider> <on|off|status|threshold N>  Control the pool auto-switch threshold.
 alias <provider> <id|alias> <display-name|->  Set or clear an account's display name; '-' clears it.
 pause <provider> <id|alias|main>  Hold an account out of automatic selection.
 resume <provider> <id|alias|main>  Return a paused account to automatic selection.
@@ -308,11 +308,13 @@ eşleşen null veya eski bir rapora düşer (çıkış 0).
 
 ### `ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]`
 
-`openai` Codex havuzunun eşiğini yönetir veya genel OAuth havuzunun eşiğini kaydeder. `on` %80, `off` %0 kaydeder; `threshold <n>` 0–100 kabul eder. Genel havuz eşiği yalnızca `pool.kernel` açıkken ve `strategy: "fill-first"` seçiliyken seçimi yönlendirir; bayrak kapalıyken kayıt işlemi eşik tabanlı geçişi etkinleştirmez. Her iki durumda da sağlayıcının etkinlik ayarını veya 429 hatasından sonraki otomatik hesap değişimini etkilemez. Genel havuz çıktısı sunucunun doğruladığı değerleri kullanır. Genel havuzlarda `poolEnabled`, kaydedilmiş sağlayıcı ayarıdır (`null` belirtilmemiş demektir); devralınmış etkin durumu göstermez. `inert: true` eşiğin kaydedildiğini ama uygulanmadığını, `inert: false` ise havuzun onu uyguladığını belirtir. `inert` yoksa yetenek bilinmiyordur ve bu durumda da `enabled: true` bildirilmez. API anahtarlı sağlayıcılar ve geçersiz değerler reddedilir.
+`openai` Codex havuzunun eşiğini yönetir veya genel OAuth havuzunun eşiğini kaydeder. `on` %80, `off` %0 kaydeder; `threshold <n>` 0–100 kabul eder. Genel havuza kaydedilen eşik, `pool.kernel` veya `oauthAccountFailover.enabled` gerektirmeden `quota`, `round-robin`, `reset-first` ve `fill-first` seçimini yönlendirir; sağlayıcının açık `enabled: false` ayarı proaktif tercihi yine reddeder. Sağlayıcının etkinlik ayarını değiştirmez ve 429 hatasından sonraki otomatik hesap değişimini kapatmaz. Genel havuz çıktısı sunucunun doğruladığı değerleri kullanır. `poolEnabled`, kaydedilmiş sağlayıcı ayarıdır (`null` belirtilmemiş demektir), devralınmış etkin durumu göstermez. CLI'daki `inert`, sunucunun `autoSwitchThresholdInert` alanını (eski sunucularda `inert`) yansıtır: `inert: true` eşiğin kaydedildiğini ama uygulanmadığını, `inert: false` uygulandığını gösterir; yoksa yetenek bilinmiyordur ve `enabled: true` bildirilmez. API anahtarlı sağlayıcılar ve geçersiz değerler reddedilir.
+
 
 ### `ocx account auto-switch anthropic … --account <id>`
 
-Anthropic OAuth için `ocx account auto-switch anthropic threshold 90 --account <id>` komutu 0–100 arasında tam sayı kaydeder. `off --account <id>` 0, `on --account <id>` 80 kaydeder; `inherit --account <id>` devralmayı geri getirir, `status --account <id>` yalnızca okur. `--json` desteklenir. Hesap kartı aynı ayarı sunar. Eksik/null değer `anthropicAccountPool.autoSwitchThreshold` varsayılanını (80) devralır; 0 yalnızca bu hesabın kullanıma dayalı geçişini kapatır. Yeniden başlatma ve girişte korunur, hesap silinince kaldırılır. Manuel seçim, affinity, bilinmeyen/tükenmiş kota yedek davranışı ve model rotaları değişmez. Havuz kapalıyken eşikler uygulanmaz; duraklatma ve 429 kurtarması sürer.
+Anthropic OAuth veya herhangi bir genel OAuth sağlayıcısı için `ocx account auto-switch <provider> threshold 90 --account <id>` (0–100 tam sayı), `off --account <id>` (0), `on --account <id>` (80), `inherit --account <id>` (devralmaya dön) veya `status --account <id>` (salt okunur) kullanın; yapılandırılmış çıktı için `--json` ekleyin. Eksik/null, sağlayıcı varsayılanını devralır: Anthropic örnekleri için `anthropicAccountPool.autoSwitchThreshold` (varsayılan 80) veya genel OAuth havuzları için `providers.<name>.oauthAccountFailover.autoSwitchThreshold` (varsayılan 80). `0` yalnızca bu hesabın kullanıma dayalı geçişini kapatır; duraklatma ve 429 kurtarmasını kapatmaz. Geçersiz kılmalar yeniden başlatma ve girişte korunur, hesapla birlikte kaldırılır. Anthropic'te hesap kartı aynı ayarı sunar ve havuz açıkken quota ile fill-first her kaynak/adayı seçilen pencerede kendi eşiğiyle karşılaştırır. Genel OAuth havuzlarında açık sağlayıcı eşiği veya hesap geçersiz kılması kernel ya da strateji olmadan üst sınırı etkinleştirir; Google Antigravity istenen modelin Gem/Cla aile penceresini değerlendirir. Model rota izin listeleri her adayı yine sınırlar.
+
 
 ```text
 openai: { provider, autoSwitchThreshold: number, enabled: boolean }

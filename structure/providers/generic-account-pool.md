@@ -2,6 +2,26 @@
 
 Muse's in-band quota evidence follows the serving credential and its per-account incarnation independently of the operator's selection; selection still fences an in-flight publication. The physical-send and reset contracts are described in [Providers and adapters](../providers-and-adapters.md).
 
+## Usage caps and combo failover
+
+`src/oauth/account-auto-switch.ts` owns the shared 0..100 threshold parser, the 80 default and generic
+provider/account resolution. `ProviderAccount.autoSwitchThresholdOverride` (stored and normalized by
+`src/oauth/store.ts` through `setGenericAccountThreshold`) inherits
+`providers.<name>.oauthAccountFailover.autoSwitchThreshold`, then 80; 0 disables usage-driven switching
+for that account. A stored positive provider threshold or any per-account override activates the cap
+without requiring `pool.kernel`, `oauthAccountFailover.enabled` or a particular strategy, unless the
+provider's `enabled` is explicitly false. `preferredInitialAccount`, round-robin, reset-first,
+fill-first and reactive rotation prefer accounts below their own cap and fall back to the existing
+candidate set when every account is over it; unknown usage counts as headroom, and Google Antigravity
+uses the requested model family's Gem/Cla windows. `src/oauth/pool-settings-capability.ts` reports
+`autoSwitchThresholdInert` separately from kernel-gated strategy/sticky `inert`.
+`src/oauth/generic-account-usage-cap.ts` also answers whether every usable account of a provider has
+reached its cap, falling back to 100% exhaustion when the cap is inactive; paused, reauth and
+model-omitting accounts are not counted. `src/routing/provider-usage-cap.ts` projects that verdict
+for combo target selection. `tests/oauth/oauth-account-quota-rank.test.ts`,
+`tests/oauth/generic-oauth-failover.test.ts`, `tests/oauth/oauth-accounts-api.test.ts` and
+`tests/routing/combo-usage-cap.test.ts` cover the contract.
+
 ## Conversation affinity
 
 `src/oauth/generic-session-affinity.ts` owns opt-in generic-pool conversation bindings. Provider-local

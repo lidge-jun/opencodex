@@ -425,7 +425,7 @@ L'accès HTTP direct est surtout utile aux intégrations qui exigent les contrat
 
 `PUT /api/oauth/accounts/auto-switch`
 
-Anthropic OAuth uniquement. `{ provider: "anthropic", accountId, threshold }` : entier 0–100 ou null pour hériter ; champ absent invalide. Conservé au redémarrage, supprimé avec le compte.
+Instances OAuth Anthropic et fournisseurs OAuth génériques, y compris Google Antigravity ; `{ provider, accountId, threshold }` accepte un entier 0–100 ou null pour hériter. Un seuil absent est invalide ; les fournisseurs à clé API ou non pris en charge renvoient 400. La valeur enregistrée survit au redémarrage et à la reconnexion et disparaît avec le compte. Les pools génériques héritent de `providers.<name>.oauthAccountFailover.autoSwitchThreshold` (80 par défaut) ; les instances Anthropic héritent de leur `anthropicAccountPool.autoSwitchThreshold` (80 par défaut). Pour un pool générique, un seuil positif explicite du fournisseur ou toute valeur par compte active le plafond sans exiger `pool.kernel` ni de stratégie ; un `enabled: false` explicite du fournisseur refuse toujours la préférence proactive.
 
 Le DTO inclut `autoSwitchThresholdOverride` (entier/null), `autoSwitchThreshold` (défaut du pool) et `effectiveAutoSwitchThreshold`. 0 désactive seulement le basculement selon l’utilisation ; pause et reprise après 429 restent actives.
 

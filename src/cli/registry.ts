@@ -393,7 +393,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "current <provider>  Show the active account or key.",
       "use <provider> <id> Switch the active credential; 'main' selects the Codex App login.",
       "refresh <provider>  Force-refresh Codex or provider quota reports.",
-      "auto-switch <provider> <on|off|status|threshold N>  Control the Codex pool threshold.",
+      "auto-switch <provider> <on|off|status|threshold N>  Control the pool auto-switch threshold.",
       "priority <provider> <id|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.",
       "remove <provider> <id> --yes  Remove a stored account or key after an existence check.",
       "add-key <provider> [--label <label>]  Add a key read only from piped stdin.",

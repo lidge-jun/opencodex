@@ -53,7 +53,7 @@ const AUTO_NOTE = "auto (no pin — lowest-usage account is selected per request
 const EXTENDED_USAGE = `Usage:
   ocx account refresh <provider> [--json]
   ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]
-  ocx account auto-switch <anthropic|anthropic2> <on|off|status|inherit|threshold <0-100>> --account <id> [--json]
+  ocx account auto-switch <provider> <on|off|status|inherit|threshold <0-100>> --account <id> [--json]
   ocx account alias <provider> <id|alias|main> <display-name|-> [--json]
   ocx account priority <provider> <id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]
   ocx account pause <provider> <id|alias|main> [--json]
@@ -384,7 +384,10 @@ export async function cmdAutoSwitch(args: string[], deps: AccountDeps): Promise<
   const classified = configAndType(deps, name);
   // Anthropic keeps its threshold on its own pool contract; generic OAuth providers (#695)
   // and the Codex pool are accepted here.
-  if (!("error" in classified) && classified.type === "oauth" && isAnthropicOAuthInstance(name)) return cmdAnthropicAccountThreshold(args, action, wantsJson, deps, name);
+  if (!("error" in classified) && classified.type === "oauth"
+    && (isAnthropicOAuthInstance(name) || args.some(arg => arg === "--account" || arg.startsWith("--account=")))) {
+    return cmdAnthropicAccountThreshold(args, action, wantsJson, deps, name);
+  }
   if ("error" in classified || classified.type === "api-key" || isAnthropicOAuthInstance(name)) {
     return usage("Error: auto-switch only applies to the openai Codex account pool or a generic OAuth provider pool");
   }
@@ -432,17 +435,20 @@ export async function cmdAutoSwitch(args: string[], deps: AccountDeps): Promise<
     // shared kernel, and absent is a server that does not speak this field at all. Collapsing
     // false into absent would render the live feature as an unknown capability.
     const inert = typeof settings.inert === "boolean" ? settings.inert : null;
-    // A positive stored threshold only steers selection once the pool consumes it, which is
-    // exactly what `inert: false` reports. Zero remains the explicit disabled value.
-    const enabled = inert === false && storedThreshold !== null && storedThreshold > 0;
+    const thresholdInert = typeof settings.autoSwitchThresholdInert === "boolean"
+      ? settings.autoSwitchThresholdInert
+      : inert;
+    // A positive stored threshold steers selection once the pool consumes it, which is what
+    // the threshold-specific marker reports; fall back to the legacy combined marker for old proxies.
+    const enabled = thresholdInert === false && storedThreshold !== null && storedThreshold > 0;
     if (wantsJson) {
-      console.log(JSON.stringify({ provider: name, autoSwitchThreshold: storedThreshold, enabled, poolEnabled, inert }, null, 2));
+      console.log(JSON.stringify({ provider: name, autoSwitchThreshold: storedThreshold, enabled, poolEnabled, inert: thresholdInert }, null, 2));
     } else {
       const value = storedThreshold === null ? "unset" : `${storedThreshold}%`;
-      const state = inert === false ? (enabled ? "on" : "off") : inert === true ? "inactive" : "unavailable";
-      const why = inert === false
+      const state = thresholdInert === false ? (enabled ? "on" : "off") : thresholdInert === true ? "inactive" : "unavailable";
+      const why = thresholdInert === false
         ? (enabled ? "applied by this pool" : storedThreshold === 0 ? "usage-based switching disabled" : "no threshold stored")
-        : inert === true ? "not applied by this pool" : "threshold support is unknown";
+        : thresholdInert === true ? "not applied by this pool" : "threshold support is unknown";
       console.log(`auto-switch: ${state} (stored threshold ${value}; ${why})`);
     }
     return 0;

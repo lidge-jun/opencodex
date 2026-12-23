@@ -26,6 +26,8 @@ Il est désactivé par défaut dans les deux parcours. À la création, **Abonne
 retire les deux cibles API. Sélectionnez `combo/openai-first` ou
 `combo/claude-first` dans votre client pour utiliser la combinaison enregistrée.
 
+Avant l’envoi d’une cible, la sélection du combo ignore aussi un fournisseur dont le pool de comptes a atteint son plafond d’utilisation configuré (`auto-switch`) : Codex Pool, pools OAuth Anthropic et pools OAuth génériques dont Google Antigravity. Chaque compte utilisable doit être mesuré à ou au-dessus de son propre seuil effectif (valeur par compte, sinon fournisseur/global) pour le modèle ou la famille de quota demandés ; l’utilisation inconnue et un seuil `0` comptent comme marge, et les comptes suspendus, en réauthentification ou omettant le modèle ne comptent pas. La cible est signalée `quota exhausted` sans enregistrer de refroidissement et redevient éligible quand sa mesure repasse sous le plafond ; un combo ordonné passe donc au fournisseur configuré suivant avant un refus `429` ou `402`. Configurez les plafonds avec `ocx account auto-switch <provider> threshold <n>` et les valeurs par compte avec `--account <id>`.
+
 **Basculer uniquement si le quota est épuisé** (`quotaOnlyFallback`) suit l’ordre déclaré après
 confirmation d’un quota ou d’un crédit épuisé. Quand la cible essayée échoue sur une limite temporaire, un
 quota inconnu, une erreur d’authentification ou une requête incompatible, la chaîne s’arrête là. Une cible

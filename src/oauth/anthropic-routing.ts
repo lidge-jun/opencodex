@@ -64,6 +64,7 @@ import { clearAllAnthropicCooldownGenerations, anthropicCooldownRecoveryFor } fr
 import { anthropicInactiveSessionPercent } from "../providers/quota/anthropic-family-headers";
 import { subscribeAccountSelections, subscribeOAuthAccountPauseChanges, subscribeOAuthAccountRoutingPolicyChanges } from "../lib/account-selection-events";
 import { effectiveAnthropicAccountThresholdForInstance } from "./anthropic-account-threshold";
+import { DEFAULT_ACCOUNT_AUTO_SWITCH_THRESHOLD } from "./account-auto-switch";
 
 import type { AnthropicAccountPoolConfig } from "../types/anthropic-account-pool";
 import { configuredAnthropicInstance, isAnthropicInstanceId, type AnthropicInstanceId } from "../providers/anthropic-instance";
@@ -83,7 +84,7 @@ export type AnthropicRateLimitHeaders = Pick<Headers, "get">;
 const DEFAULT_COOLDOWN_MS = 60_000;
 const ACCOUNT_REFUSAL_COOLDOWN_MS = 10 * 60_000;
 const UNKNOWN_USAGE_SCORE = 100;
-const DEFAULT_AUTO_SWITCH_THRESHOLD = 80;
+const DEFAULT_AUTO_SWITCH_THRESHOLD = DEFAULT_ACCOUNT_AUTO_SWITCH_THRESHOLD;
 /** Cap same-request 429 rotations so short Retry-After cannot infinite-loop. */
 export const ANTHROPIC_POOL_MAX_FAILOVERS_PER_REQUEST = 3;
 
@@ -215,6 +216,7 @@ type RoutingFacadeSymbol =
   | "isAnthropicAccountPoolEnabled"
   | "anthropicAutoSwitchThreshold"
   | "anthropicAccountAutoSwitchThreshold"
+  | "anthropicPoolAtAutoSwitchThreshold"
   | "captureAnthropicCooldownRecovery"
   | "settleAnthropicCooldownRecovery"
   | "getAnthropicAccountHealthSnapshot"
@@ -838,6 +840,15 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return usageScore(config, accountId, model) < threshold;
   }
 
+  /** A disabled pool keeps its historical active-account behavior, so no account cap applies. */
+  function anthropicPoolAtAutoSwitchThreshold(config: OcxConfig, now = Date.now(), model?: string): boolean {
+    if (!isAnthropicAccountPoolEnabled(config)) return false;
+    const eligible = getEligibleAnthropicAccounts(now, model);
+    if (eligible.length === 0) return false;
+    return !eligible.some(id => !anthropicModelExhausted(id, model)
+      && isActiveUnderFillFirstThreshold(config, id, model));
+  }
+
   /**
    * Fill-first: keep eligible active under threshold; otherwise advance to the next
    * eligible id in stable sorted order after the current active (wrapping).
@@ -1417,6 +1428,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
   return Object.freeze({
     instance, captureAnthropicManualSelectionGeneration, anthropicAccountPoolConfig,
     isAnthropicAccountPoolEnabled, anthropicAutoSwitchThreshold, anthropicAccountAutoSwitchThreshold,
+    anthropicPoolAtAutoSwitchThreshold,
     captureAnthropicCooldownRecovery, settleAnthropicCooldownRecovery, getAnthropicAccountHealthSnapshot,
     clearAnthropicAccountCooldown, clearAnthropicAccountCooldownForReset, sweepExpiredAnthropicRoutingHealth, clearAnthropicAccountPoolState,
     anthropicSessionAffinitySizeForTests, getEligibleAnthropicAccounts, hasAnthropicFailoverQuorum,
@@ -1472,6 +1484,23 @@ export function anthropicAutoSwitchThreshold(config: OcxConfig): number {
 
 export function anthropicAccountAutoSwitchThreshold(config: OcxConfig, accountId: string): number {
   return anthropicRoutingFor("anthropic").anthropicAccountAutoSwitchThreshold(config, accountId);
+}
+
+export function anthropicPoolAtAutoSwitchThreshold(
+  config: OcxConfig,
+  now = Date.now(),
+  model?: string,
+): boolean {
+  return anthropicRoutingFor("anthropic").anthropicPoolAtAutoSwitchThreshold(config, now, model);
+}
+
+export function isAnthropicPoolAtAutoSwitchThreshold(
+  instance: AnthropicInstanceId,
+  config: OcxConfig,
+  now = Date.now(),
+  model?: string,
+): boolean {
+  return anthropicRoutingFor(instance).anthropicPoolAtAutoSwitchThreshold(config, now, model);
 }
 
 export function captureAnthropicCooldownRecovery(

@@ -20,6 +20,8 @@ flechas para reordenarlos. La vista previa muestra el primer paso bloqueado. Al 
 **Solo suscripciones** retira las dos claves. Solicite `combo/openai-first` o `combo/claude-first`
 para usar la ruta guardada.
 
+Antes de enviar un destino, la selección de combo también omite un proveedor cuyo grupo de cuentas haya alcanzado su límite de uso configurado (`auto-switch`): Codex Pool, grupos OAuth de Anthropic y grupos OAuth genéricos incluido Google Antigravity. Todas las cuentas utilizables deben medirse en o por encima de su propio umbral efectivo (anulación por cuenta o valor del proveedor/global) para el modelo o familia de cuota solicitados; el uso desconocido y un umbral `0` cuentan como margen, y las cuentas pausadas, con reautenticación o que omiten el modelo no cuentan. El destino se informa como `quota exhausted` sin registrar enfriamiento y vuelve a ser elegible cuando su lectura baja del límite, por lo que un combo ordenado pasa al siguiente proveedor configurado antes de un rechazo `429` o `402`. Configure los límites con `ocx account auto-switch <provider> threshold <n>` y las anulaciones por cuenta con `--account <id>`.
+
 **Cambiar solo cuando se agote la cuota** (`quotaOnlyFallback`) avanza tras confirmar que se agotó
 la cuota o el saldo. Un destino con varias claves de API avanza cuando cada clave activa informa
 una cuota o un saldo agotados. Los destinos fuera de una suscripción reconocida o una ruta local explícita de

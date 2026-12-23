@@ -464,6 +464,7 @@
   "combo-required-tool-stream-preflight.test.ts": "routing",
   "combo-revision.test.ts": "routing",
   "combo-selection-keepalive.test.ts": "routing",
+  "combo-usage-cap.test.ts": "routing",
   "combo-stream-preflight.test.ts": "routing",
   "combo-stream-prelude-guards.test.ts": "routing",
   "combo-terminal-refusal.test.ts": "routing",

@@ -291,7 +291,7 @@ current <provider>  Show the active account or key.
 use <provider> <id|alias|main|auto> Switch the active credential; 'main' selects the Codex App login, 'auto' clears the selection unless an account carries that id.
 clear <provider>  Clear the manual Codex account selection unconditionally.
 refresh <provider>  Force-refresh Codex or provider quota reports.
-auto-switch <provider> <on|off|status|threshold N>  Control the Codex pool threshold.
+auto-switch <provider> <on|off|status|threshold N>  Control the pool auto-switch threshold.
 alias <provider> <id|alias> <display-name|->  Set or clear an account's display name; '-' clears it.
 pause <provider> <id|alias|main>  Hold an account out of automatic selection.
 resume <provider> <id|alias|main>  Return a paused account to automatic selection.
@@ -420,11 +420,13 @@ OAuth 및 API 키 제공자에는 제공자의 할당량 보고 엔드포인트�
 
 ### `ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]`
 
-`openai` Codex 풀의 임계값을 제어하거나 일반 OAuth 풀의 임계값을 저장합니다. `on`은 80%, `off`는 0%, `threshold <n>`은 0–100을 저장합니다. 일반 풀의 임계값은 `pool.kernel`이 켜져 있고 `strategy: "fill-first"`일 때만 선택에 반영됩니다. 플래그가 꺼져 있으면 저장해도 임계값 기반 전환이 켜지지 않습니다. 어느 쪽이든 제공자 활성화 설정은 바뀌지 않고, 429 오류에 따른 회전도 비활성화되지 않습니다. 일반 풀의 조회와 변경 결과는 서버가 확인한 값을 사용합니다. 일반 풀의 `poolEnabled`는 저장된 제공자별 설정이며 `null`은 미지정입니다. 전역 설정을 상속한 실제 상태를 뜻하지 않습니다. `inert: true`는 임계값이 저장만 되고 적용되지 않는 상태, `inert: false`는 풀이 실제로 적용하고 있는 상태를 뜻합니다. `inert`가 아예 없으면 기능 지원을 알 수 없는 경우이며, 이때도 `enabled: true`로 표시하지 않습니다. API 키 제공자 및 잘못된 값은 거부합니다.
+`openai` Codex 풀의 임계값을 제어하거나 일반 OAuth 풀의 임계값을 저장합니다. `on`은 80%, `off`는 0%, `threshold <n>`은 0–100을 저장합니다. 일반 풀에 저장된 임계값은 `pool.kernel`이나 `oauthAccountFailover.enabled` 없이도 `quota`, `round-robin`, `reset-first`, `fill-first` 선택에 적용됩니다. 제공자의 명시적 `enabled: false`는 계속 사전 선택을 거부합니다. 제공자 활성화 설정은 바뀌지 않고 429 회전도 비활성화되지 않습니다. 일반 풀의 조회와 변경 결과는 서버 확인 값을 사용합니다. `poolEnabled`는 저장된 제공자별 설정이며 `null`은 미지정입니다. CLI의 `inert`는 서버의 `autoSwitchThresholdInert`(구형 서버는 `inert`)를 반영하므로 `inert: true`는 저장만 되고 미적용, `inert: false`는 적용 중, 없음은 기능을 알 수 없음이며 `enabled: true`로 표시하지 않습니다. API 키 제공자와 잘못된 값은 거부합니다.
+
 
 ### `ocx account auto-switch anthropic … --account <id>`
 
-Anthropic OAuth는 `ocx account auto-switch anthropic threshold 90 --account <id>`로 계정별 정수 0–100을 저장합니다. `off --account <id>`는 0, `on --account <id>`는 80, `inherit --account <id>`는 상속 복원, `status --account <id>`는 조회입니다. `--json`도 지원합니다. 계정 카드에서 같은 사용자 지정 임계값을 편집합니다. 미설정/null은 풀 기본값 `anthropicAccountPool.autoSwitchThreshold`(기본 80)를 상속하고, 0은 해당 계정의 사용량 기반 전환만 끕니다. 재시작·재로그인 후에도 유지되고 계정 삭제 시 제거됩니다. 수동 선택, 세션 affinity, 사용량 미확인·전체 소진 시 fallback, 모델 경로 제한은 유지됩니다. 풀이 꺼져 있으면 임계값은 적용되지 않으며 pause와 429 복구는 계속 동작합니다.
+Anthropic OAuth 또는 모든 일반 OAuth 제공자에서 `ocx account auto-switch <provider> threshold 90 --account <id>`(정수 0–100), `off --account <id>`(0), `on --account <id>`(80), `inherit --account <id>`(상속 복원), `status --account <id>`(조회)를 사용하며 `--json`으로 구조화 출력을 받을 수 있습니다. 미설정/null은 제공자 기본값(Anthropic 인스턴스는 `anthropicAccountPool.autoSwitchThreshold`, 일반 OAuth는 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`, 모두 기본 80)을 상속합니다. `0`은 해당 계정의 사용량 기반 전환만 끄며 pause나 429 복구는 유지합니다. 재정의는 재시작과 재로그인 후에도 유지되고 계정 삭제 시 제거됩니다. Anthropic은 계정 카드에서도 같은 설정을 제공하며 풀이 활성화되면 quota와 fill-first가 선택된 창에서 각 후보를 자체 임계값과 비교합니다. 일반 OAuth에서는 명시적 제공자 임계값이나 계정별 재정의가 있으면 kernel이나 전략 없이 상한이 활성화되고 Google Antigravity는 요청 모델의 Gem/Cla 패밀리 창을 평가합니다. 모델 경로 허용 목록은 계속 모든 후보를 제한합니다.
+
 
 ```text
 openai: { provider, autoSwitchThreshold: number, enabled: boolean }

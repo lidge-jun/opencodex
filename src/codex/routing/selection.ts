@@ -143,6 +143,21 @@ export function codexPoolHasConfirmedUsageLimit(config: OcxConfig, now: number, 
   return ids.length > 0 && ids.every(id => id === refusedId || isCodexAccountHeldAtUsageLimit(config, id, now));
 }
 
+/**
+ * Whether every usable Codex pool account has reached its own auto-switch cap.
+ *
+ * Unknown usage and a zero threshold count as headroom, matching placement. A pool with no
+ * usable member is not at cap; dispatch reports its own authentication or plan refusal.
+ */
+export function codexPoolAtAutoSwitchCap(config: OcxConfig, now: number): boolean {
+  const ids = [
+    MAIN_CODEX_ACCOUNT_ID,
+    ...(config.codexAccounts ?? []).filter(isSelectableCodexPoolAccount).map(account => account.id),
+  ].filter(id => !isCodexAccountPaused(config, id) && !isCodexAccountPlanExcluded(config, id)
+    && isCodexAccountUsable(config, id));
+  return ids.length > 0 && ids.every(id => !hasCodexQuotaHeadroom(config, id, undefined, now));
+}
+
 /** The automatic-rotation policies that also bind the legacy keep-the-active-account fallback. */
 export function isCodexAccountRotationExcluded(
   config: OcxConfig,

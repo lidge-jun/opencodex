@@ -32,6 +32,12 @@ import {
   classifyModelFamilyForQuota,
   type QuotaModelFamily,
 } from "./account-quota-rank";
+import { effectiveGenericAccountThreshold } from "./account-auto-switch";
+import {
+  genericAccountHasUsageCapHeadroom,
+  isGenericUsageCapActive,
+  preferGenericAccountsBelowUsageCap,
+} from "./generic-account-usage-cap";
 import {
   genericPoolKey,
   normalizeAccountPoolStickyLimit,
@@ -373,15 +379,16 @@ export function routeAntigravityModel(
 function rankAntigravityModelAccounts(config: OcxConfig, ids: string[], model: string, now: number): string[] {
   const provider = "google-antigravity";
   const rows = new Map((getAccountSet(provider)?.accounts ?? []).map(row => [row.id, row]));
+  const candidates = preferGenericAccountsBelowUsageCap(config, provider, ids, model, rows, now);
   const strategy = activeGenericStrategy(config, provider);
   if (strategy === "round-robin") {
     const poolKey = genericPoolKey(provider, classifyModelFamilyForQuota(provider, model));
-    const best = peekRoundRobinAccount(poolKey, ids, genericStickyLimit(config, provider));
-    return best ? [best, ...ids.filter(id => id !== best)] : ids;
+    const best = peekRoundRobinAccount(poolKey, candidates, genericStickyLimit(config, provider));
+    return best ? [best, ...candidates.filter(id => id !== best)] : candidates;
   }
-  if (strategy === "fill-first") return stableGenericRoster(provider).filter(id => ids.includes(id));
-  if (strategy === "reset-first") return rankAccountsByResetFirst(provider, ids, model, now, rows);
-  return rankAccountsByHeadroom(provider, ids, model, rows);
+  if (strategy === "fill-first") return stableGenericRoster(provider).filter(id => candidates.includes(id));
+  if (strategy === "reset-first") return rankAccountsByResetFirst(provider, candidates, model, now, rows);
+  return rankAccountsByHeadroom(provider, candidates, model, rows);
 }
 
 /** Reactive model refusal never changes cooldown or account-wide authentication state. */
@@ -556,9 +563,6 @@ export function rotateAntigravityAccountOnUpstreamFault(
 /** Generic pool strategies the kernel can actually run. `quota` IS the pre-kernel path. */
 type ActiveGenericStrategy = "round-robin" | "fill-first" | "reset-first" | "least-loaded";
 
-/** Matches the Codex and Anthropic pools; the DTO still reports `null` for "not stored". */
-const DEFAULT_GENERIC_AUTO_SWITCH_THRESHOLD = 80;
-
 /**
  * The strategy this provider's pool actually runs, or null for today's behaviour.
  *
@@ -604,9 +608,16 @@ function stableGenericRoster(providerName: string): string[] {
  * statement about observed usage, and treating "no observation" as "spent" would evacuate every
  * quota-less provider off its active account on the very first request.
  */
-function isOverAutoSwitchThreshold(providerName: string, accountId: string, threshold: number, requestedModelId?: string | null, account?: ProviderAccount): boolean {
+function isOverAutoSwitchThreshold(
+  providerName: string,
+  accountId: string,
+  threshold: number,
+  requestedModelId?: string | null,
+  account?: ProviderAccount,
+  now = Date.now(),
+): boolean {
   if (threshold <= 0) return false;
-  const headroom = accountHeadroomPercent(providerName, accountId, requestedModelId, account);
+  const headroom = accountHeadroomPercent(providerName, accountId, requestedModelId, account, now);
   if (headroom === null) return false;
   return 100 - headroom >= threshold;
 }
@@ -629,11 +640,10 @@ function pickFillFirstGenericAccount(
   const family = classifyModelFamilyForQuota(providerName, requestedModelId);
   const eligible = new Set(preferKiroModelSupport(providerName,
     eligibleFailoverAccounts(providerName, now, family), requestedModelId, config));
-  const stored = config.providers?.[providerName]?.oauthAccountFailover?.autoSwitchThreshold;
-  const threshold = typeof stored === "number" && Number.isInteger(stored) && stored >= 0 && stored <= 100
-    ? stored
-    : DEFAULT_GENERIC_AUTO_SWITCH_THRESHOLD;
-  if (activeId && eligible.has(activeId) && !isOverAutoSwitchThreshold(providerName, activeId, threshold, requestedModelId, accountRows?.get(activeId))) {
+  const thresholdFor = (id: string) =>
+    effectiveGenericAccountThreshold(config, providerName, accountRows?.get(id));
+  if (activeId && eligible.has(activeId)
+    && !isOverAutoSwitchThreshold(providerName, activeId, thresholdFor(activeId), requestedModelId, accountRows?.get(activeId), now)) {
     return null;
   }
   const start = activeId ? stableAll.indexOf(activeId) : -1;
@@ -643,7 +653,7 @@ function pickFillFirstGenericAccount(
   const ring = [...walk.filter(id => live.has(id)), ...walk.filter(id => !live.has(id))];
   if (preferBelowThreshold) {
     const below = ring.find(id => id !== activeId && eligible.has(id)
-      && !isOverAutoSwitchThreshold(providerName, id, threshold, requestedModelId, accountRows?.get(id)));
+      && !isOverAutoSwitchThreshold(providerName, id, thresholdFor(id), requestedModelId, accountRows?.get(id), now));
     if (below) return below;
   }
   for (const id of ring) {
@@ -695,8 +705,12 @@ function roundRobinCandidates(
 ): string[] {
   const modelReady = preferKiroModelSupport(providerName,
     eligibleFailoverAccounts(providerName, now, family), requestedModelId, config, admittedId);
-  const live = withoutSpentAccounts(providerName, modelReady, requestedModelId, now);
-  return live.length ? live : modelReady;
+  const rows = new Map((getAccountSet(providerName)?.accounts ?? []).map(row => [row.id, row]));
+  const capReady = preferGenericAccountsBelowUsageCap(
+    config, providerName, modelReady, requestedModelId, rows, now,
+  );
+  const live = withoutSpentAccounts(providerName, capReady, requestedModelId, now);
+  return live.length ? live : capReady;
 }
 
 /**
@@ -780,6 +794,10 @@ export function rotateGenericOAuthAccountOnRefusal(
     if (withRoom.length > 0) candidates = withRoom;
   }
   candidates = preferKiroModelSupport(providerName, candidates, requestedModelId, config);
+  candidates = preferGenericAccountsBelowUsageCap(
+    config, providerName, candidates, requestedModelId,
+    new Map(set.accounts.map(account => [account.id, account])), now,
+  );
   candidates = withoutSpentAccounts(providerName, candidates, requestedModelId, now);
   if (candidates.length === 0) return null;
   // The 429 path branches too. Leaving it on the quota ranking would make a configured
@@ -876,8 +894,11 @@ export function preferredInitialAccount(
   activeAccountOverride?: string,
 ): string | null {
   // The PROACTIVE predicate, not the reactive one: this steers a request upstream has not
-  // refused, so `oauthAccountFailover.enabled: false` must still be able to refuse it.
-  if (!isProactivePreferenceEnabled(config, providerName, now)) return null;
+  // refused, so `oauthAccountFailover.enabled: false` must still be able to refuse it. An
+  // explicitly stored cap (or a per-account override) is its own opt-in, so `ocx account
+  // auto-switch <provider> threshold N` works without requiring an unrelated strategy flag.
+  const capActive = isGenericUsageCapActive(config, providerName);
+  if (!isProactivePreferenceEnabled(config, providerName, now) && !capActive) return null;
   // Read the same authoritative selection the management writer commits. Caching the
   // active id separately would delay manual selection and account removal.
   const selected = getAccountSet(providerName);
@@ -888,6 +909,9 @@ export function preferredInitialAccount(
     .filter(account => account.paused !== true && account.needsReauth !== true)
     .map(account => account.id);
   if (order.length < 2) return null;
+  const hasCapHeadroom = (id: string) => !capActive || genericAccountHasUsageCapHeadroom(
+    config, providerName, id, requestedModelId, accountRows.get(id), now,
+  );
 
   const modelEligible = preferKiroModelSupport(providerName,
     eligibleFailoverAccounts(providerName, now, classifyModelFamilyForQuota(providerName, requestedModelId)),
@@ -920,6 +944,7 @@ export function preferredInitialAccount(
       candidates = candidates.filter(id => accountInFlight("kiro", id) < cap);
     }
     candidates = preferKiroModelSupport(providerName, candidates, requestedModelId, config);
+    candidates = preferGenericAccountsBelowUsageCap(config, providerName, candidates, requestedModelId, accountRows, now);
     const picked = candidates.sort((a, b) => accountInFlight("kiro", a) - accountInFlight("kiro", b))[0];
     return picked && picked !== active ? picked : null;
   }
@@ -947,15 +972,19 @@ export function preferredInitialAccount(
     const family = classifyModelFamilyForQuota(providerName, requestedModelId);
     const eligibleNow = preferKiroModelSupport(providerName,
       eligibleFailoverAccounts(providerName, now, family), requestedModelId, config);
-    if (eligibleNow.length === 0 || !hasHeadroomEvidence(providerName, eligibleNow, requestedModelId, accountRows)) return null;
-    const best = rankAccountsByResetFirst(providerName, eligibleNow, requestedModelId, now, accountRows)[0] ?? null;
+    if (eligibleNow.length === 0) return null;
+    const preferredNow = capActive ? eligibleNow.filter(hasCapHeadroom) : eligibleNow;
+    const candidatesNow = preferredNow.length > 0 ? preferredNow : eligibleNow;
+    if (!hasHeadroomEvidence(providerName, candidatesNow, requestedModelId, accountRows)) return null;
+    const best = rankAccountsByResetFirst(providerName, candidatesNow, requestedModelId, now, accountRows)[0] ?? null;
     return best && best !== active ? best : null;
   }
 
   const activeRow = selected.accounts.find(account => account.id === active);
   if (activeRow && activeRow.paused !== true && activeRow.needsReauth !== true
     && !isCooled(providerName, activeRow.id, now, classifyModelFamilyForQuota(providerName, requestedModelId))
-    && !isAccountQuotaExhausted(providerName, activeRow.id, requestedModelId, activeRow)) return null;
+    && !isAccountQuotaExhausted(providerName, activeRow.id, requestedModelId, activeRow)
+    && hasCapHeadroom(activeRow.id)) return null;
 
   // Evidence is required BEFORE eligibility narrows the field. Without this, a provider
   // with no quota data at all could still be redirected: cool the active account with a
@@ -977,8 +1006,10 @@ export function preferredInitialAccount(
   const ring = start >= 0 ? [...order.slice(start), ...order.slice(0, start)] : order;
   const candidates = ring.filter(id => eligible.includes(id));
   if (candidates.length === 0) return null;
+  const preferredCandidates = capActive ? candidates.filter(hasCapHeadroom) : candidates;
+  const rankedCandidates = preferredCandidates.length > 0 ? preferredCandidates : candidates;
 
-  const best = rankAccountsByHeadroom(providerName, candidates, requestedModelId, accountRows)[0] ?? null;
+  const best = rankAccountsByHeadroom(providerName, rankedCandidates, requestedModelId, accountRows)[0] ?? null;
   // Nothing to do when the ranking agrees with the account we would have used anyway.
   //
   // A proposal still needs guarded selection commit after credential resolution: a

@@ -19,8 +19,9 @@ import { cachedProviderQuotaIsExhausted, comboCodexAccountBindingUsable } from "
 import { resolveComboTargetProvider, type ComboCodexAccountBinding } from "./combos/target-provider";
 import { openCodeGoSkipsSharedAllowance } from "./providers/opencode-go-allowance";
 import { getCachedProviderRoutingQuota } from "./providers/quota-routing-cache";
+import { providerUsageCapReached } from "./routing/provider-usage-cap";
 import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot } from "./codex/routing/health-store";
-import { codexPoolHasConfirmedUsageLimit, isCodexAccountHeldAtUsageLimit } from "./codex/routing/selection";
+import { codexPoolHasConfirmedUsageLimit, hasCodexQuotaHeadroom, isCodexAccountHeldAtUsageLimit } from "./codex/routing/selection";
 import { hasOwnProvider } from "./config/provider-name";
 import { resolveProviderSelectorName } from "./providers/provider-selector";
 import { anthropicInstanceRowShapeMatches } from "./providers/anthropic-instance-id";
@@ -912,12 +913,13 @@ export function comboDestinationQuotaExhausted(config: OcxConfig, target: { prov
     now,
     route.modelId,
     { ignoreSharedAllowance: openCodeGoSkipsSharedAllowance(route.provider, route.modelId, config, route.providerName, true) },
-  )) {
+  ) || providerUsageCapReached(config, route.providerName, route.modelId, now)) {
     return true;
   }
   if (route.codexAccountMode === "pool" && route.codexAccountId) {
     return getCodexQuotaHealthSnapshot(route.codexAccountId, codexQuotaScopeForModel(route.modelId), now) !== null
-      || isCodexAccountHeldAtUsageLimit(config, route.codexAccountId, now);
+      || isCodexAccountHeldAtUsageLimit(config, route.codexAccountId, now)
+      || !hasCodexQuotaHeadroom(config, route.codexAccountId, undefined, now);
   }
   return route.codexAccountMode === "pool" && !route.codexAccountId
     && isCanonicalOpenAiForwardProvider(route.provider)

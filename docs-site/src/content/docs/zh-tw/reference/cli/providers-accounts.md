@@ -215,11 +215,13 @@ ocx account clear-cooldown anthropic <id-or-alias>
 
 ### `ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]`
 
-控制 `openai` Codex 帳戶池閾值，或儲存通用 OAuth 帳戶池閾值。`on` 儲存 80%，`off` 儲存 0%，`threshold <n>` 接受 0–100。通用池的閾值只有在 `pool.kernel` 開啟且 `strategy: "fill-first"` 時才參與選擇；旗標關閉時，儲存閾值不會啟用閾值切換。兩種情況下都不會改變供應商啟用設定或停用 429 錯誤後的輪替。通用池的查詢與修改結果使用伺服器確認值。通用池的 `poolEnabled` 是已儲存的供應商設定，`null` 表示未指定，並不代表繼承後的實際狀態。`inert: true` 表示閾值已儲存但未套用，`inert: false` 表示帳戶池正在套用它。沒有 `inert` 欄位表示能力未知，此時同樣不會回報 `enabled: true`。API 金鑰供應商與無效值會被拒絕。
+控制 `openai` Codex 帳戶池閾值，或為通用 OAuth 集區儲存閾值。`on` 儲存 80%，`off` 儲存 0%，`threshold <n>` 接受 0–100。通用集區儲存的閾值會在不要求 `pool.kernel` 或 `oauthAccountFailover.enabled` 下影響 `quota`、`round-robin`、`reset-first` 與 `fill-first` 選擇；供應商顯式 `enabled: false` 仍拒絕主動優先。它不會改變供應商啟用設定，也不會停用 429 後的輪替。通用集區查詢與修改結果使用伺服器確認值。`poolEnabled` 是已儲存的供應商設定（`null` 表示未指定），並非繼承後的實際狀態；CLI 的 `inert` 反映伺服器的 `autoSwitchThresholdInert`（舊伺服器為 `inert`），因此 `inert: true` 表示閾值已儲存但未套用，`inert: false` 表示集區正在套用，缺少則表示能力未知且不會回報 `enabled: true`。API 金鑰供應商與無效值會被拒絕。
+
 
 ### `ocx account auto-switch anthropic … --account <id>`
 
-Anthropic OAuth 使用 `ocx account auto-switch anthropic threshold 90 --account <id>` 儲存帳戶專屬整數 0–100。`off --account <id>` 設為 0，`on --account <id>` 設為 80，`inherit --account <id>` 恢復繼承，`status --account <id>` 唯讀查詢；可加 `--json`。帳戶卡片提供相同控制。未設定/null 繼承 `anthropicAccountPool.autoSwitchThreshold`（預設 80）；0 只停用該帳戶依用量切換。設定在重啟和重新登入後保留，刪除帳戶時移除。手動選擇、affinity、未知或全部耗盡時的後備行為與模型路由限制不變。集區停用時不套用門檻；暫停與 429 復原仍有效。
+對於 Anthropic OAuth 或任何通用 OAuth 供應商，使用 `ocx account auto-switch <provider> threshold 90 --account <id>`（0–100 整數）、`off --account <id>`（0）、`on --account <id>`（80）、`inherit --account <id>`（恢復繼承）或 `status --account <id>`（唯讀）；可加 `--json` 輸出結構化結果。未設定/null 繼承供應商預設值：Anthropic 執行個體為 `anthropicAccountPool.autoSwitchThreshold`（預設 80），通用 OAuth 集區為 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`（預設 80）。`0` 只停用該帳戶依用量切換，不影響暫停或 429 復原。覆寫值在重啟與重新登入後保留，刪除帳戶時移除。Anthropic 帳戶卡片提供相同控制；集區啟用時 quota 與 fill-first 在所選視窗中以各來源/候選自身閾值比較。對於通用 OAuth 集區，顯式供應商閾值或任何帳戶覆寫值無需 kernel 或策略即可啟用上限，Google Antigravity 依請求模型的 Gem/Cla 家族視窗判斷。模型路由白名單仍限制所有候選。
+
 
 ```text
 openai: { provider, autoSwitchThreshold: number, enabled: boolean }

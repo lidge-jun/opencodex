@@ -129,8 +129,8 @@ function routingWindowsOf(
 * The minimum wins: an account at 5% of its five-hour window is unusable right now even if
 * its monthly allowance is barely touched.
 */
-function headroomOf(provider: string, accountId: string, requestedModelId?: string | null, account?: ProviderAccount): number | null {
-  const measured = routingWindowsOf(provider, accountId, requestedModelId, account, Date.now());
+function headroomOf(provider: string, accountId: string, requestedModelId?: string | null, account?: ProviderAccount, now = Date.now()): number | null {
+  const measured = routingWindowsOf(provider, accountId, requestedModelId, account, now);
   return measured ? 100 - Math.max(...measured.windows.map(window => window.percent)) : null;
 }
 
@@ -146,8 +146,9 @@ export function accountHeadroomPercent(
   accountId: string,
   requestedModelId?: string | null,
   account?: ProviderAccount,
+  now = Date.now(),
 ): number | null {
-  return headroomOf(provider, accountId, requestedModelId, account);
+  return headroomOf(provider, accountId, requestedModelId, account, now);
 }
 
 /** Unknown usage is not exhaustion; Kiro's explicit overage verdict is authoritative. */

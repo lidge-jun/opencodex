@@ -450,7 +450,7 @@ entegrasyonlar için en yararlıdır.
 
 `PUT /api/oauth/accounts/auto-switch`
 
-Yalnızca Anthropic OAuth. `{ provider: "anthropic", accountId, threshold }`: 0–100 tam sayı veya devralmak için null; eksik alan hatadır. Yeniden başlatmada korunur, hesapla birlikte silinir.
+Anthropic OAuth örnekleri ve Google Antigravity dahil genel OAuth sağlayıcıları; `{ provider, accountId, threshold }` 0–100 tam sayısı veya devralmak için null kabul eder. Eşiğin eksik olması hatadır; API anahtarlı ve desteklenmeyen sağlayıcılar 400 ile reddedilir. Kaydedilen geçersiz kılma yeniden başlatma ve yeniden girişte korunur, hesapla birlikte silinir. Genel havuzlar `providers.<name>.oauthAccountFailover.autoSwitchThreshold` (varsayılan 80), Anthropic örnekleri kendi `anthropicAccountPool.autoSwitchThreshold` (varsayılan 80) değerini devralır. Genel havuzlarda açık pozitif sağlayıcı eşiği veya herhangi bir hesap geçersiz kılması `pool.kernel` ya da strateji gerektirmeden üst sınırı etkinleştirir; sağlayıcının açık `enabled: false` ayarı proaktif tercihi yine reddeder.
 
 DTO: `autoSwitchThresholdOverride` (tam sayı/null), `autoSwitchThreshold` (havuz varsayılanı), `effectiveAutoSwitchThreshold`. 0 yalnızca kullanıma dayalı geçişi kapatır; duraklatma ve 429 kurtarması sürer.
 

@@ -11,7 +11,8 @@ import { resolveAnthropicAccountPoolConfig } from "../../oauth/anthropic-pool-co
 import { persistAnthropicPoolPatch, writeAnthropicPoolSettings } from "./anthropic-pool-settings";
 import { parseAnthropicModelRoutes, readAnthropicModelRoutes } from "../../oauth/anthropic-model-routes";
 import { effectiveAnthropicAccountThresholdForInstance } from "../../oauth/anthropic-account-threshold";
-import { handleAnthropicAccountThreshold } from "./anthropic-account-threshold";
+import { effectiveGenericAccountThreshold, genericProviderAutoSwitchThreshold } from "../../oauth/account-auto-switch";
+import { handleOAuthAccountThreshold } from "./anthropic-account-threshold";
 import { handleAnthropicAccountPriority } from "./anthropic-account-priority";
 import { normalizeAccountPriority } from "../../oauth/pool-kernel";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -513,10 +514,15 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
             ...oauthAccountHealthFields(provider, summary.id, health), quotaMode,
             ...(supportsPause ? { paused: full?.paused === true, ...(full?.pauseDetails ? { pauseDetails: full.pauseDetails,
               ...(full.pauseEvidence ? { pauseEvidence: full.pauseEvidence } : {}) } : {}) } : {}),
-            ...(isAnthropicOAuthInstance(provider) && supportsPause ? { autoSwitchThresholdOverride: full?.autoSwitchThresholdOverride ?? null,
-              effectiveAutoSwitchThreshold: effectiveAnthropicAccountThresholdForInstance(provider as AnthropicInstanceId, config, full),
-              autoSwitchThreshold: effectiveAnthropicAccountThresholdForInstance(provider as AnthropicInstanceId, config),
-              priority: normalizeAccountPriority(full?.priority) } : {}),
+            ...(supportsPause ? {
+              autoSwitchThresholdOverride: full?.autoSwitchThresholdOverride ?? null,
+              effectiveAutoSwitchThreshold: isAnthropicOAuthInstance(provider)
+                ? effectiveAnthropicAccountThresholdForInstance(provider as AnthropicInstanceId, config, full)
+                : effectiveGenericAccountThreshold(config, provider, full),
+              autoSwitchThreshold: isAnthropicOAuthInstance(provider)
+                ? effectiveAnthropicAccountThresholdForInstance(provider as AnthropicInstanceId, config)
+                : genericProviderAutoSwitchThreshold(config, provider),
+              ...(isAnthropicOAuthInstance(provider) ? { priority: normalizeAccountPriority(full?.priority) } : {}) } : {}),
             ...(provider === "kiro" && full ? kiroAutoSelection(full) : {}) };
         }),
       };
@@ -616,7 +622,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     return jsonResponse({ ok: true, provider, activeAccountId: body.accountId });
   }
 
-  if (url.pathname === "/api/oauth/accounts/auto-switch" && req.method === "PUT") return handleAnthropicAccountThreshold(req, config);
+  if (url.pathname === "/api/oauth/accounts/auto-switch" && req.method === "PUT") return handleOAuthAccountThreshold(req, config);
   if (url.pathname === "/api/oauth/accounts/priority" && req.method === "PUT") return handleAnthropicAccountPriority(req, config);
   if (url.pathname === "/api/oauth/accounts/pause" && req.method === "PUT") {
     const body = await readManagementJsonBodyOr(req, {});

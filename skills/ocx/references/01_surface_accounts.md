@@ -346,9 +346,10 @@ State-changing: yes. JSON mode: `envelope`.
 | Flag | Value | Meaning |
 |---|---|---|
 | `--json` | boolean | Emit the stored threshold and whether it is applied. |
-| `--account` | string | Per-account scope for openai or anthropic; openai resolves main/exact ID/unambiguous alias from the selected runtime. |
+| `--account` | string | Per-account scope for openai, anthropic, or a generic OAuth provider; openai resolves main/exact ID/unambiguous alias from the selected runtime. |
 
 - Without --account the existing pool-wide operation remains. OpenAI per-account status reads override plus effective threshold; on writes80, off0, inherit null, threshold a validated0–100 integer.
+- Generic OAuth provider thresholds apply across strategies without requiring pool.kernel; per-account overrides inherit the provider threshold and are validated 0–100.
 - New OpenAI policy writes require successful unambiguous roster evidence and never fall back to a raw unresolved selector. These are routing thresholds, not pool enablement or paid-credit permission.
 
 ### `ocx account reset-affinity`
@@ -881,7 +882,7 @@ State-changing: yes. JSON mode: `envelope`.
 | `--quota-window` | string | Anthropic only: five-hour, weekly or max-utilization. |
 | `--json` | boolean | Emit the validated task result as one JSON document. |
 
-- Reads the target supported-field list before a narrow PUT. Null/unsupported, stored/effective and generic inert policy stay distinct; disabling does not promise that reactive429 rotation stops.
+- Reads the target supported-field list before a narrow PUT. Null/unsupported, stored/effective and generic inert policy stay distinct; generic thresholds report autoSwitchThresholdInert independently of kernel-gated strategy fields; disabling does not promise that reactive429 rotation stops.
 - No local classification/defaults are round-tripped into the live target; supported-field reads are not CAS.
 
 ### `ocx account use-remaining`

@@ -1316,12 +1316,12 @@ second account.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `oauthAccountFailover.enabled?` | `boolean` | presence-driven | Global override for the **pre-dispatch account preference** only. `false` stops a healthy request being steered toward the account with more known headroom. It does **not** disable 429 rotation. |
+| `oauthAccountFailover.enabled?` | `boolean` | presence-driven | Global override for the **pre-dispatch account preference** only. `false` stops a healthy request being steered toward the account with more known headroom. It does **not** disable 429 rotation. An explicit positive provider `autoSwitchThreshold` or any per-account override opts that generic pool into its cap without requiring this flag, unless the provider's own `enabled` is `false`. |
 | `providers.<name>.oauthAccountFailover.enabled?` | `boolean` | inherits | Per-provider override for the same preference; beats the global setting in either direction. `false` declines the preference for this provider even when the global setting is `true`, and `true` opts this provider in even when the global setting is `false`. Reactive 429 rotation is unaffected either way. |
 | `providers.<name>.oauthAccountFailover.sessionAffinity?` | `"conversation" \| "none"` | `"none"` | Opt-in conversation pinning for generic OAuth pools. Requires proactive `enabled: true` (provider or inherited global value). Existing sessions keep their account ahead of the new-session strategy until it becomes unavailable. |
 | `providers.<name>.oauthAccountFailover.strategy?` | `"quota" \| "round-robin" \| "fill-first" \| "reset-first" \| "least-loaded"` (Kiro only) | — | Kiro's `least-loaded` picks the eligible account with the fewest in-flight requests, using account order for ties. It requires `pool.kernel` and proactive preference; other strategies retain their existing rules. `reset-first` also requires `pool.kernel`: among eligible accounts that are not exhausted, the first attempt (while the proactive preference is on) and a 429 rotation both prefer the account whose quota resets soonest (the weekly window when one is reported, otherwise the 5-hour window), with more headroom breaking ties. Exhausted accounts go last. Without quota evidence, or when a passive provider has evidence for only some accounts, it falls back to headroom order. The Anthropic pool does not accept it. |
 | `providers.kiro.oauthAccountFailover.maxConcurrentPerAccount?` | integer 1–100 | unlimited | A process-local per-account queue holds a slot through response completion or cancellation. A full selected account waits at most 250 ms, then returns 503 `account_capacity` with `Retry-After: 1`. The cap does not move the request to another account. |
-| `providers.<name>.oauthAccountFailover.autoSwitchThreshold?` | `number` | `80` | 0–100 usage percent at which `fill-first` advances off the active account (#695). Set with `ocx account auto-switch <provider> threshold <n>`. Read only under `pool.kernel` with `strategy: "fill-first"`; an account with no measured usage counts as under the threshold. |
+| `providers.<name>.oauthAccountFailover.autoSwitchThreshold?` | `number` | `80` | 0–100 usage percent at which an OAuth account pool prefers another account and a Combo leaves the provider target. Set with `ocx account auto-switch <provider> threshold <n>`. Applies to generic OAuth pools across quota, round-robin, reset-first and fill-first strategies without requiring `pool.kernel` or `oauthAccountFailover.enabled`; an explicit per-provider `enabled: false` still declines proactive steering. Per-account overrides are stored in the auth store and managed with `--account <id>`; absence inherits this value and `0` disables usage-driven switching for that account. An unmeasured account counts as under the threshold, and Google Antigravity evaluates the requested model family's Gem/Cla windows. |
 | `providers.<name>.oauthAccountFailover.stickyLimit?` | `number` | `1` | Successful dispatches retained on one `round-robin` selection, 1–100 (#695). Read only under `pool.kernel` with `strategy: "round-robin"`. |
 
 To decline proactive account steering for one provider whose terms you would rather not test,
@@ -1343,10 +1343,9 @@ Generic OAuth providers (Google Antigravity, xAI, Cursor, Kimi, GitHub Copilot, 
 other OAuth provider outside the Codex and Anthropic pools) also accept `strategy` and
 `autoSwitchThreshold` on the same key, through `GET`/`PUT /api/oauth/accounts/pool?provider=<name>`
 and the `ocx account strategy` / `ocx account auto-switch` / `ocx account sticky` verbs. The response carries
-`"inert"` for those three fields only — `true` while they are stored but not consumed,
-`false` once `pool.kernel` is on and they actually select an account — `enabled` is live and governs the pre-dispatch
-preference. `quotaWindow` is not part of the generic contract. Codex (`/api/codex-auth`) and Anthropic
-(`anthropicAccountPool`) keep their own contracts unchanged.
+`"inert"` for kernel-gated `strategy` and `stickyLimit` only (`true` while stored but not consumed, `false` once `pool.kernel` is on),
+while `"autoSwitchThresholdInert"` is `false` because a stored threshold applies independently of the kernel; `enabled` is live and governs the pre-dispatch
+preference. `quotaWindow` is not part of the generic contract. Codex (`/api/codex-auth`) and Anthropic (`anthropicAccountPool`) keep their own contracts.
 
 Set `providers.<name>.oauthAccountFailover.sessionAffinity` to `"conversation"` together with
 `enabled: true` to keep a conversation on its admitted account. Session identity uses the client

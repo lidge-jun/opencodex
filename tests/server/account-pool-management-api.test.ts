@@ -537,7 +537,7 @@ describe("generic OAuth pool-settings contract (#695)", () => {
       expect(absent.status).toBe(200);
       expect(await absent.json()).toEqual({
         provider: "google-antigravity", kind: "generic", enabled: null, strategy: null,
-        autoSwitchThreshold: null, stickyLimit: null, inert: true,
+        autoSwitchThreshold: null, stickyLimit: null, inert: true, autoSwitchThresholdInert: false,
       });
 
       const put = await fetch(new URL("/api/oauth/accounts/pool", server.url), {
@@ -920,8 +920,8 @@ describe("unified pool-settings contract (#695 wp5c)", () => {
         // An unsupported field is a declared null, not an absence,
         // which is the whole difference between a consolidation and a fourth contract.
         expect(Object.keys(dto).sort()).toEqual([
-          "autoSwitchThreshold", "enabled", "enabledEffective", "inert", "kind", "maxConcurrentPerAccount", "nativeMessages",
-          "provider", "quotaWindow", "routes", "stickyLimit", "strategy", "supported",
+          "autoSwitchThreshold", "autoSwitchThresholdInert", "enabled", "enabledEffective", "inert", "kind",
+          "maxConcurrentPerAccount", "nativeMessages", "provider", "quotaWindow", "routes", "stickyLimit", "strategy", "supported",
         ]);
         expect(dto.kind).toBe(kind);
         expect(dto.supported).toEqual([...supported]);
