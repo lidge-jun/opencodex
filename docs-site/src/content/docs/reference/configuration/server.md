@@ -648,6 +648,11 @@ ocx storage ledger restore   # shows what a restore would do and changes nothing
 To put everything back into one plain `usage.jsonl`, run `ocx stop` and then
 `ocx storage ledger restore --yes`.
 
+If a restore is interrupted, run the same command again. Before retrying cleanup, it checks the
+restored rows again. New rows appended to `usage.jsonl` do not invalidate the check. If the
+command reports that the restored file changed, keep both `usage.jsonl` and the remaining files
+in `usage-segments/` until you have checked the history.
+
 - **Before you go back to an older version**, turn the setting off, run `ocx stop` and then
   `ocx storage ledger restore --yes`. An older version reads only `usage.jsonl`, so it would
   show only the newest rows. Nothing is deleted, and a newer version shows everything again.
