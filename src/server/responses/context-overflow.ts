@@ -5,7 +5,8 @@ import { isDefiniteContextOverflow } from "../../combos/failover";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { classifyError, MODEL_NOT_IN_PLAN_STREAM_CODE } from "../../lib/errors";
 import type { TranslatorBudget } from "../../lib/translator-budget";
-import type { AdapterEvent, OcxUsage } from "../../types";
+import { omitEarlierCompactionImages } from "../../responses/compaction-images";
+import type { AdapterEvent, OcxParsedRequest, OcxUsage } from "../../types";
 import { normalizeUpstreamErrorText } from "./core-errors";
 
 /**
@@ -55,7 +56,7 @@ export function providerContextOverflowMessage(status: number, errorText: string
 }
 
 /** Whether the provider refused the input for its size: HTTP 413 or a worded 400/422 overflow. The body stays readable. */
-export async function isInputSizeRefusal(response: Response, signal: AbortSignal): Promise<boolean> {
+async function isInputSizeRefusal(response: Response, signal: AbortSignal): Promise<boolean> {
   if (response.status === 413) return true;
   if (response.status !== 400 && response.status !== 422) return false;
   try {
@@ -64,6 +65,18 @@ export async function isInputSizeRefusal(response: Response, signal: AbortSignal
   } catch {
     return false;
   }
+}
+
+/**
+ * A summary that kept earlier images for the prompt cache is larger than the one with notes. When the provider
+ * refuses its size, replace them once, whatever the recovery settings; a second refusal then takes the same path
+ * as a summary that never carried them. True when the summary has to be sent again.
+ */
+export async function omitRefusedCompactionImages(parsed: OcxParsedRequest, response: Response, signal: AbortSignal): Promise<boolean> {
+  if (!parsed._compactionImagesKept || !await isInputSizeRefusal(response, signal)) return false;
+  parsed._compactionImagesKept = false;
+  parsed.context.messages = omitEarlierCompactionImages(parsed.context.messages);
+  return true;
 }
 
 /**
