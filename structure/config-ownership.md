@@ -227,3 +227,27 @@ terminal. Codex's own `auth.json` is never touched, also when both homes are one
 `tests/windows/windows-secret-acl-order.test.ts`, `tests/windows/windows-secret-acl-verify.test.ts` and
 `tests/windows/windows-secret-repair.test.ts` cover these rules;
 `tests/windows/windows-secret-repair-native.test.ts` repairs real files on Windows.
+
+### Checks that read in the process first
+
+On Windows x64 every check in `src/lib/windows-owner-acl.ts` first reads owner and list in the process
+itself, through `src/lib/windows-held-permissions.ts`, and applies the same policies. Only a batch in which
+every entry clearly passes ends there. The whole batch goes to one PowerShell read, which decides as before, for:
+
+- an unknown entry type, a failed read or a refusal
+- an owner whose rights depend on group membership
+- a drive that is not a local fixed one, also when its type is unknown
+- a link in the path, a network path, a short name, a device name or another name the two readers could resolve differently
+- an object of another kind than expected, or a closing backslash after the name of a file
+
+The folders on the way are checked from the drive down, so a link to a network share is not followed. An
+asynchronous check pauses after every 64 entries and then checks the folders again. The
+object is opened once, for its attributes and permissions only, and without the backup privilege. Kind, final path, owner and list all come from that
+handle, and the final path has to be the one that was asked for. So a folder that is replaced in between cannot
+make the check read another object. Known limit: a folder that is replaced during a check by another real folder
+with the same name is not noticed. The PowerShell read has the same gap, because it looks up one path after the other.
+
+Both reads share one limit, the caller's or five seconds, whichever is shorter. Reading that takes longer is a failed
+check and counts as one that ran out of time. A read in the process cannot be interrupted. That is why only local
+fixed drives are read there. `tests/windows/windows-held-permissions.test.ts` covers the order of these steps and
+`tests/windows/windows-owner-acl-readers-native.test.ts` compares both readers on real files.
