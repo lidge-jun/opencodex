@@ -44,6 +44,14 @@ export class CodexPoolAuthenticationError extends Error {
   }
 }
 
+/** First placement found a temporary health exclusion, with no safe route to send. */
+export class CodexPoolPlacementWithheldError extends CodexPoolAuthenticationError {
+  constructor() {
+    super();
+    this.name = "CodexPoolPlacementWithheldError";
+  }
+}
+
 export type CodexModelAvailabilityReason = "unsupported" | "temporarily_unavailable";
 
 /** A model/account compatibility failure is not a credential failure. */

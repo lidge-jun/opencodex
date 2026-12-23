@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beginCodexAccountGenerationLiveCheck, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
@@ -22,6 +22,14 @@ import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routin
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { installHarness, restorePool401Fetch } from "../helpers/pool-401-fetch";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/main-account";
+import { noteCodexFailureWindowSample, forgetCodexFailureWindows } from "../../src/codex/routing/failure-window";
+import { requestPolicyView, resolveResponsesApiAuth } from "../../src/server/auth-cors";
+import { LINK_INGRESS_HOSTNAME } from "../../src/server/index/link-listener";
+import { tryAdmitTurn } from "../../src/server/lifecycle";
+import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
+import { forwardLinkRequestHeaders } from "../../src/client/link-relay";
+import { markAccountNeedsReauth, clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 
 const model = "gpt-6.3-astra";
 let home: string;
@@ -38,6 +46,7 @@ beforeEach(() => {
   clearCodexUpstreamHealth();
   clearAccountQuota();
   clearPoolRotationState();
+  forgetCodexFailureWindows();
   resetCodexModelEntitlementCacheForTests();
   setObservedDenialGenerationCheck(beginCodexAccountGenerationLiveCheck);
   for (const id of ["a", "b", "c"]) {
@@ -57,6 +66,7 @@ afterEach(() => {
   clearCodexUpstreamHealth();
   clearAccountQuota();
   clearPoolRotationState();
+  forgetCodexFailureWindows();
   resetCodexModelEntitlementCacheForTests();
   if (previousOcxHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousOcxHome;
@@ -91,6 +101,190 @@ function quotaDenial() {
   return Response.json({ error: { type: "usage_limit_reached", code: "usage_limit_reached",
     message: "usage limit reached" } }, { status: 429 });
 }
+
+function linkPoolFixture(...eligibleStored: Array<"a" | "b">) {
+  const mainWorkspace = "fixture-main-workspace";
+  const now = Date.now();
+  const access = fakeChatGptJwt({ exp: Math.floor(now / 1000) + 3600,
+    "https://api.openai.com/auth": { chatgpt_account_id: mainWorkspace } });
+  writeFileSync(join(home, "auth.json"), JSON.stringify({
+    tokens: { access_token: access, refresh_token: "fixture-main-refresh", account_id: mainWorkspace },
+  }), { mode: 0o600 });
+  const key = { id: "fixture-link", key: "fixture-link-admission", name: "fixture", createdAt: new Date(now).toISOString() };
+  const base = config();
+  const cfg: OcxConfig = { ...base, activeCodexAccountId: undefined,
+    codexAccountPickerEnabled: false, codexAccountNamespaces: { main: "@main" },
+    apiKeys: [key], codexAccounts: base.codexAccounts!.slice(0, 2).map((account, i) => ({
+      ...account, plan: i === 0 ? "free" : "plus",
+    })),
+  };
+  updateAccountQuota(MAIN_CODEX_ACCOUNT_ID, 45, Math.floor(now / 1000) + 86_400);
+  for (const id of ["a", "b"] as const) {
+    if (eligibleStored.includes(id)) continue;
+    updateAccountQuota(id, 100, Math.floor(now / 1000) + 3600);
+    recordCodexUpstreamOutcome(cfg, id, 429, { now, modelId: model, retryAfterMs: 3_600_000 });
+  }
+  return { cfg, now, mainBearer: `Bearer ${access}`, key };
+}
+
+async function callLink({ cfg, key }: ReturnType<typeof linkPoolFixture>, selector = model, fixtureSession?: string) {
+  const headers = forwardLinkRequestHeaders(new Headers({ "content-type": "application/json",
+    authorization: "Bearer fixture-client-native", "chatgpt-account-id": "fixture-client-workspace",
+    ...(fixtureSession ? { "session-id": fixtureSession } : {}),
+  }), key.key, "/v1/responses");
+  expect(headers.get("chatgpt-account-id")).toBeNull();
+  const req = new Request(`https://${LINK_INGRESS_HOSTNAME}/v1/responses`, {
+    method: "POST", headers,
+    body: JSON.stringify({ model: selector, input: "synthetic fixture", stream: false }),
+  });
+  const admission = resolveResponsesApiAuth(req, requestPolicyView(cfg, LINK_INGRESS_HOSTNAME, { allowedKeyIds: new Set([key.id]) }));
+  expect(admission).toMatchObject({ kind: "configured", source: "bearer", keyId: key.id });
+  if (!admission) throw new Error("fixture admission refused");
+  const turn = tryAdmitTurn();
+  if (!turn) throw new Error("fixture turn not admitted");
+  try {
+    const response = await handleResponses(req, cfg, { model: "", provider: "" }, { admission, turnAdmissionLease: turn });
+    return { status: response.status, body: await response.text() };
+  } finally { turn.release(); }
+}
+
+test.each([false, true])("bare Link selects the only eligible native credential with picker=%s", async picker => {
+  const fixture = linkPoolFixture();
+  fixture.cfg.codexAccountPickerEnabled = picker;
+  const harness = installHarness();
+  expect((await callLink(fixture)).status).toBe(200);
+  expect(harness.sends).toEqual([fixture.mainBearer]);
+});
+
+test.each(["quota", "round-robin", "reset-first", "preserve-long-quota"] as const)(
+  "bare Link falls through stale active selection to the only eligible lower-priority stored account (%s)", async strategy => {
+    const fixture = linkPoolFixture("b");
+    fixture.cfg.accountPoolStrategy = strategy;
+    fixture.cfg.activeCodexAccountId = "fixture-deleted-active";
+    fixture.cfg.pausedCodexAccountIds = [MAIN_CODEX_ACCOUNT_ID];
+    fixture.cfg.codexAccountPriorities = { a: 2, b: 1 };
+    const harness = installHarness();
+    expect((await callLink(fixture, model, "fixture-new-thread")).status).toBe(200);
+    expect(harness.sends).toEqual(["Bearer access-b"]);
+  },
+);
+
+test.each(["missing", "malformed", "expired"] as const)(
+  "bare Link uses the eligible stored credential when native Main is %s", async kind => {
+    const fixture = linkPoolFixture("b");
+    const path = join(home, "auth.json");
+    if (kind === "missing") unlinkSync(path);
+    else writeFileSync(path, kind === "malformed" ? "{" : JSON.stringify({
+      tokens: { account_id: "fixture-main-workspace",
+        access_token: fakeChatGptJwt({ exp: Math.floor(fixture.now / 1000) - 1 }) },
+    }), { mode: 0o600 });
+    const harness = installHarness();
+    expect((await callLink(fixture)).status).toBe(200);
+    expect(harness.sends).toEqual(["Bearer access-b"]);
+    expect(harness.refreshes).toEqual([]);
+  },
+);
+
+test.each(["pause", "pool-only", "plan", "reauth", "allowlist"] as const)(
+  "Link placement preserves %s and cannot generate under an excluded credential", async policy => {
+    const fixture = linkPoolFixture("b");
+    fixture.cfg.pausedCodexAccountIds = [MAIN_CODEX_ACCOUNT_ID];
+    if (policy === "pause") fixture.cfg.pausedCodexAccountIds.push("b");
+    if (policy === "pool-only") {
+      fixture.cfg.pausedCodexAccountIds = ["b"];
+      fixture.cfg.codexPool = { poolOnly: true };
+    }
+    if (policy === "plan") fixture.cfg.codexPool = { excludedPlans: ["plus"] };
+    if (policy === "allowlist") fixture.cfg.apiKeys![0] = {
+      ...fixture.cfg.apiKeys![0]!, allowedProviders: ["fixture-other-provider"],
+    };
+    if (policy === "reauth") markAccountNeedsReauth("b");
+    try {
+      const harness = installHarness();
+      const response = await callLink(fixture);
+      expect(response.status).toBeGreaterThanOrEqual(400);
+      expect(harness.sends).toEqual([]);
+      expect(response.body).not.toContain(fixture.key.key);
+    } finally { clearAccountNeedsReauth("b"); }
+  },
+);
+
+test("a recent sliding failure window withholds cold placement and emits only enum reasons", async () => {
+  const fixture = linkPoolFixture();
+  for (let i = 0; i < 20; i++) {
+    noteCodexFailureWindowSample(fixture.cfg, MAIN_CODEX_ACCOUNT_ID, i < 6, fixture.now - 2_000 + i);
+  }
+  const info = spyOn(console, "info").mockImplementation(() => {});
+  try {
+    const harness = installHarness();
+    const responses = await Promise.all([callLink(fixture, model, "fixture-cold-a"),
+      callLink(fixture, model, "fixture-cold-b")]);
+    for (const response of responses) {
+      expect(response.status).toBe(503);
+      expect(JSON.parse(response.body).error.code).toBe("server_is_overloaded");
+    }
+    expect(harness.sends).toEqual([]);
+    const diagnostic = info.mock.calls.find(args => args[0] === "[codex] pool_selection_empty");
+    expect(diagnostic).toBeDefined();
+    const evidence = JSON.parse(String(diagnostic?.[1]));
+    expect(Object.keys(evidence).sort()).toEqual(["reasons", "stage"]);
+    expect(evidence.stage).toBe("before_dispatch");
+    expect(evidence.reasons).toEqual(["cooldown", "failure_window", "usage_limit"]);
+  } finally { info.mockRestore(); }
+});
+
+test.each(["quota-cooldown", "model-refusal", "paused"] as const)(
+  "expiry of the failure window cannot release native Main's %s", async blocker => {
+    const fixture = linkPoolFixture();
+    const main = MAIN_CODEX_ACCOUNT_ID;
+    for (let i = 0; i < 20; i++) {
+      noteCodexFailureWindowSample(fixture.cfg, main, i < 6, fixture.now - 120_000 + i);
+    }
+    if (blocker === "quota-cooldown") {
+      recordCodexUpstreamOutcome(fixture.cfg, main, 429, {
+        now: fixture.now, modelId: model, retryAfterMs: 3_600_000,
+      });
+    } else if (blocker === "model-refusal") {
+      recordCodexModelDenialEvidence(main, model, undefined);
+    } else {
+      fixture.cfg.pausedCodexAccountIds = [main];
+    }
+    const harness = installHarness();
+    const response = await callLink(fixture);
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    if (blocker === "model-refusal") expect(JSON.parse(response.body).error.code).toBe("permission_denied");
+    expect(harness.sends).toEqual([]);
+  },
+);
+
+test("bare Link reaches healthy native Main after all sliding failure samples expire", async () => {
+  const fixture = linkPoolFixture();
+  for (let i = 0; i < 20; i++) {
+    noteCodexFailureWindowSample(fixture.cfg, MAIN_CODEX_ACCOUNT_ID, i < 6, fixture.now - 120_000 + i);
+  }
+  const harness = installHarness();
+  expect((await callLink(fixture, `main/${model}`)).status).toBe(200);
+  expect(harness.sends).toEqual([fixture.mainBearer]);
+  expect((await callLink(fixture)).status).toBe(200);
+  expect(harness.sends).toEqual([fixture.mainBearer, fixture.mainBearer]);
+});
+
+test.each([
+  [MAIN_CODEX_ACCOUNT_ID, "a", "b", false],
+  ["a", MAIN_CODEX_ACCOUNT_ID, "b", true],
+  ["a", "b", MAIN_CODEX_ACCOUNT_ID, false],
+  ["a", "b", MAIN_CODEX_ACCOUNT_ID, true],
+] as const)("Link traversal keeps the order %s → %s → %s (quota first=%s)", async (first, second, third, quotaFirst) => {
+  const fixture = linkPoolFixture("a", "b");
+  fixture.cfg.codexAccountPriorities = { [first]: 3, [second]: 2, [third]: 1 };
+  const headerFor = (id: string) => id === MAIN_CODEX_ACCOUNT_ID ? fixture.mainBearer : `Bearer access-${id}`;
+  const harness = installHarness({ responseForSend(auth) {
+    if (auth === headerFor(first)) return quotaFirst ? quotaDenial() : modelDenial();
+    if (auth === headerFor(second)) return quotaFirst ? modelDenial() : quotaDenial();
+  } });
+  expect((await callLink(fixture)).status).toBe(200);
+  expect(harness.sends).toEqual([first, second, third].map(headerFor));
+});
 
 test("one Responses request reaches eligible C after A model denial and B account quota denial", async () => {
   const harness = installHarness({ responseForSend(auth) {

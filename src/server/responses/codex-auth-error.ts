@@ -15,6 +15,7 @@ import {
   CodexMainSubstitutionUnavailableError,
   CodexModelAvailabilityError,
   CodexPoolAuthenticationError,
+  CodexPoolPlacementWithheldError,
   CodexThreadAffinityExpiredError,
 } from "../../codex/auth-context";
 import {
@@ -107,6 +108,13 @@ export function mapCodexAuthContextErrorToResponse(
 ): Response | undefined {
   if (error instanceof CodexInstallationIdUnavailableError) {
     return markProxyError(formatErrorResponse(503, "server_busy", error.message));
+  }
+  if (error instanceof CodexPoolPlacementWithheldError) {
+    const response = markProxyError(recoveryWithheldResponse(
+      "Codex Pool has no available account while its failure window is active", "30",
+    ), "recovery");
+    markLocalRefusalNonReplayable(response);
+    return response;
   }
   if (error instanceof CodexDaybreakSelectionError) {
     return markProxyError(formatErrorResponse(400, "invalid_request_error", error.message), "model_availability");

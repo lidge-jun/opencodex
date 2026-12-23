@@ -8,8 +8,7 @@ import { isCodexAccountPaused } from "../account-pause";
 import { codexAccountPriorityFailbackEnabled, CODEX_PRIORITY_FAILBACK_REFRESH_MS, pinnedCodexAccountId } from "../account-priority";
 import { codexSelectionPriorityLookup } from "../account-preservation";
 import { isSelectableCodexPoolAccount } from "../account-id";
-import { isAccountNeedsReauth } from "../account-runtime-state";
-import { isCodexAccountUsable, type CodexAccountUsabilityOptions } from "../account-usability";
+import { codexAccountUnusableReason, isCodexAccountUsable, type CodexAccountUsabilityOptions, type CodexPoolCandidateExclusion } from "../account-usability";
 import { isCodexPoolRefreshCooling } from "../pool-refresh-backoff";
 import {
   normalizeAccountPoolStickyLimit,
@@ -161,21 +160,14 @@ export function isCodexAccountSelectable(
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
 ): boolean {
-  return !isCodexAccountPaused(config, accountId)
-    && !isCodexAccountPlanExcluded(config, accountId)
-    && !isCodexAccountHeldAtUsageLimit(config, accountId, now, selectionOptions)
-    && getCodexQuotaHealthSnapshot(accountId, quotaScope, now) === null
-    && !isCodexQuotaAvoided(accountId, quotaScope, now)
-    && !isCodexAccountSoftAvoided(accountId, now)
-    && !isCodexPoolRefreshCooling(accountId, now)
-    && isCodexAccountUsable(config, accountId, selectionOptions);
+  return codexAccountBlockReason(config, accountId, now, quotaScope, selectionOptions) === undefined;
 }
 
 /**
- * Which guard in {@link isCodexAccountSelectable} refused this account, if any.
+ * First refusal for an existing active or affined account. Cold placement additionally
+ * considers the sliding failure window; it must not retire an existing binding by itself.
  *
- * Deliberately the same predicates in the same order as that function, because the point is to
- * REPORT the guard that actually fired rather than to re-derive a plausible-looking cause. An
+ * The boolean selector above uses this function so the diagnostic reflects the same guard. An
  * earlier version of the release reason checked only a subset and let a paused, plan-excluded,
  * cooled-down or quota-avoided release fall through to a quota fallback, which named something
  * routing never used -- a diagnostic that is confidently wrong in exactly the cases an operator
@@ -257,42 +249,32 @@ export function getEligiblePoolAccounts(
   // Exact-refusal routing must exclude failed alternatives before strategy and priority selection.
   const excludeFailedCandidates = skipFailoverReadyCandidates
     || (selectionOptions?.observedDeniedModelAccountIds?.size ?? 0) > 0;
-  const ids = (config.codexAccounts ?? [])
-    .filter(account => isSelectableCodexPoolAccount(account)
-      && account.id !== excludeId
-      && !isCodexAccountPaused(config, account.id)
-      && !isCodexAccountPlanExcluded(config, account.id, excludedPlans)
-      && !isCodexAccountHeldAtUsageLimit(config, account.id, now, selectionOptions)
-      && !isAccountNeedsReauth(account.id)
-      && (!excludeFailedCandidates || !shouldFailover(config, account.id, now)))
-    .filter(account => getCodexQuotaHealthSnapshot(account.id, quotaScope, now) === null)
-    .filter(account => !isCodexAccountSoftAvoided(account.id, now))
-    .filter(account => !failureWindowSteersNewThreads(config, account.id, now))
-    .filter(account => !isCodexQuotaAvoided(account.id, quotaScope, now))
-    .filter(account => !isCodexPoolRefreshCooling(account.id, now))
-    .filter(account => isCodexAccountUsable(config, account.id, selectionOptions))
-    .map(account => account.id);
-  // The main Codex account is not stored in config.codexAccounts; include it as a
-  // first-class rotation candidate when its read-only token is usable (Option A).
-  if (
-    excludeId !== MAIN_CODEX_ACCOUNT_ID
-    && !isCodexAccountPaused(config, MAIN_CODEX_ACCOUNT_ID)
-    && getCodexQuotaHealthSnapshot(MAIN_CODEX_ACCOUNT_ID, quotaScope, now) === null
-    && !isCodexAccountSoftAvoided(MAIN_CODEX_ACCOUNT_ID, now)
-    && !failureWindowSteersNewThreads(config, MAIN_CODEX_ACCOUNT_ID, now)
-    // The main login is not in `config.codexAccounts`, so it never passes through the
-    // filters above and this is the only place an avoidance window can exclude it. Without
-    // this the window a refusal announced applies to the pool but not to the account that
-    // earned it: the cooldown caps at fifteen minutes, the window runs up to six hours, and
-    // in between the main account returns as a first-class candidate.
-    && !isCodexQuotaAvoided(MAIN_CODEX_ACCOUNT_ID, quotaScope, now)
-    && !isCodexPoolRefreshCooling(MAIN_CODEX_ACCOUNT_ID, now)
-    && !isCodexAccountHeldAtUsageLimit(config, MAIN_CODEX_ACCOUNT_ID, now, selectionOptions)
-    && (!excludeFailedCandidates || !shouldFailover(config, MAIN_CODEX_ACCOUNT_ID, now))
-    && isCodexAccountUsable(config, MAIN_CODEX_ACCOUNT_ID, selectionOptions)
-  ) {
-    ids.unshift(MAIN_CODEX_ACCOUNT_ID);
-  }
+  const pinned = pinnedCodexAccountId(config);
+  const firstExclusion = (id: string): CodexPoolCandidateExclusion | undefined => {
+    if (id === excludeId) return "already_attempted";
+    if (isCodexAccountPaused(config, id)) return "paused";
+    // Plan exclusion intentionally exempts native Main. Its plan may be behind a read fence.
+    if (isCodexAccountPlanExcluded(config, id, excludedPlans)) return "plan_excluded";
+    if (isCodexAccountHeldAtUsageLimit(config, id, now, selectionOptions)) return "usage_limit";
+    const unusable = codexAccountUnusableReason(config, id, selectionOptions);
+    if (unusable) return unusable;
+    if (getCodexQuotaHealthSnapshot(id, quotaScope, now) !== null) return "cooldown";
+    if (isCodexQuotaAvoided(id, quotaScope, now)) return "quota_avoided";
+    if (isCodexAccountSoftAvoided(id, now)) return "soft_avoid";
+    if (isCodexPoolRefreshCooling(id, now)) return "refresh_cooldown";
+    if (excludeFailedCandidates && shouldFailover(config, id, now)) return "failure_streak";
+    if (failureWindowSteersNewThreads(config, id, now)) return "failure_window";
+    if (candidateOptions?.accept && !candidateOptions.accept(id)) return "candidate_scope";
+    if (id !== pinned && selectionOptions?.observedDeniedModelAccountIds?.has(id)) return "observed_model_refusal";
+    return undefined;
+  };
+  const ids = [MAIN_CODEX_ACCOUNT_ID, ...(config.codexAccounts ?? [])
+    .filter(isSelectableCodexPoolAccount).map(account => account.id)];
+  const unrefused = ids.filter(id => {
+    const reason = firstExclusion(id);
+    if (reason) selectionOptions?.onCandidateExcluded?.(reason);
+    return !reason;
+  });
   // Single choke point for selection order: every strategy, failover, and preview
   // reaches the pool through here, so tiering applies once rather than per picker.
   // Eligibility above is unchanged — this only narrows an already-eligible list.
@@ -300,16 +282,7 @@ export function getEligiblePoolAccounts(
   // Model entitlement is applied BEFORE the priority tier, because a tier is a quota-ordering
   // question and an account that cannot serve the model at all should not be the reason a tier
   // is selected. An exact refusal can empty the set before this ordering runs.
-  const pinned = pinnedCodexAccountId(config);
   const ranks = selectionOptions?.daybreakAccountRanks;
-  const accepted = candidateOptions?.accept ? ids.filter(candidateOptions.accept) : ids;
-  // Exact refusals exclude automatic candidates even when the set becomes empty.
-  // Roster absence remains an ordering hint that cannot empty the set.
-  const unrefused = accepted.filter(id => {
-    if (id === pinned || !selectionOptions?.observedDeniedModelAccountIds?.has(id)) return true;
-    selectionOptions.onCandidateExcluded?.("observed_model_refusal");
-    return false;
-  });
   const rostered = withoutModelDeniedAccounts(unrefused, selectionOptions?.deniedModelAccountIds, pinned);
   let candidates = ranks && rostered.length > 1 ? newestDaybreakAccounts(rostered, ranks, pinned) : rostered;
   const includedOnly = candidateOptions?.includedOnly === true;

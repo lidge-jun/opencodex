@@ -327,6 +327,11 @@ export async function resolveResponsesCodexAuth(
         nativeMainRefreshDependencies: options.nativeMainRefreshDependencies,
         retainAccountForUploadedFiles,
         serviceTier,
+        onInitialPoolEmpty: reasons => {
+          console.info("[codex] pool_selection_empty", JSON.stringify({
+            stage: "before_dispatch", reasons,
+          }));
+        },
       });
       options.onCodexAuthContextResolved?.(authCtx);
     } else {

@@ -41,8 +41,8 @@ export interface CodexAccountUsabilityOptions {
   daybreakAccountRanks?: ReadonlyMap<string, number>;
   /** Exact upstream refusals exclude automatic selection until expiry or a new grant. */
   observedDeniedModelAccountIds?: ReadonlySet<string>;
-  /** Reports the reason when an otherwise eligible account is excluded, without its identity. */
-  onCandidateExcluded?: (reason: "observed_model_refusal") => void;
+  /** Reports the first guard that excludes a candidate, without its identity. */
+  onCandidateExcluded?: (reason: CodexPoolCandidateExclusion) => void;
   /**
    * This request's conversation carries live uploaded-file references (#4778).
    *
@@ -90,6 +90,11 @@ export type CodexAccountUnusableReason =
   | "deleted"
   | "validation_pending"
   | "duplicate_main";
+
+export type CodexPoolCandidateExclusion = CodexAccountUnusableReason
+  | "paused" | "plan_excluded" | "usage_limit" | "failure_streak" | "cooldown"
+  | "soft_avoid" | "failure_window" | "quota_avoided" | "refresh_cooldown"
+  | "candidate_scope" | "observed_model_refusal";
 
 /** `codexPool.poolOnly` (#7410): automatic Pool resolution never serves native main. */
 export function codexPoolOnlyExcludesMain(config: Pick<OcxConfig, "codexPool"> | undefined): boolean {
