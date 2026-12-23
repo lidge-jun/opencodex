@@ -43,6 +43,8 @@ export interface WsData {
   client?: UsageClient;
   responsesActivity?: CodexWebSocketActivity;
   nativeControl?: NativeResponseControl;
+  /** The running turn that owns nativeControl. The charge of a large control frame ends with it. */
+  nativeControlTurn?: { attach(lease: AdmissionLease): void };
   /** Content-free per-turn explanation; never a model capability assertion. */
   nativeSteeringUnavailable?: string;
   headers?: Headers; // base inbound forward headers only; per-turn auth refresh injects current pool tokens

@@ -62,7 +62,7 @@ import * as recoveryFfi from "bun:ffi";
 import { getConfigDir } from "../config/paths";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { forgetEphemeralSecretPath, hardenSecretDir, hardenSecretPath, hardenSecretDirAsync, hardenSecretPathAsync } from "../lib/windows-secret-acl";
-import { verifyWindowsEntriesAcl, verifyWindowsEntriesAclAsync, type WindowsAclEntry } from "../lib/windows-owner-acl";
+import { refusedWindowsEntry, verifyWindowsEntriesAcl, verifyWindowsEntriesAclAsync, windowsOwnerAclTimedOut, type WindowsAclEntry } from "../lib/windows-owner-acl";
 import { retryWindowsFileOperation } from "../lib/windows-atomic-replace";
 import {
   CODEX_CLI_JOB_STORE_DIR, CODEX_CLI_JOB_STORE_FILE, CODEX_CLI_JOB_STORE_LOCK,
@@ -141,6 +141,8 @@ function loadNative(): Promise<Native> {
 }
 
 const unsafe = (): Error => new Error("unsafe_store");
+/** A link, a limit or a kind of path that is refused as it is. Every other unsafe_store may be gone at the next look. */
+class UnsafeLayoutError extends Error { constructor() { super("unsafe_store"); } }
 const enoent = (): NodeJS.ErrnoException => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
 
 // General ledger callers retain their existing best-effort close contract.
@@ -195,6 +197,10 @@ export class WindowsApplyAcquisition {
 export class WindowsCliToolchainCleanupError extends Error {
   constructor(readonly acquisition: WindowsApplyAcquisition) { super("toolchain_cleanup_unverified"); }
 }
+/** The toolchain is there and was read, but its permissions or its layout are not accepted. Trying again does not help. */
+export class WindowsToolchainRefusedError extends Error {
+  constructor(readonly path: string) { super("unsafe_store"); }
+}
 // Failed native closes remain strongly owned even when acquisition rejects.
 const retainedToolchains = new Set<WindowsApplyAcquisition>();
 
@@ -246,8 +252,8 @@ function inspect(ctx: Ctx, handle: bigint, directory: boolean): StoreInspection 
   if (ctx.kernel.symbols.GetFileType!(handle) !== 1) throw unsafe(); // FILE_TYPE_DISK
   const basic = info(ctx, handle, 0, 40); // FILE_BASIC_INFO: 4 LARGE_INTEGERs, attributes.
   const attributes = basic.readUInt32LE(32);
-  if (attributes & REPARSE) throw unsafe();
-  if (Boolean(attributes & DIRECTORY_ATTR) !== directory) throw unsafe();
+  if (attributes & REPARSE) throw new UnsafeLayoutError();
+  if (Boolean(attributes & DIRECTORY_ATTR) !== directory) throw new UnsafeLayoutError();
   const id = info(ctx, handle, 18, 24); // FILE_ID_INFO: volume serial and 128-bit file ID.
   const standard = info(ctx, handle, 1, 24); // FILE_STANDARD_INFO.
   const size = standard.readBigInt64LE(8);
@@ -264,8 +270,8 @@ function sameIdentity(a: StoreIdentity, b: StoreIdentity): boolean {
 function assertCanonicalPath(ctx: Ctx, handle: bigint, path: string): void {
   const output = Buffer.alloc(32768 * 2);
   const length = ctx.kernel.symbols.GetFinalPathNameByHandleW!(handle, ctx.ffi.ptr(output), 32768, 0);
-  if (!length || length >= 32768
-    || !windowsCanonicalPathMatches(path, output.toString("utf16le", 0, length * 2))) throw unsafe();
+  if (!length || length >= 32768) throw unsafe();
+  if (!windowsCanonicalPathMatches(path, output.toString("utf16le", 0, length * 2))) throw new UnsafeLayoutError();
 }
 
 /** Handle-relative open of one component below an already-pinned parent. */
@@ -309,7 +315,7 @@ function openVolumeRoot(ctx: Ctx, drive: string): bigint {
   const mount = wide(drive);
   const name = Buffer.alloc(100 * 2);
   if (![2, 3, 5, 6].includes(Number(ctx.kernel.symbols.GetDriveTypeW!(ctx.ffi.ptr(mount))))) {
-    throw unsafe();
+    throw new UnsafeLayoutError();
   }
   if (!ctx.kernel.symbols.GetVolumeNameForVolumeMountPointW!(ctx.ffi.ptr(mount), ctx.ffi.ptr(name), 100)) {
     throw unsafe();
@@ -358,6 +364,14 @@ function markDelete(ctx: Ctx, handle: bigint): void {
   const d = Buffer.alloc(1);
   d.writeUInt8(1, 0);
   if (!ctx.kernel.symbols.SetFileInformationByHandle!(handle, 4, ctx.ffi.ptr(d), 1)) throw unsafe();
+}
+
+/** As markDelete, but the name is free as soon as this handle closes, also while another process still reads the file. */
+function markDeleteNow(ctx: Ctx, handle: bigint): void {
+  const flags = Buffer.alloc(4);
+  flags.writeUInt32LE(0x3, 0); // FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS
+  // Not every file system knows this (FileDispositionInfoEx).
+  if (!ctx.kernel.symbols.SetFileInformationByHandle!(handle, 21, ctx.ffi.ptr(flags), 4)) markDelete(ctx, handle);
 }
 
 /**
@@ -410,7 +424,7 @@ interface ChainEntry {
  */
 function pinChain(ctx: Ctx, absolutePath: string, leafAccess: number): ChainEntry[] {
   const parsed = components(absolutePath);
-  if (!parsed) throw unsafe();
+  if (!parsed) throw new UnsafeLayoutError();
   const chain: ChainEntry[] = [];
   let parent = openVolumeRoot(ctx, parsed.drive);
   let current = parsed.drive;
@@ -691,6 +705,11 @@ export interface WindowsCliRecoveryAsyncIo {
   names(): string[];
   read(name: string): Promise<string>;
   write(name: string, pendingName: string, body: string, adoptPending?: boolean): Promise<void>;
+  /**
+   * Holds all these files at once and removes the ones that `choose` names after it has read them, stage by
+   * stage, each through the handle that was checked and read. Nothing is removed when one file is refused.
+   */
+  remove(names: readonly string[], choose: (bodies: ReadonlyMap<string, string>) => readonly (readonly string[])[]): Promise<void>;
 }
 type RecoveryStoreStep = { kind: "acl"; entries: readonly WindowsAclEntry[] }
   | { kind: "harden"; path: string; directory: boolean };
@@ -754,6 +773,7 @@ export async function withWindowsCliRecoveryStoreAsync<T>(config: string, create
     return await run({ dir: io.dir, names: io.names,
       read: name => runRecoveryStoreStepsAsync(io.read(name)),
       write: (name, pending, body, adopt) => runRecoveryStoreStepsAsync(io.write(name, pending, body, adopt)),
+      remove: (names, choose) => runRecoveryStoreStepsAsync(io.remove(names, choose)),
     });
   } finally { ctx.pins.closeAll(ctx.kernel); ctx.nt.close(); ctx.kernel.close(); }
 }
@@ -783,16 +803,23 @@ function* recoveryStoreSteps(ctx: Ctx, config: string, create: boolean, publish:
     yield { kind: "acl", entries: [{ path: dir, directory: true, policy: "private" }] } satisfies RecoveryStoreStep;
     checkDirectory();
     if (create) flushDir(ctx, configPin.handle);
-    const leaf = function* (name: string, access = ACCESS_READ, sharing = SHARE_LEAF_VERIFY): RecoveryStoreSteps<{ handle: bigint; stat: StoreInspection }> {
+    type Leaf = { handle: bigint; stat: StoreInspection };
+    const open = (name: string, access: number, sharing: number): Leaf => {
       if (!/^[0-9a-f-]{36}(?:\.(?:terminal|proof))?(?:\.pending|\.json|\.terminal|\.proof)$/.test(name)) throw unsafe();
       const handle = relOpen(ctx, directoryPin, name, false, access, sharing);
       const stat = inspect(ctx, handle, false);
       if (stat.links !== 1 || stat.size > 1024) throw unsafe();
-      yield { kind: "acl", entries: [{ path: join(dir, name), directory: false, policy: "private" }] };
-      checkDirectory();
+      return { handle, stat };
+    };
+    const unchanged = ({ handle, stat }: Leaf) => {
       const current = inspect(ctx, handle, false);
       if (!sameIdentity(stat, current) || current.links !== 1 || current.size !== stat.size) throw unsafe();
-      return { handle, stat };
+    };
+    const leaf = function* (name: string, access = ACCESS_READ, sharing = SHARE_LEAF_VERIFY): RecoveryStoreSteps<Leaf> {
+      const file = open(name, access, sharing);
+      yield { kind: "acl", entries: [{ path: join(dir, name), directory: false, policy: "private" }] };
+      checkDirectory(); unchanged(file);
+      return file;
     };
     return { dir,
       names: () => readdirSync(dir),
@@ -805,6 +832,25 @@ function* recoveryStoreSteps(ctx: Ctx, config: string, create: boolean, publish:
         if (!/^[0-9a-f-]{36}\.proof$/.test(name)) throw unsafe();
         const file = yield* leaf(name, 0x40100080, 7);
         try { return use(file.handle); } finally { ctx.pins.release(file.handle, kernel); }
+      },
+      *remove(names: readonly string[], choose: (bodies: ReadonlyMap<string, string>) => readonly (readonly string[])[]): RecoveryStoreSteps<void> {
+        if (!(create || publish)) throw unsafe();
+        const files = new Map<string, Leaf>();
+        try {
+          for (const name of names) files.set(name, open(name, ACCESS_LEAF, SHARE_LEAF));
+          yield { kind: "acl", entries: names.map(name => ({ path: join(dir, name), directory: false, policy: "private" })) };
+          checkDirectory();
+          for (const file of files.values()) unchanged(file);
+          const bodies = new Map([...files].map(([name, file]) => [name, readAll(ctx, file.handle, file.stat.size).toString("utf8")]));
+          for (const stage of choose(bodies)) {
+            for (const name of stage) {
+              const file = files.get(name); if (!file) throw unsafe();
+              markDeleteNow(ctx, file.handle);
+              ctx.pins.release(file.handle, kernel); files.delete(name);
+            }
+            if (stage.length) flushDir(ctx, directoryPin);
+          }
+        } finally { for (const file of files.values()) ctx.pins.release(file.handle, kernel); }
       },
       *write(name: string, pendingName: string, body: string, adoptPending = false): RecoveryStoreSteps<void> {
         if (!(create || publish) || Buffer.byteLength(body) > 1024 || !/^[0-9a-f-]{36}(?:\.terminal|\.proof)?$/.test(name.replace(/\.json$/, ""))
@@ -968,23 +1014,23 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
   const pins = new WindowsApplyAuthorityPins(), ctx: Ctx = { ffi, kernel, nt, pins };
   const acquisition = new WindowsApplyAcquisition(ctx, pins);
   retainedToolchains.add(acquisition);
-  let transferred = false, closed = false, total = 0;
+  let transferred = false, closed = false, total = 0, looking = resolve(node, "..");
   const entries: WindowsAclEntry[] = [], observations: unknown[] = [];
   const canonical = (handle: bigint): string => {
     const buffer = Buffer.alloc(32768 * 2);
     const length = kernel.symbols.GetFinalPathNameByHandleW(handle, ffi.ptr(buffer), 32768, 0);
     if (!length || length >= 32768) throw unsafe();
     const path = buffer.toString("utf16le", 0, length * 2);
-    if (!/^\\\\\?\\[a-z]:\\/i.test(path)) throw unsafe();
+    if (!/^\\\\\?\\[a-z]:\\/i.test(path)) throw new UnsafeLayoutError();
     return path.slice(4);
   };
   const add = (handle: bigint, directory: boolean, policy: WindowsAclEntry["policy"]) => {
     const identity = inspect(ctx, handle, directory), path = canonical(handle);
     entries.push({ path, directory, policy });
-    if (entries.length > 8192) throw unsafe();
+    if (entries.length > 8192) throw new UnsafeLayoutError();
     if (!directory) {
       total += identity.size;
-      if (identity.links !== 1 || identity.size > 128 * 1024 * 1024 || total > 512 * 1024 * 1024) throw unsafe();
+      if (identity.links !== 1 || identity.size > 128 * 1024 * 1024 || total > 512 * 1024 * 1024) throw new UnsafeLayoutError();
       observations.push([path.toLowerCase(), identity, content ? createHash("sha256").update(readAll(ctx, handle, identity.size)).digest("hex") : ""]);
     } else observations.push([path.toLowerCase(), identity.volumeSerial, identity.fileId]);
     return path;
@@ -1001,6 +1047,7 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
     for (const entry of readdirSync(canonical(parent.handle))) if (/\.dll$/i.test(entry)) {
       add(relOpen(ctx, parent.handle, entry, false, ACCESS_READ, SHARE_LEAF), false, "write-private");
     }
+    looking = npmRoot;
     const npmChain = pinChain(ctx, npmRoot, ACCESS_READ);
     for (const entry of npmChain) add(entry.handle, true,
       canonical(entry.handle).length >= canonical(parent.handle).length ? "write-private" : "trusted-ancestry");
@@ -1009,6 +1056,7 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
       for (const entry of readdirSync(path, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
         // relOpen + inspect rejects reparse points and all unexpected object kinds.
         const directory = entry.isDirectory();
+        looking = join(path, entry.name);
         const child = relOpen(ctx, handle, entry.name, directory, ACCESS_READ, SHARE_LEAF);
         add(child, directory, "write-private");
         if (directory) walk(child);
@@ -1018,10 +1066,17 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
     // Hold each existing ancestor module lookup directory; absent names are checked
     // again under the already pinned, ACL-confined parents on every acquisition.
     for (const entry of npmChain.slice(0, -1)) {
+      looking = join(canonical(entry.handle), "node_modules");
       try { add(relOpen(ctx, entry.handle, "node_modules", true, ACCESS_READ, SHARE_DIR), true, "write-private"); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     }
-    for (let i = 0; i < entries.length; i += 512) await verifyAcl(entries.slice(i, i + 512));
+    for (let i = 0; i < entries.length; i += 512) {
+      const batch = entries.slice(i, i + 512);
+      if (await verifyWindowsEntriesAclAsync(aclTargets(batch), ACL_VERIFY_TIMEOUT_MS)) continue;
+      const refused = windowsOwnerAclTimedOut() ? undefined : refusedWindowsEntry(aclTargets(batch), ACL_VERIFY_TIMEOUT_MS);
+      if (typeof refused === "number") throw new WindowsToolchainRefusedError(batch[refused]!.path);
+      throw unsafe();
+    }
     const digest = createHash("sha256").update(JSON.stringify(observations)).digest("hex");
     transferred = true;
     return { digest, async release(): Promise<boolean> {
@@ -1030,6 +1085,8 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
       if (pins.remaining) throw new WindowsCliToolchainCleanupError(acquisition);
       retainedToolchains.delete(acquisition); return true;
     } };
+  } catch (error) {
+    throw error instanceof UnsafeLayoutError ? new WindowsToolchainRefusedError(looking) : error;
   } finally { if (!transferred) {
     pins.closeAll(kernel);
     if (pins.remaining) throw new WindowsCliToolchainCleanupError(acquisition);

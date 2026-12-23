@@ -407,6 +407,13 @@ describe("Codex CLI job persistence failures", () => {
         expect(await runCodexCliUpdateJob(admitted.job.jobId, admitted.generation, async () => result, configDir)).toMatchObject({ outcome: "applied" });
       }
       await expect(admitCodexCliUpdateJob({ requestId: "retained-key-65", planId: result.planId, confirmed: true, configDir })).rejects.toThrow("store_full");
+      const savedHome = process.env.OPENCODEX_HOME, errors = spyOn(console, "error").mockImplementation(() => {});
+      process.env.OPENCODEX_HOME = configDir;
+      try {
+        expect(await handleCodexCliUpdateCommand(["apply", "--plan-id", result.planId, "--yes", "--request-id", "retained-key-65"])).toBe(1);
+        expect(errors.mock.calls.flat().join("\n")).toMatch(/store_full: .*a day after they ended.*ocx doctor/);
+        expect(errors.mock.calls.flat().join("\n")).not.toContain("npm install");
+      } finally { errors.mockRestore(); if (savedHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = savedHome; }
       expect(await admitCodexCliUpdateJob({ requestId: "retained-key-0", planId: result.planId, confirmed: true, configDir }))
         .toMatchObject({ kind: "duplicate", job: { jobId: first, outcome: "applied" } });
     } finally { rmSync(outer, { recursive: true }); }
