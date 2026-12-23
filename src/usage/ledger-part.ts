@@ -67,8 +67,13 @@ function readFully(read: LedgerRead, target: Buffer, length: number, position: n
   return filled;
 }
 
-function writeFully(fd: number, bytes: Uint8Array): void {
-  for (let written = 0; written < bytes.length;) written += writeSync(fd, bytes, written, bytes.length - written);
+/** A disk that keeps taking nothing must not hold this up forever. */
+export function writeFully(fd: number, bytes: Uint8Array, position?: number): void {
+  for (let written = 0; written < bytes.length;) {
+    const count = writeSync(fd, bytes, written, bytes.length - written, position === undefined ? null : position + written);
+    if (count <= 0) throw new Error("the disk took nothing. It may be full");
+    written += count;
+  }
 }
 
 function skippableFrame(magic: number, content: Buffer): Buffer {

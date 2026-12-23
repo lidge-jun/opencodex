@@ -15,7 +15,7 @@
  * longer than the grace period, when restoring for longer than RESTORE_SETTLE_MS.
  */
 import { createHash } from "node:crypto";
-import { closeSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, statfsSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, statfsSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { flushDirectoryToDisk, flushFileToDisk, flushPathToDisk, renameDurably } from "../lib/durable-sync";
 import {
@@ -23,7 +23,7 @@ import {
   readLedgerLayout, readRestoreMark, restoredHead, usageSegmentsDir, type LedgerIdentity, type LedgerLayout, type LedgerManifest, type LedgerPiece,
 } from "./ledger-layout";
 import { completeRowsEnd, continuedRowStart, CUT_OFF_ROW_MS, CUT_OFF_ROW_PATIENT_MS, deleteOutgoingFile, endsInsideRow, isInUse, moveRows, outgoingName, parseOutgoingName, type OutgoingStep } from "./ledger-outgoing";
-import { openLedgerPart, writeLedgerPart, type LedgerRead } from "./ledger-part";
+import { openLedgerPart, writeFully, writeLedgerPart, type LedgerRead } from "./ledger-part";
 import { USAGE_LEDGER_RETENTION_TARGET_RATIO } from "./retention-contract";
 
 /** usage.jsonl is renamed once it is this large. */
@@ -89,12 +89,6 @@ export class LedgerCompactionError extends Error {
 interface FileFacts { size: number; mtimeMs: number; ctimeMs: number }
 const facts = ({ size, mtimeMs, ctimeMs }: FileFacts): FileFacts => ({ size, mtimeMs, ctimeMs });
 const unchanged = (a: FileFacts, b: FileFacts): boolean => a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
-
-function writeFully(fd: number, bytes: Uint8Array, position?: number): void {
-  for (let written = 0; written < bytes.length;) {
-    written += writeSync(fd, bytes, written, bytes.length - written, position === undefined ? null : position + written);
-  }
-}
 
 /** Unlike existsSync, this fails when nobody can tell. Taking an unfinished restore for a missing one would hide rows. */
 const exists = (path: string): boolean => statSync(path, { throwIfNoEntry: false }) !== undefined;
