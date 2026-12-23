@@ -102,6 +102,32 @@ describe("workflow count caps", () => {
     if (denied && !denied.admitted) expect(denied.reason).toBe("workflow-children-exhausted");
   });
 
+  test("a forgotten child frees its place, unless another request counts it too", () => {
+    const admit = (childId: string, now: number) => {
+      const decision = admitWorkflowTurn("r3b", "interactive", smallPolicy, childId, now);
+      if (!decision?.admitted) throw new Error("expected admission");
+      decision.lease.release();
+      return decision.lease;
+    };
+    const children = (now: number) => workflowBudgetSnapshot("r3b", smallPolicy, now)?.children;
+    const start = 1_000_000;
+
+    admit("a", start).forgetChild();
+    expect(children(start)).toBe(0);
+
+    // Counted before: the refused request must neither drop the child nor extend its time.
+    admit("a", start);
+    admit("a", start + 1_000).forgetChild();
+    expect(children(start + 1_000)).toBe(1);
+    expect(children(start + DEFAULT_WORKFLOW_BUDGET_POLICY.windowMs!)).toBe(0);
+
+    // Counted again in the same millisecond, before the first request is refused.
+    const refused = admit("b", start);
+    admit("b", start);
+    refused.forgetChild();
+    expect(children(start)).toBe(1);
+  });
+
   test("a full root table refuses a new root instead of evicting an exhausted one", () => {
     // Fill one root to its send ceiling and let it go idle, then take the only other slot
     // with an active root. maxTrackedRoots is 2, so the table is now full and neither entry

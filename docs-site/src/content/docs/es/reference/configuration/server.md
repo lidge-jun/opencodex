@@ -100,7 +100,7 @@ OpenCodex limita cuánto puede expandirse una tarea. Cada tarea incluye la conve
 | --- | --- | --- | --- |
 | `maxConcurrentChildren` | `8` | 2–64 | Turnos simultáneos de una tarea. Siempre se reserva un espacio para la conversación raíz, por lo que los subagentes disponen de uno menos. |
 | `maxPhysicalSends` | `256` | 1–10000 | Admisiones de envíos al proveedor, incluidos reintentos, por ventana de diez minutos. Cada admisión comprueba y reserva una plaza atómicamente; solicitudes y reintentos comparten techo. Un permiso no usado no gasta plaza; un inicio físico confirmado sigue contando aunque falle. |
-| `maxDistinctChildren` | `64` | 1–1024 | Hilos de subagentes distintos que una tarea puede iniciar durante esa misma ventana. |
+| `maxDistinctChildren` | `64` | 1–1024 | Hilos de subagentes distintos que una tarea puede iniciar durante esa misma ventana. Una solicitud rechazada con HTTP 503 antes de empezar no cuenta. |
 
 Los valores predeterminados sirven para la mayoría de las instalaciones. Súbelos si un flujo que necesita muchos subagentes alcanza los límites repetidamente; bájalos para frenar antes una expansión descontrolada:
 
