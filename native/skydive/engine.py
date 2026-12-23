@@ -24,9 +24,15 @@ SELECTION_TIMEOUT = 8
 BAD_INPUT = (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError)
 
 
-async def infer(port, request, expected_pid=None):
+class ProxyRefused(ValueError):
+    def __init__(self, status):
+        super().__init__("proxy refused request")
+        self.status = status
+
+
+async def infer(port, request, expected_pid=None, sending=None, timeout=35, limit=protocol.MAX_TEXT):
     # Only the operator chooses this destination. Signaling headers never reach OCX.
-    async with ClientSession(timeout=ClientTimeout(total=35), trust_env=False) as client:
+    async with ClientSession(timeout=ClientTimeout(total=timeout), trust_env=False) as client:
         # Do not send a frame to another service after a proxy restart or port reuse.
         if expected_pid is not None:
             async with client.get(f"http://127.0.0.1:{port}/healthz", allow_redirects=False) as check:
@@ -36,16 +42,19 @@ async def infer(port, request, expected_pid=None):
                 if (identity.get("service") != "opencodex" or identity.get("status") != "ok"
                         or identity.get("pid") != expected_pid or identity.get("port") != port):
                     raise ValueError("proxy changed")
+        # From here on a failure cannot prove that the provider never saw the image.
+        if sending:
+            sending()
         async with client.post(f"http://127.0.0.1:{port}/v1/responses",
                                json=request, allow_redirects=False) as response:
             if response.status != 200:
-                raise ValueError("proxy refused request")
+                raise ProxyRefused(response.status)
             data = bytearray()
             async for chunk in response.content.iter_chunked(16384):
                 if len(data) + len(chunk) > MAX_REPLY:
                     raise ValueError("response too large")
                 data.extend(chunk)
-            return protocol.read_reply(json.loads(data))
+            return protocol.read_reply(json.loads(data), limit)
 
 
 def selected_model(path):

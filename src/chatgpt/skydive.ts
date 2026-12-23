@@ -158,6 +158,8 @@ export async function serveSkydive(options: Options, proxy: { port: number; pid:
 export async function runSkydive(args: string[], platform: NodeJS.Platform = process.platform): Promise<number> {
   try {
     if (args[0] === "ask") return await askSkydive(args.slice(1), platform);
+    // Loaded on demand. The listener and one-shot commands need no MCP runtime.
+    if (args[0] === "mcp") return await (await import("./skydive-mcp")).runSkydiveMcp(args.slice(1));
     if (args[0] === "list" || args[0] === "set") {
       if (args[0] === "list" ? args.length !== 1 : args.length !== 2 || !validSelector(args[1])) {
         console.error("Usage: ocx chatgpt skydive list | set <id>");

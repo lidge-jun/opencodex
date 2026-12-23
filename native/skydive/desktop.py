@@ -3,6 +3,8 @@
 import argparse
 import asyncio
 import ctypes
+import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -11,8 +13,12 @@ import time
 
 from PIL import Image, ImageChops
 
-from engine import infer
+from engine import infer, MAX_REPLY, ProxyRefused
 import protocol
+
+MAX_IMAGE = 20 * 1024 * 1024
+# Raster decoders only. Pillow's EPS reader would start an external interpreter.
+FORMATS = ("PNG", "JPEG", "WEBP", "GIF", "BMP")
 
 
 def capture():
@@ -90,14 +96,55 @@ def confirm(command, frame, started):
     return True
 
 
-async def run(args):
+def load(args):
     if args.screen:
-        frame = capture()
-    else:
-        with Image.open(args.image) as image:
-            if image.width * image.height > 16_777_216:
-                raise ValueError("image too large")
-            frame = image.copy()
+        return capture()
+    source = args.image
+    if args.image_stdin:
+        data = sys.stdin.buffer.read(MAX_IMAGE + 1)
+        if len(data) > MAX_IMAGE:
+            raise ValueError("image too large")
+        source = io.BytesIO(data)
+    with Image.open(source, formats=FORMATS if args.image_stdin else None) as image:
+        if image.width * image.height > 16_777_216:
+            raise ValueError("image too large")
+        return image.copy()
+
+
+def emit(**message):
+    # ASCII JSON lines survive any console code page and cannot carry a raw control character.
+    print(json.dumps(message), flush=True)
+
+
+async def report(args):
+    """Tell the parent what is known. Only an answer or a request that never left is certain."""
+    stage = "image_unusable" if not args.screen else "screen_unavailable"
+
+    def sending():
+        nonlocal stage
+        stage = None
+        emit(status="sending")
+
+    try:
+        picture = protocol.screenshot(load(args))
+        body = protocol.request_body(args.model, protocol.validate_text(args.prompt), picture, False, brief=False)
+        stage = "proxy_unavailable"
+        reply = await infer(args.proxy_port, body, args.proxy_pid, sending, args.timeout, MAX_REPLY)
+        answer = protocol.answer_text(reply)
+    except Exception as exc:
+        if stage:
+            emit(status="not_sent", reason=stage)
+        elif isinstance(exc, ProxyRefused):
+            emit(status="unconfirmed", reason=f"http_{exc.status}")
+        else:
+            emit(status="unconfirmed", reason="timeout" if isinstance(exc, asyncio.TimeoutError) else "no_usable_answer")
+        return 1
+    emit(status="answered", answer=answer)
+    return 0
+
+
+async def run(args):
+    frame = load(args)
     started = time.monotonic()
     picture = protocol.screenshot(frame)
     body = protocol.request_body(args.model, protocol.validate_text(args.prompt), picture, args.control)
@@ -117,18 +164,25 @@ def main():
     parser.add_argument("--proxy-pid", type=int, help="Expected local OpenCodex process")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--image", type=Path, help="Send only this saved image")
+    group.add_argument("--image-stdin", action="store_true", help="Send only the image bytes on standard input")
     group.add_argument("--screen", action="store_true", help="Send one primary-display screenshot")
     parser.add_argument("--control", action="store_true", help="Offer one confirmed move or click")
+    parser.add_argument("--json", action="store_true", help="Report the full answer or a failure stage as JSON lines")
+    parser.add_argument("--timeout", type=int, default=35, help="Seconds to wait for a --json answer")
     parser.add_argument("prompt")
     args = parser.parse_args()
     if args.control and not args.screen:
         parser.error("--control requires --screen")
+    if args.control and args.json:
+        parser.error("--control needs the interactive output")
     if args.screen and sys.platform not in ("darwin", "win32"):
         parser.error("--screen requires macOS or Windows")
     if args.control and sys.platform != "darwin":
         parser.error("Local pointer control requires macOS")
-    if not args.model.strip() or not 1 <= args.proxy_port <= 65535:
-        parser.error("Invalid model or port.")
+    if not args.model.strip() or not 1 <= args.proxy_port <= 65535 or not 1 <= args.timeout <= 600:
+        parser.error("Invalid model, port or timeout.")
+    if args.json:
+        sys.exit(asyncio.run(report(args)))
     try:
         asyncio.run(run(args))
     except RuntimeError as exc:

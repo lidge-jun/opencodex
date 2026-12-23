@@ -357,6 +357,61 @@ proveedor elegido una sola captura de toda la pantalla principal. Cierra las ven
 con datos privados antes de hacerlo. En macOS necesitas permiso de grabación de
 pantalla. Puedes usar `ask` sin configurar un motor externo en la aplicación.
 
+`ask` muestra la respuesta completa, hasta 8192 caracteres. Para usarla en un script, añade
+`--json` antes de la pregunta. El campo `status` puede ser `answered`, `not_sent` o
+`unconfirmed`. Con `unconfirmed`, es posible que el proveedor ya tenga la imagen.
+Compruébalo antes de volver a enviarla.
+
+### Permitir que un agente de Codex pregunte sobre una imagen
+
+Registra en Codex una herramienta llamada `skydive_ask`. Completa antes los pasos
+anteriores, incluido `set`. Indica la ruta absoluta de una carpeta que contenga solo
+imágenes que el agente pueda enviar.
+
+```sh
+codex mcp add skydive -- bun /absolute/path/to/checkout/src/cli/index.ts chatgpt skydive mcp --root /absolute/path/to/screenshots
+```
+
+Después, añade estas líneas a la nueva tabla `[mcp_servers.skydive]` del archivo `config.toml`
+de Codex. En Windows, escribe la ruta entre comillas simples.
+
+```toml
+cwd = "/absolute/path/to/checkout"
+required = true
+```
+
+- **Indica siempre en `cwd` una carpeta de confianza.** De lo contrario, la herramienta se
+  inicia en el proyecto que Codex tiene abierto y Bun aplica los archivos `bunfig.toml` y
+  `.env` que encuentre allí.
+- Sin `required`, Codex puede enviar su primera solicitud antes de que la herramienta esté
+  lista. Con esa opción, Codex no inicia ninguna sesión mientras la herramienta no pueda
+  arrancar, por ejemplo si borras la carpeta de `--root`. Para recuperarlo, ejecuta
+  `codex mcp remove skydive`.
+- Un `ocx` instalado puede sustituir a `bun` y a la ruta del código fuente. Añade
+  `--worker-dir` con la ruta absoluta de la carpeta `native/skydive` que preparaste antes.
+  Mantén `cwd`.
+- Si usas otro `OPENCODEX_HOME`, escribe `--env OPENCODEX_HOME=/absolute/path` antes de `--`.
+  Codex no transmite esa variable por sí mismo.
+- Repite `--root` para permitir más carpetas.
+
+Codex inicia y detiene este proceso con la sesión. No abre ningún puerto y funciona aunque el
+entorno aislado impida el acceso a la red a los comandos del shell. El agente envía la ruta
+absoluta de una imagen y una pregunta. No puede elegir el modelo, capturar la pantalla, mover
+el puntero ni leer archivos fuera de esas carpetas. Los enlaces se rechazan. El proveedor
+recibe los píxeles codificados de nuevo, sin los metadatos del archivo.
+
+Normalmente, Codex pregunta antes de cada llamada, porque la imagen sale de tu equipo.
+`codex exec` no puede preguntar, así que cancela la llamada. Para permitir todas las llamadas,
+añade `default_tools_approval_mode = "approve"` a la misma tabla. **Una sesión con acceso
+completo y las aprobaciones desactivadas nunca pregunta**, aunque ese modo sea `prompt`. Si no
+hay pregunta, el agente puede enviar cualquier imagen de esas carpetas y el proveedor puede
+cobrar por cada una.
+
+Una respuesta describe una sola imagen guardada y no sirve como posición para hacer clic.
+Si el agente también controla una aplicación, debe capturar la ventana de nuevo antes de
+actuar. Si el modelo del agente admite imágenes, Codex puede abrir el archivo sin esta
+herramienta.
+
 ### Cambiar de modelo durante una conexión
 
 Para iniciar el servidor opcional, proporciona un certificado de confianza

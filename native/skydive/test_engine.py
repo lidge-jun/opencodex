@@ -46,6 +46,25 @@ def make_certificate(key_path, cert_path):
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
 
 
+def cli_home(home, port):
+    """An isolated OpenCodex home that can only reach the test's mock proxy."""
+    config = home / "ocx"
+    config.mkdir()
+    (home / "codex").mkdir()
+    (config / "config.json").write_text(json.dumps({
+        "port": port, "hostname": "127.0.0.1", "codexAutoStart": False,
+        "clientIntegrations": {"codex": False}, "defaultProvider": "other",
+        "providers": {"other": {"adapter": "openai-chat", "baseUrl": f"http://127.0.0.1:{port}/v1",
+                                  "models": ["vision"], "liveModels": False, "allowPrivateNetwork": True}},
+    }))
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], "OPENCODEX_HOME": str(config),
+           "CODEX_HOME": str(home / "codex"), "TMPDIR": str(home), "CI": "1"}
+    if sys.platform == "win32":
+        env.update(SystemRoot=os.environ["SystemRoot"], USERPROFILE=str(home), TEMP=str(home),
+                   TMP=str(home), LOCALAPPDATA=str(home / "local"), APPDATA=str(home / "appdata"))
+    return config, env, [shutil.which("bun"), "--no-env-file", "src/cli/index.ts", "chatgpt", "skydive"]
+
+
 class ProtocolTests(unittest.TestCase):
     def test_explicit_windows_capture_is_primary_only(self):
         with patch.object(sys, "platform", "win32"), patch("PIL.ImageGrab.grab") as grab:
@@ -429,21 +448,7 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         home = Path(directory.name)
-        config = home / "ocx"
-        config.mkdir()
-        (home / "codex").mkdir()
-        (config / "config.json").write_text(json.dumps({
-            "port": self.proxy.port, "hostname": "127.0.0.1", "codexAutoStart": False,
-            "clientIntegrations": {"codex": False}, "defaultProvider": "other",
-            "providers": {"other": {"adapter": "openai-chat", "baseUrl": f"http://127.0.0.1:{self.proxy.port}/v1",
-                                      "models": ["vision"], "liveModels": False, "allowPrivateNetwork": True}},
-        }))
-        env = {"HOME": str(home), "PATH": os.environ["PATH"], "OPENCODEX_HOME": str(config),
-               "CODEX_HOME": str(home / "codex"), "TMPDIR": str(home), "CI": "1"}
-        if sys.platform == "win32":
-            env.update(SystemRoot=os.environ["SystemRoot"], USERPROFILE=str(home), TEMP=str(home),
-                       TMP=str(home), LOCALAPPDATA=str(home / "local"), APPDATA=str(home / "appdata"))
-        command = [shutil.which("bun"), "--no-env-file", "src/cli/index.ts", "chatgpt", "skydive"]
+        config, env, command = cli_home(home, self.proxy.port)
 
         async def run(*args, expected=0):
             task = await asyncio.to_thread(subprocess.run, [*command, *args], cwd=root, env=env,

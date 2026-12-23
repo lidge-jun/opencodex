@@ -179,3 +179,33 @@ source, with no control mode. It accepts a file on all three platforms. Explicit
 captures the primary display once on Windows (Pillow `ImageGrab`) or macOS.
 Its explicit model override lasts one request.
 The CLI tests and `native/skydive/test_engine.py` exercise both routing modes.
+
+### One-shot answers for agents
+
+> Decision record: [ADR-9971](../decisions/ADR-9971-skydive-agent-tool.md)
+
+`requestAnswer` in `src/chatgpt/skydive-ask.ts` is the only one-shot path. `ask` and
+`src/chatgpt/skydive-mcp.ts` share it. The worker writes `sending` immediately before the
+Responses request. A failure before that line is `not_sent`. Every later failure is
+`unconfirmed`, including a refusal, a timeout, a cancelled call and a stopped worker. Neither
+caller resends. A one-shot answer keeps its text up to 8192 characters and marks a longer one
+as shortened. The 240 character label limit applies only to WebRTC peers. The provider has
+45 seconds for an agent, 120 for `ask` and 35 for a WebRTC request.
+
+`ocx chatgpt skydive mcp` is a foreground stdio host with the single tool `skydive_ask`. The operator
+registers it and names each allowed folder with `--root`. It opens no listener and ends with
+its client. The host runs outside the agent's command sandbox and holds these limits:
+
+- The registration fixes a trusted working folder. Bun reads its settings and environment files
+  from that folder before any OpenCodex code runs, so the host cannot check this itself.
+- The agent supplies an absolute image path and a question. The model is always the saved
+  Skydive selection. There is no screen capture, pointer, model or worker argument.
+- A path must be inside a root by name before the host touches it. Symbolic links, junctions
+  and files with several hard links are refused. After opening, the file must still be the one
+  named inside a root. The worker receives the bytes, never the path.
+- The worker decodes raster formats only and sends re-encoded pixels without file metadata, so a
+  file that is not an image cannot leave.
+- The tool is annotated as not read-only and open-world. The client's approval policy decides
+  each call. A client that runs without approvals leaves the roots as the only limit.
+- One request runs at a time. The result carries the file's modification time, and the server
+  instructions forbid acting on an answer without a new capture.

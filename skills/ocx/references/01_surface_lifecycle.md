@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 18.
+Declared capabilities: 19.
 
 ### `ocx codex-provider`
 
@@ -162,11 +162,11 @@ Drives no management route.
 
 ### `ocx chatgpt skydive ask`
 
-Usage: `ocx chatgpt skydive ask (--image <file> | --screen) [--model <id>] [--worker-dir <absolute-path>] <prompt>`
+Usage: `ocx chatgpt skydive ask (--image <file> | --screen) [--model <id>] [--worker-dir <absolute-path>] [--json] <prompt>`
 
 Send one image and prompt through OpenCodex without a WebRTC client.
 
-State-changing: yes. JSON mode: `none`.
+State-changing: yes. JSON mode: `envelope`.
 
 Drives no management route.
 
@@ -176,8 +176,26 @@ Drives no management route.
 | `--screen` | boolean | Send one primary screen capture on macOS or Windows. |
 | `--model` | string | Override the saved choice for this request only. |
 | `--worker-dir` | string | Absolute path to a trusted native/skydive worker. |
+| `--json` | boolean | Emit status, model and the answer or failure reason as JSON. |
 
-- The selected provider receives the image and prompt and may charge for them.
+- The selected provider receives the image and prompt and may charge for them. After an unconfirmed result, never resend automatically.
+
+### `ocx chatgpt skydive mcp`
+
+Usage: `ocx chatgpt skydive mcp --root <absolute-path> [--root <absolute-path>...] [--worker-dir <absolute-path>]`
+
+Serve one stdio MCP tool that asks the saved Skydive model about an image file in an allowed folder.
+
+State-changing: yes. JSON mode: `none`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--root` | string | Existing folder whose images the agent may send. Repeatable. |
+| `--worker-dir` | string | Absolute path to a trusted native/skydive worker. |
+
+- Registered explicitly by the operator in a coding agent. The agent cannot choose the model, capture the screen or send input.
 
 ### `ocx stop`
 

@@ -297,6 +297,7 @@
   "main-account-external-usage.test.ts": "codex-integration", "jev-decision-model-config.test.ts": "routing",
   "cli-combo-partial-update.test.ts": "cli", "desktop-app-server-shim.test.ts": "clients",
   "desktop-app-server-shim-launcher.test.ts": "clients", "desktop-chatgpt-config.test.ts": "clients",
+  "desktop-skydive-mcp.test.ts": "clients",
   "desktop-skydive.test.ts": "clients",
   "desktop-bundle-trust-async.test.ts": "clients",
   "owner-registry-acl.test.ts": "config", "minimax-combo-image-input.test.ts": "providers",

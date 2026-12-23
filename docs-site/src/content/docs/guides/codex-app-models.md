@@ -547,6 +547,54 @@ with `--screen` sends one screenshot of your entire primary display to the selec
 provider. Close sensitive windows first. macOS requires Screen Recording permission.
 You can use `ask` without configuring an external engine.
 
+`ask` prints the full answer, up to 8192 characters. Add `--json` before the question for a
+script. The result has a `status` of `answered`, `not_sent` or `unconfirmed`. After
+`unconfirmed`, the provider may already have the image. Check before you send it again.
+
+### Let a Codex agent ask about an image
+
+Register one tool named `skydive_ask` with Codex. Finish the steps above first, including
+`set`. Give the absolute path of a folder that holds only images the agent may send.
+
+```sh
+codex mcp add skydive -- bun /absolute/path/to/checkout/src/cli/index.ts chatgpt skydive mcp --root /absolute/path/to/screenshots
+```
+
+Then add these lines to the new `[mcp_servers.skydive]` table in Codex's `config.toml`. On
+Windows, write the path in single quotes.
+
+```toml
+cwd = "/absolute/path/to/checkout"
+required = true
+```
+
+- **Always set `cwd` to a folder that you trust.** Otherwise the tool starts in the project
+  that Codex has open, and Bun applies the `bunfig.toml` and `.env` files it finds there.
+- Without `required`, Codex may send its first request before the tool is ready. With it,
+  Codex starts no session while the tool cannot start, for example after you delete the
+  `--root` folder. Run `codex mcp remove skydive` to recover.
+- An installed `ocx` can replace `bun` and the source path. Add `--worker-dir` with the
+  absolute path of the `native/skydive` folder that you prepared above. Keep `cwd`.
+- With a custom `OPENCODEX_HOME`, put `--env OPENCODEX_HOME=/absolute/path` before `--`.
+  Codex does not pass that variable on by itself.
+- Repeat `--root` to allow more folders.
+
+Codex starts and stops this process with the session. It opens no port and also works when
+the sandbox denies network access to shell commands. The agent passes an absolute image path
+and a question. It cannot choose the model, capture the screen, move the pointer or read
+files outside those folders. Links are refused. The provider receives newly encoded pixels
+without the file's metadata.
+
+Codex normally asks before each call, because the image leaves your machine. `codex exec`
+cannot ask, so it cancels the call. To allow every call, add
+`default_tools_approval_mode = "approve"` to the same table. **A session with full access and
+approvals turned off never asks**, even if that mode is `prompt`. Without a prompt, the agent
+can send any image from those folders, and the provider may charge for each one.
+
+An answer describes one saved image. It is not a click target. If the agent also controls
+an app, let it capture the window again before it acts. If the agent's own model accepts
+images, Codex can open the file without this tool.
+
 ### Switch models on a connected peer
 
 For this optional listener, provide a trusted localhost certificate, its private key

@@ -25,7 +25,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 
 | Chapter | Declared capabilities |
 |---|---|
-| [lifecycle](01_surface_lifecycle.md) | 18 |
+| [lifecycle](01_surface_lifecycle.md) | 19 |
 | [providers-models](01_surface_providers-models.md) | 59 |
 | [accounts](01_surface_accounts.md) | 45 |
 | [agents-routing](01_surface_agents-routing.md) | 73 |
@@ -991,6 +991,10 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_lifecycle.md#ocx-chatgpt-skydive-ask)
 
+### `ocx chatgpt skydive mcp`
+
+[State-changing task](01_surface_lifecycle.md#ocx-chatgpt-skydive-mcp)
+
 ### `ocx grok status`
 
 [Read-oriented task](01_surface_integrations.md#ocx-grok-status)
@@ -1733,6 +1737,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 421
-- of those, state-changing: 262
+- declared capabilities: 422
+- of those, state-changing: 263
 - head-resolved invocations: 2

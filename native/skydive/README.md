@@ -6,7 +6,8 @@ the WebRTC worker itself. The engine runs independently of the app-server shim.
 
 | Entry point | Input | Output |
 | --- | --- | --- |
-| `ocx chatgpt skydive ask` | One image file or a primary-display screenshot (Windows and macOS) and a prompt | Short terminal answer |
+| `ocx chatgpt skydive ask` | One image file or a primary-display screenshot (Windows and macOS) and a prompt | Full terminal answer, or JSON with `--json` |
+| `ocx chatgpt skydive mcp` | One image file from an allowed folder and a question, sent by a coding agent | Full answer as an MCP tool result |
 | `desktop.py` | Same input as `ask` | Terminal answer or one confirmed pointer action (macOS only) |
 | `ocx chatgpt skydive` | A compatible WebRTC peer with typed input and screen video | A label or one pointer command per request |
 
@@ -87,9 +88,46 @@ The CLI checks the proxy identity before sending. The selected provider sees the
 image and prompt and may charge for them. No TLS listener or pointer action is needed
 for `ask`.
 
+`ask --json` prints one object. `answered` carries `model` and `answer`, up to 8192 characters.
+`not_sent` means that no image left the machine. `unconfirmed` means that the provider may have
+received the image and may bill it. No command resends a request. `ask` waits up to 120 seconds
+for the provider.
+
+## Let a coding agent ask about an image
+
+`ocx chatgpt skydive mcp` is a stdio MCP host with one tool, `skydive_ask`. Set up the worker and
+save a model first. Then register the host in the agent, for example Codex.
+
+```sh
+codex mcp add skydive -- bun /absolute/path/to/checkout/src/cli/index.ts chatgpt skydive mcp --root /absolute/path/to/screenshots
+```
+
+Then add these lines to the new `[mcp_servers.skydive]` table in Codex's `config.toml`.
+
+```toml
+cwd = "/absolute/path/to/checkout"
+required = true
+```
+
+Always set `cwd` to a trusted folder. Otherwise the host starts in the project that Codex has open,
+and Bun applies the `bunfig.toml` and `.env` files it finds there. Without `required`, Codex may send
+its first request before the tool is ready. With it, Codex starts no session while the host
+cannot start. `codex mcp remove skydive` undoes the registration. With a custom OpenCodex home,
+pass `--env OPENCODEX_HOME=/absolute/path` before `--`.
+
+The host runs outside the agent's command sandbox, so it accepts only ordinary files under a
+`--root` folder. It refuses links, reads at most 20 MB, and the worker decodes only PNG, JPEG,
+WebP, GIF and BMP. The agent cannot select a model, a worker or the screen. One request
+runs at a time and waits up to 45 seconds. `image_modified_at` shows the age of the file.
+
+Treat an answer as a description of that file. Capture the window again before acting on it.
+Codex normally asks before each call. It does not ask if the operator sets
+`default_tools_approval_mode = "approve"`, or in a session with full access and approvals
+turned off. The `--root` folders are then the only limit on what the agent can send.
+
 The npm package includes the scripts and requirements. Use a trusted writable copy
 of those files and its own virtual environment for a read-only or compiled install.
-Pass its absolute directory via `--worker-dir` to either `ask` or the listener.
+Pass its absolute directory via `--worker-dir` to `ask`, `mcp` or the listener.
 
 ## OpenCodex WebRTC listener
 
@@ -155,6 +193,9 @@ cancel outstanding work. The listener admits one peer, at most 128 new text even
 25 seconds to open a channel and 15 minutes per session.
 
 ## Verification
+
+`test_desktop.py` runs the one-shot worker, `ask --json` and the MCP host against a mock Responses
+server. It checks full answers, each failure stage, the saved model and shutdown.
 
 `test_engine.py` uses two real local aiortc peers, generated H.264 frames and a mock
 Responses server. On Windows, macOS or Linux with Bun on PATH, the CLI test also starts the source
