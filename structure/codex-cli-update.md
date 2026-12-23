@@ -180,7 +180,7 @@ emptiness. Normal `CreateProcess` descendants are covered; WMI-created processes
 handles owned. Such owners and lease/staging remain retained with `child_cleanup_failed`; the job
 projects the child as terminal and the lease as retained, without claiming successful cleanup.
 Unknown results retain the owner and all lease/staging obligations. Setup failures with no process
-use `cleanupUnstartedWindowsChild` to settle any connect operation and release only owned handles.
+use `cleanupUnstartedWindowsChild` to release only owned handles.
 
 The Windows transaction adopts lifetime and lease/staging retention before every child start,
 including pack. Its strong owner registry keeps unknown children and their toolchain pins alive.
