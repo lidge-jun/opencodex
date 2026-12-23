@@ -20,7 +20,7 @@
  * Two steps can be left out without a failure here, because the rows they are for are moved from the old file
  * later: the second copy of the current file in `restoreUsageLedger`, and the `unchanged` check in `retirePlainFile`.
  */
-import { afterAll, beforeAll, mock, spyOn } from "bun:test";
+import { afterAll, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import * as nodeFs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -35,10 +35,12 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-export const FAULTS = ["kill", "fail", "late", "short", "short and error", "nothing stored", "full", "almost full"] as const;
+const FAULTS = ["kill", "fail", "late", "short", "short and error", "nothing stored", "full", "almost full"] as const;
 /** "cut" is the part of the write that is stored. After it, "nothing" further writes store nothing at all. */
-export type Fault = { at: number; mode: typeof FAULTS[number]; cut?: number; nothing?: number };
+type Fault = { at: number; mode: typeof FAULTS[number]; cut?: number; nothing?: number };
 const ON_WRITES: ReadonlySet<Fault["mode"]> = new Set(["short", "short and error", "nothing stored", "full", "almost full"]);
+/** The longest run here needs a few thousand. More means that a loop does not end. */
+const MOST_OPERATIONS = 100_000;
 type Reason = "unfinished" | "plain" | "dropped" | "after the last look" | "cut-off write";
 
 class Stopped extends Error {}
@@ -73,7 +75,7 @@ const bytesOf = (args: unknown[]): Buffer => {
 };
 
 /** Another program. A short one opens the file for every row, as OpenCodex does. */
-export class Writer {
+class Writer {
   fd: number | null = null;
   row = "";
   written = 0;
@@ -193,6 +195,7 @@ export class Model {
     if (this.dead) throw new Stopped();
     this.operation += 1;
     this.clock += ms;
+    if (this.operation - this.runStart > MOST_OPERATIONS) throw new Error("this run does not end");
     this.act();
   }
 
@@ -202,6 +205,7 @@ export class Model {
     if (this.dead) throw new Stopped();
     this.operation += 1;
     this.clock += 1;
+    if (this.operation - this.runStart > MOST_OPERATIONS) throw new Error("this run does not end");
     this.act();
     const at = this.operation;
     let late = false;
@@ -252,6 +256,10 @@ export class Model {
     }
     return result;
   }
+  /** Whether another program or the code under test has this file open. */
+  isOpen(key: string): boolean {
+    return [...this.handles.values()].includes(key) || this.writers.some(({ fd }) => fd !== null && keyOf(real.fstatSync(fd, { bigint: true })) === key);
+  }
   private lastName(path: string, from: string): { key: string; path: string } | null {
     const stat = real.statSync(path, { bigint: true, throwIfNoEntry: false });
     if (!stat || stat.nlink !== 1n || (path !== from && real.statSync(from, { bigint: true }).ino === stat.ino)) return null;
@@ -287,6 +295,8 @@ export class Model {
     this.nothing = 0;
     this.note("== " + kind);
     active = this;
+    const { platform } = process;
+    if (windows) Object.defineProperty(process, "platform", { value: "win32" });
     let outcome: string;
     try {
       const common = { ledgerPath: this.ledger, onStep: (step: string) => { if (this.dead) return; this.note("-- " + step); if (step === "part-published") this.readParts(); } };
@@ -295,10 +305,12 @@ export class Model {
       outcome = result.kind;
       if (result.kind === "restored" || result.kind === "plain") this.partRows.clear();
     } catch (error) {
+      if (this.operation - this.runStart > MOST_OPERATIONS) this.problems.push(kind + " does not end");
       outcome = error instanceof Stopped ? "stopped" : String(error);
       this.failedRuns.add(this.run);
     } finally {
       active = null;
+      Object.defineProperty(process, "platform", { value: platform });
       this.fault = null;
       this.room = null;
       for (const fd of this.handles.keys()) try { real.closeSync(fd); } catch { /* closed */ }
@@ -374,15 +386,25 @@ const OPERATIONS = [
   "linkSync", "unlinkSync", "renameSync", "mkdirSync", "rmdirSync", "statfsSync", "ftruncateSync",
 ] as const;
 
-/** Call this once in a test file. `onWindows` is the platform check, see `testEveryOperation` in usage-ledger-faults.ts. */
-export function useLedgerModel(onWindows: boolean): void {
+/**
+ * What `renameDurably` does on Windows, decided at once: it does not replace a file that anybody has open, and
+ * without "replace" none at all. The real one tries five times, with a wait that the clock here does not shorten.
+ */
+function moveAsWindows(from: unknown, to: unknown, options: unknown = {}): void {
+  const target = real.statSync(to as string, { bigint: true, throwIfNoEntry: false });
+  const replace = (options as { replace?: boolean }).replace === true;
+  if (target && (!replace || active!.isOpen(keyOf(target)))) throw Object.assign(new Error("could not move " + String(from)), { code: "EBUSY" });
+  real.renameSync(from as string, to as string);
+}
+
+function useLedgerModel(onWindows: boolean): void {
   windows = onWindows;
   beforeAll(async () => {
     const wrap = (name: string, work: (...args: unknown[]) => unknown) => (...args: unknown[]): unknown => active ? active.perform(name, args, work) : work(...args);
     const wrapped = { ...real, ...Object.fromEntries(OPERATIONS.map(name => [name, wrap(name === "renameSync" ? "rename" : name, real[name] as (...args: unknown[]) => unknown)])) };
     mock.module("node:fs", () => ({ ...wrapped, default: wrapped }));
     const flush = wrap("flush", () => {});
-    const move = windows ? durable.renameDurably as (...args: unknown[]) => unknown : (from: unknown, to: unknown) => real.renameSync(from as string, to as string);
+    const move = windows ? moveAsWindows : (from: unknown, to: unknown) => real.renameSync(from as string, to as string);
     mock.module("../../src/lib/durable-sync", () => ({ ...durable, flushFileToDisk: flush, flushPathToDisk: flush, flushDirectoryToDisk: flush, renameDurably: wrap("rename", move) }));
     spyOn(console, "warn").mockImplementation(() => {});
     // Not with spyOn, which keeps a list of every call. There are many millions of them.
@@ -403,7 +425,7 @@ export function useLedgerModel(onWindows: boolean): void {
 }
 
 /** Small and repeatable. A case is only its seed. */
-export function randomFrom(seed: number): <T>(choices: readonly T[]) => T {
+function randomFrom(seed: number): <T>(choices: readonly T[]) => T {
   let state = seed >>> 0;
   return choices => {
     state = (state + 0x6d2b79f5) >>> 0;
@@ -415,8 +437,11 @@ export function randomFrom(seed: number): <T>(choices: readonly T[]) => T {
 
 const upTo = (count: number): number[] => Array.from({ length: count }, (_, index) => index);
 
+/** With OCX_LEDGER_PROGRESS every case is named before it starts, so that one that hangs is known. */
+const starting = (name: string): void => { if (process.env.OCX_LEDGER_PROGRESS) console.log("start " + name); };
+
 /** A larger case: several programs, several runs, most of them with a fault. */
-export async function randomCase(seed: number): Promise<Model> {
+async function randomCase(seed: number): Promise<Model> {
   const pick = randomFrom(seed);
   const model = new Model();
   const pace = pick([4, 10, 25, 60]);
@@ -436,7 +461,7 @@ export async function randomCase(seed: number): Promise<Model> {
       for (let i = pick(upTo(5)); i > 0; i -= 1) act();
       if (pick([true, true, false])) model.wait(2 * HOUR);
       model.others = () => { if (pick(upTo(pace)) === 0) act(); };
-      await model.execute(pick(["compress", "compress", "restore", "restore", "limit"] as const), pick([true, true, false]) ? { at: pick(upTo(pick([10, 40, 150]))), mode: pick(FAULTS), cut: pick([0.01, 0.1, 0.5, 0.9, 0.99, 1]), nothing: pick([0, 0, 1, 2]) } : null);
+      await model.execute(pick(["compress", "compress", "restore", "restore", "limit"] as const), pick([true, true, false]) ? { at: pick(upTo(pick([10, 40, 150]))), mode: pick(FAULTS), cut: pick([0.01, 0.1, 0.5, 0.9, 0.99, 1]), nothing: pick([0, 0, 1, 2, Infinity]) } : null);
       model.others = () => {};
       if (pick([true, false])) model.fill(pick([1, 8]));
     }
@@ -464,8 +489,8 @@ const SITUATIONS = {
   "restoring a renamed file": { kind: "restore", async before() {}, async since(model: Model) { model.fill(8); await model.execute("compress"); } },
   "applying the size limit": { kind: "limit", before: (model: Model) => compressed(model, 40), async since(model: Model) { model.fill(6); } },
 } as const;
-export type Situation = keyof typeof SITUATIONS;
-export const situations = Object.keys(SITUATIONS) as Situation[];
+type Situation = keyof typeof SITUATIONS;
+const situations = Object.keys(SITUATIONS) as Situation[];
 const CUTS = { "one byte": 1, "half": 40, "all but the bracket": -2, "all but the line feed": -1 };
 const PAUSES = [0, 61_000, 25 * HOUR];
 
@@ -513,7 +538,7 @@ async function orderedCase({ situation, opened, begins, ends, cut, pause, fault 
  * Every order of one row in two pieces and one run: where it begins and ends, or where it ends and what fails.
  * Of these, "stride" tries every so many, and 1 tries them all.
  */
-export async function everyOrder(situation: Situation, stride: number, offset = 0): Promise<{ cases: number; failed: string[]; excused: Record<string, number>; trace: string[] }> {
+async function everyOrder(situation: Situation, stride: number, offset = 0): Promise<{ cases: number; failed: string[]; excused: Record<string, number>; trace: string[] }> {
   const failed: string[] = [];
   const excused: Record<string, number> = {};
   let trace: string[] = [];
@@ -522,6 +547,7 @@ export async function everyOrder(situation: Situation, stride: number, offset = 
   const attempt = async (order: Order): Promise<void> => {
     if (index++ % stride !== 0) return;
     cases += 1;
+    starting("order " + JSON.stringify(order));
     const { model } = await orderedCase(order);
     for (const [reason, count] of Object.entries(model.excused)) excused[reason] = (excused[reason] ?? 0) + count;
     if (model.problems.length === 0) return;
@@ -541,10 +567,11 @@ export async function everyOrder(situation: Situation, stride: number, offset = 
 }
 
 /** A restore is ended at every operation, and in the next pass one operation near its start fails: it must not go on as if that file were missing. */
-export async function failureAfterStop(situation: Situation): Promise<{ cases: number; failed: string[] }> {
+async function failureAfterStop(situation: Situation): Promise<{ cases: number; failed: string[] }> {
   const failed: string[] = [];
   let cases = 0;
   for (let stopAt = 0, reached = true; reached; stopAt += 1) for (let at = 0; at < 10; at += 1) {
+    starting(situation + ", stopped at " + stopAt + ", then failed at " + at);
     const model = new Model();
     try {
       const { kind, before, since } = SITUATIONS[situation];
@@ -561,4 +588,73 @@ export async function failureAfterStop(situation: Situation): Promise<{ cases: n
     } finally { model.remove(); }
   }
   return { cases, failed };
+}
+
+/** The disk takes nothing any more, from any operation on, and never says that it is an error. Every run has to end. */
+async function diskThatTakesNothing(situation: Situation): Promise<string[]> {
+  const failed: string[] = [];
+  for (let at = 0, reached = true; reached; at += 1) {
+    starting(situation + ", nothing stored from " + at);
+    const model = new Model();
+    try {
+      const { kind, before, since } = SITUATIONS[situation];
+      await before(model);
+      await since(model);
+      model.wait(2 * HOUR);
+      const first = model.operation;
+      await model.execute(kind, { at, mode: "nothing stored", nothing: Infinity });
+      reached = at < model.operation - first;
+      await model.judge();
+      if (model.problems.length > 0) failed.push(situation + ", from " + at + ": " + model.problems.join("; "));
+    } finally { model.remove(); }
+  }
+  return failed;
+}
+
+/**
+ * All tests of the model, with a small share of the cases. `windows` is the platform check or true, and a file for
+ * the Windows part of CI has to say so itself. The environment asks for more or for other cases:
+ * OCX_LEDGER_MODEL_SEED and OCX_LEDGER_MODEL_CASES, and OCX_LEDGER_MODEL_STRIDE and OCX_LEDGER_MODEL_OFFSET, where
+ * a stride of 1 means every order. That takes hours, so only then there is no real time limit.
+ */
+export function testLedgerModel({ windows: rules, cases, stride }: { windows: boolean; cases: number; stride: number }): void {
+  const number = (name: string, normal: number): number => Number(process.env["OCX_LEDGER_MODEL_" + name] ?? normal);
+  const limit = Object.keys(process.env).some(name => name.startsWith("OCX_LEDGER_MODEL_")) ? DAY : 180_000;
+  useLedgerModel(rules);
+
+  test("random cases keep every row exactly once", async () => {
+    const first = number("SEED", 1);
+    const count = number("CASES", cases);
+    const failed: string[] = [];
+    const excused: Record<string, number> = {};
+    let rows = 0;
+    for (let seed = first; seed < first + count; seed += 1) {
+      starting("seed " + seed);
+      const model = await randomCase(seed);
+      rows += model.rows.length;
+      for (const [reason, times] of Object.entries(model.excused)) excused[reason] = (excused[reason] ?? 0) + times;
+      if (model.problems.length === 0) continue;
+      if (failed.length === 0) console.log(model.trace.join("\n"));
+      failed.push("seed " + seed + ": " + model.problems.join("; "));
+    }
+    console.log(count + " cases from seed " + first + ", " + rows + " rows, " + failed.length + " failed, not expected: " + JSON.stringify(excused));
+    expect(failed.slice(0, 10)).toEqual([]);
+  }, limit);
+
+  test.each(situations)("a row in two pieces keeps its place in every order: %s", async situation => {
+    const { cases: orders, failed, excused, trace } = await everyOrder(situation, number("STRIDE", stride), number("OFFSET", 0));
+    if (trace.length > 0) console.log(trace.join("\n"));
+    console.log(situation + ": " + orders + " orders, " + failed.length + " failed, not expected: " + JSON.stringify(excused));
+    expect(failed.slice(0, 10)).toEqual([]);
+  }, limit);
+
+  test("what cannot be read once does not count as missing", async () => {
+    const { cases: stops, failed } = await failureAfterStop("restoring a renamed file");
+    expect(stops).toBeGreaterThan(300);
+    expect(failed.slice(0, 10)).toEqual([]);
+  }, limit);
+
+  test.each(situations)("a disk that takes nothing does not hold it up forever: %s", async situation => {
+    expect((await diskThatTakesNothing(situation)).slice(0, 10)).toEqual([]);
+  }, limit);
 }
