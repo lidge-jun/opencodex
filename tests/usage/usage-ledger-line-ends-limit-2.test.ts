@@ -1,4 +1,4 @@
 /** What ledger files can end with, while compressing with a size limit. See the helper. */
 import { testLineEnds } from "../helpers/usage-ledger-line-ends";
 
-testLineEnds(process.platform === "win32", "compressing with a size limit", 2, 4);
+testLineEnds("compressing with a size limit", { part: 2, parts: 4 });

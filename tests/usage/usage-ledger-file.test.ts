@@ -104,8 +104,15 @@ test("a read past the end is reported, and a missing ledger is not an empty one"
   ledger.close();
 });
 
+/**
+ * Left out on purpose: the size limit writes nothing and only removes whole parts, so what these files check does
+ * not depend on the system, and they take minutes there. The complete Windows run still has them, and
+ * usage-ledger-faults-delete and usage-ledger-switch check on Windows how files are removed.
+ */
+const NOT_ON_WINDOWS = [1, 2, 3, 4].map(part => "usage-ledger-line-ends-limit-" + part + ".test.ts");
+
 test("the tests that rename, delete or restore ledger files belong to the Windows release set of CI", () => {
   const names = readdirSync(repoPath("tests/usage")).filter(name => /^usage-ledger-(faults|line-ends|compaction|layout|switch)/.test(name));
-  expect(names.length).toBeGreaterThan(14);
-  expect(names.filter(name => !isWindowsSensitive("tests/usage/" + name, readFileSync(repoPath("tests/usage/" + name), "utf8")))).toEqual([]);
+  expect(names.length).toBeGreaterThan(NOT_ON_WINDOWS.length + 13);
+  expect(names.filter(name => !isWindowsSensitive("tests/usage/" + name, readFileSync(repoPath("tests/usage/" + name), "utf8"))).sort()).toEqual(NOT_ON_WINDOWS);
 });
