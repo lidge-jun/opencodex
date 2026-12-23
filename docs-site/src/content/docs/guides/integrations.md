@@ -78,8 +78,9 @@ If the **omo** tab says the CLI is missing after installation, run `omo --help` 
 same user who runs opencodex, then refresh the tab. The launcher can answer `omo --version`
 before the engine creates its agent directory. OpenCodex checks that directory, which defaults
 to `~/.omo/agent`. If you set `OMO_CODING_AGENT_DIR`, `SENPI_CODING_AGENT_DIR`, or
-`PI_CODING_AGENT_DIR` (in that order of precedence), make sure both processes see the same
-override. Check the resolved path with `ocx integration client status --client omo --json`.
+`PI_CODING_AGENT_DIR` (in that order of precedence), use the same absolute path in both processes.
+Avoid `~` because the clients can resolve it differently. Restart the proxy after changing its environment.
+Check the resolved path with `ocx integration client status --client omo --json`.
 A result of `installed: true` with `state: "absent"` means the engine directory was found
 and the managed provider block is absent. Enable the route if you want to add it.
 
