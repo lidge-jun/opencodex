@@ -18,10 +18,10 @@
  * exists to prevent that, and the honest claim is that the race is closed for every cooperating
  * writer and detected up to the last possible moment for anything else.
  */
-import { writeSync } from "node:fs";
 import { atomicWriteFileStreamed } from "../config/atomic-write";
 import { currentUsageLogRevision, openUsageLedger, type UsageLedgerFile, type UsageLogRevision } from "./ledger-file";
 import { readLedgerLayout, readRestoreMark } from "./ledger-layout";
+import { writeFully } from "./ledger-part";
 import {
   usageLogIdentityKey,
   usageLogPath,
@@ -74,8 +74,7 @@ function copyRange(source: UsageLedgerFile, targetFd: number, from: number, to: 
   for (let position = from; position < to;) {
     const read = source.read(buffer, 0, Math.min(buffer.byteLength, to - position), position);
     if (read <= 0) throw new Error("usage ledger shrank while its retained span was copied");
-    let written = 0;
-    while (written < read) written += writeSync(targetFd, buffer, written, read - written);
+    writeFully(targetFd, buffer.subarray(0, read));
     position += read;
   }
 }

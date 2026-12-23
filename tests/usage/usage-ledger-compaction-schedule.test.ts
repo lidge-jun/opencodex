@@ -140,6 +140,27 @@ describe("when it runs", () => {
     expect(olderInstallOnHome([older], Date.now())).toBeNull();
   });
 
+  test("another program that keeps the ledger open is asked ten more times, and as often again a day later", async () => {
+    writeFileSync(usageLogPath(), rows(0, 100));
+    const delays: number[] = [];
+    const later = globalThis.setTimeout;
+    const { promise: enough, resolve } = Promise.withResolvers<void>();
+    // Every wait is over at once. Its length is what this is about.
+    const timers = spyOn(globalThis, "setTimeout").mockImplementation(((work: () => void, delay?: number) => {
+      delays.push(delay ?? 0);
+      if (delays.length > 30) resolve();
+      return later(work, delays.length > 30 ? 60_000 : 0);
+    }) as typeof setTimeout);
+    const warnings = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      start({ run: async () => ({ type: "done", outcome: { kind: "in-use" } }) });
+      await enough;
+    } finally { timers.mockRestore(); warnings.mockRestore(); }
+    const day = delays.indexOf(86_400_000);
+    expect(delays.slice(day - 10, day + 12)).toEqual([...Array(10).fill(60_000), 86_400_000, ...Array(10).fill(60_000), 86_400_000]);
+    expect(readCompactionFailure(usageLogPath())!.reason).toContain("keeps usage.jsonl open");
+  });
+
   test("a list of installs that cannot be trusted stops it as well", async () => {
     writeFileSync(usageLogPath(), rows(0, 100));
     const path = join(home, "serving-runtimes.json");

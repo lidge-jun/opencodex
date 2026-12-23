@@ -172,7 +172,11 @@ export function startUsageLedgerCompaction(options: UsageLedgerCompactionOptions
     if (before && after && usageLogIdentityKey(before) !== usageLogIdentityKey(after)) options.onLedgerReplaced();
     if (reply.type === "failed") throw new Error(reply.reason);
     if (reply.outcome.kind === "in-use") {
-      if (++inUse > MAX_IN_USE_RETRIES) throw new Error("another program keeps usage.jsonl open");
+      if (++inUse > MAX_IN_USE_RETRIES) {
+        // The next try, a day later, gets as many.
+        inUse = 0;
+        throw new Error("another program keeps usage.jsonl open");
+      }
       return schedule(IN_USE_RETRY_MS);
     }
     inUse = 0;
