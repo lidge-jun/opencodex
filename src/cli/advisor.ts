@@ -21,7 +21,7 @@ const USAGE = `Usage:
   ocx advisor on [--ack-context-sharing] [--json]
   ocx advisor off [--json]
   ocx advisor consent [--revoke] [--json]
-  ocx advisor set [--model <model>] [--fallback-model <model>] [--effort <effort>] [--policy <manual|preflight|adaptive>] [--context-mode <context|full|question-only>] [--max-consultations <1-3>] [--timeout-ms <ms>] [--auto-mount-mcp <on|off>] [--mcp-clients <list|auto|none>] [--json]`;
+  ocx advisor set [--model <model>] [--fallback-model <model>] [--effort <effort>] [--policy <manual|preflight|adaptive|goal>] [--context-mode <context|full|question-only>] [--max-consultations <1-3>] [--timeout-ms <ms>] [--auto-mount-mcp <on|off>] [--mcp-clients <list|auto|none>] [--json]`;
 
 const VALUED_FLAGS = new Set([
   "--model",

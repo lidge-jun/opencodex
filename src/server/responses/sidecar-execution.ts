@@ -271,6 +271,7 @@ export async function executeResponsesSidecars(
     ? null
     : await createRegisteredAdvisorPlan({
       config,
+      parsed,
       workerIdentity: `${route.modelId} (provider ${route.providerName})`,
       workerModelId: route.modelId,
       workerProviderName: route.providerName,

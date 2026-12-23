@@ -45,14 +45,16 @@ ocx advisor set --context-mode question-only
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | `false` | マスタースイッチ。無効ならリクエストパスにアドバイザーの動作は一切ありません。 |
 | `model?` | `string` | — | エキスパートモデル。ルーターが受け付ける任意のモデル文字列：ネイティブモデル（`gpt-6-astra`）、明示的な `provider/model`（`anthropic/claude-sonnet-4-6`、`xai/grok-...`）、アカウント修飾ネイティブモデル。クロスプロバイダーを完全にサポートします。 |
-| `effort?` | `string` | `"max"` | アドバイザー呼び出しの推論強度（`low`〜`ultra`）。 |
-| `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | 相談のタイミング。 |
+| `effort?` | `string` | `"max"` （`goal` で未設定の場合は `"low"`） | アドバイザー呼び出しの推論強度（`low`〜`ultra`）。 |
+| `policy?` | `"manual" \| "preflight" \| "adaptive" \| "goal"` | `"manual"` | 相談のタイミング。 |
 | `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | コンテキスト共有。`question-only` はワーカーの明示的な質問を必要とし、自動相談を停止します。 |
 | `maxConsultationsPerTask?` | `integer` | `3` | 適応型タスクの相談上限（1〜3回、手動呼び出しを含む）。 |
 | `timeoutMs?` | `number` | `600000` | ループバック相談のタイムアウト。 |
 | `contextSharingConsent?` | `"v1"` | なし | 設定されたアドバイザーのプロバイダーへタスク文脈を送ることへの操作者の同意。現在有効な値は `"v1"` だけです。欠落、古い値、その他の値ではタスク内容は送られません。`enabled: true` だけでは同意になりません。 |
 
-ダッシュボードの **Advisor** ページまたは `ocx advisor status|on|off|set --model <model> --effort <effort> --policy <manual|preflight|adaptive>` で管理します。
+ダッシュボードの **Advisor** ページまたは `ocx advisor status|on|off|set --model <model> --effort <effort> --policy <manual|preflight|adaptive|goal>` で管理します。
+
+`goal` は CLI で設定し、対応する Codex の自動目標継続ターンで進捗と完了候補を評価します。最終検証と目標状態の更新はメインモデルが行います。 [English reference](/reference/configuration/advisor/#goal-review).
 
 現在の同意がないとき、`ocx advisor on` はプロバイダー間送信を有効にしません。開示を表示して停止します。`ocx advisor on --ack-context-sharing` と `ocx advisor consent` が `v1` を記録します。`ocx advisor consent --revoke` は同意を消します。まだディスパッチされていない相談はブロックされますが、すでにディスパッチされた相談は取り消せず、すでにプロキシを離れた文脈も取り戻せません。`ocx advisor set` は同意を与えません。ダッシュボードの同意チェックは初期状態でオフです。
 

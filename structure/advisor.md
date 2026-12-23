@@ -434,6 +434,8 @@ Activity and worker results distinguish a request consultation `limit` from a du
 
 ## Policies
 
+- `goal`: opt-in routed Codex continuations with canonical `turn_trigger=goal` and a current objective. One bounded, advisory evaluation per continuation plus at most one fresh candidate assessment after evidence changes; the worker owns final verification and native state.
+  Unset effort is `low`; consent remains required, usage is separate from the native goal budget, and question-only, passthrough and unsupported paths retain the native workflow.
 - `manual` (default): only an explicit worker `advisor()` call consults.
 - `preflight`: OpenCodex additionally ATTEMPTS one consultation per task automatically. The
   documented approximation for "before the first substantive mutation": the attempt fires on the

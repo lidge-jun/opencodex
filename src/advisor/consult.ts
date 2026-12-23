@@ -34,6 +34,7 @@ import {
   buildAdvisorUserPrompt,
   type AdvisorContextInput,
 } from "./context";
+import { buildGoalEvaluationPrompt, GOAL_EVALUATION_SYSTEM_INSTRUCTION } from "./goal-evaluation";
 import {
   ADVISOR_ADMISSION_SCOPE_HEADER,
   AdvisorAdmissionScopeEncodedBoundExceeded,
@@ -283,9 +284,10 @@ async function consultAdvisorInHelperScope(
     model: input.advisorModel,
     stream: true,
     reasoning_effort: effort,
+    ...(input.goal ? { max_completion_tokens: 768 } : {}),
     messages: [
-      { role: "system", content: input.contextMode === "question-only" ? ADVISOR_QUESTION_ONLY_INSTRUCTION : ADVISOR_SYSTEM_INSTRUCTION },
-      { role: "user", content: buildAdvisorUserPrompt(input) },
+      { role: "system", content: input.goal ? GOAL_EVALUATION_SYSTEM_INSTRUCTION : input.contextMode === "question-only" ? ADVISOR_QUESTION_ONLY_INSTRUCTION : ADVISOR_SYSTEM_INSTRUCTION },
+      { role: "user", content: input.goal ? buildGoalEvaluationPrompt(input.parsed, input.goal, input.question) : buildAdvisorUserPrompt(input) },
     ],
   };
 

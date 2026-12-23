@@ -21,6 +21,7 @@
  * hostile recommendations; the fixed policy tells the worker how to interpret that data.
  */
 import type { OcxConfig, OcxParsedRequest, OcxTool } from "../types";
+import { createHash } from "node:crypto";
 import type { AdvisorPlan, AdvisorConsultOutcome } from "../server/responses/advisor-slot";
 import { createAdvisorGuard, MAX_ADVISOR_CONSULTATIONS_PER_REQUEST } from "../server/responses/advisor-slot";
 import {
@@ -55,6 +56,7 @@ import { createAdvisorTaskBudget, type AdvisorTaskBudget } from "./budget";
 import { collectAdvisorRepairEvidence, type AdvisorRepairEvidence } from "./evidence";
 import { advisorFailureScope } from "./failure-backoff";
 import type { AdmissionModelScope } from "../server/admission-model-scope";
+import { buildGoalEvaluationPrompt, formatGoalEvaluation, parseGoalEvaluation, readGoalTurn } from "./goal-evaluation";
 
 /**
  * Process-local task ledger. Bounded (entries + per-state TTL) in src/advisor/state.ts; one
@@ -67,6 +69,7 @@ export const ADVISOR_SHARED_LEDGER = sharedPreflightLedger;
 
 export interface AdvisorRuntimeDeps {
   config: Pick<OcxConfig, "advisor" | "port" | "hostname" | "apiKeys" | "unauthenticatedLoopbackListener">;
+  parsed?: OcxParsedRequest;
   /** Routed worker identity for logs and the advisor payload, e.g. "deepseek-chat (provider deepseek)". */
   workerIdentity: string;
   workerModelId: string;
@@ -114,6 +117,11 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
   // still refuse a manual call in-band without sending task context. Disabled, or enabled
   // with no model, stays off the path.
   if (!initial.enabled || initial.model.trim() === "") return null;
+  const goal = initial.policy === "goal" && deps.parsed ? readGoalTurn(deps.parsed) : null;
+  // The goal policy only serves routed, identifiable Codex continuations. An external
+  // Advisor MCP tool has its own consultation contract and cannot serve this policy.
+  if (initial.policy === "goal" && (!goal || initial.contextMode === "question-only"
+    || hasExternalAdvisorMcpTool(deps.parsed!))) return null;
   // Consulting the worker model about its own work gives no independent opinion. Use the
   // secondary model when it differs from the worker; otherwise keep the Advisor off this request.
   const worker = { providerName: deps.workerProviderName, modelId: deps.workerModelId };
@@ -137,6 +145,8 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
   const fingerprints = new Set<string>();
   let preflightUsed = false;
   let consultations = 0;
+  let goalPreflightFailed = false;
+  let goalManualUsed = false;
   // Capture before automatic user-role advisory injection. Continuations belong to this
   // original task; an injected advisory must never mint another spending allowance.
   let identity: { preflight?: string; budget?: string; caller: string } | undefined;
@@ -148,6 +158,9 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
 
   const taskKey = (parsed: OcxParsedRequest): string | undefined =>
     identify(parsed).preflight;
+  const goalKey = goal ? "goal-" + createHash("sha256").update(JSON.stringify([
+    identify(deps.parsed!).caller, goal.threadId, goal.turnId, goal.objective,
+  ])).digest("hex") : undefined;
 
   // Callers without a stable task share protection only within this plan.
   const anonymousOwner = {};
@@ -178,7 +191,9 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     const current = liveSettings();
     const advisorModel = advisorModelFor(current);
     const paused = (advisorModel !== null && failureScope(parsed, current, advisorModel).paused(now()))
-      || taskBudgetSpent(parsed);
+      || taskBudgetSpent(parsed)
+      || (goal !== null && (goalPreflightFailed || goalManualUsed || !current.enabled || advisorModel === null
+        || current.policy !== "goal" || current.contextSharingConsent === null || current.contextMode === "question-only"));
     // Continuations share this message array. A withdrawn tool must not leave its runtime
     // instructions behind; application-owned guidance and paired advice remain intact.
     if (paused) removeAdvisorWorkerNotice(parsed);
@@ -190,7 +205,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
   };
 
   const logConsultation = (
-    trigger: AdvisorTrigger,
+    trigger: AdvisorTrigger | "goal",
     outcome: { ok: boolean; cancelled?: boolean; durationMs: number; error?: string; usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number } },
     advisorModel: string,
   ): void => {
@@ -220,6 +235,11 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
       ? AbortSignal.any([deps.abortSignal, abortSignal])
       : abortSignal ?? deps.abortSignal;
     const current = liveSettings();
+    if ((current.policy === "goal") !== Boolean(goal)
+      || (goal && current.contextMode === "question-only")) {
+      return { ok: false, isError: true, blocked: "settings", content: "" };
+    }
+    const trigger = goal ? "goal" : reason;
     // Re-resolved from live settings: a model change after plan creation can make the
     // effective Advisor the worker itself, which is a settings refusal like an unset model.
     const advisorModel = current.enabled ? advisorModelFor(current) : null;
@@ -318,6 +338,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
           advisorModel,
           reason,
           contextMode: current.contextMode,
+          ...(goal ? { goal } : {}),
           ...(evidence ? { evidence } : {}),
           ...(question !== undefined ? { question } : {}),
         },
@@ -337,12 +358,18 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
       activities.finish(activityId, { status: "cancelled", durationMs: result.durationMs });
       return { ok: false, isError: true, cancelled: true, content: "" };
     }
+    if (goal && result.ok) {
+      const verdict = parseGoalEvaluation(result.advice);
+      result = verdict
+        ? { ...result, advice: formatGoalEvaluation(verdict) }
+        : { ...result, ok: false, advice: "", error: "invalid goal evaluation; use the native goal workflow" };
+    }
     activities.finish(activityId, {
       status: result.ok ? "ok" : result.cancelled ? "cancelled" : "failed",
       durationMs: result.durationMs, effectiveEffort: result.effectiveEffort ?? null,
       ...(result.usage ? { usage: result.usage } : {}),
     });
-    logConsultation(reason, result, advisorModel);
+    logConsultation(trigger, result, advisorModel);
 
     if (result.backoffMs !== undefined && !result.cancelled) {
       scope.pause(now(), result.backoffMs);
@@ -352,7 +379,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     if (result.ok) {
       // A genuine result suppresses further automatic consultation for the task. Manual success
       // settles it too: a task the worker already had advised does not need a preflight attempt.
-      if (reason === "manual") {
+      if (reason === "manual" && !goal) {
         const key = taskKey(parsed);
         // A manual consultation owns no preflight claim; this records the FACT that the task was
         // advised, which is true whichever consultation produced the advice.
@@ -363,7 +390,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
         isError: false,
         content: formatAdvisorAdvice({
           advisorModel: result.advisorModel,
-          reason,
+          reason: trigger,
           advice: result.advice,
           channel: reason === "manual" ? "manual" : "preflight",
         }),
@@ -377,6 +404,39 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     };
   };
 
+  const consultGoal = async (
+    parsed: OcxParsedRequest, reason: "preflight" | "manual", question?: string, signal?: AbortSignal,
+  ): Promise<AdvisorConsultOutcome> => {
+    // Use the same bounded claim ledger as preflight, but scope it to the actual Codex turn.
+    // The two phases are independently bounded; the evidence claim avoids paying twice for
+    // the same snapshot even if the worker asks again or another stream retries the turn.
+    const evidenceKey = goalKey + ":evidence:" + createHash("sha256")
+      .update(buildGoalEvaluationPrompt(parsed, goal!)).digest("hex");
+    const phaseKey = goalKey + ":" + reason;
+    let active = true;
+    const phase = ledger.claim(phaseKey, now(), { isAlive: () => active });
+    const duplicate = { ok: false, isError: true, blocked: "limit" as const,
+      content: "Goal evaluation already attempted for this turn or evidence. Continue using the native goal checks." };
+    if (phase.state !== "claimed") return duplicate;
+    const evidence = ledger.claim(evidenceKey, now(), { isAlive: () => active });
+    if (evidence.state !== "claimed") {
+      ledger.release(phaseKey, phase.token!, now());
+      return duplicate;
+    }
+    let release = false;
+    try {
+      const outcome = await runConsultation(parsed, reason, question, undefined, signal);
+      release = Boolean(outcome.blocked || outcome.cancelled);
+      if (reason === "manual" && !release) goalManualUsed = true;
+      return outcome;
+    } finally {
+      active = false;
+      const settle = release ? "release" : "complete";
+      ledger[settle](phaseKey, phase.token!, now());
+      ledger[settle](evidenceKey, evidence.token!, now());
+    }
+  };
+
   const preflightInject = async (parsed: OcxParsedRequest): Promise<boolean> => {
     const task = identify(parsed);
     const current = liveSettings();
@@ -387,7 +447,8 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
       removeAdvisorWorkerNotice(parsed);
       return false;
     }
-    if (current.contextMode === "question-only" || current.policy === "manual" || preflightUsed) return false;
+    if (current.contextMode === "question-only" || current.policy === "manual" || preflightUsed
+      || (current.policy === "goal") !== Boolean(goal)) return false;
     // A genuine MANUAL consultation already advised this task (verifiable tool-result
     // provenance), or the task has no orientation evidence yet: skip.
     // Adaptive automation needs a stable identity for its durable task budget. Legacy
@@ -395,7 +456,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     if (current.policy === "adaptive" && !task.budget) return false;
     const evidence = current.policy === "adaptive" ? collectAdvisorRepairEvidence(parsed) : undefined;
     const reason = evidence ? "repair_failure" : "preflight";
-    if (!evidence && (historyHasManualAdvisorResult(parsed) || !hasOrientationEvidence(parsed))) return false;
+    if (!goal && !evidence && (historyHasManualAdvisorResult(parsed) || !hasOrientationEvidence(parsed))) return false;
 
     // Atomic claim. A client with a stable conversation identity participates in the
     // process-global ledger, so concurrent requests for one task consult at most once and a
@@ -404,7 +465,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     // suppression it gets — fail-open, so two independent identity-less conversations can never
     // suppress each other through a shared guess.
     const baseKey = taskKey(parsed);
-    const key = evidence && baseKey ? `${baseKey}:repair:${evidence.id}` : baseKey;
+    const key = goal ? undefined : evidence && baseKey ? `${baseKey}:repair:${evidence.id}` : baseKey;
     let claimToken: string | undefined;
     let claimActive = false;
     let claimSettled = false;
@@ -426,8 +487,9 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     try {
       deps.afterPreflightClaim?.();
       try {
-        outcome = await runConsultation(parsed, reason, undefined, evidence);
+        outcome = goal ? await consultGoal(parsed, "preflight") : await runConsultation(parsed, reason, undefined, evidence);
       } catch (error) {
+        if (goal) goalPreflightFailed = true;
         settleClaim("fail");
         console.warn(`[advisor] consultation failed trigger=${reason} worker=${deps.workerModelId} error=plan_threw`);
         parsed.context.messages = [
@@ -456,12 +518,13 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
         // Nothing to inject — the caller is gone or aborting; do not add noise to a live turn.
         return false;
       } else {
+        if (goal) goalPreflightFailed = true;
         settleClaim("fail");
       }
 
       parsed.context.messages = [
         ...parsed.context.messages,
-        ...advisorPreflightMessages(outcome.content),
+        ...advisorPreflightMessages(outcome.content, Boolean(goal && outcome.ok)),
       ];
       return outcome.ok;
     } finally {
@@ -474,7 +537,9 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     coolingDown,
     shouldCountManualConsultation: question =>
       liveSettings().contextMode !== "question-only" || Boolean(question?.trim()),
-    consult: (parsed, reason, question, abortSignal) => runConsultation(parsed, reason, question, undefined, abortSignal),
+    consult: (parsed, reason, question, abortSignal) => goal
+      ? consultGoal(parsed, "manual", question, abortSignal)
+      : runConsultation(parsed, reason, question, undefined, abortSignal),
     // The guard's own failure/limit text goes through the same runtime-owned, marker-neutralized
     // formatter so no guard path can emit text that looks like a genuine advice wrapper.
     formatUnavailable: (kind, error) => formatAdvisorUnavailable(kind, error),
@@ -485,7 +550,11 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
   const advisorTool = (): OcxTool => {
     const mode = liveSettings().contextMode;
     let tool = advisorTools.get(mode);
-    if (!tool) advisorTools.set(mode, tool = buildAdvisorTool(mode));
+    if (!tool) {
+      tool = buildAdvisorTool(mode);
+      if (goal) tool = { ...tool, description: "Ask the configured lightweight model to assess goal progress and completion from new evidence. Use once if new evidence makes completion plausible. The worker must perform final verification and own all goal status changes." };
+      advisorTools.set(mode, tool);
+    }
     return tool;
   };
 
@@ -500,7 +569,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     formatUnavailable: plan.formatUnavailable,
     coolingDown,
     injectWorkerNotice: (parsed: OcxParsedRequest, toolName?: string) =>
-      !coolingDown(parsed) && injectAdvisorWorkerNotice(parsed, toolName),
+      !coolingDown(parsed) && injectAdvisorWorkerNotice(parsed, toolName, Boolean(goal)),
     hasExternalMcpTool: (parsed: OcxParsedRequest) => hasExternalAdvisorMcpTool(parsed),
     preflightInject,
     attachGuard: (parsed, syntheticAvailable) => {

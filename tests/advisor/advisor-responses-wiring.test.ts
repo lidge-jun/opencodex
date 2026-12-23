@@ -180,6 +180,68 @@ function workerRequest(input: unknown, threadId?: string, stream = true, tools?:
 }
 
 describe("advisor responses wiring (end-to-end)", () => {
+  test("goal policy consults a separate routed model only on goal continuations over HTTP and reconstructed WebSocket requests", async () => {
+    releaseSpendHome = acquireOwnedSpendHome();
+    const workerBodies: string[] = [], chatRequests: string[] = [], expertBodies: string[] = [];
+    const plain = plainFrames("Worker continues with native goal state.");
+    const finalUpdate = [
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: "call_update_goal", type: "function",
+        function: { name: "update_goal", arguments: '{"status":"complete"}' } }] }, finish_reason: null }] },
+      { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+    ];
+    const config = advisorConfig(
+      { enabled: true, policy: "goal", model: "expert/gpt-6-astra", contextSharingConsent: "v1" },
+      workerProviderFetch([plain, finalUpdate, plain, plain], workerBodies),
+    );
+    config.providers.expert!.fetch = (async (_url, init) => {
+      expertBodies.push(String(init?.body));
+      return chatCompletion(JSON.stringify({
+        progress: "progress", completion: "candidate", evidence: "AUTH_TESTS_PASS", next: "Verify requirement coverage.",
+      }));
+    }) as typeof fetch;
+    loopbackInterceptor(config, { chatRequests });
+    const send = async (turnId: string, trigger: string, websocket = false) => {
+      const response = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST", headers: { "content-type": "application/json", "thread-id": "goal-routing-fixture" },
+        body: JSON.stringify({
+          model: "worker/deepseek-v4", stream: true,
+          client_metadata: { "x-codex-turn-metadata": JSON.stringify({
+            thread_id: "goal-routing-fixture", turn_id: turnId, turn_trigger: trigger,
+          }) },
+          input: [
+            { type: "function_call_output", id: "fco_goal_fixture", name: "goal_objective", namespace: "agent", output: "Fix all auth tests." },
+            { type: "function_call", call_id: "c1", name: "shell", arguments: "{}" },
+            { type: "function_call_output", call_id: "c1", output: "Test runner exit 0" },
+          ],
+          tools: [{ type: "function", name: "update_goal", parameters: { type: "object" } }],
+        }),
+      }), config, { model: "", provider: "" }, websocket ? { inboundTransport: "websocket" } : {});
+      expect(response.status).toBe(200);
+      const frames = await collectSse(response.body!);
+      expect(JSON.stringify(frames)).not.toContain("AUTH_TESTS_PASS");
+      expect(JSON.stringify(frames)).not.toContain("advisor_result");
+      return frames;
+    };
+    await send("ordinary", "composer");
+    expect(chatRequests).toHaveLength(0);
+    expect(workerBodies[0]).not.toContain("Assess goal progress");
+    expect(JSON.stringify(await send("http-goal", "goal"))).toContain("update_goal");
+    await send("http-goal", "goal");
+    await send("ws-goal", "goal", true);
+    expect(chatRequests).toHaveLength(2);
+    expect(expertBodies).toHaveLength(2);
+    expect(workerBodies).toHaveLength(4);
+    expect(JSON.parse(chatRequests[0]!).model).toBe("expert/gpt-6-astra");
+    expect(JSON.parse(workerBodies[1]!).model).toBe("deepseek-v4");
+    expect(expertBodies[0]).toContain("Fix all auth tests.");
+    expect(expertBodies[0]).not.toContain("update_goal");
+    expect(workerBodies[1]).toContain("AUTH_TESTS_PASS");
+    expect(workerBodies[2]).not.toContain("AUTH_TESTS_PASS");
+    expect(workerBodies[3]).toContain("AUTH_TESTS_PASS");
+    const activities = advisorActivityStore(config).snapshot();
+    expect(activities.map(activity => [activity.trigger, activity.status, activity.usage?.totalTokens]))
+      .toEqual([["preflight", "ok", 28], ["preflight", "ok", 28]]);
+  });
   test.each([true, false])("Claude requests preserve growing history (Advisor enabled=%s)", async enabled => {
     const workerBodies: string[] = [], chatRequests: string[] = [];
     const config = advisorConfig(
