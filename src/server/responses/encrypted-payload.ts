@@ -164,6 +164,13 @@ function isStructurallyValidFernetToken(token: string): boolean {
   return ciphertextLength >= 16 && ciphertextLength % 16 === 0;
 }
 
+/** Exclude opaque values and mixed ciphertext from delegated task samples. */
+export function readableAgentTaskText(payload: string): string {
+  if (looksLikeUnknownOpaqueSlot(payload.trim())) return "";
+  const scan = fernetTokenRuns(payload);
+  return scan.overflow || scan.runs.length ? "" : payload;
+}
+
 export function structurallyValidFernetTokens(payload: string): string[] {
   return fernetTokenRuns(payload).runs.map(run => run.token);
 }

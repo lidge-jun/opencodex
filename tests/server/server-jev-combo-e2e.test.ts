@@ -12,6 +12,7 @@ import type { RequestLogContext } from "../../src/server/request-log";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
+import { FERNET_TASK, ROUTING_ENVELOPE, agentMessage } from "../helpers/agent-task-recovery";
 import { ManagementRequest } from "../helpers/management-auth";
 import { activateJevQuotaEvidence, deactivateJevQuotaEvidence } from "../helpers/jev-quota-activation";
 import { publishDecisionKeyQuota } from "../../src/providers/quota-decision-snapshot";
@@ -159,6 +160,65 @@ function success(model: string): Response {
 }
 
 describe("JEV Combo runtime", () => {
+  test.each(["TypeSafe", "OpenAI Decisions"])("sends the v2-plaintext assignment to %s", async backend => {
+    const jevRequests: Array<Record<string, unknown>> = [];
+    const config = makeConfig({ jevFetch: choiceFetch("sol/gpt-5.6-sol:high", jevRequests) });
+    config.multiAgentMode = "v2-plaintext";
+    if (backend === "OpenAI Decisions") {
+      config.providers.decider = {
+        ...config.providers.jev!, baseUrl: "https://api.openai.com/v1/decisions", defaultModel: "gpt-6-luna",
+      };
+      config.combos!.auto!.decisionProvider = "decider";
+    }
+    const assignment = "Fix the flaky retry test in the scheduler.";
+    const input = [
+      { type: "message", role: "user", content: [{ type: "input_text", text: "# AGENTS.md instructions\n\nRun the tests." }] },
+      ...agentMessage([
+        { type: "input_text", text: ROUTING_ENVELOPE },
+        { type: "encrypted_content", encrypted_content: assignment },
+      ]),
+      { type: "configuration_update", reasoning: { effort: "high" } },
+    ];
+    const original = structuredClone(input);
+    const childBodies: Record<string, unknown>[] = [];
+
+    const response = await execute(config, body => {
+      childBodies.push(body);
+      return success(String(body.model));
+    }, { input });
+
+    expect(response.status).toBe(200);
+    expect(childBodies).toEqual([expect.objectContaining({ model: "sol/gpt-5.6-sol", input: original })]);
+    expect(jevRequests).toHaveLength(1);
+    expect(JSON.stringify(jevRequests)).not.toContain("AGENTS.md");
+    if (backend === "OpenAI Decisions") expect(jevRequests[0]?.input).toContain(`Task: ${assignment}`);
+    else expect(jevRequests[0]?.state).toMatchObject({ task: assignment });
+  });
+
+  test("keeps opaque, mixed and non-opted-in assignment slots out of the decision request", async () => {
+    for (const [mode, payload] of [
+      ["v2", "Private task."],
+      ["v2-plaintext", "Z".repeat(80)],
+      ["v2-plaintext", "control metadata\n" + FERNET_TASK],
+    ] as const) {
+      const requests: Record<string, unknown>[] = [];
+      const config = makeConfig({ jevFetch: choiceFetch("sol/gpt-5.6-sol:high", requests) });
+      config.multiAgentMode = "v2-plaintext";
+      config.multiAgentModeByModel = { "jev-auto": mode };
+      const input = [
+        { role: "user", content: "Parent instructions." },
+        ...agentMessage([
+          { type: "input_text", text: ROUTING_ENVELOPE },
+          { type: "encrypted_content", encrypted_content: payload },
+        ]),
+      ];
+      const log: RequestLogContext = { model: "", provider: "" };
+      await execute(config, body => success(String(body.model)), { input }, undefined, log);
+      expect(log.jevDecision).toMatchObject({ gate: "no_state" });
+      expect(requests).toHaveLength(0);
+    }
+  });
+
   test("records the selected target and JEV usage on the parent request", async () => {
     const config = makeConfig({
       jevFetch: (async () => Response.json({
