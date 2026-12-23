@@ -482,7 +482,7 @@ folder is tried three times with all checks repeated, and only then leaves the l
 removes nothing, because a lock without a record can belong to an update that is still preparing. A
 permission check that ran out of time is reported as `permission_check_timeout` once nothing is retained. The log names the step and a fixed code for each of these.
 `src/codex/cli-update-recovery-cleanup.ts` removes the records of finished updates once, five seconds after OpenCodex starts, except for the newest five. It goes through the same private folder and file checks as the writer. A
-record goes only when all its files are of a known kind and were read, it says that it is finished, and the process that wrote it is gone; a reused process number keeps it. Each file is removed only while it is still the one that was read, and the
+record goes only when all its files are of a known kind and were read, it says that it is finished, and the process that wrote it is gone; a reused process number keeps it, unless it is the own number and the record is older than this process. Each file is removed only while it is still the one that was read, and the
 deciding file goes last, so an interruption leaves a finished record. Nothing is removed while an update runs in this or another process. A check that meets a record which is being removed looks again and counts it as absent once
 all its files are gone.
 The observer loads the module of `Add-Type` by its path below `$PSHOME`, since finding it by name with the
@@ -579,7 +579,7 @@ refuses the null proof-bound snapshot in the enabled Windows lane; neither store
 
 The ledger holds at most 64 jobs. At capacity, admission removes the oldest jobs until 32 are left, in the same locked write that adds the new one. A job goes only with a proven end: `applied`, `not_applied` or `refused`, no
 retained lease, no cleanup error, not owned by this process, and more than 24 hours since `updatedAt` (an unreadable or future time keeps it). So a repeated request returns its job for at least 24 hours; after that it can count as
-new and must still pass the plan check. Jobs do not name their recovery record, so all of them stay while the records refuse admission. If none can go, admission refuses with `store_full` and writes nothing; `ocx doctor` reports
+new and must still pass the plan check. Jobs do not name their recovery record, so all of them stay while the records refuse admission. The records are read before the second locked attempt, so an update that arms its record in between does not keep these old jobs; its own job always stays. If none can go, admission refuses with `store_full` and writes nothing; `ocx doctor` reports
 the full list through `readFullCodexCliUpdateJobList`.
 `src/codex/cli-update-job-execution.ts` allows at most eight worker start/completion lock attempts,
 with asynchronous 25 ms waits and no stale-lock reclamation. HTTP admission reports `job_store_busy`

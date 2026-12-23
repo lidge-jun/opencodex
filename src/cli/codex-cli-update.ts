@@ -118,7 +118,7 @@ function planSummary(plan: CodexCliUpdatePlan): string[] {
   if (plan.node?.refusedPath) lines.push(`not-accepted: ${plan.node.refusedPath}`);
   const help = plan.refusal ? REFUSAL_HELP[plan.refusal] : undefined;
   if (help) lines.push(`help: ${help}${plan.command ? " " + BY_HAND : ""}`);
-  if (plan.openUpdate) lines.push("open-update: an earlier update may still be open, so no command is shown. Run 'ocx doctor' to see what to do.");
+  if (plan.openUpdate) lines.push("open-update: an earlier update may still be open, or there are too many update records, so no command is shown. Run 'ocx doctor' to see what to do.");
   if (plan.command) lines.push(`command: ${plan.command.join(" ")}${plan.refusal ? "" : " (indicative — apply verifies both packed archives and installs their local files)"}`);
   return lines;
 }
@@ -348,7 +348,7 @@ export async function handleCodexCliUpdateCommand(
         .catch((error: unknown) => {
           if ((error as Error).message !== "store_full") throw error;
           throw new Error("store_full: The list of Codex CLI updates is full, so this update was not started. Finished ones make room a day after they ended. "
-            + "Run 'ocx doctor': it shows the details and how to update by hand.");
+            + "Run 'ocx doctor': it shows the details and what to do.");
         });
       const apply = deps.applyUpdate
         ?? ((planId: string) => runCodexCliUpdateApplyInWorker(planId, { jobId: admitted.job.jobId }));
