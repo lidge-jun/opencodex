@@ -47,8 +47,10 @@ export interface RecordedRoleModelChange extends RoleModelChange {
   readonly n: number;
   /** The batch this row's write restored, so compaction keeps that batch while the Restore is kept. */
   readonly restores?: string;
-  /** Absent when the write left omo.jsonc alone, and on every row an older release wrote. */
+  /** Empty for a skipped write. Only legacy rows omit this field. */
   readonly omoBefore?: OmoReplacedValues;
+  /** A restore can set a mirror value different from the role file. */
+  readonly omoAfter?: OmoReplacedValues;
 }
 
 export interface StoredRoleModelChange extends RecordedRoleModelChange {
@@ -122,6 +124,14 @@ export function appendRoleHistory(
   ensureDir(historyPath(dir));
   // An interrupted JSONL suffix must not swallow the first record returned after restart.
   const text = lines.map(line => `${JSON.stringify(line)}\n`).join("");
+  // For a restore, commit the bounded history in one replacement. If the source
+  // chain cannot fit, the caller can roll back without losing the original log.
+  if (lines.some(line => "restores" in line && line.restores) &&
+      (tail.lines + lines.length > ROLE_HISTORY_MAX_ROWS || Buffer.byteLength(text) + (tail.unterminated ? 1 : 0)
+        + (tail.lines ? statSync(historyPath(dir)).size : 0) > ROLE_HISTORY_MAX_BYTES)) {
+    compact(dir, rows);
+    return;
+  }
   appendFileSync(historyPath(dir), `${tail.unterminated ? "\n" : ""}${text}`, { encoding: "utf8", mode: 0o600 });
   try {
     if (statSync(historyPath(dir)).size <= ROLE_HISTORY_MAX_BYTES && tail.lines + lines.length <= ROLE_HISTORY_MAX_ROWS) return;
@@ -171,6 +181,7 @@ function compact(dir: string, held: readonly StoredRoleModelChange[]): void {
     count += added.length;
     if (bytes >= ROLE_HISTORY_MAX_BYTES / 2) break;
   }
+  if (held.length && !keep.has(batchKey(held[0]!))) throw new Error("newest role batch exceeds history limits");
   const cutHomes = new Set<string>();
   const kept: StoredRoleModelChange[] = [];
   for (const row of held) {
@@ -217,6 +228,7 @@ function parseLine(line: string): StoredRoleModelChange | RoleHistoryTombstone |
     && Number.isSafeInteger(change.n) && change.n >= 1
     && (change.restores === undefined || isRoleHistoryBatch(change.restores))
     && (change.omoBefore === undefined || isOmoReplacedValues(change.omoBefore))
+    && (change.omoAfter === undefined || isOmoReplacedValues(change.omoAfter))
     ? change
     : null;
 }

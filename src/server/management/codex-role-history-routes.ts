@@ -71,10 +71,12 @@ function listPoints(ctx: ManagementContext): Response {
   const path = omoJsoncPath();
   const omoJsonc = { path, state: readOmoRoleModels(path).state };
   try {
+    const { points, retiredAt } = listRoleHistoryPoints(codexHome);
     return respond({
       lazycodex,
       omoJsonc,
-      points: listRoleHistoryPoints(codexHome).map(point => ({
+      retiredAt,
+      points: points.map(point => ({
         ...point,
         changes: point.changes.map(change => ({ ...change, path: roleFile(change.role, codexHome) })),
       })),

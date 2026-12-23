@@ -1046,7 +1046,7 @@ writes applied. See the [CLI apply and recovery contract](/reference/cli/agents/
 
 The **Restore center** combines `models.json` operations with role changes for the current `CODEX_HOME`. Expand a row to inspect its files. The route shows changed provider fields when the saved result can be verified. A role batch lists every model and effort change and identifies a recorded `omo.jsonc` update. The latest entry in each history is protected. Deleting an older entry removes it from the list without editing your settings.
 
-Review the preview before restoring. Each history uses the first retained operation at or after the selected time. Files with no such operation stay as they are. Restoring a role with no previous pin removes the pin. The route writes first, then the roles. If the second step fails, check the role files and use the newest route entry to undo the route change. The role log in `integrations/codex-agent-roles.jsonl` retains up to 256 KiB and 1000 rows. Incomplete points cannot be restored.
+Review the preview before restoring. Each history uses the first retained operation at or after the selected time. Files with no such operation stay as they are. Restoring a role with no previous pin removes the pin. The route writes first, then the roles. If the second step fails, check the role files and use **Undo models.json** when available. Otherwise find the matching route restore and verify its preview before undoing it. A newer entry can belong to another operation. A deleted role point blocks a combined restore that needs it. The role log in `integrations/codex-agent-roles.jsonl` retains up to 256 KiB and 1000 rows. Incomplete points cannot be restored.
 
 ## Kilo
 

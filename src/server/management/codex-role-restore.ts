@@ -70,17 +70,28 @@ function omoEntryOf({ model, effort }: RoleSetting): OmoRoleEntry {
   return { model, reasoning: effort === null ? null : omoReasoningFor(effort) };
 }
 
+function mirrorWrites(changes: readonly RecordedRoleModelChange[], key: keyof OmoRoleEntry) {
+  return changes.filter(({ omoBefore, before, after }) =>
+    omoBefore ? omoBefore[key] !== undefined : omoEntryOf(before)[key] !== omoEntryOf(after)[key]);
+}
+
+function lastMirrorValue(writes: readonly RecordedRoleModelChange[], key: keyof OmoRoleEntry) {
+  const last = writes.at(-1);
+  if (!last) return undefined;
+  return last.omoAfter?.[key] !== undefined ? last.omoAfter[key] : omoEntryOf(last.after)[key];
+}
+
 /**
  * What one omo.jsonc key goes back to, or undefined to leave it alone. A row that recorded what it
  * replaced says exactly. An older row does not, so its key is put back only while it still holds the
  * value opencodex last wrote: anything else there is somebody else's, and nothing says what it was.
  */
 function omoKeyTarget(changes: readonly RecordedRoleModelChange[], key: keyof OmoRoleEntry, held: OmoRoleEntry): string | null | undefined {
-  const first = changes.find(({ omoBefore, before, after }) =>
-    omoBefore ? omoBefore[key] !== undefined : omoEntryOf(before)[key] !== omoEntryOf(after)[key]);
+  const writes = mirrorWrites(changes, key);
+  const first = writes[0];
   if (first === undefined) return undefined;
   if (first.omoBefore) return first.omoBefore[key];
-  return held[key] === omoEntryOf(changes.at(-1)!.after)[key] ? omoEntryOf(first.before)[key] : undefined;
+  return held[key] === lastMirrorValue(writes, key) ? omoEntryOf(first.before)[key] : undefined;
 }
 
 function prepareRoleRestore(codexHome: string, batch: string, since: RoleChangesSince): PreparedRestore {
@@ -116,9 +127,8 @@ function prepareRoleRestore(codexHome: string, batch: string, since: RoleChanges
     const shown = { role, path: roleFile(role, codexHome), target };
     if (current === undefined) return { ...shown, status: "missing", drift: false, current: { model: null, effort: null } };
     const omo = omoPlan.status === "change" ? omoEntries.get(role) : undefined;
-    const omoLast = omoEntryOf(last);
     const drift = !sameSetting(current, last)
-      || (omo !== undefined && (["model", "reasoning"] as const).some(key => omo.current[key] !== omo.target[key] && omo.current[key] !== omoLast[key]));
+      || (omo !== undefined && (["model", "reasoning"] as const).some(key => omo.current[key] !== omo.target[key] && omo.current[key] !== lastMirrorValue(mirrorWrites(changes, key), key)));
     const entry = { ...shown, drift, current, ...(omo ? { omo } : {}) };
     if (sameSetting(current, target)) return { ...entry, status: omo ? "change" : "unchanged" };
     try {
@@ -156,6 +166,7 @@ function restoredRows(plan: RoleRestorePlan, batch: string): RecordedRoleModelCh
     before: current,
     after: target,
     restores: plan.batch,
+    ...(omo ? { omoAfter: omo.target } : {}),
     omoBefore: omo ? {
       ...(omo.current.model !== omo.target.model ? { model: omo.current.model } : {}),
       ...(omo.current.reasoning !== omo.target.reasoning ? { reasoning: omo.current.reasoning } : {}),

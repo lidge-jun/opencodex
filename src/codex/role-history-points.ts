@@ -56,8 +56,14 @@ function pointsIn(tail: RoleHistoryTail, codexHome: string): RoleHistoryPoint[] 
 }
 
 /** Every point this Codex home's retained history holds, newest first, whatever a batch's size. */
-export function listRoleHistoryPoints(codexHome: string, dir: string = integrationsDir()): RoleHistoryPoint[] {
-  return pointsIn(readRoleHistoryTail(dir), codexHome);
+export function listRoleHistoryPoints(codexHome: string, dir: string = integrationsDir()) {
+  const tail = readRoleHistoryTail(dir);
+  // A deleted point cannot be selected, even indirectly through a route snapshot.
+  const retired = new Map<string, string>();
+  for (const row of tail.rows) {
+    if (row.codexHome === codexHome && row.retired) retired.set(row.batch, row.at);
+  }
+  return { points: pointsIn(tail, codexHome), retiredAt: [...retired.values()] };
 }
 
 /** The changes a restore to `batch` undoes. A role's first row holds what it had at the point. */

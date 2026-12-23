@@ -10,7 +10,7 @@ import { HistoryList } from "./RollbackHistory";
 import { JOURNAL_KIND_KEY } from "./overview-clients";
 import RestoreDialog from "./RestoreDialog";
 import {
-  bindingFor, previewIntegrationRestore, restoreIntegration,
+  bindingFor, IntegrationApiError, previewIntegrationRestore, restoreIntegration,
   type IntegrationJournalRow, type IntegrationMutationPlan,
 } from "./integration-api";
 
@@ -23,7 +23,7 @@ type RolePoint = {
   mirrorChanged?: boolean;
   changes: { role: string; path: string; before: Setting; after: Setting }[];
 };
-type RoleHistory = { points: RolePoint[]; omoJsonc?: { path: string } | null; historyUnavailable?: boolean };
+type RoleHistory = { points: RolePoint[]; retiredAt?: string[]; omoJsonc?: { path: string } | null; historyUnavailable?: boolean };
 type MirrorSetting = { model: string | null; reasoning: string | null };
 type RolePlan = {
   batch: string;
@@ -101,7 +101,9 @@ export default function OmoHistory({ apiBase, active, rows, loading, failed, ref
     const mirror = isBatch && entry.mirrorChanged;
     const changes = !isBatch && entry.omoChanges;
     const selection = selectPoint(entries, entry);
-    const expired = selection.roles?.incomplete || selection.route?.snapshot === "expired";
+    const gap = !isBatch && roles.state.data?.retiredAt?.some(at =>
+      Date.parse(at) >= Date.parse(entry.at) && (!selection.roles || Date.parse(at) <= Date.parse(selection.roles.at)));
+    const expired = gap || selection.roles?.incomplete || selection.route?.snapshot === "expired";
     const protect = t("integrations.lazycodexRoles.history.protected");
     return (
       <li key={isBatch ? "roles:" + entry.batch : "route:" + entry.opId} className="integration-history-row omo-point">
@@ -232,11 +234,20 @@ function PointDialog({ apiBase, point, at, route, later, describe, onClose, onFi
       undoId,
     });
     if (route && plan) {
-      const result = await restoreIntegration(apiBase, {
-        opId: route.opId, confirmDrift: preview.confirmDrift, binding: bindingFor(plan),
-      });
-      if (!result.ok) throw new Error(t("integrations.error.unsafe"));
-      undoId = result.opId;
+      try {
+        const result = await restoreIntegration(apiBase, {
+          opId: route.opId, confirmDrift: preview.confirmDrift, binding: bindingFor(plan),
+        });
+        if (!result.ok) throw new Error(t("integrations.error.unsafe"));
+        undoId = result.opId;
+      } catch (error) {
+        if (!(error instanceof IntegrationApiError) || !error.stalePlan) throw error;
+        const drift = error.stalePlan.refusalReason === "drift_requires_confirm";
+        const fresh = drift ? await previewIntegrationRestore(apiBase, route.opId, true) : error.stalePlan;
+        setPreview({ ...preview, route: fresh, confirmDrift: drift || preview.confirmDrift });
+        setStale(true);
+        return;
+      }
     }
     try {
       const response = await fetch(endpoint, {

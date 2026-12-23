@@ -15,9 +15,12 @@ function describe({ model, effort }: RoleSetting): string {
 
 function planLines(plan: RoleRestorePlan): string[] {
   return [
-    ...plan.roles.map(entry => {
+    ...plan.roles.flatMap(entry => {
       const notes = [entry.status, ...(entry.code ? [entry.code] : []), ...(entry.drift ? ["changed outside opencodex"] : [])];
-      return `${entry.role}: ${describe(entry.current)} -> ${describe(entry.target)} [${notes.join(", ")}]`;
+      const line = `${entry.role}: ${describe(entry.current)} -> ${describe(entry.target)} [${notes.join(", ")}]`;
+      if (!entry.omo) return [line];
+      const { current, target } = entry.omo;
+      return [line, `  omo.jsonc (${entry.role}): ${describe({ model: current.model, effort: current.reasoning })} -> ${describe({ model: target.model, effort: target.reasoning })}`];
     }),
     `omo.jsonc: ${plan.omoJsonc.status}`,
   ];

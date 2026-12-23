@@ -145,7 +145,9 @@ describe("omo (Codex / LazyCodex) role restore points", () => {
   test("a deleted middle point cannot be used, and an older restore still puts its role back", async () => {
     const [first, second, third] = await threeSaves();
     expect(await remove(third)).toMatchObject({ status: 409, body: { code: "role_history_newest_protected" } });
+    const retiredAt = (await points()).find(point => point.batch === second)!.at;
     expect(await remove(second)).toEqual({ status: 200, body: { ok: true, batch: second } });
+    expect((await call("GET", HISTORY)).body.retiredAt).toEqual([retiredAt]);
     expect(await remove(second)).toMatchObject({ status: 404, body: { code: "role_history_not_found" } });
     expect((await points()).map(point => point.batch)).toEqual([third, first]);
     const listed = await call<{ history: { batch: string }[] }>("GET", "/api/codex-agent-roles");
@@ -198,6 +200,21 @@ describe("omo (Codex / LazyCodex) role restore points", () => {
     expect((await remove(first)).status).toBe(200);
   });
 
+  test("a restore chain that cannot fit leaves the source history and files intact", async () => {
+    const source = await save("explorer", { model: "a/two" });
+    const row = JSON.parse(readFileSync(historyPath, "utf8").trim());
+    const last = JSON.stringify({ ...row, restores: "base" });
+    const base = { ...row, batch: "base", padding: "" };
+    base.padding = "a".repeat(ROLE_HISTORY_MAX_BYTES - Buffer.byteLength(JSON.stringify(base) + last) - 2);
+    const history = JSON.stringify(base) + "\n" + last + "\n";
+    writeFileSync(historyPath, history);
+    const before = files();
+    const result = await restore(source, (await preview(source)).body.fingerprint);
+    expect(result).toMatchObject({ status: 500, body: { rolledBack: true } });
+    expect(files()).toEqual(before);
+    expect(readFileSync(historyPath, "utf8")).toBe(history);
+  });
+
   /** What an older release stored: no record of what omo.jsonc held. */
   function dropOmoBefore(): void {
     const rows = readFileSync(historyPath, "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
@@ -218,6 +235,22 @@ describe("omo (Codex / LazyCodex) role restore points", () => {
     writeFileSync(omoPath, theirs);
     expect((await restore(first, (await preview(first)).body.fingerprint)).status).toBe(200);
     expect(files()).toEqual({ ...ORIGINAL, omo: theirs });
+  });
+
+  test.each([true, false])("mirror drift follows the last changed key across skipped writes (legacy %s)", async legacy => {
+    const first = await save("explorer", { model: "a/two" });
+    if (legacy) dropOmoBefore();
+    const mirror = files().omo;
+    writeFileSync(omoPath, mirror.replace("{", "{ // mine"));
+    await save("explorer", { model: "a/three" });
+    writeFileSync(omoPath, mirror);
+    const plan = (await preview(first)).body;
+    expect(plan.drift).toBe(false);
+    expect(plan.roles[0]!.omo?.target.model).toBe("a/one");
+    writeFileSync(omoPath, mirror.replace("a/two", "a/three"));
+    const outside = (await preview(first)).body;
+    if (legacy) expect(outside.roles[0]!.omo).toBeUndefined();
+    else expect(outside.drift).toBe(true);
   });
 
   test("a save that only changes omo.jsonc is recorded and restorable", async () => {
@@ -311,6 +344,7 @@ describe("omo (Codex / LazyCodex) role restore points", () => {
     const history = (...args: string[]) => handleAgentCommand(["roles", "history", ...args], { baseUrl: "http://127.0.0.1:10100", fetchImpl });
     try {
       expect(await history("restore", first)).toBe(0);
+      expect(out.mock.calls.flat().join("\n")).toContain("omo.jsonc (explorer): a/four (medium) -> a/one");
       expect(out.mock.calls.flat().join("\n")).toContain("librarian: b/outside (medium) -> (no model pin) [change, changed outside opencodex]");
       expect(await history("restore", first, "--yes")).toBe(5);
       expect(await history("remove", second)).toBe(2);

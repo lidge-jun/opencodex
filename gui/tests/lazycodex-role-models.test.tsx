@@ -537,7 +537,7 @@ test("picking a model after a failed effort-only mirror sends both, and only the
   expect(current("librarian")).toBe("xai/grok-4.5 · low");
 });
 
-async function mountHistory(options: { unavailable?: boolean; stale?: boolean; partial?: boolean; combined?: boolean } = {}) {
+async function mountHistory(options: { unavailable?: boolean; stale?: boolean; partial?: boolean; combined?: boolean; gap?: boolean; routeDrift?: boolean } = {}) {
   const [{ createRoot }, { LanguageProvider }, { default: OmoHistory }] = await Promise.all([
     import("react-dom/client"), import("../src/i18n/provider"), import("../src/pages/integrations/OmoHistory"),
   ]);
@@ -562,10 +562,16 @@ async function mountHistory(options: { unavailable?: boolean; stale?: boolean; p
     if (url.endsWith("/client-integrations/restore/preview")) return json({
       version: 1, operation: "restore", clientId: "omo", state: "current", foreignEdit: "none",
       changes: [{ kind: "replace", path: "providers.opencodex" }, { kind: "snapshot", path: "$snapshot" }],
-      fingerprint: `p1:${"4".repeat(32)}`, canApply: true, willChange: true,
+      fingerprint: `p1:${(options.routeDrift && writes.length ? "5" : "4").repeat(32)}`, canApply: true, willChange: true,
     });
     if (url.endsWith("/client-integrations/restore")) {
       writes.push(JSON.parse(String(init?.body)));
+      if (options.routeDrift && writes.length === 1) return json({
+        code: "integration_preview_stale", error: "changed", plan: {
+          version: 1, operation: "restore", clientId: "omo", state: "current", foreignEdit: "drift",
+          changes: [], canApply: false, willChange: false, refusalReason: "drift_requires_confirm", fingerprint: `p1:${"6".repeat(32)}`,
+        },
+      }, 409);
       return json({ ok: true, opId: "undo-route" });
     }
     if (init?.method === "DELETE") {
@@ -579,12 +585,12 @@ async function mountHistory(options: { unavailable?: boolean; stale?: boolean; p
       if (options.partial) return json({ code: "write_failed", rolledBack: false }, 500);
       return json({ ok: true, restores: "new" });
     }
-    return json({ points, historyUnavailable: options.unavailable });
+    return json({ points, retiredAt: options.gap ? ["2026-10-22T02:30:00Z"] : [], historyUnavailable: options.unavailable });
   }) as typeof fetch;
   Object.defineProperty(globalThis, "fetch", { configurable: true, value: mockFetch });
   function renderHistory() {
     root!.render(<LanguageProvider><OmoHistory apiBase={apiBase} active loading={false} failed={false}
-      rows={[{ opId: "route", clientId: "omo", at: options.combined ? "2026-10-22T04:00:00Z" : "2026-10-22T00:00:00Z", configPath: "models.json",
+      rows={[{ opId: "route", clientId: "omo", at: options.gap ? "2026-10-22T02:00:00Z" : options.combined ? "2026-10-22T04:00:00Z" : "2026-10-22T00:00:00Z", configPath: "models.json",
         kind: "apply", snapshot: "stored", undoable: true, deletable: false,
         omoChanges: { fields: ["models"], beforeCount: 1, afterCount: 3 } },
         ...(writes.length && options.combined ? [{ opId: "undo-route", clientId: "omo" as const, at: "2026-10-22T05:00:00Z",
@@ -664,6 +670,24 @@ test("a role point previews both files, binds both writes and reports a partial 
   expect(container.textContent).toContain("models.json was restored");
   expect(container.textContent).toContain("Undo models.json");
   expect(container.textContent).toContain("Some role files could not be rolled back");
+});
+
+test("a route cannot skip a deleted role boundary and substitute a newer role", async () => {
+  await mountHistory({ gap: true });
+  const buttons = container.querySelectorAll<HTMLButtonElement>(".integration-history > ul > li .omo-actions button:first-child");
+  expect(buttons[0]!.disabled).toBe(false);
+  expect(buttons[1]!.disabled).toBe(true);
+});
+
+test("drift discovered on submit needs a fresh preview and confirmation before either write", async () => {
+  const { writes } = await mountHistory({ combined: true, routeDrift: true });
+  await press(".integration-history > ul > li:nth-child(2) button");
+  await press("dialog .btn-primary");
+  expect(writes).toHaveLength(1);
+  expect(container.textContent).toContain("Review the updated plan");
+  await press("dialog .btn-primary");
+  expect(writes[1]).toMatchObject({ confirmDrift: true, planFingerprint: `p1:${"5".repeat(32)}` });
+  expect(writes[2]).toMatchObject({ batch: "new" });
 });
 
 test("failed restores never report success", async () => {
