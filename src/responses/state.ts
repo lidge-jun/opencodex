@@ -1,4 +1,4 @@
-import { isLoweredAgentMessage, loweredAgentMetadata, markLoweredAgentMessage } from "./item-provenance";
+import { copyLoweredAgentMarks, loweredAgentMetadata } from "./item-provenance";
 import { existsSync, mkdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { atomicWriteFileAsync, chmodIfDrifted, getConfigDir, resolveWriteTarget } from "../config";
@@ -1140,8 +1140,11 @@ export function expandPreviousResponseInput(body: unknown, clientThreadId?: stri
     replayFailures.set(request, materialized.failure);
     return body;
   }
-  const expanded = expandStoredResponseInput(request, inputItems(request.input), materialized.state);
+  const input = inputItems(request.input);
+  const expanded = expandStoredResponseInput(request, input, materialized.state);
   if (expanded.overlap) {
+    // The verified window came from the client, so its JSON objects lack the cache's private marks.
+    copyLoweredAgentMarks(materialized.state.items, input, expanded.prefixLength);
     replayOverlapSkips += 1;
     clientCarriedReplays.add(expanded.body);
   }
@@ -1176,10 +1179,7 @@ export function copyPreviousResponseReplayProvenance(source: unknown, target: un
   replayedInputPrefixLengths.set(target, prefixLength);
   if (clientCarriedReplays.has(source)) clientCarriedReplays.add(target);
   const original = (source as { input?: unknown }).input;
-  if (!Array.isArray(original)) return;
-  for (let i = 0; i < prefixLength; i++) {
-    if (isLoweredAgentMessage(original[i]) && input[i] && typeof input[i] === "object") markLoweredAgentMessage(input[i]);
-  }
+  if (Array.isArray(original)) copyLoweredAgentMarks(original, input, prefixLength);
 }
 
 /** True when this exact request could not replay because its task scope did not match. */

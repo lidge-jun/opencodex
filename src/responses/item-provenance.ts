@@ -90,6 +90,13 @@ export function isLoweredAgentMessage(item: unknown): boolean {
   return isPlainObject(item) && loweredAgentMessages.has(item);
 }
 
+export function copyLoweredAgentMarks(original: unknown[], input: unknown[], prefixLength: number): void {
+  for (let i = 0; i < prefixLength; i++) {
+    const item = input[i];
+    if (isLoweredAgentMessage(original[i]) && isPlainObject(item)) markLoweredAgentMessage(item);
+  }
+}
+
 function resemblesLoweredAgent(item: unknown): boolean {
   return isPlainObject(item) && item.type === "message" && item.role === "user"
     && Array.isArray(item.content) && item.content[0]?.type === "input_text"

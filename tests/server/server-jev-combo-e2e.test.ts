@@ -3,7 +3,7 @@ import { readableAgentTaskText, sanitizeEncryptedContentInPlace, stripAgentMessa
 import { restoreLoweredAgentMessages } from "../../src/responses/item-provenance";
 import {
   clearResponseStateMemoryForTests, copyPreviousResponseReplayProvenance, evictOldestResponseContinuationForBudget,
-  expandPreviousResponseInput, flushResponseState, rememberResponseState,
+  expandPreviousResponseInput, flushResponseState, previousResponseRestoredPrefixLength, rememberResponseState,
 } from "../../src/responses/state";
 import { setPlatformForTests } from "../../src/lib/windows-secret-acl";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -189,8 +189,9 @@ describe("JEV delegated task replay", () => {
     expect(sanitizeEncryptedContentInPlace(input)).toBe(2);
     // A real user can send exactly the same bytes as the lowered reply.
     const user = structuredClone(input[1]);
-    const original = JSON.stringify(input);
-    rememberResponseState({ input }, { id: "resp_agents", output: [] });
+    const output = [{ type: "function_call", call_id: "call_checks", name: "checks", arguments: "{}" }];
+    const original = JSON.stringify([...input, ...output]);
+    rememberResponseState({ input }, { id: "resp_agents", output });
     if (storage === "spill") expect(evictOldestResponseContinuationForBudget()).toBeGreaterThan(0);
     if (storage !== "memory") {
       await flushResponseState();
@@ -203,13 +204,27 @@ describe("JEV delegated task replay", () => {
     expect(buildJevState(replay, [], allowed).task).toBe("Run checks.");
     expect(buildJevState(replay, [], denied).task).toBe("");
     expect(buildJevState(replay).task).toBe("");
+    const restoredChild = structuredClone(replay);
+    copyPreviousResponseReplayProvenance(replay, restoredChild);
+    expect(buildJevState(restoredChild, [], denied).task).toBe("");
 
-    const child = structuredClone(replay);
-    copyPreviousResponseReplayProvenance(replay, child);
+    const carried = expandPreviousResponseInput({
+      previous_response_id: "resp_agents",
+      input: [...JSON.parse(original), { type: "function_call_output", call_id: "call_checks", output: "ok" }],
+    }) as { input: unknown[] };
+    expect(previousResponseRestoredPrefixLength(carried)).toBe(0);
+    expect(carried.input).toHaveLength(replay.input.length + 1);
+    expect(buildJevState(carried, [], allowed).task).toBe("Run checks.");
+    expect(buildJevState(carried, [], denied).task).toBe("");
+
+    const child = structuredClone(carried);
+    copyPreviousResponseReplayProvenance(carried, child);
     expect(buildJevState(child, [], denied).task).toBe("");
     child.input.push(user);
     const before = buildJevState(child, [], denied).task;
     expect(before).toContain("Explain this message format.");
+    const fresh = expandPreviousResponseInput({ previous_response_id: "resp_agents", input: [...JSON.parse(original), user] });
+    expect(buildJevState(fresh, [], denied).task).toBe(before);
     rememberResponseState(child, { id: "resp_user", output: [] });
     await flushResponseState();
     clearResponseStateMemoryForTests();
