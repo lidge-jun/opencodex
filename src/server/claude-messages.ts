@@ -1574,6 +1574,7 @@ async function handleClaudeCountTokensInner(
     // PF-08: an eligible managed-key route counts the body the native lane would send.
     const nativeCountBody = (await import("./messages-native")).nativeMessagesCountBody(
       config, cc, raw, { fastRow: countFastRow !== null }, captureAnthropicClientIdentity(req.headers),
+      req.headers.get("anthropic-beta"),
     );
     // Use the same wire-specific projection as a turn's `message_start` estimate. The raw
     // caller body can overcount replayed thinking even when opaque state is sent separately.

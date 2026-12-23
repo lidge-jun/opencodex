@@ -33,7 +33,12 @@ export function withInputMediaGuard<T extends ProviderAdapter>(adapter: T, wire:
   const refusal = (parsed: OcxParsedRequest): { message: string; video: boolean } | undefined => {
     // Chat Completions has a native input_audio user-content part. The adapter promotes
     // tool-result audio into a follow-up user message, so these blocks no longer lose bytes.
-    const kind = untranslatedResponsesInputMedia(parsed._rawBody, { allowAudio: wire === "openai-chat" });
+    // Messages has no audio block at all. Tool-result audio is replayed on every later turn, so
+    // refusing it would lock the whole conversation; the Anthropic adapter states the omission.
+    const kind = untranslatedResponsesInputMedia(parsed._rawBody, {
+      allowAudio: wire === "openai-chat",
+      describeToolOutputAudio: wire === "anthropic",
+    });
     if (kind) return { message: untranslatedInputMediaMessage(kind), video: kind === "video" };
     const declaration = unrepresentableDeclaration(parsed, wire);
     if (declaration) return { message: declaration, video: false };

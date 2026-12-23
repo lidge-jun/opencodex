@@ -226,11 +226,12 @@ type RecoveryInspectionSteps = Generator<RecoveryInspectionStep, boolean, Recove
  */
 const REMOVAL_CHECKS = 3, REMOVAL_PAUSE_MS = 10;
 const recordRemoved = (names: () => string[], token: string): boolean => !names().some(name => name.startsWith(token));
-function* childGoneSteps(record: RecoveryRecord): RecoveryInspectionSteps {
+/** "removed" when the proof is gone because the whole record is: another process has finished and removed it meanwhile. */
+function* childGoneSteps(record: RecoveryRecord): Generator<RecoveryInspectionStep, boolean | "removed", RecoveryRecord | undefined> {
   if (process.platform !== "win32") return childGone(record);
   if (record.pgid === null || !record.windows?.jobName || !record.windows.creationTime) return false;
   const proof = yield { kind: "read", token: record.token, suffix: ".proof" };
-  return !!proof && childGone(record, () => proof);
+  return proof ? childGone(record, () => proof) : "removed";
 }
 function inspectRecoveryFiles(names: () => string[], readRecord: (token: string, suffix?: string) => RecoveryRecord,
   publishChild?: (record: RecoveryRecord) => void): boolean {
@@ -251,7 +252,8 @@ function inspectRecoveryFiles(names: () => string[], readRecord: (token: string,
   }
   return step.value;
 }
-function* inspectRecoveryFilesSteps(files: string[], publishChild: boolean): RecoveryInspectionSteps {
+/** Exported for tests. */
+export function* inspectRecoveryFilesSteps(files: string[], publishChild: boolean): RecoveryInspectionSteps {
     if (new Set(files.map(file => file.slice(0, 36))).size > 256) return true;
     const terminal = new Set<string>();
     const active = new Map<string, RecoveryRecord>();
@@ -297,7 +299,7 @@ function* inspectRecoveryFilesSteps(files: string[], publishChild: boolean): Rec
           || armed.windows.creationTime !== null || armed.windows.jobName !== record.windows?.jobName
           || record.pgid === null || record.pgid > 0xffffffff || !record.windows?.creationTime
           || BigInt(record.windows.creationTime) > 0xffffffffffffffffn
-          || !processGone(record.parentPid) || !(yield* childGoneSteps(record)) || !processGone(record.parentPid)) return true;
+          || !processGone(record.parentPid) || (yield* childGoneSteps(record)) !== true || !processGone(record.parentPid)) return true;
         yield { kind: "publish", record }; // Existing protected flush/ACL/rename path; any failure fences.
         reconciled.set(token, record); continue;
       }
@@ -307,7 +309,7 @@ function* inspectRecoveryFilesSteps(files: string[], publishChild: boolean): Rec
       if (record.phase !== "terminal" || record.pgid !== null || !processGone(record.parentPid)
         || (previous && previous.parentPid !== record.parentPid)) return true;
       if (previous?.phase === "child"
-        && !(yield* childGoneSteps(previous))) return true;
+        && (yield* childGoneSteps(previous)) !== true) return true;
       if (!processGone(record.parentPid)) return true;
       reconciled.set(token, record);
     }
@@ -315,8 +317,10 @@ function* inspectRecoveryFilesSteps(files: string[], publishChild: boolean): Rec
       if (reconciled.has(record.token)) continue;
       // Re-probe on every admission attempt, including after a restart. A live
       // or inaccessible group stays fenced until the whole group proves absent.
-      if (record.phase === "child" && record.pgid !== null
-        && processGone(record.parentPid) && (yield* childGoneSteps(record)) && processGone(record.parentPid)) continue;
+      if (record.phase === "child" && record.pgid !== null && processGone(record.parentPid)) {
+        const gone = yield* childGoneSteps(record);
+        if (gone === "removed" || (gone && processGone(record.parentPid))) continue;
+      }
       return true;
     }
     return false;
