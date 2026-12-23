@@ -303,7 +303,7 @@ erişim kimlik bilgilerini gönderir; yönetici belirteci veya profil yüklemesi
 Girdiler Codex katalog satırları değil, hub'ın verdiği Desktop yapılandırma modelleridir.
 
 Bu biçim `ids=cli` veya herhangi bir `client_version` ile kullanılırsa HTTP 400 döner. Biçim
-seçicisi yoksa yukarıdaki olağan sözleşmeler değişmez. Claude kapalıysa
+seçicisi yoksa yukarıdaki olağan sözleşmeler değişmez. Messages API kapalıysa
 `{ "version": 1, "models": [] }` döner; bağlı Desktop apply bunu kullanılamaz sayar ve yeni
 profil yazmaz. Sürüm 1 yerine olağan katalog döndüren eski hub'lar desteklenmez; yerel üretilmiş
 kimliklere geçilmez.

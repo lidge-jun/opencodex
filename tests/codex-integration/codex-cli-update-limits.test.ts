@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { admitCodexCliUpdateJob, readCodexCliUpdateJob, readFullCodexCliUpdateJobList, runCodexCliUpdateJob } from "../../src/codex/cli-update-job";
 import { runCodexCliUpdatePlanInWorker } from "../../src/codex/cli-update-job-worker";
-import { codexCliUpdateRecoveryBlocksAdmission, createCodexCliUpdateRecovery } from "../../src/codex/cli-update-recovery";
-import { cleanUpCodexCliUpdateRecords, KEPT_CODEX_CLI_UPDATE_RECORDS as KEPT, removeFinishedCodexCliUpdateRecords } from "../../src/codex/cli-update-recovery-cleanup";
+import { codexCliUpdateRecoveryBlocksAdmission, codexCliUpdateRecoveryBlocksAdmissionAsync, createCodexCliUpdateRecovery, inspectRecoveryFilesSteps } from "../../src/codex/cli-update-recovery";
+import { cleanUpCodexCliUpdateRecords, codexCliUpdateRecordWriterGone, KEPT_CODEX_CLI_UPDATE_RECORDS as KEPT, removeFinishedCodexCliUpdateRecords } from "../../src/codex/cli-update-recovery-cleanup";
 import { allocateCodexCliUpdateGateOwner, codexCliUpdateSelectionGate, resetCodexCliSelectionGatesForTests } from "../../src/codex/cli-update-selection-gate";
 import { hardenSecretDirAsync } from "../../src/lib/windows-secret-acl";
 import { createCodexCliRecoveryTestHome } from "../helpers/codex-cli-recovery-home";
@@ -69,11 +69,11 @@ describe("records of finished updates", () => {
 
   posix("a record goes only with every file proven: each of these stays", async () => {
     const home = await newHome(); for (let index = 100; index < 100 + KEPT; index++) put(home, index);
-    put(home, 1, { phase: "terminal", parentPid: process.pid }); // The number is in use, by whatever program.
+    put(home, 1, { phase: "terminal", parentPid: process.ppid }); // The number is in use, by whatever program.
     put(home, 2, { phase: "armed" });
     put(home, 3, { phase: "terminal", token: token(4) });
     put(home, 5, "{"); put(home, 5, { phase: "terminal" }, ".terminal");
-    put(home, 6, { phase: "armed", parentPid: process.pid }); put(home, 6, { phase: "terminal" }, ".terminal");
+    put(home, 6, { phase: "armed", parentPid: process.ppid }); put(home, 6, { phase: "terminal" }, ".terminal");
     put(home, 7, { phase: "terminal" }, ".terminal.pending");
     fs.chmodSync(join(folder(home), token(1) + ".json"), 0o600);
     put(home, 8); fs.chmodSync(join(folder(home), token(8) + ".json"), 0o644);
@@ -84,6 +84,46 @@ describe("records of finished updates", () => {
     expect(names(home)).toEqual(before);
   });
 
+  posix("a record with the own process number goes only when it is older than this process", async () => {
+    const home = await newHome(), started = Date.now() - process.uptime() * 1000, at = (index: number, time: number) => utimesSync(join(folder(home), token(index) + ".json"), time / 1000, time / 1000);
+    for (let index = 0; index < KEPT + 2; index++) put(home, index, { phase: "terminal", parentPid: process.pid });
+    const now = Date.now(); for (let index = 1; index < KEPT + 2; index++) at(index, now + index * 1000);
+    expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 1, failed: 0 });
+    expect(names(home)).toEqual(Array.from({ length: KEPT + 1 }, (_, index) => token(index + 1) + ".json"));
+    // An open one from before this start stays, and no longer counts as an update that runs.
+    put(home, 0, { phase: "armed", parentPid: process.pid }); put(home, 1, { phase: "terminal", parentPid: process.pid });
+    expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 1, failed: 0 });
+    expect(names(home)[0]).toBe(token(0) + ".json");
+    expect(codexCliUpdateRecordWriterGone(process.pid, started - 60_000)).toBe(true);
+    for (const changed of [started, now, 0]) expect(codexCliUpdateRecordWriterGone(process.pid, changed)).toBe(false);
+    expect(codexCliUpdateRecordWriterGone(process.ppid, 1)).toBe(false); // Another program with that number may be the writer.
+    expect(codexCliUpdateRecordWriterGone(gone, now)).toBe(true);
+  });
+
+  native("a record that is removed before its proof was read refuses nobody, and one without a proof still does", () => {
+    const record = (phase: "child" | "armed") => ({ version: 1 as const, token: token(0), parentPid: gone, phase, pgid: gone, windows: { jobName: "Global\\ocx-cli-" + token(0), creationTime: "1" } });
+    const steps = inspectRecoveryFilesSteps([token(0) + ".json", token(0) + ".proof"], false);
+    expect(steps.next()).toEqual({ done: false, value: { kind: "read", token: token(0) } });
+    expect(steps.next(record("child"))).toEqual({ done: false, value: { kind: "read", token: token(0), suffix: ".proof" } });
+    expect(steps.next(undefined)).toEqual({ done: true, value: false });
+    const open = inspectRecoveryFilesSteps([token(0) + ".json", token(0) + ".proof"], false);
+    open.next(); open.next(record("child"));
+    expect(open.next(record("armed"))).toEqual({ done: true, value: true });
+  });
+
+  native("an open record that lost only its proof still refuses", async () => {
+    const home = await newHome(), recovery = createCodexCliUpdateRecovery(token(0), home), path = join(folder(home), token(0) + ".json");
+    recovery.arm("Global\\ocx-cli-" + token(0));
+    writeFileSync(path, JSON.stringify({ version: 1, token: token(0), parentPid: gone, phase: "child", pgid: gone, windows: { jobName: "Global\\ocx-cli-" + token(0), creationTime: "1" } }));
+    rmSync(join(folder(home), token(0) + ".proof"));
+    expect(names(home)).toEqual([token(0) + ".json"]);
+    expect(codexCliUpdateRecoveryBlocksAdmission(home)).toBe(true);
+    expect(await codexCliUpdateRecoveryBlocksAdmissionAsync(home)).toBe(true);
+    rmSync(path);
+    expect(codexCliUpdateRecoveryBlocksAdmission(home)).toBe(false);
+    expect(await codexCliUpdateRecoveryBlocksAdmissionAsync(home)).toBe(false);
+  }, SPAWN_BUDGET_MS);
+
   posix("a record with a file of an unknown kind stays complete, also when its group is tried one by one", async () => {
     for (const otherFails of [false, true]) {
       const home = await newHome(); putMany(home, KEPT + 3);
@@ -92,6 +132,16 @@ describe("records of finished updates", () => {
       const before = names(home).filter(name => name.startsWith(token(1)));
       expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual(otherFails ? { removed: 1, failed: 1 } : { removed: 2, failed: 0 });
       expect(names(home).filter(name => name.startsWith(token(1)))).toEqual(before);
+    }
+  });
+
+  posix("a file that only Windows writes is of an unknown kind elsewhere, and its record stays and refuses as before", async () => {
+    for (const suffix of [".proof", ".proof.pending"]) {
+      const home = await newHome(); putMany(home, KEPT + 2); put(home, 0, { phase: "terminal" }, suffix);
+      expect(codexCliUpdateRecoveryBlocksAdmission(home), suffix).toBe(true);
+      expect(await removeFinishedCodexCliUpdateRecords(home), suffix).toEqual({ removed: 1, failed: 0 });
+      expect(names(home).slice(0, 2)).toEqual([token(0) + ".json", token(0) + suffix]);
+      expect(codexCliUpdateRecoveryBlocksAdmission(home), suffix).toBe(true);
     }
   });
 
@@ -145,11 +195,18 @@ describe("records of finished updates", () => {
     Atomics.store(new Int32Array(gate), 0, owner);
     expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 0, failed: 0 });
     Atomics.store(new Int32Array(gate), 0, 0);
-    put(home, 20, { phase: "armed", parentPid: process.pid });
+    put(home, 20, { phase: "armed", parentPid: process.ppid });
     expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 0, failed: 0 });
-    put(home, 20); put(home, 0, { phase: "armed", parentPid: process.pid }); // Also when it is not one of the newest.
+    put(home, 20); put(home, 0, { phase: "armed", parentPid: process.ppid }); // Also when it is not one of the newest.
     expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 0, failed: 0 });
-    put(home, 0);
+    put(home, 0, "?", ".unexpected"); // Also when a file of an unknown kind keeps it from being removed.
+    expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 0, failed: 0 });
+    rmSync(join(folder(home), token(0) + ".unexpected"));
+    for (const end of ["{", { phase: "armed" }, { phase: "terminal", token: token(1) }]) { // An end that cannot be trusted ends nothing.
+      put(home, 0, end, ".terminal");
+      expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 0, failed: 0 });
+    }
+    rmSync(join(folder(home), token(0) + ".terminal")); put(home, 0);
     expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 21 - KEPT, failed: 0 });
   });
 
@@ -192,20 +249,30 @@ describe("records of finished updates", () => {
         for (const suffix of [".json", ".proof"]) utimesSync(join(folder(home), token(index) + suffix), 1_700_000_000 + index, 1_700_000_000 + index);
       } else putMany(home, count);
       const run = (action: string) => Bun.spawn([process.execPath, helperPath("codex-cli-record-cleaner.ts"), action, home, signals, tmpdir()], { stdout: "pipe", stderr: "pipe" });
-      const cleaners = [run("clean"), run("clean")], readers = [run("read"), run("read")];
-      while (readdirSync(signals).length < 4) await Bun.sleep(5);
-      writeFileSync(join(signals, "go"), "");
-      const answer = async (child: ReturnType<typeof run>) => { const [text, errors] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]); expect(errors).toBe(""); return JSON.parse(text); };
-      const cleaned = await Promise.all(cleaners.map(answer));
-      writeFileSync(join(signals, "stop"), "");
-      const read = await Promise.all(readers.map(answer));
-      expect(read.map(({ refused }) => refused)).toEqual([0, 0]);
-      expect(Math.min(...read.map(({ checks }) => checks))).toBeGreaterThan(0);
-      if (!windows) expect(cleaned[0].removed + cleaned[1].removed).toBeLessThanOrEqual(count - KEPT);
-      await removeFinishedCodexCliUpdateRecords(home); // Two of them can hold each other up. The next start removes the rest.
-      expect(names(home).filter(name => name.endsWith(".json"))).toEqual(Array.from({ length: KEPT }, (_, index) => token(count - KEPT + index) + ".json"));
-      expect(names(home)).toHaveLength(windows ? 2 * KEPT : KEPT);
-      expect(codexCliUpdateRecoveryBlocksAdmission(home)).toBe(false);
+      const cleaners = [run("clean"), run("clean")], readers = [run("read"), run("read")], children = [...cleaners, ...readers];
+      try {
+        const ready = Date.now() + SPAWN_BUDGET_MS;
+        while (readdirSync(signals).length < children.length) {
+          if (Date.now() > ready || children.some(child => child.exitCode !== null)) throw new Error("a helper process did not start");
+          await Bun.sleep(5);
+        }
+        writeFileSync(join(signals, "go"), "");
+        const answer = async (child: ReturnType<typeof run>) => { const [text, errors] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]); expect(errors).toBe(""); return JSON.parse(text); };
+        const cleaned = await Promise.all(cleaners.map(answer));
+        writeFileSync(join(signals, "stop"), "");
+        const read = await Promise.all(readers.map(answer));
+        expect(read.map(({ refused }) => refused)).toEqual([0, 0]);
+        expect(Math.min(...read.map(({ checks }) => checks))).toBeGreaterThan(0);
+        if (!windows) expect(cleaned[0].removed + cleaned[1].removed).toBeLessThanOrEqual(count - KEPT);
+        await removeFinishedCodexCliUpdateRecords(home); // Two of them can hold each other up. The next start removes the rest.
+        expect(names(home).filter(name => name.endsWith(".json"))).toEqual(Array.from({ length: KEPT }, (_, index) => token(count - KEPT + index) + ".json"));
+        expect(names(home)).toHaveLength(windows ? 2 * KEPT : KEPT);
+        expect(codexCliUpdateRecoveryBlocksAdmission(home)).toBe(false);
+      } finally {
+        // Also after a failure no helper may outlive the test, because its folders go next.
+        for (const child of children) if (child.exitCode === null) child.kill();
+        await Promise.all(children.map(child => child.exited));
+      }
     }
   }, 4 * SPAWN_BUDGET_MS);
 });
@@ -261,7 +328,7 @@ describe("the list of update jobs", () => {
     await expect(request(home, "request-new")).rejects.toThrow("store_full");
     expect(readFileSync(file(home), "utf8")).toBe(before);
     const report = (await readFullCodexCliUpdateJobList(home))!;
-    expect(report).toMatchObject({ finished: 60, unclear: 4 });
+    expect(report).toMatchObject({ finished: 60, unclear: 4, waiting: false });
     expect(Date.parse(report.freeAt!)).toBeCloseTo(Date.now() + DAY - 60 * 60_000, -5);
   });
 
@@ -272,6 +339,7 @@ describe("the list of update jobs", () => {
     recovery.arm();
     await expect(request(home, "request-new")).rejects.toThrow("store_full");
     expect(readFileSync(file(home), "utf8")).toBe(before);
+    expect(await readFullCodexCliUpdateJobList(home, true)).toMatchObject({ finished: 64, unclear: 0, waiting: true });
     recovery.terminal();
     expect((await request(home, "request-new")).kind).toBe("accepted");
   });

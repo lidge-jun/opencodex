@@ -149,7 +149,9 @@ still applies its own restrictions. This does not make all providers' controls e
 
 Inline WAV/MP3 audio in a user message or tool result survives translation to OpenAI Chat as an
 `input_audio` content part; tool-result audio is promoted into a follow-up user message after
-the paired tool results because Chat tool messages are text-only. A document that carries its
+the paired tool results because Chat tool messages are text-only. The Anthropic wire has no audio
+content, so audio in a tool result becomes a short text marker there and the conversation can
+continue; audio in a user message is still rejected. A document that carries its
 own base64 bytes in a user message is also carried: it reaches the Anthropic, OpenAI Chat and
 Google wires as a native document, file part and inline data part. Everything else still
 returns an explicit error rather than succeeding without the attachment — remote or

@@ -942,7 +942,7 @@ with `Cache-Control: no-store`. The connected client sends `Accept: application/
 upload is involved. Entries are the hub-issued Desktop configuration models, not Codex catalog rows.
 
 Combining this format with `ids=cli` or any `client_version` returns HTTP 400. Without the
-format selector, the ordinary contracts above remain unchanged. When Claude is disabled,
+format selector, the ordinary contracts above remain unchanged. When the Messages API is off,
 the snapshot is `{ "version": 1, "models": [] }`; connected Desktop apply treats this as
 unavailable and does not write a replacement profile. Old hubs returning an ordinary catalog
 instead of version 1 are unsupported; the client does not fall back to locally generated IDs.

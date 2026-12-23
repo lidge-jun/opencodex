@@ -43,7 +43,7 @@ import { enforceAnthropicImageLimits } from "../adapters/anthropic-image-guard";
 import { normalizeAnthropicImages } from "../adapters/anthropic-image-normalize";
 import { formatAnthropicErrorBody, resolveAnthropicMessagesUrl } from "../adapters/anthropic";
 import {
-  anthropicMessagesNativeWireBody,
+  anthropicMessagesNativeCountBody,
   buildAnthropicMessagesPassthroughRequest,
   type AnthropicMessagesPassthroughRequest,
 } from "../adapters/anthropic/passthrough";
@@ -1541,6 +1541,7 @@ export function nativeMessagesCountBody(
   body: Rec,
   rows: Pick<NativeMessagesSelector, "effortRow" | "fastRow">,
   clientIdentity?: AnthropicClientIdentity,
+  callerAnthropicBeta?: string | null,
 ): Rec | undefined {
   if (typeof body.model !== "string") return undefined;
   try {
@@ -1565,7 +1566,7 @@ export function nativeMessagesCountBody(
     };
     if (nativeMessagesDeclineReason(route, body, config, selector) !== undefined) return undefined;
     // The body without a credential: counting never resolves or refreshes an OAuth account.
-    return anthropicMessagesNativeWireBody(route.provider, route.modelId, body, { clientIdentity }).wireBody;
+    return anthropicMessagesNativeCountBody(route.provider, route.modelId, body, { clientIdentity, callerAnthropicBeta });
   } catch {
     return undefined;
   }
