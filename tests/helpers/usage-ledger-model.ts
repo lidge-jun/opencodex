@@ -167,9 +167,12 @@ export class Model {
    * new one, and a row still needs to know what happened to the file that it was written to.
    */
   id(stat: { dev: bigint; ino: bigint }): string { return keyOf(stat) + "#" + (this.generations.get(keyOf(stat)) ?? 0); }
-  created(fd: number): void {
-    const number = keyOf(real.fstatSync(fd, { bigint: true }));
-    this.generations.set(number, (this.generations.get(number) ?? 0) + 1);
+  created(fd: number): void { this.isAnother(real.fstatSync(fd, { bigint: true })); }
+  private isAnother(stat: { dev: bigint; ino: bigint }): void { this.generations.set(keyOf(stat), (this.generations.get(keyOf(stat)) ?? 0) + 1); }
+  /** The same for what a path leads to. That is never a deleted file, so it is a new one, or a new folder. */
+  idAt(stat: { dev: bigint; ino: bigint }): string {
+    if (this.files.get(this.id(stat))?.deleted) this.isAnother(stat);
+    return this.id(stat);
   }
   private file(key: string): FileState {
     let state = this.files.get(key);
@@ -356,7 +359,7 @@ export class Model {
     } else if (name === "fstatSync" || name === "statSync") this.looked(name, args, at, result);
     else if (name === "rename" || name === "linkSync") {
       const target = real.statSync(args[1] as string, { bigint: true, throwIfNoEntry: false });
-      if (target) this.file(this.id(target)).changed = this.clock;
+      if (target) this.file(this.idAt(target)).changed = this.clock;
     }
     if (before) this.file(before.key).deleted = { at, outgoing: before.path.endsWith(".retired"), run: this.run };
     if (late) {
@@ -381,12 +384,12 @@ export class Model {
   private lastName(path: string, from: string): { key: string; path: string } | null {
     const stat = real.statSync(path, { bigint: true, throwIfNoEntry: false });
     if (!stat || stat.nlink !== 1n || (path !== from && real.statSync(from, { bigint: true }).ino === stat.ino)) return null;
-    return { key: this.id(stat), path };
+    return { key: this.idAt(stat), path };
   }
   private looked(name: string, args: unknown[], at: number, result: unknown): void {
     const stat = name === "fstatSync" ? real.fstatSync(args[0] as number, { bigint: true }) : real.statSync(args[0] as string, { bigint: true, throwIfNoEntry: false });
     if (!stat) return;
-    const state = this.file(this.id(stat));
+    const state = this.file(name === "fstatSync" ? this.id(stat) : this.idAt(stat));
     if (state.deleted) state.lateLook = at; else state.namedLook = at;
     const shown = result as { mtimeMs: number | bigint; ctimeMs: number | bigint };
     if (typeof shown.mtimeMs === "number") Object.assign(shown, { mtimeMs: state.modified, ctimeMs: state.changed });
@@ -518,7 +521,7 @@ const moves = { all: 0, blocked: 0, waited: 0 };
 function moveAsWindows(from: unknown, to: unknown, options: unknown = {}): void {
   const target = real.statSync(to as string, { bigint: true, throwIfNoEntry: false });
   const replace = (options as { replace?: boolean }).replace === true;
-  if (target && (!replace || active!.isOpen(active!.id(target)))) throw Object.assign(new Error("could not move " + String(from)), { code: "EBUSY" });
+  if (target && (!replace || active!.isOpen(active!.idAt(target)))) throw Object.assign(new Error("could not move " + String(from)), { code: "EBUSY" });
   real.renameSync(from as string, to as string);
 }
 
