@@ -39,6 +39,10 @@ export const TIER1_COUNT = 14;
  * images pass unchanged, so a tight PNG crop stays lossless.
  */
 export const RECODE_MIN_BASE64_LENGTH = 256 * KiB;
+/**
+ * Quality at full size. Lower ladder positions use their own first quality, so a demotion or a 413 retry
+ * shrinks the WebP further instead of falling back to the larger original.
+ */
 export const RECODE_WEBP_QUALITY = 90;
 /** Keep the original unless WebP saves at least a quarter: a compact JPEG gains nothing from a second loss. */
 export const RECODE_MAX_RATIO = 0.75;
@@ -148,7 +152,7 @@ interface PositionEntry { position: number; sizeBytes: number; storedAt: number 
 const emittedPositions = new Map<string, PositionEntry>();
 let positionBytes = 0;
 
-function positionKey(b64: string, mediaType: string): string {
+function positionKey(b64: string, mediaType: string, stableHistory: boolean): string {
   const normalized = mediaType.trim().toLowerCase();
   const canonical = normalized.length <= MAX_CANONICAL_MEDIA_TYPE_LENGTH && MEDIA_TYPE_PATTERN.test(normalized)
     ? normalized
@@ -157,7 +161,10 @@ function positionKey(b64: string, mediaType: string): string {
     // prior emitted position and demote the second image to a smaller tier. The
     // prefix cannot collide with a valid canonical type (':' fails the pattern).
     : `invalid:${normalized}`;
-  return new Bun.CryptoHasher("sha256").update(b64).update("\0").update(canonical).digest("hex");
+  const hasher = new Bun.CryptoHasher("sha256").update(b64).update("\0").update(canonical);
+  // The opt-in starts images at another position than the age tiers do. Its records stay separate, so a
+  // provider without the option never inherits a full-size start from one that has it, or the reverse.
+  return (stableHistory ? hasher.update("\0stable") : hasher).digest("hex");
 }
 
 function deletePositionEntry(key: string): number {
@@ -172,8 +179,8 @@ function deletePositionEntry(key: string): number {
  * The position this image was last emitted at, if it has been normalized before.
  * Reads refresh recency (insertion-order LRU, same discipline as the encode cache).
  */
-export function recordedEmittedPosition(b64: string, mediaType: string): number | undefined {
-  const key = positionKey(b64, mediaType);
+export function recordedEmittedPosition(b64: string, mediaType: string, stableHistory = false): number | undefined {
+  const key = positionKey(b64, mediaType, stableHistory);
   const entry = emittedPositions.get(key);
   if (entry !== undefined) {
     emittedPositions.delete(key);
@@ -190,8 +197,8 @@ export function recordedEmittedPosition(b64: string, mediaType: string): number 
  * That monotonicity is what makes identity-pinning safe: a stale entry can only make
  * an image smaller than its fresh tier would, never larger.
  */
-export function recordEmittedPosition(b64: string, mediaType: string, pos: number): void {
-  const key = positionKey(b64, mediaType);
+export function recordEmittedPosition(b64: string, mediaType: string, pos: number, stableHistory = false): void {
+  const key = positionKey(b64, mediaType, stableHistory);
   const existing = emittedPositions.get(key);
   if (existing !== undefined) {
     deletePositionEntry(key);
@@ -390,7 +397,7 @@ export async function processAt(
   }
   for (let pos = startPos; pos <= TERMINAL_POS; pos++) {
     const spec = TIER_SPECS[pos];
-    const recode = recodeLargeImages && pos === 0 && RECODE_MEDIA.has(mediaType) && b64.length > RECODE_MIN_BASE64_LENGTH;
+    const recode = recodeLargeImages && RECODE_MEDIA.has(mediaType) && b64.length > RECODE_MIN_BASE64_LENGTH;
     const key = `${hash}:${mediaType}:${pos}${recode ? ":webp" : ""}`;
     const cached = cacheGet(key);
     if (cached === "pass") return { kind: "pass", b64Length: b64.length, pos };
@@ -400,7 +407,7 @@ export async function processAt(
     if (recode) {
       try {
         encodeCalls++;
-        const webp = await encode(input, spec, RECODE_WEBP_QUALITY, "webp");
+        const webp = await encode(input, spec, pos === 0 ? RECODE_WEBP_QUALITY : spec.qualities[0]!, "webp");
         signal?.throwIfAborted();
         if (webp.data.length <= b64.length * RECODE_MAX_RATIO && webp.data.length <= spec.hardCap) {
           cachePut(key, webp);

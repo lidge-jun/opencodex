@@ -196,6 +196,27 @@ describe("stableHistory: large screenshots stay full size and reach the byte bud
     expect(block!.type).toBe("text");
   });
 
+  test("a 413 retry sends a smaller WebP instead of the original PNG", async () => {
+    // Within the 1024px step's limits (1024px, 512 KiB) the original PNG would pass through again.
+    const image = noisyPng(460, 300, 3);
+    expect(image.toString("base64").length).toBeGreaterThan(RECODE_MIN_BASE64_LENGTH);
+    expect(image.toString("base64").length).toBeLessThan(512 * 1024);
+    const [first] = await emit([[image, "image/png"]], { stableHistory: true });
+    const [retry] = await emit([[image, "image/png"]], { stableHistory: true, tierBias: 1 });
+    expect(retry!.source.media_type).toBe("image/webp");
+    expect(retry!.source.data.length).toBeLessThan(first!.source.data.length);
+  });
+
+  test("a provider without the opt-in keeps its age tiers after another provider sent the same images", async () => {
+    const images = Array.from({ length: 8 }, (_, i): [Buffer, string] => [noisyPng(1100, 60, 30 + i), "image/png"]);
+    const alone = await emit(images, {});
+    resetNormalizeStateForTests();
+    const stable = await emit(images, { stableHistory: true });
+    expect(sniffImageDimensions(stable[0]!.source.data)?.width).toBe(1100);
+    expect(await emit(images, {})).toEqual(alone);
+    expect(await emit(images, { stableHistory: true })).toEqual(stable);
+  });
+
   test("a proxy restart re-emits the same bytes and age does not shrink any image", async () => {
     const images = Array.from({ length: 10 }, (_, i): [Buffer, string] => [noisyPng(1100, 300, 10 + i), "image/png"]);
     const grown: Sent[][] = [];

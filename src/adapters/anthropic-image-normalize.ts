@@ -156,6 +156,7 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
   const abortSignal = options.abortSignal;
   const startAtFullSize = options.startAtFullSize === true;
   const recodeLargeImages = options.recodeLargeImages === true;
+  const stablePositions = startAtFullSize || recodeLargeImages;
   const n = targets.length;
 
   const process = async (b64: string, pos: number, mediaType: string) => {
@@ -193,7 +194,7 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
   // cache. Reading a fixed pre-pass snapshot keeps every occurrence on the position
   // it had when this request started.
   const recordedPositions = targets.map(t =>
-    !t.base64 ? undefined : recordedEmittedPosition(t.base64, t.mediaType.toLowerCase()));
+    !t.base64 ? undefined : recordedEmittedPosition(t.base64, t.mediaType.toLowerCase(), stablePositions));
   let nextIndex = 0;
   let firstError: unknown;
   let failed = false;
@@ -320,7 +321,7 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
   // position, so a repeated image converges on the most-demoted tier it was ever
   // emitted at and never moves back up.
   for (const entry of entries) {
-    if (entry) recordEmittedPosition(entry.sourceB64, entry.sourceMedia, entry.pos);
+    if (entry) recordEmittedPosition(entry.sourceB64, entry.sourceMedia, entry.pos, stablePositions);
   }
 
   // Terminal overflow (050 audit round 1, blocker 3): with no downstream guard, drop
