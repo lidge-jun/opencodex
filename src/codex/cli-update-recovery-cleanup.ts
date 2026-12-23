@@ -15,8 +15,17 @@ const FILE = process.platform === "win32" ? /^([0-9a-f-]{36})(\.json|\.terminal|
 
 type Choose = (bodies: ReadonlyMap<string, string>) => readonly (readonly string[])[];
 interface Store { names(): string[]; remove(names: readonly string[], choose: Choose): Promise<void> }
-interface Deps { processGone(pid: number): boolean; updateRuns(): boolean }
-const defaults: Deps = { processGone: codexCliUpdateProcessGone, updateRuns: () => codexCliSelectionGateState() === "worker_commit" };
+interface Deps { processGone(pid: number, changed: number): boolean; updateRuns(): boolean }
+/** Some file systems and clocks are coarse. A record this close to the start waits for the next one. */
+const START_MARGIN_MS = 5_000;
+/**
+ * In a container OpenCodex often gets the same process number at every start. A record with our own number that was
+ * last changed before this process started is from an earlier one. Any other number that is in use keeps its record.
+ */
+export function codexCliUpdateRecordWriterGone(pid: number, changed: number, started = Date.now() - process.uptime() * 1000): boolean {
+  return pid === process.pid ? changed > 0 && changed < started - START_MARGIN_MS : codexCliUpdateProcessGone(pid);
+}
+const defaults: Deps = { processGone: codexCliUpdateRecordWriterGone, updateRuns: () => codexCliSelectionGateState() === "worker_commit" };
 
 /** The same contract as the Windows store: hold, check and read everything first, then remove what was read. */
 function posixStore(dir: string): Store {
@@ -38,14 +47,14 @@ function posixStore(dir: string): Store {
 }
 
 /** The file that says a record is finished, or null when the record is open, unreadable or its program still exists. */
-function decidingFile(token: string, bodies: ReadonlyMap<string, string>, deps: Deps): string | null {
+function decidingFile(token: string, bodies: ReadonlyMap<string, string>, changed: number, deps: Deps): string | null {
   let deciding: string | null = null;
   for (const name of [token + ".json", token + ".terminal"]) {
     const body = bodies.get(name);
     if (body === undefined) continue;
     let record: RecoveryRecord;
     try { record = JSON.parse(body) as RecoveryRecord; } catch { return null; }
-    if (!validRecord(record, token) || !deps.processGone(record.parentPid)) return null;
+    if (!validRecord(record, token) || !deps.processGone(record.parentPid, changed)) return null;
     if (record.phase === "terminal") deciding = name;
     else if (name.endsWith(".terminal")) return null;
   }
@@ -61,7 +70,7 @@ function otherUpdateRuns(dir: string, names: ReadonlySet<string>, deps: Deps): b
       const path = join(dir, token + ".json"), stat = lstatSync(path);
       if (!stat.isFile() || stat.size > 1024) continue;
       const record = JSON.parse(readFileSync(path, "utf8")) as RecoveryRecord;
-      if (validRecord(record, token) && record.phase !== "terminal" && !deps.processGone(record.parentPid)) return true;
+      if (validRecord(record, token) && record.phase !== "terminal" && !deps.processGone(record.parentPid, stat.mtimeMs)) return true;
     } catch { /* Unreadable or just removed. It stays in any case. */ }
   }
   return false;
@@ -97,7 +106,7 @@ export async function removeFinishedCodexCliUpdateRecords(configDir = getConfigD
       return store.remove(tokens.flatMap(token => records.get(token)!.names), bodies => {
         const others: string[] = [], deciding: string[] = [];
         for (const token of tokens) {
-          const last = decidingFile(token, bodies, deps);
+          const last = decidingFile(token, bodies, records.get(token)!.changed, deps);
           if (!last) continue;
           others.push(...records.get(token)!.names.filter(name => name !== last)); deciding.push(last);
         }

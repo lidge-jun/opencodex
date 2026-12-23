@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { readFullCodexCliUpdateJobList } from "../codex/cli-update-job";
-import { codexCliUpdateRecoveryBlocksAdmission } from "../codex/cli-update-recovery";
+import { codexCliUpdateRecoveryBlocksAdmission, validRecord, type RecoveryRecord } from "../codex/cli-update-recovery";
 import { windowsCodexCliChildGone } from "../codex/windows-cli-recovery";
 import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
@@ -49,28 +49,41 @@ const defaults: Probes = {
 
 const isFolder = (path: string): boolean => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
 
+function readRecordFile(path: string): StoredRecord | null {
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.size > 1024) throw new Error("record");
+  return JSON.parse(readFileSync(path, "utf8")) as StoredRecord | null;
+}
+const provenFinished = (record: StoredRecord | null, token: string): boolean =>
+  validRecord(record as RecoveryRecord, token) && record?.phase === "terminal";
+
 /** Reads only, and only describes: whether a record is open is decided by the check that an update and a setting use. */
 function describeRecords(folder: string, probes: Probes): { records: OpenRecord[]; unclear: boolean; total: number } {
   let names: string[];
   try { names = readdirSync(folder).slice(0, MAX_FILES); } catch { return { records: [], unclear: true, total: 0 }; }
-  const records: OpenRecord[] = [], closed = new Set(names.filter(name => name.endsWith(".terminal")).map(name => name.slice(0, -9)));
+  const records: OpenRecord[] = [], closed = new Set<string>();
   let unclear = names.length === MAX_FILES;
+  for (const name of names.filter(name => name.endsWith(".terminal"))) {
+    // Only its content says that a record is finished, not its name.
+    try { if (!provenFinished(readRecordFile(join(folder, name)), name.slice(0, -9))) throw new Error("record"); closed.add(name.slice(0, -9)); }
+    catch { unclear = true; }
+  }
   for (const name of names.filter(name => name.endsWith(".json"))) {
     const token = name.slice(0, -5);
     if (closed.has(token)) continue;
     try {
-      const path = join(folder, name), stat = lstatSync(path);
-      if (!stat.isFile() || stat.size > 1024) throw new Error("record");
-      const record = JSON.parse(readFileSync(path, "utf8")) as StoredRecord | null, pid = record?.pgid ?? 0;
+      const record = readRecordFile(join(folder, name)), pid = record?.pgid ?? 0;
       if (!record || !Number.isSafeInteger(record.parentPid) || record.parentPid <= 0) throw new Error("record");
-      if (record.phase === "terminal") { closed.add(token); continue; }
+      if (record.phase === "terminal") { if (!provenFinished(record, token)) throw new Error("record"); closed.add(token); continue; }
       // Only Windows names a child before it is created. Elsewhere a child may run although the record does not say so.
       records.push({ parentPid: record.parentPid, child: record.phase === "armed" && record.windows?.jobName === null ? "none"
         : Number.isSafeInteger(pid) && pid > 0 && probes.childGone(pid, record.windows?.creationTime ?? null, record.windows?.jobName ?? null) ? "gone" : "unknown" });
     } catch { unclear = true; }
   }
   // A write that was interrupted, or a file that no update writes.
-  if (names.some(name => !/\.(?:json|terminal|proof)$/.test(name) && !closed.has(name.slice(0, 36)))) unclear = true;
+  const listed = new Set(names);
+  if (names.some(name => !/\.(?:json|terminal)$/.test(name) && !closed.has(name.slice(0, 36))
+    && !(name.endsWith(".proof") && listed.has(name.slice(0, -6) + ".json")))) unclear = true;
   return { records, unclear, total: new Set(names.map(name => name.slice(0, 36))).size };
 }
 
@@ -113,7 +126,7 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
   const open = !onlyFinished && (blocks ?? (records.length > 0 || unclear));
   const lines: string[] = [];
   if (onlyFinished) {
-    lines.push("  !!  There are " + total + " records of finished Codex updates. Codex settings and updates are refused above " + MAX_RECORDS + ". No update is open.",
+    lines.push("  !!  There are " + total + " records of finished Codex updates. Codex settings and updates are refused above " + MAX_RECORDS + ". None of these records is open.",
       "      OpenCodex removes the old ones shortly after it starts. Restart it with 'ocx stop' and 'ocx start', wait a minute and run 'ocx doctor' again.");
   }
   if (blocks === null && !open) {
@@ -152,16 +165,18 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
 export async function checkCodexUpdateJobList(configDir: string, leftovers: CodexUpdateLeftovers | null, read = readFullCodexCliUpdateJobList): Promise<CodexUpdateLeftovers | null> {
   let full: Awaited<ReturnType<typeof read>>;
   // A list that cannot be read is no full list. The update itself names that reason.
-  try { full = await read(configDir); } catch { return null; }
+  try { full = await read(configDir, leftovers !== null); } catch { return null; }
   if (!full) return null;
-  const { finished, unclear, freeAt } = full;
+  const { finished, unclear, freeAt, waiting } = full;
   const lines = [
     "  !!  The list of Codex CLI updates is full (" + (finished + unclear) + "), so the next update is refused with store_full.",
     "      " + finished + " finished, " + unclear + " still running or without a clear result.",
-    freeAt ? "      Finished ones make room a day after they ended. The next update can start after " + new Date(freeAt).toLocaleString() + "."
+    waiting ? "      Old finished ones make room for the next update once the steps above are done."
+      : freeAt ? "      Finished ones make room a day after they ended. The first one does so after " + new Date(freeAt).toLocaleString() + "."
       : "      None of them makes room by itself, because OpenCodex does not know for sure how they ended.",
   ];
   if (leftovers?.open) lines.push("      Follow the steps above first, because an update may still be open. Then run 'ocx doctor' again.");
+  else if (waiting) return { failed: true, lines };
   // Only the check shows a command, because it knows when the Node.js or the new version must not be used.
   else lines.push((leftovers ? "      " : "      Codex settings still work. ") + (freeAt ? "To update before that" : "To update") + ", run 'ocx system codex-cli-update plan'. It shows the npm command, unless that is not safe here.",
     "      Before you run that command, make sure that no update is running, and close Codex. It updates the Codex of the npm in your terminal.");

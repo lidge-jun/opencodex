@@ -1369,7 +1369,8 @@ a lost response: the same key and plan return the original job; a changed plan w
 A repeated request gets its old job back for at least 24 hours. After that it may count as new.
 The private list holds up to 64 jobs. When it is full, the next update removes the oldest jobs that ended more than
 24 hours ago with a clear result, until 32 are left. Jobs that are running, unclear or left something behind stay, and
-all jobs stay while an update has an open recovery record. If no job can go, the update is refused with `store_full`.
+all jobs stay while an update has an open recovery record. If another update opens its record at the very same moment, old
+finished jobs can still go. If no job can go, the update is refused with `store_full`.
 `ocx doctor` then says when there is room again and, if no update is open, names the check that shows the npm command for an update by hand.
 The recovery records of finished updates are removed shortly after OpenCodex starts, except for the newest 5. A busy admission ledger reports `job_store_busy` (HTTP 503 with `Retry-After: 1`);
 permanent admission failures have no retry-delay header. Missing or unreadable CLI
