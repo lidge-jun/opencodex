@@ -135,9 +135,9 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
   };
   const before = await livePull();
   if (!isLive(before)) return moved(before);
-  // Asked right before the cancel, to keep the time short in which somebody can start it again by hand. A
-  // run that cannot start again is not stopped. An attempt that began since then reads the labels itself,
-  // and its ci job compares them at the end.
+  // Asked right before the cancel, because somebody may have started the run again by hand since. Such an
+  // attempt is left alone: its ci job compares the labels at the end. A run that cannot start again is not
+  // stopped. An attempt that begins between this answer and the cancel is still cancelled and started anew.
   const { created_at: created, run_attempt: attempts } = await getRun(run.id);
   if (attempts !== seen) return done('current', 'Run ' + run.id + ' was started again by somebody else.');
   if (!(now() - Date.parse(created) <= RERUN_AGE_MS && attempts < RERUN_ATTEMPTS)) throw tooOld(run.id);

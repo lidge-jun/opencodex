@@ -68,7 +68,8 @@ when a maintainer steps down.
   (`scripts/ci/select-test-lane.sh`). `ci:windows` and `ci:macos` add those platforms. Add a label
   when a change reaches shared contracts in ways the selection cannot see (subprocesses, files a
   script reads as data, generated output) or is risky on one platform. Changing one of these labels restarts the
-  pull request's CI run if it had already read them.
+  pull request's CI run if it had already read them. If the `ci-labels` check is red, that did not happen: an older
+  green `ci` says nothing about the requested jobs then, so do not merge on it. The check says what to do.
   Merge green pull requests one at a time; after roughly every five merges, run
   `gh workflow run ci.yml --ref dev` (the default `lane=all`). If that run is red, stop merging,
   fix `dev` from the batch it covers, and resume once it is green. A complete successful
