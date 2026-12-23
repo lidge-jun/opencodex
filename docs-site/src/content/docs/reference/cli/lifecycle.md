@@ -1980,7 +1980,11 @@ reports whether the current process's PATH resolves to the shim. With the shim
 inactive, `ocx claude` and Remote Workspace continue to look up Claude on PATH.
 
 When active, `claude -p` uses the same routing and authentication as `ocx claude`.
-Native help, version and maintenance commands do not start the proxy. Callers
-that explicitly use the vendor executable are unaffected. Run
-`ocx claude-shim uninstall` before removing OpenCodex, remove any activation
-line you added, and refresh your shell's command cache.
+Leading help and version flags and maintenance commands use native Claude
+directly. The shim also recognises help after `--print` or `--model` options.
+
+Run `ocx claude-shim uninstall` before removing OpenCodex or downgrading to a
+version without shim support. Remove any activation line and refresh your
+shell's command cache. For applications configured with the absolute shim
+path, select the vendor executable or reinstall the shim with the current
+`ocx` launcher on PATH.

@@ -9,6 +9,7 @@
  */
 import { resolveSubagentForceModel } from "../claude/subagent-model";
 import { spawn } from "node:child_process";
+import { isatty } from "node:tty";
 import { withClaudeContextSettings } from "./claude-context-settings";
 import { loadConfig } from "../config";
 import { injectClaudeAgentDefs } from "../claude/agents-inject";
@@ -16,6 +17,7 @@ import { CLAUDE_ALIAS_PREFIX_CURRENT, CLAUDE_ALIAS_PREFIX_CURRENT_V2, CLAUDE_ALI
 import { claudeTierDisplayName, claudeToolSearchEnv, effectiveModelEnv, isClaudeTierLabelSlot, probeClaudeCodeVersionForTierFill, resolveAutoContext } from "../claude/context-windows";
 import { claudeConfigDir, fetchGatewayModels, writeGatewayModelCache } from "../claude/gateway-cache";
 import { commandInvocation } from "../lib/win-exec";
+import { forwardLauncherSignals } from "../lib/launcher-signal-forwarding.mjs";
 import { isProxyAdmissionSecret } from "../server/auth-cors";
 import { findLiveProxy } from "../server/proxy-liveness";
 import type { OcxConfig } from "../types";
@@ -867,15 +869,30 @@ export async function resolveHubRosterForClaude(
   }
 }
 
+function isClaudeShimMaintenance(args: readonly string[]): boolean {
+  if (["auth", "update", "doctor", "config", "desktop", "intercept"].includes(args[0] ?? "")) return true;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "-h" || arg === "--help" || arg === "-v" || arg === "--version") return true;
+    if (arg === "-p" || arg === "--print" || arg?.startsWith("--model=")) continue;
+    if (arg === "--model" && args[i + 1] && !args[i + 1]?.startsWith("-")) {
+      i++;
+      continue;
+    }
+    break;
+  }
+  return false;
+}
+
 export async function cmdClaude(args: string[], fromShim = false): Promise<number> {
   const { claudeShimOnPath, findNativePosixClaude } = await import("../claude/native-executable");
   const executable = fromShim || claudeShimOnPath() ? findNativePosixClaude() : "claude";
   if (!executable) { console.error(CLAUDE_INSTALL_HINT); return 1; }
-  if (fromShim && (args[0] === "-h" || args[0] === "--help" || args[0] === "--version" || args[0] === "-v"
-    || ["auth", "update", "doctor", "config", "desktop", "intercept"].includes(args[0] ?? ""))) {
+  if (fromShim && isClaudeShimMaintenance(args)) {
     const env = { ...process.env };
+    deleteProjectDotenvEnv(env, {});
     deleteUntrustedAnthropicSlots(env, {});
-    return spawnClaude(executable, args, env);
+    return spawnClaude(executable, args, env, fromShim);
   }
   const config = loadConfig();
   const clientState = readClientConnectionState();
@@ -885,7 +902,7 @@ export async function cmdClaude(args: string[], fromShim = false): Promise<numbe
     console.error(preflight.message);
     return 1;
   }
-  if (preflight.kind === "native") return launchNativeClaude(executable, config, args, preflight.notice);
+  if (preflight.kind === "native") return launchNativeClaude(executable, config, args, preflight.notice, fromShim);
   let route: number | ClaudeRoutingTarget;
   let contextWindows: Record<string, number>;
   let forceAvailable: readonly string[] | undefined;
@@ -904,7 +921,7 @@ export async function cmdClaude(args: string[], fromShim = false): Promise<numbe
     }
     const liveState = await fetchClaudeCodeState(config, port);
     const plan = claudeLaunchPlan(true, liveState.enabled);
-    if (plan.kind === "native") return launchNativeClaude(executable, config, args, plan.notice);
+    if (plan.kind === "native") return launchNativeClaude(executable, config, args, plan.notice, fromShim);
     route = port;
     contextWindows = liveState.contextWindows;
     forceAvailable = liveState.forceAvailable ?? [];
@@ -956,10 +973,10 @@ export async function cmdClaude(args: string[], fromShim = false): Promise<numbe
   const launch = withClaudeContextSettings(args, env, config, contextWindows, process.env, {
     selectors: gateway?.models.map(model => model.id) ?? [],
   });
-  return spawnClaude(executable, launch.args, launch.env);
+  return spawnClaude(executable, launch.args, launch.env, fromShim);
 }
 
-async function launchNativeClaude(executable: string, config: OcxConfig, args: string[], notice: string): Promise<number> {
+async function launchNativeClaude(executable: string, config: OcxConfig, args: string[], notice: string, fromShim: boolean): Promise<number> {
   console.error(notice);
   const providerNames = Object.keys(config.providers);
   const override = nativeModelOverride(
@@ -976,18 +993,31 @@ async function launchNativeClaude(executable: string, config: OcxConfig, args: s
     warn: line => console.error(line),
   });
   if (allowRootSkipPermissions) console.error(rootSkipPermissionsNotice(env));
-  return spawnClaude(executable, [...(override.flag ?? []), ...args], env);
+  return spawnClaude(executable, [...(override.flag ?? []), ...args], env, fromShim);
 }
 
-function spawnClaude(executable: string, args: string[], env: ClaudeLaunchEnv): Promise<number> {
+function spawnClaude(executable: string, args: string[], env: ClaudeLaunchEnv, fromShim: boolean): Promise<number> {
   return new Promise<number>(resolve => {
     const inv = commandInvocation(executable, args);
-    const child = spawn(inv.file, inv.args, { stdio: "inherit", env: env as NodeJS.ProcessEnv, ...inv.options });
-    // Direct-spawn parents may terminate only the launcher, not its process group.
+    // A terminal already delivers interrupts to the foreground group. Background
+    // shim consumers may signal only the launcher PID.
+    const forwarding = fromShim && ![0, 1, 2].some(fd => isatty(fd)) ? forwardLauncherSignals() : undefined;
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(inv.file, inv.args, { stdio: "inherit", env: env as NodeJS.ProcessEnv, ...inv.options });
+    } catch (error) {
+      forwarding?.clear();
+      throw error;
+    }
+    forwarding?.attach(child);
     const terminate = () => { child.kill("SIGTERM"); };
-    if (process.platform !== "win32") process.on("SIGTERM", terminate);
-    child.once("error", (err: NodeJS.ErrnoException) => {
+    if (!forwarding && process.platform !== "win32") process.on("SIGTERM", terminate);
+    const clear = () => {
+      forwarding?.clear();
       process.off("SIGTERM", terminate);
+    };
+    child.once("error", (err: NodeJS.ErrnoException) => {
+      clear();
       if (err.code === "ENOENT") {
         console.error(CLAUDE_INSTALL_HINT);
       } else {
@@ -996,7 +1026,7 @@ function spawnClaude(executable: string, args: string[], env: ClaudeLaunchEnv): 
       resolve(1);
     });
     child.once("exit", (code, signal) => {
-      process.off("SIGTERM", terminate);
+      clear();
       const hint = claudeNotFoundHint(code, signal);
       if (hint) console.error(hint);
       resolve(signal ? 1 : code ?? 0);

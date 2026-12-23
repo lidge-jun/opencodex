@@ -17,6 +17,7 @@ test.skipIf(!supportsClaudeShim())("ocx claude and Remote Workspace only discove
   const shimModule = repoPath("src", "claude", "command-shim.ts");
   const claudeModule = repoPath("src", "cli", "claude.ts");
   const runtimeModule = repoPath("src", "remote-control", "workspace-claude-runtime.ts");
+  const adapterModule = repoPath("src", "adapters", "claude-cli", "adapter.ts");
   try {
     mkdirSync(bin);
     mkdirSync(localBin, { recursive: true });
@@ -27,10 +28,11 @@ test.skipIf(!supportsClaudeShim())("ocx claude and Remote Workspace only discove
 
     const child = Bun.spawn([process.execPath, "--no-env-file", "-e", `
       import assert from "node:assert/strict";
-      import { writeFileSync } from "node:fs";
+      import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
       import { manageClaudeShim } from ${JSON.stringify(shimModule)};
       import { cmdClaude } from ${JSON.stringify(claudeModule)};
       import { ClaudeRemoteWorkspaceRuntimeFactory } from ${JSON.stringify(runtimeModule)};
+      import { findClaudeCliBinary } from ${JSON.stringify(adapterModule)};
 
       const runtime = new ClaudeRemoteWorkspaceRuntimeFactory();
       async function assertMissing() {
@@ -48,6 +50,24 @@ test.skipIf(!supportsClaudeShim())("ocx claude and Remote Workspace only discove
       writeFileSync("bin/claude", "#!/bin/sh\\necho on-PATH\\n", { mode: 0o700 });
       assert.equal(await cmdClaude(["--version"]), 0);
       assert.equal((await runtime.available()).available, true);
+
+      const legacy = ${JSON.stringify(join(home, ".claude", "local", "claude"))};
+      const shim = ${JSON.stringify(join(ocxHome, "claude-shim", "claude"))};
+      mkdirSync(".claude/local", { recursive: true });
+      renameSync(".local/bin/claude", legacy);
+      process.env.PATH = ${JSON.stringify(join(ocxHome, "claude-shim"))};
+      assert.equal(findClaudeCliBinary("claude"), legacy);
+      renameSync(legacy, legacy + ".native");
+      symlinkSync(shim, legacy);
+      assert.equal(findClaudeCliBinary("claude"), undefined);
+
+      renameSync("bin/ocx", "bin/ocx-moved");
+      const failedLaunch = Bun.spawnSync([shim, "--help"], { stderr: "pipe" });
+      assert.equal(failedLaunch.exitCode, 127);
+      assert.match(failedLaunch.stderr.toString(), /launcher is unavailable/);
+      assert.equal(manageClaudeShim(["status"]), 1);
+      assert.equal(manageClaudeShim(["install"]), 1);
+      assert.equal(manageClaudeShim(["uninstall"]), 0);
     `], {
       cwd: home,
       env: {
@@ -87,13 +107,27 @@ test.skipIf(!supportsClaudeShim())("bare Claude uses the connected route without
     mkdirSync(bin);
     mkdirSync(ocxHome, { mode: 0o700 });
     const cwd = realpathSync(home);
-    const env = { HOME: home, USER: "fixture", XDG_CONFIG_HOME: join(home, "xdg"), CLAUDE_CONFIG_DIR: join(home, "claude-config"), OPENCODEX_HOME: ocxHome, PATH: `${bin}${delimiter}/usr/bin:/bin`, OCX_TEST_HOME_GUARD: "1" };
+    const env = { HOME: home, USER: "fixture", XDG_CONFIG_HOME: join(home, "xdg"), CLAUDE_CONFIG_DIR: join(home, "claude-config"), OPENCODEX_HOME: ocxHome, PATH: `${bin}${delimiter}/usr/bin:/bin`, OCX_TEST_HOME_GUARD: "1", OPENCODEX_BUN_PATH: process.execPath, SHIM_USER_FIXTURE: "parent" };
     const cli = repoPath("src", "cli", "index.ts");
-    writeFileSync(join(bin, "ocx"), `#!/bin/sh\nexec ${quote(process.execPath)} --no-env-file ${quote(cli)} "$@"\n`, { mode: 0o700 });
+    const node = Bun.which("node");
+    if (!node) throw new Error("Node is required to test the packaged launcher");
+    const launcher = repoPath("bin", "ocx.mjs");
+    writeFileSync(join(bin, "ocx"), `#!/bin/sh\nif [ "$1" = internal ]; then exec ${quote(node)} ${quote(launcher)} "$@"; fi\nexec ${quote(process.execPath)} --no-env-file ${quote(cli)} "$@"\n`, { mode: 0o700 });
+    writeFileSync(join(home, ".env"), "SHIM_PROJECT_FIXTURE=project\n");
     const probe = join(home, "probe.ts");
     writeFileSync(probe, `
       const args = process.argv.slice(2);
       if (args[0] === '--version') { console.log('2.1.300'); process.exit(0); }
+      if (args.includes('--help') && !args.includes('--')) {
+        console.log(JSON.stringify({ args, project: process.env.SHIM_PROJECT_FIXTURE ?? null, user: process.env.SHIM_USER_FIXTURE }));
+        process.exit(23);
+      }
+      if (args[0] === 'doctor') {
+        for (const signal of ['SIGINT', 'SIGHUP']) process.on(signal, () => { console.log(signal); process.exit(23); });
+        console.log('ready');
+        await Bun.sleep(8_000);
+        process.exit(91);
+      }
       if (args[0] === '-p') {
         const response = await fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', {
           method: 'POST', headers: { authorization: 'Bearer ' + process.env.ANTHROPIC_AUTH_TOKEN },
@@ -104,7 +138,7 @@ test.skipIf(!supportsClaudeShim())("bare Claude uses the connected route without
       console.log(JSON.stringify({ args, cwd: process.cwd() }));
       process.exit(23);
     `);
-    const native = `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(probe)} "$@"\n`;
+    const native = `#!/bin/sh\nexec ${quote(process.execPath)} --no-env-file ${quote(probe)} "$@"\n`;
     writeFileSync(join(bin, "claude"), native, { mode: 0o700 });
     const baseUrl = mock.url.origin;
     writeFileSync(join(ocxHome, "config.json"), JSON.stringify({
@@ -143,10 +177,32 @@ test.skipIf(!supportsClaudeShim())("bare Claude uses the connected route without
     symlinkSync(join(shim, "claude"), join(alias, "claude"));
     expect(findNativePosixClaude(`${alias}:${active}`, home)).toBe(join(bin, "claude"));
     expect(findNativePosixClaude(relative(process.cwd(), bin), home)).toBe(join(bin, "claude"));
-    expect((await run(["claude", "--help"], active)).stdout).toContain('"args":["--help"]');
-    const routed = await run(["claude", "-p", "--", "", "two words", "å\nnext"], active, "from stdin");
+    for (const args of [["--help"], ["-p", "--help"], ["--model", "sonnet", "--help"]]) {
+      const help = await run(["claude", ...args], active);
+      expect(help.status, help.stderr).toBe(23);
+      expect(JSON.parse(help.stdout)).toEqual({ args, project: null, user: "parent" });
+    }
+    await Promise.all((["SIGINT", "SIGHUP"] as const).map(async signal => {
+      const child = Bun.spawn(["claude", "doctor"], {
+        cwd, env: { ...env, PATH: active }, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+      });
+      const reader = child.stdout.getReader();
+      const stderr = new Response(child.stderr).text();
+      try {
+        const ready = await reader.read();
+        expect(new TextDecoder().decode(ready.value).trim()).toBe("ready");
+        child.kill(signal);
+        const result = await reader.read();
+        expect(new TextDecoder().decode(result.value).trim()).toBe(signal);
+        expect(await child.exited, await stderr).toBe(23);
+      } finally {
+        if (child.exitCode === null) child.kill();
+        reader.releaseLock();
+      }
+    }));
+    const routed = await run(["claude", "-p", "--", "--help", "", "two words", "å\nnext"], active, "from stdin");
     expect(routed.status, routed.stderr).toBe(23);
-    expect(JSON.parse(routed.stdout)).toEqual({ args: ["-p", "--", "", "two words", "å\nnext"], cwd });
+    expect(JSON.parse(routed.stdout)).toEqual({ args: ["-p", "--", "--help", "", "two words", "å\nnext"], cwd });
     expect(messages).toEqual([{ authorization: `Bearer ${key}`, body: { input: "from stdin" } }]);
     const wrapper = join(shim, "claude");
     const original = readFileSync(wrapper, "utf8");

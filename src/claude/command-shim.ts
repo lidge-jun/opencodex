@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { getConfigDir } from "../config";
 import { tryAcquireShimRestoreLock } from "../codex/shim-restore-lock";
@@ -10,6 +10,7 @@ const names = ["claude", "activate.sh", "receipt.json"] as const;
 const quote = (s: string): string => "'" + s.replaceAll("'", "'\\''") + "'";
 const digest = (s: string): string => createHash("sha256").update(s).digest("hex");
 const missing = (e: unknown): boolean => (e as NodeJS.ErrnoException)?.code === "ENOENT";
+const launcherUnavailable = "Claude shim launcher is unavailable. Run ocx claude-shim uninstall, then reinstall the shim with the current ocx launcher on PATH.";
 
 function lockRecoveryMessage(lock: string): string {
   return `Claude shim lock is busy or its owner cannot be verified: ${lock}. Retry after the owner exits. For an empty lock, verify that no shim operation is running before removing the directory.`;
@@ -29,18 +30,37 @@ function contents(path: string, mode: number): string {
   return readFileSync(path, "utf8");
 }
 
-function inspect(root: string): boolean {
-  try { privateEntry(root, true, 0o700); } catch (error) { if (missing(error)) return false; throw error; }
+function inspect(root: string): { launcher?: string } | null {
+  try { privateEntry(root, true, 0o700); } catch (error) { if (missing(error)) return null; throw error; }
   if (readdirSync(root).sort().join(",") !== [...names].sort().join(",")) {
     throw new Error("Unexpected Claude shim directory contents; leaving them untouched.");
   }
   const receipt = contents(join(root, "receipt.json"), 0o600);
   const wrapper = contents(join(root, "claude"), 0o700);
   const activation = contents(join(root, "activate.sh"), 0o600);
-  if (!wrapper.startsWith(`#!/bin/sh\n${CLAUDE_SHIM_MARKER}\n`) || receipt !== JSON.stringify([digest(wrapper), digest(activation)])) {
-    throw new Error("Claude shim no longer matches its receipt; leaving it untouched.");
+  const hashes = [digest(wrapper), digest(activation)];
+  if (wrapper.startsWith(`#!/bin/sh\n${CLAUDE_SHIM_MARKER}\n`)) {
+    if (receipt === JSON.stringify(hashes)) return {};
+    try {
+      const saved: unknown = JSON.parse(receipt);
+      const launcher: unknown = Array.isArray(saved) ? saved[2] : undefined;
+      if (typeof launcher === "string" && isAbsolute(launcher) && receipt === JSON.stringify([...hashes, launcher])) {
+        return { launcher };
+      }
+    } catch { /* An unreadable receipt is handled as a mismatch below. */ }
   }
-  return true;
+  throw new Error("Claude shim no longer matches its receipt; leaving it untouched.");
+}
+
+function assertLauncherAvailable(launcher: string | undefined): void {
+  if (!launcher) return;
+  try {
+    if (statSync(launcher).isFile()) {
+      accessSync(launcher, constants.X_OK);
+      return;
+    }
+  } catch { /* The recorded launcher cannot be executed. */ }
+  throw new Error(launcherUnavailable);
 }
 
 export function claudeShimRoot(): string {
@@ -48,7 +68,7 @@ export function claudeShimRoot(): string {
 }
 
 export function hasManagedClaudeShim(): boolean {
-  try { return supportsClaudeShim() && inspect(claudeShimRoot()); } catch { return false; }
+  try { return supportsClaudeShim() && inspect(claudeShimRoot()) !== null; } catch { return false; }
 }
 
 /** Private overlay only. An atomic directory rename makes all files visible together. */
@@ -69,7 +89,9 @@ export function manageClaudeShim(args: readonly string[]): number {
   try {
     if (action === "status") {
       if (lstatSync(lock, { throwIfNoEntry: false })) console.warn(lockRecoveryMessage(lock));
-      if (!inspect(root)) { console.log("Claude shim: not installed"); return 0; }
+      const installed = inspect(root);
+      if (!installed) { console.log("Claude shim: not installed"); return 0; }
+      assertLauncherAvailable(installed.launcher);
       const selected = findExecutableOnPath("claude");
       const target = selected ? statSync(selected, { bigint: true }) : undefined;
       const own = statSync(wrapper, { bigint: true });
@@ -92,17 +114,20 @@ export function manageClaudeShim(args: readonly string[]): number {
         if (!installed) {
           const launcher = findExecutableOnPath("ocx");
           if (!launcher || !isAbsolute(launcher) || !findNativePosixClaude()) throw new Error("Put native Claude and the installed ocx launcher on PATH first.");
-          const data = `#!/bin/sh\n${CLAUDE_SHIM_MARKER}\nOPENCODEX_HOME=${quote(home)} exec ${quote(launcher)} internal claude-shim-launch -- "$@"\n`;
+          const data = `#!/bin/sh\n${CLAUDE_SHIM_MARKER}\n`
+            + `if [ ! -f ${quote(launcher)} ] || [ ! -x ${quote(launcher)} ]; then\n`
+            + `  printf '%s\\n' ${quote(launcherUnavailable)} >&2\n  exit 127\nfi\n`
+            + `OPENCODEX_HOME=${quote(home)} exec ${quote(launcher)} internal claude-shim-launch -- "$@"\n`;
           const env = `# Activate the OpenCodex Claude command shim\ncase "$PATH" in\n  ${quote(root)}|${quote(root)}:*) ;;\n  *) export PATH=${quote(root)}\${PATH:+:$PATH} ;;\nesac\n`;
           const stage = mkdtempSync(`${root}.stage-`);
           try {
             writeFileSync(join(stage, "claude"), data, { mode: 0o700, flag: "wx" });
             writeFileSync(join(stage, "activate.sh"), env, { mode: 0o600, flag: "wx" });
-            writeFileSync(join(stage, "receipt.json"), JSON.stringify([digest(data), digest(env)]), { mode: 0o600, flag: "wx" });
+            writeFileSync(join(stage, "receipt.json"), JSON.stringify([digest(data), digest(env), launcher]), { mode: 0o600, flag: "wx" });
             inspect(stage);
             renameSync(stage, root);
           } finally { rmSync(stage, { recursive: true, force: true }); }
-        }
+        } else assertLauncherAvailable(installed.launcher);
         console.log(`Claude shim: installed\nActivation: . ${quote(activation)}\nExecutable: ${wrapper}`);
       } else if (installed) {
         // Quarantine before removing so PATH never sees a partly uninstalled wrapper.

@@ -28,13 +28,17 @@ export function isClaudeShimExecutable(path: string | null | undefined, platform
   return supportsClaudeShim(platform) && !!path && readShimMarker(path) === true;
 }
 
+export function isNativePosixClaude(path: string): boolean {
+  return isAbsolute(path) && readShimMarker(path) === false;
+}
+
 export function claudeShimOnPath(): boolean {
   return supportsClaudeShim() && isClaudeShimExecutable(findExecutableOnPath("claude"));
 }
 
 export function findNativePosixClaude(path = process.env.PATH ?? "", home = homedir()): string | undefined {
   return [...path.split(delimiter).filter(Boolean).map(dir => resolve(dir, "claude")), join(home, ".local", "bin", "claude")]
-    .find(candidate => isAbsolute(candidate) && readShimMarker(candidate) === false);
+    .find(isNativePosixClaude);
 }
 
 export function supportsClaudeShim(platform = process.platform): boolean {

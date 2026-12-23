@@ -1,4 +1,4 @@
-import { findNativePosixClaude, isClaudeShimExecutable } from "../../claude/native-executable";
+import { findNativePosixClaude, isClaudeShimExecutable, isNativePosixClaude } from "../../claude/native-executable";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -82,7 +82,8 @@ export function findClaudeCliBinary(
   const onPath = pathLookup(candidate);
   if (candidate !== "claude") return onPath;
   if (pathLookup === whichFromPath && isClaudeShimExecutable(onPath, platform)) {
-    return findNativePosixClaude(process.env.PATH, userHome);
+    return findNativePosixClaude(process.env.PATH, userHome)
+      ?? nativeClaudeInstallCandidates(userHome, platform).find(isNativePosixClaude);
   }
   if (onPath && !(platform === "win32" && isBatchDispatcher(onPath))) return onPath;
   for (const nativePath of nativeClaudeInstallCandidates(userHome, platform)) {
