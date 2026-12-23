@@ -30,6 +30,7 @@ function planHasRollback(plan: IntegrationMutationPlan): boolean {
 
 export default function ConsequenceDialog({
   copy,
+  children,
   plan = null,
   plans,
   hasUnboundAction = false,
@@ -44,6 +45,7 @@ export default function ConsequenceDialog({
   onClose,
 }: {
   copy: ConsequenceCopy;
+  children?: ReactNode;
   plan?: IntegrationMutationPlan | null;
   plans?: readonly LabeledIntegrationPlan[];
   hasUnboundAction?: boolean;
@@ -183,6 +185,7 @@ export default function ConsequenceDialog({
           </button>
         </div>
         <div className="integration-consequence-body">{slots}</div>
+        {children}
         <div role="status" aria-live="polite" aria-atomic="true">
           {planLoading && <p>{t("integrations.preview.loading")}</p>}
           {pending && <p>{t("integrations.mutation.pending")}</p>}

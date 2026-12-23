@@ -1756,6 +1756,7 @@
     "codex-role-auto-assign.test.ts": "routing",
     "codex-agent-role-routes.test.ts": "server", "codex-role-history-recovery.test.ts": "server",
     "codex-role-auto-assign-routes.test.ts": "server",
+    "omo-restore-points.test.ts": "server",
     "local-chat-completion.test.ts": "lib",
     "injection-model-suggest-routes.test.ts": "codex-integration",
     "subagent-roster-retention.test.ts": "routing",

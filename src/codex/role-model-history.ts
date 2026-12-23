@@ -13,6 +13,10 @@
  * The file is bounded three ways: a batch holds at most ROLE_HISTORY_LIMIT rows, an append that takes
  * the file past ROLE_HISTORY_MAX_BYTES rewrites it to its newest whole batches, and a read looks at
  * no more than that many bytes and ROLE_HISTORY_MAX_ROWS rows from the end.
+ * Restoring to a point (`role-history-points.ts`) undoes a batch and every later one, so it needs every
+ * later row. A deleted batch therefore gets a tombstone, like the integration journal's: it is no longer
+ * listed, restored or joined, but its rows stay for older points. A row older than a lost one (a torn
+ * line, or a batch a compaction dropped) is marked `incomplete`, so such a point is refused, never guessed.
  */
 import { appendFileSync, closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -32,13 +36,46 @@ export interface RoleModelChange {
   readonly after: RoleSetting;
 }
 
-interface StoredRoleModelChange extends RoleModelChange {
-  readonly codexHome: string;
+/** The keys a write replaced in a role's omo.jsonc entry, with what they held: null for no value. */
+export interface OmoReplacedValues {
+  readonly model?: string | null;
+  readonly reasoning?: string | null;
+}
+
+export interface RecordedRoleModelChange extends RoleModelChange {
   /** This row's number in its batch, from 1: a batch is whole when it holds rows 1 to its highest. */
   readonly n: number;
   /** The batch this row's write restored, so compaction keeps that batch while the Restore is kept. */
   readonly restores?: string;
+  /** Absent when the write left omo.jsonc alone, and on every row an older release wrote. */
+  readonly omoBefore?: OmoReplacedValues;
 }
+
+export interface StoredRoleModelChange extends RecordedRoleModelChange {
+  readonly codexHome: string;
+  /** The user deleted this row's batch. */
+  readonly retired?: true;
+  /** A newer row of this home is lost, so the changes since this one are not all known. */
+  readonly incomplete?: true;
+}
+
+/** A deletion, appended: the batch it retires and the management principal that asked, never a token. */
+export interface RoleHistoryTombstone {
+  readonly tombstone: string;
+  readonly codexHome: string;
+  readonly at: string;
+  readonly by: string;
+}
+
+export interface RoleHistoryTail {
+  /** Newest first. */
+  readonly rows: StoredRoleModelChange[];
+  readonly lines: number;
+  readonly unterminated: boolean;
+}
+
+/** The lines are in the file, but it could not be trimmed; the next append retries that. */
+export class RoleHistoryTrimError extends Error {}
 
 /** The batch a write is recorded in and its row number there. */
 export interface BatchSlot {
@@ -51,6 +88,8 @@ export const ROLE_HISTORY_LIMIT = 50;
 export const ROLE_HISTORY_MAX_BYTES = 256 * 1024;
 export const ROLE_HISTORY_MAX_ROWS = 1000;
 const BATCH_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
+/** What a compaction may add to a row it keeps. */
+const INCOMPLETE_MARK_BYTES = ',"incomplete":true'.length;
 
 function historyPath(dir: string): string {
   return join(dir, "codex-agent-roles.jsonl");
@@ -61,19 +100,35 @@ export function isRoleHistoryBatch(value: unknown): value is string {
 }
 
 /** `codexHome` is the canonical path `getCodexHome()` returns, so two spellings of one home match. */
-export function recordRoleModelChange(codexHome: string, change: RoleModelChange & { readonly n: number; readonly restores?: string }, dir: string = integrationsDir()): void {
-  ensureDir(historyPath(dir));
-  const stored: StoredRoleModelChange = { ...change, codexHome };
+export function recordRoleModelChange(codexHome: string, change: RecordedRoleModelChange, dir: string = integrationsDir()): void {
+  recordRoleModelChanges(codexHome, [change], dir);
+}
+
+/** One append for all of them, so a restore's rows are recorded together or not at all. */
+export function recordRoleModelChanges(codexHome: string, changes: readonly RecordedRoleModelChange[], dir: string = integrationsDir()): void {
   // Capture the complete source before this append can move its first row outside either tail limit.
-  const tail = tailRows(historyPath(dir));
+  const tail = readRoleHistoryTail(dir);
+  const stored = changes.map((change): StoredRoleModelChange => ({ ...change, codexHome }));
+  appendRoleHistory(dir, tail, stored, [...[...stored].reverse(), ...tail.rows]);
+}
+
+/** `rows` is what the history holds once `lines` are in it, newest first. */
+export function appendRoleHistory(
+  dir: string,
+  tail: RoleHistoryTail,
+  lines: readonly (StoredRoleModelChange | RoleHistoryTombstone)[],
+  rows: readonly StoredRoleModelChange[],
+): void {
+  ensureDir(historyPath(dir));
   // An interrupted JSONL suffix must not swallow the first record returned after restart.
-  appendFileSync(historyPath(dir), `${tail.unterminated ? "\n" : ""}${JSON.stringify(stored)}\n`, { encoding: "utf8", mode: 0o600 });
-  if (statSync(historyPath(dir)).size <= ROLE_HISTORY_MAX_BYTES && tail.lines < ROLE_HISTORY_MAX_ROWS) return;
+  const text = lines.map(line => `${JSON.stringify(line)}\n`).join("");
+  appendFileSync(historyPath(dir), `${tail.unterminated ? "\n" : ""}${text}`, { encoding: "utf8", mode: 0o600 });
   try {
-    compact(dir, wholeBatches([stored, ...tail.rows]));
+    if (statSync(historyPath(dir)).size <= ROLE_HISTORY_MAX_BYTES && tail.lines + lines.length <= ROLE_HISTORY_MAX_ROWS) return;
+    compact(dir, rows);
   } catch (cause) {
     // Reads stay bounded without the trim; the next append retries it.
-    throw new Error("recorded the change but could not trim the history file", { cause });
+    throw new RoleHistoryTrimError("recorded the change but could not trim the history file", { cause });
   }
 }
 
@@ -82,8 +137,10 @@ export function recordRoleModelChange(codexHome: string, change: RoleModelChange
  * compaction is many saves away. A batch the cut falls inside is dropped whole, for every Codex home,
  * so no home is left with part of an Apply all to restore. A kept Restore keeps the batch it restores
  * whole when the Restore and its sources fit both read limits; protected rows displace older batches.
+ * A kept row older than one dropped for the same home is marked `incomplete`.
  */
-function compact(dir: string, rows: StoredRoleModelChange[]): void {
+function compact(dir: string, held: readonly StoredRoleModelChange[]): void {
+  const rows = wholeBatches(held);
   const batches = new Map<string, StoredRoleModelChange[]>();
   for (const row of rows) {
     const key = batchKey(row);
@@ -105,7 +162,7 @@ function compact(dir: string, rows: StoredRoleModelChange[]): void {
       }
     }
     const added = rows.filter(row => needed.has(batchKey(row)));
-    const addedBytes = added.reduce((sum, row) => sum + Buffer.byteLength(JSON.stringify(row)) + 1, 0);
+    const addedBytes = added.reduce((sum, row) => sum + Buffer.byteLength(JSON.stringify(row)) + INCOMPLETE_MARK_BYTES + 1, 0);
     if (bytes + addedBytes > ROLE_HISTORY_MAX_BYTES || count + added.length > ROLE_HISTORY_MAX_ROWS) break;
     // Ordinary batches stay within the half-budget target; Restore sources may use the headroom.
     if (bytes + addedBytes > ROLE_HISTORY_MAX_BYTES / 2 && !added.some(row => row.restores)) break;
@@ -114,8 +171,13 @@ function compact(dir: string, rows: StoredRoleModelChange[]): void {
     count += added.length;
     if (bytes >= ROLE_HISTORY_MAX_BYTES / 2) break;
   }
-  const whole = rows.filter(row => keep.has(batchKey(row))).reverse();
-  atomicWriteFile(historyPath(dir), whole.map(row => `${JSON.stringify(row)}\n`).join(""));
+  const cutHomes = new Set<string>();
+  const kept: StoredRoleModelChange[] = [];
+  for (const row of held) {
+    if (keep.has(batchKey(row))) kept.push(cutHomes.has(row.codexHome) ? { ...row, incomplete: true } : row);
+    else cutHomes.add(row.codexHome);
+  }
+  atomicWriteFile(historyPath(dir), kept.reverse().map(row => `${JSON.stringify(row)}\n`).join(""));
 }
 
 function batchKey(row: Pick<StoredRoleModelChange, "codexHome" | "batch">): string {
@@ -129,19 +191,32 @@ function isSetting(value: unknown): value is RoleSetting {
     && (setting.effort === null || typeof setting.effort === "string");
 }
 
-function parseRow(line: string): StoredRoleModelChange | null {
+function isOmoReplacedValues(value: unknown): value is OmoReplacedValues {
+  const replaced = value as OmoReplacedValues | null;
+  return typeof replaced === "object" && replaced !== null
+    && [replaced.model, replaced.reasoning].every(held => held === undefined || held === null || typeof held === "string");
+}
+
+function isTombstone(value: unknown): value is RoleHistoryTombstone {
+  const record = value as RoleHistoryTombstone | null;
+  return typeof record === "object" && record !== null && typeof record.codexHome === "string" && isRoleHistoryBatch(record.tombstone);
+}
+
+function parseLine(line: string): StoredRoleModelChange | RoleHistoryTombstone | null {
   let value: unknown;
   try {
     value = JSON.parse(line);
   } catch {
     return null;
   }
+  if (isTombstone(value)) return value;
   const change = value as StoredRoleModelChange | null;
   return typeof change === "object" && change !== null && typeof change.codexHome === "string"
     && typeof change.at === "string" && typeof change.role === "string"
     && isRoleHistoryBatch(change.batch) && isSetting(change.before) && isSetting(change.after)
     && Number.isSafeInteger(change.n) && change.n >= 1
     && (change.restores === undefined || isRoleHistoryBatch(change.restores))
+    && (change.omoBefore === undefined || isOmoReplacedValues(change.omoBefore))
     ? change
     : null;
 }
@@ -150,8 +225,10 @@ function parseRow(line: string): StoredRoleModelChange | null {
  * Every Codex home's rows, newest first, from at most the last ROLE_HISTORY_MAX_BYTES of the file and
  * at most ROLE_HISTORY_MAX_ROWS of them. When the read starts mid-file, its first partial line is
  * skipped; a batch that continues above the read is left for `wholeBatches` to drop.
+ * A deleted batch's rows come back `retired`, and every row older than an unreadable line `incomplete`.
  */
-function tailRows(path: string): { rows: StoredRoleModelChange[]; lines: number; unterminated: boolean } {
+export function readRoleHistoryTail(dir: string): RoleHistoryTail {
+  const path = historyPath(dir);
   let fd: number;
   try {
     fd = openSync(path, "r");
@@ -179,10 +256,15 @@ function tailRows(path: string): { rows: StoredRoleModelChange[]; lines: number;
     closeSync(fd);
   }
   const lines = text.split("\n").filter(line => line.trim()).slice(-ROLE_HISTORY_MAX_ROWS);
-  const rows = lines.flatMap(line => {
-    const row = parseRow(line);
-    return row ? [row] : [];
-  }).reverse();
+  const rows: StoredRoleModelChange[] = [];
+  const retired = new Set<string>();
+  let lost = false;
+  // Newest first: a tombstone is appended after its batch, so it is always read before those rows.
+  for (const entry of lines.map(parseLine).reverse()) {
+    if (entry === null) lost = true;
+    else if ("tombstone" in entry) retired.add(batchKey({ codexHome: entry.codexHome, batch: entry.tombstone }));
+    else rows.push({ ...entry, ...(retired.has(batchKey(entry)) ? { retired: true } : {}), ...(lost ? { incomplete: true } : {}) });
+  }
   return { rows, lines: lines.length, unterminated: text.length > 0 && !text.endsWith("\n") };
 }
 
@@ -190,7 +272,7 @@ function tailRows(path: string): { rows: StoredRoleModelChange[]; lines: number;
  * The rows of every batch that holds each of its rows 1 to its highest, so a batch the read or a
  * compaction cut into is never offered as if it were whole.
  */
-function wholeBatches(rows: StoredRoleModelChange[]): StoredRoleModelChange[] {
+function wholeBatches(rows: readonly StoredRoleModelChange[]): StoredRoleModelChange[] {
   const numbers = new Map<string, Set<number>>();
   const highest = new Map<string, number>();
   for (const row of rows) {
@@ -201,8 +283,9 @@ function wholeBatches(rows: StoredRoleModelChange[]): StoredRoleModelChange[] {
   return rows.filter(row => numbers.get(batchKey(row))!.size === highest.get(batchKey(row)));
 }
 
-function forHome(rows: StoredRoleModelChange[], codexHome: string): RoleModelChange[] {
-  return rows.flatMap(({ codexHome: home, n: _n, restores: _restores, ...change }) => home === codexHome ? [change] : []);
+/** This home's rows whose batch is whole and not deleted, newest first. */
+export function liveRoleHistoryRows(tail: RoleHistoryTail, codexHome: string): StoredRoleModelChange[] {
+  return wholeBatches(tail.rows).filter(row => row.codexHome === codexHome && !row.retired);
 }
 
 /**
@@ -213,7 +296,8 @@ function forHome(rows: StoredRoleModelChange[], codexHome: string): RoleModelCha
  * integration journal reads its own.
  */
 export function listRoleModelChanges(codexHome: string, limit: number = ROLE_HISTORY_LIMIT, dir: string = integrationsDir()): RoleModelChange[] {
-  const newestFirst = forHome(wholeBatches(tailRows(historyPath(dir)).rows), codexHome);
+  const newestFirst = liveRoleHistoryRows(readRoleHistoryTail(dir), codexHome)
+    .map(({ at, batch, role, before, after }): RoleModelChange => ({ at, batch, role, before, after }));
   const sizes = new Map<string, number>();
   for (const change of newestFirst) sizes.set(change.batch, (sizes.get(change.batch) ?? 0) + 1);
   const listed = new Set<string>();
@@ -230,12 +314,12 @@ export function listRoleModelChanges(codexHome: string, limit: number = ROLE_HIS
 /**
  * Where a write in this Codex home is recorded. Without `batch` it starts a new batch under a fresh id.
  * With one, it joins that batch only while this home's retained history holds the batch whole, and is
- * refused once the batch holds ROLE_HISTORY_LIMIT rows. An id compaction dropped, or one the server
- * never handed out, is closed: it cannot take a row and pass for the start of a batch.
+ * refused once the batch holds ROLE_HISTORY_LIMIT rows. An id compaction dropped, one the user deleted,
+ * or one the server never handed out, is closed: it cannot take a row and pass for the start of a batch.
  */
 export function claimBatchRow(codexHome: string, batch: string | undefined, dir: string = integrationsDir()): BatchSlot | "batch_closed" | "batch_full" {
   if (batch === undefined) return { batch: crypto.randomUUID(), n: 1 };
-  const held = wholeBatches(tailRows(historyPath(dir)).rows).filter(row => row.codexHome === codexHome && row.batch === batch);
+  const held = liveRoleHistoryRows(readRoleHistoryTail(dir), codexHome).filter(row => row.batch === batch);
   if (held.length === 0) return "batch_closed";
   return held.length >= ROLE_HISTORY_LIMIT ? "batch_full" : { batch, n: held.length + 1 };
 }
@@ -248,6 +332,6 @@ export function claimBatchRow(codexHome: string, batch: string | undefined, dir:
  * because a Restore's own rows push the batch it restores out of that listing before it finishes.
  */
 export function restorableSetting(codexHome: string, batch: string, role: string, dir: string = integrationsDir()): RoleSetting | null {
-  const changes = forHome(wholeBatches(tailRows(historyPath(dir)).rows), codexHome).filter(change => change.batch === batch && change.role === role);
+  const changes = liveRoleHistoryRows(readRoleHistoryTail(dir), codexHome).filter(change => change.batch === batch && change.role === role);
   return changes.at(-1)?.before ?? null;
 }

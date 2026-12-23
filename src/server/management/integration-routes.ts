@@ -107,6 +107,7 @@ export interface IntegrationJournalEnvelope {
 }
 
 export interface IntegrationJournalRow {
+  omoChanges?: { fields: string[]; beforeCount: number; afterCount: number };
   opId: string;
   clientId: IntegrationClientId;
   kind: "apply" | "disable" | "refresh" | "restore" | "overwrite";
@@ -371,6 +372,27 @@ function buildIntegrationPreviewInput(
   };
 }
 
+// Only field names and counts may leave the journal. Provider values include credentials.
+function omoChanges(before: string | null, after: string | null): IntegrationJournalRow["omoChanges"] {
+  const provider = (text: string | null): Record<string, unknown> =>
+    text === null ? {} : JSON.parse(text)?.providers?.opencodex ?? {};
+  try {
+    const from = provider(before);
+    const to = provider(after);
+    const fields = ["baseUrl", "api", "apiKey", "headers", "authHeader", "models"].filter(
+      key => JSON.stringify(from[key]) !== JSON.stringify(to[key]),
+    );
+    return fields.length ? {
+      fields,
+      beforeCount: Array.isArray(from.models) ? from.models.length : 0,
+      afterCount: Array.isArray(to.models) ? to.models.length : 0,
+    } : undefined;
+  } catch {
+    // A backup may contain malformed JSON from before an overwrite.
+    return undefined;
+  }
+}
+
 /**
  * The file's current bytes, or `null` when it is missing.
  *
@@ -379,6 +401,7 @@ function buildIntegrationPreviewInput(
  * the writer about whether an absence-result operation had drifted.
  * `undefined` means we could not read it at all, which is neither.
  */
+
 function currentConfigText(configPath: string): string | null | undefined {
   try {
     return readFileSync(configPath, "utf8");
@@ -850,6 +873,9 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
           newestByClient.set(operation.clientId, operation.opId);
         }
       }
+      // In newest-first order the next write's backup is a candidate result for
+      // the preceding write. A fingerprint mismatch rules out intervening edits.
+      let nextOmo: { path: string; before: string | null | undefined } | undefined;
       let operations: IntegrationJournalRow[] = storedOperations.map(operation => {
         /*
          * Resolved against the DISK, not read off the row.
@@ -860,8 +886,21 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
          * the restore route would answer 410. `readSnapshot` is the same
          * resolver that preflight uses, which is what keeps the two agreeing.
          */
-        const snapshot = store.readSnapshot(operation).kind;
+        const backup = store.readSnapshot(operation);
+        const snapshot = backup.kind;
+        let changes: IntegrationJournalRow["omoChanges"];
+        let currentOmo: string | null | undefined;
+        if (operation.clientId === "omo" && requestedClient === "omo") {
+          const before = backup.kind === "stored" ? backup.text : backup.kind === "none" ? null : undefined;
+          if (!nextOmo) currentOmo = currentConfigText(operation.configPath);
+          const after = nextOmo?.path === operation.configPath ? nextOmo.before : currentOmo;
+          if (before !== undefined && after !== undefined && matchesOperationResult(operation, after)) {
+            changes = omoChanges(before, after);
+          }
+          nextOmo = { path: operation.configPath, before };
+        }
         return {
+          ...(changes && { omoChanges: changes }),
           opId: operation.opId,
           clientId: operation.clientId,
           kind: operation.kind,
@@ -884,6 +923,9 @@ export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<R
           undoable: (() => {
             if (snapshot === "expired") return false;
             if (newestByClient.get(operation.clientId) !== operation.opId) return false;
+            if (operation.clientId === "omo" && requestedClient === "omo") {
+              return currentOmo !== undefined && matchesOperationResult(operation, currentOmo);
+            }
             const current = operation.clientId === "cline" ? (() => {
               const io = createClineIO(integrationMutationTestHooks?.io ?? store.io(), operation.configPath, store);
               const read = io.readText(operation.configPath);

@@ -13,6 +13,7 @@ import RestoreDialog from "./RestoreDialog";
 import RaycastPlanNotice from "./RaycastPlanNotice";
 import DroidReasoningDefaultsPanel from "./DroidReasoningDefaultsPanel";
 import { RollbackHistory } from "./RollbackHistory";
+import OmoHistory from "./OmoHistory";
 import { describeRefusal } from "./refusal-copy";
 import { previewRecoveryFor, type PreviewRecovery } from "./preview-recovery";
 import {
@@ -545,7 +546,10 @@ function FileIntegrationControls({
         collapses all three into an empty array and the empty state followed. A
         user whose journal request failed was told they had no history.
       */}
-      {historyResource.state.showSkeleton ? (
+      {client === "omo" ? (
+        <OmoHistory apiBase={apiBase} active={active} rows={history} onDelete={setDeleting} refresh={refresh}
+          loading={historyResource.state.showSkeleton} failed={Boolean(historyResource.state.error)} />
+      ) : historyResource.state.showSkeleton ? (
         <DataSurfaceSkeleton label={t("integrations.rollback.title")} rows={2} />
       ) : historyResource.state.kind === "failed-cold" ? (
         <Notice tone="err">

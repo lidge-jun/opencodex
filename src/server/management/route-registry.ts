@@ -211,6 +211,10 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "GET", path: "/api/codex-agent-roles", module: "server/management/codex-agent-role-routes", mutates: false },
   { method: "POST", path: "/api/codex-agent-roles/auto-assign", module: "server/management/codex-agent-role-routes", mutates: false, mechanism: "path-constant" },
   { method: "PUT", path: "/api/codex-agent-roles/{role}", module: "server/management/codex-agent-role-routes", mutates: true, mechanism: "prefix-decode" },
+  { method: "GET", path: "/api/codex-agent-roles/history", module: "server/management/codex-role-history-routes", mutates: false },
+  { method: "DELETE", path: "/api/codex-agent-roles/history", module: "server/management/codex-role-history-routes", mutates: true },
+  { method: "POST", path: "/api/codex-agent-roles/history/restore/preview", module: "server/management/codex-role-history-routes", mutates: false },
+  { method: "POST", path: "/api/codex-agent-roles/history/restore", module: "server/management/codex-role-history-routes", mutates: true },
   // server/management/aside-profile-routes
   { method: "GET", path: "/api/client-integrations/aside", module: "server/management/aside-profile-routes", mutates: false, mechanism: "path-constant", exempt: { reason: "compatibility-alias", why: "Legacy Aside status alias; the current CLI reads the same aggregate through GET /api/client-integrations/aside/profiles." } },
   { method: "PUT", path: "/api/client-integrations/aside", module: "server/management/aside-profile-routes", mutates: true, mechanism: "path-constant", exempt: { reason: "compatibility-alias", why: "Legacy Aside toggle alias; the current CLI uses PUT /api/client-integrations/aside/profiles so older servers cannot mistake a bulk request for a current-account toggle." } },

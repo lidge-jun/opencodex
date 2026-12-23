@@ -2,8 +2,9 @@ import { useState } from "react";
 import { readJsonOrThrow } from "../../fetch-json";
 import { useT } from "../../i18n/shared";
 import { Notice } from "../../ui";
-import type { SavedRole } from "./LazyCodexRoleHistory";
 import { EFFORT_LABEL, TIER_LABEL, type SizingEffortIntent, type SizingTier } from "./sizing-labels";
+
+export interface SavedRole { batch?: string }
 
 export interface RoleProposal {
   role: string;
