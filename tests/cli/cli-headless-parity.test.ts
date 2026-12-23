@@ -648,6 +648,7 @@ describe("headless GUI parity CLI", () => {
       // today, and claiming one would be worse than saying so here.
       ["/api/codex-prompt", "(none — GUI prompt-layer surface; keys live in config.toml)"],
       ["/api/combo-suggestions", "(none — Combos suggestions require a dashboard session)"],
+      ["/api/combo-reply-labels", "(none — Reply labels require an interactive dashboard session and its language picker)"],
       // The opt-in Session Inspector (#9681) is inspected interactively; its routes are gui-only in the registry.
       ["/api/session-inspector", "(none — Session Inspector captures are read in the dashboard)"],
       // Claude reset grants: reading is an owed CLI verb (deferred-verb in the route

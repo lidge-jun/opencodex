@@ -16,6 +16,8 @@ Los combos se evalúan antes del enrutamiento normal de proveedores. Consulta pr
 
 En **Modelos → Combos**, activa **Mostrar el modelo que respondió**. Está desactivado de forma predeterminada.
 En combos y rutas dinámicas, la etiqueta muestra el modelo del último intento correcto.
+Con el panel en inglés, por ejemplo, aparece `Combo · GPT-6.2 Sol · Routed effort Low`.
+Al cambiar a español, las respuestas nuevas muestran `Combinación · GPT-6.2 Sol · Esfuerzo de enrutamiento Low`.
 El esfuerzo de enrutamiento indica lo solicitado. El valor enviado figura sin confirmar y se indica si falta información.
 
 Al activar la opción o cambiar el idioma del panel se elige el idioma de las nuevas etiquetas del hub.
