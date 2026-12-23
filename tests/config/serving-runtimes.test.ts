@@ -229,6 +229,20 @@ withConfigMutationLockSync(() => { require("node:fs").writeSync(1, "held"); Bun.
     expect(readServingRuntimes(dir)).toEqual([current]);
   }, 30_000);
 
+  test("a damaged lock database does not hold up a start, and one line says that the entry is missing", () => {
+    const dir = freshDir();
+    writeFileSync(join(dir, "config-mutation.sqlite"), "not a database ".repeat(400));
+    const warnings = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const begun = performance.now();
+      recordServingRuntime(record([fakeBinary(dir, "current")], "2.68.0"), dir);
+      expect(performance.now() - begun).toBeLessThan(1_500);
+      expect(readServingRuntimes(dir)).toEqual([]);
+      expect(warnings.mock.calls).toEqual([[expect.stringContaining("(SQLITE_NOTADB)")]]);
+      expect(String(warnings.mock.calls[0]![0])).not.toContain(dir);
+    } finally { warnings.mockRestore(); }
+  });
+
   test("a malformed file reads as an empty census", () => {
     const dir = freshDir();
     writeFileSync(servingRuntimesPath(dir), "{not json");

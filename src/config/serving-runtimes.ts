@@ -32,7 +32,7 @@ import { compareStrictSemver, parseStrictSemver } from "../lib/strict-semver";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { atomicWriteFile } from "./atomic-write";
 import { getConfigDir } from "./paths";
-import { ConfigMutationLockError, withConfigMutationLockSync } from "./mutation-lock";
+import { configGenerationFailureReason, ConfigMutationLockError, withConfigMutationLockSync } from "./mutation-lock";
 import {
   inspectServiceManagerInstallation,
   queryWinswBinaryPathName,
@@ -78,8 +78,12 @@ export interface ServedRuntimeRecord {
 /** Bound on retained installs; the file is operator-facing state, not a log. */
 const MAX_SERVING_RUNTIME_RECORDS = 16;
 const MAX_SEEN_RUNTIME_RECORDS = 64;
-/** How long a start waits for others that write their entry. On Windows each of them can take more than 100 ms. */
-const RECORD_WAIT_MS = 2_000;
+/**
+ * How long a start waits for others that write their entry. On Windows each of them can take more than 100 ms.
+ * The wait stops the whole process, so a lock that fails for another reason gets much less.
+ */
+const RECORD_BUSY_WAIT_MS = 2_000;
+const RECORD_RETRY_MS = 200;
 
 /**
  * Probe budget for re-verifying a recorded binary. Runs once per service-child start,
@@ -203,11 +207,17 @@ export function recordServingRuntime(
         }, dir);
         break;
       } catch (error) {
-        if (!(error instanceof ConfigMutationLockError) || performance.now() - begun > RECORD_WAIT_MS) throw error;
+        if (!(error instanceof ConfigMutationLockError)) throw error;
+        const limit = configGenerationFailureReason(error) === "busy" ? RECORD_BUSY_WAIT_MS : RECORD_RETRY_MS;
+        if (performance.now() - begun > limit) throw error;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
       }
     }
-  } catch { /* census loss must never fail a start */ }
+  } catch (error) {
+    // Census loss must never fail a start. The message of the error can hold a path, its code does not.
+    const { code } = ((error instanceof ConfigMutationLockError ? error.cause : error) ?? {}) as { code?: unknown };
+    console.warn(`[opencodex] Could not add this install to the list of installs that use this home (${typeof code === "string" ? code : "unknown error"}). The next start tries again.`);
+  }
 }
 
 export interface SyncRunResult {
