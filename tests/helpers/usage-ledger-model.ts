@@ -797,7 +797,8 @@ async function splitRow(lateRow: boolean, extraLineFeed: boolean): Promise<{ exc
     const holder = model.writer(true);
     const other = model.writer(true);
     holder.write(Infinity);
-    model.fill(8);
+    // The parts name the file number. With few rows, a long one keeps compression from saving a quarter.
+    model.fill(40);
     await model.execute("compress");
     model.wait(2 * DAY);
     model.extraLineFeed = extraLineFeed;
@@ -808,10 +809,10 @@ async function splitRow(lateRow: boolean, extraLineFeed: boolean): Promise<{ exc
       if (lateRow) holder.write(Infinity);
       other.write(40);
     };
-    await model.execute("compress");
+    const outcome = await model.execute("compress");
     model.others = () => {};
     model.extraLineFeed = false;
-    expect(done).toBe(true);
+    if (!done) throw new Error("the old file was never renamed for its deletion: " + outcome + "\n" + model.trace.join("\n"));
     other.write(Infinity);
     await model.judge();
   } finally {
