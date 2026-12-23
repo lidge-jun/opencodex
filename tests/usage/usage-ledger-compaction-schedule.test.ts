@@ -1,9 +1,9 @@
 /** When the server compresses old usage rows, what it reports, and the commands around it. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { recordServingRuntime } from "../../src/config/serving-runtimes";
+import { recordServingRuntime, seenRuntimesPath } from "../../src/config/serving-runtimes";
 import { olderInstallOnHome, startUsageLedgerCompaction, type UsageLedgerCompaction, type UsageLedgerCompactionOptions } from "../../src/server/usage-ledger-compaction";
 import { startServer } from "../../src/server";
 import { configureUsageLedger, startConfiguredLedgerCompaction, usageLedgerSettings } from "../../src/server/usage-ledger-retention";
@@ -24,6 +24,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "ocx-ledger-schedule-"));
   process.env.OPENCODEX_HOME = home;
   writeFileSync(join(home, "serving-runtimes.json"), JSON.stringify({ runtimes: [] }));
+  writeFileSync(seenRuntimesPath(home), JSON.stringify({ runtimes: [] }));
   resetUsageReadCacheForTests();
 });
 afterEach(async () => {
@@ -127,12 +128,25 @@ describe("when it runs", () => {
     } finally { warnings.mockRestore(); }
   });
 
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("an older install in a folder that cannot be opened counts as still there", () => {
+    const folder = join(home, "other");
+    mkdirSync(folder);
+    const command = [join(folder, "ocx")];
+    writeFileSync(command[0]!, "");
+    const older = { command, version: "2.100.30", servedAt: new Date().toISOString() };
+    chmodSync(folder, 0);
+    try { expect(olderInstallOnHome([older], Date.now())).toEqual(older); } finally { chmodSync(folder, 0o700); }
+    rmSync(folder, { recursive: true });
+    expect(olderInstallOnHome([older], Date.now())).toBeNull();
+  });
+
   test("a list of installs that cannot be trusted stops it as well", async () => {
     writeFileSync(usageLogPath(), rows(0, 100));
     const path = join(home, "serving-runtimes.json");
     const list = (record: object) => () => writeFileSync(path, JSON.stringify({ runtimes: [record] }));
+    const readable = { command: [process.execPath], version: "2.100.40", servedAt: new Date().toISOString(), readsCompressedUsage: true };
     const undated = { command: [process.execPath], version: "2.100.30", servedAt: "not-a-date" };
-    for (const damage of [() => rmSync(path), () => writeFileSync(path, "{"), list({ version: "2.100.30" }), list(undated)]) {
+    for (const damage of [() => rmSync(path), () => writeFileSync(path, "{"), () => { list(readable)(); rmSync(seenRuntimesPath(home)); }, () => writeFileSync(seenRuntimesPath(home), "{"), list({ version: "2.100.30" }), list(undated)]) {
       damage();
       const { promise: warned, resolve } = Promise.withResolvers<string>();
       const warnings = spyOn(console, "warn").mockImplementation(message => { resolve(String(message)); });
@@ -156,11 +170,11 @@ describe("when it runs", () => {
     const warnings = spyOn(console, "warn").mockImplementation(message => { resolve(String(message)); });
     try {
       const { requests } = start();
-      expect(await warned).toContain("may be missing in it");
+      expect(await warned).toContain("may be missing in them");
       expect(requests).toEqual([]);
       active!.stop();
     } finally { warnings.mockRestore(); }
-    writeFileSync(path, JSON.stringify({ runtimes: [own], incompleteSince: new Date(Date.now() - 31 * 86_400_000).toISOString() }));
+    writeFileSync(seenRuntimesPath(home), JSON.stringify({ runtimes: [own], incompleteSince: new Date(Date.now() - 31 * 86_400_000).toISOString() }));
     const { requests, called } = start();
     await called;
     expect(requests).toHaveLength(1);

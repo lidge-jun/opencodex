@@ -47,6 +47,11 @@ export function servingRuntimesPath(dir: string = getConfigDir()): string {
   return join(dir, "serving-runtimes.json");
 }
 
+/** Every install that was ever seen in serving-runtimes.json. Versions that cannot read compressed history do not know this file. */
+export function seenRuntimesPath(dir: string = getConfigDir()): string {
+  return join(dir, "serving-runtimes-seen.json");
+}
+
 /**
  * The argv prefix that relaunches THIS install's proxy: `[exe]` for a compiled
  * standalone binary, `[bun, cli/index.ts]` for a package install. Lives here because
@@ -72,6 +77,7 @@ export interface ServedRuntimeRecord {
 
 /** Bound on retained installs; the file is operator-facing state, not a log. */
 const MAX_SERVING_RUNTIME_RECORDS = 16;
+const MAX_SEEN_RUNTIME_RECORDS = 64;
 
 /**
  * Probe budget for re-verifying a recorded binary. Runs once per service-child start,
@@ -110,22 +116,43 @@ function isValidRecord(value: unknown): value is ServedRuntimeRecord {
   return typeof record.servedAt === "string";
 }
 
-/**
- * The census for a decision that every listed install has to survive: null when it is missing, unreadable or
- * has an entry nobody can interpret. An install could then have served this home without being listed.
- * `incompleteSince` says until when an install may have served this home that is not listed: such a file was
- * written again then, which forgot its entries, or a full list dropped an install that last served then.
- */
-export function readCompleteServingRuntimes(dir: string = getConfigDir()): { runtimes: ServedRuntimeRecord[]; incompleteSince?: string } | null {
+type InstallCensus = { runtimes: ServedRuntimeRecord[]; incompleteSince?: string };
+const isDate = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
+
+/** Null when it is unreadable or has an entry nobody can interpret, undefined when it is missing. */
+function readCensusFile(path: string): InstallCensus | null | undefined {
   try {
-    const { runtimes, incompleteSince } = JSON.parse(readFileSync(servingRuntimesPath(dir), "utf-8")) as { runtimes?: unknown; incompleteSince?: unknown };
-    const isDate = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
+    const { runtimes, incompleteSince } = JSON.parse(readFileSync(path, "utf-8")) as { runtimes?: unknown; incompleteSince?: unknown };
     if (!Array.isArray(runtimes) || !runtimes.every((record): record is ServedRuntimeRecord => isValidRecord(record) && isDate(record.servedAt))) return null;
     if (incompleteSince === undefined) return { runtimes };
     return isDate(incompleteSince) ? { runtimes, incompleteSince } : null;
-  } catch {
-    return null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
   }
+}
+
+/** Each install once, as it served last. */
+function mergeInstalls(...lists: ServedRuntimeRecord[][]): ServedRuntimeRecord[] {
+  const installs = new Map<string, ServedRuntimeRecord>();
+  for (const record of lists.flat()) {
+    const key = servingRuntimeCommandKey(record.command);
+    const known = installs.get(key);
+    if (!known || Date.parse(record.servedAt) > Date.parse(known.servedAt)) installs.set(key, record);
+  }
+  return [...installs.values()];
+}
+
+/**
+ * The census for a decision that every install has to survive: null when one of its two files is missing or
+ * cannot be read. An install could then have served this home without being listed. Older versions write
+ * only serving-runtimes.json, and only what they know about it, so the second file keeps what they drop.
+ * `incompleteSince` says until when an install may have served this home that neither file lists: a damaged
+ * file was written again then, which forgot its entries, or a full list dropped an install that last served then.
+ */
+export function readCompleteServingRuntimes(dir: string = getConfigDir()): InstallCensus | null {
+  const listed = readCensusFile(servingRuntimesPath(dir));
+  const seen = readCensusFile(seenRuntimesPath(dir));
+  return listed && seen ? { ...seen, runtimes: mergeInstalls(listed.runtimes, seen.runtimes) } : null;
 }
 
 /** Read the census. Malformed entries are dropped; a malformed file reads as empty. */
@@ -163,11 +190,14 @@ export function recordServingRuntime(
           if (stillOwner && !stillOwner()) return;
           const key = servingRuntimeCommandKey(record.command);
           const merged = [record, ...readServingRuntimes(dir).filter(entry => servingRuntimeCommandKey(entry.command) !== key)];
-          const known = existsSync(servingRuntimesPath(dir)) ? readCompleteServingRuntimes(dir) : { incompleteSince: undefined };
-          const forgotten = merged.slice(MAX_SERVING_RUNTIME_RECORDS).filter(entry => entry.readsCompressedUsage !== true).map(entry => entry.servedAt);
-          const incompleteSince = [known ? known.incompleteSince : new Date().toISOString(), ...forgotten]
-            .flatMap(date => date !== undefined && Number.isFinite(Date.parse(date)) ? [date] : []).toSorted((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
-          atomicWriteFile(servingRuntimesPath(dir), JSON.stringify({ runtimes: merged.slice(0, MAX_SERVING_RUNTIME_RECORDS), incompleteSince }, null, 2) + "\n");
+          const known = [servingRuntimesPath(dir), seenRuntimesPath(dir)].map(readCensusFile);
+          const installs = [record, ...mergeInstalls(...known.map(census => census?.runtimes ?? [])).filter(entry => servingRuntimeCommandKey(entry.command) !== key)];
+          const forgotten = installs.slice(MAX_SEEN_RUNTIME_RECORDS).filter(entry => entry.readsCompressedUsage !== true).map(entry => entry.servedAt);
+          const incompleteSince = [...known.map(census => census === null ? new Date().toISOString() : census?.incompleteSince), ...forgotten]
+            .filter(isDate).toSorted((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
+          // First, because the other write is what forgets a damaged list.
+          atomicWriteFile(seenRuntimesPath(dir), JSON.stringify({ runtimes: installs.slice(0, MAX_SEEN_RUNTIME_RECORDS), incompleteSince }, null, 2) + "\n");
+          atomicWriteFile(servingRuntimesPath(dir), JSON.stringify({ runtimes: merged.slice(0, MAX_SERVING_RUNTIME_RECORDS) }, null, 2) + "\n");
         }, dir);
         break;
       } catch (error) {

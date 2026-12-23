@@ -17,6 +17,7 @@ import {
   serviceClaimMatchesCurrentHomes,
   serviceManagerOwnsCurrentHome,
   servingRuntimeCommandKey,
+  seenRuntimesPath,
   servingRuntimesPath,
   type ServedRuntimeRecord,
 } from "../../src/config/serving-runtimes";
@@ -73,10 +74,54 @@ describe("serving runtime census", () => {
     expect(readCompleteServingRuntimes(dir)).toBeNull();
     recordServingRuntime(current, dir);
     const { runtimes, incompleteSince } = readCompleteServingRuntimes(dir)!;
-    expect(runtimes).toEqual([current]);
+    expect(runtimes).toEqual([current, old]);
     expect(Math.abs(Date.now() - Date.parse(incompleteSince!))).toBeLessThan(60_000);
     recordServingRuntime(old, dir);
     expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: [old, current], incompleteSince });
+  });
+
+  /** What every version up to 2.100.33 does: it writes back what it can read of one file, without the date. */
+  const recordAsOlderVersion = (runtime: ServedRuntimeRecord, dir: string): void => {
+    const others = readServingRuntimes(dir).filter(entry => entry.command[0] !== runtime.command[0]);
+    writeFileSync(servingRuntimesPath(dir), JSON.stringify({ runtimes: [runtime, ...others] }));
+  };
+
+  test("an older version that writes the list again does not end the wait", () => {
+    const dir = freshDir();
+    const [forgotten, updated, current] = ["forgotten", "updated", "current"].map(name => record([fakeBinary(dir, name)], "2.67.0")) as [ServedRuntimeRecord, ServedRuntimeRecord, ServedRuntimeRecord];
+    const reads = { readsCompressedUsage: true as const };
+    recordAsOlderVersion(forgotten, dir);
+    writeFileSync(servingRuntimesPath(dir), "{");
+    recordServingRuntime({ ...current, ...reads }, dir);
+    const { incompleteSince } = readCompleteServingRuntimes(dir)!;
+    expect(incompleteSince).toBeDefined();
+    recordAsOlderVersion(updated, dir);
+    recordServingRuntime({ ...updated, ...reads }, dir);
+    expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: [{ ...updated, ...reads }, { ...current, ...reads }], incompleteSince });
+  });
+
+  test("an install that was seen once stays known when an older version writes a damaged list again", () => {
+    const dir = freshDir();
+    const [older, other, current] = ["older", "other", "current"].map(name => record([fakeBinary(dir, name)], "2.67.0")) as [ServedRuntimeRecord, ServedRuntimeRecord, ServedRuntimeRecord];
+    recordAsOlderVersion(older, dir);
+    recordServingRuntime(current, dir);
+    writeFileSync(servingRuntimesPath(dir), "{");
+    recordAsOlderVersion(other, dir);
+    expect(readCompleteServingRuntimes(dir)!.runtimes).toEqual([other, current, older]);
+    recordServingRuntime(current, dir);
+    expect(readCompleteServingRuntimes(dir)!.runtimes).toContainEqual(older);
+  });
+
+  test("the install that starts counts as it is now, even with an older clock", () => {
+    const dir = freshDir();
+    const command = [fakeBinary(dir, "ocx")];
+    recordServingRuntime({ ...record(command, "2.68.0"), readsCompressedUsage: true }, dir);
+    const again = record(command, "2.67.0", "2026-09-27T00:00:00.000Z");
+    recordServingRuntime(again, dir);
+    expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: [again] });
+    expect(readCompleteServingRuntimes(dir)).not.toBeNull();
+    rmSync(seenRuntimesPath(dir));
+    expect(readCompleteServingRuntimes(dir)).toBeNull();
   });
 
   test("a full list notes when it forgets an install that cannot read compressed history", () => {
@@ -84,15 +129,15 @@ describe("serving runtime census", () => {
     const at = (minute: number) => new Date(Date.UTC(2026, 11, 22, 10, minute)).toISOString();
     const readsCompressedUsage = true as const;
     const old = { ...record([fakeBinary(dir, "old")], "2.67.0"), servedAt: at(0) };
-    const newer = Array.from({ length: 17 }, (_, index) => ({ ...record([fakeBinary(dir, "new" + index)], "2.68.0"), servedAt: at(index + 1), readsCompressedUsage }));
+    const newer = Array.from({ length: 65 }, (_, index) => ({ ...record([fakeBinary(dir, "new" + index)], "2.68.0"), servedAt: at(index + 1), readsCompressedUsage }));
     recordServingRuntime(old, dir);
-    for (const runtime of newer.slice(0, 15)) recordServingRuntime(runtime, dir);
-    expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: [...newer.slice(0, 15).reverse(), old] });
-    recordServingRuntime(newer[15]!, dir);
+    for (const runtime of newer.slice(0, 63)) recordServingRuntime(runtime, dir);
+    expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: [...newer.slice(0, 63).reverse(), old] });
+    recordServingRuntime(newer[63]!, dir);
     // It counts for as long as it would have if it were still listed.
-    expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: newer.slice(0, 16).reverse(), incompleteSince: old.servedAt });
+    expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: newer.slice(0, 64).reverse(), incompleteSince: old.servedAt });
     // Forgetting one that can read it changes nothing.
-    recordServingRuntime(newer[16]!, dir);
+    recordServingRuntime(newer[64]!, dir);
     expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: newer.slice(1).reverse(), incompleteSince: old.servedAt });
   });
 

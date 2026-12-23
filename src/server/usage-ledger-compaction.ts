@@ -8,7 +8,7 @@
  */
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { getConfigDir } from "../config/paths";
-import { readCompleteServingRuntimes, servingRuntimesPath, type ServedRuntimeRecord } from "../config/serving-runtimes";
+import { readCompleteServingRuntimes, seenRuntimesPath, servingRuntimesPath, type ServedRuntimeRecord } from "../config/serving-runtimes";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { hardenSecretDirAsync } from "../lib/windows-secret-acl";
 import { spawnWorker } from "../lib/worker-embed";
@@ -27,7 +27,7 @@ const IN_USE_RETRY_MS = 60_000;
 const MAX_IN_USE_RETRIES = 10;
 const FAILURE_RETRY_MS = DAY_MS;
 const OLDER_INSTALL_DAYS = 30;
-const FORGET_INSTALLS = "Update or remove every other OpenCodex install that uses it. Then delete that file, if it is there, and restart OpenCodex";
+const FORGET_INSTALLS = "Update or remove every other OpenCodex install that uses it. Then delete both files, if they are there, and restart OpenCodex";
 
 export interface UsageLedgerCompactionSettings { enabled: boolean; maxBytes?: number }
 
@@ -50,11 +50,16 @@ export interface UsageLedgerCompaction {
   drain(): Promise<void>;
 }
 
+/** One that cannot be looked at may still be there. */
+function mayExist(path: string): boolean {
+  try { return statSync(path, { throwIfNoEntry: false }) !== undefined; } catch { return true; }
+}
+
 /** An install that served this home lately, is still there and would show only the newest rows. */
 export function olderInstallOnHome(records: readonly ServedRuntimeRecord[], now: number): ServedRuntimeRecord | null {
   return records.find(record => record.readsCompressedUsage !== true
     && now - Date.parse(record.servedAt) < OLDER_INSTALL_DAYS * DAY_MS
-    && existsSync(record.command.at(-1)!)) ?? null;
+    && mayExist(record.command.at(-1)!)) ?? null;
 }
 
 interface WorkerRun { reply: Promise<CompactionReply>; stop(): void; exited: Promise<void> }
@@ -125,10 +130,10 @@ export function startUsageLedgerCompaction(options: UsageLedgerCompactionOptions
     const home = getConfigDir();
     const served = enabled ? readCompleteServingRuntimes(home) : { runtimes: [] };
     if (!served) {
-      throw new Error(`${servingRuntimesPath(home)} is missing or damaged, so OpenCodex cannot tell whether an older version also uses this folder. ${FORGET_INSTALLS}`);
+      throw new Error(`${servingRuntimesPath(home)} or ${seenRuntimesPath(home)} is missing or damaged, so OpenCodex cannot tell whether an older version also uses this folder. ${FORGET_INSTALLS}`);
     }
     if (served.incompleteSince !== undefined && Date.now() - Date.parse(served.incompleteSince) < OLDER_INSTALL_DAYS * DAY_MS) {
-      throw new Error(`${servingRuntimesPath(home)} lost entries (up to ${served.incompleteSince.slice(0, 10)}), because it was damaged or too long. An older version that also uses this folder may be missing in it. Compression waits ${OLDER_INSTALL_DAYS} days from then. To start earlier: ${FORGET_INSTALLS}`);
+      throw new Error(`${servingRuntimesPath(home)} or ${seenRuntimesPath(home)} lost entries (up to ${served.incompleteSince.slice(0, 10)}), because it was damaged or too long. An older version that also uses this folder may be missing in them. Compression waits ${OLDER_INSTALL_DAYS} days from then. To start earlier: ${FORGET_INSTALLS}`);
     }
     const older = olderInstallOnHome(served.runtimes, Date.now());
     if (older) {
