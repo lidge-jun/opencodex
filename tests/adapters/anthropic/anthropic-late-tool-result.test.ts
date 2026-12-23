@@ -45,10 +45,14 @@ describe("Anthropic replay of a tool result recorded after a mid-turn message", 
   });
 
   test("an image result behind a note stays a tool_result", async () => {
-    const image = { type: "image", imageUrl: "data:image/png;base64,iVBORw0KGgo=" };
+    const image = { type: "image", imageUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" };
     const wire = await replay([calls("call_1"), note("hook note"), result("call_1", [{ type: "text", text: "shot" }, image])]);
     expect((wire[2]?.content as Block[]).map(b => b.type)).toEqual(["tool_result"]);
-    expect(JSON.stringify(wire[2])).toContain("image");
+    const inner = (wire[2]?.content as Block[])[0]?.content;
+    expect(inner).toMatchObject([
+      { type: "text", text: "shot" },
+      { type: "image", source: { type: "base64", media_type: expect.stringMatching(/^image\//), data: expect.any(String) } },
+    ]);
     expect(textOf(wire[3]!)).toBe("hook note");
   });
 
@@ -71,6 +75,20 @@ describe("Anthropic replay of a tool result recorded after a mid-turn message", 
     expect(textOf(wire[3]!)).toBe("hook note");
     expect((wire[5]?.content as Block[]).map(b => b.type)).toEqual(["tool_result", "text"]);
     expect(textOf(wire[5]!)).toContain("without adjacent tool_use");
+  });
+
+  test("a repeated result between a note and the last awaited result stays behind the note", async () => {
+    const wire = await replay([
+      calls("call_1", "call_2"), result("call_1"), note("hook note"), result("call_1", "again"), result("call_2"), user("continue"),
+    ]);
+    expect(wire[2]?.content).toMatchObject([
+      { type: "tool_result", tool_use_id: "call_1", content: "output of call_1" },
+      { type: "tool_result", tool_use_id: "call_2", content: "output of call_2" },
+    ]);
+    expect(wire[2]?.content).toHaveLength(2);
+    expect(textOf(wire[3]!)).toBe("hook note");
+    expect(textOf(wire[4]!)).toContain("again");
+    expect(textOf(wire[5]!)).toBe("continue");
   });
 
   test("a repeated or foreign result behind a note does not hold the note back", async () => {

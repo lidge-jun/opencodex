@@ -1004,7 +1004,9 @@ export function messagesToAnthropicFormat(
               seen.add(wireResultId);
             } else {
               const orphan = orphanToolResultContent(tr);
-              orphanBlocks.push(...(typeof orphan === "string" ? [{ type: "text", text: orphan }] : orphan));
+              // Behind a held message an unpaired output keeps its place there, as its own turn.
+              if (deferred.length > 0) deferred.push({ role: "user", content: orphan });
+              else orphanBlocks.push(...(typeof orphan === "string" ? [{ type: "text", text: orphan }] : orphan));
             }
           }
           for (const id of toolUseIds) {
