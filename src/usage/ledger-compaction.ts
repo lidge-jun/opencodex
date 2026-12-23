@@ -15,7 +15,7 @@
  * longer than the grace period, when restoring for longer than RESTORE_SETTLE_MS.
  */
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, statfsSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, statfsSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { flushDirectoryToDisk, flushFileToDisk, flushPathToDisk, renameDurably } from "../lib/durable-sync";
 import {
@@ -91,6 +91,9 @@ function writeFully(fd: number, bytes: Uint8Array, position?: number): void {
     written += writeSync(fd, bytes, written, bytes.length - written, position === undefined ? null : position + written);
   }
 }
+
+/** Unlike existsSync, this fails when nobody can tell. Taking an unfinished restore for a missing one would hide rows. */
+const exists = (path: string): boolean => statSync(path, { throwIfNoEntry: false }) !== undefined;
 
 function removeIfPresent(path: string): void {
   try {
@@ -218,7 +221,7 @@ class Run {
    * False when an outgoing file has to stay for now; usage.jsonl must not be renamed until it is gone.
    */
   async sweep(): Promise<boolean> {
-    if (!existsSync(this.dir)) return true;
+    if (!exists(this.dir)) return true;
     const mark = readRestoreMark(this.options.ledgerPath);
     if (mark.state === "committed") return this.deletePieces(mark.plain);
     for (const name of readdirSync(this.dir)) if (name.endsWith(TEMPORARY_SUFFIX)) removeIfPresent(join(this.dir, name));
@@ -324,6 +327,8 @@ class Run {
   rename(): void {
     const { ledgerPath } = this.options;
     const layout = readLedgerLayout(ledgerPath);
+    // They belong to a finished restore. Next to a new file they would make the whole history unreadable.
+    if (!layout && exists(this.dir) && readdirSync(this.dir).some(isLedgerPieceName)) throw new LedgerCompactionError("old history files are still there");
     // The name says how long the file is at least, so this is measured before the flush makes it true.
     const { size, birthtimeMs } = statSync(ledgerPath);
     // The rows were appended without a flush; from here on this file is an original others rely on.
@@ -333,7 +338,7 @@ class Run {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const start = layout?.currentStart ?? 0;
     const target = join(this.dir, pendingFileName(identity, start, size));
-    if (existsSync(target)) throw new LedgerCompactionError("the renamed file already exists");
+    if (exists(target)) throw new LedgerCompactionError("the renamed file already exists");
     this.assertRestorable();
     renameDurably(ledgerPath, target);
     this.step("renamed");
@@ -374,7 +379,7 @@ class Run {
     await this.withPending(layout, piece, async ({ parts, ledgerId, read, before }) => {
       const wanted = new Set(parts.map(part => part.path));
       for (const path of layout.superseded) if (!wanted.has(path)) removeIfPresent(path);
-      const missing = parts.filter(part => !existsSync(part.path));
+      const missing = parts.filter(part => !exists(part.path));
       if (missing.length === 0) return;
       try {
         assertSpace(this.dir, before.size * SPACE_PER_BYTE);
@@ -417,7 +422,7 @@ class Run {
     // Compared again although it was compared when written: this is what the deletion rests on.
     const compared = await this.withPending(layout, piece, async ({ parts, ledgerId, read, before }) => {
       for (const part of parts) {
-        if (!existsSync(part.path)) return null;
+        if (!exists(part.path)) return null;
         try {
           await comparePart(part.path, { ...part, ledgerId }, read, this.pause);
         } catch (error) {
@@ -528,7 +533,7 @@ function strandedRowsMessage(path: string): string {
 /** Rows that no run can bring back on its own, and what to do about them. */
 export function strandedRows(ledgerPath: string): string | null {
   const dir = usageSegmentsDir(ledgerPath);
-  if (!existsSync(dir)) return null;
+  if (!exists(dir)) return null;
   const name = readdirSync(dir).find(candidate => parseOutgoingName(candidate)?.name === REPLACED_NAME && !sameFile(join(dir, candidate), ledgerPath));
   // Asked last: a restore that is switching files right now is finished by then.
   return name === undefined || readRestoreMark(ledgerPath).state === "committed" ? null : strandedRowsMessage(join(dir, name));
@@ -596,7 +601,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
       await Bun.sleep(1000);
     }
   };
-  if (existsSync(run.dir)) {
+  if (exists(run.dir)) {
     const mark = readRestoreMark(ledgerPath);
     if (mark.state === "committed") {
       await finish(() => run.deletePieces(readRestoredPlain(ledgerPath)));
@@ -694,7 +699,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     // A second name keeps the replaced file until rows that still reach it have been moved.
     let second = "";
     for (let attempt = 1; !committed; attempt += 1) {
-      if (current === undefined && existsSync(ledgerPath)) throw new LedgerCompactionError(WRITTEN_MEANWHILE);
+      if (current === undefined && exists(ledgerPath)) throw new LedgerCompactionError(WRITTEN_MEANWHILE);
       if (current !== undefined) {
         const end = completeRowsEnd(current, copied, run.now());
         await copy(readCurrent, copied, end);

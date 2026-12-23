@@ -160,9 +160,17 @@ const contentSha256 = (content: object): string => createHash("sha256").update(J
 
 interface StoredManifest extends LedgerManifest { ledger: string }
 
+/** Null when it is missing or damaged. One that cannot be read now is neither: whoever goes on without it could take a finished restore for a split ledger. */
 function readManifest(dir: string): StoredManifest | null {
+  let text: string;
   try {
-    const { sha256, ...value } = JSON.parse(readFileSync(join(dir, LEDGER_MANIFEST_NAME), "utf8")) as Partial<StoredManifest> & { format?: unknown; sha256?: unknown };
+    text = readFileSync(join(dir, LEDGER_MANIFEST_NAME), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    const { sha256, ...value } = JSON.parse(text) as Partial<StoredManifest> & { format?: unknown; sha256?: unknown };
     const valid = sha256 === contentSha256(value) && value.format === 1 && typeof value.ledger === "string" && IDENTITY.test(value.ledger)
       && [value.start, value.currentStart].every(offset => Number.isSafeInteger(offset) && offset! >= 0)
       && value.start! <= value.currentStart!;
