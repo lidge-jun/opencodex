@@ -112,7 +112,7 @@ test("a read past the end is reported, and a missing ledger is not an empty one"
 const NOT_ON_WINDOWS = [1, 2, 3, 4].map(part => "usage-ledger-line-ends-limit-" + part + ".test.ts");
 
 test("the tests that rename, delete or restore ledger files belong to the Windows release set of CI", () => {
-  const names = readdirSync(repoPath("tests/usage")).filter(name => /^usage-ledger-(faults|line-ends|compaction|layout|switch)/.test(name));
+  const names = readdirSync(repoPath("tests/usage")).filter(name => /^usage-ledger-(faults|line-ends|compaction|layout|model|switch)/.test(name));
   expect(names.length).toBeGreaterThan(NOT_ON_WINDOWS.length + 13);
   expect(names.filter(name => !isWindowsSensitive("tests/usage/" + name, readFileSync(repoPath("tests/usage/" + name), "utf8"))).sort()).toEqual(NOT_ON_WINDOWS);
 });

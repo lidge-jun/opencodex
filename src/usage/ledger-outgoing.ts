@@ -17,12 +17,16 @@
 import { closeSync, fstatSync, ftruncateSync, openSync, readSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { flushDirectoryToDisk, flushFileToDisk, renameDurably } from "../lib/durable-sync";
+import { USAGE_LEDGER_MAX_ROW_BYTES } from "./ledger-layout";
+import type { LedgerRead } from "./ledger-part";
 
 const OUTGOING = /^(.+)\.(\d+)(?:@(\d+))?\.retired$/;
 const CHUNK_BYTES = 1024 * 1024;
 const LF = 0x0a;
 /** A row without its line feed is still being written, unless the file has not changed for this long. */
 export const CUT_OFF_ROW_MS = 60_000;
+/** Compressing can wait longer for the rest of a row. That costs only disk space. */
+export const CUT_OFF_ROW_PATIENT_MS = 24 * 60 * 60_000;
 /** Rows that keep coming are left to the next run. */
 const MAX_ROUNDS = 100;
 
@@ -31,6 +35,8 @@ export type OutgoingStep = "late-rows-recorded" | "late-rows-moved" | "late-rows
 export interface OutgoingOptions {
   ledgerPath: string;
   now: () => number;
+  /** How long an unchanged file may end inside a row before that row counts as cut off. */
+  cutOffMs: number;
   step: (step: OutgoingStep) => void;
 }
 
@@ -58,10 +64,10 @@ function readExactly(fd: number, position: number, length: number): Buffer {
  * Where the complete rows of an open file end, not before `from`. The size alone is not enough: while a
  * long row is written, it can show a part of it.
  */
-export function completeRowsEnd(fd: number, from: number, now: number): number {
+export function completeRowsEnd(fd: number, from: number, now: number, cutOffMs = CUT_OFF_ROW_MS): number {
   const { size, mtimeMs } = fstatSync(fd);
   if (size <= from) return from;
-  if (now - mtimeMs >= CUT_OFF_ROW_MS) return size;
+  if (now - mtimeMs >= cutOffMs) return size;
   for (let end = size; end > from;) {
     const start = Math.max(from, end - CHUNK_BYTES);
     const index = readExactly(fd, start, end - start).lastIndexOf(LF);
@@ -69,6 +75,53 @@ export function completeRowsEnd(fd: number, from: number, now: number): number {
     end = start;
   }
   return from;
+}
+
+export function endsInsideRow(fd: number): boolean {
+  const { size } = fstatSync(fd);
+  return size > 0 && readExactly(fd, size - 1, 1)[0] !== LF;
+}
+
+const isRow = (bytes: Buffer): boolean => {
+  try {
+    const value: unknown = JSON.parse(bytes.toString("utf8"));
+    return typeof value === "object" && value !== null;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Where to go on copying a file whose first `from` bytes were copied before. They can end inside a row that
+ * counted as cut off, and its program can still have written the rest. Then the whole row is copied once more,
+ * from its start. The piece that was copied is not a row, so nothing is there twice. What follows can also be
+ * another program's row, or only the line feed that a whole row lacked: then copying goes on at `from`.
+ */
+export function continuedRowStart(read: LedgerRead, from: number, to: number): number {
+  if (from <= 0 || from >= to) return from;
+  const bytesAt = (position: number, length: number): Buffer => {
+    const bytes = Buffer.allocUnsafe(length);
+    for (let filled = 0; filled < length;) {
+      const count = read(bytes, filled, length - filled, position + filled);
+      if (count <= 0) throw new Error("a ledger file ended early");
+      filled += count;
+    }
+    return bytes;
+  };
+  if (bytesAt(from - 1, 1)[0] === LF) return from;
+  // Readers skip a longer line anyway.
+  const before = bytesAt(Math.max(0, from - USAGE_LEDGER_MAX_ROW_BYTES), Math.min(from, USAGE_LEDGER_MAX_ROW_BYTES));
+  const begin = before.lastIndexOf(LF);
+  if (begin < 0 && before.length < from) return from;
+  const started = before.subarray(begin + 1);
+  const after = bytesAt(from, Math.min(to - from, USAGE_LEDGER_MAX_ROW_BYTES));
+  const end = after.indexOf(LF);
+  const rest = end < 0 ? after : after.subarray(0, end);
+  if (rest.toString("utf8").trim() === "" || isRow(started) || isRow(rest)) return from;
+  if (end >= 0 && !isRow(Buffer.concat([started, rest]))) {
+    console.warn(`[usage] a line of ${started.length + rest.length} bytes in an old history file is no readable request. It is kept in usage.jsonl, where readers skip it`);
+  }
+  return from - started.length;
 }
 
 /**
@@ -149,7 +202,22 @@ function appendRows(fd: number, rows: Buffer[], open: boolean, stored: (bytes: B
   const lineFeed = Buffer.from("\n");
   for (let first = 0; first < rows.length || open;) {
     const bytes = Buffer.concat([lineFeed, ...rows.slice(first).flatMap(row => [row, lineFeed])]);
-    const count = writeSync(fd, bytes);
+    const { size } = fstatSync(fd);
+    let count: number;
+    try {
+      count = writeSync(fd, bytes);
+    } catch (error) {
+      // It can have stored a part before it failed. Only the end of the file says how much.
+      const end = fstatSync(fd).size;
+      const added = readExactly(fd, Math.max(size, end - bytes.length), Math.min(end - size, bytes.length));
+      for (let start = added.indexOf(LF); start >= 0; start = added.indexOf(LF, start + 1)) {
+        const part = added.subarray(start);
+        if (!part.equals(bytes.subarray(0, part.length))) continue;
+        stored(part);
+        break;
+      }
+      throw error;
+    }
     stored(bytes.subarray(0, count));
     const before = first;
     let end = 1;
@@ -165,7 +233,8 @@ function appendRows(fd: number, rows: Buffer[], open: boolean, stored: (bytes: B
  */
 export function moveRows(fd: number, from: number, to: number, ledgerPath: string, movingTo: number, resumed: boolean): void {
   if (to <= from) return;
-  const late = readExactly(fd, from, to - from);
+  const begin = continuedRowStart((target, offset, length, position) => readSync(fd, target, offset, length, position), from, to);
+  const late = readExactly(fd, begin, to - begin);
   const rows: Buffer[] = [];
   for (let start = 0; start < late.length;) {
     const index = late.indexOf(LF, start);
@@ -217,7 +286,7 @@ export function deleteOutgoingFile(path: string, options: OutgoingOptions): bool
   }
 }
 
-function moveAndDelete(path: string, { ledgerPath, now, step }: OutgoingOptions): boolean {
+function moveAndDelete(path: string, { ledgerPath, now, cutOffMs, step }: OutgoingOptions): boolean {
   const parsed = parseOutgoingName(basename(path));
   if (!parsed) throw new Error(`${path} is not an outgoing ledger file`);
   const { name } = parsed;
@@ -244,7 +313,7 @@ function moveAndDelete(path: string, { ledgerPath, now, step }: OutgoingOptions)
   let resumed = movingTo !== undefined;
   for (let round = 0; ; round += 1) {
     if (movingTo === undefined) {
-      const { size, end } = withFile(fd => ({ size: fstatSync(fd).size, end: completeRowsEnd(fd, covered, now()) }));
+      const { size, end } = withFile(fd => ({ size: fstatSync(fd).size, end: completeRowsEnd(fd, covered, now(), cutOffMs) }));
       if (size <= covered) {
         if (unlinkIfCovered()) return true;
         // A row arrived since. It gets a round of its own.
@@ -257,7 +326,7 @@ function moveAndDelete(path: string, { ledgerPath, now, step }: OutgoingOptions)
     }
     const start = movingTo;
     covered = withFile(fd => {
-      const end = completeRowsEnd(fd, covered, now());
+      const end = completeRowsEnd(fd, covered, now(), cutOffMs);
       moveRows(fd, covered, end, ledgerPath, start, resumed);
       return end;
     });

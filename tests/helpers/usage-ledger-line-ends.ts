@@ -37,7 +37,8 @@ const CURRENT = { "no file": null, "nothing": "", "whole rows": "", "whole rows 
 type OldEnd = keyof typeof OLD_ENDS;
 type Current = keyof typeof CURRENT;
 type OldFile = readonly [end: OldEnd, kind: "compressed" | "renamed"];
-const later = (): number => Date.now() + 2 * 60 * 60_000;
+/** A file that ends inside a row waits a day for the rest. */
+const later = (): number => Date.now() + 25 * 60 * 60_000;
 
 class Home {
   constructor(readonly limited: boolean) {}

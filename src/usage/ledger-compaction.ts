@@ -22,7 +22,7 @@ import {
   isLedgerPieceName, isPendingFileName, lateLedgerBytes, LEDGER_MANIFEST_NAME, ledgerIdentityText, ledgerManifestText, openLedgerPiece, partFileName, pendingFileName,
   readLedgerLayout, readRestoreMark, restoredHead, usageSegmentsDir, type LedgerIdentity, type LedgerLayout, type LedgerManifest, type LedgerPiece,
 } from "./ledger-layout";
-import { completeRowsEnd, CUT_OFF_ROW_MS, deleteOutgoingFile, isInUse, moveRows, outgoingName, parseOutgoingName, type OutgoingStep } from "./ledger-outgoing";
+import { completeRowsEnd, continuedRowStart, CUT_OFF_ROW_MS, CUT_OFF_ROW_PATIENT_MS, deleteOutgoingFile, endsInsideRow, isInUse, moveRows, outgoingName, parseOutgoingName, type OutgoingStep } from "./ledger-outgoing";
 import { openLedgerPart, writeLedgerPart, type LedgerRead } from "./ledger-part";
 import { USAGE_LEDGER_RETENTION_TARGET_RATIO } from "./retention-contract";
 
@@ -32,6 +32,8 @@ export const LEDGER_ROTATE_BYTES = 256 * 1024 * 1024;
 export const LEDGER_PART_BYTES = 512 * 1024 * 1024;
 /** How long the plain file stays after its last change, the rename included. */
 export const LEDGER_GRACE_MS = 60 * 60_000;
+/** An old file can wait a day for the rest of a row, so it is not looked at every minute. */
+const OUTGOING_RETRY_MS = 10 * 60_000;
 const PARTS_PER_LIMIT = 8;
 const MIN_SAVING = 0.25;
 const SPACE_PER_BYTE = 0.2;
@@ -63,6 +65,8 @@ export interface CompactionOptions {
   partBytes?: number;
   graceMs?: number;
   settleMs?: number;
+  /** How long an old file that ends inside a row is kept, in case the rest still comes. */
+  cutOffMs?: number;
   now?: () => number;
   /** Runs after each chunk of work with the bytes it covered. */
   pause?: (bytes: number) => Promise<void>;
@@ -223,6 +227,7 @@ class Run {
   async sweep(): Promise<boolean> {
     if (!exists(this.dir)) return true;
     const mark = readRestoreMark(this.options.ledgerPath);
+    removeIfPresent(join(this.dir, LINK_PROBE_NAME));
     if (mark.state === "committed") return this.deletePieces(mark.plain);
     for (const name of readdirSync(this.dir)) if (name.endsWith(TEMPORARY_SUFFIX)) removeIfPresent(join(this.dir, name));
     const clear = this.deleteOutgoing();
@@ -254,7 +259,7 @@ class Run {
   }
 
   deleteOutgoingFile(path: string): boolean {
-    return deleteOutgoingFile(path, { ledgerPath: this.options.ledgerPath, now: this.now, step: this.step });
+    return deleteOutgoingFile(path, { ledgerPath: this.options.ledgerPath, now: this.now, cutOffMs: this.options.cutOffMs ?? CUT_OFF_ROW_PATIENT_MS, step: this.step });
   }
 
   /**
@@ -354,6 +359,7 @@ class Run {
     try {
       linkSync(this.options.ledgerPath, probe);
     } catch (error) {
+      removeIfPresent(probe);
       throw new LedgerCompactionError(`${NO_SECOND_NAME} (${(error as NodeJS.ErrnoException).code})`);
     }
     unlinkSync(probe);
@@ -412,9 +418,14 @@ class Run {
     });
   }
 
+  private endsInsideRow(path: string): boolean {
+    const fd = openSync(path, "r");
+    try { return endsInsideRow(fd); } finally { closeSync(fd); }
+  }
+
   /** Milliseconds until the plain file may go, 0 when it is gone. */
   async retirePlainFile(layout: LedgerLayout, piece: LedgerPiece): Promise<number> {
-    const graceMs = this.options.graceMs ?? LEDGER_GRACE_MS;
+    const graceMs = Math.max(this.options.graceMs ?? LEDGER_GRACE_MS, this.endsInsideRow(piece.path) ? this.options.cutOffMs ?? CUT_OFF_ROW_PATIENT_MS : 0);
     // Renaming and appending both move the change time, so either starts the wait again. A clock that
     // was set back only makes it longer, up to one full period from now.
     const age = this.now() - statSync(piece.path).ctimeMs;
@@ -444,7 +455,7 @@ class Run {
     }
     // From here on the parts are the ledger. The plain file stays until it holds nothing they lack.
     this.step("retired");
-    if (!this.deleteOutgoingFile(outgoing)) return CUT_OFF_ROW_MS;
+    if (!this.deleteOutgoingFile(outgoing)) return OUTGOING_RETRY_MS;
     this.step("deleted");
     flushDirectoryToDisk(this.dir);
     return 0;
@@ -486,7 +497,7 @@ function rowBytes(piece: LedgerPiece, original: LedgerIdentity): number {
 /** One pass over everything that is due. A failure leaves every row readable and throws. */
 export async function compactUsageLedger(options: CompactionOptions): Promise<CompactionOutcome> {
   const run = new Run(options);
-  if (!await run.sweep()) return { kind: "waiting", delayMs: CUT_OFF_ROW_MS };
+  if (!await run.sweep()) return { kind: "waiting", delayMs: OUTGOING_RETRY_MS };
   let delayMs = 0;
   const finishPending = async (): Promise<void> => {
     const layout = readLedgerLayout(options.ledgerPath);
@@ -593,7 +604,7 @@ const WRITTEN_MEANWHILE = "another program wrote to the usage history; run the c
  */
 export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledgerPath" | "pause" | "settleMs" | "now" | "onStep">): Promise<RestoreOutcome> {
   const { ledgerPath } = options;
-  const run = new Run({ ...options, rotate: false });
+  const run = new Run({ ...options, rotate: false, cutOffMs: CUT_OFF_ROW_MS });
   /** A row that is still being written holds this up for CUT_OFF_ROW_MS at most. */
   const finish = async (work: () => boolean | Promise<boolean>): Promise<void> => {
     for (const deadline = Date.now() + 2 * CUT_OFF_ROW_MS; !await work();) {
@@ -602,6 +613,8 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     }
   };
   if (exists(run.dir)) {
+    // A run that was cut off can have left this second name of a plain file, which would outlive its deletion.
+    removeIfPresent(join(run.dir, LINK_PROBE_NAME));
     const mark = readRestoreMark(ledgerPath);
     if (mark.state === "committed") {
       await finish(() => run.deletePieces(readRestoredPlain(ledgerPath)));
@@ -638,7 +651,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
   };
   /**
    * The only way into the restored file. Whatever is there may end in a cut-off row, so every range starts on
-   * a line of its own, also one that continues a file: such a row counts as finished by then.
+   * a line of its own. One that goes on in a file therefore begins at `continuedRowStart`.
    */
   const copy = async (read: LedgerRead, from: number, end: number): Promise<void> => {
     if (from < end) endLine();
@@ -702,7 +715,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
       if (current === undefined && exists(ledgerPath)) throw new LedgerCompactionError(WRITTEN_MEANWHILE);
       if (current !== undefined) {
         const end = completeRowsEnd(current, copied, run.now());
-        await copy(readCurrent, copied, end);
+        await copy(readCurrent, continuedRowStart(readCurrent, copied, end), end);
         copied = end;
       }
       // The next row is appended to this file by anybody, who does not look at what is there.
@@ -754,7 +767,8 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     // It was read back above, so it needs no second look, only that it is still in use.
     run.restoredFile = written;
     await finish(() => run.deletePieces(readRestoredPlain(ledgerPath)));
-    return { kind: "restored", bytes };
+    // Rows that arrived during the switch came on top.
+    return { kind: "restored", bytes: statSync(ledgerPath, { throwIfNoEntry: false })?.size ?? bytes };
   } finally {
     for (const fd of [current, output]) try { if (fd !== undefined) closeSync(fd); } catch { /* closed before the switch on Windows */ }
     if (!committed) try { removeIfPresent(temporary); } catch { /* swept by the next run */ }

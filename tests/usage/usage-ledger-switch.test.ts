@@ -1,5 +1,5 @@
 /** The moment a restore or a deletion hands over to another file: nothing that arrives then is overwritten, skipped or hidden. */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,7 +43,66 @@ const at = (wanted: CompactionStep, work: () => void) => {
   return (step: CompactionStep): void => { if (step === wanted && !done) { done = true; work(); } };
 };
 
+/** `row(id)` without its first `begun` bytes comes from a program that stopped in the middle of it for more than a day. */
+const CUTS = { "in the middle": 20, "before its line feed": -1 };
+const aDayLater = (): number => Date.now() + 25 * 60 * 60_000;
+
+describe("a row whose program goes on after a long stop", () => {
+  const steps: CompactionStep[] = ["restore-written", "restore-marked", "restore-linked", "restore-committed", "before-unlink"];
+  test.each(Object.keys(CUTS).flatMap(cut => steps.map(step => [cut, step] as const)))("is whole after a restore, begun in usage.jsonl and cut %s, going on at %s", async (cut, step) => {
+    writeFileSync(ledger, rows(0, 500));
+    await compact({ now: later });
+    const begun = row(500).slice(0, CUTS[cut as keyof typeof CUTS]);
+    writeFileSync(ledger, begun);
+    const open = openSync(ledger, "a");
+    // Windows does not replace a file that a program has open.
+    const goOn = (): void => { writeSync(open, row(500).slice(begun.length)); closeSync(open); };
+    if (process.platform === "win32" && step !== "restore-written" && step !== "restore-marked") return closeSync(open);
+    await restore({ now: aDayLater, onStep: at(step, goOn) });
+    const lines = readFileSync(ledger, "utf8").split("\n").filter(line => line !== "");
+    expect(lines.filter(line => line + "\n" === row(500))).toHaveLength(1);
+    expect(lines.filter(line => line.endsWith("}"))).toHaveLength(501);
+  });
+
+  test("keeps its old file for a day, and is moved as a whole when it ends later", async () => {
+    writeFileSync(ledger, rows(0, 500) + row(500).slice(0, 20));
+    await compact();
+    expect(await compact({ now: later })).toMatchObject({ kind: "waiting" });
+    expect(oldFiles().filter(name => name.endsWith(".pending.jsonl"))).toHaveLength(1);
+    const plain = join(usageSegmentsDir(ledger), oldFiles().find(name => name.endsWith(".pending.jsonl"))!);
+    const open = openSync(plain, "a");
+    await compact({ now: aDayLater, onStep: at("retired", () => { writeSync(open, row(500).slice(20)); closeSync(open); }) });
+    expect(readFileSync(ledger, "utf8").split("\n")).toContain(row(500).trim());
+    expect(oldFiles().filter(name => !name.endsWith(".zst"))).toEqual([]);
+  });
+
+  test("another program's row behind it stays a row of its own, and a line that is no row is kept", async () => {
+    const warnings = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      writeFileSync(ledger, rows(0, 500));
+      await compact({ now: later });
+      writeFileSync(ledger, '{"requestId":"cut');
+      await restore({ now: aDayLater, onStep: at("restore-marked", () => appendFileSync(ledger, row(500))) });
+      expect(readFileSync(ledger, "utf8").split("\n")).toContain(row(500).trim());
+      expect(warnings).not.toHaveBeenCalled();
+      await compact({ now: later });
+      writeFileSync(ledger, '{"requestId":"cut');
+      await restore({ now: aDayLater, onStep: at("restore-marked", () => appendFileSync(ledger, "off and wrong\n")) });
+      expect(readFileSync(ledger, "utf8").split("\n")).toContain('{"requestId":"cutoff and wrong');
+      expect(String(warnings.mock.calls[0])).toContain("no readable request");
+    } finally { warnings.mockRestore(); }
+  });
+});
+
 describe("the switch at the end of a restore", () => {
+  test("says how large the restored file is, late rows included", async () => {
+    writeFileSync(ledger, rows(0, 500));
+    await compact({ now: later });
+    writeFileSync(ledger, rows(500, 510));
+    const outcome = await restore({ onStep: at("restore-linked", () => appendFileSync(ledger, row(510))) });
+    expect(outcome).toEqual({ kind: "restored", bytes: statSync(ledger).size });
+  });
+
   test.each(["empty", "a started row"] as const)("the first row of a new usage.jsonl does not run into a row that was cut off before it (%s)", async start => {
     writeFileSync(ledger, rows(0, 500) + '{"requestId":"cut');
     await compact();
