@@ -107,6 +107,7 @@
   "codex-cli-update-artifacts.test.ts": "codex-integration",
   "codex-cli-update-doctor.test.ts": "codex-integration",
   "codex-cli-update-integrity.test.ts": "codex-integration",
+  "codex-cli-update-old-node.test.ts": "codex-integration",
   "codex-cli-update-job-read-race.test.ts": "codex-integration",
   "codex-cli-update-launcher-policy.test.ts": "codex-integration",
   "codex-cli-update-parent-async.test.ts": "codex-integration",
