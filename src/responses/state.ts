@@ -1,3 +1,4 @@
+import { isLoweredAgentMessage, loweredAgentMetadata, markLoweredAgentMessage } from "./item-provenance";
 import { existsSync, mkdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { atomicWriteFileAsync, chmodIfDrifted, getConfigDir, resolveWriteTarget } from "../config";
@@ -286,6 +287,7 @@ function measureResidentEntry(id: string, entry: ResidentInput): ResidentRespons
     ...(entry.clientThreadId ? { clientThreadId: entry.clientThreadId } : {}),
     ...(entry.replayOwnerKey ? { replayOwnerKey: entry.replayOwnerKey } : {}),
     items: entry.items,
+    ...loweredAgentMetadata(entry.items),
     ...(entry.providerOutputStart !== undefined ? { providerOutputStart: entry.providerOutputStart } : {}),
     ...(entry.providers ? { providers: entry.providers } : {}),
     ...(entry.unforcedStoreFalse ? { unforcedStoreFalse: entry.unforcedStoreFalse } : {}),
@@ -1173,6 +1175,11 @@ export function copyPreviousResponseReplayProvenance(source: unknown, target: un
   if (!Array.isArray(input) || prefixLength > input.length) return;
   replayedInputPrefixLengths.set(target, prefixLength);
   if (clientCarriedReplays.has(source)) clientCarriedReplays.add(target);
+  const original = (source as { input?: unknown }).input;
+  if (!Array.isArray(original)) return;
+  for (let i = 0; i < prefixLength; i++) {
+    if (isLoweredAgentMessage(original[i]) && input[i] && typeof input[i] === "object") markLoweredAgentMessage(input[i]);
+  }
 }
 
 /** True when this exact request could not replay because its task scope did not match. */

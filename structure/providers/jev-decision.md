@@ -79,8 +79,10 @@ Codex v2 `NEW_TASK` and `FOLLOWUP_TASK` items supersede earlier user context eve
 payload is empty or opaque. The task sample excludes the routing header. A later user request
 takes precedence. For a model opted into `v2-plaintext`, the server can also supply one
 readable plaintext slot after the header. Mixed and opaque slots are excluded using the
-existing ciphertext classifiers. Restored two-part agent messages retain their task or reply
-semantics after conversion to user turns. Fresh user text is never parsed as an agent header.
+existing ciphertext classifiers. The proxy marks converted agent messages privately and stores
+their indices in continuation snapshots and spills. Restored slots require the same model opt-in.
+An ambiguous legacy entry without provenance requires full client replay. User text resembling a
+routing header remains user text, including after replay.
 The input dispatched to the target is unchanged.
 When routing to a Decisions endpoint (`isDecisionsEndpoint`), `formatDecisionsInput` projects this state into
 a formatted plain-text `input` string: `Task:` with user task text, `Signals:` (`has_image`, `tool_history`

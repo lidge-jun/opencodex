@@ -77,3 +77,45 @@ export function computeReplayPrefixLength(input: unknown[], fallback = 0): numbe
   const firstLiveIndex = input.findIndex(item => !isHistoricalItem(item));
   return firstLiveIndex === -1 ? input.length : firstLiveIndex;
 }
+
+// A client can send the exact wire shape of a lowered agent message. Only the proxy
+// can mark it, and only the continuation cache serializes the mark.
+const loweredAgentMessages = new WeakSet<object>();
+
+export function markLoweredAgentMessage(item: object): void {
+  loweredAgentMessages.add(item);
+}
+
+export function isLoweredAgentMessage(item: unknown): boolean {
+  return isPlainObject(item) && loweredAgentMessages.has(item);
+}
+
+function resemblesLoweredAgent(item: unknown): boolean {
+  return isPlainObject(item) && item.type === "message" && item.role === "user"
+    && Array.isArray(item.content) && item.content[0]?.type === "input_text"
+    && typeof item.content[0].text === "string" && /^\s*Message Type: (NEW_TASK|FOLLOWUP_TASK|MESSAGE|FINAL_ANSWER)\r?\n/.test(item.content[0].text);
+}
+
+export function loweredAgentMetadata(items: unknown[]): { loweredAgentIndices?: number[] } {
+  const indices: number[] = [];
+  let ambiguous = false;
+  for (let i = 0; i < items.length; i++) {
+    if (isLoweredAgentMessage(items[i])) indices.push(i);
+    else if (!ambiguous && resemblesLoweredAgent(items[i])) ambiguous = true;
+  }
+  return indices.length || ambiguous ? { loweredAgentIndices: indices } : {};
+}
+
+export function restoreLoweredAgentMessages(items: unknown[], indices: unknown): boolean {
+  // Older caches cannot distinguish an assignment from an identical user turn. Require
+  // a full client replay for that entry instead of disclosing a possible plaintext slot.
+  if (indices === undefined) return !items.some(resemblesLoweredAgent);
+  if (!Array.isArray(indices) || indices.length > items.length) return false;
+  for (const index of indices) {
+    if (!Number.isSafeInteger(index) || index < 0 || index >= items.length) return false;
+    const item = items[index];
+    if (!isPlainObject(item) || item.type !== "message" || item.role !== "user") return false;
+    markLoweredAgentMessage(item);
+  }
+  return true;
+}

@@ -1,3 +1,4 @@
+import { isLoweredAgentMessage } from "../responses/item-provenance";
 import { jevQuotaClause, jevQuotaCriterion, JEV_QUOTA_INSTRUCTION, type JevQuotaSignal } from "./jev-quota";
 import type { JevQuotaTiers, JevQuotaDecisionSummary } from "./jev-quota-config";
 import { boundedJevQuotaPayload, jevQuotaCandidates, withJevQuotaSummary } from "./jev-quota-route";
@@ -126,8 +127,6 @@ export interface JevDecision {
 interface JevAgentContext {
   /** The server checks for ciphertext and enforces the requested model's plaintext opt-in. */
   readAgentText?: (payload: string, fromSlot: boolean) => string;
-  /** Only restored history may contain agent messages lowered to user turns. */
-  replayPrefixLength?: number;
 }
 
 export interface ResolveJevDecisionOptions extends JevAgentContext {
@@ -186,15 +185,16 @@ function contentText(content: unknown): string {
 const AGENT_HEADER = /^\s*Message Type: (NEW_TASK|FOLLOWUP_TASK|MESSAGE|FINAL_ANSWER)\r?\n(?:Task name: \S+\r?\n)?Sender: \S+\r?\nPayload:[ \t]*(?:\r?\n|$)/;
 
 /** An empty assignment still supersedes the parent's request. Replies do not. */
-function messageTask(item: Record<string, unknown>, index: number, options: JevAgentContext): string | undefined {
+function messageTask(item: Record<string, unknown>, options: JevAgentContext): string | undefined {
   const content = item.content;
   const text = contentText(content);
-  // Spawn compatibility rewrites the header and plaintext slot to two user input parts.
-  const lowered = index < (options.replayPrefixLength ?? 0) && item.type === "message"
-    && Array.isArray(content) && content.length === 2 && content[0]?.type === "input_text" && content[1]?.type === "input_text";
+  const lowered = isLoweredAgentMessage(item);
   const header = item.type === "agent_message" || lowered ? AGENT_HEADER.exec(text) : null;
-  if (!header) return item.role === "user" ? taskWithoutProtectedEnvelopes(text) || undefined : undefined;
+  if (!header) return !lowered && item.role === "user" ? taskWithoutProtectedEnvelopes(text) || undefined : undefined;
   if (header[1] === "MESSAGE" || header[1] === "FINAL_ANSWER") return undefined;
+  if (lowered && (!options.readAgentText || !Array.isArray(content) || content.length !== 2
+    || content[0]?.type !== "input_text" || content[1]?.type !== "input_text"
+    || typeof content[0].text !== "string" || content[0].text.trim() !== header[0].trim())) return "";
   let payload = text.slice(header[0].length);
   const fromSlot = Array.isArray(content) && content.some(part => isRecord(part) && part.type === "encrypted_content");
   if (fromSlot) {
@@ -203,7 +203,7 @@ function messageTask(item: Record<string, unknown>, index: number, options: JevA
       || payload.trim() || slot?.type !== "encrypted_content" || typeof slot.encrypted_content !== "string") return "";
     payload = slot.encrypted_content;
   }
-  return taskWithoutProtectedEnvelopes(options.readAgentText ? options.readAgentText(payload, fromSlot) : payload);
+  return taskWithoutProtectedEnvelopes(options.readAgentText ? options.readAgentText(payload, fromSlot || lowered) : payload);
 }
 
 function outputText(output: unknown): string {
@@ -460,7 +460,7 @@ export function buildJevState(
       if (!isRecord(raw)) continue;
       if (raw.type === "configuration_update" || raw.type === "additional_tools" || raw.type === "compaction_trigger") continue;
       if (task === undefined && (raw.type === "agent_message" || raw.role === "user")) {
-        task = messageTask(raw, index, options);
+        task = messageTask(raw, options);
         if (atTurnEnd && raw.type === "agent_message" && task !== undefined) step.type = "user_turn";
       }
       atTurnEnd = false;
@@ -812,7 +812,6 @@ export async function resolveJevDecision(options: ResolveJevDecisionOptions): Pr
     }
     const state = buildJevState(options.body, options.candidates, {
       readAgentText: options.readAgentText,
-      replayPrefixLength: options.replayPrefixLength,
       includeEstimatedTokens: endpoint.descriptiveCriteria === true && !isDecisions,
       estimatedInputTokens: options.estimatedInputTokens,
     });

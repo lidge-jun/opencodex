@@ -754,7 +754,6 @@ export async function executeComboResponses(
     const decide = (candidates: JevCandidate[], fallbackDecision: Pick<JevDecision, "targetKey" | "effort">) =>
       resolveJevComboDecision({
         body,
-        replayPrefixLength: previousResponseRestoredPrefixLength(body),
         readAgentText: (text, fromSlot) => fromSlot && !plaintextTasks ? "" : readableAgentTaskText(text),
         candidates,
         fallback: fallbackDecision,

@@ -55,14 +55,12 @@ describe("JEV bounded decision state", () => {
       .toMatchObject({ task: "Run the checks.", step: { type: "tool_step", last_tool_output_tail: "ok" } });
   });
 
-  test("recognizes lowered agent messages in replay history while leaving fresh user text alone", () => {
-    const lowered = (kind: string, text: string) => ({ type: "message", role: "user", content: [
-      { type: "input_text", text: header.replace("NEW_TASK", kind) },
-      { type: "input_text", text },
-    ] });
-    const input = [parent, lowered("NEW_TASK", "Run checks."), lowered("MESSAGE", "FYI"), lowered("FINAL_ANSWER", "Done")];
-    expect(buildJevState({ input }, [], { replayPrefixLength: input.length }).task).toBe("Run checks.");
-    expect(buildJevState({ input }, [], { replayPrefixLength: 3 }).task).toContain("Done");
+  test("keeps a user quoting a routing header as the task", () => {
+    const quoted = { type: "message", role: "user", content: [
+      { type: "input_text", text: header.replace("NEW_TASK", "MESSAGE") },
+      { type: "input_text", text: "Explain this message format." },
+    ] };
+    expect(buildJevState({ input: [parent, quoted] }).task).toContain("Explain this message format.");
   });
 
   test("never substitutes parent instructions for an empty, mixed or opaque assignment", () => {
