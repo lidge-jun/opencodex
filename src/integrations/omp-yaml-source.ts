@@ -349,7 +349,12 @@ function immediateIndent(
 }
 
 /** Locate a path only when every present segment is a plain block-map key. */
-function locatePath(text: string, parsed: unknown, path: readonly string[]): LocatedPath | null {
+function locatePath(
+  text: string,
+  parsed: unknown,
+  path: readonly string[],
+  options: { allowLeafComment?: boolean } = {},
+): LocatedPath | null {
   if (path.length === 0 || !isPlainRecord(parsed)) return null;
   const lines = sourceLines(text);
   if (lines.some(line => leadingSpaces(line.body) === null)) return null;
@@ -394,7 +399,7 @@ function locatePath(text: string, parsed: unknown, path: readonly string[]): Loc
     const end = containerEnd(lines, index, indent);
     if (end === null) return null;
     if (depth === path.length - 1) {
-      if (hasInlineComment(lines[index]!.body)) return null;
+      if (hasInlineComment(lines[index]!.body) && options.allowLeafComment !== true) return null;
       const leafEnd = childEnd(lines, index, end, indent);
       if (leafEnd === null) return null;
       return { kind: "existing", entry: { lines, index, indent, endIndex: leafEnd } };
@@ -650,7 +655,15 @@ function removeExactPath(text: string, path: readonly string[], requireEmpty: bo
   }
   if (leadingSelector(path) !== null) return removeSequenceEntryPath(text, parsed, path, requireEmpty);
   const located = locatePath(text, parsed, path);
-  if (located === null || located.kind !== "existing") return null;
+  if (located === null) return null;
+  if (located.kind === "replace-line") {
+    // A `key: {}` line is an empty map on its own; removing it can leave its
+    // parent block map empty, which the helper below rewrites as `key: {}`.
+    const line = located.entry.lines[located.entry.index]!;
+    const candidate = `${text.slice(0, line.start)}${text.slice(line.end)}`;
+    return emptyParentAfterRemoval(candidate, text, parsed, path);
+  }
+  if (located.kind !== "existing") return null;
   const { lines, index, endIndex } = located.entry;
   const startOffset = lines[index]!.start;
   const endOffset = endIndex < lines.length ? lines[endIndex]!.start : text.length;
@@ -658,7 +671,39 @@ function removeExactPath(text: string, path: readonly string[], requireEmpty: bo
     const sourceBody = text.slice(lines[index]!.end, endOffset);
     if (sourceBody.trim().length > 0) return null;
   }
-  return `${text.slice(0, startOffset)}${text.slice(endOffset)}`;
+  return emptyParentAfterRemoval(`${text.slice(0, startOffset)}${text.slice(endOffset)}`, text, parsed, path);
+}
+
+/**
+ * A block map whose last child was removed is spelled `key:` by the splice,
+ * and YAML parses that as null instead of the empty map the document merge
+ * leaves behind. Rewrite just that key line as `key: {}` (keeping any inline
+ * comment), so a user-owned container survives while recorded containers can
+ * still be pruned by the caller's next pass.
+ */
+function emptyParentAfterRemoval(
+  candidate: string,
+  source: string,
+  parsed: unknown,
+  path: readonly string[],
+): string | null {
+  const parentPath = path.slice(0, -1);
+  if (parentPath.length === 0) return candidate;
+  const leaf = path[path.length - 1]!;
+  const parentValue = readPath(parsed, parentPath);
+  if (!isPlainRecord(parentValue) || Object.keys(parentValue).length !== 1 || !Object.hasOwn(parentValue, leaf)) {
+    return candidate;
+  }
+  const parent = locatePath(source, parsed, parentPath, { allowLeafComment: true });
+  if (parent?.kind !== "existing") return null;
+  const { lines, index, indent } = parent.entry;
+  const line = lines[index]!;
+  const parentKey = parentPath[parentPath.length - 1]!;
+  const suffix = line.body.slice(indent + parentKey.length + 1);
+  const comment = suffix.trim();
+  if (comment.length > 0 && !comment.startsWith("#")) return null;
+  const replacement = `${" ".repeat(indent)}${parentKey}: {}${comment ? ` ${comment}` : ""}`;
+  return `${candidate.slice(0, line.start)}${replacement}${candidate.slice(line.start + line.body.length)}`;
 }
 
 function planSourceRemoval(
