@@ -246,7 +246,7 @@ Bu uç noktalar Claude Code ve uyumlu istemciler tarafından kullanılan Anthrop
 Messages lehçesini konuşur. Çoğu istek Responses'a çevrilir, normal şekilde
 yönlendirilir, ardından Anthropic JSON veya Anthropic SSE'ye geri çevrilir.
 
-Çevrilen bir istek `api.openai.com` adresindeki OpenAI API'ye gittiğinde, 1 ile 15 arasındaki `max_tokens` değeri,
+Çevrilen bir istek `api.openai.com` adresindeki OpenAI Responses API'ye gittiğinde, 1 ile 15 arasındaki `max_tokens` değeri,
 bu API'nin kabul ettiği en küçük değer olan 16 olarak gönderilir. Yanıt bu durumda en çok 16 token olabilir.
 Diğer değerler değişmez.
 

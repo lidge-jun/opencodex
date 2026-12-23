@@ -495,7 +495,7 @@ Desde que reserva una plaza, el proxy dispone de diez minutos para esperar en la
 
 Estos puntos finales hablan el dialecto Anthropic Messages utilizado por Claude Code y clientes compatibles. La mayoría de las solicitudes se traducen a Responses, se enrutan normalmente, luego se traducen a Anthropic JSON o Anthropic SSE.
 
-Cuando una solicitud traducida va a la API de OpenAI en `api.openai.com`, un `max_tokens` de 1 a 15 se envía como 16, el mínimo que acepta esa API. La respuesta puede tener entonces hasta 16 tokens. Los demás valores no cambian.
+Cuando una solicitud traducida va a la API Responses de OpenAI en `api.openai.com`, un `max_tokens` de 1 a 15 se envía como 16, el mínimo que acepta esa API. La respuesta puede tener entonces hasta 16 tokens. Los demás valores no cambian.
 
 Los flujos SSE nativos y de reenvío del cliente solo normalizan errores cuando el primer campo que no sea comentario de un bloque es exactamente `event:error` o `event: error`. Los comentarios iniciales pasan sin ocupar esa posición. Los bloques que comienzan por data, id, retry, otro evento o un campo desconocido conservan sus bytes y tiempos de entrega, aunque un campo posterior nombre error; sus datos de error quedan fuera de esta normalización. El error final normalizado contiene solo la declaración de error, los campos data y el terminador. Se omiten los campos id, retry, comentarios, desconocidos y eventos repetidos posteriores a la declaración, incluso cuando data está vacío. No se retiene ningún prefijo de un posible evento. Los delimitadores CR/LF divididos conservan la entrega de eventos posteriores y el cierre del flujo.
 

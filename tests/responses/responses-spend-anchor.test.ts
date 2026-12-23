@@ -734,9 +734,9 @@ describe("a Claude Messages max_tokens below the OpenAI minimum (#10161)", () =>
     expect(await send("messages", 1, { baseUrl: "https://executor.example.test/v1" })).toMatchObject({ caps: [1], outputReserved: 1 });
   });
 
-  test("a spend ceiling below the raised value refuses before the request is sent", async () => {
-    expect(await send("translated", 1, { ceiling: 32 })).toMatchObject({ status: 200, caps: [16] });
-    expect(await send("translated", 1, { ceiling: 8 })).toMatchObject({ status: 429, caps: [] });
+  test.each([false, true])("a spend ceiling below the raised value refuses before the request is sent (combo=%p)", async combo => {
+    expect(await send("translated", 1, { ceiling: 32, combo })).toMatchObject({ status: 200, caps: [16] });
+    expect(await send("translated", 1, { ceiling: 8, combo })).toMatchObject({ status: 429, caps: [] });
   });
 });
 
