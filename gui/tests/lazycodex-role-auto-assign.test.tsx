@@ -164,6 +164,21 @@ test("a newer sizing read wins over role data cached before the request", async 
   expect(requests[1]?.url).toBe(`${apiBase}/api/codex-agent-roles/explorer`);
 });
 
+test("a model-only save uses the refreshed effort when deciding whether to apply", async () => {
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, effort: "low" } : row);
+  await mount();
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, effort: "high" } : row);
+  await click(button("Auto-assign"));
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="Model for explorer"]')!);
+  const small = [...testWindow.document.querySelectorAll('[role="option"]')].find(node => node.textContent === "a/small")!;
+  await act(async () => { small.click(); });
+  await click(roleRow("explorer").querySelector<HTMLButtonElement>("button.btn-primary")!);
+  expect(requests[1]?.body).toEqual({ model: "a/small" });
+  expect(proposal("explorer").textContent).toContain("a/small · high");
+  await click(button("Apply all"));
+  expect(requests[2]?.body).toEqual({ model: "a/small", effort: "low" });
+});
+
 test("a proposal without an effort keeps a local save confirmed after sizing started", async () => {
   await mount();
   await click(button("Auto-assign"));

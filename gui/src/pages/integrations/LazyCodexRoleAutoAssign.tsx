@@ -32,12 +32,14 @@ function alreadySet(p: RoleProposal): boolean {
 
 export default function LazyCodexRoleAutoAssign({
   apiBase,
-  savedRoles,
+  saveCounts,
+  roles,
   busy,
   apply,
 }: {
   apiBase: string;
-  savedRoles: Record<string, Pick<RoleProposal, "model" | "effort">>;
+  saveCounts: Record<string, number>;
+  roles: readonly Pick<RoleProposal, "role" | "model" | "effort">[];
   busy: boolean;
   apply: (role: string, model: string, effort: string | undefined, batch?: string) => Promise<SavedRole | null>;
 }) {
@@ -45,7 +47,7 @@ export default function LazyCodexRoleAutoAssign({
   const [running, setRunning] = useState(false);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<(Proposals & { baseline: typeof savedRoles }) | null>(null);
+  const [result, setResult] = useState<(Proposals & { baseline: typeof saveCounts }) | null>(null);
   const [applied, setApplied] = useState<Record<string, boolean>>({});
   const [summary, setSummary] = useState<string | null>(null);
 
@@ -60,7 +62,7 @@ export default function LazyCodexRoleAutoAssign({
         body: "{}",
       });
       const payload = await readJsonOrThrow<Proposals>(response, t("integrations.lazycodexRoles.auto.failed"));
-      setResult(payload ? { ...payload, baseline: savedRoles } : null);
+      setResult(payload ? { ...payload, baseline: saveCounts } : null);
       setApplied({});
     } catch (caught) {
       setResult(null);
@@ -72,10 +74,9 @@ export default function LazyCodexRoleAutoAssign({
 
   // Sizing reads the files afresh. Only a local save since the request began can supersede that read.
   const proposals = (result?.proposals ?? []).map(proposal => {
-    const saved = savedRoles[proposal.role];
-    return saved && saved !== result?.baseline[proposal.role] && !applied[proposal.role]
-      ? { ...proposal, model: saved.model, effort: saved.effort }
-      : proposal;
+    if (applied[proposal.role] || saveCounts[proposal.role] === result?.baseline[proposal.role]) return proposal;
+    const row = roles.find(row => row.role === proposal.role);
+    return row ? { ...proposal, model: row.model, effort: row.effort } : proposal;
   });
   const applicable = proposals.filter(p =>
     p.status === "proposed" && p.proposedModel && !applied[p.role] && !alreadySet(p));

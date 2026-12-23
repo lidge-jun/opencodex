@@ -40,7 +40,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
   const [effortDrafts, setEffortDrafts] = useState<Record<string, string>>({});
   const [mirrorRetries, setMirrorRetries] = useState<Record<string, { sent: string | null | undefined }>>({});
   const [pending, setPending] = useState<string | null>(null);
-  const [savedRoles, setSavedRoles] = useState<Record<string, Pick<RoleRow, "model" | "effort">>>({});
+  const [saveCounts, setSaveCounts] = useState<Record<string, number>>({});
   const [result, setResult] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
 
   const load = useCallback(async (signal: AbortSignal): Promise<RoleModels> => {
@@ -119,7 +119,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
         : sent;
       const shownEffort = confirmedEffort ?? "";
       const confirmedModel = model ?? confirmedRow?.model ?? null;
-      setSavedRoles(previous => ({ ...previous, [role]: { model: confirmedModel, effort: confirmedEffort } }));
+      setSaveCounts(previous => ({ ...previous, [role]: (previous[role] ?? 0) + 1 }));
       if (confirmed) {
         const next = {
           ...confirmed,
@@ -188,7 +188,8 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
         <>
         <LazyCodexRoleAutoAssign
           apiBase={apiBase}
-          savedRoles={savedRoles}
+          saveCounts={saveCounts}
+          roles={data.roles}
           busy={pending !== null}
           apply={(role, model, effort, batch) => save(role, model, effort, undefined, batch)}
         />
