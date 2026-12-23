@@ -498,8 +498,9 @@ a JEV combo's `decisionProvider` (see [Combos](/guides/combos/)).
   would declare the sidecar `web_search` tool (for example Exa or the ChatGPT helper), the summary
   declares the same tool and keeps the replayed searches with their recorded results, but never
   searches. Images before the last final answer are replaced with a short note in the summary
-  request; with `anthropicStableImageHistory: true` they stay, because replacing them would rewrite
-  the cached prefix. A retry after a context overflow still replaces them.
+  request. With `anthropicStableImageHistory: true` they stay for a model that reads images, because
+  replacing them would rewrite the cached prefix. If the provider refuses that summary for its size (a
+  context overflow or HTTP 413), it is sent once more with the notes, whatever the recovery settings.
   A summary that attempts a tool call fails without publishing a function call or replacing
   history. A successful summary returns exactly one compaction item. With image-context recovery off, requests
   continue to use the existing image normalization and single tighter-image retry after HTTP 413.

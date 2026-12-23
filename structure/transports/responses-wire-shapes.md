@@ -18,7 +18,7 @@ remain, and the note asks the next model to reopen unresolved visual evidence. P
 commentary-only or unphased histories stay intact. Sidecar preparation projects parsed messages before
 vision planning. The projection does not rewrite `_rawBody` or stored history; later vision preprocessing
 may rewrite the request-local raw body for transport safety. Normal generation and native compaction
-stay unchanged. Both routed v1 and v2 pass through this boundary; raw Responses gateways retain their existing text-only compaction conversion. On the Anthropic Messages adapter, the provider opt-in `anthropicStableImageHistory` skips the projection on the first attempt, so the summary reads the cached prefix of the turn before it; an overflow or emergency retry and a model that needs vision preprocessing still use the notes.
+stay unchanged. Both routed v1 and v2 pass through this boundary; raw Responses gateways retain their existing text-only compaction conversion. On the Anthropic Messages adapter, the provider opt-in `anthropicStableImageHistory` skips the projection on the first attempt, so the summary reads the cached prefix of the turn before it. When the provider refuses that attempt for its size (HTTP 413 or a worded 400/422 overflow), `src/server/responses/adapter-dispatch.ts` applies the projection and sends the summary once more, independent of the image and compaction recovery settings. An overflow or emergency retry and a model that needs vision preprocessing use the notes from the start.
 The [decoded checkpoint continuation contract](responses.md#decoded-checkpoint-continuation) governs the conditional system note and its authorization limits.
 
 ## Direct MCP calls in code mode
