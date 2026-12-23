@@ -662,6 +662,10 @@ To put everything back into one plain `usage.jsonl`, run `ocx stop` and then
   turn compression off with `ocx config set usageLedgerCompression false`, run `ocx stop` and then
   `ocx storage ledger restore --yes`. Without the restore, OpenCodex still finishes a file that is
   already waiting to be compressed.
+- **A program that is stopped in the middle of writing a row** can lose that one row. If OpenCodex
+  moves late rows from an old file to `usage.jsonl` at that moment, the row can no longer be read,
+  and there is no message. OpenCodex writes each row in one step, so this needs a full disk, a
+  program that is stopped at exactly that point, or another tool that writes a row in pieces.
 - **Disks without hard links**, for example exFAT, cannot be restored safely, so compression does not
   start there. The status command says so.
 - **On Windows**, a program that opens `usage.jsonl` and does not let others rename it keeps
