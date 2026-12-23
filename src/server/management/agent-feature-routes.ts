@@ -28,7 +28,7 @@ import {
 } from "../../config/multi-agent-surface";
 import type { MultiAgentModelMode } from "../../types/multi-agent";
 import { jsonResponse } from "../auth-cors";
-import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
+import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import type { ManagementContext } from "./context";
 
 const CODEX_FEATURE_ROUTE_PATHS = new Set(["/api/v2", "/api/codex-auth/features/default-mode-request-user-input"]);
@@ -94,7 +94,7 @@ if (url.pathname === "/api/v2" && req.method === "PUT") {
     multiAgentSurfaceAdvisoryAcknowledged?: unknown;
     plaintextAgentMessagesAcknowledged?: unknown;
   };
-  try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+  try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
   const wantsFlag = body.enabled !== undefined;
   const wantsThreads = body.maxConcurrentThreadsPerSession !== undefined;
   const wantsMode = body.multiAgentMode !== undefined;

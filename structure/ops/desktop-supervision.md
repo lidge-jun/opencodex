@@ -35,7 +35,7 @@ It also answers how the live runtime's version compares to the bundled CLI's
 When this CLI is a Desktop bundle and the proxy this home's runtime record attests runs an ordered
 other version, `src/cli/desktop-runtime-skew.ts` rewrites the warning to name the command that fixes
 this machine and repeats it in the additive `versionSkew.remedy` (#8938). Windows commands use PowerShell's call operator
-(`& "<path>\ocx.exe" <verb>`), the form the default terminal accepts, and the warning never claims a refusal:
+(`& '<path>\ocx.exe' <verb>`), the form the default terminal accepts, and the warning never claims a refusal:
 the shell's refusal detail says it did not attach, because the same warning also sits beside a still-offered takeover. Unknown ownership names
 nothing. A newer runtime asks for the tray's Check for Updates… (plus the elevated `update --desktop`
 on Windows). For an older runtime, first match wins: supervision that is missing, unknown or

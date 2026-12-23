@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { atomicWriteFile, getConfigDir, loadConfig } from "../config";
 import { readPid, readRuntimePort, verifyPidIdentity } from "../config/process-state";
 import { isProcessAlive } from "../lib/process-control";
+import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { selfLaunchArgv } from "../lib/self-launch-argv";
 import { buildWindowsElevatedArgumentList,
   resolveTrustedWindowsPowerShellExe,
@@ -458,11 +459,10 @@ export function spawnGuiUpdateWorker(
 
   // Single -ArgumentList string with CommandLineToArgvW quoting so paths with
   // spaces survive Start-Process's space-join (array elements lose outer quotes).
-  const psQuote = (value: string): string => `'${value.replace(/'/g, "''")}'`;
   const argumentList = buildWindowsElevatedArgumentList(args);
   const ps = [
     `$env:OCX_SERVICE = '1'`,
-    `$p = Start-Process -FilePath ${psQuote(process.execPath)} -ArgumentList ${psQuote(argumentList)} -WindowStyle Hidden -PassThru`,
+    `$p = Start-Process -FilePath ${quotePowerShell(process.execPath)} -ArgumentList ${quotePowerShell(argumentList)} -WindowStyle Hidden -PassThru`,
     `if (-not $p) { exit 1 }`,
     `Write-Output $p.Id`,
   ].join("; ");
