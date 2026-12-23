@@ -15,6 +15,8 @@ export interface CodexUpdateLeftovers {
   readonly failed: boolean;
   /** True when an update may still be open, so nothing may go around it. */
   readonly open?: boolean;
+  /** True when the records refuse the next update. A leftover lock refuses it too, but only after its job was accepted. */
+  readonly recordsRefuse?: boolean;
 }
 interface StoredRecord {
   readonly parentPid: number; readonly phase?: string; readonly pgid?: number | null;
@@ -133,7 +135,7 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
     lines.push("  !!  Windows took too long to check the permissions of the Codex update records, so it is not known whether one is open.",
       "      Codex settings and updates can be refused for the same reason. Run 'ocx doctor' again when the PC is less busy.");
   }
-  if (locks.length === 0 && !open) return lines.length > 0 ? { lines, failed: true, open: !onlyFinished } : null;
+  if (locks.length === 0 && !open) return lines.length > 0 ? { lines, failed: true, open: !onlyFinished, recordsRefuse: blocks === true } : null;
   for (const { lock } of locks) lines.push("  !!  A Codex update left its lock, so the next update is refused: " + lock);
   if (open) lines.push("  !!  A Codex update has an open record, so Codex settings and updates can be refused: " + folder);
   const parents = [...new Set(records.map(record => record.parentPid))].filter(pid => probes.processAlive(pid));
@@ -155,7 +157,7 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
     lines.push("         " + (windows ? "Remove-Item -Recurse -Force -LiteralPath " : "rm -r ") + quoted(path, probes.platform));
   }
   lines.push("      5. Start OpenCodex again with 'ocx start'.");
-  return { lines, failed: true, open: true };
+  return { lines, failed: true, open: true, recordsRefuse: blocks === true };
 }
 
 /**
@@ -165,7 +167,7 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
 export async function checkCodexUpdateJobList(configDir: string, leftovers: CodexUpdateLeftovers | null, read = readFullCodexCliUpdateJobList): Promise<CodexUpdateLeftovers | null> {
   let full: Awaited<ReturnType<typeof read>>;
   // A list that cannot be read is no full list. The update itself names that reason.
-  try { full = await read(configDir, leftovers !== null); } catch { return null; }
+  try { full = await read(configDir, leftovers?.recordsRefuse === true); } catch { return null; }
   if (!full) return null;
   const { finished, unclear, freeAt, waiting } = full;
   const lines = [

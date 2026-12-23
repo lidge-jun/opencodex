@@ -170,6 +170,19 @@ describe("ocx doctor after an unfinished Codex update", () => {
     expect(checkCodexUpdateLeftovers(s.config, [s.command], probes())!.lines[0]).toContain("None of these records is open");
   });
 
+  test("only records that refuse keep old jobs from making room, a leftover lock does not", async () => {
+    const asked: unknown[] = [], ask = async (s: ReturnType<typeof setup>, blocks: boolean | null) => {
+      const leftovers = checkCodexUpdateLeftovers(s.config, [s.command], probes({ blocks }));
+      expect(leftovers).not.toBeNull();
+      await checkCodexUpdateJobList("unused", leftovers, async (_home, blocked) => { asked.push(blocked); return null; });
+    };
+    const lock = setup(); mkdirSync(lock.lock);
+    await ask(lock, false); await ask(lock, null);
+    const record = setup(); record.record({ phase: "armed" });
+    await ask(record, true);
+    expect(asked).toEqual([false, false, true]);
+  });
+
   test("a full list of update jobs is named with what helps, and never with a removal", async () => {
     const lines = async (full: Awaited<ReturnType<NonNullable<Parameters<typeof checkCodexUpdateJobList>[2]>>>, leftovers: Parameters<typeof checkCodexUpdateJobList>[1] = null) => (await checkCodexUpdateJobList("unused", leftovers, async () => full))?.lines.join("\n");
     expect(await lines(null)).toBeUndefined();

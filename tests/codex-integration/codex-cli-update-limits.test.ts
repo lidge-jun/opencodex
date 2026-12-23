@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { admitCodexCliUpdateJob, readCodexCliUpdateJob, readFullCodexCliUpdateJobList, runCodexCliUpdateJob } from "../../src/codex/cli-update-job";
 import { runCodexCliUpdatePlanInWorker } from "../../src/codex/cli-update-job-worker";
-import { codexCliUpdateRecoveryBlocksAdmission, createCodexCliUpdateRecovery, inspectRecoveryFilesSteps } from "../../src/codex/cli-update-recovery";
+import { codexCliUpdateRecoveryBlocksAdmission, codexCliUpdateRecoveryBlocksAdmissionAsync, createCodexCliUpdateRecovery, inspectRecoveryFilesSteps } from "../../src/codex/cli-update-recovery";
 import { cleanUpCodexCliUpdateRecords, codexCliUpdateRecordWriterGone, KEPT_CODEX_CLI_UPDATE_RECORDS as KEPT, removeFinishedCodexCliUpdateRecords } from "../../src/codex/cli-update-recovery-cleanup";
 import { allocateCodexCliUpdateGateOwner, codexCliUpdateSelectionGate, resetCodexCliSelectionGatesForTests } from "../../src/codex/cli-update-selection-gate";
 import { hardenSecretDirAsync } from "../../src/lib/windows-secret-acl";
@@ -111,6 +111,19 @@ describe("records of finished updates", () => {
     expect(open.next(record("armed"))).toEqual({ done: true, value: true });
   });
 
+  native("an open record that lost only its proof still refuses", async () => {
+    const home = await newHome(), recovery = createCodexCliUpdateRecovery(token(0), home), path = join(folder(home), token(0) + ".json");
+    recovery.arm("Global\\ocx-cli-" + token(0));
+    writeFileSync(path, JSON.stringify({ version: 1, token: token(0), parentPid: gone, phase: "child", pgid: gone, windows: { jobName: "Global\\ocx-cli-" + token(0), creationTime: "1" } }));
+    rmSync(join(folder(home), token(0) + ".proof"));
+    expect(names(home)).toEqual([token(0) + ".json"]);
+    expect(codexCliUpdateRecoveryBlocksAdmission(home)).toBe(true);
+    expect(await codexCliUpdateRecoveryBlocksAdmissionAsync(home)).toBe(true);
+    rmSync(path);
+    expect(codexCliUpdateRecoveryBlocksAdmission(home)).toBe(false);
+    expect(await codexCliUpdateRecoveryBlocksAdmissionAsync(home)).toBe(false);
+  }, SPAWN_BUDGET_MS);
+
   posix("a record with a file of an unknown kind stays complete, also when its group is tried one by one", async () => {
     for (const otherFails of [false, true]) {
       const home = await newHome(); putMany(home, KEPT + 3);
@@ -188,7 +201,12 @@ describe("records of finished updates", () => {
     expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 0, failed: 0 });
     put(home, 0, "?", ".unexpected"); // Also when a file of an unknown kind keeps it from being removed.
     expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 0, failed: 0 });
-    rmSync(join(folder(home), token(0) + ".unexpected")); put(home, 0);
+    rmSync(join(folder(home), token(0) + ".unexpected"));
+    for (const end of ["{", { phase: "armed" }, { phase: "terminal", token: token(1) }]) { // An end that cannot be trusted ends nothing.
+      put(home, 0, end, ".terminal");
+      expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 0, failed: 0 });
+    }
+    rmSync(join(folder(home), token(0) + ".terminal")); put(home, 0);
     expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 21 - KEPT, failed: 0 });
   });
 

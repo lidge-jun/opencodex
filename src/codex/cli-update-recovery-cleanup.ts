@@ -63,15 +63,21 @@ function decidingFile(token: string, bodies: ReadonlyMap<string, string>, change
 
 /** An update of another OpenCodex process: its record is open and the process exists. */
 function otherUpdateRuns(dir: string, names: ReadonlySet<string>, deps: Deps): boolean {
+  const read = (name: string): { record: RecoveryRecord; changed: number } | null => {
+    try {
+      const path = join(dir, name), stat = lstatSync(path);
+      if (!stat.isFile() || stat.size > 1024) return null;
+      const record = JSON.parse(readFileSync(path, "utf8")) as RecoveryRecord;
+      return validRecord(record, name.slice(0, 36)) ? { record, changed: stat.mtimeMs } : null;
+    } catch { return null; } // Unreadable or just removed. It stays in any case.
+  };
   for (const name of names) {
     const token = name.slice(0, 36);
-    if (name !== token + ".json" || names.has(token + ".terminal")) continue;
-    try {
-      const path = join(dir, token + ".json"), stat = lstatSync(path);
-      if (!stat.isFile() || stat.size > 1024) continue;
-      const record = JSON.parse(readFileSync(path, "utf8")) as RecoveryRecord;
-      if (validRecord(record, token) && record.phase !== "terminal" && !deps.processGone(record.parentPid, stat.mtimeMs)) return true;
-    } catch { /* Unreadable or just removed. It stays in any case. */ }
+    if (name !== token + ".json") continue;
+    const found = read(name);
+    if (!found || found.record.phase === "terminal" || deps.processGone(found.record.parentPid, found.changed)) continue;
+    // A separate end counts only with a valid text. Its name alone could hide an update that runs.
+    if (!names.has(token + ".terminal") || read(token + ".terminal")?.record.phase !== "terminal") return true;
   }
   return false;
 }
