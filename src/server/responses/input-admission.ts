@@ -407,7 +407,7 @@ export function checkComboTargetInputAdmission(
 ): InputAdmissionResult {
   const { window, ceiling } = resolveContextLimits(provider, providerName, modelId, nativeContextCap);
   if (window === null || ceiling === null) {
-    return checkInputAdmission(parsed, provider, providerName, modelId, nativeContextCap);
+    return checkInputAdmission(parsed, provider, providerName, modelId, nativeContextCap, estimateOptions);
   }
   const requestedOutput = positive(parsed.options.maxOutputTokens);
   const targetOutput = resolveOutputCeiling(provider, providerName, modelId);
@@ -442,10 +442,11 @@ export function checkInputAdmission(
   providerName: string,
   modelId: string,
   nativeContextCap?: NativeContextLimitsInput,
+  estimateOptions: InputEstimateOptions = {},
 ): InputAdmissionResult {
   const { window, ceiling } = resolveContextLimits(provider, providerName, modelId, nativeContextCap);
   if (ceiling === null) return { admitted: true, estimatedTokens: 0, ceiling: null };
-  const estimatedTokens = estimateInputTokens(parsed, modelId, provider);
+  const estimatedTokens = estimateInputTokens(parsed, modelId, provider, estimateOptions);
   return { admitted: estimatedTokens <= ceiling * ADMISSION_TOLERANCE, estimatedTokens, ceiling,
     ...(window !== ceiling ? { contextWindow: window } : {}) };
 }

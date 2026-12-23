@@ -273,6 +273,22 @@ describe("checkInputAdmission", () => {
     expect(preparedInputRefusal(parsed, route, config, { comboAttempt: true }, label, true, createTranslatorBudget(), {} as never)).toBeUndefined();
   });
 
+  test("a combo Messages target with only an input limit is judged on the audio marker too", () => {
+    // No known context window: the combo check falls back to the loose gate, which must use the
+    // same estimate. A direct request keeps charging the bytes.
+    const parsed = request([{
+      role: "toolResult", toolCallId: "c1", toolName: "listen", isError: false, timestamp: 0,
+      content: [{ type: "audio", data: "A".repeat(1_048_576), format: "wav", text: "[audio: wav]" }],
+    }]);
+    const provider: OcxProviderConfig = {
+      adapter: "anthropic", baseUrl: "https://example.test", modelMaxInputTokens: { "custom-x": 1_000 },
+    };
+    const combo = checkComboTargetInputAdmission(parsed, provider, "custom", "custom-x", undefined, { describeToolOutputAudio: true });
+    expect(combo.ceiling).toBe(1_000);
+    expect(combo.admitted).toBe(true);
+    expect(checkInputAdmission(parsed, provider, "custom", "custom-x").admitted).toBe(false);
+  });
+
   const provider: OcxProviderConfig = {
     adapter: "openai-chat",
     baseUrl: "https://example.test/v1",
