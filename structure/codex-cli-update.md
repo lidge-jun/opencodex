@@ -165,7 +165,10 @@ isolation from unrelated inheritable handles, not reverse protection from a fore
 
 The output pipe uses an unpredictable name, a protected current-token-user DACL, remote-client
 rejection, and a real overlapped read buffer/event. Cancellation retains that memory until native
-completion settles; neither `PeekNamedPipe` nor a Worker script URL is used. Captured bytes are
+completion settles; neither `PeekNamedPipe` nor a Worker script URL is used. Whether a read is pending, over or failed is
+decided by the status that Windows returns or writes into that memory, never by `GetLastError`: that is a second call, and Bun
+can make a Windows call of its own in between. The memory comes from `src/lib/fixed-buffer.ts`, so Bun does not move it while
+a read is pending. Captured bytes are
 decoded together as UTF-8. Installer output is discarded; pack captures 1 MiB and continues draining
 excess without termination. Neither policy adds an overall deadline or running-abort kill. Version
 alone has the existing 16 KiB, 8 second deadline and 1 second reap policy and may terminate its Job.

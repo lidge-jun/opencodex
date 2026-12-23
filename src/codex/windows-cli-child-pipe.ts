@@ -1,19 +1,27 @@
 import { randomUUID } from "node:crypto";
 import { ptr } from "bun:ffi";
+import { fixedBuffer } from "../lib/fixed-buffer";
 import { securityAttributes, wide, WIN64_CHILD_ABI, WindowsChildNative } from "./windows-cli-child-native";
 
-/** One overlapped operation and one retained buffer per pipe. Never PeekNamedPipe. */
+const STATUS_PENDING = 0x103, STATUS_PIPE_BROKEN = 0xc000014b;
+/** Success and information. Warnings and errors have the highest bit set. */
+const succeeded = (status: number): boolean => status < 0x80000000;
+
+/**
+ * One overlapped operation and one retained buffer per pipe. Never PeekNamedPipe.
+ * Whether a read is over is decided by the status that Windows itself writes or returns, never by GetLastError:
+ * a pending read that is taken for a failed one gives up a child that still runs, or memory that Windows still uses.
+ */
 export class WindowsChildPipe {
-  readonly overlapped = Buffer.alloc(WIN64_CHILD_ABI.overlapped);
-  readonly buffer = Buffer.alloc(64 * 1024);
-  readonly count = Buffer.alloc(4);
+  readonly overlapped = fixedBuffer(WIN64_CHILD_ABI.overlapped); // Starts with the status and the number of bytes.
+  readonly buffer = fixedBuffer(64 * 1024);
+  readonly count = fixedBuffer(4);
   handle = 0n;
   child = 0n;
   event = 0n;
   pending = false;
   eof = false;
   error = false;
-  private connecting = false;
   private disposed = false;
   constructor(readonly native: WindowsChildNative) {}
   open(): void {
@@ -25,14 +33,8 @@ export class WindowsChildPipe {
       // Inbound, OVERLAPPED, FIRST_PIPE_INSTANCE; byte stream, REJECT_REMOTE_CLIENTS.
       this.handle = n.keep(k.CreateNamedPipeW!(ptr(name), 0x40080001, 8, 1, 0, this.buffer.length, 0, ptr(sa)));
       this.event = n.keep(k.CreateEventW!(null, 1, 0, null));
-      this.overlapped.writeBigUInt64LE(this.event, 24);
-      // A known local client connects before ConnectNamedPipe: ERROR_PIPE_CONNECTED is success.
+      // The only client this instance allows. Its open connects the pipe, so ConnectNamedPipe has nothing left to wait for.
       this.child = n.keep(k.CreateFileW!(ptr(name), 0x40000000, 0, ptr(childSa), 3, 0, 0n));
-      if (!k.ConnectNamedPipe!(this.handle, ptr(this.overlapped))) {
-        const error = Number(k.GetLastError!());
-        if (error === 997) { this.pending = true; this.connecting = true; }
-        else if (error !== 535) throw new Error(`windows_child_pipe_connect_${error}`);
-      }
     } finally { k.LocalFree!(descriptor); }
   }
   closeChild(): void { if (this.child) { this.native.close(this.child); this.child = 0n; } }
@@ -45,40 +47,36 @@ export class WindowsChildPipe {
       let done: number;
       if (this.pending) {
         if (!k.GetOverlappedResult!(this.handle, ptr(this.overlapped), ptr(this.count), 0)) {
-          const error = Number(k.GetLastError!());
-          if (error === 996) return; // ERROR_IO_INCOMPLETE: retain buffers and operation.
-          if (this.overlapped.readBigUInt64LE(0) === 0x103n) { this.error = true; return; }
-          this.pending = false; this.finish(error); return;
+          const status = this.status();
+          if (status === STATUS_PENDING) return; // Retain buffers and operation.
+          if (succeeded(status)) continue; // It ended between the two looks.
+          this.pending = false; this.finish(status); return;
         }
         this.pending = false;
-        if (this.connecting) { this.connecting = false; continue; }
         done = this.count.readUInt32LE();
       } else {
-        this.overlapped.fill(0); this.overlapped.writeBigUInt64LE(this.event, 24);
-        if (!k.ResetEvent!(this.event)) { this.finish(-1); return; }
-        if (!k.ReadFile!(this.handle, ptr(this.buffer), this.buffer.length, ptr(this.count), ptr(this.overlapped))) {
-          const error = Number(k.GetLastError!());
-          if (error === 997) { this.pending = true; return; }
-          this.finish(error); return;
-        }
-        done = this.count.readUInt32LE();
+        // As ReadFile does it, with the status as the answer. A pipe has no position, so the offset stays 0.
+        this.overlapped.fill(0); this.overlapped.writeUInt32LE(STATUS_PENDING, 0); this.overlapped.writeBigUInt64LE(this.event, 24);
+        const status = Number(this.native.n.NtReadFile!(this.handle, this.event, null, null, ptr(this.overlapped), ptr(this.buffer),
+          this.buffer.length, ptr(this.overlapped, 16), null)) >>> 0;
+        if (status === STATUS_PENDING) { this.pending = true; return; }
+        if (!succeeded(status)) { this.finish(status); return; }
+        done = this.overlapped.readUInt32LE(8);
       }
       if (!done) { this.eof = true; return; }
       consume(this.buffer.subarray(0, done));
     }
   }
-  private finish(error: number): void { this.eof = true; this.error = error !== 109; }
+  private status(): number { return this.overlapped.readUInt32LE(0); }
+  private finish(status: number): void { this.eof = true; this.error = status !== STATUS_PIPE_BROKEN; }
   /** Cancel is only a request. Keep the OVERLAPPED, event and bytes until settlement. */
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.closeChild();
     if (this.pending) {
       this.native.k.CancelIoEx!(this.handle, ptr(this.overlapped));
-      while (this.pending) {
-        if (this.native.k.GetOverlappedResult!(this.handle, ptr(this.overlapped), ptr(this.count), 0)
-          || (Number(this.native.k.GetLastError!()) !== 996 && this.overlapped.readBigUInt64LE(0) !== 0x103n)) this.pending = false;
-        else await Bun.sleep(5);
-      }
+      while (this.status() === STATUS_PENDING) await Bun.sleep(5);
+      this.pending = false;
     }
     if (this.handle) this.native.close(this.handle);
     if (this.event) this.native.close(this.event);
