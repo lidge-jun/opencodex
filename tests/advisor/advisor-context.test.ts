@@ -135,7 +135,8 @@ describe("goal evaluation helpers", () => {
     expect(GOAL_WORKER_NOTICE).toContain("if the advisor tool is available");
     expect(GOAL_WORKER_NOTICE).toContain("cannot verify completion");
     expect(GOAL_WORKER_NOTICE).toContain("avoid repeating the full audit");
-    expect(GOAL_WORKER_NOTICE).toContain("1–2 targeted final verifications");
+    expect(GOAL_WORKER_NOTICE).toContain("one targeted final verification");
+    expect(GOAL_WORKER_NOTICE).toContain("a second only if the first reveals a specific unresolved issue");
   });
 });
 

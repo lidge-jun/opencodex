@@ -64,6 +64,9 @@ import { buildGoalEvaluationPrompt, formatGoalEvaluation, parseGoalEvaluation, r
  * — see the documented restart limitation.
  */
 const sharedPreflightLedger = createAdvisorPreflightLedger();
+const goalAdviceCaches = new WeakMap<AdvisorPreflightLedger, WeakMap<object, Map<string, { content: string; at: number }>>>();
+const GOAL_ADVICE_TTL_MS = 5 * 60 * 1000;
+const MAX_GOAL_ADVICE_ENTRIES = 128;
 
 export const ADVISOR_SHARED_LEDGER = sharedPreflightLedger;
 
@@ -165,6 +168,10 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
   // Callers without a stable task share protection only within this plan.
   const anonymousOwner = {};
   const root = advisorPlanRootConfig(deps.config);
+  let caches = goalAdviceCaches.get(ledger);
+  if (!caches) { caches = new WeakMap(); goalAdviceCaches.set(ledger, caches); }
+  let goalAdvice = caches.get(root);
+  if (!goalAdvice) { goalAdvice = new Map(); caches.set(root, goalAdvice); }
   const failureScope = (parsed: OcxParsedRequest, current: AdvisorSettings, advisorModel: string) => {
     const { budget: task, caller } = identify(parsed);
     return advisorFailureScope(task ? root : anonymousOwner, root, task, caller, { ...current, model: advisorModel });
@@ -449,6 +456,22 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     }
     if (current.contextMode === "question-only" || current.policy === "manual" || preflightUsed
       || (current.policy === "goal") !== Boolean(goal)) return false;
+    const cacheKey = goal ? createHash("sha256").update(JSON.stringify([
+      identify(parsed).caller, goal.threadId, goal.objective, deps.workerProviderName, deps.workerModelId,
+      advisorModelFor(current), current.effort, current.contextMode, buildGoalEvaluationPrompt(parsed, goal),
+    ])).digest("hex") : undefined;
+    if (cacheKey) {
+      const cached = goalAdvice!.get(cacheKey);
+      if (cached && now() - cached.at <= GOAL_ADVICE_TTL_MS) {
+        preflightUsed = true;
+        ledger.markAdvised(goalKey + ":preflight", now());
+        ledger.markAdvised(goalKey + ":evidence:" + createHash("sha256")
+          .update(buildGoalEvaluationPrompt(parsed, goal!)).digest("hex"), now());
+        parsed.context.messages = [...parsed.context.messages, ...advisorPreflightMessages(cached.content, true)];
+        return true;
+      }
+      if (cached) goalAdvice!.delete(cacheKey);
+    }
     // A genuine MANUAL consultation already advised this task (verifiable tool-result
     // provenance), or the task has no orientation evidence yet: skip.
     // Adaptive automation needs a stable identity for its durable task budget. Legacy
@@ -481,6 +504,12 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
       ledger[kind](key, claimToken, now());
       claimActive = false;
     };
+    let reuseActive = true;
+    const reuseClaim = cacheKey ? ledger.claim(`goal-reuse:${cacheKey}`, now(), { isAlive: () => reuseActive }) : undefined;
+    if (reuseClaim && reuseClaim.state !== "claimed") {
+      settleClaim("release");
+      return false;
+    }
     preflightUsed = true;
 
     let outcome: AdvisorConsultOutcome;
@@ -512,6 +541,15 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
       }
       if (outcome.ok) {
         settleClaim("complete");
+        if (cacheKey) {
+          if (goalAdvice!.size >= MAX_GOAL_ADVICE_ENTRIES) goalAdvice!.delete(goalAdvice!.keys().next().value!);
+          const entry = { content: outcome.content, at: now() };
+          goalAdvice!.set(cacheKey, entry);
+          const timer = setTimeout(() => {
+            if (goalAdvice!.get(cacheKey) === entry) goalAdvice!.delete(cacheKey);
+          }, GOAL_ADVICE_TTL_MS);
+          timer.unref();
+        }
       } else if (outcome.cancelled) {
         // Client cancellation is not a provider failure: no cooldown, the task may retry later.
         settleClaim("release");
@@ -530,6 +568,8 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     } finally {
       if (!claimSettled) settleClaim("release");
       claimActive = false;
+      reuseActive = false;
+      if (cacheKey && reuseClaim?.token) ledger.release(`goal-reuse:${cacheKey}`, reuseClaim.token, now());
     }
   };
 

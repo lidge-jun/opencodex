@@ -434,7 +434,7 @@ Activity and worker results distinguish a request consultation `limit` from a du
 
 ## Policies
 
-- `goal`: opt-in routed Codex continuations with canonical `turn_trigger=goal` and a current objective. One bounded, advisory evaluation per continuation plus at most one fresh candidate assessment after evidence changes; the worker owns final verification and native state.
+- `goal`: opt-in routed Codex continuations with canonical `turn_trigger=goal` and a current objective. One bounded, advisory evaluation per continuation plus at most one fresh candidate assessment after evidence changes; the worker owns final verification and native state. Identical objective, bounded evidence, caller, thread and model settings reuse a successful preflight report for five minutes in process memory, up to 128 reports per config and ledger. Entries contain advisory text, never credentials, and are not persisted. Restart, expiry, changed evidence or settings resumes consultation.
   Unset effort is `low`; consent remains required, usage is separate from the native goal budget, and question-only, passthrough and unsupported paths retain the native workflow.
 - `manual` (default): only an explicit worker `advisor()` call consults.
 - `preflight`: OpenCodex additionally ATTEMPTS one consultation per task automatically. The

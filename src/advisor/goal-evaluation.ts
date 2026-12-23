@@ -172,5 +172,5 @@ export function formatGoalEvaluation(verdict: GoalEvaluationVerdict): string {
 export const GOAL_WORKER_NOTICE =
   "A cheap goal assessment may run automatically at the start of a confirmed continuation. It is advisory and cannot verify completion. "
   + "Use its progress and next-step guidance to avoid repeating the full audit on every turn. After substantive tool evidence changes, "
-  + "if the advisor tool is available, you may request a manual final-candidate assessment. For a candidate, consider 1–2 targeted final verifications "
-  + "with the native high-performance final check, subject to native safeguards, completeness, and budget instructions. An assessment never verifies completion.";
+  + "if the advisor tool is available, you may request a manual final-candidate assessment. For a candidate, perform one targeted final verification, "
+  + "and a second only if the first reveals a specific unresolved issue, subject to native safeguards, completeness, and budget instructions. An assessment never verifies completion.";

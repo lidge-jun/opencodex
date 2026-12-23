@@ -109,7 +109,9 @@ The evaluator uses limited evidence and returns advisory statuses. The worker re
 for the final confirmation and should perform one or two recommended checks. It makes one inexpensive
 automatic evaluation per continuation. After evidence changes, the worker may make at most one
 optional fresh candidate tool assessment. Advisor provider usage is separate from the native goal
-budget.
+budget. Successful automatic assessments with unchanged evidence and model settings can be reused
+within the same conversation for five minutes. The bounded cache is held in memory and is cleared
+when the proxy restarts. Assessment text is retained during that time.
 
 Goal review uses the existing `enabled`, `model`, `effort`, and context-sharing consent settings.
 Set it with `ocx advisor set --model <lightweight-model> --effort low --policy goal --context-mode context`, then enable Advisor with the existing context-sharing consent flow.

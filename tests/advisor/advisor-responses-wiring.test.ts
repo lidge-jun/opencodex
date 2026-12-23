@@ -228,19 +228,19 @@ describe("advisor responses wiring (end-to-end)", () => {
     expect(JSON.stringify(await send("http-goal", "goal"))).toContain("update_goal");
     await send("http-goal", "goal");
     await send("ws-goal", "goal", true);
-    expect(chatRequests).toHaveLength(2);
-    expect(expertBodies).toHaveLength(2);
+    expect(chatRequests).toHaveLength(1);
+    expect(expertBodies).toHaveLength(1);
     expect(workerBodies).toHaveLength(4);
     expect(JSON.parse(chatRequests[0]!).model).toBe("expert/gpt-6-astra");
     expect(JSON.parse(workerBodies[1]!).model).toBe("deepseek-v4");
     expect(expertBodies[0]).toContain("Fix all auth tests.");
     expect(expertBodies[0]).not.toContain("update_goal");
     expect(workerBodies[1]).toContain("AUTH_TESTS_PASS");
-    expect(workerBodies[2]).not.toContain("AUTH_TESTS_PASS");
+    expect(workerBodies[2]).toContain("AUTH_TESTS_PASS");
     expect(workerBodies[3]).toContain("AUTH_TESTS_PASS");
     const activities = advisorActivityStore(config).snapshot();
     expect(activities.map(activity => [activity.trigger, activity.status, activity.usage?.totalTokens]))
-      .toEqual([["preflight", "ok", 28], ["preflight", "ok", 28]]);
+      .toEqual([["preflight", "ok", 28]]);
   });
   test.each([true, false])("Claude requests preserve growing history (Advisor enabled=%s)", async enabled => {
     const workerBodies: string[] = [], chatRequests: string[] = [];

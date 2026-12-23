@@ -101,7 +101,8 @@ describe("goal advisor policy", () => {
     expect(first.modelId).toBe("worker/deepseek-v4");
     expect(JSON.stringify(first.context.messages)).toContain("candidate");
     const repeated = goalParsed();
-    expect(await plan(repeated)!.preflightInject(repeated)).toBe(false);
+    expect(await plan(repeated)!.preflightInject(repeated)).toBe(true);
+    expect(JSON.stringify(repeated.context.messages)).toContain("candidate");
     expect((await plan(repeated)!.consult(repeated, "manual", "Check again")).ok).toBe(false);
     expect(calls).toHaveLength(1);
 
@@ -112,8 +113,54 @@ describe("goal advisor policy", () => {
     expect(calls).toHaveLength(2);
     const next = goalParsed("goal-turn-2");
     expect(await plan(next)!.preflightInject(next)).toBe(true);
+    expect(calls).toHaveLength(2);
+    const newEvidence = goalParsed("goal-turn-3", "6 tests passed");
+    expect(await plan(newEvidence)!.preflightInject(newEvidence)).toBe(true);
     expect(calls).toHaveLength(3);
     expect(plan(goalParsed("ordinary", "3 tests passed", "composer"))).toBeNull();
+  });
+
+  test("reuses only fresh evidence within the same caller and settings", async () => {
+    const calls = fakeLoopback(candidateVerdict);
+    const config = configWith({ enabled: true, policy: "goal", model: "expert/mini", contextSharingConsent: "v1" });
+    const ledger = createAdvisorPreflightLedger();
+    let time = 1_000;
+    const run = async (turn: string, caller = "alice") => {
+      const parsed = goalParsed(turn);
+      const plan = createAdvisorRuntimePlan({ config, parsed, ledger, callerPrincipal: caller,
+        workerIdentity: "worker", workerModelId: "deepseek-v4", baseUrlOverride: "http://advisor.test", now: () => time });
+      return plan!.preflightInject(parsed);
+    };
+    expect(await run("one")).toBe(true);
+    expect(await run("two")).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(await run("three", "bob")).toBe(true);
+    expect(calls).toHaveLength(2);
+    config.advisor!.effort = "medium";
+    expect(await run("four")).toBe(true);
+    expect(calls).toHaveLength(3);
+    time += 5 * 60 * 1000 + 1;
+    expect(await run("five")).toBe(true);
+    expect(calls).toHaveLength(4);
+    config.advisor!.contextSharingConsent = undefined;
+    expect(await run("six")).toBe(false);
+    expect(calls).toHaveLength(4);
+  });
+
+  test("concurrent turns with the same evidence issue only one evaluation", async () => {
+    const calls = fakeLoopback(candidateVerdict);
+    const config = configWith({ enabled: true, policy: "goal", model: "expert/mini", contextSharingConsent: "v1" });
+    const ledger = createAdvisorPreflightLedger();
+    const run = (turn: string) => {
+      const parsed = goalParsed(turn);
+      return createAdvisorRuntimePlan({ config, parsed, ledger, callerPrincipal: "alice",
+        workerIdentity: "worker", workerModelId: "deepseek-v4", baseUrlOverride: "http://advisor.test" })!.preflightInject(parsed);
+    };
+    const results = await Promise.all([run("one"), run("two")]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+    expect(await run("three")).toBe(true);
+    expect(calls).toHaveLength(1);
   });
 
   test("missing consent, unsupported modes, malformed verdict and cancellation fall back", async () => {
