@@ -147,7 +147,7 @@ export class WindowsCliChild {
     try {
       for (;;) {
         this.pipe.pump(this.consume);
-        if (this.pipe.error) { this.fail("pipe_read_failed"); if (this.policy.terminate) this.stop("pipe_read_failed"); }
+        if (this.pipe.error) { this.fail("pipe_read_failed_" + this.pipe.failure); if (this.policy.terminate) this.stop("pipe_read_failed"); }
         const observed = this.observe();
         if (observed.terminal && this.pipe.eof) {
           if (this.recoveryGuardian) {
@@ -173,8 +173,7 @@ export class WindowsCliChild {
           if (!released) this.fail("handle_close_failed");
           return this.finished = this.result(true, observed.exitCode);
         }
-        if (observed.unknown || this.terminationFailed || this.prestartTerminationFailed
-          || (this.pipe.error && this.pipe.pending)) return this.result(false, null);
+        if (observed.unknown || this.terminationFailed || this.prestartTerminationFailed) return this.result(false, null);
         if (this.policy.deadlineMs !== null && performance.now() - this.clockStartedAt >= this.policy.deadlineMs) this.stop("deadline");
         if (this.stopAt !== null && performance.now() - this.stopAt >= this.policy.reapMs!) return this.result(false, null);
         await Bun.sleep(5);
@@ -278,14 +277,14 @@ export function startWindowsCliChildWithNative(invocation: WindowsCliChildInvoca
   }
   // No await has occurred while any parent-owned inheritable stdio handle was open.
   if (!child.process) {
-    // No I/O read is issued until wait(). The connect call is the only possible pending operation.
-    // Caller receives the owner for async cancellation/settlement via cleanupUnstartedWindowsChild.
+    // No I/O read is issued until wait(), so nothing is pending here.
+    // Caller receives the owner and releases its handles via cleanupUnstartedWindowsChild.
     return child;
   }
   return child;
 }
 
-/** Setup never launched user code. Preserve owner until pending connect I/O is settled. */
+/** Setup never launched user code. Preserve owner until every handle is released. */
 export async function cleanupUnstartedWindowsChild(child: WindowsCliChild): Promise<boolean> {
   if (child.process || !child.setupFailure) return false;
   await child.pipe.dispose(); if (child.job) child.native.close(child.job);
