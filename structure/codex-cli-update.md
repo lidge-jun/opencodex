@@ -136,7 +136,7 @@ The bounds are 8,192 entries, 128 MiB per file and 512 MiB total; unsupported au
 `src/codex/windows-npm-execution.ts` installs an argv-bound synchronous Node resolution hook before
 npm's entrypoint. Both CommonJS and ESM may load only builtins and files within the held npm tree;
 ancestor/global fallback, including a later-created volume-root node_modules, refuses before module
-execution. Node versions without synchronous hooks fail closed. Executable-local DLLs are pinned too.
+execution. Node before 22.15 (and 23.0 to 23.4) lacks these hooks and stops before npm; metadata and pack read the marker that the module then prints (`npmNodeUnsupported`), Node before 18.18 is asked for its version, and the plan refuses with `node_unsupported`, that Node's version and path, and the npm command. The install runs only after both on the same pinned Node. A toolchain whose permissions or layout are not accepted is never started and refuses with `node_not_trusted` and the refused path, without a command, which could start the same Node; one that could not be opened just now stays `target_unresolved`, and an entry whose checksum, address or package metadata is not accepted is `target_unverified`, without a command. A version that changes between the two queries or cannot be read is `target_unresolved`. The worker removes the command from every plan while the recovery records refuse admission (`withoutCommandWhileUpdateIsOpen`). Executable-local DLLs are pinned too.
 A completed Windows plan has a deterministic ID. Only the bounded x64 prefix predicate below
 may set `applicable: true`; other observed layouts retain `windows_apply_disabled`.
 Active/unknown sessions still refuse earlier. Apply never overrides a refused plan.
@@ -452,17 +452,12 @@ Windows-native async ACL regressions live in `tests/codex-integration/codex-cli-
 `tests/codex-integration/codex-cli-update-windows-pending.test.ts` covers async pending-child publication
 and flush, hardening, rename and readback refusal under the same protocol.
 The gate's holder word carries a unique generation; release compares that exact owner, so an obsolete
-observer cannot clear a later window. An installer/verifier with unconfirmed terminal state retains the
-gate as well as lease/staging. `src/codex/cli-update-worker-recovery.ts` observes worker close: a fence
-that never committed is atomically cancelled before releasing that worker's owner, preventing a late
-commit after Bun's close notification. A committed fence is sealed against a subsequent verifier spawn. After commit,
-worker close alone does not release admission: the published detached POSIX process group must be absent,
-or the worker must have published terminal cleanup. Missing child publication stays uncertain. Recovery
-continues probing a known group after dispatch settlement. Preparation refusal and terminal readback release it.
-Cancellation precedes the holder check, including a close before gate acquisition. Verifier arming
-failure before invocation preserves no-child proof; terminal durable writes retry while admission
-stays closed. Publication uses a bounded pair of owner-specific temporary names, so transient storage
-failures cannot consume admission capacity with one new partial file per retry.
+observer cannot clear a later window. An installer/verifier with unconfirmed terminal state retains the gate as well as lease/staging. `src/codex/cli-update-worker-recovery.ts` observes worker close:
+a fence that never committed is atomically cancelled before releasing that worker's owner, preventing a late commit after Bun's close notification. A committed fence is sealed against a subsequent
+verifier spawn. After commit, worker close alone does not release admission: the published detached POSIX process group must be absent, or the worker must have published terminal cleanup. Missing
+child publication stays uncertain. Recovery continues probing a known group after dispatch settlement. Preparation refusal and terminal readback release it. Cancellation precedes the holder check,
+including a close before gate acquisition. Verifier arming failure before invocation preserves no-child proof; terminal durable writes retry while admission stays closed. Publication uses a bounded
+pair of owner-specific temporary names, so transient storage failures cannot consume admission capacity with one new partial file per retry.
 
 `src/codex/cli-update-recovery.ts` persists a private, token-scoped recovery record under the config root
 before commit/spawn, publishes each child group after spawn, and records terminal cleanup before gate
@@ -486,6 +481,10 @@ folder is tried three times with all checks repeated, and only then leaves the l
 `src/cli/doctor-codex-update.ts` lets `ocx doctor` name a leftover lock and open records with the steps to clear them. It
 removes nothing, because a lock without a record can belong to an update that is still preparing. A
 permission check that ran out of time is reported as `permission_check_timeout` once nothing is retained. The log names the step and a fixed code for each of these.
+`src/codex/cli-update-recovery-cleanup.ts` removes the records of finished updates once, five seconds after OpenCodex starts, except for the newest five. It goes through the same private folder and file checks as the writer. A
+record goes only when all its files are of a known kind and were read, it says that it is finished, and the process that wrote it is gone; a reused process number keeps it. Each file is removed only while it is still the one that was read, and the
+deciding file goes last, so an interruption leaves a finished record. Nothing is removed while an update runs in this or another process. A check that meets a record which is being removed looks again and counts it as absent once
+all its files are gone.
 The observer loads the module of `Add-Type` by its path below `$PSHOME`, since finding it by name with the
 empty analysis cache took over 20 seconds, and falls back to the name. Its HOME/profile/AppData, compiler temp and PowerShell analysis-cache paths all
 resolve inside that private staging root. Access/query failure, missing identity and
@@ -571,19 +570,17 @@ ACL hardening and descriptor reads use extended-length command targets, includin
 publication, ledger temps, admission locks and apply leases. Native pinning and alias comparisons
 retain canonical long DOS paths; command spelling does not admit an aliased mutation root.
 
-An ACL-query timeout fails closed without accepting a late result. Its PowerShell child may still
-hold transient handles while termination settles, so lock cleanup may fail and retain a busy mutex;
+An ACL-query timeout fails closed without accepting a late result. Its PowerShell child may still hold transient handles while termination settles, so lock cleanup may fail and retain a busy mutex;
 the store does not automatically reclaim that leftover lock. Filtered-token behavior is also unverified.
 
-The async Windows ledger stays in the parent realm: CLI/HTTP await admission and status reads,
-and one generation-fenced callback dispatches the Worker. The store/Worker regressions in
-`tests/windows/windows-codex-cli-job-store.test.ts` cover stale completion refusal and an unknown
-still-live fixture Worker whose persisted child/lease state remains unknown. The production-entry
-case refuses the null proof-bound snapshot in the enabled Windows lane; neither store case claims a successful Windows installation.
+The async Windows ledger stays in the parent realm: CLI/HTTP await admission and status reads, and one generation-fenced callback dispatches the Worker. The store/Worker regressions in
+`tests/windows/windows-codex-cli-job-store.test.ts` cover stale completion refusal and an unknown still-live fixture Worker whose persisted child/lease state remains unknown. The production-entry case
+refuses the null proof-bound snapshot in the enabled Windows lane; neither store case claims a successful Windows installation.
 
-The ledger retains at most 64 jobs, including terminal jobs, and never prunes request IDs automatically.
-At capacity it refuses new request IDs with `store_full`; existing matching retries still return the same job.
-Capacity expansion and operator recovery require a separate design that preserves deduplication and job-status evidence.
+The ledger holds at most 64 jobs. At capacity, admission removes the oldest jobs until 32 are left, in the same locked write that adds the new one. A job goes only with a proven end: `applied`, `not_applied` or `refused`, no
+retained lease, no cleanup error, not owned by this process, and more than 24 hours since `updatedAt` (an unreadable or future time keeps it). So a repeated request returns its job for at least 24 hours; after that it can count as
+new and must still pass the plan check. Jobs do not name their recovery record, so all of them stay while the records refuse admission. If none can go, admission refuses with `store_full` and writes nothing; `ocx doctor` reports
+the full list through `readFullCodexCliUpdateJobList`.
 `src/codex/cli-update-job-execution.ts` allows at most eight worker start/completion lock attempts,
 with asynchronous 25 ms waits and no stale-lock reclamation. HTTP admission reports `job_store_busy`
 with status 503 and `Retry-After: 1`; permanent admission failures do not advertise a retry delay.

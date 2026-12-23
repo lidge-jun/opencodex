@@ -64,8 +64,8 @@ describe("CI review lanes", () => {
       expect(Object.keys(trigger).sort()).toEqual([...expectedKeys].sort());
       if ("types" in trigger) {
         // If a future change genuinely needs `types`, it must still cover the
-        // three events the default covers. A label change is the opt-in for heavier lanes.
-        expect([...(trigger.types as string[])].sort()).toEqual(["labeled", "opened", "reopened", "synchronize", "unlabeled"]);
+        // three events the default covers. Label changes go through pr-ci-labels.yml.
+        expect([...(trigger.types as string[])].sort()).toEqual(["opened", "reopened", "synchronize"]);
       }
     }
 
@@ -435,7 +435,7 @@ describe("Windows and nightly CI contracts", () => {
         checkouts += 1;
       }
     }
-    expect(checkouts).toBe(18);
+    expect(checkouts).toBe(19);
     expect(diagnosticCheckouts).toBe(1);
   });
 
