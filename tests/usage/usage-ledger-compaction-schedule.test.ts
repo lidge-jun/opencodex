@@ -145,16 +145,26 @@ describe("when it runs", () => {
     const delays: number[] = [];
     const later = globalThis.setTimeout;
     const { promise: enough, resolve } = Promise.withResolvers<void>();
-    // Every wait is over at once. Its length is what this is about.
+    // Every wait between two passes is over at once. Its length is what this is about. Other timers stay as they
+    // are: on Windows they guard the commands that set the permissions of the folder.
     const timers = spyOn(globalThis, "setTimeout").mockImplementation(((work: () => void, delay?: number) => {
+      if (!/ schedule \(.*usage-ledger-compaction\.ts/.test(new Error().stack!)) return later(work, delay);
       delays.push(delay ?? 0);
       if (delays.length > 30) resolve();
       return later(work, delays.length > 30 ? 60_000 : 0);
     }) as typeof setTimeout);
     const warnings = spyOn(console, "warn").mockImplementation(() => {});
     try {
-      start({ run: async () => ({ type: "done", outcome: { kind: "in-use" } }) });
+      let ended = 0;
+      start({ run: async () => {
+        // Like the one that guards a permission command.
+        const guard = setTimeout(() => { ended += 1; }, 30_000);
+        await Bun.sleep(1);
+        clearTimeout(guard);
+        return { type: "done", outcome: { kind: "in-use" } };
+      } });
       await enough;
+      expect(ended).toBe(0);
     } finally { timers.mockRestore(); warnings.mockRestore(); }
     const day = delays.indexOf(86_400_000);
     expect(delays.slice(day - 10, day + 12)).toEqual([...Array(10).fill(60_000), 86_400_000, ...Array(10).fill(60_000), 86_400_000]);
