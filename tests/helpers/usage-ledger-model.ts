@@ -97,7 +97,9 @@ class Writer {
   write(count: number): void {
     if (this.stopped || this.model.diskIsFull) return;
     if (this.fd === null) {
+      const isNew = real.statSync(this.model.ledger, { throwIfNoEntry: false }) === undefined;
       try { this.fd = real.openSync(this.model.ledger, "a+"); } catch { return; }
+      if (isNew) this.model.created(this.fd);
     }
     if (this.row === "") { this.row = this.model.newRow(); this.written = 0; }
     const piece = this.row.slice(this.written, this.written + Math.max(1, count));
@@ -134,6 +136,7 @@ export class Model {
   operation = 0;
   run = 0;
   private readonly failedRuns = new Set<number>();
+  private readonly generations = new Map<string, number>();
   private readonly files = new Map<string, FileState>();
   private readonly handles = new Map<number, string>();
   private readonly pieces = new Map<string, Piece[]>();
@@ -159,6 +162,15 @@ export class Model {
   fill(count: number): void { const writer = new Writer(this, false); for (let i = 0; i < count; i += 1) writer.write(Infinity); }
   wait(ms: number): void { this.clock += ms; this.note("waits " + ms / 1000 + " s"); }
 
+  /**
+   * Names one file for the whole case. Its number does not: ext4 gives the number of a deleted file to the next
+   * new one, and a row still needs to know what happened to the file that it was written to.
+   */
+  id(stat: { dev: bigint; ino: bigint }): string { return keyOf(stat) + "#" + (this.generations.get(keyOf(stat)) ?? 0); }
+  created(fd: number): void {
+    const number = keyOf(real.fstatSync(fd, { bigint: true }));
+    this.generations.set(number, (this.generations.get(number) ?? 0) + 1);
+  }
   private file(key: string): FileState {
     let state = this.files.get(key);
     if (!state) this.files.set(key, state = { modified: this.clock, changed: this.clock, tail: { ours: false, others: false }, namedLook: -1, lateLook: -1, deleted: null });
@@ -185,7 +197,7 @@ export class Model {
   }
   foreignWrite(writer: Writer, fd: number, text: string): void {
     const stat = real.fstatSync(fd, { bigint: true });
-    const key = keyOf(stat);
+    const key = this.id(stat);
     const { tail } = this.file(key);
     const behindOurs = tail.ours && !tail.others;
     if (behindOurs && active && this.cutRun === this.run) this.joinsWholeRow(fd);
@@ -213,7 +225,7 @@ export class Model {
     const line = Buffer.alloc(Math.min(size, text.length + 2));
     real.readSync(fd, line, 0, line.length, size - line.length);
     const whole = line.toString() === "\n" + text + "\n" || (size === text.length + 1 && line.toString() === text + "\n");
-    const row: Row = { text, key: keyOf(stat), doneAt: this.operation, excused: null, mixed: false };
+    const row: Row = { text, key: this.id(stat), doneAt: this.operation, excused: null, mixed: false };
     if (!whole) this.whoBroke(row, writer, fd);
     this.rows.push(row);
   }
@@ -311,7 +323,7 @@ export class Model {
     }
     if (this.extraLineFeed && name === "unlinkSync" && String(args[0]).endsWith(".retired")) {
       const fd = real.openSync(this.ledger, "a");
-      this.handles.set(fd, keyOf(real.fstatSync(fd, { bigint: true })));
+      this.handles.set(fd, this.id(real.fstatSync(fd, { bigint: true })));
       real.writeSync(fd, "\n");
       this.oursWrote(fd, Buffer.from("\n"), 1, null);
       this.handles.delete(fd);
@@ -322,7 +334,8 @@ export class Model {
     const isNew = name === "openSync" && real.statSync(args[0] as string, { throwIfNoEntry: false }) === undefined;
     const result = work(...args);
     if (name === "openSync") {
-      const key = keyOf(real.fstatSync(result as number, { bigint: true }));
+      if (isNew) this.created(result as number);
+      const key = this.id(real.fstatSync(result as number, { bigint: true }));
       // Only a move of late rows opens it like this.
       if (args[0] === this.ledger && args[1] === "a+") {
         const { tail } = this.file(key);
@@ -331,8 +344,7 @@ export class Model {
         this.resumes = false;
       }
       this.handles.set(result as number, key);
-      // The number of a deleted file can be used again.
-      if (isNew) { this.files.delete(key); this.pieces.delete(key); this.file(key); }
+      if (isNew) this.file(key);
     } else if (name === "writeSync") this.oursWrote(args[0] as number, bytesOf(args), result as number, (args[4] ?? null) as number | null);
     else if (name === "ftruncateSync") {
       const key = this.handles.get(args[0] as number)!;
@@ -344,7 +356,7 @@ export class Model {
     } else if (name === "fstatSync" || name === "statSync") this.looked(name, args, at, result);
     else if (name === "rename" || name === "linkSync") {
       const target = real.statSync(args[1] as string, { bigint: true, throwIfNoEntry: false });
-      if (target) this.file(keyOf(target)).changed = this.clock;
+      if (target) this.file(this.id(target)).changed = this.clock;
     }
     if (before) this.file(before.key).deleted = { at, outgoing: before.path.endsWith(".retired"), run: this.run };
     if (late) {
@@ -364,17 +376,17 @@ export class Model {
   }
   /** Whether another program or the code under test has this file open. */
   isOpen(key: string): boolean {
-    return [...this.handles.values()].includes(key) || this.writers.some(({ fd }) => fd !== null && keyOf(real.fstatSync(fd, { bigint: true })) === key);
+    return [...this.handles.values()].includes(key) || this.writers.some(({ fd }) => fd !== null && this.id(real.fstatSync(fd, { bigint: true })) === key);
   }
   private lastName(path: string, from: string): { key: string; path: string } | null {
     const stat = real.statSync(path, { bigint: true, throwIfNoEntry: false });
     if (!stat || stat.nlink !== 1n || (path !== from && real.statSync(from, { bigint: true }).ino === stat.ino)) return null;
-    return { key: keyOf(stat), path };
+    return { key: this.id(stat), path };
   }
   private looked(name: string, args: unknown[], at: number, result: unknown): void {
     const stat = name === "fstatSync" ? real.fstatSync(args[0] as number, { bigint: true }) : real.statSync(args[0] as string, { bigint: true, throwIfNoEntry: false });
     if (!stat) return;
-    const state = this.file(keyOf(stat));
+    const state = this.file(this.id(stat));
     if (state.deleted) state.lateLook = at; else state.namedLook = at;
     const shown = result as { mtimeMs: number | bigint; ctimeMs: number | bigint };
     if (typeof shown.mtimeMs === "number") Object.assign(shown, { mtimeMs: state.modified, ctimeMs: state.changed });
@@ -506,7 +518,7 @@ const moves = { all: 0, blocked: 0, waited: 0 };
 function moveAsWindows(from: unknown, to: unknown, options: unknown = {}): void {
   const target = real.statSync(to as string, { bigint: true, throwIfNoEntry: false });
   const replace = (options as { replace?: boolean }).replace === true;
-  if (target && (!replace || active!.isOpen(keyOf(target)))) throw Object.assign(new Error("could not move " + String(from)), { code: "EBUSY" });
+  if (target && (!replace || active!.isOpen(active!.id(target)))) throw Object.assign(new Error("could not move " + String(from)), { code: "EBUSY" });
   real.renameSync(from as string, to as string);
 }
 
