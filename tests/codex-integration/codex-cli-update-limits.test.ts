@@ -95,6 +95,16 @@ describe("records of finished updates", () => {
     }
   });
 
+  posix("a file that only Windows writes is of an unknown kind elsewhere, and its record stays and refuses as before", async () => {
+    for (const suffix of [".proof", ".proof.pending"]) {
+      const home = await newHome(); putMany(home, KEPT + 2); put(home, 0, { phase: "terminal" }, suffix);
+      expect(codexCliUpdateRecoveryBlocksAdmission(home), suffix).toBe(true);
+      expect(await removeFinishedCodexCliUpdateRecords(home), suffix).toEqual({ removed: 1, failed: 0 });
+      expect(names(home).slice(0, 2)).toEqual([token(0) + ".json", token(0) + suffix]);
+      expect(codexCliUpdateRecoveryBlocksAdmission(home), suffix).toBe(true);
+    }
+  });
+
   posix("a file that was replaced after it was read stays", async () => {
     const home = await newHome(); putMany(home, KEPT + 1);
     const path = join(folder(home), token(0) + ".json");
@@ -149,7 +159,9 @@ describe("records of finished updates", () => {
     expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 0, failed: 0 });
     put(home, 20); put(home, 0, { phase: "armed", parentPid: process.pid }); // Also when it is not one of the newest.
     expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 0, failed: 0 });
-    put(home, 0);
+    put(home, 0, "?", ".unexpected"); // Also when a file of an unknown kind keeps it from being removed.
+    expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 0, failed: 0 });
+    rmSync(join(folder(home), token(0) + ".unexpected")); put(home, 0);
     expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual({ removed: 21 - KEPT, failed: 0 });
   });
 

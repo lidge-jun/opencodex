@@ -9,7 +9,9 @@ import { codexCliSelectionGateState } from "./cli-update-selection-gate";
 /** The newest records stay, whatever they say: they help to find the cause of a problem. */
 export const KEPT_CODEX_CLI_UPDATE_RECORDS = 5;
 const GROUP = 32;
-const FILE = /^([0-9a-f-]{36})(\.json|\.terminal|\.proof|\.pending|\.terminal\.pending|\.proof\.pending)$/;
+/** The files that the check of an update knows. Only Windows writes a proof, so elsewhere it is of an unknown kind. */
+const FILE = process.platform === "win32" ? /^([0-9a-f-]{36})(\.json|\.terminal|\.proof|\.pending|\.terminal\.pending|\.proof\.pending)$/
+  : /^([0-9a-f-]{36})(\.json|\.terminal|\.pending|\.terminal\.pending)$/;
 
 type Choose = (bodies: ReadonlyMap<string, string>) => readonly (readonly string[])[];
 interface Store { names(): string[]; remove(names: readonly string[], choose: Choose): Promise<void> }
@@ -51,9 +53,10 @@ function decidingFile(token: string, bodies: ReadonlyMap<string, string>, deps: 
 }
 
 /** An update of another OpenCodex process: its record is open and the process exists. */
-function otherUpdateRuns(dir: string, tokens: Iterable<string>, names: ReadonlySet<string>, deps: Deps): boolean {
-  for (const token of tokens) {
-    if (names.has(token + ".terminal")) continue;
+function otherUpdateRuns(dir: string, names: ReadonlySet<string>, deps: Deps): boolean {
+  for (const name of names) {
+    const token = name.slice(0, 36);
+    if (name !== token + ".json" || names.has(token + ".terminal")) continue;
     try {
       const path = join(dir, token + ".json"), stat = lstatSync(path);
       if (!stat.isFile() || stat.size > 1024) continue;
@@ -88,7 +91,7 @@ export async function removeFinishedCodexCliUpdateRecords(configDir = getConfigD
     }
     const newestFirst = [...records.keys()].sort((a, b) => records.get(b)!.changed - records.get(a)!.changed);
     const old = newestFirst.slice(KEPT_CODEX_CLI_UPDATE_RECORDS).reverse();
-    if (old.length === 0 || otherUpdateRuns(dir, records.keys(), new Set(listed), deps)) return;
+    if (old.length === 0 || otherUpdateRuns(dir, new Set(listed), deps)) return;
     const remove = (tokens: readonly string[]) => {
       let count = 0;
       return store.remove(tokens.flatMap(token => records.get(token)!.names), bodies => {
