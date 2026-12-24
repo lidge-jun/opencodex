@@ -193,12 +193,12 @@ export function ColabAccounts({ capture, client, accounts, loadFailed, signIn, n
         </div>
       )}
       {signIn.waiting && <SignInWait signIn={signIn} />}
-      {signedOut && client === "imported" && (
-        // Only an app the user made themselves can be limited to an organization.
+      {client === "imported" && (signedOut || signIn.waiting) && (
+        // Google limits who may use an app the user made: to an organization, or to the one who made it.
         <details className="colab-details">
           <summary>{t("colab.signIn.refused")}</summary>
-          <p className="colab-note">{t("colab.setup.org")}</p>
-          {!signIn.waiting && <ClientFileButton capture={capture} label={t("colab.signIn.otherFile")} notify={notify} onImported={() => { void onChanged(); }} />}
+          <p className="colab-note">{t(signedOut ? "colab.setup.org" : "colab.accounts.clientLimit")}</p>
+          {signedOut && !signIn.waiting && <ClientFileButton capture={capture} label={t("colab.signIn.otherFile")} notify={notify} onImported={() => { void onChanged(); }} />}
         </details>
       )}
     </section>

@@ -89,15 +89,27 @@ Relay the warning and let the user run the command themselves or use the
 dashboard. The management API cannot tell an agent holding the admin token from
 the CLI, so for that route this rule is the boundary.
 
-### Google account for Google Colab
+### Google Colab
 
-Which saved Google account Google Colab uses is the user's decision, because Colab
-forbids several accounts used to get around its limits. An agent must never switch
-accounts, and must not propose it when a limit is reached or hardware is missing.
-`ocx colab use`, `ocx account use google-colab`, and a sign-out or removal that would
-put another account in use refuse agent-driven runs with `agent_consent_required`.
-The management API cannot tell an agent holding the admin token from the CLI, so for
-`PUT /api/oauth/accounts/active` this rule is the boundary.
+Google Colab lets agents run code on the user's own Colab plan. The user's
+sign-in is the consent: once the `opencodex-colab` tools are there, use them
+without asking again. Setting it up is the user's part. An agent must never:
+
+- ask for the text of the Google client file or read that file; it holds a
+  secret. The user imports it in the dashboard or with
+  `ocx colab setup <client-file.json>`.
+- sign in for the user, or choose which saved Google account is in use, or
+  propose another account when a limit is reached or hardware is missing: Colab
+  forbids several accounts used to get around its limits. `ocx colab use`,
+  `ocx account use google-colab`, and a sign-out or removal that would put
+  another account in use refuse agent-driven runs with `agent_consent_required`.
+  The management API cannot tell an agent holding the admin token from the CLI,
+  so for `PUT /api/oauth/accounts/active` this rule is the boundary.
+- turn agent access on again (`ocx colab agents on`) after the user turned it
+  off, or connect a client the user did not ask for.
+
+The [Google Colab guide](https://opencodex.me/guides/google-colab/)
+has the steps to pass on.
 
 ### Antigravity task delegation
 

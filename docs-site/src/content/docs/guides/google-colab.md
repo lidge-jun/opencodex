@@ -1,0 +1,131 @@
+---
+title: "Google Colab"
+description: Let coding agents run code on the CPUs, GPUs and TPUs of your own Google Colab plan.
+---
+
+With Google Colab connected, coding agents such as Codex and Claude Code can run code on Google's
+machines instead of your computer: long tests, builds, data work, or anything that needs a GPU or
+a TPU. It uses the plan of the Google account you sign in with, free or paid.
+
+Colab is not a model provider. It adds no models and is used only by agents in the clients you
+connect.
+
+## Set up
+
+Everything here is also on one page of the dashboard: **Providers > Add Provider > Accounts >
+Google Colab**. Once an account is saved, Google Colab has its own row in the provider list.
+
+Colab's API needs a Google client of your own. You make it once:
+
+1. Open Google's [Personal mode](https://console.cloud.google.com/auth/overview/personal) with the
+   Google account whose Colab plan you want to use, and create a new project. Choose the
+   application type **Desktop app** and download the JSON file in the last window. Google shows the
+   full secret only there.
+2. Turn on the [Colab API](https://console.cloud.google.com/apis/library/colaboratory.googleapis.com)
+   in the same project.
+3. Choose the file in the dashboard, or import it in a terminal:
+
+   ```bash
+   ocx colab setup <client-file.json>
+   ```
+
+4. Sign in, in the dashboard or with:
+
+   ```bash
+   ocx login google-colab
+   ```
+
+The file holds a secret. Never paste its text into a chat, including one with an AI agent.
+
+### Google refuses the sign-in
+
+- **"Only for its organization" (`org_internal`).** The project belongs to an organization. Open
+  [Audience](https://console.cloud.google.com/auth/audience) in the same project, set it to
+  **External** and add your account as a test user. Google then ends the sign-in after 7 days, and
+  you sign in again. A new project in Personal mode has no such limit.
+- **Another account than the one that made the client.** A Personal mode client lets in only the
+  account that created it. See [Several accounts](#several-accounts).
+
+If the status says that the Colab API is off, turn it on with the link shown there and wait a few
+minutes.
+
+## Several accounts
+
+You can save several Google accounts. One is in use, and only you change that:
+
+- **Add account** in the dashboard, or `ocx login google-colab` again, saves another account. The
+  one in use stays in use.
+- **Use** in the dashboard switches with one click. In a terminal, `ocx colab accounts` lists the
+  saved accounts and `ocx colab use <number>` switches.
+
+OpenCodex never switches by itself, not at a limit and not when a sign-in has expired. Colab does
+not allow several accounts to be used to get around its limits.
+
+After a switch, new work goes to the account in use. Work that is already running finishes in the
+account that started it.
+
+All saved accounts use the same client file, so the client has to admit each of them. For that, use
+the client file of an **External** app that lists every account as a test user. Those sign-ins end
+after 7 days. To replace the client file, remove the saved accounts first.
+
+## Connect your coding clients
+
+Agents get the Colab tools in the clients you connect. Select **Connect** beside a client in the
+dashboard, or run:
+
+```bash
+ocx colab connect            # every client found on this computer
+ocx colab connect codex      # only this one
+ocx colab disconnect codex
+```
+
+Codex, Claude Code, OpenCode, Cline CLI, WorkBuddy, Qoder and Command Code are supported. Restart
+the client or open a new session afterwards, and allow `opencodex-colab` if the client asks.
+OpenCodex adds one entry to the client's settings and changes or removes only that entry.
+
+## What agents can do
+
+An agent sees your plan and the hardware it includes, starts a runtime, runs Python code on it,
+follows long jobs, copies files between the project folder and the runtime, and stops the runtime.
+It chooses the hardware and the running time itself.
+
+Agents can stop only runtimes that OpenCodex started. Your own notebooks appear to them as a number
+and nothing else.
+
+To pause this without signing out, turn off **Let agents use Colab** or run `ocx colab agents off`.
+
+## What it costs
+
+Everything counts toward your Colab plan. A CPU runtime uses the least. On a paid plan, stronger
+GPUs and TPUs use compute units faster. A runtime uses the plan for as long as it exists, also when
+no code runs on it.
+
+OpenCodex therefore gives a runtime back after 30 minutes without work, unless the agent asked for
+another time, and when OpenCodex stops. You can stop one at any time in the dashboard or with
+`ocx colab stop`.
+
+There are no further limits unless you want them. **Advanced** in the dashboard sets how many
+runtimes may exist at the same time and how long one may live.
+
+## Privacy
+
+- The code agents run and the files they copy go to a Colab runtime in your Google account. Agents
+  can copy files only from and to the project folder, or the folders you name with
+  `ocx colab connect <client> --root <folder>`.
+- The sign-in and the client file stay on this computer, in the OpenCodex home. They are readable
+  only by your user account but not encrypted. Agents never get them, nor your address or project
+  number.
+- OpenCodex asks Google only for your account's identity and address and for access to Colab.
+
+## Remove it
+
+```bash
+ocx colab disconnect         # takes the tools out of the clients
+ocx logout google-colab      # signs out of the account in use and stops its runtimes
+ocx colab setup --remove     # deletes the imported client file
+```
+
+With several saved accounts, sign out once for each, or remove them in the dashboard. To take back
+the permission at Google as well, remove the app under
+[your Google account's connections](https://myaccount.google.com/connections). You can also delete
+the project you made in Google Cloud.

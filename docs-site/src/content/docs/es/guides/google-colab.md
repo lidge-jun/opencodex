@@ -1,0 +1,137 @@
+---
+title: "Google Colab"
+description: Permite que los agentes de programación ejecuten código en las CPU, GPU y TPU de tu propio plan de Google Colab.
+---
+
+Con Google Colab conectado, los agentes de programación como Codex y Claude Code pueden ejecutar
+código en las máquinas de Google en lugar de en tu ordenador: pruebas largas, compilaciones,
+trabajo con datos o cualquier cosa que necesite una GPU o una TPU. Usa el plan de la cuenta de
+Google con la que inicias sesión, gratuito o de pago.
+
+Colab no es un proveedor de modelos. No añade modelos y solo lo usan los agentes de los clientes
+que conectes.
+
+## Configuración
+
+Todo esto está también en una página del panel: **Proveedores > Añadir proveedor > Cuentas >
+Google Colab**. Cuando hay una cuenta guardada, Google Colab tiene su propia fila en la lista de
+proveedores.
+
+La API de Colab necesita un cliente de Google propio. Se crea una sola vez:
+
+1. Abre el [modo Personal](https://console.cloud.google.com/auth/overview/personal) de Google con
+   la cuenta cuyo plan de Colab quieres usar y crea un proyecto nuevo. Elige el tipo de aplicación
+   **Aplicación de escritorio (Desktop app)** y descarga el archivo JSON en la última ventana.
+   Google muestra el secreto completo solo ahí.
+2. Activa la [API de Colab](https://console.cloud.google.com/apis/library/colaboratory.googleapis.com)
+   en el mismo proyecto.
+3. Elige el archivo en el panel o impórtalo en un terminal:
+
+   ```bash
+   ocx colab setup <client-file.json>
+   ```
+
+4. Inicia sesión en el panel o con:
+
+   ```bash
+   ocx login google-colab
+   ```
+
+El archivo contiene un secreto. No pegues nunca su texto en un chat, tampoco en uno con un agente
+de IA.
+
+### Google rechaza el inicio de sesión
+
+- **«Solo para su organización» (`org_internal`).** El proyecto pertenece a una organización. Abre
+  [Público (Audience)](https://console.cloud.google.com/auth/audience) en el mismo proyecto,
+  cámbialo a **Externo (External)** y añade tu cuenta como usuario de prueba. Google termina
+  entonces la sesión a los 7 días y tienes que iniciarla de nuevo. Un proyecto nuevo en modo
+  Personal no tiene ese límite.
+- **Una cuenta distinta de la que creó el cliente.** Un cliente del modo Personal solo admite la
+  cuenta que lo creó. Consulta [Varias cuentas](#varias-cuentas).
+
+Si el estado indica que la API de Colab está desactivada, actívala con el enlace que aparece ahí y
+espera unos minutos.
+
+## Varias cuentas
+
+Puedes guardar varias cuentas de Google. Una está en uso y solo tú la cambias:
+
+- **Añadir cuenta** en el panel, o de nuevo `ocx login google-colab`, guarda otra cuenta. La que
+  está en uso no cambia.
+- **Usar** en el panel cambia de cuenta con un clic. En un terminal, `ocx colab accounts` muestra
+  las cuentas guardadas y `ocx colab use <número>` cambia de una a otra.
+
+OpenCodex nunca cambia de cuenta por sí mismo, ni al llegar a un límite ni cuando caduca una
+sesión. Colab no permite usar varias cuentas para eludir sus límites.
+
+Tras un cambio, el trabajo nuevo va a la cuenta en uso. El que ya está en marcha termina en la
+cuenta que lo inició.
+
+Todas las cuentas guardadas usan el mismo archivo de cliente, así que el cliente debe admitirlas a
+todas. Para ello, usa el archivo de cliente de una aplicación **Externo (External)** que tenga cada
+cuenta como usuario de prueba. Esas sesiones terminan a los 7 días. Para sustituir el archivo de
+cliente, quita antes las cuentas guardadas.
+
+## Conectar tus clientes de programación
+
+Los agentes reciben las herramientas de Colab en los clientes que conectes. Selecciona **Conectar**
+junto a un cliente en el panel o ejecuta:
+
+```bash
+ocx colab connect            # todos los clientes encontrados en este ordenador
+ocx colab connect codex      # solo este
+ocx colab disconnect codex
+```
+
+Se admiten Codex, Claude Code, OpenCode, Cline CLI, WorkBuddy, Qoder y Command Code. Después,
+reinicia el cliente o abre una sesión nueva y permite `opencodex-colab` si el cliente lo pregunta.
+OpenCodex añade una entrada a la configuración del cliente y solo cambia o elimina esa entrada.
+
+## Qué pueden hacer los agentes
+
+Un agente ve tu plan y el hardware que incluye, inicia un entorno de ejecución, ejecuta en él código
+Python, sigue trabajos largos, copia archivos entre la carpeta del proyecto y el entorno, y detiene
+el entorno. Él mismo elige el hardware y la duración.
+
+Los agentes solo pueden detener entornos que inició OpenCodex. De tus propios cuadernos solo ven
+cuántos hay.
+
+Para pausar esto sin cerrar sesión, desactiva **Permitir que los agentes usen Colab** o ejecuta
+`ocx colab agents off`.
+
+## Qué cuesta
+
+Todo cuenta en tu plan de Colab. Un entorno de CPU es el que menos gasta. En un plan de pago, las
+GPU y TPU más potentes consumen unidades de computación más rápido. Un entorno gasta el plan
+mientras existe, también cuando no ejecuta código.
+
+Por eso OpenCodex devuelve un entorno tras 30 minutos sin trabajo, salvo que el agente haya pedido
+otro tiempo, y cuando OpenCodex se detiene. Puedes detener uno en cualquier momento en el panel o
+con `ocx colab stop`.
+
+No hay más límites, a menos que los quieras. **Avanzado** en el panel fija cuántos entornos pueden
+existir a la vez y cuánto puede durar cada uno.
+
+## Privacidad
+
+- El código que ejecutan los agentes y los archivos que copian van a un entorno de Colab en tu
+  cuenta de Google. Los agentes solo pueden copiar archivos desde y hacia la carpeta del proyecto, o
+  las carpetas que indiques con `ocx colab connect <client> --root <folder>`.
+- La sesión y el archivo de cliente se quedan en este ordenador, en la carpeta de OpenCodex. Solo tu
+  usuario puede leerlos, pero no están cifrados. Los agentes nunca los reciben, ni tampoco tu
+  dirección ni el número del proyecto.
+- OpenCodex solo pide a Google la identidad y la dirección de tu cuenta y el acceso a Colab.
+
+## Quitarlo
+
+```bash
+ocx colab disconnect         # quita las herramientas de los clientes
+ocx logout google-colab      # cierra la sesión de la cuenta en uso y detiene sus entornos
+ocx colab setup --remove     # borra el archivo de cliente importado
+```
+
+Si hay varias cuentas guardadas, cierra sesión una vez por cada una o quítalas en el panel. Para
+retirar también el permiso en Google, quita la aplicación en
+[las conexiones de tu cuenta de Google](https://myaccount.google.com/connections). También puedes
+eliminar el proyecto que creaste en Google Cloud.

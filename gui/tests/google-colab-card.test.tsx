@@ -244,6 +244,7 @@ test("signing in with another account saves it and leaves the one in use", async
   await click("Add account");
   await until("the wait for the browser", () => doc().querySelector(".pwi-auth-wait"));
   expect(changes()).toMatchObject([{ method: "POST", path: "/api/oauth/login", body: { provider: "google-colab", addAccount: true } }]);
+  expect(page()).toContain("lets in only the account that made it");
   proxy.accounts.push({ ...SECOND });
   proxy.flow = { status: "complete" };
   await shows("s***@example.test is saved. The account in use did not change.");

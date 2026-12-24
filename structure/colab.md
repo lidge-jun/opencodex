@@ -133,6 +133,17 @@ With `agentAccess` off every one of them answers `agent_access_off`, except stop
 - Moving an installation leaves an entry with the old path: its state is `outdated`, and connecting again renews it. Signing out removes no entry.
 - `src/server/management/colab-client-routes.ts` serves `GET /api/colab/clients` and `PUT` and `DELETE /api/colab/clients/{client}` for the dashboard. `src/cli/colab-clients.ts` does the same work in the command's own process, so that `CODEX_HOME` and similar variables of the terminal count. It also asks once, after the first sign-in in a terminal, whether to connect the clients found; an agent or a script only gets the hint.
 
+## Dashboard card
+
+`gui/src/components/google-colab/` is the card on the Providers page. It uses the routes above and the shared `/api/oauth/*` routes, and `GET /api/colab` drives it.
+
+- `entry.tsx` is the only part the page always has. It reads `GET /api/oauth/status?provider=google-colab`, which asks Google nothing and answers 400 on a proxy without the feature. The rest loads when the card is opened, so a user who never opens it causes no Colab request.
+- Colab has no provider row, so the page passes the card to `ProviderWorkspaceShell` as `signInOnly`: a row in a group of its own at the end of the list, shown while an account is saved or the card is open. Under Add provider it is always listed among the accounts.
+- The state of a browser sign-in is the proxy's own. It goes on when the user leaves the page and shows again on return.
+- Only a click switches the account. Adding one sends no switch, and no text suggests another account.
+- The text of a client file goes from the file picker to `PUT /api/colab/client` and is neither kept nor shown.
+- The open card repeats `GET /api/colab` every 30 seconds, and every 8 seconds while a job runs or a runtime starts or stops, because each read asks Google three things.
+
 ## Verification
 
 - `tests/routing/login-only-provider.test.ts` covers the refusal of a hand-written row and the startup boundary: the core files reach `src/colab/` through no static import.
@@ -143,3 +154,4 @@ With `agentAccess` off every one of them answers `agent_access_off`, except stop
 - `tests/cli/cli-colab-mcp.test.ts` starts the real `ocx colab mcp` and talks to it over stdio, with a stand-in for the proxy's routes (`tests/helpers/colab-route-stand-in.ts`). `tests/lib/colab-local-files.test.ts` covers folders, links and broken transfers.
 - `tests/e2e-style/colab-end-to-end.test.ts` runs a real proxy, two real `ocx colab mcp` processes and the real commands in one temporary home, in about 80 seconds. `tests/helpers/colab-world.ts` serves the pretend Colab to them, and `tests/helpers/google-redirect-preload.ts` sends their requests for Google there and refuses every other address, so product code needs no way to change Google's address.
 - `tests/clients/colab-client-connect.test.ts` and `tests/server/colab-client-routes.test.ts` connect clients in temporary homes only.
+- `gui/tests/google-colab-card.test.tsx` uses the card on the real Providers page with a stand-in for the routes.
