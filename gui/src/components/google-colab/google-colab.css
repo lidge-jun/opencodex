@@ -9,6 +9,7 @@
 .colab-steps li { padding-inline-start: 4px; }
 .colab-steps p { margin: 0 0 8px; font-size: var(--text-control); line-height: 1.5; color: var(--text); }
 
+.colab-block > .pwi-auth-list + .pwi-auth-wait { margin-top: 12px; }
 .colab-sign-in { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .colab-problem { display: flex; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
 .colab-problem > svg { flex-shrink: 0; }
