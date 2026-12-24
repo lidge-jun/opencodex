@@ -1,3 +1,4 @@
+import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { createTranslatedMessagesRequest } from "./claude-internal-request";
 import { withActiveMessagesTools } from "../claude/active-tools";
 import {
@@ -263,6 +264,7 @@ async function readAnthropicBody(req: Request, budget: TranslatorBudget, maxByte
     return await readJsonRequestBody(req, budget, maxBytes);
   } catch (err) {
     if (isTranslatorBudgetExceededError(err) || err instanceof TooManyJsonContainersError) throw err;
+    rethrowRequestContainerCapacity(err);
     throw markProxyError(new AnthropicRequestError(err instanceof Error && messagesOverflowPresentation(err.message) ? CLAUDE_CONTEXT_OVERFLOW_MESSAGE : "Invalid JSON body"));
   }
 }
@@ -326,6 +328,7 @@ function tooManyContainersResponse(error: TooManyJsonContainersError): Response 
 
 /** The client answer for a Messages body the translation (or the direct decode) refused. */
 function translationFailure(err: unknown, logCtx: RequestLogContext, logIds: { requestId: string; start: number } | undefined, budget: TranslatorBudget): Response {
+  rethrowRequestContainerCapacity(err);
   const overflow = isTranslatorBudgetExceededError(err);
   const unavailable = err instanceof DesktopModelMappingUnavailableError;
   const status = overflow || err instanceof TooManyJsonContainersError ? 413 : unavailable ? 503 : err instanceof AnthropicRequestError ? 400 : 500;
@@ -1508,6 +1511,7 @@ async function handleClaudeCountTokensInner(
   } catch (err) {
     if (err instanceof DesktopModelMappingUnavailableError) return desktopMappingUnavailableResponse(err);
     if (err instanceof TooManyJsonContainersError) return tooManyContainersResponse(err);
+    rethrowRequestContainerCapacity(err);
     if (err instanceof AnthropicRequestError) return anthropicErrorResponse(400, isProxyError(err) ? err.message : "Invalid JSON body");
     const originalMessage = err instanceof Error ? err.message : String(err);
     const legacy = anthropicErrorBody(500, originalMessage);
@@ -1570,6 +1574,7 @@ async function handleClaudeCountTokensInner(
     // PF-08: an eligible managed-key route counts the body the native lane would send.
     const nativeCountBody = (await import("./messages-native")).nativeMessagesCountBody(
       config, cc, raw, { fastRow: countFastRow !== null }, captureAnthropicClientIdentity(req.headers),
+      req.headers.get("anthropic-beta"),
     );
     // Use the same wire-specific projection as a turn's `message_start` estimate. The raw
     // caller body can overcount replayed thinking even when opaque state is sent separately.

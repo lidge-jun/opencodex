@@ -22,6 +22,8 @@
   "local-control-socket-windows.test.ts": "server",
   "config-concurrent-inbound-body.test.ts": "config",
   "inbound-json-container-limit.test.ts": "server",
+  "management-body-limit.test.ts": "server",
+  "inbound-container-budget.test.ts": "server",
   "inbound-body-admission.test.ts": "server",
   "inbound-body-budget.test.ts": "server",
   "claude-bridge-pool-session.test.ts": "claude-integration",

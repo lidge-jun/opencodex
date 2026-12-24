@@ -56,7 +56,7 @@ export interface PriceResolutionOptions {
   allowModelLevelFallback?: boolean;
 }
 
-type AttemptCostInput = Pick<PersistedUsageAttempt, "ordinal" | "provider" | "model" | "usage" | "usageStatus" | "tierOutcome" | "cacheProvenance"> & PriceResolutionOptions;
+type AttemptCostInput = Pick<PersistedUsageAttempt, "ordinal" | "provider" | "model" | "usage" | "usageStatus" | "tierOutcome" | "cacheProvenance" | "merged"> & PriceResolutionOptions;
 
 /**
  * Service-tier provenance. `effectiveServiceTier()` collapses these with `??`,
@@ -931,7 +931,8 @@ export function estimateAttemptCost(
   userOverlays: readonly ExpectedPriceOverlay[] = activeUserCostOverlays(),
   creditPrices: ReadonlyMap<string, number> = activeCreditPrices(),
 ): AttemptCostEstimate | null {
-  if (!hasMeasuredUsage(attempt)) return null;
+  // The tokens of several attempts in one: prices depend on the size of each.
+  if (attempt.merged || !hasMeasuredUsage(attempt)) return null;
   const tokens = normalizeCostTokens(attempt.usage);
   const price = resolveMatchedPrice(attempt.provider, attempt.model, overlays, userOverlays, attempt);
   const flex = confirmedFlexEstimate(attempt, attempt.tierOutcome, tokens, price, creditPrices);

@@ -194,7 +194,7 @@ lugar, la página de inicio se detiene en **Attaching**, muestra ambas versiones
 que corrige este equipo. Ejecútalo (los comandos de Windows están escritos para PowerShell) y elige **Retry**:
 
 - **En Windows, el proxy es más antiguo y es un servicio en segundo plano que ejecuta el paquete
-  `opencodex` instalado por separado**: `& "<install folder>\ocx.exe" service install` traslada el servicio
+  `opencodex` instalado por separado**: `& '<install folder>\ocx.exe' service install` traslada el servicio
   al runtime de la propia aplicación (ver más abajo), de modo que las siguientes actualizaciones de la
   aplicación también lo actualizan.
 - **En otros sistemas, o para un servicio nativo (WinSW), el proxy es más antiguo y se ejecuta desde el
@@ -207,8 +207,8 @@ que corrige este equipo. Ejecútalo (los comandos de Windows están escritos par
   Tomar el control del proxy desde la aplicación no lo resuelve de forma duradera en ninguno de los dos
   casos, porque el servicio lo vuelve a iniciar en el siguiente inicio de sesión.
 - **El proxy es más antiguo y es un servicio en segundo plano que ya ejecuta el `ocx` incluido en la
-  aplicación**: `& "<install folder>\ocx.exe" service restart` (en macOS y Linux, la ruta del `ocx` incluido).
-- **El proxy es más antiguo y ningún servicio lo gestiona**: `& "<install folder>\ocx.exe" stop`; después
+  aplicación**: `& '<install folder>\ocx.exe' service restart` (en macOS y Linux, la ruta del `ocx` incluido).
+- **El proxy es más antiguo y ningún servicio lo gestiona**: `& '<install folder>\ocx.exe' stop`; después
   la aplicación inicia su propio proxy.
 - **El proxy es más antiguo y lo inició otra OpenCodex Desktop de esta instalación que sigue abierta**:
   elige **Quit** en el menú de la bandeja de esa aplicación, lo que también detiene su proxy. Detener

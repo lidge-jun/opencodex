@@ -1,3 +1,4 @@
+import { MODEL_DISCOVERY_MAX_MODELS } from "../../providers/model-discovery-limits";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { shouldInjectApiAuthHeader } from "../../codex/loopback-target";
@@ -180,7 +181,7 @@ import type { MetricUnavailableReason, TokPerSecondResult, CostEstimateReason, C
 import { managementInferencePort, type ManagementContext } from "./context";
 import { effectiveModelReasoningEfforts, inheritedModelReasoningEfforts, listManagementModelRows, loadExportModels, previewExportSnapshot, refreshProviderDiscovery } from "./model-rows";
 import { initialModelSelectionPending } from "../../providers/initial-model-selection";
-import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
+import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import {
   hasModelPreset,
   markModelPresetDiverged,
@@ -228,6 +229,15 @@ function arrivalState(
   return keys.has(slugEquivalenceKey(routedSlug(provider, row.id))) ? "enabled" : "not-selected";
 }
 
+const MODEL_ID_LIST_ERROR = "models must be an array of model ids";
+
+/** The model ids of a request that replaces a list. Only an empty array clears it, so anything without an id is refused. */
+function modelIdList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const ids = value.filter((entry): entry is string => typeof entry === "string");
+  return ids.length > 0 || value.length === 0 ? ids : null;
+}
+
 export async function handleModelRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, deps, convergeCodexCatalog, syncClaudeAgentDefsBestEffort } = ctx;
   // A handler persists the exact config object passed in. Production defaults to
@@ -265,7 +275,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
 
   if (url.pathname === "/api/model-discovery" && req.method === "PUT") {
     let body: { policy?: unknown; provider?: unknown };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     if (body.policy !== "on" && body.policy !== "off" && body.policy !== "admit") {
       return jsonResponse({ error: "policy must be on, off or admit" }, 400);
     }
@@ -295,7 +305,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
 
   if (url.pathname === "/api/model-discovery/acknowledge" && req.method === "POST") {
     let body: { provider?: unknown; ids?: unknown };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     const provider = typeof body.provider === "string" ? body.provider.trim() : "";
     if (!provider || !Array.isArray(body.ids) || body.ids.some(id => typeof id !== "string")) {
       return jsonResponse({ error: "provider and string ids are required" }, 400);
@@ -778,8 +788,9 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   // /v1/models and invalidates Codex's 5-min models cache so it applies on the next turn.
   if (url.pathname === "/api/disabled-models" && req.method === "PUT") {
     let body: { models?: unknown };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
-    const disabled = Array.isArray(body.models) ? body.models.filter((m): m is string => typeof m === "string") : [];
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    const disabled = modelIdList(body.models);
+    if (!disabled) return jsonResponse({ error: MODEL_ID_LIST_ERROR }, 400);
     config.disabledModels = disabled;
     persistConfig(config);
     return jsonResponse({ ok: true, disabled, ...await convergeVisibleCatalogs() });
@@ -1011,6 +1022,10 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       : (ladder ?? inheritedModelReasoningEfforts(config, provider, modelId));
     const defaultEffort = readDefaultReasoningEffort(body.defaultReasoningEffort, resultingLadder);
     if (defaultEffort.error) return jsonResponse({ error: defaultEffort.error }, 400);
+    const chosen = new Set(providerConfig.userReasoningEffortModels ?? []);
+    if (ladder && chosen.size >= MODEL_DISCOVERY_MAX_MODELS && !chosen.has(modelId)) {
+      return jsonResponse({ error: `this provider already has ${MODEL_DISCOVERY_MAX_MODELS} models with a reasoning list of your own; restore one of them first` }, 400);
+    }
 
     let changed = false;
     const writePerModel = (
@@ -1353,7 +1368,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   }
   if (url.pathname === "/api/model-presets" && req.method === "PUT") {
     let body: { provider?: unknown; mode?: unknown };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     const provider = typeof body.provider === "string" ? body.provider : "";
     if (!provider || !hasOwnProvider(config.providers, provider)) {
       return jsonResponse({ error: "unknown provider" }, provider ? 404 : 400);
@@ -1424,17 +1439,17 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   }
   if (url.pathname === "/api/selected-models" && req.method === "PUT") {
     let body: { provider?: unknown; models?: unknown };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     const provider = typeof body.provider === "string" ? body.provider : "";
     if (!provider || !hasOwnProvider(config.providers, provider)) {
       return jsonResponse({ error: "unknown provider" }, provider ? 404 : 400);
     }
+    const ids = modelIdList(body.models);
+    if (!ids) return jsonResponse({ error: MODEL_ID_LIST_ERROR }, 400);
     if (initialModelSelectionPending(config.providers[provider])) {
       return jsonResponse({ error: "Initial model discovery is pending. Refresh the model list and retry.", code: "initial_model_selection_pending" }, 409);
     }
-    const models = Array.isArray(body.models)
-      ? [...new Set(body.models.filter((m): m is string => typeof m === "string"))]
-      : [];
+    const models = [...new Set(ids)];
     // Empty list clears the allowlist (provider reverts to exposing all models).
     if (models.length > 0) config.providers[provider].selectedModels = models;
     else delete config.providers[provider].selectedModels;

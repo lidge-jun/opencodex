@@ -27,7 +27,7 @@ async function withCanonicalExclusionRoots<R>(roots: readonly string[], run: () 
   return observed.kind === "observed" ? result : null;
 }
 
-import { openWindowsCliToolchainAuthority, WindowsCliToolchainCleanupError } from "./cli-update-job-store-windows";
+import { openWindowsCliToolchainAuthority, WindowsCliToolchainCleanupError, WindowsToolchainRefusedError } from "./cli-update-job-store-windows";
 
 /** Private plan evidence. Explicit `attest` observations never enter this map. */
 interface WindowsPlanEvidence { readonly node: string; readonly npmCli: string; readonly arch: "x64" | "arm64";
@@ -67,13 +67,17 @@ export function windowsCodexCliSelectionMatches(report: CodexCliInstallReport, d
 }
 /** Metadata queries execute only while the observed Node/npm and ancestors deny replacement. */
 export async function withWindowsCodexCliPlanToolchain<R>(report: CodexCliInstallReport,
-  run: () => R): Promise<Awaited<R> | null> {
+  run: () => R, refused?: (path: string) => void): Promise<Awaited<R> | null> {
   const toolchain = evidence.get(report);
   if (!toolchain) return null;
   return withCanonicalExclusionRoots(toolchain.exclusionRoots, async () => {
   let authority;
   try { authority = await openWindowsCliToolchainAuthority(toolchain.node, win32.dirname(win32.dirname(toolchain.npmCli)), true); }
-  catch (error) { if (error instanceof WindowsCliToolchainCleanupError) throw error; return null; }
+  catch (error) {
+    if (error instanceof WindowsCliToolchainCleanupError) throw error;
+    if (error instanceof WindowsToolchainRefusedError) refused?.(error.path);
+    return null;
+  }
   let result: Awaited<R> | null = null;
   try { const observed = await inspectWindowsInstallationFiles([
     { path: toolchain.node, maxBytes: 128 * 1024 * 1024, hashOnly: true },

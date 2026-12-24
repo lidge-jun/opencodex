@@ -1,0 +1,393 @@
+/**
+ * Stops or fails compressing and restoring at every single file operation, one after the other, while other
+ * programs keep appending. Afterwards the rows are compared with a list that the test keeps itself.
+ *
+ * What can happen at an operation:
+ * - "fail": it does nothing and reports an error.
+ * - "late": it is carried out and then reports an error, like a flush that the disk does not confirm.
+ * - "kill": it and everything after it never happens, as when the process ends.
+ * - "short": a write stores half of its bytes and reports an error in the same call.
+ * - "full": the disk is full from here on. The next write stores half of its bytes and says so, and every write
+ *   after it fails. The other programs cannot write either until the run has ended.
+ * - "almost full": the same, but there is still room for one single byte.
+ * - "twice": as "kill", and the run that continues afterwards is stopped as well, each time elsewhere.
+ *
+ * Each `usage-ledger-faults-*.test.ts` runs a few scenarios, so that no file comes near the time limit of CI.
+ *
+ * The one documented limit is left out: a program that opened the file before the wait and writes to it
+ * between the last size check and the deletion.
+ */
+import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
+import * as nodeFs from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+
+export const real = { ...nodeFs };
+const realFfi = { ...(await import("bun:ffi")) };
+
+const MODES = ["kill", "fail", "late", "short", "full", "almost full", "twice"] as const;
+type Mode = typeof MODES[number];
+export class Stopped extends Error {}
+export const hook = {
+  /** Called before each operation. Throws for "fail" and "kill"; true asks for an error afterwards. */
+  before: null as ((operation: string, target: string) => boolean) | null,
+  /** Called after each operation that was carried out. */
+  after: null as (() => void) | null,
+  shortWrite: false,
+  /** Bytes that still fit once the disk is full. Null while it is not, "cut" until the write that fills it. */
+  room: null as number | "cut" | null,
+  almostFull: false,
+  /** The next write of late rows stores only so many bytes and says so. The disk is fine afterwards. */
+  cutAt: null as number | null,
+};
+/** While a file with these tests runs, a flush only counts as an operation. */
+let running = false;
+
+function writeToFullDisk(fd: number, data: string | Uint8Array, offset = 0, length?: number, position: number | null = null): number {
+  const bytes = typeof data === "string" ? Buffer.from(data) : data.subarray(offset, length === undefined ? undefined : offset + length);
+  if (hook.room === "cut" && bytes.length > 1) {
+    hook.room = hook.almostFull ? 1 : 0;
+    return real.writeSync(fd, bytes, 0, bytes.length >> 1, position);
+  }
+  if (typeof hook.room === "number" && bytes.length > hook.room) throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+  if (typeof hook.room === "number") hook.room -= bytes.length;
+  return real.writeSync(fd, bytes, 0, bytes.length, position);
+}
+
+export const ERROR = (operation: string): Error => Object.assign(new Error("injected " + operation), { code: "EIO" });
+function guarded<T extends unknown[], R>(operation: string, work: (...args: T) => R): (...args: T) => R {
+  return (...args) => {
+    if (!hook.before) return work(...args);
+    // A process that ends closes its files as well.
+    if (operation === "closeSync") return work(...args);
+    const late = hook.before(operation, String(args[0]));
+    if (late && hook.shortWrite && args[1] instanceof Uint8Array) {
+      const bytes = args[1].subarray(Number(args[2] ?? 0));
+      real.writeSync(args[0] as number, bytes.subarray(0, bytes.length >> 1), 0, bytes.length >> 1, args[4] as number | null);
+      throw ERROR(operation);
+    }
+    if (hook.cutAt !== null && operation === "writeSync" && new Error().stack!.includes("moveRows")) {
+      const count = hook.cutAt;
+      hook.cutAt = null;
+      const bytes = typeof args[1] === "string" ? Buffer.from(args[1]) : args[1] as Uint8Array;
+      return real.writeSync(args[0] as number, bytes, 0, Math.min(count, bytes.length)) as R;
+    }
+    const result = operation === "writeSync" && hook.room !== null ? writeToFullDisk(...(args as unknown as Parameters<typeof writeToFullDisk>)) as R : work(...args);
+    hook.after?.();
+    if (late) {
+      // Nobody gets this handle, and on Windows an open file blocks the next run.
+      if (operation === "openSync") real.closeSync(result as number);
+      throw ERROR(operation);
+    }
+    return result;
+  };
+}
+
+/** A row whose writer was ended in the middle of it. */
+export const CUT_OFF = '{"requestId":"cut';
+
+const OPERATIONS = [
+  "openSync", "closeSync", "readSync", "writeSync", "fstatSync", "statSync", "existsSync", "readdirSync", "readFileSync",
+  "linkSync", "unlinkSync", "renameSync", "mkdirSync", "rmdirSync", "statfsSync", "fsyncSync", "ftruncateSync",
+] as const;
+
+export let compaction: typeof import("../../src/usage/ledger-compaction");
+export let files: typeof import("../../src/usage/ledger-file");
+export let layouts: typeof import("../../src/usage/ledger-layout");
+
+beforeAll(async () => {
+  const wrapped = { ...real, ...Object.fromEntries(OPERATIONS.map(name => [name, guarded(name, name === "fsyncSync" ? () => {} : real[name] as (...args: unknown[]) => unknown)])) };
+  mock.module("node:fs", () => ({ ...wrapped, default: wrapped }));
+  // The full flush of macOS and the move of Windows are system calls. Flushes are left out everywhere: one
+  // takes most of the time and cannot be observed without cutting the power.
+  mock.module("bun:ffi", () => ({
+    ...realFfi,
+    dlopen: (...args: Parameters<typeof realFfi.dlopen>) => {
+      if (!running) return realFfi.dlopen(...args);
+      if (process.platform === "darwin") {
+        const flush = guarded("flush", () => 0);
+        return { symbols: { fcntl: () => flush(), __error: () => null }, close() {} };
+      }
+      const library = realFfi.dlopen(...args);
+      return { symbols: Object.fromEntries(Object.entries(library.symbols).map(([name, call]) => [name, guarded(name, call as (...args: unknown[]) => unknown)])), close: () => library.close() };
+    },
+  }));
+  compaction = await import("../../src/usage/ledger-compaction");
+  files = await import("../../src/usage/ledger-file");
+  layouts = await import("../../src/usage/ledger-layout");
+  running = true;
+});
+afterAll(() => {
+  running = false;
+  hook.before = null;
+  mock.module("node:fs", () => ({ ...real, default: real }));
+  mock.module("bun:ffi", () => realFfi);
+});
+
+const HOUR = 60 * 60_000;
+const later = (): number => Date.now() + 2 * HOUR;
+
+/** Leaves blank lines out. Megabytes of equal ones lie between two files, and comparing is faster than trimming. */
+export function isNotBlank(): (line: string) => boolean {
+  let blank = "";
+  return line => {
+    if (line === blank) return false;
+    if (line.trim() !== "") return true;
+    blank = line || blank;
+    return false;
+  };
+}
+
+/** One home, its other programs, and the list of every row they were told is written. */
+export class World {
+  readonly home = real.mkdtempSync(join(tmpdir(), "ocx-ledger-faults-"));
+  readonly ledger = join(this.home, "usage.jsonl");
+  readonly written: string[] = [];
+  /** A program that opened usage.jsonl before it got another name and still writes to it. */
+  private held: number | null = null;
+  private next = 0;
+  private cutOffIn = -1;
+
+  row(): string {
+    return JSON.stringify({ requestId: "r" + this.next++, timestamp: 1, note: "x".repeat(this.next % 40) }) + "\n";
+  }
+  append(count = 1): void {
+    if (count > 0 && this.endsInCutOffRow()) {
+      real.appendFileSync(this.ledger, this.row());
+      count -= 1;
+    }
+    const rows = Array.from({ length: count }, () => this.row());
+    if (count > 0) real.appendFileSync(this.ledger, rows.join(""));
+    this.written.push(...rows.map(row => row.trim()));
+  }
+  /** Another program ends in the middle of a row. */
+  cutOff(): void {
+    real.appendFileSync(this.ledger, CUT_OFF);
+    this.cutOffIn = real.statSync(this.ledger).ino;
+  }
+  /** In that same file the next row continues the cut-off one, compressed or not. In any other it must not. */
+  private endsInCutOffRow(): boolean {
+    return real.statSync(this.ledger, { throwIfNoEntry: false })?.ino === this.cutOffIn && !real.readFileSync(this.ledger, "utf8").endsWith("\n");
+  }
+  hold(): void { this.held = real.openSync(this.ledger, "a"); }
+  appendHeld(): void {
+    if (this.held === null) return;
+    // Already deleted, and the last look at it is over: see the limit at the top of this file.
+    const folder = layouts.usageSegmentsDir(this.ledger);
+    const names = real.existsSync(folder) ? real.readdirSync(folder).map(name => join(folder, name)) : [];
+    if (![this.ledger, ...names].some(path => this.holds(path))) return;
+    const row = this.row();
+    real.writeSync(this.held, row);
+    this.written.push(row.trim());
+  }
+  letGo(): void {
+    if (this.held !== null) real.closeSync(this.held);
+    this.held = null;
+  }
+  /** Whether the file that the program holds is on its way out: its rows are stored, and readers ignore it. */
+  heldIsOutgoing(): boolean {
+    const folder = layouts.usageSegmentsDir(this.ledger);
+    if (this.held === null || !real.existsSync(folder)) return false;
+    return real.readdirSync(folder).some(name => name.endsWith(".retired") && this.holds(join(folder, name))) && !this.holds(this.ledger);
+  }
+  /** Whether the program holds this very file. */
+  holds(path: string): boolean {
+    if (this.held === null) return false;
+    const file = real.statSync(path, { bigint: true, throwIfNoEntry: false });
+    return file !== undefined && file.ino === real.fstatSync(this.held, { bigint: true }).ino;
+  }
+  seen(): string[] {
+    const file = files.openUsageLedger(this.ledger);
+    try {
+      return files.readUsageLedgerToEnd(file).toString("utf8").split("\n").filter(isNotBlank());
+    } finally { file.close(); }
+  }
+  compact(now = later): Promise<unknown> {
+    return compaction.compactUsageLedger({ ledgerPath: this.ledger, rotate: true, rotateBytes: 1000, partBytes: 1500, settleMs: 0, now });
+  }
+  restore(): Promise<unknown> {
+    return compaction.restoreUsageLedger({ ledgerPath: this.ledger, settleMs: 0, now: later });
+  }
+  remove(): void {
+    this.letGo();
+    real.rmSync(this.home, { recursive: true, force: true });
+  }
+}
+
+/** Windows does not replace a file that a program has open, so there the program ends right before that. */
+let onWindows = false;
+interface Scenario {
+  restores: boolean;
+  /** Three more rows arrive right after the file got its outgoing name, when only the last step still sees them. */
+  burst?: boolean;
+  prepare(world: World): Promise<void>;
+  run(world: World): Promise<unknown>;
+}
+
+export const scenarios: Record<string, Scenario> = {
+  "compressing a plain ledger": {
+    restores: false,
+    async prepare(world) { world.append(60); world.hold(); },
+    run: world => world.compact(Date.now),
+  },
+  "compressing it and deleting the plain file": {
+    restores: false,
+    async prepare(world) { world.append(60); world.hold(); },
+    run: world => world.compact(),
+  },
+  "deleting a plain file that got late rows": {
+    restores: false,
+    async prepare(world) { world.append(60); world.hold(); await world.compact(Date.now); world.appendHeld(); world.append(2); },
+    run: world => world.compact(),
+  },
+  "restoring parts and a current file": {
+    restores: true,
+    async prepare(world) { world.append(60); await world.compact(); world.append(5); world.hold(); },
+    run: world => world.restore(),
+  },
+  "restoring while no usage.jsonl exists": {
+    restores: true,
+    async prepare(world) { world.append(60); world.hold(); await world.compact(Date.now); },
+    run: world => world.restore(),
+  },
+  "restoring parts, a renamed file with late rows and a current file": {
+    restores: true,
+    async prepare(world) {
+      world.append(60); await world.compact(); world.append(60); world.hold(); await world.compact(Date.now); world.appendHeld(); world.append(3);
+    },
+    run: world => world.restore(),
+  },
+  "restoring a cut-off row while usage.jsonl is empty": {
+    restores: true,
+    async prepare(world) { world.append(60); world.cutOff(); await world.compact(Date.now); real.writeFileSync(world.ledger, ""); },
+    run: world => world.restore(),
+  },
+  "restoring a cut-off row while no usage.jsonl exists": {
+    restores: true,
+    async prepare(world) { world.append(60); world.cutOff(); await world.compact(Date.now); },
+    run: world => world.restore(),
+  },
+  "moving late rows while usage.jsonl ends in a cut-off row": {
+    restores: false,
+    burst: true,
+    async prepare(world) { world.append(60); world.hold(); await world.compact(Date.now); world.append(2); world.cutOff(); },
+    run: world => world.compact(),
+  },
+};
+
+for (const name of ["compressing it and deleting the plain file", "restoring while no usage.jsonl exists", "restoring parts, a renamed file with late rows and a current file"]) {
+  scenarios[name + ", with rows after the last rename"] = { ...scenarios[name]!, burst: true };
+}
+
+/** Runs a scenario once and returns what is wrong afterwards. */
+export async function attempt({ prepare, run, restores, burst }: Scenario, position: number, mode: Mode, writes: boolean): Promise<{ operations: string[]; problems: string[]; hitMove: boolean }> {
+  const world = new World();
+  const operations: string[] = [];
+  const problems: string[] = [];
+  let dead = false;
+  /** Whether this case hit the write that moves rows of an old file to usage.jsonl. */
+  let hitMove = false;
+  hook.shortWrite = mode === "short";
+  hook.almostFull = mode === "almost full";
+  try {
+    await prepare(world);
+    let bursts = burst ? 1 : 0;
+    hook.after = () => {
+      if (bursts === 0 || hook.room !== null || !world.heldIsOutgoing()) return;
+      bursts -= 1;
+      for (let count = 0; count < 3; count += 1) world.appendHeld();
+    };
+    hook.before = (operation, target) => {
+      if (dead) throw new Stopped();
+      const index = operations.push(operation + " " + basename(target)) - 1;
+      if (onWindows && restores && operation === "linkSync" && world.holds(world.ledger)) world.letGo();
+      // Right after a write was cut off nobody else writes: a row that comes before the code can look at the
+      // file continues the cut-off one, as in any file that several programs append to.
+      const cutNow = index === position + 1 && hitMove && mode === "short";
+      const near = writes && hook.room === null && !cutNow && Math.abs(index - position) <= 1;
+      if (near) world.append();
+      // See the limit at the top of this file.
+      if (operation === "unlinkSync" && target.endsWith(".retired") && world.holds(target)) world.letGo();
+      if (near) world.appendHeld();
+      if (index !== position) return false;
+      hitMove = operation === "writeSync" && new Error().stack!.includes("moveRows");
+      if (mode === "full" || mode === "almost full") {
+        hook.room = "cut";
+        return false;
+      }
+      if (mode === "late" || (mode === "short" && operation === "writeSync")) return true;
+      dead = mode === "kill" || mode === "twice";
+      throw dead ? new Stopped() : ERROR(operation);
+    };
+    let failure: unknown;
+    try { await run(world); } catch (error) { failure = error; } finally { hook.before = null; hook.after = null; hook.room = null; }
+    // The other programs go on.
+    world.append();
+    world.appendHeld();
+    world.letGo();
+    // What a reader gets now: every row, an error, or fewer rows while the ledger knows that some wait.
+    const compare = (when: string, exact: boolean): void => {
+      let seen: string[];
+      try { seen = world.seen(); } catch (error) {
+        if (exact) problems.push(when + ": " + String(error));
+        return;
+      }
+      const count = new Map<string, number>();
+      for (const row of seen) count.set(row, (count.get(row) ?? 0) + 1);
+      const lost = world.written.filter(row => !count.has(row));
+      const twice = [...count].filter(([, times]) => times > 1);
+      // What a full disk cut off may stay as a line of its own, which readers skip. The row itself has to be there too.
+      const cutOff = (line: string): boolean => (mode === "short" || mode === "almost full") && world.written.some(row => row.startsWith(line));
+      const unknown = [...count.keys()].filter(row => !world.written.includes(row) && !cutOff(row) && !row.startsWith(CUT_OFF));
+      if (lost.length > 0 && (exact || compaction.waitingRowBytes(world.ledger) === 0)) problems.push(when + ": " + lost.length + " lost, for example " + lost[0]);
+      if (twice.length > 0) problems.push(when + ": " + twice.length + " more than once");
+      if (unknown.length > 0) problems.push(when + ": " + unknown.length + " damaged, for example " + unknown[0]);
+    };
+    compare("right after it", false);
+    if (mode === "twice") {
+      let left = position * 7 % 60;
+      hook.before = () => { if (left-- <= 0) throw new Stopped(); return false; };
+      try { await (position % 2 ? world.restore() : world.compact()); } catch { /* stopped again */ } finally { hook.before = null; }
+      world.append();
+      compare("after the second stop", false);
+    }
+    await world.compact(Date.now);
+    compare("after the next pass", false);
+    await world.restore();
+    compare("after a restore", true);
+    if (real.existsSync(layouts.usageSegmentsDir(world.ledger))) problems.push("files are left: " + real.readdirSync(layouts.usageSegmentsDir(world.ledger)).join(", "));
+    if (problems.length > 0) problems.unshift(mode + " at " + position + " (" + (operations[position] ?? "none") + ")" + (failure ? ", " + String(failure) : ""));
+  } catch (error) {
+    problems.push(mode + " at " + position + " (" + (operations[position] ?? "none") + "): the next run failed: " + String(error));
+  } finally {
+    hook.before = null;
+    world.remove();
+  }
+  return { operations, problems, hitMove };
+}
+
+/**
+ * Goes through every mode and every file operation of these scenarios. `windows` is the platform check.
+ * CI picks the tests for Windows by what a test file says itself, so each of them passes this.
+ */
+export function testEveryOperation(windows: boolean, names: string[]): void {
+  onWindows = windows;
+  describe.each(names)("%s", name => {
+    test.each(MODES)("%s at every file operation keeps every row exactly once", async mode => {
+      const problems: string[] = [];
+      let position = 0;
+      let movesHit = 0;
+      for (let reached = true; reached; position += 1) {
+        const outcome = await attempt(scenarios[name]!, position, mode, true);
+        problems.push(...outcome.problems);
+        if (outcome.hitMove) movesHit += 1;
+        reached = position < outcome.operations.length;
+      }
+      expect(problems.slice(0, 12)).toEqual([]);
+      // Without this the most dangerous write could go untested without anybody noticing.
+      if (scenarios[name]!.burst) expect(movesHit).toBeGreaterThan(0);
+      // Windows has no flushes of folders, so there are fewer.
+      expect(position).toBeGreaterThan(40);
+    }, 600_000);
+  });
+}
