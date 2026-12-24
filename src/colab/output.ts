@@ -115,6 +115,8 @@ export class OutputCollector {
     result: new ShownText(KEPT_BYTES.result), traceback: new ShownText(KEPT_BYTES.traceback),
   };
   #error?: { name: string; message: string };
+  /** The connection broke while the code ran. */
+  mayBeIncomplete = false;
 
   add(field: "stdout" | "stderr" | "result", text: string): void {
     this.#texts[field].add(text);
@@ -138,6 +140,7 @@ export class OutputCollector {
     const traceback = keep("traceback");
     if (this.#error) output.executionError = { ...this.#error, ...(traceback ? { traceback } : {}) };
     if (shortened.length > 0) output.shortened = shortened;
+    if (this.mayBeIncomplete) output.mayBeIncomplete = true;
     return output;
   }
 }

@@ -63,26 +63,27 @@ export class ColabConnections {
 
   constructor(readonly runtimes: ColabRuntimes, readonly clock: ColabClock) {}
 
-  async #connection(runtime: OwnRuntime): Promise<ColabConnection> {
+  async #connection(runtime: OwnRuntime, signal?: AbortSignal | null): Promise<ColabConnection> {
     const known = this.#known.get(runtime);
     if (known && known.expiresAt - this.clock.now() > TOKEN_MARGIN_MS) return known;
     try {
-      const connection = await getColabConnection(runtime.id, runtime.account);
+      const connection = await getColabConnection(runtime.id, runtime.account, signal ?? undefined);
       this.#known.set(runtime, connection);
       return connection;
     } catch (error) {
-      if (error instanceof ColabApiError && error.status === "NOT_FOUND" && await this.runtimes.confirmGone(runtime)) throw runtime.gone.signal.reason;
-      throw error;
+      if (!(error instanceof ColabApiError) || error.status !== "NOT_FOUND") throw error;
+      // The runtime is there all the same when the second question says so.
+      throw await this.runtimes.confirmGone(runtime) ? runtime.gone.signal.reason : new RuntimeUnreachableError();
     }
   }
 
   /** Send one request. A refused token looks like a missing file, so then it is sent once more with a new one. */
   async send(runtime: OwnRuntime, path: string, init: RequestInit = {}): Promise<Response> {
-    const first = await this.#connection(runtime);
+    const first = await this.#connection(runtime, init.signal);
     const response = await this.#sendOnce(runtime, first, path, init);
     if (!REFUSED.has(response.status)) return response;
     this.#known.delete(runtime);
-    const second = await this.#connection(runtime);
+    const second = await this.#connection(runtime, init.signal);
     if (second.token === first.token) return response;
     await response.body?.cancel();
     return this.#sendOnce(runtime, second, path, init);
@@ -105,7 +106,7 @@ export class ColabConnections {
    * token, and with it whether the runtime still exists. `signal` closes the socket at any time.
    */
   async openSocket(runtime: OwnRuntime, path: string, listener: SocketListener, signal: AbortSignal): Promise<RuntimeSocket> {
-    const connection = await this.#connection(runtime);
+    const connection = await this.#connection(runtime, signal);
     const address = addressOf(connection, path);
     const proxy = proxyFor(address);
     address.protocol = "wss:";

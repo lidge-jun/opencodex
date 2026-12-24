@@ -3,18 +3,21 @@
  *
  * An agent waits a while, gets "in_progress" and asks again, so no client time limit ends the work.
  * The code goes on when an agent stops asking. Only `cancel`, the job's own time limit and the end
- * of the runtime stop it.
+ * of the runtime stop it. A cancel is answered soon. When the runtime has not confirmed the end of
+ * the code by then, that is pursued without the job, and the next code of the session waits for it.
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { ColabClock } from "./clock";
 import { ColabRequestError, describeColabError, type ColabFailure } from "./errors";
-import { CodeStopError, type ColabKernels } from "./kernel";
-import type { JobOutput } from "./output";
+import type { ColabKernels } from "./kernel";
+import { OutputCollector, type JobOutput } from "./output";
 import { DEFAULT_IDLE_MINUTES, fits, type ColabRuntimes, type ColabSession, type HardwareWish, type OwnRuntime, type ReleaseWish, type RuntimeView } from "./runtimes";
 
 const MINUTE_MS = 60_000;
 const MAX_JOBS = 64;
 const KEEP_FINISHED_MS = 30 * MINUTE_MS;
+/** So long an agent that cancels waits for the end of the code. */
+const CANCEL_ANSWER_MS = 15_000;
 
 export interface JobView extends Partial<JobOutput> {
   jobId: string;
@@ -45,8 +48,10 @@ export interface Job {
   readonly runtime: OwnRuntime;
   readonly session?: string;
   phase: JobPhase;
-  /** Aborts when the code has to stop: "cancelled" by the agent, or the error of a limit. */
-  readonly end: AbortController;
+  /** Aborts when the agent cancels. */
+  readonly cancelled: AbortController;
+  /** What its code has printed so far. It is part of the answer however the job ends. */
+  readonly output: OutputCollector;
   outcome?: JobOutcome;
   finishedAt?: number;
   settled: Promise<void>;
@@ -102,7 +107,8 @@ export class ColabJobs {
     if (idleMinutes !== undefined) runtime.idleMinutes = named || this.runtimes.usedOnlyBy(runtime, client) ? idleMinutes : Math.max(idleMinutes, runtime.idleMinutes);
     return this.#add("run", runtime, client, session, async job => {
       await this.#untilReady(job);
-      return { status: "done", ...await this.#inTurn(job, session, () => this.#execute(job, session, request.code, request.jobMinutes)) };
+      const ended = this.#inTurn(job, session, () => this.#execute(job, session, request.code, request.jobMinutes));
+      return Promise.race([ended, this.#unconfirmed(job)]);
     }, releaseAfter ? named ? "always" : { whileOnlyUsedBy: client } : undefined);
   }
 
@@ -124,7 +130,7 @@ export class ColabJobs {
 
   /** Stop the code of a job, or the start of a runtime. A finished job stays as it is. */
   cancel(job: Job): void {
-    if (!job.outcome) job.end.abort(CANCELLED);
+    if (!job.outcome) job.cancelled.abort(CANCELLED);
   }
 
   /** The jobs of an account, or all of them while signed out. Any other job is still found by its ID. */
@@ -177,27 +183,24 @@ export class ColabJobs {
   #add(kind: Job["kind"], runtime: OwnRuntime, client: string | null, session: string | undefined, work: (job: Job) => Promise<JobOutcome>, wish?: ReleaseWish): Job {
     const job: Job = {
       id: randomUUID(), kind, runtime, client, session, startedAt: this.clock.now(),
-      phase: runtime.state === "starting" ? "starting_runtime" : "running", end: new AbortController(), settled: Promise.resolve(),
+      phase: runtime.state === "starting" ? "starting_runtime" : "running",
+      cancelled: new AbortController(), output: new OutputCollector(), settled: Promise.resolve(),
     };
     runtime.jobs.set(job.id, kind);
     this.#jobs.set(job.id, job);
     job.settled = (async () => {
       const outcome = await work(job).catch((error: unknown) => this.#failed(job, error));
+      const output = kind === "run" ? job.output.read() : {};
       const released = await this.runtimes.jobEnded(runtime, job.id, wish);
       const kept = wish !== undefined && !released && runtime.releaseWish === undefined;
       job.finishedAt = this.clock.now();
-      job.outcome = { ...outcome, ...(wish ? { releasedRuntime: released } : {}), ...(kept ? { keptRuntime: true } : {}) };
+      job.outcome = { ...outcome, ...output, ...(wish ? { releasedRuntime: released } : {}), ...(kept ? { keptRuntime: true } : {}) };
     })();
     return job;
   }
 
   #failed(job: Job, error: unknown): JobOutcome {
     if (error === CANCELLED) return { status: "cancelled" };
-    if (error instanceof CodeStopError) {
-      const failure = { code: error.processEnded ? "session_ended" : "still_running", message: error.message };
-      const limit = describeColabError(job.end.signal.reason)?.failure;
-      return limit ? { status: "failed", failure: { code: limit.code, message: `${limit.message} ${failure.message}` } } : { status: "cancelled", failure };
-    }
     const known = describeColabError(error);
     if (!known) console.error(`[colab] Job ${job.id} failed: ${error instanceof Error ? error.name : typeof error}`);
     const failure = known?.failure ?? { code: "unexpected_response", message: "OpenCodex could not finish the job because of an error of its own." };
@@ -205,7 +208,7 @@ export class ColabJobs {
   }
 
   /** Wait for a runtime that is starting. */
-  async #untilReady({ runtime, end: { signal } }: Job): Promise<void> {
+  async #untilReady({ runtime, cancelled: { signal } }: Job): Promise<void> {
     const waiting = new AbortController();
     await Promise.race([runtime.ready, new Promise<never>((_resolve, reject) => {
       if (signal.aborted) reject(signal.reason);
@@ -213,7 +216,7 @@ export class ColabJobs {
     })]).finally(() => waiting.abort());
   }
 
-  /** A session does one thing after the other. Waiting here instead lets a cancel stop only its own code. */
+  /** A session does one thing after the other: `work` has its turn until it settles. Waiting here instead lets a cancel stop only its own code. */
   async #inTurn<T>(job: Job, name: string, work: () => Promise<T>): Promise<T> {
     const { runtime } = job;
     const session: ColabSession = runtime.sessions.get(name) ?? { tail: Promise.resolve(), waiting: 0 };
@@ -226,7 +229,7 @@ export class ColabJobs {
     session.tail = before.then(() => own);
     job.phase = session.waiting > 0 ? "waiting_for_session" : "running";
     session.waiting += 1;
-    const stop = AbortSignal.any([job.end.signal, runtime.gone.signal]);
+    const stop = AbortSignal.any([job.cancelled.signal, runtime.gone.signal]);
     const waiting = new AbortController();
     try {
       await Promise.race([before, new Promise<void>(resolve => {
@@ -242,25 +245,39 @@ export class ColabJobs {
     }
   }
 
-  #assertWanted({ runtime, end }: Job): void {
+  #assertWanted({ runtime, cancelled }: Job): void {
     if (runtime.gone.signal.aborted) throw runtime.gone.signal.reason;
-    if (end.signal.aborted) throw end.signal.reason;
+    if (cancelled.signal.aborted) throw cancelled.signal.reason;
   }
 
-  async #execute(job: Job, session: string, code: string, minutes: number | undefined): Promise<JobOutput> {
-    const over = new AbortController();
-    if (minutes !== undefined) {
-      void this.clock.sleep(minutes * MINUTE_MS, over.signal, true).then(() => {
-        if (!over.signal.aborted) job.end.abort(new ColabRequestError("limit_reached", `The job reached its own limit of ${minutes} minutes and was stopped.`));
-      });
-    }
+  /** Settles when the code has really ended, which can be long after it was told to. */
+  async #execute(job: Job, session: string, code: string, minutes: number | undefined): Promise<JobOutcome> {
+    const limit = new AbortController();
+    const stop = AbortSignal.any([job.cancelled.signal, limit.signal]);
+    let timer = new AbortController();
     try {
-      return await this.kernels.run({
-        runtime: job.runtime, session, code, stop: job.end.signal,
+      const end = await this.kernels.run({
+        runtime: job.runtime, session, code, output: job.output, stop,
         onConnection: there => { job.phase = there ? "running" : "reattaching"; },
+        onSent: () => {
+          timer.abort();
+          const { signal } = timer = new AbortController();
+          if (minutes !== undefined) void this.clock.sleep(minutes * MINUTE_MS, signal, true).then(() => { if (!signal.aborted) limit.abort(); });
+        },
       });
+      if (end === "itself") return { status: "done" };
+      const lost = end === "killed" ? "The code did not react to the interruption, so its Python process was ended. The variables of its session are gone, the files are still there." : "";
+      if (stop.reason === CANCELLED) return { status: "cancelled", ...(lost ? { failure: { code: "session_ended", message: lost } } : {}) };
+      return { status: "failed", failure: { code: "limit_reached", message: `The job reached its own limit of ${minutes} minutes and was stopped. ${lost}`.trimEnd() } };
     } finally {
-      over.abort();
+      timer.abort();
     }
+  }
+
+  /** The answer to a cancel when the end of the code is not known in time. */
+  async #unconfirmed({ cancelled: { signal } }: Job): Promise<JobOutcome> {
+    if (!signal.aborted) await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+    await this.clock.sleep(CANCEL_ANSWER_MS, undefined, true);
+    return { status: "cancelled", failure: { code: "still_running", message: "The runtime has not confirmed that the code ended, so it may still be running. OpenCodex goes on stopping it, and the next code of this session waits for that. If the code ignores it, its Python process is ended and the variables are gone. To end it for certain, stop the runtime." } };
   }
 }

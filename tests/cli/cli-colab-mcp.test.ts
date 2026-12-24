@@ -152,8 +152,14 @@ describe("running code", () => {
 
     proxy.answer = () => Response.json(jobView({ stdout: "", mayBeIncomplete: true, releasedRuntime: false, keptRuntime: true }));
     const { fields } = await call("colab_job", { job_id: "job-1" });
-    expect(fields).toMatchObject({ status: "done", incomplete_note: expect.stringContaining("may be missing"), runtime_stopped: false, runtime_note: expect.stringContaining("Another agent has used") });
+    expect(fields).toMatchObject({ status: "done", incomplete_note: expect.stringMatching(/may be missing.*has ended/), runtime_stopped: false, runtime_note: expect.stringContaining("Another agent has used") });
     expect(fields).not.toHaveProperty("note");
+
+    // Of code that may still run nothing says that it has ended.
+    proxy.answer = () => Response.json(jobView({ status: "cancelled", stdout: "epoch 1", mayBeIncomplete: true, failure: { code: "still_running", message: "It may still be running." } }));
+    const cancelled = (await call("colab_job", { job_id: "job-1", action: "cancel" })).fields;
+    expect(cancelled).toMatchObject({ status: "cancelled", code: "still_running", stdout: "epoch 1", incomplete_note: expect.stringContaining("may be missing") });
+    expect(cancelled.incomplete_note).not.toContain("has ended");
   });
 
   test("keeps one client id for the process and tells failures apart", async () => {

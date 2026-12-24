@@ -8,6 +8,9 @@
  * turn, so the answer to one that was asked after the code comes after the end of the code. The
  * question is the number of its last cell, which also tells whether code arrived that was on its
  * way when the connection broke. Code is sent a second time only if that answer rules out that it ran.
+ *
+ * Code that was sent is over when its kernel says so or the runtime is gone, and for no other reason.
+ * Trouble on the way is passed over, and code that has to stop is told so until its end is known.
  */
 import { randomUUID } from "node:crypto";
 import { readBoundedResponseBody } from "../lib/bounded-body";
@@ -15,7 +18,7 @@ import type { ColabClock } from "./clock";
 import { RuntimeUnreachableError, type ColabConnections, type RuntimeSocket } from "./connection";
 import { ColabRequestError } from "./errors";
 import { ColabApiError } from "./google-api";
-import { OutputCollector, type JobOutput } from "./output";
+import type { OutputCollector } from "./output";
 import type { OwnRuntime } from "./runtimes";
 
 /** Marks the sessions of OpenCodex. Whatever else runs on the runtime is never touched. */
@@ -24,14 +27,15 @@ const FIRST_PAUSE_MS = 1_000;
 const LONGEST_PAUSE_MS = 60_000;
 /** A connection that lasted this long worked, so the next one is tried at once again. */
 const STEADY_MS = 30_000;
-/** For so long a runtime may refuse to take code. Code that runs is followed as long as the runtime exists. */
+/** For so long code may fail to reach the kernel. Code that runs is followed as long as the runtime exists. */
 const START_GIVE_UP_MS = 10 * 60_000;
 /** After the answer to a message its "idle" follows at once. */
 const IDLE_LATE_MS = 5_000;
 /** How often a silent kernel is looked at from outside. */
 const LOOK_MS = 30_000;
-/** How long interrupted code has to end, twice. After that its process is ended. */
+/** How long interrupted code has to end, and how often. After that its process is ended. */
 const INTERRUPT_MS = 5_000;
+const INTERRUPTIONS = 2;
 const REQUEST_TIMEOUT_MS = 30_000;
 
 type JsonRecord = Record<string, unknown>;
@@ -63,9 +67,11 @@ class CodeRun {
   readonly id: string = randomUUID();
   /** Under this name the server holds back messages for the next connection. */
   readonly connectionId: string = randomUUID();
-  readonly output = new OutputCollector();
   kernel = "";
+  /** It may be with the kernel. False again when that says that it did not arrive. */
   sent = false;
+  /** Since when no connection was of use. */
+  failingSince?: number;
   /** The last cell before the code. Undefined when the kernel did not say. */
   before?: LastCell;
   /** The kernel said something about the code. */
@@ -73,127 +79,123 @@ class CodeRun {
   /** It sent its answer to the code, and said that it is idle again. */
   answered = false;
   idle = false;
-  /** A connection broke after the code was sent. */
-  brokeOff = false;
+  /** Interruptions it was given. One that is known not to have reached the server does not count. */
+  interruptions = 0;
 
   constructor(readonly code: string) {}
 
   get over(): boolean {
     return this.answered && this.idle;
   }
+
+  /** It could not be handed over for so long that it is given up. */
+  hopeless(now: number): boolean {
+    return this.failingSince !== undefined && now - this.failingSince >= START_GIVE_UP_MS;
+  }
 }
 
-/** How one connection ended: with the code, with its process, or by itself. */
-type Ending = "code" | "process" | "connection";
+/** How code ended: by itself, because it was interrupted, or with its process, because it ignored that. */
+export type CodeEnd = "itself" | "stopped" | "killed";
+
+/**
+ * How one connection ended: with the code, with its process, with code that ignores interruptions,
+ * because it broke, or because it does not say what came of an interruption.
+ */
+type Ending = "itself" | "stopped" | "process" | "stubborn" | "broken" | "mute";
 
 export interface KernelRequest {
   runtime: OwnRuntime;
   session: string;
   code: string;
+  /** Takes what the code prints while it runs, however it ends. */
+  output: OutputCollector;
   /** Aborts when the code has to stop. */
   stop: AbortSignal;
   /** The connection broke, or is there again. */
   onConnection: (there: boolean) => void;
+  /** The code goes to the kernel now, once more if it did not arrive the first time. */
+  onSent: () => void;
 }
 
-/** The code was to stop and did not do so by itself. */
-export class CodeStopError extends Error {
-  constructor(readonly processEnded: boolean) {
-    super(processEnded
-      ? "The code did not react to the interruption, so its Python process was ended. The variables of its session are gone, the files are still there."
-      : "The runtime could not be told to stop the code, so it may still be running. Stop the runtime to end it for certain.");
-    this.name = "CodeStopError";
-  }
-}
-
-/** Trouble that may be over at the next try. */
+/** Before the code was sent: trouble that may be over at the next try. */
 function mayPass(error: unknown): boolean {
   return error instanceof RuntimeUnreachableError
     || (error instanceof ColabApiError && ["unreachable", "unavailable", "quota", "sign_in_failed"].includes(error.code));
 }
 
-const settles = (signal: AbortSignal): Promise<void> => new Promise(resolve => {
-  if (signal.aborted) resolve();
-  else signal.addEventListener("abort", () => resolve(), { once: true });
-});
+/** After that: what the kernel says about the code. Whatever else goes wrong says nothing about it. */
+function isVerdict(error: unknown): boolean {
+  return error instanceof ColabRequestError && (error.code === "session_lost" || error.code === "run_unclear");
+}
 
 export class ColabKernels {
   constructor(readonly connections: ColabConnections, readonly clock: ColabClock) {}
 
   /**
-   * Run code in a session, which is opened when it does not exist, and return what it printed. Once
-   * `stop` has stopped the code this throws the reason, or a `CodeStopError` when more was needed.
+   * Run code in a session, which is opened when it does not exist, and tell how it ended. That can
+   * take as long as the runtime exists, also after `stop`, which only makes the code end. Throws when
+   * the process or the runtime ended first, when the code was not run, and when nobody can tell.
    */
-  async run(request: KernelRequest): Promise<JobOutput> {
-    const { runtime, stop } = request;
+  async run(request: KernelRequest): Promise<CodeEnd> {
+    const { runtime, output, stop, onConnection } = request;
     const run = new CodeRun(request.code);
     const leave = new AbortController();
-    const output = this.#untilOver(request, run, AbortSignal.any([leave.signal, runtime.gone.signal]));
-    // After a stop nobody waits for it any more.
-    output.catch(() => undefined);
-    try {
-      const first = await Promise.race([output, settles(stop)]);
-      if (first) return first;
-      if (run.sent && !await this.#interrupt(runtime, run, output)) {
-        throw new CodeStopError(await this.#endProcess(runtime, run.kernel));
+    const signal = AbortSignal.any([leave.signal, runtime.gone.signal]);
+    let pause = FIRST_PAUSE_MS;
+    stop.addEventListener("abort", () => {
+      // Somebody waits for the end now, so the next try is soon.
+      pause = FIRST_PAUSE_MS;
+      if (!run.sent) leave.abort();
+    }, { once: true });
+    for (;;) {
+      const triedAt = this.clock.now();
+      let openedAt: number | undefined;
+      let ending: Ending = "broken";
+      let trouble: unknown;
+      try {
+        ending = await this.#follow(request, run, signal, () => {
+          openedAt = this.clock.now();
+          onConnection(true);
+        });
+        if (ending === "itself" || ending === "stopped") return ending;
+        if (ending === "process") {
+          // The next code gets a new process, also when the server could not start one by itself.
+          await this.#endProcess(runtime, run.kernel);
+          if (run.interruptions < INTERRUPTIONS) throw new ColabRequestError("session_lost");
+          return "killed";
+        }
+        if (ending === "stubborn" && await this.#endProcess(runtime, run.kernel)) return "killed";
+      } catch (error) {
+        trouble = error;
       }
-      throw stop.reason;
-    } catch (error) {
       // Whatever else went wrong follows from that.
-      throw runtime.gone.signal.aborted ? runtime.gone.signal.reason : error;
-    } finally {
-      leave.abort();
+      if (runtime.gone.signal.aborted) throw runtime.gone.signal.reason;
+      if (stop.aborted && !run.sent) return "stopped";
+      if (trouble !== undefined && (run.sent ? isVerdict(trouble) : !mayPass(trouble))) throw trouble;
+      const now = this.clock.now();
+      // One that broke while the code was on its way was of no use, however long that took.
+      const useful = openedAt !== undefined && now - openedAt >= STEADY_MS && (run.arrived || !run.sent);
+      run.failingSince = useful ? undefined : run.failingSince ?? triedAt;
+      if (run.sent) output.mayBeIncomplete = true;
+      else if (run.hopeless(now)) {
+        throw trouble instanceof ColabApiError ? trouble : new ColabApiError("unreachable", { message: "The runtime could not be reached for 10 minutes, so the code was not run. Try again, or use another runtime." });
+      }
+      if (ending === "mute") continue;
+      onConnection(false);
+      if (useful) pause = FIRST_PAUSE_MS;
+      await this.clock.sleep(pause, stop.aborted ? signal : AbortSignal.any([signal, stop]));
+      pause = Math.min(pause * 2, LONGEST_PAUSE_MS);
     }
   }
 
   // --- Following the code ------------------------------------------------------------------------
 
-  async #untilOver(request: KernelRequest, run: CodeRun, signal: AbortSignal): Promise<JobOutput> {
-    const { runtime, stop, onConnection } = request;
-    let pause = FIRST_PAUSE_MS;
-    let failingSince: number | undefined;
-    for (;;) {
-      const triedAt = this.clock.now();
-      let openedAt: number | undefined;
-      let trouble: unknown;
-      try {
-        const ending = await this.#follow(request, run, signal, () => {
-          openedAt = this.clock.now();
-          onConnection(true);
-        });
-        if (ending === "code") return { ...run.output.read(), ...(run.brokeOff ? { mayBeIncomplete: true } : {}) };
-        if (ending === "process") {
-          // The next code gets a new process, also when the server could not start one by itself.
-          await this.#endProcess(runtime, run.kernel);
-          throw new ColabRequestError("session_lost");
-        }
-      } catch (error) {
-        signal.throwIfAborted();
-        if (!mayPass(error)) throw error;
-        trouble = error;
-      }
-      signal.throwIfAborted();
-      const now = this.clock.now();
-      const steady = openedAt !== undefined && now - openedAt >= STEADY_MS;
-      failingSince = steady ? undefined : failingSince ?? triedAt;
-      if (run.sent) run.brokeOff = true;
-      else if (failingSince !== undefined && now - failingSince >= START_GIVE_UP_MS) {
-        throw trouble instanceof ColabApiError ? trouble : new ColabApiError("unreachable", { message: "The runtime could not be reached for 10 minutes, so the code was not run. Try again, or use another runtime." });
-      }
-      onConnection(false);
-      if (steady) pause = FIRST_PAUSE_MS;
-      // Whoever wants the code to stop waits for its end, so then no pause is long.
-      if (stop.aborted) await this.clock.sleep(FIRST_PAUSE_MS, signal);
-      else await this.clock.sleep(pause, AbortSignal.any([signal, stop]));
-      signal.throwIfAborted();
-      pause = Math.min(pause * 2, LONGEST_PAUSE_MS);
-    }
-  }
-
   /** Follow the code over one connection. */
-  async #follow({ runtime, session, stop }: KernelRequest, run: CodeRun, signal: AbortSignal, onOpen: () => void): Promise<Ending> {
+  async #follow({ runtime, session, output, stop, onSent }: KernelRequest, run: CodeRun, signal: AbortSignal, onOpen: () => void): Promise<Ending> {
+    signal.throwIfAborted();
     if (!run.sent) run.kernel = await this.#openSession(runtime, session, signal);
-    else if (await this.#stateOf(runtime, run.kernel, signal) === "dead") return "process";
+    const seenFromOutside = run.sent ? await this.#stateOf(runtime, run.kernel, signal) : undefined;
+    if (seenFromOutside === "dead") return "process";
     const ending = Promise.withResolvers<Ending>();
     const over = new AbortController();
     let socket: RuntimeSocket | undefined;
@@ -202,6 +204,7 @@ export class ColabKernels {
     let answered = false;
     let idle = false;
     let heardAt = this.clock.now();
+    let interruption: Promise<void> | undefined;
 
     const ask = (): void => {
       question = randomUUID();
@@ -211,9 +214,10 @@ export class ColabKernels {
     };
     const sendCode = (): void => {
       run.sent = true;
-      run.brokeOff = false;
+      onSent();
       socket?.send(this.#message(run, run.id, "execute_request", { code: run.code, silent: false, store_history: true, user_expressions: {}, allow_stdin: false, stop_on_error: false }));
     };
+    const codeEnded = (): void => ending.resolve(run.interruptions > 0 ? "stopped" : "itself");
     /** The kernel has done everything it was given before the question. */
     const decide = (): void => {
       question = "";
@@ -224,10 +228,27 @@ export class ColabKernels {
       const { before } = run;
       const known = before !== undefined && cell !== undefined;
       if (known && cell!.process !== before.process) return ending.resolve("process");
-      if (run.arrived || (known && cell!.number > before.number)) return ending.resolve("code");
-      // After a stop it is as good as ended.
-      if (known && cell!.number === before.number) return stop.aborted ? ending.resolve("code") : sendCode();
-      ending.reject(new ColabRequestError("run_unclear"));
+      if (run.arrived || (known && cell!.number > before.number)) return codeEnded();
+      if (!known || cell!.number < before.number) return ending.reject(new ColabRequestError("run_unclear"));
+      // It did not arrive, so nothing it printed is missing.
+      run.sent = output.mayBeIncomplete = false;
+      if (stop.aborted || run.hopeless(this.clock.now())) ending.resolve("broken");
+      else sendCode();
+    };
+    /**
+     * Interrupt the code, which keeps the variables. When its end does not follow, either it goes on
+     * or this connection has died without a word, and the next one shows which.
+     */
+    const stopCode = async (): Promise<void> => {
+      if (over.signal.aborted || !run.sent) return;
+      if (run.interruptions === INTERRUPTIONS) return ending.resolve("stubborn");
+      run.interruptions += 1;
+      interruption = this.#request(runtime, `/api/kernels/${run.kernel}/interrupt`, over.signal, "POST").then(() => undefined, () => {
+        run.interruptions -= 1;
+        ending.resolve("broken");
+      });
+      await this.clock.sleep(INTERRUPT_MS, over.signal);
+      ending.resolve("mute");
     };
     /** Its "idle" is the last message about something. Without it, silence says the same. */
     const whenQuiet = async (then: () => void): Promise<void> => {
@@ -244,14 +265,14 @@ export class ColabKernels {
       const content = isRecord(body) ? body : {};
       const state = type === "status" ? content.execution_state : undefined;
       // The server says this when it finds the process ended, whatever it was doing.
-      if (state === "restarting" || state === "dead") return ending.resolve(run.sent ? "process" : "connection");
+      if (state === "restarting" || state === "dead") return ending.resolve(run.sent ? "process" : "broken");
       if (about === run.id) {
         run.arrived = true;
         run.answered ||= type === "execute_reply";
         run.idle ||= state === "idle";
-        collect(run.output, type, content);
-        if (run.over) ending.resolve("code");
-        else if (type === "execute_reply") void whenQuiet(() => { run.brokeOff = true; ending.resolve("code"); });
+        collect(output, type, content);
+        if (run.over) codeEnded();
+        else if (type === "execute_reply") void whenQuiet(() => { output.mayBeIncomplete = true; codeEnded(); });
       } else if (about === question && question !== "") {
         if (type === "history_reply") {
           cell = lastCell(content, isRecord(header) ? textOf(header.session) : "");
@@ -264,14 +285,20 @@ export class ColabKernels {
     };
 
     try {
-      socket = await this.connections.openSocket(runtime, `/api/kernels/${run.kernel}/channels?session_id=${run.connectionId}`, { message, closed: () => ending.resolve("connection") }, signal);
+      socket = await this.connections.openSocket(runtime, `/api/kernels/${run.kernel}/channels?session_id=${run.connectionId}`, { message, closed: () => ending.resolve("broken") }, signal);
       onOpen();
       ask();
-      void this.#look(runtime, run.kernel, () => heardAt, ask, over.signal).then(gone => { if (gone) ending.resolve(run.sent ? "process" : "connection"); });
+      void this.#look(runtime, run.kernel, () => heardAt, ask, over.signal).then(gone => { if (gone) ending.resolve(run.sent ? "process" : "broken"); });
+      if (!stop.aborted) stop.addEventListener("abort", () => void stopCode(), { signal: over.signal });
+      else if (seenFromOutside === "busy") void stopCode();
+      // The code seems to have ended before it was told to. Then the kernel says so now.
+      else void this.clock.sleep(INTERRUPT_MS, over.signal).then(stopCode);
       return await ending.promise;
     } finally {
       over.abort();
       socket?.close();
+      // One that is still on its way would meet the next code of the session.
+      await interruption;
     }
   }
 
@@ -336,17 +363,6 @@ export class ColabKernels {
     if (response.status === 404 && answer) return null;
     if (!answer || response.status >= 500 || response.status === 429) throw new RuntimeUnreachableError();
     throw new ColabApiError("unexpected_response", { httpStatus: response.status });
-  }
-
-  /** Interrupt the code, which keeps the variables. True once it has ended. */
-  async #interrupt(runtime: OwnRuntime, run: CodeRun, output: Promise<unknown>): Promise<boolean> {
-    // Trouble with following the code does not mean that it has ended.
-    const ended = output.then(() => true, (error: unknown) => runtime.gone.signal.aborted || (error instanceof ColabRequestError && error.code === "session_lost"));
-    for (let tries = 0; tries < 2; tries += 1) {
-      this.#request(runtime, `/api/kernels/${run.kernel}/interrupt`, runtime.gone.signal, "POST").catch(() => undefined);
-      if (await Promise.race([ended, this.clock.sleep(INTERRUPT_MS).then(() => false)])) return true;
-    }
-    return false;
   }
 
   /** False when the runtime could not be told to do it. */

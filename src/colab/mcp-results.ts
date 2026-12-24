@@ -116,7 +116,7 @@ export function jobFields(job: JobView): ToolFields {
     ...(job.stderr ? { stderr: job.stderr } : {}),
     ...(job.result ? { result: job.result } : {}),
     ...(job.kind === "run" && job.status === "done" && !job.mayBeIncomplete && !job.stdout && !job.stderr && !job.result && !job.executionError ? { note: "The code ended without an error and printed nothing." } : {}),
-    ...(job.mayBeIncomplete ? { incomplete_note: "The connection to the runtime broke while the code ran, so some of its output may be missing here, also an error at its end. The code ran once and has ended. Look at the files it wrote if that matters." } : {}),
+    ...(job.mayBeIncomplete ? { incomplete_note: `The connection to the runtime broke while the code ran, so some of its output may be missing here, also an error at its end.${job.status === "done" ? " The code ran once and has ended." : ""} Look at the files it wrote if that matters.` } : {}),
     ...(job.shortened?.length ? {
       shortened: job.shortened.map(({ field, omittedBytes }) => ({ field, omitted_bytes: omittedBytes })),
       shortened_note: "For the whole text, write it to a file in the runtime and get that with colab_download.",

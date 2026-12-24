@@ -13,7 +13,7 @@ const refusals = {
   not_eligible: [409, "This account cannot use the chosen hardware."],
   limit_reached: [409, "A limit for Google Colab is reached."],
   file_too_large: [413, "One part of a file may have at most 16 MiB."],
-  session_lost: [502, "The Python process of this session ended while the code ran, often because it used up the memory of the machine. The code was not run again. The variables and imports of the session are gone, the files are still there."],
+  session_lost: [502, "The Python process of this session ended while the code ran, often because it used up the memory of the machine. The code was not run again. The variables and imports of the session are gone, and what it printed last may be missing. The files are still there."],
   run_unclear: [502, "The connection broke while the code was being sent, and the runtime does not say whether it arrived. OpenCodex did not send it again. Check what it left behind before you repeat it."],
   proxy_not_usable: [502, "Code on Colab needs a WebSocket, and OpenCodex cannot send one through the SOCKS proxy that is set. Set an HTTP proxy in HTTPS_PROXY, or add colab.dev to NO_PROXY."],
   transfer_failed: [502, "The file could not be transferred. Try again."],
