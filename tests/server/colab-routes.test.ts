@@ -60,7 +60,7 @@ describe("GET /api/colab", () => {
   test("asks nothing of Google while signed out", async () => {
     expect(await status()).toEqual({
       client: { source: "none", projectNumber: null }, signIn: { state: "signed_out", email: null },
-      agentAccess: true, limits: {}, plan: null, runtimeSpecs: null, problem: null,
+      agentAccess: true, limits: {}, plan: null, runtimeSpecs: null, runtimes: [], jobs: [], otherRuntimes: null, problem: null,
     });
     google.shipClient();
     expect((await status()).client).toEqual({ source: "built_in", projectNumber: "987654321098" });
@@ -99,7 +99,7 @@ describe("GET /api/colab", () => {
     google.token = () => tokenAnswer("three");
     google.calls.length = 0;
     expect((await status()).problem).toMatchObject({ code: "sign_in_again" });
-    expect(google.calls.filter(request => request.url.startsWith("https://colaboratory.")).length).toBe(4);
+    expect(google.calls.filter(request => request.url.startsWith("https://colaboratory.")).length).toBe(6);
   });
 
   test("shows a withdrawn sign-in as one to repeat", async () => {

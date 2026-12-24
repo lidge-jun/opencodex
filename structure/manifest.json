@@ -1109,8 +1109,8 @@
       "path": "colab.md",
       "tier": 4,
       "title": "Google Colab",
-      "scope": "Optional Google Colab sign-in: login-only provider rules, the shared Google sign-in and its client choice, colab.json, status, management routes and CLI.",
-      "documents": ["src/colab/", "src/oauth/google-client.ts", "src/oauth/opencodex-google-client.ts", "src/oauth/google-colab.ts", "src/oauth/provider-table.ts", "src/providers/login-only.ts", "src/server/management/colab-routes.ts", "src/cli/colab.ts"]
+      "scope": "Optional Google Colab sign-in: login-only provider rules, the shared Google sign-in and its client choice, colab.json, status, runtimes with their ledger and clean-up, jobs, file transfer, management routes and CLI.",
+      "documents": ["src/colab/", "src/lib/colab-ledger-path.ts", "src/oauth/google-client.ts", "src/oauth/opencodex-google-client.ts", "src/oauth/google-colab.ts", "src/oauth/provider-table.ts", "src/providers/login-only.ts", "src/server/management/colab-routes.ts", "src/cli/colab.ts"]
     }
   ],
   "contracts": {

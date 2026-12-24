@@ -1,0 +1,130 @@
+/** Files of a runtime: parts, folders and ranges, and where the token of a runtime may go. */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { FILE_PART_MAX_BYTES } from "../../src/colab/files";
+import { ColabHarness, MINUTE, type FakeColab } from "../helpers/google-colab-server";
+import { MARKER } from "../helpers/google-colab-fixture";
+
+let colab: FakeColab;
+let ocx: ColabHarness;
+let id: string;
+
+beforeEach(async () => {
+  ocx = await ColabHarness.create();
+  colab = ocx.colab;
+  id = await ocx.ready();
+});
+afterEach(async () => { await ocx.dispose(); });
+
+const files = () => `/api/colab/runtimes/${id}/files`;
+const put = async (path: string, part: number, last: 0 | 1, bytes: string | Uint8Array) => {
+  const response = await ocx.raw("PUT", `${files()}?${new URLSearchParams({ path, part: String(part), last: String(last) })}`, { bytes: typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes });
+  return { status: response.status, body: await response.json() as Record<string, unknown> };
+};
+const get = (path: string, offset: number, length: number) => ocx.raw("GET", `${files()}?${new URLSearchParams({ path, offset: String(offset), length: String(length) })}`);
+const stored = (path: string) => colab.runtimes.get(id)!.files.get(path)?.toString();
+
+describe("upload", () => {
+  test("sends one part whole and several with Google's part numbers, and makes the folders", async () => {
+    expect(await put("a b/ü.txt", 1, 1, "whole")).toEqual({ status: 200, body: { ok: true, path: "/content/a b/ü.txt", receivedBytes: 5 } });
+    expect(stored("/content/a b/ü.txt")).toBe("whole");
+    for (const [part, last, text] of [[1, 0, "one "], [2, 0, "two "], [3, 1, "three"]] as const) expect((await put("/tmp/x/y.bin", part, last, text)).status).toBe(200);
+    expect(stored("/tmp/x/y.bin")).toBe("one two three");
+    expect(colab.fileRequests.filter(request => request.body?.type === "file").map(request => request.body!.chunk)).toEqual([undefined, 1, 2, -1]);
+    expect(colab.fileRequests.filter(request => request.body?.type === "directory").map(request => new URL(request.url).pathname)).toEqual([
+      "/api/contents/content/a%20b", "/api/contents/tmp", "/api/contents/tmp/x",
+    ]);
+    // The first part of a new upload replaces the file.
+    await put("/tmp/x/y.bin", 1, 1, "new");
+    expect(stored("/tmp/x/y.bin")).toBe("new");
+  });
+
+  test("refuses a part over the limit, a bad path and a refusing runtime", async () => {
+    expect(await put("big", 1, 1, new Uint8Array(FILE_PART_MAX_BYTES + 1))).toMatchObject({ status: 413, body: { code: "file_too_large" } });
+    for (const path of ["", "folder/", "/", "a\u0000b"]) expect(await put(path, 1, 1, "x")).toMatchObject({ status: 400, body: { code: "invalid_body" } });
+    expect(await put("a", 0, 1, "x")).toMatchObject({ status: 400, body: { code: "invalid_body" } });
+    expect(colab.fileRequests).toEqual([]);
+    colab.onFile = () => new Response(MARKER, { status: 507 });
+    expect(await put("a", 1, 1, "x")).toMatchObject({ status: 502, body: { code: "transfer_failed", error: expect.stringContaining("HTTP 507") } });
+  });
+
+  test("a path cannot reach another service of the runtime", async () => {
+    await put("../../api/kernels", 1, 1, "x");
+    expect(colab.fileRequests.at(-1)!.url).toBe(`https://${id}.runtime.colab-fake.invalid/api/contents/api/kernels`);
+    await get("../api/kernels?x=1#y", 0, 1);
+    expect(new URL(colab.fileRequests.at(-1)!.url)).toMatchObject({ pathname: "/files/api/kernels%3Fx%3D1%23y", search: "", hash: "" });
+  });
+});
+
+describe("download", () => {
+  test("reads ranges until an empty answer", async () => {
+    colab.runtimes.get(id)!.files.set("/content/data.csv", Buffer.from("0123456789"));
+    const parts: string[] = [];
+    for (let offset = 0; ; offset += 4) {
+      const part = await get("data.csv", offset, 4);
+      expect([part.status, part.headers.get("x-colab-file-size"), part.headers.get("content-type")]).toEqual([200, "10", "application/octet-stream"]);
+      const text = await part.text();
+      if (text === "") break;
+      parts.push(text);
+    }
+    expect(parts).toEqual(["0123", "4567", "89"]);
+  });
+
+  test("cuts the range out of a whole file, and says when there is no file", async () => {
+    colab.onFile = () => new Response("0123456789", { headers: { "content-length": "10" } });
+    const part = await get("data.csv", 4, 3);
+    expect([await part.text(), part.headers.get("x-colab-file-size")]).toEqual(["456", "10"]);
+    colab.onFile = undefined;
+    const missing = await get("missing", 0, 1);
+    expect([missing.status, await missing.json()]).toEqual([404, { error: "The runtime has no such file.", code: "file_not_found" }]);
+    expect((await get("data.csv", 0, FILE_PART_MAX_BYTES + 1)).status).toBe(400);
+  });
+});
+
+describe("the token of a runtime", () => {
+  test("is renewed before it ends and after a refusal, and used until then", async () => {
+    colab.runtimes.get(id)!.files.set("/content/a", Buffer.from("a"));
+    const lookups = () => colab.requests.filter(request => request === `GET runtimes/${id}`).length;
+    await get("a", 0, 1);
+    await get("a", 0, 1);
+    expect(lookups()).toBe(1);
+    const first = colab.fileRequests.at(-1)!.token;
+    colab.runtimes.get(id)!.token = "FAKE-PROXY-replaced-MARKER";
+    expect(await (await get("a", 0, 1)).text()).toBe("a");
+    expect(lookups()).toBe(2);
+    await ocx.call("POST", "/api/colab/run", { client: "client-a", code: "1", runtime: id, idleMinutes: 720, waitMs: 0 });
+    await colab.clock.advance(59 * MINUTE);
+    expect(await (await get("a", 0, 1)).text()).toBe("a");
+    expect(lookups()).toBe(3);
+    expect(colab.fileRequests.at(-1)!.token).not.toBe(first);
+  });
+
+  test("goes to the origin Google named and never after a redirect", async () => {
+    colab.onFile = url => new Response(null, { status: 302, headers: { location: `https://attacker.invalid${url.pathname}` } });
+    const moved = await get("a", 0, 1);
+    expect([moved.status, await moved.json()]).toEqual([502, { error: "The runtime did not send the file (HTTP 302).", code: "transfer_failed" }]);
+    expect(await put("a", 1, 1, "x")).toMatchObject({ status: 502, body: { code: "transfer_failed" } });
+    expect(new Set(colab.fileRequests.map(request => new URL(request.url).origin))).toEqual(new Set([`https://${id}.runtime.colab-fake.invalid`]));
+    expect(new Set(colab.fileRequests.map(request => request.redirect))).toEqual(new Set(["manual"]));
+    // Nor does the Google token go there, or the runtime's token to Google.
+    expect(ocx.google.calls.filter(call => call.url.includes("runtime.colab-fake")).every(call => call.authorization === null)).toBe(true);
+  });
+
+  test.each(["http://plain.runtime.colab-fake.invalid", ["https://user:pass", "x.runtime.colab-fake.invalid"].join("@"), "not a url"])("is not sent to %s", async origin => {
+    colab.runtimes.get(id)!.origin = origin;
+    const refused = await get("a", 0, 1);
+    expect([refused.status, (await refused.json() as { code: string }).code]).toEqual([502, "unexpected_response"]);
+    expect(colab.fileRequests).toEqual([]);
+  });
+
+  test("never appears in an error of the connection", async () => {
+    colab.onFile = () => { throw new Error(`socket ${MARKER}`); };
+    expect((await get("a", 0, 1)).status).toBe(502);
+  });
+});
+
+test("a runtime that is gone is forgotten", async () => {
+  colab.runtimes.clear();
+  const gone = await get("a", 0, 1);
+  expect([gone.status, await gone.json()]).toEqual([404, { error: expect.stringContaining("has stopped"), code: "runtime_not_found" }]);
+  expect(ocx.ledger.runtimes).toEqual([]);
+});

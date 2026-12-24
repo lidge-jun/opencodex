@@ -73,6 +73,8 @@ export class ColabFixture {
   readonly calls: GoogleCall[] = [];
   /** Answers Google's token address. */
   token: (form: Record<string, string>) => Response | Promise<Response> = () => tokenAnswer("one");
+  /** Asked first about every request to a Google address, except for tokens. Undefined leaves it to `api`. */
+  intercept?: (url: URL, init: RequestInit) => Promise<Response | undefined>;
   /** Answers the Colab API, by path below `/v1beta/`. */
   api: (path: string, authorization: string | null) => Response | Promise<Response> = () => new Response("unexpected", { status: 500 });
   readonly #previousEnv = ["OPENCODEX_HOME", ...CLIENT_VARIABLES].map(name => [name, process.env[name]] as const);
@@ -99,6 +101,8 @@ export class ColabFixture {
     const form = Object.fromEntries(new URLSearchParams(typeof init?.body === "string" ? init.body : ""));
     this.calls.push({ url: url.href, method: init?.method ?? "GET", redirect: init?.redirect, authorization: headers.get("authorization"), form });
     if (url.href === "https://oauth2.googleapis.com/token") return this.token(form);
+    const intercepted = await this.intercept?.(url, init ?? {});
+    if (intercepted) return intercepted;
     const api = "https://colaboratory.googleapis.com/v1beta/";
     if (url.href.startsWith(api)) return this.api(url.href.slice(api.length), headers.get("authorization"));
     throw new Error(`The test reached an address nobody mocked: ${url.origin}`);
@@ -154,6 +158,7 @@ export class ColabFixture {
 
 /** The signed-in status answers of a Pro account. */
 export function proAccountApi(path: string): Response {
+  if (path === "runtimes") return Response.json({});
   if (path === "subscription") return Response.json({ name: "subscription", tier: "SUBSCRIPTION_TIER_PRO" });
   if (path === "runtimespecs") {
     const spec = (variant: string, accelerator: string, shape: string, eligible?: boolean) => ({ key: { variant, accelerator, shape }, ...(eligible ? { eligible } : {}) });

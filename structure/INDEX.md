@@ -144,7 +144,7 @@ Per-vendor contracts and the adapter authority that constructs them.
 | [`adapters/compatibility-contracts.md`](adapters/compatibility-contracts.md) | Versioned provider compatibility claims and fixture-evidence boundaries. |
 | [`adapters/compatibility-lab.md`](adapters/compatibility-lab.md) | Optional Lab evidence, automation, and its core-runtime isolation boundary. |
 | [`agy-delegation.md`](agy-delegation.md) | Opt-in local task delegation over stdio MCP and ocx agy-task to agy acp --sandbox, separate from model routing. |
-| [`colab.md`](colab.md) | Optional Google Colab sign-in: login-only provider rules, the shared Google sign-in and its client choice, colab.json, status, management routes and CLI. |
+| [`colab.md`](colab.md) | Optional Google Colab sign-in: login-only provider rules, the shared Google sign-in and its client choice, colab.json, status, runtimes with their ledger and clean-up, jobs, file transfer, management routes and CLI. |
 
 ### Tier 5 — Surfaces and clients
 
@@ -444,6 +444,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/lib/bounded-body.ts` | [`transports/timeouts.md`](transports/timeouts.md) |
 | `src/lib/client-error-body.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
 | `src/lib/client-retry-after.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
+| `src/lib/colab-ledger-path.ts` | [`colab.md`](colab.md) |
 | `src/lib/config-ownership-removal.ts` | [`config-ownership.md`](config-ownership.md) |
 | `src/lib/config-ownership.ts` | [`config-ownership.md`](config-ownership.md)<br>[`providers/codex-pool-affinity.md`](providers/codex-pool-affinity.md) |
 | `src/lib/decision-quota-sink.ts` | [`providers/jev-decision.md`](providers/jev-decision.md) |

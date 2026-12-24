@@ -3,6 +3,9 @@
   "oauth-google-colab-login.test.ts": "oauth",
   "colab-state.test.ts": "config",
   "colab-routes.test.ts": "server",
+  "colab-files.test.ts": "server",
+  "colab-jobs.test.ts": "server",
+  "colab-runtimes.test.ts": "server",
   "cli-colab.test.ts": "cli",
   "login-only-provider.test.ts": "routing"
 }

@@ -1,6 +1,6 @@
 # Google Colab
 
-`src/colab/` is an optional subsystem that uses a Google account's own Colab plan. It holds the sign-in, its settings and a status; it starts no runtime and runs no code. A user who never signs in to Colab executes none of it.
+`src/colab/` is an optional subsystem that uses a Google account's own Colab plan. It holds the sign-in, its settings, a status, the runtimes OpenCodex creates and the jobs that run code on them. A user who never signs in to Colab executes none of it.
 
 ## Login-only provider
 
@@ -56,11 +56,45 @@ The file holds a client secret. Its text never belongs in a chat, including one 
 
 - `src/colab/google-api.ts` calls `https://colaboratory.googleapis.com/v1beta` only, follows no redirect, asks for a token per call, and renews once after a 401. Failures become a `ColabApiError` with a closed code and fixed text. A disabled API carries the link that enables it, accepted only when it is a Google Cloud console page of that API.
 - `src/colab/status.ts` builds the one projection that `GET /api/colab` and `ocx colab status` share: the client in use (`imported`, `built_in` or `none`), sign-in state, plan, hardware and at most one problem. It contains no token and no secret, and the email follows `privacy.maskEmails`.
-- `src/server/management/colab-routes.ts` serves `GET /api/colab` and `PUT` and `DELETE /api/colab/client`. `src/server/management-api.ts` imports it on request. Sign-in, cancel and sign-out use the shared `/api/oauth/*` routes.
+- The same projection lists the runtimes OpenCodex created, its jobs without their output, and `otherRuntimes`: how many runtimes of the account it did not create. Nothing else is said about those.
+- `src/server/management/colab-routes.ts` serves `GET /api/colab`, `PUT` and `DELETE /api/colab/client`, `PUT /api/colab/settings`, and the routes for runtimes, jobs and files below. `src/server/management-api.ts` imports it on request. Sign-in, cancel and sign-out use the shared `/api/oauth/*` routes.
 - `src/cli/colab.ts` serves `ocx colab setup` and `ocx colab status`. The status, an import and a removal go through the running proxy; the command uses the same files itself when none runs, when this machine is a hub client or a Remote Link Child whose listener serves no management, or when the proxy answers 404 because it predates these routes. These are the files `ocx login google-colab` uses on the same machine. `ocx colab setup` without a file only reads which client this process would sign in with. Signing in and out are `ocx login google-colab` and `ocx logout google-colab`. No error of `ocx colab` repeats an argument, because the content of a client file can be passed by mistake.
+
+## Runtimes
+
+A runtime uses the user's plan as long as it exists, so every way to lose sight of one is closed.
+
+- `src/colab/ledger.ts` keeps `colab-runtimes.json` in the OpenCodex home. A row is written before Google is asked for the runtime and goes only after Google confirmed the deletion or said that there is no such runtime. It names the runtime (`ocx-` and 12 hexadecimal digits), the account as a digest, the process that looks after it, and the hardware. It holds no token and no address. The file disappears with its last row, and a damaged one is an error, never an empty list.
+- OpenCodex stops only what has a row. Anything else belongs to the user, or to OpenCodex on another machine, and is counted only.
+- `src/colab/runtimes.ts` repeats a creation with the same runtime and request ID after a missing answer or `DEADLINE_EXCEEDED`, so Google never makes a second one. "No such runtime" is believed for a runtime that Google never confirmed only 20 minutes after it was asked for.
+- A runtime goes back after `idleMinutes` (1 to 720, 30 by default, chosen by the agent) without a job or a file transfer, counted from the end of the last one; after a job with `releaseAfter`; on request; when the user's `maxRuntimeMinutes` is over; and when the proxy stops (`src/lib/optional-shutdown-hooks.ts`). A deletion that failed is tried again every 15 seconds.
+- Several OpenCodex processes share the ledger. Each uses only its own runtimes and shows those of the others as `unknown`, but any of them can stop any. A process deletes the runtimes of one that is gone (`src/lib/process-holder.mjs`). `src/server/background-lifecycle.ts` starts that at a server start, and only when the ledger exists (`src/lib/colab-ledger-path.ts`), so the feature stays unloaded otherwise.
+- `endSignIn` on the login-only entry gives back every runtime of the account while the old credential still works: before a sign-out through the route or `ocx logout`, and before another account replaces it. It waits up to 15 seconds for Google. What is not confirmed keeps its row and is named in a warning, and the next sign-in to that account deletes it. Signing in to the same account again keeps the runtimes.
+- A request about a runtime is sent only with the token of the account that owns it. With another one Google answers "no such runtime", and OpenCodex would forget a runtime that is still there.
+
+## Jobs
+
+- `src/colab/jobs.ts` runs code apart from the request that asked for it. A caller waits up to `waitMs` (45 seconds by default, at most 240) and asks again. Its leaving stops nothing. At most 64 jobs are kept, finished ones for 30 minutes, all in memory only.
+- `src/colab/google-mcp.ts` is the client of Google's MCP server, which is the only way to run code. Google ends a call after 600 seconds and lets the same session and execution ID attach again. The same repetition after a result would run the code a second time. So the module reads the answer stream itself: a call that ended without any part of an answer is repeated, one that broke inside the answer is reported as `answer_lost`, and `ABORTED` as `session_lost`. The SDK's own time limit is out of reach, because it would cancel the code at Google.
+- Google is told to stop code only for a cancel or the job's own `jobMinutes`. When no call is open to cancel, the session is closed instead, which also drops its variables.
+- Every client ID has a session of its own on each runtime; a named one is shared on purpose. Calls of one session wait for each other here, not at Google, so a cancel reaches only its own code. A named session that is open but was not opened by OpenCodex is refused.
+- `src/colab/output.ts` bounds the output an agent gets and says how much is missing.
+
+## Files of a runtime
+
+`src/colab/files.ts` moves one part of up to 16 MiB per request between the management route and the address Google returns for the runtime. The token for that address stays in memory, goes to that https origin only and never follows a redirect. The routes take and return bytes and open no local file.
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/colab/runtimes`, `DELETE /api/colab/runtimes/{id}` | start and stop a runtime |
+| `POST /api/colab/run`, `POST /api/colab/jobs/{id}` | run code; wait for a job or cancel it |
+| `PUT` and `GET /api/colab/runtimes/{id}/files` | write and read a part of a file |
+
+With `agentAccess` off every one of them answers `agent_access_off`, except stopping a runtime and cancelling a job. `src/colab/errors.ts` holds the refusals and maps every error of the feature to its code, text and HTTP status.
 
 ## Verification
 
 - `tests/routing/login-only-provider.test.ts` covers the refusal of a hand-written row and the startup boundary: the core files reach `src/colab/` through no static import.
 - `tests/oauth/oauth-google-client.test.ts` covers the client order and a second, made-up service.
 - `tests/oauth/oauth-google-colab-login.test.ts`, `tests/config/colab-state.test.ts`, `tests/server/colab-routes.test.ts` and `tests/cli/cli-colab.test.ts` run against a pretend Google (`tests/helpers/google-colab-fixture.ts`) whose credentials share one marker word that no output may contain. No test signs in to Google.
+- `tests/server/colab-jobs.test.ts`, `tests/server/colab-runtimes.test.ts` and `tests/server/colab-files.test.ts` go through the management routes to a pretend Colab with a fake clock (`tests/helpers/google-colab-server.ts`). It starts code by Google's rules, so a test sees code that ran twice. Every answer, log line and ledger is searched for the marker word.

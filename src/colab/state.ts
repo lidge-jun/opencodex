@@ -29,6 +29,9 @@ const messages = {
   settings_unreadable: "colab.json in the OpenCodex home could not be opened. Another program may be using it, so try again. If that does not help, check the permissions of the file. On Windows, ocx doctor can repair them.",
   settings_not_saved: "colab.json in the OpenCodex home could not be saved. Check that the file and its folder are not read-only and that the disk is not full.",
   settings_busy: "Another OpenCodex process is saving settings right now. Try again.",
+  ledger_damaged: "colab-runtimes.json in the OpenCodex home is damaged, so OpenCodex cannot tell which Colab runtimes it created. Stop those named \"ocx-...\" in Colab, then move the file away.",
+  ledger_unreadable: "colab-runtimes.json in the OpenCodex home could not be opened. Another program may be using it, so try again. If that does not help, check the permissions of the file.",
+  ledger_not_saved: "colab-runtimes.json in the OpenCodex home could not be saved. Check that the file and its folder are not read-only and that the disk is not full.",
   signed_in: "The Google client cannot change while you are signed in to Google Colab. Sign out first with: ocx logout google-colab",
   client_file_too_large: "This file is too large to be a Google client file.",
   client_file_not_json: "This file is not valid JSON. Use the client file downloaded from Google Cloud.",
@@ -59,6 +62,8 @@ export interface ColabLimits {
   maxRuntimeMinutes?: number;
 }
 
+const LIMIT_NAMES = ["maxRuntimes", "maxRuntimeMinutes"] as const satisfies readonly (keyof ColabLimits)[];
+
 export interface ColabState {
   /** The user's own Google client. It wins over one that OpenCodex owns. */
   client: GoogleOAuthClient | null;
@@ -86,7 +91,7 @@ function validLimits(value: unknown): ColabLimits | null {
   if (value === undefined) return {};
   if (!isRecord(value)) return null;
   const limits: ColabLimits = {};
-  for (const key of ["maxRuntimes", "maxRuntimeMinutes"] as const) {
+  for (const key of LIMIT_NAMES) {
     const limit = value[key];
     if (limit === undefined) continue;
     if (!Number.isSafeInteger(limit) || (limit as number) < 1) return null;
@@ -207,6 +212,36 @@ export function importColabClient(text: string): boolean {
     assertSignedOut();
     return { ...state, client };
   });
+}
+
+/** What a settings change may carry. A field that is absent stays as it is, and null removes a limit. */
+export interface ColabSettingsChange {
+  agentAccess?: boolean;
+  limits?: { [Limit in keyof ColabLimits]?: number | null };
+}
+
+/** Check a change that came from outside. Undefined when it is not one. */
+export function parseColabSettingsChange(value: unknown): ColabSettingsChange | undefined {
+  if (!isRecord(value) || Object.keys(value).some(key => key !== "agentAccess" && key !== "limits")) return undefined;
+  const { agentAccess, limits = {} } = value;
+  if (agentAccess !== undefined && typeof agentAccess !== "boolean") return undefined;
+  if (!isRecord(limits) || Object.keys(limits).some(key => !LIMIT_NAMES.includes(key as keyof ColabLimits))) return undefined;
+  const given = Object.fromEntries(Object.entries(limits).filter(([, limit]) => limit !== null));
+  return validLimits(given) ? { agentAccess, limits: limits as ColabSettingsChange["limits"] } : undefined;
+}
+
+export function updateColabSettings({ agentAccess, limits = {} }: ColabSettingsChange): Pick<ColabState, "agentAccess" | "limits"> {
+  mutateColabState(state => {
+    const next = { ...state.limits };
+    for (const name of LIMIT_NAMES) {
+      const limit = limits[name];
+      if (limit === null) delete next[name];
+      else if (limit !== undefined) next[name] = limit;
+    }
+    return { ...state, agentAccess: agentAccess ?? state.agentAccess, limits: next };
+  });
+  const { agentAccess: access, limits: current } = readColabState();
+  return { agentAccess: access, limits: current };
 }
 
 /** Forget the stored client. Returns false when none was stored. */

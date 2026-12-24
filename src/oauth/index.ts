@@ -240,6 +240,14 @@ function oauthLoginWritesProviderRow(name: string): boolean {
   return name !== "chatgpt" && OAUTH_PROVIDERS[name]?.loginOnly !== true;
 }
 
+/**
+ * Run `commit`, which removes the stored credential of a login or replaces it by `replacement`. A
+ * login-only feature may use the old credential one last time before. `warning` says what is left.
+ */
+export async function endOAuthSignIn<T>(provider: string, commit: () => Promise<T>, replacement?: OAuthCredentials): Promise<{ value: T; warning?: string }> {
+  return await OAUTH_PROVIDERS[provider]?.endSignIn?.(commit, replacement) ?? { value: await commit() };
+}
+
 /** Providers that can log in from a displayed code, with no inbound port and no browser here. */
 export function supportsCodeLoginMode(name: string): boolean {
   return OAUTH_PROVIDERS[name]?.codeRedirectUri !== undefined;
@@ -1173,7 +1181,9 @@ export async function runLogin(
         if (kiroCredentialWrite) deps.onAccountPersisted?.(kiroCredentialWrite.accountId);
       } else {
         // The receipt names the row written; a stubbed save may return none.
-        const receipt = await (deps.saveCredential ?? saveCredential)(provider, cred, saveOptions);
+        const save = () => (deps.saveCredential ?? saveCredential)(provider, cred, saveOptions);
+        const { value: receipt, warning } = await endOAuthSignIn(provider, save, cred);
+        if (warning) ctrl.onProgress?.(warning);
         if (receipt) deps.onAccountPersisted?.(receipt.accountId);
       }
     }
