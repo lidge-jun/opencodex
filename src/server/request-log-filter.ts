@@ -5,6 +5,7 @@
 import type { RequestLogEntry } from "./request-log";
 import { matchesLogConversationId } from "./request-log-conversation";
 import { isDeliveryMode } from "../protocols/contract";
+import { matchesClassifierStage, parseClassifierStageFilter } from "../usage/classifier-stage";
 
 /** Capacity of the in-memory request log ring; also the upper bound of `tail` and `limit`. */
 export const MAX_LOG_SIZE = 2000;
@@ -43,7 +44,8 @@ export function queryRequestLogs(
   const status = params.get("status")?.trim().toLowerCase();
   const requestId = params.get("requestId")?.trim();
 
-  const hasFilters = Boolean(provider || conversationId || model || account || protocolMode || status || requestId);
+  const classifierStage = parseClassifierStageFilter(params.getAll("classifierStage"));
+  const hasFilters = Boolean(provider || conversationId || model || account || protocolMode || status || requestId || classifierStage);
   let filtered: RequestLogEntry[];
   if (!hasFilters) {
     filtered = logs;
@@ -51,6 +53,7 @@ export function queryRequestLogs(
     const statusClass = status && /^[1-5]xx$/.test(status) ? Number(status[0]) : undefined;
     filtered = [];
     for (const entry of logs) {
+      if (!matchesClassifierStage(entry.classifierStage, classifierStage)) continue;
       if (requestId && entry.requestId !== requestId) continue;
       if (provider && entry.provider !== provider && !entry.attempts?.some(attempt => attempt.provider === provider)) continue;
       if (conversationId && !matchesLogConversationId(entry.conversationId, conversationId)) continue;

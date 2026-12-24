@@ -1,3 +1,4 @@
+import type { ClaudeClassifierStage } from "../claude/classifier-routing";
 import { normalizeJevQuotaPacingReport } from "../lib/jev-quota-pacing-report";
 import { clientDeliveryField, type ClientDeliveryFacts } from "./client-delivery";
 import { inferenceProviderField, type InferenceProviderFields } from "./inference-provider";
@@ -377,6 +378,8 @@ export function normalizeRequestSpend(value: unknown): PersistedRequestSpend | u
 export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields, InferenceProviderFields {
   /** Explicit ingress only. Older rows and ordinary model requests have no marker. */
   requestKind?: "alpha_search";
+  /** Existing Claude classifier decision; absent on unattributed traffic and older rows. */
+  classifierStage?: ClaudeClassifierStage;
   requestedAlias?: string;
   requestId: string;
   /** Best-effort classified client; absent only for records predating attribution. */
@@ -554,6 +557,11 @@ export function normalizeRequestFailureAttribution(
     ...(isKnownRequestFailureStage(raw.failureStage) ? { failureStage: raw.failureStage } : {}),
     ...(isKnownRequestFailureCause(raw.failureCause) ? { failureCause: raw.failureCause } : {}),
   };
+}
+
+/** Only observed classifier stages may enter persisted or hydrated rows. */
+export function isKnownClassifierStage(value: unknown): value is ClaudeClassifierStage {
+  return value === "stage1" || value === "stage2";
 }
 
 const KNOWN_USAGE_SURFACES = new Set<NonNullable<PersistedUsageEntry["surface"]>>([
@@ -1164,6 +1172,7 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
   const normalized: PersistedUsageEntry = {
     requestId: entry.requestId,
     ...requestKindField(entry.requestKind),
+    ...(isKnownClassifierStage(entry.classifierStage) ? { classifierStage: entry.classifierStage } : {}),
     ...(Object.hasOwn(entry, "client") ? { client: normalizeRecordedClient(entry.client) ?? "unknown" } : {}), ...clientNameField(entry.clientName),
     ...(isLogicalRequestId(entry.logicalRequestId) ? { logicalRequestId: entry.logicalRequestId } : {}),
     timestamp: entry.timestamp,

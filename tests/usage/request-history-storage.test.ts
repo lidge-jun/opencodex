@@ -35,6 +35,7 @@ import {
   withRequestHistoryEntries,
 } from "../../src/routing/history/indexer";
 import { ROW_LOCATION_COLUMNS, type HistoryRowLocation } from "../../src/routing/history/query-sql";
+import { HISTORY_SCHEMA_VERSION } from "../../src/routing/history/schema";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { historyResponse, setHistoryBuildWaitMsForTests } from "../../src/server/management/history-response";
 import { createRequestHistoryMaintenance } from "../../src/server/request-history-maintenance";
@@ -177,6 +178,34 @@ describe("rows stay in the ledger", () => {
 });
 
 describe("an index in the old format", () => {
+  test("a pre-stage projection rebuilds stage selectors from the unchanged canonical ledger", async () => {
+    appendUsageEntry(entry("ordinary", 1000));
+    appendUsageEntry(entry("one", 1000, { classifierStage: "stage1" }));
+    appendUsageEntry(entry("two", 1000, { classifierStage: "stage2" }));
+    const canonical = readFileSync(usageLogPath());
+    await queryRequestHistory({}, undefined, 10);
+    closeRequestHistoryIndex();
+    const old = new Database(indexPath());
+    try {
+      // Version 4 had no stage projection. Keep the source identity and positions valid so
+      // only schema-version handling can recover the newly queryable facts.
+      old.exec("DROP INDEX IF EXISTS idx_history_classifier_stage");
+      if ((old.query("PRAGMA table_info(history_rows)").all() as Array<{ name: string }>).some(column => column.name === "classifier_stage")) {
+        old.exec("ALTER TABLE history_rows DROP COLUMN classifier_stage");
+      }
+      old.query("UPDATE schema_meta SET value = '4' WHERE key = 'schema_version'").run();
+    } finally { old.close(); }
+    const page = await queryRequestHistory({ classifierStage: "all" }, undefined, 1);
+    expect(ids(page.rows)).toEqual(["two"]);
+    expect(page.hasMore).toBe(true);
+    const finalPage = await queryRequestHistory({ classifierStage: "all" }, page.nextCursor, 1);
+    expect(ids(finalPage.rows)).toEqual(["one"]);
+    expect(finalPage.hasMore).toBe(false);
+    expect(finalPage.nextCursor).toBeUndefined();
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["two", "one", "ordinary"]);
+    expect(readFileSync(usageLogPath())).toEqual(canonical);
+  });
+
   test("upkeep removes it without building a new one, and the next read builds it", async () => {
     seed(5);
     writeFormat3Index(indexPath());
@@ -313,7 +342,7 @@ describe("an index in the old format", () => {
     try {
       old.exec(FORMAT_3_DDL);
       expect(old.query("SELECT count(*) AS n FROM requests").get()).toEqual({ n: 0 });
-      expect(old.query("SELECT value FROM schema_meta WHERE key = 'schema_version'").get()).toEqual({ value: "4" });
+      expect(old.query("SELECT value FROM schema_meta WHERE key = 'schema_version'").get()).toEqual({ value: String(HISTORY_SCHEMA_VERSION) });
     } finally { old.close(); }
   });
 });

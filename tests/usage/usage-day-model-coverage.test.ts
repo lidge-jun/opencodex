@@ -634,6 +634,6 @@ describe("daily model token coverage", () => {
       measuredAttempts: 3,
       totalTokens: 16,
     });
-    expect(USAGE_SUMMARY_SHAPE_VERSION).toBe(2);
+    expect(USAGE_SUMMARY_SHAPE_VERSION).toBe(3);
   });
 });

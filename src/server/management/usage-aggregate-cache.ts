@@ -370,6 +370,7 @@ export async function getFilteredUsageAggregate(
     provider: normalizeFilterValue(filter.provider),
     model: normalizeFilterValue(filter.model),
     apiKeyId: normalizeExactFilterValue(filter.apiKeyId),
+    ...(filter.classifierStage !== undefined ? { classifierStage: filter.classifierStage } : {}),
     ...(filter.sourceFilter ? { sourceFilter: { client: filter.sourceFilter.client, device: { ...filter.sourceFilter.device } } } : {}),
     ...(filter.configuredApiKeyIds ? { configuredApiKeyIds: snapshotConfiguredKeyIds(filter.configuredApiKeyIds) } : {}),
   };
@@ -377,6 +378,7 @@ export async function getFilteredUsageAggregate(
     normalizedFilter.provider,
     normalizedFilter.model,
     normalizedFilter.apiKeyId,
+    normalizedFilter.classifierStage ?? null,
     normalizedFilter.sourceFilter ?? null,
     normalizedFilter.configuredApiKeyIds ?? null,
     fixedWindow?.since ?? null,
@@ -436,6 +438,7 @@ type NormalizedUsageFilter = {
   provider: string | null;
   model: string | null;
   apiKeyId: string | null;
+  classifierStage?: UsageSummaryFilterInput["classifierStage"];
   sourceFilter?: UsageSummaryFilterInput["sourceFilter"];
   configuredApiKeyIds?: readonly string[];
 };

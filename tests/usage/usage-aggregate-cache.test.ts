@@ -86,6 +86,31 @@ afterEach(() => {
 });
 
 describe("retained usage aggregate cache", () => {
+  test("stage flights and retained appends stay isolated with indexed and streaming candidates", async () => {
+    const path = join(testDir, "usage.jsonl");
+    const marked = (id: string, classifierStage?: "stage1" | "stage2") => ({ ...entry(id), classifierStage });
+    writeFileSync(path, [marked("ordinary"), marked("one", "stage1"), marked("two", "stage2")]
+      .map(value => JSON.stringify(value)).join("\n") + "\n");
+    const filters = [{}, { classifierStage: "all" as const }, { classifierStage: "stage1" as const }, { classifierStage: "stage2" as const }];
+    const first = await Promise.all(filters.map(filter => getFilteredUsageAggregate(filter)));
+    expect(first.map(requests)).toEqual([3, 2, 1, 1]);
+    expect(first.map(result => result.accumulator.summarize("7d", NOW).summary.breakdownRequests)).toEqual([3, 2, 1, 1]);
+    expect((await getFilteredUsageAggregate({ classifierStage: "stage1" })).update).toBe("unchanged");
+    appendFileSync(path, [marked("next-ordinary"), marked("next-two", "stage2")]
+      .map(value => JSON.stringify(value)).join("\n") + "\n");
+    const appended = await Promise.all(filters.map(filter => getFilteredUsageAggregate(filter)));
+    expect(appended.map(requests)).toEqual([5, 3, 1, 2]);
+    expect(appended.every(result => result.update === "append")).toBe(true);
+    const summaries = appended.map(result => result.accumulator.summarize("7d", NOW));
+    expect(summaries.map(report => report.summary.breakdownRequests)).toEqual([5, 3, 1, 2]);
+    resetUsageAggregateCacheForTests();
+    const fallback = spyOn(usageFilterIndex, "readUsageFilterCandidates").mockResolvedValue(null);
+    try {
+      const rebuilt = await Promise.all(filters.map(filter => getFilteredUsageAggregate(filter)));
+      expect(rebuilt.map(result => result.accumulator.summarize("7d", NOW))).toEqual(summaries);
+    } finally { fallback.mockRestore(); }
+  });
+
   test("costly accumulator work yields within one indexed candidate page", async () => {
     const count = 40;
     writeFileSync(join(testDir, "usage.jsonl"), Array.from({ length: count }, (_, index) => line(`costly-${index}`)).join(""));

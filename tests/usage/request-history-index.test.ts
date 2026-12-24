@@ -110,6 +110,59 @@ async function apiGet(path: string): Promise<Response> {
 }
 
 describe("request-history index (RI-02)", () => {
+  test("classifier stages filter before lookahead and page sparse equal-time rows exactly once", async () => {
+    appendUsageEntry(entry("first-stage1", 1000, "a", "m1", { classifierStage: "stage1" }));
+    for (let index = 0; index < 130; index += 1) appendUsageEntry(entry(`ordinary-${index}`, 1000));
+    appendUsageEntry(entry("stage2", 1000, "a", "m1", { classifierStage: "stage2" }));
+    appendUsageEntry(entry("last-stage1", 1000, "a", "m1", { classifierStage: "stage1" }));
+    appendUsageEntry(entry("other-provider", 1000, "b", "m1", { classifierStage: "stage1" }));
+    for (const [classifierStage, expected] of [
+      ["all", ["last-stage1", "stage2", "first-stage1"]],
+      ["stage1", ["last-stage1", "first-stage1"]],
+      ["stage2", ["stage2"]],
+    ] as const) {
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      for (let pageNumber = 0; pageNumber < 5; pageNumber += 1) {
+        const page = await queryRequestHistory({ classifierStage, provider: "a", model: "m1", from: 1000, to: 1000 }, cursor, 1);
+        expect(page.rows).toHaveLength(1);
+        seen.push(page.rows[0]!.requestId);
+        expect(page.hasMore).toBe(seen.length < expected.length);
+        expect(page.nextCursor !== undefined).toBe(page.hasMore);
+        cursor = page.nextCursor;
+        if (!page.hasMore) break;
+      }
+      expect(seen).toEqual([...expected]);
+    }
+    const unfiltered = await queryRequestHistory({}, undefined, 100);
+    expect(unfiltered.rows).toHaveLength(100);
+    expect(unfiltered.hasMore).toBe(true);
+    const remainder = await queryRequestHistory({}, unfiltered.nextCursor, 100);
+    expect(remainder.rows).toHaveLength(34);
+    expect(remainder.hasMore).toBe(false);
+    expect(new Set([...unfiltered.rows, ...remainder.rows].map(row => row.requestId)).size).toBe(134);
+    expect((await queryRequestHistory({ classifierStage: "all", provider: "missing" }, undefined, 1)).rows).toEqual([]);
+    expect((await queryRequestHistory({ classifierStage: "stage2", from: 1001 }, undefined, 1)).rows).toEqual([]);
+    appendUsageEntry(entry("appended-stage2", 1001, "a", "m1", { classifierStage: "stage2" }));
+    expect((await queryRequestHistory({ classifierStage: "stage2" }, undefined, 1)).rows.map(row => row.requestId)).toEqual(["appended-stage2"]);
+  });
+
+  test("history API validates closed classifier selectors before index readiness", async () => {
+    for (const selector of ["", "unknown", "STAGE1", "stage1&classifierStage=stage2", "all&classifierStage=all"]) {
+      const response = await apiGet(`/api/request-history?classifierStage=${selector}`);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "invalid_classifier_stage" } });
+      expect(existsSync(join(getConfigDir(), HISTORY_DB_FILENAME))).toBe(false);
+    }
+    appendUsageEntry(entry("ordinary", 1000));
+    appendUsageEntry(entry("marked", 1000, "a", "m1", { classifierStage: "stage1" }));
+    for (const [selector, expected] of [["all", ["marked"]], ["stage1", ["marked"]], ["stage2", []]] as const) {
+      const response = await apiGet(`/api/request-history?classifierStage=${selector}&limit=1`);
+      expect(response.status).toBe(200);
+      expect((await response.json()).entries.map((row: { requestId: string }) => row.requestId)).toEqual([...expected]);
+    }
+  });
+
   test("SQLite source identities distinguish adjacent device and inode ids above 2^53", () => {
     appendUsageEntry(entry("exact-id", 1234, "a", "m1"));
     const revision = currentUsageLogRevision()!;

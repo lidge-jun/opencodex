@@ -1,6 +1,7 @@
 import { baseProviderLabel } from "../providers/label";
 import { canonicalAntigravityUsageModel } from "../providers/antigravity-models";
 import { usageDisplayTotalTokens } from "./totals";
+import { matchesClassifierStage, type ClassifierStageFilter } from "./classifier-stage";
 import { foldUsageAppRows, MAX_PARTITION_APP_KEYS, usageAppIdentity, usageAppKey, type UsageAppSummary } from "./app-breakdown";
 import { isLegacyCodexUsage, matchesUsageSource, snapshotConfiguredKeyIds, type UsageSourceFilter } from "./source-filter";
 import type { UsageTimeWindow } from "./time-range";
@@ -90,6 +91,16 @@ export interface UsageSummaryTotals {
   cacheSynthesizedRequests?: number;
   /** Rows with no cache detail at all. Not a miss, and not a zero. */
   cacheUnknownRequests?: number;
+  /** Input minus cache reads, only where cache reads were observed; includes cache writes. */
+  nonReadInputTokens?: number;
+  /** Logical requests with an observed cache-read/input breakdown behind nonReadInputTokens. */
+  nonReadInputRequests?: number;
+  /** Logical requests whose retained measured attempts all carry valid input/output counts. */
+  breakdownRequests?: number;
+  /** Sum of finite nonnegative logical request durations, not attempt durations. */
+  durationMs?: number;
+  /** Zero means no latency was observed, not a measured zero latency. */
+  durationSamples?: number;
   /**
    * Aggregated output throughput (#6309): output tokens and wall-clock milliseconds summed over
    * the attempts whose usage was measured, plus how many attempts qualified. The rate is the
@@ -251,6 +262,7 @@ export interface UsageSummaryFilterInput {
   provider?: string | null;
   model?: string | null;
   apiKeyId?: string | null;
+  classifierStage?: ClassifierStageFilter;
   sourceFilter?: UsageSourceFilter;
   /** Internal snapshot, never a client-supplied list or part of the response echo. */
   configuredApiKeyIds?: readonly string[];
@@ -267,6 +279,7 @@ export interface UsageFilterEcho {
   provider: string | null;
   model: string | null;
   apiKeyId: string | null;
+  classifierStage?: ClassifierStageFilter;
   matched: boolean;
   /**
    * True when a retained row came from a combo attribution. Cost partitions
@@ -280,7 +293,7 @@ export interface UsageFilterEcho {
 const DAY_MS = 86_400_000;
 export const MAX_USAGE_MODEL_BREAKDOWN_ROWS = 256;
 /** Bumped when accumulator output adds fields cached aggregates cannot reconstruct. */
-export const USAGE_SUMMARY_SHAPE_VERSION = 2;
+export const USAGE_SUMMARY_SHAPE_VERSION = 3;
 
 export function parseRange(input: string | null | undefined): UsageRange {
   // `1d` normalises here rather than becoming a second union member: a second
@@ -383,6 +396,11 @@ function blankTotals(): UsageSummaryTotals {
     cacheObservedRequests: 0,
     cacheSynthesizedRequests: 0,
     cacheUnknownRequests: 0,
+    nonReadInputTokens: 0,
+    nonReadInputRequests: 0,
+    breakdownRequests: 0,
+    durationMs: 0,
+    durationSamples: 0,
   };
 }
 
@@ -610,6 +628,31 @@ function addCacheProvenanceTotals(
   totals.cacheUnknownRequests = (totals.cacheUnknownRequests ?? 0) + 1;
 }
 
+function addRequestMetrics(totals: UsageSummaryTotals, entry: PersistedUsageEntry): void {
+  if (Number.isFinite(entry.durationMs) && entry.durationMs >= 0) {
+    totals.durationMs = (totals.durationMs ?? 0) + entry.durationMs;
+    totals.durationSamples = (totals.durationSamples ?? 0) + 1;
+  }
+  // The loss marker also covers ledger folding; it cannot prove the original breakdown was complete.
+  if (entry.attemptNormalizationDropped === true || entry.droppedAttempts?.some(group => group.missing)) return;
+  const samples = entry.attempts?.length ? entry.attempts : [entry];
+  const validTokens = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  if (samples.every(sample => isMeasuredStatus(sample.usageStatus)
+    && validTokens(sample.usage?.inputTokens) && validTokens(sample.usage?.outputTokens))) {
+    totals.breakdownRequests = (totals.breakdownRequests ?? 0) + 1;
+  }
+  let nonRead = 0;
+  for (const sample of samples) {
+    const { read, provenance } = cacheObservationFromUsage(sample.usage, sample.cacheProvenance ?? entry.cacheProvenance);
+    const input = sample.usage?.inputTokens;
+    if (provenance !== "observed" || typeof input !== "number" || !Number.isFinite(input)
+      || typeof read !== "number" || !Number.isFinite(read) || read < 0 || input < read) return;
+    nonRead += input - read;
+  }
+  totals.nonReadInputTokens = (totals.nonReadInputTokens ?? 0) + nonRead;
+  totals.nonReadInputRequests = (totals.nonReadInputRequests ?? 0) + 1;
+}
+
 function finalizeCoverage(totals: UsageSummaryTotals): void {
   totals.coverageRatio = totals.requests === 0 ? 0 : totals.measuredRequests / totals.requests;
 }
@@ -739,6 +782,7 @@ interface NormalizedUsageFilter {
   provider: string | null;
   model: string | null;
   apiKeyId: string | null;
+  classifierStage?: ClassifierStageFilter;
   sourceFilter?: UsageSourceFilter;
   configuredApiKeyIds?: readonly string[];
   configuredApiKeyIdSet?: ReadonlySet<string>;
@@ -858,6 +902,11 @@ function mergeTotals(target: UsageSummaryTotals, source: UsageSummaryTotals): vo
   target.cacheObservedRequests = mergeOptionalTotal(target.cacheObservedRequests, source.cacheObservedRequests);
   target.cacheSynthesizedRequests = mergeOptionalTotal(target.cacheSynthesizedRequests, source.cacheSynthesizedRequests);
   target.cacheUnknownRequests = mergeOptionalTotal(target.cacheUnknownRequests, source.cacheUnknownRequests);
+  target.nonReadInputTokens = mergeOptionalTotal(target.nonReadInputTokens, source.nonReadInputTokens);
+  target.nonReadInputRequests = mergeOptionalTotal(target.nonReadInputRequests, source.nonReadInputRequests);
+  target.breakdownRequests = mergeOptionalTotal(target.breakdownRequests, source.breakdownRequests);
+  target.durationMs = mergeOptionalTotal(target.durationMs, source.durationMs);
+  target.durationSamples = mergeOptionalTotal(target.durationSamples, source.durationSamples);
   target.throughputOutputTokens = mergeOptionalTotal(target.throughputOutputTokens, source.throughputOutputTokens);
   target.throughputDurationMs = mergeOptionalTotal(target.throughputDurationMs, source.throughputDurationMs);
   target.throughputSamples = mergeOptionalTotal(target.throughputSamples, source.throughputSamples);
@@ -1024,6 +1073,7 @@ function projectedEntryForFilter(
   entry: PersistedUsageEntry,
   filter: NormalizedUsageFilter,
 ): { entry: PersistedUsageEntry; comboOverlap: boolean } | null {
+  if (!matchesClassifierStage(entry.classifierStage, filter.classifierStage)) return null;
   if (filter.apiKeyId !== null && entry.apiKeyId !== filter.apiKeyId) return null;
   if (filter.sourceFilter && !matchesUsageSource(entry, filter.sourceFilter, filter.configuredApiKeyIdSet)) return null;
   if (!entry.attempts?.length) {
@@ -1044,6 +1094,8 @@ function projectedEntryForFilter(
   return {
     entry: {
       ...withoutParentUsage,
+      // Normalization loss can be non-enumerable and must survive the projection's spread.
+      ...(entry.attemptNormalizationDropped === true ? { attemptNormalizationDropped: true } : {}),
       // The spend record counts the whole logical request. A projection that dropped a combo
       // child no longer describes it, so the record is dropped with the child rather than
       // reporting a full-request send count against a partial row.
@@ -1281,9 +1333,10 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     if (sourceFilter?.device.kind === "unconfigured" && !configuredApiKeyIds) {
       throw new Error("configured key snapshot required");
     }
-    this.filter = provider === null && model === null && apiKeyId === null && !sourceFilter
+    const classifierStage = options?.filter?.classifierStage;
+    this.filter = provider === null && model === null && apiKeyId === null && !sourceFilter && classifierStage === undefined
       ? null
-      : { provider, model, apiKeyId, ...(sourceFilter ? { sourceFilter } : {}),
+      : { provider, model, apiKeyId, ...(classifierStage !== undefined ? { classifierStage } : {}), ...(sourceFilter ? { sourceFilter } : {}),
         ...(configuredApiKeyIds ? { configuredApiKeyIds, configuredApiKeyIdSet: new Set(configuredApiKeyIds) } : {}) };
     this.mode = options?.mode ?? "exact";
     this.window = options?.window ? Object.freeze({ ...options.window }) : undefined;
@@ -1601,6 +1654,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     addTokens(partition.totals, entry, displayTotal);
     addSpendTotals(partition.totals, entry);
     addCacheProvenanceTotals(partition.totals, entry);
+    addRequestMetrics(partition.totals, entry);
     addThroughputTotals(partition.totals, entry);
     addEstimatedCost(partition.totals, entry, costInfo);
     const identity = usageAppIdentity(entry);
@@ -1801,6 +1855,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
         provider: this.filter.provider,
         model: this.filter.model,
         apiKeyId: this.filter.apiKeyId,
+        ...(this.filter.classifierStage !== undefined ? { classifierStage: this.filter.classifierStage } : {}),
         matched: summary.summary.requests > 0,
         comboOverlap: this.comboOverlap,
       },
@@ -1863,9 +1918,9 @@ export function projectUsageSummary<T extends UsageSummary>(
   const provider = normalizeFilterValue(filter.provider);
   const model = normalizeFilterValue(filter.model);
   const apiKeyId = normalizeExactFilterValue(filter.apiKeyId);
-  if (provider === null && model === null && apiKeyId === null && !filter.sourceFilter) return summary;
+  if (provider === null && model === null && apiKeyId === null && !filter.sourceFilter && filter.classifierStage === undefined) return summary;
   const accumulator = createUsageSummaryAccumulator({
-    filter: { provider, model, apiKeyId, ...(filter.sourceFilter ? { sourceFilter: filter.sourceFilter } : {}),
+    filter: { provider, model, apiKeyId, ...(filter.classifierStage !== undefined ? { classifierStage: filter.classifierStage } : {}), ...(filter.sourceFilter ? { sourceFilter: filter.sourceFilter } : {}),
       ...(filter.configuredApiKeyIds ? { configuredApiKeyIds: filter.configuredApiKeyIds } : {}) },
     ...(summary.customWindow && summary.since !== null && summary.until !== undefined
       ? { window: { since: summary.since, until: summary.until } } : {}),

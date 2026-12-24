@@ -279,6 +279,14 @@ newly scoped by that rule. `src/server/hub-usage.ts` binds a client-filtered dat
 key and emits a safe scope echo; `src/remote/hub-usage.ts` projects it without key IDs, and
 `src/client/hub-client.ts` rejects a missing or mismatched echo.
 
+## Classifier stage attribution
+
+The Messages ingress copies `classifierDecision.stage` into the optional `classifierStage` request-log field before dispatch. The only persisted stage labels are `stage1` and `stage2`; an absent or invalid label is unattributed, not evidence of ordinary traffic. This carries the existing detector decision without recording classifier content or inferring a stage from a model. The same attribution survives request-log normalization and ledger hydration.
+
+The shared stage selector accepts `all`, `stage1` and `stage2`: omitted means all traffic, while explicit `all` means both marked stages only. Invalid or repeated API selectors return 400. Stage filtering composes with existing filters without widening authorization.
+
+The usage accumulator applies the stage predicate to every candidate across all pages before attempt projection, including the streaming fallback. The existing usage filter index remains a superset and needs no stage-column migration. Retained aggregate and in-flight cache identities include the stage selector, so different stage scopes cannot share totals.
+
 ## Credential recovery attempts
 
 `noteProviderAttemptSend` in `src/server/request-log.ts` closes a sent attempt before a

@@ -470,6 +470,7 @@ async function handleClaudeMessagesWithBudget(
       ? resolveClaudeClassifierRoute(anthropicBody, cc)
       : null;
     if (classifierDecision && isRec(anthropicBody) && typeof anthropicBody.model === "string") {
+      logCtx.classifierStage = classifierDecision.stage;
       if (classifierDecision.nativePassthrough) {
         classifierNativePassthrough = true;
       } else if (classifierDecision.target) {
