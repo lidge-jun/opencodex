@@ -120,13 +120,13 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
       let stored = remote;
       for (let part = 1; part <= parts; part += 1) {
         signal.throwIfAborted();
+        const bytes = buffer.subarray(0, Math.min(FILE_PART_BYTES, file.size - progress.doneBytes));
+        await file.read(bytes, progress.doneBytes);
         progress.unfinished = {
           remote_path: remote,
           note: part < parts ? "The upload did not finish. remote_path does not hold the new file, and one that stood there before is unchanged. Upload it again before you use it."
             : "The upload ended without an answer, so remote_path may or may not hold the new file. Upload it again before you use it.",
         };
-        const bytes = buffer.subarray(0, Math.min(FILE_PART_BYTES, file.size - progress.doneBytes));
-        await file.read(bytes, progress.doneBytes);
         const response = await send(filesPath(runtime, { path: remote, part, last: part === parts ? 1 : 0, client }), { method: "PUT", bytes, signal, timeoutMs: FILE_PART_TIMEOUT_MS });
         const answer = await response.json() as { path?: unknown };
         if (typeof answer.path === "string") stored = answer.path;
