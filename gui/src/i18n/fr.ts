@@ -3432,7 +3432,7 @@ export const fr: Record<TKey, string> = {
   "anthropicGrant.unresolvedPrior": "Une tentative de réinitialisation précédente sur ce compte n’est pas encore confirmée. Réessayez cette tentative au lieu d’en lancer une nouvelle.",
   "anthropicGrant.expired": "La tentative précédente n’a pas pu être confirmée à temps. Relisez le compte avant d’utiliser une réinitialisation.",
   "anthropicGrant.identityMismatch": "Cette réinitialisation appartient à un autre compte. Fermez cette boîte de dialogue et recommencez.",
-  "anthropicGrant.sessionRequired": "Ouvrez le tableau de bord depuis sa propre page de connexion pour utiliser les réinitialisations.",
+  "resetSession.required": "Cette connexion au tableau de bord ne permet pas d’utiliser les réinitialisations. Ouvrez le tableau de bord à l’adresse de bouclage du proxy ou associez ce navigateur avec ocx gui pair. La connexion avec le jeton d’administration ne suffit pas, même sur un appareil mémorisé.",
   "anthropicGrant.journalBusy": "Le journal des réinitialisations est occupé ou indisponible. Rien n’a été utilisé ; réessayez dans un instant.",
   "anthropicGrant.failed": "La demande de réinitialisation a échoué. Vérifiez le compte avant de réessayer.",
   "anthropicGrant.noOperationId": "Ce navigateur ne peut pas générer d’ID de requête ; les réinitialisations sont donc désactivées ici.",

@@ -3427,7 +3427,7 @@ export const vi: Record<TKey, string> = {
   "anthropicGrant.unresolvedPrior": "Một lần thử đặt lại trước đó trên tài khoản này vẫn chưa được xác nhận. Hãy thử lại lần đó thay vì bắt đầu lần mới.",
   "anthropicGrant.expired": "Không thể xác nhận lần thử trước đó kịp thời. Hãy đọc lại tài khoản trước khi dùng một lần đặt lại.",
   "anthropicGrant.identityMismatch": "Lần đặt lại đó thuộc tài khoản khác. Hãy đóng hộp thoại này và bắt đầu lại.",
-  "anthropicGrant.sessionRequired": "Hãy mở dashboard từ phiên đăng nhập của chính nó để dùng các lần đặt lại.",
+  "resetSession.required": "Phiên đăng nhập dashboard này không thể dùng các lần đặt lại. Hãy mở dashboard tại địa chỉ loopback của chính proxy hoặc ghép nối trình duyệt này bằng ocx gui pair. Đăng nhập bằng token quản trị là không đủ, kể cả trên thiết bị đã ghi nhớ.",
   "anthropicGrant.journalBusy": "Nhật ký đặt lại đang bận hoặc không khả dụng. Không có lần nào được sử dụng; hãy thử lại sau giây lát.",
   "anthropicGrant.failed": "Yêu cầu đặt lại thất bại. Hãy kiểm tra tài khoản trước khi thử lại.",
   "anthropicGrant.noOperationId": "Trình duyệt này không thể tạo ID yêu cầu, nên tính năng đặt lại bị tắt tại đây.",

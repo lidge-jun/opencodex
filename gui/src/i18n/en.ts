@@ -3515,7 +3515,7 @@ export const en = {
   "anthropicGrant.unresolvedPrior": "An earlier reset attempt on this account is not confirmed yet. Retry that attempt instead of starting a new one.",
   "anthropicGrant.expired": "The earlier attempt could not be confirmed in time. Re-read the account before using a reset.",
   "anthropicGrant.identityMismatch": "That reset belongs to another account. Close this dialog and start again.",
-  "anthropicGrant.sessionRequired": "Open the dashboard from its own login to use resets.",
+  "resetSession.required": "This dashboard sign-in cannot use resets. Open the dashboard at the proxy's own loopback address, or pair this browser with ocx gui pair. Signing in with the admin token is not enough, even on a remembered device.",
   "anthropicGrant.journalBusy": "The reset journal is busy or unavailable. Nothing was used; try again in a moment.",
   "anthropicGrant.failed": "The reset request failed. Check the account before trying again.",
   "anthropicGrant.noOperationId": "This browser cannot generate a request ID, so resets are disabled here.",

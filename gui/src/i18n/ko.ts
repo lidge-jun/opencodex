@@ -2793,7 +2793,7 @@ export const ko: Record<TKey, string> = {
   "anthropicGrant.unresolvedPrior": "이 계정의 이전 리셋 시도가 아직 확인되지 않았습니다. 새로 시작하지 말고 그 시도를 다시 보내세요.",
   "anthropicGrant.expired": "이전 시도를 제때 확인하지 못했습니다. 리셋을 쓰기 전에 계정을 다시 읽으세요.",
   "anthropicGrant.identityMismatch": "이 리셋은 다른 계정에 속합니다. 이 대화상자를 닫고 다시 시작하세요.",
-  "anthropicGrant.sessionRequired": "리셋은 대시보드에 직접 로그인한 세션에서만 사용할 수 있습니다.",
+  "resetSession.required": "이 대시보드 로그인으로는 리셋을 사용할 수 없습니다. 프록시의 루프백 주소로 대시보드를 열거나 ocx gui pair로 이 브라우저를 페어링하세요. 관리자 토큰 로그인은 기억된 기기에서도 리셋을 사용할 수 없습니다.",
   "anthropicGrant.journalBusy": "리셋 저널이 사용 중이거나 열리지 않습니다. 리셋은 사용되지 않았습니다. 잠시 후 다시 시도하세요.",
   "anthropicGrant.failed": "리셋 요청이 실패했습니다. 다시 시도하기 전에 계정을 확인하세요.",
   "anthropicGrant.noOperationId": "이 브라우저는 요청 ID를 만들 수 없어 여기서는 리셋을 쓸 수 없습니다.",

@@ -3474,7 +3474,7 @@ export const pt: Record<TKey, string> = {
   "anthropicGrant.unresolvedPrior": "Uma tentativa anterior de reset nesta conta ainda não foi confirmada. Repita essa tentativa em vez de iniciar uma nova.",
   "anthropicGrant.expired": "A tentativa anterior não pôde ser confirmada a tempo. Releia a conta antes de usar um reset.",
   "anthropicGrant.identityMismatch": "Esse reset pertence a outra conta. Feche este diálogo e comece de novo.",
-  "anthropicGrant.sessionRequired": "Abra o painel pelo login próprio dele para usar os resets.",
+  "resetSession.required": "Este login do painel não pode usar resets. Abra o painel no endereço de loopback do próprio proxy ou pareie este navegador com ocx gui pair. Entrar com o token de administrador não é suficiente, nem mesmo em um dispositivo lembrado.",
   "anthropicGrant.journalBusy": "O registro de resets está ocupado ou indisponível. Nada foi usado; tente novamente em instantes.",
   "anthropicGrant.failed": "A requisição de reset falhou. Verifique a conta antes de tentar novamente.",
   "anthropicGrant.noOperationId": "Este navegador não consegue gerar um ID de requisição, então os resets estão desativados aqui.",

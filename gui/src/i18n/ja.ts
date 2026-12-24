@@ -3329,7 +3329,7 @@ export const ja: Record<TKey, string> = {
   "anthropicGrant.unresolvedPrior": "このアカウントでの前回のリセット試行はまだ結果が確認できていません。新しい試行を始めず、前回の試行を再試行してください。",
   "anthropicGrant.expired": "前回の試行は期限内に結果を確認できませんでした。リセットを使用する前にアカウントを再読み込みしてください。",
   "anthropicGrant.identityMismatch": "このリセットは別のアカウントのものです。このダイアログを閉じてやり直してください。",
-  "anthropicGrant.sessionRequired": "リセットを使用するには、ダッシュボードに直接ログインして開いてください。",
+  "resetSession.required": "このダッシュボードのログインではリセットを使用できません。プロキシ自身のループバックアドレスでダッシュボードを開くか、ocx gui pair でこのブラウザーをペアリングしてください。管理者トークンでのログインでは、記憶済みのデバイスでも使用できません。",
   "anthropicGrant.journalBusy": "リセットジャーナルが使用中か、利用できません。リセットは使用されていません。しばらくしてから再試行してください。",
   "anthropicGrant.failed": "リセットのリクエストに失敗しました。再試行する前にアカウントを確認してください。",
   "anthropicGrant.noOperationId": "このブラウザではリクエスト ID を生成できないため、ここではリセットを使用できません。",

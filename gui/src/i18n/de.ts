@@ -2748,7 +2748,7 @@ export const de: Record<TKey, string> = {
   "anthropicGrant.unresolvedPrior": "Ein früherer Rücksetzungsversuch für dieses Konto ist noch nicht bestätigt. Wiederhole diesen Versuch, statt einen neuen zu starten.",
   "anthropicGrant.expired": "Der frühere Versuch konnte nicht rechtzeitig bestätigt werden. Lies das Konto erneut, bevor du eine Rücksetzung verwendest.",
   "anthropicGrant.identityMismatch": "Diese Rücksetzung gehört zu einem anderen Konto. Schließe diesen Dialog und starte erneut.",
-  "anthropicGrant.sessionRequired": "Öffne das Dashboard über seine eigene Anmeldung, um Rücksetzungen zu verwenden.",
+  "resetSession.required": "Mit dieser Dashboard-Anmeldung können keine Rücksetzungen verwendet werden. Öffne das Dashboard über die Loopback-Adresse des Proxys oder kopple diesen Browser mit ocx gui pair. Die Anmeldung mit dem Admin-Token reicht nicht aus, auch nicht auf einem gemerkten Gerät.",
   "anthropicGrant.journalBusy": "Das Rücksetzungsjournal ist ausgelastet oder nicht verfügbar. Es wurde nichts verbraucht; versuche es in einem Moment erneut.",
   "anthropicGrant.failed": "Die Rücksetzungsanfrage ist fehlgeschlagen. Prüfe das Konto, bevor du es erneut versuchst.",
   "anthropicGrant.noOperationId": "Dieser Browser kann keine Anfrage-ID erzeugen. Rücksetzungen sind hier daher deaktiviert.",

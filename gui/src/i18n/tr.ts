@@ -3448,7 +3448,7 @@ export const tr: Record<TKey, string> = {
   "anthropicGrant.unresolvedPrior": "Bu hesaptaki önceki sıfırlama girişimi henüz doğrulanmadı. Yeni bir işlem başlatmak yerine o girişimi yeniden deneyin.",
   "anthropicGrant.expired": "Önceki girişim zamanında doğrulanamadı. Bir sıfırlama kullanmadan önce hesabı yeniden okuyun.",
   "anthropicGrant.identityMismatch": "Bu sıfırlama başka bir hesaba ait. Bu iletişim kutusunu kapatıp yeniden başlayın.",
-  "anthropicGrant.sessionRequired": "Sıfırlamaları kullanmak için kontrol panelini kendi oturum açma sayfasından açın.",
+  "resetSession.required": "Bu kontrol paneli oturumu sıfırlamaları kullanamaz. Kontrol panelini proxy'nin kendi loopback adresinden açın veya bu tarayıcıyı ocx gui pair ile eşleştirin. Yönetici token'ı ile oturum açmak, hatırlanan bir cihazda bile yeterli değildir.",
   "anthropicGrant.journalBusy": "Sıfırlama günlüğü meşgul veya kullanılamıyor. Hiçbir sıfırlama kullanılmadı; biraz sonra tekrar deneyin.",
   "anthropicGrant.failed": "Sıfırlama isteği başarısız oldu. Tekrar denemeden önce hesabı kontrol edin.",
   "anthropicGrant.noOperationId": "Bu tarayıcı bir istek kimliği üretemiyor, bu yüzden sıfırlamalar burada devre dışı.",

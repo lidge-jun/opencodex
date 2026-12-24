@@ -37,6 +37,8 @@ type CouponRow = { tokenId: string; validityStart: string; validityEnd: string }
 type Harness = {
   coupons: Map<string, CouponRow[]>;
   readStatus: Map<string, number>;
+  /** Undefined models an older proxy that does not report it. */
+  sessionCanSpend?: boolean;
   reads: string[];
   consumes: Array<{ accountId: string; tokenId: string; operationId: string }>;
   consumeReply: () => Promise<Response>;
@@ -77,7 +79,7 @@ function installFetch(): void {
       harness.inFlight -= 1;
       const status = harness.readStatus.get(accountId) ?? 200;
       if (status !== 200) return json({ error: { code: status === 401 ? "auth_failed" : "upstream_error" } }, status);
-      return json({ accountId, tokens: harness.coupons.get(accountId) ?? [], remaining: 0 });
+      return json({ accountId, tokens: harness.coupons.get(accountId) ?? [], remaining: 0, sessionCanSpend: harness.sessionCanSpend });
     }
     return json({});
   }) as typeof fetch;
@@ -266,6 +268,28 @@ test("a 409 identity mismatch clears the held operation id", async () => {
   expect(harness.consumes.length).toBe(2);
   expect(harness.consumes[1].operationId).not.toBe(harness.consumes[0].operationId);
   expect(harness.consumes[1].operationId).toMatch(UUID_V4);
+});
+
+test("a sign-in that cannot spend sees why before confirming, and nothing is posted", async () => {
+  harness.coupons.set("acct-a", [COUPON("restok_a1", 10)]);
+  harness.sessionCanSpend = false;
+  const host = await mountPanel([ACCOUNT("acct-a")]);
+  await openDialog(host);
+  expect(host.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair");
+  expect(buttonWithText(host, "Use 1 coupon").disabled).toBe(true);
+  await act(async () => { buttonWithText(host, "Use 1 coupon").click(); await flush(); });
+  expect(dialogText(host)).not.toContain("Use coupon");
+  expect(harness.consumes).toEqual([]);
+});
+
+test("a late session refusal says what to change and releases the operation", async () => {
+  harness.coupons.set("acct-a", [COUPON("restok_a1", 10)]);
+  harness.consumeReply = async () => json({ error: { code: "session_required" } }, 403);
+  const host = await mountPanel([ACCOUNT("acct-a")]);
+  await openDialog(host);
+  await tryRedeemFromDialog(host);
+  expect(dialogText(host)).toContain("ocx gui pair");
+  expect(dialogText(host)).not.toContain("outcome is unknown");
 });
 
 test("ledger capacity gets its own retryable message", async () => {
