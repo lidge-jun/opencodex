@@ -287,6 +287,31 @@ describe("a connection that breaks around the sending", () => {
     expect(colab.started).toHaveLength(1);
   });
 
+  test("long code on a slow line is no broken connection", async () => {
+    await ocx.job("run");
+    const { acceptSocket } = ocx.google;
+    // It takes 75 seconds, and everything after it waits behind it, also the answer to a ping.
+    ocx.google.acceptSocket = request => client => {
+      const server = acceptSocket(request)!(client);
+      let [waiting, open, turn] = [0, true, Promise.resolve()];
+      return {
+        message: text => {
+          waiting += 1;
+          turn = turn.then(() => colab.clock.sleep(text.length > 10_000 ? 75 * SECOND : 0)).then(() => {
+            waiting -= 1;
+            if (open) server.message(text);
+          });
+        },
+        closed: () => { open = false; server.closed(); },
+        get alive() { return waiting === 0 && server.alive; },
+      };
+    };
+    const job = await ocx.job("run", { code: `# ${"한".repeat(999_000)}` });
+    await colab.clock.advance(80 * SECOND);
+    const done = await ocx.follow(job.jobId);
+    expect([done.status, done.mayBeIncomplete, colab.started.length, ocx.google.sockets.length]).toEqual(["done", undefined, 2, 2]);
+  });
+
   test("when the kernel cannot say whether it arrived, it is not sent again and the job says so", async () => {
     await ocx.job("run");
     colab.kernel.forgetful = true;

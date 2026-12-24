@@ -19,6 +19,8 @@ const OPEN_TIMEOUT_MS = 60_000;
 const PING_MS = 20_000;
 /** A socket on which nothing arrives for this long, not even the answer to a ping, is dead. */
 const SILENT_MS = 50_000;
+/** What even a slow line passes on. The answer to a ping waits behind a long message. */
+const SLOW_LINE_BYTES_PER_MS = 16;
 /** What a runtime does when it does not know the token, besides not knowing the file. */
 const REFUSED = new Set([401, 403, 404]);
 
@@ -115,7 +117,12 @@ export class ColabConnections {
     const opened = Promise.withResolvers<void>();
     const over = new AbortController();
     let heardAt = this.clock.now();
-    const heard = (): void => { heardAt = this.clock.now(); };
+    const heard = (): void => { heardAt = Math.max(heardAt, this.clock.now()); };
+    const send = (text: string): void => {
+      if (over.signal.aborted) return;
+      socket.send(text);
+      heardAt += Buffer.byteLength(text) / SLOW_LINE_BYTES_PER_MS;
+    };
     const close = (): void => {
       if (over.signal.aborted) return;
       over.abort();
@@ -143,7 +150,7 @@ export class ColabConnections {
       throw error;
     }
     void this.#watch(socket, over.signal, () => heardAt, close);
-    return { send: text => { if (!over.signal.aborted) socket.send(text); }, close };
+    return { send, close };
   }
 
   /** A connection can die without a word, above all when nothing is sent for a long time. */
