@@ -193,7 +193,7 @@ Codex는 그 핸드셰이크 결과를 해당 세션에서 HTTP로 되돌아가�
 choice, 이미지, reasoning effort, 지원되는 response format을 변환한 뒤, 일반 Responses 라우팅 파이프라인을
 실행하고, 결과를 다시 변환합니다.
 
-요청을 `api.openai.com`의 OpenAI Responses API로 보낼 때 1~15인 `max_tokens` 또는 `max_completion_tokens`는 이 API가 받는 최솟값인 16으로 보냅니다.
+요청을 `api.openai.com`의 OpenAI Responses API로 보낼 때 1~15인 출력 한도(`max_completion_tokens`, 없으면 `max_tokens`)는 이 API가 받는 최솟값인 16으로 보냅니다.
 그래서 응답이 최대 16토큰까지 나올 수 있습니다. 다른 값은 바꾸지 않습니다.
 
 비스트리밍 출력의 `object`는 `"chat.completion"`입니다. 스트리밍 출력은 `object: "chat.completion.chunk"`인

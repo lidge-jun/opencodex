@@ -196,7 +196,7 @@ Warmup-frame с `generate: false` upstream не вызывает. Он возв�
 и поддерживаемые response format'ы; запускает обычный pipeline маршрутизации Responses; а затем
 переводит результат обратно.
 
-Если запрос идёт в OpenAI Responses API на `api.openai.com`, значение `max_tokens` или `max_completion_tokens` от 1 до 15 отправляется
+Если запрос идёт в OpenAI Responses API на `api.openai.com`, лимит вывода от 1 до 15 (`max_completion_tokens`, а если его нет, `max_tokens`) отправляется
 как 16, это минимум для этого API. Тогда в ответе может быть до 16 токенов. Другие значения не меняются.
 
 Не-streaming output имеет `object: "chat.completion"`. Streaming-вывод идёт как SSE-объекты с

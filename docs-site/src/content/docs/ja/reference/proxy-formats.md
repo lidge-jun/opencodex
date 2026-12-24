@@ -148,7 +148,7 @@ WebSocket が無効になっている場合、アップグレード試行では�
 
 このエンドポイントは、必須の `model` および空ではない `messages` 配列を含む OpenAI 互換の Chat Completions リクエストを受け入れます。システム、ユーザー、アシスタント、ツールのメッセージを内部の応答アイテムに変換します。機能ツール、ツールの選択、画像、推論負荷、およびサポートされている応答形式を翻訳します。通常の応答ルーティング パイプラインを実行します。次に、結果を変換して戻します。
 
-リクエストを `api.openai.com` の OpenAI Responses API に送る場合、1～15 の `max_tokens` または `max_completion_tokens` は、この API が受け付ける最小値の 16 として送ります。そのため、応答は最大 16 トークンになることがあります。それ以外の値は変更しません。
+リクエストを `api.openai.com` の OpenAI Responses API に送る場合、1～15 の出力上限（`max_completion_tokens`、未指定なら `max_tokens`）は、この API が受け付ける最小値の 16 として送ります。そのため、応答は最大 16 トークンになることがあります。それ以外の値は変更しません。
 
 非ストリーミング出力には `object: "chat.completion"` があります。ストリーミング出力では、`object: "chat.completion.chunk"` の SSE オブジェクト、選択デルタ、`finish_reason`、および `data: [DONE]` の端末選択を使用します。ツール呼び出しと使用情報は、ソース イベントが伝達する場所に変換されて戻されます。
 

@@ -170,7 +170,7 @@ OpenCodex 会在有界限制内验证终止流，再将其折叠为客户端请�
 转换 function tools、tool choice、图像、reasoning effort 和受支持的 response formats；
 运行标准的 Responses 路由管线；然后再把结果转换回去。
 
-请求发送到 `api.openai.com` 的 OpenAI Responses API 时，1 到 15 的 `max_tokens` 或 `max_completion_tokens` 会按 16 发送，这是该 API 接受的最小值。因此响应最多可能有 16 个 token。其他值保持不变。
+请求发送到 `api.openai.com` 的 OpenAI Responses API 时，1 到 15 的输出上限（`max_completion_tokens`，未设置时为 `max_tokens`）会按 16 发送，这是该 API 接受的最小值。因此响应最多可能有 16 个 token。其他值保持不变。
 
 非流式输出的 `object: "chat.completion"`。流式输出使用 SSE 对象，`object: "chat.completion.chunk"`、
 choice 增量、带 `finish_reason` 的终止 choice，以及 `data: [DONE]`。工具调用和 usage 信息会在源事件携带它们时被转换回去。

@@ -204,7 +204,7 @@ tableau `messages` non vide. Il traduit les messages du système, de l'utilisate
 Éléments de réponses ; traduit les outils fonctionnels, le choix des outils, les images, l'effort de raisonnement et les éléments pris en charge
 formats de réponse ; exécute le pipeline de routage de réponses normal ; puis traduit le résultat.
 
-Quand une requête est envoyée à l'API Responses d'OpenAI sur `api.openai.com`, un `max_tokens` ou `max_completion_tokens` de 1 à 15 devient 16,
+Quand une requête est envoyée à l'API Responses d'OpenAI sur `api.openai.com`, la limite de sortie de 1 à 15 (`max_completion_tokens`, ou `max_tokens` s'il est absent) devient 16,
 le minimum accepté par cette API. La réponse peut alors compter jusqu'à 16 jetons. Les autres valeurs ne changent pas.
 
 Le raisonnement fait partie de cette traduction. `reasoning_effort` (ou `reasoning.effort`) devient
