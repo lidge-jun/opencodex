@@ -358,7 +358,7 @@ test("the switch for agents, the clients and the limits save what the user chose
   await click("Disconnect — Codex");
   await shows("Codex is disconnected.");
   // An entry that OpenCodex did not write stays as it is.
-  expect(page()).toContain("Has an opencodex-colab entry that OpenCodex did not write");
+  expect(page()).toContain("Has another opencodex-colab entry");
   expect([...doc().querySelectorAll("button")].filter(candidate => candidate.getAttribute("aria-label")?.endsWith("OpenCode"))).toEqual([]);
 
   const [runtimes, minutes] = [...doc().querySelectorAll(".colab-limits input")] as HTMLInputElement[];

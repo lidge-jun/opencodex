@@ -33,7 +33,7 @@ test("lists, connects and disconnects a client", async () => {
   expect(listed.status).toBe(200);
   expect(listed.body.clients).toHaveLength(9);
   expect(listed.body.clients[0]).toEqual({
-    id: "codex", label: "Codex", detected: false, state: "not_connected", configPath: join(google.home, ".codex", "config.toml"), roots: [], note: expect.any(String),
+    id: "codex", label: "Codex", detected: false, state: "not_connected", recorded: false, configPath: join(google.home, ".codex", "config.toml"), roots: [], note: expect.any(String),
   });
   expect(await call("PUT", "/api/colab/clients/claude")).toMatchObject({ status: 404, body: { code: "client_not_found" } });
 
