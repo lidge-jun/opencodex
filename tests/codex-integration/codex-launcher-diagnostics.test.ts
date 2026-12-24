@@ -1,10 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildCodexLaunchEnv, type CodexLaunchEnvDeps } from "../../src/cli/codex-launcher";
 import { codexCredentialDestinationIsTrusted } from "../../src/cli/codex-launch-auth";
 import { CODEX_TOKEN_REFUSALS, codexTokenWithheldDiagnostic } from "../../src/cli/codex-launch-diagnostics";
-import { codexLaunchSystemNamespaceIsSafe } from "../../src/cli/codex-launch-ownership";
+import { codexLaunchSystemNamespaceIsSafe, windowsOwnershipRefusal } from "../../src/cli/codex-launch-ownership";
 import { resolveTrustedWindowsPowerShellExe } from "../../src/lib/windows-elevation";
 import { buildProviderTableBlockForTarget } from "../../src/codex/inject/config-toml";
 import { standaloneCodexRoutingTarget } from "../../src/codex/inject/routing-target";
@@ -32,6 +32,38 @@ describe("Codex credential withholding diagnostics", () => {
   test("every refusal emits only a value-free explanation without a shell command", () => {
     for (const reason of Object.keys(CODEX_TOKEN_REFUSALS) as (keyof typeof CODEX_TOKEN_REFUSALS)[]) {
       diagnostic([codexTokenWithheldDiagnostic(reason)], CODEX_TOKEN_REFUSALS[reason]);
+    }
+  });
+
+  test("a permission check that ran out of time has its own reason", () => {
+    const timedOut = { success: false, exitedDueToTimeout: true, exitCode: null };
+    for (const namespace of [true, false]) expect(windowsOwnershipRefusal(timedOut, namespace)).toBe("checkTimeout");
+    const note = codexTokenWithheldDiagnostic("checkTimeout");
+    expect(note).toContain("did not finish within 5 seconds");
+    expect(note).toContain("Starting Codex again may help");
+    expect(note).toEndWith("Launching without a fresh token.");
+  });
+
+  test("a finished permission check keeps its existing reasons", () => {
+    const finished = (exitCode: number) => ({ success: exitCode === 0, exitCode });
+    expect([0, 1, 2, 3].map(code => windowsOwnershipRefusal(finished(code), true)))
+      .toEqual([null, "systemNamespace", "systemNamespaceWritable", "systemConfig"]);
+    expect([0, 1].map(code => windowsOwnershipRefusal(finished(code), false))).toEqual([null, "ownership"]);
+  });
+
+  test.skipIf(process.platform !== "win32")("a slow home check is reported as slow and still withholds the token", () => {
+    const root = createCodexLaunchFixtureRoot("ocx-slow-check-");
+    writeFileSync(join(root, "config.toml"), "");
+    const spawn = spyOn(Bun, "spawnSync").mockImplementation((() =>
+      ({ success: false, exitedDueToTimeout: true, exitCode: null })) as unknown as typeof Bun.spawnSync);
+    try {
+      const reasons: string[] = [];
+      expect(codexCredentialDestinationIsTrusted(root, undefined, reason => { reasons.push(reason); })).toBe(false);
+      expect(reasons).toEqual(["checkTimeout"]);
+      expect(spawn).toHaveBeenCalledTimes(1);
+    } finally {
+      spawn.mockRestore();
+      removeTreeWithRetry(root);
     }
   });
 

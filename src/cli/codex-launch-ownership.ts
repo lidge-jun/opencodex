@@ -93,6 +93,16 @@ try {
 `;
 const ENCODED_SCRIPT = Buffer.from(SCRIPT, "utf16le").toString("base64");
 
+/** Why a permission check withholds the token, or null when it proved the paths are protected. */
+export function windowsOwnershipRefusal(
+  result: { success: boolean; exitedDueToTimeout?: boolean; exitCode: number | null }, namespace: boolean,
+): CodexTokenRefusal | null {
+  if (result.exitedDueToTimeout) return "checkTimeout";
+  if (result.success) return null;
+  if (!namespace) return "ownership";
+  return result.exitCode === 2 ? "systemNamespaceWritable" : result.exitCode === 3 ? "systemConfig" : "systemNamespace";
+}
+
 function windowsOwnershipCheck(home: string, namespace: boolean, fixtureDirectory?: string, report?: CodexTokenRefusalReporter, paths?: readonly string[]): boolean {
   // Remove case aliases before constructing a Windows environment block. These
   // private protocol inputs must come from this call, never the caller's shell.
@@ -103,13 +113,16 @@ function windowsOwnershipCheck(home: string, namespace: boolean, fixtureDirector
   ], { env: { ...inherited, OCX_CODEX_OWNED_HOME: home, OCX_CODEX_NAMESPACE_CHECK: namespace ? "1" : "0",
     OCX_CODEX_NAMESPACE_FIXTURE: fixtureDirectory, OCX_CODEX_PATH_CHAIN: paths ? "1" : "0",
     OCX_CODEX_OWNED_PATHS: JSON.stringify(paths) }, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 5_000, windowsHide: true });
-  const safe = result.success && !result.exitedDueToTimeout;
-  if (!safe && namespace) report?.(result.exitCode === 2 ? "systemNamespaceWritable" : result.exitCode === 3 ? "systemConfig" : "systemNamespace");
-  return safe;
+  const refusal = windowsOwnershipRefusal(result, namespace);
+  if (refusal) report?.(refusal);
+  return refusal === null;
 }
 
-/** Inspect lexical entries as well as every link target; realpath alone loses replacement authority. */
-export function codexLaunchProjectAliasIsOwned(path: string): boolean {
+/**
+ * Inspect lexical entries as well as every link target; realpath alone loses replacement authority.
+ * On Windows `report` receives the reason when the permission check itself refuses.
+ */
+export function codexLaunchProjectAliasIsOwned(path: string, report?: CodexTokenRefusalReporter): boolean {
   try {
     const paths = new Map<string, OwnershipStat>(), uid = process.getuid?.();
     const inspect = (entry: string): boolean => {
@@ -133,7 +146,7 @@ export function codexLaunchProjectAliasIsOwned(path: string): boolean {
       return parent === entry || inspect(parent);
     };
     if (!inspect(resolve(path))) return false;
-    if (process.platform === "win32") return windowsOwnershipCheck("", false, undefined, undefined, [...paths.keys()]);
+    if (process.platform === "win32") return windowsOwnershipCheck("", false, undefined, report, [...paths.keys()]);
     return process.platform !== "darwin" || macHasNoManagedCodexPreferences(paths);
   } catch { return false; }
 }
@@ -283,12 +296,12 @@ function macHasNoManagedCodexPreferences(paths: ReadonlyMap<string, OwnershipSta
 }
 
 /** Excludes other-user writers; it cannot isolate processes with the same user identity. */
-export function codexLaunchHomeIsOwned(home: string): boolean {
+export function codexLaunchHomeIsOwned(home: string, report?: CodexTokenRefusalReporter): boolean {
   try {
     const directory = ownershipStat(home), config = ownershipStat(join(home, "config.toml"));
     if (!directory.isDirectory() || directory.isSymbolicLink() || !config.isFile() || config.isSymbolicLink()) return false;
     if (process.platform === "win32") {
-      return windowsOwnershipCheck(home, false);
+      return windowsOwnershipCheck(home, false, undefined, report);
     }
     const uid = process.getuid?.();
     if (uid === undefined || [directory, config].some(stat => stat.uid !== uid || (stat.mode & 0o022) !== 0)) return false;

@@ -54,8 +54,11 @@ export function resolveCodexLaunchHome(env: Record<string, string | undefined>):
 /** Config classification is a startup hint; credentials need an independently bound destination. */
 export function codexCredentialDestinationIsTrusted(home: string, systemNamespaceDirectory?: string, report?: CodexTokenRefusalReporter, runtimeAttestation?: CodexRuntimeAttestation | null): boolean {
   const refuse = (reason: CodexTokenRefusal): false => { report?.(reason); return false; };
+  // Only a timeout replaces the reason of the check that ran it; a real refusal keeps its message.
+  let slow = false;
+  const noteTimeout = (reason: CodexTokenRefusal) => { slow = reason === "checkTimeout"; };
   try {
-    if (!codexLaunchHomeIsOwned(home)) return refuse("ownership");
+    if (!codexLaunchHomeIsOwned(home, noteTimeout)) return refuse(slow ? "checkTimeout" : "ownership");
     if (!codexLaunchSystemNamespaceIsSafe(systemNamespaceDirectory, report)) return false;
     const additionalLayers = [join(home, "auth.json"), join(home, "managed_config.toml"), join(home, "requirements.toml")];
     if (process.platform !== "win32") additionalLayers.push("/etc/codex/config.toml", "/etc/codex/managed_config.toml", "/etc/codex/requirements.toml");
@@ -102,7 +105,7 @@ export function codexCredentialDestinationIsTrusted(home: string, systemNamespac
         // Same-file aliases qualify only when their lexical entries and redirect
         // targets are protected against replacement by another principal.
         try { if (realpathSync(projectConfig) !== realpathSync(join(home, "config.toml"))
-          || !codexLaunchProjectAliasIsOwned(projectConfig)) return refuse("project"); }
+          || !codexLaunchProjectAliasIsOwned(projectConfig, noteTimeout)) return refuse(slow ? "checkTimeout" : "project"); }
         catch { return refuse("project"); }
       } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") return refuse("layerInspection"); }
       // A nested .git need not be Codex's root: custom project_root_markers can select
