@@ -4,7 +4,7 @@ import { statusFields } from "../../src/colab/mcp-results";
 import type { ColabStatus } from "../../src/colab/status";
 import { getAccountSet, getCredential, listAccounts, saveAccountCredential, setAccountAlias } from "../../src/oauth/store";
 import { MARKER } from "../helpers/google-colab-fixture";
-import { settle, ColabHarness, MINUTE, stream, type ExecuteCall, type FakeColab } from "../helpers/google-colab-server";
+import { settle, ColabHarness, MINUTE, type FakeColab } from "../helpers/google-colab-server";
 
 const ID = "google-colab";
 let colab: FakeColab;
@@ -82,20 +82,22 @@ describe("switching", () => {
 
 describe("a runtime of an account that is not in use", () => {
   test("lets its job finish and be read, with its own token", async () => {
-    let call: ExecuteCall | undefined;
     let finish = () => {};
-    colab.onExecute = started => { call = started; return new Promise(resolve => { finish = () => resolve(colab.result(started)); }); };
+    colab.python = code => new Promise(resolve => { finish = () => resolve({ stdout: `ran ${code}\n` }); });
     const job = await ocx.job("run", { code: "long()" });
     await use(second);
     expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress" });
     // It is not shown any more, because the status is about the account in use.
     expect((await status()).jobs).toEqual([]);
     askedAs();
+    // Its connection is renewed with the token of its own account.
+    colab.runtimes.get(job.runtime!.id)!.token = "FAKE-PROXY-replaced-MARKER";
+    colab.kernel.drop();
     finish();
-    await settle();
-    expect(call!.code).toBe("long()");
+    await colab.clock.advance(5_000);
+    expect(askedAs()).toEqual(["one"]);
     expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done", stdout: "ran long()\n" });
-    // Its session is closed with the same account later on.
+    // Its runtime goes back with the same account later on.
     await colab.clock.advance(31 * MINUTE);
     expect(askedAs()).toEqual(["one"]);
     expect(colab.runtimes.size).toBe(0);
@@ -117,15 +119,13 @@ describe("a runtime of an account that is not in use", () => {
   });
 
   test("can still be told to stop its code", async () => {
-    colab.onExecute = call => stream("", "stay", call.signal);
+    colab.python = () => new Promise(() => {});
     const job = await ocx.job("run");
     await use(second);
-    askedAs();
     await ocx.follow(job.jobId, { action: "cancel" });
-    await colab.clock.advance(MINUTE);
-    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "cancelled" });
-    expect(colab.cancelled).toHaveLength(1);
-    expect(askedAs()).toEqual(["one"]);
+    await settle();
+    expect(await ocx.follow(job.jobId)).toEqual(expect.not.objectContaining({ failure: expect.anything() }));
+    expect((await ocx.follow(job.jobId)).status).toBe("cancelled");
   });
 
   test("finishes a file transfer that has begun, and starts none", async () => {

@@ -4,8 +4,10 @@
  */
 import { registerAsyncOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
 import { systemClock, type ColabClock } from "./clock";
+import { ColabConnections } from "./connection";
 import { ColabFiles } from "./files";
 import { ColabJobs } from "./jobs";
+import { ColabKernels } from "./kernel";
 import { ColabRuntimes, type ColabRuntimesOptions } from "./runtimes";
 
 export interface ColabService {
@@ -18,7 +20,8 @@ export interface ColabService {
 export function createColabService(options: ColabRuntimesOptions): ColabService {
   const { clock } = options;
   const runtimes = new ColabRuntimes(options);
-  return { clock, runtimes, jobs: new ColabJobs(runtimes, clock), files: new ColabFiles(runtimes, clock) };
+  const connections = new ColabConnections(runtimes, clock);
+  return { clock, runtimes, jobs: new ColabJobs(runtimes, new ColabKernels(connections, clock), clock), files: new ColabFiles(runtimes, connections) };
 }
 
 let service: ColabService | undefined;

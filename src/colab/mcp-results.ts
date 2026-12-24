@@ -93,8 +93,7 @@ export function statusFields(status: ColabStatus, transfers: ToolFields[], clien
 const PHASES: Readonly<Partial<Record<JobPhase, string>>> = {
   starting_runtime: "The machine is still starting.",
   waiting_for_session: "Earlier code of the same session is still running, and this one follows it. Another session name runs beside it.",
-  waiting_for_quota: "Google takes only a few runs per minute. This code has not started yet and starts as soon as Google takes it. Do not send it again.",
-  reattaching: "The connection to Google broke. That does not stop the code, and OpenCodex is connecting to it again. Do not send it again.",
+  reattaching: "The connection to the runtime broke. That does not stop the code, and OpenCodex is connecting to it again. Do not send it again.",
 };
 
 /** The answer of a job that goes on. Changing arguments keep a client from seeing a repeated call. */
@@ -116,7 +115,8 @@ export function jobFields(job: JobView): ToolFields {
     ...(job.stdout ? { stdout: job.stdout } : {}),
     ...(job.stderr ? { stderr: job.stderr } : {}),
     ...(job.result ? { result: job.result } : {}),
-    ...(job.kind === "run" && job.status === "done" && !job.stdout && !job.stderr && !job.result && !job.executionError ? { note: "The code ended without an error and printed nothing." } : {}),
+    ...(job.kind === "run" && job.status === "done" && !job.mayBeIncomplete && !job.stdout && !job.stderr && !job.result && !job.executionError ? { note: "The code ended without an error and printed nothing." } : {}),
+    ...(job.mayBeIncomplete ? { incomplete_note: "The connection to the runtime broke while the code ran, so some of its output may be missing here, also an error at its end. The code ran once and has ended. Look at the files it wrote if that matters." } : {}),
     ...(job.shortened?.length ? {
       shortened: job.shortened.map(({ field, omittedBytes }) => ({ field, omitted_bytes: omittedBytes })),
       shortened_note: "For the whole text, write it to a file in the runtime and get that with colab_download.",
@@ -135,6 +135,7 @@ export function jobFields(job: JobView): ToolFields {
     ...place,
     ...(job.kind === "start" && job.status === "done" ? { next: "Your next colab_run uses this runtime. Name it there to be sure, and in uploads and downloads." } : {}),
     ...(job.releasedRuntime !== undefined ? { runtime_stopped: job.releasedRuntime } : {}),
-    ...(job.releasedRuntime === false ? { runtime_note: "Another job still uses the runtime, or Google did not confirm the stop. OpenCodex stops it as soon as it can." } : {}),
+    ...(job.keptRuntime ? { runtime_note: "Another agent has used this runtime since your code started, so it was not stopped. It stops when it is idle for its idle_minutes." }
+      : job.releasedRuntime === false ? { runtime_note: "Another job still uses the runtime, or Google did not confirm the stop. OpenCodex stops it as soon as it can." } : {}),
   };
 }

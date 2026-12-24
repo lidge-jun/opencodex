@@ -22,7 +22,7 @@ export interface ColabJob {
   jobId: string;
   status: "in_progress" | "done" | "failed" | "cancelled";
   /** A newer proxy may name one that this list does not have. */
-  phase?: "starting_runtime" | "running" | "reattaching" | "waiting_for_session" | "waiting_for_quota";
+  phase?: "starting_runtime" | "running" | "reattaching" | "waiting_for_session";
   elapsedMs: number;
   runtime: ColabRuntime | null;
 }

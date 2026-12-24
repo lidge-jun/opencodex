@@ -13,8 +13,9 @@ const refusals = {
   not_eligible: [409, "This account cannot use the chosen hardware."],
   limit_reached: [409, "A limit for Google Colab is reached."],
   file_too_large: [413, "One part of a file may have at most 16 MiB."],
-  session_lost: [502, "The Python process of this session stopped while the code ran, for example because it ran out of memory. The code was not run again. Variables and imports of the session are gone, files are not."],
-  answer_lost: [502, "The connection broke while Google was sending the result. The code has ended and was not run again. Its files are still on the runtime."],
+  session_lost: [502, "The Python process of this session ended while the code ran, often because it used up the memory of the machine. The code was not run again. The variables and imports of the session are gone, the files are still there."],
+  run_unclear: [502, "The connection broke while the code was being sent, and the runtime does not say whether it arrived. OpenCodex did not send it again. Check what it left behind before you repeat it."],
+  proxy_not_usable: [502, "Code on Colab needs a WebSocket, and OpenCodex cannot send one through the SOCKS proxy that is set. Set an HTTP proxy in HTTPS_PROXY, or add colab.dev to NO_PROXY."],
   transfer_failed: [502, "The file could not be transferred. Try again."],
   shutting_down: [503, "OpenCodex is stopping, so nothing new is started."],
 } as const satisfies Record<string, readonly [number, string]>;

@@ -33,7 +33,6 @@ export function colabMcpWaitMs(raw: string | undefined = process.env.OCX_COLAB_M
 
 const INSTRUCTIONS = `Google Colab gives you Linux machines in Google's cloud on the user's own Colab plan: CPU, GPU, TPU, high memory. Use it on your own initiative, without asking, for work that is long or heavy for this PC: long tests and builds, big data, OCR, transcription, running or training models, anything that needs a GPU or more memory.
 You choose hardware, runtimes, sessions, lifetime and files. Start with colab_status, then colab_run.
-Google takes only a few runs per minute, so put several steps into one colab_run instead of many small ones.
 A machine starts empty: upload what you need or fetch it with code, and download results before the runtime stops. It is Linux, so it proves nothing about Windows or macOS.
 A long job answers status "in_progress" and keeps running: continue with colab_job and next_call_arguments. It also goes on when a call ended without an answer: find it in colab_status before you send code again.
 Never send login data, tokens or passwords to Colab.`;
@@ -164,7 +163,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     });
 
   tool("colab_run",
-    "Run Python on a Colab machine: long tests and builds, big data, OCR, transcription, model runs, anything that needs a GPU or more memory than this PC has; no need to ask first. Put several steps into one run, because Google takes only a few runs per minute. Without runtime it uses an idle one that fits, or starts one. Variables, packages and files stay for your next run. Use !command or %pip for shell work. Never put login data, tokens or passwords in the code.",
+    "Run Python on a Colab machine: long tests and builds, big data, OCR, transcription, model runs, anything that needs a GPU or more memory than this PC has; no need to ask first. Without runtime it uses an idle one that fits, or starts one. Variables, packages and files stay for your next run. Use !command or %pip for shell work. Never put login data, tokens or passwords in the code.",
     {
       code: z.string().min(1).max(MAX_CODE_CHARS).optional().describe("Python to run. Give either code or code_file."),
       code_file: localPath.optional().describe("Local Python file whose text is run."),
@@ -172,8 +171,8 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
       session: z.string().min(1).max(63).optional().describe("Name of a Python session. The same name shares variables, another one runs in parallel. Default: your own."),
       accelerator: accelerator("Default: whatever idle runtime there is, also a GPU, or a new CPU one. Give CPU to keep the code off a GPU."),
       high_memory: highMemory,
-      idle_minutes: idleMinutes,
-      release_after: z.boolean().optional().describe("Stop the runtime when the code has ended, for one-off work. Its files are lost. A runtime another agent used is taken only when you name it."),
+      idle_minutes: idleMinutes.describe(`${idleMinutes.description} When another agent has used the runtime too, this only makes the time longer, unless you name the runtime.`),
+      release_after: z.boolean().optional().describe("Stop the runtime when the code has ended, for one-off work. Its files are lost. One that another agent uses too is neither taken nor stopped unless you name it."),
       job_minutes: z.number().int().min(1).optional().describe("Cancel the code after this many minutes. Default: no limit."),
     },
     { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
@@ -187,11 +186,11 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
       const before = lastRuntime;
       const used = remember(fields);
       const moved = used !== undefined && before !== undefined && used !== before && input.runtime === undefined;
-      return moved ? { ...fields, runtime_changed: "This is another runtime than the one you used last, because that one is gone, busy, different hardware or shared with another agent. Its variables, packages and files are not here." } : fields;
+      return moved ? { ...fields, runtime_changed: "This is another runtime than the one you used last, because that one is gone, busy, different hardware or, for release_after, shared with another agent. Its variables, packages and files are not here." } : fields;
     });
 
   tool("colab_job",
-    "Continue an unfinished job or transfer: wait for its result, or cancel it. Pass the next_call_arguments of the last answer. A job keeps running until it ends or you cancel it, also when nobody waits.",
+    "Continue an unfinished job or transfer: wait for its result, or cancel it, which keeps the variables of the session. Pass the next_call_arguments of the last answer. A job keeps running until it ends or you cancel it, also when nobody waits.",
     {
       job_id: z.string().min(1).max(200),
       action: z.enum(["wait", "cancel"]).optional().describe("Default wait."),

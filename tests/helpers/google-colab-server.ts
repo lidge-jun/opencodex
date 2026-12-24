@@ -1,12 +1,7 @@
 /**
- * A pretend Google Colab behind `ColabFixture`: runtimes and operations (REST), sessions and code
- * (MCP), and the address of a runtime's files. Time is a fake clock, so no test really waits.
- *
- * Like Google it starts code once per session and execution ID until the result was sent, and
- * records what it was told. What was seen of the real service on 2026-12-24 is built in: a call is
- * cut after 300 s with an HTML page and HTTP 502 while the code goes on, a failed tool call is one
- * sentence without a code, and `runsPerMinute` turns on the request limit for code.
- * Every token it hands out contains the marker word.
+ * A pretend Google Colab behind `ColabFixture`: runtimes and operations (REST), and the address of a
+ * runtime with its files, sessions and Python processes (`colab-kernels.ts`). Time is a fake clock,
+ * so no test really waits. Every token it hands out contains the marker word.
  */
 import { expect, spyOn } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
@@ -20,12 +15,13 @@ import { listAccounts } from "../../src/oauth/store";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
+import { FakeKernel, type Python } from "./colab-kernels";
 import { clientFile, ColabFixture, googleError, MARKER } from "./google-colab-fixture";
 import { ManagementRequest } from "./management-auth";
+import type { AcceptSocket, SocketRequest } from "./pretend-socket";
 
 export const MINUTE = 60_000;
 const API = "https://colaboratory.googleapis.com/v1beta/";
-const MCP = "https://colaboratory.googleapis.com/mcp";
 
 /** Let everything that needs no time finish. */
 export async function settle(): Promise<void> {
@@ -76,138 +72,58 @@ export interface FakeRuntime {
   origin: string;
   files: Map<string, Buffer>;
   folders: Set<string>;
-  sessions: Set<string>;
+  /** Open sessions with their kernel, by path. */
+  sessions: Map<string, FakeKernel>;
   /** The saved account that made it. Google tells every other one that it does not exist. */
   owner?: string;
 }
 
-export interface ExecuteCall {
-  session: string;
-  executionId: string;
-  code: string;
-  /** 1 for the first call with this session and execution ID. */
-  attempt: number;
-  signal: AbortSignal;
-}
-
-interface McpMessage {
-  id?: number;
-  method: string;
-  params?: { name?: string; arguments?: Record<string, never>; requestId?: number };
-}
-
-const encoder = new TextEncoder();
-const event = (message: unknown): string => `event: message\ndata: ${JSON.stringify(message)}\n\n`;
-
-/** An event stream that sends `text` and then ends, breaks, or stays open until the caller leaves. */
-export function stream(text: string, then: "end" | "break" | "stay", signal?: AbortSignal): Response {
-  let sent = text === "";
-  const body = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      // An error drops what nobody has read yet, so it comes with the next read.
-      if (!sent) {
-        sent = true;
-        return controller.enqueue(encoder.encode(text));
-      }
-      if (then === "end") controller.close();
-      if (then === "break") controller.error(new Error(`socket closed ${MARKER}`));
-      if (then === "stay") signal?.addEventListener("abort", () => controller.error(signal.reason), { once: true });
-    },
-  });
-  return new Response(body, { headers: { "content-type": "text/event-stream" } });
-}
-
-/** What Google writes for a status, which its tools do not name. */
-const SENTENCES = {
-  ABORTED: "The operation was aborted.",
-  DEADLINE_EXCEEDED: "Deadline expired before operation could complete.",
-  FAILED_PRECONDITION: "Precondition check failed.",
-  INTERNAL: "Internal error encountered.",
-  NOT_FOUND: "Requested entity was not found.",
-  RESOURCE_EXHAUSTED: "Quota exceeded for quota metric 'Execute Code requests' and limit 'Execute Code requests per minute per user' of service 'colaboratory.googleapis.com' for consumer 'project_number:123456789012'.",
-  UNAVAILABLE: "The service is currently unavailable.",
-} as const;
-
-const failedTool = (text: string) => ({ isError: true, content: [{ type: "text", text: `${text} ${MARKER}` }] });
-
-/** A failed tool call: one sentence and nothing else. */
-export const toolFailure = (status: keyof typeof SENTENCES): Response =>
-  stream(event({ jsonrpc: "2.0", id: 0, result: failedTool(SENTENCES[status]) }), "end");
-
-/** A tool call over the request limit. Nothing ran. */
-const quotaRefusal = (): Response => Response.json(failedTool(SENTENCES.RESOURCE_EXHAUSTED), { status: 429 });
-
 /** How a creation is refused, whatever the reason is. */
-export const creationRefusal = (): Response => googleError(400, { status: "FAILED_PRECONDITION", message: `${SENTENCES.FAILED_PRECONDITION} ${MARKER}` });
+export const creationRefusal = (): Response => googleError(400, { status: "FAILED_PRECONDITION", message: `Precondition check failed. ${MARKER}` });
 
-/** What a server between Google's service and the caller sends, for example when a call takes too long. */
-export const htmlPage = (status: number): Response =>
+/** What a server between the runtime and the caller sends, also for a token it does not know. */
+const htmlPage = (status: number): Response =>
   new Response(`<!DOCTYPE html><title>Error ${status}</title><p>${MARKER}`, { status, headers: { "content-type": "text/html; charset=UTF-8" } });
 
 export class FakeColab<Clock extends ColabClock = FakeClock> {
   readonly runtimes = new Map<string, FakeRuntime>();
-  /** Every request, as "METHOD path" for REST and as the tool name for MCP. */
+  /** Every request to Google's API, as "METHOD path". */
   readonly requests: string[] = [];
   readonly creations: { runtimeId: string; requestId: string }[] = [];
-  /** Code that really started, in order. */
+  /** Code that really started, in order, with the path of its session. */
   readonly started: { session: string; code: string }[] = [];
-  readonly executions: { session: string; executionId: string }[] = [];
-  /** Tool calls Google was told to cancel. */
-  readonly cancelled: ExecuteCall[] = [];
+  /** Every kernel a session was opened with. */
+  readonly kernels: FakeKernel[] = [];
+  /** Every request to the address of a runtime. */
   readonly fileRequests: { url: string; method: string; token: string | null; redirect: string | undefined; body?: Record<string, unknown>; range?: string | null }[] = [];
   /** Replaces the answer to a creation. Undefined creates the runtime at once. */
   onCreate?: (id: string, attempt: number) => Response | undefined | Promise<Response | undefined>;
   /** Replaces the answer to any other REST request. */
   onRest?: (method: string, path: string) => Response | undefined;
-  /** Runs code once per start, however often it is asked for. The variables belong to its session. */
-  python: (code: string, variables: Map<string, string>) => Record<string, unknown> | Promise<Record<string, unknown>> = code => ({ stdout: `ran ${code}\n` });
-  /** How long a call may stay open, and what ends it then. The code goes on. */
-  callLimit = { ms: 5 * MINUTE, answer: () => htmlPage(502) };
-  /** So many runs at once, and as many more during each minute. */
-  runsPerMinute = Infinity;
-  /** Runs left now, and when that was counted. */
-  #runs = { left: Infinity, at: 0 };
-  /** Replaces the answer to a call to run code. Undefined sends what `python` returned. */
-  onExecute?: (call: ExecuteCall) => Response | undefined | Promise<Response | undefined>;
-  /** Replaces the answer to any other tool. */
-  onTool?: (name: string) => Response | undefined;
+  /** Runs code once per start. The variables belong to its session. */
+  python: Python = code => ({ stdout: `ran ${code}\n` });
+  /** Replaces the answer to a request to a runtime's address. */
   onFile?: (url: URL, method: string) => Response | undefined;
+  /** Whether a runtime takes a new WebSocket. */
+  onSocket: () => boolean = () => true;
   #tokens = 0;
-  #calls = new Map<number, ExecuteCall>();
-  /** Code that started and whose result was not sent, by session and execution ID. */
-  #running = new Map<string, Promise<Record<string, unknown>>>();
-  /** The answers that hold a result. Sending one ends the execution ID. */
-  readonly #results = new WeakSet<Response>();
-  readonly #variables = new Map<string, Map<string, string>>();
 
   constructor(readonly google: ColabFixture, readonly clock: Clock) {
     google.intercept = (url, init) => this.#answer(url, init);
+    google.acceptSocket = request => this.#socket(request);
   }
 
   addRuntime(id: string, spec = { variant: "VARIANT_CPU", accelerator: "NONE", shape: "SHAPE_STANDARD" }): FakeRuntime {
     const runtime: FakeRuntime = {
-      id, spec, token: "", origin: `https://${id}.runtime.colab-fake.invalid`, files: new Map(), folders: new Set(["/content"]), sessions: new Set(),
+      id, spec, token: "", origin: `https://${id}.runtime.colab-fake.invalid`, files: new Map(), folders: new Set(["/content"]), sessions: new Map(),
     };
     this.runtimes.set(id, runtime);
     return runtime;
   }
 
-  /** The result of an execution. Once it is sent, the same execution ID would run the code again. */
-  result(call: ExecuteCall, fields: Record<string, unknown> = {}): Response {
-    const structuredContent = { executionCount: 1, session: call.session, executionId: call.executionId, stdout: `ran ${call.code}\n`, stderr: "", ...fields };
-    const response = stream(event({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: 0, progress: 1 } })
-      + event({ jsonrpc: "2.0", id: 0, result: { content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent } }), "end");
-    this.#results.add(response);
-    return response;
-  }
-
-  /** The limit fills up again steadily, as Google's does. */
-  #mayRun(): boolean {
-    if (this.runsPerMinute === Infinity) return true;
-    const now = this.clock.now();
-    const left = Math.min(this.runsPerMinute, this.#runs.left + (now - this.#runs.at) / MINUTE * this.runsPerMinute);
-    this.#runs = { left: left >= 1 ? left - 1 : left, at: now };
-    return left >= 1;
+  /** The kernel of the only session, or of the last one. */
+  get kernel(): FakeKernel {
+    return this.kernels.at(-1)!;
   }
 
   async #answer(url: URL, init: RequestInit): Promise<Response | undefined> {
@@ -215,8 +131,7 @@ export class FakeColab<Clock extends ColabClock = FakeClock> {
     const authorization = new Headers(init.headers).get("authorization");
     const account = listAccounts("google-colab").find(({ credential }) => authorization === `Bearer ${credential.access}`)?.id;
     const work = url.href.startsWith(API) ? this.#rest(url.href.slice(API.length), init, account)
-      : url.href === MCP ? this.#mcp(JSON.parse(String(init.body)) as McpMessage, signal, account)
-        : url.host.endsWith(".runtime.colab-fake.invalid") ? this.#file(url, init) : undefined;
+      : url.host.endsWith(".runtime.colab-fake.invalid") ? this.#file(url, init) : undefined;
     if (!work) return undefined;
     // Like fetch(), a request ends when its caller leaves.
     return Promise.race([work, new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))]);
@@ -245,7 +160,12 @@ export class FakeColab<Clock extends ColabClock = FakeClock> {
     if (special) return special;
     const runtime = id && this.#visible(id, account);
     if (id && !runtime) return googleError(404, { status: "NOT_FOUND" });
-    if (method === "DELETE") return this.runtimes.delete(id!) ? Response.json({}) : googleError(404, { status: "NOT_FOUND" });
+    if (method === "DELETE") {
+      if (!runtime) return googleError(404, { status: "NOT_FOUND" });
+      this.runtimes.delete(id!);
+      for (const kernel of runtime.sessions.values()) kernel.end();
+      return Response.json({});
+    }
     if (runtime) return Response.json(this.#describe(runtime));
     if (path === "runtimes") return Response.json({ runtimes: [...this.runtimes.keys()].flatMap(key => this.#visible(key, account) ?? []).map(visible => this.#describe(visible)) });
     if (path === "subscription") return Response.json({ name: "subscription", tier: "SUBSCRIPTION_TIER_PRO" });
@@ -266,60 +186,6 @@ export class FakeColab<Clock extends ColabClock = FakeClock> {
     };
   }
 
-  async #mcp(message: McpMessage, signal: AbortSignal, account?: string): Promise<Response> {
-    const answer = (result: unknown): Response => stream(event({ jsonrpc: "2.0", id: message.id, result }), "end");
-    if (message.method === "initialize") {
-      return answer({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } });
-    }
-    if (message.method === "notifications/cancelled") {
-      const call = this.#calls.get(message.params!.requestId!)!;
-      this.cancelled.push(call);
-      this.#running.delete(`${call.session} ${call.executionId}`);
-    }
-    if (message.id === undefined) return new Response(null, { status: 202 });
-    const { name, arguments: args = {} } = message.params!;
-    this.requests.push(name!);
-    const special = this.onTool?.(name!);
-    if (special) return special;
-    const target = String(args.session ?? args.name ?? args.parent).split("/");
-    const runtime = this.#visible(target[1]!, account);
-    if (!runtime) return toolFailure("NOT_FOUND");
-    if (name === "list_sessions") return answer({ content: [], structuredContent: { sessions: [...runtime.sessions].map(session => ({ name: `runtimes/${runtime.id}/sessions/${session}` })) } });
-    if (name === "delete_session") {
-      runtime.sessions.delete(target[3]!);
-      this.#variables.delete(String(args.name));
-      return answer({ content: [], structuredContent: {} });
-    }
-    const { session, executionId, code } = args as unknown as ExecuteCall;
-    this.executions.push({ session, executionId });
-    const call: ExecuteCall = {
-      session, executionId, code, signal, attempt: this.executions.filter(other => other.session === session && other.executionId === executionId).length,
-    };
-    if (!this.#mayRun()) return quotaRefusal();
-    this.#calls.set(message.id, call);
-    runtime.sessions.add(target[3]!);
-    const key = `${session} ${executionId}`;
-    let output = this.#running.get(key);
-    if (!output) {
-      this.started.push({ session, code });
-      const variables = this.#variables.get(session) ?? new Map<string, string>();
-      this.#variables.set(session, variables);
-      output = Promise.resolve(this.python(code, variables));
-      this.#running.set(key, output);
-    }
-    const over = new AbortController();
-    try {
-      const response = await Promise.race([
-        (async () => await this.onExecute?.(call) ?? this.result(call, await output))(),
-        this.clock.sleep(this.callLimit.ms, over.signal, true).then(() => this.callLimit.answer()),
-      ]);
-      if (this.#results.has(response) && !signal.aborted) this.#running.delete(key);
-      return response;
-    } finally {
-      over.abort();
-    }
-  }
-
   async #file(url: URL, init: RequestInit): Promise<Response> {
     const method = init.method ?? "GET";
     const headers = new Headers(init.headers);
@@ -330,6 +196,7 @@ export class FakeColab<Clock extends ColabClock = FakeClock> {
     if (special) return special;
     const runtime = [...this.runtimes.values()].find(candidate => candidate.origin === url.origin);
     if (!runtime || token !== runtime.token) return htmlPage(404);
+    if (/^\/api\/(?:sessions|kernels)/.test(url.pathname)) return this.#jupyter(runtime, `${method} ${url.pathname}`, body);
     const [, service, encoded] = /^\/(files|api\/contents)(\/.*)$/.exec(url.pathname)!;
     const path = encoded!.split("/").map(decodeURIComponent).join("/");
     if (service === "api/contents") {
@@ -356,6 +223,34 @@ export class FakeColab<Clock extends ColabClock = FakeClock> {
     if (Number(from) >= file.length) return new Response(null, { status: 416, headers: { "content-range": `bytes */${file.length}` } });
     const part = file.subarray(Number(from), Number(to) + 1);
     return new Response(new Uint8Array(part), { status: 206, headers: { "content-range": `bytes ${from}-${Number(from) + part.length - 1}/${file.length}` } });
+  }
+
+  #jupyter(runtime: FakeRuntime, request: string, body?: Record<string, unknown>): Response {
+    if (request === "POST /api/sessions") {
+      const path = String(body!.path);
+      const kernel = runtime.sessions.get(path) ?? new FakeKernel(path, () => this.python, code => { this.started.push({ session: path, code }); });
+      if (!runtime.sessions.has(path)) this.kernels.push(kernel);
+      runtime.sessions.set(path, kernel);
+      return Response.json({ id: `session-${path}`, path, name: body!.name, type: body!.type, kernel: { id: kernel.id, name: "python3", execution_state: kernel.state } }, { status: 201 });
+    }
+    const [, method, id, action] = /^(\w+) \/api\/kernels\/([^/]+)(\/interrupt)?$/.exec(request)!;
+    const [path, kernel] = [...runtime.sessions].find(([, candidate]) => candidate.id === id) ?? [];
+    if (!kernel) return Response.json({ message: `Kernel does not exist: ${MARKER}`, reason: null }, { status: 404 });
+    if (method === "GET") return Response.json({ id, name: "python3", execution_state: kernel.state });
+    if (action) kernel.interrupt();
+    else {
+      runtime.sessions.delete(path!);
+      kernel.end();
+    }
+    return new Response(null, { status: 204 });
+  }
+
+  #socket({ url, headers }: SocketRequest): AcceptSocket | null {
+    const runtime = [...this.runtimes.values()].find(({ origin }) => new URL(origin).host === url.host);
+    const id = /^\/api\/kernels\/([^/]+)\/channels$/.exec(url.pathname)?.[1];
+    const kernel = [...runtime?.sessions.values() ?? []].find(candidate => candidate.id === id);
+    if (url.protocol !== "wss:" || !kernel || headers.get("X-Colab-Runtime-Proxy-Token") !== runtime!.token || !this.onSocket()) return null;
+    return kernel.accept(url.searchParams.get("session_id")!);
   }
 }
 

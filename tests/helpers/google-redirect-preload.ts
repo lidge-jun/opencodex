@@ -22,6 +22,18 @@ globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: Re
   throw Object.assign(new TypeError(`The test allows no request to ${url.host}`), { code: "ECONNREFUSED" });
 }, { preconnect: realFetch.preconnect });
 
+const RealWebSocket = globalThis.WebSocket;
+
+globalThis.WebSocket = new Proxy(RealWebSocket, {
+  construct(_target, [address, options]: [string, { headers?: Record<string, string> }?]) {
+    const url = new URL(address);
+    if (port && HOSTS.test(url.hostname)) {
+      return new RealWebSocket(front.replace("http:", "ws:"), { ...options, headers: { ...options?.headers, "x-test-url": url.href } } as unknown as string[]);
+    }
+    throw new TypeError(`The test allows no WebSocket to ${url.host}`);
+  },
+});
+
 // Windows has no signal another process can send, so the test asks here for what Ctrl-C does.
 if (port && process.argv.includes("start")) {
   void realFetch(`${front}/stop`, { timeout: false } as BunFetchRequestInit).then(response => { if (response.ok) process.emit("SIGINT", "SIGINT"); }, () => undefined);

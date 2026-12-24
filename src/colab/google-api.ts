@@ -28,7 +28,7 @@ const messages = {
   account_changed: "The Google Colab sign-in this was started with has ended, so it cannot be reached any more.",
   api_not_enabled: "The Colab API is not enabled in the Google Cloud project that the Google client belongs to. Enable it there, wait a few minutes and try again.",
   quota: "Google's request limit for the Colab API is reached. Wait a minute and try again.",
-  no_capacity: "Google refused to start this runtime and did not say why. It is one of three: no such machine is free now (try other hardware, or the same in a few minutes); too many runtimes are active on the account (colab_status counts them: use a running one, or stop one of yours); or the plan's paid units are used up (CPU may still work, and the user can see the units in Colab).",
+  no_capacity: "Google refused to start this runtime and did not say why. It is one of four: no such machine is free now (try other hardware, or the same in a few minutes); too many runtimes are active on the account (colab_status counts them: use a running one, or stop one of yours); many were started within a short time (wait some minutes, then try once); or the plan's paid units are used up (CPU may still work, and the user can see the units in Colab).",
   permission_denied: "Google refused this account or this client access to the Colab API.",
   unavailable: "The Colab API is not available right now. Try again later.",
   unreachable: "Google could not be reached. Check the network connection of the machine that runs OpenCodex.",
@@ -39,7 +39,7 @@ export type ColabApiErrorCode = keyof typeof messages;
 
 export interface ColabApiErrorFacts {
   httpStatus?: number;
-  /** Google's status name, for example "DEADLINE_EXCEEDED". */
+  /** Google's status name, for example "NOT_FOUND". */
   status?: string;
   /** Google's `ErrorInfo.reason`, an UPPER_SNAKE_CASE constant. */
   reason?: string;
@@ -108,7 +108,7 @@ export function savedColabAccounts(): ReadonlyMap<string, string | undefined> {
  * runtime does not exist, and OpenCodex would then forget one that runs. A token can be withdrawn
  * before it expires, so a 401 renews it once; a second refusal is final.
  */
-export async function sendWithColabToken(send: (accessToken: string) => Promise<Response>, account: string): Promise<Response> {
+async function sendWithColabToken(send: (accessToken: string) => Promise<Response>, account: string): Promise<Response> {
   const snapshot = await accessSnapshot(account);
   const response = await send(snapshot.accessToken);
   if (response.status !== 401) return response;
@@ -117,7 +117,7 @@ export async function sendWithColabToken(send: (accessToken: string) => Promise<
 }
 
 /** `fetch` for Google's addresses. Its failure says nothing: a transport error can describe the request that carried the token. */
-export async function fetchFromGoogle(url: string, init: BunFetchRequestInit): Promise<Response> {
+async function fetchFromGoogle(url: string, init: RequestInit): Promise<Response> {
   try {
     // A redirect would carry the token to an address nobody approved.
     return await fetch(url, { ...init, redirect: "manual" });
@@ -126,7 +126,7 @@ export async function fetchFromGoogle(url: string, init: BunFetchRequestInit): P
   }
 }
 
-export async function readGoogleJson(response: Response, signal: AbortSignal): Promise<unknown> {
+async function readGoogleJson(response: Response, signal: AbortSignal): Promise<unknown> {
   try {
     const body = await readBoundedResponseBody(response, { signal, maxBytes: RESPONSE_MAX_BYTES });
     return body.displaySafe && !body.truncated ? JSON.parse(body.text) as unknown : undefined;
@@ -158,56 +158,23 @@ const RPC_STATUS_BY_HTTP: Readonly<Record<number, string>> = {
   429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 502: "UNAVAILABLE", 503: "UNAVAILABLE", 504: "DEADLINE_EXCEEDED",
 };
 const RPC_STATUS_NAMES = new Set(Object.values(RPC_STATUS_BY_NUMBER));
-const RPC_STATUS_IN_TEXT = new RegExp(`\\b(?:${[...RPC_STATUS_NAMES].join("|")})\\b`);
-/** The same names as prose. Single common words count only at the start, where a status stands. */
-const RPC_STATUS_AS_PROSE = /\b(?:DEADLINE_EXCEEDED|NOT_FOUND|ALREADY_EXISTS|PERMISSION_DENIED|RESOURCE_EXHAUSTED|FAILED_PRECONDITION|INVALID_ARGUMENT)\b|^(?:ABORTED|UNAVAILABLE|UNAUTHENTICATED)\b/;
-/** The sentences Google's services use without a name. A failed tool call often has nothing else. */
-const RPC_STATUS_BY_SENTENCE: readonly (readonly [RegExp, string])[] = [
-  [/^Requested entity was not found/i, "NOT_FOUND"],
-  [/^Requested entity already exists/i, "ALREADY_EXISTS"],
-  [/^Precondition check failed/i, "FAILED_PRECONDITION"],
-  [/^(?:Quota exceeded|Resource has been exhausted)/i, "RESOURCE_EXHAUSTED"],
-  [/^The caller does not have permission/i, "PERMISSION_DENIED"],
-  [/^Request (?:had invalid|is missing required) authentication credential/i, "UNAUTHENTICATED"],
-  [/^Request contains an invalid argument/i, "INVALID_ARGUMENT"],
-  [/^Deadline expired before operation could complete/i, "DEADLINE_EXCEEDED"],
-  [/^The service is currently unavailable/i, "UNAVAILABLE"],
-  [/^The operation was aborted/i, "ABORTED"],
-  [/^Internal error encountered/i, "INTERNAL"],
-];
-/** Google's sentence for an API that nobody enabled in the project, whose number it also names. */
-const API_DISABLED_SENTENCE = /\bhas not been used in project \S+ before or it is disabled\b/;
-
-/** Only the name of a status is ever taken out of Google's text. */
-function rpcStatusInText(text: unknown): string | undefined {
-  if (typeof text !== "string") return undefined;
-  const start = text.slice(0, 4_096).trim();
-  return RPC_STATUS_IN_TEXT.exec(start)?.[0]
-    ?? RPC_STATUS_BY_SENTENCE.find(([sentence]) => sentence.test(start))?.[1]
-    ?? RPC_STATUS_AS_PROSE.exec(start.toUpperCase().replace(/[ -]/g, "_"))?.[0];
-}
 
 function rpcStatus(error: JsonRecord, httpStatus: number | undefined): string | undefined {
   if (typeof error.status === "string" && RPC_STATUS_NAMES.has(error.status)) return error.status;
   return (typeof error.code === "number" ? RPC_STATUS_BY_NUMBER[error.code] : undefined)
-    ?? rpcStatusInText(error.message)
     ?? (httpStatus === undefined ? undefined : RPC_STATUS_BY_HTTP[httpStatus]);
 }
 
 /**
- * Map a refusal from Google: a REST error, the error of an operation, or an MCP error, whose `data`
- * may hold the same details. All of them follow `google.rpc.Status` with `ErrorInfo` and `Help`.
+ * Map a refusal from Google: a REST error, or the error of an operation. Both follow
+ * `google.rpc.Status` with `ErrorInfo` and `Help`.
  */
 export function colabErrorFromResponse(httpStatus: number | undefined, body: unknown): ColabApiError {
-  const outer = isRecord(body) && isRecord(body.error) ? body.error : {};
-  const inner = isRecord(outer.data) ? isRecord(outer.data.error) ? outer.data.error : outer.data : {};
-  const rawDetails = [outer.details, inner.details].find(Array.isArray) ?? [];
-  const details: JsonRecord[] = rawDetails.filter(isRecord);
-  const status = rpcStatus(inner, undefined) ?? rpcStatus(outer, httpStatus);
+  const error = isRecord(body) && isRecord(body.error) ? body.error : {};
+  const details = Array.isArray(error.details) ? error.details.filter(isRecord) : [];
+  const status = rpcStatus(error, httpStatus);
   const info = details.find(detail => typeof detail.reason === "string");
-  const reason = typeof info?.reason === "string" && /^[A-Z][A-Z0-9_]{0,62}$/.test(info.reason) ? info.reason
-    : typeof outer.message !== "string" ? undefined
-      : /\b(?:SERVICE_DISABLED|API_DISABLED)\b/.exec(outer.message)?.[0] ?? (API_DISABLED_SENTENCE.test(outer.message) ? "SERVICE_DISABLED" : undefined);
+  const reason = typeof info?.reason === "string" && /^[A-Z][A-Z0-9_]{0,62}$/.test(info.reason) ? info.reason : undefined;
   const facts = { ...(httpStatus === undefined ? {} : { httpStatus }), ...(status ? { status } : {}), ...(reason ? { reason } : {}) };
   if (reason === "SERVICE_DISABLED" || reason === "API_DISABLED") {
     const metadata = isRecord(info?.metadata) ? info.metadata : {};

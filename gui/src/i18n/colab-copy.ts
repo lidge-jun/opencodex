@@ -173,11 +173,6 @@ const rows = {
   "jobs.running": ["Running code", "코드 실행 중", "Code wird ausgeführt", "Exécution du code", "正在运行代码", "正在執行程式碼", "Выполняется код", "コードを実行中", "Kod çalışıyor", "Đang chạy mã", "Executando código", "Ejecutando código"],
   "jobs.reattaching": ["Reconnecting to the code", "실행 중인 코드에 다시 연결 중", "Verbindung zum Code wird erneuert", "Reconnexion au code", "正在重新连接代码", "正在重新連線到程式碼", "Повторное подключение к коду", "コードに再接続中", "Koda yeniden bağlanılıyor", "Đang kết nối lại với mã", "Reconectando ao código", "Reconectando con el código"],
   "jobs.waiting": ["Waiting for its turn", "순서를 기다리는 중", "Wartet, bis es an der Reihe ist", "En attente de son tour", "正在排队", "正在排隊", "Ожидает своей очереди", "順番待ち", "Sırasını bekliyor", "Đang chờ tới lượt", "Aguardando a vez", "Esperando su turno"],
-  "jobs.quota": [
-    "Waiting for Google's per-minute limit", "Google의 분당 한도가 풀리기를 기다리는 중", "Wartet auf das Minutenlimit von Google", "En attente de la limite par minute de Google",
-    "正在等待 Google 的每分钟限额", "正在等待 Google 的每分鐘限額", "Ожидает минутный лимит Google", "Google の 1 分あたりの上限が空くのを待っています",
-    "Google’ın dakikalık sınırını bekliyor", "Đang chờ giới hạn mỗi phút của Google", "Aguardando o limite por minuto do Google", "Esperando el límite por minuto de Google",
-  ],
 
   "agents.title": ["Agents", "에이전트", "Agenten", "Agents", "智能体", "代理", "Агенты", "エージェント", "Ajanlar", "Tác nhân", "Agentes", "Agentes"],
   "agents.access": ["Let agents use Colab", "에이전트에게 Colab 사용 허용", "Agenten dürfen Colab nutzen", "Autoriser les agents à utiliser Colab", "允许智能体使用 Colab", "允許代理使用 Colab", "Разрешить агентам использовать Colab", "エージェントに Colab の使用を許可", "Ajanlar Colab’ı kullanabilsin", "Cho phép tác nhân dùng Colab", "Permitir que agentes usem o Colab", "Permitir que los agentes usen Colab"],

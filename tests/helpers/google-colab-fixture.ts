@@ -12,6 +12,7 @@ import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src
 import { clearLoginState, runLogin } from "../../src/oauth";
 import { OPENCODEX_GOOGLE_CLIENT, OPENCODEX_GOOGLE_SERVICE_CLIENTS, type GoogleOAuthClient } from "../../src/oauth/opencodex-google-client";
 import type { OAuthCredentials } from "../../src/oauth/types";
+import { pretendWebSocket, type AcceptSocket, type SocketRequest } from "./pretend-socket";
 import { removeTreeWithRetry } from "./remove-tree";
 
 export const COLAB_SCOPE = "https://www.googleapis.com/auth/colaboratory";
@@ -77,10 +78,14 @@ export class ColabFixture {
   intercept?: (url: URL, init: RequestInit) => Promise<Response | undefined>;
   /** Answers the Colab API, by path below `/v1beta/`. */
   api: (path: string, authorization: string | null) => Response | Promise<Response> = () => new Response("unexpected", { status: 500 });
+  /** Decides about every WebSocket that does not go to this computer. Null refuses it. */
+  acceptSocket: (request: SocketRequest) => AcceptSocket | null = () => null;
+  readonly sockets: SocketRequest[] = [];
   readonly #previousEnv = ["OPENCODEX_HOME", ...CLIENT_VARIABLES].map(name => [name, process.env[name]] as const);
   readonly #previousClient = { ...OPENCODEX_GOOGLE_CLIENT };
   readonly #previousServiceClients = { ...OPENCODEX_GOOGLE_SERVICE_CLIENTS };
   readonly #realFetch = globalThis.fetch;
+  readonly #realWebSocket = globalThis.WebSocket;
 
   constructor() {
     setIcaclsRunnerForTests(() => ICACLS_OK);
@@ -92,7 +97,14 @@ export class ColabFixture {
     for (const service of Object.keys(OPENCODEX_GOOGLE_SERVICE_CLIENTS)) delete OPENCODEX_GOOGLE_SERVICE_CLIENTS[service];
     clearLoginState("google-colab");
     globalThis.fetch = Object.assign(this.#fetch, { preconnect: this.#realFetch.preconnect });
+    globalThis.WebSocket = pretendWebSocket(this.openSocket);
   }
+
+  /** What becomes of a new WebSocket. `ColabWorld` calls it for those of other processes. */
+  openSocket = (request: SocketRequest): AcceptSocket | null => {
+    this.sockets.push(request);
+    return this.acceptSocket(request);
+  };
 
   #fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : String(input));
@@ -151,6 +163,7 @@ export class ColabFixture {
 
   async dispose(): Promise<void> {
     globalThis.fetch = this.#realFetch;
+    globalThis.WebSocket = this.#realWebSocket;
     clearLoginState("google-colab");
     await flushConfigDirHardeningForTests();
     setIcaclsRunnerForTests(null);

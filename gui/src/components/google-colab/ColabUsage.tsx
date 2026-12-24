@@ -8,7 +8,7 @@ import type { ColabNotify } from "./use-colab-sign-in-status";
 
 const PHASE_KEYS = {
   starting_runtime: "colab.jobs.starting", running: "colab.jobs.running",
-  reattaching: "colab.jobs.reattaching", waiting_for_session: "colab.jobs.waiting", waiting_for_quota: "colab.jobs.quota",
+  reattaching: "colab.jobs.reattaching", waiting_for_session: "colab.jobs.waiting",
 } as const satisfies Record<NonNullable<ColabJob["phase"]>, TKey>;
 
 function namesOf(specs: readonly ColabHardware[]): string[] {

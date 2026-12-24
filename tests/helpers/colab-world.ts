@@ -11,30 +11,38 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { systemClock, type ColabClock } from "../../src/colab/clock";
 import { importColabClient } from "../../src/colab/state";
 import { saveConfig } from "../../src/config";
+import type { PythonOutcome, Shell } from "./colab-kernels";
 import { ColabMcpSession, isolatedEnvironment } from "./colab-route-stand-in";
 import { clientFile, ColabFixture } from "./google-colab-fixture";
 import { FakeColab } from "./google-colab-server";
+import type { AcceptSocket, ServerEnd } from "./pretend-socket";
 import { removeTreeWithRetry } from "./remove-tree";
 import { helperPath, repoPath } from "./repo-root";
 import { SPAWN_BUDGET_MS } from "./test-budget";
 
 const PRELOAD = ["--preload", helperPath("google-redirect-preload.ts"), repoPath("src/cli/index.ts")];
 
-/** Just enough Python for a test, one statement per line: `x = text`, `print(x)`, `sleep(seconds)` and `raise Name(text)`. */
-async function pretendPython(code: string, variables: Map<string, string>): Promise<Record<string, unknown>> {
-  let stdout = "";
-  const failure = (name: string, value: string) => ({ stdout, executionError: { name, value, traceback: [`${name}: ${value}`] } });
+/**
+ * Just enough Python for a test, one statement per line: `x = text`, `print(x)`, `sleep(seconds)` and
+ * `raise Name(text)`. `drop()` breaks the connection, and `die()` ends the process.
+ */
+async function pretendPython(code: string, variables: Map<string, string>, shell: Shell): Promise<PythonOutcome> {
+  const failure = (name: string, value: string): PythonOutcome => ({ executionError: { name, value, traceback: [`${name}: ${value}`] } });
   for (const line of code.split("\n")) {
     const [, name, value] = /^(\w+) = (.*)$/.exec(line) ?? [];
-    const [, call, argument] = /^(print|sleep)\((.*)\)$/.exec(line) ?? [];
+    const [, call, argument] = /^(print|sleep|drop|die)\((.*)\)$/.exec(line) ?? [];
     const [, raised, text] = /^raise (\w+)\((.*)\)$/.exec(line) ?? [];
     if (name) variables.set(name, value!);
     else if (call === "sleep") await Bun.sleep(Number(argument) * 1_000);
-    else if (raised) return failure(raised, text!);
+    else if (call === "drop") shell.kernel.drop({ lost: 1 });
+    else if (call === "die") {
+      shell.kernel.die();
+      return new Promise(() => {});
+    } else if (raised) return failure(raised, text!);
     else if (!variables.has(argument!)) return failure("NameError", `name '${argument}' is not defined`);
-    else stdout += `${variables.get(argument!)}\n`;
+    else shell.print(`${variables.get(argument!)}\n`);
   }
-  return { stdout };
+  return {};
 }
 
 type Child = ReturnType<typeof Bun.spawn>;
@@ -51,7 +59,20 @@ export class ColabWorld {
   #proxy?: Child;
   #stop?: (response: Response) => void;
   readonly #agents: ColabMcpSession[] = [];
-  readonly #front = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, maxRequestBodySize: 32 * 1024 * 1024, fetch: request => this.#serve(request) });
+  readonly #front = Bun.serve<{ accept: AcceptSocket; end?: ServerEnd }>({
+    hostname: "127.0.0.1", port: 0, idleTimeout: 0, maxRequestBodySize: 32 * 1024 * 1024,
+    fetch: (request, server) => {
+      if (request.headers.get("upgrade") !== "websocket") return this.#serve(request);
+      const { url, headers } = this.#original(request);
+      const accept = this.google.openSocket({ url, headers, proxy: undefined });
+      return accept && server.upgrade(request, { data: { accept } }) ? undefined : new Response(null, { status: 404 });
+    },
+    websocket: {
+      open(socket) { socket.data.end = socket.data.accept({ send: text => { socket.send(text); }, close: () => socket.terminate() }); },
+      message(socket, text) { socket.data.end!.message(String(text)); },
+      close(socket) { socket.data.end?.closed(); },
+    },
+  });
 
   static async create(): Promise<ColabWorld> {
     const world = new ColabWorld();
@@ -70,11 +91,17 @@ export class ColabWorld {
     return world;
   }
 
-  async #serve(request: Request): Promise<Response> {
-    if (new URL(request.url).pathname === "/stop") return new Promise(resolve => { this.#stop = resolve; });
+  /** The request as the other process meant it, before `google-redirect-preload.ts` sent it here. */
+  #original(request: Request): { url: URL; headers: Headers } {
     const headers = new Headers(request.headers);
     const url = new URL(headers.get("x-test-url")!);
     headers.delete("x-test-url");
+    return { url, headers };
+  }
+
+  async #serve(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname === "/stop") return new Promise(resolve => { this.#stop = resolve; });
+    const { url, headers } = this.#original(request);
     const body = await request.text();
     return this.google.answer(url, { method: request.method, headers, signal: request.signal, ...(body ? { body } : {}) });
   }

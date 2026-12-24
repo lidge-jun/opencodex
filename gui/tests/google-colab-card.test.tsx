@@ -301,7 +301,7 @@ test("the plan, the runtimes and the jobs are shown, and one click stops a runti
   proxy.accounts = [{ ...FIRST }];
   proxy.runtimes = [runtime("ocx-111111111111", { runningJobs: 1 }), runtime("ocx-222222222222", { variant: "CPU", accelerator: null, highMemory: true })];
   proxy.jobs = [
-    { jobId: "1", status: "in_progress", phase: "waiting_for_quota", elapsedMs: 61_000, runtime: proxy.runtimes[0] },
+    { jobId: "1", status: "in_progress", phase: "reattaching", elapsedMs: 61_000, runtime: proxy.runtimes[0] },
     { jobId: "2", status: "in_progress", phase: "a_phase_of_a_newer_proxy", elapsedMs: 1_000, runtime: null },
     { jobId: "3", status: "done", elapsedMs: 5_000, runtime: null },
   ];
@@ -310,7 +310,7 @@ test("the plan, the runtimes and the jobs are shown, and one click stops a runti
   expect([...doc().querySelectorAll(".colab-chips .badge")].map(badge => badge.textContent)).toEqual(["Colab Pro", "CPU", "T4", "TPU V6E1"]);
   expect(page()).toContain("Not available to this account: H100");
   expect(page()).toContain("CPU · high memory");
-  expect(page()).toContain("Waiting for Google's per-minute limit");
+  expect(page()).toContain("Reconnecting to the code");
   expect(doc().querySelectorAll(".pwi-spin-inline")).toHaveLength(2);
   await click("Stop — ocx-222222222222");
   await shows("The runtime is stopped.");

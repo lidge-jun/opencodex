@@ -86,13 +86,16 @@ export interface OwnRuntime {
   readonly clients: Map<string | null, ClientUse>;
   transfers: number;
   lastUsedAt: number;
-  /** Give the runtime back as soon as its last job is over. */
-  releaseAfterJobs: boolean;
+  /** Set when the runtime goes back as soon as its last job is over. */
+  releaseWish?: ReleaseWish;
   /** Aborts with the reason once the runtime cannot be used any more. */
   readonly gone: AbortController;
   /** The deletion under way, so that two callers share one. */
   releasing?: Promise<boolean>;
 }
+
+/** What a job wants for its runtime at its end. Without a name it may have got one that others began to use since, and they keep files there. */
+export type ReleaseWish = "always" | { whileOnlyUsedBy: string };
 
 /** When a client last did something, counted over all uses of all runtimes. 0 means never. */
 interface ClientUse {
@@ -105,7 +108,7 @@ interface ClientUse {
 export interface RuntimeSeeker {
   client: string;
   session: string;
-  /** It wants to end the runtime early, so one that somebody else uses as well must not be taken. */
+  /** It is going to end the runtime, so one that somebody else uses as well must not be taken. */
   alone: boolean;
 }
 
@@ -293,6 +296,11 @@ export class ColabRuntimes {
     runtime.clients.set(client, use);
   }
 
+  /** Whether nobody but this client has started the runtime, run code or moved files on it. */
+  usedOnlyBy(runtime: OwnRuntime, client: string | null): boolean {
+    return [...runtime.clients.keys()].every(user => user === client);
+  }
+
   /**
    * A runtime with this hardware and no code to run, also one that is still starting. The first of:
    * one the client started or uploaded to after its last run, one with the session, the one of its
@@ -307,8 +315,8 @@ export class ColabRuntimes {
       return [prepared > lastRun ? prepared : 0, Number(runtime.sessions.has(session)), ran, Number(runtime.state === "ready"), runtime.lastUsedAt];
     };
     return own
-      .filter(runtime => runtime.state !== "stopping" && runtime.account === account && codeJobs(runtime) === 0 && !runtime.releaseAfterJobs && fits(runtime.hardware, wish)
-        && (!alone || [...runtime.clients.keys()].every(user => user === client)))
+      .filter(runtime => runtime.state !== "stopping" && runtime.account === account && codeJobs(runtime) === 0 && !runtime.releaseWish && fits(runtime.hardware, wish)
+        && (!alone || this.usedOnlyBy(runtime, client)))
       .map(runtime => ({ runtime, rank: rank(runtime) }))
       .sort((a, b) => b.rank.map((value, index) => value - a.rank[index]!).find(difference => difference !== 0) ?? 0)[0]?.runtime;
   }
@@ -339,7 +347,7 @@ export class ColabRuntimes {
     });
     const runtime: OwnRuntime = {
       id: row.id, account, hardware, createdAt, idleMinutes, confirmed: false, state: "starting", ready: Promise.resolve(),
-      sessions: new Map(), jobs: new Map(), clients: new Map(), transfers: 0, lastUsedAt: createdAt, releaseAfterJobs: false, gone: new AbortController(),
+      sessions: new Map(), jobs: new Map(), clients: new Map(), transfers: 0, lastUsedAt: createdAt, gone: new AbortController(),
     };
     this.noteUse(runtime, client, "prepared");
     this.#own.set(row.id, runtime);
@@ -408,10 +416,11 @@ export class ColabRuntimes {
   // --- Use ---------------------------------------------------------------------------------------
 
   /** A job is over. True when the runtime went back with it and Google confirmed that. */
-  async jobEnded(runtime: OwnRuntime, jobId: string, releaseAfter: boolean): Promise<boolean> {
+  async jobEnded(runtime: OwnRuntime, jobId: string, wish?: ReleaseWish): Promise<boolean> {
     runtime.jobs.delete(jobId);
     // A job that ends before its runtime started was cancelled, and nobody else waits for that runtime.
-    if (releaseAfter || (runtime.state === "starting" && runtime.jobs.size === 0)) runtime.releaseAfterJobs = true;
+    const wanted = runtime.state === "starting" && runtime.jobs.size === 0 ? "always" : wish;
+    if (runtime.releaseWish !== "always") runtime.releaseWish = wanted ?? runtime.releaseWish;
     return this.#used(runtime);
   }
 
@@ -431,7 +440,9 @@ export class ColabRuntimes {
 
   async #used(runtime: OwnRuntime): Promise<boolean> {
     runtime.lastUsedAt = this.#clock.now();
-    return runtime.releaseAfterJobs && runtime.jobs.size === 0 && runtime.transfers === 0
+    const { releaseWish: wish } = runtime;
+    if (wish !== undefined && wish !== "always" && !this.usedOnlyBy(runtime, wish.whileOnlyUsedBy)) runtime.releaseWish = undefined;
+    return runtime.releaseWish && runtime.jobs.size === 0 && runtime.transfers === 0
       ? this.#release(runtime, new ColabRequestError("runtime_not_found"))
       : false;
   }

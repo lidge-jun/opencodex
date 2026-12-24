@@ -1,25 +1,15 @@
 /**
- * Files of a runtime, one part per call, through the address Google returns for it.
- *
- * That address takes a token of its own. It is fetched when needed, kept in memory only and sent
- * to the origin Google named and nowhere else: a redirect is an error. The bytes come from and go
- * to the MCP process of the agent, so nothing here opens a local file.
+ * Files of a runtime, one part per call. The bytes come from and go to the MCP process of the
+ * agent, so nothing here opens a local file.
  */
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
-import type { ColabClock } from "./clock";
+import { RuntimeUnreachableError, type ColabConnections } from "./connection";
 import { ColabRequestError } from "./errors";
-import { ColabApiError, getColabConnection, type ColabConnection } from "./google-api";
 import type { ColabRuntimes, OwnRuntime } from "./runtimes";
 
 export const FILE_PART_MAX_BYTES = 16 * 1024 * 1024;
-const TOKEN_HEADER = "X-Colab-Runtime-Proxy-Token";
-/** A token that ends sooner than this is replaced before it is used. */
-const TOKEN_MARGIN_MS = 2 * 60_000;
-const TRANSFER_TIMEOUT_MS = 180_000;
-/** What a runtime does when it does not know the token, besides not knowing the file. */
-const REFUSED = new Set([401, 403, 404]);
 
 export interface FilePart {
   bytes: Uint8Array;
@@ -41,11 +31,6 @@ function partialPath(path: string, client: string | null): string {
   return posix.join(posix.dirname(path), `.ocx-upload-${createHash("sha256").update(JSON.stringify([client, path])).digest("hex").slice(0, 16)}`);
 }
 
-/** `path` is normalized, so it cannot climb out of the part of the address it is put behind. */
-function address({ url }: ColabConnection, service: string, path: string): string {
-  return `${url.origin}${url.pathname.replace(/\/+$/, "")}/${service}${path.split("/").map(encodeURIComponent).join("/")}`;
-}
-
 function totalSize(response: Response): number | null {
   const range = /\/(\d+)$/.exec(response.headers.get("content-range") ?? "")?.[1];
   const size = Number(range ?? (response.status === 200 ? response.headers.get("content-length") ?? NaN : NaN));
@@ -53,9 +38,7 @@ function totalSize(response: Response): number | null {
 }
 
 export class ColabFiles {
-  readonly #connections = new WeakMap<OwnRuntime, ColabConnection>();
-
-  constructor(readonly runtimes: ColabRuntimes, readonly clock: ColabClock) {}
+  constructor(readonly runtimes: ColabRuntimes, readonly connections: ColabConnections) {}
 
   /**
    * Write part `part` of a file. Several parts are collected beside the target, whose name they get
@@ -155,42 +138,12 @@ export class ColabFiles {
     return response;
   }
 
-  async #connection(runtime: OwnRuntime): Promise<ColabConnection> {
-    const known = this.#connections.get(runtime);
-    if (known && known.expiresAt - this.clock.now() > TOKEN_MARGIN_MS) return known;
-    try {
-      const connection = await getColabConnection(runtime.id, runtime.account);
-      this.#connections.set(runtime, connection);
-      return connection;
-    } catch (error) {
-      if (error instanceof ColabApiError && error.status === "NOT_FOUND" && await this.runtimes.confirmGone(runtime)) throw runtime.gone.signal.reason;
-      throw error;
-    }
-  }
-
-  /** A refused token looks like a missing file, so the request is made once more with a new one. */
+  /** `path` is normalized, so it cannot climb out of the service it is put behind. */
   async #send(runtime: OwnRuntime, service: string, path: string, init: RequestInit): Promise<Response> {
-    const first = await this.#connection(runtime);
-    const response = await this.#sendOnce(runtime, first, service, path, init);
-    if (!REFUSED.has(response.status)) return response;
-    this.#connections.delete(runtime);
-    const second = await this.#connection(runtime);
-    if (second.token === first.token) return response;
-    await response.body?.cancel();
-    return this.#sendOnce(runtime, second, service, path, init);
-  }
-
-  async #sendOnce(runtime: OwnRuntime, connection: ColabConnection, service: string, path: string, init: RequestInit): Promise<Response> {
-    const headers = new Headers(init.headers);
-    headers.set(TOKEN_HEADER, connection.token);
     try {
-      return await fetch(address(connection, service, path), {
-        ...init, headers, redirect: "manual", signal: AbortSignal.any([runtime.gone.signal, AbortSignal.timeout(TRANSFER_TIMEOUT_MS)]),
-      });
-    } catch {
-      if (runtime.gone.signal.aborted) throw runtime.gone.signal.reason;
-      // The system's own text can describe the request, and that carries the token.
-      throw new ColabRequestError("transfer_failed");
+      return await this.connections.send(runtime, `/${service}${path.split("/").map(encodeURIComponent).join("/")}`, init);
+    } catch (error) {
+      throw error instanceof RuntimeUnreachableError ? new ColabRequestError("transfer_failed") : error;
     }
   }
 }

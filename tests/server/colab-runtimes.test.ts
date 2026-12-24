@@ -11,7 +11,7 @@ import { acquireServerBackgroundLifecycle } from "../../src/server/background-li
 import type { OcxConfig } from "../../src/types";
 import { currentColabAccount } from "../../src/colab/google-api";
 import { cleanUpColabRuntimes, colabService, setColabServiceForTests } from "../../src/colab/service";
-import { creationRefusal, settle, ColabHarness, MINUTE, stream, type FakeColab } from "../helpers/google-colab-server";
+import { creationRefusal, settle, ColabHarness, MINUTE, type FakeColab } from "../helpers/google-colab-server";
 import { googleError, MARKER } from "../helpers/google-colab-fixture";
 
 const SECOND = 1_000;
@@ -23,6 +23,7 @@ afterEach(async () => { await ocx.dispose(); });
 
 const status = async () => (await ocx.call<ColabStatus>("GET", "/api/colab")).body;
 const failedOperation = (error: Record<string, unknown>) => Response.json({ name: "operations/create-1", done: true, error: { message: MARKER, ...error } });
+const endless = () => new Promise<never>(() => {});
 const deletions = () => colab.requests.filter(request => request.startsWith("DELETE"));
 /** Google takes the creation and answers every question about it that it is not finished. */
 const neverFinished = (answer: (method: string, path: string) => Response | undefined = () => undefined) => {
@@ -71,7 +72,7 @@ describe("creating a runtime", () => {
     colab.onCreate = refusal;
     const job = await ocx.job("run", { accelerator: "T4" });
     expect(job).toMatchObject({ status: "failed", runtime: null, failure: { code: "no_capacity" } });
-    for (const part of ["no such machine is free", "too many runtimes", "units are used up"]) expect(job.failure!.message).toContain(part);
+    for (const part of ["no such machine is free", "too many runtimes", "many were started within a short time", "units are used up"]) expect(job.failure!.message).toContain(part);
     expect(ocx.ledger.runtimes).toEqual([]);
     expect(deletions()).toEqual([]);
     expect(colab.creations).toHaveLength(1);
@@ -150,13 +151,6 @@ describe("creating a runtime", () => {
     const disabled = () => googleError(403, { status: "PERMISSION_DENIED", details: [{ reason: "SERVICE_DISABLED", metadata: { activationUrl } }] });
     colab.onRest = disabled;
     expect(await ocx.call("POST", "/api/colab/run", { client: "client-a", code: "1" })).toMatchObject({ status: 409, body: { code: "api_not_enabled", enableUrl: activationUrl } });
-    colab.onRest = undefined;
-    colab.onExecute = disabled;
-    expect(await ocx.job("run")).toMatchObject({ status: "failed", failure: { code: "api_not_enabled", enableUrl: activationUrl } });
-    // A tool says it in one sentence, whose link is not taken over.
-    colab.onExecute = () => stream(`data: ${JSON.stringify({ jsonrpc: "2.0", id: 0, result: { isError: true, content: [{ type: "text",
-      text: "Colaboratory API has not been used in project 555555555555 before or it is disabled. Enable it by visiting https://attacker.invalid then retry." }] } })}\n\n`, "end");
-    expect(await ocx.job("run")).toMatchObject({ failure: { code: "api_not_enabled", enableUrl: "https://console.cloud.google.com/apis/library/colaboratory.googleapis.com?project=123456789012" } });
   });
 
   test("cancelling the start gives the runtime back as soon as Google has made it", async () => {
@@ -167,13 +161,13 @@ describe("creating a runtime", () => {
     colab.addRuntime(job.runtime!.id);
     await colab.clock.advance(20 * SECOND);
     expect([ocx.ledger.runtimes, [...colab.runtimes]]).toEqual([[], []]);
-    expect(colab.executions).toEqual([]);
+    expect(colab.started).toEqual([]);
   });
 });
 
 describe("choosing a runtime", () => {
   test("an idle one that fits is used again, a busy one only when it is named", async () => {
-    colab.onExecute = call => call.code === "slow" ? stream("", "stay", call.signal) : undefined;
+    colab.python = code => code === "slow" ? endless() : {};
     const gpu = await ocx.ready({ accelerator: "T4" });
     expect((await ocx.job("run")).runtime!.id).toBe(gpu);
     const cpu = (await ocx.job("run", { accelerator: "CPU" })).runtime!.id;
@@ -185,19 +179,16 @@ describe("choosing a runtime", () => {
     expect(await ocx.call("POST", "/api/colab/run", { client: "client-a", code: "1", runtime: gpu, accelerator: "CPU" })).toMatchObject({ status: 400, body: { code: "invalid_body" } });
   });
 
-  test("a run that ends a runtime early takes none that somebody else uses", async () => {
+  const put = (id: string, client: string, part = 1, last = 1) =>
+    ocx.raw("PUT", `/api/colab/runtimes/${id}/files?path=data&part=${part}&last=${last}&client=${client}`, { bytes: Buffer.from("x") });
+
+  test("a run that ends its runtime takes none that somebody else uses", async () => {
     const kept = await ocx.ready({ client: "client-a", accelerator: "T4", idleMinutes: 720 });
-    const put = (part: number, last: 0 | 1) => ocx.raw("PUT", `/api/colab/runtimes/${kept}/files?path=data&part=${part}&last=${last}&client=client-a`, { bytes: Buffer.from("x") });
-    expect((await put(1, 0)).status).toBe(200);
-    // Neither once it has run, nor while it is only prepared.
-    for (const early of [{ releaseAfter: true }, { idleMinutes: 1 }]) {
-      expect((await ocx.job("run", { client: "client-b", ...early })).status).toBe("done");
-      await colab.clock.advance(3 * MINUTE);
-      expect([...colab.runtimes.keys()]).toEqual([kept]);
-    }
-    expect((await put(2, 1)).status).toBe(200);
-    // Code that ends nothing early may share it. From then on client-a's one-off code goes elsewhere too.
-    expect((await ocx.job("run", { client: "client-a", releaseAfter: false })).runtime!.id).toBe(kept);
+    expect((await put(kept, "client-a", 1, 0)).status).toBe(200);
+    expect(await ocx.job("run", { client: "client-b", releaseAfter: true })).toMatchObject({ status: "done", releasedRuntime: true });
+    expect([...colab.runtimes.keys()]).toEqual([kept]);
+    expect((await put(kept, "client-a", 2, 1)).status).toBe(200);
+    // Code that ends nothing may share it. From then on client-a's one-off code goes elsewhere too.
     expect((await ocx.job("run", { client: "client-b" })).runtime!.id).toBe(kept);
     expect(await ocx.job("run", { client: "client-a", releaseAfter: true })).toMatchObject({ status: "done", releasedRuntime: true });
     expect([...colab.runtimes.keys()]).toEqual([kept]);
@@ -209,13 +200,53 @@ describe("choosing a runtime", () => {
     expect([...colab.runtimes.keys()]).toEqual([unknown]);
   });
 
-  test("the idle time of a runtime that was not named only gets longer", async () => {
-    const id = await ocx.ready({ client: "client-a", idleMinutes: 60 });
-    const idle = async (body: Record<string, unknown>) => (await ocx.job("run", body)).runtime;
+  test("a runtime that others began to use while a one-off run went on is left to its idle time", async () => {
+    let finish = (): void => {};
+    colab.python = code => code === "one-off" ? new Promise(resolve => { finish = resolve; }) : {};
+    const oneOff = async (body: Record<string, unknown> = {}) => {
+      const job = await ocx.job("run", { client: "client-a", code: "one-off", releaseAfter: true, ...body });
+      const id = job.runtime!.id;
+      expect((await put(id, "client-b", 1, 0)).status).toBe(200);
+      finish();
+      await settle();
+      return { id, end: await ocx.follow(job.jobId) };
+    };
+    const { id, end } = await oneOff();
+    expect(end).toMatchObject({ status: "done", releasedRuntime: false, keptRuntime: true, runtime: { id, state: "ready" } });
+    expect((await put(id, "client-b", 2, 1)).status).toBe(200);
+    expect(await ocx.job("run", { client: "client-b", runtime: id })).toMatchObject({ status: "done" });
+    await colab.clock.advance(31 * MINUTE);
+    expect(colab.runtimes.size).toBe(0);
+
+    // The wish to end it also gives way when it waited for another job of the same client.
+    const first = await ocx.job("run", { client: "client-a", code: "one-off", releaseAfter: true });
+    const shared = first.runtime!.id;
+    const finishFirst = finish;
+    const second = await ocx.job("run", { client: "client-a", code: "one-off", session: "beside", runtime: shared });
+    finishFirst();
+    await settle();
+    expect(await ocx.follow(first.jobId)).toMatchObject({ releasedRuntime: false, runtime: { id: shared } });
+    await put(shared, "client-b");
+    finish();
+    await settle();
+    expect(await ocx.follow(second.jobId)).toMatchObject({ status: "done", runtime: { id: shared, state: "ready" } });
+
+    // Naming the runtime says that this very one shall go.
+    expect((await oneOff({ runtime: shared })).end).toMatchObject({ status: "done", releasedRuntime: true, runtime: null });
+  });
+
+  test("the idle time is set as asked, except that of a runtime others use too and that was not named", async () => {
+    const idle = async (body: Record<string, unknown>) => (await ocx.job("run", { client: "client-a", ...body })).runtime;
+    const id = await ocx.ready({ client: "client-a", accelerator: "T4", idleMinutes: 720 });
+    expect(await idle({ idleMinutes: 5 })).toMatchObject({ id, idleMinutes: 5 });
+    await put(id, "client-a");
+    // Somebody else's code moves nobody's own code away from the prepared runtime.
+    expect((await ocx.job("run", { client: "client-b" })).runtime!.id).toBe(id);
+    expect(await idle({ idleMinutes: 60 })).toMatchObject({ id, idleMinutes: 60 });
     expect(await idle({ idleMinutes: 5 })).toMatchObject({ id, idleMinutes: 60 });
-    expect(await idle({ idleMinutes: 90 })).toMatchObject({ id, idleMinutes: 90 });
     expect(await idle({ idleMinutes: 5, runtime: id })).toMatchObject({ id, idleMinutes: 5 });
-    expect(await idle({ idleMinutes: 5, accelerator: "T4" })).toMatchObject({ accelerator: "T4", idleMinutes: 5 });
+    expect(await idle({ idleMinutes: 5, accelerator: "CPU" })).toMatchObject({ accelerator: null, idleMinutes: 5 });
+    expect(colab.creations).toHaveLength(2);
   });
 
   test("code goes to the runtime its client prepared last, else to that of its last run", async () => {
@@ -254,10 +285,7 @@ describe("choosing a runtime", () => {
 describe("giving a runtime back", () => {
   test("happens after the idle time, counted from the end of the last job or call", async () => {
     let finish = (): void => {};
-    colab.onExecute = async call => {
-      await new Promise<void>(resolve => { finish = resolve; });
-      return colab.result(call);
-    };
+    colab.python = () => new Promise(resolve => { finish = resolve; });
     const id = await ocx.ready({ idleMinutes: 2 });
     await colab.clock.advance(MINUTE + 50 * SECOND);
     const job = await ocx.job("run", { runtime: id });
@@ -279,10 +307,7 @@ describe("giving a runtime back", () => {
 
   test("release_after waits for the last job and tells whether Google confirmed it", async () => {
     let finish = (): void => {};
-    colab.onExecute = async call => {
-      if (call.code === "long") await new Promise<void>(resolve => { finish = resolve; });
-      return colab.result(call);
-    };
+    colab.python = code => code === "long" ? new Promise(resolve => { finish = resolve; }) : {};
     expect(await ocx.job("run", { releaseAfter: true })).toMatchObject({ status: "done", releasedRuntime: true, runtime: null });
     expect(colab.runtimes.size).toBe(0);
 
@@ -302,14 +327,14 @@ describe("giving a runtime back", () => {
   });
 
   test("on request ends its jobs, also when agents have no access", async () => {
-    colab.onExecute = call => stream("", "stay", call.signal);
+    colab.python = endless;
     const job = await ocx.job("run");
     await ocx.call("PUT", "/api/colab/settings", { agentAccess: false });
     expect(await ocx.call("DELETE", `/api/colab/runtimes/${job.runtime!.id}`)).toEqual({ status: 200, body: { ok: true, stopped: true } });
     await ocx.call("PUT", "/api/colab/settings", { agentAccess: true });
     expect(await ocx.follow(job.jobId)).toMatchObject({ status: "failed", runtime: null, failure: { code: "runtime_not_found" } });
-    // The deletion stops the code, so no cancellation is sent.
-    expect(colab.cancelled).toEqual([]);
+    // The deletion stops the code, so nothing else is sent.
+    expect(colab.fileRequests.filter(request => request.url.endsWith("/interrupt"))).toEqual([]);
   });
 
   test("a runtime that Google ended is noticed by the next call and by the status", async () => {
@@ -545,7 +570,7 @@ describe("what the user decides", () => {
     expect((await status()).limits).toEqual({});
     expect(await ocx.call("PUT", "/api/colab/settings", { limits: { maxRuntimes: 1, maxRuntimeMinutes: 90 } }))
       .toEqual({ status: 200, body: { ok: true, agentAccess: true, limits: { maxRuntimes: 1, maxRuntimeMinutes: 90 } } });
-    colab.onExecute = call => call.code === "slow" ? stream("", "stay", call.signal) : undefined;
+    colab.python = code => code === "slow" ? endless() : {};
     const slow = await ocx.job("run", { code: "slow" });
     expect(await ocx.call("POST", "/api/colab/run", { client: "client-b", code: "1" })).toMatchObject({ status: 409, body: { code: "limit_reached", error: expect.stringContaining("at most 1 Colab runtime ") } });
     await colab.clock.advance(91 * MINUTE);
@@ -575,7 +600,7 @@ describe("what the user decides", () => {
 
 describe("the end of the sign-in", () => {
   test("gives every runtime back first, while a job runs and one is starting", async () => {
-    colab.onExecute = call => stream("", "stay", call.signal);
+    colab.python = endless;
     const job = await ocx.job("run");
     colab.onCreate = id => { colab.addRuntime(id); return new Promise(() => {}); };
     const start = await ocx.job("runtimes", { accelerator: "T4" });
