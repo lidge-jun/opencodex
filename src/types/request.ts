@@ -136,6 +136,8 @@ export interface OcxParsedRequest {
   _anthropicSystemCachePrefix?: string;
   /** The request arrived on the Anthropic Messages surface (Claude Code, Claude Desktop). */
   _anthropicInbound?: boolean;
+  /** The request arrived on the Chat Completions surface and was translated to Responses. */
+  _chatInbound?: boolean;
   /**
    * Boundary between replayed history and this turn's newly appended input. Usually the
    * items the proxy restored from local previous_response_id state; also set when the

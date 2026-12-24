@@ -211,6 +211,10 @@ araçlarını, araç seçimini, görselleri, akıl yürütme çabasını ve dest
 yanıt formatlarını çevirir; normal Responses yönlendirme işlem hattını
 çalıştırır; ardından sonucu geri çevirir.
 
+Bir istek `api.openai.com` adresindeki OpenAI Responses API'ye gittiğinde, 1 ile 15 arasındaki `max_tokens` veya `max_completion_tokens` değeri,
+bu API'nin kabul ettiği en küçük değer olan 16 olarak gönderilir. Yanıt bu durumda en çok 16 token olabilir.
+Diğer değerler değişmez.
+
 Yapılandırılmış çıktı bu çevirinin bir parçasıdır: `json_object` veya
 `json_schema` içeren `response_format`, yönlendirilen `openai-chat` modellerine
 iletilir. `POST /v1/responses` üzerinde eşdeğer istek alanı `text.format`'tır:
