@@ -348,7 +348,7 @@ Drives no management route.
 |---|---|---|
 | `--json` | boolean | Emit what changed per client. |
 
-- Removes exactly the recorded entry; without a name, from every connected client. Signing out removes nothing.
+- Removes the entry OpenCodex wrote, with the tool approvals the client keeps in it; without a name, from every connected client. Signing out removes nothing.
 
 ### `ocx colab stop`
 
@@ -367,7 +367,7 @@ State-changing: yes. JSON mode: `envelope`.
 |---|---|---|
 | `--json` | boolean | Emit the stopped runtimes. |
 
-- Needs the running proxy, which owns the runtimes. Without a name it stops all of them. Runtimes of the user's own notebooks are never touched.
+- Needs the running proxy, which owns the runtimes. Without a name it stops all of them, in every saved account. Runtimes of the user's own notebooks are never touched.
 
 ### `ocx colab mcp`
 

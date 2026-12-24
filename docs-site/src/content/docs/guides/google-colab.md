@@ -8,7 +8,7 @@ machines instead of your computer: long tests, builds, data work, or anything th
 a TPU. It uses the plan of the Google account you sign in with, free or paid.
 
 Colab is not a model provider. It adds no models and is used only by agents in the clients you
-connect.
+connect. The name `google-colab` is reserved for it, so a provider of your own needs another name.
 
 ## Set up
 
@@ -62,7 +62,8 @@ OpenCodex never switches by itself, not at a limit and not when a sign-in has ex
 not allow several accounts to be used to get around its limits.
 
 After a switch, new work goes to the account in use. Work that is already running finishes in the
-account that started it.
+account that started it. The dashboard and `ocx colab status` still list the runtimes of that
+account, and you can stop them there or with `ocx colab stop`.
 
 All saved accounts use the same client file, so the client has to admit each of them. For that, use
 the client file of an **External** app that lists every account as a test user. Those sign-ins end
@@ -129,7 +130,9 @@ ocx logout google-colab
 ocx colab setup --remove
 ```
 
-With several saved accounts, sign out once for each, or remove them in the dashboard. To take back
-the permission at Google as well, remove the app under
+With several saved accounts, sign out once for each, or remove them in the dashboard.
+`ocx uninstall` takes the tools out of the clients as well.
+
+To take back the permission at Google, remove the app under
 [your Google account's connections](https://myaccount.google.com/connections). You can also delete
 the project you made in Google Cloud.

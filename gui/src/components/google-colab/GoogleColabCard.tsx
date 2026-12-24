@@ -21,7 +21,7 @@ const ACCOUNTS_PATH = `/api/oauth/accounts?provider=${GOOGLE_COLAB_PROVIDER_ID}`
 
 function isActive(status: ColabStatus | undefined): boolean {
   return status !== undefined && (status.jobs.some(job => job.status === "in_progress")
-    || status.runtimes.some(runtime => runtime.state === "starting" || runtime.state === "stopping"));
+    || [...status.runtimes, ...status.savedAccountRuntimes ?? []].some(runtime => runtime.state === "starting" || runtime.state === "stopping"));
 }
 
 export default function GoogleColabCard({ apiBase, targetKey, onClose, notify }: {

@@ -9,7 +9,8 @@ trabajo con datos o cualquier cosa que necesite una GPU o una TPU. Usa el plan d
 Google con la que inicias sesión, gratuito o de pago.
 
 Colab no es un proveedor de modelos. No añade modelos y solo lo usan los agentes de los clientes
-que conectes.
+que conectes. El nombre `google-colab` está reservado para él, así que un proveedor tuyo necesita
+otro nombre.
 
 ## Configuración
 
@@ -67,7 +68,8 @@ OpenCodex nunca cambia de cuenta por sí mismo, ni al llegar a un límite ni cua
 sesión. Colab no permite usar varias cuentas para eludir sus límites.
 
 Tras un cambio, el trabajo nuevo va a la cuenta en uso. El que ya está en marcha termina en la
-cuenta que lo inició.
+cuenta que lo inició. El panel y `ocx colab status` siguen mostrando los entornos de esa cuenta, y
+puedes detenerlos ahí o con `ocx colab stop`.
 
 Todas las cuentas guardadas usan el mismo archivo de cliente, así que el cliente debe admitirlas a
 todas. Para ello, usa el archivo de cliente de una aplicación **Externo (External)** que tenga cada
@@ -136,7 +138,9 @@ ocx logout google-colab
 ocx colab setup --remove
 ```
 
-Si hay varias cuentas guardadas, cierra sesión una vez por cada una o quítalas en el panel. Para
-retirar también el permiso en Google, quita la aplicación en
+Si hay varias cuentas guardadas, cierra sesión una vez por cada una o quítalas en el panel.
+`ocx uninstall` también quita las herramientas de los clientes.
+
+Para retirar el permiso en Google, quita la aplicación en
 [las conexiones de tu cuenta de Google](https://myaccount.google.com/connections). También puedes
 eliminar el proyecto que creaste en Google Cloud.

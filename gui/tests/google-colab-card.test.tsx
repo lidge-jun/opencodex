@@ -32,6 +32,8 @@ let proxy: {
   agentAccess: boolean;
   limits: Record<string, number>;
   runtimes: Record<string, unknown>[];
+  savedAccountRuntimes: Record<string, unknown>[] | undefined;
+  providers: Record<string, unknown>;
   jobs: Record<string, unknown>[];
   problem: Record<string, unknown> | null;
   clients: { id: string; label: string; detected: boolean; state: string }[];
@@ -47,7 +49,7 @@ const active = () => proxy.accounts.find(account => account.active);
 
 function answer(method: string, path: string, query: URLSearchParams, body: Record<string, unknown>): Response {
   const forColab = (query.get("provider") ?? body.provider) === "google-colab";
-  if (path === "/api/config") return Response.json({ port: 10100, defaultProvider: "kiro", providers: {} });
+  if (path === "/api/config") return Response.json({ port: 10100, defaultProvider: "kiro", providers: proxy.providers });
   if (path === "/api/oauth/providers") return Response.json({ providers: ["kiro"] });
   if (path === "/api/provider-presets") return Response.json({ providers: [] });
   if (path === "/api/provider-quotas") return Response.json({ reports: [] });
@@ -81,7 +83,7 @@ function answer(method: string, path: string, query: URLSearchParams, body: Reco
         { variant: "CPU", accelerator: null, highMemory: false, eligible: true }, { variant: "GPU", accelerator: "T4", highMemory: true, eligible: true },
         { variant: "GPU", accelerator: "H100", highMemory: true, eligible: false }, { variant: "TPU", accelerator: "V6E1", highMemory: false, eligible: true },
       ] : null,
-      runtimes: proxy.runtimes, jobs: proxy.jobs, otherRuntimes: 0, problem: proxy.problem,
+      runtimes: proxy.runtimes, savedAccountRuntimes: proxy.savedAccountRuntimes, jobs: proxy.jobs, otherRuntimes: 0, problem: proxy.problem,
     });
   }
   if (path === "/api/colab/client") {
@@ -116,7 +118,7 @@ beforeEach(() => {
   Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
   sent = [];
   proxy = {
-    knowsColab: true, client: "imported", accounts: [], flow: { status: "idle" }, agentAccess: true, limits: {}, runtimes: [], jobs: [], problem: null, google: undefined,
+    knowsColab: true, client: "imported", accounts: [], flow: { status: "idle" }, agentAccess: true, limits: {}, runtimes: [], savedAccountRuntimes: undefined, providers: {}, jobs: [], problem: null, google: undefined,
     clients: [
       { id: "codex", label: "Codex", detected: true, state: "not_connected" },
       { id: "opencode", label: "OpenCode", detected: true, state: "foreign_entry" },
@@ -314,6 +316,32 @@ test("the plan, the runtimes and the jobs are shown, and one click stops a runti
   await shows("The runtime is stopped.");
   expect(changes()).toMatchObject([{ method: "DELETE", path: "/api/colab/runtimes/ocx-222222222222" }]);
   expect(page()).not.toContain("ocx-222222222222");
+});
+
+test("a runtime of a saved account that is not in use is shown with its account and can be stopped", async () => {
+  proxy.accounts = [{ ...FIRST }, { ...SECOND }];
+  proxy.savedAccountRuntimes = [{ ...runtime("ocx-333333333333", { runningJobs: 1 }), account: "s***@example.test" }];
+  await openSavedCard();
+  await shows("In other saved accounts");
+  expect(page()).not.toContain("OpenCodex is running nothing on Colab.");
+  expect(button("Stop — ocx-333333333333").closest("li")?.textContent).toContain("s***@example.test · ocx-333333333333 · Running jobs: 1");
+  await click("Stop — ocx-333333333333");
+  await shows("The runtime is stopped.");
+  expect(changes()).toMatchObject([{ method: "DELETE", path: "/api/colab/runtimes/ocx-333333333333" }]);
+  expect(page()).not.toContain("ocx-333333333333");
+  await shows("OpenCodex is running nothing on Colab.");
+});
+
+test("a provider that a user named google-colab keeps its own page", async () => {
+  proxy.accounts = [{ ...FIRST }];
+  proxy.providers = { "google-colab": { adapter: "openai-chat", baseUrl: "https://notebook.example.test/v1", authMode: "key", hasApiKey: true } };
+  await openPage();
+  await until("the provider's row", () => host.querySelector(".pws-rail [role=option]"));
+  expect(host.querySelectorAll(".pws-rail [role=option]")).toHaveLength(1);
+  await act(async () => { (host.querySelector(".pws-rail [role=option]") as HTMLElement).click(); });
+  await shows("https://notebook.example.test/v1");
+  expect(host.querySelector(".colab-card")).toBeNull();
+  expect(sent.some(request => request.path === "/api/colab")).toBe(false);
 });
 
 test("the switch for agents, the clients and the limits save what the user chose", async () => {

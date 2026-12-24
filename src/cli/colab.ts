@@ -7,6 +7,8 @@ import type { ColabAccountDeps } from "./colab-accounts";
 import { PLAN_LABELS, viaProxy } from "./colab-shared";
 import { CliUsageError, printData, runCliAction, RuntimeApiError, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
 
+/** Runtimes of saved accounts that are not in use. The running proxy may predate the field. */
+type FullStatus = ColabStatus & { savedAccountRuntimes?: (ColabStatus["runtimes"][number] & { account: string })[] };
 type ColabSettings = Pick<ColabState, "agentAccess" | "limits">;
 
 const USAGE = `Usage:
@@ -52,8 +54,8 @@ function runtimeLabel({ id, variant, accelerator, highMemory, runningJobs }: Col
   return `${id} (${accelerator ?? variant}${highMemory ? ", high memory" : ""}, ${runningJobs === 0 ? "idle" : `${runningJobs} running job${runningJobs === 1 ? "" : "s"}`})`;
 }
 
-function statusLines(status: ColabStatus): string[] {
-  const { signIn, plan, runtimeSpecs, runtimes, problem } = status;
+function statusLines(status: FullStatus): string[] {
+  const { signIn, plan, runtimeSpecs, runtimes, savedAccountRuntimes = [], problem } = status;
   const signedIn = { signed_in: "yes", signed_out: "no", sign_in_again: "expired, sign in again" }[signIn.state];
   const eligible = runtimeSpecs?.filter(spec => spec.eligible).map(specLabel) ?? [];
   const next = nextStep(status);
@@ -63,7 +65,9 @@ function statusLines(status: ColabStatus): string[] {
     ...(plan ? [`Colab plan:    ${PLAN_LABELS[plan]}`] : []),
     ...(runtimeSpecs ? [`Hardware:      ${eligible.join(", ") || "none available to this account"}`] : []),
     ...(status.agentAccess === false ? ["Agents:        may not use Google Colab. Change it with: ocx colab agents on"] : []),
-    ...(runtimes.length > 0 ? [`Runtimes:      ${runtimes.map(runtimeLabel).join(", ")}`, "               Stop them with: ocx colab stop [<runtime>]"] : []),
+    ...(runtimes.length > 0 ? [`Runtimes:      ${runtimes.map(runtimeLabel).join(", ")}`] : []),
+    ...savedAccountRuntimes.map(runtime => `Other account: ${runtimeLabel(runtime)} in ${runtime.account}`),
+    ...(runtimes.length + savedAccountRuntimes.length > 0 ? ["               Stop them with: ocx colab stop [<runtime>]"] : []),
     ...(problem ? [`Problem:       ${problem.message}`] : []),
     ...(problem?.enableUrl ? [`               ${problem.enableUrl}`] : []),
     ...(next ? [next] : []),
@@ -162,13 +166,12 @@ async function agents(args: string[], json: boolean, deps: RuntimeApiDeps): Prom
     : ["Agents can no longer use Google Colab.", "Stop running machines with: ocx colab stop"]);
 }
 
-/** Only runtimes that OpenCodex created. The proxy owns them, so there is no way around it. */
+/** Only runtimes that OpenCodex created, in every saved account. The proxy owns them, so there is no way around it. */
 async function stop(args: string[], json: boolean, deps: RuntimeApiDeps): Promise<void> {
   const named = args.shift();
   rejectRest(args);
-  const ids = named === undefined
-    ? (await runtimeRequest<{ runtimes?: { id: string }[] }>("/api/colab", {}, deps)).runtimes?.map(runtime => runtime.id) ?? []
-    : [named];
+  const { runtimes = [], savedAccountRuntimes = [] } = named === undefined ? await runtimeRequest<Partial<FullStatus>>("/api/colab", {}, deps) : {};
+  const ids = named === undefined ? [...runtimes, ...savedAccountRuntimes].map(runtime => runtime.id) : [named];
   const stopped: string[] = [];
   let failure: unknown;
   for (const id of ids) {
@@ -219,7 +222,7 @@ export async function handleColabCommand(argv: string[], deps: ColabAccountDeps 
     }
     if (sub !== "status") throw new CliUsageError("Unknown colab command.", USAGE);
     rejectRest(args);
-    const status = await viaProxy(deps, "/api/colab", {}, localStatus);
+    const status = await viaProxy<FullStatus>(deps, "/api/colab", {}, localStatus);
     printData(status, json, statusLines(status));
   });
 }

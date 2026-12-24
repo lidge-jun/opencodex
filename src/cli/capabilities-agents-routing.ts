@@ -125,7 +125,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     flags: [{ name: "--json", value: "boolean", summary: "Emit what changed per client." }],
     mutates: true,
     json: "envelope",
-    details: ["Removes exactly the recorded entry; without a name, from every connected client. Signing out removes nothing."],
+    details: ["Removes the entry OpenCodex wrote, with the tool approvals the client keeps in it; without a name, from every connected client. Signing out removes nothing."],
   },
   {
     command: ["colab", "stop"],
@@ -135,7 +135,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     flags: [{ name: "--json", value: "boolean", summary: "Emit the stopped runtimes." }],
     mutates: true,
     json: "envelope",
-    details: ["Needs the running proxy, which owns the runtimes. Without a name it stops all of them. Runtimes of the user's own notebooks are never touched."],
+    details: ["Needs the running proxy, which owns the runtimes. Without a name it stops all of them, in every saved account. Runtimes of the user's own notebooks are never touched."],
   },
   {
     command: ["colab", "mcp"],

@@ -37,6 +37,8 @@ export interface ColabStatus {
   plan: "free" | "pro" | "pro_plus" | "unknown" | null;
   runtimeSpecs: (ColabHardware & { eligible: boolean })[] | null;
   runtimes: ColabRuntime[];
+  /** Of saved accounts that are not in use. A proxy from before this field leaves it out. */
+  savedAccountRuntimes?: (ColabRuntime & { account: string })[];
   jobs: ColabJob[];
   otherRuntimes: number | null;
   problem: ColabProblem | null;

@@ -230,6 +230,25 @@ describe("ocx colab agents and stop", () => {
     expect(requests).toEqual([["PUT", "/api/colab/settings", { agentAccess: false }]]);
   });
 
+  test("shows and stops the runtimes of a saved account that is not in use, too", async () => {
+    const runtime = { id: "ocx-saved", variant: "GPU", accelerator: "T4", highMemory: false, runningJobs: 1, account: "work (w***k@example.com)" };
+    const deleted: string[] = [];
+    const deps = {
+      baseUrl: "http://127.0.0.1:1",
+      fetchImpl: (async (url: string, init: RequestInit = {}) => {
+        if (init.method === "DELETE") { deleted.push(new URL(url).pathname); return Response.json({ ok: true, stopped: true }); }
+        return Response.json({
+          client: { source: "imported", projectNumber: null }, signIn: { state: "signed_in", email: null }, agentAccess: true, limits: {}, plan: null,
+          runtimeSpecs: null, runtimes: [], jobs: [], otherRuntimes: 0, problem: null, savedAccountRuntimes: [runtime],
+        });
+      }) as unknown as typeof fetch,
+    };
+    const { out } = await run([], () => handleColabCommand(["status"], deps));
+    expect(out).toContain("Other account: ocx-saved (T4, 1 running job) in work (w***k@example.com)\n               Stop them with: ocx colab stop");
+    expect(await run([], () => handleColabCommand(["stop"], deps))).toMatchObject({ code: 0, out: "Stopped ocx-saved." });
+    expect(deleted).toEqual(["/api/colab/runtimes/ocx-saved"]);
+  });
+
   test("stops one runtime or all of them, and goes on after a failure", async () => {
     const requests: string[] = [];
     const deps = {
@@ -269,8 +288,13 @@ describe("connecting clients", () => {
       expect((await ocx("agents")).out.split("\n")).toEqual([
         "Agents may use Google Colab: yes",
         `Codex: connected (${codex})`,
-        `Claude Code: has an entry OpenCodex did not write (${claude})`,
+        `Claude Code: has another opencodex-colab entry (${claude})`,
       ]);
+      // Without a name the command still tells of a client whose entry was changed.
+      const text = readFileSync(codex, "utf8");
+      writeFileSync(codex, text.replace('"mcp"', '"mcp", "--root", "/work"'));
+      expect(await ocx("disconnect")).toMatchObject({ code: 5, out: expect.stringContaining("Codex was not changed") });
+      writeFileSync(codex, `${text}\n[mcp_servers.opencodex-colab.tools.colab_run]\napproval_mode = "approve"\n`);
       expect(await ocx("disconnect")).toMatchObject({ code: 0, out: expect.stringContaining("Codex: disconnected") });
       expect(readFileSync(codex, "utf8")).toBe('model = "x"\n');
       expect(readFileSync(join(openCodexHome, "colab-client-entries.json"), "utf8")).toBe("{}\n");
