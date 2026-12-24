@@ -981,7 +981,7 @@ ocx claude desktop import <path> [--apply]         Validate and import JSON
 ```
 
 The families are `opus`, `fable`, `sonnet`, and `haiku`; new routes start in `opus`. `none` is valid
-only when that family is empty. Legacy apply flags `--static`, `--hybrid`, and `--discovery-only`
+only when that family is empty. Imported files may start with a UTF-8 BOM. Legacy apply flags `--static`, `--hybrid`, and `--discovery-only`
 remain supported. Use `ocx claude config <status|set> ...` for Claude Code settings.
 
 #### Read or save the selected runtime's Desktop profile

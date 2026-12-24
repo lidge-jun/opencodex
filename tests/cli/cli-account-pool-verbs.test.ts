@@ -700,6 +700,10 @@ describe("ocx account routes anthropic", () => {
       writeFileSync(file, "not-json");
       expect(await cmdRoutes(["anthropic", "--file", file], d)).toBe(1);
       expect(calls).toHaveLength(3);
+      // PowerShell 5.1 and Notepad save "UTF-8" with a byte-order mark.
+      writeFileSync(file, `\uFEFF${JSON.stringify(routes)}`);
+      expect(await cmdRoutes(["anthropic", "--file", file], d)).toBe(0);
+      expect(calls[3]?.body).toEqual({ provider: "anthropic", routes });
     } finally { out.restore(); rmSync(dir, { recursive: true, force: true }); }
   });
 });
