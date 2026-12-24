@@ -1012,6 +1012,8 @@ Abliteration, or bf16.ai custom provider.
 
 **Venice balances.** Any provider alias using the canonical `https://api.venice.ai/api/v1` endpoint can show separate DIEM and USD balance windows. The DIEM window also shows epoch usage when available. The probe reads `/billing/balance` first and falls back to `/api_keys/rate_limits` if billing fails or does not return a usable balance.
 
+**Synthetic quotas.** Any provider alias using the canonical `https://api.synthetic.new/v2` or `https://api.synthetic.new/openai/v1` endpoint reads `GET https://api.synthetic.new/v2/quotas` with its active key as a Bearer token and does not follow redirects. Rolling 5-hour and weekly token windows contribute to quota-aware model selection. The optional search-hourly window is shown as a custom window for display only and does not affect model selection.
+
 **Anthropic monthly usage.** Usage-based seats such as Enterprise can show a monthly
 extra-usage bar when Anthropic reports enabled extra usage and no plan windows. The reading
 comes without a reset date. The bar clears when Anthropic reports plan windows or confirms that
