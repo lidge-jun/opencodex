@@ -83,7 +83,6 @@ junto a un cliente en el panel o indícalo en un terminal:
 
 ```bash
 ocx colab connect codex
-ocx colab disconnect codex
 ```
 
 Sin nombre, `ocx colab connect` conecta todos los clientes encontrados en este ordenador.
@@ -92,11 +91,22 @@ Se admiten Codex, Claude Code, OpenCode, Cline CLI, WorkBuddy, Qoder y Command C
 reinicia el cliente o abre una sesión nueva y permite `opencodex-colab` si el cliente lo pregunta.
 OpenCodex añade una entrada a la configuración del cliente y solo cambia o elimina esa entrada.
 
+Para quitar solo la conexión de Codex, ejecuta este comando por separado.
+
+```bash
+ocx colab disconnect codex
+```
+
 ## Qué pueden hacer los agentes
 
 Un agente ve tu plan y el hardware que incluye, inicia un entorno de ejecución, ejecuta en él código
 Python, sigue trabajos largos, copia archivos entre la carpeta del proyecto y el entorno, y detiene
 el entorno. Él mismo elige el hardware y la duración.
+
+Si se pierde la conexión tras el envío, OpenCodex consulta el trabajo sin reenviar el código.
+Si muestra `run_unclear`, comprueba el trabajo y sus resultados antes de decidir si repetirlo.
+Si falla la sustitución de un archivo, ambas copias pueden quedar en el entorno. Comprueba los
+nombres que figuran en el error antes de mover o borrar cualquiera de ellas.
 
 Los agentes solo pueden detener entornos que inició OpenCodex. De tus propios cuadernos solo ven
 cuántos hay.
@@ -122,6 +132,8 @@ existir a la vez y cuánto puede durar cada uno.
 - El código que ejecutan los agentes y los archivos que copian van a un entorno de Colab en tu
   cuenta de Google. Los agentes solo pueden copiar archivos desde y hacia la carpeta del proyecto, o
   las carpetas que indiques con `ocx colab connect <client> --root <folder>`.
+  Al volver a conectar se conservan esas carpetas. Para descargar sin sobrescribir, el sistema de
+  archivos debe admitir enlaces físicos. Evita mover o sustituir carpetas durante la transferencia.
 - La sesión y el archivo de cliente se quedan en este ordenador, en la carpeta de OpenCodex. Solo tu
   usuario puede leerlos, pero no están cifrados. Los agentes nunca los reciben, ni tampoco tu
   dirección ni el número del proyecto.

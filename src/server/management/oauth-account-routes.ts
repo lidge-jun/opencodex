@@ -49,7 +49,7 @@ import {
   supportsDeviceLoginMode,
   waitForLoginSettled,
 } from "../../oauth";
-import { OAuthMutationBusyError } from "../../oauth/store";
+import { AccountSwitchRefusedError, OAuthMutationBusyError } from "../../oauth/store";
 import { isOAuthCredentialSiblingOf, oauthCredentialSiblingsOf, oauthCredentialSlot } from "../../oauth/credential-siblings";
 import {
   ANTIGRAVITY_RISK_PROVIDER,
@@ -1130,7 +1130,11 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
   }
   if (url.pathname === "/api/oauth/accounts" && req.method === "DELETE") {
     const provider = oauthCredentialSlot((url.searchParams.get("provider") ?? "").trim().toLowerCase());
-    const id = url.searchParams.get("id") ?? "";
+    const preventSwitch = url.searchParams.has("idWithoutSwitch");
+    if (preventSwitch && (url.searchParams.has("id") || !isLoginOnlyProviderId(provider))) {
+      return jsonResponse({ error: "invalid guarded account removal" }, 400);
+    }
+    const id = url.searchParams.get(preventSwitch ? "idWithoutSwitch" : "id") ?? "";
     if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
     if (!id) return jsonResponse({ error: "missing id" }, 400);
     const retryReset = url.searchParams.get("retryAffinityReset");
@@ -1141,7 +1145,18 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       return jsonResponse({ error: "session-affinity reset is only supported for Anthropic OAuth instances" }, 400);
     }
     const { getAccountSet } = await import("../../oauth/store");
-    const { removed, warning } = await removeOAuthAccount(provider, id);
+    const refusal = () => jsonResponse({ error: "Changing the Google Colab account requires the user (agent_consent_required).", code: "agent_consent_required" }, 409);
+    // Avoid starting runtime cleanup when the selection has already changed.
+    const current = preventSwitch ? getAccountSet(provider) : null;
+    if (current?.activeAccountId === id && current.accounts.length > 1) return refusal();
+    let result: Awaited<ReturnType<typeof removeOAuthAccount>>;
+    try {
+      result = await removeOAuthAccount(provider, id, preventSwitch);
+    } catch (error) {
+      if (error instanceof AccountSwitchRefusedError) return refusal();
+      throw error;
+    }
+    const { removed, warning } = result;
     if (!removed) return jsonResponse({ error: "account not found" }, 404);
     reconcileLiveStateStores();
     let affinityReset: Promise<boolean> | undefined;

@@ -1,5 +1,5 @@
 /** Connecting coding clients to Google Colab, only ever in temporary client homes. */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,6 +9,7 @@ import {
   type ColabClientId, type ColabConnectOptions,
 } from "../../src/colab/client-connect";
 import { withConfigWriteLock } from "../../src/codex/config-write-lock";
+import * as mcpConfig from "../../src/integrations/mcp-client-config";
 import { setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -164,6 +165,10 @@ describe("a JSON file", () => {
     ["one line with spaces", '{ "mcpServers": { "other": { "command": "x" } } }'],
     ["an empty line before the last server", '{\n    "mcpServers": {\n        "one": {},\n\n        "two": {"args": []}\n    }\n}\n'],
     ["an empty object of servers", '{\r\n  "mcpServers": {},\r\n  "last": "\\u00e9"\r\n}\r\n'],
+    ["spaces inside the servers", '{ "mcpServers": {  \t } }'],
+    ["blank lines inside the servers", '{\r\n  "mcpServers": {\r\n\t\r\n  }\r\n}'],
+    ["whitespace inside the root", ' \t{\n\n  }\n'],
+    ["a blank file", ' \r\n\t'],
   ])("has everything else back byte for byte: %s", (_name, original) => {
     write("claude", original);
     connectColabClient("claude", options);
@@ -233,9 +238,13 @@ describe("a JSON file", () => {
   test("shared by two clients keeps the entry until both are disconnected", () => {
     const shared = { ...options, env: { WORKBUDDY_CONFIG_DIR: join(home, "shared") } };
     mkdirSync(join(home, "shared"));
-    connectColabClient("workbuddy", shared);
+    const roots = [join(home, "restricted")];
+    connectColabClient("workbuddy", { ...shared, roots });
     expect(stateOf("workbuddy-ai", shared)).toBe("not_connected");
-    connectColabClient("workbuddy-ai", shared);
+    const file = join(home, "shared", "mcp.json");
+    const before = readFileSync(file, "utf8");
+    expect(connectColabClient("workbuddy-ai", shared).client.roots).toEqual(roots);
+    expect(readFileSync(file, "utf8")).toBe(before);
     disconnectColabClient("workbuddy", shared);
     expect(stateOf("workbuddy-ai", shared)).toBe("connected");
     disconnectColabClient("workbuddy-ai", shared);
@@ -326,11 +335,43 @@ test("connecting again renews the entry of an older installation and keeps the n
 
 test("a client whose folder moved leaves no entry behind", () => {
   write("claude", "{}\n");
-  connectColabClient("claude", options);
+  const roots = [join(home, "restricted")];
+  connectColabClient("claude", { ...options, roots });
   const moved = { ...options, env: { CLAUDE_CONFIG_DIR: join(home, "claude-two") } };
   mkdirSync(join(home, "claude-two"));
-  connectColabClient("claude", moved);
+  expect(connectColabClient("claude", moved).client.roots).toEqual(roots);
   expect(read("claude")).toBe("{}\n");
-  expect(existsSync(join(home, "claude-two", ".claude.json"))).toBe(true);
+  const config = JSON.parse(readFileSync(join(home, "claude-two", ".claude.json"), "utf8"));
+  expect(config.mcpServers[COLAB_MCP_SERVER_NAME].args.slice(-2)).toEqual(["--root", ...roots]);
   expect(Object.keys(records())).toEqual(["claude"]);
+});
+
+test("moving into a shared file with different restrictions leaves both entries alone", () => {
+  for (const id of ["qoder", "qoder-cn"] as const) {
+    write(id, "{}");
+    connectColabClient(id, { ...options, roots: [join(home, id)] });
+  }
+  const before = [read("qoder"), read("qoder-cn"), records()];
+  const moved = { ...options, env: { QODERCN_CONFIG_DIR: dirname(fileOf("qoder")) } };
+  expect(refusal(() => connectColabClient("qoder-cn", moved)).httpStatus).toBe(409);
+  expect([read("qoder"), read("qoder-cn"), records()]).toEqual(before);
+});
+
+test("a routing failure after publication leaves ownership consistent on add, renewal and removal", () => {
+  write("qoder", "{  }");
+  const sync = spyOn(mcpConfig, "syncOwnershipFingerprintIfClean").mockImplementation(() => { throw new Error("routing failed"); });
+  try {
+    for (const execPath of ["/first/bun", "/second/bun"]) {
+      const at = { ...options, execPath };
+      expect(refusal(() => connectColabClient("qoder", at)).message).toContain("routing failed");
+      expect(entryOf("qoder").command).toBe(execPath);
+      expect(stateOf("qoder", at)).toBe("connected");
+      expect(connectColabClient("qoder", at).changed).toBe(false);
+    }
+    expect(refusal(() => disconnectColabClient("qoder", options)).message).toContain("routing failed");
+    expect(records()).toEqual({});
+    expect(read("qoder")).toBe("{  }");
+  } finally {
+    sync.mockRestore();
+  }
 });

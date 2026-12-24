@@ -39,15 +39,23 @@ export default function GoogleColabCard({ apiBase, targetKey, onClose, notify }:
   const { data: status, loading, refreshing, lastAttemptOk } = useKeyedClientResource(statusKey, [capture], loadStatus, { pollMs: 30_000, staleAfterMs: 0 });
   // A second subscriber of the same key: it polls faster while something is starting, running or stopping.
   useKeyedClientResource(statusKey, [capture], loadStatus, { enabled: isActive(status), pollMs: 8_000 });
-  const accountsResource = useKeyedClientResource(accountsKey, [capture],
-    signal => readColab<{ accounts: ColabAccount[] }>(capture, ACCOUNTS_PATH, signal), { pollMs: 30_000, staleAfterMs: 0 });
+  // A manual read also returns the new account for the removal notice. A later
+  // read (including a poll) or leaving the card supersedes that snapshot.
+  const accountsGeneration = useRef(0);
+  useEffect(() => () => { accountsGeneration.current++; }, [capture]);
+  const accountsResource = useKeyedClientResource(accountsKey, [capture], signal => {
+    accountsGeneration.current++;
+    return readColab<{ accounts: ColabAccount[] }>(capture, ACCOUNTS_PATH, signal);
+  }, { pollMs: 30_000, staleAfterMs: 0 });
   const accounts = accountsResource.data?.accounts;
 
   /** Read again after a change. Answers the accounts, which name the one in use now. */
   const reload = async (): Promise<ColabAccount[] | undefined> => {
     invalidateClientResource(`google-colab-sign-in:${target}`);
     invalidateClientResource(statusKey);
+    const generation = ++accountsGeneration.current;
     const answer = await colabRequest<{ accounts: ColabAccount[] }>(capture, ACCOUNTS_PATH);
+    if (generation !== accountsGeneration.current) return undefined;
     if (!answer.ok) { invalidateClientResource(accountsKey); return undefined; }
     setClientResourceData(accountsKey, answer.data);
     return answer.data.accounts;

@@ -1,5 +1,6 @@
 /** Local files of the Colab tools: allowed folders, links, atomic downloads, and transfers that outlast one call. */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import fs from "node:fs/promises";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
@@ -127,6 +128,32 @@ describe("writing", () => {
     expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
   });
 
+  test("a volume without hard links never falls back to a replacing rename", async () => {
+    const target = await createLocalFile("fresh.txt", "x", false, allowed);
+    await target.write(new TextEncoder().encode("ours"));
+    const noLinks = spyOn(fs, "link").mockRejectedValueOnce(Object.assign(new Error("unsupported"), { code: "ENOTSUP" }));
+    try {
+      expect(await codeOf(target.commit())).toBe("file_not_saved");
+      expect(noLinks).toHaveBeenCalledTimes(1);
+    } finally {
+      noLinks.mockRestore();
+      await target.discard();
+    }
+    expect(existsSync(target.path)).toBe(false);
+    expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
+  });
+
+  test("cancellation during the final flush cannot replace the previous file", async () => {
+    const target = await createLocalFile("code.py", "x", true, allowed);
+    await target.write(new TextEncoder().encode("incomplete"));
+    const controller = new AbortController();
+    const pending = target.commit(controller.signal);
+    controller.abort();
+    expect(await codeOf(pending)).toBe("file_not_saved");
+    expect(readFileSync(target.path, "utf8")).toBe("print(1)");
+    expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
+  });
+
   test("removes what a download that was ended hard left behind, and nothing else", async () => {
     const part = (digit: string) => `.ocx-colab-${digit.repeat(8)}-1111-4111-8111-111111111111.part`;
     const long = new Date(Date.now() - 60 * 60_000);
@@ -230,6 +257,38 @@ describe("a transfer that takes longer than one call", () => {
     expect(readdirSync(project).filter(name => name.endsWith(".part"))).toHaveLength(1);
     await transfers.close();
     expect(readdirSync(project).sort()).toEqual([".ocx", "code.py"]);
+  });
+
+  test("shutdown rejects transfers that were still opening their files and closes both handles", async () => {
+    const transfers = new Transfers();
+    let sent = 0;
+    const send: SendToColab = async () => { sent++; return new Response("unexpected"); };
+    const shared = { runtime: "ocx-one", client: "a", path: "code.py" };
+    const opened = [
+      codeOf(startUpload(transfers, send, shared, allowed)),
+      codeOf(startDownload(transfers, send, { ...shared, overwrite: true, remotePath: "a" }, allowed)),
+    ];
+    await transfers.close();
+    expect(await Promise.all(opened)).toEqual(["call_ended", "call_ended"]);
+    expect(sent).toBe(0);
+    expect(transfers.running()).toEqual([]);
+    expect(readdirSync(project).sort()).toEqual([".ocx", "code.py"]);
+    expect(readFileSync(join(project, "code.py"), "utf8")).toBe("print(1)");
+  });
+
+  test.each(["", "123456", "1234567"])("a missing size header keeps the first total (tail %j)", async tail => {
+    const transfers = new Transfers();
+    let calls = 0;
+    const send: SendToColab = async () => ++calls === 1
+      ? new Response("abcd", { headers: { "x-colab-file-size": "10" } }) : new Response(tail);
+    const request = { remotePath: "a", path: "code.py", overwrite: true, runtime: "ocx-one", client: "a" };
+    const id = await startDownload(transfers, send, request, allowed);
+    const done = transfers.wait(id, 5_000);
+    if (tail.length === 6) expect(await done).toMatchObject({ status: "done", bytes: 10 });
+    else expect(await codeOf(done)).toBe("transfer_failed");
+    expect(calls).toBe(2);
+    expect(readFileSync(join(project, "code.py"), "utf8")).toBe(tail.length === 6 ? "abcd123456" : "print(1)");
+    expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
   });
 
   test("a file that changes on either side fails instead of arriving damaged", async () => {

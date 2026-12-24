@@ -76,7 +76,6 @@ dashboard, or name it in a terminal:
 
 ```bash
 ocx colab connect codex
-ocx colab disconnect codex
 ```
 
 Without a name, `ocx colab connect` connects every client found on this computer.
@@ -85,11 +84,22 @@ Codex, Claude Code, OpenCode, Cline CLI, WorkBuddy, Qoder and Command Code are s
 the client or open a new session afterwards, and allow `opencodex-colab` if the client asks.
 OpenCodex adds one entry to the client's settings and changes or removes only that entry.
 
+To remove just the Codex connection, run this separately.
+
+```bash
+ocx colab disconnect codex
+```
+
 ## What agents can do
 
 An agent sees your plan and the hardware it includes, starts a runtime, runs Python code on it,
 follows long jobs, copies files between the project folder and the runtime, and stops the runtime.
 It chooses the hardware and the running time itself.
+
+If a connection breaks after submission, OpenCodex checks the job without sending the code again.
+If it reports `run_unclear`, check the job and its outputs before deciding whether to repeat it.
+A failed file replacement can leave both copies in the runtime. Check the names in the error
+before moving or removing either copy.
 
 Agents can stop only runtimes that OpenCodex started. Your own notebooks appear to them as a number
 and nothing else.
@@ -114,6 +124,8 @@ runtimes may exist at the same time and how long one may live.
 - The code agents run and the files they copy go to a Colab runtime in your Google account. Agents
   can copy files only from and to the project folder, or the folders you name with
   `ocx colab connect <client> --root <folder>`.
+  Reconnecting keeps the selected folders. A new download without overwrite needs a file system
+  that supports hard links. Avoid moving or replacing folders during transfers.
 - The sign-in and the client file stay on this computer, in the OpenCodex home. They are readable
   only by your user account but not encrypted. Agents never get them, nor your address or project
   number.

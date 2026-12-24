@@ -228,6 +228,22 @@ describe("running code", () => {
     expect(proxy.requests.map(({ json, query }) => json?.client ?? query.client)).toEqual(proxy.requests.map(() => client));
   });
 
+  test("a lost job body is uncertain, and following the job restores the runtime change warning", async () => {
+    const on = (id: string) => Response.json(jobView({ runtime: runtimeView({ id }) }));
+    proxy.answer = () => on("ocx-first");
+    await call("colab_run", { code: "prepare()" });
+    proxy.answer = () => new Response('{"jobId":"job-1","stdout":"' + TOKEN_MARKER);
+    const lost = await call("colab_run", { code: "one_time_work()" });
+    expect(lost).toMatchObject({ isError: true, fields: { code: "no_answer", message: expect.stringContaining("look in colab_status") } });
+    expect(proxy.requests.filter(r => r.json?.code === "one_time_work()")).toHaveLength(1);
+    proxy.answer = () => on("ocx-second");
+    expect((await call("colab_job", { job_id: "job-1" })).fields.runtime).toMatchObject({ runtime: "ocx-second" });
+    proxy.answer = () => on("ocx-first");
+    expect((await call("colab_run", { code: "next()" })).fields.runtime_changed).toContain("not here");
+    proxy.answer = () => Response.json({});
+    expect((await call("colab_start_runtime")).fields.code).toBe("no_answer");
+  });
+
   test("a connection that breaks after the code was sent does not invite to send it again", async () => {
     const codeOf = async (baseUrl: string, method: "POST" | "GET") => {
       const send = await openColabProxy({ baseUrl });

@@ -6,7 +6,7 @@ import { withConfigMutationLockSync } from "../../src/config/mutation-lock";
 import { setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import {
   COLAB_CLIENT_FILE_MAX_BYTES, ColabSettingsError, importColabClient, parseColabClientFile, readColabClient, readColabState,
-  removeColabClient, summarizeColabClient,
+  readColabRenewalClient, removeColabClient, summarizeColabClient, updateColabSettings,
 } from "../../src/colab/state";
 import { clientFile, ColabFixture, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, MARKER } from "../helpers/google-colab-fixture";
 
@@ -73,6 +73,20 @@ describe("Google client file", () => {
 });
 
 describe("stored settings", () => {
+  test("recreating settings after moving the file preserves the saved account's client", async () => {
+    importColabClient(clientFile());
+    await google.signIn();
+    rmSync(statePath());
+    updateColabSettings({ agentAccess: false });
+    expect(JSON.parse(readFileSync(statePath(), "utf8"))).toMatchObject({
+      agentAccess: false, client: { client_id: FAKE_CLIENT_ID, client_secret: FAKE_CLIENT_SECRET },
+    });
+    // A separate CLI without a cached client may also have recreated the file.
+    writeFileSync(statePath(), JSON.stringify({ version: 1, agentAccess: false }));
+    expect(readColabState().agentAccess).toBe(false);
+    expect(readColabRenewalClient()).toEqual({ clientId: FAKE_CLIENT_ID, clientSecret: FAKE_CLIENT_SECRET });
+  });
+
   test("a client change keeps a switched-off agent access and the limits", () => {
     const stored = { version: 1, agentAccess: false, limits: { maxRuntimes: 2 } };
     writeFileSync(statePath(), JSON.stringify(stored));

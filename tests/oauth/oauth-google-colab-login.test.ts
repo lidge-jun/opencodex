@@ -1,6 +1,6 @@
 /** Google Colab sign-in through the shared OAuth code, against a pretend Google. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { importColabClient } from "../../src/colab/state";
 import { loadConfig, saveConfig } from "../../src/config";
@@ -14,7 +14,7 @@ import { GoogleAuthError } from "../../src/oauth/google-client";
 import { handleLogin } from "../../src/oauth/login-cli";
 import { oauthLoginFailureDiagnostic } from "../../src/oauth/login-cli-errors";
 import { classifyLoginCodeError } from "../../src/oauth/login-flow-state";
-import { getAccountSet, getCredential, resetOAuthReauthReconcileStateForTests, saveCredential } from "../../src/oauth/store";
+import { getAccountSet, getCredential, resetOAuthReauthReconcileStateForTests, saveAccountCredential, saveCredential } from "../../src/oauth/store";
 import { isLoginOnlyProviderId } from "../../src/providers/login-only";
 import type { OcxConfig } from "../../src/types";
 import { clientFile, COLAB_SCOPE, ColabFixture, FAKE_AUTH_CODE, FAKE_BUILT_IN_CLIENT, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, MARKER, tokenAnswer } from "../helpers/google-colab-fixture";
@@ -194,6 +194,34 @@ describe("google-colab login", () => {
     expect(getCredential(ID)).toBeNull();
   });
 
+  test("a client replaced after the browser check cannot commit a new account", async () => {
+    google.shipClient();
+    const attempt = runLogin(ID, { onAuth: ({ url }) => google.answerBrowser(new URL(url)) }, {}, {
+      saveCredential: async (provider, credential, options) => {
+        importColabClient(clientFile());
+        return saveCredential(provider, credential, options);
+      },
+    });
+    expect(await failure(attempt)).toMatchObject({ kind: "client-changed" });
+    expect(getAccountSet(ID)).toBeNull();
+  });
+
+  test("reauth also checks the issuing client at the account write", async () => {
+    google.shipClient();
+    await google.signIn();
+    const before = getAccountSet(ID)!;
+    const attempt = runLogin(ID, { onAuth: ({ url }) => google.answerBrowser(new URL(url)) }, {
+      reauthAccountId: before.activeAccountId,
+    }, {
+      saveAccountCredential: async (provider, id, credential, options) => {
+        google.shipClient({ ...FAKE_BUILT_IN_CLIENT, clientSecret: "ANOTHER-FAKE-SECRET-MARKER" });
+        return saveAccountCredential(provider, id, credential, options);
+      },
+    });
+    expect(await failure(attempt)).toMatchObject({ kind: "client-changed" });
+    expect(getAccountSet(ID)).toEqual(before);
+  });
+
   test("a sign-in nobody finishes has 15 minutes, and its error names the way to start again", async () => {
     importColabClient(clientFile());
     const real = AbortSignal.timeout.bind(AbortSignal);
@@ -361,6 +389,16 @@ describe("google-colab token renewal", () => {
       await failure(getLoginOnlyAccessSnapshot(ID));
       expect(getAccountSet(ID)!.accounts[0]!.needsReauth).toBeFalsy();
     }
+  });
+
+  test("a missing settings file does not redirect an imported grant to a built-in client", async () => {
+    await expireToken();
+    google.shipClient();
+    rmSync(join(google.home, "colab.json"));
+    await getLoginOnlyAccessSnapshot(ID);
+    expect(google.calls.at(-1)!.form).toMatchObject({
+      grant_type: "refresh_token", client_id: FAKE_CLIENT_ID, client_secret: FAKE_CLIENT_SECRET,
+    });
   });
 
   test("a damaged settings file ends no sign-in, but lets none begin", async () => {

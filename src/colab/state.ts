@@ -75,6 +75,11 @@ export interface ColabState {
 /** The client in the last good file that this process read. */
 let lastRead: { path: string; client: GoogleOAuthClient | null } | undefined;
 
+// A settings-only write (even in another process) must not displace a saved grant's issuer.
+function cachedSignedInClient(path: string): GoogleOAuthClient | null {
+  return lastRead?.path === path && lastRead.client && getAccountSet(GOOGLE_COLAB_PROVIDER_ID) ? lastRead.client : null;
+}
+
 export function getColabStatePath(): string {
   return join(getConfigDir(), "colab.json");
 }
@@ -115,7 +120,7 @@ export function readColabState(): ColabState {
   try {
     text = readFileSync(path, "utf8");
   } catch (error) {
-    if (isMissingPathError(error)) return { client: null, agentAccess: true, limits: {} };
+    if (isMissingPathError(error)) return { client: cachedSignedInClient(path), agentAccess: true, limits: {} };
     throw new ColabSettingsError("settings_unreadable");
   }
   const stored = parseJson(text, "settings_damaged");
@@ -123,7 +128,7 @@ export function readColabState(): ColabState {
     throw new ColabSettingsError("settings_damaged");
   }
   const limits = validLimits(stored.limits);
-  const client = stored.client === undefined ? null : isRecord(stored.client) ? validClient(stored.client) : "client_id_invalid";
+  const client = stored.client === undefined ? cachedSignedInClient(path) : isRecord(stored.client) ? validClient(stored.client) : "client_id_invalid";
   if (limits === null || typeof client === "string") throw new ColabSettingsError("settings_damaged");
   lastRead = { path, client };
   return { client, agentAccess: stored.agentAccess, limits };
@@ -149,6 +154,7 @@ function writeColabState(state: ColabState): void {
   try {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
     atomicWriteFile(getColabStatePath(), text);
+    lastRead = { path: getColabStatePath(), client: state.client };
   } catch {
     // The system's own text names full paths, which include the user's name.
     throw new ColabSettingsError("settings_not_saved");
@@ -188,14 +194,13 @@ export function readColabClient(): GoogleOAuthClient | null {
 
 /**
  * The client that renews a saved sign-in. Only the one that issued it can, and it does not change while an account
- * is saved. So the last one read still counts while the file is damaged, and after it was moved away unless there
- * is a built-in one. Without it no runtime could be stopped once the access token has run out.
+ * is saved. Keep the last good client while the file is damaged or missing. A built-in client cannot
+ * renew an imported client's token.
  */
 export function readColabRenewalClient(): GoogleOAuthClient | null {
   const last = lastRead?.path === getColabStatePath() ? lastRead : undefined;
   try {
-    const { client } = readColabState();
-    return client ?? (resolveGoogleClient(GOOGLE_COLAB_PROVIDER_ID, null).client ? null : last?.client ?? null);
+    return readColabState().client;
   } catch (error) {
     if (!last || !(error instanceof ColabSettingsError)) throw error;
     return last.client;

@@ -34,17 +34,30 @@ const filesPath = (runtime: string, query: Record<string, string | number>): str
 
 export class Transfers {
   readonly #all = new Map<string, Transfer>();
+  #closed = false;
 
   static owns(jobId: string): boolean {
     return jobId.startsWith("transfer-");
   }
 
   /** Runs at once. What can be refused without a transfer has to be checked before. */
-  start(kind: Transfer["kind"], runtime: string, run: (progress: TransferProgress, signal: AbortSignal) => Promise<ToolFields>): string {
+  async start(
+    kind: Transfer["kind"], runtime: string,
+    run: (progress: TransferProgress, signal: AbortSignal) => Promise<ToolFields>,
+    release: () => Promise<void>,
+  ): Promise<string> {
+    // A local file can finish opening after close() took its snapshot.
+    if (this.#closed) {
+      await release();
+      throw new ColabToolError("call_ended", "The Colab tools are closing. No transfer was started.");
+    }
     const id = `transfer-${randomUUID()}`;
     const stop = new AbortController();
     const transfer: Transfer = { id, kind, runtime, startedAt: performance.now(), stop, finished: false, doneBytes: 0, totalBytes: null, outcome: Promise.resolve({}) };
-    transfer.outcome = run(transfer, stop.signal).finally(() => { transfer.finished = true; });
+    transfer.outcome = Promise.resolve().then(() => {
+      stop.signal.throwIfAborted();
+      return run(transfer, stop.signal);
+    }).finally(release).finally(() => { transfer.finished = true; });
     // Whoever waits gets the failure. Without a waiter it must not end the process.
     transfer.outcome.catch(() => undefined);
     const old = [...this.#all.values()].filter(other => other.finished);
@@ -66,7 +79,8 @@ export class Transfers {
     const pause = Promise.withResolvers<null>();
     const timer = setTimeout(() => pause.resolve(null), waitMs);
     const leave = (): void => pause.resolve(null);
-    signal?.addEventListener("abort", leave, { once: true });
+    if (signal?.aborted) leave();
+    else signal?.addEventListener("abort", leave, { once: true });
     try {
       const outcome = await Promise.race([transfer.outcome, pause.promise]);
       if (outcome) return { status: "done", job_id: id, ...outcome };
@@ -98,6 +112,7 @@ export class Transfers {
 
   /** The process ends: stop everything and wait until unfinished local files are gone. */
   async close(): Promise<void> {
+    this.#closed = true;
     const all = [...this.#all.values()];
     for (const transfer of all) transfer.stop.abort();
     await Promise.allSettled(all.map(transfer => transfer.outcome));
@@ -124,6 +139,7 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
         signal.throwIfAborted();
         const bytes = buffer.subarray(0, Math.min(FILE_PART_BYTES, file.size - progress.doneBytes));
         await file.read(bytes, progress.doneBytes);
+        signal.throwIfAborted();
         progress.unfinished = {
           remote_path: remote,
           note: part < parts ? "The upload did not finish. remote_path does not hold the new file, and one that stood there before is unchanged. Upload it again before you use it."
@@ -140,38 +156,34 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
         error.message += ` ${progress.unfinished.note}`;
       }
       throw error;
-    } finally {
-      await file.close();
     }
-  });
+  }, () => file.close());
 }
 
 /** Fetch a file part by part into a temporary file, which takes its name only when it is complete. */
 export async function startDownload(transfers: Transfers, send: SendToColab, { remotePath, path, runtime, overwrite, client }: DownloadRequest, allowed: AllowedFolders): Promise<string> {
   const target = await createLocalFile(path, posix.basename(remotePath), overwrite, allowed);
   return transfers.start("download", runtime, async (progress, signal) => {
-    try {
-      for (;;) {
-        const offset = progress.doneBytes;
-        const response = await send(filesPath(runtime, { path: remotePath, offset, length: FILE_PART_BYTES, client }), { method: "GET", signal, timeoutMs: FILE_PART_TIMEOUT_MS });
-        const header = response.headers.get("x-colab-file-size");
-        const size = header !== null && /^\d{1,15}$/.test(header) ? Number(header) : null;
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        signal.throwIfAborted();
-        const end = offset + bytes.byteLength;
-        const changed = progress.totalBytes !== null && size !== null && size !== progress.totalBytes;
-        if (changed || bytes.byteLength > FILE_PART_BYTES || (size !== null && (end > size || (bytes.byteLength === 0 && end < size)))) {
-          throw new ColabToolError("transfer_failed", "The file changed on the runtime while it was fetched. Try again when nothing writes to it.");
-        }
-        progress.totalBytes = size;
-        await target.write(bytes);
-        progress.doneBytes = end;
-        if (bytes.byteLength === 0 || end === size) break;
+    for (;;) {
+      signal.throwIfAborted();
+      const offset = progress.doneBytes;
+      const response = await send(filesPath(runtime, { path: remotePath, offset, length: FILE_PART_BYTES, client }), { method: "GET", signal, timeoutMs: FILE_PART_TIMEOUT_MS });
+      const header = response.headers.get("x-colab-file-size");
+      const size = header !== null && /^\d{1,15}$/.test(header) ? Number(header) : progress.totalBytes;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      signal.throwIfAborted();
+      const end = offset + bytes.byteLength;
+      const changed = progress.totalBytes !== null && size !== null && size !== progress.totalBytes;
+      if (changed || bytes.byteLength > FILE_PART_BYTES || (size !== null && (end > size || (bytes.byteLength === 0 && end < size)))) {
+        throw new ColabToolError("transfer_failed", "The file changed on the runtime while it was fetched. Try again when nothing writes to it.");
       }
-      await target.commit();
-      return { path: target.path, bytes: progress.doneBytes };
-    } finally {
-      await target.discard();
+      progress.totalBytes = size;
+      await target.write(bytes);
+      progress.doneBytes = end;
+      if (bytes.byteLength === 0 || end === size) break;
     }
-  });
+    signal.throwIfAborted();
+    await target.commit(signal);
+    return { path: target.path, bytes: progress.doneBytes };
+  }, () => target.discard());
 }

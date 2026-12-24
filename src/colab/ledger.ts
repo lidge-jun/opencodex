@@ -46,7 +46,8 @@ function isRow(value: unknown): value is LedgerRow {
     && Number.isSafeInteger(value.owner.pid)
     && (variant === "CPU" || variant === "GPU" || variant === "TPU")
     && (accelerator === null || typeof accelerator === "string") && typeof highMemory === "boolean"
-    && Number.isSafeInteger(value.idleMinutes) && Number.isSafeInteger(value.createdAt) && typeof value.confirmed === "boolean";
+    && Number.isSafeInteger(value.idleMinutes) && typeof value.createdAt === "number" && Number.isSafeInteger(value.createdAt)
+    && Number.isFinite(new Date(value.createdAt).getTime()) && typeof value.confirmed === "boolean";
 }
 
 /** A damaged file is an error and never an empty list, which would forget runtimes that still run. */

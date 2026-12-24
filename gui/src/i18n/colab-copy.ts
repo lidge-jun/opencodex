@@ -174,7 +174,7 @@ const rows = {
   "jobs.reattaching": ["Reconnecting to the code", "실행 중인 코드에 다시 연결 중", "Verbindung zum Code wird erneuert", "Reconnexion au code", "正在重新连接代码", "正在重新連線到程式碼", "Повторное подключение к коду", "コードに再接続中", "Koda yeniden bağlanılıyor", "Đang kết nối lại với mã", "Reconectando ao código", "Reconectando con el código"],
   "jobs.waiting": ["Waiting for its turn", "순서를 기다리는 중", "Wartet, bis es an der Reihe ist", "En attente de son tour", "正在排队", "正在排隊", "Ожидает своей очереди", "順番待ち", "Sırasını bekliyor", "Đang chờ tới lượt", "Aguardando a vez", "Esperando su turno"],
 
-  "agents.title": ["Agents", "에이전트", "Agenten", "Agents", "智能体", "代理", "Агенты", "エージェント", "Ajanlar", "Tác nhân", "Agentes", "Agentes"],
+  "agents.title": ["Agents", "에이전트", "Agenten", "Accès des agents", "智能体", "代理", "Агенты", "エージェント", "Ajanlar", "Tác nhân", "Agentes", "Agentes"],
   "agents.access": ["Let agents use Colab", "에이전트에게 Colab 사용 허용", "Agenten dürfen Colab nutzen", "Autoriser les agents à utiliser Colab", "允许智能体使用 Colab", "允許代理使用 Colab", "Разрешить агентам использовать Colab", "エージェントに Colab の使用を許可", "Ajanlar Colab’ı kullanabilsin", "Cho phép tác nhân dùng Colab", "Permitir que agentes usem o Colab", "Permitir que los agentes usen Colab"],
   "agents.hint": [
     "They choose the hardware and how long it runs. All of it counts toward your Colab plan.", "하드웨어와 실행 시간은 에이전트가 정해요. 쓴 만큼 내 Colab 요금제에서 차감돼요.",
@@ -249,6 +249,22 @@ const rows = {
     "В файле нет секрета клиента. Добавьте новый секрет в Google Cloud и скачайте файл снова.", "ファイルにクライアント シークレットがありません。Google Cloud で新しいシークレットを追加し、ファイルをもう一度ダウンロードしてください。",
     "Dosyada istemci gizli anahtarı yok. Google Cloud’da istemciye yeni bir anahtar ekleyin ve dosyayı yeniden indirin.", "Tệp không có mã bí mật của ứng dụng. Hãy thêm mã bí mật mới trong Google Cloud rồi tải lại tệp.",
     "O arquivo não tem a chave secreta do cliente. Adicione uma nova no Google Cloud e baixe o arquivo de novo.", "El archivo no contiene el secreto del cliente. Añade uno nuevo en Google Cloud y vuelve a descargar el archivo.",
+  ],
+  "runtimes.unconfirmed": [
+    "Could not confirm that the runtime stopped. Sign in again or check Colab.", "런타임 종료를 확인하지 못했어요. 다시 로그인하거나 Colab에서 확인하세요.",
+    "Das Ende der Laufzeit konnte nicht bestätigt werden. Melden Sie sich erneut an oder prüfen Sie den Status in Colab.", "Impossible de confirmer l’arrêt de l’environnement. Reconnectez-vous ou vérifiez dans Colab.",
+    "无法确认运行时是否已停止。请重新登录或在 Colab 中查看。", "無法確認執行階段是否已停止。請重新登入或在 Colab 中查看。",
+    "Не удалось подтвердить остановку среды. Войдите снова или проверьте статус в Colab.", "ランタイムの停止を確認できませんでした。再度ログインするか、Colab で確認してください。",
+    "Çalışma zamanının durduğu doğrulanamadı. Tekrar giriş yapın veya Colab’ı kontrol edin.", "Không thể xác nhận runtime đã dừng. Hãy đăng nhập lại hoặc kiểm tra trong Colab.",
+    "Não foi possível confirmar se o ambiente parou. Entre novamente ou verifique no Colab.", "No se pudo confirmar si el entorno se detuvo. Vuelve a iniciar sesión o compruébalo en Colab.",
+  ],
+  "error.readFile": [
+    "Could not read the client file. Choose it again.", "클라이언트 파일을 읽지 못했어요. 다시 선택하세요.",
+    "Die Clientdatei konnte nicht gelesen werden. Wählen Sie sie erneut aus.", "Impossible de lire le fichier client. Sélectionnez-le à nouveau.",
+    "无法读取客户端文件。请重新选择。", "無法讀取用戶端檔案。請重新選取。",
+    "Не удалось прочитать файл клиента. Выберите его ещё раз.", "クライアント ファイルを読み取れませんでした。もう一度選択してください。",
+    "İstemci dosyası okunamadı. Yeniden seçin.", "Không đọc được tệp ứng dụng khách. Hãy chọn lại.",
+    "Não foi possível ler o arquivo do cliente. Selecione-o novamente.", "No se pudo leer el archivo del cliente. Vuelve a seleccionarlo.",
   ],
   "error.file": [
     "This is not a Google client file of the type “Desktop app”. Download the JSON file again and choose it.", "‘데스크톱 앱(Desktop app)’ 유형의 Google 클라이언트 파일이 아니에요. JSON 파일을 다시 내려받아 골라 주세요.",

@@ -21,7 +21,8 @@ export function ColabPlan({ status }: { status: ColabStatus }) {
   const eligible = specs.filter(spec => spec.eligible);
   const names = namesOf(eligible);
   const highMemory = namesOf(eligible.filter(spec => spec.highMemory));
-  const missing = namesOf(specs).filter(name => !names.includes(name));
+  const available = new Set(names);
+  const missing = namesOf(specs).filter(name => !available.has(name));
   if (status.plan === null && names.length === 0) return null;
   return (
     <section className="pws-section colab-block" aria-labelledby="colab-plan-title">
@@ -65,13 +66,16 @@ export function ColabRuntimes({ capture, status, notify, onChanged }: {
 
   const stop = async (runtime: ColabRuntime) => {
     setStopping(current => [...current, runtime.id]);
-    const answer = await colabRequest(capture, `/api/colab/runtimes/${encodeURIComponent(runtime.id)}`, "DELETE");
+    const answer = await colabRequest<{ stopped: boolean }>(capture, `/api/colab/runtimes/${encodeURIComponent(runtime.id)}`, "DELETE");
     setStopping(current => current.filter(id => id !== runtime.id));
-    // Gone already is what the click asked for.
-    const gone = answer.ok || answer.code === "runtime_not_found";
-    if (gone) setStopped(current => [...current, runtime.id]);
+    // A missing credential also yields runtime_not_found, without a stop attempt.
+    if (answer.ok && answer.data?.stopped === true) {
+      setStopped(current => [...current, runtime.id]);
+      notify(t("colab.runtimes.stopped"), true);
+    } else {
+      notify(answer.ok || answer.code === "runtime_not_found" ? t("colab.runtimes.unconfirmed") : problemText(t, answer), false);
+    }
     onChanged();
-    notify(gone ? t("colab.runtimes.stopped") : problemText(t, answer), gone);
   };
 
   const row = (runtime: ColabRuntime, account?: string) => {

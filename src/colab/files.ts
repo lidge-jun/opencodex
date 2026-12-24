@@ -2,6 +2,7 @@
  * Files of a runtime, one part per call. The bytes come from and go to the MCP process of the
  * agent, so nothing here opens a local file.
  */
+import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { RuntimeUnreachableError, type ColabConnections } from "./connection";
@@ -74,29 +75,45 @@ export class ColabFiles {
         if (!whole) void this.#contents(runtime, "DELETE", written).catch(() => undefined);
         throw error;
       }
-      if (last && !whole) await this.#rename(runtime, written, path);
+      if (last && !whole) await this.#rename(runtime, written, path, caller);
     });
   }
 
-  /** Give a complete file its name. The file that has it now goes only when the new one can take its place. */
-  async #rename(runtime: OwnRuntime, from: string, to: string): Promise<void> {
-    const rename = (): Promise<Response> => this.#contents(runtime, "PATCH", from, { path: to.slice(1) });
+  /** PATCH never replaces an existing name. Keep both files recoverable until publication is confirmed. */
+  async #rename(runtime: OwnRuntime, from: string, to: string, caller: AbortSignal): Promise<void> {
     const name = posix.basename(from);
-    let response: Response;
-    try {
-      response = await rename();
-      // The name is taken. Deleting a folder would delete everything in it.
-      if (response.status === 409 && await this.#isFile(runtime, to)) {
-        await this.#contents(runtime, "DELETE", to);
-        response = await rename();
+    const backup = `.ocx-previous-${randomUUID()}`;
+    const saved = posix.join(posix.dirname(to), backup);
+    const move = async (source: string, destination: string, saving = false): Promise<Response> => {
+      try {
+        return await this.#contents(runtime, "PATCH", source, { path: destination.slice(1) });
+      } catch (error) {
+        if (runtime.gone.signal.aborted) throw error;
+        // A lost answer does not tell us which name the runtime kept. Never retry it or delete either file.
+        const previous = saving ? ` The previous file may be at the requested path or at ${backup}.` : "";
+        throw new ColabRequestError("transfer_failed", `The runtime did not confirm the rename. Check the requested path and ${name} in the same folder before continuing.${previous}`);
       }
-    } catch (error) {
-      if (runtime.gone.signal.aborted || !(error instanceof ColabRequestError)) throw error;
-      throw new ColabRequestError("transfer_failed", `The whole file arrived, but the connection broke while it got its name. If ${name} is still in the same folder, that is the new file, and the one that was there before may be gone: rename it with code, or upload it again. Otherwise the new file has its name.`);
+    };
+    const first = await move(from, to);
+    if (first.ok) return;
+    if (first.status !== 409 || caller.aborted || !await this.#isFile(runtime, to)) {
+      throw new ColabRequestError("transfer_failed", `The runtime could not rename the upload (HTTP ${first.status}). The completed upload is beside the requested path as ${name}.`);
     }
-    if (response.ok) return;
-    const reason = response.status === 409 ? "something else has its name" : `the runtime could not rename it (HTTP ${response.status})`;
-    throw new ColabRequestError("transfer_failed", `The whole file arrived, but ${reason}. It is in the same folder as ${name}: rename it with code, or upload it under another name.`);
+    if (caller.aborted || !(await move(to, saved, true)).ok) {
+      throw new ColabRequestError("transfer_failed", `The previous file could not be set aside. Check the requested path before using the upload at ${name}.`);
+    }
+    const published = caller.aborted ? null : await move(from, to, true);
+    if (!published?.ok) {
+      // A concurrent writer may have taken the destination. A refused restore preserves both files.
+      const restored = await move(saved, to, true);
+      const reason = published ? `HTTP ${published.status}` : "cancelled";
+      const previous = restored.ok ? "The previous file was restored." : `The previous file is at ${backup}. Check the requested path before restoring it.`;
+      throw new ColabRequestError("transfer_failed", `The completed upload is at ${name} (${reason}). ${previous}`);
+    }
+    const removed = await this.#contents(runtime, "DELETE", saved).catch(() => null);
+    if (!removed?.ok && removed?.status !== 404) {
+      throw new ColabRequestError("transfer_failed", `The new file is in place. Do not upload it again. Check for the previous file at ${backup} in the same folder.`);
+    }
   }
 
   async #isFile(runtime: OwnRuntime, path: string): Promise<boolean> {

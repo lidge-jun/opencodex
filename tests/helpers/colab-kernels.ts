@@ -62,6 +62,11 @@ export class FakeKernel {
 
   // --- What a test does to it --------------------------------------------------------------------
 
+  /** A cell can clear its own history without restarting the process. */
+  resetHistory(): void {
+    this.#cells = [];
+  }
+
   /**
    * The connection breaks. `lost` messages go into it before the server notices. `silent`: nobody
    * tells the client either, and the server never notices.

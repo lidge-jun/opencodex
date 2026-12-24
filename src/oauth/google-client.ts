@@ -287,8 +287,15 @@ class GoogleOAuthFlow extends OAuthCallbackFlow {
   }
 }
 
+// Keep the check out of the serializable credential and bind it to this exact browser exchange.
+const loginGuards = new WeakMap<OAuthCredentials, () => void>();
+
+export function googleLoginGuard(credentials: OAuthCredentials): (() => void) | undefined {
+  return loginGuards.get(credentials);
+}
+
 export async function loginWithGoogle(service: GoogleService, ctrl: OAuthController): Promise<OAuthCredentials> {
-  const client = requireClient(service);
+  const client = { ...requireClient(service) };
   let credentials: OAuthCredentials;
   try {
     credentials = await new GoogleOAuthFlow(ctrl, service, client).login();
@@ -304,7 +311,11 @@ export async function loginWithGoogle(service: GoogleService, ctrl: OAuthControl
     throw error;
   }
   // Only the client that issued a token can renew it, and the browser step can take minutes.
-  if (!sameGoogleClient(requireClient(service), client)) throw new GoogleAuthError(service, "client-changed");
+  const assertClient = () => {
+    if (!sameGoogleClient(requireClient(service), client)) throw new GoogleAuthError(service, "client-changed");
+  };
+  assertClient();
+  loginGuards.set(credentials, assertClient);
   return credentials;
 }
 

@@ -454,9 +454,10 @@ export async function cmdAutoSwitch(args: string[], deps: AccountDeps): Promise<
   return 0;
 }
 
-function deletePath(type: "codex" | "oauth" | "api-key", name: string, id: string): string {
+function deletePath(type: "codex" | "oauth" | "api-key", name: string, id: string, preventSwitch: boolean): string {
   if (type === "codex") return `/api/codex-auth/accounts?id=${encodeURIComponent(id)}`;
-  if (type === "oauth") return `/api/oauth/accounts?provider=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`;
+  // Older proxies require "id" and will safely reject a guarded request.
+  if (type === "oauth") return `/api/oauth/accounts?provider=${encodeURIComponent(name)}&${preventSwitch ? "idWithoutSwitch" : "id"}=${encodeURIComponent(id)}`;
   return `/api/providers/keys?name=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`;
 }
 
@@ -483,6 +484,7 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
   let id = requestedId;
+  let preventSwitch = false;
   if (classified.type === "codex") {
     const target = await resolveCodexAccountTarget(deps, baseUrl, requestedId);
     if ("networkDown" in target) {
@@ -499,7 +501,8 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
     const found = findSavedAccount(requestedId);
     if ("error" in found) return fail(found.error);
     id = found.id;
-    const refusal = agentRemovalRefusal(id, `ocx account remove ${name} ${found.number} --yes`, deps.agentDriven);
+    preventSwitch = (deps.agentDriven ?? isAgentDriven)();
+    const refusal = agentRemovalRefusal(id, `ocx account remove ${name} ${found.number} --yes`, () => preventSwitch);
     if (refusal) return fail(refusal);
   }
   const before = await fetchRows(deps, baseUrl, name, classified.type);
@@ -508,7 +511,7 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   if (!before.rows.some(row => row.id === id)) return wantsJson
     ? fail(`account or key "${requestedId}" was not found`)
     : usage(`Error: account or key "${requestedId}" was not found`);
-  const response = await apiJson(deps, baseUrl, "DELETE", deletePath(classified.type, name, id));
+  const response = await apiJson(deps, baseUrl, "DELETE", deletePath(classified.type, name, id, preventSwitch));
   if (response.status === 0) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
   if (response.status !== 200) return fail(errorText(response.json, `failed to remove ${requestedId}`));
   const catalogRefreshPending = classified.type === "codex"

@@ -6,8 +6,8 @@
  * prints and sends it to the next connection with the same `session_id`; only what it sent before
  * it noticed the break is lost. The end of the code is always found: a kernel answers questions in
  * turn, so the answer to one that was asked after the code comes after the end of the code. The
- * question is the number of its last cell, which also tells whether code arrived that was on its
- * way when the connection broke. Code is sent a second time only if that answer rules out that it ran.
+ * question asks for the last cell. An unchanged number cannot prove non-execution: the code
+ * itself may clear the history. Once submission has started, never send that code again.
  *
  * Code that was sent is over when its kernel says so or the runtime is gone, and for no other reason.
  * Trouble on the way is passed over, and code that has to stop is told so until its end is known.
@@ -70,7 +70,7 @@ class CodeRun {
   /** Under this name the server holds back messages for the next connection. */
   readonly connectionId: string = randomUUID();
   kernel = "";
-  /** It may be with the kernel. False again when that says that it did not arrive. */
+  /** True from the first submission attempt, including a lost acknowledgement. */
   sent = false;
   /** Since when no connection was of use. */
   failingSince?: number;
@@ -115,7 +115,7 @@ export interface KernelRequest {
   stop: AbortSignal;
   /** The connection broke, or is there again. `trouble` is why the last try to connect failed. */
   onConnection: (there: boolean, trouble?: unknown) => void;
-  /** The code goes to the kernel now, once more if it did not arrive the first time. */
+  /** The one point at which the code is submitted to the kernel. */
   onSent: () => void;
 }
 
@@ -233,11 +233,8 @@ export class ColabKernels {
       const known = before !== undefined && cell !== undefined;
       if (known && cell!.process !== before.process) return ending.resolve("process");
       if (run.arrived || (known && cell!.number > before.number)) return codeEnded();
-      if (!known || cell!.number < before.number) return ending.reject(new ColabRequestError("run_unclear"));
-      // It did not arrive, so nothing it printed is missing.
-      run.sent = output.mayBeIncomplete = false;
-      if (stop.aborted || run.hopeless(this.clock.now())) ending.resolve("broken");
-      else sendCode();
+      // Lost request and lost replies plus reset history are indistinguishable.
+      ending.reject(new ColabRequestError("run_unclear"));
     };
     /**
      * Interrupt the code, which keeps the variables. When its end does not follow, either it goes on

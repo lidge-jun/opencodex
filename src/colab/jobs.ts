@@ -91,6 +91,7 @@ export function sessionOfClient(client: string): string {
 
 export class ColabJobs {
   readonly #jobs = new Map<string, Job>();
+  #starting = 0;
 
   constructor(readonly runtimes: ColabRuntimes, readonly kernels: ColabKernels, readonly clock: ColabClock) {}
 
@@ -99,7 +100,13 @@ export class ColabJobs {
   /** Start a runtime. Refusals that need no answer from Google's side throw here. */
   async start(request: StartRequest): Promise<Job> {
     this.#makeRoom();
-    const runtime = await this.runtimes.start(request, request.idleMinutes, request.client);
+    let runtime: OwnRuntime;
+    this.#starting += 1;
+    try {
+      runtime = await this.runtimes.start(request, request.idleMinutes, request.client);
+    } finally {
+      this.#starting -= 1;
+    }
     return this.#add("start", runtime, request.client, undefined, job => this.#untilReady(job).then(() => ({ status: "done" })));
   }
 
@@ -109,12 +116,19 @@ export class ColabJobs {
     const session = request.session ?? sessionOfClient(client);
     const named = request.runtime === undefined ? undefined : this.#named(request.runtime, request);
     // Ending a runtime takes away what others keep on it.
-    const runtime = named ?? this.runtimes.pick(request, { client, session, alone: releaseAfter })
-      ?? await this.runtimes.start(request, idleMinutes ?? DEFAULT_IDLE_MINUTES, client);
+    let runtime = named ?? this.runtimes.pick(request, { client, session, alone: releaseAfter });
+    if (!runtime) {
+      this.#starting += 1;
+      try {
+        runtime = await this.runtimes.start(request, idleMinutes ?? DEFAULT_IDLE_MINUTES, client);
+      } finally {
+        this.#starting -= 1;
+      }
+    }
     this.runtimes.noteUse(runtime, client, "ran");
     // Whoever else keeps files on it may count on the time it has now.
     if (idleMinutes !== undefined) runtime.idleMinutes = named || this.runtimes.usedOnlyBy(runtime, client) ? idleMinutes : Math.max(idleMinutes, runtime.idleMinutes);
-    return this.#add("run", runtime, client, session, async job => {
+    return this.#add("run", runtime, client, session, async (job, deadline) => {
       await this.#untilReady(job);
       const { jobMinutes } = request;
       const stuck = Promise.withResolvers<JobOutcome>();
@@ -122,7 +136,7 @@ export class ColabJobs {
         turn.stuck = true;
         stuck.resolve({ status: "failed", failure: { code: "limit_reached", message: `The job reached its own limit of ${jobMinutes} minutes. ${UNCONFIRMED}` } });
       }));
-      return Promise.race([ended, stuck.promise, this.#unconfirmed(job)]);
+      return Promise.race([ended, stuck.promise, deadline]);
     }, releaseAfter ? named ? "always" : { whileOnlyUsedBy: client } : undefined);
   }
 
@@ -179,7 +193,7 @@ export class ColabJobs {
   /** Forget the oldest finished job when there are too many. Running ones are never forgotten. */
   #makeRoom(): void {
     this.#prune();
-    if (this.#jobs.size < MAX_JOBS) return;
+    if (this.#jobs.size + this.#starting < MAX_JOBS) return;
     const finished = [...this.#jobs.values()].filter(job => job.finishedAt !== undefined).sort((a, b) => a.finishedAt! - b.finishedAt!)[0];
     if (!finished) throw new ColabRequestError("limit_reached", `${MAX_JOBS} Colab jobs are running, which is the most OpenCodex follows at once. Wait for one or cancel it.`);
     this.#jobs.delete(finished.id);
@@ -194,7 +208,7 @@ export class ColabJobs {
   }
 
   /** `work` gets the result. Releasing the runtime belongs to the job, so a finished one says whether that worked. */
-  #add(kind: Job["kind"], runtime: OwnRuntime, client: string | null, session: string | undefined, work: (job: Job) => Promise<JobOutcome>, wish?: ReleaseWish): Job {
+  #add(kind: Job["kind"], runtime: OwnRuntime, client: string | null, session: string | undefined, work: (job: Job, deadline: Promise<JobOutcome>) => Promise<JobOutcome>, wish?: ReleaseWish): Job {
     const job: Job = {
       id: randomUUID(), kind, runtime, client, session, startedAt: this.clock.now(),
       phase: runtime.state === "starting" ? "starting_runtime" : "running",
@@ -203,9 +217,12 @@ export class ColabJobs {
     runtime.jobs.set(job.id, kind);
     this.#jobs.set(job.id, job);
     job.settled = (async () => {
-      const outcome = await work(job).catch((error: unknown) => this.#failed(job, error));
+      const deadline = this.#unconfirmed(job);
+      const outcome = await work(job, deadline).catch((error: unknown) => this.#failed(job, error));
       const output = kind === "run" ? job.output.read() : {};
-      const released = await this.runtimes.jobEnded(runtime, job.id, wish);
+      // Cleanup continues even if the cancellation budget was spent waiting for the code.
+      const cleanup = this.runtimes.jobEnded(runtime, job.id, wish);
+      const released = await Promise.race([cleanup, deadline.then(() => false)]);
       const kept = wish !== undefined && !released && runtime.releaseWish === undefined;
       job.finishedAt = this.clock.now();
       job.outcome = { ...outcome, ...output, ...(wish ? { releasedRuntime: released } : {}), ...(kept ? { keptRuntime: true } : {}) };

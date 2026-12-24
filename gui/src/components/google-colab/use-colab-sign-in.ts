@@ -39,8 +39,10 @@ export function useColabSignIn({ apiBase, targetKey, notify, onSettled }: {
   const [code, setCode] = useState("");
   const [codeState, setCodeState] = useState({ busy: false, message: "", ok: true });
   const waiting = data ? data.status === "pending" : undefined;
+  const signInGeneration = useRef(0);
 
   const finished = (before: ReadonlySet<string>, result: ColabSignInStatus) => {
+    signInGeneration.current++;
     setLaunch(undefined);
     setCode("");
     setCodeState({ busy: false, message: "", ok: true });
@@ -74,6 +76,7 @@ export function useColabSignIn({ apiBase, targetKey, notify, onSettled }: {
 
   const start = async (accountId?: string) => {
     if (starting || waiting) return;
+    signInGeneration.current++;
     setStarting(true);
     const saved = (data?.accounts?.length ?? 0) > 0;
     const answer = await afterOAuthCancellation(capture, GOOGLE_COLAB_PROVIDER_ID, () =>
@@ -103,9 +106,11 @@ export function useColabSignIn({ apiBase, targetKey, notify, onSettled }: {
 
   const submitCode = async () => {
     const input = code.trim();
-    if (!input || codeState.busy) return;
+    if (!waiting || !input || codeState.busy) return;
+    const generation = signInGeneration.current;
     setCodeState({ busy: true, message: "", ok: true });
     const answer = await colabRequest(capture, "/api/oauth/login/code", "POST", { provider: GOOGLE_COLAB_PROVIDER_ID, input });
+    if (generation !== signInGeneration.current) return;
     if (answer.ok) setCode("");
     setCodeState({
       busy: false, ok: answer.ok,

@@ -30,14 +30,14 @@ export function useColabEntry({ apiBase, targetKey, open, onClose, notify }: {
   notify: ColabNotify;
 }): ColabEntry {
   const t = useT();
-  const { data } = useColabSignInStatus(apiBase, targetKey);
-  const available = typeof data?.loggedIn === "boolean";
-  const saved = available && (data.loggedIn || (data.accounts?.length ?? 0) > 0);
-  if (!available) return { available };
-  const needsReauth = saved && !data.loggedIn;
+  const { data, unsupported, error, refreshing, refresh } = useColabSignInStatus(apiBase, targetKey);
+  if (unsupported) return { available: false };
+  const saved = data?.loggedIn === true || (data?.accounts?.length ?? 0) > 0;
+  const needsReauth = saved && !data?.loggedIn;
   return {
-    available,
-    status: { loggedIn: saved, ...(data.email ? { email: data.email } : {}), ...(needsReauth ? { needsReauth } : {}) },
+    available: true,
+    status: { loggedIn: saved, ...(data?.email ? { email: data.email } : {}), ...(needsReauth ? { needsReauth } : {}),
+      ...(!data && error ? { error: t("colab.loadFailed") } : {}) },
     ...(saved || open ? {
       workspace: {
         group: t("colab.group"),
@@ -45,7 +45,17 @@ export function useColabEntry({ apiBase, targetKey, open, onClose, notify }: {
           name: GOOGLE_COLAB_PROVIDER_ID, adapter: GOOGLE_COLAB_PROVIDER_ID, baseUrl: "",
           ...(saved ? { authMode: "oauth", activeNeedsReauth: needsReauth } : {}),
         },
-        detail: (
+        detail: !data ? (
+          <div className="pws-detail">
+            <button type="button" className="btn btn-ghost" onClick={onClose}>{t("pws.allProviders")}</button>
+            {refreshing ? <p role="status">{t("common.loading")}</p> : (
+              <div role="alert" className="colab-problem">
+                <span>{t("colab.loadFailed")}</span>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => refresh()}>{t("common.retry")}</button>
+              </div>
+            )}
+          </div>
+        ) : (
           <Suspense fallback={<p className="muted" role="status">{t("common.loading")}</p>}>
             <GoogleColabCard key={targetKey ?? apiBase} apiBase={apiBase} targetKey={targetKey} onClose={onClose} notify={notify} />
           </Suspense>

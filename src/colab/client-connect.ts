@@ -9,6 +9,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { ADVISOR_MCP_CLIENT_IDS } from "../advisor/settings";
 import { resolveCodexHomeDir } from "../codex/home";
 import {
@@ -183,6 +184,8 @@ function readRecords(configDir: string): EntryRecords {
       added: {
         ...(added.file === true ? { file: true as const } : {}),
         ...(added.container === true ? { container: true as const } : {}),
+        ...(typeof added.emptyWhitespace === "string" && /^\s*$/.test(added.emptyWhitespace) ? { emptyWhitespace: added.emptyWhitespace } : {}),
+        ...(typeof added.blankFile === "string" && /^\s*$/.test(added.blankFile) ? { blankFile: added.blankFile } : {}),
         ...(typeof added.separator === "string" ? { separator: added.separator } : {}),
       },
     };
@@ -216,6 +219,7 @@ class ConfigChangedError extends Error {}
 
 interface OpenFile {
   text: string | null;
+  readonly published: boolean;
   /** Publishes only while the file still holds `text`: the client may write it at any moment. */
   write(next: string): void;
   unlink(): void;
@@ -226,16 +230,19 @@ function withClientFile<T>(session: Session, target: Pick<Target, "id" | "label"
   const { configPath, label } = target;
   const open = (held?: LockHandle): T => {
     const text = readConfig(configPath);
+    let published = false;
     const unchanged = (path: string): void => {
       if (readConfig(path) !== text) throw new ConfigChangedError();
     };
     const publish = (path: string, next: string, hooks: AtomicWriteHooks): void => atomicWriteFile(path, next, undefined, {
       ...hooks,
       syncBeforeRename: true,
+      afterRename: destination => { published = true; hooks.afterRename?.(destination); },
       validateBeforeRename: destination => { unchanged(destination); hooks.validateBeforeRename?.(destination); },
     });
     return run({
       text,
+      get published() { return published; },
       write(next) {
         if (!held) {
           mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
@@ -250,6 +257,7 @@ function withClientFile<T>(session: Session, target: Pick<Target, "id" | "label"
         if (held) assertConfigWriteDestination(configPath, held);
         unchanged(configPath);
         unlinkSync(configPath);
+        published = true;
       },
     });
   };
@@ -325,18 +333,37 @@ export interface ColabClientChange {
   client: ColabClientStatus;
 }
 
+function connectionRoots(target: Target, records: EntryRecords, requested?: readonly string[]): string[] {
+  if (requested !== undefined) return requested.map(root => resolve(root));
+  const inherited = Object.entries(records)
+    .filter(([id, record]) => id === target.id || samePath(record.configPath, target.configPath))
+    .map(([, record]) => record.roots).filter(roots => roots.length > 0);
+  const roots = inherited[0] ?? [];
+  const allowed = new Set(roots);
+  if (inherited.some(other => !isDeepStrictEqual(new Set(other), allowed))) {
+    throw new ColabClientError("config_unreadable", `${target.label} has conflicting folder restrictions in a shared configuration. Specify the folders to use for both clients.`);
+  }
+  return roots;
+}
+
 export function connectColabClient(id: ColabClientId, options?: ColabConnectOptions): ColabClientChange {
   const session = openSession(options);
   const target = session.target(id);
-  const before = inspect(session, readRecords(session.configDir), id);
+  const initial = readRecords(session.configDir);
+  const before = inspect(session, initial, id);
   if (!before.detected) throw new ColabClientError("client_not_found", `${target.label} was not found on this computer (looked for ${target.rootDir}).`);
-  const moved = readRecords(session.configDir)[id];
-  if (moved && !samePath(moved.configPath, target.configPath)) removeRecorded(session, id, moved, false);
+  const prior = initial[id];
+  if (prior && !samePath(prior.configPath, target.configPath)) {
+    connectionRoots(target, initial, options?.roots); // Refuse conflicts before touching the old file.
+    removeRecorded(session, id, prior, false);
+  }
 
   const changed = withClientFile(session, target, "Check the file and try again.", file => {
     const records = readRecords(session.configDir);
     const own = records[id];
-    const roots = [...options?.roots?.map(root => resolve(root)) ?? own?.roots ?? []];
+    const local = own && samePath(own.configPath, target.configPath) ? own : undefined;
+    if (!local && !isDeepStrictEqual(own, prior)) throw new ConfigChangedError();
+    const roots = connectionRoots(target, records, options?.roots);
     const desired = target.desired(roots);
     const found = target.format.find(file.text, writtenTexts(records, target.configPath), desired);
     // An identical entry of the user's works as it is, and stays theirs.
@@ -345,26 +372,27 @@ export function connectColabClient(id: ColabClientId, options?: ColabConnectOpti
       throw foreignEntry(target);
     }
     const current = found.state === "ours" ? found.entry : null;
-    if (current === desired && own?.entry === desired) return false;
+    if (current === desired && local?.entry === desired) return false;
     // Whoever added the file or the servers object first, the entry removed last takes it away.
     const sharing = Object.entries(records).filter(([other, record]) => other !== id && samePath(record.configPath, target.configPath));
     const next = current === desired ? null : target.format.put(file.text, desired, current);
-    const added = current === null ? next?.added ?? {} : own?.added ?? sharing[0]?.[1].added ?? {};
+    const added = current === null ? next?.added ?? {} : local?.added ?? sharing[0]?.[1].added ?? {};
     const record: EntryRecord = { configPath: resolve(target.configPath), entry: desired, roots, added };
     // The record comes first: an entry without one would later count as the user's.
     writeRecords(session.configDir, { ...records, [id]: { ...record, ...(current !== null && current !== desired ? { previous: current } : {}) } });
+    const shared = Object.fromEntries(sharing.map(([other, value]) => [other, { ...record, configPath: value.configPath }]));
+    const committed = { ...records, ...shared, [id]: record };
     try {
       if (next) {
         backupOnce(session, target, file.text);
         file.write(next.text);
-        followInRouting(session, target, file.text, next.text);
       }
     } catch (error) {
-      writeRecords(session.configDir, records);
+      writeRecords(session.configDir, file.published ? committed : records);
       throw error;
     }
-    const shared = Object.fromEntries(sharing.map(([other, value]) => [other, value.entry === current ? { ...value, entry: desired, roots } : value]));
-    writeRecords(session.configDir, { ...records, ...shared, [id]: record });
+    writeRecords(session.configDir, committed);
+    if (next) followInRouting(session, target, file.text, next.text);
     return true;
   });
   return { changed, client: inspect(session, readRecords(session.configDir), id) };
@@ -376,6 +404,7 @@ function removeRecorded(session: Session, id: ColabClientId, record: EntryRecord
   const target: Target = { ...current, configPath: record.configPath, sharedWithRouting: current.sharedWithRouting && samePath(record.configPath, current.configPath) };
   withClientFile(session, target, `Take the "${COLAB_MCP_SERVER_NAME}" entry out by hand, then try again.`, file => {
     const records = readRecords(session.configDir);
+    if (!isDeepStrictEqual(records[id], record)) throw new ConfigChangedError();
     const others = { ...records };
     delete others[id];
     const shared = Object.values(others).some(other => samePath(other.configPath, record.configPath));
@@ -386,11 +415,17 @@ function removeRecorded(session: Session, id: ColabClientId, record: EntryRecord
     if (found.state === "ours" && !shared && file.text !== null) {
       const next = target.format.remove(file.text, record.added);
       backupOnce(session, target, file.text);
-      if (next === null) file.unlink();
-      else file.write(next);
+      try {
+        if (next === null) file.unlink();
+        else file.write(next);
+      } finally {
+        if (strict && file.published) writeRecords(session.configDir, others);
+      }
       if (next !== null) followInRouting(session, target, file.text, next);
+      return;
     }
-    writeRecords(session.configDir, others);
+    // Keep a moving client's roots until the destination has its own record, even across a failed retry.
+    if (strict) writeRecords(session.configDir, others);
   });
 }
 

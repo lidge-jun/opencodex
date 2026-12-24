@@ -16,7 +16,7 @@ import {
   OAuthTokenRefreshStaleError,
 } from "./refresh-flight-errors";
 export { OAuthTokenRefreshStaleError };
-import { GoogleAuthError } from "./google-client";
+import { GoogleAuthError, googleLoginGuard } from "./google-client";
 import { MuseLoginError, museLoginErrorMessage } from "./meta-muse-errors";
 import { oauthConfig, OAUTH_PROVIDERS, type OAuthProviderDef } from "./provider-table";
 export { OAUTH_PROVIDERS, type OAuthProviderDef };
@@ -246,8 +246,8 @@ function oauthLoginWritesProviderRow(name: string): boolean {
  * Remove one stored account. A login-only feature may use its credential one last time before.
  * `warning` says what is left in that account.
  */
-export async function removeOAuthAccount(provider: string, accountId: string): Promise<{ removed: boolean; warning?: string }> {
-  const remove = () => removeAccount(provider, accountId);
+export async function removeOAuthAccount(provider: string, accountId: string, preventSwitch = false): Promise<{ removed: boolean; warning?: string }> {
+  const remove = () => removeAccount(provider, accountId, preventSwitch);
   const { value: removed, warning } = await OAUTH_PROVIDERS[provider]?.endSignIn?.(accountId, remove) ?? { value: await remove() };
   return { removed, warning };
 }
@@ -1170,6 +1170,11 @@ export async function runLogin(
     throw new Error("Native Kiro device accounts cannot be reauthenticated with kiro-cli; remove and re-add the account.");
   }
   const rawCred = await def.login(ctrl, opts, loginProviderConfig);
+  const assertClient = googleLoginGuard(rawCred);
+  const assertBeforePersist = assertClient ? () => {
+    deps.assertCurrentOwner?.();
+    assertClient();
+  } : deps.assertCurrentOwner;
   const cred: OAuthCredentials = rawCred.source ? rawCred : { ...rawCred, source: "oauth" };
   if (isAnthropicOAuthInstance(provider)) assertAnthropicCredentialSource(provider, cred);
   const settleKiroTransaction = deps.settleKiroLoginTransaction ?? settleKiroLoginTransaction;
@@ -1187,7 +1192,7 @@ export async function runLogin(
         await observeAnthropicSlotOrganizations(getAccountSet(provider)?.accounts ?? [], cred, opts.reauthAccountId)) : undefined;
       const reauthCred = withMergedOAuthLabels(cred, existing);
       const written = await (deps.saveAccountCredential ?? saveAccountCredential)(provider, opts.reauthAccountId, reauthCred, {
-        assertBeforePersist: deps.assertCurrentOwner,
+        assertBeforePersist,
         assertAccounts,
         rotateLoginId: true,
         clearAutomaticPause: true,
@@ -1197,7 +1202,7 @@ export async function runLogin(
     } else {
       const saveOptions = {
         preserveIdentityless: opts?.forceLogin === true || (provider === "anthropic" && cred.source === "local-cli"),
-        assertBeforePersist: deps.assertCurrentOwner,
+        assertBeforePersist,
       };
       if (shouldRollbackKiroAccounts && !deps.saveCredential) {
         kiroCredentialWrite = await (deps.saveCredentialWithReceipt ?? saveCredentialWithReceipt)(

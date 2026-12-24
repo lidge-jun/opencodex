@@ -38,12 +38,20 @@ function objectAt(text: string, path: readonly string[]): number {
 
 const lineIndent = (text: string, at: number): string => /^[ \t]*/.exec(text.slice(text.lastIndexOf("\n", at - 1) + 1, at))![0];
 
+/** Adding the first member replaces the whitespace between the braces. */
+export function emptyObjectWhitespace(text: string, path: readonly string[]): string {
+  return /^\s*/.exec(text.slice(objectAt(text, path) + 1))![0];
+}
+
 /** Give member `name` of the object at `path` this value. A new one goes to the end, in the layout of its neighbours. */
 export function setJsonMember(text: string, path: readonly string[], name: string, value: unknown): string {
   const open = objectAt(text, path);
   const { members, close } = membersOf(text, open);
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const unit = /^([ \t]+)"/m.exec(text)?.[1] ?? "  ";
+  // Indentation before the outer brace is a margin, not part of every nesting level.
+  const margin = lineIndent(text, text.indexOf("{"));
+  const first = /^([ \t]+)"/m.exec(text)?.[1];
+  const unit = (first?.startsWith(margin) ? first.slice(margin.length) : first) || "  ";
   const render = (indent: string): string => JSON.stringify(value, null, unit).replaceAll("\n", eol + indent);
   const splice = (start: number, end: number, insert: string): string => text.slice(0, start) + insert + text.slice(end);
 
@@ -62,11 +70,11 @@ export function setJsonMember(text: string, path: readonly string[], name: strin
 }
 
 /** Take member `name` out of the object at `path`, together with the comma and the line that came with it. */
-export function removeJsonMember(text: string, path: readonly string[], name: string): string {
+export function removeJsonMember(text: string, path: readonly string[], name: string, emptyWhitespace = ""): string {
   const open = objectAt(text, path);
   const { members, close } = membersOf(text, open);
   const at = members.findLastIndex(member => member.key === name);
   const [before, own, after] = [members[at - 1], members[at]!, members[at + 1]];
   if (before) return text.slice(0, before.end) + text.slice(own.end);
-  return after ? text.slice(0, own.start) + text.slice(after.start) : text.slice(0, open + 1) + text.slice(close);
+  return after ? text.slice(0, own.start) + text.slice(after.start) : text.slice(0, open + 1) + emptyWhitespace + text.slice(close);
 }

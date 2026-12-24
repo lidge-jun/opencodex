@@ -8,7 +8,8 @@ import type { ColabAccountDeps } from "../../src/cli/colab-accounts";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
 import { importColabClient, removeColabClient } from "../../src/colab/state";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
-import { getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setAccountPlan } from "../../src/oauth/store";
+import { OAUTH_PROVIDERS } from "../../src/oauth";
+import { getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setAccountPlan, setActiveAccount } from "../../src/oauth/store";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { clientFile, ColabFixture, MARKER } from "../helpers/google-colab-fixture";
 import { ManagementRequest } from "../helpers/management-auth";
@@ -159,6 +160,28 @@ describe("ocx colab use", () => {
 describe("the account commands", () => {
   const account = (args: string[], deps = proxy().deps) => capture(() => cmdAccount(args, deps));
 
+  test("an agent cannot promote another account if the user switches during runtime cleanup", async () => {
+    const def = OAUTH_PROVIDERS[ID]!;
+    if (!def.loginOnly || !def.endSignIn) throw new Error("missing Colab cleanup");
+    const original = def.endSignIn;
+    def.endSignIn = async (id, commit) => {
+      await setActiveAccount(ID, id);
+      return { value: await commit() };
+    };
+    try {
+      const result = await account(["remove", ID, "lab", "--yes"], { ...proxy().deps, agentDriven: () => true });
+      expect(result).toMatchObject({ code: 1, err: expect.stringContaining("agent_consent_required") });
+      expect(inUse()).toBe(2);
+      expect(listAccounts(ID).map(row => row.id)).toEqual(ids);
+    } finally { def.endSignIn = original; }
+  });
+
+  test("an agent can still remove a saved account without switching", async () => {
+    const result = await account(["remove", ID, "lab", "--yes"], { ...proxy().deps, agentDriven: () => true });
+    expect(result.code).toBe(0);
+    expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
+  });
+
   test("list, use, alias and remove work with the same names", async () => {
     const list = await account(["list", ID]);
     expect(list.code).toBe(0);
@@ -183,6 +206,19 @@ describe("signing in through a running proxy", () => {
       return await capture(() => handleAccountAuthCommand("login", [ID], { baseUrl: "http://127.0.0.1:1", fetchImpl }));
     } finally { sleep.mockRestore(); }
   }
+
+  test("--no-wait keeps the login handoff without model commands in either format", async () => {
+    const handoff = { url: "https://accounts.example.test/auth", flowId: "flow" };
+    const fetchImpl = (async () => Response.json(handoff)) as unknown as typeof fetch;
+    const start = (...args: string[]) => capture(() => handleAccountAuthCommand("login", [ID, "--no-wait", ...args], {
+      baseUrl: "http://127.0.0.1:1", fetchImpl,
+    }));
+    const plain = await start();
+    expect(plain.code).toBe(0);
+    expect(plain.out).toContain("ocx colab status");
+    expect(plain.out + plain.err).not.toContain("ocx models");
+    expect(JSON.parse((await start("--json")).out)).toEqual(handoff);
+  });
 
   test("waits for the new sign-in, not for the one that is there, and leaves that in use", async () => {
     const result = await login({ loggedIn: true, done: false }, { loggedIn: false, done: true });

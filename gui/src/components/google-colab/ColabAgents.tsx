@@ -109,6 +109,10 @@ function draftOf(limits: ColabLimits): LimitDraft {
   return { maxRuntimes: String(limits.maxRuntimes ?? ""), maxRuntimeMinutes: String(limits.maxRuntimeMinutes ?? "") };
 }
 
+function validLimit(text: string): boolean {
+  return text.trim() === "" || /^[1-9]\d{0,8}$/.test(text.trim());
+}
+
 export function ColabAdvanced({ capture, notify, limits, onSaved }: PartProps & { limits: ColabStatus["limits"]; onSaved: (limits: ColabLimits) => void }) {
   const t = useT();
   const id = useId();
@@ -116,8 +120,7 @@ export function ColabAdvanced({ capture, notify, limits, onSaved }: PartProps & 
   const [draft, setDraft] = useState<LimitDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const values = draft ?? draftOf(limits);
-  const valid = (text: string) => text.trim() === "" || /^[1-9]\d{0,8}$/.test(text.trim());
-  const allValid = LIMITS.every(([name]) => valid(values[name]));
+  const allValid = LIMITS.every(([name]) => validLimit(values[name]));
 
   const save = async () => {
     setSaving(true);
@@ -137,7 +140,7 @@ export function ColabAdvanced({ capture, notify, limits, onSaved }: PartProps & 
           <label key={name} className="colab-limit" htmlFor={`${id}-${name}`}>
             <span>{t(text)}</span>
             <input id={`${id}-${name}`} className="input" inputMode="numeric" autoComplete="off" value={values[name]} placeholder={t("colab.limits.none")}
-              aria-invalid={!valid(values[name])} aria-describedby={allValid ? undefined : `${id}-error`} disabled={saving}
+              aria-invalid={!validLimit(values[name])} aria-describedby={allValid ? undefined : `${id}-error`} disabled={saving}
               onChange={event => setDraft({ ...values, [name]: event.target.value })} />
           </label>
         ))}

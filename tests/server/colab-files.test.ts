@@ -114,19 +114,59 @@ describe("upload", () => {
     expect([stored("/content/old"), stored(partial())]).toEqual(["old", "one two"]);
   });
 
-  test("whose connection breaks while the file gets its name says where the file is", async () => {
+  test("restores the old file when the runtime refuses the completed replacement", async () => {
+    await put("m.bin", 1, 1, "old");
+    await put("m.bin", 1, 0, "one ");
+    let renames = 0;
+    colab.onFile = (_url, method) => method === "PATCH" && ++renames === 3 ? new Response(MARKER, { status: 500 }) : undefined;
+    const refused = await put("m.bin", 2, 1, "two");
+    expect(refused).toMatchObject({ status: 502, body: { code: "transfer_failed", error: expect.stringContaining("previous file was restored") } });
+    expect([stored("/content/m.bin"), stored("/content/.ocx-upload-one")]).toEqual(["old", "one two"]);
+    expect(names()).toHaveLength(2);
+    expect(colab.fileRequests.some(r => r.method === "DELETE")).toBe(false);
+  });
+
+  test("does not replace a competing file while restoring a refused replacement", async () => {
     await put("m.bin", 1, 1, "old");
     await put("m.bin", 1, 0, "one ");
     let renames = 0;
     colab.onFile = (_url, method) => {
-      if (method === "PATCH" && (renames += 1) === 2) throw new Error(`socket ${MARKER}`);
+      if (method === "PATCH" && ++renames === 3) colab.runtimes.get(id)!.files.set("/content/m.bin", Buffer.from("other"));
+      return undefined;
+    };
+    const refused = await put("m.bin", 2, 1, "two");
+    const saved = names().find(n => n.includes(".ocx-previous-"))!;
+    expect([stored("/content/m.bin"), stored(saved), stored("/content/.ocx-upload-one")]).toEqual(["other", "old", "one two"]);
+    expect(refused.body.error).toContain(saved.slice("/content/".length));
+  });
+
+  test.each([2, 3])("a missing reply at rename %i reports both possible names and never deletes a copy", async lost => {
+    await put("m.bin", 1, 1, "old");
+    await put("m.bin", 1, 0, "one ");
+    let renames = 0;
+    colab.onFile = (_url, method) => {
+      if (method === "PATCH" && ++renames === lost) throw new Error(`socket ${MARKER}`);
       return undefined;
     };
     const broken = await put("m.bin", 2, 1, "two");
-    const [hidden] = names();
-    // The old file is gone by now, so the agent has to know the name of the new one.
-    expect([names(), stored(hidden!)]).toEqual([[expect.stringMatching(/^\/content\/\.ocx-upload-/)], "one two"]);
-    expect(broken).toMatchObject({ status: 502, body: { code: "transfer_failed", error: expect.stringContaining(hidden!.slice("/content/".length)) } });
+    expect(renames).toBe(lost);
+    const previous = names().find(n => !n.includes(".ocx-upload-"))!;
+    expect([names().length, stored(previous), stored("/content/.ocx-upload-one")]).toEqual([2, "old", "one two"]);
+    expect(broken).toMatchObject({ status: 502, body: { code: "transfer_failed", error: expect.stringContaining(".ocx-upload-one") } });
+    expect(broken.body.error).toContain(".ocx-previous-");
+    if (lost === 3) expect(broken.body.error).toContain(previous.slice("/content/".length));
+    expect(colab.fileRequests.some(r => r.method === "DELETE")).toBe(false);
+  });
+
+  test("a failed cleanup reports the completed upload and the remaining old file", async () => {
+    await put("m.bin", 1, 1, "old");
+    await put("m.bin", 1, 0, "one ");
+    colab.onFile = (_url, method) => method === "DELETE" ? new Response(null, { status: 500 }) : undefined;
+    const result = await put("m.bin", 2, 1, "two");
+    const previous = names().find(n => n.includes(".ocx-previous-"))!;
+    expect([stored("/content/m.bin"), stored(previous)]).toEqual(["one two", "old"]);
+    expect(result.body.error).toContain("Do not upload it again");
+    expect(result.body.error).toContain(previous.slice("/content/".length));
   });
 
   test("takes a part of 16 MiB, refuses a larger one, a bad path and a refusing runtime", async () => {

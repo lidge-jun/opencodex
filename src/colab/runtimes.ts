@@ -394,7 +394,14 @@ export class ColabRuntimes {
     }
     runtime.confirmed = true;
     try {
-      await changeLedger(rows => [...rows.filter(other => other.id !== id), { ...row, ...rows.find(other => other.id === id), confirmed: true }]);
+      let stopWanted = false;
+      await changeLedger(rows => {
+        const current = rows.find(other => other.id === id);
+        stopWanted = current?.stopWanted === true;
+        return [...rows.filter(other => other.id !== id), { ...row, ...current, confirmed: true }];
+      });
+      // A stop from another process takes precedence over all work waiting for this runtime.
+      if (stopWanted) throw stoppedElsewhere();
     } catch (error) {
       void this.#release(runtime, error);
       throw error;

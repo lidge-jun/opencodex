@@ -8,7 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, mkdir, open, readdir, realpath, rename, rm, stat, type FileHandle } from "node:fs/promises";
+import fs, { lstat, mkdir, open, readdir, realpath, rename, rm, stat, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -198,7 +198,7 @@ export interface LocalTarget {
   path: string;
   write(part: Uint8Array): Promise<void>;
   /** Give the finished file its name in one step. Until then nothing stands at `path`. */
-  commit(): Promise<void>;
+  commit(signal?: AbortSignal): Promise<void>;
   /** Forget an unfinished file. Harmless after `commit`. */
   discard(): Promise<void>;
 }
@@ -212,24 +212,20 @@ function alreadyThere(path: string): LocalFileError {
 /** Fails when the name is taken, without a moment in which another file could be replaced. */
 async function publishNew(temporary: string, target: string, path: string): Promise<void> {
   try {
-    await link(temporary, target);
+    await fs.link(temporary, target);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw alreadyThere(path);
-    // A file system without hard links: reserve the name with an empty file, then replace that one.
-    const reserved = await open(target, "wx").catch((failure: unknown) => {
-      throw (failure as NodeJS.ErrnoException).code === "EEXIST" ? alreadyThere(path) : failure;
-    });
-    await reserved.close();
-    try { await rename(temporary, target); }
-    catch (failure) { await rm(target, { force: true }); throw failure; }
-    return;
+    // A reservation followed by rename can overwrite a file another writer put there meanwhile.
+    // Only an atomic no-replace operation is safe, even on volumes without hard links.
+    throw new LocalFileError("file_not_saved", `Could not save ${path} without replacing another file. Choose a writable folder that supports hard links.`);
   }
   await rm(temporary, { force: true });
 }
 
 /** Replace what stands at the name. On Windows a virus scanner can hold the old file for a moment. */
-async function publishOver(temporary: string, target: string): Promise<void> {
+async function publishOver(temporary: string, target: string, signal?: AbortSignal): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
+    signal?.throwIfAborted();
     try { return await rename(temporary, target); }
     catch (error) {
       if (attempt === 5 || !transientWindowsReplaceCode(process.platform, error)) throw error;
@@ -288,8 +284,9 @@ export async function createLocalFile(path: string, fallbackName: string, overwr
           for (let done = 0; done < part.byteLength;) done += (await handle.write(part, done, part.byteLength - done)).bytesWritten;
         } catch (error) { throw notSaved(error); }
       },
-      async commit() {
+      async commit(signal) {
         try {
+          signal?.throwIfAborted();
           await handle.sync();
           // The folder may have been swapped for a link since: then the name leads somewhere else.
           if (await realpath(parent) !== parent || !await standsAt(handle, temporary)) {
@@ -297,7 +294,8 @@ export async function createLocalFile(path: string, fallbackName: string, overwr
           }
           await handle.close();
           state = "closed";
-          if (overwrite) await publishOver(temporary, target);
+          signal?.throwIfAborted();
+          if (overwrite) await publishOver(temporary, target, signal);
           else await publishNew(temporary, target, path);
           state = "done";
         } catch (error) {

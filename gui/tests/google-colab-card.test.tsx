@@ -26,6 +26,10 @@ let root: Root | null;
 let sent: Sent[];
 let proxy: {
   knowsColab: boolean;
+  statusFailure?: number;
+  holdAccounts?: Promise<void>;
+  holdPaste?: Promise<void>;
+  stopFailure?: boolean;
   client: "none" | "imported";
   accounts: Account[];
   flow: { status: string; error?: string; errorCode?: string };
@@ -58,6 +62,7 @@ function answer(method: string, path: string, query: URLSearchParams, body: Reco
   if (path === "/api/oauth/status") {
     if (!forColab) return Response.json({ loggedIn: false });
     if (!proxy.knowsColab) return Response.json({ error: "unknown oauth provider" }, { status: 400 });
+    if (proxy.statusFailure) return Response.json({ error: "temporary failure" }, { status: proxy.statusFailure });
     const signedIn = active() !== undefined && !active()!.needsReauth;
     return Response.json({ loggedIn: signedIn, email: active()?.email, ...proxy.flow, ...(proxy.accounts.length > 0 ? { accounts: proxy.accounts } : {}) });
   }
@@ -71,6 +76,10 @@ function answer(method: string, path: string, query: URLSearchParams, body: Reco
     return Response.json({ ok: true });
   }
   if (path === "/api/oauth/accounts") return Response.json({ activeAccountId: active()?.id ?? null, accounts: forColab ? proxy.accounts.map(account => ({ ...account, accountLabel: account.email, maskedLabel: account.email })) : [] });
+  if (path === "/api/oauth/login/cancel") {
+    proxy.flow = { status: "error", error: "Cancelled" };
+    return Response.json({ ok: true });
+  }
   if (path === "/api/oauth/login") {
     proxy.flow = { status: "pending" };
     return Response.json({ url: "https://accounts.example.test/sign-in", browserLaunch: "skipped" });
@@ -99,6 +108,7 @@ function answer(method: string, path: string, query: URLSearchParams, body: Reco
     return Response.json({ ok: true, agentAccess: proxy.agentAccess, limits: { ...proxy.limits } });
   }
   if (path.startsWith("/api/colab/runtimes/")) {
+    if (proxy.stopFailure) return Response.json({ code: "runtime_not_found" }, { status: 404 });
     proxy.runtimes = proxy.runtimes.filter(row => row.id !== path.split("/").at(-1));
     return Response.json({ ok: true, stopped: true });
   }
@@ -135,7 +145,10 @@ beforeEach(() => {
       const body = text ? JSON.parse(text) as Record<string, unknown> : {};
       sent.push({ method, path: path + url.search, ...(text ? { body } : {}), text });
       if (path === "/api/colab" || path.startsWith("/api/colab/runtimes/")) await proxy.google;
-      return answer(method, path, url.searchParams, body);
+      const response = answer(method, path, url.searchParams, body);
+      if (path === "/api/oauth/accounts" && method === "GET" && url.searchParams.get("provider") === "google-colab") await proxy.holdAccounts;
+      if (path === "/api/oauth/login/code") await proxy.holdPaste;
+      return response;
     },
   };
   for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -213,6 +226,21 @@ test("a proxy without Google Colab offers nothing", async () => {
   expect(sent.some(request => request.path.startsWith("/api/colab"))).toBe(false);
 });
 
+test("a failed status read offers retry without treating the proxy as unsupported", async () => {
+  proxy.statusFailure = 503;
+  proxy.accounts = [{ ...FIRST }];
+  await openPage();
+  const row = (await accountRows()).find(candidate => candidate.textContent?.includes("Google Colab"))!;
+  expect(row.textContent).toContain("The Google Colab status could not be read.");
+  await click("Log in", row);
+  expect(sent.some(request => request.path === "/api/colab")).toBe(false);
+  delete proxy.statusFailure;
+  await click("Retry", host.querySelector(".pws-detail")!);
+  await shows("Google accounts");
+  await shows(FIRST.email);
+  expect(changes()).toEqual([]);
+});
+
 test("the sign-in is found under Add provider, and its card starts with the client file", async () => {
   proxy.client = "none";
   await openPage();
@@ -227,11 +255,18 @@ test("the sign-in is found under Add provider, and its card starts with the clie
     "https://console.cloud.google.com/auth/overview/personal", "https://console.cloud.google.com/apis/library/colaboratory.googleapis.com",
   ]);
 
-  const pick = async (text: string) => {
+  const pick = async (text: string, unreadable = false) => {
     const input = doc().querySelector("input[type=file]") as HTMLInputElement;
-    Object.defineProperty(input, "files", { configurable: true, value: [new win.File([text], "client.json")] });
+    const file = new win.File([text], "client.json");
+    if (unreadable) file.text = async () => { throw new Error("fake-secret"); };
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
     await act(async () => { input.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event); });
+    return input;
   };
+  const picker = await pick(CLIENT_FILE, true);
+  await shows("Could not read the client file.");
+  expect(picker.disabled).toBe(false);
+  expect(changes()).toEqual([]);
   await pick('{"web":{}}');
   await shows("This is not a Google client file");
   await pick(CLIENT_FILE);
@@ -267,6 +302,45 @@ test("signing in with another account saves it and leaves the one in use", async
   await shows("Plan and hardware");
   expect(changes().at(-1)).toMatchObject({ method: "PUT", path: "/api/oauth/accounts/active", body: { provider: "google-colab", accountId: "b2" } });
   expect(doc().querySelector("[aria-current=true]")?.textContent).toContain("s***@example.test");
+});
+
+test("a late manual refresh cannot undo the account switch", async () => {
+  proxy.accounts = [{ ...FIRST }, { ...SECOND }];
+  await openSavedCard();
+  const held = Promise.withResolvers<void>();
+  proxy.holdAccounts = held.promise;
+  await click("Refresh", host.querySelector(".colab-card")!);
+  delete proxy.holdAccounts;
+  await click("Use this account — s***@example.test");
+  await shows("Now using s***@example.test.");
+  await act(async () => { held.resolve(); });
+  expect(doc().querySelector("[aria-current=true]")?.textContent).toContain(SECOND.email);
+});
+
+test("a paste response belongs only to the sign-in that submitted it", async () => {
+  proxy.accounts = [{ ...FIRST }];
+  await openSavedCard();
+  const draft = async (value: string) => {
+    await click("Add account");
+    const field = doc().querySelector<HTMLInputElement>(".login-hint-paste-input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    return field;
+  };
+  const held = Promise.withResolvers<void>();
+  proxy.holdPaste = held.promise;
+  await draft("first");
+  await click("Submit");
+  await click("Cancel", host.querySelector(".pwi-auth-wait")!);
+  const current = await draft("second");
+  await act(async () => { held.resolve(); });
+  expect(current.value).toBe("second");
+  expect(page()).not.toContain("Code submitted");
+  await click("Submit");
+  await shows("Code submitted");
+  expect(current.value).toBe("");
 });
 
 test("switching to an account whose sign-in has ended says so and renews that one", async () => {
@@ -316,6 +390,19 @@ test("the plan, the runtimes and the jobs are shown, and one click stops a runti
   await shows("The runtime is stopped.");
   expect(changes()).toMatchObject([{ method: "DELETE", path: "/api/colab/runtimes/ocx-222222222222" }]);
   expect(page()).not.toContain("ocx-222222222222");
+});
+
+test("a signed-out runtime stays visible when the proxy cannot confirm its stop", async () => {
+  proxy.runtimes = [runtime("ocx-111111111111")];
+  proxy.stopFailure = true;
+  await openPage();
+  const row = (await accountRows()).find(candidate => candidate.textContent?.includes("Google Colab"))!;
+  await click("Log in", row);
+  await shows("ocx-111111111111");
+  await click("Stop — ocx-111111111111");
+  await shows("Could not confirm that the runtime stopped.");
+  expect(page()).not.toContain("The runtime is stopped.");
+  expect(button("Stop — ocx-111111111111").disabled).toBe(false);
 });
 
 test("a runtime of a saved account that is not in use is shown with its account and can be stopped", async () => {

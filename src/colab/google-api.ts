@@ -108,12 +108,29 @@ export function savedColabAccounts(): ReadonlyMap<string, string | undefined> {
  * runtime does not exist, and OpenCodex would then forget one that runs. A token can be withdrawn
  * before it expires, so a 401 renews it once; a second refusal is final.
  */
-async function sendWithColabToken(send: (accessToken: string) => Promise<Response>, account: string): Promise<Response> {
-  const snapshot = await accessSnapshot(account);
-  const response = await send(snapshot.accessToken);
-  if (response.status !== 401) return response;
-  await response.body?.cancel();
-  return send((await accessSnapshot(account, snapshot)).accessToken);
+async function sendWithColabToken(send: (accessToken: string) => Promise<Response>, account: string, signal: AbortSignal): Promise<Response> {
+  // A renewal may be shared. Stop waiting for it without cancelling it for other callers.
+  if (signal.aborted) throw new ColabApiError("unreachable");
+  const aborted = Promise.withResolvers<never>();
+  const stop = () => aborted.reject(new ColabApiError("unreachable"));
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    return await Promise.race([attempt(), aborted.promise]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+
+  async function attempt(): Promise<Response> {
+    const snapshot = await accessSnapshot(account);
+    if (signal.aborted) throw new ColabApiError("unreachable");
+    const response = await send(snapshot.accessToken);
+    if (response.status !== 401) return response;
+    await response.body?.cancel();
+    if (signal.aborted) throw new ColabApiError("unreachable");
+    const renewed = await accessSnapshot(account, snapshot);
+    if (signal.aborted) throw new ColabApiError("unreachable");
+    return send(renewed.accessToken);
+  }
 }
 
 /** `fetch` for Google's addresses. Its failure says nothing: a transport error can describe the request that carried the token. */
@@ -208,7 +225,7 @@ async function colabCall(path: string, { method = "GET", body, account, signal, 
     headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}`, ...(body ? { "Content-Type": "application/json" } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
     signal: requestSignal,
-  }), account);
+  }), account, requestSignal);
   const answer = await readGoogleJson(response, requestSignal);
   if (!response.ok) throw colabErrorFromResponse(response.status, answer);
   // A deletion has nothing to say beyond its status.

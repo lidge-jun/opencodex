@@ -105,7 +105,14 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
   async function runJob(send: SendToColab, path: string, body: ToolFields, call: ToolCall): Promise<ToolFields> {
     const wait = call.waitLeftMs();
     const response = await send(path, { method: "POST", json: { ...body, waitMs: wait }, signal: call.signal, timeoutMs: wait + ANSWER_MARGIN_MS });
-    return jobFields(await response.json() as SentJob);
+    try {
+      const job = await response.json() as SentJob;
+      if (!job?.jobId || !["in_progress", "done", "failed", "cancelled"].includes(job.status)) throw new Error();
+      return jobFields(job);
+    } catch {
+      // A successful header is no receipt: the stream, timeout or JSON parser can fail after submission.
+      throw new ColabToolError("no_answer", `OpenCodex did not return a complete job result. ${MAY_RUN}`);
+    }
   }
 
   function remember(fields: ToolFields): string | undefined {
@@ -202,7 +209,9 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
         if (action === "cancel") transfers.cancel(jobId);
         return transfers.wait(jobId, call.waitLeftMs(), call.signal);
       }
-      return runJob(await openColabProxy(options), `/api/colab/jobs/${encodeURIComponent(jobId)}`, { action }, call);
+      const fields = await runJob(await openColabProxy(options), `/api/colab/jobs/${encodeURIComponent(jobId)}`, { action }, call);
+      remember(fields);
+      return fields;
     });
 
   tool("colab_start_runtime",

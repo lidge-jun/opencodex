@@ -1,6 +1,7 @@
 /** Running code: how it is followed, that it runs once, and what stops it. All of it on a fake clock. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { listAccounts, saveAccountCredential } from "../../src/oauth/store";
+import { getColabPlan } from "../../src/colab/google-api";
 import { settle, ColabHarness, MINUTE, type FakeColab } from "../helpers/google-colab-server";
 import { googleError, MARKER, tokenAnswer } from "../helpers/google-colab-fixture";
 
@@ -10,6 +11,45 @@ let ocx: ColabHarness;
 
 beforeEach(async () => { ocx = await ColabHarness.create(); colab = ocx.colab; });
 afterEach(async () => { await ocx.dispose(); });
+
+for (const stage of ["expired", "refused"]) {
+  test(`a caller can leave while its ${stage} token is renewed, without a late send`, async () => {
+    const { id, credential } = listAccounts("google-colab")[0]!;
+    if (stage === "expired") await saveAccountCredential("google-colab", id, { ...credential, expires: 1 });
+    else colab.onRest = () => googleError(401, {});
+    const renewal = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    ocx.google.token = () => { started.resolve(); return renewal.promise; };
+    const caller = new AbortController();
+    const result = getColabPlan(id, caller.signal).catch((error: unknown) => error);
+    await started.promise;
+    caller.abort();
+    await settle();
+    const beforeRenewal = await Promise.race([result, Promise.resolve("still waiting")]);
+    renewal.resolve(tokenAnswer("one"));
+    await settle();
+    expect(beforeRenewal).toMatchObject({ code: "unreachable" });
+    expect(colab.requests.filter(request => request === "GET subscription")).toHaveLength(stage === "expired" ? 0 : 1);
+  });
+}
+
+test("runtime creation reserves the last job slot until it succeeds or fails", async () => {
+  const { jobs } = ocx.service;
+  const runtime = await ocx.ready();
+  colab.python = () => endless();
+  const request = { client: "a", code: "slow", releaseAfter: false };
+  await Promise.all(Array.from({ length: 63 }, () => jobs.run({ ...request, runtime })));
+  colab.onRest = (_method, path) => path === "runtimespecs" ? googleError(403, {}) : undefined;
+  const start = { client: "a", idleMinutes: 30 };
+  for (const pending of [() => jobs.start(start), () => jobs.run(request)]) {
+    const refused = pending().catch((error: unknown) => error);
+    await expect(jobs.run({ ...request, runtime })).rejects.toMatchObject({ code: "limit_reached" });
+    expect(await refused).toMatchObject({ code: "permission_denied" });
+  }
+  await jobs.run({ ...request, runtime });
+  expect(jobs.views(null)).toHaveLength(64);
+  expect(colab.creations).toHaveLength(1);
+});
 
 /** Code that ends when the test says so. It prints "start" first. */
 function untilTold(): { finish: (outcome?: Record<string, unknown>) => void } {
@@ -257,34 +297,60 @@ describe("a connection that breaks around the sending", () => {
     };
   };
 
-  test.each([["code that did not arrive is sent again", false], ["code that arrived is not", true]])("%s, also when the same code ran before", async (_name, arrives) => {
+  test("lost replies with an advanced history end the job without resending its code", async () => {
     expect(await ocx.job("run")).toMatchObject({ status: "done" });
-    breakAtNextCode(arrives);
+    breakAtNextCode(true);
     const job = await ocx.job("run");
     expect(job).toMatchObject({ status: "in_progress" });
     await colab.clock.advance(2 * SECOND);
-    const done = await ocx.follow(job.jobId);
-    expect(done).toMatchObject({ status: "done", stdout: arrives ? "" : "ran 1+1\n" });
-    expect(done.mayBeIncomplete).toBe(arrives ? true : undefined);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done", stdout: "", mayBeIncomplete: true });
     expect(colab.started).toHaveLength(2);
   });
 
-  test("code that did not arrive is not sent any more after a cancel", async () => {
+  test.each([false, true])("a lost request and a cell that reset its history cannot be told apart (arrived: %s)", async arrives => {
+    const id = await ocx.ready();
+    // Open the session with empty history, then model a cell with an observable side effect.
+    colab.python = (_code, _variables, shell) => { shell.kernel.resetHistory(); };
+    await ocx.job("run", { runtime: id, code: "setup()" });
+    breakAtNextCode(arrives);
+    const job = await ocx.job("run", { runtime: id, code: "work_once()" });
+    await colab.clock.advance(2 * SECOND);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "failed", failure: { code: "run_unclear" } });
+    await colab.clock.advance(10 * MINUTE);
+    expect(colab.started.filter(item => item.code === "work_once()")).toHaveLength(arrives ? 1 : 0);
+  });
+
+  test("a cancel after a lost submission does not claim that it never ran", async () => {
     await ocx.job("run");
     breakAtNextCode(false);
     const job = await ocx.job("run");
     const cancelled = ocx.follow(job.jobId, { action: "cancel", waitMs: 60_000 });
     await colab.clock.advance(2 * SECOND);
-    expect((await cancelled).status).toBe("cancelled");
+    expect(await cancelled).toMatchObject({ status: "failed", failure: { code: "run_unclear" } });
     expect(colab.started).toHaveLength(1);
   });
 
-  test("code that never gets through is given up after 10 minutes, and the job says that nothing ran", async () => {
+  test("a connection lost before submission can still be retried", async () => {
     await ocx.job("run");
     const { kernel } = colab;
     kernel.onMessage = type => {
-      if (type === "execute_request") kernel.drop();
-      return type !== "execute_request";
+      if (type !== "history_request") return true;
+      kernel.onMessage = () => true;
+      kernel.drop();
+      return false;
+    };
+    const job = await ocx.job("run", { code: "work_once()" });
+    await colab.clock.advance(2 * SECOND);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done" });
+    expect(colab.started.filter(item => item.code === "work_once()")).toHaveLength(1);
+  });
+
+  test("a handshake that never gets through is given up after 10 minutes before any submission", async () => {
+    await ocx.job("run");
+    const { kernel } = colab;
+    kernel.onMessage = type => {
+      if (type === "history_request") kernel.drop();
+      return type !== "history_request";
     };
     const job = await ocx.job("run");
     await colab.clock.advance(9 * MINUTE);
@@ -511,6 +577,30 @@ describe("stopping code", () => {
     await colab.clock.advance(MINUTE);
     expect(await ocx.follow(next.jobId)).toMatchObject({ status: "done", stdout: "kept" });
     expect([interrupts() - before, colab.started.length, colab.kernels.length]).toEqual([1, 2, 1]);
+  });
+
+  test("a slow release runs once and cannot extend the cancellation deadline", async () => {
+    colab.python = () => endless();
+    const job = await ocx.job("run", { releaseAfter: true });
+    const answer = ocx.google.intercept!;
+    const release = Promise.withResolvers<void>();
+    let attempts = 0;
+    ocx.google.intercept = async (url, init) => {
+      if (init.method === "DELETE" && url.pathname.endsWith(job.runtime!.id)) {
+        attempts += 1;
+        await release.promise;
+      }
+      return answer(url, init);
+    };
+    unreachable();
+    await ocx.follow(job.jobId, { action: "cancel" });
+    await colab.clock.advance(20 * SECOND);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "cancelled", failure: { code: "still_running" }, releasedRuntime: false });
+    expect(attempts).toBe(1);
+    release.resolve();
+    await settle();
+    expect(colab.runtimes.size).toBe(0);
+    expect(attempts).toBe(1);
   });
 
   test("a cancel before the code was sent waits for nobody", async () => {

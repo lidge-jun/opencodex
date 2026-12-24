@@ -9,7 +9,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { rootAssignmentKey, rootSourceLines, sourceText, type SourceLine } from "../codex/toml-source-lines";
 import { isPlainObject, type JsonObj, type McpServerCommand } from "../integrations/mcp-client-config";
-import { removeJsonMember, setJsonMember } from "./json-text-edit";
+import { emptyObjectWhitespace, removeJsonMember, setJsonMember } from "./json-text-edit";
 
 export const COLAB_MCP_SERVER_NAME = "opencodex-colab";
 
@@ -34,6 +34,9 @@ export interface AddedAround {
   file?: true;
   /** The JSON object that holds the servers was created for the entry. */
   container?: true;
+  /** Original interior of an empty JSON object, or the entire file if it was blank. */
+  emptyWhitespace?: string;
+  blankFile?: string;
   /** Line breaks written before the TOML table. */
   separator?: string;
 }
@@ -112,12 +115,19 @@ export function jsonEntryFormat(container: string): EntryFormat {
       const present = servers[COLAB_MCP_SERVER_NAME];
       const entry = previous !== null && isPlainObject(present) ? renewed(present, jsonEntry(previous), jsonEntry(desired)) : jsonEntry(desired);
       const source = text === null || text.trim() === "" ? "{}\n" : text;
-      const next = doc[container] === undefined
+      const newContainer = doc[container] === undefined;
+      const path = newContainer ? [] : [container];
+      const emptyWhitespace = Object.keys(newContainer ? doc : servers).length === 0 ? emptyObjectWhitespace(source, path) : "";
+      const next = newContainer
         ? setJsonMember(source, [], container, { [COLAB_MCP_SERVER_NAME]: entry })
         : setJsonMember(source, [container], COLAB_MCP_SERVER_NAME, entry);
       return {
         text: checked(next, { ...doc, [container]: { ...servers, [COLAB_MCP_SERVER_NAME]: entry } }),
-        added: { ...(text === null ? { file: true as const } : {}), ...(doc[container] === undefined ? { container: true as const } : {}) },
+        added: {
+          ...(text === null ? { file: true as const } : text.trim() === "" ? { blankFile: text } : {}),
+          ...(newContainer ? { container: true as const } : {}),
+          ...(emptyWhitespace ? { emptyWhitespace } : {}),
+        },
       };
     },
     remove(text, added) {
@@ -126,8 +136,11 @@ export function jsonEntryFormat(container: string): EntryFormat {
       const { [container]: _servers, ...rest } = doc;
       const dropContainer = added.container === true && Object.keys(servers).length === 0;
       if (added.file && dropContainer && Object.keys(rest).length === 0) return null;
-      return dropContainer ? checked(removeJsonMember(text, [], container), rest)
-        : checked(removeJsonMember(text, [container], COLAB_MCP_SERVER_NAME), { ...doc, [container]: servers });
+      if (dropContainer) {
+        const next = checked(removeJsonMember(text, [], container, added.emptyWhitespace), rest);
+        return next === "{}\n" && added.blankFile !== undefined ? added.blankFile : next;
+      }
+      return checked(removeJsonMember(text, [container], COLAB_MCP_SERVER_NAME, added.container ? "" : added.emptyWhitespace), { ...doc, [container]: servers });
     },
   };
 }

@@ -456,11 +456,14 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
     }, pinned);
     if (loginObject(submitted).ok !== true) throw new Error("Code submission was not accepted");
   }
+  if (isLoginOnlyProviderId(provider)) {
+    if (!noWait) return (await import("./colab-accounts")).waitForSignIn(wantsJson, pinned);
+    return printData(start, wantsJson, ["After signing in, check with: ocx colab status"]);
+  }
   if (noWait) {
     printData({ ...start, modelSelection: modelSelectionNextSteps(provider, true) }, wantsJson, modelSelectionGuidance(provider, true));
     return;
   }
-  if (isLoginOnlyProviderId(provider)) return (await import("./colab-accounts")).waitForSignIn(wantsJson, pinned);
   // Outlast the xAI device grant and the proxy-owned M365 browser session.
   for (let attempt = 0; attempt < (device ? 930 : managedM365 ? 375 : 100); attempt++) {
     await Bun.sleep(2_000);

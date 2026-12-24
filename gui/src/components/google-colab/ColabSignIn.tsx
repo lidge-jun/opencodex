@@ -38,10 +38,16 @@ function ClientFileButton({ capture, label, primary, notify, onImported }: {
     if (!file || busy) return;
     if (file.size > CLIENT_FILE_MAX_BYTES) { notify(t("colab.error.file"), false); return; }
     setBusy(true);
-    const answer = await colabRequest(capture, "/api/colab/client", "PUT", { clientFile: await file.text() });
-    setBusy(false);
-    notify(answer.ok ? t("colab.setup.done") : problemText(t, answer), answer.ok);
-    if (answer.ok) onImported();
+    try {
+      const clientFile = await file.text();
+      const answer = await colabRequest(capture, "/api/colab/client", "PUT", { clientFile });
+      notify(answer.ok ? t("colab.setup.done") : problemText(t, answer), answer.ok);
+      if (answer.ok) onImported();
+    } catch {
+      notify(t("colab.error.readFile"), false);
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <>
@@ -110,7 +116,7 @@ export function ColabAccounts({ capture, client, accounts, loadFailed, signIn, n
   const [changing, setChanging] = useState<string | null>(null);
   const label = (account: ColabAccount, among = accounts ?? []) => oauthAccountDisplayLabel(among, account, t);
 
-  const use = async (account: ColabAccount) => {
+  const switchAccount = async (account: ColabAccount) => {
     setChanging(account.id);
     const answer = await colabRequest<{ needsReauth?: boolean }>(capture, "/api/oauth/accounts/active", "PUT", { provider: GOOGLE_COLAB_PROVIDER_ID, accountId: account.id });
     await onChanged();
@@ -127,9 +133,15 @@ export function ColabAccounts({ capture, client, accounts, loadFailed, signIn, n
     setChanging(account.id);
     const query = new URLSearchParams({ provider: GOOGLE_COLAB_PROVIDER_ID, id: account.id });
     const answer = await colabRequest<{ warning?: string }>(capture, `/api/oauth/accounts?${query}`, "DELETE");
+    if (!answer.ok) {
+      setChanging(null);
+      notify(problemText(t, answer), false);
+      void onChanged();
+      return;
+    }
+    // Only the list after deletion can tell us which account replaced this one.
     const left = await onChanged();
     setChanging(null);
-    if (!answer.ok) { notify(problemText(t, answer), false); return; }
     const next = account.active ? left?.find(candidate => candidate.active) : undefined;
     const text = next ? t("colab.accounts.removedNext", { email, next: label(next, left) }) : t("colab.accounts.removed", { email });
     // The warning names runtimes that Google did not confirm to be gone.
@@ -164,7 +176,7 @@ export function ColabAccounts({ capture, client, accounts, loadFailed, signIn, n
                       ? <button type="button" className="btn btn-primary btn-sm" disabled={locked} aria-label={`${t("colab.accounts.renew")} — ${name}`}
                           onClick={() => { void signIn.start(account.id); }}>{t("colab.accounts.renew")}</button>
                       : !account.active && <button type="button" className="btn btn-primary btn-sm" disabled={locked} aria-label={`${t("prov.accountSwitchTitle")} — ${name}`}
-                          onClick={() => { void use(account); }}>{changing === account.id ? t("pws.accountSwitching") : t("colab.accounts.use")}</button>}
+                          onClick={() => { void switchAccount(account); }}>{changing === account.id ? t("pws.accountSwitching") : t("colab.accounts.use")}</button>}
                     <button type="button" className="btn btn-ghost btn-sm btn-icon-only pwi-auth-row-remove" disabled={locked}
                       aria-label={`${t("common.remove")} — ${name}`} title={`${t("common.remove")} — ${name}`}
                       onClick={() => { void remove(account); }}>

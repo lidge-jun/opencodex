@@ -962,6 +962,7 @@ export async function saveCredentialWithReceipt(
       previousAccount: previousAccounts.get(accountId),
     };
   }, [provider, safe], {
+    withConfigLock: isLoginOnlyProviderId(provider) && !!opts.assertBeforePersist,
     assertBeforePersist: registrationPersistGuard(provider, opts.assertBeforePersist),
     finalizeResult: (receipt, store) => {
       receipt.selectionRevision = store[provider]?.selectionRevision;
@@ -1256,7 +1257,10 @@ export async function saveAccountCredential(
       set.activeAccountId = account.id;
       set.selectionRevision = randomUUID();
     }
-  }, [provider, accountId, safe], { assertBeforePersist: registrationPersistGuard(provider, opts.assertBeforePersist) });
+  }, [provider, accountId, safe], {
+    withConfigLock: isLoginOnlyProviderId(provider) && !!opts.assertBeforePersist,
+    assertBeforePersist: registrationPersistGuard(provider, opts.assertBeforePersist),
+  });
   if (pauseCleared) publishOAuthAccountPauseChange(provider);
   return written;
 }
@@ -1500,13 +1504,16 @@ export async function setAccountPaused(
   return result;
 }
 
-/** Remove one account by id; active removal promotes the first usable survivor when available. */
-export async function removeAccount(provider: string, accountId: string): Promise<boolean> {
+export class AccountSwitchRefusedError extends Error {}
+
+/** Remove by id. Check consent under the writer lock before promoting a survivor. */
+export async function removeAccount(provider: string, accountId: string, preventSwitch = false): Promise<boolean> {
   provider = oauthCredentialSlot(provider);
   const removed = await mutateStore(store => {
     const set = store[provider];
     if (!set) return false;
     const before = set.accounts.length;
+    if (preventSwitch && before > 1 && set.activeAccountId === accountId) throw new AccountSwitchRefusedError();
     set.accounts = set.accounts.filter(a => a.id !== accountId);
     if (set.accounts.length === before) return false;
     if (set.accounts.length === 0) {

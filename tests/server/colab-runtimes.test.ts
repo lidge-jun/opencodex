@@ -382,6 +382,18 @@ describe("giving a runtime back", () => {
     expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
   });
 
+  test("a safe integer outside the Date range is a damaged ledger, not a projection error", async () => {
+    const id = await ocx.ready();
+    const path = colabLedgerPath();
+    const saved = readFileSync(path, "utf8");
+    const ledger = JSON.parse(saved);
+    ledger.runtimes[0].createdAt = Number.MAX_SAFE_INTEGER;
+    writeFileSync(path, JSON.stringify(ledger));
+    expect(await status()).toMatchObject({ problem: { code: "ledger_damaged" }, runtimes: [{ id }] });
+    writeFileSync(path, saved);
+    expect((await status()).runtimes[0]?.id).toBe(id);
+  });
+
   test("goes on while the ledger is damaged", async () => {
     const [idle, stopped] = [await ocx.ready({ idleMinutes: 5 }), await ocx.ready()];
     writeFileSync(colabLedgerPath(), "{");
@@ -554,13 +566,16 @@ describe("runtimes nobody looks after", () => {
     neverFinished();
     const start = await ocx.job("runtimes", { idleMinutes: 720 });
     const id = start.runtime!.id;
+    const waiting = await ocx.job("run", { runtime: id });
     const first = ocx.service;
     ocx.restart({ ownerGone: () => false });
     expect(await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).toMatchObject({ status: 409, body: { code: "runtime_busy", error: expect.stringContaining("stops it as soon as") } });
     // Google finishes before the first proxy has looked at the ledger.
     colab.addRuntime(id);
     colab.onRest = (_method, path) => path === "operations/slow" ? Response.json({ name: path, done: true }) : undefined;
-    await colab.clock.advance(20 * SECOND);
+    await colab.clock.advance(3 * SECOND);
+    expect(first.jobs.get(waiting.jobId).outcome).toMatchObject({ status: "failed", failure: { code: "runtime_not_found" } });
+    expect(colab.started).toHaveLength(0);
     expect([colab.runtimes.size, ocx.ledger.runtimes, first.runtimes.views()]).toEqual([0, [], []]);
   });
 
