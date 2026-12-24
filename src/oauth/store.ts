@@ -46,6 +46,7 @@ import {
 import {
   errorCode,
   createOAuthFileLock,
+  OAuthFileLockError,
 } from "./refresh-intent";
 export {
   getAuthRefreshIntentLockPath,
@@ -724,6 +725,13 @@ export function mutateStore<T>(fn:(store:AuthStore)=>T|Promise<T>, retainedValue
       if (!after) {
         if (before) changedProviders.push(provider);
         continue;
+      }
+      // A guarded removal may be waiting on the provider, outside the store lock. Renewals and
+      // plan updates remain possible. A switch or a new survivor could invalidate the consent check.
+      if (before && isLoginOnlyProviderId(provider) &&
+          (before.accountId !== after.activeAccountId || (before.accountIds.length === 1 && after.accounts.length > 1))) {
+        const path = removalReservationPath(provider);
+        if (lstatSync(path, { throwIfNoEntry: false })) (await claimRemovalReservation(path)).release();
       }
       const replaced = before?.set !== after;
       if (isAnthropicInstanceId(provider)) {
@@ -1505,6 +1513,33 @@ export async function setAccountPaused(
 }
 
 export class AccountSwitchRefusedError extends Error {}
+
+const removalReservationPath = (provider: string) => join(getConfigDir(), `auth.${provider}.removal.lock`);
+
+// All reservation checks run inside the auth writer. Never wait there for cleanup, which
+// can itself need the writer to renew a token. The normal OAuth lock reclaims stale files.
+async function claimRemovalReservation(path: string) {
+  try {
+    return await createOAuthFileLock({ path, waitTimeoutMs: 0 }).acquire();
+  } catch (error) {
+    if (!(error instanceof OAuthFileLockError)) throw error;
+    throw new OAuthMutationBusyError("An account removal is in progress or its reservation is unavailable.");
+  }
+}
+
+/** Fence concurrent selections across processes before a login-only provider stops any work. */
+export async function reserveLoginOnlyRemoval(provider: string, accountId: string) {
+  if (!isLoginOnlyProviderId(provider)) throw new AccountSwitchRefusedError();
+  const writer = await createOAuthFileLock({ path: getAuthStoreLockPath(), staleAfterMs: 30_000 }).acquire();
+  try {
+    const set = getAccountSet(provider);
+    if (!set?.accounts.some(account => account.id === accountId)) return null;
+    if (set.accounts.length > 1 && set.activeAccountId === accountId) throw new AccountSwitchRefusedError();
+    return await claimRemovalReservation(removalReservationPath(provider));
+  } finally {
+    writer.release();
+  }
+}
 
 /** Remove by id. Check consent under the writer lock before promoting a survivor. */
 export async function removeAccount(provider: string, accountId: string, preventSwitch = false): Promise<boolean> {

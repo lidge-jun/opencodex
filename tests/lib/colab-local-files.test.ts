@@ -215,7 +215,7 @@ describe("a transfer that takes longer than one call", () => {
     expect(await codeOf(transfers.wait("transfer-unknown", 1))).toBe("job_not_found");
   });
 
-  test("an upload that ends early says that the runtime does not have the new file", async () => {
+  test("a missing final upload reply calls for checking the file before retrying", async () => {
     writeFileSync(join(project, "big.bin"), new Uint8Array(FILE_PART_BYTES + 1));
     const transfers = new Transfers();
     const upload = (send: SendToColab) => startUpload(transfers, send, { path: "big.bin", remotePath: "out/big.bin", runtime: "ocx-one", client: "a" }, allowed);
@@ -229,14 +229,14 @@ describe("a transfer that takes longer than one call", () => {
     const hanging = await upload(then(signal => new Promise((_resolve, reject) => { signal.addEventListener("abort", () => reject(signal.reason)); })));
     await second.promise;
     transfers.cancel(hanging);
-    expect(await transfers.wait(hanging, 5_000)).toMatchObject({ status: "cancelled", transferred_bytes: FILE_PART_BYTES, remote_path: "out/big.bin", note: expect.stringContaining("Upload it again before you use it") });
+    expect(await transfers.wait(hanging, 5_000)).toMatchObject({ status: "cancelled", transferred_bytes: FILE_PART_BYTES, remote_path: "out/big.bin", note: expect.stringContaining("Check the remote file before retrying") });
 
     const messageOf = async (error: Error) => {
       const id = await upload(then(async () => { throw error; }));
       return transfers.wait(id, 5_000).then(() => "no error", (failure: Error) => failure.message);
     };
-    expect(await messageOf(new ColabToolError("no_answer", "OpenCodex did not answer in time."))).toMatch(/^OpenCodex did not answer in time\. .*Upload it again/);
-    expect(await messageOf(new LocalFileError("file_changed", "big.bin became shorter."))).toContain("Upload it again");
+    expect(await messageOf(new ColabToolError("no_answer", "OpenCodex did not answer in time."))).toMatch(/^OpenCodex did not answer in time\. .*Check the remote file before retrying/);
+    expect(await messageOf(new LocalFileError("file_changed", "big.bin became shorter."))).toContain("Check the remote file before retrying");
     // A refusal of the route already says what is there.
     expect(await messageOf(new ColabToolError("transfer_failed", "The runtime refused the last part."))).toBe("The runtime refused the last part.");
   });

@@ -7,7 +7,7 @@ import type { ColabStatus } from "../../src/colab/status";
 import { importColabClient, readColabClient } from "../../src/colab/state";
 import { saveConfig } from "../../src/config";
 import { cancelLoginFlow, getLoginStatus, startLoginFlow } from "../../src/oauth";
-import { getCredential, saveCredential } from "../../src/oauth/store";
+import { getAccountSet, getCredential, saveAccountCredential } from "../../src/oauth/store";
 import { providerManagementConfigError } from "../../src/server/auth-cors";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
@@ -105,7 +105,7 @@ describe("GET /api/colab", () => {
   test("shows a withdrawn sign-in as one to repeat", async () => {
     importColabClient(clientFile());
     await google.signIn();
-    await saveCredential(ID, { ...getCredential(ID)!, expires: Date.now() - 1 });
+    await saveAccountCredential(ID, getAccountSet(ID)!.activeAccountId, { ...getCredential(ID)!, expires: Date.now() - 1 });
     google.token = () => Response.json({ error: "invalid_grant" }, { status: 400 });
     expect(await status()).toMatchObject({ signIn: { state: "sign_in_again" }, plan: null, problem: { code: "sign_in_again" } });
   });

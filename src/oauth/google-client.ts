@@ -31,6 +31,8 @@ export interface GoogleService {
   };
   /** The user's own client, if one is stored. Throws `client-unreadable` when that is unknown. */
   importedClient(): GoogleOAuthClient | null;
+  /** Observe the committed login, after the store assigns its durable login id. */
+  onGrantSaved?(client: GoogleOAuthClient, id: string, issued: OAuthCredentials): void;
 }
 
 const AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -288,9 +290,14 @@ class GoogleOAuthFlow extends OAuthCallbackFlow {
 }
 
 // Keep the check out of the serializable credential and bind it to this exact browser exchange.
-const loginGuards = new WeakMap<OAuthCredentials, () => void>();
+interface GoogleLoginGuard {
+  assertClient(): void;
+  saved(id: string, issued: OAuthCredentials): void;
+}
 
-export function googleLoginGuard(credentials: OAuthCredentials): (() => void) | undefined {
+const loginGuards = new WeakMap<OAuthCredentials, GoogleLoginGuard>();
+
+export function googleLoginGuard(credentials: OAuthCredentials): GoogleLoginGuard | undefined {
   return loginGuards.get(credentials);
 }
 
@@ -315,7 +322,10 @@ export async function loginWithGoogle(service: GoogleService, ctrl: OAuthControl
     if (!sameGoogleClient(requireClient(service), client)) throw new GoogleAuthError(service, "client-changed");
   };
   assertClient();
-  loginGuards.set(credentials, assertClient);
+  loginGuards.set(credentials, {
+    assertClient,
+    saved: (id, issued) => service.onGrantSaved?.(client, id, issued),
+  });
   return credentials;
 }
 

@@ -14,7 +14,7 @@ import { GoogleAuthError } from "../../src/oauth/google-client";
 import { handleLogin } from "../../src/oauth/login-cli";
 import { oauthLoginFailureDiagnostic } from "../../src/oauth/login-cli-errors";
 import { classifyLoginCodeError } from "../../src/oauth/login-flow-state";
-import { getAccountSet, getCredential, resetOAuthReauthReconcileStateForTests, saveAccountCredential, saveCredential } from "../../src/oauth/store";
+import { getAccountSet, getCredential, removeAccount, resetOAuthReauthReconcileStateForTests, saveAccountCredential, saveCredential } from "../../src/oauth/store";
 import { isLoginOnlyProviderId } from "../../src/providers/login-only";
 import type { OcxConfig } from "../../src/types";
 import { clientFile, COLAB_SCOPE, ColabFixture, FAKE_AUTH_CODE, FAKE_BUILT_IN_CLIENT, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, MARKER, tokenAnswer } from "../helpers/google-colab-fixture";
@@ -48,7 +48,8 @@ async function loginCommand(): Promise<string> {
   return printed.join("\n");
 }
 
-const expireToken = () => saveCredential(ID, { ...getCredential(ID)!, expires: Date.now() - 1 });
+// Expiration preserves the login incarnation. saveCredential would simulate a new sign-in.
+const expireToken = () => saveAccountCredential(ID, getAccountSet(ID)!.activeAccountId, { ...getCredential(ID)!, expires: Date.now() - 1 });
 
 beforeEach(() => { google = new ColabFixture(); });
 afterEach(async () => { await google.dispose(); });
@@ -399,6 +400,38 @@ describe("google-colab token renewal", () => {
     expect(google.calls.at(-1)!.form).toMatchObject({
       grant_type: "refresh_token", client_id: FAKE_CLIENT_ID, client_secret: FAKE_CLIENT_SECRET,
     });
+  });
+
+  test("a replacement sign-in uses its built-in client even when this process cached a prior import", async () => {
+    const previous = getCredential(ID)!;
+    await removeAccount(ID, getAccountSet(ID)!.activeAccountId);
+    rmSync(join(google.home, "colab.json"));
+    google.shipClient();
+    // Simulate a different process saving a login without refreshing the first process's client cache.
+    await saveCredential(ID, {
+      ...previous, accountId: "sub-two", email: "person.two@example.com", refresh: "FAKE-REFRESH-two-MARKER", expires: 1,
+    });
+    google.token = () => tokenAnswer("two");
+    await getLoginOnlyAccessSnapshot(ID);
+    expect(google.calls.at(-1)!.form).toMatchObject({
+      client_id: FAKE_BUILT_IN_CLIENT.clientId, refresh_token: "FAKE-REFRESH-two-MARKER",
+    });
+  });
+
+  test("a surviving login keeps its issuer through a handoff and rotating refresh tokens", async () => {
+    const first = getAccountSet(ID)!.activeAccountId;
+    await google.signInAs("two");
+    await removeAccount(ID, first);
+    rmSync(join(google.home, "colab.json"));
+    google.shipClient();
+    google.calls.length = 0;
+    for (const serial of ["first", "next"]) {
+      await expireToken();
+      google.token = () => tokenAnswer("two", { refresh_token: `FAKE-ROTATED-${serial}-MARKER` });
+      await getLoginOnlyAccessSnapshot(ID);
+    }
+    expect(google.calls.map(call => call.form.client_id)).toEqual([FAKE_CLIENT_ID, FAKE_CLIENT_ID]);
+    expect(google.calls[1]!.form.refresh_token).toBe("FAKE-ROTATED-first-MARKER");
   });
 
   test("a damaged settings file ends no sign-in, but lets none begin", async () => {

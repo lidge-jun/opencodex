@@ -79,7 +79,7 @@ export class ColabFiles {
     });
   }
 
-  /** PATCH never replaces an existing name. Keep both files recoverable until publication is confirmed. */
+  /** Keep both files recoverable until publication is confirmed. */
   async #rename(runtime: OwnRuntime, from: string, to: string, caller: AbortSignal): Promise<void> {
     const name = posix.basename(from);
     const backup = `.ocx-previous-${randomUUID()}`;
@@ -104,11 +104,10 @@ export class ColabFiles {
     }
     const published = caller.aborted ? null : await move(from, to, true);
     if (!published?.ok) {
-      // A concurrent writer may have taken the destination. A refused restore preserves both files.
-      const restored = await move(saved, to, true);
+      // Another writer can claim the name. The runtime offers no atomic no-replace
+      // guarantee for a rollback, so keep both names and let the caller reconcile them.
       const reason = published ? `HTTP ${published.status}` : "cancelled";
-      const previous = restored.ok ? "The previous file was restored." : `The previous file is at ${backup}. Check the requested path before restoring it.`;
-      throw new ColabRequestError("transfer_failed", `The completed upload is at ${name} (${reason}). ${previous}`);
+      throw new ColabRequestError("transfer_failed", `The completed upload is at ${name} (${reason}). The previous file is at ${backup}. Check the requested path before restoring either file.`);
     }
     const removed = await this.#contents(runtime, "DELETE", saved).catch(() => null);
     if (!removed?.ok && removed?.status !== 404) {

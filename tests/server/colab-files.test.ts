@@ -114,19 +114,21 @@ describe("upload", () => {
     expect([stored("/content/old"), stored(partial())]).toEqual(["old", "one two"]);
   });
 
-  test("restores the old file when the runtime refuses the completed replacement", async () => {
+  test("a refused replacement keeps both files and reports their names without another rename", async () => {
     await put("m.bin", 1, 1, "old");
     await put("m.bin", 1, 0, "one ");
     let renames = 0;
     colab.onFile = (_url, method) => method === "PATCH" && ++renames === 3 ? new Response(MARKER, { status: 500 }) : undefined;
     const refused = await put("m.bin", 2, 1, "two");
-    expect(refused).toMatchObject({ status: 502, body: { code: "transfer_failed", error: expect.stringContaining("previous file was restored") } });
-    expect([stored("/content/m.bin"), stored("/content/.ocx-upload-one")]).toEqual(["old", "one two"]);
-    expect(names()).toHaveLength(2);
+    const saved = names().find(n => n.includes(".ocx-previous-"))!;
+    expect(refused).toMatchObject({ status: 502, body: { code: "transfer_failed", error: expect.stringContaining(saved.slice("/content/".length)) } });
+    expect(refused.body.error).toContain(".ocx-upload-one");
+    expect([stored(saved), stored("/content/.ocx-upload-one")]).toEqual(["old", "one two"]);
+    expect([names().length, renames]).toEqual([2, 3]);
     expect(colab.fileRequests.some(r => r.method === "DELETE")).toBe(false);
   });
 
-  test("does not replace a competing file while restoring a refused replacement", async () => {
+  test("does not attempt a rollback over a competing file after a refused replacement", async () => {
     await put("m.bin", 1, 1, "old");
     await put("m.bin", 1, 0, "one ");
     let renames = 0;
@@ -138,6 +140,7 @@ describe("upload", () => {
     const saved = names().find(n => n.includes(".ocx-previous-"))!;
     expect([stored("/content/m.bin"), stored(saved), stored("/content/.ocx-upload-one")]).toEqual(["other", "old", "one two"]);
     expect(refused.body.error).toContain(saved.slice("/content/".length));
+    expect(renames).toBe(3);
   });
 
   test.each([2, 3])("a missing reply at rename %i reports both possible names and never deletes a copy", async lost => {

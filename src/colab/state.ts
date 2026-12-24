@@ -16,7 +16,8 @@ import {
   googleProjectNumber, isGoogleClientId, isGoogleClientSecret, resolveGoogleClient, sameGoogleClient,
   type GoogleOAuthClient, type ResolvedGoogleClient,
 } from "../oauth/google-client";
-import { getAccountSet } from "../oauth/store";
+import { getAccountSet, peekAuthStore } from "../oauth/store";
+import type { OAuthCredentials } from "../oauth/types";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 
 /** A client file from Google is under 1 KB. */
@@ -72,12 +73,39 @@ export interface ColabState {
   limits: ColabLimits;
 }
 
-/** The client in the last good file that this process read. */
-let lastRead: { path: string; client: GoogleOAuthClient | null } | undefined;
+// The login incarnation changes on sign-in, but survives token rotation and account selection.
+// Keep only these opaque ids alongside the last good client, never tokens or a second file.
+let lastRead: { path: string; client: GoogleOAuthClient | null; grants: Set<string> } | undefined;
 
-// A settings-only write (even in another process) must not displace a saved grant's issuer.
-function cachedSignedInClient(path: string): GoogleOAuthClient | null {
-  return lastRead?.path === path && lastRead.client && getAccountSet(GOOGLE_COLAB_PROVIDER_ID) ? lastRead.client : null;
+// Observing a cache binding must neither repair the store nor fail an already committed login.
+function observedAccounts() {
+  try { return peekAuthStore()[GOOGLE_COLAB_PROVIDER_ID]?.accounts ?? []; }
+  catch { return []; }
+}
+
+function rememberClient(path: string, client: GoogleOAuthClient | null): void {
+  const accounts = observedAccounts();
+  lastRead = { path, client, grants: new Set(accounts.flatMap(row => row.loginId ? [row.loginId] : [])) };
+}
+
+/** The last settings check preceded this login's write. Bind only the row it actually saved. */
+export function rememberColabGrant(client: GoogleOAuthClient, id: string, issued: OAuthCredentials): void {
+  if (!lastRead || lastRead.path !== getColabStatePath() || !sameGoogleClient(lastRead.client, client)) return;
+  const row = observedAccounts().find(account => account.id === id);
+  if (row?.loginId && row.credential.accountId === issued.accountId && row.credential.refresh === issued.refresh
+    && row.credential.access === issued.access) lastRead.grants.add(row.loginId);
+}
+
+// A different process may have signed out the old accounts and started over with another client.
+function cachedSignedInClient(path: string): GoogleOAuthClient | null | undefined {
+  const cached = lastRead;
+  if (cached?.path !== path) return undefined;
+  const accounts = observedAccounts();
+  if (!accounts.length || !accounts.every(row => row.loginId && cached.grants.has(row.loginId))) {
+    lastRead = undefined;
+    return undefined;
+  }
+  return cached.client;
 }
 
 export function getColabStatePath(): string {
@@ -120,7 +148,7 @@ export function readColabState(): ColabState {
   try {
     text = readFileSync(path, "utf8");
   } catch (error) {
-    if (isMissingPathError(error)) return { client: cachedSignedInClient(path), agentAccess: true, limits: {} };
+    if (isMissingPathError(error)) return { client: cachedSignedInClient(path) ?? null, agentAccess: true, limits: {} };
     throw new ColabSettingsError("settings_unreadable");
   }
   const stored = parseJson(text, "settings_damaged");
@@ -128,9 +156,10 @@ export function readColabState(): ColabState {
     throw new ColabSettingsError("settings_damaged");
   }
   const limits = validLimits(stored.limits);
-  const client = stored.client === undefined ? cachedSignedInClient(path) : isRecord(stored.client) ? validClient(stored.client) : "client_id_invalid";
+  const client = stored.client === undefined ? cachedSignedInClient(path) ?? null : isRecord(stored.client) ? validClient(stored.client) : "client_id_invalid";
   if (limits === null || typeof client === "string") throw new ColabSettingsError("settings_damaged");
-  lastRead = { path, client };
+  // A fallback read cannot authorize additional grants that arrived after the check above.
+  if (stored.client !== undefined || !client) rememberClient(path, client);
   return { client, agentAccess: stored.agentAccess, limits };
 }
 
@@ -154,7 +183,10 @@ function writeColabState(state: ColabState): void {
   try {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
     atomicWriteFile(getColabStatePath(), text);
-    lastRead = { path: getColabStatePath(), client: state.client };
+    // An explicit import/removal starts with no saved accounts. Settings-only writes preserve the binding.
+    if (lastRead?.path !== getColabStatePath() || !sameGoogleClient(lastRead.client, state.client)) {
+      lastRead = { path: getColabStatePath(), client: state.client, grants: new Set() };
+    }
   } catch {
     // The system's own text names full paths, which include the user's name.
     throw new ColabSettingsError("settings_not_saved");
@@ -198,12 +230,13 @@ export function readColabClient(): GoogleOAuthClient | null {
  * renew an imported client's token.
  */
 export function readColabRenewalClient(): GoogleOAuthClient | null {
-  const last = lastRead?.path === getColabStatePath() ? lastRead : undefined;
   try {
     return readColabState().client;
   } catch (error) {
-    if (!last || !(error instanceof ColabSettingsError)) throw error;
-    return last.client;
+    if (!(error instanceof ColabSettingsError)) throw error;
+    const cached = cachedSignedInClient(getColabStatePath());
+    if (cached === undefined) throw error;
+    return cached;
   }
 }
 

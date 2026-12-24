@@ -1,5 +1,5 @@
 /** What the shared Google sign-in needs to know about Google Colab. The rest is `google-client.ts`. */
-import { ColabSettingsError, readColabClient, readColabRenewalClient } from "../colab/state";
+import { ColabSettingsError, readColabClient, readColabRenewalClient, rememberColabGrant } from "../colab/state";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { GoogleAuthError, loginWithGoogle, refreshGoogleToken, type GoogleOAuthClient, type GoogleService } from "./google-client";
 import type { OAuthController, OAuthCredentials } from "./types";
@@ -14,6 +14,7 @@ const COLAB: GoogleService = {
     clientUnreadable: "The stored Google client could not be read. See the reason with: ocx colab status",
   },
   importedClient: () => readable(readColabClient),
+  onGrantSaved: rememberColabGrant,
 };
 
 function readable(read: () => GoogleOAuthClient | null): GoogleOAuthClient | null {

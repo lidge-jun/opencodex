@@ -1146,9 +1146,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     }
     const { getAccountSet } = await import("../../oauth/store");
     const refusal = () => jsonResponse({ error: "Changing the Google Colab account requires the user (agent_consent_required).", code: "agent_consent_required" }, 409);
-    // Avoid starting runtime cleanup when the selection has already changed.
-    const current = preventSwitch ? getAccountSet(provider) : null;
-    if (current?.activeAccountId === id && current.accounts.length > 1) return refusal();
+    // removeOAuthAccount holds the selection reservation across runtime cleanup and commit.
     let result: Awaited<ReturnType<typeof removeOAuthAccount>>;
     try {
       result = await removeOAuthAccount(provider, id, preventSwitch);

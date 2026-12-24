@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withConfigMutationLockSync } from "../../src/config/mutation-lock";
+import { getAccountSet, getCredential, removeAccount, saveCredential } from "../../src/oauth/store";
 import { setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import {
   COLAB_CLIENT_FILE_MAX_BYTES, ColabSettingsError, importColabClient, parseColabClientFile, readColabClient, readColabState,
@@ -85,6 +86,31 @@ describe("stored settings", () => {
     writeFileSync(statePath(), JSON.stringify({ version: 1, agentAccess: false }));
     expect(readColabState().agentAccess).toBe(false);
     expect(readColabRenewalClient()).toEqual({ clientId: FAKE_CLIENT_ID, clientSecret: FAKE_CLIENT_SECRET });
+  });
+
+  test("a replacement grant for the same account cannot resurrect the previous client", async () => {
+    importColabClient(clientFile());
+    await google.signIn();
+    const before = getAccountSet("google-colab")!;
+    rmSync(statePath());
+    // Another process signs in afresh without touching this process's cache.
+    await saveCredential("google-colab", { ...getCredential("google-colab")!, refresh: "FAKE-REPLACEMENT-MARKER" });
+    const after = getAccountSet("google-colab")!;
+    expect(after.activeAccountId).toBe(before.activeAccountId);
+    expect(after.accounts[0]!.loginId).not.toBe(before.accounts[0]!.loginId);
+    updateColabSettings({ agentAccess: false });
+    expect(JSON.parse(readFileSync(statePath(), "utf8"))).not.toHaveProperty("client");
+    expect(readColabRenewalClient()).toBeNull();
+  });
+
+  test("a damaged file cannot fall back across an unrelated sign-out and sign-in", async () => {
+    importColabClient(clientFile());
+    await google.signIn();
+    const grant = getCredential("google-colab")!;
+    await removeAccount("google-colab", getAccountSet("google-colab")!.activeAccountId);
+    await saveCredential("google-colab", { ...grant, accountId: "other", refresh: "FAKE-OTHER-MARKER" });
+    writeFileSync(statePath(), "{ damaged");
+    expect(code(readColabRenewalClient)).toBe("settings_damaged");
   });
 
   test("a client change keeps a switched-off agent access and the limits", () => {

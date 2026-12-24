@@ -8,7 +8,7 @@ import type { ColabAccountDeps } from "../../src/cli/colab-accounts";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
 import { importColabClient, removeColabClient } from "../../src/colab/state";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
-import { OAUTH_PROVIDERS } from "../../src/oauth";
+import { OAUTH_PROVIDERS, removeOAuthAccount } from "../../src/oauth";
 import { getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setAccountPlan, setActiveAccount } from "../../src/oauth/store";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { clientFile, ColabFixture, MARKER } from "../helpers/google-colab-fixture";
@@ -160,20 +160,35 @@ describe("ocx colab use", () => {
 describe("the account commands", () => {
   const account = (args: string[], deps = proxy().deps) => capture(() => cmdAccount(args, deps));
 
-  test("an agent cannot promote another account if the user switches during runtime cleanup", async () => {
+  test("the guarded command prevents a competing switch until removal commits", async () => {
     const def = OAUTH_PROVIDERS[ID]!;
     if (!def.loginOnly || !def.endSignIn) throw new Error("missing Colab cleanup");
     const original = def.endSignIn;
+    let refused = false;
     def.endSignIn = async (id, commit) => {
-      await setActiveAccount(ID, id);
+      try { await setActiveAccount(ID, id); }
+      catch (error) { refused = (error as { code?: string }).code === "oauth_mutation_busy"; }
       return { value: await commit() };
     };
     try {
       const result = await account(["remove", ID, "lab", "--yes"], { ...proxy().deps, agentDriven: () => true });
-      expect(result).toMatchObject({ code: 1, err: expect.stringContaining("agent_consent_required") });
-      expect(inUse()).toBe(2);
-      expect(listAccounts(ID).map(row => row.id)).toEqual(ids);
+      expect(refused).toBe(true);
+      expect(result.code).toBe(0);
+      expect(inUse()).toBe(1);
+      expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
     } finally { def.endSignIn = original; }
+  });
+
+  test("failed cleanup releases the reservation and preserves the saved account", async () => {
+    const def = OAUTH_PROVIDERS[ID]!;
+    if (!def.loginOnly || !def.endSignIn) throw new Error("missing Colab cleanup");
+    const original = def.endSignIn;
+    def.endSignIn = async () => { throw new Error("cleanup failed"); };
+    try {
+      await expect(removeOAuthAccount(ID, ids[1]!, true)).rejects.toThrow("cleanup failed");
+    } finally { def.endSignIn = original; }
+    expect(listAccounts(ID).map(row => row.id)).toEqual(ids);
+    expect(await setActiveAccount(ID, ids[1]!)).toBe(true);
   });
 
   test("an agent can still remove a saved account without switching", async () => {

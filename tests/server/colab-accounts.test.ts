@@ -175,6 +175,44 @@ describe("a runtime of an account that is not in use", () => {
 });
 
 describe("removing an account", () => {
+  const guarded = (id: string) => ocx.call("DELETE", `/api/oauth/accounts?provider=${ID}&idWithoutSwitch=${id}`);
+
+  test("a switch that won the race leaves the selected account's work untouched", async () => {
+    await use(second);
+    const id = await ocx.ready();
+    expect(await guarded(second)).toMatchObject({ status: 409, body: { code: "agent_consent_required" } });
+    expect(inUse()).toBe(second);
+    expect(colab.runtimes.has(id)).toBe(true);
+    expect(ocx.google.calls.filter(call => call.method === "DELETE")).toEqual([]);
+    expect(await ocx.job("run", { runtime: id })).toMatchObject({ status: "done" });
+  });
+
+  test("an accepted removal blocks a later selection but permits cleanup and token refresh", async () => {
+    const id = await ocx.ready();
+    await use(second);
+    await expire(first);
+    const release = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const answer = ocx.google.intercept!;
+    ocx.google.intercept = async (url, init) => {
+      if (init.method === "DELETE") { entered.resolve(); await release.promise; }
+      return answer(url, init);
+    };
+    const removing = guarded(first);
+    try {
+      await entered.promise;
+      expect(await use(first)).toMatchObject({ status: 503, body: { error: { code: "oauth_mutation_busy" } } });
+      expect(inUse()).toBe(second);
+      expect((await guarded(first)).status).toBe(503);
+    } finally { release.resolve(); }
+    expect((await removing).status).toBe(200);
+    expect(colab.runtimes.has(id)).toBe(false);
+    expect(listAccounts(ID).map(a => a.id)).toEqual([second]);
+    await ocx.google.signInAs("one");
+    const added = listAccounts(ID).find(a => a.id !== second)!;
+    expect((await use(added.id)).status).toBe(200);
+  });
+
   test("gives back only its runtimes, with its own token, and leaves the account in use", async () => {
     const one = await ocx.ready();
     await use(second);

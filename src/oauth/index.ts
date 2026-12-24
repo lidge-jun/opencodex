@@ -49,6 +49,7 @@ import {
   readOAuthRefreshIntent,
   removeAccount,
   removeCredential,
+  reserveLoginOnlyRemoval,
   rollbackCredentialWriteIfMatch,
   saveAccountCredential,
   saveCredential,
@@ -247,9 +248,15 @@ function oauthLoginWritesProviderRow(name: string): boolean {
  * `warning` says what is left in that account.
  */
 export async function removeOAuthAccount(provider: string, accountId: string, preventSwitch = false): Promise<{ removed: boolean; warning?: string }> {
-  const remove = () => removeAccount(provider, accountId, preventSwitch);
-  const { value: removed, warning } = await OAUTH_PROVIDERS[provider]?.endSignIn?.(accountId, remove) ?? { value: await remove() };
-  return { removed, warning };
+  const reservation = preventSwitch ? await reserveLoginOnlyRemoval(provider, accountId) : undefined;
+  if (reservation === null) return { removed: false };
+  try {
+    const remove = () => removeAccount(provider, accountId, preventSwitch);
+    const { value: removed, warning } = await OAUTH_PROVIDERS[provider]?.endSignIn?.(accountId, remove) ?? { value: await remove() };
+    return { removed, warning };
+  } finally {
+    reservation?.release();
+  }
 }
 
 /** Sign out of the account in use. A login-only one is named first, because the user may switch while its feature lets go of it. */
@@ -1170,11 +1177,15 @@ export async function runLogin(
     throw new Error("Native Kiro device accounts cannot be reauthenticated with kiro-cli; remove and re-add the account.");
   }
   const rawCred = await def.login(ctrl, opts, loginProviderConfig);
-  const assertClient = googleLoginGuard(rawCred);
-  const assertBeforePersist = assertClient ? () => {
+  const googleGuard = googleLoginGuard(rawCred);
+  const assertBeforePersist = googleGuard ? () => {
     deps.assertCurrentOwner?.();
-    assertClient();
+    googleGuard.assertClient();
   } : deps.assertCurrentOwner;
+  const accountPersisted = (id: string): void => {
+    googleGuard?.saved(id, rawCred);
+    deps.onAccountPersisted?.(id);
+  };
   const cred: OAuthCredentials = rawCred.source ? rawCred : { ...rawCred, source: "oauth" };
   if (isAnthropicOAuthInstance(provider)) assertAnthropicCredentialSource(provider, cred);
   const settleKiroTransaction = deps.settleKiroLoginTransaction ?? settleKiroLoginTransaction;
@@ -1198,7 +1209,7 @@ export async function runLogin(
         clearAutomaticPause: true,
       });
       // A reauth whose account was deleted meanwhile wrote nothing and owns no row to report.
-      if (written) deps.onAccountPersisted?.(opts.reauthAccountId);
+      if (written) accountPersisted(opts.reauthAccountId);
     } else {
       const saveOptions = {
         preserveIdentityless: opts?.forceLogin === true || (provider === "anthropic" && cred.source === "local-cli"),
@@ -1210,12 +1221,11 @@ export async function runLogin(
           cred,
           saveOptions,
         );
-        if (kiroCredentialWrite) deps.onAccountPersisted?.(kiroCredentialWrite.accountId);
+        if (kiroCredentialWrite) accountPersisted(kiroCredentialWrite.accountId);
       } else {
         // The receipt names the row written; a stubbed save may return none.
-        // The receipt names the row written; a stubbed save may return none.
         const receipt = await (deps.saveCredential ?? saveCredential)(provider, cred, saveOptions);
-        if (receipt) deps.onAccountPersisted?.(receipt.accountId);
+        if (receipt) accountPersisted(receipt.accountId);
       }
     }
     await def.signedIn?.();
