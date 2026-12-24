@@ -1062,17 +1062,12 @@ mod tests {
 
     #[test]
     fn a_failed_cleanup_names_the_tray_stop_recovery() {
-        // #9674: after a failed cleanup, a retry met the runtime
-        // the supervisor had brought back. The tray retry keeps its short reason; the page adds the
-        // one step the app offers, and no manual installer (the runtime may still be serving).
+        // #9674: the proxy stopped but its client cleanup failed. The tray retry keeps the short
+        // reason; the page adds the one step the app offers, and no manual installer.
         let readiness =
             super::RestartReadiness::DrainFailed(StopFailureCategory::SharedTeardownFailed);
         let failure = super::InstallFailure::restart(readiness, true);
-        assert_eq!(
-            failure.retry_reason,
-            "the proxy stopped and client configuration cleanup failed, so clients may still point at the stopped proxy"
-        );
-        assert!(!failure.manual_download);
+        assert_eq!(failure.retry_reason, readiness.describe());
         let page = serde_json::to_value(failure).unwrap();
         assert_eq!(page["message"], "The update was downloaded and verified, but the proxy stopped and client configuration cleanup failed, so clients may still point at the stopped proxy. Installation has not started. Choose Stop proxy in the tray menu, then select Install update again.");
         assert_eq!(page["manualDownload"], false);
