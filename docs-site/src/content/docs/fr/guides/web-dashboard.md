@@ -70,8 +70,10 @@ force jamais d'actualisation en amont.
   fournisseur dans Fournisseurs, où ses comptes ou clés API sont gérés.
 - La barre reste toujours sur une seule ligne. Quand les étiquettes ne tiennent pas, faites-la
   défiler horizontalement ou utilisez les boutons « et » à chaque extrémité.
-- Les fournisseurs qui ne signalent aucune fenêtre de quota sont omis. La barre est masquée quand
-  aucun fournisseur n'en signale.
+- Pour chaque clé API et chaque modèle, la barre affiche **quota restant / limite**. Si une seule
+  valeur est connue, elle apparaît avec son libellé, même si elle vaut zéro.
+- Les fournisseurs sans rapport de quota ni valeur mesurée pour une clé API sont omis.
+  La barre est masquée si aucun fournisseur ne dispose de ces données.
 - Le bord droit indique quand le tableau de bord a lu les rapports pour la dernière fois. Il passe en
   ambre lorsque la dernière lecture a échoué et que la lecture précédente est encore affichée.
 

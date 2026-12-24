@@ -71,8 +71,10 @@ zaman yukarı akışta yenilemeye zorlamaz.
   sekmesini açar; hesaplar veya API anahtarları orada yönetilir.
 - Çubuk her zaman tek satırdır. Etiketler sığmadığında yatay kaydırın veya iki uçtaki « ve »
   düğmelerini kullanın.
-- Kota penceresi bildirmeyen sağlayıcılar gösterilmez. Hiçbir sağlayıcı bildirmiyorsa
-  çubuk gizlenir.
+- Her API anahtarı ve model için **kalan / limit** gösterilir. Yalnızca bir değer
+  biliniyorsa sıfır olsa bile etiketiyle birlikte gösterilir.
+- Kota raporu bulunmayan ve API anahtarı için kalan miktarı da limiti de bilinmeyen
+  sağlayıcılar gösterilmez. Gösterilecek sağlayıcı yoksa çubuk gizlenir.
 - Sağ kenar, kontrol panelinin raporları en son ne zaman okuduğunu gösterir. Son okuma
   başarısız olduğunda ve önceki değer hâlâ gösterildiğinde amber renge döner.
 
