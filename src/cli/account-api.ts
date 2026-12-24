@@ -100,6 +100,8 @@ import type { AntigravityRiskSeams } from "../oauth/antigravity-risk";
 export interface AccountDeps {
   /** Test seams for the Google Antigravity acknowledgement (agent detection, prompt visibility). */
   antigravityRisk?: AntigravityRiskSeams;
+  /** Test seam for commands that only a person may run. Defaults to `isAgentDriven`. */
+  agentDriven?: () => boolean;
   /** Test injection: skip findLiveProxy and call the API at this base URL. */
   baseUrl?: string;
   fetchImpl?: typeof fetch;

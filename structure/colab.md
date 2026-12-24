@@ -6,11 +6,21 @@
 
 - `google-colab` is an entry in `OAUTH_PROVIDERS` (`src/oauth/provider-table.ts`) with `loginOnly: true` and without `providerConfig` or `defaultModel`. `oauthLoginWritesProviderRow` in `src/oauth/index.ts` is the one place that decides whether a login touches `config.providers`; it answers no for `chatgpt` and for every login-only entry.
 - `src/providers/login-only.ts` names the login-only ids as pure data, so shared code can ask without loading the feature. A test keeps that list equal to the table.
-- The account is a single slot in `auth.json`: a second sign-in replaces the first. There is no pool, rotation or failover, because Colab forbids several accounts used to get around its limits.
 - The name is reserved. `providerManagementConfigError` refuses a provider row called `google-colab`, `routeModel` refuses a hand-written one, and `mayResolveModelsOAuth` gives it no token.
 - `GET /api/oauth/providers` leaves login-only ids out, because the dashboard and the full `ocx account list` treat every id in it as a provider that brings models. Sign-in, status and sign-out accept them, and `ocx status` lists the sign-in.
 - `listLiveOAuthAccountKeys` counts a stored login-only account as live without a config row. Otherwise a settings change during a renewal would drop the mark that asks for a new sign-in.
-- The general token resolvers in `src/oauth/index.ts` refuse a login-only account, because their callers take the destination from a config row. `getLoginOnlyAccessSnapshot` is the only way to the token, and `src/colab/google-api.ts` is its only caller.
+- The general token resolvers in `src/oauth/index.ts` refuse a login-only account, because their callers take the destination from a config row. `getLoginOnlyAccessSnapshot` is the only way to the token. `src/colab/google-api.ts` asks for the token of a named account; `loginOnlySignInEnded` only looks whether there still is one.
+
+## Saved accounts
+
+Several Google accounts can be saved, one of them is in use, and only the user changes which. There is no pool, rotation or failover, because Colab forbids several accounts used to get around its limits.
+
+- A sign-in never selects. `saveCredentialWithReceipt` keeps the active account of a login-only provider, so another account is saved beside the one in use, and a saved one is only renewed. Google's account ID tells them apart, and a sign-in without it is refused.
+- `ocx colab accounts` lists them from `auth.json` alone, with the plan that the last status of each one stored (`setAccountPlan`). `ocx colab use` switches by number, alias or a part of the address through `PUT /api/oauth/accounts/active`, or in the same store when no proxy runs. An unclear text lists the matches and changes nothing. The route waits up to 5 seconds for a renewal of the chosen account and answers `needsReauth` when its sign-in has ended.
+- `src/cli/colab-accounts.ts` is behind `ocx account use`, `alias` and `remove google-colab` as well. It refuses an agent-driven run with `agent_consent_required` for every command that would change the account in use, which includes signing out of it while others are saved.
+- Nothing else switches: not a limit, not missing hardware, not an expired sign-in. The status, the tools and every error are about the account in use and never say that others are saved.
+- Signing out, or removing the account in use, puts the first usable saved account in use, as for other providers. The route answers its name in `accountInUse`, and the command prints it. `signOutOfOAuthAccount` fixes the account before its runtimes are given back, so a switch meanwhile cannot remove another one.
+- One Google client serves all of them, so it stays bound until the last account is gone.
 
 ## Shared Google sign-in
 
@@ -31,7 +41,7 @@ The first complete client in this order is used. An id works only with its own s
 - `src/oauth/opencodex-google-client.ts` holds both constants and nothing else. They are empty: OpenCodex ships no Google client until its maintainers register one that belongs to the project. Once a value is there, `ocx login google-colab` works without any setup, and no setup text appears.
 - A service with a broad scope takes a client of its own, because Google's unverified-app screen and user cap would otherwise reach every service on the common client.
 - The variables must be set for the running proxy as well as for the command, since both renew tokens. Not every agent is kept away from them: the scoped environments of the coding-agent adapters leave `OPENCODEX_` names out, but the remote workspace agents, Cursor's native local execution and every program started from the same terminal inherit them. Import the client instead when its secret must not be handed to them.
-- Only the client that issued a token can renew it. An imported client therefore cannot be added, replaced or removed while signed in, and the login compares the client again after the browser step.
+- Only the client that issued a token can renew it. An imported client therefore cannot be added, replaced or removed while any account is saved, and the login compares the client again after the browser step.
 
 ## Setting up an own client
 
@@ -58,7 +68,7 @@ The file holds a client secret. Its text never belongs in a chat, including one 
 - `src/colab/status.ts` builds the one projection that `GET /api/colab` and `ocx colab status` share: the client in use (`imported`, `built_in` or `none`), sign-in state, plan, hardware and at most one problem. It contains no token and no secret, and the email follows `privacy.maskEmails`.
 - The same projection lists the runtimes OpenCodex created, its jobs without their output, and `otherRuntimes`: how many runtimes of the account it did not create. Nothing else is said about those.
 - `src/server/management/colab-routes.ts` serves `GET /api/colab`, `PUT` and `DELETE /api/colab/client`, `PUT /api/colab/settings`, and the routes for runtimes, jobs and files below. `src/server/management-api.ts` imports it on request. Sign-in, cancel and sign-out use the shared `/api/oauth/*` routes.
-- `src/cli/colab.ts` serves `ocx colab setup` and `ocx colab status`. The status, an import and a removal go through the running proxy; the command uses the same files itself when none runs, when this machine is a hub client or a Remote Link Child whose listener serves no management, or when the proxy answers 404 because it predates these routes. These are the files `ocx login google-colab` uses on the same machine. `ocx colab setup` without a file only reads which client this process would sign in with. Signing in and out are `ocx login google-colab` and `ocx logout google-colab`. No error of `ocx colab` repeats an argument, because the content of a client file can be passed by mistake.
+- `src/cli/colab.ts` serves `ocx colab setup` and `ocx colab status`. The status, a switch of the account, an import and a removal go through the running proxy; the command uses the same files itself when none runs, when this machine is a hub client or a Remote Link Child whose listener serves no management, or when the proxy predates these routes (`viaProxy` in `src/cli/colab-shared.ts`). These are the files `ocx login google-colab` uses on the same machine. `ocx colab setup` without a file only reads which client this process would sign in with. Signing in and out are `ocx login google-colab` and `ocx logout google-colab`. No error of `ocx colab` repeats an argument, because the content of a client file can be passed by mistake.
 
 ## Runtimes
 
@@ -70,8 +80,8 @@ A runtime uses the user's plan as long as it exists, so every way to lose sight 
 - Google refuses a creation with one sentence that fits three reasons: no free machine, too many active runtimes, or no paid units left. `no_capacity` names all three with what to do.
 - A runtime goes back after `idleMinutes` (1 to 720, 30 by default, chosen by the agent) without a job or a file transfer, counted from the end of the last one; after a job with `releaseAfter`; on request; when the user's `maxRuntimeMinutes` is over; and when the proxy stops (`src/lib/optional-shutdown-hooks.ts`). A deletion that failed is tried again every 15 seconds.
 - Several OpenCodex processes share the ledger. Each uses only its own runtimes and shows those of the others as `unknown`, but any of them can stop any. A process deletes the runtimes of one that is gone (`src/lib/process-holder.mjs`). `src/server/background-lifecycle.ts` starts that at a server start, and only when the ledger exists (`src/lib/colab-ledger-path.ts`), so the feature stays unloaded otherwise.
-- `endSignIn` on the login-only entry gives back every runtime of the account while the old credential still works: before a sign-out through the route or `ocx logout`, and before another account replaces it. It waits up to 15 seconds for Google. What is not confirmed keeps its row and is named in a warning, and the next sign-in to that account deletes it. Signing in to the same account again keeps the runtimes.
-- A request about a runtime is sent only with the token of the account that owns it. With another one Google answers "no such runtime", and OpenCodex would forget a runtime that is still there.
+- `endSignIn` on the login-only entry gives back every runtime of an account while its credential still works: before a sign-out through the route or `ocx logout`, and before the account is removed. It waits up to 15 seconds for Google. What is not confirmed keeps its row and is named in a warning, and the next sign-in to that account (`signedIn`) deletes it. Signing in to a saved account again keeps the runtimes.
+- A runtime belongs to the account that started it, and every request about it uses that account's token. With another one Google answers "no such runtime", and OpenCodex would forget a runtime that is still there. After a switch its jobs and begun file transfers finish and stay readable, and idle release, limits, clean-up and shutdown go on for it. New work goes to the account in use only. `maxRuntimes` counts per account.
 
 ## Jobs
 
@@ -128,6 +138,7 @@ With `agentAccess` off every one of them answers `agent_access_off`, except stop
 - `tests/oauth/oauth-google-client.test.ts` covers the client order and a second, made-up service.
 - `tests/oauth/oauth-google-colab-login.test.ts`, `tests/config/colab-state.test.ts`, `tests/server/colab-routes.test.ts` and `tests/cli/cli-colab.test.ts` run against a pretend Google (`tests/helpers/google-colab-fixture.ts`) whose credentials share one marker word that no output may contain. No test signs in to Google.
 - `tests/server/colab-jobs.test.ts`, `tests/server/colab-runtimes.test.ts` and `tests/server/colab-files.test.ts` go through the management routes to a pretend Colab with a fake clock (`tests/helpers/google-colab-server.ts`). It starts code by Google's rules, so a test sees code that ran twice, and it cuts calls after 300 seconds, fails with bare sentences and can limit the runs per minute, as the live service did on 2026-12-24. Every answer, log line and ledger is searched for the marker word.
+- `tests/server/colab-accounts.test.ts` and `tests/cli/cli-colab-accounts.test.ts` save two accounts. The pretend Colab hides a runtime from every account but the one that made it.
 - `tests/cli/cli-colab-mcp.test.ts` starts the real `ocx colab mcp` and talks to it over stdio, with a stand-in for the proxy's routes (`tests/helpers/colab-route-stand-in.ts`). `tests/lib/colab-local-files.test.ts` covers folders, links and broken transfers.
 - `tests/e2e-style/colab-end-to-end.test.ts` runs a real proxy, two real `ocx colab mcp` processes and the real commands in one temporary home, in about 80 seconds. `tests/helpers/colab-world.ts` serves the pretend Colab to them, and `tests/helpers/google-redirect-preload.ts` sends their requests for Google there and refuses every other address, so product code needs no way to change Google's address.
 - `tests/clients/colab-client-connect.test.ts` and `tests/server/colab-client-routes.test.ts` connect clients in temporary homes only.

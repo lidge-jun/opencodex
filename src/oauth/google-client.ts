@@ -276,7 +276,10 @@ class GoogleOAuthFlow extends OAuthCallbackFlow {
       code_verifier: this.#verifier,
     }, this.ctrl.signal);
     assertScopesGranted(this.#service, payload.scope);
-    return credentialsFromPayload(this.#service, payload);
+    const credentials = credentialsFromPayload(this.#service, payload);
+    // Several accounts can be saved, and only Google's ID tells which one this sign-in is for.
+    if (!credentials.accountId) throw new GoogleAuthError(this.#service, "token-invalid");
+    return credentials;
   }
 }
 

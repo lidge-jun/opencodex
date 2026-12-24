@@ -134,9 +134,10 @@ export class ColabJobs {
     if (!job.outcome) job.end.abort(CANCELLED);
   }
 
-  views(): JobView[] {
+  /** The jobs of an account, or all of them while signed out. Any other job is still found by its ID. */
+  views(account: string | null): JobView[] {
     this.#prune();
-    return [...this.#jobs.values()].map(job => this.view(job, false));
+    return [...this.#jobs.values()].filter(job => account === null || job.runtime.account === account).map(job => this.view(job, false));
   }
 
   view(job: Job, withOutput = true): JobView {

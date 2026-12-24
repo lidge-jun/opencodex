@@ -89,6 +89,16 @@ Relay the warning and let the user run the command themselves or use the
 dashboard. The management API cannot tell an agent holding the admin token from
 the CLI, so for that route this rule is the boundary.
 
+### Google account for Google Colab
+
+Which saved Google account Google Colab uses is the user's decision, because Colab
+forbids several accounts used to get around its limits. An agent must never switch
+accounts, and must not propose it when a limit is reached or hardware is missing.
+`ocx colab use`, `ocx account use google-colab`, and a sign-out or removal that would
+put another account in use refuse agent-driven runs with `agent_consent_required`.
+The management API cannot tell an agent holding the admin token from the CLI, so for
+`PUT /api/oauth/accounts/active` this rule is the boundary.
+
 ### Antigravity task delegation
 
 Explicit Antigravity task delegation (`ocx agy-task`) is opt-in and off by
@@ -183,10 +193,13 @@ agent-driven callers regardless:
   Antigravity acknowledgement, refused for agent-driven CLI runs.
 - [`src/cli/openai-batch.ts`](./src/cli/openai-batch.ts) — paid Batch submission,
   refused for agent-driven CLI runs.
+- [`src/cli/colab-accounts.ts`](./src/cli/colab-accounts.ts) — the switch to another
+  Google account for Colab, refused for agent-driven CLI runs.
 
 Regression coverage: `tests/server/startup-prompt.test.ts`,
 `tests/cli/agent-driven.test.ts`, `tests/server/sidebar-routes.test.ts`,
-`tests/oauth/oauth-antigravity-risk.test.ts`, `tests/cli/cli-openai-batch-jobs.test.ts`.
+`tests/oauth/oauth-antigravity-risk.test.ts`, `tests/cli/cli-openai-batch-jobs.test.ts`,
+`tests/cli/cli-colab-accounts.test.ts`.
 
 ### Paid OpenAI Batch submission
 

@@ -5,13 +5,16 @@
  * before Google is asked for it until Google confirmed that it is gone. The process that created it
  * looks after it. When that process is gone, the next one deletes the runtime. A runtime without a
  * row belongs to the user and is never named or touched.
+ *
+ * Several Google accounts can be saved. New work goes to the one in use, but a runtime stays with the
+ * account that started it: every request about it uses that account's token, whichever is in use.
  */
 import { randomUUID } from "node:crypto";
 import { observeRecordedHolder, selfHolderIdentity } from "../lib/process-holder.mjs";
 import type { ColabClock } from "./clock";
 import { ColabRequestError, describeColabError } from "./errors";
 import {
-  ColabApiError, colabRuntimeExists, currentColabAccount, deleteColabRuntime, listColabRuntimeSpecs, pollColabOperation, requestColabRuntime,
+  ColabApiError, colabRuntimeExists, currentColabAccount, deleteColabRuntime, listColabRuntimeSpecs, pollColabOperation, requestColabRuntime, savedColabAccounts,
   type ColabApiErrorCode, type ColabHardware, type ColabRuntimeSpec,
 } from "./google-api";
 import { changeLedger, dropLedgerRow, readLedger, type LedgerRow } from "./ledger";
@@ -33,7 +36,7 @@ const CREATE_SETTLED_MS = 20 * MINUTE_MS;
 const SIGN_OUT_LIMIT_MS = 15_000;
 /** Errors that come from the sign-in, so no request was sent. */
 const SIGN_IN_ERRORS: ReadonlySet<ColabApiErrorCode> = new Set(["not_signed_in", "sign_in_again", "sign_in_failed", "account_changed"]);
-/** Colab ends every runtime within about a day, so an older row of another account is of no use. */
+/** Colab ends every runtime within about a day, so an older row of an account that is not saved is of no use. */
 const FORGET_AFTER_MS = 7 * 24 * 60 * MINUTE_MS;
 
 export interface RuntimeView {
@@ -150,8 +153,8 @@ export class ColabRuntimes {
   readonly #ownerGone: (owner: LedgerRow["owner"]) => boolean;
   readonly #own = new Map<string, OwnRuntime>();
   readonly #stopped = new AbortController();
-  /** Sign-outs under way. Nothing may start then, or the runtime would outlive the sign-in. */
-  #endingAccount = 0;
+  /** Accounts being removed. Nothing may start in one, or the runtime would outlive the sign-in. */
+  readonly #ending: string[] = [];
   /** Runtimes whose failed deletion is in the log already. */
   readonly #reported = new Set<string>();
   #looking = false;
@@ -182,9 +185,8 @@ export class ColabRuntimes {
     };
   }
 
-  /** The runtimes of the signed-in account. While signed out, every one that Google did not confirm to be gone. */
-  views(): RuntimeView[] {
-    const account = currentColabAccount();
+  /** The runtimes of the account in use. While signed out, every one that Google did not confirm to be gone. */
+  views(account = currentColabAccount()): RuntimeView[] {
     return readLedger().filter(row => account === null || row.account === account).map(row => this.#view(row));
   }
 
@@ -193,10 +195,13 @@ export class ColabRuntimes {
     return this.#own.has(runtime.id) ? this.#view(runtime) : null;
   }
 
-  /** A runtime by name. A busy one is fine: a second session runs beside the first. */
-  find(id: string): OwnRuntime {
+  /**
+   * A runtime by name. A busy one is fine: a second session runs beside the first. Only work that
+   * has `begun` may go on in a runtime of an account that is not in use any more.
+   */
+  find(id: string, begun = false): OwnRuntime {
     const own = this.#own.get(id);
-    if (own && own.state !== "stopping" && own.account === currentColabAccount()) return own;
+    if (own && own.state !== "stopping" && (begun || own.account === currentColabAccount())) return own;
     if (!own && this.views().some(view => view.id === id)) throw new ColabRequestError("runtime_busy", "Another OpenCodex process looks after this runtime. Start one of your own.");
     throw new ColabRequestError("runtime_not_found");
   }
@@ -214,14 +219,14 @@ export class ColabRuntimes {
 
   #assertStarting(account: string | null): asserts account is string {
     if (this.#stopped.signal.aborted) throw new ColabRequestError("shutting_down");
-    if (account === null || this.#endingAccount > 0 || account !== currentColabAccount()) throw new ColabApiError("not_signed_in");
+    if (account === null || this.#ending.includes(account) || !savedColabAccounts().has(account)) throw new ColabApiError("not_signed_in");
   }
 
   /** Record a new runtime and ask Google for it. The answer comes before the runtime is ready. */
   async start(wish: HardwareWish, idleMinutes: number): Promise<OwnRuntime> {
     const account = currentColabAccount();
     this.#assertStarting(account);
-    const hardware = chooseHardware(await listColabRuntimeSpecs(), wish);
+    const hardware = chooseHardware(await listColabRuntimeSpecs(account), wish);
     const { maxRuntimes } = readColabState().limits;
     const createdAt = this.#clock.now();
     const row: LedgerRow = {
@@ -306,9 +311,9 @@ export class ColabRuntimes {
     return this.#used(runtime);
   }
 
-  /** Run a file transfer, during which the runtime is not idle. */
-  async transfer<T>(id: string, work: (runtime: OwnRuntime) => Promise<T>): Promise<T> {
-    const runtime = this.find(id);
+  /** Run a part of a file transfer, during which the runtime is not idle. `begun`: not the first part. */
+  async transfer<T>(id: string, begun: boolean, work: (runtime: OwnRuntime) => Promise<T>): Promise<T> {
+    const runtime = this.find(id, begun);
     if (runtime.state !== "ready") throw new ColabRequestError("runtime_busy", "The runtime is still starting. Try again when colab_status shows it as ready.");
     runtime.transfers += 1;
     try {
@@ -334,9 +339,9 @@ export class ColabRuntimes {
     return true;
   }
 
-  /** Drop runtimes that ended without OpenCodex. `ids` is Google's list, asked for at `askedAt`. */
-  async compareWith(ids: ReadonlySet<string | null>, askedAt: number): Promise<void> {
-    const missing = [...this.#own.values()].filter(runtime => runtime.state === "ready" && runtime.jobs.size === 0
+  /** Drop runtimes of an account that ended without OpenCodex. `ids` is Google's list, asked for at `askedAt`. */
+  async compareWith(account: string, ids: ReadonlySet<string | null>, askedAt: number): Promise<void> {
+    const missing = [...this.#own.values()].filter(runtime => runtime.account === account && runtime.state === "ready" && runtime.jobs.size === 0
       && runtime.transfers === 0 && runtime.lastUsedAt < askedAt && !ids.has(runtime.id));
     await Promise.allSettled(missing.map(runtime => this.confirmGone(runtime)));
   }
@@ -393,10 +398,10 @@ export class ColabRuntimes {
     return runtime.releasing;
   }
 
-  /** Stop a runtime by name, also one that another OpenCodex process looks after. */
+  /** Stop a runtime by name, also one that another OpenCodex process looks after or that an account not in use started. */
   async stop(id: string): Promise<void> {
     const row = readLedger().find(candidate => candidate.id === id);
-    if (!row || row.account !== currentColabAccount()) throw new ColabRequestError("runtime_not_found");
+    if (!row || !savedColabAccounts().has(row.account)) throw new ColabRequestError("runtime_not_found");
     const own = this.#own.get(id);
     if (own) {
       this.#end(own, new ColabRequestError("runtime_not_found", "The Colab runtime was stopped."));
@@ -408,29 +413,28 @@ export class ColabRuntimes {
   }
 
   /**
-   * Give back every runtime of the signed-in account, then run `commit`, which removes or replaces
-   * its credential. `left` names the runtimes Google did not confirm to be gone within the limit.
+   * Give back every runtime of one account, then run `commit`, which removes its credential. `left`
+   * names the runtimes Google did not confirm to be gone within the limit.
    */
-  async endAccount<T>(commit: () => Promise<T>): Promise<{ value: T; left: string[] }> {
-    this.#endingAccount += 1;
+  async endAccount<T>(account: string, commit: () => Promise<T>): Promise<{ value: T; left: string[] }> {
+    this.#ending.push(account);
     try {
-      const account = currentColabAccount();
       const reason = new ColabApiError("not_signed_in", { message: "The Google Colab sign-in ended while this was running, so its runtime was stopped." });
       for (const runtime of this.#own.values()) if (runtime.account === account) this.#end(runtime, reason);
-      const ids = account === null ? [] : this.#recordedIds(account);
+      const ids = this.#recorded().filter(row => row.account === account).map(row => row.id);
       const limit = this.#clock.now() + SIGN_OUT_LIMIT_MS;
       const signal = AbortSignal.timeout(SIGN_OUT_LIMIT_MS);
       const gone = await Promise.all(ids.map(id => this.#deleteUntil(id, limit, signal)));
       return { value: await commit(), left: ids.filter((_id, index) => !gone[index]) };
     } finally {
-      this.#endingAccount -= 1;
+      this.#ending.splice(this.#ending.indexOf(account), 1);
     }
   }
 
   /** A damaged ledger must not keep the user signed in. */
-  #recordedIds(account: string): string[] {
+  #recorded(): LedgerRow[] {
     try {
-      return readLedger().filter(row => row.account === account).map(row => row.id);
+      return readLedger();
     } catch (error) {
       if (error instanceof ColabSettingsError) return [];
       throw error;
@@ -482,6 +486,12 @@ export class ColabRuntimes {
     })();
   }
 
+  /** The same when there is a runtime of a saved account, also one that another process left and one of an account not in use. */
+  lookIfAny(): void {
+    const saved = savedColabAccounts();
+    if (this.#recorded().some(row => saved.has(row.account))) this.look();
+  }
+
   /** One failed look must not end the looking, or an idle runtime would stay. */
   async #lookSafely(): Promise<boolean> {
     try {
@@ -492,10 +502,10 @@ export class ColabRuntimes {
     }
   }
 
-  /** Runtimes of another account cannot be reached until it signs in again. */
+  /** Runtimes of an account that is not saved cannot be reached until it signs in again. */
   #hasRuntimes(): boolean {
-    const account = currentColabAccount();
-    return [...this.#own.values()].some(runtime => runtime.account === account);
+    const saved = savedColabAccounts();
+    return [...this.#own.values()].some(runtime => saved.has(runtime.account));
   }
 
   /** Release what is idle, over a limit, or left behind. True while something is left to look after. */
@@ -509,16 +519,16 @@ export class ColabRuntimes {
       if (!(error instanceof ColabSettingsError)) throw error;
       return this.#hasRuntimes();
     }
-    const account = currentColabAccount();
+    const saved = savedColabAccounts();
     const now = this.#clock.now();
     const work: Promise<boolean>[] = [];
     for (const runtime of [...this.#own.values()]) {
       if (!rows.some(row => row.id === runtime.id)) this.#leave(runtime, new ColabRequestError("runtime_not_found", "The Colab runtime was stopped."));
-      else if (runtime.account === account) work.push(this.#lookAt(runtime, limits, now));
+      else if (saved.has(runtime.account)) work.push(this.#lookAt(runtime, limits, now));
     }
-    const left = rows.filter(row => !this.#own.has(row.id) && row.account === account && this.#leftBehind(row, now));
+    const left = rows.filter(row => !this.#own.has(row.id) && saved.has(row.account) && this.#leftBehind(row, now));
     work.push(...left.map(row => this.#tryDelete(row.id)));
-    const forgotten = rows.filter(row => row.account !== account && now - row.createdAt > FORGET_AFTER_MS);
+    const forgotten = rows.filter(row => !saved.has(row.account) && now - row.createdAt > FORGET_AFTER_MS);
     await Promise.all(forgotten.map(row => dropLedgerRow(row.id)));
     return (await Promise.all(work)).includes(false) || this.#hasRuntimes();
   }

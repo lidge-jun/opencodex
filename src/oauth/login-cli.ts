@@ -210,6 +210,8 @@ async function reportOAuthLogin(name: string, deps: LoginCliDeps): Promise<void>
   // No provider row and no models: nothing to sync, reload or choose from.
   if (isLoginOnlyProviderId(name)) {
     console.log(`\n✅ Logged in to ${name}. Check it with: ocx colab status`);
+    const { linesAfterSignIn } = await import("../cli/colab-accounts");
+    for (const line of linesAfterSignIn()) console.log(terminalSafeText(line));
     const { offerColabClients } = await import("../cli/colab-clients");
     return offerColabClients({
       canAsk: terminalUser(deps) && !(deps.agentDriven ?? isAgentDriven)(),

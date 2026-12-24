@@ -54,7 +54,7 @@ export class ColabFiles {
   /** Write part `part` of a file. The first one replaces the file, the others are added to it. */
   upload(id: string, path: string, part: number, last: boolean, bytes: Uint8Array): Promise<void> {
     if (bytes.byteLength > FILE_PART_MAX_BYTES) throw new ColabRequestError("file_too_large");
-    return this.runtimes.transfer(id, async runtime => {
+    return this.runtimes.transfer(id, part > 1, async runtime => {
       if (part === 1) await this.#makeFolders(runtime, posix.dirname(path));
       const chunk = last ? part === 1 ? undefined : -1 : part;
       const content = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
@@ -65,7 +65,7 @@ export class ColabFiles {
 
   /** Read up to `length` bytes from `offset`. No bytes mean that the file ends before it. */
   download(id: string, path: string, offset: number, length: number): Promise<FilePart> {
-    return this.runtimes.transfer(id, async runtime => {
+    return this.runtimes.transfer(id, offset > 0, async runtime => {
       const response = await this.#send(runtime, "files", path, { headers: { Range: `bytes=${offset}-${offset + length - 1}`, "Accept-Encoding": "identity" } });
       if (response.status === 416) {
         await response.body?.cancel();

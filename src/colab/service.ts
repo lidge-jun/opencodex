@@ -3,9 +3,6 @@
  * Loaded by the Colab routes, a sign-out, and a server start that finds a ledger.
  */
 import { registerAsyncOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
-import type { OAuthCredentials } from "../oauth/types";
-import { getCredential } from "../oauth/store";
-import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { systemClock, type ColabClock } from "./clock";
 import { ColabFiles } from "./files";
 import { ColabJobs } from "./jobs";
@@ -40,26 +37,20 @@ export function setColabServiceForTests(replacement: ColabService | undefined): 
   service = replacement;
 }
 
-/** Called at the start of a server whose home has a ledger: delete what an earlier process left behind. */
+/**
+ * Delete what an earlier process or an earlier sign-in of a saved account left behind. Called after
+ * a sign-in and at the start of a server whose home has a ledger.
+ */
 export async function cleanUpColabRuntimes(): Promise<void> {
   const { runtimes } = colabService();
   if (await runtimes.lookOnce()) runtimes.look();
 }
 
-const identity = (credential: OAuthCredentials): string => credential.accountId ?? credential.email ?? credential.refresh;
-
-/**
- * Give the runtimes back while the stored credential still works, then run `commit`, which removes
- * it or stores `replacement`. Signing in to the same account again keeps the runtimes.
- */
-export async function endColabSignIn<T>(commit: () => Promise<T>, replacement?: OAuthCredentials): Promise<{ value: T; warning?: string }> {
-  const current = getCredential(GOOGLE_COLAB_PROVIDER_ID);
-  const ends = current && !(replacement && identity(current) === identity(replacement));
-  const { value, left } = ends ? await colabService().runtimes.endAccount(commit) : { value: await commit(), left: [] };
-  // An earlier sign-in of this account may have left runtimes that only it can stop.
-  if (replacement) await cleanUpColabRuntimes();
+/** Give the runtimes of an account back while its credential still works, then run `commit`, which removes it. */
+export async function endColabSignIn<T>(account: string, commit: () => Promise<T>): Promise<{ value: T; warning?: string }> {
+  const { value, left } = await colabService().runtimes.endAccount(account, commit);
   return left.length === 0 ? { value } : {
     value,
-    warning: `Google did not confirm that ${left.join(", ")} stopped. ${left.length === 1 ? "It may go on using" : "They may go on using"} the Colab plan of the earlier account. Check it at https://colab.research.google.com under Manage sessions, or sign in to that account again and OpenCodex tries once more.`,
+    warning: `Google did not confirm that ${left.join(", ")} stopped. ${left.length === 1 ? "It may go on using" : "They may go on using"} the Colab plan of that account. Check it at https://colab.research.google.com under Manage sessions, or sign in to that account again and OpenCodex tries once more.`,
   };
 }

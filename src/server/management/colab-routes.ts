@@ -208,7 +208,7 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
   if (url.pathname === "/api/colab" && req.method === "GET") {
     const status = await collectColabStatus({ maskEmails: emailMaskingEnabled(config), signal: req.signal });
     // After a new sign-in this is where runtimes left over from the time before are noticed.
-    if (status.runtimes.length > 0) colabService().runtimes.look();
+    colabService().runtimes.lookIfAny();
     return jsonResponse(status);
   }
 

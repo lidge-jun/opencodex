@@ -1,8 +1,9 @@
 /** The one status projection shared by `GET /api/colab` and `ocx colab status`. No token, no secret. */
 import { getLoginStatus } from "../oauth/index";
+import { setAccountPlan } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { describeColabError, type ColabFailure } from "./errors";
-import { getColabPlan, listColabRuntimeIds, listColabRuntimeSpecs, type ColabPlan, type ColabRuntimeSpec } from "./google-api";
+import { currentColabAccount, getColabPlan, listColabRuntimeIds, listColabRuntimeSpecs, type ColabPlan, type ColabRuntimeSpec } from "./google-api";
 import type { JobView } from "./jobs";
 import { readLedger } from "./ledger";
 import type { RuntimeView } from "./runtimes";
@@ -34,25 +35,28 @@ function problemOf(error: unknown): ColabFailure {
 }
 
 /** Count the runtimes OpenCodex has no row for, and drop own ones that ended without it. */
-async function countOtherRuntimes(signal?: AbortSignal): Promise<number> {
+async function countOtherRuntimes(account: string, signal?: AbortSignal): Promise<number> {
   const { runtimes, clock } = colabService();
   const askedAt = clock.now();
-  const ids = await listColabRuntimeIds(signal);
+  const ids = await listColabRuntimeIds(account, signal);
   const own = new Set(readLedger().map(row => row.id));
-  await runtimes.compareWith(new Set(ids), askedAt);
+  await runtimes.compareWith(account, new Set(ids), askedAt);
   return ids.filter(id => id === null || !own.has(id)).length;
 }
 
-function signInStatus(maskEmails: boolean): ColabStatus["signIn"] {
-  const login = getLoginStatus(GOOGLE_COLAB_PROVIDER_ID, maskEmails);
-  const state = login.loggedIn ? "signed_in" : login.accounts?.length ? "sign_in_again" : "signed_out";
-  return { state, email: login.email ?? null };
+function signInStatus(account: string | null, maskEmails: boolean): ColabStatus["signIn"] {
+  const row = getLoginStatus(GOOGLE_COLAB_PROVIDER_ID, maskEmails).accounts?.find(candidate => candidate.id === account);
+  if (!row) return { state: "signed_out", email: null };
+  return { state: row.needsReauth ? "sign_in_again" : "signed_in", email: row.email ?? null };
 }
 
-export async function collectColabStatus(options: { maskEmails: boolean; signal?: AbortSignal }): Promise<ColabStatus> {
+/** Only about the account in use. The status is also what agents see, and they are not told that others are saved. */
+export async function collectColabStatus({ maskEmails, signal }: { maskEmails: boolean; signal?: AbortSignal }): Promise<ColabStatus> {
+  // One account for the whole answer, also when the user switches while Google is being asked.
+  const account = currentColabAccount();
   const status: ColabStatus = {
     client: { source: "none", projectNumber: null },
-    signIn: signInStatus(options.maskEmails),
+    signIn: signInStatus(account, maskEmails),
     agentAccess: null,
     limits: {},
     plan: null,
@@ -68,23 +72,27 @@ export async function collectColabStatus(options: { maskEmails: boolean; signal?
     status.client = summarizeColabClient(client);
     status.agentAccess = agentAccess;
     status.limits = limits;
-    status.jobs = jobs.views();
-    status.runtimes = runtimes.views();
+    status.jobs = jobs.views(account);
+    status.runtimes = runtimes.views(account);
   } catch (error) {
     // Without the client no token can be renewed, so Google is not asked either.
     return { ...status, problem: problemOf(error) };
   }
-  if (status.signIn.state === "signed_out") return status;
+  if (account === null) return status;
   const [plan, specs, others] = await Promise.allSettled([
-    getColabPlan(options.signal), listColabRuntimeSpecs(options.signal), countOtherRuntimes(options.signal),
+    getColabPlan(account, signal), listColabRuntimeSpecs(account, signal), countOtherRuntimes(account, signal),
   ]);
-  if (plan.status === "fulfilled") status.plan = plan.value;
+  if (plan.status === "fulfilled") {
+    status.plan = plan.value;
+    // For the list of saved accounts, which asks Google nothing. Without it the list only lacks the plan.
+    if (plan.value !== "unknown") await setAccountPlan(GOOGLE_COLAB_PROVIDER_ID, account, plan.value).catch(() => undefined);
+  }
   if (specs.status === "fulfilled") status.runtimeSpecs = specs.value;
   if (others.status === "fulfilled") status.otherRuntimes = others.value;
   const failed = [plan, specs, others].find(result => result.status === "rejected");
   if (failed) status.problem = problemOf(failed.reason);
   // A refused renewal marks the account during these calls, and a runtime can turn out to be gone.
-  status.signIn = signInStatus(options.maskEmails);
-  status.runtimes = runtimes.views();
+  status.signIn = signInStatus(account, maskEmails);
+  status.runtimes = runtimes.views(account);
   return status;
 }

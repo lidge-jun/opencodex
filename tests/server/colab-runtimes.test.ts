@@ -9,7 +9,7 @@ import { acquireServerBackgroundLifecycle } from "../../src/server/background-li
 import type { OcxConfig } from "../../src/types";
 import { cleanUpColabRuntimes, colabService, setColabServiceForTests } from "../../src/colab/service";
 import { creationRefusal, settle, ColabHarness, MINUTE, stream, type FakeColab } from "../helpers/google-colab-server";
-import { googleError, MARKER, tokenAnswer } from "../helpers/google-colab-fixture";
+import { googleError, MARKER } from "../helpers/google-colab-fixture";
 
 const SECOND = 1_000;
 let colab: FakeColab;
@@ -403,24 +403,12 @@ describe("the end of the sign-in", () => {
     expect(proxy.runtimes.views()).toEqual([]);
   });
 
-  test("another account takes over only after the old token gave the runtimes back", async () => {
-    const id = await ocx.ready();
-    // The same account keeps its runtimes.
-    await ocx.google.signIn();
-    expect([...colab.runtimes.keys()]).toEqual([id]);
-    ocx.google.token = () => tokenAnswer("two");
-    ocx.google.calls.length = 0;
-    await ocx.google.signIn();
-    expect(ocx.google.calls.filter(call => call.method === "DELETE").map(call => call.authorization)).toEqual(["Bearer FAKE-ACCESS-one-MARKER"]);
-    expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
-  });
-
-  test("a runtime of an earlier account is never asked about with the token of the new one", async () => {
+  test("a runtime whose account is not saved any more is left alone, and forgotten once Google must have ended it", async () => {
     const id = await ocx.ready();
     colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
-    ocx.google.token = () => tokenAnswer("two");
-    await ocx.google.signIn();
+    expect((await ocx.call("POST", "/api/oauth/logout?provider=google-colab")).status).toBe(200);
     colab.onRest = undefined;
+    await ocx.google.signInAs("two");
     ocx.google.calls.length = 0;
     expect((await status()).runtimes).toEqual([]);
     await colab.clock.advance(10 * MINUTE);

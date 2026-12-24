@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 86.
+Declared capabilities: 88.
 
 ### `ocx agent subagents force`
 
@@ -260,7 +260,42 @@ State-changing: yes. JSON mode: `envelope`.
 | `--json` | boolean | Emit the client in use (imported, built_in or none) with its project number, and the steps or whether anything changed. |
 
 - Without a file it prints the steps that create a client, or says that an imported or built-in one makes them unnecessary.
-- Uses the running proxy and writes colab.json in the OpenCodex home itself when none runs. Refused while signed in: run ocx logout google-colab first.
+- Uses the running proxy and writes colab.json in the OpenCodex home itself when none runs. Refused while an account is saved: run ocx logout google-colab for each one first.
+
+### `ocx colab accounts`
+
+Usage: `ocx colab accounts [--json]`
+
+List the Google accounts saved for Google Colab and mark the one in use.
+
+State-changing: no. JSON mode: `payload`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit number, ID, alias, email, plan, inUse and signInAgain per account. |
+
+- Reads the stored sign-ins of this machine and asks Google nothing. The email follows privacy.maskEmails, and the plan is the one the last status showed.
+
+### `ocx colab use`
+
+Usage: `ocx colab use [<number> | <alias> | <part of the address>] [--json]`
+
+Let the user choose which saved Google account Google Colab uses.
+
+State-changing: yes. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| PUT | `/api/oauth/accounts/active` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the account now in use and whether it changed. |
+
+- Refuses agent-driven and CI runs with agent_consent_required: this is the user's decision, and Colab forbids several accounts used to get around its limits.
+- Running jobs and runtimes stay with the account that started them. Without an account it asks in a terminal and changes nothing elsewhere.
 
 ### `ocx colab agents`
 

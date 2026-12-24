@@ -1,0 +1,226 @@
+/** Several saved Google accounts: only the user switches, and a runtime stays with the account that started it. */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { ColabStatus } from "../../src/colab/status";
+import { getAccountSet, getCredential, listAccounts, saveAccountCredential, setAccountAlias } from "../../src/oauth/store";
+import { MARKER } from "../helpers/google-colab-fixture";
+import { settle, ColabHarness, MINUTE, stream, type ExecuteCall, type FakeColab } from "../helpers/google-colab-server";
+
+const ID = "google-colab";
+let colab: FakeColab;
+let ocx: ColabHarness;
+let first: string;
+let second: string;
+
+beforeEach(async () => {
+  ocx = await ColabHarness.create();
+  colab = ocx.colab;
+  await ocx.google.signInAs("two");
+  [first, second] = listAccounts(ID).map(account => account.id) as [string, string];
+});
+afterEach(async () => { await ocx.dispose(); });
+
+const inUse = () => getAccountSet(ID)!.activeAccountId;
+const use = (accountId: string) => ocx.call("PUT", "/api/oauth/accounts/active", { provider: ID, accountId });
+const remove = (accountId: string) => ocx.call("DELETE", `/api/oauth/accounts?provider=${ID}&id=${accountId}`);
+const status = async () => (await ocx.call<ColabStatus>("GET", "/api/colab")).body;
+/** The accounts whose token was used since the last call. */
+const askedAs = () => {
+  const names = ocx.google.calls.splice(0).flatMap(call => /FAKE-ACCESS-(\w+)-/.exec(call.authorization ?? "")?.[1] ?? []);
+  return [...new Set(names)].sort();
+};
+/** Let the token of an account run out, so that the next request has to renew it. */
+const expire = (accountId: string) => {
+  const { credential } = listAccounts(ID).find(account => account.id === accountId)!;
+  return saveAccountCredential(ID, accountId, { ...credential, expires: 1 });
+};
+const revoked = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+
+describe("switching", () => {
+  test("a login saves an account, and only the user puts it in use", async () => {
+    expect(inUse()).toBe(first);
+    const one = await ocx.ready();
+    expect(await use(second)).toEqual({ status: 200, body: { ok: true, provider: ID, activeAccountId: second } });
+    askedAs();
+    // The new account has no runtime, so new work starts one there.
+    expect((await status()).runtimes).toEqual([]);
+    const two = (await ocx.job("run")).runtime!.id;
+    expect(two).not.toBe(one);
+    expect([colab.runtimes.get(one)!.owner, colab.runtimes.get(two)!.owner]).toEqual([first, second]);
+    expect(askedAs()).toEqual(["two"]);
+    expect(await ocx.call("POST", "/api/colab/run", { client: "client-a", code: "1", runtime: one })).toMatchObject({ status: 404, body: { code: "runtime_not_found" } });
+  });
+
+  test("nothing switches by itself: not at a limit, not without the hardware, not when the sign-in has expired", async () => {
+    colab.onCreate = () => Response.json({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: MARKER } }, { status: 429 });
+    const limited = await ocx.call<{ jobId: string }>("POST", "/api/colab/runtimes", { waitMs: 0 });
+    await colab.clock.advance(20 * MINUTE);
+    expect(await ocx.follow(limited.body.jobId)).toMatchObject({ status: "failed" });
+    expect(inUse()).toBe(first);
+    expect((await ocx.call("POST", "/api/colab/runtimes", { accelerator: "A100" })).status).toBe(409);
+    expect(inUse()).toBe(first);
+
+    await expire(first);
+    ocx.google.token = revoked;
+    expect(await ocx.call("POST", "/api/colab/runtimes", {})).toMatchObject({ status: 409, body: { code: "sign_in_again" } });
+    expect(await status()).toMatchObject({ signIn: { state: "sign_in_again" }, problem: { code: "sign_in_again" } });
+    expect(inUse()).toBe(first);
+    expect(askedAs()).toEqual(["one"]);
+  });
+
+  test("a switch to an expired sign-in says so at once", async () => {
+    await expire(second);
+    ocx.google.token = revoked;
+    expect(await use(second)).toEqual({ status: 200, body: { ok: true, provider: ID, activeAccountId: second, needsReauth: true } });
+    expect(await use(first)).toEqual({ status: 200, body: { ok: true, provider: ID, activeAccountId: first } });
+    // Signing in again renews the saved one and switches nothing.
+    await ocx.google.signInAs("two");
+    expect(listAccounts(ID).map(account => account.needsReauth ?? false)).toEqual([false, false]);
+    expect(inUse()).toBe(first);
+  });
+});
+
+describe("a runtime of an account that is not in use", () => {
+  test("lets its job finish and be read, with its own token", async () => {
+    let call: ExecuteCall | undefined;
+    let finish = () => {};
+    colab.onExecute = started => { call = started; return new Promise(resolve => { finish = () => resolve(colab.result(started)); }); };
+    const job = await ocx.job("run", { code: "long()" });
+    await use(second);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress" });
+    // It is not shown any more, because the status is about the account in use.
+    expect((await status()).jobs).toEqual([]);
+    askedAs();
+    finish();
+    await settle();
+    expect(call!.code).toBe("long()");
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done", stdout: "ran long()\n" });
+    // Its session is closed with the same account later on.
+    await colab.clock.advance(31 * MINUTE);
+    expect(askedAs()).toEqual(["one"]);
+    expect(colab.runtimes.size).toBe(0);
+  });
+
+  test("can still be told to stop its code", async () => {
+    colab.onExecute = call => stream("", "stay", call.signal);
+    const job = await ocx.job("run");
+    await use(second);
+    askedAs();
+    await ocx.follow(job.jobId, { action: "cancel" });
+    await colab.clock.advance(MINUTE);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "cancelled" });
+    expect(colab.cancelled).toHaveLength(1);
+    expect(askedAs()).toEqual(["one"]);
+  });
+
+  test("finishes a file transfer that has begun, and starts none", async () => {
+    const id = await ocx.ready();
+    const put = (path: string, part: number, last: boolean) => ocx.raw("PUT", `/api/colab/runtimes/${id}/files?${new URLSearchParams({ path, part: String(part), last: last ? "1" : "0" })}`, { bytes: Buffer.from(`part ${part}. `) });
+    expect((await put("/content/a.txt", 1, false)).status).toBe(200);
+    await use(second);
+    expect((await put("/content/a.txt", 2, true)).status).toBe(200);
+    expect(colab.runtimes.get(id)!.files.get("/content/a.txt")!.toString()).toBe("part 1. part 2. ");
+    expect((await put("/content/b.txt", 1, true)).status).toBe(404);
+  });
+
+  test("is released after its idle time, held to the user's limits and given back at the end", async () => {
+    const idle = await ocx.ready({ idleMinutes: 5 });
+    await use(second);
+    const kept = await ocx.ready({ idleMinutes: 60 });
+    askedAs();
+    await colab.clock.advance(6 * MINUTE);
+    expect([...colab.runtimes.keys()]).toEqual([kept]);
+    expect(askedAs()).toEqual(["one"]);
+
+    await use(first);
+    await ocx.call("PUT", "/api/colab/settings", { limits: { maxRuntimeMinutes: 10 } });
+    await colab.clock.advance(6 * MINUTE);
+    expect(colab.runtimes.size).toBe(0);
+    expect(idle).not.toBe(kept);
+
+    await ocx.call("PUT", "/api/colab/settings", { limits: { maxRuntimeMinutes: null } });
+    await ocx.ready();
+    await use(second);
+    await ocx.ready();
+    await ocx.service.runtimes.shutdown(Date.now() + 5_000);
+    expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
+  });
+
+  test("is cleaned up by the next start, and can be stopped by name", async () => {
+    const id = await ocx.ready();
+    const other = await ocx.job("runtimes", { accelerator: "T4" });
+    await use(second);
+    expect((await ocx.call("DELETE", `/api/colab/runtimes/${other.runtime!.id}`)).status).toBe(200);
+    expect([...colab.runtimes.keys()]).toEqual([id]);
+    ocx.restart();
+    await status();
+    await colab.clock.advance(MINUTE);
+    expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
+  });
+});
+
+describe("removing an account", () => {
+  test("gives back only its runtimes, with its own token, and leaves the account in use", async () => {
+    const one = await ocx.ready();
+    await use(second);
+    const two = await ocx.ready();
+    askedAs();
+    expect((await remove(first)).status).toBe(200);
+    expect(ocx.google.calls.filter(call => call.method === "DELETE").map(call => [call.authorization, call.url.endsWith(one)])).toEqual([["Bearer FAKE-ACCESS-one-MARKER", true]]);
+    expect([...colab.runtimes.keys()]).toEqual([two]);
+    expect(listAccounts(ID).map(account => account.id)).toEqual([second]);
+    expect(inUse()).toBe(second);
+    expect((await remove(first)).status).toBe(404);
+  });
+
+  test("signing out of the one in use names the saved one that takes over", async () => {
+    const one = await ocx.ready();
+    await setAccountAlias(ID, second, "lab");
+    expect(await ocx.call("POST", `/api/oauth/logout?provider=${ID}`)).toEqual({ status: 200, body: { success: true, accountInUse: "lab" } });
+    expect(colab.runtimes.has(one)).toBe(false);
+    expect(inUse()).toBe(second);
+    expect(await ocx.call("POST", `/api/oauth/logout?provider=${ID}`)).toEqual({ status: 200, body: { success: true } });
+    expect(getCredential(ID)).toBeNull();
+  });
+
+  test("a switch while its runtimes are given back does not change which account goes", async () => {
+    await ocx.ready();
+    let deleted = () => {};
+    const waiting = new Promise<undefined>(resolve => { deleted = () => resolve(undefined); });
+    const answer = ocx.google.intercept!;
+    ocx.google.intercept = async (url, init) => {
+      if (init.method === "DELETE") await waiting;
+      return answer(url, init);
+    };
+    const signedOut = ocx.call("POST", `/api/oauth/logout?provider=${ID}`);
+    await settle();
+    await use(second);
+    deleted();
+    expect((await signedOut).status).toBe(200);
+    expect(listAccounts(ID).map(account => account.id)).toEqual([second]);
+  });
+});
+
+describe("what an agent can see", () => {
+  test("no answer mentions that other accounts are saved", async () => {
+    await setAccountAlias(ID, second, "spare-alias");
+    const answers = [
+      await ocx.call("GET", "/api/colab"),
+      await ocx.call("POST", "/api/colab/run", { client: "client-a", code: "1", waitMs: 0 }),
+      await ocx.call("POST", "/api/colab/runtimes", { accelerator: "A100" }),
+      await ocx.call("POST", "/api/colab/run", { client: "client-a", code: "1", runtime: "ocx-000000000000" }),
+    ];
+    await settle();
+    await expire(first);
+    ocx.google.token = revoked;
+    answers.push(await ocx.call("GET", "/api/colab"), await ocx.call("POST", "/api/colab/runtimes", {}));
+    const text = JSON.stringify(answers);
+    for (const hidden of ["two", "spare-alias", first, second]) expect(text).not.toContain(hidden);
+    expect(text).not.toMatch(/another (?:Google )?account|other accounts?|saved account|colab use|switch/i);
+  });
+
+  test("the plan is kept for the user's list", async () => {
+    await status();
+    const list = await ocx.call<{ accounts: { id: string; plan: string | null }[] }>("GET", `/api/oauth/accounts?provider=${ID}`);
+    expect(list.body.accounts.map(({ id, plan }) => [id, plan])).toEqual([[first, "pro"], [second, null]]);
+  });
+});

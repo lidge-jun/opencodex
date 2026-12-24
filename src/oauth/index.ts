@@ -47,6 +47,8 @@ import {
   mergeAccountCredential,
   normalizeAuthStoreBuffer,
   readOAuthRefreshIntent,
+  removeAccount,
+  removeCredential,
   rollbackCredentialWriteIfMatch,
   saveAccountCredential,
   saveCredential,
@@ -241,11 +243,35 @@ function oauthLoginWritesProviderRow(name: string): boolean {
 }
 
 /**
- * Run `commit`, which removes the stored credential of a login or replaces it by `replacement`. A
- * login-only feature may use the old credential one last time before. `warning` says what is left.
+ * Remove one stored account. A login-only feature may use its credential one last time before.
+ * `warning` says what is left in that account.
  */
-export async function endOAuthSignIn<T>(provider: string, commit: () => Promise<T>, replacement?: OAuthCredentials): Promise<{ value: T; warning?: string }> {
-  return await OAUTH_PROVIDERS[provider]?.endSignIn?.(commit, replacement) ?? { value: await commit() };
+export async function removeOAuthAccount(provider: string, accountId: string): Promise<{ removed: boolean; warning?: string }> {
+  const remove = () => removeAccount(provider, accountId);
+  const { value: removed, warning } = await OAUTH_PROVIDERS[provider]?.endSignIn?.(accountId, remove) ?? { value: await remove() };
+  return { removed, warning };
+}
+
+/** Sign out of the account in use. A login-only one is named first, because the user may switch while its feature lets go of it. */
+export async function signOutOfOAuthAccount(provider: string, remove = removeCredential): Promise<{ outcome: "removed" | "not-found"; warning?: string }> {
+  const accountId = isLoginOnlyProviderId(provider) ? getAccountSet(provider)?.activeAccountId : undefined;
+  if (accountId === undefined) return { outcome: await remove(provider) };
+  const { removed, warning } = await removeOAuthAccount(provider, accountId);
+  return { outcome: removed ? "removed" : "not-found", warning };
+}
+
+/**
+ * Whether the sign-in of a login-only account has ended. An old token is renewed to find out, but
+ * without a quick answer the stored state counts: the user who switches should not have to wait.
+ */
+export async function loginOnlySignInEnded(provider: string, accountId: string, waitMs = 5_000): Promise<boolean> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const timer = setTimeout(resolve, waitMs);
+  // A refused renewal marks the account, and any other failure says nothing about the sign-in.
+  void getLoginOnlyAccessSnapshot(provider, { accountId }).then(() => resolve(), () => resolve());
+  await promise;
+  clearTimeout(timer);
+  return getAccountCredentialWithStatus(provider, accountId)?.needsReauth === true;
 }
 
 /** Providers that can log in from a displayed code, with no inbound port and no browser here. */
@@ -540,17 +566,18 @@ function assertServesModels(...providers: (string | undefined)[]): void {
 }
 
 /**
- * Token of a login-only sign-in, for the feature that owns it. An account already known to need a
- * fresh login is refused. Pass the snapshot an upstream 401 rejected to force one refresh.
+ * Token of a login-only sign-in, for the feature that owns it: of the named account, else of the one
+ * in use. An account already known to need a fresh login is refused. Pass the snapshot an upstream
+ * 401 rejected to force one refresh.
  */
 export async function getLoginOnlyAccessSnapshot(
   provider: string,
-  rejected?: Pick<OAuthAccessSnapshot, "accountId" | "generation">,
+  account?: Pick<OAuthAccessSnapshot, "accountId"> & Partial<Pick<OAuthAccessSnapshot, "generation">>,
 ): Promise<OAuthAccessSnapshot> {
   if (!isLoginOnlyProviderId(provider)) throw new UnsupportedOAuthProviderError(provider);
-  const accountId = rejected?.accountId ?? getAccountSet(provider)?.activeAccountId;
+  const accountId = account?.accountId ?? getAccountSet(provider)?.activeAccountId;
   if (accountId === undefined) throw new OAuthLoginRequiredError(provider);
-  return resolveAccessSnapshotForAccount(provider, accountId, rejected?.generation, true);
+  return resolveAccessSnapshotForAccount(provider, accountId, account?.generation, true);
 }
 
 export async function getValidAccessTokenSnapshot(
@@ -1181,12 +1208,12 @@ export async function runLogin(
         if (kiroCredentialWrite) deps.onAccountPersisted?.(kiroCredentialWrite.accountId);
       } else {
         // The receipt names the row written; a stubbed save may return none.
-        const save = () => (deps.saveCredential ?? saveCredential)(provider, cred, saveOptions);
-        const { value: receipt, warning } = await endOAuthSignIn(provider, save, cred);
-        if (warning) ctrl.onProgress?.(warning);
+        // The receipt names the row written; a stubbed save may return none.
+        const receipt = await (deps.saveCredential ?? saveCredential)(provider, cred, saveOptions);
         if (receipt) deps.onAccountPersisted?.(receipt.accountId);
       }
     }
+    await def.signedIn?.();
     if (writesProviderRow) {
       // Re-run against post-credential state so same-provider API-key additions, removals,
       // and active-key switches survive. A late namespace claim wins over provider creation.
@@ -1340,6 +1367,12 @@ export function getLoginStatus(provider: string, maskEmails = true, flowId?: str
     ...(st?.hint && !st.done ? { hint: { url: st.hint.url, instructions: st.hint.instructions, deviceCode: st.hint.deviceCode } } : {}),
     ...(set ? { activeAccountId: set.activeAccountId, accounts } : {}),
   };
+}
+
+/** The account in use as messages name it. The email follows `maskEmails` like everywhere else. */
+export function oauthAccountInUse(provider: string, maskEmails: boolean): string | undefined {
+  const account = getLoginStatus(provider, maskEmails).accounts?.find(row => row.active);
+  return account?.alias ?? account?.email ?? account?.id;
 }
 
 /**

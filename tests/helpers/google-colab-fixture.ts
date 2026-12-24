@@ -143,6 +143,12 @@ export class ColabFixture {
     return { credential, authUrl: authUrl! };
   }
 
+  /** Sign in to the account of `tokenAnswer(serial)`. A renewal after that is answered for the account it is for. */
+  async signInAs(serial: string): Promise<void> {
+    this.token = ({ refresh_token }) => tokenAnswer(/^FAKE-REFRESH-(\w+)-/.exec(refresh_token ?? "")?.[1] ?? serial);
+    await this.signIn();
+  }
+
   async dispose(): Promise<void> {
     globalThis.fetch = this.#realFetch;
     clearLoginState("google-colab");

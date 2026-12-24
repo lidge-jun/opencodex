@@ -31,14 +31,17 @@ import {
 } from "../../config";
 import {
   clearLoginState,
-  endOAuthSignIn,
   getLoginStatus,
   isCodeLoginFlow,
   isPublicOAuthProvider,
   listOAuthProviders,
   loginFlowAccountId,
+  loginOnlySignInEnded,
   OAUTH_PROVIDERS,
+  oauthAccountInUse,
   publicOAuthAuthenticationErrorMessage,
+  removeOAuthAccount,
+  signOutOfOAuthAccount,
   startLoginFlow,
   submitLoginCode,
   submitManualLoginCode,
@@ -46,7 +49,7 @@ import {
   supportsDeviceLoginMode,
   waitForLoginSettled,
 } from "../../oauth";
-import { OAuthMutationBusyError, removeCredential } from "../../oauth/store";
+import { OAuthMutationBusyError } from "../../oauth/store";
 import { isOAuthCredentialSiblingOf, oauthCredentialSiblingsOf, oauthCredentialSlot } from "../../oauth/credential-siblings";
 import {
   ANTIGRAVITY_RISK_PROVIDER,
@@ -455,7 +458,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     // active account of the shared slot, exactly as the neighbouring account routes map it.
     const provider = oauthCredentialSlot((url.searchParams.get("provider") ?? "").trim().toLowerCase());
     if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
-    const { warning } = await endOAuthSignIn(provider, () => removeCredential(provider));
+    const { warning } = await signOutOfOAuthAccount(provider);
     reconcileLiveStateStores();
     clearLoginState(provider);
     const { clearModelCache } = await import("../../codex/model-cache");
@@ -471,7 +474,9 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     // alias whose unmigrated rows share the one cache, so gating on `devin`
     // alone left a CLI-imported key's JWT resident after its own logout.
     if (isDevinCloudDirectProvider(provider)) await clearDevinCloudDirectCaches();
-    return jsonResponse({ success: true, ...(warning ? { warning } : {}) });
+    // Another saved account of a login-only sign-in is in use now, and the user has to know which one.
+    const accountInUse = isLoginOnlyProviderId(provider) ? oauthAccountInUse(provider, emailMaskingEnabled(config)) : undefined;
+    return jsonResponse({ success: true, ...(accountInUse ? { accountInUse } : {}), ...(warning ? { warning } : {}) });
   }
 
   // Multiauth account management: list a provider's logged-in accounts, switch the active
@@ -616,7 +621,9 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
         code: "affinity_reset_not_persisted", provider, activeAccountId: body.accountId,
         selectionCommitted: true, retryable: true }, 503);
     }
-    return jsonResponse({ ok: true, provider, activeAccountId: body.accountId });
+    // Nothing replaces a login-only sign-in that has ended, so the user who chose it hears of it at once.
+    const needsReauth = isLoginOnlyProviderId(provider) && await loginOnlySignInEnded(provider, body.accountId);
+    return jsonResponse({ ok: true, provider, activeAccountId: body.accountId, ...(needsReauth ? { needsReauth } : {}) });
   }
 
   if (url.pathname === "/api/oauth/accounts/auto-switch" && req.method === "PUT") return handleAnthropicAccountThreshold(req, config);
@@ -1133,10 +1140,8 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     if (retryReset === "true" && !isAnthropicOAuthInstance(provider)) {
       return jsonResponse({ error: "session-affinity reset is only supported for Anthropic OAuth instances" }, 400);
     }
-    const { removeAccount, getAccountSet } = await import("../../oauth/store");
-    const remove = () => removeAccount(provider, id);
-    // Only the stored account can end a sign-in, so an unknown ID gives nothing back.
-    const { value: removed, warning } = getAccountSet(provider)?.activeAccountId === id ? await endOAuthSignIn(provider, remove) : { value: await remove(), warning: undefined };
+    const { getAccountSet } = await import("../../oauth/store");
+    const { removed, warning } = await removeOAuthAccount(provider, id);
     if (!removed) return jsonResponse({ error: "account not found" }, 404);
     reconcileLiveStateStores();
     let affinityReset: Promise<boolean> | undefined;

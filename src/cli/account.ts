@@ -7,8 +7,10 @@ import { codexUsageLimitResetAt } from "../codex/account-credit-use";
 import { isThirtyDayOnlyCodexPlan } from "../codex/plan";
 import { hasNonEmptyOverageAfterLimit, resetAtToMs, type StoredAccountQuota } from "../codex/quota-types";
 import { explainCodexUseOutcome, reportCodexAccountTargetError, resolveCodexUseTarget } from "./account-target";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { providerCodexAccountMode } from "../providers/registry";
 import type { OcxConfig } from "../types";
+import { runCliAction } from "./runtime-api";
 import {
   cmdAddKey,
   cmdAlias,
@@ -430,6 +432,11 @@ async function cmdUse(rest: string[], deps: AccountDeps): Promise<number> {
     if (leftover) console.error(leftover);
     console.error(ACCOUNT_USAGE);
     return 1;
+  }
+  // The accounts of a login-only sign-in belong to this machine, and only its user switches them.
+  if (isLoginOnlyProviderId(name)) {
+    const { useAccount } = await import("./colab-accounts");
+    return runCliAction(() => useAccount(id, wantsJson, deps));
   }
   // #6957: an account change on a link Child is refused before any Home read.
   if (!deps.baseUrl) {

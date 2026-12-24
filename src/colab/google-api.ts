@@ -9,7 +9,7 @@
  */
 import { readBoundedResponseBody } from "../lib/bounded-body";
 import { getLoginOnlyAccessSnapshot, OAuthLoginRequiredError, publicOAuthAuthenticationErrorMessage, type OAuthAccessSnapshot } from "../oauth/index";
-import { getAccountSet, getCredential } from "../oauth/store";
+import { getAccountCredential, getAccountSet, listAccounts } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { readColabClient, summarizeColabClient } from "./state";
 
@@ -25,7 +25,7 @@ const messages = {
   not_signed_in: "Not signed in to Google Colab. Run: ocx login google-colab",
   sign_in_again: "The Google Colab sign-in expired or was withdrawn. Sign in again with: ocx login google-colab",
   sign_in_failed: "The Google Colab sign-in could not be renewed.",
-  account_changed: "Another Google account is signed in now, so this runtime cannot be reached any more.",
+  account_changed: "The Google Colab sign-in this was started with has ended, so it cannot be reached any more.",
   api_not_enabled: "The Colab API is not enabled in the Google Cloud project that the Google client belongs to. Enable it there, wait a few minutes and try again.",
   quota: "Google's request limit for the Colab API is reached. Wait a minute and try again.",
   no_capacity: "Google refused to start this runtime and did not say why. It is one of three: no such machine is free now (try other hardware, or the same in a few minutes); too many runtimes are active on the account (colab_status counts them: use a running one, or stop one of yours); or the plan's paid units are used up (CPU may still work, and the user can see the units in Colab).",
@@ -71,12 +71,12 @@ function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-async function accessSnapshot(rejected?: OAuthAccessSnapshot): Promise<OAuthAccessSnapshot> {
+async function accessSnapshot(account: string, rejected?: OAuthAccessSnapshot): Promise<OAuthAccessSnapshot> {
   try {
-    return await getLoginOnlyAccessSnapshot(GOOGLE_COLAB_PROVIDER_ID, rejected);
+    return await getLoginOnlyAccessSnapshot(GOOGLE_COLAB_PROVIDER_ID, rejected ?? { accountId: account });
   } catch (error) {
     if (error instanceof OAuthLoginRequiredError) {
-      throw new ColabApiError(getCredential(GOOGLE_COLAB_PROVIDER_ID) ? "sign_in_again" : "not_signed_in");
+      throw new ColabApiError(getAccountCredential(GOOGLE_COLAB_PROVIDER_ID, account) ? "sign_in_again" : "account_changed");
     }
     if (isTransportError(error)) throw new ColabApiError("unreachable");
     throw new ColabApiError("sign_in_failed", { message: publicOAuthAuthenticationErrorMessage(error) });
@@ -90,27 +90,27 @@ function isTransportError(error: unknown): boolean {
     || (error instanceof TypeError && typeof (error as { code?: unknown }).code === "string");
 }
 
-/** Names the signed-in Google account without saying which one it is. Null while signed out. */
+/** Names the Google account in use, which new work goes to, without saying which one it is. Null while signed out. */
 export function currentColabAccount(): string | null {
   return getAccountSet(GOOGLE_COLAB_PROVIDER_ID)?.activeAccountId ?? null;
 }
 
+/** The saved accounts. OpenCodex looks after the runtimes of each one, also of those not in use. */
+export function savedColabAccounts(): ReadonlySet<string> {
+  return new Set(listAccounts(GOOGLE_COLAB_PROVIDER_ID).map(account => account.id));
+}
+
 /**
- * Send one request with a fresh token. A token can be withdrawn before it expires, so a 401 renews
- * it once; a second refusal is final. `account` refuses the token of any other account: Google
- * would answer that the runtime does not exist, and OpenCodex would then forget one that runs.
+ * Send one request with a fresh token of `account` and of no other one: Google would answer that the
+ * runtime does not exist, and OpenCodex would then forget one that runs. A token can be withdrawn
+ * before it expires, so a 401 renews it once; a second refusal is final.
  */
-export async function sendWithColabToken(send: (accessToken: string) => Promise<Response>, account?: string): Promise<Response> {
-  const token = async (rejected?: OAuthAccessSnapshot): Promise<OAuthAccessSnapshot> => {
-    const snapshot = await accessSnapshot(rejected);
-    if (account !== undefined && snapshot.accountId !== account) throw new ColabApiError("account_changed");
-    return snapshot;
-  };
-  const snapshot = await token();
+export async function sendWithColabToken(send: (accessToken: string) => Promise<Response>, account: string): Promise<Response> {
+  const snapshot = await accessSnapshot(account);
   const response = await send(snapshot.accessToken);
   if (response.status !== 401) return response;
   await response.body?.cancel();
-  return send((await token(snapshot)).accessToken);
+  return send((await accessSnapshot(account, snapshot)).accessToken);
 }
 
 /** `fetch` for Google's addresses. Its failure says nothing: a transport error can describe the request that carried the token. */
@@ -224,13 +224,13 @@ export function colabErrorFromResponse(httpStatus: number | undefined, body: unk
 interface ColabCall {
   method?: "GET" | "POST" | "DELETE";
   body?: JsonRecord;
-  /** The account the runtime in question belongs to. */
-  account?: string;
+  /** The account to ask as. For a runtime it is the one that started it. */
+  account: string;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
 
-async function colabCall(path: string, { method = "GET", body, account, signal, timeoutMs = REQUEST_TIMEOUT_MS }: ColabCall = {}): Promise<JsonRecord> {
+async function colabCall(path: string, { method = "GET", body, account, signal, timeoutMs = REQUEST_TIMEOUT_MS }: ColabCall): Promise<JsonRecord> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const response = await sendWithColabToken(accessToken => fetchFromGoogle(`${API_BASE}/${path}`, {
@@ -255,8 +255,8 @@ const PLANS: Readonly<Record<string, ColabPlan>> = {
   SUBSCRIPTION_TIER_PRO_PLUS: "pro_plus",
 };
 
-export async function getColabPlan(signal?: AbortSignal): Promise<ColabPlan> {
-  const { tier } = await colabCall("subscription", { signal });
+export async function getColabPlan(account: string, signal?: AbortSignal): Promise<ColabPlan> {
+  const { tier } = await colabCall("subscription", { account, signal });
   return typeof tier === "string" && Object.hasOwn(PLANS, tier) ? PLANS[tier]! : "unknown";
 }
 
@@ -294,8 +294,8 @@ function runtimeSpec(value: unknown): ColabRuntimeSpec[] {
 }
 
 /** Every runtime type Colab offers, with whether this account may use it. Rows it cannot name are left out. */
-export async function listColabRuntimeSpecs(signal?: AbortSignal): Promise<ColabRuntimeSpec[]> {
-  const { runtimeSpecs } = await colabCall("runtimespecs", { signal });
+export async function listColabRuntimeSpecs(account: string, signal?: AbortSignal): Promise<ColabRuntimeSpec[]> {
+  const { runtimeSpecs } = await colabCall("runtimespecs", { account, signal });
   return Array.isArray(runtimeSpecs) ? runtimeSpecs.flatMap(runtimeSpec) : [];
 }
 
@@ -366,8 +366,8 @@ export async function colabRuntimeExists(id: string, account: string, signal?: A
 }
 
 /** One entry per runtime of the account, whoever started it: its ID, or null for a name of another form. */
-export async function listColabRuntimeIds(signal?: AbortSignal): Promise<(string | null)[]> {
-  const { runtimes } = await colabCall("runtimes", { signal });
+export async function listColabRuntimeIds(account: string, signal?: AbortSignal): Promise<(string | null)[]> {
+  const { runtimes } = await colabCall("runtimes", { account, signal });
   return Array.isArray(runtimes)
     ? runtimes.map(runtime => isRecord(runtime) && typeof runtime.name === "string" ? /^runtimes\/([a-z0-9-]{1,63})$/.exec(runtime.name)?.[1] ?? null : null)
     : [];

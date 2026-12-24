@@ -12,6 +12,7 @@ import {
   antigravityRiskDecisionMessage,
   resolveAntigravityRiskAcknowledgement,
 } from "../oauth/antigravity-risk";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { isAgentDriven } from "./agent-driven";
 import { closeSync, openSync, readSync, readFileSync, statSync } from "node:fs";
 import {
@@ -493,6 +494,13 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
       return wantsJson ? fail(message) : usage(`Error: ${message}`);
     }
     id = target.id;
+  } else if (isLoginOnlyProviderId(name)) {
+    const { agentRemovalRefusal, findSavedAccount } = await import("./colab-accounts");
+    const found = findSavedAccount(requestedId);
+    if ("error" in found) return fail(found.error);
+    id = found.id;
+    const refusal = agentRemovalRefusal(id, `ocx account remove ${name} ${found.number} --yes`, deps.agentDriven);
+    if (refusal) return fail(refusal);
   }
   const before = await fetchRows(deps, baseUrl, name, classified.type);
   if (before.networkDown) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
@@ -518,12 +526,18 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
     removedActive,
     promotedActiveId: after.activeId,
     ...(classified.type === "codex" ? { catalogRefreshPending } : {}),
+    // Only a login-only feature has one: what it could not give back in the removed account.
+    ...(typeof response.json.warning === "string" ? { warning: response.json.warning } : {}),
   };
   if (wantsJson) console.log(JSON.stringify(result, null, 2));
   else if (classified.type === "codex" && removedActive && after.activeId === null) console.log(`openai: ${AUTO_NOTE}`);
-  else if (classified.type === "oauth") console.log(after.rows.length ? `${name}: active account is now ${after.activeId}` : `${name}: no accounts remaining`);
+  else if (classified.type === "oauth") {
+    const active = isLoginOnlyProviderId(name) ? terminalSafeText(after.rows.find(row => row.active)?.label ?? "") : after.activeId;
+    console.log(after.rows.length ? `${name}: active account is now ${active}` : `${name}: no accounts remaining`);
+  }
   else if (classified.type === "api-key") console.log(after.rows.length ? `${name}: active key is now ${after.activeId}` : `${name}: no keys remaining`);
   else console.log(`${name}: removed account ${requestedId}`);
+  if (!wantsJson && result.warning) console.log(terminalSafeText(result.warning));
   if (!wantsJson && catalogRefreshPending) warnIfCodexCatalogRefreshPending(response.json);
   return 0;
 }
@@ -1226,6 +1240,13 @@ export async function cmdAlias(args: string[], deps: AccountDeps): Promise<numbe
     if ("networkDown" in target) return proxyUnreachable(target.transportError);
     if ("error" in target) return reportCodexAccountTargetError(target);
     id = target.id;
+  } else if (isLoginOnlyProviderId(name)) {
+    const found = (await import("./colab-accounts")).findSavedAccount(requestedId);
+    if ("error" in found) {
+      console.error(`Error: ${found.error}`);
+      return 1;
+    }
+    id = found.id;
   }
   const path = classified.type === "codex"
     ? "/api/codex-auth/accounts/alias"

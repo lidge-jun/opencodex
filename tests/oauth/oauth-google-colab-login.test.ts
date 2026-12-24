@@ -129,14 +129,25 @@ describe("google-colab login", () => {
     expect(readFileSync(join(google.home, "config.json"), "utf8")).toBe(configBefore);
   });
 
-  test("a second sign-in replaces the first account", async () => {
+  test("a sign-in with another account is saved beside the one in use, which stays in use", async () => {
     importColabClient(clientFile());
+    await google.signInAs("one");
+    const first = getAccountSet(ID)!.activeAccountId;
+    await google.signInAs("two");
+    const saved = () => getAccountSet(ID)!.accounts.map(account => account.credential.email);
+    expect(saved()).toEqual(["person.one@example.com", "person.two@example.com"]);
+    // Signing in to a saved account again only renews that one.
+    google.token = () => tokenAnswer("two", { access_token: "FAKE-ACCESS-renewed-MARKER" });
     await google.signIn();
-    google.token = () => tokenAnswer("two");
-    await google.signIn();
-    const accounts = getAccountSet(ID)!.accounts;
-    expect(accounts.map(account => account.credential.email)).toEqual(["person.two@example.com"]);
-    expect(readFileSync(join(google.home, "auth.json"), "utf8")).not.toContain("FAKE-ACCESS-one");
+    expect(saved()).toEqual(["person.one@example.com", "person.two@example.com"]);
+    expect(getAccountSet(ID)).toMatchObject({ activeAccountId: first, accounts: [{ id: first, credential: { access: "FAKE-ACCESS-one-MARKER" } }, { credential: { access: "FAKE-ACCESS-renewed-MARKER" } }] });
+  });
+
+  test("an answer that does not name the account is not saved", async () => {
+    importColabClient(clientFile());
+    google.token = () => tokenAnswer("one", { id_token: undefined });
+    expect(await failure(google.signIn())).toMatchObject({ kind: "token-invalid" });
+    expect(getAccountSet(ID)).toBeNull();
   });
 
   test("asks for a client only when there is none, in the flow and on the command line", async () => {

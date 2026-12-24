@@ -53,6 +53,7 @@ interface OAuthLoginDef {
 /** A sign-in that serves models: its first login writes a `config.providers` row. */
 export interface OAuthModelProviderDef extends OAuthLoginDef {
   loginOnly?: undefined;
+  signedIn?: undefined;
   endSignIn?: undefined;
   /** provider entry written into config.json on first login. */
   providerConfig: OcxProviderConfig;
@@ -64,11 +65,13 @@ export interface OAuthModelProviderDef extends OAuthLoginDef {
 /** A sign-in that serves no models. It owns no row, preset or default model. */
 export interface OAuthLoginOnlyProviderDef extends OAuthLoginDef {
   loginOnly: true;
+  /** A login has saved or renewed an account. */
+  signedIn?(): Promise<void>;
   /**
-   * Runs `commit`, which removes the stored credential or stores `replacement`. It is the last chance
-   * to use the old credential, for example to give back what the feature holds in that account.
+   * Runs `commit`, which removes the credential of one account. It is the last chance to use that
+   * credential, for example to give back what the feature holds in the account.
    */
-  endSignIn?<T>(commit: () => Promise<T>, replacement?: OAuthCredentials): Promise<{ value: T; warning?: string }>;
+  endSignIn?<T>(accountId: string, commit: () => Promise<T>): Promise<{ value: T; warning?: string }>;
   providerConfig?: undefined;
   resolveProviderConfig?: undefined;
   defaultModel?: undefined;
@@ -231,7 +234,8 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
     // Loaded on use: the login asks the optional Colab state for an imported Google client.
     login: async ctrl => (await import("./google-colab")).loginGoogleColab(ctrl),
     refresh: async (rt, signal) => (await import("./google-colab")).refreshGoogleColabToken(rt, signal),
-    endSignIn: async (commit, replacement) => (await import("../colab/service")).endColabSignIn(commit, replacement),
+    signedIn: async () => (await import("../colab/service")).cleanUpColabRuntimes(),
+    endSignIn: async (accountId, commit) => (await import("../colab/service")).endColabSignIn(accountId, commit),
     defaultRefreshPolicy: "lazy-only",
   },
 };

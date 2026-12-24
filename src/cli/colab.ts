@@ -3,6 +3,8 @@ import { readFileSync, statSync } from "node:fs";
 import type { ColabRuntimeSpec } from "../colab/google-api";
 import type { ColabClientSummary, ColabSettingsChange, ColabState } from "../colab/state";
 import type { ColabStatus } from "../colab/status";
+import type { ColabAccountDeps } from "./colab-accounts";
+import { PLAN_LABELS, viaProxy } from "./colab-shared";
 import { CliUsageError, printData, runCliAction, RuntimeApiError, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
 
 type ColabSettings = Pick<ColabState, "agentAccess" | "limits">;
@@ -10,6 +12,8 @@ type ColabSettings = Pick<ColabState, "agentAccess" | "limits">;
 const USAGE = `Usage:
   ocx colab [status] [--json]
   ocx colab setup [<client-file.json> | --remove] [--json]
+  ocx colab accounts [--json]
+  ocx colab use [<number> | <alias> | <part of the address>] [--json]
   ocx colab agents [on|off] [--json]
   ocx colab connect [<client>...] [--root <folder>]... [--json]
   ocx colab disconnect [<client>...] [--json]
@@ -27,10 +31,6 @@ const SETUP_STEPS = [
   "  6. Sign in: ocx login google-colab",
   "The file holds a secret. Never paste it into a chat, not even with an AI assistant: the import needs only its path.",
 ];
-
-const PLAN_LABELS: Readonly<Record<NonNullable<ColabStatus["plan"]>, string>> = {
-  free: "Free", pro: "Pro", pro_plus: "Pro+", unknown: "not reported by Google",
-};
 
 function specLabel(spec: ColabRuntimeSpec): string {
   return `${spec.accelerator ? `${spec.variant} ${spec.accelerator}` : spec.variant}${spec.highMemory ? " (high memory)" : ""}`;
@@ -72,21 +72,6 @@ function statusLines(status: ColabStatus): string[] {
 /** The content of a client file can end up in any argument, so no error repeats one. */
 function rejectRest(args: string[]): void {
   if (args.length > 0) throw new CliUsageError("Unexpected arguments.", USAGE);
-}
-
-/**
- * The running proxy does the work when there is one. This process uses the same files itself when
- * none runs, when the listener of this machine leads to a hub or a Home and serves no management,
- * or when the proxy predates Colab: its 404 is the only one these routes can give.
- */
-async function viaProxy<T>(deps: RuntimeApiDeps, path: string, init: RequestInit, locally: () => Promise<T>): Promise<T> {
-  try {
-    return await runtimeRequest<T>(path, init, deps);
-  } catch (error) {
-    // Every `code` says that no proxy here could take the request, so nothing was sent.
-    if (!(error instanceof RuntimeApiError) || (!error.code && error.status !== 404)) throw error;
-  }
-  return locally();
 }
 
 async function localStatus(): Promise<ColabStatus> {
@@ -199,6 +184,16 @@ async function stop(args: string[], json: boolean, deps: RuntimeApiDeps): Promis
   if (failure) throw failure;
 }
 
+/** The saved accounts, and the switch to another one. Only the user switches. */
+async function accounts(sub: "accounts" | "use", args: string[], json: boolean, deps: ColabAccountDeps): Promise<void> {
+  const wanted = sub === "use" ? args.shift() : undefined;
+  // An option or an empty text is no account, and an unknown one must not be looked for in the addresses.
+  if (wanted !== undefined && (wanted.trim() === "" || wanted.startsWith("-"))) throw new CliUsageError("use takes the number, the alias or a part of the address of one account.", USAGE);
+  rejectRest(args);
+  const { accountsCommand, useAccount } = await import("./colab-accounts");
+  return sub === "accounts" ? accountsCommand(json) : useAccount(wanted, json, deps, USAGE);
+}
+
 async function mcp(args: string[]): Promise<void> {
   const { takeRoots } = await import("./colab-clients");
   const roots = takeRoots(args, USAGE);
@@ -207,12 +202,13 @@ async function mcp(args: string[]): Promise<void> {
   await serveColabMcp({ roots });
 }
 
-export async function handleColabCommand(argv: string[], deps: RuntimeApiDeps = {}): Promise<number> {
+export async function handleColabCommand(argv: string[], deps: ColabAccountDeps = {}): Promise<number> {
   return runCliAction(async () => {
     const args = [...argv];
     const json = takeFlag(args, "--json");
     const sub = args.shift() ?? "status";
     if (sub === "setup") return setup(args, json, deps);
+    if (sub === "accounts" || sub === "use") return accounts(sub, args, json, deps);
     if (sub === "agents") return agents(args, json, deps);
     if (sub === "stop") return stop(args, json, deps);
     if (sub === "mcp") return mcp(args);

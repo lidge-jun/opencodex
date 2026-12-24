@@ -16,6 +16,7 @@ import { createColabService, setColabServiceForTests, type ColabService } from "
 import { importColabClient } from "../../src/colab/state";
 import type { ColabRuntimesOptions } from "../../src/colab/runtimes";
 import { saveConfig } from "../../src/config";
+import { listAccounts } from "../../src/oauth/store";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
@@ -70,6 +71,8 @@ export interface FakeRuntime {
   files: Map<string, Buffer>;
   folders: Set<string>;
   sessions: Set<string>;
+  /** The saved account that made it. Google tells every other one that it does not exist. */
+  owner?: string;
 }
 
 export interface ExecuteCall {
@@ -203,15 +206,22 @@ export class FakeColab<Clock extends ColabClock = FakeClock> {
 
   async #answer(url: URL, init: RequestInit): Promise<Response | undefined> {
     const signal = init.signal ?? new AbortController().signal;
-    const work = url.href.startsWith(API) ? this.#rest(url.href.slice(API.length), init)
-      : url.href === MCP ? this.#mcp(JSON.parse(String(init.body)) as McpMessage, signal)
+    const authorization = new Headers(init.headers).get("authorization");
+    const account = listAccounts("google-colab").find(({ credential }) => authorization === `Bearer ${credential.access}`)?.id;
+    const work = url.href.startsWith(API) ? this.#rest(url.href.slice(API.length), init, account)
+      : url.href === MCP ? this.#mcp(JSON.parse(String(init.body)) as McpMessage, signal, account)
         : url.host.endsWith(".runtime.colab-fake.invalid") ? this.#file(url, init) : undefined;
     if (!work) return undefined;
     // Like fetch(), a request ends when its caller leaves.
     return Promise.race([work, new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))]);
   }
 
-  async #rest(path: string, init: RequestInit): Promise<Response> {
+  #visible(id: string, account: string | undefined): FakeRuntime | undefined {
+    const runtime = this.runtimes.get(id);
+    return runtime?.owner === undefined || runtime.owner === account ? runtime : undefined;
+  }
+
+  async #rest(path: string, init: RequestInit, account?: string): Promise<Response> {
     const method = init.method ?? "GET";
     this.requests.push(`${method} ${path.split("?")[0]}`);
     const id = /^runtimes\/([^/?]+)$/.exec(path)?.[1];
@@ -222,14 +232,16 @@ export class FakeColab<Clock extends ColabClock = FakeClock> {
       const special = await this.onCreate?.(runtimeId, this.creations.length);
       if (special) return special;
       const { runtimeSpec } = JSON.parse(String(init.body)) as { runtimeSpec: { variant: string; accelerator: string; shape: string } };
-      if (!this.runtimes.has(runtimeId)) this.addRuntime(runtimeId, runtimeSpec);
+      if (!this.runtimes.has(runtimeId)) this.addRuntime(runtimeId, runtimeSpec).owner = account;
       return Response.json({ name: "operations/create-1", done: true, response: this.#describe(this.runtimes.get(runtimeId)!) });
     }
     const special = this.onRest?.(method, path);
     if (special) return special;
+    const runtime = id && this.#visible(id, account);
+    if (id && !runtime) return googleError(404, { status: "NOT_FOUND" });
     if (method === "DELETE") return this.runtimes.delete(id!) ? Response.json({}) : googleError(404, { status: "NOT_FOUND" });
-    if (id) return this.runtimes.has(id) ? Response.json(this.#describe(this.runtimes.get(id)!)) : googleError(404, { status: "NOT_FOUND" });
-    if (path === "runtimes") return Response.json({ runtimes: [...this.runtimes.values()].map(runtime => this.#describe(runtime)) });
+    if (runtime) return Response.json(this.#describe(runtime));
+    if (path === "runtimes") return Response.json({ runtimes: [...this.runtimes.keys()].flatMap(key => this.#visible(key, account) ?? []).map(visible => this.#describe(visible)) });
     if (path === "subscription") return Response.json({ name: "subscription", tier: "SUBSCRIPTION_TIER_PRO" });
     const spec = (variant: string, accelerator: string, shape: string, eligible = true) => ({ key: { variant, accelerator, shape }, eligible });
     return Response.json({ runtimeSpecs: [
@@ -248,7 +260,7 @@ export class FakeColab<Clock extends ColabClock = FakeClock> {
     };
   }
 
-  async #mcp(message: McpMessage, signal: AbortSignal): Promise<Response> {
+  async #mcp(message: McpMessage, signal: AbortSignal, account?: string): Promise<Response> {
     const answer = (result: unknown): Response => stream(event({ jsonrpc: "2.0", id: message.id, result }), "end");
     if (message.method === "initialize") {
       return answer({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } });
@@ -264,7 +276,7 @@ export class FakeColab<Clock extends ColabClock = FakeClock> {
     const special = this.onTool?.(name!);
     if (special) return special;
     const target = String(args.session ?? args.name ?? args.parent).split("/");
-    const runtime = this.runtimes.get(target[1]!);
+    const runtime = this.#visible(target[1]!, account);
     if (!runtime) return toolFailure("NOT_FOUND");
     if (name === "list_sessions") return answer({ content: [], structuredContent: { sessions: [...runtime.sessions].map(session => ({ name: `runtimes/${runtime.id}/sessions/${session}` })) } });
     if (name === "delete_session") {

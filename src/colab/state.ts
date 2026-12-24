@@ -16,7 +16,7 @@ import {
   googleProjectNumber, isGoogleClientId, isGoogleClientSecret, resolveGoogleClient, sameGoogleClient,
   type GoogleOAuthClient, type ResolvedGoogleClient,
 } from "../oauth/google-client";
-import { getCredential } from "../oauth/store";
+import { getAccountSet } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 
 /** A client file from Google is under 1 KB. */
@@ -32,7 +32,7 @@ const messages = {
   ledger_damaged: "colab-runtimes.json in the OpenCodex home is damaged, so OpenCodex cannot tell which Colab runtimes it created. Stop those named \"ocx-...\" in Colab, then move the file away.",
   ledger_unreadable: "colab-runtimes.json in the OpenCodex home could not be opened. Another program may be using it, so try again. If that does not help, check the permissions of the file.",
   ledger_not_saved: "colab-runtimes.json in the OpenCodex home could not be saved. Check that the file and its folder are not read-only and that the disk is not full.",
-  signed_in: "The Google client cannot change while you are signed in to Google Colab. Sign out first with: ocx logout google-colab",
+  signed_in: "The Google client cannot change while an account is saved for Google Colab, because only this client can renew its sign-in. Sign out of every saved account first with: ocx logout google-colab",
   client_file_too_large: "This file is too large to be a Google client file.",
   client_file_not_json: "This file is not valid JSON. Use the client file downloaded from Google Cloud.",
   client_file_web: "This is a Google client of type \"Web application\". Create one of type \"Desktop app\" and import its file.",
@@ -199,9 +199,9 @@ export function parseColabClientFile(text: string): GoogleOAuthClient {
   return client;
 }
 
-/** The client in use issued the current tokens, so none is added or removed until the user signs out. */
+/** The client in use issued the tokens of every saved account, so none is added or removed while there is one. */
 function assertSignedOut(): void {
-  if (getCredential(GOOGLE_COLAB_PROVIDER_ID)) throw new ColabSettingsError("signed_in");
+  if (getAccountSet(GOOGLE_COLAB_PROVIDER_ID)) throw new ColabSettingsError("signed_in");
 }
 
 /** Store the client from `text`. Returns false when that exact client is already stored. */

@@ -26,7 +26,7 @@ import {
   observeAnthropicLoginContinuity,
   observeAnthropicSlotOrganizations,
 } from "./anthropic-login-slot";
-import { GOOGLE_COLAB_PROVIDER_ID, isLoginOnlyProviderId } from "../providers/login-only";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { normalizeWorkBuddyMetadata } from "../providers/workbuddy";
 import { normalizeM365WebSession } from "../providers/m365-copilot-discovery";
 import {
@@ -85,6 +85,7 @@ export type {
  * Exceptions:
  * - `chatgpt` stays single-slot (always replaced): codex-auth-api uses it as a scratch slot
  *   for Codex pool logins, which have their own ledger (codex-accounts.json).
+ * - A login-only sign-in keeps every account, but a login never selects one: only the user switches.
  * - Credentials without identity (no accountId/email) replace the active slot on a normal
  *   login: their refresh tokens rotate, so a derived id would duplicate the same human on every
  *   re-login. An explicit add-account login instead preserves the prior slot and appends a
@@ -142,7 +143,7 @@ export function resetOAuthReauthReconcileStateForTests(): void {
 }
 
 /** Providers whose account set is pinned to a single slot (see module doc). */
-const SINGLE_SLOT_PROVIDERS = new Set(["chatgpt", GOOGLE_COLAB_PROVIDER_ID]);
+const SINGLE_SLOT_PROVIDERS = new Set(["chatgpt"]);
 
 export function getAuthStorePath(): string {
   return join(getConfigDir(), "auth.json");
@@ -949,6 +950,7 @@ export async function saveCredentialWithReceipt(
         && account.paused !== true && account.needsReauth !== true);
       if (fallback) updatedSet.activeAccountId = fallback.id;
     }
+    if (updatedSet && previousActiveAccountId !== undefined && isLoginOnlyProviderId(provider)) updatedSet.activeAccountId = previousActiveAccountId;
     // Every explicit login, including an in-place legacy slot upgrade, starts new evidence.
     store[provider]!.accounts.find(account => account.id === accountId)!.loginId = randomUUID();
     return {
@@ -1337,6 +1339,15 @@ export async function setAccountAlias(provider: string, accountId: string, alias
     else delete account.alias;
     return true;
   }, [provider, accountId, alias]);
+}
+
+/** Keep the plan a login-only feature read for an account, so that a list can show it without asking again. */
+export async function setAccountPlan(provider: string, accountId: string, plan: string): Promise<void> {
+  if (getAccountCredential(provider, accountId)?.plan === plan) return;
+  await mutateStore(store => {
+    const account = store[provider]?.accounts.find(a => a.id === accountId);
+    if (account) account.credential.plan = plan;
+  }, [provider, accountId, plan]);
 }
 
 export type SetAccountPausedResult =

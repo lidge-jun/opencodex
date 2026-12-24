@@ -144,7 +144,7 @@ Per-vendor contracts and the adapter authority that constructs them.
 | [`adapters/compatibility-contracts.md`](adapters/compatibility-contracts.md) | Versioned provider compatibility claims and fixture-evidence boundaries. |
 | [`adapters/compatibility-lab.md`](adapters/compatibility-lab.md) | Optional Lab evidence, automation, and its core-runtime isolation boundary. |
 | [`agy-delegation.md`](agy-delegation.md) | Opt-in local task delegation over stdio MCP and ocx agy-task to agy acp --sandbox, separate from model routing. |
-| [`colab.md`](colab.md) | Optional Google Colab sign-in: login-only provider rules, the shared Google sign-in and its client choice, colab.json, status, runtimes with their ledger and clean-up, jobs, file transfer, the tools for coding agents, connected clients, management routes and CLI. |
+| [`colab.md`](colab.md) | Optional Google Colab sign-in: login-only provider rules, saved accounts, the shared Google sign-in and its client choice, colab.json, status, runtimes with their ledger and clean-up, jobs, file transfer, the tools for coding agents, connected clients, management routes and CLI. |
 
 ### Tier 5 — Surfaces and clients
 
@@ -308,7 +308,9 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/cli/alias.ts` | [`routing-policy.md`](routing-policy.md) |
 | `src/cli/codex-cli-update.ts` | [`codex-cli-update.md`](codex-cli-update.md) |
 | `src/cli/codex-provider.ts` | [`codex-provider-routing.md`](codex-provider-routing.md) |
+| `src/cli/colab-accounts.ts` | [`colab.md`](colab.md) |
 | `src/cli/colab-clients.ts` | [`colab.md`](colab.md) |
+| `src/cli/colab-shared.ts` | [`colab.md`](colab.md) |
 | `src/cli/colab.ts` | [`colab.md`](colab.md) |
 | `src/cli/desktop-runtime-guidance.ts` | [`ops/desktop-supervision.md`](ops/desktop-supervision.md) |
 | `src/cli/ensure-desktop-cold-start.ts` | [`desktop-recovery.md`](desktop-recovery.md) |
