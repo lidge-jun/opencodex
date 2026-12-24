@@ -181,6 +181,47 @@ describe("native-main shared and exclusive claims", () => {
     )).rejects.toBe(failure);
   });
 
+  test("an unavailable claim logs its cause once, without paths or messages", async () => {
+    const lines: string[] = [];
+    const warn = spyOn(console, "warn").mockImplementation((...parts: unknown[]) => { lines.push(parts.join(" ")); });
+    try {
+      const context = fixture();
+      const refused = Object.assign(new Error(`cannot protect ${context.codexHome}`), {
+        code: "ETIMEDOUT",
+        aclFailure: { step: "/grant:r", stage: "child_result", elapsedMs: 12.4, budgetMs: 30_000, success: false, exitCode: null, timedOut: true },
+      });
+      const attempt = () => withNativeMainSharedClaim(context, async () => "must-not-run", {
+        hardenPath: async () => { throw refused; },
+      });
+      await expect(attempt()).rejects.toMatchObject({ code: "NATIVE_MAIN_CLAIM_UNAVAILABLE" });
+      await expect(attempt()).rejects.toMatchObject({ code: "NATIVE_MAIN_CLAIM_UNAVAILABLE" });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^\[codex\] native main claim unavailable: step=permissions error=Error code=ETIMEDOUT acl=\/grant:r stage=child_result exit=none timedOut=true aclMs=12 elapsedMs=\d+$/);
+
+      // A different cause is logged at once; a code outside the bounded alphabet is not echoed.
+      await expect(withNativeMainSharedClaim(context, async () => "must-not-run", {
+        hardenPath: async () => { throw Object.assign(new TypeError("private detail"), { code: context.codexHome }); },
+      })).rejects.toMatchObject({ code: "NATIVE_MAIN_CLAIM_UNAVAILABLE" });
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toMatch(/^\[codex\] native main claim unavailable: step=permissions error=TypeError code=none elapsedMs=\d+$/);
+
+      const broken = fixture();
+      writeFileSync(nativeMainClaimPath(broken), "not-a-sqlite-database\n");
+      await expect(withNativeMainSharedClaim(broken, async () => "must-not-run", { hardenPath: noHardening }))
+        .rejects.toMatchObject({ code: "NATIVE_MAIN_CLAIM_UNAVAILABLE" });
+      expect(lines[2]).toContain("step=database error=SQLiteError code=SQLITE_NOTADB");
+
+      // A claim that is merely in use is an ordinary answer, not a failure to explain.
+      const busy = fixture();
+      await withNativeMainSharedClaim(busy, async () => {
+        await expect(withNativeMainExclusiveClaim(busy, async () => "must-not-run", { waitMs: 0, hardenPath: noHardening }))
+          .rejects.toMatchObject({ code: "NATIVE_MAIN_CLAIM_BUSY" });
+      }, { hardenPath: noHardening });
+      expect(lines).toHaveLength(3);
+      for (const line of lines) for (const root of [context.codexHome, broken.codexHome]) expect(line).not.toContain(root);
+    } finally { warn.mockRestore(); }
+  });
+
   test("release detaches an acquiring owner before asynchronous cleanup settles", async () => {
     const context = { ...fixture(), homeId: crypto.randomUUID() } as NativeProfileContext;
     const hardeningStarted = deferred();

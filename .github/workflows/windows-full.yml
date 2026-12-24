@@ -1,0 +1,82 @@
+# The complete test suite on Windows.
+#
+# A release needs ci.yml lane=all, whose Windows part runs the tests that can differ on Windows
+# (scripts/ci/windows-test-set.ts). This workflow runs everything else there as well. Nothing waits for
+# it and the release evidence never reads it: a red run is a bug to file and fix. Start it on dev after
+# a batch of merges, next to or after lane=all (MAINTAINERS.md "Batched merges").
+name: Complete Windows suite
+run-name: complete Windows suite sha=${{ github.sha }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One group per run, so a merge or a second run cancels nothing.
+  group: windows-full-${{ github.run_id }}
+
+jobs:
+  validate-source:
+    name: validate source
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Validate dispatch source
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$REF" != refs/heads/dev ]; then
+            echo '::error::the complete Windows suite must run from dev'
+            exit 1
+          fi
+
+  windows-full:
+    name: windows full ${{ matrix.shard }}/14
+    needs: validate-source
+    runs-on: windows-latest
+    # Slow files without a recorded time put the 40-minute limit at batch 44 of 50 (run 50961789188).
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+          # tests/ci-workflows/release-version-line.test.ts reads the release tags.
+          fetch-tags: true
+
+      - name: Setup project Bun
+        uses: ./.github/actions/setup-project-bun
+        with:
+          role: test-runner
+
+      - name: Install dependencies
+        run: |
+          bun install --frozen-lockfile
+          cd gui
+          bun install --frozen-lockfile
+
+      # The suite serves gui/dist and reads it back.
+      - name: Build GUI
+        run: |
+          cd gui
+          bun run build
+
+      - name: Test in fresh-process batches
+        # The batch size and both limits are explained at platform-windows in ci.yml.
+        shell: bash
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/14
+          BUN_TEST_SHARD_LIMIT_SECONDS: '2940' # the job limit minus setup and three minutes
+          BUN_TEST_FILE_SCOPE: all
+          BUN_TEST_BATCH_SIZE: "6"
+          BUN_TEST_BATCH_TIMEOUT_SECONDS: "480"
+          OCX_TEST_NO_QUEUE: "1"
+        run: bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"

@@ -109,7 +109,7 @@ import { applySystemEnvToggle } from "../system-env";
 
 import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchInitializedModels as fetchAllModels, fetchGrokCandidateModels, buildClaudeDesktopState } from "./shared";
 import type { MetricUnavailableReason, TokPerSecondResult, CostEstimateReason, CostResult, MetricSource } from "./shared";
-import { readManagementJsonBody, readOptionalManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
+import { readManagementJsonBody, readOptionalManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject, isJsonObject } from "./body";
 
 const GROK_APPLY_JOIN_MS = 120_000;
 export const GROK_APPLY_TERMINAL_MS = 10 * 60_000;
@@ -609,7 +609,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
   // injectGrokConfig, through the apply route below — this route cannot touch that file.
   if (url.pathname === "/api/grok/selection" && req.method === "PUT") {
     let body: { excluded?: unknown };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     const raw = body.excluded;
     if (!Array.isArray(raw) || raw.some(entry => typeof entry !== "string" || entry.length === 0)) {
       return jsonResponse({ error: "excluded must be an array of model ids" }, 400);
@@ -658,7 +658,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
   }
   if (url.pathname === "/api/claude-desktop" && req.method === "PUT") {
     let body: { profile?: unknown; visibility?: unknown };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     try {
       const { parseDesktopProfile, preserveDesktopAppliedState, reconcileDesktopProfile, sameProfileContent } = await import("../../claude/desktop-profile");
       const parsed = parseDesktopProfile(body.profile);
@@ -762,7 +762,8 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         return jsonResponse({ error: "invalid JSON body" }, 400);
       }
       const { resolveClaudeDesktopApplyMode, observeClaudeDesktopMode, applyDesktopFirstParty, withFirstPartySecretsSettled, captureDesktopFirstPartyRollback, rollbackDesktopFirstPartySettled, removeDesktopFirstPartySettled } = await import("../../claude/desktop-first-party");
-      const requested = (parsed as { mode?: unknown } | null)?.mode;
+      if (parsed !== null && !isJsonObject(parsed)) return jsonResponse({ error: "body must be an object" }, 400);
+      const requested = parsed?.mode;
       let desktopMode: "first-party" | "gateway" = resolveClaudeDesktopApplyMode(config, observeClaudeDesktopMode(config));
       if (requested !== undefined) {
         if (requested === "static" || requested === "hybrid" || requested === "discovery") {
@@ -777,7 +778,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       // #859: a delegated CLI apply carries the profile it just saved — the
       // daemon's own config can be older, and building state from it would
       // apply (and persist) the stale profile over the newer one.
-      const bodyProfile = (parsed as { profile?: unknown } | null)?.profile;
+      const bodyProfile = parsed?.profile;
       let profileOverride: Parameters<typeof buildClaudeDesktopState>[1];
       if (bodyProfile !== undefined) {
         const { parseDesktopProfile } = await import("../../claude/desktop-profile");

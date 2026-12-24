@@ -3,16 +3,19 @@ import { readBoundedResponseBody } from "../lib/bounded-body";
 export class CodexWarmupError extends Error {
   code: "http_status" | "missing_body" | "stream_failed" | "stream_incomplete" | "stream_error" | "stream_too_large" | "invalid_sse" | "no_terminal" | "transport";
   status?: number;
+  /** Headers arrived, but consuming the error body exceeded the transport deadline. */
+  readonly statusBeforeTimeout?: number;
 
   constructor(
     code: CodexWarmupError["code"],
     message = "Codex warmup failed",
-    options: { status?: number; cause?: unknown } = {},
+    options: { status?: number; statusBeforeTimeout?: number; cause?: unknown } = {},
   ) {
     super(message);
     this.name = "CodexWarmupError";
     this.code = code;
     this.status = options.status;
+    this.statusBeforeTimeout = options.statusBeforeTimeout;
     if (options.cause !== undefined) this.cause = options.cause;
   }
 }
@@ -21,6 +24,8 @@ export interface CodexWarmupOptions {
   accessToken: string;
   chatgptAccountId: string;
   model?: string;
+  /** A speculative window start has a single transport budget, including provider rejections. */
+  allowModelFallback?: boolean;
   timeoutMs?: number;
   /** Publish quota headers only after a completed inference, never on a failed stream. */
   onCompleted?: (headers: Headers) => void;
@@ -52,7 +57,9 @@ async function drainErrorBody(res: Response, signal: AbortSignal): Promise<void>
   } catch (error) {
     if (signal.aborted && res.status !== 429) {
       throw new CodexWarmupError("transport", "Codex warmup request failed", {
-        cause: error,
+        // Preserve the response for reservation recovery without enabling a
+        // fallback or a credential transition after the deadline.
+        cause: error, statusBeforeTimeout: res.status,
       });
     }
     // The bounded reader owns cancellation for oversized, invalid, or stalled bodies.
@@ -305,7 +312,7 @@ export async function warmCodexAccount(options: CodexWarmupOptions): Promise<voi
     return;
   } catch (err) {
     // Retry with fallback models on 400 or 404 (model may not be provisioned or available for this account).
-    if (!(err instanceof CodexWarmupError) || !isRetryableWarmupStatus(err.status)) throw err;
+    if (options.allowModelFallback === false || !(err instanceof CodexWarmupError) || !isRetryableWarmupStatus(err.status)) throw err;
     let lastErr = err;
     for (const fallback of FALLBACK_MODELS) {
       if (fallback === primaryModel) continue;

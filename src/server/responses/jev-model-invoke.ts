@@ -1,3 +1,4 @@
+import { markInternalRequestBody } from "../request-decompress";
 import { runOutsideTurnReplay } from "../../lib/turn-replay-gate";
 import { readBoundedResponseBytes } from "../../lib/bounded-body";
 import { hasResponseMediaType } from "../../lib/http-response-semantics";
@@ -159,7 +160,7 @@ export function createJevModelInvoker(context: JevModelInvokerContext): JevModel
         signal,
       });
       // The decision call is its own logical request, never the caller's turn (src/lib/turn-replay-gate.ts).
-      const response = await runOutsideTurnReplay(() => context.handleResponses(request, context.config, childLog, {
+      const response = await runOutsideTurnReplay(() => context.handleResponses(markInternalRequestBody(request), context.config, childLog, {
         abortSignal: signal,
         ...(context.options.admission ? { admission: context.options.admission } : {}),
         // The parent's resolved snapshot, not a scope recomputed from its admission: a

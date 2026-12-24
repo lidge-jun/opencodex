@@ -1,10 +1,11 @@
+import { isListableReasoningLevel, keepReasoningLevels } from "../../reasoning-effort";
+
 /**
  * Capabilities Anthropic publishes per row on GET /v1/models: `max_tokens`, a support record per
  * effort level, and `image_input` (platform.claude.com/docs/en/api/models/list, read 2026-12-22).
  * Without them a Claude model known only from live discovery showed no output limit, no effort
  * control and no image input until a release seeded it.
  */
-const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -38,7 +39,10 @@ export function anthropicModelCapabilities(item: Record<string, unknown>): Anthr
   return {
     maxOutputTokens: item.max_tokens,
     ...(effortSupported === undefined ? {} : {
-      efforts: effortSupported ? EFFORT_LEVELS.filter(level => supported(effort?.[level]) === true) : false,
+      efforts: effortSupported
+        // Not a fixed set of names: a level can be newer than this release (#10031).
+        ? keepReasoningLevels(Object.keys(effort!).filter(level => isListableReasoningLevel(level) && supported(effort![level]) === true))
+        : false,
     }),
     ...(image === undefined ? {} : { inputModalities: image ? ["text", "image"] : ["text"] }),
   };

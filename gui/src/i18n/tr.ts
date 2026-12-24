@@ -562,6 +562,8 @@ export const tr: Record<TKey, string> = {
   "routing.analyticsTruncated": "kısaltılmış geçmiş",
   "routing.analyticsRequests": "İstekler",
   "routing.analyticsEmpty": "Henüz analitik verisi yok — önce birkaç istek gönderin.",
+  "routing.analyticsBuilding": "İstek geçmişi dizinleniyor: %{percent} okundu.",
+  "routing.analyticsFailed": "Analitik yüklenemedi.",
 
   // startup health
   "startup.title": "Başlatma güvenliği",

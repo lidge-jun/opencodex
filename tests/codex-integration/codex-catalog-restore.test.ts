@@ -160,7 +160,7 @@ describe("Codex catalog restore", () => {
         console.log(JSON.stringify(restoreNativeCodex().artifacts.catalog));
       `);
       expect(restored.status).toBe(0);
-      expect(realpathSync(JSON.parse(restored.stdout).path)).toBe(realpathSync(catalogPath));
+      expect(realpathSync.native(JSON.parse(restored.stdout).path)).toBe(realpathSync.native(catalogPath));
       expect(JSON.parse(readFileSync(binding, "utf8")).models).toEqual(models);
       expect(JSON.parse(restored.stdout).state).toBe("skipped");
       expect(JSON.parse(readFileSync(catalogPath, "utf8")).models).toEqual(models);

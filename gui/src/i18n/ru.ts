@@ -488,6 +488,8 @@ export const ru: Record<TKey, string> = {
   "routing.analyticsTruncated": "усечённая история",
   "routing.analyticsRequests": "Запросы",
   "routing.analyticsEmpty": "Аналитики пока нет — сначала отправьте несколько запросов.",
+  "routing.analyticsBuilding": "Индексация истории запросов: прочитано {percent}%.",
+  "routing.analyticsFailed": "Не удалось загрузить аналитику.",
   "nav.logs": "Логи и отладка",
   "nav.usage": "Использование",
   "common.github": "GitHub",

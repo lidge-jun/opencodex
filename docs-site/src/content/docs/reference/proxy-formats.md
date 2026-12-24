@@ -846,6 +846,9 @@ These endpoints speak the Anthropic Messages dialect used by Claude Code and com
 Most requests are translated to Responses, routed normally, then translated back to Anthropic JSON
 or Anthropic SSE.
 
+When a translated request goes to the OpenAI Responses API at `api.openai.com`, a `max_tokens` from 1 to 15 is sent as 16,
+the minimum that API accepts. The answer can then have up to 16 tokens. Other values are not changed.
+
 Native and caller-forward SSE use error-response normalization only when the first non-comment
 field of a block is exactly `event:error` or `event: error`. Leading comments pass through without
 consuming that slot. Data/id/retry/other-event/unknown-first blocks retain their bytes and delivery timing,
@@ -942,7 +945,7 @@ with `Cache-Control: no-store`. The connected client sends `Accept: application/
 upload is involved. Entries are the hub-issued Desktop configuration models, not Codex catalog rows.
 
 Combining this format with `ids=cli` or any `client_version` returns HTTP 400. Without the
-format selector, the ordinary contracts above remain unchanged. When Claude is disabled,
+format selector, the ordinary contracts above remain unchanged. When the Messages API is off,
 the snapshot is `{ "version": 1, "models": [] }`; connected Desktop apply treats this as
 unavailable and does not write a replacement profile. Old hubs returning an ordinary catalog
 instead of version 1 are unsupported; the client does not fall back to locally generated IDs.

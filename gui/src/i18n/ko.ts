@@ -488,6 +488,8 @@ export const ko: Record<TKey, string> = {
   "routing.analyticsTruncated": "잘린 기록",
   "routing.analyticsRequests": "요청",
   "routing.analyticsEmpty": "분석이 아직 없습니다. 먼저 요청을 보내세요.",
+  "routing.analyticsBuilding": "요청 기록을 색인하는 중입니다. {percent}% 읽었습니다.",
+  "routing.analyticsFailed": "분석을 불러오지 못했습니다.",
   "nav.logs": "로그&디버그",
   "nav.usage": "사용량",
   "common.github": "GitHub",

@@ -308,3 +308,20 @@ for (const writer of ["retained-sync", "convergence"] as const) {
     });
   }
 }
+
+test("a reviewer row kept from a newer Codex loses only a level the current one cannot load", () => {
+  const level = (effort: string) => ({ effort, description: effort });
+  const rows = (): RawEntry[] => [{ slug: "gpt-5.5", supported_reasoning_levels: [level("low")], default_reasoning_level: "low" },
+    { ...structuredClone(upstream) as RawEntry, supported_reasoning_levels: ["low", "max", "future"].map(level), default_reasoning_level: "future" }];
+  const observed = new Set(["low", "medium", "high"]);
+  for (const [supported, version] of [[observed, "0.137.0"], [observed, null], [null, null], [null, "0.137.0"]] as const) {
+    const models = rows();
+    clampCatalogModelsToObservedCodexSupport(models, supported, version);
+    expect(models[1]).toMatchObject({ supported_reasoning_levels: ["low", "max"].map(level), default_reasoning_level: "low" });
+  }
+  for (const supported of [observed, null]) {
+    const models = rows();
+    clampCatalogModelsToObservedCodexSupport(models, supported, "0.138.0");
+    expect(models).toEqual(rows());
+  }
+});

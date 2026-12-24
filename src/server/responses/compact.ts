@@ -186,6 +186,7 @@ import {
 import { hardLockSideRerouteForCompact } from "./hard-lock-side-reroute";
 import { isUsageDebugEnabled } from "../../usage/debug";
 import {
+  markInternalRequestBody,
   readJsonRequestBody,
   resolveInboundBodyLimitBytes,
   DecompressedBodyTooLargeError,
@@ -1511,7 +1512,7 @@ async function handleResponsesCompactInTurn(
         try {
           // The same logical request carries the original ceiling and spend observer.
           const fallback = await handleResponsesCompact(
-            fallbackReq,
+            markInternalRequestBody(fallbackReq),
             config,
             logCtx,
             turnAdmissionLease,
@@ -1594,7 +1595,7 @@ async function handleResponsesCompactInTurn(
       headers: internalHeaders,
       body: JSON.stringify(internalBody),
     });
-    linkRequestSessionLane(req, internalReq);
+    linkRequestSessionLane(req, markInternalRequestBody(internalReq));
     // The routed compaction turn is a handoff inside the same logical request, so it draws the
     // REMAINDER. Minting here is what let a native attempt spend three sends and the routed
     // fallback spend four more.

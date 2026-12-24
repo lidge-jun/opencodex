@@ -80,6 +80,19 @@ export function adoptPersistedCodexAccountSelection(
   if (baseline) clearConfigTopLevelDeletionIntent(baseline, keys);
 }
 
+/** A worker's durable receipt must not look like a pending edit at the next unrelated save. */
+export function adoptQuotaActivationBaseline(
+  config: OcxConfig, id: string, row: NonNullable<OcxConfig["codexQuotaAutoRefresh"]>[string],
+  holds?: NonNullable<OcxConfig["codexQuotaActivationHolds"]>[string],
+): void {
+  const baseline = liveConfigBaseline.get(config);
+  if (!baseline) return;
+  baseline.codexQuotaAutoRefresh = { ...baseline.codexQuotaAutoRefresh, [id]: { ...row } };
+  if (holds?.weekly || holds?.fiveHour) {
+    baseline.codexQuotaActivationHolds = { ...baseline.codexQuotaActivationHolds, [id]: { ...holds } };
+  }
+}
+
 type ModelCostReplacement = { provider: string; modelId: string; cost: ProviderCostOverlay | null };
 const modelCostReplacements = new WeakMap<OcxConfig, ModelCostReplacement>();
 
@@ -132,6 +145,18 @@ function applyPriceMultiplierReplacement(config: OcxConfig): void {
   const provider = config.providers[replacement.provider]!;
   if (replacement.multiplier === null) delete provider.priceMultiplier;
   else provider.priceMultiplier = replacement.multiplier;
+}
+
+/** Only a retained snapshot whose picker still matches its baseline can absorb a competing disk edit. */
+export function canRefreshModelChoices(config: OcxConfig): boolean {
+  const base = liveConfigBaseline.get(config);
+  return base !== undefined
+    && !hasPendingConfigTopLevelDeletion(config, "modelDiscovery")
+    && !hasPendingConfigTopLevelDeletion(config, "disabledModels")
+    && deepEqual(config.modelDiscovery, base.modelDiscovery)
+    && deepEqual(config.disabledModels, base.disabledModels)
+    && Object.entries(config.providers).every(([name, provider]) =>
+      Object.hasOwn(base.providers, name) && deepEqual(provider.selectedModels, base.providers[name]?.selectedModels));
 }
 
 /**
@@ -686,6 +711,8 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
             ...RESERVE_CAPABILITY_KEYS,
             // The CLI can enable recovery while the server still has no recovery section.
             "compactionRecovery",
+            // A cooperating worker can reserve the first idle window after server startup.
+            "codexQuotaActivationHolds",
             // The CLI can opt in to Antigravity task delegation while the server still has no agyDelegation section.
             "agyDelegation",
           ]);

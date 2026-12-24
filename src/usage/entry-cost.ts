@@ -55,7 +55,7 @@ export function computeEntryCost(entry: PersistedUsageEntry): EntryCostInfo {
       }
     }
     // An unmeasured leg that may have generated billed tokens leaves the total unknown, not short.
-    const unknownCost = entry.attempts.some((attempt, index) =>
+    const unknownCost = entry.droppedAttempts?.some(group => group.costUnknown) === true || entry.attempts.some((attempt, index) =>
       !attemptEstimates[index] && (!attempt.usage || !isMeasuredStatus(attempt.usageStatus)) && !spentNothing(attempt));
     return { tier, estimate: null, attemptEstimates, costTotal, isPriced: isPriced && !unknownCost };
   }

@@ -553,6 +553,8 @@ export interface OcxProviderConfig {
    * than silently retried without the effort, since the operator asked for it.
    */
   modelReasoningEffortsAuthoritative?: boolean;
+  /** Exact model IDs whose saved reasoning ladders were chosen by the user. */
+  userReasoningEffortModels?: string[];
   /**
    * Drop replayed Responses `reasoning` items from input history before forwarding.
    * Some OpenAI-compatible Responses upstreams accept tool-call replay but reject
@@ -642,6 +644,20 @@ export interface OcxProviderConfig {
    * unavailable.
    */
   upstreamWebsocket?: boolean;
+  /**
+   * Opt-in, default false. Applies only to canonical pooled Codex (`openai` forward provider in
+   * pool mode). After ordinary WebSocket eligibility passes and before a socket is acquired, two
+   * distinct qualifying transport disconnects (after send, before any upstream application event)
+   * within a rolling 300 seconds open a 120-second HTTP/SSE preference for a client conversation
+   * window when x-codex-window-id is present, otherwise for that account, plus canonical
+   * destination and effective egress route. One generation-tagged probe is claimed after
+   * preference expiry; concurrent turns stay on HTTP. Explicit HTTP, complete-body requirements,
+   * WS-only continuations and active steering/injection are never redirected. HTTP preference
+   * turns cannot use mid-turn steering or injection. Persist false to disable future cooldowns;
+   * a restart clears only the current process history. State is
+   * process-local and bounded, with no timers or persistence.
+   */
+  upstreamWebsocketCooldown?: boolean;
   /**
    * Google only. When `false`, the AI Studio (direct) path sends Gemini Flash ids
    * unchanged to the wire instead of applying the `-tiered` suffix (`gemini-3.7-flash`

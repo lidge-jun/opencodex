@@ -1,17 +1,25 @@
 import { mutatePersistedConfig } from "../config";
 import { runRetiredCodexModelMigration } from "../codex/retired-model-migration";
 import { migrateSubagentModels } from "../config/subagent-models";
+import { applyStartupConfigRepairs } from "../providers/model-rename-startup";
 import type { OcxConfig } from "../types";
 
-/** Rebase the upgrade on disk so another startup cannot apply it twice; an unwritable config keeps it in memory. */
-function migrateStartupModels(config: OcxConfig, migrate: (config: OcxConfig) => boolean, label: string, upgraded: string): OcxConfig {
+type Migration = (config: OcxConfig) => boolean;
+
+/**
+ * Rebase the upgrade on disk so another startup cannot apply it twice; an unwritable config keeps it in memory.
+ * The returned document replaces the live one, and the file does not hold an `earlier` move whose own write
+ * failed, so those run again on it first (#10029). Each is a no-op once the file has it.
+ */
+function migrateStartupModels(config: OcxConfig, earlier: readonly Migration[], migrate: Migration, label: string, upgraded: string): OcxConfig {
   const projection = { ...config };
   if (!migrate(projection)) return config;
   try {
-    const outcome = mutatePersistedConfig(fresh => ({
-      changed: migrate(fresh),
-      value: fresh,
-    }));
+    const outcome = mutatePersistedConfig(fresh => {
+      let changed = false;
+      for (const step of [...earlier, migrate]) changed = step(fresh) || changed;
+      return { changed, value: fresh };
+    });
     if (outcome.status === "unavailable") {
       console.warn(`[${label}] Persistence unavailable (${outcome.reason}); using the upgraded ${upgraded} in memory only.`);
     } else {
@@ -28,7 +36,7 @@ function migrateStartupModels(config: OcxConfig, migrate: (config: OcxConfig) =>
 }
 
 export function migrateStartupSubagentModels(config: OcxConfig): OcxConfig {
-  return migrateStartupModels(config, migrateSubagentModels, "subagent-models-migration", "roster");
+  return migrateStartupModels(config, [applyStartupConfigRepairs], migrateSubagentModels, "subagent-models-migration", "roster");
 }
 
 /**
@@ -37,5 +45,6 @@ export function migrateStartupSubagentModels(config: OcxConfig): OcxConfig {
  * gpt-5.4-mini. Every config records this move once, so a failed write must not stop startup.
  */
 export function migrateStartupHelperModels(config: OcxConfig): OcxConfig {
-  return migrateStartupModels(config, fresh => runRetiredCodexModelMigration(fresh), "helper-models-migration", "helper models");
+  return migrateStartupModels(config, [applyStartupConfigRepairs, migrateSubagentModels],
+    fresh => runRetiredCodexModelMigration(fresh), "helper-models-migration", "helper models");
 }

@@ -1,3 +1,4 @@
+import { rethrowRequestContainerCapacity } from "../request-container-budget";
 import { messagesUnknownEndpointMessage } from "../../lib/messages-error-body";
 import type { Server, ServerWebSocket } from "bun";
 import {
@@ -717,7 +718,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             return withManagementCors(Response.json({ error: "hub relay enrollment required" }, { status: 401 }), req, config);
           }
           const enrollment = keyId ? { keyId, stillAdmitted: () => managementPrincipal(req, managementAuth, config) === "hub-relay-read" } : undefined;
-          const response = await dispatchPassiveManagementRead(req.method, target, config, requestManagementApiDeps, undefined, { enrollment }, req.headers.get("accept"));
+          const response = await dispatchPassiveManagementRead(req.method, target, config, requestManagementApiDeps, undefined, { enrollment }, req.headers.get("accept"), req.signal);
           return withManagementCors(response, req, config);
         }
         if (url.pathname === GUI_PAIR_PATH || url.pathname === DESKTOP_GUI_PAIR_PATH) {
@@ -966,6 +967,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
               onRequestBodyRead: () => disableResponsesRequestTimeout(req, requestServer),
             }));
           } catch (error) {
+            rethrowRequestContainerCapacity(error);
             response = reasoningArchiveErrorResponse(error)
               ?? formatErrorResponse(500, "server_error", "Unexpected compact request failure");
           }
@@ -1173,6 +1175,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
               },
             }));
           } catch (error) {
+            rethrowRequestContainerCapacity(error);
             const archiveError = reasoningArchiveErrorResponse(error);
             if (archiveError) return withRequestLogId(
               withCors(responseWithDeferredRequestLog(archiveError, requestId, start, logCtx), req, policy), requestId,

@@ -162,6 +162,10 @@ ocx start                         # プロキシとダッシュボードが loca
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>このプロジェクトを支援してくださる <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> に感謝します。RunAPI は統合 AI API ゲートウェイで、1 つの API キーで OpenAI、Anthropic、Google、xAI、DeepSeek、Alibaba、Moonshot などの 200 以上のモデルのカタログを利用できます。モデルに応じて、OpenAI Chat Completions と Responses、Anthropic Messages、Gemini ネイティブ API の各形式に対応しています。スマートルーティングにより、自動フェイルオーバー付きで高速かつ安定したアクセスを実現します。料金は従量課金制で、価格は公式 API 料金のわずか 10% からです。Add provider ピッカーで <code>RunAPI</code> を選ぶか <code>ocx provider add runapi</code> を実行してください。</td>
 </tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>このプロジェクトを支援してくださる <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> に感謝します。CometAPI は OpenAI 互換のマルチモデル API ゲートウェイで、GPT、Grok、Gemini、DeepSeek を含む 480 以上の AI モデルを、1 つのエンドポイントと 1 つの API キーで利用できます。プロバイダーごとに API キーや請求設定を使い分けることなく、コーディングのワークフロー全体でモデルを切り替えられます。料金は明瞭な従量課金制です。Add provider ピッカーで <code>CometAPI</code> を選ぶか <code>ocx provider add cometapi</code> を実行してください。</td>
+</tr>
 </tbody>
 </table>
 

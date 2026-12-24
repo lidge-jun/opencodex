@@ -406,7 +406,15 @@ describe("Remote Link management relay on the Home", () => {
       usage("another-client", LINKED_ID, now - 1_000), usage("this-client", "other-key", now),
     ].map(row => JSON.stringify(row)).join("\n") + "\n");
     const usagePath = "/api/hub-relay/read/api/usage?range=all";
-    const scopedUsage = await (await read(usagePath)).json();
+    const aggregates = await import("../../src/server/management/usage-aggregate-cache");
+    const filtered = spyOn(aggregates, "getFilteredUsageAggregate");
+    let scopedUsage: unknown;
+    try {
+      scopedUsage = await (await read(usagePath)).json();
+      expect(filtered.mock.calls.at(-1)?.[2]).toBeInstanceOf(AbortSignal);
+    } finally {
+      filtered.mockRestore();
+    }
     expect(scopedUsage).toMatchObject({ source: "hub", scope: "client", summary: { requests: 1 } });
     for (const field of ["snapshotWindowStart", "snapshotWindowEnd", "accounts"]) expect(scopedUsage).not.toHaveProperty(field);
     expect((await read(`${usagePath}&apiKeyId=${LINKED_ID}`)).status).toBe(401);
@@ -534,6 +542,47 @@ describe("Remote Link management relay on the Home", () => {
     const { handleLinkManagementRequest } = await import("../../src/server/index/link-management");
     const url = new URL(`http://127.0.0.1${own}`);
     expect((await handleLinkManagementRequest(new Request(url), url, config(), {}, undefined, undefined)).status).toBe(403);
+  });
+
+  test("an enrolled Hub read keeps its own cancellation signal through projection", async () => {
+    const { dispatchPassiveManagementRead } = await import("../../src/server/index/passive-management-read");
+    const aggregates = await import("../../src/server/management/usage-aggregate-cache");
+    const filtered = spyOn(aggregates, "getFilteredUsageAggregate");
+    try {
+      const enrollment = { keyId: "other-key", stillAdmitted: () => true };
+      const first = new AbortController();
+      const second = new AbortController();
+      const read = (signal: AbortSignal) => dispatchPassiveManagementRead(
+        "GET", "/api/usage?range=all", config(), {}, undefined, { enrollment }, null, signal,
+      );
+      const replies = await Promise.all([read(first.signal), read(second.signal)]);
+      expect(replies.map(reply => reply.status)).toEqual([200, 200]);
+      const signals = filtered.mock.calls.map(args => args[2]);
+      expect(signals.map(signal => signal?.aborted)).toEqual([false, false]);
+      first.abort();
+      expect(signals.map(signal => signal?.aborted)).toEqual([true, false]);
+    } finally {
+      filtered.mockRestore();
+    }
+  });
+
+  test("the filtered usage read follows the link request's cancellation signal", async () => {
+    const { handleLinkManagementRequest } = await import("../../src/server/index/link-management");
+    const aggregates = await import("../../src/server/management/usage-aggregate-cache");
+    const filtered = spyOn(aggregates, "getFilteredUsageAggregate");
+    try {
+      const controller = new AbortController();
+      const url = new URL("http://127.0.0.1/v1/link-management/api/usage?client=codex&device=key&apiKeyId=linked-key");
+      const request = new Request(url, { signal: controller.signal });
+      const response = await handleLinkManagementRequest(request, url, config(), {}, undefined, LINKED_ID);
+      expect(response.status).toBe(200);
+      const signal = filtered.mock.calls[0]?.[2];
+      expect(signal?.aborted).toBe(false);
+      controller.abort();
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      filtered.mockRestore();
+    }
   });
 
   test("admits allowlisted reads only with the link key", async () => {

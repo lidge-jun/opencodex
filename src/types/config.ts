@@ -55,6 +55,11 @@ export interface OcxProtocolsConfig {
    * `legacy` (default) keeps today's behavior; `reject` refuses before any upstream send.
    */
   unrepresentable?: "legacy" | "reject";
+  /**
+   * A forced `tool_choice` on a Claude model that rejects one. `refuse` answers 400 before any
+   * upstream send; `auto` sends `auto` instead. Unset refuses, except for OpenCode 1.x.
+   */
+  forcedToolChoice?: "refuse" | "auto";
   /** Staged rollout switches. Every switch defaults off and changes no semantics while off. */
   rollout?: {
     /** Eligible Chat candidates inside combos and policy routes send natively. */
@@ -401,6 +406,12 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
       missing?: Record<string, number>;
       /** Saved under separate active and removed limits; absent on baselines older builds wrote. */
       separateLimits?: true;
+      /** Evidence for the automatic suffix of each provider-local list. No duplicate model ids. */
+      automaticChoices?: Partial<Record<"disabled" | "selected", {
+        count: number; digest: string;
+        /** Positions in the verified suffix that were observed as tiers of a complete effort family. */
+        familyTiers?: number[];
+      }>>;
     }>;
     recentArrivals?: Record<string, Array<{
       id: string;
@@ -963,6 +974,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * smaller than a row cannot be met without emptying the file.
    */
   usageLedgerMaxBytes?: number;
+  /** Opt-in: compress the older part of the usage history in the background. Default off. */
+  usageLedgerCompression?: boolean;
   /** Generated API keys for external access to the proxy's /v1/responses endpoint. */
   apiKeys?: OcxApiKeyEntry[];
   /** Auto-start/sync the proxy from the Codex shim before launching Codex. Default true. */
@@ -1079,6 +1092,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
     nextFiveHourResetAt?: number;
     nextWeeklyResetAt?: number;
   }>;
+  /** Internal, per-account no-replay deadlines in ms. Older readers require strict policy entries. */
+  codexQuotaActivationHolds?: Record<string, { fiveHour?: number; weekly?: number }>;
   /**
    * Selection order per account id, higher used earlier; absent = 0. Keyed by id
    * rather than stored on `codexAccounts` rows so the Desktop login (`__main__`),

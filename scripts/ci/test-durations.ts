@@ -27,8 +27,8 @@
  * stored with forward slashes, the form `run-bun-test-batches.sh` looks up.
  *
  * Files measured in the logs replace their rows; rows for files that still exist are kept; rows for
- * files that no longer exist are dropped. Attribution sweeps (a failed shard re-running files one at a
- * time) are ignored because they do not measure the batch shape the table is used for.
+ * files that no longer exist are dropped. Repeated batches, attribution sweeps and diagnostic runs of
+ * a failed shard are ignored because they do not measure a file's first run in its batch.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -68,7 +68,7 @@ export function parseJobLog(text: string): Map<string, number[]> {
     if (batch) {
       state.previousEnd = at;
       state.file = null;
-      state.attribution = batch[1]!.includes("attribution");
+      state.attribution = /attribution|repeat|diagnosis/.test(batch[1]!);
       continue;
     }
     const file = FILE_HEADER.exec(body);
