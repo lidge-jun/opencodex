@@ -476,7 +476,7 @@ test("a sign-in that cannot spend sees why before confirming, and nothing is pos
   creditsFor["pool-a"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED, sessionCanSpend: false });
   await mountPool([poolAccount("pool-a", "a@example.test")]);
   await openPopup("a@example.test");
-  expect(host.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair");
+  expect(host.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair --origin");
   expect(buttonByText("Review reset")?.disabled).toBe(true);
   await click(buttonByText("Review reset"));
   expect(buttonByText("Redeem 1 reset")).toBeNull();

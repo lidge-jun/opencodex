@@ -2766,7 +2766,7 @@ export const zh: Record<TKey, string> = {
   "anthropicGrant.unresolvedPrior": "此账号较早的一次重置尝试尚未确认。请重试该次请求，不要发起新请求。",
   "anthropicGrant.expired": "较早一次尝试未能及时确认。使用重置机会前请重新读取账号。",
   "anthropicGrant.identityMismatch": "该重置机会属于其他账号。请关闭此对话框后重新开始。",
-  "resetSession.required": "当前的仪表板登录无法使用重置机会。请通过代理自身的回环地址打开仪表板，或使用 ocx gui pair 配对此浏览器。仅用管理员令牌登录是不够的，即使是已记住的设备也不行。",
+  "resetSession.required": "当前的仪表板登录无法使用重置机会。需要本地仪表板会话，或使用 ocx gui pair --origin <仪表板地址> 配对的浏览器；仅有管理员令牌是不够的，即使是已记住的设备也不行。绑定到 0.0.0.0 等非回环地址的独立代理不支持这两种方式。",
   "anthropicGrant.journalBusy": "重置日志正忙或不可用。未使用重置机会；请稍后重试。",
   "anthropicGrant.failed": "重置请求失败。请先核对账号状态再重试。",
   "anthropicGrant.noOperationId": "此浏览器无法生成请求 ID，因此无法在此使用重置机会。",

@@ -2684,7 +2684,7 @@ export const zhTW: Record<TKey, string> = {
   "anthropicGrant.unresolvedPrior": "此帳號先前的重設嘗試尚未確認。請重試該次請求，不要開始新的請求。",
   "anthropicGrant.expired": "先前的使用嘗試未能及時確認。使用重設機會前，請重新讀取帳號。",
   "anthropicGrant.identityMismatch": "該重設機會屬於其他帳號。請關閉此對話框後重新開始。",
-  "resetSession.required": "目前的儀表板登入無法使用重設機會。請透過代理本身的迴路位址開啟儀表板，或使用 ocx gui pair 配對此瀏覽器。僅以管理員權杖登入並不足夠，即使是已記住的裝置也不行。",
+  "resetSession.required": "目前的儀表板登入無法使用重設機會。需要本機儀表板工作階段，或使用 ocx gui pair --origin <儀表板位址> 配對的瀏覽器；僅有管理員權杖並不足夠，即使是已記住的裝置也不行。繫結至 0.0.0.0 等非迴路位址的獨立代理不支援這兩種方式。",
   "anthropicGrant.journalBusy": "重設日誌忙碌中或無法使用。未使用重設機會；請稍後再試。",
   "anthropicGrant.failed": "重設請求失敗。再次嘗試前請先檢查帳號。",
   "anthropicGrant.noOperationId": "此瀏覽器無法產生請求 ID，因此此處無法使用重設機會。",

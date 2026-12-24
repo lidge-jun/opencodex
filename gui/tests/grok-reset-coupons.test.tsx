@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, useLayoutEffect } from "react";
 import type { Root } from "react-dom/client";
+import { GrokResetCouponModal } from "../src/components/provider-workspace/GrokResetCoupons";
 import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuthPanel";
 import { LanguageProvider } from "../src/i18n/provider";
 import { useGrokResetCoupons, type GrokResetCouponController } from "../src/hooks/useGrokResetCoupons";
@@ -275,11 +276,37 @@ test("a sign-in that cannot spend sees why before confirming, and nothing is pos
   harness.sessionCanSpend = false;
   const host = await mountPanel([ACCOUNT("acct-a")]);
   await openDialog(host);
-  expect(host.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair");
+  expect(host.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair --origin");
   expect(buttonWithText(host, "Use 1 coupon").disabled).toBe(true);
   await act(async () => { buttonWithText(host, "Use 1 coupon").click(); await flush(); });
   expect(dialogText(host)).not.toContain("Use coupon");
   expect(harness.consumes).toEqual([]);
+});
+
+test("a session that loses the right to spend during confirmation cannot redeem", async () => {
+  const redeems: unknown[] = [];
+  const controller: GrokResetCouponController = {
+    entries: {}, uncertain: {}, refresh: async () => {},
+    redeem: async (_accountId, attempt) => { redeems.push(attempt); return { ok: true, code: "redeemed", replayed: false }; },
+  };
+  const host = testWindow.document.createElement("div") as unknown as HTMLElement;
+  testWindow.document.body.appendChild(host as never);
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(host);
+  mountedRoots.push(root);
+  const render = async (sessionCanSpend: boolean) => act(async () => {
+    root.render(<LanguageProvider><GrokResetCouponModal accountId="acct-a" accountLabel="acct-a" controller={controller} onClose={() => {}}
+      entry={{ status: "ready", coupons: [COUPON("restok_a1", 10)], sessionCanSpend }} /></LanguageProvider>);
+    await flush();
+  });
+  await render(true);
+  await act(async () => { buttonWithText(host, "Use 1 coupon").click(); await flush(); });
+  expect(buttonWithText(host, "Use coupon").disabled).toBe(false);
+  await render(false);
+  expect(buttonWithText(host, "Use coupon").disabled).toBe(true);
+  expect(host.querySelector("[data-reset-session-required]")).not.toBeNull();
+  await act(async () => { buttonWithText(host, "Use coupon").click(); await flush(); });
+  expect(redeems).toEqual([]);
 });
 
 test("a late session refusal says what to change and releases the operation", async () => {
@@ -288,7 +315,7 @@ test("a late session refusal says what to change and releases the operation", as
   const host = await mountPanel([ACCOUNT("acct-a")]);
   await openDialog(host);
   await tryRedeemFromDialog(host);
-  expect(dialogText(host)).toContain("ocx gui pair");
+  expect(dialogText(host)).toContain("ocx gui pair --origin");
   expect(dialogText(host)).not.toContain("outcome is unknown");
 });
 

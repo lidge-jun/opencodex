@@ -589,7 +589,7 @@ test("a sign-in that cannot spend sees why before confirming, and nothing is pos
   globalThis.fetch = pickerFetch(posts, { read: () => ({ ...PICKER, sessionCanSpend: false }) });
   const { container, root } = await mount();
   await click(container, "[data-anthropic-grant-badge]");
-  expect(container.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair");
+  expect(container.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair --origin");
   const use = container.querySelector("[data-anthropic-grant-use]") as HTMLButtonElement;
   expect(use.disabled).toBe(true);
   await click(container, "[data-anthropic-grant-use]");

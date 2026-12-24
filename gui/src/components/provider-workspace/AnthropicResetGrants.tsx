@@ -438,6 +438,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
                   : t("anthropicGrant.confirmClearsUnknown")}
               </p>
               <p className="faint text-label">{t("anthropicGrant.irreversible")}</p>
+              {sessionBlocked && <ResetSessionNotice t={t} />}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={() => setConfirming(null)} disabled={busy}>

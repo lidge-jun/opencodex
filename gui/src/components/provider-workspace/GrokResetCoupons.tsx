@@ -162,7 +162,7 @@ export function GrokResetCouponModal({ accountId, accountLabel, entry, controlle
   };
 
   const redeem = async () => {
-    if (redeeming || unknown) return;
+    if (redeeming || unknown || sessionBlocked) return;
     const operationId = operationIdRef.current;
     if (!next?.tokenId) {
       setOutcome({ tone: "warn", key: "grokCoupon.noneAvailable" });
@@ -296,13 +296,13 @@ export function GrokResetCouponModal({ accountId, accountLabel, entry, controlle
                 </p>
               )}
               <p className="faint text-label">{t("grokCoupon.irreversible")}</p>
-              {outcome && message(outcome)}
+              {sessionBlocked ? <ResetSessionNotice t={t} /> : outcome && message(outcome)}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={() => setConfirming(false)} disabled={redeeming}>
                 {t("common.cancel")}
               </button>
-              <button ref={redeemRef} type="button" className="btn btn-primary" onClick={() => { void redeem(); }} disabled={redeeming}>
+              <button ref={redeemRef} type="button" className="btn btn-primary" onClick={() => { void redeem(); }} disabled={redeeming || sessionBlocked}>
                 {redeeming ? t("grokCoupon.redeeming") : t("grokCoupon.redeem")}
               </button>
             </div>
