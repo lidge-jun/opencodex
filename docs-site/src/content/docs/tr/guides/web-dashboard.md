@@ -65,14 +65,16 @@ zaman yukarı akışta yenilemeye zorlamaz.
 - Ön ödemeli kredilerin en az %90'ı kullanılmışsa ve tercih edilen normal pencere kritik
   değilse etikette krediler gösterilir. Normal pencere de kritikse önceliğini korur.
 - Etiket %70 kullanımda amber rengine, %90 kullanımda kırmızıya döner.
-- Bildirilen tüm pencereleri sıfırlama saati ve okuma zamanıyla görmek için etiketin
+- Bildirilen tüm pencereleri okuma zamanı ve varsa sıfırlama saatiyle görmek için etiketin
   üzerine gelin veya klavyeyle odaklayın. Dokunmatik ekranda ilk dokunuş bu ayrıntıları gösterir.
 - Etikete tıklamak (dokunmatik ekranda ikinci dokunuş) Sağlayıcılar'da o sağlayıcının Hesaplar
   sekmesini açar; hesaplar veya API anahtarları orada yönetilir.
 - Çubuk her zaman tek satırdır. Etiketler sığmadığında yatay kaydırın veya iki uçtaki « ve »
   düğmelerini kullanın.
-- Her API anahtarı ve model için **kalan / limit** gösterilir. Yalnızca bir değer
-  biliniyorsa sıfır olsa bile etiketiyle birlikte gösterilir.
+- Proxy, API anahtarıyla yapılan OpenAI, xAI, Groq, Anthropic veya Mistral isteklerinin
+  desteklenen yanıtlarındaki verileri anahtara ve modele göre gruplar. Her pencere için
+  **kalan / limit** gösterilir. Yalnızca bir değer biliniyorsa sıfır olsa bile etiketiyle
+  gösterilir. İki değerin de bilinmediği pencereler atlanır.
 - Kota raporu bulunmayan ve API anahtarı için kalan miktarı da limiti de bilinmeyen
   sağlayıcılar gösterilmez. Gösterilecek sağlayıcı yoksa çubuk gizlenir.
 - Sağ kenar, kontrol panelinin raporları en son ne zaman okuduğunu gösterir. Son okuma

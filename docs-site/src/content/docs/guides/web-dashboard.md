@@ -171,8 +171,8 @@ is visible) and never forces an upstream refresh.
 - Critical prepaid credits (90% or more used) take the headline when the preferred regular window
   is not critical. If that window is also critical, it remains the headline.
 - A chip turns amber at 70% used and red at 90% used.
-- Hover or keyboard-focus a chip to see every reported window with its reset time and the time the
-  reading was taken. The details stay open as the pointer moves from the chip into the popover,
+- Hover or keyboard-focus a chip to see each reported window, its observation time and any
+  reported reset time. The details stay open as the pointer moves from the chip into the popover,
   including across the small visual gap. On a touch screen, the first tap shows those details.
 - Click a chip (or tap it a second time) to open that provider's Accounts tab in Providers, where
   its accounts or API keys are managed. The popover's **Open account management** link opens the

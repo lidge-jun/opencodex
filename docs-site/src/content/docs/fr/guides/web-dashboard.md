@@ -64,14 +64,16 @@ force jamais d'actualisation en amont.
   préférée n'est pas critique. Si elle est aussi critique, elle reste affichée en priorité.
 - Une étiquette passe en ambre à 70 % d'utilisation et en rouge à 90 %.
 - Survolez une étiquette ou donnez-lui le focus au clavier pour voir toutes les fenêtres signalées
-  avec leur heure de réinitialisation et l'heure de la lecture. Sur un écran tactile, le premier
+  avec l'heure de lecture et, si elle est indiquée, l'heure de réinitialisation. Sur un écran tactile, le premier
   appui affiche ces détails.
 - Cliquez sur une étiquette (ou appuyez une seconde fois) pour ouvrir l'onglet Comptes de ce
   fournisseur dans Fournisseurs, où ses comptes ou clés API sont gérés.
 - La barre reste toujours sur une seule ligne. Quand les étiquettes ne tiennent pas, faites-la
   défiler horizontalement ou utilisez les boutons « et » à chaque extrémité.
-- Pour chaque clé API et chaque modèle, la barre affiche **quota restant / limite**. Si une seule
-  valeur est connue, elle apparaît avec son libellé, même si elle vaut zéro.
+- Pour les réponses compatibles d’OpenAI, xAI, Groq, Anthropic ou Mistral reçues via le proxy
+  avec une clé API, la barre regroupe les données par clé et par modèle. Elle affiche
+  **quota restant / limite** ou la seule valeur connue avec son libellé, même si elle vaut zéro.
+  Les fenêtres sans aucune de ces deux valeurs sont omises.
 - Les fournisseurs sans rapport de quota ni valeur mesurée pour une clé API sont omis.
   La barre est masquée si aucun fournisseur ne dispose de ces données.
 - Le bord droit indique quand le tableau de bord a lu les rapports pour la dernière fois. Il passe en
