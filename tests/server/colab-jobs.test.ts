@@ -27,9 +27,14 @@ const unreachable = (): void => {
   colab.onSocket = () => false;
   colab.onFile = () => { throw new Error(`socket ${MARKER}`); };
 };
+/** Nothing answers, Google neither. */
+const offline = (): void => {
+  unreachable();
+  colab.onRest = () => { throw new Error(`socket ${MARKER}`); };
+};
 const reachable = (): void => {
   colab.onSocket = () => true;
-  colab.onFile = undefined;
+  colab.onFile = colab.onRest = undefined;
 };
 
 describe("an answer", () => {
@@ -215,11 +220,13 @@ describe("a broken connection", () => {
     colab.onSocket = () => false;
     colab.kernel.drop();
     await colab.clock.advance(20 * MINUTE);
-    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress", phase: "reattaching" });
+    // Only the user can end that, so the answer says what to do.
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress", phase: "reattaching", failure: { code: "sign_in_again" } });
     ocx.google.token = () => tokenAnswer("one");
     await ocx.google.signIn();
     colab.onSocket = () => true;
     await colab.clock.advance(2 * MINUTE);
+    expect(await ocx.follow(job.jobId)).not.toHaveProperty("failure");
     code.finish({ stdout: "end\n" });
     await settle();
     expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done", stdout: "start\nend\n" });
@@ -496,7 +503,7 @@ describe("stopping code", () => {
     expect(await cancelled).toMatchObject({ status: "cancelled", stdout: "start\n", failure: { code: "still_running", message: expect.stringContaining("may still be running") } });
     // Its own time does not count while it waits.
     const next = await ocx.job("run", { code: "x", jobMinutes: 5 });
-    await colab.clock.advance(10 * MINUTE);
+    await colab.clock.advance(8 * MINUTE);
     expect(await ocx.follow(next.jobId)).toMatchObject({ status: "in_progress", phase: "waiting_for_session", runtime: { id: job.runtime!.id } });
     expect(colab.kernel.state).toBe("busy");
     reachable();
@@ -583,8 +590,8 @@ describe("stopping code", () => {
   test.each([
     ["the computer slept", async () => { await colab.clock.jump(8 * 60 * MINUTE); }],
     ["the network was gone", async () => {
-      unreachable();
-      await colab.clock.advance(52 * MINUTE);
+      offline();
+      await colab.clock.advance(3 * 60 * MINUTE);
       reachable();
     }],
   ])("code that ended in time is done, also when its time limit passed while %s", async (_name, outage) => {
@@ -602,7 +609,7 @@ describe("stopping code", () => {
   test("code that still runs when the network is back after its time limit is stopped then, and a cancel meanwhile is answered", async () => {
     untilTold();
     const [job, other] = [await ocx.job("run", { jobMinutes: 5 }), await ocx.job("run", { jobMinutes: 5, client: "client-b" })];
-    unreachable();
+    offline();
     for (const kernel of colab.kernels) kernel.drop();
     await colab.clock.advance(20 * MINUTE);
     expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress", phase: "reattaching" });
@@ -613,6 +620,43 @@ describe("stopping code", () => {
     await colab.clock.advance(MINUTE);
     expect(await ocx.follow(job.jobId)).toMatchObject({ status: "failed", stdout: "start\n", failure: { code: "limit_reached" }, executionError: { name: "KeyboardInterrupt" } });
     expect(colab.kernels.map(({ state }) => state)).toEqual(["idle", "idle"]);
+  });
+
+  test.each([
+    ["its address answers nothing", unreachable],
+    ["it takes no connection", () => { colab.onSocket = () => false; }],
+  ])("a runtime that exists while %s is given back 10 minutes after the limit, and nobody waits for its session without end", async (_name, trouble) => {
+    untilTold();
+    const job = await ocx.job("run", { jobMinutes: 5, releaseAfter: true });
+    trouble();
+    colab.kernel.drop();
+    const next = await ocx.job("run", { runtime: job.runtime!.id, code: "x" });
+    await colab.clock.advance(14 * MINUTE);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress", phase: "reattaching" });
+    await colab.clock.advance(3 * MINUTE);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "failed", stdout: "start\n", failure: { code: "limit_reached", message: expect.stringMatching(/5 minutes.*may still be running/) } });
+    expect(await ocx.follow(next.jobId)).toMatchObject({ status: "failed", failure: { code: "session_stuck", message: expect.stringContaining("was not run") } });
+    expect([colab.runtimes.size, colab.started.length]).toEqual([0, 1]);
+  });
+
+  test("code that ended in time is done with all its output, however long that takes to arrive after the break", async () => {
+    const code = untilTold();
+    const job = await ocx.job("run", { jobMinutes: 120 });
+    await colab.clock.advance(60 * MINUTE);
+    offline();
+    colab.kernel.drop();
+    code.finish({ stdout: `${"step\n".repeat(20)}accuracy 0.97\n` });
+    await colab.clock.advance(70 * MINUTE);
+    colab.kernel.deliver = async (held, send) => {
+      for (const text of held) {
+        await colab.clock.sleep(4 * SECOND);
+        send(text);
+      }
+    };
+    reachable();
+    await colab.clock.advance(3 * MINUTE);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done", stdout: expect.stringMatching(/accuracy 0\.97\n$/) });
+    expect(interrupts()).toBe(0);
   });
 
   test("job_minutes stops the code, and only counts from its start", async () => {

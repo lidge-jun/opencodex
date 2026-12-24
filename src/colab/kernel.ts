@@ -35,6 +35,8 @@ const IDLE_LATE_MS = 5_000;
 const LOOK_MS = 30_000;
 /** How long interrupted code has to end, and how often. After that its process is ended. */
 const INTERRUPT_MS = 5_000;
+/** A new connection may take this long to deliver what the server held back, and the end of the code comes last. */
+const DELIVERY_MS = 2 * 60_000;
 const INTERRUPTIONS = 2;
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -111,8 +113,8 @@ export interface KernelRequest {
   output: OutputCollector;
   /** Aborts when the code has to stop. */
   stop: AbortSignal;
-  /** The connection broke, or is there again. */
-  onConnection: (there: boolean) => void;
+  /** The connection broke, or is there again. `trouble` is why the last try to connect failed. */
+  onConnection: (there: boolean, trouble?: unknown) => void;
   /** The code goes to the kernel now, once more if it did not arrive the first time. */
   onSent: () => void;
 }
@@ -181,7 +183,7 @@ export class ColabKernels {
         throw trouble instanceof ColabApiError ? trouble : new ColabApiError("unreachable", { message: "The runtime could not be reached for 10 minutes, so the code was not run. Try again, or use another runtime." });
       }
       if (ending === "mute") continue;
-      onConnection(false);
+      onConnection(false, trouble);
       if (useful) pause = FIRST_PAUSE_MS;
       await this.clock.sleep(pause, stop.aborted ? signal : AbortSignal.any([signal, stop]));
       pause = Math.min(pause * 2, LONGEST_PAUSE_MS);
@@ -247,13 +249,19 @@ export class ColabKernels {
         run.interruptions -= 1;
         ending.resolve("broken");
       });
-      await this.clock.sleep(INTERRUPT_MS, over.signal);
+      if (seenFromOutside !== undefined && run.interruptions === 1) await delivered();
+      else await this.clock.sleep(INTERRUPT_MS, over.signal);
       ending.resolve("mute");
     };
-    /** Its "idle" is the last message about something. Without it, silence says the same. */
-    const whenQuiet = async (then: () => void): Promise<void> => {
+    const quiet = async (): Promise<void> => {
       do await this.clock.sleep(IDLE_LATE_MS, over.signal, true);
       while (!over.signal.aborted && this.clock.now() - heardAt < IDLE_LATE_MS);
+    };
+    /** Code that goes on printing would never let it become quiet. */
+    const delivered = (): Promise<void> => Promise.race([quiet(), this.clock.sleep(DELIVERY_MS, over.signal, true)]);
+    /** Its "idle" is the last message about something. Without it, silence says the same. */
+    const whenQuiet = async (then: () => void): Promise<void> => {
+      await quiet();
       if (!over.signal.aborted) then();
     };
     const message = (text: string): void => {
@@ -292,7 +300,7 @@ export class ColabKernels {
       if (!stop.aborted) stop.addEventListener("abort", () => void stopCode(), { signal: over.signal });
       else if (seenFromOutside === "busy") void stopCode();
       // The code seems to have ended before it was told to. Then the kernel says so now.
-      else void this.clock.sleep(INTERRUPT_MS, over.signal).then(stopCode);
+      else void delivered().then(stopCode);
       return await ending.promise;
     } finally {
       over.abort();

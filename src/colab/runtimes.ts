@@ -65,6 +65,8 @@ export interface ColabSession {
   /** Settles when the last call so far is over. */
   tail: Promise<void>;
   waiting: number;
+  /** Its code has to stop, and for long the runtime has not confirmed that it did. */
+  stuck?: boolean;
 }
 
 /** A runtime this process looks after. */

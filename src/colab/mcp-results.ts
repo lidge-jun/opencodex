@@ -124,7 +124,9 @@ export function jobFields(job: JobView): ToolFields {
   };
   const place = { ...(job.session ? { session: job.session } : {}), ...(job.runtime ? { runtime: runtimeFields(job.runtime) } : {}) };
   if (job.status === "in_progress") {
-    return unfinishedFields(job.jobId, job.elapsedMs, { ...(job.phase ? { phase: job.phase } : {}), ...output, ...place }, job.phase && PHASES[job.phase]);
+    const { phase, failure } = job;
+    return unfinishedFields(job.jobId, job.elapsedMs, { ...(phase ? { phase } : {}), ...(failure ? failureFields(failure) : {}), ...output, ...place },
+      failure ? "OpenCodex cannot reach the runtime until the user has put this right. The code may still be running, so do not send it again." : phase && PHASES[phase]);
   }
   return {
     status: job.status,

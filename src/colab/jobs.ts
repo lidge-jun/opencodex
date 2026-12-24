@@ -9,6 +9,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ColabClock } from "./clock";
 import { ColabRequestError, describeColabError, type ColabFailure } from "./errors";
+import { colabRuntimeExists } from "./google-api";
 import type { ColabKernels } from "./kernel";
 import { OutputCollector, type JobOutput } from "./output";
 import { DEFAULT_IDLE_MINUTES, fits, type ColabRuntimes, type ColabSession, type HardwareWish, type OwnRuntime, type ReleaseWish, type RuntimeView } from "./runtimes";
@@ -18,6 +19,11 @@ const MAX_JOBS = 64;
 const KEEP_FINISHED_MS = 30 * MINUTE_MS;
 /** So long an agent that cancels waits for the end of the code. */
 const CANCEL_ANSWER_MS = 15_000;
+/** So many minutes a runtime that exists may leave open whether code ended that has to stop. */
+const STUCK_MINUTES = 10;
+/** What only the user can put right. Until then every try to connect again fails. */
+const NEEDS_USER: ReadonlySet<string> = new Set(["sign_in_again", "permission_denied", "api_not_enabled"]);
+const UNCONFIRMED = "The runtime has not confirmed that the code ended, so it may still be running. OpenCodex goes on stopping it, and the next code of this session waits for that. If the code ignores it, its Python process is ended and the variables are gone. To end it for certain, stop the runtime.";
 
 export interface JobView extends Partial<JobOutput> {
   jobId: string;
@@ -30,6 +36,7 @@ export interface JobView extends Partial<JobOutput> {
   elapsedMs: number;
   runtime: RuntimeView | null;
   session?: string;
+  /** In progress, it says what the user has to put right before OpenCodex can reach the runtime again. */
   failure?: ColabFailure;
   /** Set when `releaseAfter` was asked for: whether Google confirmed that the runtime is gone. */
   releasedRuntime?: boolean;
@@ -48,6 +55,8 @@ export interface Job {
   readonly runtime: OwnRuntime;
   readonly session?: string;
   phase: JobPhase;
+  /** What the user has to put right before OpenCodex can reach the runtime again. */
+  obstacle?: ColabFailure;
   /** Aborts when the agent cancels. */
   readonly cancelled: AbortController;
   /** What its code has printed so far. It is part of the answer however the job ends. */
@@ -107,8 +116,13 @@ export class ColabJobs {
     if (idleMinutes !== undefined) runtime.idleMinutes = named || this.runtimes.usedOnlyBy(runtime, client) ? idleMinutes : Math.max(idleMinutes, runtime.idleMinutes);
     return this.#add("run", runtime, client, session, async job => {
       await this.#untilReady(job);
-      const ended = this.#inTurn(job, session, () => this.#execute(job, session, request.code, request.jobMinutes));
-      return Promise.race([ended, this.#unconfirmed(job)]);
+      const { jobMinutes } = request;
+      const stuck = Promise.withResolvers<JobOutcome>();
+      const ended = this.#inTurn(job, session, turn => this.#execute(job, session, request.code, jobMinutes, () => {
+        turn.stuck = true;
+        stuck.resolve({ status: "failed", failure: { code: "limit_reached", message: `The job reached its own limit of ${jobMinutes} minutes. ${UNCONFIRMED}` } });
+      }));
+      return Promise.race([ended, stuck.promise, this.#unconfirmed(job)]);
     }, releaseAfter ? named ? "always" : { whileOnlyUsedBy: client } : undefined);
   }
 
@@ -147,7 +161,7 @@ export class ColabJobs {
       kind: job.kind,
       client: job.client,
       status: "in_progress",
-      ...(outcome ? {} : { phase: job.phase }),
+      ...(outcome ? {} : { phase: job.phase, ...(job.obstacle ? { failure: job.obstacle } : {}) }),
       elapsedMs: Math.max(0, (job.finishedAt ?? this.clock.now()) - job.startedAt),
       runtime: this.runtimes.view(job.runtime),
       ...(job.session ? { session: job.session } : {}),
@@ -217,7 +231,7 @@ export class ColabJobs {
   }
 
   /** A session does one thing after the other: `work` has its turn until it settles. Waiting here instead lets a cancel stop only its own code. */
-  async #inTurn<T>(job: Job, name: string, work: () => Promise<T>): Promise<T> {
+  async #inTurn<T>(job: Job, name: string, work: (session: ColabSession) => Promise<T>): Promise<T> {
     const { runtime } = job;
     const session: ColabSession = runtime.sessions.get(name) ?? { tail: Promise.resolve(), waiting: 0 };
     runtime.sessions.set(name, session);
@@ -232,16 +246,29 @@ export class ColabJobs {
     const stop = AbortSignal.any([job.cancelled.signal, runtime.gone.signal]);
     const waiting = new AbortController();
     try {
-      await Promise.race([before, new Promise<void>(resolve => {
+      await Promise.race([before, this.#untilStuck(session, waiting.signal), new Promise<void>(resolve => {
         if (stop.aborted) resolve();
         stop.addEventListener("abort", () => resolve(), { signal: waiting.signal });
       })]);
       this.#assertWanted(job);
-      return await work();
+      waiting.abort();
+      try {
+        return await work(session);
+      } finally {
+        session.stuck = false;
+      }
     } finally {
       waiting.abort();
       session.waiting -= 1;
       leave();
+    }
+  }
+
+  /** Nobody waits without end for code whose runtime does not answer. */
+  async #untilStuck(session: ColabSession, over: AbortSignal): Promise<void> {
+    while (!over.aborted) {
+      if (session.stuck) throw new ColabRequestError("session_stuck");
+      await this.clock.sleep(MINUTE_MS, over, true);
     }
   }
 
@@ -251,14 +278,20 @@ export class ColabJobs {
   }
 
   /** Settles when the code has really ended, which can be long after it was told to. */
-  async #execute(job: Job, session: string, code: string, minutes: number | undefined): Promise<JobOutcome> {
+  async #execute(job: Job, session: string, code: string, minutes: number | undefined, onStuck: () => void): Promise<JobOutcome> {
     const limit = new AbortController();
     const stop = AbortSignal.any([job.cancelled.signal, limit.signal]);
+    const over = new AbortController();
     let timer = new AbortController();
+    stop.addEventListener("abort", () => void this.#countUnconfirmed(job.runtime, over.signal, onStuck), { once: true });
     try {
       const end = await this.kernels.run({
         runtime: job.runtime, session, code, output: job.output, stop,
-        onConnection: there => { job.phase = there ? "running" : "reattaching"; },
+        onConnection: (there, trouble) => {
+          job.phase = there ? "running" : "reattaching";
+          const failure = there ? undefined : describeColabError(trouble)?.failure;
+          job.obstacle = failure && NEEDS_USER.has(failure.code) ? failure : undefined;
+        },
         onSent: () => {
           timer.abort();
           const { signal } = timer = new AbortController();
@@ -271,13 +304,24 @@ export class ColabJobs {
       return { status: "failed", failure: { code: "limit_reached", message: `The job reached its own limit of ${minutes} minutes and was stopped. ${lost}`.trimEnd() } };
     } finally {
       timer.abort();
+      over.abort();
     }
+  }
+
+  /** Only a minute in which Google says that the runtime exists counts, because without a network nothing is known. */
+  async #countUnconfirmed({ id, account }: OwnRuntime, over: AbortSignal, onStuck: () => void): Promise<void> {
+    for (let minutes = 0; minutes < STUCK_MINUTES;) {
+      await this.clock.sleep(MINUTE_MS, over, true);
+      if (over.aborted) return;
+      if (await colabRuntimeExists(id, account).catch(() => false)) minutes += 1;
+    }
+    if (!over.aborted) onStuck();
   }
 
   /** The answer to a cancel when the end of the code is not known in time. */
   async #unconfirmed({ cancelled: { signal } }: Job): Promise<JobOutcome> {
     if (!signal.aborted) await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
     await this.clock.sleep(CANCEL_ANSWER_MS, undefined, true);
-    return { status: "cancelled", failure: { code: "still_running", message: "The runtime has not confirmed that the code ended, so it may still be running. OpenCodex goes on stopping it, and the next code of this session waits for that. If the code ignores it, its Python process is ended and the variables are gone. To end it for certain, stop the runtime." } };
+    return { status: "cancelled", failure: { code: "still_running", message: UNCONFIRMED } };
   }
 }

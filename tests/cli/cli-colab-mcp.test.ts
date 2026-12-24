@@ -139,6 +139,12 @@ describe("running code", () => {
     expect(started.fields).toMatchObject({ status: "in_progress", job_id: "job-1", phase: "starting_runtime", stdout: "epoch 1", next_call_arguments: { job_id: "job-1", after_elapsed_ms: 45_000 } });
     expect(started.fields.instruction).toContain("colab_job");
 
+    // What only the user can put right is named, and the code is not sent again because of it.
+    proxy.answer = () => Response.json(jobView({ status: "in_progress", phase: "reattaching", failure: { code: "sign_in_again", message: "Sign in again." } }));
+    const blocked = await call("colab_job", { job_id: "job-1" });
+    expect(blocked).toMatchObject({ isError: false, fields: { status: "in_progress", code: "sign_in_again", message: "Sign in again.", instruction: expect.stringMatching(/until the user has put this right.*do not send it again/) } });
+    proxy.requests.length = 1;
+
     proxy.answer = () => Response.json(jobView({
       stdout: "done", result: "42", executionError: { name: "ValueError", message: "bad", traceback: "Traceback" },
       shortened: [{ field: "stdout", omittedBytes: 10 }], releasedRuntime: true,

@@ -49,6 +49,8 @@ export class FakeKernel {
   forgetful = false;
   /** Asked about every message that arrives, by type. False loses it. */
   onMessage: (type: string) => boolean = () => true;
+  /** Passes on what was held back, in its own time. Whatever comes meanwhile waits behind it. */
+  deliver?: (held: string[], send: (text: string) => void) => Promise<void>;
   #variables = new Map<string, string>();
   #cells: string[] = [];
   #turn: Promise<void> = Promise.resolve();
@@ -89,7 +91,14 @@ export class FakeKernel {
       this.#connection = own;
       const held = this.#heldBack?.id === id ? this.#heldBack.messages : [];
       this.#heldBack = undefined;
-      for (const text of held) client.send(text);
+      if (this.deliver) {
+        const waiting: string[] = [];
+        own.client = { send: text => { waiting.push(text); }, close: () => client.close() };
+        void this.deliver(held, text => client.send(text)).then(() => {
+          for (const text of waiting) client.send(text);
+          if (own.client) own.client = client;
+        });
+      } else for (const text of held) client.send(text);
       return {
         message: text => { 
           const message = JSON.parse(text) as Message;
