@@ -203,7 +203,14 @@ export function lsExec(execMsg: ExecServerMessage): Uint8Array {
   if (execMsg.message.case !== "lsArgs") throw new Error("invalid ls exec");
   const path = resolve(execMsg.message.value.path);
   try {
-    const entries = readdirSync(path, { withFileTypes: true }).slice(0, 200);
+    const allEntries = readdirSync(path, { withFileTypes: true });
+    const allFiles = allEntries.filter(e => e.isFile());
+    const extensionCounts: Record<string, number> = {};
+    for (const entry of allFiles) {
+      const extension = extname(entry.name) || "(none)";
+      extensionCounts[extension] = (extensionCounts[extension] ?? 0) + 1;
+    }
+    const entries = allEntries.slice(0, 200);
     const childrenDirs = entries.filter(e => e.isDirectory()).map(e => create(LsDirectoryTreeNodeSchema, {
       absPath: resolve(path, e.name),
       childrenDirs: [],
@@ -222,8 +229,8 @@ export function lsExec(execMsg: ExecServerMessage): Uint8Array {
             childrenDirs,
             childrenFiles,
             childrenWereProcessed: true,
-            fullSubtreeExtensionCounts: Object.fromEntries(childrenFiles.map(f => [extname(f.name) || "(none)", 1])),
-            numFiles: childrenFiles.length,
+            fullSubtreeExtensionCounts: extensionCounts,
+            numFiles: allFiles.length,
           }),
         }),
       },

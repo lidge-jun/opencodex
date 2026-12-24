@@ -42,6 +42,8 @@ shell, and fetch exec frames. These frames are denied by default because they by
 approval and sandbox path. `nativeLocalExec: "on"` is the explicit config-owner opt-in for trusted
 local experiments; `off` and the backwards-compatible `codex-sandbox` spelling both fail closed.
 MCP, screen recording, and computer-use stay on their separate explicit executor/MCP config paths.
+Native `ls` lists the first 200 entries; its file total and per-extension counts cover every file
+directly in the directory.
 
 For native `grep` directory searches, `src/adapters/cursor/native-exec-fs.ts` compiles the optional
 filter once with `Bun.Glob`. A pattern without `/` matches each basename at every depth; a pattern
