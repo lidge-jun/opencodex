@@ -33,9 +33,48 @@ describe("upload", () => {
     expect(colab.fileRequests.filter(request => request.body?.type === "directory").map(request => new URL(request.url).pathname)).toEqual([
       "/api/contents/content/a%20b", "/api/contents/tmp", "/api/contents/tmp/x",
     ]);
-    // The first part of a new upload replaces the file.
+    // A new upload replaces the file.
     await put("/tmp/x/y.bin", 1, 1, "new");
     expect(stored("/tmp/x/y.bin")).toBe("new");
+    for (const [part, last] of [[1, 0], [2, 1]] as const) expect((await put("/tmp/x/y.bin", part, last, "again ")).status).toBe(200);
+    expect(stored("/tmp/x/y.bin")).toBe("again again ");
+    expect([...colab.runtimes.get(id)!.files.keys()].sort()).toEqual(["/content/a b/ü.txt", "/tmp/x/y.bin"]);
+  });
+
+  test("that breaks off leaves the file that was there, and the next one starts anew", async () => {
+    await put("model.bin", 1, 1, "complete old file");
+    expect((await put("model.bin", 1, 0, "new ")).status).toBe(200);
+    expect(stored("/content/model.bin")).toBe("complete old file");
+    colab.onFile = () => new Response(MARKER, { status: 507 });
+    expect(await put("model.bin", 2, 1, "file")).toMatchObject({ status: 502, body: { code: "transfer_failed", error: expect.stringContaining("Nothing at the remote path was changed") } });
+    colab.onFile = undefined;
+    expect(stored("/content/model.bin")).toBe("complete old file");
+    for (const [part, last, text] of [[1, 0, "new "], [2, 1, "file"]] as const) expect((await put("model.bin", part, last, text)).status).toBe(200);
+    expect(stored("/content/model.bin")).toBe("new file");
+  });
+
+  test("whose name cannot be given names the file that has arrived, and deletes no folder", async () => {
+    const { files: stock, folders } = colab.runtimes.get(id)!;
+    const partial = () => [...stock.keys()].find(path => path.startsWith("/content/.ocx-upload-"))!;
+    folders.add("/content/data");
+    await put("data", 1, 0, "one ");
+    const taken = await put("data", 2, 1, "two");
+    expect(taken).toMatchObject({ status: 502, body: { code: "transfer_failed" } });
+    expect(String(taken.body.error)).toContain(partial().slice("/content/".length));
+    expect([folders.has("/content/data"), stored(partial())]).toEqual([true, "one two"]);
+
+    stock.clear();
+    await put("old", 1, 1, "old");
+    await put("old", 1, 0, "one ");
+    colab.onFile = (_url, method) => method === "PATCH" ? new Response(MARKER, { status: 500 }) : undefined;
+    expect(await put("old", 2, 1, "two")).toMatchObject({ status: 502, body: { error: expect.stringContaining("HTTP 500") } });
+    expect([stored("/content/old"), stored(partial())]).toEqual(["old", "one two"]);
+  });
+
+  test("of two clients to one path does not mix their parts", async () => {
+    const part = (client: string, number: number, last: 0 | 1) => ocx.raw("PUT", `${files()}?${new URLSearchParams({ path: "both", part: String(number), last: String(last), client })}`, { bytes: Buffer.from(`${client}${number} `) });
+    for (const [client, number, last] of [["a", 1, 0], ["b", 1, 0], ["a", 2, 1], ["b", 2, 1]] as const) expect((await part(client, number, last)).status).toBe(200);
+    expect(stored("/content/both")).toBe("b1 b2 ");
   });
 
   test("takes a part of 16 MiB, refuses a larger one, a bad path and a refusing runtime", async () => {

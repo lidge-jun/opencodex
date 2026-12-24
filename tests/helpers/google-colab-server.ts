@@ -333,6 +333,14 @@ export class FakeColab<Clock extends ColabClock = FakeClock> {
     const [, service, encoded] = /^\/(files|api\/contents)(\/.*)$/.exec(url.pathname)!;
     const path = encoded!.split("/").map(decodeURIComponent).join("/");
     if (service === "api/contents") {
+      if (method === "DELETE") return new Response(null, { status: runtime.files.delete(path) || runtime.folders.delete(path) ? 204 : 404 });
+      if (method === "PATCH") {
+        const target = `/${body!.path}`;
+        if (runtime.files.has(target) || runtime.folders.has(target)) return Response.json({ message: `File already exists ${MARKER}` }, { status: 409 });
+        runtime.files.set(target, runtime.files.get(path)!);
+        runtime.files.delete(path);
+        return Response.json({ path: body!.path });
+      }
       if (body!.type === "directory") runtime.folders.add(path);
       else {
         if (!runtime.folders.has(path.slice(0, path.lastIndexOf("/")))) return Response.json({ message: `No such file or directory ${MARKER}` }, { status: 500 });

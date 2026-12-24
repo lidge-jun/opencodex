@@ -5,6 +5,7 @@
  * to the origin Google named and nowhere else: a redirect is an error. The bytes come from and go
  * to the MCP process of the agent, so nothing here opens a local file.
  */
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 import type { ColabClock } from "./clock";
@@ -35,6 +36,11 @@ export function remotePath(path: string): string {
   return absolute;
 }
 
+/** Where the parts of an upload are collected. The same upload tried again starts it anew, and two clients never share one. */
+function partialPath(path: string, client: string | null): string {
+  return posix.join(posix.dirname(path), `.ocx-upload-${createHash("sha256").update(JSON.stringify([client, path])).digest("hex").slice(0, 16)}`);
+}
+
 /** `path` is normalized, so it cannot climb out of the part of the address it is put behind. */
 function address({ url }: ColabConnection, service: string, path: string): string {
   return `${url.origin}${url.pathname.replace(/\/+$/, "")}/${service}${path.split("/").map(encodeURIComponent).join("/")}`;
@@ -51,16 +57,43 @@ export class ColabFiles {
 
   constructor(readonly runtimes: ColabRuntimes, readonly clock: ColabClock) {}
 
-  /** Write part `part` of a file. The first one replaces the file, the others are added to it. */
+  /**
+   * Write part `part` of a file. Several parts are collected beside the target, whose name they get
+   * with the last one. So an upload that breaks off leaves what was there before, and never half a file.
+   */
   upload(id: string, path: string, part: number, last: boolean, bytes: Uint8Array, client: string | null = null): Promise<void> {
     if (bytes.byteLength > FILE_PART_MAX_BYTES) throw new ColabRequestError("file_too_large");
     return this.runtimes.transfer(id, { client, kind: "upload", begun: part > 1 }, async runtime => {
+      const whole = part === 1 && last;
+      const written = whole ? path : partialPath(path, client);
       if (part === 1) await this.#makeFolders(runtime, posix.dirname(path));
-      const chunk = last ? part === 1 ? undefined : -1 : part;
       const content = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
-      const response = await this.#putContents(runtime, path, { type: "file", format: "base64", content, ...(chunk === undefined ? {} : { chunk }) });
-      if (!response.ok) throw new ColabRequestError("transfer_failed", `The runtime did not accept the file (HTTP ${response.status}).`);
+      const response = await this.#contents(runtime, "PUT", written, { type: "file", format: "base64", content, ...(whole ? {} : { chunk: last ? -1 : part }) });
+      if (!response.ok) throw new ColabRequestError("transfer_failed", `The runtime did not accept the file (HTTP ${response.status}). Nothing at the remote path was changed.`);
+      if (last && !whole) await this.#rename(runtime, written, path);
     });
+  }
+
+  /** Give a complete file its name. The file that has it now goes only when the new one can take its place. */
+  async #rename(runtime: OwnRuntime, from: string, to: string): Promise<void> {
+    const rename = (): Promise<Response> => this.#contents(runtime, "PATCH", from, { path: to.slice(1) });
+    let response = await rename();
+    // The name is taken. Deleting a folder would delete everything in it.
+    const taken = response.status === 409;
+    if (taken && await this.#isFile(runtime, to)) {
+      await this.#contents(runtime, "DELETE", to);
+      response = await rename();
+    }
+    if (response.ok) return;
+    const reason = response.status === 409 ? "something else has its name" : `the runtime could not rename it (HTTP ${response.status})`;
+    throw new ColabRequestError("transfer_failed", `The whole file arrived, but ${reason}. It is in the same folder as ${posix.basename(from)}: rename it with code, or upload it under another name.`);
+  }
+
+  async #isFile(runtime: OwnRuntime, path: string): Promise<boolean> {
+    const response = await this.#send(runtime, "files", path, { headers: { Range: "bytes=0-0" } });
+    await response.body?.cancel();
+    // An empty file has no first byte.
+    return response.ok || response.status === 416;
   }
 
   /** Read up to `length` bytes from `offset`. No bytes mean that the file ends before it. */
@@ -111,12 +144,12 @@ export class ColabFiles {
     for (const [index] of names.entries()) {
       const path = `/${names.slice(0, index + 1).join("/")}`;
       if (path === "/content") continue;
-      await (await this.#putContents(runtime, path, { type: "directory" })).body?.cancel();
+      await this.#contents(runtime, "PUT", path, { type: "directory" });
     }
   }
 
-  async #putContents(runtime: OwnRuntime, path: string, body: Record<string, unknown>): Promise<Response> {
-    const response = await this.#send(runtime, "api/contents", path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  async #contents(runtime: OwnRuntime, method: "PUT" | "PATCH" | "DELETE", path: string, body?: Record<string, unknown>): Promise<Response> {
+    const response = await this.#send(runtime, "api/contents", path, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
     // The answer describes the file, which nobody asked for.
     await readBoundedResponseBytes(response, { maxBytes: 64 * 1024 }).catch(() => undefined);
     return response;

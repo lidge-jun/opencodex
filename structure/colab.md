@@ -99,7 +99,7 @@ A runtime uses the user's plan as long as it exists, so every way to lose sight 
 
 ## Files of a runtime
 
-`src/colab/files.ts` moves one part of up to 16 MiB per request between the management route and the address Google returns for the runtime. The token for that address stays in memory, goes to that https origin only and never follows a redirect. The routes take and return bytes and open no local file. `src/server/management-api.ts` refuses every other management body over 2 MiB; a file part and the code of a run are read up to their own limits of 16 and 4 MiB.
+`src/colab/files.ts` moves one part of up to 16 MiB per request between the management route and the address Google returns for the runtime. The token for that address stays in memory, goes to that https origin only and never follows a redirect. The routes take and return bytes and open no local file. The parts of an upload are collected in `.ocx-upload-<digest>` beside the target, which they replace with the last part, so one that breaks off leaves the file that was there. `src/server/management-api.ts` refuses every other management body over 2 MiB; a file part and the code of a run are read up to their own limits of 16 and 4 MiB.
 
 | Route | Purpose |
 | --- | --- |
