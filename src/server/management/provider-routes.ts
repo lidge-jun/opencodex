@@ -1,5 +1,6 @@
 import { canonicalAutoReviewModelKey, carryModelCapabilityProbes, contextTierRecordConfigError, dropPatchedModelCapabilityProbes, mergeModelCapabilities, modelCapabilitiesConfigError } from "../../config/provider-validation";
 import { preserveOmittedLiveProviderFields } from "./provider-omitted-fields";
+import { carryUserReasoningLadders, markChangedEditorReasoningLadders } from "../../providers/user-reasoning-ladders";
 import { DECLARABLE_HOSTED_TOOL_TYPES } from "../../responses/hosted-tool-policy";
 import { randomUUID } from "node:crypto";
 import { cleanupRemovedGcpCredentials, providerGcpCredentialMarkers, snapshotProviderGcpCredentialMarkers } from "../../providers/gcp-credential-cleanup";
@@ -152,7 +153,7 @@ import { dropProviderCustomModels } from "../../providers/provider-id-rewrite";
 import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchAllModels } from "./shared";
 import type { MetricUnavailableReason, TokPerSecondResult, CostEstimateReason, CostResult, MetricSource } from "./shared";
 import type { ManagementContext } from "./context";
-import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
+import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import { anthropicInstancePublicationError, mergeProviderEditorRow, preserveAnthropicInstanceMarker } from "./provider-instance-ownership";
 import { providerTlsProfileDiagnostic } from "../../lib/provider-tls-profile";
 
@@ -267,6 +268,7 @@ function providerEditorCandidate(
     const namespaceCollision = codexAccountNamespaceProviderCollisionError(candidate.codexAccountNamespaces, name);
     if (namespaceCollision) return { ok: false, status: 409, error: namespaceCollision, code: "provider_namespace_conflict" };
     const merged = mergeProviderEditorRow(persisted.providers[name], baseline.providers[name], publicProvider);
+    markChangedEditorReasoningLadders(merged, persisted.providers[name]);
     dropStaleEditorProbeProvenance(merged, persisted.providers[name]);
     const markerCollision = anthropicInstancePublicationError(name, merged, persisted.providers[name]);
     if (markerCollision) return { ok: false, status: 409, error: markerCollision, code: "anthropic_instance_collision" };
@@ -407,6 +409,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       upstreamHttpVersion: p.upstreamHttpVersion,
       transientRetryOn5xx: p.transientRetryOn5xx,
       upstreamWebsocket: p.upstreamWebsocket, // Unset keeps upstream WebSocket enabled for canonical OpenAI.
+      upstreamWebsocketCooldown: p.upstreamWebsocketCooldown,
       authMode: p.authMode,
       apiKeyTransport: p.apiKeyTransport,
       disabled: p.disabled === true,
@@ -618,7 +621,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
   // Provider POST merges directly; existing secrets never round-trip through masked DTOs.
   if (url.pathname === "/api/providers" && req.method === "POST") {
     let body: { name?: unknown; provider?: unknown; setDefault?: boolean };
-    try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
+    try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     const name = typeof body.name === "string" ? body.name.trim() : "";
     if (!isPlainRecord(body.provider)) return jsonResponse({ error: "provider must be a plain object" }, 400);
     const credentialResponse = providerGcpCredentialInputResponse(body.provider);
@@ -643,6 +646,9 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     const rawProvider = body.provider as Record<string, unknown>;
     if (rawProvider.upstreamWebsocket !== undefined && typeof rawProvider.upstreamWebsocket !== "boolean") {
       return jsonResponse({ error: "upstreamWebsocket must be a boolean" }, 400);
+    }
+    if (rawProvider.upstreamWebsocketCooldown !== undefined && typeof rawProvider.upstreamWebsocketCooldown !== "boolean") {
+      return jsonResponse({ error: "upstreamWebsocketCooldown must be a boolean" }, 400);
     }
     const catalogCapabilityError = providerCatalogCapabilityConfigError(name, transportCandidate);
     if (catalogCapabilityError) return jsonResponse({ error: catalogCapabilityError }, 400);
@@ -844,6 +850,11 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       else if (!submittedModelContextTiers && liveTiers) candidate.modelContextTiers = { ...liveTiers };
       else if (!submittedModelContextTiers) delete candidate.modelContextTiers;
       preserveOmittedLiveProviderFields(candidate, rawProvider, config.providers[name]);
+      const preset = getProviderRegistryEntry(name);
+      validationError = carryUserReasoningLadders(candidate, rawProvider,
+        providerOverwriteKeepsDestination(prov, config.providers[name], overwriteSample) ? config.providers[name] : undefined,
+        preset && providerConfigSeed(preset).modelReasoningEfforts);
+      if (validationError) return;
       const draft = { ...(registrationDraft ?? config), providers: { ...config.providers, [name]: candidate }, ...(body.setDefault === true ? { defaultProvider: name } : {}) };
       const validation = validateConfigCandidate(draft); if (!validation.ok) { validationError = validation.error; return; }
       commitProviderPatch(config, () => {

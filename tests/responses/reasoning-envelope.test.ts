@@ -744,16 +744,21 @@ describe("reasoning allocation admission", () => {
   test("the internal request carries a separate, unserialized copy charged on top of the translated body", async () => {
     const { handleClaudeMessages } = await import("../../src/server/claude-messages");
     const examples = Array.from({ length: 20_000 }, () => []);
+    const incoming = JSON.stringify({ model: "fixture/model", messages: [{ role: "user", content: "hello" }],
+      tools: [{ name: "tool", input_schema: { type: "object", examples } }] });
     const request = new Request("http://localhost/v1/messages", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: "fixture/model", messages: [{ role: "user", content: "hello" }],
-        tools: [{ name: "tool", input_schema: { type: "object", examples } }] }),
+      method: "POST", headers: { "content-type": "application/json" }, body: incoming,
     });
     const budget = budgets.createTranslatorBudget();
     const factory = spyOn(budgets, "createTranslatorBudget").mockReturnValue(budget);
     const stringify = spyOn(JSON, "stringify");
     let handoff: { body: unknown; charged: number; serialized: boolean } | undefined;
-    const create = spyOn(internalRequests, "createTranslatedMessagesRequest");
+    let chargedBefore = 0;
+    const originalCreate = internalRequests.createTranslatedMessagesRequest;
+    const create = spyOn(internalRequests, "createTranslatedMessagesRequest").mockImplementation((...args) => {
+      chargedBefore = budget.snapshot().currentBytes;
+      return originalCreate(...args);
+    });
     const originalAttach = requestBodies.attachParsedRequestBody;
     const attach = spyOn(requestBodies, "attachParsedRequestBody").mockImplementation((target, body) => {
       handoff = { body, charged: budget.snapshot().currentBytes,
@@ -773,8 +778,10 @@ describe("reasoning allocation admission", () => {
       const source = new Set(containers(translated));
       expect(source.size).toBeGreaterThan(examples.length);
       expect(containers(handoff!.body).filter(container => source.has(container))).toHaveLength(0);
-      expect(handoff!.charged).toBeGreaterThanOrEqual(
-        jsonUtf8Bytes(translated) + 3 * jsonUtf8BytesWithoutStringValues(translated));
+      // Before the handoff the incoming body and the translated body are each charged once.
+      expect(chargedBefore).toBeGreaterThan(Buffer.byteLength(incoming));
+      expect(chargedBefore).toBeLessThan(Buffer.byteLength(incoming) + 2 * jsonUtf8Bytes(translated));
+      expect(handoff!.charged - chargedBefore).toBe(3 * jsonUtf8BytesWithoutStringValues(translated));
       expect(budget.snapshot().currentBytes).toBe(0);
     } finally { stringify.mockRestore(); factory.mockRestore(); create.mockRestore(); attach.mockRestore(); budget.dispose(); }
   });

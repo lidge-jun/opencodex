@@ -470,6 +470,25 @@ describe("Home filter index maintenance (PR review findings)", () => {
     expect(indexedOffset()).toBe(0);
   });
 
+  test("the drain waits for the upkeep after an inspection, which is told that the proxy stops", async () => {
+    const begun = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const seen: boolean[] = [];
+    const maintenance = startUsageIndexMaintenance({
+      servesKeyedPassiveUsage: () => false,
+      afterInspection: async stopped => { seen.push(stopped()); begun.resolve(); await gate.promise; seen.push(stopped()); },
+    });
+    await begun.promise;
+    maintenance.stop();
+    const drained = maintenance.drain().then(() => { seen.push(true); });
+    // Everything that could settle without the upkeep has done so.
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    expect(seen).toEqual([false]);
+    gate.resolve();
+    await drained;
+    expect(seen).toEqual([false, true, true]);
+  });
+
   test("the final lifecycle release waits for an aborted rebuild to unwind", async () => {
     writeLedger(48);
     await buildStaleSchemaIndex();

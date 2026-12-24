@@ -12,6 +12,7 @@ export type AttemptWireTransport = typeof ATTEMPT_WIRE_TRANSPORTS[number];
  * Why a send that took the Codex WebSocket path was served over HTTPS/SSE instead. Every reason ends
  * the socket without a turn running on it; only "frame-too-large" after an incremental cache miss
  * follows a delta frame the upstream refused, so a fallback does not mean no frame ever left.
+ * "recent-disconnects" is chosen before any socket: earlier turns lost theirs (upstreamWebsocketCooldown).
  */
 export const ATTEMPT_WS_FALLBACKS = [
   "upgrade-timeout",
@@ -20,6 +21,7 @@ export const ATTEMPT_WS_FALLBACKS = [
   "send-failed",
   "frame-too-large",
   "session-unavailable",
+  "recent-disconnects",
 ] as const;
 export type AttemptWsFallback = typeof ATTEMPT_WS_FALLBACKS[number];
 

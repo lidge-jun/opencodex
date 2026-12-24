@@ -25,12 +25,12 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 
 | Chapter | Declared capabilities |
 |---|---|
-| [lifecycle](01_surface_lifecycle.md) | 14 |
+| [lifecycle](01_surface_lifecycle.md) | 19 |
 | [providers-models](01_surface_providers-models.md) | 61 |
 | [accounts](01_surface_accounts.md) | 45 |
 | [agents-routing](01_surface_agents-routing.md) | 79 |
 | [integrations](01_surface_integrations.md) | 45 |
-| [observe-system](01_surface_observe-system.md) | 105 |
+| [observe-system](01_surface_observe-system.md) | 101 |
 | [access-remote](01_surface_access-remote.md) | 57 |
 | [lab](01_surface_lab.md) | 21 |
 
@@ -250,6 +250,10 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx storage policy`
 
 [State-changing task](01_surface_observe-system.md#ocx-storage-policy)
+
+### `ocx storage ledger`
+
+[State-changing task](01_surface_observe-system.md#ocx-storage-ledger)
 
 ### `ocx inspect config`
 
@@ -1477,23 +1481,23 @@ Original invocation order. These headings preserve links to the previous single-
 
 ### `ocx tray install`
 
-[State-changing task](01_surface_observe-system.md#ocx-tray-install)
+[State-changing task](01_surface_lifecycle.md#ocx-tray-install)
 
 ### `ocx tray start`
 
-[State-changing task](01_surface_observe-system.md#ocx-tray-start)
+[State-changing task](01_surface_lifecycle.md#ocx-tray-start)
 
 ### `ocx tray stop`
 
-[State-changing task](01_surface_observe-system.md#ocx-tray-stop)
+[State-changing task](01_surface_lifecycle.md#ocx-tray-stop)
 
 ### `ocx tray status`
 
-[Read-oriented task](01_surface_observe-system.md#ocx-tray-status)
+[Read-oriented task](01_surface_lifecycle.md#ocx-tray-status)
 
 ### `ocx tray uninstall`
 
-[State-changing task](01_surface_observe-system.md#ocx-tray-uninstall)
+[State-changing task](01_surface_lifecycle.md#ocx-tray-uninstall)
 
 ### `ocx system health`
 
@@ -1757,6 +1761,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 427
-- of those, state-changing: 267
+- declared capabilities: 428
+- of those, state-changing: 268
 - head-resolved invocations: 2

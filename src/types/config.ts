@@ -55,6 +55,11 @@ export interface OcxProtocolsConfig {
    * `legacy` (default) keeps today's behavior; `reject` refuses before any upstream send.
    */
   unrepresentable?: "legacy" | "reject";
+  /**
+   * A forced `tool_choice` on a Claude model that rejects one. `refuse` answers 400 before any
+   * upstream send; `auto` sends `auto` instead. Unset refuses, except for OpenCode 1.x.
+   */
+  forcedToolChoice?: "refuse" | "auto";
   /** Staged rollout switches. Every switch defaults off and changes no semantics while off. */
   rollout?: {
     /** Eligible Chat candidates inside combos and policy routes send natively. */
@@ -969,6 +974,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * smaller than a row cannot be met without emptying the file.
    */
   usageLedgerMaxBytes?: number;
+  /** Opt-in: compress the older part of the usage history in the background. Default off. */
+  usageLedgerCompression?: boolean;
   /** Generated API keys for external access to the proxy's /v1/responses endpoint. */
   apiKeys?: OcxApiKeyEntry[];
   /** Auto-start/sync the proxy from the Codex shim before launching Codex. Default true. */

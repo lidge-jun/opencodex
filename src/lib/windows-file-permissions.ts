@@ -82,6 +82,57 @@ export function parseWindowsSecurityDescriptor(bytes: Uint8Array): WindowsSecuri
   } catch { return "unknown"; }
 }
 
+/**
+ * SYSTEM, Administrators and the logon session of the user. Windows gives them an entry on a new
+ * file whose folder passes nothing on. The session's entry only allows reading and ends with it.
+ */
+function isDefaultEntry(entry: WindowsPermissionEntry): boolean {
+  return entry.type === 0 && (entry.flags & 0x10) === 0 && (/^S-1-5-(?:18|32-544)$/i.test(entry.sid)
+    || (/^S-1-5-5-\d+-\d+$/i.test(entry.sid) && (entry.mask & ~0x1200a9) === 0));
+}
+
+/**
+ * Whether a private file lost the entry of its own user: nothing is left, or only the
+ * default entries that the file has had since it was created. Any other entry, a deny entry and
+ * anything the folder passes on may be somebody's decision and is no damage. Windows can store the
+ * folder's entries without the inherited mark, so such a list must also be cut off from the folder,
+ * as the permission steps leave it.
+ */
+export function windowsFileLostItsUserEntry(read: WindowsPermissionRead, userSid: string): boolean {
+  if (typeof read === "string" || read.list !== "present") return false;
+  const user = userSid.replace(/^\*/, "").toUpperCase();
+  return read.entries.length === 0
+    || (read.protected && read.entries.every(entry => isDefaultEntry(entry) && entry.sid.toUpperCase() !== user));
+}
+
+const BROAD_GROUP_SID = /^S-1-(?:1-0|5-11|5-32-545)$/;
+
+/**
+ * Whether the list itself keeps the user from the content, without administrator rights.
+ *
+ * Opening the file cannot answer that for an elevated process: it may pass because of its
+ * privileges or an Administrators entry. Entries count in their order, as in Windows. An account
+ * whose members are unknown here may include the user: what it allows may be his, and what it denies
+ * proves nothing by itself. An Administrators entry only counts if the user always has those rights.
+ */
+export function windowsListRefusesUser(read: WindowsSecurityDescriptor, userSid: string, alwaysElevated: boolean): { read: boolean; write: boolean } {
+  if (read.list === "missing") return { read: false, write: false };
+  const user = userSid.replace(/^\*/, "").toUpperCase();
+  const refuses = (bit: number, generic: number): boolean => {
+    for (const entry of read.entries) {
+      if ((entry.flags & 8) !== 0 || ((entry.mask & bit) === 0 && (entry.mask & (generic | 0x10000000)) === 0)) continue;
+      const sid = entry.sid.toUpperCase(), allows = entry.type === 0;
+      if (sid === user || BROAD_GROUP_SID.test(sid)) return !allows;
+      // SYSTEM is somebody else, a session ends, and Administrators only helps an elevated process.
+      if (sid === "S-1-5-18" || (allows && /^S-1-5-5-/.test(sid))) continue;
+      if (allows && sid === "S-1-5-32-544" && !alwaysElevated) continue;
+      if (allows) return false;
+    }
+    return true;
+  };
+  return { read: refuses(1, 0x80000000), write: refuses(2, 0x40000000) };
+}
+
 const SDDL_FLAGS: Readonly<Record<string, number>> = { OI: 1, CI: 2, NP: 4, IO: 8, ID: 0x10 };
 const SDDL_RIGHTS: Readonly<Record<string, number>> = {
   GA: 0x10000000, GX: 0x20000000, GW: 0x40000000, GR: 0x80000000,

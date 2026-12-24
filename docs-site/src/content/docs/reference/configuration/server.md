@@ -44,6 +44,7 @@ passthrough, including native WebSocket output, retain their existing stop behav
 | `apiKeys?` | `OcxApiKey[]` | `[]` | Generated `ocx_…` data-plane admission credentials on non-loopback binds. They do not authorize management APIs; management access uses the separate credential documented in the [management reference](/reference/management-api/). Dashboard-managed. |
 | `storageCleanupPolicy?` | `StorageCleanupPolicy` | disabled | Opt-in archived-session cleanup policy. Never enabled implicitly. |
 | `usageLedgerMaxBytes?` | `number` | unset | Opt-in ceiling in bytes for `usage.jsonl`. Absent means the request history grows without limit, which stays the default. See [usage history size](#usage-history-size). |
+| `usageLedgerCompression?` | `boolean` | `false` | Compress the older part of the request history in the background. Restart required. See [compress the usage history](#compress-the-usage-history). |
 | `appOwnedMemoryBudgetMb?` | `number` | `256` | Cap in MiB for evictable app-owned logs, caches, blobs, and continuation payloads. Range 64–4096; not an RSS cap. |
 | `metricsExport.enabled?` | `boolean` | `false` | Enable process-local aggregate request metrics at authenticated `GET /api/metrics`. Restart required; disabled mode returns 404 and starts no exporter activity. |
 | `serviceHealthRecovery.enabled?` | `boolean` | `false` | Opt-in recovery for the background service: a small sentinel process probes `/healthz` and, when the proxy stays alive but answers nothing for about a minute of back-to-back probes, terminates it so the service manager (Task Scheduler, launchd, systemd, WinSW) restarts it. Only the managed service child starts one; requests the stuck process held are not replayed. At most three recoveries per hour. Restart required. Automatic recovery requires a numeric bind address (or the default localhost/wildcard mapping); DNS bind names are not monitored. A changed recorded address or port stops monitoring. |
@@ -621,17 +622,89 @@ never lost; the next append tries again. Trimming also refreshes what the dashbo
 There is no dashboard control for this yet; set it in `config.json` or with
 `ocx config set usageLedgerMaxBytes <bytes>`.
 
+## Compress the usage history
+
+```bash
+ocx config set usageLedgerCompression true
+ocx restart
+```
+
+This is off by default. When it is on, OpenCodex moves the older part of `usage.jsonl` into
+compressed files in `usage-segments/`, next to `usage.jsonl` (`~/.opencodex/`, or the folder that
+`OPENCODEX_HOME` names). The newest rows, up to about 256 MB, stay in `usage.jsonl`. Logs, usage
+totals and request history show the same rows as before. After a crash, a few rows can be missing
+there until the next background run has put them back. The status command shows how many bytes wait.
+
+The work runs in the background at low speed. A plain file is deleted only after its compressed
+copy was written to the disk, read back and compared, and not before an hour has passed. Until
+then both copies need space. If a check fails, the plain file stays.
+
+```bash
+ocx storage ledger status    # size, saved space, and why nothing is saved if a check fails
+ocx storage ledger print     # every row as plain JSON lines, for scripts
+ocx storage ledger restore   # shows what a restore would do and changes nothing
+```
+
+To put everything back into one plain `usage.jsonl`, run `ocx stop` and then
+`ocx storage ledger restore --yes`.
+
+- **Before you go back to an older version**, turn the setting off, run `ocx stop` and then
+  `ocx storage ledger restore --yes`. An older version reads only `usage.jsonl`, so it would
+  show only the newest rows. Nothing is deleted, and a newer version shows everything again.
+  The restore command also stops while an `ocx batch` is running, because it may still write to the
+  history. Add `--ignore-running` if that command uses another folder.
+- **Two installs on one home**: compression waits while an install that cannot read the compressed
+  files has served this home in the last 30 days. The status command names it.
+- **Other programs that write to `usage.jsonl`** can lose rows. OpenCodex itself opens the file for
+  each row and closes it again. A program that keeps `usage.jsonl` open for writing may still write
+  to the old file when OpenCodex deletes it, both when compressing and during the restore command.
+  Do not turn compression on while you use such a program. If it is already on, stop the program,
+  turn compression off with `ocx config set usageLedgerCompression false`, run `ocx stop` and then
+  `ocx storage ledger restore --yes`. Without the restore, OpenCodex still finishes a file that is
+  already waiting to be compressed.
+- **A program that is stopped in the middle of writing a row** can lose that one row. If OpenCodex
+  moves late rows from an old file to `usage.jsonl` at that moment, the row can no longer be read,
+  and there is no message. OpenCodex writes each row in one step, so this needs a full disk, a
+  program that is stopped at exactly that point, or another tool that writes a row in pieces.
+- **On a full disk**, two rare cases can cost another program a row while OpenCodex moves late rows,
+  without a message. A line feed from OpenCodex can land inside a row that the other program is still
+  writing, and that row can no longer be read. And if a write stores a part and then reports an error,
+  OpenCodex can remove the first few characters of the other program's row. We have seen the second
+  case only in a simulation, and do not know whether a real disk does this.
+- **Disks without hard links**, for example exFAT, cannot be restored safely, so compression does not
+  start there. The status command says so.
+- **On Windows**, a program that opens `usage.jsonl` and does not let others rename it keeps
+  compression from starting. OpenCodex tries again every minute for ten minutes, and then once a day
+  or after a restart. Nothing is lost, but `usage.jsonl` keeps growing. The status command says why.
+  Close that program and run `ocx restart`.
+- **Backups** need both `usage.jsonl` and `usage-segments/` from the same moment. A run between two
+  copies moves rows from one to the other, and the backup can then lack them. Run `ocx stop` and end
+  every `ocx batch` first, or use a snapshot of the whole disk.
+- **Scripts** that read `usage.jsonl` directly see only the newest rows. Use
+  `ocx storage ledger print`, or `zstd -dc` for a single file. If a crash left rows in an old file,
+  `print` stops with an error until OpenCodex has put them back.
+- **With `usageLedgerMaxBytes`**, the limit still counts the size before compression. Whole old
+  files are removed, so slightly more history than the limit asks for can stay. This goes on if
+  you turn compression off, until you run the restore command. While compression fails, for example
+  on a full disk, the newest part of the history cannot be removed and grows far beyond the limit.
+  The status command says why. Fix that, or restore the history.
+
 ## Catalog auto-refresh (`catalogAutoRefresh`)
 
-Enabled by default when OpenCodex manages your local Codex client or runs as a hub:
-the section or `enabled` may be absent. Refresh runs every 60 minutes, with one initial refresh
-about three minutes after startup. A hub without a managed local client discovers native models
-using its stored ChatGPT Pool accounts, without reading the host's native Codex login, probing
-its runtime, or writing its local client catalog/config by default. Explicit `"enabled": true`
-keeps the existing local catalog convergence after discovery. Hub catalog downloads include discovered
-models without writing the host catalog, so connected clients receive them on their next sync. Other instances with the Codex integration
-turned off, or instances beside another live proxy, retain opt-in refresh (`"enabled": true`)
-without reading Codex sources.
+Provider model discovery is enabled by default when OpenCodex manages your local Codex client,
+runs as a hub, or is a standalone instance whose Codex integration is turned off. The section or
+`enabled` may be absent. Refresh runs every 60 minutes, with one initial refresh about three minutes
+after startup. A standalone instance in that last group refreshes its OpenCodex provider roster
+through the same path as `/api/models`. It never starts Codex or refreshes a Codex sign-in, and it
+never writes to or creates `CODEX_HOME`. When a combo needs native models, it can read existing model
+metadata from `CODEX_HOME` and check which stored Codex account a cached model list belongs to.
+Explicit `"enabled": true` updates the local Codex catalog as well.
+A hub without a managed local client discovers native models using
+its stored ChatGPT Pool accounts, without reading the host's native Codex login, probing its runtime,
+or writing its local client catalog/config by default. Hub catalog downloads include discovered models
+without writing the host catalog, so connected clients receive them on their next sync. When their
+Codex integration is off, instances beside another live proxy and connected clients do nothing unless
+you set `"enabled": true`.
 
 Catalog downloads still require an existing persisted catalog; without one, the endpoint returns 404. Automatic discovery does not bootstrap a complete client catalog.
 
@@ -661,7 +734,13 @@ Codex app-servers are running, the proxy logs a restart hint and records `reload
 in its auto-refresh status. Run `ocx sync --restart-codex` when ready to restart those sessions.
 Automatic refresh never restarts them.
 
-When a background refresh changes the served set, OpenCodex also updates client integrations
+Only a background refresh that updates the local Codex catalog also updates client integrations. With
+the Codex integration turned off, the default refresh of a standalone instance or a hub leaves client
+settings as they are. To update them, run `ocx system sync` while the proxy is running. It updates
+every client whose integration is turned on and leaves Codex files unchanged. You can also set
+`"enabled": true`.
+
+When such a refresh changes the served set, OpenCodex also updates client integrations
 it has already written: an existing Grok Build block, the Claude Desktop gateway profile it
 applied (only while that profile is still selected and unedited, keeping its static, hybrid or
 discovery mode), and the owned blocks of file integrations such as OpenCode, Kilo, Pi, omo and
@@ -788,6 +867,7 @@ modes, the preview, and the per-request trace.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `protocols.unrepresentable?` | `"legacy" \| "reject"` | `"legacy"` | `legacy` sends a request whose path drops a feature and records the loss in the trace. `reject` refuses it with HTTP 400 before any send, naming only the feature keys. |
+| `protocols.forcedToolChoice?` | `"refuse" \| "auto"` | not set | For Claude models that reject a forced `tool_choice`, when the choice forces a tool the client runs. `refuse` answers HTTP 400 before any send; `auto` sends `auto` instead and records it in the trace. Not set refuses, except for OpenCode 1.x. See [Forced tool choice on Claude models](/guides/protocol-paths/#forced-tool-choice-on-claude-models). |
 | `protocols.rollout.nativeChatCombos?` | `boolean` | `false` | Send an eligible Chat candidate inside a combo natively from its own copy of the client body. |
 | `protocols.rollout.managedMessagesNative?` | `boolean` | `false` | Send Messages natively to an eligible direct Anthropic provider or a key-auth Anthropic-compatible or first-party Anthropic child in a strict failover combo without a default effort. Other combo strategies, policy routes and bridge-only rewrites retain the bridge. |
 | `protocols.rollout.managedMessagesNativeOAuth?` | `boolean` | `false` | Native Messages for the `anthropic` OAuth provider on `api.anthropic.com`, including stored account pools. Requires `managedMessagesNative`. For the settled `anthropic` provider, an enabled pool supplies true for absent native flags when `anthropicAccountPool.nativeMessages` is absent or true. Explicit false/malformed flags and a false/malformed pool preference remain off. Other providers and pool-off keep explicit rollout behavior. Eligible pooled requests retain shared selection, affinity and bounded pre-output recovery. Recognized JSON-string `metadata.user_id` account UUIDs are aligned with the serving OAuth credential; device and session fields are preserved. |
@@ -809,7 +889,7 @@ flags stay off. Validated writes reject malformed input.
 ```
 
 `ocx api policy` shows the resolved values and changes them through the running proxy
-(`--unrepresentable <legacy|reject>`, `--rollout <switch>=<on|off>`, `--messages <on|off>` for
+(`--unrepresentable <legacy|reject>`, `--forced-tool-choice <default|refuse|auto>`, `--rollout <switch>=<on|off>`, `--messages <on|off>` for
 [`apiSurfaces`](#api-surfaces-apisurfaces)). It writes only when a setting flag is given. The
 dashboard's API page and `PATCH /api/protocols/settings` use the same validation.
 

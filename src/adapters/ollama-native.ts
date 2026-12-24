@@ -18,7 +18,7 @@ import {
   namespacedToolName,
   toolChoiceToolPredicate,
 } from "../types";
-import { configuredReasoningEfforts, isReasoningEffortOmitted, mapReasoningEffort, modelRecordValue, reasoningEffortMapFor } from "../reasoning-effort";
+import { configuredReasoningEfforts, isNewReasoningLevel, isReasoningEffortOmitted, mapReasoningEffort, modelRecordValue, reasoningEffortMapFor } from "../reasoning-effort";
 import {
   readBoundedResponseBytes,
 } from "../lib/bounded-body";
@@ -559,7 +559,7 @@ function buildNativeTools(parsed: OcxParsedRequest): OllamaNativeTool[] | undefi
 function nativeThink(
   provider: OcxProviderConfig,
   parsed: OcxParsedRequest,
-): false | true | "low" | "medium" | "high" | "max" | undefined {
+): boolean | string | undefined {
   const requested = parsed.options.reasoning;
   // The Responses parser leaves reasoning undefined when the caller made no reasoning decision.
   // Ollama distinguishes an omitted think field from think:false; preserve that distinction.
@@ -588,7 +588,9 @@ function nativeThink(
     if (value === "xhigh" || value === "ultra") value = "max";
     if (value === "enabled" || value === "adaptive" || value === "true") return true;
     if (value === "disabled" || value === "false") return false;
-    if (NATIVE_THINK_VALUES.has(value)) return value as "low" | "medium" | "high" | "max";
+    if (NATIVE_THINK_VALUES.has(value)) return value;
+    // A new level the model lists goes out as written; Ollama takes level names here (#10031).
+    if (value === requested && isNewReasoningLevel(value)) return value;
     throw new Error(`ollama-native does not support reasoning level "${redactSecretString(value)}"`);
   }
   // mapReasoningEffort() returned undefined. For an ordinary Codex label against a declared
@@ -605,7 +607,7 @@ function nativeThink(
   if (value === "minimal") value = "low";
   if (value === "enabled" || value === "adaptive" || value === "true") return true;
   if (value === "disabled" || value === "false") return false;
-  if (NATIVE_THINK_VALUES.has(value)) return value as "low" | "medium" | "high" | "max";
+  if (NATIVE_THINK_VALUES.has(value)) return value;
   throw new Error(`ollama-native does not support reasoning level "${redactSecretString(value)}"`);
 }
 

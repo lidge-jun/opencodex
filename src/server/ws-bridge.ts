@@ -43,6 +43,8 @@ export interface WsData {
   client?: UsageClient;
   responsesActivity?: CodexWebSocketActivity;
   nativeControl?: NativeResponseControl;
+  /** The running turn that owns nativeControl. The charge of a large control frame ends with it. */
+  nativeControlTurn?: { attach(lease: AdmissionLease): void };
   /** Content-free per-turn explanation; never a model capability assertion. */
   nativeSteeringUnavailable?: string;
   headers?: Headers; // base inbound forward headers only; per-turn auth refresh injects current pool tokens
@@ -263,6 +265,14 @@ export class WsSendDroppedError extends Error {
   }
 }
 
+/** A client_metadata value that HTTP cannot carry as a header. Names the key, never the value. */
+export class WsMetadataHeaderError extends Error {
+  constructor(key: string) {
+    super("client_metadata." + key + " cannot be sent as a header. Escape line breaks and non-ASCII characters in it.");
+    this.name = "WsMetadataHeaderError";
+  }
+}
+
 const WS_PER_TURN_HEADERS = [
   CODEX_TURN_STATE_HEADER,
   CODEX_TURN_METADATA_HEADER,
@@ -308,7 +318,7 @@ export function buildWsTurnForwardHeaders(
   for (const name of WS_PER_TURN_HEADERS) {
     const frameValue = meta?.[name];
     if (typeof frameValue === "string") {
-      fwd.set(name, frameValue);
+      try { fwd.set(name, frameValue); } catch { throw new WsMetadataHeaderError(name); }
     } else if (options.isSubsequentTurn) {
       fwd.delete(name);
     }

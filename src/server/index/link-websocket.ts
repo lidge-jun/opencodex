@@ -5,6 +5,7 @@ import { isDraining } from "../lifecycle";
 import { buildResponsesWsData, selectForwardHeaders, type LinkSocketBinding, type WsData } from "../ws-bridge";
 import { tryReserveCodexWebSocket } from "../../codex/websocket-registry";
 import type { AdmissionReservation } from "../../lib/admission";
+import { exceedsJsonContainerLimit } from "../../lib/json-container-count";
 import { sessionLaneIdFromRequest } from "../request-log-conversation";
 import { classifyUsageClient } from "../../usage/client";
 import type { LinkActivity, LinkSocketActivity } from "../../link/child-activity";
@@ -342,6 +343,7 @@ export function createLinkWebsocketGate(deps: LinkWebsocketGateDeps) {
    * anything else goes to the shared handler as usual. Parses only while draining.
    */
   const admitWhileDraining = (ws: ServerWebSocket<WsData>, state: SocketState, raw: string | Buffer): boolean => {
+    if (exceedsJsonContainerLimit(raw)) return true; // the shared handler refuses it unparsed
     let frame: Record<string, unknown> | null = null;
     try { frame = JSON.parse(typeof raw === "string" ? raw : raw.toString()) as Record<string, unknown>; } catch { frame = null; }
     if (!frame || frame.type !== "response.create") return true;
@@ -361,7 +363,7 @@ export function createLinkWebsocketGate(deps: LinkWebsocketGateDeps) {
    */
   const learnThread = (state: SocketState, raw: string | Buffer): void => {
     const holds = deps.holds!;
-    if (state.threadHash !== undefined) return;
+    if (state.threadHash !== undefined || exceedsJsonContainerLimit(raw)) return;
     let frame: Record<string, unknown>;
     try { frame = JSON.parse(typeof raw === "string" ? raw : raw.toString()) as Record<string, unknown>; } catch { return; }
     if (frame.type !== "response.create") return;

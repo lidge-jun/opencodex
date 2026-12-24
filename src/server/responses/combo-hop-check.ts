@@ -3,7 +3,7 @@ import { isComboTargetInCooldown, comboCooldownRetryAfterSeconds } from "../../c
 import { comboTargetSkipTrigger } from "../../combos/resolve";
 import { resolvedComboDestination } from "../../router";
 import type { OcxConfig, OcxComboTarget } from "../../types";
-import type { FallbackAdmission } from "../../routing/fallback-policy";
+import type { FallbackAdmission, FallbackTarget } from "../../routing/fallback-policy";
 
 /**
  * The fallback-policy check for a Combo hop.
@@ -14,8 +14,9 @@ import type { FallbackAdmission } from "../../routing/fallback-policy";
  * `blockedModelRedirects`, because a hop is classified by where the request really goes and not
  * by the selector the combo names:
  *
- * 1. Before the loop: an ordered failover that starts on a later target than its first one, for
- *    any reason (cooling down, provider disabled, quota spent, ineligible for this request).
+ * 1. Before the loop, and again when a pre-dispatch skip replaces the pick: an ordered failover
+ *    that starts on a later target than its first one, for any reason (cooling down, provider
+ *    disabled, quota spent, ineligible for this request, or an unusable admitted binding).
  * 2. After a JEV decision: the decision may choose a destination, then lose it to a live reload
  *    and fall back to an eligible sibling. The pre-loop guard already ran against the original
  *    pick, so without this second check the replacement is dispatched under a refused fallback.
@@ -34,17 +35,22 @@ export function comboPrimaryHop(
   requestedModel: string,
   primary: OcxComboTarget,
   picked: OcxComboTarget,
-  options: { quotaOnlyFallback?: boolean; admission?: FallbackAdmission },
+  options: {
+    quotaOnlyFallback?: boolean;
+    admission?: FallbackAdmission;
+    resolveDestination?: (target: FallbackTarget) => FallbackTarget;
+  },
   now: number,
 ): ComboHopCheck | undefined {
   if (!primary || sameDestination(primary, picked)) return undefined;
+  const resolveDestination = options.resolveDestination ?? ((target: FallbackTarget) => resolvedComboDestination(config, target));
   const primaryCooling = isComboTargetInCooldown(comboId, primary, now);
   const hop = guardFallbackHop(config, {
     site: "combo",
     route: `combo/${comboId}`,
     aliases: [requestedModel],
-    from: resolvedComboDestination(config, primary),
-    to: resolvedComboDestination(config, picked),
+    from: resolveDestination(primary),
+    to: resolveDestination(picked),
     trigger: options.quotaOnlyFallback ? "quota_exhausted"
       : primaryCooling ? "cooldown" : comboTargetSkipTrigger(config, primary, now),
     admission: options.admission,

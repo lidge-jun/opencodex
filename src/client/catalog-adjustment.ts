@@ -10,7 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import { hasOrdinaryNativeOpenAiRow } from "../codex/catalog/control-plane";
-import { catalogEffortCompatibility, catalogEntryEfforts } from "../codex/catalog/effort";
+import { catalogEffortCompatibility, catalogEntryEfforts, EVERY_KNOWN_EFFORT } from "../codex/catalog/effort";
 import type { RawEntry } from "../codex/catalog/parsing";
 import { isCodexControlPlaneModel } from "../codex/control-plane-models";
 import { DEFAULT_CATALOG_PATH } from "../codex/paths";
@@ -28,6 +28,8 @@ export interface CatalogAdjustment {
   omittedModels: string[];
   /** Models no Codex can read, because their level list is missing or malformed. Present only when there are any. */
   unreadableModels?: string[];
+  /** Present when the levels were removed because the local Codex could not be asked what it supports. */
+  unknownCodex?: true;
 }
 
 /** False when the level list is missing or malformed. Codex then rejects the whole file, in every version. */
@@ -48,12 +50,16 @@ function replacementDefault(removed: string, remaining: readonly string[]): stri
   return ranked.filter(level => codexEffortRank(level) <= ceiling).at(-1) ?? ranked[0] ?? remaining[0]!;
 }
 
-/** Undefined when no usable catalog remains. Without an observed ladder only unreadable rows are left out. */
+/**
+ * Undefined when no usable catalog remains. A `null` ladder belongs to a Codex that could not be asked:
+ * it loses only levels that are new to OpenCodex, unless its version is known to read them.
+ */
 export function adjustCatalogForCodex(
   body: string,
-  supported: ReadonlySet<string> | null,
+  observed: ReadonlySet<string> | null,
   version: string | null,
 ): { body: string; adjustment: CatalogAdjustment } | undefined {
+  const supported = observed ?? EVERY_KNOWN_EFFORT;
   const catalog = JSON.parse(body) as { models: RawEntry[] };
   const unreadable: string[] = [];
   const readable = catalog.models.filter(entry => readableCatalogRow(entry) || !unreadable.push(String(entry.slug)));
@@ -62,6 +68,7 @@ export function adjustCatalogForCodex(
   const record: CatalogAdjustment = {
     removedLevels: [...unsupportedEfforts], changedModels: [], omittedModels: [],
     ...(unreadable.length ? { unreadableModels: unreadable } : {}),
+    ...(!observed && unsupportedEfforts.length ? { unknownCodex: true as const } : {}),
   };
   let models = readable.flatMap(entry => {
     const levels = catalogEntryEfforts(entry);
@@ -106,15 +113,16 @@ export function catalogAdjustmentNotice(next: CatalogAdjustment | undefined, pat
     const installed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> | null;
     if (JSON.stringify(installed?.[RECORD_FIELD]) === JSON.stringify(next)) return null;
   } catch { /* No readable catalog, so nothing was shown yet. */ }
-  const { removedLevels, changedModels, omittedModels, unreadableModels = [] } = next;
+  const { removedLevels, changedModels, omittedModels, unreadableModels = [], unknownCodex } = next;
   const defaults = changedModels.flatMap(row => row.defaultLevel ? [`${row.model} (${row.defaultLevel})`] : []);
   // Names come from another machine.
   return terminalSafeText([
-    ...(removedLevels.length ? [`This Codex cannot use the reasoning ${removedLevels.length === 1 ? "level" : "levels"} ${names(removedLevels)}.`] : []),
+    ...(removedLevels.length ? [`${unknownCodex ? "OpenCodex could not find out whether this Codex can use" : "This Codex cannot use"} the reasoning ${removedLevels.length === 1 ? "level" : "levels"} ${names(removedLevels)}.`] : []),
     ...(changedModels.length ? [`Removed from ${names(changedModels.map(row => row.model))}.`] : []),
     ...(defaults.length ? [`New default level: ${names(defaults)}.`] : []),
     ...(omittedModels.length ? [`Left out, because no usable level remains: ${names(omittedModels)}.`] : []),
-    ...(removedLevels.length ? ["Upgrade Codex and run `ocx sync` to restore the full list."] : []),
+    ...(removedLevels.length ? [unknownCodex ? "Run `ocx doctor` to see which Codex was found, then `ocx sync` to restore the full list."
+      : "Upgrade Codex and run `ocx sync` to restore the full list."] : []),
     ...(unreadableModels.length ? [`Left out, because Codex cannot read ${unreadableModels.length === 1 ? "its" : "their"} reasoning levels: ${names(unreadableModels)}. `
       + `Correct or remove ${unreadableModels.length === 1 ? "it" : "them"} on the Hub, then run \`ocx sync\`.`] : []),
   ].join(" "));
