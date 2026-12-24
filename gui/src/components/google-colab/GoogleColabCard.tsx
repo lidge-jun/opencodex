@@ -2,6 +2,7 @@
  * Google Colab on the Providers page: sign-in, accounts, plan, runtimes, agents and coding clients.
  * `GET /api/colab` drives it; that read asks Google, so it is repeated only while the card is open.
  */
+import { useEffect, useRef, useState } from "react";
 import { invalidateClientResource, setClientResourceData, useKeyedClientResource } from "../../client-resource";
 import { useT } from "../../i18n/shared";
 import { IconAlert, IconChevron, IconExternal, IconRefresh } from "../../icons";
@@ -50,13 +51,25 @@ export default function GoogleColabCard({ apiBase, targetKey, onClose, notify }:
     setClientResourceData(accountsKey, answer.data);
     return answer.data.accounts;
   };
-  const signIn = useColabSignIn({ apiBase, targetKey, notify, onSettled: () => { void reload(); } });
-  const update = (change: Partial<ColabStatus>) => { if (status) setClientResourceData(statusKey, { ...status, ...change }); };
+  // After a switch the last status is still about the other account. It is not shown until the next one arrives.
+  const [outdated, setOutdated] = useState<ColabStatus>();
+  const latest = useRef(status);
+  useEffect(() => { latest.current = status; });
+  const accountChanged = () => { setOutdated(latest.current); return reload(); };
+  const current = status === outdated ? undefined : status;
+  const signIn = useColabSignIn({ apiBase, targetKey, notify, onSettled: () => { void accountChanged(); } });
+  const update = (change: Partial<ColabStatus>) => {
+    if (!latest.current) return;
+    const next = { ...latest.current, ...change };
+    setClientResourceData(statusKey, next);
+    // Publishing ended the read that was to bring the status of the new account.
+    if (latest.current === outdated) { setOutdated(next); invalidateClientResource(statusKey); }
+  };
 
   const signedIn = (accounts?.length ?? 0) > 0;
   // An unreadable settings file also answers "none", but importing a file does not repair it.
   const needsClient = status?.client.source === "none" && status.agentAccess !== null && !signedIn;
-  const problem = status?.problem ?? null;
+  const problem = current?.problem ?? null;
 
   return (
     <div className="pws-detail colab-card">
@@ -79,8 +92,9 @@ export default function GoogleColabCard({ apiBase, targetKey, onClose, notify }:
         </div>
       </div>
 
+      {status && !current && refreshing && <p className="sr-only" role="status">{t("common.loading")}</p>}
       {!status && loading && <p className="muted" role="status">{t("common.loading")}</p>}
-      {!status && !loading && !lastAttemptOk && <p className="pwi-auth-state pwi-auth-state--error" role="alert">{t("colab.loadFailed")}</p>}
+      {!current && !loading && !refreshing && !lastAttemptOk && <p className="pwi-auth-state pwi-auth-state--error" role="alert">{t("colab.loadFailed")}</p>}
       {problem && (
         <div className="pws-auth-summary--warn colab-problem" role="alert">
           <IconAlert width={16} height={16} aria-hidden="true" />
@@ -94,13 +108,13 @@ export default function GoogleColabCard({ apiBase, targetKey, onClose, notify }:
       )}
 
       {status && (needsClient
-        ? <ColabSetup capture={capture} notify={notify} onImported={() => { void reload(); }} />
+        ? <ColabSetup capture={capture} notify={notify} onImported={() => { void accountChanged(); }} />
         : (
-          <ColabAccounts capture={capture} client={status.client.source} accounts={accounts} signIn={signIn} notify={notify} onChanged={reload}
+          <ColabAccounts capture={capture} client={status.client.source} accounts={accounts} signIn={signIn} notify={notify} onChanged={accountChanged}
             loadFailed={!accounts && !accountsResource.loading && !accountsResource.lastAttemptOk} />
         ))}
-      {status && signedIn && <ColabPlan status={status} />}
-      {status && (signedIn || status.runtimes.length > 0) && <ColabRuntimes capture={capture} status={status} notify={notify} onChanged={reload} />}
+      {current && signedIn && <ColabPlan status={current} />}
+      {current && (signedIn || current.runtimes.length > 0) && <ColabRuntimes capture={capture} status={current} notify={notify} onChanged={() => { invalidateClientResource(statusKey); }} />}
       {status && signedIn && status.agentAccess !== null && (
         <ColabAgentSwitch capture={capture} notify={notify} on={status.agentAccess} onSaved={agentAccess => update({ agentAccess })} />
       )}

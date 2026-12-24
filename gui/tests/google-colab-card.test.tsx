@@ -35,6 +35,8 @@ let proxy: {
   jobs: Record<string, unknown>[];
   problem: Record<string, unknown> | null;
   clients: { id: string; label: string; detected: boolean; state: string }[];
+  /** Holds back every answer that needs Google. */
+  google: Promise<void> | undefined;
 };
 
 function runtime(id: string, change: Record<string, unknown> = {}) {
@@ -114,7 +116,7 @@ beforeEach(() => {
   Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
   sent = [];
   proxy = {
-    knowsColab: true, client: "imported", accounts: [], flow: { status: "idle" }, agentAccess: true, limits: {}, runtimes: [], jobs: [], problem: null,
+    knowsColab: true, client: "imported", accounts: [], flow: { status: "idle" }, agentAccess: true, limits: {}, runtimes: [], jobs: [], problem: null, google: undefined,
     clients: [
       { id: "codex", label: "Codex", detected: true, state: "not_connected" },
       { id: "opencode", label: "OpenCode", detected: true, state: "foreign_entry" },
@@ -130,6 +132,7 @@ beforeEach(() => {
       const text = String(init?.body ?? "");
       const body = text ? JSON.parse(text) as Record<string, unknown> : {};
       sent.push({ method, path: path + url.search, ...(text ? { body } : {}), text });
+      if (path === "/api/colab" || path.startsWith("/api/colab/runtimes/")) await proxy.google;
       return answer(method, path, url.searchParams, body);
     },
   };
@@ -251,9 +254,15 @@ test("signing in with another account saves it and leaves the one in use", async
   expect(doc().querySelector("[aria-current=true]")?.textContent).toContain("f***@example.test");
   expect(changes()).toHaveLength(1);
 
-  // One click, and nothing asks back.
+  // One click, and nothing asks back. The plan of the other account goes at once, before Google answers.
+  await shows("Plan and hardware");
+  const google = Promise.withResolvers<void>();
+  proxy.google = google.promise;
   await click("Use this account — s***@example.test");
   await shows("Now using s***@example.test.");
+  expect(page()).not.toContain("Plan and hardware");
+  google.resolve();
+  await shows("Plan and hardware");
   expect(changes().at(-1)).toMatchObject({ method: "PUT", path: "/api/oauth/accounts/active", body: { provider: "google-colab", accountId: "b2" } });
   expect(doc().querySelector("[aria-current=true]")?.textContent).toContain("s***@example.test");
 });

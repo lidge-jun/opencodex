@@ -50,31 +50,35 @@ export function ColabRuntimes({ capture, status, notify, onChanged }: {
   capture: ApiTargetCapture;
   status: ColabStatus;
   notify: ColabNotify;
-  onChanged: () => Promise<unknown>;
+  onChanged: () => void;
 }) {
   const t = useT();
   const { locale } = useI18n();
   const [stopping, setStopping] = useState<readonly string[]>([]);
+  // An ID is never used again, so a stopped one can stay hidden until the next read lacks it.
+  const [stopped, setStopped] = useState<readonly string[]>([]);
+  const runtimes = status.runtimes.filter(runtime => !stopped.includes(runtime.id));
   const jobs = status.jobs.filter(job => job.status === "in_progress");
   const title = (hardware: ColabHardware) => hardware.highMemory ? `${hardwareName(hardware)} · ${t("colab.runtimes.highMemory")}` : hardwareName(hardware);
 
   const stop = async (runtime: ColabRuntime) => {
     setStopping(current => [...current, runtime.id]);
     const answer = await colabRequest(capture, `/api/colab/runtimes/${encodeURIComponent(runtime.id)}`, "DELETE");
-    await onChanged();
     setStopping(current => current.filter(id => id !== runtime.id));
     // Gone already is what the click asked for.
     const gone = answer.ok || answer.code === "runtime_not_found";
+    if (gone) setStopped(current => [...current, runtime.id]);
+    onChanged();
     notify(gone ? t("colab.runtimes.stopped") : problemText(t, answer), gone);
   };
 
   return (
     <section className="pws-section colab-block" aria-labelledby="colab-runtimes-title">
       <h3 id="colab-runtimes-title" className="pws-section-title">{t("colab.runtimes.title")}</h3>
-      {status.runtimes.length === 0 && <p className="colab-note">{t("colab.runtimes.none")}</p>}
-      {status.runtimes.length > 0 && (
+      {runtimes.length === 0 && <p className="colab-note">{t("colab.runtimes.none")}</p>}
+      {runtimes.length > 0 && (
         <ul className="pwi-auth-list">
-          {status.runtimes.map(runtime => {
+          {runtimes.map(runtime => {
             const ending = stopping.includes(runtime.id) || runtime.state === "stopping";
             return (
               <li key={runtime.id} className="colab-row colab-row--card">

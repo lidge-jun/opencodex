@@ -1,7 +1,7 @@
 /** Who may use Colab: the switch for agents, the coding clients that have the tools, and optional limits. */
 import { useId, useState } from "react";
 import type { ApiTargetCapture } from "../../api";
-import { setClientResourceData, useKeyedClientResource } from "../../client-resource";
+import { invalidateClientResource, setClientResourceData, useKeyedClientResource } from "../../client-resource";
 import { useT, type TKey } from "../../i18n/shared";
 import { Switch } from "../../ui";
 import { colabRequest, problemText, readColab, type ColabClient, type ColabLimits, type ColabStatus } from "./colab-api";
@@ -57,7 +57,8 @@ export function ColabClients({ capture, notify, targetKey, always }: PartProps &
     setChanging(client.id);
     const answer = await colabRequest<{ client: ColabClient }>(capture, `/api/colab/clients/${client.id}`, connect ? "PUT" : "DELETE");
     setChanging(null);
-    if (!answer.ok) { notify(problemText(t, answer), false); return; }
+    // A refusal often means that the file is not what the list says.
+    if (!answer.ok) { invalidateClientResource(key); notify(problemText(t, answer), false); return; }
     setClientResourceData(key, { clients: clients.map(row => row.id === client.id ? answer.data.client : row) });
     notify(t(connect ? "colab.clients.connected" : "colab.clients.disconnected", { client: client.label }));
   };
