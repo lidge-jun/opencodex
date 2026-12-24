@@ -139,6 +139,20 @@ test("renaming a combo cannot migrate an automatic selector onto Antigravity ACP
   expect(loadConfig().combos?.old).toBeDefined();
 });
 
+test("changing a non-ACP combo alias succeeds when defaultProvider is Antigravity ACP", async () => {
+  const live = loadConfig();
+  live.providers["antigravity-acp"] = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] };
+  live.defaultProvider = "antigravity-acp";
+  live.combos = { g: { alias: "old-route", strategy: "failover", targets: [{ provider: "mock", model: "m" }] } };
+  live.syncCodexSubagentDefaults = true;
+  live.injectionModel = "old-route";
+  saveConfig(live);
+  const response = await dispatch(live, "/api/combos", "PUT", { id: "g", combo: { alias: "new-route", strategy: "failover", targets: [{ provider: "mock", model: "m" }] } });
+  expect(response.status, await response.text()).toBe(200);
+  expect(loadConfig().combos?.g?.alias).toBe("new-route");
+  expect(loadConfig().injectionModel).toBe("new-route");
+});
+
 test("excluded providers round-trip through config.json, and an empty list removes the key", async () => {
   const live = loadConfig();
   expect(await call(live, "GET")).toEqual({ status: 200, body: { meteredComboIds: [], excludedProviders: [] } });

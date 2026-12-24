@@ -318,6 +318,71 @@ describe("antigravity-acp configuration", () => {
     expect(registryPaths.filter(path => path.startsWith("combos.aliased."))).toEqual([]);
   });
 
+  test("honors Codex account namespaces before ACP provider aliases", () => {
+    const candidate = config({
+      codexAccountNamespaces: { agy: "acc-1", vibens: "acc-2" },
+      defaultProvider: "antigravity-acp",
+      combos: {
+        mixed: {
+          strategy: "jev",
+          decisionModel: "agy/gpt-5.4",
+          targets: [
+            { provider: "agy", model: "gpt-5.4" },
+            { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+          ],
+        },
+        vibeSafe: {
+          targets: [
+            { provider: "vibens", model: "gpt-5.4" },
+            { provider: "google", model: "gemini-4-argon" },
+          ],
+        },
+      },
+      subagentModelFallback: ["agy/gpt-5.4"],
+    }, {
+      "antigravity-acp": { ...acp, alias: "agy" },
+      "mistral-vibe-acp": { adapter: "vibe-acp", baseUrl: "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides", alias: "vibens", models: ["vibe"] },
+      openai: { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex", models: ["gpt-5.4"] },
+    });
+    expect(agyAcpConfigIssues(candidate)).toEqual([]);
+    expect(vibeAcpConfigIssues(candidate)).toEqual([]);
+    expect(validateConfigCandidate(candidate).ok).toBe(true);
+  });
+
+  test("resolves synthetic combo selectors for ACP restrictions while preserving exact-ID precedence", () => {
+    const baseCombos = {
+      mix: { alias: "my-mix", targets: [{ provider: "google", model: "gemini-4-argon" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }] },
+    };
+    for (const decisionModel of ["combo/mix--fast", "combo/mix--high", "my-mix--fast"]) {
+      const candidate = config({
+        combos: {
+          ...baseCombos,
+          judge: { strategy: "jev", decisionModel, targets: [{ provider: "google", model: "gemini-4-argon" }] },
+        },
+      });
+      const paths = agyAcpConfigIssues(candidate).map(issue => issue.path.join("."));
+      expect(paths).toContain("combos.judge.decisionModel");
+      expect(paths.filter(path => path.startsWith("combos.mix."))).toEqual([]);
+    }
+
+    const fallbackPaths = agyAcpConfigIssues(config({
+      combos: baseCombos,
+      subagentModelFallback: ["combo/mix--fast", "my-mix--fast"],
+    })).map(issue => issue.path.join("."));
+    expect(fallbackPaths).toContain("subagentModelFallback.0");
+    expect(fallbackPaths).toContain("subagentModelFallback.1");
+
+    const exactWins = config({
+      combos: {
+        ...baseCombos,
+        "mix--fast": { targets: [{ provider: "google", model: "gemini-4-argon" }] },
+        judge: { strategy: "jev", decisionModel: "combo/mix--fast", targets: [{ provider: "google", model: "gemini-4-argon" }] },
+      },
+    });
+    expect(agyAcpConfigIssues(exactWins)).toEqual([]);
+    expect(validateConfigCandidate(exactWins).ok).toBe(true);
+  });
+
   test("never a combo's decision model: a JEV decision call is combo machinery, not a person", () => {
     const judge = (decisionModel: string) => config({ combos: { judge: { strategy: "jev", decisionModel, targets: [{ provider: "google", model: "gemini-3.8-flash" }] } } });
     for (const decisionModel of ["antigravity-acp/gemini-3.8-flash", "gemini-4-argon"]) {
@@ -427,6 +492,7 @@ describe("antigravity-acp configuration", () => {
     expect(source.match(/^\s*import\b[^\n]*/gm)?.map(line => line.trim())).toEqual([
       'import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "../../providers/registry/agy-acp-models";',
       'import { aliasTemplateError, expandAliasTemplate } from "../../providers/alias-template";',
+      'import { codexAccountNamespaceAccountId } from "../../codex/account-namespace-match";',
       'import { isBareOpenAiFamilyModel } from "../../codex/control-plane-models";',
       'import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";',
       'import { effectiveModelAliases, effectiveProviderAlias } from "../../providers/default-aliases";',

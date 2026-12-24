@@ -502,8 +502,6 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       const field = invalid.path[0];
       return jsonResponse({ error: invalid.message, ...(typeof field === "string" ? { field } : {}) }, 400);
     }
-    const acpIssue = [...agyAcpConfigIssues(prospectiveConfig), ...vibeAcpConfigIssues(prospectiveConfig)][0];
-    if (acpIssue) return jsonResponse({ error: acpIssue.message, field: String(acpIssue.path[0]) }, 400);
     for (const [otherId, combo] of Object.entries(nextCombos)) {
       if (typeof combo.decisionModel !== "string") continue;
       const issue = otherId === id ? undefined : comboConfigIssues(otherId, combo, config.providers, {

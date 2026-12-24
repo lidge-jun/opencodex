@@ -8,6 +8,7 @@
  */
 import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "../../providers/registry/agy-acp-models";
 import { aliasTemplateError, expandAliasTemplate } from "../../providers/alias-template";
+import { codexAccountNamespaceAccountId } from "../../codex/account-namespace-match";
 import { isBareOpenAiFamilyModel } from "../../codex/control-plane-models";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";
 import { effectiveModelAliases, effectiveProviderAlias } from "../../providers/default-aliases";
@@ -26,6 +27,7 @@ type ProviderLike = {
 type ComboLike = { alias?: unknown; targets?: unknown; decisionModel?: unknown };
 export interface ConfigLike {
   providers?: Record<string, unknown>;
+  codexAccountNamespaces?: unknown;
   defaultProvider?: unknown;
   defaultModelAliases?: unknown;
   combos?: unknown;
@@ -43,6 +45,7 @@ export interface AgyAcpConfigIssue { path: (string | number)[]; message: string 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const GEMINI_ID = /^(?:gemini|claude)[-.]/i;
 const EFFORT_SUFFIX = /(?:[-@:](?:minimal|low|medium|high|xhigh|max|none))$/i;
+const SYNTHETIC_ROW_SUFFIX = /(?:--fast|--(?:minimal|low|medium|high|xhigh|max|none))$/i;
 
 export function isAgyAcpProvider(name: string, provider: unknown): boolean {
   return name === AGY_ACP_PROVIDER_ID || (isRecord(provider) && provider.adapter === AGY_ACP_ADAPTER);
@@ -61,6 +64,10 @@ function comboEntries(config: ConfigLike): Array<[string, ComboLike]> {
 }
 
 function targetCandidateProviders(config: ConfigLike, selector: string): string[] {
+  // A configured Codex account namespace routes to the canonical OpenAI provider, not an alias match.
+  if (codexAccountNamespaceAccountId(config.codexAccountNamespaces, selector) !== undefined) {
+    return [OPENAI_CODEX_PROVIDER_ID];
+  }
   const providers = providerEntries(config);
   if (providers.some(([name]) => name === selector)) return [selector];
   const matches = providers.filter(([, provider]) => typeof provider.alias === "string"
@@ -117,13 +124,22 @@ export function selectorCandidateProviders(config: ConfigLike, selector: string)
     providers: config.providers ?? {}, combos: isRecord(config.combos) ? config.combos : undefined,
   });
   const comboNamed = (name: string) => combos.filter(([id, combo]) => id === name || combo.alias === name);
+  const matchingCombos = (name: string) => {
+    const exact = comboNamed(name);
+    if (exact.length > 0) return exact;
+    const stripped = name.replace(SYNTHETIC_ROW_SUFFIX, "");
+    return stripped !== name ? comboNamed(stripped) : [];
+  };
   if (!physicalCombo && raw.startsWith(`${COMBO_NAMESPACE}/`)) {
-    for (const [, combo] of comboNamed(raw.slice(COMBO_NAMESPACE.length + 1))) for (const p of comboTargetProviders(config, combo)) out.add(p);
+    for (const [, combo] of matchingCombos(raw.slice(COMBO_NAMESPACE.length + 1))) for (const p of comboTargetProviders(config, combo)) out.add(p);
     return out;
   }
   const slash = raw.indexOf("/");
   if (slash > 0) {
     const prefix = raw.slice(0, slash);
+    if (codexAccountNamespaceAccountId(config.codexAccountNamespaces, prefix) !== undefined) {
+      return new Set([OPENAI_CODEX_PROVIDER_ID]);
+    }
     for (const name of targetCandidateProviders(config, prefix)) {
       if (providers.some(([configured]) => configured === name)) out.add(name);
     }
@@ -161,9 +177,11 @@ export function selectorCandidateProviders(config: ConfigLike, selector: string)
     }
     if ([...bases].some(base => routingIds.has(base)) || lowerBases.some(base => aliases.has(base))) out.add(name);
   }
-  for (const base of bases) {
-    for (const [, combo] of comboNamed(base)) for (const p of comboTargetProviders(config, combo)) out.add(p);
-  }
+  const directCombos = matchingCombos(raw);
+  const resolvedCombos = directCombos.length > 0
+    ? directCombos
+    : [...bases].filter(base => base !== raw).flatMap(base => comboNamed(base));
+  for (const [, combo] of resolvedCombos) for (const p of comboTargetProviders(config, combo)) out.add(p);
   if (out.size === 0 && typeof config.defaultProvider === "string") out.add(config.defaultProvider);
   return out;
 }
