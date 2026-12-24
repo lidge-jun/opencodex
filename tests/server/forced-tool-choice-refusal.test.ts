@@ -231,17 +231,24 @@ describe("Messages forwarded with the caller's own Anthropic credential", () => 
     expect(wires[0].tools).toEqual([]);
     expect(wires[0].messages).toEqual(messages);
   });
+  function expectNamedResend(result: Awaited<ReturnType<typeof forward>>) {
+    expect(result.response.status).toBe(400);
+    expect(result.wires).toEqual([]);
+    expect(JSON.parse(result.text).error.details).toEqual({ error_code: "thread_unsupported_request" });
+    expect(result.logCtx.errorCode).toBe("claude_thread_unsupported");
+    expect(result.logCtx.attempts ?? []).toEqual([]);
+    expect(result.trace).toMatchObject({
+      inbound: "messages", mode: "blocked", requestPath: [], responsePath: [], reasonCodes: ["forced-tool-choice"],
+    });
+  }
+
   test("a named downgrade on a continued thread asks for the full turn before sending", async () => {
     const thread = { type: "continue", previous_message_id: "msg_previous" };
     const messages = [{ role: "user", content: "hi" }, { role: "system", content: [
       { type: "tool_removal", tool: { type: "tool_reference", name: "other" } },
     ] }];
     for (const tools of [null, [{ name: "todo", input_schema: { type: "object" } }]]) {
-      const result = await forward({ setting: "auto", thread, tools, messages });
-      expect(result.response.status).toBe(400);
-      expect(result.wires).toEqual([]);
-      expect(JSON.parse(result.text).error.details).toEqual({ error_code: "thread_unsupported_request" });
-      expect(result.logCtx.errorCode).toBe("claude_thread_unsupported");
+      expectNamedResend(await forward({ setting: "auto", thread, tools, messages }));
     }
     // The stateless resend has a complete catalog to narrow.
     const resend = await forward({ setting: "auto", messages });
@@ -253,10 +260,7 @@ describe("Messages forwarded with the caller's own Anthropic credential", () => 
   test("OpenCode 1.x requests a full resend only when the named choice would change", async () => {
     const thread = { type: "continue", previous_message_id: "msg_previous" };
     const options = { thread, userAgent: OPENCODE_1 };
-    const fallback = await forward(options);
-    expect(fallback.response.status).toBe(400);
-    expect(fallback.wires).toEqual([]);
-    expect(JSON.parse(fallback.text).error.details).toEqual({ error_code: "thread_unsupported_request" });
+    expectNamedResend(await forward(options));
     expectRefusal("messages", await forward({ ...options, setting: "refuse" }));
 
     const search = { type: "tool", name: "web_search" };

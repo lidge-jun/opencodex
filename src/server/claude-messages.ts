@@ -565,6 +565,7 @@ async function handleClaudeMessagesWithBudget(
       if (forcedChoice?.action === "auto" && isRec(anthropicBody.tool_choice) && anthropicBody.tool_choice.type === "tool"
         && isRec(anthropicBody.thread) && anthropicBody.thread.type !== "create") {
         logCtx.errorCode = "claude_thread_unsupported";
+        markProtocolBlocked(logCtx, { inbound: "messages", reasonCodes: ["forced-tool-choice"], features: messagesFeatures });
         if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
         return messageThreadUnsupportedResponse("named-tool");
       }
