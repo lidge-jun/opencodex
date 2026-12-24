@@ -18,12 +18,12 @@ const MINUTE_MS = 60_000;
 const MAX_JOBS = 64;
 const KEEP_FINISHED_MS = 30 * MINUTE_MS;
 /** So long an agent that cancels waits for the end of the code. */
-const CANCEL_ANSWER_MS = 15_000;
+const CANCEL_ANSWER_MS = 20_000;
 /** So many minutes a runtime that exists may leave open whether code ended that has to stop. */
 const STUCK_MINUTES = 10;
 /** What only the user can put right. Until then every try to connect again fails. */
 const NEEDS_USER: ReadonlySet<string> = new Set(["sign_in_again", "permission_denied", "api_not_enabled"]);
-const UNCONFIRMED = "The runtime has not confirmed that the code ended, so it may still be running. OpenCodex goes on stopping it, and the next code of this session waits for that. If the code ignores it, its Python process is ended and the variables are gone. To end it for certain, stop the runtime.";
+const UNCONFIRMED = "The runtime has not confirmed that the code ended, so it may still be running. OpenCodex goes on stopping it. If the code ignores that, its Python process is ended and the variables are gone. To end it for certain, stop the runtime.";
 
 export interface JobView extends Partial<JobOutput> {
   jobId: string;
@@ -322,6 +322,6 @@ export class ColabJobs {
   async #unconfirmed({ cancelled: { signal } }: Job): Promise<JobOutcome> {
     if (!signal.aborted) await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
     await this.clock.sleep(CANCEL_ANSWER_MS, undefined, true);
-    return { status: "cancelled", failure: { code: "still_running", message: UNCONFIRMED } };
+    return { status: "cancelled", failure: { code: "still_running", message: `${UNCONFIRMED} The next code of this session waits until it has ended.` } };
   }
 }

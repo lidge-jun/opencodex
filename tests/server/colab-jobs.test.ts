@@ -499,7 +499,7 @@ describe("stopping code", () => {
     const job = await ocx.job("run");
     unreachable();
     const cancelled = ocx.follow(job.jobId, { action: "cancel", waitMs: 60_000 });
-    await colab.clock.advance(15 * SECOND);
+    await colab.clock.advance(20 * SECOND);
     expect(await cancelled).toMatchObject({ status: "cancelled", stdout: "start\n", failure: { code: "still_running", message: expect.stringContaining("may still be running") } });
     // Its own time does not count while it waits.
     const next = await ocx.job("run", { code: "x", jobMinutes: 5 });
@@ -614,7 +614,7 @@ describe("stopping code", () => {
     await colab.clock.advance(20 * MINUTE);
     expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress", phase: "reattaching" });
     const cancelled = ocx.follow(other.jobId, { action: "cancel", waitMs: 60_000 });
-    await colab.clock.advance(15 * SECOND);
+    await colab.clock.advance(20 * SECOND);
     expect(await cancelled).toMatchObject({ status: "cancelled", failure: { code: "still_running" } });
     reachable();
     await colab.clock.advance(MINUTE);
@@ -637,6 +637,39 @@ describe("stopping code", () => {
     expect(await ocx.follow(job.jobId)).toMatchObject({ status: "failed", stdout: "start\n", failure: { code: "limit_reached", message: expect.stringMatching(/5 minutes.*may still be running/) } });
     expect(await ocx.follow(next.jobId)).toMatchObject({ status: "failed", failure: { code: "session_stuck", message: expect.stringContaining("was not run") } });
     expect([colab.runtimes.size, colab.started.length]).toEqual([0, 1]);
+  });
+
+  test("after that, code without a named runtime goes to another one, and the one that does not answer is given back", async () => {
+    untilTold();
+    const { runtime: dead } = await ocx.job("run", { jobMinutes: 5 });
+    colab.onFile = url => {
+      if (url.host.startsWith(dead!.id)) throw new Error(`socket ${MARKER}`);
+      return undefined;
+    };
+    colab.kernel.drop();
+    await colab.clock.advance(17 * MINUTE);
+    colab.python = () => ({ stdout: "works" });
+    for (let times = 0; times < 3; times += 1) {
+      expect(await ocx.job("run", { code: "x" })).toMatchObject({ status: "done", stdout: "works" });
+      await colab.clock.advance(10 * MINUTE);
+    }
+    expect(colab.runtimes.has(dead!.id)).toBe(false);
+    expect(colab.creations).toHaveLength(2);
+  });
+
+  test("a break long ago does not delay the end of code that ignores its interruption", async () => {
+    colab.python = async (_code, _variables, { print }) => {
+      for (;;) {
+        print("step\n");
+        await colab.clock.sleep(SECOND);
+      }
+    };
+    const job = await ocx.job("run", { jobMinutes: 10 });
+    await colab.clock.advance(MINUTE);
+    colab.kernel.drop();
+    colab.kernel.stubborn = true;
+    await colab.clock.advance(9 * MINUTE + 20 * SECOND);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "failed", failure: { code: "limit_reached", message: expect.stringContaining("Python process was ended") } });
   });
 
   test("code that ended in time is done with all its output, however long that takes to arrive after the break", async () => {

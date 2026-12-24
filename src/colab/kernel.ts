@@ -207,6 +207,8 @@ export class ColabKernels {
     let idle = false;
     let heardAt = this.clock.now();
     let interruption: Promise<void> | undefined;
+    /** The code had to stop before this connection was there, so its end may be among what the server held back. */
+    let overdue = false;
 
     const ask = (): void => {
       question = randomUUID();
@@ -249,7 +251,7 @@ export class ColabKernels {
         run.interruptions -= 1;
         ending.resolve("broken");
       });
-      if (seenFromOutside !== undefined && run.interruptions === 1) await delivered();
+      if (overdue && run.interruptions === 1) await delivered();
       else await this.clock.sleep(INTERRUPT_MS, over.signal);
       ending.resolve("mute");
     };
@@ -297,7 +299,8 @@ export class ColabKernels {
       onOpen();
       ask();
       void this.#look(runtime, run.kernel, () => heardAt, ask, over.signal).then(gone => { if (gone) ending.resolve(run.sent ? "process" : "broken"); });
-      if (!stop.aborted) stop.addEventListener("abort", () => void stopCode(), { signal: over.signal });
+      overdue = stop.aborted;
+      if (!overdue) stop.addEventListener("abort", () => void stopCode(), { signal: over.signal });
       else if (seenFromOutside === "busy") void stopCode();
       // The code seems to have ended before it was told to. Then the kernel says so now.
       else void delivered().then(stopCode);

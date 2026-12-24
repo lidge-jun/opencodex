@@ -304,7 +304,8 @@ export class ColabRuntimes {
   }
 
   /**
-   * A runtime with this hardware and no code to run, also one that is still starting. The first of:
+   * A runtime with this hardware and no code to run, also one that is still starting, but none that
+   * does not answer. The first of:
    * one the client started or uploaded to after its last run, one with the session, the one of its
    * last run, a ready one, the last used.
    */
@@ -318,6 +319,7 @@ export class ColabRuntimes {
     };
     return own
       .filter(runtime => runtime.state !== "stopping" && runtime.account === account && codeJobs(runtime) === 0 && !runtime.releaseWish && fits(runtime.hardware, wish)
+        && ![...runtime.sessions.values()].some(({ stuck }) => stuck)
         && (!alone || this.usedOnlyBy(runtime, client)))
       .map(runtime => ({ runtime, rank: rank(runtime) }))
       .sort((a, b) => b.rank.map((value, index) => value - a.rank[index]!).find(difference => difference !== 0) ?? 0)[0]?.runtime;
