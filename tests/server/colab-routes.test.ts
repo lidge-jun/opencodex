@@ -60,7 +60,7 @@ describe("GET /api/colab", () => {
   test("asks nothing of Google while signed out", async () => {
     expect(await status()).toEqual({
       client: { source: "none", projectNumber: null }, signIn: { state: "signed_out", email: null },
-      agentAccess: true, limits: {}, plan: null, runtimeSpecs: null, runtimes: [], jobs: [], otherRuntimes: null, problem: null,
+      agentAccess: true, limits: {}, plan: null, runtimeSpecs: null, runtimes: [], savedAccountRuntimes: [], jobs: [], otherRuntimes: null, problem: null,
     });
     google.shipClient();
     expect((await status()).client).toEqual({ source: "built_in", projectNumber: "987654321098" });
