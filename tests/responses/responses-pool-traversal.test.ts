@@ -26,7 +26,12 @@ import { daybreakAlias, daybreakEntitlements } from "../helpers/codex-daybreak-r
 import { installHarness, restorePool401Fetch } from "../helpers/pool-401-fetch";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/main-account";
-import { noteCodexFailureWindowSample, forgetCodexFailureWindows } from "../../src/codex/routing/failure-window";
+import {
+  getMainAccountExternalUsageWarning, observeMainAccountUsage, resetMainAccountExternalUsageForTests,
+} from "../../src/codex/main-account-external-usage";
+import {
+  forgetCodexFailureWindows, isCodexFailureWindowDegraded, noteCodexFailureWindowSample,
+} from "../../src/codex/routing/failure-window";
 import { requestPolicyView, resolveResponsesApiAuth } from "../../src/server/auth-cors";
 import { LINK_INGRESS_HOSTNAME } from "../../src/server/index/link-listener";
 import { tryAdmitTurn } from "../../src/server/lifecycle";
@@ -429,6 +434,42 @@ test.each([true, false])("a live failure window respects model grant=%s", async 
   }
   expect(harness.sends).toEqual([]);
 });
+
+test.each(["refused", "admitted"] as const)(
+  "Link records Main activity only on admission (request %s)", async outcome => {
+    const fixture = linkPoolFixture("b");
+    setAccountHealth("b", { consecutiveFailures: 1, softAvoidUntil: fixture.now + 60_000 });
+    const refused = outcome === "refused";
+    if (refused) recordCodexModelDenialEvidence(MAIN_CODEX_ACCOUNT_ID, model, undefined);
+    resetMainAccountExternalUsageForTests();
+    try {
+      const harness = installHarness();
+      expect((await callLink(fixture)).status).toBe(refused ? 503 : 200);
+      expect(harness.sends).toEqual(refused ? [] : [fixture.mainBearer]);
+      const now = Date.now();
+      const resetAtMs = now + 3_600_000;
+      observeMainAccountUsage("fixture", [{ kind: "short", percent: 10, resetAtMs }], now);
+      observeMainAccountUsage("fixture", [{ kind: "short", percent: 12, resetAtMs }], now + 1_000);
+      expect(Boolean(getMainAccountExternalUsageWarning("fixture", now + 1_000))).toBe(refused);
+    } finally { resetMainAccountExternalUsageForTests(); }
+  },
+);
+
+test.each([MAIN_CODEX_ACCOUNT_ID, "b"])(
+  "bare Link recovers %s when only successful samples remain", async id => {
+    const fixture = id === "b" ? linkPoolFixture("b") : linkPoolFixture();
+    if (id === "b") fixture.cfg.pausedCodexAccountIds = [MAIN_CODEX_ACCOUNT_ID];
+    // All 20 samples coexist at insertion. At placement only the 15 successes remain.
+    for (let i = 0; i < 20; i++) {
+      noteCodexFailureWindowSample(fixture.cfg, id, i < 5, fixture.now - (i < 5 ? 65_000 : 10_000) + i);
+    }
+    expect(isCodexFailureWindowDegraded(id, fixture.now - 9_000)).toBe(true);
+    const harness = installHarness();
+    expect((await callLink(fixture)).status).toBe(200);
+    expect(harness.sends).toEqual([id === "b" ? "Bearer access-b" : fixture.mainBearer]);
+    expect(harness.refreshes).toEqual([]);
+  },
+);
 
 test("bare Link reaches healthy native Main after all sliding failure samples expire", async () => {
   const fixture = linkPoolFixture();

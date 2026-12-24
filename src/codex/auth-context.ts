@@ -484,11 +484,11 @@ export function createCodexAuthDispatchGuard(
 
 function assertMainAccountPolicy(
   config: Pick<OcxConfig, "codexMainAccountHardLock" | "codexMainAccountHardLockThresholds" | "creditCodexAccountIds" | "codexUseRemainingQuotaAccountIds"> | undefined,
-  mode: "dispatch" | "preview" = "dispatch",
+  mode: "dispatch" | "preview" | "refusal" = "dispatch",
 ): void {
   if (config) {
     const status = getMainAccountHardLockStatus(config);
-    if (mode === "dispatch") signalMainHardLockRecheck(status);
+    if (mode !== "preview") signalMainHardLockRecheck(status);
     if (status.state === "blocked") throw new CodexMainAccountHardLockError(status.resetAt, status.thresholds, {
       windows: status.windows.filter(window => window.state === "blocked"),
       mode: providerCodexAccountMode("openai", (config as Partial<OcxConfig>).providers?.openai) === "pool" ? "pool" : "direct", recheck: "not-needed",
@@ -1201,7 +1201,8 @@ async function resolveCodexAuthContextUnannotated(
       if (!nativeMainReadsForbidden && !poolOnlyApplies && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
         && !policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID)
         && (!modelEligibleAccountIds || modelEligibleAccountIds.has(MAIN_CODEX_ACCOUNT_ID))) {
-        assertMainAccountPolicy(policy);
+        // Still enforce policy and signal passed resets. No account was admitted.
+        assertMainAccountPolicy(policy, "refusal");
       }
       if (healthHold) throw new CodexPoolAuthenticationError(undefined, { placement: "health" });
       if (modelEligibleAccountIds !== undefined) {
