@@ -1979,6 +1979,10 @@ your shell startup files nor the vendor executable. `ocx claude-shim status`
 reports whether the current process's PATH resolves to the shim. With the shim
 inactive, `ocx claude` and Remote Workspace continue to look up Claude on PATH.
 
+After preparing the launch, the shim hands its process ID and terminal
+straight to Claude. If you installed an earlier shim, uninstall it and
+reinstall it to use the new handoff.
+
 When active, `claude -p` uses the same routing and authentication as `ocx claude`.
 Leading help and version flags and maintenance commands use native Claude
 directly. The shim also recognises help after `--print` or `--model` options.

@@ -1571,6 +1571,11 @@ const { launchProof, launchContext, inheritedEnv } = createNodeLaunchContext();
 delete inheritedEnv.OCX_SYNC_MUTEX_HELD_BY;
 // The parsed child capability was removed from process.env; only the Bun CLI handoff of this same child receives it.
 if (childArgs?.ok) inheritedEnv.OCX_UPDATE_RESULT_CAPABILITY = childArgs.resultCapability;
+// The shim's preparation subprocess writes a private exec plan on fd 3 and
+// its runtime command on fd 5. Keep the caller's terminal streams in place.
+const claudeShimStdio = process.argv[2] === "internal" && process.argv[3] === "claude-shim-prepare"
+  ? [0, 1, 2, 3, "ignore", 5]
+  : "inherit";
 const desktopPlan = planDesktopCliHandoff({ selfPaths: [fileURLToPath(import.meta.url), process.execPath] });
 if (desktopPlan.kind === "error") {
   if (desktopPlan.issue.startsWith("record-")) {
@@ -1596,7 +1601,7 @@ if (process.argv[2] === "sync") {
 }
 if (desktopPlan.kind === "handoff") {
   const result = await runDesktopCliHandoff(desktopPlan, {
-    argv: process.argv.slice(2), env: inheritedEnv, proof: launchProof, context: launchContext, onSpawn: addSyncDelegate,
+    argv: process.argv.slice(2), env: inheritedEnv, proof: launchProof, context: launchContext, onSpawn: addSyncDelegate, stdio: claudeShimStdio,
   });
   if (result.kind === "error") {
     console.error(`opencodex: Desktop CLI handoff failed (${result.issue}). Repair the terminal command in OpenCodex Desktop, or run with OCX_NO_DESKTOP_HANDOFF=1.`);
@@ -1801,7 +1806,7 @@ function createNodeLaunchContext() {
 // Forwarders precede the spawn so no signal can kill this launcher by default action while the child runs.
 const forwarding = forwardLauncherSignals();
 const child = probeSpawn(bun, [cliPath, `${NODE_LAUNCH_PROOF_PREFIX}${launchProof}`, ...process.argv.slice(2).filter(arg => !arg.startsWith(NODE_LAUNCH_PROOF_PREFIX))], {
-  stdio: "inherit",
+  stdio: claudeShimStdio,
   // A headless Windows parent (Task Scheduler, dashboard restart, shortcut) has no
   // console to inherit. Without this flag Windows allocates a visible console for
   // the long-running Bun child, and closing that window kills the proxy (#1236).

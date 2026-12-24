@@ -119,7 +119,31 @@ export function manageClaudeShim(args: readonly string[]): number {
           const data = `#!/bin/sh\n${CLAUDE_SHIM_MARKER}\n`
             + `if [ ! -f ${quote(launcher)} ] || [ ! -x ${quote(launcher)} ]; then\n`
             + `  printf '%s\\n' ${quote(launcherUnavailable)} >&2\n  exit 127\nfi\n`
-            + `OPENCODEX_HOME=${quote(home)} exec ${quote(launcher)} internal claude-shim-launch -- "$@"\n`;
+            // Open both channels, then unlink them before writing the credential-bearing plan.
+            + `handoff=$(/usr/bin/mktemp -d "\${TMPDIR:-/tmp}/ocx-claude-exec.XXXXXXXX") || exit 1
+{
+  /bin/rm -f -- "$handoff/plan" "$handoff/command" && /bin/rmdir -- "$handoff" || exit 1
+  cancel() {
+    if [ -n "$!" ]; then
+      kill -TERM "$!" 2>/dev/null
+      wait "$!" 2>/dev/null
+    fi
+    trap - "$1"
+    kill -s "$1" "$$"
+    exit "$2"
+  }
+  trap 'cancel INT 130' INT
+  trap 'cancel HUP 129' HUP
+  trap 'cancel TERM 143' TERM
+  OPENCODEX_HOME=${quote(home)} ${quote(launcher)} internal claude-shim-prepare -- "$@" <&7 4<&- 6<&- 7<&- &
+  wait "$!" || exit "$?"
+  trap - INT HUP TERM
+  command=$(/bin/cat <&6) || exit 1
+  [ -n "$command" ] || exit 1
+  exec 3>&- 5>&- 6<&- 7<&-
+  eval "$command"
+} 3>"$handoff/plan" 4<"$handoff/plan" 5>"$handoff/command" 6<"$handoff/command" 7<&0
+`;
           const env = `# Activate the OpenCodex Claude command shim\ncase "$PATH" in\n  ${quote(root)}|${quote(root)}:*) ;;\n  *) export PATH=${quote(root)}\${PATH:+:$PATH} ;;\nesac\n`;
           const stage = mkdtempSync(`${root}.stage-`);
           try {

@@ -139,10 +139,14 @@ test.skipIf(!supportsClaudeShim())("bare Claude uses the connected route without
       }
       if (args[0] === 'doctor') {
         if (args[1] === 'partial-tty' && (process.stdin.isTTY || process.stdout.isTTY || !process.stderr.isTTY)) process.exit(92);
-        for (const signal of ['SIGINT', 'SIGHUP']) process.on(signal, () => { console.log(signal); process.exit(23); });
-        console.log('ready');
-        await Bun.sleep(8_000);
-        process.exit(91);
+        const signals = [];
+        for (const signal of ['SIGINT', 'SIGHUP']) process.on(signal, () => signals.push(signal));
+        console.error('ready:' + process.pid);
+        for (let i = 0; i < 400 && signals.length === 0; i++) await Bun.sleep(20);
+        if (!signals.length) process.exit(91);
+        await Bun.sleep(150);
+        console.log(signals.join(String.fromCharCode(10)));
+        process.exit(23);
       }
       if (args[0] === '-p') {
         const response = await fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', {
@@ -209,15 +213,14 @@ test.skipIf(!supportsClaudeShim())("bare Claude uses the connected route without
       const child = Bun.spawn(["claude", "doctor"], {
         cwd, env: { ...env, PATH: active }, stdin: "ignore", stdout: "pipe", stderr: "pipe",
       });
-      const reader = child.stdout.getReader();
-      const stderr = new Response(child.stderr).text();
+      const reader = child.stderr.getReader();
+      const stdout = new Response(child.stdout).text();
       try {
         const ready = await reader.read();
-        expect(new TextDecoder().decode(ready.value).trim()).toBe("ready");
+        expect(new TextDecoder().decode(ready.value).trim()).toBe(`ready:${child.pid}`);
         child.kill(signal);
-        const result = await reader.read();
-        expect(new TextDecoder().decode(result.value).trim()).toBe(signal);
-        expect(await child.exited, await stderr).toBe(23);
+        expect((await stdout).trim()).toBe(signal);
+        expect(await child.exited).toBe(23);
       } finally {
         if (child.exitCode === null) child.kill();
         reader.releaseLock();
@@ -225,27 +228,63 @@ test.skipIf(!supportsClaudeShim())("bare Claude uses the connected route without
     }));
     const python = Bun.which("python3");
     if (python) {
-      const partialTty = await run([python, "-c", `
-import os, pty, select, signal, subprocess, sys
-master, terminal = pty.openpty()
-with subprocess.Popen([sys.argv[1], "doctor", "partial-tty"], stdin=subprocess.PIPE,
-                      stdout=subprocess.PIPE, stderr=terminal) as child:
+      const terminalSignals = await run([python, "-c", `
+import fcntl, os, pty, select, signal, subprocess, sys, termios
+
+for terminal_in, terminal_out, group_signal, sig in [
+    (True, False, False, signal.SIGINT),
+    (False, True, False, signal.SIGHUP),
+    (True, True, True, signal.SIGINT),
+    (True, True, True, signal.SIGHUP),
+]:
+    master, terminal = pty.openpty()
+    leader = os.fork()
+    if leader == 0:
+        os.setsid()
+        fcntl.ioctl(terminal, termios.TIOCSCTTY, 0)
+        signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+        settings = termios.tcgetattr(terminal)
+        settings[3] &= ~termios.ECHO
+        termios.tcsetattr(terminal, termios.TCSANOW, settings)
+        with subprocess.Popen([sys.argv[1], "doctor"], preexec_fn=lambda: os.setpgid(0, 0),
+                              stdin=terminal if terminal_in else subprocess.DEVNULL,
+                              stdout=terminal if terminal_out else subprocess.PIPE,
+                              stderr=subprocess.PIPE) as child:
+            os.tcsetpgrp(terminal, child.pid)
+            try:
+                assert select.select([child.stderr], [], [], 25)[0], "Timed out waiting for Claude"
+                assert child.stderr.readline().strip() == f"ready:{child.pid}".encode()
+                assert os.getpgid(child.pid) == os.tcgetpgrp(terminal)
+                if group_signal and sig == signal.SIGINT:
+                    os.write(master, bytes([3]))
+                elif group_signal:
+                    os.killpg(child.pid, sig)
+                else:
+                    child.send_signal(sig)
+                if terminal_out:
+                    assert select.select([master], [], [], 10)[0], "No terminal signal report"
+                    received = b""
+                    while sig.name.encode() not in received or not received.endswith(bytes([10])):
+                        received += os.read(master, 4096)
+                    assert child.wait(timeout=10) == 23
+                    while select.select([master], [], [], 0)[0]:
+                        received += os.read(master, 4096)
+                    assert received.strip().splitlines() == [sig.name.encode()], received
+                else:
+                    stdout, _ = child.communicate(timeout=10)
+                    assert stdout.strip() == sig.name.encode(), stdout
+                    assert child.returncode == 23, child.returncode
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+        os._exit(0)
+    os.close(master)
     os.close(terminal)
-    try:
-        assert select.select([child.stdout], [], [], 20)[0], "Timed out waiting for Claude"
-        assert child.stdout.readline().strip() == b"ready"
-        child.send_signal(signal.SIGINT)
-        stdout, _ = child.communicate(timeout=10)
-        assert stdout.strip() == b"SIGINT", stdout
-        assert child.returncode == 23, child.returncode
-    finally:
-        if child.poll() is None:
-            child.terminate()
-        os.close(master)
+    assert os.waitpid(leader, 0)[1] == 0
 `, join(shim, "claude")], active);
-      expect(partialTty.status, partialTty.stderr).toBe(0);
+      expect(terminalSignals.status, terminalSignals.stderr).toBe(0);
     } else {
-      console.warn("Skipping the Claude shim check with terminal stderr because python3 is unavailable.");
+      console.warn("Skipping the Claude shim PTY checks because python3 is unavailable.");
     }
     const routed = await run(["claude", "-p", "--", "--help", "", "two words", "å\nnext"], active, "from stdin");
     expect(routed.status, routed.stderr).toBe(23);

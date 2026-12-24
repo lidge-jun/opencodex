@@ -884,7 +884,7 @@ function isClaudeShimMaintenance(args: readonly string[]): boolean {
   return false;
 }
 
-export async function cmdClaude(args: string[], fromShim = false): Promise<number> {
+export async function cmdClaude(args: string[], fromShim: boolean | "prepare" = false): Promise<number> {
   const { claudeShimOnPath, findNativePosixClaude } = await import("../claude/native-executable");
   const executable = fromShim || claudeShimOnPath() ? findNativePosixClaude() : "claude";
   if (!executable) { console.error(CLAUDE_INSTALL_HINT); return 1; }
@@ -976,7 +976,7 @@ export async function cmdClaude(args: string[], fromShim = false): Promise<numbe
   return spawnClaude(executable, launch.args, launch.env, fromShim);
 }
 
-async function launchNativeClaude(executable: string, config: OcxConfig, args: string[], notice: string, fromShim: boolean): Promise<number> {
+async function launchNativeClaude(executable: string, config: OcxConfig, args: string[], notice: string, fromShim: boolean | "prepare"): Promise<number> {
   console.error(notice);
   const providerNames = Object.keys(config.providers);
   const override = nativeModelOverride(
@@ -996,7 +996,10 @@ async function launchNativeClaude(executable: string, config: OcxConfig, args: s
   return spawnClaude(executable, [...(override.flag ?? []), ...args], env, fromShim);
 }
 
-function spawnClaude(executable: string, args: string[], env: ClaudeLaunchEnv, fromShim: boolean): Promise<number> {
+function spawnClaude(executable: string, args: string[], env: ClaudeLaunchEnv, fromShim: boolean | "prepare"): Promise<number> {
+  if (fromShim === "prepare") {
+    return import("./claude-shim-exec").then(({ prepareClaudeShimExec }) => prepareClaudeShimExec(executable, args, env));
+  }
   return new Promise<number>(resolve => {
     const inv = commandInvocation(executable, args);
     // A terminal already delivers interrupts to the foreground group. Background
