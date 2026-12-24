@@ -568,7 +568,7 @@ The dashboard keeps a failed MCP reconciliation retry available across edits and
 Choosing automatic client sync enables auto-mount and clears manual selection together; client checkboxes use their client names as accessible labels.
 Integration pages show completed-installation guidance only for a mounted Advisor client.
 `contextMode: "full"` expands bounded per-message/transcript caps (128k/512k chars) and strips
-`<system-reminder>` wrappers before clipping.
+`<system-reminder>` wrappers before clipping. `src/advisor/text-cut.ts` cuts transcript text and advice without splitting a surrogate pair.
 
 `src/advisor/client-mcp.ts` manages per-client `opencodex-advisor` MCP registration (`selfLaunchArgv`
 for both source-entrypoint and standalone executable installs plus explicit `OPENCODEX_HOME` and `BUN_BE_BUN=1`
