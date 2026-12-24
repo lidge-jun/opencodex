@@ -2724,7 +2724,7 @@ export const pt: Record<TKey, string> = {
   "integrations.hermes.profileTitle": "Perfil do Hermes: {name}",
   "integrations.codex.title": "Codex CLI",
   "integrations.orca.shared": "Em comum com Codex",
-  "integrations.orca.detail": "As solicitações do Codex feitas pelo Orca aparecem separadamente em Uso e Logs.",
+  "integrations.orca.detail": "Uso e Logs mostram separadamente as solicitações do Codex identificadas como vindas do Orca.",
   "integrations.orca.body": "O Orca usa as configurações de roteamento do Codex que inicia. Envie uma mensagem em um chat do Codex no Orca e selecione Orca em Uso ou procure o ícone do Orca nos registros.",
   "integrations.codex.body": "A integração do Codex pertence ao serviço do proxy. Iniciar o opencodex a aplica; parar o serviço restaura o roteamento nativo.",
   "integrations.codex.openService": "Abrir controles do serviço",

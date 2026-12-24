@@ -2729,7 +2729,7 @@ export const fr: Record<TKey, string> = {
   "integrations.hermes.profileTitle": "Profil Hermes : {name}",
   "integrations.codex.title": "Codex CLI",
   "integrations.orca.shared": "Partagé avec Codex",
-  "integrations.orca.detail": "Les requêtes Codex d’Orca apparaissent séparément dans Utilisation et Journaux.",
+  "integrations.orca.detail": "Les requêtes Codex identifiées comme provenant d’Orca sont affichées séparément dans Utilisation et Journaux.",
   "integrations.orca.body": "Orca utilise les paramètres de routage du Codex qu’il lance. Envoyez un message dans une discussion Codex depuis Orca, puis choisissez Orca dans Utilisation ou repérez son icône dans les journaux.",
   "integrations.codex.body": "Le câblage de Codex est géré par le service proxy. Le démarrage d’opencodex l’applique ; l’arrêt du service rétablit le routage natif.",
   "integrations.codex.openService": "Ouvrir les commandes du service",

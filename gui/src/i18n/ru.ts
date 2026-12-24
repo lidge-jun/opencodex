@@ -2713,7 +2713,7 @@ export const ru: Record<TKey, string> = {
   "integrations.hermes.profileTitle": "Профиль Hermes: {name}",
   "integrations.codex.title": "Codex CLI",
   "integrations.orca.shared": "Общие с Codex",
-  "integrations.orca.detail": "Запросы Codex из Orca отображаются отдельно в статистике использования и журналах.",
+  "integrations.orca.detail": "Если источником запроса Codex признана Orca, он отображается отдельно в статистике использования и журналах.",
   "integrations.orca.body": "Orca использует настройки маршрутизации запущенного ею экземпляра Codex. Отправьте сообщение в чате Codex в Orca, затем выберите Orca в разделе использования или найдите значок Orca в журналах.",
   "integrations.codex.body": "Подключением Codex управляет прокси-сервис. При запуске opencodex оно применяется, а при остановке сервиса восстанавливается нативная маршрутизация.",
   "integrations.codex.openService": "Открыть управление сервисом",

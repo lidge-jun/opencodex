@@ -2688,7 +2688,7 @@ export const vi: Record<TKey, string> = {
   "integrations.hermes.profileTitle": "Profile Hermes: {name}",
   "integrations.codex.title": "Codex CLI",
   "integrations.orca.shared": "Dùng chung với Codex",
-  "integrations.orca.detail": "Yêu cầu Codex từ Orca được hiển thị riêng trong Mức sử dụng và Nhật ký.",
+  "integrations.orca.detail": "Các yêu cầu Codex được xác định là đến từ Orca sẽ hiển thị riêng trong Mức sử dụng và Nhật ký.",
   "integrations.orca.body": "Orca dùng cài đặt định tuyến của phiên Codex mà ứng dụng khởi chạy. Hãy gửi một tin nhắn trong cuộc trò chuyện Codex trên Orca, sau đó chọn Orca trong mục Mức sử dụng hoặc tìm biểu tượng Orca trong nhật ký.",
   "integrations.codex.body": "Việc kết nối Codex do proxy service quản lý. Khởi động opencodex sẽ áp dụng nó; dừng service sẽ khôi phục lại định tuyến nguyên bản.",
   "integrations.codex.openService": "Mở cài đặt service",
