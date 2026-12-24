@@ -3,6 +3,7 @@ import { dashboardTrustedProxySchema } from "../dashboard-trusted-proxy";
 import { MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "../../codex/quota-types";
 import { validRemainingQuotaAccountIds } from "../../codex/account-use-remaining";
 import * as z from "zod/v4";
+import { isValidCodexAccountId } from "../../codex/account-id";
 import { autoSpeedSchema } from "./auto-speed";
 import { isToolLoadingModelSelectors } from "../../claude/inbound-tool-loading";
 import { accountPauseStateSchema } from "./account-auto-pause";
@@ -109,6 +110,7 @@ import { DEFAULT_APP_OWNED_MEMORY_BUDGET_BYTES, MAX_APP_OWNED_MEMORY_BUDGET_MB, 
 /** Strict write contract; file-load recovery is applied only by the enclosing schema. */
 export const protocolConfigSchema = z.object({
   unrepresentable: z.enum(["legacy", "reject"]).optional(),
+  forcedToolChoice: z.enum(["refuse", "auto"]).optional(),
   rollout: z.object({
     nativeChatCombos: z.boolean().optional(),
     managedMessagesNative: z.boolean().optional(),
@@ -127,6 +129,23 @@ export function salvageUltraFastAccountIds(value: unknown): string[] | undefined
   const values = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
   return [...new Set(values.filter((item): item is string => typeof item === "string")
     .map(item => item.trim()).filter(Boolean))];
+}
+
+/** Recover each replay guard independently, including the other window on the same account. */
+function salvageQuotaActivationHolds(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const result: Record<string, { fiveHour?: number; weekly?: number }> = {};
+  for (const [id, raw] of Object.entries(value)) {
+    if (!isValidCodexAccountId(id) || !raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const row: (typeof result)[string] = {};
+    for (const key of ["fiveHour", "weekly"] as const) {
+      if (!Object.hasOwn(raw, key)) continue;
+      const until = (raw as Record<string, unknown>)[key];
+      if (typeof until === "number" && Number.isSafeInteger(until) && until > 0) row[key] = until;
+    }
+    if (row.weekly || row.fiveHour) result[id] = row;
+  }
+  return Object.keys(result).length ? result : undefined;
 }
 
 export const configSchema = z.object({
@@ -180,6 +199,8 @@ export const configSchema = z.object({
     const fields = rollout && typeof rollout === "object" && !Array.isArray(rollout) ? rollout as Record<string, unknown> : {};
     return {
       unrepresentable: protocols.unrepresentable === "reject" ? "reject" as const : "legacy" as const,
+      ...(protocols.forcedToolChoice === "refuse" || protocols.forcedToolChoice === "auto"
+        ? { forcedToolChoice: protocols.forcedToolChoice } : {}),
       rollout: {
         nativeChatCombos: fields.nativeChatCombos === true,
         managedMessagesNative: false,
@@ -205,6 +226,7 @@ export const configSchema = z.object({
     .max(Number.MAX_SAFE_INTEGER)
     .optional()
     .catch(undefined),
+  usageLedgerCompression: z.boolean().optional().catch(undefined),
   // Invalid hand edits disable only this opt-in circuit. Live writes remain strict.
   upstreamHostCircuitThreshold: z.number().int()
     .min(0)
@@ -430,6 +452,8 @@ export const configSchema = z.object({
   // Silently ignoring it would be its own trap, so the write path rejects it and loadConfig warns.
   codexPool: codexPoolSchema.optional().catch(undefined),
   codexQuotaAutoRefresh: codexQuotaAutoRefreshSchema.optional().catch(undefined),
+  // Keep operational state separate from the strict map of user choices, including across rollback.
+  codexQuotaActivationHolds: z.unknown().optional().transform(salvageQuotaActivationHolds),
   codexAccountNamespaces: codexAccountNamespacesSchema.optional(),
   // Selection order is a preference, not a safety control like pause: a malformed
   // map degrades to "no ordering" rather than failing the parse, so a hand-edited

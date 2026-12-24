@@ -266,6 +266,12 @@ export interface ProviderRegistryEntry {
    * upstream rejects the whole request otherwise (Venice: "images must be at least 64x64").
    */
   minImageEdge?: number;
+  /**
+   * Registry-only: advertised max_output_tokens includes reasoning and shares the model's
+   * context window. For reasoning models whose output cap is at most half the window, subtract
+   * it from the effective input context so Codex compacts with the full reasoning cap free.
+   */
+  reserveReasoningOutputHeadroom?: boolean;
   /** Registry default for native Responses custom-tool support. */
   supportsResponsesCustomTools?: boolean;
   /** Registry default for exact model service-tier capability; explicit config keys win. */

@@ -8,7 +8,7 @@ import {
   canonicalizeReasoningEfforts,
   isDeclaredReasoningEffort,
 } from "../reasoning-effort";
-import { knownModelIdsForProvider } from "../router";
+import { coldRosterIds, knownModelIdsForProvider } from "../router";
 import { policyModelId, policyPublicModelId } from "../routing/profile";
 import type { OcxConfig } from "../types";
 import { routedSlug } from "../providers/slug-codec";
@@ -52,7 +52,7 @@ export function knownEffortRowIds(config: OcxConfig): Set<string> {
     ids.add(id.toLowerCase());
   };
   for (const [providerName, provider] of Object.entries(config.providers)) {
-    const known = knownModelIdsForProvider(providerName, provider, config);
+    const known = [...knownModelIdsForProvider(providerName, provider, config), ...coldRosterIds(providerName, provider)];
     const namespaces = [providerName, provider.alias].filter((value): value is string => (
       typeof value === "string" && value.length > 0
     ));

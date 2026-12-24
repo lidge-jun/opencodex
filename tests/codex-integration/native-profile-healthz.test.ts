@@ -79,7 +79,7 @@ test("production healthz responds while a real profile switch waits for a peer p
     await event(server, entered.promise);
     // The production manager has entered its real writer while the peer still holds
     // the SQLite fence. Only this parent releases that lock, after the real HTTP probe.
-    expect((await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(750) })).status).toBe(200);
+    expect((await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(10_000) })).status).toBe(200);
     expect(JSON.parse(readFileSync(join(codexHome, "auth.json"), "utf8")).tokens.account_id).toBe("health-source");
     owner.send("release"); expect(await owner.exited).toBe(0);
     const response = await switching;

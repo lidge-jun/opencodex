@@ -158,6 +158,10 @@ Los patrocinadores permiten mantener opencodex al día con los cambios de protoc
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>Gracias a <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> por patrocinar este proyecto. RunAPI es una pasarela unificada de API de IA: una sola clave API abre un catálogo de más de 200 modelos de OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot y más. Admite los formatos OpenAI Chat Completions y Responses, Anthropic Messages y la API nativa de Gemini, según el modelo. El enrutamiento inteligente garantiza un acceso rápido y estable con conmutación automática ante fallos. El pago es por uso, con precios desde solo el 10 % de las tarifas oficiales de la API. Selecciona <code>RunAPI</code> en Añadir proveedor o ejecuta <code>ocx provider add runapi</code>.</td>
 </tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>Gracias a <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> por patrocinar este proyecto. CometAPI es una pasarela de API multimodelo compatible con OpenAI que da a los desarrolladores acceso a más de 480 modelos de IA, entre ellos GPT, Grok, Gemini y DeepSeek, mediante un único endpoint y una sola clave API. Cambia de modelo en tus flujos de trabajo de programación sin tener que gestionar claves ni facturaciones separadas por proveedor, con precios transparentes de pago por uso. Selecciona <code>CometAPI</code> en Añadir proveedor o ejecuta <code>ocx provider add cometapi</code>.</td>
+</tr>
 </tbody>
 </table>
 

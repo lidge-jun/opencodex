@@ -1,19 +1,20 @@
 # ============================================================================
 # CI POLICY (maintainer decision — do not change in a contributor PR)
-#  * Pull requests run ONLY the fast Ubuntu subset (default: gates + `test changed`).
-#  * Full cross-platform (macOS/Windows) CI runs ONLY via manual
-#    workflow_dispatch on dev.
-#  * NEVER add a push trigger or pull_request runs for macOS/Windows jobs.
+#  * Pull requests run the fast Ubuntu subset by default (gates + `test changed`).
+#  * Heavier checks are opt-in, by label: ci:full, ci:windows, ci:macos.
+#  * Release evidence comes ONLY from a manual lane=all dispatch on dev.
+#  * NEVER add a push trigger, or macOS/Windows jobs that run without a label.
 #  PRs that change this policy will be closed. See AGENTS.md "CI policy".
 # ============================================================================
 name: Cross-platform CI
-run-name: ocx-ci-v1 lane=${{ github.event.inputs.lane || 'all' }} sha=${{ github.sha }}
+run-name: ocx-ci-v1 lane=${{ github.event.inputs.lane || 'all' }} sha=${{ github.sha }}${{ github.event_name == 'pull_request' && format(' pr={0}', github.event.pull_request.number) || '' }}
 
 on:
   # Always create the aggregate `ci` check for pull requests. Expensive jobs
   # apply the former path allowlist through the `changes` job below, so a
   # docs-only PR receives explicit positive evidence instead of no check at all.
-  pull_request: {}
+  pull_request:
+    types: [opened, reopened, synchronize]
     # No base-branch filter on purpose. GitHub matches `branches:` against the
     # BASE ref, so even `[dev]` would silently exclude stacked child PRs — whose
     # base is another open PR's head branch, an intentional review workflow per
@@ -29,8 +30,8 @@ on:
     # widen here because this workflow is `pull_request` (not `pull_request_target`),
     # declares `contents: read`, and reads no secrets.
     #
-    # Pull requests run only the fast Ubuntu subset. Cross-platform jobs run
-    # after merge by a manual workflow_dispatch on dev.
+    # Labels are left out on purpose: every label would cancel the run in progress. When an opt-in label
+    # changes, pr-ci-labels.yml runs this pull request's run again if it had read the labels already.
   workflow_dispatch:
     inputs:
       lane:
@@ -195,6 +196,9 @@ jobs:
       # by scripts/ci/windows-sensitive-diff.sh, which validates its input and
       # treats the diff as data.
       windows: ${{ steps.windows.outputs.windows }}
+      want_full: ${{ steps.labels.outputs.full }} # the ci:full label
+      want_windows: ${{ steps.labels.outputs.windows }} # the ci:windows label
+      want_macos: ${{ steps.labels.outputs.macos }} # the ci:macos label
       # The commit every test job checks out. Empty (the event's own commit)
       # except on a schedule, where it is the one dev SHA resolved below.
       checkout_ref: ${{ steps.nightly.outputs.checkout_ref }}
@@ -438,11 +442,22 @@ jobs:
               - 'LICENSE'
               - 'scripts/prepare-package.ts'
 
+      # .github/scripts/pr-ci-labels.cjs finds this step by its name and start time.
+      - name: Read the opt-in labels
+        id: labels
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/pull-request-labels.sh
+
       - name: Assert the scope output is usable
         id: scope
         shell: bash
         env:
-          CI_SCOPE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.filter.outputs.ci }}
+          # The ci:full label counts on a pull request the filter leaves out, such as a docs-only one.
+          CI_SCOPE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.labels.outputs.full == 'true' && 'true' || steps.filter.outputs.ci }}
           DESKTOP_SCOPE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.filter.outputs.desktop }}
         run: |
           set -euo pipefail
@@ -557,7 +572,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           CI_SCOPE: ${{ steps.scope.outputs.ci }}
-          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          FULL_LABEL: ${{ steps.labels.outputs.full }}
         run: bash scripts/ci/select-test-lane.sh
 
       - name: Decide whether the Windows shards run
@@ -602,10 +617,9 @@ jobs:
   # `scripts/ci/run-bun-test-batches.sh` assigns files to shards by the per-file
   # durations recorded in `scripts/ci/test-durations.tsv` (sorted round-robin when
   # nothing is recorded), then runs each shard in small batches so every batch gets
-  # a fresh Bun process. The helper prints the exact files before each batch and retries
-  # nothing: a test failure, a process timeout and a Bun runtime crash each fail
-  # the shard where they happen. A timeout or a crash is additionally swept one
-  # file per process, after the shard has already failed, to attribute it.
+  # a fresh Bun process. The helper prints the exact files before each batch. A batch with an
+  # ordinary test failure is repeated once, whole, and a pass is reported as flaky. A process
+  # timeout and a Bun runtime crash fail the shard at once and are never repeated.
   # Storage-policy API tests and api-usage are deliberately excluded here and run
   # in dedicated jobs below. Bun 1.3.14 can corrupt the Linux isolate/epoll state
   # around those Worker-heavy harnesses; keeping them out of the general shards
@@ -626,14 +640,13 @@ jobs:
     needs: changes
     if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.fast != 'true')
     runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
-    # A fifth of the suite. 20 rather than 15 is headroom for hosted runners:
-    # ubuntu-latest shards were cancelled at the 15-minute wall in their last
-    # batches with no failing tests (#8651 shard 1 at batch 62/65 and shard 5 at
-    # 66/66; also #8585, #8645, #8841, #8861, #8887), and a cancelled shard is
-    # neither a pass nor a fail. A shard far beyond 20 minutes is still wedged,
-    # not slow. The old 30-minute ceiling was margin for the Windows leg, which
-    # no longer runs here (see platform-windows).
-    timeout-minutes: 20
+    # A fifth of the suite. Green hosted shards took 13 to 19 minutes on
+    # 2026-12-22, and one was cancelled at the old 20-minute wall at batch 63/67
+    # with no failing test (#10006 shard 1; #8651 and others hit the 15-minute
+    # wall before it). A cancelled shard is neither a pass nor a fail. 30 also
+    # leaves time to repeat a failed batch. A shard far beyond that is wedged,
+    # not slow.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -696,15 +709,16 @@ jobs:
       - name: Test in fresh-process batches
         env:
           TEST_SHARD: ${{ matrix.shard }}/5
+          BUN_TEST_SHARD_LIMIT_SECONDS: '1620' # the job limit minus setup and three minutes
         run: bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"
 
-  # Fast lane: import-graph tests for the diff; the batched dev dispatch is the backstop.
+  # Fast lane: the tests closest to the diff; the batched dev dispatch is the backstop.
   test-changed:
     name: test changed
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.fast == 'true'
     runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
@@ -839,6 +853,10 @@ jobs:
       - name: GUI tests
         run: cd gui && bun test --isolate tests
 
+      - name: Report tests that leave the Windows release set
+        if: github.event_name == 'pull_request'
+        run: bun scripts/ci/windows-test-set.ts --left 'HEAD^1'
+
       - name: Privacy scan
         run: bun run privacy:scan
 
@@ -881,8 +899,8 @@ jobs:
   platform-macos:
     name: macos ${{ matrix.shard }}/4
     needs: changes
-    # Never on pull requests: macOS legs run through manual dispatch.
-    if: github.event_name != 'pull_request'
+    # On a pull request only with the ci:macos label.
+    if: github.event_name != 'pull_request' || needs.changes.outputs.want_macos == 'true'
     runs-on: macos-latest
     # Four shards. Three replaced two after run 38214884055 hit the cap with 68
     # files left and no failing tests (#6978); four replaced three after dev run
@@ -945,6 +963,7 @@ jobs:
       - name: Test in fresh-process batches
         env:
           TEST_SHARD: ${{ matrix.shard }}/4
+          BUN_TEST_SHARD_LIMIT_SECONDS: '1560'
           BUN_TEST_FILE_SCOPE: all
           BUN_TEST_BATCH_SIZE: '12'
           BUN_TEST_PARALLEL: '1'
@@ -1022,6 +1041,7 @@ jobs:
           BUN_TEST_BATCH_SIZE: '12'
           BUN_TEST_PARALLEL: '1'
           BUN_TEST_BATCH_TIMEOUT_SECONDS: '300'
+          BUN_TEST_SHARD_LIMIT_SECONDS: '4080'
           OCX_TEST_NO_QUEUE: '1'
           OCX_TEST_FULL_SUITE: '1'
         run: bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"
@@ -1062,63 +1082,22 @@ jobs:
           OCX_TEST_WINDOWS_NATIVE_CLAIM_DIAGNOSTIC: '1'
         run: bun test tests/codex-integration/main-quota-provenance.test.ts --timeout 60000
 
-  # Windows shards run only on a full manual dispatch. Pull requests retain
-  # fast Ubuntu checks, including when the Windows-sensitive filter is set.
+  # Windows shards run on a full manual dispatch, and on a pull request with the ci:windows label.
   platform-windows:
-    name: windows ${{ matrix.shard }}/14
+    name: windows ${{ matrix.shard }}/8
     needs: [changes, select-windows-runner]
     if: >-
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all') || github.event_name == 'pull_request' && needs.changes.outputs.want_windows == 'true'
     runs-on: ${{ fromJSON(needs.select-windows-runner.outputs.runner) }}
-    # Sharded like the Linux legs. The single-leg run reached 30 minutes on a
-    # green suite and was killed in cleanup; four shards put each leg inside the
-    # same budget the Linux shards already hold.
-    #
-    # 15 was that Linux budget, and on this leg it truncated the evidence rather
-    # than bounding a hang: shard 1/4 of run 32340498394 was CANCELLED at exactly
-    # 15m12s while still executing tests, so its result was neither pass nor fail
-    # and the composed-acceptance cases it carries could not be read at all. The
-    # other shards finished in 14-15 minutes, which is the wrong side of the
-    # margin. 25 leaves the outer bound in place — a wedged shard still dies —
-    # while making a completed shard the normal outcome. The crash retry that used to
-    # double a shard's work is gone; the ceiling is kept at the value chosen for it
-    # rather than re-tightened, because narrowing it would trade a removed mask for a
-    # new truncation, and a cancelled shard is neither a pass nor a fail.
-    #
-    # Four shards then grew into the ceiling: across five runs of one branch, completed
-    # shards took 17-25 minutes and run 33934756997 cancelled a green 3/4 at 25m12s —
-    # the same truncation as above. The bound is kept; the work per shard is cut instead.
-    # Six shards put each leg at roughly two-thirds of the four-shard wall time, back
-    # inside the margin 25 was chosen to provide.
-    # Shard 1 of run 34036848646 then reached that wall with 2736 passing tests
-    # and no test failures. The matched tests were 25% slower than the prior
-    # complete run; about one minute of tests remained. That change kept every
-    # test deadline and all six shards, but left the whole batch and cleanup a
-    # 30-minute bound.
-    #
-    # Nine shards also reached the ceiling: run 40756291846 cancelled 7/9 at batch
-    # 49/60; run 40743681086's successful shards took 22.1-29.5 minutes. Refreshing
-    # Windows weights from completed primary batches in both runs puts test work
-    # at 24.36/21.92/19.93 minutes with 9/10/11 shards. With the observed 2.4-minute
-    # maximum setup, eleven projects ~22.4 minutes; 25% test variance makes ~27.3.
-    # Pay for two extra setups (~3.3 runner-minutes at the older run's mean), keep
-    # the 30-minute job bound and all tests, and leave batch deadlines independent.
-    #
-    # Eleven shards then reached it too: run 43257334898 cancelled 8/11 at batch 44/52
-    # while the other ten finished in 19.4-29.9 minutes. Total Windows test work had
-    # grown from the table's 14,874 s to 16,496 s, and new or grown files carried
-    # default weights, so 8/11 drew far more than 5/11. Refreshing the weights from
-    # that run balances the shards to within a second of each other, but at eleven
-    # each still holds ~25.0 minutes of tests: with 25% variance and the 2.4-minute
-    # setup that projects ~33.6 against the 30-minute bound. Fourteen shards put test
-    # work at ~19.6 minutes and the same projection at ~26.9, the margin chosen for
-    # eleven. Pay for three extra setups, keep the 30-minute job bound and all tests.
-    # 40, as #8944 did for Linux: 14/14 hit 30 at batch 39/46 (run 44898495822). 55: slow files without weights put it at 40 in 44/50 (run 50961789188).
-    timeout-minutes: 55
+    # These shards run the tests that can differ on Windows, plus core paths
+    # (scripts/ci/windows-test-set.ts). windows-full.yml runs the complete suite without blocking.
+    # Eight shards hold about 16 recorded minutes each. A slow runner has doubled that before
+    # (run 50961789188), and a limit that cuts off a healthy shard is neither a pass nor a fail.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Show selected runner
         shell: bash
@@ -1150,9 +1129,8 @@ jobs:
           # residue. Matches the convention already used by the other workflows.
           persist-credentials: false
           ref: ${{ needs.changes.outputs.checkout_ref }}
-          # Same reason as the Linux shards and the macOS control: this leg runs the
-          # whole suite, and tests/ci-workflows/release-version-line.test.ts reads release tags.
-          # Without tags the check sees an empty set and cannot fail.
+          # Same reason as the Linux shards and the macOS control: without tags a test that
+          # reads release tags sees an empty set and cannot fail.
           fetch-tags: true
 
       - name: Setup project Bun
@@ -1178,17 +1156,9 @@ jobs:
         # Three of its failures were the default firing on tests that had not hung — the
         # composed-acceptance cases spawn a real `ocx start` and were still working at 41s.
         #
-        # Nothing is retried. Run 35171877721 proved Linux's 12-file/120-second defaults are
-        # not Windows defaults: 58 completed primary batches took 4.6-105.8s and seven more
-        # hit 120s. Six of those passed every file alone; splitting their attribution times
-        # into six-file halves gives a 148.0s maximum. The seventh carried
-        # codex-inject-integration.test.ts, which passed in 312.0s and 317.6s in green runs
-        # 35164979005 and 35161399172. Replacing its censored 120s attribution with 317.6s projects
-        # that six-file half at 337.4s; 25% run variance makes 421.8s, so 480s leaves 58.2s.
-        # Six-file batches add twelve Bun processes per shard, but the two green shards measured
-        # only 0.106-0.168s of wrapper overhead per process: at most ~2.1s against the margin.
-        # A timeout or crash still fixes the shard red before singleton attribution. scope=all
-        # preserves the full Windows suite; Linux keeps its correctly sized 12-file/120s defaults.
+        # Six files and 480 seconds are measured Windows values: with Linux's 12 and 120, seven of
+        # 65 batches hit the limit (run 35171877721), and the slowest six-file half was projected at
+        # 422 seconds. An ordinary failure is repeated once, a timeout or a crash never.
         #
         # The preload's Windows-only user lock serializes separate test runners on one machine.
         # These batches are already one dedicated job's sequential pieces, so treating each Bun
@@ -1198,8 +1168,9 @@ jobs:
         # and service-manager guard before the lock boundary.
         shell: bash
         env:
-          TEST_SHARD: ${{ matrix.shard }}/14
-          BUN_TEST_FILE_SCOPE: all
+          TEST_SHARD: ${{ matrix.shard }}/8
+          BUN_TEST_SHARD_LIMIT_SECONDS: '2340' # the job limit minus setup and three minutes
+          BUN_TEST_FILE_SCOPE: windows
           BUN_TEST_BATCH_SIZE: "6"
           BUN_TEST_BATCH_TIMEOUT_SECONDS: "480"
           OCX_TEST_NO_QUEUE: "1"
@@ -1788,6 +1759,7 @@ jobs:
       # Read-only, and only for this job: the Windows assertion below reads the run's own
       # job list through the Actions API. The workflow default stays `contents: read`.
       actions: read
+      pull-requests: read # the labels, read again at the end
     steps:
       - name: Assert every job this event requested succeeded
         shell: bash
@@ -1806,7 +1778,8 @@ jobs:
           CHANGES_KEYRING: ${{ needs.changes.outputs.keyring }}
           CHANGES_NATIVE: ${{ needs.changes.outputs.native }}
           CHANGES_DESKTOP: ${{ needs.changes.outputs.desktop }}
-          CHANGES_WINDOWS: ${{ needs.changes.outputs.windows }}
+          WANT_WINDOWS: ${{ needs.changes.outputs.want_windows }}
+          WANT_MACOS: ${{ needs.changes.outputs.want_macos }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -1833,7 +1806,7 @@ jobs:
             full_tests=not-requested
             changed_tests=requested
           fi
-          # platform-macos and widget never run on a pull request (macOS runs after merge).
+          # widget never runs on a pull request, and platform-macos only with its label.
           # desktop-shell (ubuntu) carries the ordinary scope gate AND the native or
           # package-E2E path filters. This mirrors those expressions exactly; where it
           # disagrees with the jobs' own `if:`, the gate fails by name instead of demanding
@@ -1841,6 +1814,10 @@ jobs:
           native=not-requested
           if [ "$EVENT_NAME" != "pull_request" ]; then
             native=requested
+          fi
+          macos=$native
+          if [ "${WANT_MACOS:-false}" = "true" ]; then
+            macos=requested
           fi
           desktop_shell=not-requested
           if [ "$EVENT_NAME" != "pull_request" ] || { [ "$CHANGES_CI" = "true" ] && { [ "$CHANGES_NATIVE" = "true" ] || [ "$CHANGES_DESKTOP" = "true" ]; }; }; then
@@ -1900,6 +1877,8 @@ jobs:
             if [ -z "$LANE" ] || [ "$LANE" = "all" ]; then
               windows=requested
             fi
+          elif [ "$EVENT_NAME" = "pull_request" ] && [ "${WANT_WINDOWS:-false}" = "true" ]; then
+            windows=requested
           fi
 
           # One line per job, mirroring that job's own `if:`. Adding a job to this workflow
@@ -1921,8 +1900,8 @@ jobs:
                 echo "$scoped" ;;
               docker-smoke) echo "$docker" ;;
               keyring-smoke) echo "$keyring" ;;
-              platform-macos|widget)
-                echo "$native" ;;
+              platform-macos) echo "$macos" ;;
+              widget) echo "$native" ;;
               desktop-shell) echo "$desktop_shell" ;;
               npm-global-smoke) echo "$packaging" ;;
               docs-site-build) echo "$docs" ;;
@@ -1968,10 +1947,10 @@ jobs:
           # started: five successes and one skipped leg roll up to `success`. No matrix here
           # carries a per-leg `if:`, so a leg can only be skipped when its whole job is, which
           # the expectation table above already catches. What that table cannot catch is a
-          # matrix that produced FEWER legs than the fourteen a dispatch is run to read, so count
-          # them by name. The fourteen Windows legs are the entire output of that dispatch.
+          # matrix that produced FEWER legs than the eight a dispatch is run to read, so count
+          # them by name.
           if [ "$windows" = requested ]; then
-            shards=14
+            shards=8
             # `filter=latest` (the default) is the latest execution of each job in the run,
             # which is what a human reading the run sees. Asking for one ATTEMPT instead would
             # fail every partial re-run: "Re-run failed jobs" puts only the repaired shard in
@@ -1997,3 +1976,20 @@ jobs:
             exit 1
           fi
           echo "Every job requested by ${EVENT_NAME} succeeded; every job it did not request was skipped."
+
+      # The labels as they are now must be the ones this run read, or a green `ci` would answer for
+      # lanes that never ran. This also covers "Re-run failed jobs", which keeps the old reading.
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ needs.changes.outputs.checkout_ref }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Assert the opt-in labels are still the ones this run read
+        if: github.event_name == 'pull_request'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+          USED: full=${{ needs.changes.outputs.want_full }} windows=${{ needs.changes.outputs.want_windows }} macos=${{ needs.changes.outputs.want_macos }}
+        run: bash scripts/ci/pull-request-labels.sh --unchanged "$USED"

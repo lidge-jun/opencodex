@@ -208,6 +208,23 @@ export function nonBlankStringArrayConfigError(value: unknown, field: string): s
   return null;
 }
 
+function isMarkableModelId(id: unknown): id is string {
+  return isValidModelDiscoveryModelId(id) && !["__proto__", "prototype", "constructor"].includes(id);
+}
+
+/** Load-time repair: one bad entry must not cost the other models their mark. */
+export function validUserReasoningEffortModels(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter(isMarkableModelId).slice(0, MODEL_DISCOVERY_MAX_MODELS) : [];
+}
+
+export function userReasoningEffortModelsConfigError(value: unknown): string | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value) || value.length > MODEL_DISCOVERY_MAX_MODELS || !value.every(isMarkableModelId)) {
+    return "userReasoningEffortModels must be an array of valid model ids";
+  }
+  return null;
+}
+
 /** Normalize only after validation so whitespace-only entries cannot silently disappear. */
 export function normalizeNonBlankStringArray(value: readonly string[]): string[] {
   return [...new Set(value.map(entry => entry.trim()))];

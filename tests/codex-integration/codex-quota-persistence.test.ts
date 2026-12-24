@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
-import { clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
+import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
+import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, getAccountQuotaHistory, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, peekAccountQuotaHistory, poolQuotaRefreshObservedAt, poolWhamPolicyObservation, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
+import type { WhamUsageResponse } from "../../src/codex/quota-types";
 import { codexQuotaHasFreshUsage } from "../../src/codex/quota-observation-freshness";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
@@ -61,6 +62,106 @@ describe("Codex quota snapshot persistence", () => {
     } }));
     expect(getAccountQuota("__main__")?.shortWindowAbsent).toBe(true);
     expect(hasCurrentMainShortWindowAbsence()).toBe(false);
+  });
+
+  const weeklyUsage = { rate_limit: { allowed: true,
+    primary_window: { limit_window_seconds: 604800, used_percent: 30 }, secondary_window: null } };
+  const wham = (usage: Parameters<typeof parseUsageQuota>[0]) => {
+    const parsed = parseUsageQuota(usage);
+    setAccountQuotaFromParsed("pool-a", parsed, undefined, undefined, poolWhamPolicyObservation(usage, parsed),
+      undefined, false, true, null, { data: usage });
+  };
+  /** An empty WHAM leaves a topology read owed; then restart with that state, optionally edited on disk. */
+  async function restartOwingTopologyRead(start: number, savedAt?: unknown) {
+    saveCodexAccountCredential("pool-a", {
+      accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
+      expiresAt: start + 3600_000,
+    });
+    wham(weeklyUsage);
+    wham({ rate_limit: {} });
+    expect(getAccountQuota("pool-a")?.shortWindowAbsent).toBeUndefined();
+    advance(250);
+    await settleQuotaPersistenceForTests();
+    const path = join(home, FILE);
+    const file = JSON.parse(readFileSync(path, "utf8"));
+    expect(file.poolTopologyUnknownAt["pool-a"]).toBeNumber();
+    if (savedAt !== undefined) file.poolTopologyUnknownAt["pool-a"] = savedAt;
+    clearAccountQuota();
+    writeFileSync(path, JSON.stringify(file));
+    const record = readCodexAccountRecord("pool-a");
+    const writer = record?.credential && capturePoolQuotaWriter("pool-a", { ...record.credential, generation: record.generation });
+    if (!writer) throw new Error("missing writer");
+    return {
+      header(minutes: string) {
+        applyAccountQuotaFromUpstreamHeaders("pool-a", new Headers({
+          "x-codex-primary-window-minutes": minutes, "x-codex-primary-used-percent": "31",
+        }), undefined, undefined, { poolWriter: writer, poolResponse: true });
+        expect(getAccountQuota("pool-a")).toMatchObject({ updatedAt: Date.now() });
+      },
+      observedAt: () => poolQuotaRefreshObservedAt(getAccountQuota("pool-a")!, record),
+    };
+  }
+
+  test.each([["weekly", "10080"], ["five-hour", "300"]])("the topology read owed after an empty WHAM survives a restart and a later %s header", async (_window, minutes) => {
+    const start = Date.now();
+    const account = await restartOwingTopologyRead(start);
+    jest.setSystemTime(start + 4 * 60_000);
+    account.header(minutes);
+    expect(account.observedAt()).toBeLessThan(start + 60_000);
+  });
+
+  test("a credits-only WHAM restarts an owed topology read and a full one settles it", async () => {
+    const start = Date.now();
+    const account = await restartOwingTopologyRead(start);
+    jest.setSystemTime(start + 2 * 60_000);
+    wham({ rate_limit_reset_credits: { available_count: 1 } } as Parameters<typeof parseUsageQuota>[0]);
+    jest.setSystemTime(start + 4 * 60_000);
+    account.header("10080");
+    expect(account.observedAt()).toBe(start + 2 * 60_000);
+    wham(weeklyUsage);
+    expect(account.observedAt()).toBe(start + 4 * 60_000);
+    advance(250);
+    await settleQuotaPersistenceForTests();
+    expect(JSON.parse(readFileSync(join(home, FILE), "utf8")).poolTopologyUnknownAt).toBeUndefined();
+  });
+
+  test.each([["future", 8.64e15], ["negative", -1], ["text", "soon"], ["null", null]])("an owed topology read with a %s time is due at once", async (_kind, savedAt) => {
+    const start = Date.now();
+    const account = await restartOwingTopologyRead(start, savedAt);
+    jest.setSystemTime(start + 4 * 60_000);
+    account.header("10080");
+    expect(account.observedAt()).toBe(0);
+  });
+
+  test("one account's owed topology read does not reach another account", () => {
+    const now = Date.now();
+    const quotas = { toString: { weeklyPercent: 30, updatedAt: now }, other: { weeklyPercent: 30, updatedAt: now } };
+    clearAccountQuota();
+    writeFileSync(join(home, FILE), JSON.stringify({ version: 1, quotas, poolTopologyUnknownAt: { other: now - 60_000 } }));
+    const observedAt = (id: string) => poolQuotaRefreshObservedAt(getAccountQuota(id)!, null);
+    expect([observedAt("toString"), observedAt("other")]).toEqual([now, now - 60_000]);
+  });
+
+  test("history records proven short absence but not an unmeasured short window", () => {
+    saveCodexAccountCredential("pool-a", {
+      accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
+      expiresAt: Date.now() + 3600_000,
+    });
+    const record = readCodexAccountRecord("pool-a");
+    const writer = record?.credential && capturePoolQuotaWriter("pool-a", { ...record.credential, generation: record.generation });
+    if (!writer) throw new Error("missing writer");
+    const week = { limit_window_seconds: 604800, used_percent: 30 };
+    const observe = (rate_limit: WhamUsageResponse["rate_limit"]) => {
+      const usage = { rate_limit };
+      const parsed = parseUsageQuota(usage);
+      if (!parsed) throw new Error("fixture did not parse");
+      setAccountQuotaFromParsed("pool-a", parsed, undefined, undefined, poolWhamPolicyObservation(usage, parsed),
+        { writer, raw: parsed, observedAt: Date.now(), source: "wham" });
+    };
+    observe({ allowed: true, primary_window: { limit_window_seconds: 18000 }, secondary_window: week });
+    observe({ allowed: true, primary_window: week, secondary_window: null });
+    expect(peekAccountQuotaHistory("pool-a", record).map(row => row.shortWindowAbsent)).toEqual([undefined, true]);
+    expect(JSON.stringify(getAccountQuotaHistory("pool-a"))).not.toContain("shortWindowAbsent");
   });
 
   test("a weekly-only WHAM observation retains absence through the existing disk format", async () => {

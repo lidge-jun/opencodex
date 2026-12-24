@@ -22,12 +22,17 @@ Hermes exports set `extra_headers.originator` to `hermes` in the managed provide
 The classifier also accepts the native versioned `HermesAgent/` user agent. The dashboard shows
 the bounded `hermes` value as **Hermes Agent** in Usage and Logs.
 
-T3 Code and GOAT launch Codex with `CODEX_INTERNAL_ORIGINATOR_OVERRIDE` set to `T3 Code`, because
-the Codex backend picks its model catalog by originator, so their requests carry originator
-`T3 Code` and a `T3 Code/<version>` user agent. Either one is `t3code`. Codex appends the
+T3 Code, and GOAT releases before `goat2`, launch Codex with `CODEX_INTERNAL_ORIGINATOR_OVERRIDE` set
+to `T3 Code`, so their requests carry originator `T3 Code` and a `T3 Code/<version>` user agent.
+Either one is `t3code`. Codex appends the
 `initialize` clientInfo name and version to its user agent, and a `t3code` request whose user agent
 ends in `(GOAT; <version>)` is `goat`. That refinement runs after the originator and user-agent
 conflict check, so a `T3 Code` originator paired with another client's user agent stays `unknown`.
+GOAT releases that send their own originator, `goat2`, and a `goat2/<version>` user agent are `goat`
+from either header alone. The same conflict check applies, so `goat2` paired with another client's
+user agent, `T3 Code` included, stays `unknown`. With codex-cli 0.179.0 on one ChatGPT Pro account, a
+direct `/models` request returned the same 13 models for `T3 Code`, `goat2` and no originator; other
+plans and model turns were not measured.
 Plain `codex exec` sends originator `codex_exec` and a `codex_exec/<version>` user agent, which
 classify as `codex_cli`. A Remote Link Child forwards both headers to the Home unchanged
 (`src/client/link-relay.ts`, HTTP and WebSocket upgrade), so a relayed request is classified the
@@ -195,7 +200,14 @@ anything. Before choosing, it waits for Home-owned refresh work on the projectio
 (`src/usage/filter-index-home-work.ts`): an active refresh in flight, or the maintenance loop in
 `src/server/usage-index-maintenance.ts`, which `inspectUsageFilterIndexHealth` and
 `refreshUsageFilterIndexForHome` let the Home run on its own timer after start and every five
-minutes. Concurrent folds of the same ledger range (full streaming fallbacks, or the suffix past one
+minutes. When all four filtered aggregate slots are occupied, readers that waited for Home
+can queue up to 32 callers, including duplicates, for up to two seconds each. Cancellation
+removes only that caller. The oldest remaining caller starts a passive read shared by all
+waiting callers with the same key. Admission uses each caller's monotonic deadline, even
+when a slot opens before an overdue timer runs. Overflow and expiry return the usual concurrency error.
+The Hub's key-scoped projection forwards the reader's signal to the queue. A disconnect
+withdraws only that wait and cannot cancel a scan already serving other callers.
+Concurrent folds of the same ledger range (full streaming fallbacks, or the suffix past one
 projection snapshot) join one shared pass (`src/usage/shared-ledger-scan.ts`). The passive read makes a single attempt and
 degrades to the streaming scan on any error; it does not retry. Only the active index read
 (`readUsageFilterCandidates`) retries contention on three short delays (85 ms, plus SQLite's

@@ -143,7 +143,7 @@ Home がその Child を自分で更新できない場合、行には代わり�
 | `updates` | `auto-when-idle` | `off`, `notify`, `auto-when-idle` |
 | `idleAfterMs` | `600000` (10 分) | 1〜60 分 |
 
-`updates` の既定値は、アイドルの Child を自動的に Home のバージョンにそろえる設定です。自動更新はこのリリースではまだ動作しません。設定は今から保存されるため、`ocx link policy --updates notify` または `--updates off` で無効にしておけば、自動更新が導入されたときもその選択が保たれます。`idleAfterMs` は、中継されたモデルリクエストがない状態がどれだけ続けば Child をアイドルとみなすかを表し、`ocx link status` の `activity.idle` もこれで決まります。
+`updates` の既定値は、アイドルの Child を自動的に Home のバージョンにそろえる設定です。Windows の Child が自動更新されることはありません。保存された `auto-when-idle` は手動として扱われ、`ocx link status --json` の該当行に `update.mode: "manual"` と表示されます。Home がプラットフォームを把握していない間（Child 側から開始したリンクなど）は、このフィールドは表示されません。自動更新はこのリリースではまだ動作しません。設定は今から保存されるため、`ocx link policy --updates notify` または `--updates off` で無効にしておけば、自動更新が導入されたときもその選択が保たれます。`idleAfterMs` は、中継されたモデルリクエストがない状態がどれだけ続けば Child をアイドルとみなすかを表し、`ocx link status` の `activity.idle` もこれで決まります。
 
 ```text
 ocx link policy                                    # ポリシーを読む

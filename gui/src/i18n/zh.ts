@@ -484,6 +484,8 @@ export const zh: Record<TKey, string> = {
   "routing.analyticsTruncated": "历史已截断",
   "routing.analyticsRequests": "请求",
   "routing.analyticsEmpty": "暂无分析 — 请先发送一些请求。",
+  "routing.analyticsBuilding": "正在为请求历史建立索引：已读取 {percent}%。",
+  "routing.analyticsFailed": "无法加载分析。",
   "nav.logs": "日志与调试",
   "nav.usage": "用量",
   "common.github": "GitHub",

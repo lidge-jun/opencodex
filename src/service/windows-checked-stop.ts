@@ -98,7 +98,7 @@ export interface WindowsStopAdmission {
   schedulerInstall?: boolean;
   /** A restart re-reads the registration after proof and before terminating each wrapper. */
   schedulerRestart?: boolean;
-  /** A package update may lend deadline slack to its first Scheduler process-list read. */
+  /** A package update may lend deadline slack to its first Scheduler process-list read and to ending the task. */
   preUpdate?: boolean;
 }
 
@@ -296,7 +296,7 @@ export async function stopWindowsServiceChecked(
         const afterPartA = budget.rows.reduce((ms, row) => row.step === "part-a" ? ms : ms + row.ms, 0);
         restartWrapperDeadline = options.admission.deadlineAt - afterPartA - C.managerState * (winswStarted ? 2 : 1);
       }
-      if (taskRegistered && (options.admission.schedulerInstall || options.admission.preUpdate) && options.bindSnapshot === undefined) {
+      if (taskRegistered && (options.admission.schedulerInstall || options.admission.preUpdate || options.admission.schedulerRestart) && options.bindSnapshot === undefined) {
         // The original budget already includes one enumeration. Reserve everything after it.
         bindDeadline = options.admission.deadlineAt - (budget.totalMs - C.enumeration);
       }
@@ -380,6 +380,10 @@ export async function stopWindowsServiceChecked(
         if (taskEndMs < C.taskEnd) {
           return finish("unverified-budget", "unverified-budget", "the registration recheck left too little time for the stop");
         }
+      } else if (options.admission?.preUpdate && !options.admission.schedulerInstall && bindDeadline !== undefined) {
+        // #10165: starting PowerShell alone can take longer than the usual cap. Lend it what binding
+        // left before the time reserved for every later step, and never less than that cap.
+        taskEndMs = Math.max(C.taskEnd, Math.min(C.coldEvidenceCeiling, Math.floor(bindDeadline - clock.now()) + C.taskEnd));
       }
       const ended = await runCapped(clock, taskEndMs,
         timeoutMs => deps.endTask(timeoutMs, options.authorize ? authorize : undefined, (attempted, pending = false) => {

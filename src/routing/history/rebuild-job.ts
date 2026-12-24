@@ -10,7 +10,7 @@ import { spawnWorker } from "../../lib/worker-embed";
 import { storageWorkerOsJoinSettleMs } from "../../storage/worker-lifecycle";
 import type { UsageLogRevision } from "../../usage/log";
 import { RequestHistoryIndexStaleError } from "./ingest";
-import type { RebuildWorkerReply, RebuildWorkerRequest } from "./rebuild-protocol";
+import type { RebuildWorkerProgress, RebuildWorkerReply, RebuildWorkerRequest } from "./rebuild-protocol";
 
 const CLOSE_TIMEOUT_MS = 5_000;
 type WorkerSuccess = Exclude<RebuildWorkerReply, { type: "error" }>;
@@ -36,6 +36,8 @@ function errorFromReply(reply: Extract<RebuildWorkerReply, { type: "error" }>): 
 export class RebuildWorkerJob {
   private readonly worker: Worker;
   private pending: { resolve: (reply: WorkerSuccess) => void; reject: (error: unknown) => void } | null = null;
+  /** Newest report of the running build or append; null before the first one. */
+  progress: { bytesRead: number; bytesTotal: number } | null = null;
   private exited = false;
   private exitedCleanly = false;
   private disposal: Promise<void> | null = null;
@@ -45,7 +47,11 @@ export class RebuildWorkerJob {
     this.worker = spawnWorker(new URL("./rebuild-worker.ts", import.meta.url).href, "request-history-rebuild-worker");
     let markClosed!: () => void;
     this.closed = new Promise(resolve => { markClosed = resolve; });
-    this.worker.addEventListener("message", (event: MessageEvent<RebuildWorkerReply>) => {
+    this.worker.addEventListener("message", (event: MessageEvent<RebuildWorkerReply | RebuildWorkerProgress>) => {
+      if (event.data.type === "progress") {
+        this.progress = { bytesRead: event.data.bytesRead, bytesTotal: event.data.bytesTotal };
+        return;
+      }
       const pending = this.pending;
       this.pending = null;
       if (!pending) return;
@@ -82,6 +88,13 @@ export class RebuildWorkerJob {
   async build(indexPath: string, buildPath: string, reason: string, revision: UsageLogRevision): Promise<number> {
     const reply = await this.send({ type: "build", indexPath, buildPath, reason, revision });
     if (reply.type !== "built") throw new Error("unexpected request-history build reply");
+    return reply.rows;
+  }
+
+  /** Index newer ledger rows into the published file; resolves with the ingested row count. */
+  async append(indexPath: string, fromOffset: number, revision: UsageLogRevision): Promise<number> {
+    const reply = await this.send({ type: "append", indexPath, fromOffset, revision });
+    if (reply.type !== "built") throw new Error("unexpected request-history append reply");
     return reply.rows;
   }
 

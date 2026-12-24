@@ -6,6 +6,7 @@ import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { setWindowsOwnerAclAsyncRunnerForTests, verifyWindowsEntriesAclAsync } from "../../src/lib/windows-owner-acl";
 import { npmInvocation } from "../../src/update/npm-invocation.mjs";
 
 import { scanCodexAppServerProcesses } from "../../src/codex/app-server-processes";
@@ -139,6 +140,29 @@ describe("Codex CLI update dry-run plan", () => {
     expect(plan.session.state).toBe("not-evaluated");
   });
 
+  test("a Windows permission check that ran out of time is refused as that, and only in that plan", async () => {
+    const plan = (timedOut: boolean) => createCodexCliUpdatePlan(planDeps({ platform: "win32",
+      inspect: async () => {
+        setWindowsOwnerAclAsyncRunnerForTests(async () => ({ success: false, timedOut, stdout: "" }));
+        try { expect(await verifyWindowsEntriesAclAsync([{ path: "C:\\npm", directory: true, policy: "private" }], 5_000)).toBe(false); }
+        finally { setWindowsOwnerAclAsyncRunnerForTests(null); }
+        return report({ reason: "windows_inspection_deferred", managed: false, provenance: "unknown" });
+      } }));
+    expect((await plan(true)).refusal).toBe("permission_check_timeout");
+    expect((await plan(false)).refusal).toBe("windows_inspection_deferred");
+  });
+
+  test("a permission check of something else that runs out of time does not change the reason of a plan", async () => {
+    const late = Promise.withResolvers<void>();
+    const plan = createCodexCliUpdatePlan(planDeps({ platform: "win32",
+      inspect: async () => { await late.promise; return report({ reason: "windows_inspection_deferred", managed: false, provenance: "unknown" }); } }));
+    setWindowsOwnerAclAsyncRunnerForTests(async () => ({ success: false, timedOut: true, stdout: "" }));
+    try { expect(await verifyWindowsEntriesAclAsync([{ path: "C:\npm", directory: true, policy: "private" }], 5_000)).toBe(false); }
+    finally { setWindowsOwnerAclAsyncRunnerForTests(null); }
+    late.resolve();
+    expect((await plan).refusal).toBe("windows_inspection_deferred");
+  });
+
   test("a Windows standalone installer refuses as not managed and reports its version", async () => {
     let queries = 0;
     let scans = 0;
@@ -190,7 +214,7 @@ describe("Codex CLI update dry-run plan", () => {
     }));
     expect(plan.refusal).toBe("target_unresolved");
     expect(plan.targetVersion).toBeNull();
-    expect(plan.command).toBeNull();
+    expect(plan.planId).toBeNull();
   });
 
   test("an already current installation has nothing to apply", async () => {

@@ -14,7 +14,7 @@
  */
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../types";
 import { modelInList } from "../types";
-import { codexEffortRank, configuredPersistentReasoning, configuredReasoningEfforts, isCodexReasoningEffort, isDeclaredReasoningEffort, isPersistentReasoningEffort, modelRecordValue } from "../reasoning-effort";
+import { codexEffortRank, configuredPersistentReasoning, configuredReasoningEfforts, isCodexReasoningEffort, isNewReasoningLevel, isDeclaredReasoningEffort, isPersistentReasoningEffort, modelRecordValue } from "../reasoning-effort";
 import { catalogModelEfforts } from "../codex/catalog/effort";
 import { nativeModelSupportsPersistent } from "../codex/catalog/persistent-reasoning";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
@@ -207,7 +207,9 @@ export function applyEffortCap(
   if (!requested) return null;
   if (isPersistentReasoningEffort(requested)) {
     if (supported?.includes("persistent")) return null;
-  } else if (!isCodexReasoningEffort(requested) || codexEffortRank(requested) <= codexEffortRank(resolved)) return null;
+  } else if (!isNewReasoningLevel(requested)
+    && (!isCodexReasoningEffort(requested) || codexEffortRank(requested) <= codexEffortRank(resolved))) return null;
+  // A new level has no rank, so nothing shows that it is within the ceiling: it takes the cap.
   parsed.options.reasoning = resolved;
   if (raw?.reasoning && typeof raw.reasoning === "object") raw.reasoning.effort = resolved;
   return { from: requested, to: resolved, subagent };
@@ -373,7 +375,9 @@ export function applyChatEffortCap(
   if (!requested) return null;
   if (isPersistentReasoningEffort(requested)) {
     if (supported?.includes("persistent")) return null;
-  } else if (!isCodexReasoningEffort(requested) || codexEffortRank(requested) <= codexEffortRank(resolved)) return null;
+  } else if (!isNewReasoningLevel(requested)
+    && (!isCodexReasoningEffort(requested) || codexEffortRank(requested) <= codexEffortRank(resolved))) return null;
+  // A new level has no rank, so nothing shows that it is within the ceiling: it takes the cap.
   chatBody.reasoning_effort = resolved;
   return { from: requested, to: resolved, subagent };
 }

@@ -537,6 +537,8 @@ export const vi: Record<TKey, string> = {
   "routing.analyticsTruncated": "lịch sử bị cắt bớt",
   "routing.analyticsRequests": "Yêu cầu",
   "routing.analyticsEmpty": "Chưa có phân tích nào — hãy gửi vài yêu cầu trước.",
+  "routing.analyticsBuilding": "Đang lập chỉ mục lịch sử yêu cầu: đã đọc {percent}%.",
+  "routing.analyticsFailed": "Không thể tải phân tích.",
   "startup.title": "An toàn khởi động",
   "startup.subtitle": "Xác minh rằng Codex có thể kết nối với opencodex sau khi khởi động lại, trước khi proxy định tuyến cục bộ trở thành một vòng lặp kết nối lại.",
   "startup.refresh": "Làm mới",

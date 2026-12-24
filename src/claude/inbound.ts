@@ -1,4 +1,5 @@
-import { markNativeReplay } from "./native-replay-budget";
+import { withActiveMessagesTools } from "./active-tools";
+import { markNativeReplay, nativeReplayBytes } from "./native-replay-budget";
 import { messagesRolePresentation } from "../lib/messages-error-body";
 import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, markProxyError } from "../lib/client-error-body";
 /**
@@ -365,7 +366,11 @@ function assistantMessageToItems(content: unknown, input: Rec[], budget: Transla
               const previous = nativeReasoningReplay.get(nat.enc);
               nativeReasoningReplay.set(nat.enc, previous === undefined || previous === nat.tag ? nat.tag : "");
             }
-            if (nat) { budget.chargeRetained(2 * nat.enc.length, { kind: "reasoning" }); replayCharge.bytes += 2 * nat.enc.length; }
+            if (nat) {
+              const bytes = nativeReplayBytes(nat.enc);
+              budget.chargeRetained(bytes, { kind: "reasoning" });
+              replayCharge.bytes += bytes;
+            }
             if (thinking.length === 0 && !nat) break;
             input.push({
               type: "reasoning",
@@ -468,11 +473,12 @@ export function anthropicToResponsesTranslation(
 }
 
 function translateAnthropicRequest(
-  raw: unknown,
+  source: unknown,
   cc: OcxClaudeCodeConfig | undefined,
   budget: TranslatorBudget,
 ): ClaudeInboundTranslation {
-  assertAnthropicRequestShape(raw);
+  assertAnthropicRequestShape(source);
+  const raw = withActiveMessagesTools(source);
 
   const input: Rec[] = [];
   const nativeReasoningReplay = new Map<string, string>();
@@ -523,7 +529,7 @@ function translateAnthropicRequest(
 
   const tools = toolsToResponses(raw.tools);
   if (tools) body.tools = tools;
-  const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, tools);
+  const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, tools, raw !== source);
   return { body, cacheKeySource, nativeReasoningReplay, nativeReplayChargedBytes: replayCharge.bytes };
 }
 
@@ -582,10 +588,11 @@ export function anthropicSystemLayout(system: unknown, cc: OcxClaudeCodeConfig |
  * the full body to learn the bridge's answer.
  */
 export function anthropicSettingsTranslation(
-  raw: unknown,
+  source: unknown,
   cc?: OcxClaudeCodeConfig,
 ): { body: Rec; cacheKeySource: ClaudeCacheKeySource } {
-  assertAnthropicRequestShape(raw);
+  assertAnthropicRequestShape(source);
+  const raw = withActiveMessagesTools(source);
   const body: Rec = {
     model: resolveInboundModel(raw.model, cc),
     input: [],
@@ -593,7 +600,7 @@ export function anthropicSettingsTranslation(
     stream: raw.stream === true,
   };
   const system = anthropicSystemLayout(raw.system, cc);
-  const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, toolsToResponses(raw.tools));
+  const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, toolsToResponses(raw.tools), raw !== source);
   return { body, cacheKeySource };
 }
 
@@ -603,8 +610,12 @@ function applyAnthropicSettings(
   body: Rec,
   cacheSystem: string | string[],
   tools: Rec[] | undefined,
+  toolsChanged: boolean,
 ): ClaudeCacheKeySource {
   toolChoiceToResponses(raw.tool_choice, body);
+  // Tool changes can leave only tools without a Responses form. "auto" is the default anyway, and
+  // some providers reject a choice without tools.
+  if (toolsChanged && tools === undefined && body.tool_choice === "auto") delete body.tool_choice;
 
   if (typeof raw.max_tokens === "number") body.max_output_tokens = raw.max_tokens;
   if (typeof raw.temperature === "number") body.temperature = raw.temperature;

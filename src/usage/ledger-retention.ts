@@ -18,15 +18,14 @@
  * exists to prevent that, and the honest claim is that the race is closed for every cooperating
  * writer and detected up to the last possible moment for anything else.
  */
-import { closeSync, fstatSync, openSync, readSync, writeSync } from "node:fs";
 import { atomicWriteFileStreamed } from "../config/atomic-write";
+import { currentUsageLogRevision, openUsageLedger, type UsageLedgerFile, type UsageLogRevision } from "./ledger-file";
+import { readLedgerLayout, readRestoreMark } from "./ledger-layout";
+import { writeFully } from "./ledger-part";
 import {
-  currentUsageLogRevision,
-  exactFileIdentity,
   usageLogIdentityKey,
   usageLogPath,
   usageLogRevisionKey,
-  type UsageLogRevision,
 } from "./log";
 import {
   MIN_USAGE_LEDGER_MAX_BYTES,
@@ -49,7 +48,7 @@ export type UsageLedgerRetentionResult =
   | { kind: "disabled" }
   | { kind: "unchanged"; currentBytes: number }
   | { kind: "replaced"; currentBytes: number; removedBytes: number }
-  | { kind: "deferred"; currentBytes: number; reason: "revision-changed" | "no-boundary" };
+  | { kind: "deferred"; currentBytes: number; reason: "revision-changed" | "no-boundary" | "split" };
 
 /**
  * The first LF at or after `from`, so the retained span starts on a row boundary.
@@ -58,10 +57,10 @@ export type UsageLedgerRetentionResult =
  * if it happens to parse. Starting anywhere but after an LF would publish half a row as a whole
  * one, which is the shape that makes a ledger unreadable rather than merely shorter.
  */
-function firstRowBoundary(fd: number, from: number, end: number): number | null {
+function firstRowBoundary(ledger: UsageLedgerFile, from: number, end: number): number | null {
   const buffer = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
   for (let position = from; position < end;) {
-    const read = readSync(fd, buffer, 0, Math.min(buffer.byteLength, end - position), position);
+    const read = ledger.read(buffer, 0, Math.min(buffer.byteLength, end - position), position);
     if (read <= 0) return null;
     const index = buffer.subarray(0, read).indexOf(0x0a);
     if (index >= 0) return position + index + 1;
@@ -70,13 +69,12 @@ function firstRowBoundary(fd: number, from: number, end: number): number | null 
   return null;
 }
 
-function copyRange(sourceFd: number, targetFd: number, from: number, to: number): void {
+function copyRange(source: UsageLedgerFile, targetFd: number, from: number, to: number): void {
   const buffer = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
   for (let position = from; position < to;) {
-    const read = readSync(sourceFd, buffer, 0, Math.min(buffer.byteLength, to - position), position);
+    const read = source.read(buffer, 0, Math.min(buffer.byteLength, to - position), position);
     if (read <= 0) throw new Error("usage ledger shrank while its retained span was copied");
-    let written = 0;
-    while (written < read) written += writeSync(targetFd, buffer, written, read - written);
+    writeFully(targetFd, buffer.subarray(0, read));
     position += read;
   }
 }
@@ -116,33 +114,34 @@ export function enforceUsageLedgerSizeLimit(
     return captured ? { kind: "unchanged", currentBytes: captured.size } : { kind: "disabled" };
   }
   const path = usageLogPath();
+  // The rows are in several files. The compactor drops whole old ones instead (ledger-compaction.ts).
+  // The same while a restore still has to clean up: it recognizes its file by the oldest rows.
+  if (readLedgerLayout(path) !== null || readRestoreMark(path).state !== "none") return { kind: "deferred", currentBytes: captured.size, reason: "split" };
   // Trim below the ceiling rather than to it, so an append does not immediately re-cross the
   // line and make every subsequent append pay for a full rewrite.
   const target = Math.floor(maxBytes * USAGE_LEDGER_RETENTION_TARGET_RATIO);
-  let sourceFd: number;
+  let source: UsageLedgerFile;
   try {
-    sourceFd = openSync(path, "r");
+    source = openUsageLedger(path);
   } catch {
     return { kind: "deferred", currentBytes: captured.size, reason: "revision-changed" };
   }
-  let sourceClosed = false;
   try {
-    const opened = fstatSync(sourceFd);
-    if (Number(opened.size) !== captured.size || exactFileIdentity(sourceFd).ino !== captured.ino) {
+    const opened = source.revision();
+    if (opened.size !== captured.size || opened.ino !== captured.ino) {
       return { kind: "deferred", currentBytes: captured.size, reason: "revision-changed" };
     }
-    const start = firstRowBoundary(sourceFd, Math.max(0, captured.size - target), captured.size);
+    const start = firstRowBoundary(source, Math.max(0, captured.size - target), captured.size);
     // No LF in the retained window means one row is larger than the whole target. Deleting it
     // would empty the ledger to satisfy a ceiling it cannot meet, so nothing is done.
     if (start === null || start >= captured.size) {
       return { kind: "deferred", currentBytes: captured.size, reason: "no-boundary" };
     }
     atomicWriteFileStreamed(path, descriptor => {
-      copyRange(sourceFd, descriptor, start, captured.size);
+      copyRange(source, descriptor, start, captured.size);
       // Windows cannot replace a destination held open by this reader. The
       // copied bytes are complete; keep the pathname revision guard below.
-      closeSync(sourceFd);
-      sourceClosed = true;
+      source.close();
       options.onSpanCopied?.();
     }, {
       // The last possible moment. Anything that appended, replaced or rewrote the ledger while
@@ -161,6 +160,6 @@ export function enforceUsageLedgerSizeLimit(
     }
     throw error;
   } finally {
-    if (!sourceClosed) closeSync(sourceFd);
+    source.close();
   }
 }

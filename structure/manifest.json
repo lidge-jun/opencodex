@@ -169,7 +169,7 @@
       "tier": 2,
       "title": "Codex CLI Update",
       "scope": "Content-bound planning and explicit POSIX/Windows x64 apply with isolated npm, artifact validation, installation leases and readback.",
-      "documents": ["src/codex/cli-update-plan.ts", "src/codex/windows-cli-child.ts", "src/codex/windows-cli-child-native.ts", "src/codex/windows-cli-child-pipe.ts", "src/codex/cli-update-apply.ts", "src/codex/cli-update-windows-apply.ts", "src/codex/cli-update-windows-observation.ts", "src/codex/cli-windows-plan-provenance.ts", "src/codex/cli-windows-standalone-provenance.ts", "src/codex/windows-installation-files.ts", "src/codex/windows-npm-execution.ts", "src/lib/windows-owner-acl.ts", "src/codex/cli-update-job.ts", "src/codex/cli-update-job-execution.ts", "src/codex/cli-update-job-store-windows.ts", "src/codex/cli-update-job-worker.ts", "src/codex/cli-update-selection-gate.ts", "src/codex/shim.ts", "src/codex/cli-update-recovery.ts", "src/codex/cli-update-worker-recovery.ts", "src/codex/windows-cli-recovery.ts", "src/codex/windows-cli-recovery-guardian.ts", "src/codex/cli-update-worker.ts", "src/server/management/codex-cli-update-routes.ts", "src/codex/cli-update-inspection-context.ts", "bin/ocx.mjs", "src/codex/cli-update-artifacts.ts", "src/codex/cli-update-windows-layout.ts", "src/codex/cli-update-windows-paths.ts", "src/codex/cli-update-files.ts", "src/codex/cli-update-lease.ts", "src/codex/app-server-processes.ts", "src/cli/codex-cli-update.ts"]
+      "documents": ["src/codex/cli-update-plan.ts", "src/codex/windows-cli-child.ts", "src/codex/windows-cli-child-native.ts", "src/codex/windows-cli-child-pipe.ts", "src/codex/cli-update-apply.ts", "src/codex/cli-update-windows-apply.ts", "src/codex/cli-update-windows-observation.ts", "src/codex/cli-windows-plan-provenance.ts", "src/codex/cli-windows-standalone-provenance.ts", "src/codex/windows-installation-files.ts", "src/codex/windows-npm-execution.ts", "src/lib/windows-owner-acl.ts", "src/codex/cli-update-job.ts", "src/codex/cli-update-job-execution.ts", "src/codex/cli-update-job-store-windows.ts", "src/codex/cli-update-job-worker.ts", "src/codex/cli-update-selection-gate.ts", "src/codex/shim.ts", "src/codex/cli-update-recovery.ts", "src/codex/cli-update-recovery-cleanup.ts", "src/codex/cli-update-worker-recovery.ts", "src/codex/windows-cli-recovery.ts", "src/codex/windows-cli-recovery-guardian.ts", "src/codex/cli-update-worker.ts", "src/server/management/codex-cli-update-routes.ts", "src/codex/cli-update-inspection-context.ts", "bin/ocx.mjs", "src/codex/cli-update-artifacts.ts", "src/codex/cli-update-windows-layout.ts", "src/codex/cli-update-windows-paths.ts", "src/codex/cli-update-files.ts", "src/codex/cli-update-lease.ts", "src/codex/app-server-processes.ts", "src/cli/codex-cli-update.ts"]
     },
     {
       "path": "catalog.md",
@@ -233,6 +233,13 @@
       "title": "Byte Accounting",
       "scope": "Request-copy and stream-buffer byte accounting shared by parsing, SSE rewriting, the adapters, and the translator budget, plus durable spill admission.",
       "documents": ["src/adapters/", "src/chat/", "src/lib/", "src/server/", "src/responses/"]
+    },
+    {
+      "path": "transports/request-container-budget.md",
+      "tier": 3,
+      "title": "Request Container Budget",
+      "scope": "The shared limit on JSON objects and arrays of large client requests in progress, its owner, release and refusal.",
+      "documents": ["src/server/request-container-budget.ts", "src/server/admitted-http-turn.ts", "src/server/index/websocket-handler.ts", "src/lib/json-container-count.ts"]
     },
     {
       "path": "transports/anthropic-thinking-recovery.md",
@@ -408,6 +415,20 @@
       "title": "Provider Signatures on the Chat Wire",
       "scope": "The reasoning_details carrier that lets Chat Completions clients round-trip signed Anthropic thinking across tool steps (#7429), and the extra_content carrier for Gemini thought signatures on tool calls, including the native Chat decline for non-Google destinations.",
       "documents": ["src/chat/reasoning-details.ts", "src/server/chat-native-eligibility.ts"]
+    },
+    {
+      "path": "data-planes/forced-tool-choice.md",
+      "tier": 4,
+      "title": "Forced Tool Choice on Claude",
+      "scope": "Refusal, the auto setting and the OpenCode 1.x exception for Claude models that reject a forced tool_choice.",
+      "documents": ["src/protocols/forced-tool-choice.ts", "src/server/responses/mandatory-tool-choice.ts"]
+    },
+    {
+      "path": "data-planes/policy-task-recovery.md",
+      "tier": 4,
+      "title": "Encrypted Task Recovery Across Policy Candidates",
+      "scope": "How a routing profile reads an encrypted agent task once per request and passes no ChatGPT login to its candidates.",
+      "documents": ["src/server/responses/agent-task-recovery.ts"]
     },
     {
       "path": "data-planes/protocol-paths.md",
@@ -760,7 +781,21 @@
       "tier": 5,
       "title": "Dashboard Surfaces And Usage",
       "scope": "Dashboard page contracts, usage accounting and request metrics, and per-surface management settings.",
-      "documents": ["gui/", "src/codex/", "src/lib/", "src/quota/", "src/routing/history/", "src/server/", "src/usage/"]
+      "documents": ["gui/", "src/codex/", "src/lib/", "src/quota/", "src/server/", "src/usage/"]
+    },
+    {
+      "path": "usage-ledger-storage.md",
+      "tier": 5,
+      "title": "Usage Ledger Storage",
+      "scope": "How usage.jsonl is stored: the single reader, compressed parts, crash safety, the size limit and the way back to one plain file.",
+      "documents": ["src/usage/ledger-file.ts", "src/usage/ledger-layout.ts", "src/usage/ledger-part.ts", "src/usage/ledger-row.ts", "src/usage/ledger-compaction.ts", "src/usage/ledger-compaction-worker.ts", "src/usage/ledger-outgoing.ts", "src/usage/ledger-retention.ts", "src/lib/durable-sync.ts", "src/server/usage-ledger-compaction.ts", "src/cli/storage-ledger.ts"]
+    },
+    {
+      "path": "request-history-index.md",
+      "tier": 5,
+      "title": "Request History Index",
+      "scope": "The derived routing-history.sqlite projection: row storage, rebuilds, integrity checks and file removal.",
+      "documents": ["src/routing/history/", "src/usage/ledger-lines.ts", "src/server/request-history-maintenance.ts", "src/server/management/history-response.ts", "src/server/management/request-history-routes.ts"]
     },
     {
       "path": "usage-client-attribution.md",

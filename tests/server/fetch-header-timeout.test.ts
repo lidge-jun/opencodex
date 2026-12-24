@@ -4,6 +4,7 @@ import { isNonReplayableResponse, isReplayRefusalResponse, replayRefusalDetail }
 import { fetchVertexWithRetry } from "../../src/adapters/google-http";
 import { createTurnReplayState, runInTurnReplayScope, turnReplayRefusal } from "../../src/lib/turn-replay-gate";
 import type { OcxProviderConfig } from "../../src/types";
+import { holdTimer } from "../helpers/hold-timer";
 
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
 
@@ -91,6 +92,8 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
     const { codexWsExecutorBinding, providerFetch, sendWithConnectionPolicy } = await import("../../src/server/responses/fetch-helpers");
     const { BOUNDED_WS_RUNTIME, streamingInit } = await import("../helpers/ws-upstream-fixtures");
     const received = Promise.withResolvers<void>();
+    // Expired by hand once the request has arrived, however long that takes.
+    const deadline = holdTimer(123_457);
     let finish: ((response: Response) => void) | undefined;
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
       await request.text(); received.resolve();
@@ -111,8 +114,10 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
     });
     try {
       const pending = runInTurnReplayScope(state, () => fetchWithHeaderTimeout(
-        "https://chatgpt.com/backend-api/codex/responses", streamingInit(), new AbortController().signal, 250, true, executor));
+        "https://chatgpt.com/backend-api/codex/responses", streamingInit(), new AbortController().signal, 123_457, true, executor));
       await Promise.race([received.promise, pending.then(() => { throw new Error("response preceded send"); })]);
+      expect(deadline.armedCount()).toBe(1);
+      deadline.expire();
       const response = await pending;
       expect((await response.json()).error.code).toBe("upstream_reset_replay_refused");
       expect(turnReplayRefusal(state)).toBe("non-replayable");
