@@ -676,8 +676,9 @@ OAuth 活動帳號未標記 `needsReauth`。顯式選擇 Anthropic 卻沒有可�
 
 **模型未顯示在 /model 選擇器中**——確認已設定
 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`（使用 `ocx claude` 時會自動設定）。執行
-`ocx claude` 以重新整理 `~/.claude/cache/gateway-models.json` 中的閘道器模型快取。檢查
-`claudeCode.enabled` 不為 `false`。
+`ocx claude` 以重新整理 `~/.claude/cache/gateway-models.json` 中的閘道器模型快取。也請在儀表板的
+API 頁面確認 Messages API 開關（`apiSurfaces.messages.enabled`）已開啟；關閉時模型清單為空。
+未設定此項時以 `claudeCode.enabled` 為準，此時它不能為 `false`。
 
 **埠更改後環境變數過時**——如果代理埠發生變化，舊 shell 中的
 `ANTHROPIC_BASE_URL` 可能已經過時。請開啟一個新終端，或重新執行 `ocx claude`。

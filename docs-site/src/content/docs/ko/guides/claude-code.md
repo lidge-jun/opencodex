@@ -762,7 +762,9 @@ Anthropic 백엔드를 명시하면 의도적으로 실패 후 중단해요.
 **/model 선택기에 모델이 표시되지 않음** — `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`이
 설정되어 있는지 확인하세요(`ocx claude`에서는 자동). `ocx claude`를 실행해
 `~/.claude/cache/gateway-models.json`의 게이트웨이 모델 캐시를 새로 고치세요.
-`claudeCode.enabled`가 `false`가 아닌지도 확인하세요.
+대시보드 API 페이지에서 Messages API 스위치(`apiSurfaces.messages.enabled`)가 켜져 있는지도
+확인하세요. 꺼져 있으면 모델 목록이 비어 있습니다. 이 키가 설정되지 않았다면 `claudeCode.enabled`를
+따르므로 그 값이 `false`가 아니어야 합니다.
 
 **포트 변경 뒤 오래된 환경이 남음** — 프록시 포트가 바뀌었다면 기존 셸의
 `ANTHROPIC_BASE_URL`이 오래된 값일 수 있어요. 새 터미널을 열거나 `ocx claude`를 다시 실행하세요.
