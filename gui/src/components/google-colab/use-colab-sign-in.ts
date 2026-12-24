@@ -51,8 +51,9 @@ export function useColabSignIn({ apiBase, targetKey, notify, onSettled }: {
       else if (added && !added.active) notify(t("colab.signIn.added", { email: added.alias ?? added.email ?? NAME }));
       else notify(t("colab.signIn.done"));
     } else if (result.status === "error") {
-      // The user knows about their own cancel.
-      if (!/cancel/i.test(result.error ?? "")) notify(t("prov.loginError", { provider: NAME, error: result.error ?? "" }), false);
+      // The user knows about their own cancel. The same code without that text means that the time ran out.
+      if (/cancel/i.test(result.error ?? "")) return;
+      notify(result.errorCode === "no_pending_login" ? t("prov.loginTimeout", { provider: NAME }) : t("prov.loginError", { provider: NAME, error: result.error ?? "" }), false);
     } else notify(t("colab.signIn.interrupted"), false);
   };
   const finishedRef = useRef(finished);

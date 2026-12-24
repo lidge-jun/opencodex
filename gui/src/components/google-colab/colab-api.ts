@@ -57,6 +57,7 @@ export interface ColabSignInStatus {
   loggedIn: boolean;
   email?: string;
   error?: string;
+  errorCode?: string;
   /** Life of the newest browser sign-in, whoever started it. */
   status?: "idle" | "pending" | "error" | "complete";
   hint?: { url?: string; instructions?: string };

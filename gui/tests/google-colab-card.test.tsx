@@ -28,7 +28,7 @@ let proxy: {
   knowsColab: boolean;
   client: "none" | "imported";
   accounts: Account[];
-  flow: { status: string; error?: string };
+  flow: { status: string; error?: string; errorCode?: string };
   agentAccess: boolean;
   limits: Record<string, number>;
   runtimes: Record<string, unknown>[];
@@ -275,6 +275,9 @@ test("switching to an account whose sign-in has ended says so and renews that on
   await shows("Now using s***@example.test. Google no longer accepts the saved sign-in.");
   await click("Sign in again — s***@example.test");
   expect(changes().at(-1)).toMatchObject({ path: "/api/oauth/login", body: { provider: "google-colab", accountId: "b2", reauth: true } });
+  proxy.flow = { status: "error", error: "The time ran out. Start again with: ocx login google-colab", errorCode: "no_pending_login" };
+  await shows("Google Colab login timed out");
+  expect(doc().querySelector(".pwi-auth-wait")).toBeNull();
 });
 
 test("removing the account in use asks once and names the next one", async () => {
