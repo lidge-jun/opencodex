@@ -102,6 +102,7 @@ export default function ProviderWorkspaceShell({
   onQuotaRefreshSettled,
   onRefreshAllQuotas,
   detail,
+  signInOnly,
 }: {
   providers: Record<string, WorkspaceProvider>;
   apiBase: string;
@@ -151,6 +152,8 @@ export default function ProviderWorkspaceShell({
   onRefreshAllQuotas?: () => Promise<boolean>;
   /** Detail body for the selected provider (WP090); a placeholder renders when absent. */
   detail?: (item: WorkspaceItem, data: DetailSlotData) => ReactNode;
+  /** A sign-in that brings no models (Google Colab): a rail row and a page of its own, but no provider. */
+  signInOnly?: { item: WorkspaceItem; group: string; detail: ReactNode };
 }) {
   const t = useT();
   const [search, setSearch] = useState("");
@@ -406,7 +409,8 @@ export default function ProviderWorkspaceShell({
     return dups;
   }, [allItems, t]);
 
-  if (allItems.length === 0) {
+  const signInOnlyOpen = signInOnly !== undefined && selectedName === signInOnly.item.name;
+  if (allItems.length === 0 && !signInOnlyOpen) {
     return <WorkspaceEmptyState onAddProvider={onAddProvider} />;
   }
 
@@ -422,7 +426,10 @@ export default function ProviderWorkspaceShell({
     { id: "unverified", label: t("pws.vertexUnverified"), count: filteredSections.unverified.length, ariaLabel: `${t("pws.vertexUnverified")} (${filteredSections.unverified.length})`, items: filteredSections.unverified },
     { id: "disabled", label: t("prov.disabledBadge"), count: filteredSections.disabled.length, ariaLabel: t("pws.groupDisabled", { count: filteredSections.disabled.length }), items: filteredSections.disabled },
   ];
-  const visibleRailNames = railGroups.flatMap(group => group.items.map(item => item.name));
+  const railQuery = search.trim().toLowerCase();
+  const signInOnlyRow = signInOnly && (!railQuery || signInOnly.item.name.includes(railQuery)
+    || formatProviderDisplayName(signInOnly.item.name, t).toLowerCase().includes(railQuery)) ? signInOnly : undefined;
+  const visibleRailNames = [...railGroups.flatMap(group => group.items.map(item => item.name)), ...(signInOnlyRow ? [signInOnlyRow.item.name] : [])];
   const railTabbableName = railFocusName && visibleRailNames.includes(railFocusName)
     ? railFocusName
     : selectedName && visibleRailNames.includes(selectedName)
@@ -543,7 +550,7 @@ export default function ProviderWorkspaceShell({
             if (e.key === "End") { e.preventDefault(); options[options.length - 1]?.focus(); }
           }}
         >
-          {Object.values(filteredSections).every(items => items.length === 0) && (
+          {!signInOnlyRow && Object.values(filteredSections).every(items => items.length === 0) && (
             <span className="muted pws-rail-empty" role="status">
               {search ? t("pws.noSearchResults") : filterActive ? t("pws.noMatchFilters") : t("pws.noProvidersConfigured")}
             </span>
@@ -599,6 +606,20 @@ export default function ProviderWorkspaceShell({
               </div>
             );
           })}
+          {signInOnlyRow && (
+            <div className="pws-rail-group" role="group" aria-label={signInOnlyRow.group}>
+              <div className="pws-rail-group-head" aria-hidden="true"><span className="pws-rail-group-label">{signInOnlyRow.group}</span></div>
+              <div className="pws-rail-row-wrap">
+                <RailRow
+                  item={signInOnlyRow.item}
+                  selected={signInOnlyOpen}
+                  tabbable={railTabbableName === signInOnlyRow.item.name}
+                  onClick={() => onSelect(signInOnlyRow.item.name)}
+                  onFocus={() => setRailFocusName(signInOnlyRow.item.name)}
+                />
+              </div>
+            </div>
+          )}
         </div>
         </aside>
         <main className="pws-main" aria-label={t("pws.workspaceMainAria")}>
@@ -611,7 +632,7 @@ export default function ProviderWorkspaceShell({
             saving={jsonSaving}
             onSave={() => { void jsonEditor.onSave(); }}
           />
-        ) : selectedItem ? (
+        ) : signInOnlyOpen ? signInOnly.detail : selectedItem ? (
           detail?.(
             modelRowsReady && selectedItem.discovery === undefined && modelSnapshot?.discovery?.[selectedItem.name]
               ? { ...selectedItem, discovery: modelSnapshot.discovery[selectedItem.name] }

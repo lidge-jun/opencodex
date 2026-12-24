@@ -1,0 +1,41 @@
+/* The Google Colab card. Rows, buttons and badges come from the provider workspace; this is only what they lack. */
+.colab-card { max-width: 820px; }
+.colab-block { margin-bottom: 22px; }
+.colab-note { margin: 0; font-size: var(--text-label); line-height: 1.5; color: var(--muted); }
+.colab-card .pws-detail-title-wrap .colab-note { margin-top: 2px; }
+.colab-subtitle { margin: 14px 0 6px; font-size: var(--text-label); font-weight: 600; color: var(--muted); }
+
+.colab-steps { display: flex; flex-direction: column; gap: 14px; margin: 0 0 14px; padding-inline-start: 22px; }
+.colab-steps li { padding-inline-start: 4px; }
+.colab-steps p { margin: 0 0 8px; font-size: var(--text-control); line-height: 1.5; color: var(--text); }
+
+.colab-sign-in { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.colab-problem { display: flex; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
+.colab-problem > svg { flex-shrink: 0; }
+.colab-problem > span { flex: 1 1 240px; min-width: 0; }
+
+.colab-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; }
+.colab-row--card { border-radius: var(--radius-xs); background: var(--raised); }
+.colab-row-copy { flex: 1 1 auto; }
+.colab-row-copy > * { max-width: 100%; }
+.colab-row-copy code { font-size: inherit; }
+.colab-row-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-inline-start: auto; }
+
+.colab-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.colab-chips + .colab-note { margin-top: 8px; }
+.colab-block > .colab-note + .pwi-auth-list, .colab-block > .pwi-auth-list + .colab-note { margin-top: 8px; }
+
+.colab-details { margin-top: 14px; }
+.colab-details > summary { width: fit-content; cursor: pointer; font-size: var(--text-control); color: var(--muted); }
+.colab-details > summary:hover { color: var(--text); }
+.colab-details[open] > summary { margin-bottom: 10px; }
+.colab-details > .btn { margin-top: 10px; }
+
+.colab-limits { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.colab-limit { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; width: 100%; font-size: var(--text-control); color: var(--text); }
+.colab-limit .input { width: 130px; flex-shrink: 0; }
+
+@container (max-width: 460px) {
+  .colab-row { flex-wrap: wrap; }
+  .colab-row-actions { margin-inline-start: 18px; }
+}

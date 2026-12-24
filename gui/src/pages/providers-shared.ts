@@ -66,6 +66,7 @@ const OAUTH_LABELS: Record<string, string> = {
   kimi: "Kimi (Moonshot)",
   "meta-muse": "Meta Muse Code (CLI)",
   "google-antigravity": "Google Antigravity",
+  "google-colab": "Google Colab",
   "github-copilot": "GitHub Copilot",
   cursor: "Cursor",
   // Brand only: the experimental/use-at-your-own-risk notice is localized in the login warning.

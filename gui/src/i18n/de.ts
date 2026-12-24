@@ -19,6 +19,7 @@ import { connectV2Copy } from "./v2-pages/connect-copy";
 import { startupV2Copy } from "./v2-pages/startup-copy";
 import { proxyV2Copy } from "./v2-pages/proxy-copy";
 import { telemetryProfileCopy } from "./v2-pages/telemetry-profile-copy";
+import { colabCopy } from "./colab-copy";
 // German — generated from en.ts. Must match TKey set (compile-checked).
 import type { TKey } from "./en";
 
@@ -184,6 +185,7 @@ export const de: Record<TKey, string> = {
   ...startupV2Copy("de"),
   ...proxyV2Copy("de"),
   ...telemetryProfileCopy("de"),
+  ...colabCopy("de"),
   "claude.tierDefaults.unset": "Nicht festgelegt (Claude-Einstellung beibehalten)",
   "claude.tierDefaults.recovery": "Anwendung gestoppt; automatische Wiederherstellung fehlgeschlagen. Prüfen Sie vor einem erneuten Versuch die Sicherung unten.",
   "claude.tierDefaults.title": "CLI-Standardmodelle",

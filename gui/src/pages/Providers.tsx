@@ -32,6 +32,8 @@ import { jevAutoCreateHash } from "../app-routing";
 import { canCreateJevAutoFrom } from "../jev-decision-service";
 import { useProviderSettingsDeepLink } from "./providers-deep-link";
 import { subscribeKiroDeviceFinal } from "../kiro-device-login-finalizer";
+import { useColabEntry } from "../components/google-colab/entry";
+import { GOOGLE_COLAB_PROVIDER_ID } from "../../../src/providers/login-only";
 import type { BrowserLaunch } from "../oauth-browser-launch";
 import { oauthCredentialSiblingsOf, oauthCredentialSlot } from "../../../src/oauth/credential-siblings";
 
@@ -340,11 +342,16 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
   // The one query it keeps here, `#providers?provider=<name>`, opens that provider's settings;
   // with `&tab=accounts` (the header quota strip) it opens the provider's Accounts tab instead.
   const settingsFocus = useProviderSettingsDeepLink(
-    config ? Object.keys(config.providers) : null,
+    config ? [...Object.keys(config.providers), GOOGLE_COLAB_PROVIDER_ID] : null,
     workspaceSelected,
     setWorkspaceSelected,
     revealProviderAccounts,
   );
+
+  const colab = useColabEntry({
+    apiBase, targetKey: draftTargetKey, open: workspaceSelected === GOOGLE_COLAB_PROVIDER_ID,
+    onClose: () => setWorkspaceSelected(null), notify,
+  });
 
   // Warm the Add Provider catalog cache while the page is open so opening the
   // modal does not wait on a cold /api/provider-presets round-trip (~same key as
@@ -587,8 +594,11 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     );
   }
 
-  const addModalAccountRows = buildAddModalAccountRows(config, oauthProviders, t);
-  const accountLoginStatus = buildAccountLoginStatus(config, oauthStatusWithCodex);
+  const addModalAccountRows = buildAddModalAccountRows(config, oauthProviders, t, colab.available);
+  const accountLoginStatus: ReturnType<typeof buildAccountLoginStatus> = {
+    ...buildAccountLoginStatus(config, oauthStatusWithCodex),
+    ...(colab.status ? { [GOOGLE_COLAB_PROVIDER_ID]: colab.status } : {}),
+  };
   const isForwardProvider = (name: string) => config.providers[name]?.authMode === "forward";
 
   const onAccountLogin = async (provider: string, addAccount = false) => {
@@ -709,6 +719,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
         quotaForceRefresh={quotaRefresh.force}
         onQuotaRefreshSettled={settleQuotaRefresh}
         onRefreshAllQuotas={refreshAllProviderQuotas}
+        signInOnly={colab.workspace}
         detail={(item, data) => {
           const loginStatus = accountLoginStatus[item.name] ?? oauthStatus[item.name] ?? oauthStatus[oauthCredentialSlot(item.name)];
           return (

@@ -19,6 +19,7 @@ import { connectV2Copy } from "./v2-pages/connect-copy";
 import { startupV2Copy } from "./v2-pages/startup-copy";
 import { proxyV2Copy } from "./v2-pages/proxy-copy";
 import { telemetryProfileCopy } from "./v2-pages/telemetry-profile-copy";
+import { colabCopy } from "./colab-copy";
 import type { TKey } from "./en";
 
 /**
@@ -183,6 +184,7 @@ export const ja: Record<TKey, string> = {
   ...startupV2Copy("ja"),
   ...proxyV2Copy("ja"),
   ...telemetryProfileCopy("ja"),
+  ...colabCopy("ja"),
   "claude.tierDefaults.unset": "未指定（既存のClaude設定を維持）",
   "claude.tierDefaults.recovery": "適用が停止し、自動復元に失敗しました。再試行する前に以下のバックアップを確認してください。",
   "claude.tierDefaults.title": "CLIのティア既定モデル",

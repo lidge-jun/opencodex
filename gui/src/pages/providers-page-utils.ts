@@ -3,6 +3,7 @@ import type { AccountLoginRow, AccountLoginStatus } from "../components/provider
 import type { TFn } from "../i18n/shared";
 import { formatProviderDisplayName } from "../provider-icons";
 import { codexAccountProviderNames } from "../provider-payload";
+import { GOOGLE_COLAB_PROVIDER_ID } from "../../../src/providers/login-only";
 import type { OAuthStatus, ProvidersConfig } from "./providers-shared";
 import { oauthLabel } from "./providers-shared";
 
@@ -10,6 +11,7 @@ export function buildAddModalAccountRows(
   config: ProvidersConfig,
   oauthProviders: string[],
   t: TFn,
+  colabAvailable = false,
 ): AccountLoginRow[] {
   return [
     ...codexAccountProviderNames(config.providers)
@@ -21,9 +23,11 @@ export function buildAddModalAccountRows(
       })),
     ...Object.entries(config.providers).filter(([, row]) => row.adapter === "agy-acp")
       .map(([id]) => ({ id, label: formatProviderDisplayName(id, t), kind: "agy" as const, statusLabel: t("agyAccounts.hint") })),
-    ...oauthProviders
+    ...[...oauthProviders, ...(colabAvailable ? [GOOGLE_COLAB_PROVIDER_ID] : [])]
       .toSorted((a, b) => a.localeCompare(b))
-      .map(id => ({ id, label: oauthLabel(id), kind: "oauth" as const })),
+      .map(id => id === GOOGLE_COLAB_PROVIDER_ID
+        ? { id, label: oauthLabel(id), kind: "colab" as const, statusLabel: t("colab.catalogHint") }
+        : { id, label: oauthLabel(id), kind: "oauth" as const }),
   ];
 }
 

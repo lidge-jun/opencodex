@@ -8,7 +8,8 @@ export type AccountLoginStatus = { loggedIn: boolean; email?: string; error?: st
 export type AccountLoginRow = {
   id: string;
   label: string;
-  kind: "oauth" | "key" | "codex" | "agy";
+  /** "colab" signs in on its own card, because it brings no models. */
+  kind: "oauth" | "key" | "codex" | "agy" | "colab";
   statusLabel?: string;
   /** Optional deep-link for codex/account-pool management. */
   href?: string;
