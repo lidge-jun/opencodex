@@ -36,6 +36,8 @@ import { formatErrorResponse } from "../../bridge";
 import { clientCancelledResponse } from "./core-errors";
 import { formatCodexProviderForLog, handOffThreadAffinityGeneration } from "../../codex/routing";
 import { mapCodexAuthContextErrorToResponse, nativeMainRefreshFailureResponse } from "./codex-auth-error";
+import { canPortConversationState, collectConversationStateCarriers } from "./account-change-state";
+import { isToolLoopContinuation } from "./combo-tool-loop-pin";
 import {
   isTerminalCodexPoolRefreshFailure,
   forceRefreshCodexPoolToken,
@@ -230,6 +232,16 @@ export function codexRouteCredentialOwnership(
 }
 
 
+/** Only a fresh request can leave this Pool for a different destination. */
+function portablePoolCandidate(body: unknown): boolean {
+  if (!body || typeof body !== "object" || Object.hasOwn(body, "stream_id") || isToolLoopContinuation(body)) return false;
+  // Stored items and pending approvals belong to the provider which issued them.
+  const { input } = body as { input?: unknown };
+  if (Array.isArray(input) && input.some(item =>
+    item?.type === "item_reference" || item?.type === "mcp_approval_response")) return false;
+  return canPortConversationState(collectConversationStateCarriers(body)).portable;
+}
+
 /**
  * Resolve Codex auth for a route. On unusable contexts, releases any probe lease
  * before returning the 401 (nothing reaches upstream).
@@ -243,6 +255,7 @@ export async function resolveResponsesCodexAuth(
   retainAccountForUploadedFiles = false,
   serviceTier?: string,
   daybreakSelection?: ResolveCodexAuthContextOptions["daybreakSelection"],
+  fallbackCandidateBody?: unknown,
 ): Promise<ResponsesAuthResolution> {
   let authCtx: CodexAuthContext | undefined;
   // Ingress already refuses assertion_only; a later internal hop must not reach a pool or
@@ -428,6 +441,7 @@ export async function resolveResponsesCodexAuth(
     if (err instanceof AgentAssertionUnsupportedError) return { ok: false, response: markProxyError(agentAssertionUnsupportedResponse()) };
     const response = mapCodexAuthContextErrorToResponse(err, {
       accountSelector: route.codexAccountNamespace,
+      poolCandidate: !authCtx && route.codexAccountId === undefined && portablePoolCandidate(fallbackCandidateBody),
       now: Date.now(),
     });
     if (response) return { ok: false, response };

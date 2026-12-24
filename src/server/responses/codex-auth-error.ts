@@ -5,6 +5,7 @@ import { CodexInstallationIdUnavailableError } from "../../codex/installation-id
 import { formatErrorResponse } from "../../bridge";
 import { formatClientRetryAfter } from "../../lib/client-retry-after";
 import { markLocalRefusalNonReplayable } from "../../lib/upstream-retry";
+import { markPolicyCandidateRefusal } from "./policy-request-scope";
 import {
   CodexAccountCooldownError, CodexMainAccountHardLockError, CodexMainAccountCreditsOffError, CodexPoolAccountCreditsOffError, CodexReserveUnavailableError, CodexRecoveryWithheldError,
   codexMainProfileDrainingResponse,
@@ -27,6 +28,8 @@ import { markCodexAccountCooldownResponse } from "../../codex/account-cooldown-r
 
 export interface CodexAuthContextErrorResponseOptions {
   accountSelector?: string;
+  /** An unsent, portable candidate inside an admitted failover chain. */
+  poolCandidate?: boolean;
   now: number;
 }
 
@@ -100,7 +103,9 @@ function recoveryWithheldResponse(message: string, retryAfter: string): Response
   });
 }
 
-function poolPlacementResponse(placement: NonNullable<CodexPoolAuthenticationError["placement"]>): Response {
+function poolPlacementResponse(
+  placement: NonNullable<CodexPoolAuthenticationError["placement"]>, candidate = false,
+): Response {
   let response: Response;
   if (placement === "quota") {
     response = markProxyError(formatErrorResponse(
@@ -115,6 +120,9 @@ function poolPlacementResponse(placement: NonNullable<CodexPoolAuthenticationErr
       "Codex Pool has no available account while temporary health holds are active", "30",
     ), "recovery");
   }
+  // Let the chain apply its own hop and spend guards. A local hold does
+  // not prove upstream exhaustion for quota-only failover.
+  if (candidate) return markPolicyCandidateRefusal(response);
   markLocalRefusalNonReplayable(response);
   return response;
 }
@@ -181,7 +189,7 @@ export function mapCodexAuthContextErrorToResponse(
     return codexModelAvailabilityErrorResponse(error);
   }
   if (error instanceof CodexPoolAuthenticationError && error.placement) {
-    return poolPlacementResponse(error.placement);
+    return poolPlacementResponse(error.placement, options.poolCandidate);
   }
   if (error instanceof CodexPoolAuthenticationError || error instanceof CodexDirectAuthenticationError) {
     return markProxyError(formatErrorResponse(401, "authentication_error",

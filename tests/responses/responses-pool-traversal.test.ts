@@ -7,6 +7,8 @@ import { setObservedDenialGenerationCheck } from "../../src/codex/observed-model
 import { clearAccountQuota, updateAccountQuota } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexQuotaHealthSnapshot, recordCodexUpstreamOutcome } from "../../src/codex/routing";
 import { clearCodexPoolRefreshFailure, noteCodexPoolRefreshFailure } from "../../src/codex/pool-refresh-backoff";
+import { clearComboTargetCooldowns } from "../../src/combos/failover";
+import { clearComboSelectionState } from "../../src/combos/resolve";
 import { clearPoolRotationState } from "../../src/codex/pool-rotation";
 import { recordCodexModelDenialEvidence, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { isNonReplayableResponse, markResponseNonReplayable } from "../../src/lib/upstream-retry";
@@ -54,6 +56,8 @@ beforeEach(() => {
   clearCodexUpstreamHealth();
   clearAccountQuota();
   clearPoolRotationState();
+  clearComboTargetCooldowns();
+  clearComboSelectionState();
   forgetCodexFailureWindows();
   resetCodexModelEntitlementCacheForTests();
   setObservedDenialGenerationCheck(beginCodexAccountGenerationLiveCheck);
@@ -74,6 +78,8 @@ afterEach(() => {
   clearCodexUpstreamHealth();
   clearAccountQuota();
   clearPoolRotationState();
+  clearComboTargetCooldowns();
+  clearComboSelectionState();
   forgetCodexFailureWindows();
   resetCodexModelEntitlementCacheForTests();
   if (previousOcxHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -84,13 +90,13 @@ afterEach(() => {
 });
 
 function config(): OcxConfig {
-  return { defaultProvider: "openai", activeCodexAccountId: "a", autoSwitchThreshold: 80,
+  return { port: 0, defaultProvider: "openai", activeCodexAccountId: "a", autoSwitchThreshold: 80,
     upstreamFailoverThreshold: 3, providers: { openai: { adapter: "openai-responses",
       baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward",
       codexAccountMode: "pool", upstreamWebsocket: false } },
     codexAccounts: ["a", "b", "c"].map(id => ({ id, email: "", isMain: false })),
     codexAccountNamespaces: { fixture: "a" },
-  } as OcxConfig;
+  };
 }
 
 async function call(cfg = config(), selector = model, options: Parameters<typeof handleResponses>[3] = {}) {
@@ -130,14 +136,14 @@ function linkPoolFixture(...eligibleStored: Array<"a" | "b">) {
   for (const id of ["a", "b"] as const) {
     if (eligibleStored.includes(id)) continue;
     updateAccountQuota(id, 100, Math.floor(now / 1000) + 3600);
-    recordCodexUpstreamOutcome(cfg, id, 429, { now, modelId: model, retryAfterMs: 3_600_000 });
+    recordCodexUpstreamOutcome(cfg, id, 429, { now, modelId: model, retryAfter: "3600" });
   }
   return { cfg, now, mainBearer: `Bearer ${access}`, key };
 }
 
 async function callLink(
   { cfg, key }: ReturnType<typeof linkPoolFixture>, selector = model, fixtureSession?: string,
-  options: Parameters<typeof handleResponses>[3] = {},
+  options: Parameters<typeof handleResponses>[3] = {}, body: Record<string, unknown> = {},
 ) {
   const headers = forwardLinkRequestHeaders(new Headers({ "content-type": "application/json",
     authorization: "Bearer fixture-client-native", "chatgpt-account-id": "fixture-client-workspace",
@@ -146,7 +152,7 @@ async function callLink(
   expect(headers.get("chatgpt-account-id")).toBeNull();
   const req = new Request(`https://${LINK_INGRESS_HOSTNAME}/v1/responses`, {
     method: "POST", headers,
-    body: JSON.stringify({ model: selector, input: "synthetic fixture", stream: false }),
+    body: JSON.stringify({ model: selector, input: "synthetic fixture", stream: false, ...body }),
   });
   const admission = resolveResponsesApiAuth(req, requestPolicyView(cfg, LINK_INGRESS_HOSTNAME, { allowedKeyIds: new Set([key.id]) }));
   expect(admission).toMatchObject({ kind: "configured", source: "bearer", keyId: key.id });
@@ -263,7 +269,10 @@ test.each([
     }
     if (blocker === "quota-cooldown") {
       recordCodexUpstreamOutcome(fixture.cfg, main, 429, {
-        now: fixture.now, modelId: model, retryAfterMs: 3_600_000,
+        now: fixture.now, modelId: model, retryAfter: "3600",
+      });
+      expect(getCodexQuotaHealthSnapshot(main, undefined, fixture.now)).toMatchObject({
+        cooldownSource: "retry-after", cooldownUntil: fixture.now + 3_600_000,
       });
     } else if (blocker === "model-refusal") {
       recordCodexModelDenialEvidence(main, model, undefined);
@@ -368,7 +377,7 @@ test.each(["quota", "paused-active", "missing"] as const)(
     const main = MAIN_CODEX_ACCOUNT_ID;
     if (cause === "quota") {
       recordCodexUpstreamOutcome(fixture.cfg, main, 429, {
-        now: fixture.now, modelId: model, retryAfterMs: 3_600_000,
+        now: fixture.now, modelId: model, retryAfter: "3600",
       });
     } else if (cause === "paused-active") {
       fixture.cfg.activeCodexAccountId = main;
@@ -395,6 +404,88 @@ test.each(["quota", "paused-active", "missing"] as const)(
         expect(response.status).toBe(401);
       }
     } finally { info.mockRestore(); }
+  },
+);
+
+function fallbackFixture(kind: "combo" | "policy", hold: "health" | "quota" | "paused" = "health") {
+  const fixture = linkPoolFixture();
+  const { cfg, now } = fixture;
+  if (hold === "health") {
+    for (let i = 0; i < 20; i++) noteCodexFailureWindowSample(cfg, MAIN_CODEX_ACCOUNT_ID, i < 6, now - 2000 + i);
+  } else if (hold === "quota") {
+    recordCodexUpstreamOutcome(cfg, MAIN_CODEX_ACCOUNT_ID, 429, { now, modelId: model, retryAfter: "3600" });
+  } else cfg.pausedCodexAccountIds = [MAIN_CODEX_ACCOUNT_ID, "a", "b"];
+  cfg.providers.backup = { adapter: "openai-responses", baseUrl: "https://backup.example/v1",
+    authMode: "key", apiKey: "fixture-backup", models: ["m"] };
+  const targets = [{ provider: "openai", model }, { provider: "backup", model: "m" }];
+  if (kind === "combo") cfg.combos = { chain: { strategy: "failover", targets, quotaOnlyFallback: false } };
+  else cfg.routingProfiles = { chain: { candidates: targets } };
+  return fixture;
+}
+
+for (const kind of ["combo", "policy"] as const) {
+  test.each(["health", "quota", "paused"] as const)(
+    `Link ${kind} can skip an unsent Pool target on a local %s hold`, async hold => {
+      const fixture = fallbackFixture(kind, hold);
+      const harness = installHarness();
+      const result = await callLink(fixture, `${kind}/chain`);
+      expect(result.status).toBe(200);
+      expect(harness.sends).toEqual(["Bearer fixture-backup"]);
+      expect(harness.backupAuths).toEqual(harness.sends);
+      expect(harness.refreshes).toEqual([]);
+      if (hold === "health") {
+        // A local refusal must not cool the whole provider after the account recovers.
+        forgetCodexFailureWindows();
+        expect((await callLink(fixture, `${kind}/chain`)).status).toBe(200);
+        expect(harness.sends).toEqual(["Bearer fixture-backup", fixture.mainBearer]);
+      }
+    },
+  );
+
+  test.each(["fallback off", "caller scope"] as const)(
+    `Link ${kind} cannot leave an unsent Pool target under %s`, async restraint => {
+      const fixture = fallbackFixture(kind);
+      const { cfg } = fixture;
+      if (restraint === "fallback off") cfg.fallback = { routes: { [`${kind}/chain`]: { provider: false } } };
+      else cfg.apiKeys![0] = { ...fixture.key, allowedProviders: ["openai"] };
+      const harness = installHarness();
+      const result = await callLink(fixture, `${kind}/chain`);
+      expect(harness.sends).toEqual([]);
+      expect(result.status).toBe(restraint === "caller scope" ? 403 : 503);
+    },
+  );
+
+  test.each([
+    ["conversation", { conversation: "conv_fixture" }],
+    ["previous response", { previous_response_id: "resp_fixture" }],
+    ["upload", { input: [{ role: "user", content: [{ type: "input_file", file_id: "file-fixture" }] }] }],
+    ["encrypted", { input: [{ type: "reasoning", encrypted_content: "fixture" }] }],
+    ["tool result", { input: [{ type: "function_call_output", call_id: "fixture", output: "done" }] }],
+    ["stored item", { store: true, input: [{ type: "item_reference", id: "rs_fixture" }] }],
+    ["approval", { input: [{ type: "mcp_approval_response", approval_request_id: "apr_fixture", approve: true }] }],
+    ["stream", { stream_id: "fixture" }],
+  ] as const)(`Link ${kind} keeps %s state on an unsent Pool target`, async (kindOfState, body) => {
+    const fixture = fallbackFixture(kind);
+    const harness = installHarness();
+    const result = await callLink(fixture, `${kind}/chain`, undefined, {}, body);
+    expect(harness.sends).toEqual([]);
+    expect(result.status).toBe(kindOfState === "previous response" ? 400 : 503);
+    if (result.status === 503) expect(result.nonReplayable).toBe(true);
+  });
+}
+
+test.each(["quota only", "no consent", "consent"] as const)(
+  "a local Pool health hold preserves metered Combo controls with %s", async policy => {
+    const fixture = fallbackFixture("combo");
+    const combo = fixture.cfg.combos!.chain!;
+    combo.targets[1]!.metered = true;
+    combo.allowMeteredTargets = true;
+    combo.quotaOnlyFallback = policy === "quota only";
+    fixture.cfg.apiKeys![0] = { ...fixture.key, allowMeteredComboTargets: policy !== "no consent" };
+    const harness = installHarness();
+    const result = await callLink(fixture, "combo/chain");
+    expect(harness.sends).toEqual(policy === "consent" ? ["Bearer fixture-backup"] : []);
+    expect(result.status).toBe(policy === "consent" ? 200 : 503);
   },
 );
 
@@ -514,7 +605,7 @@ test("one Responses request reaches eligible C after A model denial and B accoun
 test("known model and quota exclusions skip directly to C", async () => {
   const cfg = config();
   recordCodexModelDenialEvidence("a", model, readCodexAccountRecord("a")!.generation);
-  recordCodexUpstreamOutcome(cfg, "b", 429, { modelId: model, retryAfterMs: 60_000 });
+  recordCodexUpstreamOutcome(cfg, "b", 429, { modelId: model, retryAfter: "60" });
   const harness = installHarness();
   expect((await call(cfg)).status).toBe(200);
   expect(harness.sends).toEqual(["Bearer access-c"]);
@@ -719,7 +810,7 @@ test("spend-ledger ceiling stops account-rejection traversal before C when only 
     policy: { ...DEFAULT_SPEND_RESERVATION_POLICY, root: { maxTokens: 1_000 } },
   });
   const tightTracker = createRequestSpendTracker(
-    { model, provider: "openai", spendInputEstimateTokens: 100, spendOutputCeilingTokens: 400 },
+    { provider: "openai", spendInputEstimateTokens: 100, spendOutputCeilingTokens: 400 },
     "fixture-root-tight",
     tightLedger,
   );
@@ -802,7 +893,7 @@ test("5xx-wrapped organization quota denial vetoes rotation while still recordin
   }, { status: 502 }) });
   expect((await call()).status).toBe(502);
   expect([...new Set(harness.sends)]).toEqual(["Bearer access-a"]);
-  expect(getCodexQuotaHealthSnapshot("a")?.cooldownUntil).toBeGreaterThan(Date.now());
+  expect(getCodexQuotaHealthSnapshot("a", undefined)?.cooldownUntil).toBeGreaterThan(Date.now());
 });
 
 test("5xx-wrapped quota payloads with scoped errors or output are classified as non_account without authorizing traversal", async () => {
