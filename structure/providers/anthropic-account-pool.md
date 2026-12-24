@@ -59,7 +59,7 @@ identities are omitted from both labels in masked mode.
 Claude email metadata from the catalog/Add Provider account-status projection without mutating
 the source OAuth status; generic/custom account-status labels remain intact. The current quota section keeps
 that label even if usage is unavailable. Pro, Max 5x and Team retain the measured weekly window regardless
-of which is binding; an explicitly inactive session publishes no five-hour window. An explicitly null
+of which is binding; an explicitly inactive session publishes its five-hour reading for display only. An explicitly null
 five-hour bucket permits a session meter only when its finite measurement is explicitly active.
 
 `src/oauth/google-antigravity.ts` persists `loadCodeAssist`'s `paidTier.id`, falling back
@@ -200,7 +200,7 @@ preserves, `null` deletes and an instance sets; an unset choice is never written
 and the raw advisory projection in `src/providers/quota/anthropic-decision-windows.ts`. Recognized `limits`
 rows (`session`, `weekly_all`, and model-scoped `weekly_scoped`) supersede legacy counterparts before selection.
 Duplicates, malformed shared measurements, unknown kinds or families, and non-boolean active flags make family
-enumeration incomplete. A finite `weekly_all` reading informs routing and cooldown recovery even when inactive. An explicitly inactive `session` publishes no five-hour percent (no routing, exhaustion or legacy fallback); with a non-null legacy `five_hour` its real percent stays on the probe quota for cooldown recovery only.
+enumeration incomplete. A finite `weekly_all` reading informs routing and cooldown recovery even when inactive. An explicitly inactive `session` publishes no five-hour percent (no routing, exhaustion or legacy fallback), only a display row; with a non-null legacy `five_hour` its real percent stays on the probe quota for cooldown recovery only.
 With explicit legacy `five_hour: null`, a five-hour meter requires a finite session marked active.
 
 Usage-based seats such as Enterprise can report an undated monthly fallback from enabled `extra_usage`.
