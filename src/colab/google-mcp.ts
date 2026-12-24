@@ -17,7 +17,7 @@ import { colabErrorFromResponse, ColabApiError, fetchFromGoogle, readGoogleJson,
 
 const MCP_URL = new URL("https://colaboratory.googleapis.com/mcp");
 const CALL_LIMIT_MS = 30_000;
-/** Google ends a call after 600 s. One that is still open well after that is dead. */
+/** Google ends a call after 600 s by its own description, and after 300 s in practice. One that is still open well after that is dead. */
 const EXECUTION_CALL_LIMIT_MS = 660_000;
 /**
  * The SDK's own limit cancels the call at Google, which would stop the code. It is set out of reach:
@@ -163,8 +163,6 @@ interface CallOptions {
   abandon?: AbortSignal;
   /** The tool call itself, not the handshake before it, is about to be sent. */
   onSend?: () => void;
-  /** Google has taken the tool call. */
-  onOpen?: () => void;
   clock?: ColabClock;
 }
 
@@ -192,7 +190,7 @@ class CallConnection extends StreamableHTTPClientTransport {
   async #send(init: RequestInit = {}): Promise<Response> {
     // The SDK opens a listening stream after the handshake. Google's answers arrive on the calls themselves.
     if (init.method !== "POST" || typeof init.body !== "string") return new Response(null, { status: 405 });
-    const { account, onSend, onOpen, clock = systemClock } = this.options;
+    const { account, onSend, clock = systemClock } = this.options;
     const message = parseRecord(init.body) ?? {};
     const headers = new Headers(init.headers);
     const closed = init.signal;
@@ -212,12 +210,11 @@ class CallConnection extends StreamableHTTPClientTransport {
         // Bun ends a connection after 5 silent minutes, which is less than one execution may take.
         return orAborted(fetchFromGoogle(MCP_URL.href, { method: "POST", headers, body: JSON.stringify(message), signal, timeout: false }), signal);
       }, account);
-      if (!response.ok) throw colabErrorFromResponse(response.status, await readGoogleJson(response, signal));
+      if (!response.ok) throw httpError(response.status, await readGoogleJson(response, signal));
       if (id === undefined) {
         await response.body?.cancel();
         return new Response(null, { status: 202 });
       }
-      if (isToolCall) onOpen?.();
       const answer = await readAnswer(response, signal);
       if (isRecord(answer.error)) throw colabErrorFromResponse(undefined, answer);
       const session = response.headers.get("mcp-session-id");
@@ -232,6 +229,26 @@ class CallConnection extends StreamableHTTPClientTransport {
   }
 }
 
+/** The error of a failed tool call. Often it is one sentence without any code. */
+function toolError(result: JsonRecord, httpStatus?: number): ColabApiError {
+  const text = firstText(result);
+  const failure = isRecord(result.structuredContent) ? result.structuredContent : parseRecord(text) ?? {};
+  return colabErrorFromResponse(httpStatus, { error: isRecord(failure.error) ? failure.error : "code" in failure || "status" in failure ? failure : { message: text } });
+}
+
+function firstText({ content }: JsonRecord): string {
+  const [first] = Array.isArray(content) ? content as unknown[] : [];
+  return isRecord(first) && typeof first.text === "string" ? first.text : "";
+}
+
+/** The error of an HTTP failure. Google refuses a tool call over its limits with the failed result as the body. */
+function httpError(status: number, body: unknown): Error {
+  // A page in place of JSON is from a server on the way, such as the 502 that ends a long call. It does not know what became of the code.
+  if (status >= 500 && !isRecord(body)) return new ColabCallCutError(false);
+  const result = isRecord(body) && isRecord(body.result) ? body.result : body;
+  return isRecord(result) && result.isError === true ? toolError(result, status) : colabErrorFromResponse(status, body);
+}
+
 async function callColabTool(name: string, args: JsonRecord, options: CallOptions, limitMs = CALL_LIMIT_MS): Promise<JsonRecord> {
   const { interrupt, abandon } = options;
   const connection = new CallConnection(options, limitMs);
@@ -242,13 +259,8 @@ async function callColabTool(name: string, args: JsonRecord, options: CallOption
     if (abandon?.aborted) throw new ColabCallCutError(false);
     await client.connect(connection, { timeout: SDK_LIMIT_MS });
     const result = await client.callTool({ name, arguments: args }, undefined, { timeout: SDK_LIMIT_MS, signal: interrupt });
-    const [content] = Array.isArray(result.content) ? result.content as unknown[] : [];
-    const text = isRecord(content) && typeof content.text === "string" ? content.text : "";
-    if (result.isError === true) {
-      const failure = isRecord(result.structuredContent) ? result.structuredContent : parseRecord(text) ?? {};
-      throw colabErrorFromResponse(undefined, { error: isRecord(failure.error) ? failure.error : "code" in failure || "status" in failure ? failure : { message: text } });
-    }
-    return isRecord(result.structuredContent) ? result.structuredContent : parseRecord(text) ?? {};
+    if (result.isError === true) throw toolError(result);
+    return isRecord(result.structuredContent) ? result.structuredContent : parseRecord(firstText(result)) ?? {};
   } catch (error) {
     if (interrupt?.aborted) throw new ColabInterruptedError(await connection.noticesTaken());
     if (abandon?.aborted) throw new ColabCallCutError(false);
@@ -300,7 +312,7 @@ async function callSimpleTool(name: string, args: JsonRecord, options: CallOptio
   try {
     return await callColabTool(name, args, options);
   } catch (error) {
-    throw error instanceof ColabCallCutError ? new ColabApiError("unreachable") : error;
+    throw error instanceof ColabCallCutError ? new ColabApiError("unavailable") : error;
   }
 }
 

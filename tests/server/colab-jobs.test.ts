@@ -1,6 +1,6 @@
 /** Running code: what is repeated, what is never repeated, and what stops it. All of it on a fake clock. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { settle, ColabHarness, MINUTE, stream, toolFailure, type FakeColab } from "../helpers/google-colab-server";
+import { settle, ColabHarness, htmlPage, MINUTE, stream, toolFailure, type FakeColab } from "../helpers/google-colab-server";
 import { googleError, MARKER, tokenAnswer } from "../helpers/google-colab-fixture";
 
 let colab: FakeColab;
@@ -57,25 +57,33 @@ describe("an answer", () => {
 });
 
 describe("the same execution goes on", () => {
-  test("after Google cuts the call at 600 s", async () => {
-    colab.onExecute = async call => {
-      if (call.attempt === 3) return colab.result(call);
-      await colab.clock.sleep(10 * MINUTE);
-      return toolFailure("DEADLINE_EXCEEDED");
+  test.each([
+    ["after 300 s with an HTML page, as it does", { ms: 5 * MINUTE, answer: () => htmlPage(502) }, 5],
+    ["after 600 s with an error, as it says it does", { ms: 10 * MINUTE, answer: () => toolFailure("DEADLINE_EXCEEDED") }, 3],
+  ])("when Google cuts the call %s", async (_name, callLimit, calls) => {
+    colab.callLimit = callLimit;
+    colab.python = async () => {
+      await colab.clock.sleep(21 * MINUTE);
+      return { stdout: "finished\n" };
     };
     const job = await ocx.job("run");
-    await colab.clock.advance(19 * MINUTE);
-    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress", phase: "running" });
-    await colab.clock.advance(2 * MINUTE);
-    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done", stdout: "ran 1+1\n" });
-    expect(colab.executions).toHaveLength(3);
+    for (let minute = 1; minute < 21; minute += 1) {
+      await colab.clock.advance(MINUTE);
+      expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress", phase: "running" });
+    }
+    await colab.clock.advance(MINUTE);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done", stdout: "finished\n" });
+    expect(colab.executions).toHaveLength(calls);
     oneExecution();
+    expect(colab.cancelled).toEqual([]);
   });
 
   test.each([
     ["ends without an answer", () => stream(": keep-alive\n\n", "end")],
     ["breaks after a notification", () => stream('event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{}}\n\ndata: {"jsonrpc":"2.0","method":"notif', "break")],
-    ["is refused by a server on the way", () => new Response(`<html>${MARKER}</html>`, { status: 502 })],
+    ["is refused by a server on the way", () => htmlPage(502)],
+    ["fails at a server on the way", () => htmlPage(500)],
+    ["is refused with an error of the service", () => googleError(503, { status: "UNAVAILABLE" })],
     ["reports that Google is unavailable", () => toolFailure("UNAVAILABLE")],
     ["reports it as an RPC error", () => stream(`data: {"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"${MARKER}","data":{"code":4,"status":"DEADLINE_EXCEEDED"}}}\n\n`, "end")],
   ])("when the stream %s", async (_name, cut) => {
@@ -153,21 +161,56 @@ describe("an execution is never repeated", () => {
   });
 });
 
-test("Google's request limit is answered with growing pauses", async () => {
-  const sentAt: number[] = [];
-  colab.onExecute = call => {
-    sentAt.push(colab.clock.now());
-    return call.attempt < 5 ? toolFailure("RESOURCE_EXHAUSTED") : undefined;
-  };
-  const job = await ocx.job("run");
-  await colab.clock.advance(MINUTE);
-  expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done" });
-  expect(sentAt.slice(1).map((time, index) => time - sentAt[index]!)).toEqual([1_000, 2_000, 4_000, 8_000]);
+describe("Google's limit of a few runs per minute", () => {
+  const executeCalls = () => colab.requests.filter(request => request === "execute_code").length;
 
-  colab.onExecute = () => googleError(429, { status: "RESOURCE_EXHAUSTED" });
-  const refused = await ocx.job("run");
-  await colab.clock.advance(7 * MINUTE);
-  expect(await ocx.follow(refused.jobId)).toMatchObject({ status: "failed", failure: { code: "quota" } });
+  test("is waited out, and the job says so", async () => {
+    colab.runsPerMinute = 3;
+    for (let run = 0; run < 3; run += 1) expect(await ocx.job("run")).toMatchObject({ status: "done" });
+    const job = await ocx.job("run", { code: "fourth" });
+    expect(job).toMatchObject({ status: "in_progress", phase: "waiting_for_quota" });
+    expect(colab.started).toHaveLength(3);
+    await colab.clock.advance(40_000);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done", stdout: "ran fourth\n" });
+    // Asked again after 5, 10 and 20 seconds. Nothing but runs is spent on the limit.
+    expect(executeCalls()).toBe(7);
+    expect(colab.requests.filter(request => request.includes("session"))).toEqual([]);
+    expect(colab.started).toHaveLength(4);
+  });
+
+  test("shows \"running\" again once Google took the code", async () => {
+    colab.runsPerMinute = 1;
+    await ocx.job("run");
+    colab.python = async () => { await colab.clock.sleep(MINUTE); return {}; };
+    const job = await ocx.job("run");
+    expect(job.phase).toBe("waiting_for_quota");
+    await colab.clock.advance(80_000);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress", phase: "running" });
+  });
+
+  test("can also meet the code that already runs, which is then found again", async () => {
+    colab.python = async () => { await colab.clock.sleep(6 * MINUTE); return { stdout: "finished\n" }; };
+    colab.onExecute = call => call.attempt === 2 ? toolFailure("RESOURCE_EXHAUSTED") : undefined;
+    const job = await ocx.job("run");
+    await colab.clock.advance(5 * MINUTE + 1_000);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress", phase: "reattaching" });
+    await colab.clock.advance(MINUTE);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done", stdout: "finished\n" });
+    oneExecution();
+  });
+
+  test("ends the job after 10 minutes, and cancelling before that sends nothing", async () => {
+    colab.runsPerMinute = 0;
+    const [dropped, refused] = [await ocx.job("run"), await ocx.job("run", { client: "client-b" })];
+    expect(await ocx.follow(dropped.jobId, { action: "cancel", waitMs: 1_000 })).toMatchObject({ status: "cancelled" });
+    await colab.clock.advance(12 * MINUTE);
+    const { failure, status } = await ocx.follow(refused.jobId);
+    expect([status, failure!.code]).toEqual(["failed", "quota"]);
+    expect(failure!.message).toContain("did not run");
+    expect(failure!.message).not.toContain("123456789012");
+    expect(colab.started).toEqual([]);
+    expect(colab.requests).not.toContain("delete_session");
+  });
 });
 
 describe("stopping code", () => {
@@ -249,6 +292,7 @@ describe("sessions", () => {
     expect(colab.cancelled).toEqual([]);
     expect(await ocx.follow(next.jobId)).toMatchObject({ phase: "waiting_for_session" });
     await ocx.follow(slow.jobId, { action: "cancel", waitMs: 1_000 });
+    await settle();
     expect(await ocx.follow(next.jobId)).toMatchObject({ status: "done" });
     expect(colab.started.map(({ code }) => code)).toEqual(["slow", "beside", "next"]);
   });

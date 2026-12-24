@@ -47,10 +47,10 @@ describe("the tools an agent sees", () => {
       expect(instructions).toContain(part);
     }
     expect(instructions.length).toBeLessThan(1_500);
-    for (const tool of tools) expect(tool.description!.length).toBeLessThan(450);
+    for (const tool of tools) expect(tool.description!.length).toBeLessThan(500);
     // A client may show only the tools, so the one that runs code says the essentials itself.
     const run = tools.find(tool => tool.name === "colab_run")!;
-    for (const part of ["GPU", "OCR", "no need to ask", "tokens"]) expect(run.description).toContain(part);
+    for (const part of ["GPU", "OCR", "no need to ask", "tokens", "several steps into one run"]) expect(run.description).toContain(part);
     expect(JSON.stringify(run.inputSchema)).not.toContain("enum");
     expect(proxy.requests).toEqual([]);
   });

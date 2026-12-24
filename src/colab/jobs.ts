@@ -16,12 +16,16 @@ import { DEFAULT_IDLE_MINUTES, fits, type ColabRuntimes, type ColabSession, type
 const MINUTE_MS = 60_000;
 const MAX_JOBS = 64;
 const KEEP_FINISHED_MS = 30 * MINUTE_MS;
-const FIRST_PAUSE_MS = 1_000;
+const FIRST_PAUSE_MS = 2_000;
+/** Google takes a few runs per minute, and every repetition counts as one. */
+const FIRST_QUOTA_PAUSE_MS = 5_000;
 const LONGEST_PAUSE_MS = 60_000;
+/** A refusal comes at once, so Google has taken a call that is still open after this. */
+const TAKEN_CALL_MS = 3_000;
 /** A call that stayed open this long was attached to the code, so the connection works. */
 const WORKING_CALL_MS = 30_000;
 /** Google said that the code did not run because of its request limit. */
-const REFUSED_GIVE_UP_MS = 5 * MINUTE_MS;
+const REFUSED_GIVE_UP_MS = 10 * MINUTE_MS;
 /** The code may run on while Google cannot be reached. */
 const CUT_OFF_GIVE_UP_MS = 30 * MINUTE_MS;
 
@@ -39,7 +43,8 @@ export interface JobView extends Partial<JobOutput> {
   releasedRuntime?: boolean;
 }
 
-type JobPhase = "starting_runtime" | "waiting_for_session" | "running" | "reattaching";
+/** "waiting_for_quota": Google takes no more runs in this minute, and the code has not started. */
+export type JobPhase = "starting_runtime" | "waiting_for_session" | "waiting_for_quota" | "running" | "reattaching";
 type JobOutcome = Pick<JobView, "status" | "failure" | "releasedRuntime"> & Partial<JobOutput>;
 
 export interface Job {
@@ -278,11 +283,13 @@ export class ColabJobs {
     for (;;) {
       const sentAt = this.clock.now();
       let sent = false;
+      const over = new AbortController();
+      const onSend = (): void => {
+        sent = true;
+        void this.clock.sleep(TAKEN_CALL_MS, over.signal, true).then(() => { if (!over.signal.aborted) job.phase = "running"; });
+      };
       try {
-        return await executeColabCode(execution, {
-          account: runtime.account, clock: this.clock, interrupt: end.signal, abandon: runtime.gone.signal,
-          onSend: () => { sent = true; }, onOpen: () => { job.phase = "running"; },
-        });
+        return await executeColabCode(execution, { account: runtime.account, clock: this.clock, interrupt: end.signal, abandon: runtime.gone.signal, onSend });
       } catch (error) {
         if (runtime.gone.signal.aborted) throw runtime.gone.signal.reason;
         if (error instanceof ColabInterruptedError) {
@@ -296,15 +303,20 @@ export class ColabJobs {
         const attached = verdict === "cut" && lasted >= WORKING_CALL_MS;
         failingSince = attached ? undefined : failingSince ?? sentAt;
         if (failingSince !== undefined && now - failingSince >= (started ? CUT_OFF_GIVE_UP_MS : REFUSED_GIVE_UP_MS)) {
+          if (verdict === "refused" && !started) {
+            throw new ColabApiError("quota", { message: "Google allows only a few runs per minute, and for 10 minutes there was no room for this one. The code did not run. Try again later, with several steps in one run." });
+          }
           if (!started) throw error instanceof ColabApiError ? error : new ColabApiError("unreachable");
           throw new ColabApiError("unreachable", { message: "Google could not be reached for 30 minutes, so OpenCodex stopped waiting. The code may still be running in its session." });
         }
-        pause = attached ? 0 : Math.max(FIRST_PAUSE_MS, pause);
-        // Google ends every call after 10 minutes. That is no trouble worth telling.
-        if (!attached) job.phase = "reattaching";
+        pause = attached ? 0 : Math.max(verdict === "refused" ? FIRST_QUOTA_PAUSE_MS : FIRST_PAUSE_MS, pause);
+        // Google ends every call after 5 to 10 minutes. That is no trouble worth telling.
+        if (!attached) job.phase = verdict === "refused" && !started ? "waiting_for_quota" : "reattaching";
+      } finally {
+        over.abort();
       }
       if (pause > 0) await this.clock.sleep(pause, stop);
-      pause = Math.min(Math.max(FIRST_PAUSE_MS, pause * 2), LONGEST_PAUSE_MS);
+      pause = Math.min(pause * 2, LONGEST_PAUSE_MS);
       if (stop.aborted) {
         if (started && !runtime.gone.signal.aborted) await this.#closeSession(job, sessionId);
         this.#assertWanted(job);
@@ -325,8 +337,8 @@ export class ColabJobs {
     if (error.status === "ABORTED") throw new ColabRequestError("session_lost");
     if (error.status === "NOT_FOUND" && await this.runtimes.confirmGone(runtime)) throw runtime.gone.signal.reason;
     // The usual advice to try again would run the code a second time.
-    if (sent && error.code === "unavailable") {
-      throw new ColabApiError(error.code, { status: error.status, message: "Google failed while it handled this code and did not say how far it came. OpenCodex did not send it again. Check what it left behind before you repeat it." });
+    if (sent && (error.code === "unavailable" || error.code === "unexpected_response")) {
+      throw new ColabApiError(error.code, { status: error.status, message: "Google reported an error for this code and did not say how far it came. OpenCodex did not send it again. Check what it left behind before you repeat it." });
     }
     throw error;
   }

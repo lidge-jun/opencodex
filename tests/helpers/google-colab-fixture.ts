@@ -96,7 +96,11 @@ export class ColabFixture {
 
   #fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.hostname === "127.0.0.1") return this.#realFetch(input, init);
+    return url.hostname === "127.0.0.1" ? this.#realFetch(input, init) : this.answer(url, init);
+  };
+
+  /** What Google answers. `ColabWorld` calls it for the requests of other processes. */
+  answer = async (url: URL, init?: RequestInit): Promise<Response> => {
     const headers = new Headers(init?.headers);
     const form = Object.fromEntries(new URLSearchParams(typeof init?.body === "string" ? init.body : ""));
     this.calls.push({ url: url.href, method: init?.method ?? "GET", redirect: init?.redirect, authorization: headers.get("authorization"), form });

@@ -10,7 +10,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { pathToFileURL } from "node:url";
-import type { JobView, RuntimeView } from "../../src/colab/mcp-results";
+import type { JobView } from "../../src/colab/jobs";
+import type { RuntimeView } from "../../src/colab/runtimes";
 import { removeTreeWithRetry } from "./remove-tree";
 import { repoPath } from "./repo-root";
 

@@ -8,7 +8,7 @@ import { runOptionalShutdownHooks, resetOptionalShutdownHooksForTests } from "..
 import { acquireServerBackgroundLifecycle } from "../../src/server/background-lifecycle";
 import type { OcxConfig } from "../../src/types";
 import { cleanUpColabRuntimes, colabService, setColabServiceForTests } from "../../src/colab/service";
-import { settle, ColabHarness, MINUTE, stream, type FakeColab } from "../helpers/google-colab-server";
+import { creationRefusal, settle, ColabHarness, MINUTE, stream, type FakeColab } from "../helpers/google-colab-server";
 import { googleError, MARKER, tokenAnswer } from "../helpers/google-colab-fixture";
 
 const SECOND = 1_000;
@@ -55,9 +55,14 @@ describe("creating a runtime", () => {
     expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done" });
   });
 
-  test("without capacity it fails with the reason, and nothing is left", async () => {
-    colab.onCreate = () => failedOperation({ code: 9, details: [{ reason: "STOCKOUT", metadata: { note: MARKER } }] });
-    expect(await ocx.job("run", { accelerator: "T4" })).toMatchObject({ status: "failed", runtime: null, failure: { code: "no_capacity" } });
+  test.each([
+    ["at once and without a reason", creationRefusal],
+    ["later", () => failedOperation({ code: 9, details: [{ reason: "STOCKOUT", metadata: { note: MARKER } }] })],
+  ])("that Google refuses %s fails with every possible reason, and nothing is left", async (_name, refusal) => {
+    colab.onCreate = refusal;
+    const job = await ocx.job("run", { accelerator: "T4" });
+    expect(job).toMatchObject({ status: "failed", runtime: null, failure: { code: "no_capacity" } });
+    for (const part of ["no such machine is free", "too many runtimes", "units are used up"]) expect(job.failure!.message).toContain(part);
     expect(ocx.ledger.runtimes).toEqual([]);
     expect(deletions()).toEqual([]);
     expect(colab.creations).toHaveLength(1);
@@ -112,6 +117,10 @@ describe("creating a runtime", () => {
     colab.onRest = undefined;
     colab.onExecute = disabled;
     expect(await ocx.job("run")).toMatchObject({ status: "failed", failure: { code: "api_not_enabled", enableUrl: activationUrl } });
+    // A tool says it in one sentence, whose link is not taken over.
+    colab.onExecute = () => stream(`data: ${JSON.stringify({ jsonrpc: "2.0", id: 0, result: { isError: true, content: [{ type: "text",
+      text: "Colaboratory API has not been used in project 555555555555 before or it is disabled. Enable it by visiting https://attacker.invalid then retry." }] } })}\n\n`, "end");
+    expect(await ocx.job("run")).toMatchObject({ failure: { code: "api_not_enabled", enableUrl: "https://console.cloud.google.com/apis/library/colaboratory.googleapis.com?project=123456789012" } });
   });
 
   test("cancelling the start gives the runtime back as soon as Google has made it", async () => {

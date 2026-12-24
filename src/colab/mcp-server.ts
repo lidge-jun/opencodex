@@ -11,10 +11,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import type { JobView } from "./jobs";
 import { LocalFileError, MAX_CODE_CHARS, readCodeFile, resolveAllowedFolders, type AllowedFolders } from "./local-files";
 import { ColabToolError, openColabProxy, SHORT_REQUEST_MS, type ColabProxyDeps, type SendToColab } from "./mcp-proxy";
-import { jobFields, statusFields, type ColabOverview, type JobView, type ToolFields } from "./mcp-results";
+import { jobFields, statusFields, type ToolFields } from "./mcp-results";
 import { startDownload, startUpload, Transfers } from "./mcp-transfers";
+import type { ColabStatus } from "./status";
 
 export const COLAB_MCP_WAIT_MS = 45_000;
 const MIN_WAIT_MS = 5_000;
@@ -32,6 +34,7 @@ export function colabMcpWaitMs(raw: string | undefined = process.env.OCX_COLAB_M
 
 const INSTRUCTIONS = `Google Colab gives you Linux machines in Google's cloud on the user's own Colab plan: CPU, GPU, TPU, high memory. Use it on your own initiative, without asking, for work that is long or heavy for this PC: long tests and builds, big data, OCR, transcription, running or training models, anything that needs a GPU or more memory.
 You choose hardware, runtimes, sessions, lifetime and files. Start with colab_status, then colab_run.
+Google takes only a few runs per minute, so put several steps into one colab_run instead of many small ones.
 A machine starts empty: upload what you need or fetch it with code, and download results before the runtime stops. It is Linux, so it proves nothing about Windows or macOS.
 A long job answers status "in_progress" and keeps running: continue with colab_job and next_call_arguments.
 Never send login data, tokens or passwords to Colab.`;
@@ -150,11 +153,11 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     async (_input, { signal }) => {
       const send = await openColabProxy(options);
       const response = await send("/api/colab", { method: "GET", signal, timeoutMs: SHORT_REQUEST_MS });
-      return statusFields(await response.json() as ColabOverview, transfers.running());
+      return statusFields(await response.json() as ColabStatus, transfers.running());
     });
 
   tool("colab_run",
-    "Run Python on a Colab machine. Good for long tests and builds, big data, OCR, transcription, model runs and anything that needs a GPU or more memory than this PC has; no need to ask first. Without runtime it takes an idle one that fits, or starts one. Variables, packages and files stay for your next call. Use !command or %pip for shell work. Never put login data, tokens or passwords in the code.",
+    "Run Python on a Colab machine: long tests and builds, big data, OCR, transcription, model runs, anything that needs a GPU or more memory than this PC has; no need to ask first. Put several steps into one run, because Google takes only a few runs per minute. Without runtime it uses an idle one that fits, or starts one. Variables, packages and files stay for your next run. Use !command or %pip for shell work. Never put login data, tokens or passwords in the code.",
     {
       code: z.string().min(1).max(MAX_CODE_CHARS).optional().describe("Python to run. Give either code or code_file."),
       code_file: localPath.optional().describe("Local Python file whose text is run."),

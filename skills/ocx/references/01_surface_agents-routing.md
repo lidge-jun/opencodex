@@ -270,7 +270,9 @@ Show or change whether coding agents may use Google Colab, and list which client
 
 State-changing: yes. JSON mode: `envelope`.
 
-Drives no management route.
+| Method | Route |
+|---|---|
+| PUT | `/api/colab/settings` |
 
 | Flag | Value | Meaning |
 |---|---|---|
@@ -321,7 +323,10 @@ Stop Google Colab runtimes that OpenCodex created.
 
 State-changing: yes. JSON mode: `envelope`.
 
-Drives no management route.
+| Method | Route |
+|---|---|
+| GET | `/api/colab` |
+| DELETE | `/api/colab/runtimes/{id}` |
 
 | Flag | Value | Meaning |
 |---|---|---|
@@ -337,7 +342,15 @@ Serve the Google Colab tools to a coding client over stdio MCP.
 
 State-changing: yes. JSON mode: `none`.
 
-Drives no management route.
+| Method | Route |
+|---|---|
+| GET | `/api/colab` |
+| POST | `/api/colab/run` |
+| POST | `/api/colab/jobs/{id}` |
+| POST | `/api/colab/runtimes` |
+| DELETE | `/api/colab/runtimes/{id}` |
+| PUT | `/api/colab/runtimes/{id}/files` |
+| GET | `/api/colab/runtimes/{id}/files` |
 
 | Flag | Value | Meaning |
 |---|---|---|
