@@ -375,3 +375,7 @@ ocx update --tag preview
 ## Remote Hub クライアントのライフサイクル
 
 `ocx connect <url> --pairing-code-stdin`、`ocx connect status`、`ocx sync`、`ocx connect rotate --pairing-code-stdin` を使います。`ocx disconnect` はオフラインでローカル状態を復元しますが hub のキーは失効させません。接続中は `ocx connect revoke --admin-token-stdin` が保存済み `apiKeyId` を失効させ、切断後は hub の **接続 → API キー** を使います。秘密値は stdin だけで渡し、argv には入れません。
+
+## Claude Code コマンドシム（Linux と macOS）
+
+以前にシムをインストールした場合は、プロセス ID と端末を Claude に直接引き継ぐ新しい方式を使うために、`ocx claude-shim uninstall` を実行してから `ocx claude-shim install` を実行してください。[シムの詳細（英語）](/reference/cli/lifecycle/#claude-code-command-shim-linux-and-macos)を参照してください。
