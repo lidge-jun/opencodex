@@ -5,7 +5,24 @@ description: Opt-in local task delegation from Codex to the official Antigravity
 
 OpenCodex can delegate complete local engineering tasks from Codex to the unmodified official Antigravity CLI (`agy acp --sandbox`). Antigravity runs as an independent agent in an authorized workspace or worktree using its own reasoning, tools, sign-in, and permission engine, and returns a structured summary with independently observed git changes for Codex to review.
 
-This workflow is **separate from the `antigravity-acp` model-routing provider**. OpenCodex's existing `antigravity-acp` restrictions (`agy_acp_interactive_only` and `agy_acp_local_only`) remain unchanged.
+This workflow is **separate from the `antigravity-acp` model-routing provider**. The provider has its own restrictions (`agy_acp_interactive_only` and `agy_acp_local_only`), including a refusal for recognized automatic compaction.
+
+Codex calls the MCP tool explicitly. This integration does not intercept or replace Codex's native subagent tool. The delegated prompt contains the task and its requested constraints, and Antigravity owns execution inside its session. Google permits calling the unmodified harness as a tool or subagent through supported interfaces under its [terms](https://antigravity.google/terms/) and [FAQ](https://antigravity.google/docs/faq/). Account enforcement outcomes are not guaranteed.
+
+## Route automatic compaction separately
+
+To route recognized automatic Codex compaction requests to an available, separately authenticated OpenAI provider, configure the existing `compactionRouting` setting in OpenCodex's `config.json`. Replace the example model with one your configured `openai` provider actually supports.
+
+```json
+{
+  "compactionRouting": {
+    "model": "openai/gpt-6.2-sol",
+    "triggers": ["auto"]
+  }
+}
+```
+
+This setting applies to recognized automatic compaction requests. It does not change ordinary task routing and requires a working OpenAI provider and quota. Compaction transmits conversation context to the selected provider. For trigger detection, scope, and native endpoint limitations, see [compaction routing](/reference/configuration/server/#compaction-routing).
 
 ## Prerequisites and policy
 

@@ -6,8 +6,8 @@
  * unattended Codex turn that Codex itself labels (a memory-pipeline turn, an automatic compaction or a spawned thread), a
  * combo member or a combo's internal decision call, a route chosen by subagent fallback, and a
  * request the listener classified as remote. No heuristic beyond those is applied.
- * `OCX_AGY_ACP_DELEGATION=1` at process startup lifts both refusals for every admitted request. Config selector
- * rules for this provider are unchanged.
+ * `OCX_AGY_ACP_DELEGATION=1` at process startup lifts the interactive and local refusals. Automatic
+ * compaction and model Combo requests remain refused. Config selector rules are unchanged.
  */
 import { detectMemoryModelPhase } from "../../server/responses/memory-models";
 import { isThreadSpawnRequest, isThreadSpawnTurnMetadata } from "../../server/effort-policy";
@@ -24,6 +24,8 @@ export interface AgyAcpPolicySignals {
   inboundTransport?: "websocket";
   /** HTTP ingress already saw an unattended turn label before translating the request. */
   unattendedHttpTurn?: boolean;
+  /** HTTP ingress identified automatic compaction before a bridge translated its body. */
+  autoCompactionHttpTurn?: boolean;
   comboAttempt?: boolean;
   subagentFallback?: boolean;
   /** A combo's internal decision call (JEV): combo machinery, refused like a combo member. */
@@ -59,7 +61,9 @@ function isAutoCompactionMetadata(value: unknown): boolean {
 }
 
 /** Codex labelled this turn as its own automatic compaction, in the frame's copy or (HTTP) the header. */
-function isAutoCompactionTurn({ headers, body, inboundTransport }: AgyAcpPolicySignals): boolean {
+function isAutoCompactionTurn({ headers, body, inboundTransport, autoCompactionHttpTurn }: AgyAcpPolicySignals): boolean {
+  // A bridge may replace the request body and headers after classifying the original ingress.
+  if (autoCompactionHttpTurn === true) return true;
   const client = body && typeof body === "object" && "client_metadata" in body ? body.client_metadata : undefined;
   const turn = client && typeof client === "object" && "x-codex-turn-metadata" in client
     ? client["x-codex-turn-metadata"] : undefined;
@@ -108,8 +112,21 @@ export function isUnattendedAgyAcpHttpTurn(headers: Headers, body?: unknown): bo
   return isUnattendedCodexTurn({ headers, body });
 }
 
+/** Preserve the specific automatic-compaction reason across HTTP bridges that translate metadata. */
+export function isAutoCompactionAgyAcpHttpTurn(headers: Headers, body?: unknown): boolean {
+  return isAutoCompactionTurn({ headers, body });
+}
+
 /** The refusal for a turn this provider must not serve, or undefined when it may run. */
 export function agyAcpPolicyRefusal(signals: AgyAcpPolicySignals): AgyAcpPolicyRefusal | undefined {
+  // This invariant applies even when delegated ACP requests are enabled. An auto compaction
+  // should be routed through compactionRouting or initiated manually, never sent to the CLI.
+  if (isAutoCompactionTurn(signals)) {
+    return { status: 403, errorType: "permission_error", code: AGY_ACP_INTERACTIVE_ONLY, message: AUTO_COMPACTION_MESSAGE };
+  }
+  if (signals.comboAttempt || signals.internalDecisionCall) {
+    return { status: 403, errorType: "permission_error", code: AGY_ACP_INTERACTIVE_ONLY, message: INTERACTIVE_MESSAGE };
+  }
   return AGY_ACP_DELEGATION ? undefined : localInteractiveAcpRefusal(signals);
 }
 

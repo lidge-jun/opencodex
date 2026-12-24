@@ -37,7 +37,7 @@ import { parseRequest } from "../../responses/parser";
 import { buildCompactV1Output, COMPACT_PROMPT, decodeCompactionSummary, extractCompactUserMessages } from "../../responses/compaction";
 import { applyReasoningRetention, appendRetentionNotice, type ReasoningRetentionResult } from "../../responses/reasoning-retention";
 import { FORWARD_HEADERS, sanitizeReasoningInputContent } from "../../adapters/openai-responses";
-import { isUnattendedAgyAcpHttpTurn } from "../../adapters/agy-acp/policy";
+import { isAutoCompactionAgyAcpHttpTurn, isUnattendedAgyAcpHttpTurn } from "../../adapters/agy-acp/policy";
 import { localAcpPreflightResponse } from "./vibe-acp-preflight";
 import { repairUrlCitationAnnotations, stripCanonicalOnlyChatgptTopLevelFields, stripProviderInputItemMetadata } from "../../adapters/openai-responses/request-strips";
 import { expandPreviousResponseInput, previousResponseProviderState, rememberResponseState } from "../../responses/state";
@@ -1552,12 +1552,14 @@ async function handleResponsesCompactInTurn(
   // ROUTED model: run the v2 synthetic-compaction turn internally (appends COMPACT_PROMPT, no
   // tools) and decode the resulting ocx1 envelope into plain v1 replacement-history items.
   const agyAcpUnattendedHttpTurn = isUnattendedAgyAcpHttpTurn(req.headers, raw);
+  const agyAcpAutoCompactionHttpTurn = isAutoCompactionAgyAcpHttpTurn(req.headers, raw);
   // A direct refusal has no summarizer, so it must not create a reasoning archive.
   if (agyAcpUnattendedHttpTurn && !route.combo && route.routeKind !== "policy"
     && (route.provider.adapter === "agy-acp" || route.provider.adapter === "vibe-acp")) {
     const refusal = localAcpPreflightResponse({
       adapterName: route.provider.adapter, requestHeaders: req.headers, forwardHeaders: req.headers,
-      body: raw, unattendedHttpTurn: true, comboAttempt: false, internalDecisionCall: false, subagentFallback: false, logCtx,
+      body: raw, unattendedHttpTurn: true, autoCompactionHttpTurn: agyAcpAutoCompactionHttpTurn,
+      comboAttempt: false, internalDecisionCall: false, subagentFallback: false, logCtx,
     });
     if (refusal) return refusal;
   }
@@ -1609,7 +1611,7 @@ async function handleResponsesCompactInTurn(
     const response = await handleResponses(internalReq, config, logCtx, {
       clientModelLabel: options.clientModelLabel, abortSignal: req.signal, turnAdmissionLease, sendBudget,
       compactionRecoveryKind: "compaction-v1", compactionRoutingOverride: options.compactionRoutingOverride,
-      advisorAdmissionPolicy: options.advisorAdmissionPolicy, replayPrincipal, agyAcpUnattendedHttpTurn,
+      advisorAdmissionPolicy: options.advisorAdmissionPolicy, replayPrincipal, agyAcpUnattendedHttpTurn, agyAcpAutoCompactionHttpTurn,
       ...(admission ? { admission } : {}),
     });
     if (req.signal.aborted) {

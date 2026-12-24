@@ -1209,7 +1209,7 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   can be far below the history Codex holds and later replays in full to another model. Usage therefore reports the larger
   of the CLI's checkpoint and an estimate of the whole request (system text, history, tool results and tool schemas) as
   the context in use (`total_tokens`). Request logs and cost keep the CLI's own input and cache counts. When that
-  history nears the window, this preset refuses Codex's automatic compaction by default. The refusal asks the user to run
+  history nears the window, this preset refuses Codex's labeled automatic compaction even with delegation enabled. The refusal asks the user to run
   `/compact` or to route automatic compaction to another model with `compactionRouting` (its `triggers` must include `"auto"`).
 - For replay troubleshooting, enable provider debug with `ocx debug provider on`. Every translated `session/prompt`
   emits `agy-acp:prompt-delivery` with `mode` (`"full-replay"` or `"resume-delta"`), ingress/prompt byte counts, the
@@ -1256,10 +1256,10 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   compaction remains available. OpenCodex determines locality from the observed connection and refuses requests carrying
   recognized forwarding headers. A loopback relay or SSH port forward that adds none can still appear local.
   On the public listener, declare the reverse proxy in `dashboardTrustedProxy` or keep this port out of the relay.
-  For the standalone executable, direct Bun runs and the npm or pnpm launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Delegation stays off if the runtime cannot confirm the inherited value. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts these refusals and the local-connection refusal for a
-  single user's own clients and disables the built-in `agy` local tools on every session. Config validation permits
-  at most one Antigravity ACP target per combo and continues to refuse it as a decision model or automatic selector.
-  With delegation off, that target is refused at runtime and remains saved across restarts.
+  For the standalone executable, direct Bun runs and the npm or pnpm launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Delegation stays off if the runtime cannot confirm the inherited value. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts the other refusals and the local-connection refusal for a
+  single user's own clients and disables the built-in `agy` local tools on every session. Config validation still
+  refuses this provider as a direct combo target or other automatic selector. Model Combo calls remain refused even if an existing redirect resolves
+  to it.
   See the [API-key catalog](/guides/api-key-catalog/#antigravity-cli-acp-local).
 
 ## `azure-openai` (alias: `azure`)

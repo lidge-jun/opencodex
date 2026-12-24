@@ -30,7 +30,7 @@ import { chatConversationToIr, chatIrRouteEvidence, withDirectChatConversation, 
 import { antigravityDirectDeclineReason } from "./antigravity-direct-eligibility";
 import { normalizeChatImageParts } from "../chat/image-parts";
 import { chatHasInstructionImage } from "../adapters/claude-cli/instruction-images";
-import { AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
+import { AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, isAutoCompactionAgyAcpHttpTurn, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
 import {
   chatCompletionsErrorResponse,
   collectChatCompletion,
@@ -190,6 +190,7 @@ interface ChatCompletionsRequestOptions {
   suppressProtocolTrace?: boolean;
   /** Turn classification from the original native HTTP request before Chat translation. */
   agyAcpUnattendedHttpTurn?: boolean;
+  agyAcpAutoCompactionHttpTurn?: boolean;
 }
 
 export async function handleChatCompletions(
@@ -580,6 +581,8 @@ async function handleChatCompletionsWithBudget(
   let openAiSidecarAuth = nativeCallerAuth;
   const agyAcpUnattendedHttpTurn = logIds?.agyAcpUnattendedHttpTurn === true
     || isUnattendedAgyAcpHttpTurn(req.headers, chatBody);
+  const agyAcpAutoCompactionHttpTurn = logIds?.agyAcpAutoCompactionHttpTurn === true
+    || isAutoCompactionAgyAcpHttpTurn(req.headers, chatBody);
   const headers = new Headers({ "content-type": "application/json" });
   // Internal bridge metadata; adapters/resolvers scope and hash it before upstream use.
   copyInternalSessionAffinityHeaders(headers, req.headers);
@@ -649,6 +652,7 @@ async function handleChatCompletionsWithBudget(
   const upstream = await handleResponses(internalReq, config, logCtx, {
     clientModelLabel: clientFacingModelLabel(requestedModel),
     agyAcpUnattendedHttpTurn,
+    agyAcpAutoCompactionHttpTurn,
     openAiSidecarAuth,
     allowStoredOpenAiSidecarAuth: !!(callerAuthorizationRoute && settledRoute
       && !isCanonicalOpenAiForwardProvider(settledRoute.provider)),

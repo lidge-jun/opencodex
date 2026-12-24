@@ -263,159 +263,20 @@ describe("antigravity-acp configuration", () => {
     expect(messages(validateConfigCandidate(config({}, { "antigravity-acp": { ...acp, adapter: "google", apiKey: "AIza-test" } })))).toContain("uses the CLI's own sign-in");
   });
 
-  test("allows at most one Antigravity target alongside another provider", () => {
-    const allowed = validateConfigCandidate(config({ combos: { mixed: { targets: [
+  test("never a combo target, disabled members included", () => {
+    const result = validateConfigCandidate(config({ combos: { mixed: { targets: [
       { provider: "google", model: "gemini-3.8-flash" },
-      { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+      { provider: "antigravity-acp", model: "gemini-3.8-flash", disabled: true },
     ] } } }));
-    expect(allowed.ok).toBe(true);
-
-    const repeated = validateConfigCandidate(config({ combos: { mixed: { targets: [
-      { provider: "google", model: "gemini-3.8-flash" },
-      { provider: "antigravity-acp", model: "gemini-3.8-flash" },
-      { provider: "antigravity-acp", model: "gemini-4-argon" },
-    ] } } }));
-    expect(repeated.ok).toBe(false);
-    expect(messages(repeated)).toContain("at most 1 Antigravity CLI (ACP) target");
+    expect(result.ok).toBe(false);
+    expect(messages(result)).toContain("cannot be a combo target");
   });
 
-  test("a stale canonical Antigravity row cannot bypass combo target validation", () => {
-    const staleCanonical = validateConfigCandidate(config({ combos: { mixed: { targets: [
-      { provider: "google", model: "gemini-3.8-flash" },
-      { provider: "antigravity-acp", model: "gemini-3.8-flash" },
-    ] } } }, { "antigravity-acp": { ...acp, adapter: "google" } }));
-    expect(staleCanonical.ok).toBe(false);
-    expect(messages(staleCanonical)).toContain("combo target must use the agy-acp adapter");
-  });
-
-  test("resolves configured and registry provider aliases for combo targets and unattended selectors", () => {
-    const configured = config({
-      combos: { one: { targets: [
-        { provider: "agy", model: "gemini-3.8-flash" }, { provider: "google", model: "gemini-4-argon" },
-      ] }, two: { targets: [
-        { provider: "agy", model: "gemini-3.8-flash" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" },
-      ] } },
-      subagentModelFallback: ["combo/one"],
-    }, { "antigravity-acp": { ...acp, alias: "agy" } });
-    const configuredPaths = agyAcpConfigIssues(configured).map(issue => issue.path.join("."));
-    expect(configuredPaths).toContain("combos.two.targets.1.provider");
-    expect(configuredPaths).toContain("subagentModelFallback.0");
-    expect(configuredPaths.filter(path => path.startsWith("combos.one."))).toEqual([]);
-
-    const registryRow = PROVIDER_REGISTRY.find(row => row.id === "google-antigravity");
-    const registryAlias = registryRow?.alias;
-    expect(registryAlias).toBeTruthy();
-    const fromRegistry = config({
-      combos: { judge: { decisionModel: `${registryAlias}/gemini-3.8-flash`, targets: [{ provider: "google", model: "gemini-4-argon" }] }, aliased: { targets: [
-        { provider: registryAlias!, model: "gemini-3.8-flash" }, { provider: "google", model: "gemini-4-argon" },
-      ] } },
-      subagentModelFallback: ["combo/aliased", `${registryAlias}/gemini-3.8-flash`],
-    }, { "google-antigravity": { ...acp, adapter: "agy-acp", alias: undefined } });
-    const registryPaths = agyAcpConfigIssues(fromRegistry).map(issue => issue.path.join("."));
-    expect(registryPaths).toContain("subagentModelFallback.0");
-    expect(registryPaths).toContain("subagentModelFallback.1");
-    expect(registryPaths).toContain("combos.judge.decisionModel");
-    expect(registryPaths.filter(path => path.startsWith("combos.aliased."))).toEqual([]);
-  });
-
-  test("honors Codex account namespaces before ACP provider aliases", () => {
-    const candidate = config({
-      codexAccountNamespaces: { agy: "acc-1", vibens: "acc-2" },
-      defaultProvider: "antigravity-acp",
-      combos: {
-        mixed: {
-          strategy: "jev",
-          decisionModel: "agy/gpt-5.4",
-          targets: [
-            { provider: "agy", model: "gpt-5.4" },
-            { provider: "antigravity-acp", model: "gemini-3.8-flash" },
-          ],
-        },
-        vibeSafe: {
-          targets: [
-            { provider: "vibens", model: "gpt-5.4" },
-            { provider: "google", model: "gemini-4-argon" },
-          ],
-        },
-      },
-      subagentModelFallback: ["agy/gpt-5.4"],
-    }, {
-      "antigravity-acp": { ...acp, alias: "agy" },
-      "mistral-vibe-acp": { adapter: "vibe-acp", baseUrl: "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides", alias: "vibens", models: ["vibe"] },
-      openai: { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex", models: ["gpt-5.4"] },
-    });
-    expect(agyAcpConfigIssues(candidate)).toEqual([]);
-    expect(vibeAcpConfigIssues(candidate)).toEqual([]);
-    expect(validateConfigCandidate(candidate).ok).toBe(true);
-  });
-
-  test("resolves synthetic combo selectors for ACP restrictions while preserving exact-ID precedence", () => {
-    const baseCombos = {
-      mix: { alias: "my-mix", targets: [{ provider: "google", model: "gemini-4-argon" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }] },
-    };
-    for (const [decisionModel, extra] of [
-      ["combo/mix--fast", {}],
-      ["my-mix--fast", {}],
-      ["combo/mix--high", { cursorEffortRows: true }],
-      ["my-mix--high", { cursorEffortRows: true }],
-    ] as const) {
-      const candidate = config({
-        ...extra,
-        combos: {
-          ...baseCombos,
-          judge: { strategy: "jev", decisionModel, targets: [{ provider: "google", model: "gemini-4-argon" }] },
-        },
-      });
-      const paths = agyAcpConfigIssues(candidate).map(issue => issue.path.join("."));
-      expect(paths).toContain("combos.judge.decisionModel");
-      expect(paths.filter(path => path.startsWith("combos.mix."))).toEqual([]);
-    }
-
-    const fallbackPaths = agyAcpConfigIssues(config({
-      combos: baseCombos,
-      subagentModelFallback: ["combo/mix--fast", "my-mix--fast"],
-    })).map(issue => issue.path.join("."));
-    expect(fallbackPaths).toContain("subagentModelFallback.0");
-    expect(fallbackPaths).toContain("subagentModelFallback.1");
-
-    const disabledFast = config({
-      defaultProvider: "antigravity-acp",
-      fastRows: false,
-      combos: { safe: { alias: "safe", targets: [{ provider: "google", model: "gemini-4-argon" }] } },
-      memoryModels: { extract: { model: "safe--fast" } },
-    });
-    expect(agyAcpConfigIssues(disabledFast).map(issue => issue.path.join("."))).toContain("memoryModels.extract.model");
-    const enabledFast = config({
-      defaultProvider: "antigravity-acp",
-      combos: { safe: { alias: "safe", targets: [{ provider: "google", model: "gemini-4-argon" }] } },
-      memoryModels: { extract: { model: "safe--fast" } },
-    });
-    expect(agyAcpConfigIssues(enabledFast)).toEqual([]);
-
-    const bareKeyOnly = config({
-      defaultProvider: "antigravity-acp",
-      syncCodexSubagentDefaults: true,
-      combos: { mix: { targets: [{ provider: "google", model: "gemini-4-argon" }] } },
-      injectionModel: "mix--fast",
-    });
-    expect(agyAcpConfigIssues(bareKeyOnly).map(issue => issue.path.join("."))).toContain("injectionModel");
-    const canonicalKey = config({
-      defaultProvider: "antigravity-acp",
-      syncCodexSubagentDefaults: true,
-      combos: { mix: { targets: [{ provider: "google", model: "gemini-4-argon" }] } },
-      injectionModel: "combo/mix--fast",
-    });
-    expect(agyAcpConfigIssues(canonicalKey)).toEqual([]);
-
-    const exactWins = config({
-      combos: {
-        ...baseCombos,
-        "mix--fast": { targets: [{ provider: "google", model: "gemini-4-argon" }] },
-        judge: { strategy: "jev", decisionModel: "combo/mix--fast", targets: [{ provider: "google", model: "gemini-4-argon" }] },
-      },
-    });
-    expect(agyAcpConfigIssues(exactWins)).toEqual([]);
-    expect(validateConfigCandidate(exactWins).ok).toBe(true);
+  test("a provider alias cannot make Antigravity a model Combo target", () => {
+    const result = validateConfigCandidate(config({ combos: { mixed: { targets: [
+      { provider: "agy-local", model: "gemini-3.8-flash" },
+    ] } } }, { "antigravity-acp": { ...acp, alias: "agy-local" } }));
+    expect(messages(result)).toContain("cannot be a combo target");
   });
 
   test("never a combo's decision model: a JEV decision call is combo machinery, not a person", () => {

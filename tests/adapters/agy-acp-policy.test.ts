@@ -122,7 +122,8 @@ describe("use policy", () => {
     const memory = agyAcpPolicyRefusal({ headers: new Headers({ "x-openai-subagent": "memory_consolidation" }), body: {}, local: true });
     expect(memory?.message).not.toContain("/compact");
     const delegated = agyAcpPolicyRefusal({ headers: new Headers({ "x-codex-turn-metadata": meta }), body: {}, comboAttempt: true, local: true });
-    expect(delegated?.message).not.toContain("/compact");
+    // Automatic compaction has higher precedence than combo delegation, including its guidance.
+    expect(delegated?.message).toContain("/compact");
   });
 
   test("a refused combo candidate can hop before any ACP send", () => {
@@ -266,6 +267,28 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
       { subagentFallback: true }, { internalDecisionCall: true }, { unattendedHttpTurn: true }, { policyRoute: true }]
       .map(signals => vibeAcpPolicyRefusal({ headers: new Headers(), local: true, ...signals })?.code ?? null);
     const refusal = (signals) => agyAcpPolicyRefusal({ headers: new Headers(), local: true, ...signals })?.code ?? null;
+    const autoCompaction = [
+      refusal({ headers: new Headers(meta({ request_kind: "compaction", compaction: { trigger: "auto" } })) }),
+      refusal({ body: { client_metadata: meta({ request_kind: "compaction", compaction: { trigger: "auto" } }) }, inboundTransport: "websocket" }),
+      refusal({ headers: new Headers(), body: { client_metadata: meta({ request_kind: "compaction", compaction: { trigger: "auto" } }) } }),
+      refusal({ headers: new Headers(meta({ request_kind: "compaction", compaction: { trigger: "manual" } })) }),
+      refusal({ body: { client_metadata: meta({ request_kind: "compaction", compaction: { trigger: "manual" } }) }, inboundTransport: "websocket" }),
+      refusal({ headers: new Headers(), autoCompactionHttpTurn: true }),
+    ];
+    const preflight = (headers, body, inboundTransport) => agyAcpPreflightResponse({
+      adapterName: "agy-acp", requestHeaders: new Headers(headers), forwardHeaders: new Headers(), body, inboundTransport,
+      comboAttempt: false, internalDecisionCall: false, subagentFallback: false, logCtx: {},
+    })?.status ?? null;
+    const autoCompactionIngress = [
+      preflight(meta({ request_kind: "compaction", compaction: { trigger: "auto" } }), {}, undefined),
+      preflight({}, { client_metadata: meta({ request_kind: "compaction", compaction: { trigger: "auto" } }) }, undefined),
+      preflight({}, { client_metadata: meta({ request_kind: "compaction", compaction: { trigger: "auto" } }) }, "websocket"),
+      preflight(meta({ request_kind: "compaction", compaction: { trigger: "manual" } }), {}, undefined),
+      preflight({}, { client_metadata: meta({ request_kind: "compaction", compaction: { trigger: "manual" } }) }, "websocket"),
+      agyAcpPreflightResponse({ adapterName: "agy-acp", requestHeaders: new Headers(), forwardHeaders: new Headers(), body: {},
+        autoCompactionHttpTurn: true, unattendedHttpTurn: true, comboAttempt: false, internalDecisionCall: false,
+        subagentFallback: false, logCtx: {} })?.status ?? null,
+    ];
     const runtime = [
       refusal({ headers: new Headers(parent) }),
       refusal({ headers: new Headers({ "x-openai-subagent": "collab_spawn" }), inboundTransport: "websocket" }),
@@ -287,8 +310,7 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
         "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] },
       },
       combos: {
-        mix: { targets: [{ provider: "google", model: "gemini-4-argon" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }] },
-        tooMany: { targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }] },
+        mix: { targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }] },
         judge: { strategy: "jev", decisionModel: acpRow, targets: [{ provider: "google", model: "gemini-4-argon" }] },
         plain: { targets: [{ provider: "google", model: "gemini-4-argon" }] },
       },
@@ -302,13 +324,10 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     const repaired = config();
     sanitizeAgyAcpForLoad(repaired, () => {});
     const write = validateConfigCandidate(config());
-    const comboOnly = { ...getDefaultConfig(), defaultProvider: "google", providers: config().providers,
-      combos: { mix: { targets: [{ provider: "google", model: "gemini-4-argon" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }] } } };
     writeFileSync(getConfigPath(), JSON.stringify(config()));
     console.error = () => {};
     const loaded = loadConfig();
-    console.log(JSON.stringify({ runtime, vibe, frames, taskFrame, issues, repaired, writeOk: write.ok,
-      comboOnlyWriteOk: validateConfigCandidate(comboOnly).ok, loadedCombos: Object.keys(loaded.combos ?? {}), loadedMixTargets: loaded.combos?.mix?.targets }));`;
+    console.log(JSON.stringify({ runtime, autoCompaction, autoCompactionIngress, vibe, frames, taskFrame, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
   const run = (value?: string) => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-delegation-"));
     try {
@@ -320,7 +339,9 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
       expect(result.exitCode, result.stderr.toString()).toBe(0);
       return JSON.parse(result.stdout.toString().trim().split("\n").at(-1)!) as {
         vibe: (string | null)[];
-        runtime: (string | number | null)[]; frames: boolean[]; taskFrame: boolean; issues: string[]; repaired: Record<string, unknown>; writeOk: boolean; comboOnlyWriteOk: boolean; loadedCombos: string[]; loadedMixTargets: { provider: string; model: string }[];
+        runtime: (string | number | null)[]; frames: boolean[]; taskFrame: boolean; issues: string[]; repaired: Record<string, unknown>; writeOk: boolean; loadedCombos: string[];
+        autoCompaction: (string | null)[];
+        autoCompactionIngress: (number | null)[];
       };
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -328,9 +349,13 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
   };
   const stock = run();
 
-  test("set to 1, every admitted Antigravity request passes while Vibe stays local and interactive", () => {
+  test("set to 1, interactive Antigravity requests pass while automatic compaction stays refused and Vibe is unchanged", () => {
     const enabled = run("1");
-    expect(enabled.runtime).toEqual(Array(stock.runtime.length).fill(null));
+    expect(enabled.runtime).toEqual([null, null, null, "agy_acp_interactive_only", "agy_acp_interactive_only", "agy_acp_interactive_only", null, null, null, null, null, null]);
+    expect(enabled.autoCompaction).toEqual(["agy_acp_interactive_only", "agy_acp_interactive_only", "agy_acp_interactive_only", null, null, "agy_acp_interactive_only"]);
+    expect(stock.autoCompaction).toEqual(["agy_acp_interactive_only", "agy_acp_interactive_only", "agy_acp_interactive_only", null, null, "agy_acp_interactive_only"]);
+    expect(enabled.autoCompactionIngress).toEqual([403, 403, 403, null, null, 403]);
+    expect(stock.autoCompactionIngress).toEqual([403, 403, 403, 403, 403, 403]);
     expect(stock.vibe).toEqual([null, "vibe_acp_local_only", ...Array(6).fill("vibe_acp_interactive_only")]);
     expect(enabled.vibe).toEqual(stock.vibe);
   });
@@ -358,22 +383,19 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     expect(agyDisabledTools("1.5.30")).toEqual(["schedule"]);
   });
 
-  test("config selectors preserve one AGY combo target in both modes while runtime remains off", () => {
-    expect(stock.issues).toEqual(expect.arrayContaining(["combos.tooMany.targets.1.provider", "combos.judge.decisionModel",
+  test("config selector rules are identical in both modes: combos and automation selectors stay rejected and repaired", () => {
+    expect(stock.issues).toEqual(expect.arrayContaining(["combos.mix.targets.0.provider", "combos.judge.decisionModel",
       "subagentModelFallback.0", "injectionModel", "compactionRouting.model", "memoryModels.extract.model", "shadowCallIntercept.model"]));
-    expect(stock.issues).not.toContain("combos.mix.targets.0.provider");
-    expect(stock.comboOnlyWriteOk).toBe(true);
     expect(stock.writeOk).toBe(false);
-    expect(stock.loadedCombos).toEqual(["mix", "plain"]);
-    expect(stock.loadedMixTargets).toEqual([{ provider: "google", model: "gemini-4-argon" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }]);
-    expect(stock.runtime[4]).toBe("agy_acp_interactive_only");
+    // A hand-edited combo that names the provider is dropped whole on load; the rest of the config survives.
+    expect(stock.loadedCombos).toEqual(["plain"]);
     expect(stock.repaired).toMatchObject({ subagentModelFallback: [], syncCodexSubagentDefaults: false, shadowCallIntercept: { enabled: false } });
     expect(stock.repaired.memoryModels).toEqual({});
     expect(stock.repaired.compactionRouting).toBeUndefined();
     const on = run("1");
-    expect(on.comboOnlyWriteOk).toBe(true);
-    expect(on.loadedMixTargets).toEqual(stock.loadedMixTargets);
-    expect(on.runtime[4]).toBeNull();
-    expect({ ...on, runtime: [], frames: [], taskFrame: false }).toEqual({ ...stock, runtime: [], frames: [], taskFrame: false });
+    // Startup delegation intentionally changes ordinary runtime policy and UI tool flags.
+    // Compaction metadata classification is invariant in both modes and is asserted above.
+    const stableOutput = ({ runtime, frames, taskFrame, autoCompactionIngress, ...rest }) => rest;
+    expect(stableOutput(on)).toEqual(stableOutput(stock));
   });
 });

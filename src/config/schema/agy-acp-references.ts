@@ -276,7 +276,7 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
       issues.push({ path: ["customModels", row.index, "modelId"], message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only." });
     }
   }
-  return issues.concat(localAcpComboIssues(config, acp, AGY_LABEL, 1), agyAcpUnattendedTargetIssues(config));
+  return issues.concat(localAcpComboIssues(config, acp, AGY_LABEL), agyAcpUnattendedTargetIssues(config));
 }
 
 /** Selectors the adapter refuses for unattended helpers and subagents. */

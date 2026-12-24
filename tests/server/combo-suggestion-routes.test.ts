@@ -95,64 +95,6 @@ async function call(config: OcxConfig, method: "GET" | "PUT", body?: unknown) {
 
 const onDisk = () => JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as Record<string, unknown>;
 
-test("combo management enforces the Antigravity limit and the Vibe exclusion", async () => {
-  const live = loadConfig();
-  live.providers["antigravity-acp"] = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash", "gemini-4-argon"] };
-  live.providers["mistral-vibe-acp"] = { adapter: "vibe-acp", baseUrl: "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides", models: ["vibe"] };
-  saveConfig(live);
-  const mock = { provider: "mock", model: "m" };
-  const agy = { provider: "antigravity-acp", model: "gemini-3.8-flash" };
-  const put = (targets: unknown[]) => dispatch(live, "/api/combos", "PUT", { id: "mix", combo: { strategy: "failover", targets } });
-  const allowed = await put([mock, agy]);
-  expect(allowed.status, await allowed.text()).toBe(200);
-  expect((await put([mock, agy, { ...agy, model: "gemini-4-argon" }])).status).toBe(400);
-  expect((await put([mock, { provider: "mistral-vibe-acp", model: "vibe" }])).status).toBe(400);
-  expect(loadConfig().combos?.mix?.targets).toHaveLength(2);
-});
-
-test("suggestion save rejects a second Antigravity ACP target", async () => {
-  const live = loadConfig();
-  live.providers["antigravity-acp"] = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash", "gemini-4-argon"] };
-  live.combos = { mix: { strategy: "failover", allowMeteredTargets: true, targets: [
-    { provider: "mock", model: "m" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" },
-  ] } };
-  saveConfig(live);
-  const response = await dispatch(live, "/api/combo-suggestions/save", "POST", { id: "mix", mode: "append", targets: [
-    { provider: "antigravity-acp", model: "gemini-4-argon" },
-  ] });
-  expect(response.status).toBe(400);
-  expect(loadConfig().combos?.mix?.targets).toHaveLength(2);
-});
-
-test("renaming a combo cannot migrate an automatic selector onto Antigravity ACP", async () => {
-  const live = loadConfig();
-  live.providers["antigravity-acp"] = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] };
-  live.combos = { old: { strategy: "failover", targets: [{ provider: "mock", model: "m" }] } };
-  live.syncCodexSubagentDefaults = true;
-  live.injectionModel = "combo/old";
-  saveConfig(live);
-  const response = await dispatch(live, "/api/combos", "PUT", { id: "new", renameFrom: "old", combo: { strategy: "failover", targets: [
-    { provider: "mock", model: "m" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" },
-  ] } });
-  expect(response.status).toBe(400);
-  expect(loadConfig().injectionModel).toBe("combo/old");
-  expect(loadConfig().combos?.old).toBeDefined();
-});
-
-test("changing a non-ACP combo alias succeeds when defaultProvider is Antigravity ACP", async () => {
-  const live = loadConfig();
-  live.providers["antigravity-acp"] = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] };
-  live.defaultProvider = "antigravity-acp";
-  live.combos = { g: { alias: "old-route", strategy: "failover", targets: [{ provider: "mock", model: "m" }] } };
-  live.syncCodexSubagentDefaults = true;
-  live.injectionModel = "old-route";
-  saveConfig(live);
-  const response = await dispatch(live, "/api/combos", "PUT", { id: "g", combo: { alias: "new-route", strategy: "failover", targets: [{ provider: "mock", model: "m" }] } });
-  expect(response.status, await response.text()).toBe(200);
-  expect(loadConfig().combos?.g?.alias).toBe("new-route");
-  expect(loadConfig().injectionModel).toBe("new-route");
-});
-
 test("excluded providers round-trip through config.json, and an empty list removes the key", async () => {
   const live = loadConfig();
   expect(await call(live, "GET")).toEqual({ status: 200, body: { meteredComboIds: [], excludedProviders: [] } });

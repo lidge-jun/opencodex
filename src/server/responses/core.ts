@@ -22,7 +22,7 @@ import { runWithCompactionRecovery } from "./compaction-recovery";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
 import { captureHostedAdvisorSpendScope } from "./hosted-advisor-spend";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
-import { isUnattendedAgyAcpHttpTurn } from "../../adapters/agy-acp/policy";
+import { isAutoCompactionAgyAcpHttpTurn, isUnattendedAgyAcpHttpTurn } from "../../adapters/agy-acp/policy";
 import { withSendAdmissionScope } from "./send-admission";
 import { runInTurnReplayScope } from "../../lib/turn-replay-gate";
 import { turnReplayStateOf } from "../../lib/request-execution-budget";
@@ -64,6 +64,8 @@ export async function handleResponses(
         || req.headers.get("x-opencodex-vision-describe") === "1",
       agyAcpUnattendedHttpTurn: options.agyAcpUnattendedHttpTurn === true
         || (options.inboundTransport !== "websocket" && isUnattendedAgyAcpHttpTurn(req.headers)),
+      agyAcpAutoCompactionHttpTurn: options.agyAcpAutoCompactionHttpTurn === true
+        || (options.inboundTransport !== "websocket" && isAutoCompactionAgyAcpHttpTurn(req.headers)),
       translatorBudget,
       accountLoad,
       hostedAdvisorSpendScope,

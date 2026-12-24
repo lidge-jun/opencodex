@@ -74,7 +74,8 @@ export async function handleResponsesInner(
       adapterName: transportState.runTurnAdapter.name, requestHeaders: req.headers,
       forwardHeaders: requestState.selectedForwardHeaders, body: requestState.parsed._rawBody, comboAttempt: options.comboAttempt === true,
       internalDecisionCall: options.internalDecisionCall === true, subagentFallback: requestState.subagentFallbackSelected,
-      inboundTransport: options.inboundTransport, unattendedHttpTurn: options.agyAcpUnattendedHttpTurn, logCtx,
+      inboundTransport: options.inboundTransport, unattendedHttpTurn: options.agyAcpUnattendedHttpTurn,
+      autoCompactionHttpTurn: options.agyAcpAutoCompactionHttpTurn, logCtx,
       policyRoute: requestState.route.routeKind === "policy" || options.policyFallbackCandidate !== undefined,
     });
     if (agyAcpRefusal) return agyAcpRefusal;

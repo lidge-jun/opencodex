@@ -5,7 +5,24 @@ description: Delegación local opcional de tareas desde Codex hacia la CLI ofici
 
 OpenCodex puede delegar tareas completas de ingeniería local desde Codex hacia la Antigravity CLI oficial sin modificar (`agy acp --sandbox`). Antigravity se ejecuta como un agente independiente dentro de un espacio de trabajo o worktree autorizado usando su propio razonamiento, herramientas, inicio de sesión y motor de permisos, y devuelve un resumen estructurado junto con cambios de git observados de forma independiente para que Codex los revise.
 
-Este flujo es **independiente del proveedor de enrutamiento de modelos `antigravity-acp`**. Las restricciones existentes de OpenCodex para `antigravity-acp` (`agy_acp_interactive_only` y `agy_acp_local_only`) permanecen sin cambios.
+Este flujo es **independiente del proveedor de enrutamiento de modelos `antigravity-acp`**. El proveedor tiene sus propias restricciones (`agy_acp_interactive_only` y `agy_acp_local_only`), incluido el rechazo de la compactación automática reconocida.
+
+Codex llama explícitamente a la herramienta MCP. Esta integración no intercepta ni reemplaza la herramienta nativa de subagentes de Codex. Antigravity ejecuta la tarea dentro de su propia sesión. Los [términos de Google](https://antigravity.google/terms/) y las [preguntas frecuentes](https://antigravity.google/docs/faq/) permiten llamar al entorno de ejecución sin modificar como herramienta o subagente mediante interfaces compatibles. No se garantiza ningún resultado de aplicación de las políticas de cuenta.
+
+## Enrutar la compactación automática por separado
+
+Para enviar solicitudes reconocidas de compactación automática de Codex a un proveedor OpenAI configurado y autenticado por separado, usa la opción existente `compactionRouting` en el `config.json` de OpenCodex. Sustituye el modelo del ejemplo por uno que admita tu proveedor `openai`.
+
+```json
+{
+  "compactionRouting": {
+    "model": "openai/gpt-6.2-sol",
+    "triggers": ["auto"]
+  }
+}
+```
+
+La opción requiere un proveedor OpenAI funcional y cuota disponible. La compactación envía contexto de la conversación al proveedor seleccionado y no cambia el enrutamiento de las tareas normales. Consulta [compaction routing](/reference/configuration/server/#compaction-routing) para conocer los límites de detección y del endpoint nativo.
 
 ## Requisitos previos y política
 

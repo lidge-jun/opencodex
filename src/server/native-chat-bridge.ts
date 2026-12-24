@@ -6,7 +6,7 @@
  * protocol-specific parts (frame shapes, error bodies) stay in each ingress.
  */
 import { markInternalRequestBody } from "./request-decompress";
-import { isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
+import { isAutoCompactionAgyAcpHttpTurn, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
 import { parseRetryAfterMs } from "../combos";
 import type { AdmissionLease } from "../lib/admission";
 import { WORKFLOW_LOCAL_REFUSAL_HEADER } from "../lib/workflow-budget";
@@ -32,6 +32,7 @@ export function handleNativeChat(
   ids: NativeLogIds,
 ): Promise<Response> {
   const agyAcpUnattendedHttpTurn = isUnattendedAgyAcpHttpTurn(req.headers, originalBody);
+  const agyAcpAutoCompactionHttpTurn = isAutoCompactionAgyAcpHttpTurn(req.headers, originalBody);
   const headers = new Headers({ "content-type": "application/json" });
   for (const name of IDENTITY_HEADERS) {
     const value = req.headers.get(name);
@@ -40,7 +41,7 @@ export function handleNativeChat(
   const internal = new Request(new URL("/v1/chat/completions", req.url), { method: "POST", headers, body: chatJson, signal: req.signal });
   linkRequestSessionLane(req, markInternalRequestBody(internal));
   return handleChatCompletions(internal, config, logCtx, {
-    ...ids, suppressProtocolTrace: true, agyAcpUnattendedHttpTurn,
+    ...ids, suppressProtocolTrace: true, agyAcpUnattendedHttpTurn, agyAcpAutoCompactionHttpTurn,
   });
 }
 

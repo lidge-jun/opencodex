@@ -771,6 +771,22 @@ describe("manual compaction reuses existing handlers", () => {
 });
 
 describe("compaction routing triggers", () => {
+  test("an explicit OpenAI target routes labeled automatic compaction only", () => {
+    const settings = config();
+    settings.providers.openai = { adapter: "openai-responses", authMode: "forward", codexAccountMode: "direct", baseUrl: "https://chatgpt.com/backend-api/codex" };
+    settings.compactionRouting = { model: "openai/gpt-6.2-sol", triggers: ["auto"] };
+    const automatic = body();
+    automatic.model = "antigravity-acp/gemini-3.8-pro";
+    expect(applyCompactionRoutingOverride(automatic, new Headers({ "x-codex-turn-metadata": metadata("auto") }), settings)).toEqual({ sourceModel: "antigravity-acp/gemini-3.8-pro" });
+    expect(automatic.model).toBe("openai/gpt-6.2-sol");
+    const manual = body();
+    expect(applyCompactionRoutingOverride(manual, new Headers({ "x-codex-turn-metadata": metadata("manual") }), settings)).toBeNull();
+    expect(manual.model).toBe("gateway/normal");
+    const ordinary = body(false);
+    expect(applyCompactionRoutingOverride(ordinary, new Headers(), settings)).toBeNull();
+    expect(ordinary.model).toBe("gateway/normal");
+  });
+
   test.each([
     [undefined, "manual", true], [undefined, "auto", false],
     [["manual"], "manual", true], [["manual"], "auto", false],
