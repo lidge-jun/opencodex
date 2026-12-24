@@ -2087,6 +2087,8 @@ export const ko: Record<TKey, string> = {
   "integrations.hermes.loadError": "Hermes 프로필을 불러오지 못했습니다. 다시 시도해 상태를 확인하세요.",
   "integrations.hermes.profileTitle": "Hermes 프로필: {name}",
   "integrations.codex.title": "Codex CLI",
+  "integrations.orca.shared": "Codex 설정 공유",
+  "integrations.orca.detail": "Orca의 Codex 요청은 사용량과 로그에 따로 표시됩니다.",
   "integrations.orca.body": "Orca는 실행한 Codex의 라우팅 설정을 따릅니다. Orca의 Codex 채팅에서 메시지를 보낸 뒤 사용량에서 Orca를 선택하거나 로그에서 Orca 아이콘을 확인하세요.",
   "integrations.codex.body": "Codex 연결은 프록시 서비스가 관리합니다. opencodex를 시작하면 적용되고 서비스를 중지하면 기본 라우팅으로 복원됩니다.",
   "integrations.codex.openService": "서비스 제어 열기",

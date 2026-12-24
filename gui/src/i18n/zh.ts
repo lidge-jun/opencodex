@@ -2060,6 +2060,8 @@ export const zh: Record<TKey, string> = {
   "integrations.hermes.loadError": "无法加载 Hermes 配置文件。请重试以查看状态。",
   "integrations.hermes.profileTitle": "Hermes 配置文件：{name}",
   "integrations.codex.title": "Codex CLI",
+  "integrations.orca.shared": "共享 Codex 设置",
+  "integrations.orca.detail": "来自 Orca 的 Codex 请求会在用量和日志中单独显示。",
   "integrations.orca.body": "Orca 沿用它启动的 Codex 的路由设置。在 Orca 的 Codex 聊天中发送一条消息，然后在用量页面选择 Orca，或在日志中查找 Orca 图标。",
   "integrations.codex.body": "Codex 连接由代理服务管理。启动 opencodex 时应用该连接；停止服务时恢复原生路由。",
   "integrations.codex.openService": "打开服务控制",

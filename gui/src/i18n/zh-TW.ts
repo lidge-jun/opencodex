@@ -3793,6 +3793,8 @@ export const zhTW: Record<TKey, string> = {
   "integrations.hermes.loadError": "無法載入 Hermes 設定檔。請重試以查看狀態。",
   "integrations.hermes.profileTitle": "Hermes 設定檔：{name}",
   "integrations.codex.title": "Codex CLI",
+  "integrations.orca.shared": "共用 Codex 設定",
+  "integrations.orca.detail": "來自 Orca 的 Codex 請求會在用量和記錄中單獨顯示。",
   "integrations.orca.body": "Orca 沿用它啟動的 Codex 的路由設定。在 Orca 的 Codex 聊天中傳送一則訊息，然後在用量頁面選取 Orca，或在記錄中尋找 Orca 圖示。",
   "integrations.codex.body": "Codex 連線由代理服務管理。啟動 opencodex 時套用；停止服務時還原原生路由。",
   "integrations.codex.openService": "開啟服務控制",

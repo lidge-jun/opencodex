@@ -2739,6 +2739,8 @@ export const tr: Record<TKey, string> = {
   "integrations.hermes.loadError": "Hermes profilleri yüklenemedi. Durumlarını kontrol etmek için yeniden deneyin.",
   "integrations.hermes.profileTitle": "Hermes profili: {name}",
   "integrations.codex.title": "Codex CLI",
+  "integrations.orca.shared": "Codex ile ortak",
+  "integrations.orca.detail": "Orca’dan gelen Codex istekleri Kullanım ve Günlükler bölümlerinde ayrı gösterilir.",
   "integrations.orca.body": "Orca, başlattığı Codex oturumunun yönlendirme ayarlarını kullanır. Orca içindeki Codex sohbetinden bir mesaj gönderin ve ardından Kullanım bölümünde Orca’yı seçin veya günlüklerde Orca simgesini arayın.",
   "integrations.codex.body": "Codex bağlantısı proxy servisine aittir.",
   "integrations.codex.openService": "Servis kontrollerini aç",

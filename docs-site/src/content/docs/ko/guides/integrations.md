@@ -80,7 +80,7 @@ CLI의 `ocx integration client enable|disable --client <id>`는 대시보드 토
 
 ## Orca
 
-**라우트 → Orca**를 열거나 개요의 Codex 카드에서 **Orca**를 선택하세요. Orca는 자신이 실행한 Codex의 라우팅 설정을 따릅니다. Orca가 별도 설정 폴더를 쓴다면 [Codex 홈](/ko/guides/codex-integration/)이 OpenCodex에 연결된 폴더와 같은지 확인하세요. Orca 탭에서 Codex 설정과 사용량, 로그를 열 수 있습니다. 이 탭은 Orca 파일을 수정하지 않으며 별도 스위치가 없습니다.
+**라우트 → Orca**를 열거나 개요의 클라이언트 목록에서 Codex 옆의 **Orca** 카드를 선택하세요. **Codex 설정 공유**는 Orca가 실행한 Codex의 라우팅 설정을 따른다는 뜻입니다. Orca가 별도 설정 폴더를 쓴다면 [Codex 홈](/ko/guides/codex-integration/)이 OpenCodex에 연결된 폴더와 같은지 확인하세요. Orca 탭에서 Codex 설정과 사용량, 로그를 열 수 있습니다. 이 탭은 Orca 파일을 수정하지 않으며 별도 스위치가 없습니다.
 
 Orca의 Codex 채팅에서 메시지를 보낸 뒤 [앱별 사용량](/ko/guides/web-dashboard/#앱별-사용량)에서 **Orca**를 선택하세요. Orca 터미널에서 직접 실행한 일반 Codex CLI는 Codex로 집계될 수 있습니다.
 

@@ -368,7 +368,8 @@ correctly follow a different installation.
 
 ## Orca
 
-Open **Route → Orca** or choose **Orca** on the Codex card. Orca uses the routing settings
+Open **Route → Orca**. The overview shows an **Orca** card beside Codex when the Codex
+card is in the main client list. Its **Shares Codex settings** badge indicates that Orca uses the routing settings
 of the Codex app server it starts. Check that this instance uses the [Codex home](/guides/codex-integration/)
 set up for OpenCodex, especially when Orca uses a separate home. The tab links to Codex,
 Usage and Logs without changing Orca files or adding a second switch.

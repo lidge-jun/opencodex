@@ -2620,6 +2620,8 @@ export const ja: Record<TKey, string> = {
   "integrations.hermes.loadError": "Hermesのプロファイルを読み込めませんでした。再試行して状態を確認してください。",
   "integrations.hermes.profileTitle": "Hermesプロファイル: {name}",
   "integrations.codex.title": "Codex CLI",
+  "integrations.orca.shared": "Codex と設定を共有",
+  "integrations.orca.detail": "Orca からの Codex リクエストは使用量とログに個別に表示されます。",
   "integrations.orca.body": "Orca は起動した Codex のルーティング設定を使います。Orca の Codex チャットでメッセージを送り、使用量で Orca を選ぶか、ログで Orca のアイコンを確認してください。",
   "integrations.codex.body": "Codex の接続はプロキシサービスが管理します。opencodex を起動すると適用され、サービスを停止するとネイティブのルーティングに戻ります。",
   "integrations.codex.openService": "サービス制御を開く",

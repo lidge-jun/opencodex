@@ -2740,6 +2740,8 @@ export const es = {
   "integrations.hermes.loadError": "No se pudieron cargar los perfiles de Hermes. Vuelve a intentarlo para comprobar su estado.",
   "integrations.hermes.profileTitle": "Perfil de Hermes: {name}",
   "integrations.codex.title": "Codex CLI",
+  "integrations.orca.shared": "Comparte con Codex",
+  "integrations.orca.detail": "Las solicitudes de Codex desde Orca aparecen por separado en Uso y Registros.",
   "integrations.orca.body": "Orca usa la configuración de enrutamiento del Codex que inicia. Envía un mensaje en un chat de Codex en Orca y luego elige Orca en Uso o busca su icono en los registros.",
   "integrations.codex.body": "El cableado Codex es propiedad del servicio proxy. Al iniciar opencodex se aplica; al detener el servicio se restaura el enrutamiento nativo.",
   "integrations.codex.openService": "Controles de servicio abiertos",

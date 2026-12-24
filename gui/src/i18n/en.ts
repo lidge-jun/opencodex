@@ -2756,6 +2756,8 @@ export const en = {
   "integrations.hermes.loadError": "Could not load Hermes profiles. Retry to check their state.",
   "integrations.hermes.profileTitle": "Hermes profile: {name}",
   "integrations.codex.title": "Codex CLI",
+  "integrations.orca.shared": "Shares Codex settings",
+  "integrations.orca.detail": "Orca’s Codex requests appear separately in Usage and Logs.",
   "integrations.orca.body": "Orca uses the routing settings of the Codex instance it launches. Send a message in an Orca Codex chat, then choose Orca in Usage or look for its icon in Logs.",
   "integrations.codex.body": "Codex wiring is owned by the proxy service. Starting opencodex applies it; stopping the service restores native routing.",
   "integrations.codex.openService": "Open service controls",

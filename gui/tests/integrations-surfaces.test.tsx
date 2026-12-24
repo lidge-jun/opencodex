@@ -1567,6 +1567,7 @@ test("every reachable client gets a card, not just the file six", async () => {
     .map(card => card.getAttribute("data-client"));
   expect(switchOwners).toContain("hermes");
   expect(switchOwners).toContain("codex");
+  expect(switchOwners).not.toContain("orca");
   expect(switchOwners).toContain("claudeDesktop");
 
   // Claude Desktop opens Claude's nested route, not a tab of its own.
@@ -1825,7 +1826,7 @@ test("the tab strip marks every client tab and leaves the two non-client tabs ba
   expect(codexTab.textContent).toBe("Codex");
 });
 
-test("Orca opens from the Codex card without a second toggle or a configuration write", async () => {
+test("Orca has its own card next to Codex without a second toggle or a configuration write", async () => {
   testWindow.location.hash = "#integrations";
   const [{ createRoot }, { LanguageProvider }, { default: Integrations }] = await Promise.all([
     import("react-dom/client"), import("../src/i18n/provider"), import("../src/pages/Integrations"),
@@ -1834,8 +1835,15 @@ test("Orca opens from the Codex card without a second toggle or a configuration 
     root = createRoot(container);
     root.render(<LanguageProvider><Integrations apiBase={apiBase} /></LanguageProvider>);
   });
-  const card = container.querySelector('.integration-card[data-client="codex"]')!;
-  const link = [...card.querySelectorAll("button")].find(button => button.textContent?.trim() === "Orca")!;
+  const codex = container.querySelector('.integration-card[data-client="codex"]')!;
+  const card = codex.nextElementSibling!;
+  expect(card.getAttribute("data-client")).toBe("orca");
+  expect(container.querySelectorAll('.integration-card[data-client="orca"]')).toHaveLength(1);
+  expect(card.querySelector(".badge")?.textContent).toBe("Shares Codex settings");
+  expect(card.querySelector('[role="switch"]')).toBeNull();
+  expect(codex.textContent).not.toContain("Orca");
+  const link = card.querySelector<HTMLButtonElement>(".integration-card-link")!;
+  expect(link.textContent).toBe("Orca");
   link.focus();
   await act(async () => {
     link.click();
@@ -1848,7 +1856,6 @@ test("Orca opens from the Codex card without a second toggle or a configuration 
   expect(panel.hidden).toBe(false);
   expect(panel.textContent).toContain("Codex");
   expect(panel.querySelectorAll('[role="switch"]')).toHaveLength(0);
-  expect(container.querySelectorAll('.integration-card[data-client="orca"]')).toHaveLength(0);
   expect(requests.filter(request => request.method !== "GET")).toEqual([]);
   await act(async () => { panel.querySelector<HTMLButtonElement>("button")!.click(); });
   expect(testWindow.location.hash).toBe("#integrations/codex");
