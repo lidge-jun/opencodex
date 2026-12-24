@@ -25,7 +25,7 @@ import { hasOwnProvider } from "./config/provider-name";
 import { resolveProviderSelectorName } from "./providers/provider-selector";
 import { anthropicInstanceRowShapeMatches } from "./providers/anthropic-instance-id";
 import { isProviderApiKeyPaused } from "./providers/api-key-pause";
-import { isLoginOnlyProviderId } from "./providers/login-only";
+import { isLoginOnlyProviderId, reservedProviderNameAdvice } from "./providers/login-only";
 import { reconcileRouterWarningMemos, routedProviderConfig } from "./providers/routed-config";
 import { assertProviderDestinationAllowed } from "./lib/destination-policy";
 import {
@@ -413,7 +413,7 @@ function routeResult(
     throw new AnthropicSecondaryInstanceUnavailableError();
   }
   // Every route ends here, so this also covers combo, policy, alias and redirect targets.
-  if (isLoginOnlyProviderId(providerName)) throw new Error(`No provider configured for model: ${providerName}/${modelId}`);
+  if (isLoginOnlyProviderId(providerName)) throw new Error(`No provider configured for model: ${providerName}/${modelId}. ${reservedProviderNameAdvice(providerName)}`);
   const qualified = resolveBlockedModelRedirect(config, `${providerName}/${modelId}`);
   const bare = resolveBlockedModelRedirect(config, modelId);
   const crossTarget = config && (

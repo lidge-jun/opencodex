@@ -102,7 +102,7 @@ export default function ProviderWorkspaceShell({
   onQuotaRefreshSettled,
   onRefreshAllQuotas,
   detail,
-  signInOnly,
+  signInOnly: offeredSignIn,
 }: {
   providers: Record<string, WorkspaceProvider>;
   apiBase: string;
@@ -409,6 +409,8 @@ export default function ProviderWorkspaceShell({
     return dups;
   }, [allItems, t]);
 
+  // A provider that the user gave this name to comes first, or its settings could not be reached.
+  const signInOnly = allItems.some(item => item.name === offeredSignIn?.item.name) ? undefined : offeredSignIn;
   const signInOnlyOpen = signInOnly !== undefined && selectedName === signInOnly.item.name;
   if (allItems.length === 0 && !signInOnly) {
     return <WorkspaceEmptyState onAddProvider={onAddProvider} />;

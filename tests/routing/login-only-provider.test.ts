@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { scanGraph } from "../../scripts/import-cycles";
+import { collectReservedProviderNames } from "../../src/cli/doctor";
 import { mayResolveModelsOAuth } from "../../src/oauth/model-discovery-auth";
 import { routeComboTargetModel, routeModel } from "../../src/router";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
@@ -26,6 +27,14 @@ describe("a hand-written google-colab row", () => {
     }
     expect(() => routeModel(config("google-colab"), "unlisted")).toThrow("No provider configured for model");
     expect(() => routeComboTargetModel(config("other"), { provider: "google-colab", model: "forged-listed" })).toThrow("No provider configured for model");
+  });
+
+  test("says that the name is taken and what to do, in the request and in ocx doctor", () => {
+    const advice = /google-colab is reserved .*Give this provider another name in config\.json/;
+    expect(() => routeModel(config("other"), "google-colab/forged-listed")).toThrow(advice);
+    expect(() => routeModel(config("google-colab"), "unlisted")).toThrow(advice);
+    expect(collectReservedProviderNames(config("other").providers)).toEqual([expect.stringMatching(advice)]);
+    expect(collectReservedProviderNames({ other })).toEqual([]);
   });
 
   test("never attracts a bare model name", () => {
