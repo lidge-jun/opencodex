@@ -98,7 +98,93 @@ describe.each(JSON_CLIENTS.map(id => [id] as const))("%s", id => {
   });
 });
 
+/** What the clients themselves write into the entry in normal use. */
+describe("an entry that its client keeps settings in", () => {
+  /** Codex with an approved tool, a switched-off server, and the form `codex mcp add` gives every server. */
+  const approve = '\n[mcp_servers.opencodex-colab.tools.colab_run]\napproval_mode = "approve"\n';
+  const rewritten = (text: string) => text
+    .replace(/\nenv = \{ (.*) \}\n([^]*)$/, (_all, env: string, rest: string) => `\n${rest.replaceAll(/= (\d+)\n/g, "= $1.0\n")}\n[mcp_servers.opencodex-colab.env]\n${env.replaceAll(", no_proxy", "\nno_proxy").replace(", NO_PROXY", "\nNO_PROXY")}\n`);
+  const codexCases: [string, (text: string) => string][] = [
+    ["an approved tool", text => text + approve],
+    ["an approved tool in the middle of the file", text => `${text}${approve}\n[projects."/work"]\ntrust_level = "trusted"\n`],
+    ["a switch at the end of the table", text => `${text}enabled = false\n`],
+    ["the environment in a table of its own", rewritten],
+    ["a list over several lines", text => text.replace(/args = \[(.*)\]/, (_all, list: string) => `args = [\n  ${list.replaceAll(", ", ",\n  ")}\n]`)],
+    ["Windows line breaks", text => text.replaceAll("\n", "\r\n")],
+  ];
+
+  test.each(codexCases)("Codex: %s", (_name, change) => {
+    write("codex", 'model = "x"\n');
+    connectColabClient("codex", options);
+    const changed = change(read("codex"));
+    expect(changed).not.toBe(read("codex"));
+    write("codex", changed);
+    const before = parse("codex");
+    expect(stateOf("codex")).toBe("connected");
+    expect(connectColabClient("codex", options).changed).toBe(false);
+
+    const moved = { ...options, execPath: "/new/bun" };
+    expect(stateOf("codex", moved)).toBe("outdated");
+    connectColabClient("codex", moved);
+    expect(parse("codex")).toEqual({ ...before, mcp_servers: { "opencodex-colab": { ...before.mcp_servers["opencodex-colab"], command: "/new/bun" } } });
+
+    disconnectColabClient("codex", moved);
+    const { mcp_servers: _servers, ...rest } = before;
+    expect(parse("codex")).toEqual(rest);
+    if (Object.keys(rest).length === 1) expect(read("codex").replaceAll("\r\n", "\n")).toBe('model = "x"\n');
+  });
+
+  test("JSON clients: an approved tool, a switch, other key order and a variable of the user's", () => {
+    write("cline", '{"mcpServers":{}}');
+    connectColabClient("cline", options);
+    const { command, args, env, ...rest } = entryOf("cline");
+    write("cline", JSON.stringify({ mcpServers: { [COLAB_MCP_SERVER_NAME]: { ...rest, disabled: true, autoApprove: ["colab_run"], env: { ...env, HTTP_PROXY: "http://proxy.invalid" }, args, command } } }));
+    expect(stateOf("cline")).toBe("connected");
+    connectColabClient("cline", { ...options, execPath: "/new/bun" });
+    expect(entryOf("cline")).toMatchObject({ command: "/new/bun", args, disabled: true, autoApprove: ["colab_run"], env: { ...env, HTTP_PROXY: "http://proxy.invalid" } });
+    disconnectColabClient("cline", options);
+    expect(parse("cline")).toEqual({ mcpServers: {} });
+  });
+
+  test("one that starts something else is refused, and still counts as recorded", () => {
+    write("codex", "");
+    connectColabClient("codex", options);
+    write("codex", read("codex").replace('"/opt/ocx/bun"', '"/usr/bin/other"'));
+    const client = listColabClients(options).find(({ id }) => id === "codex");
+    expect(client).toMatchObject({ state: "foreign_entry", recorded: true });
+    expect(refusal(() => disconnectColabClient("codex", options)).code).toBe("foreign_entry");
+  });
+});
+
 describe("a JSON file", () => {
+  test.each([
+    ["lists on one line, wide numbers and number-like names", '{\n  "tools": ["a", "b"], "n": 1.0,\n  "id": 12345678901234567890,\n  "7": {"x":1},\n  "3": 0\n}\n'],
+    ["two members of one name", '{\n  "a": 1,\n  "a": 2\n}'],
+    ["everything on one line", '{"theme":"dark","mcpServers":{"other":{"command":"x \\"}{ \\\\"}}}'],
+    ["one line with spaces", '{ "mcpServers": { "other": { "command": "x" } } }'],
+    ["an empty line before the last server", '{\n    "mcpServers": {\n        "one": {},\n\n        "two": {"args": []}\n    }\n}\n'],
+    ["an empty object of servers", '{\r\n  "mcpServers": {},\r\n  "last": "\\u00e9"\r\n}\r\n'],
+  ])("has everything else back byte for byte: %s", (_name, original) => {
+    write("claude", original);
+    connectColabClient("claude", options);
+    expect(stateOf("claude")).toBe("connected");
+    // The user's own text stands there unchanged while the client is connected, too.
+    const added = read("claude");
+    connectColabClient("claude", { ...options, execPath: "/new/bun" });
+    expect(read("claude")).toBe(added.replace("/opt/ocx/bun", "/new/bun"));
+    disconnectColabClient("claude", options);
+    expect(read("claude")).toBe(original);
+  });
+
+  test("with the entry twice is left alone", () => {
+    write("claude", '{ "mcpServers": { "other": {} } }');
+    connectColabClient("claude", options);
+    const twice = read("claude").replace('"mcpServers": {', '"mcpServers": { "opencodex-colab": {},');
+    write("claude", twice);
+    expect(refusal(() => disconnectColabClient("claude", options)).code).toBe("config_unreadable");
+    expect(read("claude")).toBe(twice);
+  });
+
   test("keeps its indentation and line breaks, and disappears again when it was made for the entry", () => {
     const original = '{\r\n\t"numStartups": 3,\r\n\t"projects": {}\r\n}';
     write("claude", original);

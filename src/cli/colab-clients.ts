@@ -10,7 +10,7 @@ import { CliUsageError, printData, RuntimeApiError, takeOption } from "./runtime
 
 const STATE_LABELS: Readonly<Record<ColabClientStatus["state"], string>> = {
   connected: "connected", outdated: "needs to be connected again", not_connected: "not connected",
-  foreign_entry: "has an entry OpenCodex did not write", unreadable: "configuration cannot be read",
+  foreign_entry: "has another opencodex-colab entry", unreadable: "configuration cannot be read",
 };
 
 /** Take every `--root <folder>`. The folder has to exist, or the agent would later find no file at all. */
@@ -74,7 +74,8 @@ export function connectCommand(args: string[], json: boolean, usage: string): vo
 
 export function disconnectCommand(args: string[], json: boolean, usage: string): void {
   const named = clientIds(args, usage);
-  const ids = named.length > 0 ? named : listColabClients().filter(client => client.state === "connected" || client.state === "outdated").map(client => client.id);
+  // Also one whose entry somebody changed: its refusal says what is left to do.
+  const ids = named.length > 0 ? named : listColabClients().filter(client => client.recorded).map(client => client.id);
   if (ids.length === 0) return printData({ ok: true, clients: [] }, json, ["No client is connected."]);
   const result = changeClients(ids, id => disconnectColabClient(id));
   report(result, json, outcomeLines(result.outcomes, "disconnected", "was not connected"));

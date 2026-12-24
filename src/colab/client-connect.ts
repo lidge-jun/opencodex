@@ -2,9 +2,10 @@
  * Connect the user's coding agents to Google Colab: register `ocx colab mcp` as an MCP server in the
  * same clients the Advisor serves, and in Codex.
  *
- * `colab-client-entries.json` records the exact entry written per client. Only a recorded entry is
- * ever replaced or removed; one of the same name that OpenCodex did not write is refused. The first
- * edit of a file keeps one backup of it. Nothing here runs unless the user connects or disconnects.
+ * `colab-client-entries.json` records the entry written per client. Only one that still starts the
+ * server as recorded is ever renewed or removed; another one of the same name is refused. The first
+ * edit of a file keeps one backup of it. Nothing here runs unless the user connects, disconnects or
+ * uninstalls.
  */
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -16,6 +17,7 @@ import {
 } from "../codex/config-write-lock";
 import { atomicWriteFile, isMissingPathError, type AtomicWriteHooks } from "../config/atomic-write";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../config/mutation-lock";
+import { recordOwnedConfigPath } from "../lib/config-ownership";
 import {
   buildClientMcpEntry, canonicalClientPath, isPlainObject, MCP_CLIENTS, mcpClientEnv, ocxMcpCommand, resolveOpencodeConfigDir,
   resolveSafeHome, syncOwnershipFingerprintIfClean, type JsonMcpClientId, type McpClientOptions,
@@ -38,7 +40,7 @@ export type ColabClientState =
   /** Written by OpenCodex, but for another installation or folder. Connecting again renews it. */
   | "outdated"
   | "not_connected"
-  /** An entry of this name that OpenCodex did not write, or that was changed since. */
+  /** An entry of this name that OpenCodex did not write, or that starts something else by now. */
   | "foreign_entry"
   | "unreadable";
 
@@ -48,6 +50,8 @@ export interface ColabClientStatus {
   /** The client keeps a configuration on this computer. */
   detected: boolean;
   state: ColabClientState;
+  /** OpenCodex wrote an entry for this client and has not taken it back, whatever its state is now. */
+  recorded: boolean;
   configPath: string;
   /** Folders the server may read and write, when they were named on connecting. */
   roots: string[];
@@ -271,9 +275,12 @@ function withClientFile<T>(session: Session, target: Pick<Target, "id" | "label"
 
 function backupOnce(session: Session, target: Pick<Target, "id" | "configPath">, text: string | null): void {
   if (text === null) return;
-  const folder = join(session.configDir, "colab-client-backups", target.id);
+  const backups = join(session.configDir, "colab-client-backups");
+  const folder = join(backups, target.id);
   const path = join(folder, `${basename(target.configPath)}.bak`);
   if (existsSync(path)) return;
+  // The whole folder, or the uninstall would leave the empty ones behind and call itself unfinished.
+  recordOwnedConfigPath(session.configDir, backups);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   atomicWriteFile(path, text);
 }
@@ -284,7 +291,7 @@ function followInRouting(session: Session, target: Target, before: string | null
 }
 
 function foreignEntry({ label, configPath }: Target): ColabClientError {
-  return new ColabClientError("foreign_entry", `${label} was not changed: ${configPath} has an MCP server "opencodex-colab" that OpenCodex did not write, or that was changed since. Rename or remove that entry first.`);
+  return new ColabClientError("foreign_entry", `${label} was not changed: ${configPath} has an MCP server "opencodex-colab" that OpenCodex did not write, or that starts something else by now. Rename or remove that entry first.`);
 }
 
 function inspect(session: Session, records: EntryRecords, id: ColabClientId): ColabClientStatus {
@@ -293,7 +300,7 @@ function inspect(session: Session, records: EntryRecords, id: ColabClientId): Co
   const record = records[id];
   const roots = record?.roots ?? [];
   const status = (state: ColabClientState): ColabClientStatus => ({
-    id, label, detected: existsSync(rootDir) || existsSync(configPath), state, configPath, roots, note: NOTES[id],
+    id, label, detected: existsSync(rootDir) || existsSync(configPath), state, recorded: record !== undefined, configPath, roots, note: NOTES[id],
   });
   let found: FoundEntry;
   const desired = target.desired(roots);
@@ -363,7 +370,7 @@ export function connectColabClient(id: ColabClientId, options?: ColabConnectOpti
   return { changed, client: inspect(session, readRecords(session.configDir), id) };
 }
 
-/** Remove exactly the recorded entry. `strict` refuses when it was changed; otherwise it is left to the user. */
+/** Remove the recorded entry with everything the client keeps in it. `strict` refuses when it was changed; otherwise it is left to the user. */
 function removeRecorded(session: Session, id: ColabClientId, record: EntryRecord, strict: boolean): void {
   const current = session.target(id);
   const target: Target = { ...current, configPath: record.configPath, sharedWithRouting: current.sharedWithRouting && samePath(record.configPath, current.configPath) };
@@ -375,7 +382,7 @@ function removeRecorded(session: Session, id: ColabClientId, record: EntryRecord
     const found = target.format.find(file.text, writtenTexts(records, record.configPath), record.entry);
     if (found.state === "foreign" && strict) throw foreignEntry(target);
     if (found.state === "ours" && !shared && file.text !== null) {
-      const next = target.format.remove(file.text, found.entry, record.added);
+      const next = target.format.remove(file.text, record.added);
       backupOnce(session, target, file.text);
       if (next === null) file.unlink();
       else file.write(next);
@@ -392,4 +399,22 @@ export function disconnectColabClient(id: ColabClientId, options?: McpClientOpti
   const client = inspect(session, readRecords(session.configDir), id);
   if (!record && client.state === "foreign_entry") throw foreignEntry(session.target(id));
   return { changed: record !== undefined, client };
+}
+
+/**
+ * For the uninstall, which deletes the records and the program the entries start. Every client is
+ * tried. A refusal names the ones that are left, so that the records stay until they are dealt with.
+ */
+export function disconnectRecordedColabClients(options?: McpClientOptions): void {
+  const records = readRecords(resolveOpencodeConfigDir(options));
+  const refusals = COLAB_CLIENT_IDS.filter(id => records[id]).flatMap(id => {
+    try {
+      disconnectColabClient(id, options);
+      return [];
+    } catch (error) {
+      if (error instanceof ColabClientError) return [error.message];
+      throw error;
+    }
+  });
+  if (refusals.length > 0) throw new Error(`Google Colab tools are still in a coding client. ${refusals.join(" ")}`);
 }

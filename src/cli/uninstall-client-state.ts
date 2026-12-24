@@ -21,6 +21,8 @@ export interface UninstallClientStateDeps {
   withLifecycle: typeof withClientLifecycle;
   cleanupIntegrations: typeof cleanupOwnedIntegrationsBeforeUninstall;
   gatewayContext: typeof productionGatewayClientContext;
+  /** Take the Google Colab tools out of the coding clients that OpenCodex connected. */
+  disconnectColabClients: () => Promise<void>;
   remove: () => ConfigRemovalResult;
   /** True while a timed-out icacls child still owns a path at or below the config directory. */
   aclReapPending: (rootPath: string) => boolean;
@@ -53,6 +55,7 @@ const defaults: UninstallClientStateDeps = {
   withLifecycle: withClientLifecycle,
   cleanupIntegrations: cleanupOwnedIntegrationsBeforeUninstall,
   gatewayContext: productionGatewayClientContext,
+  disconnectColabClients: async () => (await import("../colab/client-connect")).disconnectRecordedColabClients(),
   remove: () => removeOwnedConfigState(getConfigDir()),
   aclReapPending: rootPath => windowsSecretAclReapPendingAtOrBelow(rootPath),
   removePickerArtifacts: removePickerArtifactsBeforeUninstall,
@@ -141,6 +144,7 @@ async function removeOwnedConfigInTeardown(deps: UninstallClientStateDeps): Prom
     // from third-party files. Delete them only after every recorded contribution is retired.
     await deps.cleanupIntegrations();
     disconnectRecordedGatewayClients(deps.gatewayContext(), held);
+    await deps.disconnectColabClients();
     return deps.remove();
   });
 }
