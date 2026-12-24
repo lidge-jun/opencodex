@@ -7,6 +7,7 @@ export {
 import { hasHumanDashboardSession } from "./consent-session";
 import { runPassiveReadSync } from "../../lib/passive-read";
 import { isAnthropicOAuthInstance, configuredAnthropicInstance, type AnthropicInstanceId } from "../../providers/anthropic-instance";
+import { isLoginOnlyProviderId } from "../../providers/login-only";
 import { resolveAnthropicAccountPoolConfig } from "../../oauth/anthropic-pool-config";
 import { persistAnthropicPoolPatch, writeAnthropicPoolSettings } from "./anthropic-pool-settings";
 import { parseAnthropicModelRoutes, readAnthropicModelRoutes } from "../../oauth/anthropic-model-routes";
@@ -185,7 +186,8 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
   if (url.pathname === "/api/oauth/providers" && req.method === "GET") {
     // Discovery reflects this principal's admission; hiding a button is not the
     // consent boundary, which remains independently enforced on both POST routes.
-    return jsonResponse({ providers: listOAuthProviders().filter(provider => canStartManagementOAuth(provider, ctx)) });
+    // A login-only account stays out: the caller treats every id here as a provider that brings models.
+    return jsonResponse({ providers: listOAuthProviders().filter(provider => !isLoginOnlyProviderId(provider) && canStartManagementOAuth(provider, ctx)) });
   }
 
   // API-key "login" providers (open dashboard → paste key). Drives the GUI's key-provider picker.

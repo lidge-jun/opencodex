@@ -1,8 +1,9 @@
 /** `colab.json`: which client files are accepted, what is kept, and when a change is refused. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { withConfigMutationLockSync } from "../../src/config/mutation-lock";
+import { setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import {
   COLAB_CLIENT_FILE_MAX_BYTES, ColabSettingsError, importColabClient, parseColabClientFile, readColabClient, readColabState,
   removeColabClient, summarizeColabClient,
@@ -93,6 +94,44 @@ describe("stored settings", () => {
       expect(code(() => importColabClient(clientFile()))).toBe("settings_damaged");
       expect(readFileSync(statePath(), "utf8")).toBe(text);
     }
+  });
+
+  test("a file that cannot be opened is not called damaged", () => {
+    // Stands in for a file that another program holds or that this account may not read.
+    mkdirSync(statePath());
+    expect(code(readColabState)).toBe("settings_unreadable");
+    expect(code(() => importColabClient(clientFile()))).toBe("settings_unreadable");
+    expect(new ColabSettingsError("settings_unreadable").message).not.toContain("Move it away");
+  });
+
+  test("a file that cannot be written is reported and stays as it was", () => {
+    const before = JSON.stringify({ version: 1, agentAccess: false, limits: {} });
+    // Only Windows refuses to replace a read-only file. Elsewhere a link to nowhere is refused.
+    const windows = process.platform === "win32";
+    if (windows) writeFileSync(statePath(), before, { mode: 0o444 });
+    else symlinkSync(join(google.home, "absent", "colab.json"), statePath());
+    try {
+      expect(code(() => importColabClient(clientFile()))).toBe("settings_not_saved");
+      if (windows) expect(readFileSync(statePath(), "utf8")).toBe(before);
+    } finally {
+      if (windows) chmodSync(statePath(), 0o600);
+    }
+  });
+
+  test("a home that cannot take the settings lock is not called busy", () => {
+    const lock = join(google.home, "config-mutation.sqlite");
+    mkdirSync(lock);
+    expect(code(() => importColabClient(clientFile()))).toBe("settings_not_saved");
+    rmSync(lock, { recursive: true });
+  });
+
+  test("reading makes a copied or restored file private again", () => {
+    writeFileSync(statePath(), JSON.stringify({ version: 1, agentAccess: true }), { mode: 0o644 });
+    const hardened: string[] = [];
+    setIcaclsRunnerForTests(args => { hardened.push(args[0]!); return { success: true, exitCode: 0, timedOut: false, stdout: "" }; });
+    readColabState();
+    if (process.platform === "win32") expect(hardened).toContain(statePath());
+    else expect(statSync(statePath()).mode & 0o777).toBe(0o600);
   });
 
   test("a write waits for no one: a held settings lock is reported", async () => {

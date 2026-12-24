@@ -8,6 +8,7 @@
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { hardenExistingSecret } from "../config";
 import { atomicWriteFile, isMissingPathError } from "../config/atomic-write";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../config/mutation-lock";
 import { getConfigDir } from "../config/paths";
@@ -24,7 +25,9 @@ export const COLAB_CLIENT_FILE_MAX_BYTES = 64 * 1024;
 const STATE_VERSION = 1;
 
 const messages = {
-  settings_damaged: "colab.json in the OpenCodex home could not be read. Move it away, then see the next step with: ocx colab status",
+  settings_damaged: "colab.json in the OpenCodex home is damaged. Move it away, then see the next step with: ocx colab status",
+  settings_unreadable: "colab.json in the OpenCodex home could not be opened. Another program may be using it, so try again. If that does not help, check the permissions of the file. On Windows, ocx doctor can repair them.",
+  settings_not_saved: "colab.json in the OpenCodex home could not be saved. Check that the file and its folder are not read-only and that the disk is not full.",
   settings_busy: "Another OpenCodex process is saving settings right now. Try again.",
   signed_in: "The Google client cannot change while you are signed in to Google Colab. Sign out first with: ocx logout google-colab",
   client_file_too_large: "This file is too large to be a Google client file.",
@@ -94,15 +97,18 @@ function validLimits(value: unknown): ColabLimits | null {
 
 /**
  * A damaged file is an error, never the defaults: the default turns agent access on, which would
- * silently undo a user who had turned it off.
+ * silently undo a user who had turned it off. A file that cannot be opened is a different error,
+ * because following the advice for a damaged one would throw away good settings.
  */
 export function readColabState(): ColabState {
+  const path = getColabStatePath();
+  hardenExistingSecret(path);
   let text: string;
   try {
-    text = readFileSync(getColabStatePath(), "utf8");
+    text = readFileSync(path, "utf8");
   } catch (error) {
     if (isMissingPathError(error)) return { client: null, agentAccess: true, limits: {} };
-    throw new ColabSettingsError("settings_damaged");
+    throw new ColabSettingsError("settings_unreadable");
   }
   const stored = parseJson(text, "settings_damaged");
   if (!isRecord(stored) || stored.version !== STATE_VERSION || typeof stored.agentAccess !== "boolean") {
@@ -125,13 +131,19 @@ function parseJson(text: string, failure: ColabSettingsErrorCode): unknown {
 
 function writeColabState(state: ColabState): void {
   const dir = getConfigDir();
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
-  atomicWriteFile(getColabStatePath(), `${JSON.stringify({
+  const text = `${JSON.stringify({
     version: STATE_VERSION,
     ...(state.client ? { client: { client_id: state.client.clientId, client_secret: state.client.clientSecret } } : {}),
     agentAccess: state.agentAccess,
     limits: state.limits,
-  }, null, 2)}\n`);
+  }, null, 2)}\n`;
+  try {
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    atomicWriteFile(getColabStatePath(), text);
+  } catch {
+    // The system's own text names full paths, which include the user's name.
+    throw new ColabSettingsError("settings_not_saved");
+  }
 }
 
 /** Read, change and write under the cross-process lock, so the CLI and a running proxy do not race. */
@@ -143,8 +155,9 @@ function mutateColabState(change: (state: ColabState) => ColabState | null): boo
       return next !== null;
     });
   } catch (error) {
-    if (error instanceof ConfigMutationLockError) throw new ColabSettingsError("settings_busy");
-    throw error;
+    if (!(error instanceof ConfigMutationLockError)) throw error;
+    const busy = (error.cause as { code?: unknown } | undefined)?.code === "SQLITE_BUSY";
+    throw new ColabSettingsError(busy ? "settings_busy" : "settings_not_saved");
   }
 }
 

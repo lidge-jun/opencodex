@@ -14,7 +14,7 @@ const READ_TIMEOUT_MS = 5_000;
 
 /** Written by OpenCodex in its own home. Checked even when an older home has no ownership list. */
 const KNOWN_PRIVATE_FILES = [
-  "config.json", "auth.json", "codex-accounts.json", "codex-installation-secret", "service-api-token",
+  "config.json", "auth.json", "codex-accounts.json", "codex-installation-secret", "service-api-token", "colab.json",
 ] as const;
 
 export interface PrivateFileReport {

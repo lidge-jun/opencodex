@@ -1,5 +1,6 @@
 /** `ocx colab setup` and `ocx colab status`, including exit codes and what is never printed. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { handleColabCommand } from "../../src/cli/colab";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
@@ -7,6 +8,7 @@ import { readColabClient } from "../../src/colab/state";
 import type { ColabStatus } from "../../src/colab/status";
 import { getCredential } from "../../src/oauth/store";
 import { handleManagementAPI } from "../../src/server/management-api";
+import type { LiveProxy } from "../../src/server/proxy-liveness";
 import { clientFile, ColabFixture, FAKE_CLIENT_ID, googleError, MARKER, proAccountApi } from "../helpers/google-colab-fixture";
 import { ManagementRequest } from "../helpers/management-auth";
 
@@ -84,6 +86,53 @@ describe("ocx colab setup", () => {
     await google.signIn();
     const refused = await run(["setup", "--remove"]);
     expect(refused).toMatchObject({ code: 5, err: expect.stringContaining("ocx logout google-colab") });
+  });
+});
+
+describe("a client file given by its content", () => {
+  // An agent that runs `ocx colab setup "$(cat file)"` has not seen the secret until the command repeats it.
+  const content = clientFile();
+  // PowerShell hands over one argument per line of the file.
+  const lines = JSON.stringify(JSON.parse(content), null, 2).split("\n");
+
+  test.each([
+    ["in place of the path", ["setup", content], 4],
+    ["line by line", ["setup", ...lines], 2],
+    ["after the path", ["setup", "client.json", content], 2],
+    ["as a made-up option", ["setup", `--file=${content}`], 2],
+    ["without setup", [content], 2],
+    ["after status", ["status", content], 2],
+  ] as [string, string[], number][])("is not repeated: %s", async (_name, args, code) => {
+    // run() itself fails when the made-up secret is printed.
+    const result = await run(args);
+    expect(result).toMatchObject({ code, out: "" });
+    expect(result.err).not.toContain("client_secret");
+    expect(result.err).toContain(code === 4 ? "Give the path of the file, not its content." : "Usage:");
+  });
+});
+
+describe("on a machine whose OpenCodex listener serves no management", () => {
+  const clientRole = { findLiveProxy: async () => ({ pid: 1, port: 10100, source: "runtime", role: "client" }) as LiveProxy };
+  const connection = {
+    managementTransport: "direct", selectedClients: ["codex"], tokenEnv: "OPENCODEX_API_AUTH_TOKEN", apiKeyId: "fake-key",
+    tokenFingerprint: "0".repeat(64), protocolVersion: 1, connectedAt: "2026-10-01T00:00:00.000Z",
+  };
+
+  test.each([
+    ["a client of a hub", { serverUrl: "https://hub.example.test", managementUrl: "https://hub.example.test" }],
+    ["a Remote Link Child", {
+      serverUrl: "http://127.0.0.1:23458", managementUrl: "http://127.0.0.1:23458", transport: "link",
+      link: { tunnelPort: 23458, linkId: `lnk_${"a".repeat(16)}` },
+    }],
+  ])("%s keeps its own Google client, where its sign-in looks for it", async (_name, address) => {
+    writeFileSync(join(google.home, "config.json"), JSON.stringify({
+      port: 10100, providers: {}, defaultProvider: "openai", runtimeRole: "client", client: { ...connection, ...address },
+    }));
+    const colab = (...args: string[]) => run([], () => handleColabCommand(args, clientRole));
+    expect(await colab("setup", google.writeClientFile())).toMatchObject({ code: 0, out: expect.stringContaining("Google client imported") });
+    expect((await colab("status")).out).toEndWith("Next: ocx login google-colab");
+    await google.signIn();
+    expect(await colab("setup", "--remove")).toMatchObject({ code: 5, err: expect.stringContaining("ocx logout google-colab") });
   });
 });
 

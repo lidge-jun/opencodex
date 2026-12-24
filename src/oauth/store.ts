@@ -26,7 +26,7 @@ import {
   observeAnthropicLoginContinuity,
   observeAnthropicSlotOrganizations,
 } from "./anthropic-login-slot";
-import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
+import { GOOGLE_COLAB_PROVIDER_ID, isLoginOnlyProviderId } from "../providers/login-only";
 import { normalizeWorkBuddyMetadata } from "../providers/workbuddy";
 import { normalizeM365WebSession } from "../providers/m365-copilot-discovery";
 import {
@@ -1165,7 +1165,9 @@ export function listLiveOAuthAccountKeys(
 ): ReadonlySet<string> {
   const keys = new Set<string>();
   for (const [provider, accountSet] of Object.entries(loadAuthStore())) {
-    if (!providerNames.has(provider) && !oauthCredentialSiblingsOf(provider).some(row => providerNames.has(row))) continue;
+    // A login-only account never has a config row, so it is live as long as it is stored.
+    if (!providerNames.has(provider) && !isLoginOnlyProviderId(provider)
+      && !oauthCredentialSiblingsOf(provider).some(row => providerNames.has(row))) continue;
     for (const account of accountSet.accounts) keys.add(`${provider}\0${account.id}`);
   }
   return keys;

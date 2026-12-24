@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { importColabClient } from "../../src/colab/state";
 import { loadConfig, saveConfig } from "../../src/config";
+import { reconcileLiveStateStores, setLiveStateStoreConfig } from "../../src/lib/state-store-registrations";
 import {
   forceRefreshOAuthAccessSnapshot, getLoginOnlyAccessSnapshot, getLoginStatus, getModelsOAuthAccessSnapshot, getValidAccessSnapshotForAccount,
   getValidAccessToken, getValidAccessTokenForAccount, isPublicOAuthProvider, OAUTH_PROVIDERS, observeActiveOAuthAccessToken,
@@ -13,7 +14,7 @@ import { GoogleAuthError } from "../../src/oauth/google-client";
 import { handleLogin } from "../../src/oauth/login-cli";
 import { oauthLoginFailureDiagnostic } from "../../src/oauth/login-cli-errors";
 import { classifyLoginCodeError } from "../../src/oauth/login-flow-state";
-import { getAccountSet, getCredential, saveCredential } from "../../src/oauth/store";
+import { getAccountSet, getCredential, resetOAuthReauthReconcileStateForTests, saveCredential } from "../../src/oauth/store";
 import { isLoginOnlyProviderId } from "../../src/providers/login-only";
 import type { OcxConfig } from "../../src/types";
 import { clientFile, COLAB_SCOPE, ColabFixture, FAKE_AUTH_CODE, FAKE_BUILT_IN_CLIENT, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, MARKER, tokenAnswer } from "../helpers/google-colab-fixture";
@@ -266,6 +267,22 @@ describe("google-colab token renewal", () => {
     google.token = () => tokenAnswer("one");
     await google.signIn();
     expect(getLoginStatus(ID).loggedIn).toBe(true);
+  });
+
+  test("invalid_grant marks the account also when a settings change lands during the request", async () => {
+    await expireToken();
+    setLiveStateStoreConfig(baseConfig());
+    google.token = () => {
+      // What every saved provider or account setting triggers in a running proxy.
+      reconcileLiveStateStores();
+      return Response.json({ error: "invalid_grant" }, { status: 400 });
+    };
+    try {
+      await failure(getLoginOnlyAccessSnapshot(ID));
+      expect(getLoginStatus(ID)).toMatchObject({ loggedIn: false, accounts: [{ needsReauth: true }] });
+      await failure(getLoginOnlyAccessSnapshot(ID));
+      expect(google.calls).toHaveLength(1);
+    } finally { resetOAuthReauthReconcileStateForTests(); }
   });
 
   test("a problem with the client or with Google keeps the sign-in", async () => {

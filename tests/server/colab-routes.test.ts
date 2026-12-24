@@ -209,8 +209,14 @@ describe("/api/colab/client", () => {
 });
 
 describe("shared sign-in routes", () => {
-  test("offer, start, report and end the Google Colab sign-in", async () => {
-    expect((await call("GET", "/api/oauth/providers")).body.providers).toContain(ID);
+  test("the list of sign-ins that bring models leaves Google Colab out", async () => {
+    // The dashboard turns every listed id into a provider: "run ocx sync", a models step, an account count.
+    const { providers } = (await call("GET", "/api/oauth/providers")).body;
+    expect(providers).toContain("xai");
+    expect(providers).not.toContain(ID);
+  });
+
+  test("start, report and end the Google Colab sign-in", async () => {
     expect(await call("POST", "/api/oauth/login", { provider: ID, openBrowser: false }))
       .toMatchObject({ status: 409, body: { error: expect.stringContaining("ocx colab setup") } });
     importColabClient(clientFile());

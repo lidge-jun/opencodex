@@ -3,7 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 import type { ColabRuntimeSpec } from "../colab/google-api";
 import type { ColabClientSummary } from "../colab/state";
 import type { ColabStatus } from "../colab/status";
-import { CliUsageError, printData, rejectArgs, runCliAction, RuntimeApiError, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
+import { CliUsageError, printData, runCliAction, RuntimeApiError, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
 
 const USAGE = `Usage:
   ocx colab [status] [--json]
@@ -56,15 +56,22 @@ function statusLines(status: ColabStatus): string[] {
   ];
 }
 
+/** The content of a client file can end up in any argument, so no error repeats one. */
+function rejectRest(args: string[]): void {
+  if (args.length > 0) throw new CliUsageError("Unexpected arguments.", USAGE);
+}
+
 /**
  * The running proxy does the work when there is one. This process uses the same files itself when
- * none runs, or when the running one predates Colab: its 404 is the only one these routes can give.
+ * none runs, when the listener of this machine leads to a hub or a Home and serves no management,
+ * or when the proxy predates Colab: its 404 is the only one these routes can give.
  */
 async function viaProxy<T>(deps: RuntimeApiDeps, path: string, init: RequestInit, locally: () => Promise<T>): Promise<T> {
   try {
     return await runtimeRequest<T>(path, init, deps);
   } catch (error) {
-    if (!(error instanceof RuntimeApiError) || (error.code !== "proxy_not_running" && error.status !== 404)) throw error;
+    // Every `code` says that no proxy here could take the request, so nothing was sent.
+    if (!(error instanceof RuntimeApiError) || (!error.code && error.status !== 404)) throw error;
   }
   return locally();
 }
@@ -82,7 +89,7 @@ function readClientFile(path: string): string {
     if (statSync(path).size <= 64 * 1024) return readFileSync(path, "utf8");
   } catch {
     // The reason is always one of: absent, a folder, or not readable by this user.
-    throw new RuntimeApiError(`Could not read the client file: ${path}`, 404, null);
+    throw new RuntimeApiError("Could not read the client file. Give the path of the file, not its content.", 404, null);
   }
   throw new RuntimeApiError("This file is too large to be a Google client file.", 400, null);
 }
@@ -108,7 +115,7 @@ async function localClient(text?: string | null): Promise<ClientChange> {
 async function setup(args: string[], json: boolean, deps: RuntimeApiDeps): Promise<void> {
   const remove = takeFlag(args, "--remove");
   const file = args[0]?.startsWith("-") ? undefined : args.shift();
-  rejectArgs(args, USAGE);
+  rejectRest(args);
   if (remove && file) throw new CliUsageError("Give a client file or --remove, not both.", USAGE);
   if (!remove && !file) {
     // Read here and not through the proxy, because `ocx login google-colab` runs in this process too.
@@ -131,8 +138,8 @@ export async function handleColabCommand(argv: string[], deps: RuntimeApiDeps = 
     const json = takeFlag(args, "--json");
     const sub = args.shift() ?? "status";
     if (sub === "setup") return setup(args, json, deps);
-    if (sub !== "status") throw new CliUsageError(`Unknown colab command: ${sub}`, USAGE);
-    rejectArgs(args, USAGE);
+    if (sub !== "status") throw new CliUsageError("Unknown colab command.", USAGE);
+    rejectRest(args);
     const status = await viaProxy(deps, "/api/colab", {}, localStatus);
     printData(status, json, statusLines(status));
   });

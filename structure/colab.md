@@ -8,6 +8,8 @@
 - `src/providers/login-only.ts` names the login-only ids as pure data, so shared code can ask without loading the feature. A test keeps that list equal to the table.
 - The account is a single slot in `auth.json`: a second sign-in replaces the first. There is no pool, rotation or failover, because Colab forbids several accounts used to get around its limits.
 - The name is reserved. `providerManagementConfigError` refuses a provider row called `google-colab`, `routeModel` refuses a hand-written one, and `mayResolveModelsOAuth` gives it no token.
+- `GET /api/oauth/providers` leaves login-only ids out, because the dashboard and the full `ocx account list` treat every id in it as a provider that brings models. Sign-in, status and sign-out accept them, and `ocx status` lists the sign-in.
+- `listLiveOAuthAccountKeys` counts a stored login-only account as live without a config row. Otherwise a settings change during a renewal would drop the mark that asks for a new sign-in.
 - The general token resolvers in `src/oauth/index.ts` refuse a login-only account, because their callers take the destination from a config row. `getLoginOnlyAccessSnapshot` is the only way to the token, and `src/colab/google-api.ts` is its only caller.
 
 ## Shared Google sign-in
@@ -28,7 +30,7 @@ The first complete client in this order is used. An id works only with its own s
 
 - `src/oauth/opencodex-google-client.ts` holds both constants and nothing else. They are empty: OpenCodex ships no Google client until its maintainers register one that belongs to the project. Once a value is there, `ocx login google-colab` works without any setup, and no setup text appears.
 - A service with a broad scope takes a client of its own, because Google's unverified-app screen and user cap would otherwise reach every service on the common client.
-- The variables must be set for the running proxy as well as for the command, since both renew tokens. The names start with `OPENCODEX_`, which the scoped environments of agent child processes leave out.
+- The variables must be set for the running proxy as well as for the command, since both renew tokens. Not every agent is kept away from them: the scoped environments of the coding-agent adapters leave `OPENCODEX_` names out, but the remote workspace agents, Cursor's native local execution and every program started from the same terminal inherit them. Import the client instead when its secret must not be handed to them.
 - Only the client that issued a token can renew it. An imported client therefore cannot be added, replaced or removed while signed in, and the login compares the client again after the browser step.
 
 ## Setting up an own client
@@ -45,16 +47,17 @@ The file holds a client secret. Its text never belongs in a chat, including one 
 
 ## Settings file
 
-- `src/colab/state.ts` keeps `colab.json` in the OpenCodex home: the id and secret of an imported client, `agentAccess` (on by default: signing in is the consent) and optional `limits` (none by default). The file is written atomically with owner-only permissions; like `auth.json` it is not encrypted.
+- `src/colab/state.ts` keeps `colab.json` in the OpenCodex home: the id and secret of an imported client, `agentAccess` (on by default: signing in is the consent) and optional `limits` (none by default). The file is written atomically with owner-only permissions, which every read repairs; like `auth.json` it is not encrypted. `ocx doctor` checks it on Windows.
 - An import accepts only a client file with an `installed` section and ignores every address in it.
 - A damaged file is an error, also when a built-in client exists. It is never read as the defaults, which would turn a switched-off `agentAccess` back on or swap the client.
+- A file that cannot be opened or written has an error of its own. Only a damaged file comes with the advice to move it away, because that advice discards the client and the switch.
 
 ## Status and commands
 
 - `src/colab/google-api.ts` calls `https://colaboratory.googleapis.com/v1beta` only, follows no redirect, asks for a token per call, and renews once after a 401. Failures become a `ColabApiError` with a closed code and fixed text. A disabled API carries the link that enables it, accepted only when it is a Google Cloud console page of that API.
 - `src/colab/status.ts` builds the one projection that `GET /api/colab` and `ocx colab status` share: the client in use (`imported`, `built_in` or `none`), sign-in state, plan, hardware and at most one problem. It contains no token and no secret, and the email follows `privacy.maskEmails`.
 - `src/server/management/colab-routes.ts` serves `GET /api/colab` and `PUT` and `DELETE /api/colab/client`. `src/server/management-api.ts` imports it on request. Sign-in, cancel and sign-out use the shared `/api/oauth/*` routes.
-- `src/cli/colab.ts` serves `ocx colab setup` and `ocx colab status`. The status, an import and a removal go through the running proxy; the command uses the same files itself when none runs, or when it answers 404 because it predates these routes. `ocx colab setup` without a file only reads which client this process would sign in with. Signing in and out are `ocx login google-colab` and `ocx logout google-colab`.
+- `src/cli/colab.ts` serves `ocx colab setup` and `ocx colab status`. The status, an import and a removal go through the running proxy; the command uses the same files itself when none runs, when this machine is a hub client or a Remote Link Child whose listener serves no management, or when the proxy answers 404 because it predates these routes. These are the files `ocx login google-colab` uses on the same machine. `ocx colab setup` without a file only reads which client this process would sign in with. Signing in and out are `ocx login google-colab` and `ocx logout google-colab`. No error of `ocx colab` repeats an argument, because the content of a client file can be passed by mistake.
 
 ## Verification
 

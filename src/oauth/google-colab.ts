@@ -11,7 +11,7 @@ const COLAB: GoogleService = {
   texts: {
     instructions: "Choose the Google account whose Colab plan you want to use and allow Colab access. Paste the redirect URL or code here if asked.",
     clientMissing: "Google Colab needs a Google client first. See the steps with: ocx colab setup",
-    clientUnreadable: new ColabSettingsError("settings_damaged").message,
+    clientUnreadable: "The stored Google client could not be read. See the reason with: ocx colab status",
   },
   importedClient(): GoogleOAuthClient | null {
     try {
