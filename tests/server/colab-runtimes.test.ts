@@ -180,7 +180,7 @@ describe("choosing a runtime", () => {
   });
 
   const put = (id: string, client: string, part = 1, last = 1) =>
-    ocx.raw("PUT", `/api/colab/runtimes/${id}/files?path=data&part=${part}&last=${last}&client=${client}`, { bytes: Buffer.from("x") });
+    ocx.raw("PUT", `/api/colab/runtimes/${id}/files?path=data&part=${part}&last=${last}&upload=one&client=${client}`, { bytes: Buffer.from("x") });
 
   test("a run that ends its runtime takes none that somebody else uses", async () => {
     const kept = await ocx.ready({ client: "client-a", accelerator: "T4", idleMinutes: 720 });
