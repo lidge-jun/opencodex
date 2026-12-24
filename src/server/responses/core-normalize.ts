@@ -1,4 +1,4 @@
-import { effectiveAzureOutputBudget } from "../../adapters/azure";
+import { effectiveOutputBudget } from "../../adapters/output-budget";
 import { normalizeThinkingOptions } from "../../clients/reasoning-controls";
 import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/catalog";
 import { sanitizeLogMetadataString } from "../../lib/redact";
@@ -245,9 +245,9 @@ export async function applyFinalRouteRequestNormalization(args: {
   // the final destination will send, and recompute from the caller on every fallback.
   const rawBudget = parsed._rawBody && typeof parsed._rawBody === "object"
     ? (parsed._rawBody as { max_output_tokens?: unknown }).max_output_tokens : undefined;
-  const outputBudget = effectiveAzureOutputBudget(route.provider,
+  const outputBudget = effectiveOutputBudget(route.provider,
     route.provider.adapter === "azure" || route.provider.adapter === "azure-openai"
-      ? rawBudget : parsed.options.maxOutputTokens);
+      ? rawBudget : parsed.options.maxOutputTokens, inboundWire === "anthropic");
   if (typeof outputBudget === "number" && outputBudget > 0) {
     logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
   }

@@ -9,7 +9,7 @@
  */
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 import { repoPath } from "../helpers/repo-root";
 
 // Bare workers that a compiled binary can never start, each with the reason.
@@ -48,8 +48,8 @@ test("every spawnWorker key is embedded for the same worker file", () => {
   const entries = workerEntries();
   const spawned = new Map<string, string>();
   for (const { rel, text } of files) {
-    for (const match of text.matchAll(/spawnWorker\(\s*new URL\("\.\/([^"]+)",\s*import\.meta\.url\)\.href,\s*"([^"]+)"\s*\)/g)) {
-      spawned.set(match[2]!, `${rel.slice(0, rel.lastIndexOf("/"))}/${match[1]}`);
+    for (const match of text.matchAll(/spawnWorker\(\s*new URL\("(\.\.?\/[^"]+)",\s*import\.meta\.url\)\.href,\s*"([^"]+)"\s*\)/g)) {
+      spawned.set(match[2]!, posix.join(posix.dirname(rel), match[1]!));
     }
   }
   expect(spawned.size).toBeGreaterThan(0);

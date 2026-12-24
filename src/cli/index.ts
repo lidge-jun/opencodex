@@ -628,7 +628,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   const { drainAndShutdown, isRecyclingForExit, noteExplicitShutdownRequested } = serverModule;
   markDelegatedServiceReady();
   // Register the relaunch command the service-child deferral consults on a later takeover.
-  recordServingRuntime({ command: currentServingCommand(), version: packageVersion(), servedAt: new Date().toISOString() });
+  recordServingRuntime({ command: currentServingCommand(), version: packageVersion(), servedAt: new Date().toISOString(), readsCompressedUsage: true });
   // Records are visible now; background work may observe this runtime without a gap.
   scheduleCatalogPrewarm();
   installCrashGuards();

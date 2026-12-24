@@ -50,7 +50,7 @@ test("standalone compilation preserves workers, dispatches Advisor stdio, and le
     const original = "export const WORKER_BUNDLES = {}; // local edits survive the build\n";
     const generated = put("src/generated/worker-bundles.gen.ts", original);
     for (const worker of ["storage/policy-worker", "storage/restore-worker", "codex/history-worker",
-      "codex/cli-update-worker", "routing/history/rebuild-worker", "lib/windows-native-principal-worker"]) {
+      "codex/cli-update-worker", "routing/history/rebuild-worker", "usage/ledger-compaction-worker", "lib/windows-native-principal-worker"]) {
       put(`src/${worker}.ts`, `postMessage(${JSON.stringify(worker)});\n`);
     }
     copyFileSync(repoPath("src", "lib", "worker-embed.ts"), join(root, "src", "lib", "worker-embed.ts"));

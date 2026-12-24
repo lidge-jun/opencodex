@@ -402,11 +402,21 @@ class StreamingJevStatsAccumulator implements JevStatsAccumulator {
     if (entry.status >= 200 && entry.status < 400) {
       this.successfulRequests = saturatingAdd(this.successfulRequests, 1);
     }
-    if (attempts.some(({ provider, model }) => provider !== decision.selected.provider
+    const dropped = (entry.droppedAttempts ?? []).flatMap(group => {
+      const provider = boundedIdentity(group.provider, MAX_TARGET_IDENTITY_CHARS);
+      const model = boundedIdentity(group.model, MAX_TARGET_IDENTITY_CHARS);
+      return provider && model && group.sends > 0 ? [{ provider, model, sends: group.sends }] : [];
+    });
+    if ([...attempts, ...dropped].some(({ provider, model }) => provider !== decision.selected.provider
       || model !== decision.selected.model)) {
       this.requestsWithModelFallback = saturatingAdd(this.requestsWithModelFallback, 1);
     }
     this.addAttempts(attempts);
+    for (const { provider, model, sends } of dropped) {
+      const row = this.rowFor(provider, model);
+      row.attempts = saturatingAdd(row.attempts, sends);
+      this.modelAttempts = saturatingAdd(this.modelAttempts, sends);
+    }
     if (decision.pinned) {
       // Pure pin reuse contributes only to the pinned count. Effort decisions also contribute below.
       this.pinnedRequests = saturatingAdd(this.pinnedRequests, 1);
@@ -455,8 +465,9 @@ class StreamingJevStatsAccumulator implements JevStatsAccumulator {
       model.attempts = saturatingAdd(model.attempts, sendCount);
       this.modelAttempts = saturatingAdd(this.modelAttempts, sendCount);
       if (!attempt.usage || (attempt.usageStatus !== "reported" && attempt.usageStatus !== "estimated")) continue;
-      model.measuredAttempts = saturatingAdd(model.measuredAttempts, 1);
-      this.measuredModelAttempts = saturatingAdd(this.measuredModelAttempts, 1);
+      const measured = 1 + (attempt.merged?.attempts ?? 0);
+      model.measuredAttempts = saturatingAdd(model.measuredAttempts, measured);
+      this.measuredModelAttempts = saturatingAdd(this.measuredModelAttempts, measured);
       const inputTokens = finiteToken(attempt.usage.inputTokens);
       const outputTokens = finiteToken(attempt.usage.outputTokens);
       const reasoningTokens = finiteToken(attempt.usage.reasoningOutputTokens);
