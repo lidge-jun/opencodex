@@ -152,6 +152,10 @@ describe("an execution is never repeated", () => {
     await failsOnce(() => stream('event: message\ndata: {"jsonrpc":"2.0","id":7,"result":{"structuredContent":{"stdout":"half', "break"), "answer_lost");
   });
 
+  test("once a plain answer broke off before its first byte", async () => {
+    await failsOnce(() => new Response(new ReadableStream({ pull(controller) { controller.error(new Error(MARKER)); } }), { headers: { "content-type": "application/json" } }), "answer_lost");
+  });
+
   test("once the result arrived in a form nobody understands", async () => {
     await failsOnce(() => stream('data: {"jsonrpc":"2.0","id":7,"result":{"content":"text"}}\n\n', "end"), "unexpected_response");
   });

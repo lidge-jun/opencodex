@@ -70,10 +70,13 @@ function answerIn(text: string): JsonRecord | undefined {
 class AnswerReader {
   #line: string[] = [];
   #data: string[] = [];
-  /** True once text arrived that belongs to an answer. Progress notifications and comments do not. */
-  started = false;
+  /** True once something of an answer arrived. Progress notifications and comments do not count. */
+  started: boolean;
 
-  constructor(readonly events: boolean) {}
+  /** A plain JSON body is sent only when the answer is there, so even an empty one counts as begun. */
+  constructor(readonly events: boolean) {
+    this.started = !events;
+  }
 
   feed(text: string): JsonRecord | undefined {
     if (!this.events) {

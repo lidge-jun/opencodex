@@ -126,7 +126,7 @@ export const toolFailure = (status: keyof typeof SENTENCES): Response =>
   stream(event({ jsonrpc: "2.0", id: 0, result: failedTool(SENTENCES[status]) }), "end");
 
 /** A tool call over the request limit. Nothing ran. */
-export const quotaRefusal = (): Response => Response.json(failedTool(SENTENCES.RESOURCE_EXHAUSTED), { status: 429 });
+const quotaRefusal = (): Response => Response.json(failedTool(SENTENCES.RESOURCE_EXHAUSTED), { status: 429 });
 
 /** How a creation is refused, whatever the reason is. */
 export const creationRefusal = (): Response => googleError(400, { status: "FAILED_PRECONDITION", message: `${SENTENCES.FAILED_PRECONDITION} ${MARKER}` });

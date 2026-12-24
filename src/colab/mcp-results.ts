@@ -61,7 +61,7 @@ export function statusFields(status: ColabStatus, transfers: ToolFields[], ownJo
     runtimes: runtimes.map(runtimeFields),
     jobs: [
       ...jobs.map(job => ({
-        job_id: job.jobId, status: job.status, started_by: ownJobs.has(job.jobId) ? "you" : "another agent or an earlier session", ...(job.phase ? { phase: job.phase } : {}), elapsed_ms: job.elapsedMs,
+        job_id: job.jobId, status: job.status, started_by: ownJobs.has(job.jobId) ? "you" : "another agent, or this one before its restart", ...(job.phase ? { phase: job.phase } : {}), elapsed_ms: job.elapsedMs,
         ...(job.runtime ? { runtime: job.runtime.id } : {}), ...(job.session ? { session: job.session } : {}),
       })),
       ...transfers,
@@ -81,7 +81,7 @@ const PHASES: Readonly<Partial<Record<JobPhase, string>>> = {
   starting_runtime: "The machine is still starting.",
   waiting_for_session: "Earlier code of the same session is still running, and this one follows it. Another session name runs beside it.",
   waiting_for_quota: "Google takes only a few runs per minute. This code has not started yet and starts as soon as Google takes it. Do not send it again.",
-  reattaching: "The connection to Google broke, not the code. OpenCodex is connecting to it again. Do not send it again.",
+  reattaching: "The connection to Google broke. That does not stop the code, and OpenCodex is connecting to it again. Do not send it again.",
 };
 
 /** The answer of a job that goes on. Changing arguments keep a client from seeing a repeated call. */
