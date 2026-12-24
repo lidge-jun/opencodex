@@ -13,7 +13,7 @@ const missing = (e: unknown): boolean => (e as NodeJS.ErrnoException)?.code === 
 const launcherUnavailable = "Claude shim launcher is unavailable. Run ocx claude-shim uninstall, then reinstall the shim with the current ocx launcher on PATH.";
 
 function lockRecoveryMessage(lock: string): string {
-  return `Claude shim lock is busy or its owner cannot be verified: ${lock}. Retry after the owner exits. For an empty lock, verify that no shim operation is running before removing the directory.`;
+  return `Claude shim lock is busy or its owner cannot be verified: ${lock}. Retry after the owner exits. If the lock is empty or has an unreadable owner record, verify that no shim operation is running, then move the lock directory out of the way and retry.`;
 }
 
 function privateEntry(path: string, directory: boolean, mode: number): void {

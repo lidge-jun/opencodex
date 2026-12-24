@@ -1983,6 +1983,10 @@ When active, `claude -p` uses the same routing and authentication as `ocx claude
 Leading help and version flags and maintenance commands use native Claude
 directly. The shim also recognises help after `--print` or `--model` options.
 
+If `ocx claude-shim status` reports an empty lock or an unreadable owner
+record, confirm that no shim operation is running. Move the reported lock
+directory aside, then retry the command.
+
 Run `ocx claude-shim uninstall` before removing OpenCodex or downgrading to a
 version without shim support. Remove any activation line and refresh your
 shell's command cache. For applications configured with the absolute shim

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { findNativePosixClaude, supportsClaudeShim } from "../../src/claude/native-executable";
@@ -178,7 +178,14 @@ test.skipIf(!supportsClaudeShim())("bare Claude uses the connected route without
     expect(locked.stderr).toContain("its owner cannot be verified");
     expect(locked.stderr).toContain(lease);
     expect(existsSync(lease)).toBe(true);
-    rmdirSync(lease);
+    const incompleteOwner = join(lease, "interrupted.json");
+    writeFileSync(incompleteOwner, '{"version":1,', { mode: 0o600 });
+    const interrupted = await run(["ocx", "claude-shim", "status"]);
+    expect(interrupted.stderr).toContain("unreadable owner record");
+    expect(interrupted.stderr).toContain("verify that no shim operation is running");
+    expect((await run(["ocx", "claude-shim", "install"])).status).toBe(1);
+    expect(readFileSync(incompleteOwner, "utf8")).toBe('{"version":1,');
+    renameSync(lease, `${lease}.interrupted`);
 
     const install = await run(["ocx", "claude-shim", "install"]);
     expect(install.status, install.stderr).toBe(0);
