@@ -181,6 +181,7 @@ interface LogAttempt extends LogFailureAttribution {
 }
 
 export interface LogEntry extends LogFailureAttribution {
+  classifierStage?: "stage1" | "stage2";
   requestId?: string;
   timestamp: number;
   model: string;
@@ -482,7 +483,8 @@ function tabClass(selected: boolean): string {
 
 export default function Logs({ apiBase }: { apiBase: string }) {
   const { t, locale } = useI18n();
-  const resourceKey = logsCacheKey(apiBase);
+  const [filters, setFilters] = useState<LogFilterState>(DEFAULT_LOG_FILTER_STATE);
+  const resourceKey = filters.classifierStage ? JSON.stringify([logsCacheKey(apiBase), filters.classifierStage]) : logsCacheKey(apiBase);
   const cachedLogs = validCachedLogs(readSessionListCache<LogEntry[]>(resourceKey));
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [failureStreak, setFailureStreak] = useState<{ error: unknown; count: number }>(
@@ -491,7 +493,6 @@ export default function Logs({ apiBase }: { apiBase: string }) {
   const [detail, setDetail] = useState<LogEntry | null>(null);
   const [activeRequests, setActiveRequests] = useState<ClientDeliveryLiveSnapshot[]>([]);
   const [liveDetail, setLiveDetail] = useState<ClientDeliveryLiveSnapshot | null>(null);
-  const [filters, setFilters] = useState<LogFilterState>(DEFAULT_LOG_FILTER_STATE);
   const [filterClockNow, setFilterClockNow] = useState(() => Date.now());
   const filterClockRef = useRef<{
     key: string; anchor?: LogsClockAnchor; active: boolean; request: number;
@@ -582,7 +583,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
     if (retry.failures > 0 && Date.now() < retry.nextAttemptAt) throw retry.error;
     const poll = logPollRef.current;
     const cursor = poll.key === resourceKey ? poll.cursor : null;
-    const url = `${apiBase}/api/logs?limit=2000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const url = `${apiBase}/api/logs?limit=2000${filters.classifierStage ? `&classifierStage=${filters.classifierStage}` : ""}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
     try {
       const res = await fetch(url, { signal });
       if (!res.ok) throw new Error(`${res.status} ${res.statusText}`.trim());
@@ -633,7 +634,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
       logRetryRef.current = { key: resourceKey, failures, nextAttemptAt: Date.now() + backoffMs, error: normalized };
       throw normalized;
     }
-  }, [apiBase, resourceKey]);
+  }, [apiBase, resourceKey, filters.classifierStage]);
 
   // The resource layer owns the request and the 2s base poll. loadLogs backs off actual network
   // attempts after failures while preserving those shared scheduler ticks and held rows.
@@ -1007,6 +1008,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
                            {t("logs.badge.interceptedHelper", { model: log.shadowCallRewrittenFrom })}
                          </span>
                        )}
+                       {(log.classifierStage === "stage1" || log.classifierStage === "stage2") && <span className="badge badge-muted">{t(`logs.filter.classifier.${log.classifierStage}`)}</span>}
                        {speed && <span className="badge badge-amber">{speed}</span>}
                        <ProtocolBadge trace={log.protocolTrace} t={t} />
                      </span>

@@ -4,7 +4,8 @@ import { ChartHistogramIcon } from "@hugeicons/core-free-icons";
 import { useI18n, type TFn, type Locale } from "../i18n/shared";
 import { UsageReadFailedError } from "../usage-summary-resource";
 import { UsageIncompleteNotice } from "../components/usage-incomplete-notice";
-import { Notice } from "../ui";
+import { Notice, Select } from "../ui";
+import type { ClassifierStageFilter } from "./logs-filter";
 import { IconAlert } from "../icons";
 import { DataSurfaceSkeleton } from "../components/data-surface";
 import { sectionAnchorId } from "../section-anchors";
@@ -86,7 +87,7 @@ function UsageWorkspaceBody({
       id: "overview",
       body: (
         <>
-          <UsageSummaryCards summary={data.summary} days={bars} activeDays={activeDays} locale={locale} t={t} />
+          <UsageSummaryCards summary={data.summary} days={bars} activeDays={activeDays} locale={locale} t={t} classifierFiltered={data.filter?.classifierStage !== undefined} />
           <UsageHeatmapPanel key={`${range}:${customWindow}`} defaultView={defaultView} heatmap={heatmap} bars={bars}
             summary={data.summary} locale={locale} t={t} />
         </>
@@ -124,6 +125,7 @@ export default function Usage({ apiBase, connected = false, apiKeyId, topology =
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
   const [range, setRange] = useState<Range>("30d");
+  const [classifierStage, setClassifierStage] = useState<ClassifierStageFilter | undefined>();
   const [client, setClient] = useState<SourceClient>("all");
   const [device, setDevice] = useState<SourceDevice>({ kind: "all" });
   const [scope, setScope] = useState<UsageScope>("machine");
@@ -158,7 +160,7 @@ export default function Usage({ apiBase, connected = false, apiKeyId, topology =
   const effectiveDevice: SourceDevice | null = restricted ? (apiKeyId?.trim() && apiKeyId === apiKeyId.trim() ? { kind: "key", id: apiKeyId } : null) : device;
   const filter: SourceFilter | null = effectiveDevice ? { client, device: effectiveDevice } : null;
   const session = useUsageSession();
-  const resource = useUsageReport(apiBase, range, filter, session, since, until);
+  const resource = useUsageReport(apiBase, range, filter, session, since, until, classifierStage);
   const { state } = resource;
   const data = resource.data ?? null;
 
@@ -220,6 +222,14 @@ export default function Usage({ apiBase, connected = false, apiKeyId, topology =
           <UsageSourcePicker apiBase={apiBase} filter={filter} onClient={setClient} onDevice={setDevice}
             session={session} deviceLocked={restricted} facetsAllowed={topology === "home" || topology === "hub"} homeScope={connected} t={t} locale={locale} />
           <UsageFilters range={customWindow ? null : range} onRange={selectRange} t={t} />
+          <Select size="sm" value={classifierStage ?? ""} label={t("logs.filter.classifier.label")}
+            onChange={value => setClassifierStage(value ? value as ClassifierStageFilter : undefined)}
+            options={[
+              { value: "", label: t("logs.filter.classifier.traffic") },
+              { value: "all", label: t("logs.filter.classifier.all") },
+              { value: "stage1", label: t("logs.filter.classifier.stage1") },
+              { value: "stage2", label: t("logs.filter.classifier.stage2") },
+            ]} />
           <UsageRangeToggle
             open={rangeOpen}
             active={customWindow !== null}
@@ -301,7 +311,7 @@ export default function Usage({ apiBase, connected = false, apiKeyId, topology =
             onModelQuery={setModelQuery}
             sortedProviders={sortedProviders}
             allApps={client === "all"}
-            filtered={client !== "all" || effectiveDevice?.kind !== "all" || range !== "all" || customWindow !== null}
+            filtered={classifierStage !== undefined || client !== "all" || effectiveDevice?.kind !== "all" || range !== "all" || customWindow !== null}
             locale={locale}
             t={t}
           />

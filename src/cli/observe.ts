@@ -23,6 +23,7 @@ import { handleUsageCompareCommand } from "./usage-compare";
 import { selectUsageModelView, takeUsageSearchOption } from "./usage-model-search";
 import { USAGE_RANGES, USAGE_SURFACES, type UsageSummary, type UsageFilterEcho } from "../usage/summary";
 import { parseUsageTimeWindow, type UsageTimeWindow } from "../usage/time-range";
+import { parseClassifierStageFilter } from "../usage/classifier-stage";
 import { redactSecretString } from "../lib/redact";
 import { readClientConnectionState, sameClientConnectionOwner } from "../client/state";
 import { readServiceApiTokenState } from "../lib/service-secrets";
@@ -31,7 +32,7 @@ import type { HubUsageReport } from "../remote/hub-usage";
 
 const USAGE = `Usage:
   ocx observe logs [--provider <name>] [--model <id>] [--status <code>]
-      [--conversation <id>] [--account <label>] [--limit <n>] [--follow] [--json|--jsonl] [--events]
+      [--conversation <id>] [--account <label>] [--classifier-stage <all|stage1|stage2>] [--limit <n>] [--follow] [--json|--jsonl] [--events]
   ocx logs explain <request-id> [--json]
   ocx logs history [selectors] [--cursor <token>] [--limit <1-100>] [--json|--jsonl]
   ocx logs get <request-id> [--json]
@@ -40,7 +41,8 @@ const USAGE = `Usage:
   ocx logs index-status
   ocx observe usage [--range <today|1d|7d|30d|all>] [--surface <all|codex|claude|grok>]
       [--since <epoch-ms|ISO-datetime>] [--until <epoch-ms|ISO-datetime>]
-      [--provider <name>] [--model <id>] [--api-key-id <id>] [--search <text>] [--top <1-1000>] [--json]
+      [--provider <name>] [--model <id>] [--api-key-id <id>] [--classifier-stage <all|stage1|stage2>] [--search <text>] [--top <1-1000>] [--json]
+  --classifier-stage is unavailable for connected-client usage; run on the hub or omit it.
   ocx usage compare [--range <today|1d|7d|30d>] [--surface <all|codex|claude|grok>]
       [--provider <name>] [--model <id>] [--api-key-id <id>] [--json]
   ocx observe storage [codex-logs [status|protect|unprotect|repair|compact] [--mode <compat|quiet>]] [--json]
@@ -104,6 +106,10 @@ async function logs(argv: string[], deps: ObserveStreamDeps): Promise<number> {
   const wantsEvents = takeFlag(args, "--events");
   const wantsJsonl = takeFlag(args, "--jsonl") || wantsEvents;
   const follow = takeFlag(args, "--follow") || takeFlag(args, "-f");
+  const rawStage = takeOptionWithSyntax(args, "--classifier-stage")?.value;
+  let classifierStage;
+  try { classifierStage = parseClassifierStageFilter(rawStage === undefined ? [] : [rawStage]); }
+  catch { throw new CliUsageError("--classifier-stage must be all, stage1 or stage2", USAGE); }
   const provider = takeOption(args, "--provider");
   const model = takeOption(args, "--model");
   const status = takeOption(args, "--status");
@@ -120,14 +126,14 @@ async function logs(argv: string[], deps: ObserveStreamDeps): Promise<number> {
     throw new CliUsageError("--follow cannot be combined with --json; use --jsonl for streaming JSONL", USAGE);
   }
   if (wantsEvents && !follow) throw new CliUsageError("--events requires --follow", USAGE);
-  const params = { provider, model, status, conversationId, account, limit };
+  const params = { provider, model, status, conversationId, account, limit, classifierStage };
   if (follow) {
     if (limit > 2000) throw new CliUsageError("--limit must be between 1 and 2000 for follow", USAGE);
     return followLogs({ query: new URLSearchParams(query(params)), limit, jsonl: wantsJsonl, events: wantsEvents, formatRow: formatLog }, deps);
   }
   const data = await runtimeRequest(`/api/logs${query(params)}`, {}, deps);
   const rows = logRows(data);
-  if (!wantsJson && !wantsJsonl && rows.length === 0 && [provider, model, status, conversationId, account].some(Boolean)) {
+  if (!wantsJson && !wantsJsonl && rows.length === 0 && [provider, model, status, conversationId, account, classifierStage].some(Boolean)) {
     console.log("No log entry matched the filters.");
   }
   if (wantsJson) printData(data, true);
@@ -189,6 +195,10 @@ async function usage(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   const search = takeUsageSearchOption(args);
   const top = takeIntegerOption(args, "--top", { min: 1, max: 1000 });
   const wantsJson = takeFlag(args, "--json");
+  const rawStage = takeOptionWithSyntax(args, "--classifier-stage")?.value;
+  let classifierStage;
+  try { classifierStage = parseClassifierStageFilter(rawStage === undefined ? [] : [rawStage]); }
+  catch { throw new CliUsageError("--classifier-stage must be all, stage1 or stage2", USAGE); }
   const range = takeOption(args, "--range") ?? "30d";
   const surface = takeOption(args, "--surface") ?? "all";
   const provider = takeOption(args, "--provider");
@@ -212,7 +222,7 @@ async function usage(argv: string[], deps: RuntimeApiDeps): Promise<void> {
     throw new CliUsageError(`--surface must be one of ${USAGE_SURFACES.join(", ")}`, USAGE);
   }
   rejectArgs(args.map(redactSecretString), USAGE);
-  const suffix = query({ range, surface, provider, model, apiKeyId, since: window?.since, until: window?.until });
+  const suffix = query({ range, surface, provider, model, apiKeyId, classifierStage, since: window?.since, until: window?.until });
   const connection = readClientConnectionState();
   let result: (UsageSummary & { filter?: UsageFilterEcho }) | HubUsageReport;
   if (connection.kind === "invalid" || connection.kind === "mismatched") {
@@ -220,6 +230,7 @@ async function usage(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   }
   if (connection.kind === "connected") {
     if (apiKeyId !== undefined) throw new CliUsageError("--api-key-id is unavailable on connected clients; run on the hub for a selected key, or omit it for this client's usage", USAGE);
+    if (classifierStage !== undefined) throw new CliUsageError("--classifier-stage is unavailable on connected clients; run on the hub for stage-filtered usage, or omit it for this client's usage", USAGE);
     const token = readServiceApiTokenState();
     if (token.kind !== "present" || token.fingerprint !== connection.value.tokenFingerprint) {
       throw new Error("Client usage unavailable: the enrolled data key is missing or changed; repair the client connection");
@@ -252,6 +263,9 @@ async function usage(argv: string[], deps: RuntimeApiDeps): Promise<void> {
         throw new Error("The server did not confirm the requested API key scope. Upgrade and restart the proxy, then retry.");
       }
     }
+  }
+  if (classifierStage !== undefined && (result.filter as { classifierStage?: string } | undefined)?.classifierStage !== classifierStage) {
+    throw new Error("The server did not confirm the requested classifier stage. Upgrade and restart the proxy, then retry.");
   }
   // Older daemons ignore custom bounds and return successful preset reports.
   if (window && (result?.customWindow !== true || result.since !== window.since || result.until !== window.until)) {
@@ -340,7 +354,7 @@ export async function handleObserveCommand(argv: string[], deps: ObserveStreamDe
       else if (action === "explain") await explain(rest.slice(1), deps);
       else if (action === "rebuild-index") await rebuildIndex(rest.slice(1), deps);
       else if (action === "index-status") await indexStatus(rest.slice(1), deps);
-      else streamExit = await logs(rest, deps);
+      else streamExit = await logs(action === "list" ? rest.slice(1) : rest, deps);
     }
     else if (sub === "usage") {
       if (rest[0] === "compare") await handleUsageCompareCommand(rest.slice(1), deps);

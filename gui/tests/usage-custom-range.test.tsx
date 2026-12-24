@@ -7,6 +7,7 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { en } from "../src/i18n/en";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import Usage from "../src/pages/Usage";
+import { chooseOption, selectTrigger } from "./helpers/custom-select";
 
 const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "ResizeObserver", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const originalFetch = globalThis.fetch;
@@ -90,6 +91,69 @@ function report(gate: RequestGate, marker: string, date = "2020-09-15") {
     providers: [], historyTruncated: false, truncatedPrefixBytes: 0, entriesTruncated: false, entriesDropped: 0,
   };
 }
+
+test("classifier stage selection requests the seven-day report and rejects a stale stage", async () => {
+  await mount();
+  await respond(0, "ordinary-model");
+  const sevenDays = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.getAttribute("aria-label") === "7d")!;
+  await act(async () => { sevenDays.click(); });
+  const select = selectTrigger(container, '[role="combobox"][aria-label="Classifier stage"]');
+  await chooseOption(select, "stage1");
+  const latest = requests[requests.length - 1]!;
+  expect(new URL(latest.url).searchParams.get("range")).toBe("7d");
+  expect(new URL(latest.url).searchParams.get("classifierStage")).toBe("stage1");
+  const stale = report(latest, "stale-model");
+  await act(async () => { latest.resolve(Response.json({ ...stale, filter: { classifierStage: "stage2" } })); });
+  expect(container.textContent).not.toContain("stale-model");
+});
+
+test("classifier cache reads with incomplete observed coverage are unavailable", async () => {
+  await mount();
+  const select = selectTrigger(container, '[role="combobox"][aria-label="Classifier stage"]');
+  await chooseOption(select, "all");
+  const gate = requests[requests.length - 1]!;
+  const data = report(gate, "cache-model");
+  await act(async () => { gate.resolve(Response.json({ ...data, filter: { classifierStage: "all" }, summary: { ...data.summary, requests: 2, cacheReadInputTokens: 800, cacheObservedRequests: 1 } })); });
+  const fact = [...container.querySelectorAll(".usage-fact")].find(item => item.textContent?.includes("Cache reads"));
+  expect(fact?.textContent).toContain("—");
+  expect(fact?.textContent).toContain("1 / 2 requests");
+  expect(fact?.textContent).not.toContain("800");
+});
+
+test("classifier totals hide incomplete input output breakdown and retain measured zero", async () => {
+  await mount();
+  const select = selectTrigger(container, '[role="combobox"][aria-label="Classifier stage"]');
+  await chooseOption(select, "stage1");
+  const gate = requests[requests.length - 1]!;
+  const data = report(gate, "classifier-model");
+  await act(async () => { gate.resolve(Response.json({ ...data, filter: { classifierStage: "stage1" }, summary: { ...data.summary, inputTokens: 0, outputTokens: 0, breakdownRequests: 0 } })); });
+  expect(container.textContent).not.toContain("In 0 · Out 0");
+  expect(container.textContent).toContain("0 / 1 requests");
+  await chooseOption(select, "stage2");
+  const next = requests[requests.length - 1]!;
+  await act(async () => { next.resolve(Response.json({ ...report(next, "zero-model"), filter: { classifierStage: "stage2" }, summary: { ...data.summary, inputTokens: 0, outputTokens: 0, breakdownRequests: 1 } })); });
+  expect(container.textContent).toContain("In 0 · Out 0");
+});
+
+test("unknown classifier metrics do not appear as measured zero", async () => {
+  await mount();
+  const data = report(requests[0], "model");
+  await act(async () => { requests[0].resolve(Response.json({ ...data, summary: { ...data.summary, nonReadInputTokens: 0, nonReadInputRequests: 0, durationMs: 0, durationSamples: 0 } })); });
+  const facts = [...container.querySelectorAll(".usage-fact")];
+  expect(facts.find(fact => fact.textContent?.includes("Non-read input"))?.textContent).toContain("—");
+  expect(facts.find(fact => fact.textContent?.includes("Average duration"))?.textContent).toContain("—");
+  expect(facts.find(fact => fact.textContent?.includes("Cache reads"))?.textContent).toContain("—");
+});
+
+test("classifier report displays non-read input and latency with sample coverage", async () => {
+  await mount();
+  const data = report(requests[0], "model");
+  await act(async () => { requests[0].resolve(Response.json({ ...data, summary: { ...data.summary, nonReadInputTokens: 200, nonReadInputRequests: 1, durationMs: 1200, durationSamples: 1 } })); });
+  expect(container.textContent).toContain("Non-read input");
+  expect(container.textContent).toContain("200");
+  expect(container.textContent).toContain("1,200 ms");
+  expect(container.textContent).toContain("1 / 1");
+});
 
 test("Usage model table renders cache breakdown and marks unavailable telemetry", async () => {
   await mount();

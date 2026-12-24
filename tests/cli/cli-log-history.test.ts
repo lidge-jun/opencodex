@@ -50,6 +50,29 @@ async function run(
   }
 }
 
+test("logs list forwards classifier stage to the live endpoint", async () => {
+  const result = await run(["logs", "list", "--classifier-stage", "stage2", "--limit", "1", "--json"], []);
+  expect(result.code).toBe(0);
+  expect(new URL(result.urls[0]!).searchParams.get("classifierStage")).toBe("stage2");
+});
+
+test("live list and history reject invalid or repeated stage selectors before requests", async () => {
+  for (const command of [["logs", "list"], ["logs", "history"]]) {
+    for (const flags of [["--classifier-stage", "bad"], ["--classifier-stage=stage1", "--classifier-stage=stage2"], ["--classifier-stage"]]) {
+      const result = await run([...command, ...flags], page());
+      expect(result.code).toBe(2);
+      expect(result.urls).toEqual([]);
+    }
+  }
+  for (const stage of ["all", "stage1", "stage2"]) {
+    const result = await run(["logs", "history", `--classifier-stage=${stage}`, "--jsonl"], page());
+    expect(result.code).toBe(0);
+    expect(new URL(result.urls[0]!).searchParams.get("classifierStage")).toBe(stage);
+  }
+  const unfiltered = await run(["logs", "history"], page());
+  expect(new URL(unfiltered.urls[0]!).searchParams.has("classifierStage")).toBe(false);
+});
+
 describe("ocx logs history", () => {
   test("labels only explicit alpha searches in text and keeps the machine-readable field", async () => {
     const row = { provider: "openai", model: "gpt-test", status: 200 };
@@ -64,6 +87,15 @@ describe("ocx logs history", () => {
     expect(detail.out).toContain("kind=alpha_search");
     const jsonl = await run(["logs", "history", "--jsonl"], page({ entries: [search] }));
     expect(JSON.parse(jsonl.out)).toEqual(search);
+  });
+
+  test("forwards a classifier stage alongside pagination and other filters", async () => {
+    const result = await run(["logs", "history", "--classifier-stage", "all", "--provider", "xai", "--cursor", "next"], page());
+    expect(result.code).toBe(0);
+    const params = new URL(result.urls[0]!).searchParams;
+    expect(params.get("classifierStage")).toBe("all");
+    expect(params.get("provider")).toBe("xai");
+    expect(params.get("cursor")).toBe("next");
   });
 
   test("forwards filters, default limit, and prints cost plus a resumable cursor", async () => {

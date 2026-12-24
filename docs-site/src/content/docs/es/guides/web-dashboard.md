@@ -325,6 +325,14 @@ La guía v2 **incorporada** presenta preferencias orientativas, sin garantizar c
 
 El selector ofrece modelos nativos y enrutados habilitados, además de la escalera de esfuerzo global Codex. El API valida el esfuerzo seleccionado globalmente; Codex todavía valida un esfuerzo de generación contra el objetivo Entrada de catálogo.
 
+<a id="auto-mode-stage-filters-in-logs-and-usage"></a>
+
+## Filtros de etapa de Auto Mode en Logs y Usage
+
+En **Usage & Logs → Logs**, el filtro de etapa de Auto Mode solo se aplica a la instantánea cargada. **All traffic** incluye solicitudes sin una etapa reconocida; **All stages** solo incluye solicitudes marcadas como `stage1` o `stage2`, y puedes elegir una etapa individual. El proxy no infiere marcadores ausentes o desconocidos. Tanto `ocx logs list --classifier-stage` como `ocx logs filter --classifier-stage` filtran vistas live limitadas; usa `ocx logs history --classifier-stage` para el índice de archivo. Los registros representan solicitudes observadas por el proxy y no demuestran que sean visibles todas las comprobaciones que Claude Code realiza dentro del cliente.
+
+Usage es distinto de Logs: el rango **7d** agrega el uso persistido del período, no la página visible ni el búfer live. **All traffic** no restringe el tráfico; **All stages** incluye solo ambas etapas marcadas, o puedes seleccionar una. Input incluye cache reads. Non-read input solo se informa en filas con medición de caché observada; no se calcula restando los cache reads conocidos del total de todas las filas, y puede incluir cache writes. Se muestra la cobertura y la latencia media solo usa solicitudes con una métrica de latencia. Son medidas de uso, no dinero gastado ni una factura. El filtro de etapa de Usage solo está disponible contra el proxy local o directamente en el hub; un cliente conectado no puede aplicarlo al uso del hub.
+
 <a id="codex-auth-and-account-pools"></a>
 
 ## Autenticación de Codex y grupos de cuentas

@@ -18,14 +18,20 @@ export interface UsageSummaryTotals {
   throughputSamples?: number;
   requests: number;
   measuredRequests?: number;
+  breakdownRequests?: number;
   reportedRequests?: number;
   unreportedRequests?: number;
   unsupportedRequests?: number;
   estimatedRequests?: number;
   inputTokens: number;
+  nonReadInputTokens?: number;
+  nonReadInputRequests?: number;
+  durationMs?: number;
+  durationSamples?: number;
   outputTokens: number;
   cachedInputTokens: number;
   cacheReadInputTokens?: number;
+  cacheObservedRequests?: number;
   cacheCreationInputTokens?: number;
   reasoningOutputTokens: number;
   totalTokens: number;
@@ -126,6 +132,7 @@ export interface UsageApp {
 }
 
 export interface UsageResponse extends UsageReadMetadata {
+  filter?: { classifierStage?: "all" | "stage1" | "stage2" };
   sourceFilter?: SourceFilter;
   legacyUnclassifiedRequests?: number;
   range: Range;

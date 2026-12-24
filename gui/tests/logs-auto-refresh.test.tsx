@@ -28,6 +28,23 @@ const sampleLog = {
   },
 };
 
+test("classifier selection filters the server snapshot and labels its rows", async () => {
+  const urls: string[] = [];
+  globalThis.fetch = (async input => {
+    const url = String(input);
+    if (url.includes("/api/settings")) return jsonResponse({});
+    urls.push(url);
+    return jsonResponse({ logs: [{ ...sampleLog, classifierStage: "stage1" }] });
+  }) as typeof fetch;
+  const { root, container } = await mountLogs();
+  const select = selectTrigger(container, '[role="combobox"][aria-label="Classifier stage"]');
+  await chooseOption(select, "stage1");
+  await flushMicrotasks();
+  expect(urls.some(url => new URL(url).searchParams.get("classifierStage") === "stage1")).toBe(true);
+  expect(container.textContent).toContain("Classifier stage 1");
+  await act(async () => root.unmount());
+});
+
 const updatedLog = {
   ...sampleLog,
   requestId: "req-2",
