@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { navigateHash } from "../hash-routing";
-import { canonicalHashPath } from "../app-routing";
+import { canonicalHashPath, type Page } from "../app-routing";
 import { useT } from "../i18n/shared";
 import ClientMark from "../components/ClientMark";
 import { INTEGRATION_MARKS } from "../components/integration-marks";
@@ -18,6 +18,8 @@ import FileIntegrationPage, {
   type FileIntegrationClientId,
 } from "./integrations/FileIntegrationPage";
 import { FILE_CLIENTS, TABS, type IntegrationTab } from "./integrations/integration-tabs";
+
+const ORCA_ACTIVITY_PAGES = ["usage", "logs"] as const satisfies readonly Page[];
 
 function readIntegrationTab(hash = window.location.hash): IntegrationTab {
   // Read the destination, not a legacy spelling the route hook is about to replace.
@@ -220,12 +222,9 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
                   <button type="button" className="btn btn-ghost" onClick={() => selectTab("codex", true)}>
                     {t("integrations.tab.codex")}
                   </button>
-                  <button type="button" className="btn btn-ghost" onClick={() => navigateHash("usage")}>
-                    {t("nav.usage")}
-                  </button>
-                  <button type="button" className="btn btn-ghost" onClick={() => navigateHash("logs")}>
-                    {t("nav.logs")}
-                  </button>
+                  {ORCA_ACTIVITY_PAGES.map(page => (
+                    <a key={page} className="btn btn-ghost" href={`#${page}`}>{t(`nav.${page}`)}</a>
+                  ))}
                 </div>
               </section>
             )}

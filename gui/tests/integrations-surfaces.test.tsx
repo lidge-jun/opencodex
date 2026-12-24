@@ -1840,7 +1840,7 @@ test("Orca has its own card next to Codex without a second toggle or a configura
   expect(card.getAttribute("data-client")).toBe("orca");
   expect(container.querySelectorAll('.integration-card[data-client="orca"]')).toHaveLength(1);
   expect(card.querySelector(".badge")?.textContent).toBe("Shares Codex settings");
-  expect(card.querySelector('[role="switch"]')).toBeNull();
+  expect(card.querySelectorAll('[role="switch"]')).toHaveLength(0);
   expect(codex.textContent).not.toContain("Orca");
   const link = card.querySelector<HTMLButtonElement>(".integration-card-link")!;
   expect(link.textContent).toBe("Orca");
@@ -1855,6 +1855,7 @@ test("Orca has its own card next to Codex without a second toggle or a configura
   const panel = container.querySelector<HTMLElement>("#integrations-panel-orca")!;
   expect(panel.hidden).toBe(false);
   expect(panel.textContent).toContain("Codex");
+  expect([...panel.querySelectorAll("a")].map(link => link.getAttribute("href"))).toEqual(["#usage", "#logs"]);
   expect(panel.querySelectorAll('[role="switch"]')).toHaveLength(0);
   expect(requests.filter(request => request.method !== "GET")).toEqual([]);
   await act(async () => { panel.querySelector<HTMLButtonElement>("button")!.click(); });

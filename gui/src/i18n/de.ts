@@ -2044,7 +2044,7 @@ export const de: Record<TKey, string> = {
   "integrations.hermes.profileTitle": "Hermes-Profil: {name}",
   "integrations.codex.title": "Codex CLI",
   "integrations.orca.shared": "Mit Codex geteilt",
-  "integrations.orca.detail": "Nutzung und Protokolle zeigen erkannte Codex-Anfragen aus Orca separat an.",
+  "integrations.orca.detail": "Nur wenn Orca als Quelle erkannt wird, erscheinen Codex-Anfragen in Nutzung und Protokollen unter Orca.",
   "integrations.orca.body": "Orca verwendet die Routing-Einstellungen der gestarteten Codex-Instanz. Sende eine Nachricht im Codex-Chat von Orca. Wähle dann unter Nutzung die App Orca aus oder suche in den Protokollen nach dem Orca-Symbol.",
   "integrations.codex.body": "Die Codex-Anbindung wird vom Proxy-Dienst verwaltet. Beim Start von opencodex wird sie angewendet; beim Stoppen des Dienstes wird das native Routing wiederhergestellt.",
   "integrations.codex.openService": "Dienststeuerung öffnen",
