@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ADVISOR_MCP_CLIENT_IDS } from "../../src/advisor/settings";
 import {
-  COLAB_CLIENT_IDS, COLAB_MCP_SERVER_NAME, ColabClientError, connectColabClient, disconnectColabClient, listColabClients,
+  COLAB_CLIENT_IDS, COLAB_MCP_SERVER_NAME, ColabClientError, connectColabClient, disconnectColabClient, disconnectRecordedColabClients, listColabClients,
   type ColabClientId, type ColabConnectOptions,
 } from "../../src/colab/client-connect";
 import { withConfigWriteLock } from "../../src/codex/config-write-lock";
@@ -212,6 +212,22 @@ describe("a JSON file", () => {
     write("claude", "{}\n");
     expect(disconnectColabClient("claude", options).changed).toBe(true);
     expect(connectColabClient("claude", options).changed).toBe(true);
+  });
+
+  test("with a comment is refused with what to do, and no longer once the user has taken the entry out", () => {
+    write("claude", "{}\n");
+    write("codex", "");
+    connectColabClient("claude", options);
+    connectColabClient("codex", options);
+    write("claude", `// mine\n${read("claude")}`);
+    write("codex", `${read("codex")}model = \n`);
+    const refused = () => { try { disconnectRecordedColabClients(options); return ""; } catch (error) { return (error as Error).message; } };
+    for (const id of ["claude", "codex"] as const) expect(refused()).toContain(fileOf(id));
+    expect(refused()).toMatch(/a comment.*Take the "opencodex-colab" entry out by hand/);
+    write("claude", "// mine\n{}\n");
+    write("codex", "model = \n");
+    expect([refused(), records()]).toEqual(["", {}]);
+    expect([read("claude"), read("codex")]).toEqual(["// mine\n{}\n", "model = \n"]);
   });
 
   test("shared by two clients keeps the entry until both are disconnected", () => {

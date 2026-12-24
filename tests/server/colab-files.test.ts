@@ -1,7 +1,7 @@
 /** Files of a runtime: parts, folders and ranges, and where the token of a runtime may go. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { FILE_PART_MAX_BYTES } from "../../src/colab/files";
-import { ColabHarness, MINUTE, type FakeColab } from "../helpers/google-colab-server";
+import { ColabHarness, MINUTE, settle, type FakeColab } from "../helpers/google-colab-server";
 import { MARKER } from "../helpers/google-colab-fixture";
 
 let colab: FakeColab;
@@ -16,12 +16,13 @@ beforeEach(async () => {
 afterEach(async () => { await ocx.dispose(); });
 
 const files = () => `/api/colab/runtimes/${id}/files`;
-const put = async (path: string, part: number, last: 0 | 1, bytes: string | Uint8Array) => {
-  const response = await ocx.raw("PUT", `${files()}?${new URLSearchParams({ path, part: String(part), last: String(last) })}`, { bytes: typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes });
+const put = async (path: string, part: number, last: 0 | 1, bytes: string | Uint8Array, upload = "one", signal?: AbortSignal) => {
+  const response = await ocx.raw("PUT", `${files()}?${new URLSearchParams({ path, part: String(part), last: String(last), upload, client: "client-a" })}`, { bytes: typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes, signal });
   return { status: response.status, body: await response.json() as Record<string, unknown> };
 };
 const get = (path: string, offset: number, length: number) => ocx.raw("GET", `${files()}?${new URLSearchParams({ path, offset: String(offset), length: String(length) })}`);
 const stored = (path: string) => colab.runtimes.get(id)!.files.get(path)?.toString();
+const names = () => [...colab.runtimes.get(id)!.files.keys()].sort();
 
 describe("upload", () => {
   test("sends one part whole and several with Google's part numbers, and makes the folders", async () => {
@@ -38,24 +39,66 @@ describe("upload", () => {
     expect(stored("/tmp/x/y.bin")).toBe("new");
     for (const [part, last] of [[1, 0], [2, 1]] as const) expect((await put("/tmp/x/y.bin", part, last, "again ")).status).toBe(200);
     expect(stored("/tmp/x/y.bin")).toBe("again again ");
-    expect([...colab.runtimes.get(id)!.files.keys()].sort()).toEqual(["/content/a b/ü.txt", "/tmp/x/y.bin"]);
+    expect(names()).toEqual(["/content/a b/ü.txt", "/tmp/x/y.bin"]);
   });
 
-  test("that breaks off leaves the file that was there, and the next one starts anew", async () => {
+  test("that breaks off leaves the file that was there and nothing else", async () => {
     await put("model.bin", 1, 1, "complete old file");
     expect((await put("model.bin", 1, 0, "new ")).status).toBe(200);
     expect(stored("/content/model.bin")).toBe("complete old file");
-    colab.onFile = () => new Response(MARKER, { status: 507 });
+    colab.onFile = (_url, method) => method === "PUT" ? new Response(MARKER, { status: 507 }) : undefined;
     expect(await put("model.bin", 2, 1, "file")).toMatchObject({ status: 502, body: { code: "transfer_failed", error: expect.stringContaining("Nothing at the remote path was changed") } });
     colab.onFile = undefined;
-    expect(stored("/content/model.bin")).toBe("complete old file");
-    for (const [part, last, text] of [[1, 0, "new "], [2, 1, "file"]] as const) expect((await put("model.bin", part, last, text)).status).toBe(200);
-    expect(stored("/content/model.bin")).toBe("new file");
+    await settle();
+    expect([names(), stored("/content/model.bin")]).toEqual([["/content/model.bin"], "complete old file"]);
+  });
+
+  test("sent again while the first one still runs mixes with it nowhere, and the last complete one stays", async () => {
+    await put("model.bin", 1, 1, "complete old file");
+    const seen: (string | undefined)[] = [];
+    for (const [upload, part, last] of [["a", 1, 0], ["a", 2, 0], ["b", 1, 0], ["a", 3, 1], ["b", 2, 0], ["b", 3, 1]] as const) {
+      expect((await put("model.bin", part, last, `${upload}${part} `, upload)).status).toBe(200);
+      seen.push(stored("/content/model.bin"));
+    }
+    expect(seen).toEqual([...Array(3).fill("complete old file"), "a1 a2 a3 ", "a1 a2 a3 ", "b1 b2 b3 "]);
+    expect(names()).toEqual(["/content/model.bin"]);
+  });
+
+  test("that was cancelled gives nothing to the next one, also when its part arrives late", async () => {
+    const answer = ocx.google.intercept!;
+    const late = Promise.withResolvers<void>();
+    const sent = Promise.withResolvers<void>();
+    await put("m.bin", 1, 0, "OLD1 ", "old");
+    ocx.google.intercept = async (url, init) => {
+      sent.resolve();
+      await late.promise;
+      return answer(url, init);
+    };
+    const cancel = new AbortController();
+    const cancelled = put("m.bin", 2, 1, "OLD2 ", "old", cancel.signal);
+    await sent.promise;
+    ocx.google.intercept = answer;
+    cancel.abort();
+    await put("m.bin", 1, 0, "NEW1 ", "new");
+    late.resolve();
+    expect((await cancelled).status).toBe(502);
+    expect(stored("/content/m.bin")).toBeUndefined();
+    await put("m.bin", 2, 1, "NEW2", "new");
+    await settle();
+    expect([names(), stored("/content/m.bin")]).toEqual([["/content/m.bin"], "NEW1 NEW2"]);
+  });
+
+  test("of several parts needs an ID that can stand in a file name", async () => {
+    for (const query of ["", "&upload=", "&upload=..%2Fdata", `&upload=${"a".repeat(65)}`]) {
+      const refused = await ocx.raw("PUT", `${files()}?path=a&part=1&last=0${query}`, { bytes: Buffer.from("x") });
+      expect([refused.status, await refused.json()]).toEqual([400, { error: expect.stringContaining("upload must be"), code: "invalid_body" }]);
+    }
+    expect(colab.fileRequests).toEqual([]);
   });
 
   test("whose name cannot be given names the file that has arrived, and deletes no folder", async () => {
     const { files: stock, folders } = colab.runtimes.get(id)!;
-    const partial = () => [...stock.keys()].find(path => path.startsWith("/content/.ocx-upload-"))!;
+    const partial = () => names().find(path => path.startsWith("/content/.ocx-upload-"))!;
     folders.add("/content/data");
     await put("data", 1, 0, "one ");
     const taken = await put("data", 2, 1, "two");
@@ -71,10 +114,19 @@ describe("upload", () => {
     expect([stored("/content/old"), stored(partial())]).toEqual(["old", "one two"]);
   });
 
-  test("of two clients to one path does not mix their parts", async () => {
-    const part = (client: string, number: number, last: 0 | 1) => ocx.raw("PUT", `${files()}?${new URLSearchParams({ path: "both", part: String(number), last: String(last), client })}`, { bytes: Buffer.from(`${client}${number} `) });
-    for (const [client, number, last] of [["a", 1, 0], ["b", 1, 0], ["a", 2, 1], ["b", 2, 1]] as const) expect((await part(client, number, last)).status).toBe(200);
-    expect(stored("/content/both")).toBe("b1 b2 ");
+  test("whose connection breaks while the file gets its name says where the file is", async () => {
+    await put("m.bin", 1, 1, "old");
+    await put("m.bin", 1, 0, "one ");
+    let renames = 0;
+    colab.onFile = (_url, method) => {
+      if (method === "PATCH" && (renames += 1) === 2) throw new Error(`socket ${MARKER}`);
+      return undefined;
+    };
+    const broken = await put("m.bin", 2, 1, "two");
+    const [hidden] = names();
+    // The old file is gone by now, so the agent has to know the name of the new one.
+    expect([names(), stored(hidden!)]).toEqual([[expect.stringMatching(/^\/content\/\.ocx-upload-/)], "one two"]);
+    expect(broken).toMatchObject({ status: 502, body: { code: "transfer_failed", error: expect.stringContaining(hidden!.slice("/content/".length)) } });
   });
 
   test("takes a part of 16 MiB, refuses a larger one, a bad path and a refusing runtime", async () => {

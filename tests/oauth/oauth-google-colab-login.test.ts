@@ -1,6 +1,6 @@
 /** Google Colab sign-in through the shared OAuth code, against a pretend Google. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { importColabClient } from "../../src/colab/state";
 import { loadConfig, saveConfig } from "../../src/config";
@@ -361,9 +361,24 @@ describe("google-colab token renewal", () => {
       await failure(getLoginOnlyAccessSnapshot(ID));
       expect(getAccountSet(ID)!.accounts[0]!.needsReauth).toBeFalsy();
     }
+  });
+
+  test("a damaged settings file ends no sign-in, but lets none begin", async () => {
+    await expireToken();
     writeFileSync(join(google.home, "colab.json"), "{ damaged");
+    // This process has read the client before, and it is still the one that issued the sign-in.
+    google.token = () => tokenAnswer("two");
+    expect((await getLoginOnlyAccessSnapshot(ID)).accessToken).toBe("FAKE-ACCESS-two-MARKER");
+    expect(google.calls.at(-1)!.form).toMatchObject({ grant_type: "refresh_token", client_id: FAKE_CLIENT_ID, client_secret: FAKE_CLIENT_SECRET });
+    expect(await failure(google.signIn())).toMatchObject({ kind: "client-unreadable" });
+
+    // A process that never read it cannot know the client.
+    const elsewhere = mkdtempSync(join(google.home, "copy-"));
+    copyFileSync(join(google.home, "auth.json"), join(elsewhere, "auth.json"));
+    writeFileSync(join(elsewhere, "colab.json"), "{ damaged");
+    process.env.OPENCODEX_HOME = elsewhere;
+    await expireToken();
     expect(await failure(getLoginOnlyAccessSnapshot(ID))).toMatchObject({ kind: "client-unreadable" });
-    expect(existsSync(join(google.home, "auth.json"))).toBe(true);
     expect(getAccountSet(ID)!.accounts[0]!.needsReauth).toBeFalsy();
   });
 });

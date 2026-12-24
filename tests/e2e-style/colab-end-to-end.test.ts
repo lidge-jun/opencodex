@@ -103,6 +103,36 @@ test("a file of several parts goes up and comes back unchanged", async () => {
   expect(await ask("colab_download", { remote_path: "missing.txt", path: ".", runtime })).toMatchObject({ status: "error", code: "file_not_found" });
 }, SPAWN_BUDGET_MS);
 
+test("a cancelled upload leaves the file that was there and none of its parts", async () => {
+  const [{ runtime }] = (await ask("colab_status")).runtimes as [{ runtime: string }];
+  const { files } = world.colab.runtimes.get(runtime)!;
+  const before = [...files.keys()];
+  const answer = world.google.intercept!;
+  const held = Promise.withResolvers<void>();
+  const reached = Promise.withResolvers<void>();
+  // The second part hangs on its way to the runtime.
+  world.google.intercept = async (url, init) => {
+    if (init.method === "PUT" && JSON.parse(String(init.body)).chunk === -1) { reached.resolve(); await held.promise; }
+    return answer(url, init);
+  };
+  try {
+    writeFileSync(join(world.project, "data.bin"), Buffer.alloc(16 * 1024 * 1024 + 5, "new"));
+    const upload = ask("colab_upload", { path: "data.bin", remote_path: "in/", runtime });
+    await reached.promise;
+    const { job_id } = ((await ask("colab_status")).jobs as { job_id: string }[]).find(job => job.job_id.startsWith("transfer-"))!;
+    expect(await ask("colab_job", { job_id, action: "cancel" })).toMatchObject({ status: "cancelled" });
+    await upload;
+    expect([...files.keys()].filter(path => !before.includes(path))).toEqual([expect.stringContaining("/content/in/.ocx-upload-")]);
+    held.resolve();
+    for (const end = Date.now() + SPAWN_BUDGET_MS; files.size > before.length && Date.now() < end;) await Bun.sleep(50);
+    expect([...files.keys()]).toEqual(before);
+    expect(files.get("/content/in/data.bin")!.subarray(0, 4).toString()).toBe("0123");
+  } finally {
+    held.resolve();
+    world.google.intercept = answer;
+  }
+}, SPAWN_BUDGET_MS);
+
 test("a cancelled run is stopped on the runtime, and its variables stay", async () => {
   const started = await run("sleep(20)");
   expect(await ask("colab_job", { job_id: started.job_id, action: "cancel" })).toMatchObject({ status: "cancelled" });

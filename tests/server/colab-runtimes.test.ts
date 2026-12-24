@@ -5,7 +5,7 @@ import type { ColabStatus } from "../../src/colab/status";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
 import { getColabStatePath, readColabState } from "../../src/colab/state";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
-import { getCredential } from "../../src/oauth/store";
+import { getCredential, saveCredential } from "../../src/oauth/store";
 import { runOptionalShutdownHooks, resetOptionalShutdownHooksForTests } from "../../src/lib/optional-shutdown-hooks";
 import { acquireServerBackgroundLifecycle } from "../../src/server/background-lifecycle";
 import type { OcxConfig } from "../../src/types";
@@ -366,6 +366,19 @@ describe("giving a runtime back", () => {
     await colab.clock.advance(60 * MINUTE);
     expect(colab.runtimes.size).toBe(0);
     expect(ocx.logs.match(/colab\.json/g)).toHaveLength(1);
+  });
+
+  test.each([
+    ["damaged", () => writeFileSync(getColabStatePath(), "{\"version\": 1,}")],
+    ["moved away, as the advice for a damaged one says", () => rmSync(getColabStatePath())],
+  ])("goes on when a sign-in has to be renewed while colab.json is %s", async (_name, damage) => {
+    const [idle, stopped] = [await ocx.ready({ accelerator: "T4" }), await ocx.ready({ idleMinutes: 720 })];
+    damage();
+    await saveCredential("google-colab", { ...getCredential("google-colab")!, expires: Date.now() - 1 });
+    await colab.clock.advance(31 * MINUTE);
+    expect(deletions()).toEqual([`DELETE runtimes/${idle}`]);
+    expect(await ocx.call("DELETE", `/api/colab/runtimes/${stopped}`)).toMatchObject({ status: 200 });
+    expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
   });
 
   test("goes on while the ledger is damaged", async () => {

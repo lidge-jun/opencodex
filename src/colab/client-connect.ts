@@ -23,7 +23,7 @@ import {
   resolveSafeHome, syncOwnershipFingerprintIfClean, type JsonMcpClientId, type McpClientOptions,
 } from "../integrations/mcp-client-config";
 import {
-  codexEntryFormat, codexEntryText, jsonEntryFormat, UneditableConfigError, type AddedAround, type EntryFormat, type FoundEntry,
+  COLAB_MCP_SERVER_NAME, codexEntryFormat, codexEntryText, jsonEntryFormat, UneditableConfigError, type AddedAround, type EntryFormat, type FoundEntry,
 } from "./client-entry-files";
 
 export { COLAB_MCP_SERVER_NAME } from "./client-entry-files";
@@ -221,8 +221,8 @@ interface OpenFile {
   unlink(): void;
 }
 
-/** One lock order everywhere: Codex's file lock first, then the OpenCodex settings lock. */
-function withClientFile<T>(session: Session, target: Pick<Target, "id" | "label" | "configPath">, run: (file: OpenFile) => T): T {
+/** One lock order everywhere: Codex's file lock first, then the OpenCodex settings lock. `advice` is for a file that cannot be edited. */
+function withClientFile<T>(session: Session, target: Pick<Target, "id" | "label" | "configPath">, advice: string, run: (file: OpenFile) => T): T {
   const { configPath, label } = target;
   const open = (held?: LockHandle): T => {
     const text = readConfig(configPath);
@@ -264,7 +264,7 @@ function withClientFile<T>(session: Session, target: Pick<Target, "id" | "label"
   } catch (error) {
     if (error instanceof ColabClientError) throw error;
     if (error instanceof UneditableConfigError) {
-      throw new ColabClientError("config_unreadable", `${label} was not changed: ${configPath} cannot be read or has a form that OpenCodex cannot edit safely. Check the file and try again.`);
+      throw new ColabClientError("config_unreadable", `${label} was not changed: ${configPath} cannot be read or safely edited, for example because of a fault or, in a JSON file, a comment. ${advice}`);
     }
     if (error instanceof ConfigMutationLockError || error instanceof ConfigChangedError) {
       throw new ColabClientError("config_busy", `${label} was not changed: its configuration is being written right now. Try again.`);
@@ -333,7 +333,7 @@ export function connectColabClient(id: ColabClientId, options?: ColabConnectOpti
   const moved = readRecords(session.configDir)[id];
   if (moved && !samePath(moved.configPath, target.configPath)) removeRecorded(session, id, moved, false);
 
-  const changed = withClientFile(session, target, file => {
+  const changed = withClientFile(session, target, "Check the file and try again.", file => {
     const records = readRecords(session.configDir);
     const own = records[id];
     const roots = [...options?.roots?.map(root => resolve(root)) ?? own?.roots ?? []];
@@ -374,12 +374,14 @@ export function connectColabClient(id: ColabClientId, options?: ColabConnectOpti
 function removeRecorded(session: Session, id: ColabClientId, record: EntryRecord, strict: boolean): void {
   const current = session.target(id);
   const target: Target = { ...current, configPath: record.configPath, sharedWithRouting: current.sharedWithRouting && samePath(record.configPath, current.configPath) };
-  withClientFile(session, target, file => {
+  withClientFile(session, target, `Take the "${COLAB_MCP_SERVER_NAME}" entry out by hand, then try again.`, file => {
     const records = readRecords(session.configDir);
     const others = { ...records };
     delete others[id];
     const shared = Object.values(others).some(other => samePath(other.configPath, record.configPath));
-    const found = target.format.find(file.text, writtenTexts(records, record.configPath), record.entry);
+    // Without the name there is no entry, also in a file that cannot be parsed: the user has taken it out.
+    const found: FoundEntry = file.text?.includes(COLAB_MCP_SERVER_NAME)
+      ? target.format.find(file.text, writtenTexts(records, record.configPath), record.entry) : { state: "absent" };
     if (found.state === "foreign" && strict) throw foreignEntry(target);
     if (found.state === "ours" && !shared && file.text !== null) {
       const next = target.format.remove(file.text, record.added);

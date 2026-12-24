@@ -250,6 +250,9 @@ describe("files", () => {
     expect(proxy.requests.map(({ query, bytes }) => [query.path, query.part, query.last, bytes])).toEqual([
       ["in/data.bin", "1", "0", 16 * MIB], ["in/data.bin", "2", "0", 16 * MIB], ["in/data.bin", "3", "1", MIB + 5],
     ]);
+    const uploads = proxy.requests.map(({ query }) => query.upload);
+    expect(uploads).toEqual(Array(3).fill(expect.stringMatching(/^[0-9a-f-]{36}$/)));
+    expect(new Set(uploads).size).toBe(1);
 
     const down = await call("colab_download", { remote_path: "in/data.bin", path: "out/copy.bin", runtime: "ocx-one" });
     expect(down.fields).toMatchObject({ status: "done", path: join(proxy.project, "out", "copy.bin"), bytes: content.byteLength });
@@ -261,11 +264,14 @@ describe("files", () => {
   test("an existing file is kept unless overwrite is set, and an empty file is one empty part", async () => {
     writeFileSync(join(proxy.project, "empty.txt"), "");
     await call("colab_upload", { path: "empty.txt", runtime: "ocx-one" });
-    expect(proxy.requests).toMatchObject([{ query: { path: "empty.txt", part: "1", last: "1" }, bytes: 0 }]);
+    await call("colab_upload", { path: "empty.txt", runtime: "ocx-one" });
+    expect(proxy.requests).toMatchObject(Array(2).fill({ query: { path: "empty.txt", part: "1", last: "1" }, bytes: 0 }));
+    // Each upload has an ID of its own, so that two of the same file never share one on the runtime.
+    expect(new Set(proxy.requests.map(({ query }) => query.upload)).size).toBe(2);
     writeFileSync(join(proxy.project, "kept.txt"), "mine");
     const refused = await call("colab_download", { remote_path: "empty.txt", path: "kept.txt", runtime: "ocx-one" });
     expect(refused).toMatchObject({ isError: true, fields: { code: "file_exists" } });
-    expect(proxy.requests).toHaveLength(1);
+    expect(proxy.requests).toHaveLength(2);
     expect(readFileSync(join(proxy.project, "kept.txt"), "utf8")).toBe("mine");
     expect((await call("colab_download", { remote_path: "empty.txt", path: "kept.txt", runtime: "ocx-one", overwrite: true })).fields.status).toBe("done");
     expect(readFileSync(join(proxy.project, "kept.txt"), "utf8")).toBe("");

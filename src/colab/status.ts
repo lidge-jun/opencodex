@@ -89,7 +89,7 @@ export async function collectColabStatus({ maskEmails, signal }: { maskEmails: b
     status.limits = limits;
     readLedger();
   } catch (error) {
-    // Without the client no token can be renewed, so Google is not asked either.
+    // The user has to repair the file first, so Google is not asked.
     return { ...status, problem: problemOf(error) };
   }
   if (account === null) return status;

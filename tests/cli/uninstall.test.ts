@@ -938,7 +938,7 @@ describe("uninstall restores recorded third-party integrations before deleting r
       writeFileSync(claude, original.claude);
       for (const id of ["codex", "claude"] as const) connectColabClient(id, { homeDir: f.home, configDir: f.configDir });
       const connected = readFileSync(claude, "utf8");
-      writeFileSync(claude, "{ broken");
+      writeFileSync(claude, `// mine\n${connected}`);
       f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
       await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps)).rejects.toThrow("Claude Code was not changed");
       expect(readFileSync(codex, "utf8")).toBe(original.codex);

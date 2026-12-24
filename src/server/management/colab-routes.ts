@@ -169,6 +169,7 @@ async function uploadPart(req: Request, url: URL, id: string): Promise<Response>
   const path = remotePath(url.searchParams.get("path") ?? "");
   const part = queryInteger(url, "part", 1, 1_000_000);
   const last = queryInteger(url, "last", 0, 1) === 1;
+  const upload = url.searchParams.get("upload");
   const client = queryClient(url);
   let bytes: Uint8Array;
   try {
@@ -177,7 +178,7 @@ async function uploadPart(req: Request, url: URL, id: string): Promise<Response>
     if (error instanceof DecompressedBodyTooLargeError) throw new ColabRequestError("file_too_large");
     throw error;
   }
-  await colabService().files.upload(id, path, part, last, bytes, client);
+  await colabService().files.upload(id, path, { part, last, bytes, upload, client, caller: req.signal });
   return jsonResponse({ ok: true, path, receivedBytes: bytes.byteLength });
 }
 

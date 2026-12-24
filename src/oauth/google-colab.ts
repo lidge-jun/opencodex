@@ -1,5 +1,5 @@
 /** What the shared Google sign-in needs to know about Google Colab. The rest is `google-client.ts`. */
-import { ColabSettingsError, readColabClient } from "../colab/state";
+import { ColabSettingsError, readColabClient, readColabRenewalClient } from "../colab/state";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { GoogleAuthError, loginWithGoogle, refreshGoogleToken, type GoogleOAuthClient, type GoogleService } from "./google-client";
 import type { OAuthController, OAuthCredentials } from "./types";
@@ -13,20 +13,22 @@ const COLAB: GoogleService = {
     clientMissing: "Google Colab needs a Google client first. See the steps with: ocx colab setup",
     clientUnreadable: "The stored Google client could not be read. See the reason with: ocx colab status",
   },
-  importedClient(): GoogleOAuthClient | null {
-    try {
-      return readColabClient();
-    } catch (error) {
-      if (error instanceof ColabSettingsError) throw new GoogleAuthError(COLAB, "client-unreadable");
-      throw error;
-    }
-  },
+  importedClient: () => readable(readColabClient),
 };
+
+function readable(read: () => GoogleOAuthClient | null): GoogleOAuthClient | null {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof ColabSettingsError) throw new GoogleAuthError(COLAB, "client-unreadable");
+    throw error;
+  }
+}
 
 export function loginGoogleColab(ctrl: OAuthController): Promise<OAuthCredentials> {
   return loginWithGoogle(COLAB, ctrl);
 }
 
 export function refreshGoogleColabToken(refreshToken: string, signal?: AbortSignal): Promise<OAuthCredentials> {
-  return refreshGoogleToken(COLAB, refreshToken, signal);
+  return refreshGoogleToken({ ...COLAB, importedClient: () => readable(readColabRenewalClient) }, refreshToken, signal);
 }

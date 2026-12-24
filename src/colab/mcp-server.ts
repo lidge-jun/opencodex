@@ -34,7 +34,7 @@ export function colabMcpWaitMs(raw: string | undefined = process.env.OCX_COLAB_M
 const INSTRUCTIONS = `Google Colab gives you Linux machines in Google's cloud on the user's own Colab plan: CPU, GPU, TPU, high memory. Use it on your own initiative, without asking, for work that is long or heavy for this PC: long tests and builds, big data, OCR, transcription, running or training models, anything that needs a GPU or more memory.
 You choose hardware, runtimes, sessions, lifetime and files. Start with colab_status, then colab_run.
 A machine starts empty: upload what you need or fetch it with code, and download results before the runtime stops. It is Linux, so it proves nothing about Windows or macOS.
-A long job answers status "in_progress" and keeps running: continue with colab_job and next_call_arguments. It also goes on when a call ended without an answer: find it in colab_status before you send code again.
+A long job answers status "in_progress" and keeps running: continue with colab_job and next_call_arguments. It also goes on when a call ended without an answer: find it in colab_status before you send code or a file again.
 Never send login data, tokens or passwords to Colab.`;
 
 const runtime = z.string().min(1).max(63);

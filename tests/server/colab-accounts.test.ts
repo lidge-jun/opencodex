@@ -130,7 +130,7 @@ describe("a runtime of an account that is not in use", () => {
 
   test("finishes a file transfer that has begun, and starts none", async () => {
     const id = await ocx.ready();
-    const put = (path: string, part: number, last: boolean) => ocx.raw("PUT", `/api/colab/runtimes/${id}/files?${new URLSearchParams({ path, part: String(part), last: last ? "1" : "0" })}`, { bytes: Buffer.from(`part ${part}. `) });
+    const put = (path: string, part: number, last: boolean) => ocx.raw("PUT", `/api/colab/runtimes/${id}/files?${new URLSearchParams({ path, part: String(part), last: last ? "1" : "0", upload: "one" })}`, { bytes: Buffer.from(`part ${part}. `) });
     expect((await put("/content/a.txt", 1, false)).status).toBe(200);
     await use(second);
     expect((await put("/content/a.txt", 2, true)).status).toBe(200);

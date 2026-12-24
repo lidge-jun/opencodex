@@ -117,6 +117,8 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
       const remote = remotePath === undefined ? file.name : remotePath.endsWith("/") ? `${remotePath}${file.name}` : remotePath;
       const parts = Math.max(1, Math.ceil(file.size / FILE_PART_BYTES));
       const buffer = new Uint8Array(Math.min(file.size, FILE_PART_BYTES));
+      /** Keeps the parts apart from those of any other upload, also of the same file. */
+      const upload = randomUUID();
       let stored = remote;
       for (let part = 1; part <= parts; part += 1) {
         signal.throwIfAborted();
@@ -127,7 +129,7 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
           note: part < parts ? "The upload did not finish. remote_path does not hold the new file, and one that stood there before is unchanged. Upload it again before you use it."
             : "The upload ended without an answer, so remote_path may or may not hold the new file. Upload it again before you use it.",
         };
-        const response = await send(filesPath(runtime, { path: remote, part, last: part === parts ? 1 : 0, client }), { method: "PUT", bytes, signal, timeoutMs: FILE_PART_TIMEOUT_MS });
+        const response = await send(filesPath(runtime, { path: remote, part, last: part === parts ? 1 : 0, upload, client }), { method: "PUT", bytes, signal, timeoutMs: FILE_PART_TIMEOUT_MS });
         const answer = await response.json() as { path?: unknown };
         if (typeof answer.path === "string") stored = answer.path;
         progress.doneBytes += bytes.byteLength;

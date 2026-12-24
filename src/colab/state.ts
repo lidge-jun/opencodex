@@ -72,6 +72,9 @@ export interface ColabState {
   limits: ColabLimits;
 }
 
+/** The client in the last good file that this process read. */
+let lastRead: { path: string; client: GoogleOAuthClient | null } | undefined;
+
 export function getColabStatePath(): string {
   return join(getConfigDir(), "colab.json");
 }
@@ -122,6 +125,7 @@ export function readColabState(): ColabState {
   const limits = validLimits(stored.limits);
   const client = stored.client === undefined ? null : isRecord(stored.client) ? validClient(stored.client) : "client_id_invalid";
   if (limits === null || typeof client === "string") throw new ColabSettingsError("settings_damaged");
+  lastRead = { path, client };
   return { client, agentAccess: stored.agentAccess, limits };
 }
 
@@ -180,6 +184,22 @@ export function summarizeColabClient(imported: GoogleOAuthClient | null): ColabC
 
 export function readColabClient(): GoogleOAuthClient | null {
   return readColabState().client;
+}
+
+/**
+ * The client that renews a saved sign-in. Only the one that issued it can, and it does not change while an account
+ * is saved. So the last one read still counts while the file is damaged, and after it was moved away unless there
+ * is a built-in one. Without it no runtime could be stopped once the access token has run out.
+ */
+export function readColabRenewalClient(): GoogleOAuthClient | null {
+  const last = lastRead?.path === getColabStatePath() ? lastRead : undefined;
+  try {
+    const { client } = readColabState();
+    return client ?? (resolveGoogleClient(GOOGLE_COLAB_PROVIDER_ID, null).client ? null : last?.client ?? null);
+  } catch (error) {
+    if (!last || !(error instanceof ColabSettingsError)) throw error;
+    return last.client;
+  }
 }
 
 /**

@@ -2,7 +2,6 @@
  * Files of a runtime, one part per call. The bytes come from and go to the MCP process of the
  * agent, so nothing here opens a local file.
  */
-import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { RuntimeUnreachableError, type ColabConnections } from "./connection";
@@ -17,6 +16,18 @@ export interface FilePart {
   fileSize: number | null;
 }
 
+/** One part of an upload as its sender hands it over. */
+export interface SentPart {
+  part: number;
+  last: boolean;
+  bytes: Uint8Array;
+  /** The ID its sender gave this upload. A file in one part needs none. */
+  upload: string | null;
+  client: string | null;
+  /** Aborts when the sender stops waiting. It sends no further part then. */
+  caller: AbortSignal;
+}
+
 /** An absolute path on the runtime. A relative one means `/content/...`, where Colab starts. */
 export function remotePath(path: string): string {
   const absolute = posix.normalize(posix.isAbsolute(path) ? path : `/content/${path}`);
@@ -26,9 +37,12 @@ export function remotePath(path: string): string {
   return absolute;
 }
 
-/** Where the parts of an upload are collected. The same upload tried again starts it anew, and two clients never share one. */
-function partialPath(path: string, client: string | null): string {
-  return posix.join(posix.dirname(path), `.ocx-upload-${createHash("sha256").update(JSON.stringify([client, path])).digest("hex").slice(0, 16)}`);
+/** Where the parts of an upload are collected. No two uploads share it, also not when one is sent again while it still runs. */
+function partialPath(path: string, upload: string | null): string {
+  if (upload === null || !/^[A-Za-z0-9-]{1,64}$/.test(upload)) {
+    throw new ColabRequestError("invalid_body", "upload must be an ID of this upload, the same for each of its parts: 1 to 64 letters, digits or hyphens.");
+  }
+  return posix.join(posix.dirname(path), `.ocx-upload-${upload}`);
 }
 
 function totalSize(response: Response): number | null {
@@ -44,15 +58,22 @@ export class ColabFiles {
    * Write part `part` of a file. Several parts are collected beside the target, whose name they get
    * with the last one. So an upload that breaks off leaves what was there before, and never half a file.
    */
-  upload(id: string, path: string, part: number, last: boolean, bytes: Uint8Array, client: string | null = null): Promise<void> {
+  upload(id: string, path: string, { part, last, bytes, upload, client, caller }: SentPart): Promise<void> {
     if (bytes.byteLength > FILE_PART_MAX_BYTES) throw new ColabRequestError("file_too_large");
+    const whole = part === 1 && last;
+    const written = whole ? path : partialPath(path, upload);
     return this.runtimes.transfer(id, { client, kind: "upload", begun: part > 1 }, async runtime => {
-      const whole = part === 1 && last;
-      const written = whole ? path : partialPath(path, client);
       if (part === 1) await this.#makeFolders(runtime, posix.dirname(path));
       const content = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
-      const response = await this.#contents(runtime, "PUT", written, { type: "file", format: "base64", content, ...(whole ? {} : { chunk: last ? -1 : part }) });
-      if (!response.ok) throw new ColabRequestError("transfer_failed", `The runtime did not accept the file (HTTP ${response.status}). Nothing at the remote path was changed.`);
+      try {
+        const response = await this.#contents(runtime, "PUT", written, { type: "file", format: "base64", content, ...(whole ? {} : { chunk: last ? -1 : part }) });
+        if (!response.ok) throw new ColabRequestError("transfer_failed", `The runtime did not accept the file (HTTP ${response.status}). Nothing at the remote path was changed.`);
+        if (caller.aborted) throw new ColabRequestError("transfer_failed");
+      } catch (error) {
+        // The upload ends here, and the next one collects its parts elsewhere.
+        if (!whole) void this.#contents(runtime, "DELETE", written).catch(() => undefined);
+        throw error;
+      }
       if (last && !whole) await this.#rename(runtime, written, path);
     });
   }
@@ -60,16 +81,22 @@ export class ColabFiles {
   /** Give a complete file its name. The file that has it now goes only when the new one can take its place. */
   async #rename(runtime: OwnRuntime, from: string, to: string): Promise<void> {
     const rename = (): Promise<Response> => this.#contents(runtime, "PATCH", from, { path: to.slice(1) });
-    let response = await rename();
-    // The name is taken. Deleting a folder would delete everything in it.
-    const taken = response.status === 409;
-    if (taken && await this.#isFile(runtime, to)) {
-      await this.#contents(runtime, "DELETE", to);
+    const name = posix.basename(from);
+    let response: Response;
+    try {
       response = await rename();
+      // The name is taken. Deleting a folder would delete everything in it.
+      if (response.status === 409 && await this.#isFile(runtime, to)) {
+        await this.#contents(runtime, "DELETE", to);
+        response = await rename();
+      }
+    } catch (error) {
+      if (runtime.gone.signal.aborted || !(error instanceof ColabRequestError)) throw error;
+      throw new ColabRequestError("transfer_failed", `The whole file arrived, but the connection broke while it got its name. If ${name} is still in the same folder, that is the new file, and the one that was there before may be gone: rename it with code, or upload it again. Otherwise the new file has its name.`);
     }
     if (response.ok) return;
     const reason = response.status === 409 ? "something else has its name" : `the runtime could not rename it (HTTP ${response.status})`;
-    throw new ColabRequestError("transfer_failed", `The whole file arrived, but ${reason}. It is in the same folder as ${posix.basename(from)}: rename it with code, or upload it under another name.`);
+    throw new ColabRequestError("transfer_failed", `The whole file arrived, but ${reason}. It is in the same folder as ${name}: rename it with code, or upload it under another name.`);
   }
 
   async #isFile(runtime: OwnRuntime, path: string): Promise<boolean> {
