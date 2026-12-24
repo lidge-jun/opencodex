@@ -172,7 +172,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
       accelerator: accelerator("Default: whatever idle runtime there is, also a GPU, or a new CPU one. Give CPU to keep the code off a GPU."),
       high_memory: highMemory,
       idle_minutes: idleMinutes.describe(`${idleMinutes.description} When another agent has used the runtime too, this only makes the time longer, unless you name the runtime.`),
-      release_after: z.boolean().optional().describe("Stop the runtime when the code has ended, for one-off work. Its files are lost. One that another agent uses too is neither taken nor stopped unless you name it."),
+      release_after: z.boolean().optional().describe("Stop the runtime when the code has ended, for one-off work. Its files are lost. Google refuses new runtimes for some minutes after several starts, so keep one for several runs. One that another agent uses too is neither taken nor stopped unless you name it."),
       job_minutes: z.number().int().min(1).optional().describe("Cancel the code after this many minutes. Default: no limit."),
     },
     { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
