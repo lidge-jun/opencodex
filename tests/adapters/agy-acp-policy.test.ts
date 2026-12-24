@@ -287,7 +287,8 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
         "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] },
       },
       combos: {
-        mix: { targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }] },
+        mix: { targets: [{ provider: "google", model: "gemini-4-argon" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }] },
+        tooMany: { targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }] },
         judge: { strategy: "jev", decisionModel: acpRow, targets: [{ provider: "google", model: "gemini-4-argon" }] },
         plain: { targets: [{ provider: "google", model: "gemini-4-argon" }] },
       },
@@ -301,10 +302,13 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     const repaired = config();
     sanitizeAgyAcpForLoad(repaired, () => {});
     const write = validateConfigCandidate(config());
+    const comboOnly = { ...getDefaultConfig(), defaultProvider: "google", providers: config().providers,
+      combos: { mix: { targets: [{ provider: "google", model: "gemini-4-argon" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }] } } };
     writeFileSync(getConfigPath(), JSON.stringify(config()));
     console.error = () => {};
     const loaded = loadConfig();
-    console.log(JSON.stringify({ runtime, vibe, frames, taskFrame, issues, repaired, writeOk: write.ok, loadedCombos: Object.keys(loaded.combos ?? {}) }));`;
+    console.log(JSON.stringify({ runtime, vibe, frames, taskFrame, issues, repaired, writeOk: write.ok,
+      comboOnlyWriteOk: validateConfigCandidate(comboOnly).ok, loadedCombos: Object.keys(loaded.combos ?? {}), loadedMixTargets: loaded.combos?.mix?.targets }));`;
   const run = (value?: string) => {
     const root = mkdtempSync(join(tmpdir(), "ocx-agy-delegation-"));
     try {
@@ -316,7 +320,7 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
       expect(result.exitCode, result.stderr.toString()).toBe(0);
       return JSON.parse(result.stdout.toString().trim().split("\n").at(-1)!) as {
         vibe: (string | null)[];
-        runtime: (string | number | null)[]; frames: boolean[]; taskFrame: boolean; issues: string[]; repaired: Record<string, unknown>; writeOk: boolean; loadedCombos: string[];
+        runtime: (string | number | null)[]; frames: boolean[]; taskFrame: boolean; issues: string[]; repaired: Record<string, unknown>; writeOk: boolean; comboOnlyWriteOk: boolean; loadedCombos: string[]; loadedMixTargets: { provider: string; model: string }[];
       };
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -354,16 +358,22 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     expect(agyDisabledTools("1.5.30")).toEqual(["schedule"]);
   });
 
-  test("config selector rules are identical in both modes: combos and automation selectors stay rejected and repaired", () => {
-    expect(stock.issues).toEqual(expect.arrayContaining(["combos.mix.targets.0.provider", "combos.judge.decisionModel",
+  test("config selectors preserve one AGY combo target in both modes while runtime remains off", () => {
+    expect(stock.issues).toEqual(expect.arrayContaining(["combos.tooMany.targets.1.provider", "combos.judge.decisionModel",
       "subagentModelFallback.0", "injectionModel", "compactionRouting.model", "memoryModels.extract.model", "shadowCallIntercept.model"]));
+    expect(stock.issues).not.toContain("combos.mix.targets.0.provider");
+    expect(stock.comboOnlyWriteOk).toBe(true);
     expect(stock.writeOk).toBe(false);
-    // A hand-edited combo that names the provider is dropped whole on load; the rest of the config survives.
-    expect(stock.loadedCombos).toEqual(["plain"]);
+    expect(stock.loadedCombos).toEqual(["mix", "plain"]);
+    expect(stock.loadedMixTargets).toEqual([{ provider: "google", model: "gemini-4-argon" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }]);
+    expect(stock.runtime[4]).toBe("agy_acp_interactive_only");
     expect(stock.repaired).toMatchObject({ subagentModelFallback: [], syncCodexSubagentDefaults: false, shadowCallIntercept: { enabled: false } });
     expect(stock.repaired.memoryModels).toEqual({});
     expect(stock.repaired.compactionRouting).toBeUndefined();
     const on = run("1");
+    expect(on.comboOnlyWriteOk).toBe(true);
+    expect(on.loadedMixTargets).toEqual(stock.loadedMixTargets);
+    expect(on.runtime[4]).toBeNull();
     expect({ ...on, runtime: [], frames: [], taskFrame: false }).toEqual({ ...stock, runtime: [], frames: [], taskFrame: false });
   });
 });

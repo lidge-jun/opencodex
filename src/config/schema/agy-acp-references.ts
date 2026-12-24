@@ -10,7 +10,7 @@ import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "../../providers/regi
 import { aliasTemplateError, expandAliasTemplate } from "../../providers/alias-template";
 import { isBareOpenAiFamilyModel } from "../../codex/control-plane-models";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";
-import { effectiveModelAliases } from "../../providers/default-aliases";
+import { effectiveModelAliases, effectiveProviderAlias } from "../../providers/default-aliases";
 import { COMBO_NAMESPACE, preservesPhysicalComboProvider } from "../../combos/identifiers";
 
 export const AGY_ACP_PROVIDER_ID = "antigravity-acp";
@@ -60,11 +60,25 @@ function comboEntries(config: ConfigLike): Array<[string, ComboLike]> {
     : [];
 }
 
-function comboTargetProviders(combo: ComboLike): string[] {
+function targetCandidateProviders(config: ConfigLike, selector: string): string[] {
+  const providers = providerEntries(config);
+  if (providers.some(([name]) => name === selector)) return [selector];
+  const matches = providers.filter(([, provider]) => typeof provider.alias === "string"
+    && provider.alias.trim().toLowerCase() === selector.toLowerCase());
+  if (matches.length) return matches.map(([name]) => name);
+  const lower = selector.toLowerCase();
+  const registryMatches = providers.filter(([name, provider]) => provider.alias === undefined
+    && effectiveProviderAlias(name)?.toLowerCase() === lower
+    && !providers.some(([other, row]) => other !== name && (other.toLowerCase() === lower
+      || (typeof row.alias === "string" && row.alias.trim().toLowerCase() === lower))));
+  return registryMatches.length ? registryMatches.map(([name]) => name) : [selector];
+}
+
+function comboTargetProviders(config: ConfigLike, combo: ComboLike): string[] {
   if (!Array.isArray(combo.targets)) return [];
   return combo.targets
     .map(target => (isRecord(target) && typeof target.provider === "string" ? target.provider.trim() : ""))
-    .filter(Boolean);
+    .filter(Boolean).flatMap(provider => targetCandidateProviders(config, provider));
 }
 
 /** customModels rows that name a provider: `{provider, modelId}`, as the router reads them. */
@@ -104,15 +118,14 @@ export function selectorCandidateProviders(config: ConfigLike, selector: string)
   });
   const comboNamed = (name: string) => combos.filter(([id, combo]) => id === name || combo.alias === name);
   if (!physicalCombo && raw.startsWith(`${COMBO_NAMESPACE}/`)) {
-    for (const [, combo] of comboNamed(raw.slice(COMBO_NAMESPACE.length + 1))) for (const p of comboTargetProviders(combo)) out.add(p);
+    for (const [, combo] of comboNamed(raw.slice(COMBO_NAMESPACE.length + 1))) for (const p of comboTargetProviders(config, combo)) out.add(p);
     return out;
   }
   const slash = raw.indexOf("/");
   if (slash > 0) {
     const prefix = raw.slice(0, slash);
-    const lower = prefix.toLowerCase();
-    for (const [name, provider] of providers) {
-      if (name === prefix || (typeof provider.alias === "string" && provider.alias.trim().toLowerCase() === lower)) out.add(name);
+    for (const name of targetCandidateProviders(config, prefix)) {
+      if (providers.some(([configured]) => configured === name)) out.add(name);
     }
     if (out.size > 0) return out;
   }
@@ -149,7 +162,7 @@ export function selectorCandidateProviders(config: ConfigLike, selector: string)
     if ([...bases].some(base => routingIds.has(base)) || lowerBases.some(base => aliases.has(base))) out.add(name);
   }
   for (const base of bases) {
-    for (const [, combo] of comboNamed(base)) for (const p of comboTargetProviders(combo)) out.add(p);
+    for (const [, combo] of comboNamed(base)) for (const p of comboTargetProviders(config, combo)) out.add(p);
   }
   if (out.size === 0 && typeof config.defaultProvider === "string") out.add(config.defaultProvider);
   return out;
@@ -192,7 +205,7 @@ export function agyAcpProviderFieldIssues(config: ConfigLike): AgyAcpConfigIssue
 const AGY_LABEL = "Antigravity CLI (ACP)";
 
 /** Combo targets and combo decision models that select a local ACP provider; shared with Mistral Vibe (ACP). */
-export function localAcpComboIssues(config: ConfigLike, acp: ReadonlySet<string>, label: string): AgyAcpConfigIssue[] {
+export function localAcpComboIssues(config: ConfigLike, acp: ReadonlySet<string>, label: string, maxTargets = 0): AgyAcpConfigIssue[] {
   const issues: AgyAcpConfigIssue[] = [];
   for (const [id, combo] of comboEntries(config)) {
     // A JEV decision model runs an automated decision call on every request through the combo.
@@ -200,10 +213,18 @@ export function localAcpComboIssues(config: ConfigLike, acp: ReadonlySet<string>
       issues.push({ path: ["combos", id, "decisionModel"], message: `The ${label} provider cannot decide for a combo: it serves interactive, user-directed turns only.` });
     }
     if (!Array.isArray(combo.targets)) continue;
+    let acpTargets = 0;
     combo.targets.forEach((target, i) => {
       const provider = isRecord(target) && typeof target.provider === "string" ? target.provider.trim() : "";
-      if (provider && acp.has(provider)) {
-        issues.push({ path: ["combos", id, "targets", i, "provider"], message: `The ${label} provider cannot be a combo target: it serves interactive, user-directed turns only.` });
+      if (provider && targetCandidateProviders(config, provider).some(name => acp.has(name))) {
+        acpTargets++;
+        if (acpTargets > maxTargets) issues.push({ path: ["combos", id, "targets", i, "provider"], message: maxTargets === 0
+          ? `The ${label} provider cannot be a combo target: it serves interactive, user-directed turns only.`
+          : `A combo may contain at most ${maxTargets} ${label} target.` });
+        if (maxTargets > 0 && targetCandidateProviders(config, provider).some(name => acp.has(name)
+          && isRecord(config.providers?.[name]) && config.providers[name].adapter !== AGY_ACP_ADAPTER)) {
+          issues.push({ path: ["combos", id, "targets", i, "provider"], message: `The ${label} combo target must use the agy-acp adapter.` });
+        }
       }
     });
   }
@@ -220,7 +241,7 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
       issues.push({ path: ["customModels", row.index, "modelId"], message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only." });
     }
   }
-  return issues.concat(localAcpComboIssues(config, acp, AGY_LABEL), agyAcpUnattendedTargetIssues(config));
+  return issues.concat(localAcpComboIssues(config, acp, AGY_LABEL, 1), agyAcpUnattendedTargetIssues(config));
 }
 
 /** Selectors the adapter refuses for unattended helpers and subagents. */

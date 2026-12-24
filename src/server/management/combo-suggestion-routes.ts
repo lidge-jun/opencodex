@@ -5,6 +5,8 @@
  */
 import { clearComboSelectionState, clearComboTargetCooldowns, comboPublicModelId } from "../../combos";
 import { comboConfigIssues } from "../../combos/types";
+import { agyAcpConfigIssues } from "../../config/schema/agy-acp-references";
+import { vibeAcpConfigIssues } from "../../config/schema/vibe-acp-references";
 import { channelTier, TIER_RANK } from "../../combos/suggestion-channel";
 import { codexAccountNamespaceForModel } from "../../codex/account-namespace-match";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
@@ -189,6 +191,7 @@ async function saveSuggestion(ctx: ManagementContext): Promise<Response> {
       excludeComboId: id,
       normalizeDecisionModel: model => normalizeDecisionModelSelector(prospective, model),
     }).length) return rejected("invalid_request", 400);
+    if (agyAcpConfigIssues(prospective).length || vibeAcpConfigIssues(prospective).length) return rejected("invalid_request", 400);
     if (codexAccountNamespaceForModel(persisted.codexAccountNamespaces, comboPublicModelId(id, combo))) {
       return rejected("suggestion_combo_changed");
     }

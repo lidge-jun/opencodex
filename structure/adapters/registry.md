@@ -89,7 +89,7 @@ The shared `src/adapters/coding-agent/turn.ts` calls the synchronous `IncomingMe
   The quota dashboard reads selected-profile usage through `src/providers/quota/agy-acp.ts`: CLI 1.5.20 or newer is required before the local `/usage` command runs, and its windows are display-only. Probes for one selected profile and binary run one at a time, and concurrent requests share a flight only for the same proxy route; cached reports are invalidated when that identity changes. An unconfirmed process-tree cleanup keeps the probe workspace. On Windows a probe whose `agy -p` exited by itself keeps its answer without a tree confirmation, because taskkill can only address a live leader.
   (`src/config/schema/agy-acp-references.ts`) shares the static model roster in `src/providers/registry/agy-acp-models.ts`
   with the registry and refuses keys, pools, account settings,
-  non-Gemini/Claude models and any use as a combo target, a combo's `decisionModel`, a subagent fallback, a managed subagent default, automatic compaction, a `memoryModels` phase or the
+  non-Gemini/Claude models, more than one combo target, a combo's `decisionModel`, a subagent fallback, a managed subagent default, automatic compaction, a `memoryModels` phase or the
   `shadowCallIntercept` target. Validation masks credential-shaped diagnostic path segments. A disk
   read drops an ACP memory phase and ACP subagent fallback entries, disables an ACP shadow-call target or
   managed subagent default sync, and removes the automatic trigger from an ACP compaction override. Per-model fallback chains emptied by the repair are removed individually. File diagnostics
@@ -298,10 +298,9 @@ accept and whose route resolves to this provider. Direct and hub-linked subagent
 therefore reach it. Because those turns can arrive without a client tool catalog, the adapter passes the flag to
 `sessionNewFrame` and `sessionResumeFrame`, which then disable the `AGY_CLIENT_TOOL_DISABLED_BUILTINS` set on
 every routed-provider session, so no turn inherits the CLI profile's local actions. Explicit `agy-task` delegation
-(`src/agy-delegation/runner.ts`) builds its own frame without the flag and keeps the CLI's tools. The opt-in adds no selector. Config rules do not change:
-`src/config/schema/agy-acp-references.ts` still refuses the provider as a direct combo target, combo `decisionModel`
-and unattended selector, disk loads still repair those selectors, and salvage still drops a hand-edited combo that
-names it. An unqualified model ID or an existing redirect that already resolves to the provider can still reach it.
+(`src/agy-delegation/runner.ts`) builds its own frame without the flag and keeps the CLI's tools. The opt-in adds no selector.
+`src/config/schema/agy-acp-references.ts` permits at most one `antigravity-acp` target per combo and refuses it as a combo `decisionModel` and other unattended selectors. The saved combo survives proxy restarts. Runtime refuses the ACP target unless the process inherits `OCX_AGY_ACP_DELEGATION=1`.
+Mistral Vibe ACP retains its selector rules. An unqualified model ID or existing redirect can still resolve to Antigravity ACP.
 Provider field checks, authentication, admission and quotas are unchanged. Every admitted client can then use the
 quota on the selected Google account, so the opt-in is for one user's own clients. The flag lives in the process
 environment, so opting out takes a stop and a fresh start without it. Saved config needs no change. Unset, or with any

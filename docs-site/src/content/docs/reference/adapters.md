@@ -1257,9 +1257,9 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   recognized forwarding headers. A loopback relay or SSH port forward that adds none can still appear local.
   On the public listener, declare the reverse proxy in `dashboardTrustedProxy` or keep this port out of the relay.
   For the standalone executable, direct Bun runs and the npm or pnpm launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Delegation stays off if the runtime cannot confirm the inherited value. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts these refusals and the local-connection refusal for a
-  single user's own clients and disables the built-in `agy` local tools on every session. Config validation still
-  refuses this provider as a direct combo target or other automatic selector, though an existing redirect can resolve
-  to it.
+  single user's own clients and disables the built-in `agy` local tools on every session. Config validation permits
+  at most one Antigravity ACP target per combo and continues to refuse it as a decision model or automatic selector.
+  With delegation off, that target is refused at runtime and remains saved across restarts.
   See the [API-key catalog](/guides/api-key-catalog/#antigravity-cli-acp-local).
 
 ## `azure-openai` (alias: `azure`)

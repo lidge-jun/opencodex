@@ -1207,7 +1207,9 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
 - **OpenCodex preset:** OpenCodex limits this provider to interactive, user-directed turns. It refuses a Codex subagent turn
   (`x-codex-parent-thread-id`), a turn Codex labels as a spawned thread or as its memory pipeline, a combo member, a
   combo's internal decision call and a route chosen by subagent fallback with HTTP 403 `agy_acp_interactive_only`, and
-  configuration refuses this provider as a combo target, a combo's `decisionModel`, a subagent fallback, a
+  configuration permits at most one `antigravity-acp` target in a combo. At runtime, combo requests that select it
+  are refused unless the delegation opt-in below is enabled. `antigravity-acp` remains refused as a combo's
+  `decisionModel`, a subagent fallback, a
   managed subagent default, an automatic compaction target, a `memoryModels` phase or the `shadowCallIntercept` target.
   Manual compaction can still use ACP.
 - **Local connections on the proxy host:** OpenCodex uses the observed peer and listener to determine locality.
@@ -1224,11 +1226,16 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   and spawned-thread turns, memory and automatic compaction turns and requests from a hub link or another remote
   connection. A direct or hub-linked Codex subagent that names this provider can therefore reach it. The opt-in adds
   no selector or route of its own, but an unqualified model ID that routing already maps to this provider reaches it
-  too. Config validation still refuses this provider in each configuration role listed above, including a direct
-  combo target or `decisionModel`, and config loads still ignore those selectors. An existing redirect, such as an
+  too. Config validation permits at most one combo target and still refuses this provider as a combo `decisionModel`
+  or in the other configuration roles listed above. The combo entry is stored in the normal config file and survives
+  proxy restarts. Start every proxy process with `OCX_AGY_ACP_DELEGATION=1` to allow the provider to serve that
+  target after restart. Without the runtime flag, a request selecting it as a combo member is refused. An existing
+  redirect, such as an
   alias or route that resolves to this provider, can still reach it. A hand-edited combo that targets this provider
-  or names it as `decisionModel` is dropped whole with a warning when the config loads, and a routing profile that
-  references that combo can be dropped with it. With the opt-in, every new and resumed session also disables the
+  more than once, or names it as `decisionModel`, is dropped whole with a warning when the config loads, and a
+  routing profile that references that combo can be dropped with it. This exception applies only to the Antigravity
+  ACP provider. Mistral Vibe ACP and other ACP providers keep their existing selector restrictions. With the opt-in,
+  every new and resumed session also disables the
   built-in `agy` file, command and subagent tools, even when no client tools are staged. Authentication, admission
   and quotas are unchanged. The proxy reads the variable once at startup, and any other value keeps the default
   behavior.

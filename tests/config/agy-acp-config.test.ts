@@ -263,13 +263,59 @@ describe("antigravity-acp configuration", () => {
     expect(messages(validateConfigCandidate(config({}, { "antigravity-acp": { ...acp, adapter: "google", apiKey: "AIza-test" } })))).toContain("uses the CLI's own sign-in");
   });
 
-  test("never a combo target, disabled members included", () => {
-    const result = validateConfigCandidate(config({ combos: { mixed: { targets: [
+  test("allows at most one Antigravity target alongside another provider", () => {
+    const allowed = validateConfigCandidate(config({ combos: { mixed: { targets: [
       { provider: "google", model: "gemini-3.8-flash" },
-      { provider: "antigravity-acp", model: "gemini-3.8-flash", disabled: true },
+      { provider: "antigravity-acp", model: "gemini-3.8-flash" },
     ] } } }));
-    expect(result.ok).toBe(false);
-    expect(messages(result)).toContain("cannot be a combo target");
+    expect(allowed.ok).toBe(true);
+
+    const repeated = validateConfigCandidate(config({ combos: { mixed: { targets: [
+      { provider: "google", model: "gemini-3.8-flash" },
+      { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+      { provider: "antigravity-acp", model: "gemini-4-argon" },
+    ] } } }));
+    expect(repeated.ok).toBe(false);
+    expect(messages(repeated)).toContain("at most 1 Antigravity CLI (ACP) target");
+  });
+
+  test("a stale canonical Antigravity row cannot bypass combo target validation", () => {
+    const staleCanonical = validateConfigCandidate(config({ combos: { mixed: { targets: [
+      { provider: "google", model: "gemini-3.8-flash" },
+      { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+    ] } } }, { "antigravity-acp": { ...acp, adapter: "google" } }));
+    expect(staleCanonical.ok).toBe(false);
+    expect(messages(staleCanonical)).toContain("combo target must use the agy-acp adapter");
+  });
+
+  test("resolves configured and registry provider aliases for combo targets and unattended selectors", () => {
+    const configured = config({
+      combos: { one: { targets: [
+        { provider: "agy", model: "gemini-3.8-flash" }, { provider: "google", model: "gemini-4-argon" },
+      ] }, two: { targets: [
+        { provider: "agy", model: "gemini-3.8-flash" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+      ] } },
+      subagentModelFallback: ["combo/one"],
+    }, { "antigravity-acp": { ...acp, alias: "agy" } });
+    const configuredPaths = agyAcpConfigIssues(configured).map(issue => issue.path.join("."));
+    expect(configuredPaths).toContain("combos.two.targets.1.provider");
+    expect(configuredPaths).toContain("subagentModelFallback.0");
+    expect(configuredPaths.filter(path => path.startsWith("combos.one."))).toEqual([]);
+
+    const registryRow = PROVIDER_REGISTRY.find(row => row.id === "google-antigravity");
+    const registryAlias = registryRow?.alias;
+    expect(registryAlias).toBeTruthy();
+    const fromRegistry = config({
+      combos: { judge: { decisionModel: `${registryAlias}/gemini-3.8-flash`, targets: [{ provider: "google", model: "gemini-4-argon" }] }, aliased: { targets: [
+        { provider: registryAlias!, model: "gemini-3.8-flash" }, { provider: "google", model: "gemini-4-argon" },
+      ] } },
+      subagentModelFallback: ["combo/aliased", `${registryAlias}/gemini-3.8-flash`],
+    }, { "google-antigravity": { ...acp, adapter: "agy-acp", alias: undefined } });
+    const registryPaths = agyAcpConfigIssues(fromRegistry).map(issue => issue.path.join("."));
+    expect(registryPaths).toContain("subagentModelFallback.0");
+    expect(registryPaths).toContain("subagentModelFallback.1");
+    expect(registryPaths).toContain("combos.judge.decisionModel");
+    expect(registryPaths.filter(path => path.startsWith("combos.aliased."))).toEqual([]);
   });
 
   test("never a combo's decision model: a JEV decision call is combo machinery, not a person", () => {
@@ -383,7 +429,7 @@ describe("antigravity-acp configuration", () => {
       'import { aliasTemplateError, expandAliasTemplate } from "../../providers/alias-template";',
       'import { isBareOpenAiFamilyModel } from "../../codex/control-plane-models";',
       'import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";',
-      'import { effectiveModelAliases } from "../../providers/default-aliases";',
+      'import { effectiveModelAliases, effectiveProviderAlias } from "../../providers/default-aliases";',
       'import { COMBO_NAMESPACE, preservesPhysicalComboProvider } from "../../combos/identifiers";',
     ]);
     const metadata = readFileSync(repoPath("src/providers/registry/agy-acp-models.ts"), "utf8");

@@ -79,6 +79,8 @@ import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import { shadowCallTargetError } from "./shadow-call-validation";
 import { decisionModelRouteError, normalizeDecisionModelSelector } from "./decision-model-validation";
 import { comboConfigIssues, resolveComboId } from "../../combos/types";
+import { agyAcpConfigIssues } from "../../config/schema/agy-acp-references";
+import { vibeAcpConfigIssues } from "../../config/schema/vibe-acp-references";
 import { COMBO_DEFAULT_WAIT_FOR_COOLDOWN_MS } from "../../combos";
 
 
@@ -500,6 +502,8 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       const field = invalid.path[0];
       return jsonResponse({ error: invalid.message, ...(typeof field === "string" ? { field } : {}) }, 400);
     }
+    const acpIssue = [...agyAcpConfigIssues(prospectiveConfig), ...vibeAcpConfigIssues(prospectiveConfig)][0];
+    if (acpIssue) return jsonResponse({ error: acpIssue.message, field: String(acpIssue.path[0]) }, 400);
     for (const [otherId, combo] of Object.entries(nextCombos)) {
       if (typeof combo.decisionModel !== "string") continue;
       const issue = otherId === id ? undefined : comboConfigIssues(otherId, combo, config.providers, {
@@ -617,6 +621,15 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
     const migratedShadowTarget = currentShadowTarget
       ? migratedModels.get(currentShadowTarget)
       : undefined;
+    const migratedInjectionModel = config.injectionModel && migratedModels.get(config.injectionModel);
+    const migratedConfig = {
+      ...prospectiveConfig,
+      ...(migratedInjectionModel ? { injectionModel: migratedInjectionModel } : {}),
+      ...(migratedShadowTarget && config.shadowCallIntercept
+        ? { shadowCallIntercept: { ...config.shadowCallIntercept, model: migratedShadowTarget } } : {}),
+    };
+    const migratedAcpIssue = [...agyAcpConfigIssues(migratedConfig), ...vibeAcpConfigIssues(migratedConfig)][0];
+    if (migratedAcpIssue) return jsonResponse({ error: migratedAcpIssue.message, field: String(migratedAcpIssue.path[0]) }, 400);
     if (migratedShadowTarget) {
       const targetError = shadowCallTargetError({ ...config, combos: nextCombos }, migratedShadowTarget);
       if (targetError) return jsonResponse({ error: targetError }, 400);
