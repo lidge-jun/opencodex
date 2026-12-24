@@ -243,14 +243,15 @@ function grepFileMatcher(root: string, glob?: string): (file: string) => boolean
   return file => matcher.match(pathPattern ? relative(root, file).split(sep).join("/") : basename(file));
 }
 
+/** Collects one path past the limit, so the caller can tell a complete walk from one that stopped. */
 function collectFiles(root: string, matchesFile: (file: string) => boolean, out: string[] = []): string[] {
-  if (out.length >= MAX_GREP_FILES) return out;
+  if (out.length > MAX_GREP_FILES) return out;
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (entry.name === "node_modules" || entry.name === ".git") continue;
     const path = join(root, entry.name);
     if (entry.isDirectory()) collectFiles(path, matchesFile, out);
     if (entry.isFile() && matchesFile(path)) out.push(path);
-    if (out.length >= MAX_GREP_FILES) break;
+    if (out.length > MAX_GREP_FILES) break;
   }
   return out;
 }
@@ -272,9 +273,13 @@ export function grepExec(execMsg: ExecServerMessage): Uint8Array {
   try {
     const pattern = new RegExp(args.pattern, args.caseInsensitive ? "i" : "");
     const files = existsSync(root) && statSync(root).isDirectory() ? collectFiles(root, grepFileMatcher(root, args.glob)) : [root];
+    let clientTruncated = files.length > MAX_GREP_FILES;
     const matches = [];
-    for (const file of files) {
-      if (matches.length >= MAX_GREP_RESULTS) break;
+    for (const file of files.slice(0, MAX_GREP_FILES)) {
+      if (matches.length >= MAX_GREP_RESULTS) {
+        clientTruncated = true;
+        break;
+      }
       if (!existsSync(file) || statSync(file).size > MAX_FILE_BYTES) continue;
       const lines = readFileSync(file, "utf8").split(/\r\n|\r|\n/);
       const fileMatches = lines.flatMap((content, index) => pattern.test(content)
@@ -291,7 +296,7 @@ export function grepExec(execMsg: ExecServerMessage): Uint8Array {
             counts: matches.map(m => create(GrepFileCountSchema, { file: m.file, count: m.matches.length })),
             totalFiles: matches.length,
             totalMatches: matches.reduce((sum, m) => sum + m.matches.length, 0),
-            clientTruncated: false,
+            clientTruncated,
             ripgrepTruncated: false,
           }),
         },
@@ -303,7 +308,7 @@ export function grepExec(execMsg: ExecServerMessage): Uint8Array {
             value: create(GrepFilesResultSchema, {
               files: matches.map(m => m.file),
               totalFiles: matches.length,
-              clientTruncated: false,
+              clientTruncated,
               ripgrepTruncated: false,
             }),
           },
@@ -315,7 +320,7 @@ export function grepExec(execMsg: ExecServerMessage): Uint8Array {
               matches: matches.map(m => create(GrepFileMatchSchema, { file: m.file, matches: m.matches })),
               totalLines: matches.reduce((sum, m) => sum + m.matches.length, 0),
               totalMatchedLines: matches.reduce((sum, m) => sum + m.matches.length, 0),
-              clientTruncated: false,
+              clientTruncated,
               ripgrepTruncated: false,
             }),
           },
