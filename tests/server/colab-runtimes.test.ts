@@ -1,6 +1,7 @@
 /** Runtimes: how one is created, who looks after it, and that none is left behind. All on a fake clock. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ColabStatus } from "../../src/colab/status";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
 import { getColabStatePath, readColabState } from "../../src/colab/state";
@@ -370,7 +371,7 @@ describe("giving a runtime back", () => {
 
   test.each([
     ["damaged", () => writeFileSync(getColabStatePath(), "{\"version\": 1,}")],
-    ["moved away, as the advice for a damaged one says", () => rmSync(getColabStatePath())],
+    ["moved away, as the advice for a damaged one says", () => rmSync(join(ocx.google.home, "colab.json"))],
   ])("goes on when a sign-in has to be renewed while colab.json is %s", async (_name, damage) => {
     const [idle, stopped] = [await ocx.ready({ accelerator: "T4" }), await ocx.ready({ idleMinutes: 720 })];
     damage();
@@ -391,12 +392,12 @@ describe("giving a runtime back", () => {
     await colab.clock.advance(6 * MINUTE);
     expect(colab.runtimes.size).toBe(0);
     expect(ocx.logs.match(/colab-runtimes\.json/g)).toHaveLength(1);
-    rmSync(colabLedgerPath());
+    rmSync(colabLedgerPath(ocx.google.home));
   });
 
   test("a runtime whose row went with a damaged ledger gets it back while it runs", async () => {
     const id = await ocx.ready({ idleMinutes: 5 });
-    rmSync(colabLedgerPath());
+    rmSync(colabLedgerPath(ocx.google.home));
     await colab.clock.advance(20 * SECOND);
     expect(ocx.ledger.runtimes).toEqual([expect.objectContaining({ id, confirmed: true })]);
     await colab.clock.advance(6 * MINUTE);
@@ -710,7 +711,7 @@ describe("the end of the sign-in", () => {
     const { status: code, body } = await ocx.call("POST", "/api/oauth/logout?provider=google-colab");
     expect([code, colab.runtimes.size]).toEqual([200, 0]);
     expect(body).toEqual({ success: true, warning: expect.stringContaining("could not read its list of Colab runtimes") });
-    rmSync(colabLedgerPath());
+    rmSync(colabLedgerPath(ocx.google.home));
     expect(getCredential("google-colab")).toBeNull();
   });
 
