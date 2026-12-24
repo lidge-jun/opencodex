@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 126 built-in presets: 102 key-based, 18 OAuth, five local, and one default
+opencodex ships 127 built-in presets: 103 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -146,6 +146,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | CometAPI | `https://api.cometapi.com/v1` |
 | NodeHelix | `https://nodehelix.io/api/v1` |
 | NotHoly | `https://api.notholy.com/v1` |
+| AIGROW | `https://aigrow.gg/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -426,6 +427,19 @@ answers without a key and cannot validate one, so live discovery is off. `nothol
 as `low`, `high` or `max`; the API runs any standard level at the nearest one the model lists
 ([Reasoning](https://docs.notholy.com/en/guides/reasoning)). NotHoly's
 [terms](https://notholy.com/en/terms) apply to requests sent to this service.
+
+**AIGROW** is a prepaid API gateway with one key for Claude, GPT, Gemini, Grok and other chat models,
+operated by PeakCore LLC. Create an [API key](https://aigrow.gg/dashboard), then select **AIGROW** in
+`ocx init` or the dashboard's **Add provider** picker, or run `ocx provider add aigrow`, and give it
+the key directly or as the reference `${AIGROW_API_KEY}`. The preset sends every client through Chat
+Completions at `https://aigrow.gg/v1`, because the service's Responses endpoint serves some GPT models
+only and refuses hosted tools. Live discovery reads `GET /v1/models`, which rejects an invalid key
+with `401`, and keeps the rows whose `architecture.output_modalities` include `text`; context windows
+come from each row's `context_length`. `claude-sonnet-5.5` is the default. Claude models are sent
+without a JSON `response_format`, and `claude-opus-5.6` and `claude-sonnet-5.6` also without
+`temperature`, `top_p` and a forced `tool_choice`, which the service refuses for them. See the
+[AIGROW guide](https://aigrow.gg/ai-api/guide); its [terms](https://aigrow.gg/terms) and
+[privacy policy](https://aigrow.gg/privacy) apply to requests sent to this service.
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values

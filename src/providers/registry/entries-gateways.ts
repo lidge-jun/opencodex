@@ -882,6 +882,46 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     modelInputModalities: NODEHELIX_MODEL_INPUT_MODALITIES,
     note: "Pay-as-you-go AI inference gateway operated by PT Trifidia Cipta Korpora with prepaid IDR billing (QRIS and Virtual Account). Create an API key at nodehelix.io/dashboard/ai. Seeds the 12 DeepSeek, GLM, and Seed chat models with deepseek-v4.1-flash as the default; live discovery is off and key validation reports unknown because GET /api/v1/models is public and also lists image and video models. Sends every client through Chat Completions.",
   },
+  {
+    // AIGROW (PeakCore LLC; https://aigrow.gg/terms), checked 2026-12-24 against
+    // https://aigrow.gg/ai-api/guide and GET https://aigrow.gg/v1/models, which answers 200 without a
+    // key and 401 to an invalid Bearer token, so key validation works. The list also carries an image
+    // model; every row has architecture.output_modalities, so discovery keeps the rows that answer
+    // with text. Every inbound stays on Chat Completions: the gateway's /v1/responses serves some GPT
+    // models only and answers 400 to hosted tools, and Codex declares web_search on its turns. On
+    // Chat, Claude models answer 400 to a JSON response_format, and Claude Opus 5.6 and Sonnet 5.6 also
+    // to temperature, top_p and a forced tool_choice.
+    // The env reference derived from the id is ${AIGROW_API_KEY}.
+    id: "aigrow",
+    label: "AIGROW",
+    adapter: "openai-chat",
+    baseUrl: "https://aigrow.gg/v1",
+    authKind: "key",
+    dashboardUrl: "https://aigrow.gg/dashboard",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "claude-sonnet-5.5",
+    models: [
+      "claude-sonnet-5.5", "claude-opus-5.5", "claude-haiku-5.5", "claude-sonnet-5.6", "claude-opus-5.6",
+      "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "gemini-4-hydrogen", "grok-4.7",
+    ],
+    modelReasoningEfforts: {
+      "gemini-4-hydrogen": ["low", "medium", "high"],
+      "grok-4.7": ["low", "medium", "high", "xhigh"],
+    },
+    noTemperatureModels: ["claude-sonnet-5.6", "claude-opus-5.6"],
+    noTopPModels: ["claude-sonnet-5.6", "claude-opus-5.6"],
+    autoToolChoiceOnlyModels: ["claude-sonnet-5.6", "claude-opus-5.6"],
+    noStructuredOutputModels: [
+      "claude-sonnet-5.5", "claude-opus-5.5", "claude-haiku-5.5", "claude-sonnet-5.6", "claude-opus-5.6",
+      "claude-fable-5.1", "claude-fable-5.2",
+    ],
+    modelDiscovery: {
+      path: "models",
+      filter: { allOf: [{ path: ["architecture", "output_modalities"], containsAny: ["text"] }] },
+    },
+    note: "Prepaid API gateway with one key for Claude, GPT, Gemini, Grok and other chat models. Create an API key at aigrow.gg/dashboard. Live discovery lists the chat models with their context windows; image models are left out. claude-sonnet-5.5 is the default. Chat Completions only.",
+  },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
   // Saved defaults are not rewritten; V2.5 stays listed until it stops answering.
