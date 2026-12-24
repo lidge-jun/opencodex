@@ -47,8 +47,12 @@ function nextStep(status: ColabStatus): string | undefined {
   return status.signIn.state === "signed_out" ? "Next: ocx login google-colab" : undefined;
 }
 
+function runtimeLabel({ id, variant, accelerator, highMemory, runningJobs }: ColabStatus["runtimes"][number]): string {
+  return `${id} (${accelerator ?? variant}${highMemory ? ", high memory" : ""}, ${runningJobs === 0 ? "idle" : `${runningJobs} running job${runningJobs === 1 ? "" : "s"}`})`;
+}
+
 function statusLines(status: ColabStatus): string[] {
-  const { signIn, plan, runtimeSpecs, problem } = status;
+  const { signIn, plan, runtimeSpecs, runtimes, problem } = status;
   const signedIn = { signed_in: "yes", signed_out: "no", sign_in_again: "expired, sign in again" }[signIn.state];
   const eligible = runtimeSpecs?.filter(spec => spec.eligible).map(specLabel) ?? [];
   const next = nextStep(status);
@@ -57,6 +61,8 @@ function statusLines(status: ColabStatus): string[] {
     `Signed in:     ${signedIn}${signIn.email ? ` (${signIn.email})` : ""}`,
     ...(plan ? [`Colab plan:    ${PLAN_LABELS[plan]}`] : []),
     ...(runtimeSpecs ? [`Hardware:      ${eligible.join(", ") || "none available to this account"}`] : []),
+    ...(status.agentAccess === false ? ["Agents:        may not use Google Colab. Change it with: ocx colab agents on"] : []),
+    ...(runtimes.length > 0 ? [`Runtimes:      ${runtimes.map(runtimeLabel).join(", ")}`, "               Stop them with: ocx colab stop [<runtime>]"] : []),
     ...(problem ? [`Problem:       ${problem.message}`] : []),
     ...(problem?.enableUrl ? [`               ${problem.enableUrl}`] : []),
     ...(next ? [next] : []),

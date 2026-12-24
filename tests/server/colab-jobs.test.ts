@@ -307,6 +307,12 @@ describe("sessions", () => {
   });
 });
 
+test("long code in any script is taken", async () => {
+  const code = `# ${"한".repeat(999_000)}`;
+  expect(await ocx.job("run", { code })).toMatchObject({ status: "done" });
+  expect(colab.started[0]!.code).toBe(code);
+});
+
 test("a bad request is refused with a code before anything starts", async () => {
   for (const [body, status, code] of [
     [{ code: 1 }, 400, "invalid_body"], [{ client: "" }, 400, "invalid_body"], [{ session: "Not Valid" }, 400, "invalid_body"],

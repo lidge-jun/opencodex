@@ -11,5 +11,6 @@
   "cli-colab-mcp.test.ts": "cli",
   "colab-client-connect.test.ts": "clients",
   "colab-local-files.test.ts": "lib",
-  "colab-client-routes.test.ts": "server"
+  "colab-client-routes.test.ts": "server",
+  "colab-end-to-end.test.ts": "e2e-style"
 }

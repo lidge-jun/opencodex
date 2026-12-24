@@ -35,20 +35,21 @@ function hardwareFields(specs: readonly ColabRuntimeSpec[]): ToolFields[] {
     kind.high_memory.add(spec.highMemory);
     kinds.set(accelerator, kind);
   }
-  return [...kinds.values()].map(kind => ({ ...kind, high_memory: [...kind.high_memory].sort() }));
+  return [...kinds.values()].map(kind => ({ ...kind, high_memory: kind.high_memory.size === 2 ? "optional" : kind.high_memory.has(true) ? "always" : "never" }));
 }
 
 /** Why no tool can work now, with what the user can do about it. */
 function unavailable(status: ColabStatus): ToolFields | null {
   const answer = (code: string, message: string): ToolFields => ({ available: false, code, message });
-  if (status.agentAccess === false) return answer("agent_access_off", "The user turned off Google Colab for agents. The user can turn it on with: ocx colab agents on");
+  if (status.agentAccess === false) return answer("agent_access_off", "The user turned off Google Colab for agents. Only the user may turn it on again, with: ocx colab agents on");
   if (status.signIn.state === "signed_in" && status.agentAccess !== null) return null;
   if (status.problem) return { available: false, ...failureFields(status.problem) };
   if (status.client.source === "none") return answer("client_missing", "Google Colab is not set up. The user can see the steps with: ocx colab setup");
   return answer("signed_out", "The user is not signed in to Google Colab, or the sign-in expired. The user can sign in with: ocx login google-colab");
 }
 
-export function statusFields(status: ColabStatus, transfers: ToolFields[]): ToolFields {
+/** `ownJobs` are those of the asking agent. The others belong to other agents, or to an earlier process of this one. */
+export function statusFields(status: ColabStatus, transfers: ToolFields[], ownJobs: ReadonlySet<string>): ToolFields {
   const { runtimes, jobs, otherRuntimes, limits, plan, runtimeSpecs, problem } = status;
   const blocked = unavailable(status);
   if (blocked) return blocked;
@@ -60,7 +61,7 @@ export function statusFields(status: ColabStatus, transfers: ToolFields[]): Tool
     runtimes: runtimes.map(runtimeFields),
     jobs: [
       ...jobs.map(job => ({
-        job_id: job.jobId, status: job.status, ...(job.phase ? { phase: job.phase } : {}), elapsed_ms: job.elapsedMs,
+        job_id: job.jobId, status: job.status, started_by: ownJobs.has(job.jobId) ? "you" : "another agent or an earlier session", ...(job.phase ? { phase: job.phase } : {}), elapsed_ms: job.elapsedMs,
         ...(job.runtime ? { runtime: job.runtime.id } : {}), ...(job.session ? { session: job.session } : {}),
       })),
       ...transfers,
@@ -97,10 +98,12 @@ export function unfinishedFields(jobId: string, elapsedMs: number, more: ToolFie
 
 export function jobFields(job: JobView): ToolFields {
   const output = {
+    // First, because the job counts as done and a long output would hide it.
+    ...(job.executionError ? { code_error: job.executionError } : {}),
     ...(job.stdout ? { stdout: job.stdout } : {}),
     ...(job.stderr ? { stderr: job.stderr } : {}),
-    ...(job.result !== undefined ? { result: job.result } : {}),
-    ...(job.executionError ? { code_error: job.executionError } : {}),
+    ...(job.result ? { result: job.result } : {}),
+    ...(job.kind === "run" && job.status === "done" && !job.stdout && !job.stderr && !job.result && !job.executionError ? { note: "The code ended without an error and printed nothing." } : {}),
     ...(job.shortened?.length ? {
       shortened: job.shortened.map(({ field, omittedBytes }) => ({ field, omitted_bytes: omittedBytes })),
       shortened_note: "For the whole text, write it to a file in the runtime and get that with colab_download.",
@@ -118,5 +121,6 @@ export function jobFields(job: JobView): ToolFields {
     elapsed_ms: job.elapsedMs,
     ...place,
     ...(job.releasedRuntime !== undefined ? { runtime_stopped: job.releasedRuntime } : {}),
+    ...(job.releasedRuntime === false ? { runtime_note: "Another job still uses the runtime, or Google did not confirm the stop. OpenCodex stops it as soon as it can." } : {}),
   };
 }

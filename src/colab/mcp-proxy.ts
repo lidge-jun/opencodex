@@ -50,9 +50,11 @@ export async function openColabProxy(deps: ColabProxyDeps): Promise<SendToColab>
   await deps.prepareRuntime?.();
   const { runtimeBaseUrl, RuntimeApiError } = await import("../cli/runtime-api");
   const { runningProxyUpdateHeaders } = await import("../oauth/login-cli");
+  const { findLiveProxy, SERVICE_STOP_LIVENESS } = await import("../server/proxy-liveness");
   let baseUrl: string;
   try {
-    baseUrl = await runtimeBaseUrl(deps);
+    // A proxy that is busy for a moment misses the usual single short look, and an agent would then tell the user to start it.
+    baseUrl = await runtimeBaseUrl({ findLiveProxy: io => findLiveProxy({ ...SERVICE_STOP_LIVENESS, ...io }), ...deps });
   } catch (error) {
     if (!(error instanceof RuntimeApiError)) throw error;
     throw error.code === "proxy_not_running"

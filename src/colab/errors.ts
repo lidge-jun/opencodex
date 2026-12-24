@@ -5,9 +5,9 @@ import { ColabSettingsError } from "./state";
 /** Fixed text and HTTP status per code. A caller may replace the text by one that names limits or hardware. */
 const refusals = {
   invalid_body: [400, "The request is not valid."],
-  agent_access_off: [403, "The user has turned off Google Colab for agents."],
+  agent_access_off: [403, "The user has turned off Google Colab for agents. Only the user may turn it on again."],
   runtime_not_found: [404, "OpenCodex runs no Colab runtime of this name. It may have stopped. See the current ones with colab_status."],
-  job_not_found: [404, "No Colab job has this ID. OpenCodex keeps finished jobs for 30 minutes and forgets all of them when it restarts."],
+  job_not_found: [404, "No Colab job has this ID. OpenCodex keeps finished jobs for 30 minutes. When it restarts, it forgets all jobs and stops its runtimes."],
   file_not_found: [404, "The runtime has no such file."],
   runtime_busy: [409, "The runtime is not ready for this. Try again in a moment."],
   not_eligible: [409, "This account cannot use the chosen hardware."],

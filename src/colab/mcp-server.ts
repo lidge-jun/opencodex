@@ -78,6 +78,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
   const waitMs = options.waitMs ?? colabMcpWaitMs();
   /** Gives this agent sessions of its own on a runtime that another agent uses too. */
   const client = randomUUID();
+  const ownJobs = new Set<string>();
   const transfers = new Transfers();
   const closing = new AbortController();
   const pending = new Set<Promise<unknown>>();
@@ -105,7 +106,9 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
   async function runJob(send: SendToColab, path: string, body: ToolFields, call: ToolCall): Promise<ToolFields> {
     const wait = call.waitLeftMs();
     const response = await send(path, { method: "POST", json: { ...body, waitMs: wait }, signal: call.signal, timeoutMs: wait + ANSWER_MARGIN_MS });
-    return jobFields(await response.json() as JobView);
+    const job = await response.json() as JobView;
+    if (!path.startsWith("/api/colab/jobs/")) ownJobs.add(job.jobId);
+    return jobFields(job);
   }
 
   function tool<Shape extends z.ZodRawShape>(
@@ -153,7 +156,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     async (_input, { signal }) => {
       const send = await openColabProxy(options);
       const response = await send("/api/colab", { method: "GET", signal, timeoutMs: SHORT_REQUEST_MS });
-      return statusFields(await response.json() as ColabStatus, transfers.running());
+      return statusFields(await response.json() as ColabStatus, transfers.running(), ownJobs);
     });
 
   tool("colab_run",
@@ -234,7 +237,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     });
 
   tool("colab_stop_runtime",
-    "Stop a runtime you no longer need, so that it stops using the plan's units. Its files, packages and running jobs are lost. Works only for runtimes that OpenCodex created.",
+    "Stop a runtime you no longer need, so that it stops using the plan's units. Its files, packages and running jobs are lost, also those of another agent, which colab_status shows. Works only for runtimes that OpenCodex created.",
     { runtime },
     { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     async (input, { signal }) => {

@@ -50,6 +50,15 @@ export const statusView = (overrides: Record<string, unknown> = {}): Record<stri
   ...overrides,
 });
 
+/** The environment of a child that reaches neither the real home nor the settings of any client. */
+export function isolatedEnvironment(home: string, openCodexHome: string): Record<string, string> {
+  return {
+    ...Object.fromEntries(["PATH", "Path", "SystemRoot", "TEMP", "TMP", "TMPDIR", "PATHEXT", "COMSPEC"].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : [])),
+    HOME: home, USERPROFILE: home, APPDATA: join(home, "appdata"), LOCALAPPDATA: join(home, "localappdata"),
+    XDG_CONFIG_HOME: join(home, ".config"), OPENCODEX_HOME: openCodexHome, CODEX_HOME: join(home, ".codex"),
+  };
+}
+
 /**
  * A temporary user home whose OpenCodex names `port`, and the environment of a child that reaches
  * neither the real home nor the user's own proxy. The default is a port where nothing can listen.
@@ -65,12 +74,7 @@ export function colabHome(port = 1) {
     port, defaultProvider: "openai", openaiProviderTierVersion: 2,
     providers: { openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward", codexAccountMode: "pool" } },
   }));
-  const env: Record<string, string> = {
-    ...Object.fromEntries(["PATH", "Path", "SystemRoot", "TEMP", "TMP", "TMPDIR", "PATHEXT", "COMSPEC"].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : [])),
-    HOME: home, USERPROFILE: home, APPDATA: join(home, "appdata"), LOCALAPPDATA: join(home, "localappdata"),
-    XDG_CONFIG_HOME: join(home, ".config"), OPENCODEX_HOME: openCodexHome, CODEX_HOME: join(home, ".codex"),
-  };
-  return { home, openCodexHome, env, dispose: () => removeTreeWithRetry(home) };
+  return { home, openCodexHome, env: isolatedEnvironment(home, openCodexHome), dispose: () => removeTreeWithRetry(home) };
 }
 
 type Answer = (request: SeenRequest) => Response | Promise<Response> | undefined;
@@ -148,11 +152,12 @@ export class ColabStandIn {
 
 export class ColabMcpSession {
   stderr = "";
-  constructor(readonly client: Client) {}
+  constructor(readonly client: Client, readonly onText: (text: string) => void = () => {}) {}
 
   async call(name: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<{ isError: boolean; fields: Record<string, unknown>; text: string }> {
     const result = await this.client.callTool({ name, arguments: args }, undefined, { signal, timeout: 60_000 });
     const [content] = result.content as { type: string; text: string }[];
+    this.onText(content!.text);
     return { isError: result.isError === true, fields: JSON.parse(content!.text) as Record<string, unknown>, text: content!.text };
   }
 }

@@ -296,6 +296,9 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
   return handleClaudeRemoteRoutes(ctx);
 }
 
+/** Source code and file parts for Google Colab. Their handlers stop reading at 4 and 16 MiB. */
+const COLAB_CONTENT_PATH = /^\/api\/colab\/(?:run|runtimes\/[a-z0-9-]{1,63}\/files)$/;
+
 export async function handleManagementAPI(
   req: Request,
   url: URL,
@@ -329,7 +332,7 @@ export async function handleManagementAPI(
   // payloads before any handler buffers them — the data plane has its own decompression cap.
   if (req.method === "POST" || req.method === "PUT" || req.method === "PATCH") {
     const contentLength = Number(req.headers.get("content-length") ?? "0");
-    if (Number.isFinite(contentLength) && contentLength > 2 * 1024 * 1024) {
+    if (Number.isFinite(contentLength) && contentLength > 2 * 1024 * 1024 && !COLAB_CONTENT_PATH.test(url.pathname)) {
       return jsonResponse({ error: "request body too large" }, 413, req, config);
     }
   }

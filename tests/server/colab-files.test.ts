@@ -38,7 +38,9 @@ describe("upload", () => {
     expect(stored("/tmp/x/y.bin")).toBe("new");
   });
 
-  test("refuses a part over the limit, a bad path and a refusing runtime", async () => {
+  test("takes a part of 16 MiB, refuses a larger one, a bad path and a refusing runtime", async () => {
+    expect(await put("full", 1, 1, new Uint8Array(FILE_PART_MAX_BYTES))).toMatchObject({ status: 200, body: { receivedBytes: FILE_PART_MAX_BYTES } });
+    colab.fileRequests.length = 0;
     expect(await put("big", 1, 1, new Uint8Array(FILE_PART_MAX_BYTES + 1))).toMatchObject({ status: 413, body: { code: "file_too_large" } });
     for (const path of ["", "folder/", "/", "a\u0000b"]) expect(await put(path, 1, 1, "x")).toMatchObject({ status: 400, body: { code: "invalid_body" } });
     expect(await put("a", 0, 1, "x")).toMatchObject({ status: 400, body: { code: "invalid_body" } });

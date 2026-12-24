@@ -66,9 +66,9 @@ describe("colab_status", () => {
     expect(isError).toBe(false);
     expect(fields).toMatchObject({
       available: true, plan: "pro",
-      hardware: [{ accelerator: "CPU", type: "CPU", high_memory: [false, true] }, { accelerator: "T4", type: "GPU", high_memory: [false] }],
+      hardware: [{ accelerator: "CPU", type: "CPU", high_memory: "optional" }, { accelerator: "T4", type: "GPU", high_memory: "never" }],
       runtimes: [{ runtime: "ocx-one", accelerator: "T4", state: "ready", idle_minutes: 30, running_jobs: 1, sessions: ["main"] }],
-      jobs: [{ job_id: "job-1", status: "in_progress", phase: "running", runtime: "ocx-one" }],
+      jobs: [{ job_id: "job-1", status: "in_progress", started_by: expect.stringContaining("another agent"), phase: "running", runtime: "ocx-one" }],
       other_runtimes: 2,
     });
     expect(fields.cost).toContain("CPU is cheapest");
