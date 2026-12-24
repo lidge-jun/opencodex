@@ -982,6 +982,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * smaller than a row cannot be met without emptying the file.
    */
   usageLedgerMaxBytes?: number;
+  /** Opt-in: compress the older part of the usage history in the background. Default off. */
+  usageLedgerCompression?: boolean;
   /** Generated API keys for external access to the proxy's /v1/responses endpoint. */
   apiKeys?: OcxApiKeyEntry[];
   /** Auto-start/sync the proxy from the Codex shim before launching Codex. Default true. */

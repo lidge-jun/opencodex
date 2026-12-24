@@ -5,6 +5,9 @@ name: PR gates
 #   label   -> pr-labeler.yml        (type label and title sync)
 #   hygiene -> pr-hygiene.yml        (deterministic hygiene checks)
 #   enforce -> enforce-pr-target.yml (target, description and readiness gate)
+# A fourth job runs only when ci:full, ci:windows or ci:macos changes. It makes the CI run of the pull
+# request read the labels again:
+#   ci-labels -> pr-ci-labels.yml
 # Before this, every description edit or label change started three separate
 # workflow runs.
 #
@@ -48,6 +51,17 @@ jobs:
       issues: write
       pull-requests: write
     uses: ./.github/workflows/pr-hygiene.yml
+
+  ci-labels:
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      contains(fromJSON('["labeled", "unlabeled"]'), github.event.action) &&
+      contains(fromJSON('["ci:full", "ci:windows", "ci:macos"]'), github.event.label.name)
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    uses: ./.github/workflows/pr-ci-labels.yml
 
   enforce:
     # No caller filter: resolve-pr decides which pull_request_target labels and

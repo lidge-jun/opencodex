@@ -210,3 +210,25 @@ test("pool default, explicit opt-out, preview and actual count ingress agree wit
   } finally { globalThis.fetch = originalFetch; }
   expect(calls).toBe(0);
 });
+
+test("native count keeps a message output_config only with a beta that admits it", async () => {
+  const { nativeMessagesCountBody } = await import("../../src/server/messages-native");
+  const { captureAnthropicClientIdentity } = await import("../../src/adapters/anthropic/client-identity");
+  const beta = "per-turn-control-2026-07-01";
+  const user = { role: "user", content: "fixture" };
+  const messages = [user, { role: "system", content: [], output_config: { effort: "high" } }];
+  const observed = captureAnthropicClientIdentity(new Headers({
+    "User-Agent": "claude-cli/2.1.296 (external, cli)", "X-App": "cli",
+    "X-Claude-Code-Session-Id": "11111111-1111-4111-8111-111111111111",
+    "X-Stainless-Lang": "js", "X-Stainless-Runtime": "node",
+  }));
+  const count = (headers?: Record<string, string>, identity?: typeof observed) => {
+    const conf = config(ON);
+    // No apiKey: counting needs no credential.
+    conf.providers.anth = { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "key", models: ["claude-x"], ...(headers ? { headers } : {}) };
+    return nativeMessagesCountBody(conf, undefined, { model: "anth/claude-x", messages }, {}, identity, beta)?.messages;
+  };
+  expect(count()).toEqual([user]);
+  expect(count(undefined, observed)).toEqual(messages);
+  expect(count({ "Anthropic-Beta": beta })).toEqual(messages);
+});

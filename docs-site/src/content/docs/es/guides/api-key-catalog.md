@@ -28,6 +28,22 @@ El catálogo se obtiene de `/models` con la clave del espacio de trabajo; la dis
 límites de uso dependen del plan. Este preajuste usa Chat Completions mediante el adaptador existente.
 No inicia sesión en una cuenta de OpenDesign ni muestra las ventanas de cuota de la suscripción.
 
+OpenDesign publica estos límites mensuales de créditos en su [página de precios](https://open-design.ai/pricing/)
+y en su [guía de facturación](https://open-design.ai/help/billing/) (consultado el 2026-12-23). Los créditos
+representan valor de uso de modelos en USD, y las llamadas API y la aplicación OpenDesign consumen el mismo
+saldo del espacio de trabajo.
+
+| Plan | Créditos de todos los modelos al mes | DeepSeek V4.1 Flash al mes | DeepSeek V4.1 Flash cada 7 días |
+| --- | --- | --- | --- |
+| Go | hasta $220 | hasta $140 | hasta $30 |
+| Go Plus | hasta $310 | hasta $190 | hasta $40 |
+| Go Pro | hasta $780 | hasta $425 | hasta $90 |
+| Go Max | hasta $1,410 | hasta $710 | hasta $150 |
+
+Las columnas de DeepSeek V4.1 Flash son topes dentro de los créditos Coding Plan del plan, no créditos
+adicionales. Go también limita este modelo a $10 cada 5 horas. El saldo restante y la hora de
+restablecimiento solo aparecen en la consola de OpenDesign Cloud.
+
 **ClinePass** utiliza una clave API de Cline con el [catálogo oficial de suscripción](https://docs.cline.bot/getting-started/clinepass) y el [punto final de Chat Completions](https://docs.cline.bot/api/chat-completions), operados por Cline Bot Inc. bajo [los términos de Cline](https://cline.bot/tos). Un id enrutado como `cline-pass/cline-pass/kimi-k3` es intencional: el primer segmento selecciona el proveedor de opencodex, mientras que `cline-pass/kimi-k3` es el identificador de modelo completo que se envía aguas arriba. La cuota de ClinePass se comparte por cuenta entre límites rotativos de 5 horas, semanales y mensuales. Una sonda en vivo del 2026-08-13 verificó que todos los modelos estáticos de ClinePass aceptan `low`, `medium`, `high`, `xhigh` y `max` en el límite de entrada de la pasarela. opencodex conserva los niveles solicitados; cualquier normalización específica del backend sigue siendo responsabilidad de ClinePass.
 
 **Cline** es la misma clave y punto final API en la facturación de uso de pago por uso en más de 100 modelos (ID de estilo OpenRouter como `anthropic/claude-sonnet-4-6`). Los modelos promocionales gratuitos de Cline solo están disponibles en el IDE de Cline/ CLI, no a través del API; `minimax/minimax-m2.5` es el modelo documentado de experimentación libre API.

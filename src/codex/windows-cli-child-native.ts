@@ -7,7 +7,6 @@ export const WIN64_CHILD_ABI = Object.freeze({ securityAttributes: 24, securityD
   overlapped: 32, event: 24, jobAccounting: 48, activeProcesses: 40, jobExtendedLimit: 144, jobLimitFlags: 16 });
 const KERNEL = {
   GetLastError: { args: [], returns: "u32" },
-  SetLastError: { args: ["u32"], returns: "void" },
   SetHandleInformation: { args: ["u64", "u32", "u32"], returns: "i32" },
   DuplicateHandle: { args: ["u64", "u64", "u64", "ptr", "u32", "i32", "u32"], returns: "i32" },
   GetCurrentProcess: { args: [], returns: "u64" },
@@ -27,15 +26,17 @@ const KERNEL = {
   UpdateProcThreadAttribute: { args: ["ptr", "u32", "u64", "ptr", "u64", "ptr", "ptr"], returns: "i32" },
   DeleteProcThreadAttributeList: { args: ["ptr"], returns: "void" },
   CreateNamedPipeW: { args: ["ptr", "u32", "u32", "u32", "u32", "u32", "u32", "ptr"], returns: "u64" },
-  ConnectNamedPipe: { args: ["u64", "ptr"], returns: "i32" },
   CreateFileW: { args: ["ptr", "u32", "u32", "ptr", "u32", "u32", "u64"], returns: "u64" },
   CreateEventW: { args: ["ptr", "i32", "i32", "ptr"], returns: "u64" },
-  ResetEvent: { args: ["u64"], returns: "i32" },
-  ReadFile: { args: ["u64", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
   GetOverlappedResult: { args: ["u64", "ptr", "ptr", "i32"], returns: "i32" },
   CancelIoEx: { args: ["u64", "ptr"], returns: "i32" },
   CloseHandle: { args: ["u64"], returns: "i32" },
   LocalFree: { args: ["ptr"], returns: "ptr" },
+} as const satisfies Symbols;
+/** Returns its status itself. The last error of a kernel32 call is a second call, and Bun can make its own in between. */
+const NT = {
+  NtReadFile: { args: ["u64", "u64", "ptr", "ptr", "ptr", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
+  NtCreateJobObject: { args: ["ptr", "u32", "ptr"], returns: "i32" },
 } as const satisfies Symbols;
 const ADVAPI = {
   OpenProcessToken: { args: ["u64", "u32", "ptr"], returns: "i32" },
@@ -58,20 +59,24 @@ type OwnedDispatch<SymbolsTable> = { -readonly [Key in keyof SymbolsTable]:
 export class WindowsChildNative {
   readonly k: OwnedDispatch<Library<typeof KERNEL>["symbols"]>;
   readonly a: OwnedDispatch<Library<typeof ADVAPI>["symbols"]>;
+  readonly n: OwnedDispatch<Library<typeof NT>["symbols"]>;
   readonly handles = new Set<bigint>();
   /** Explicit GC roots for pointers stored inside native attribute lists. */
   readonly borrowedMemory = new Set<Buffer>();
   readonly closeErrors: bigint[] = [];
   private readonly kernel: Library<typeof KERNEL>;
   private readonly advapi: Library<typeof ADVAPI>;
+  private readonly nt: Library<typeof NT>;
   private closed = false;
   constructor() {
     if (process.platform !== "win32" || process.arch !== "x64") throw new Error("windows_child_unsupported_platform");
     this.kernel = dlopen("kernel32.dll", KERNEL);
     try { this.advapi = dlopen("advapi32.dll", ADVAPI); }
     catch (error) { this.kernel.close(); throw error; }
+    try { this.nt = dlopen("ntdll.dll", NT); }
+    catch (error) { this.advapi.close(); this.kernel.close(); throw error; }
     // Own mutable dispatch tables permit per-instance fault injection in native fixtures.
-    this.k = { ...this.kernel.symbols }; this.a = { ...this.advapi.symbols };
+    this.k = { ...this.kernel.symbols }; this.a = { ...this.advapi.symbols }; this.n = { ...this.nt.symbols };
   }
   keep(value: number | bigint): bigint {
     const handle = BigInt(value);
@@ -85,7 +90,7 @@ export class WindowsChildNative {
   }
   dispose(): boolean {
     if (this.handles.size || this.borrowedMemory.size) return false;
-    if (!this.closed) { this.closed = true; this.advapi.close(); this.kernel.close(); }
+    if (!this.closed) { this.closed = true; this.nt.close(); this.advapi.close(); this.kernel.close(); }
     return true;
   }
   /** Protected DACL grants only the current token user. No default/world pipe ACL. */

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { resolveTurnStateHandle } from "../../src/server/turn-state-handles";
 import {
   buildWarmupCompletionFrames,
@@ -15,6 +15,10 @@ import {
   MAX_WEBSOCKET_IDLE_TIMEOUT_SECONDS,
   WEBSOCKET_IDLE_TIMEOUT_SECONDS,
 } from "../../src/server/index/live-sideband";
+import { getDefaultConfig } from "../../src/config";
+import * as bridge from "../../src/server/ws-bridge";
+import { createWebsocketHandler } from "../../src/server/index/websocket-handler";
+import { getActiveTurnCount } from "../../src/server/lifecycle";
 import { RESPONSE_TTL_MS } from "../../src/responses/state";
 import type { ServerWebSocket } from "bun";
 import { relaySseWithFailedTail } from "../../src/server/relay";
@@ -46,6 +50,82 @@ function sseStream(frames: string[], onCancel?: () => void): ReadableStream<Uint
     },
   });
 }
+
+describe("a response.create that fails before its turn runs", () => {
+  const handler = createWebsocketHandler({ config: getDefaultConfig() } as Parameters<typeof createWebsocketHandler>[0]);
+  const create = (clientMetadata?: Record<string, string>) =>
+    JSON.stringify({ type: "response.create", model: "fixture/model", input: "hi", client_metadata: clientMetadata });
+
+  const answer = async (frame: string) => {
+    const turns = getActiveTurnCount();
+    const { ws, sent } = mockWs();
+    let finished = 0;
+    ws.data = { lastModel: "before", responsesActivity: { touch() {}, beginTurn: () => () => { finished++; } } } as unknown as WsData;
+    handler.message(ws, frame);
+    const deadline = Date.now() + 5_000;
+    while (sent.length === 0 && Date.now() < deadline) await Bun.sleep(5);
+    expect({ frames: sent.length, turns: getActiveTurnCount(), finished, cancel: ws.data.cancel, dispatched: ws.data.hasDispatchedTurn, model: ws.data.lastModel })
+      .toEqual({ frames: 1, turns, finished: 1, cancel: undefined, dispatched: false, model: "before" });
+    return { text: sent[0]!, frame: JSON.parse(sent[0]!) as { type: string; status: number; error: Record<string, unknown> } };
+  };
+
+  test.each([
+    ["x-codex-turn-metadata", "secret-\ud504\ub85c\uc81d\ud2b8"],
+    ["x-codex-turn-state", "secret-\nline"],
+    ["x-client-request-id", "secret-\u0000"],
+  ])("%s that cannot be a header is refused with 400 and gives the turn back", async (key, value) => {
+    const { text, frame } = await answer(create({ [key]: value }));
+    expect(frame).toMatchObject({ type: "error", status: 400, error: { type: "invalid_request_error", code: "invalid_request" } });
+    expect(frame.error.message).toContain("client_metadata." + key);
+    expect(text).not.toContain("secret-");
+  });
+
+  test("the request after a refused first one keeps the headers of the handshake", async () => {
+    const { ws, sent } = mockWs();
+    ws.data = { headers: new Headers({ "x-codex-turn-state": "handshake-state", "x-client-request-id": "handshake-id" }) } as unknown as WsData;
+    const build = bridge.buildWsTurnForwardHeaders;
+    const built: Headers[] = [];
+    const spy = spyOn(bridge, "buildWsTurnForwardHeaders").mockImplementation((...args) => {
+      built.push(build(...args));
+      throw new Error("fixture stops before the provider");
+    });
+    const received = async (count: number) => {
+      const deadline = Date.now() + 5_000;
+      while (sent.length < count && Date.now() < deadline) await Bun.sleep(5);
+      return (JSON.parse(sent[count - 1]!) as { status: number }).status;
+    };
+    try {
+      handler.message(ws, create({ "x-codex-turn-metadata": "a\nb" }));
+      expect(await received(1)).toBe(400);
+      handler.message(ws, create());
+      expect(await received(2)).toBe(502);
+      expect(built.map(headers => [headers.get("x-codex-turn-state"), headers.get("x-client-request-id")])).toEqual([["handshake-state", "handshake-id"]]);
+    } finally { spy.mockRestore(); }
+  });
+
+  test("another error while the request is built stays a 502 and gives the turn back", async () => {
+    const stringify = JSON.stringify;
+    const frame = create();
+    const spy = spyOn(JSON, "stringify").mockImplementation(((value: unknown, ...rest: []) => {
+      if (value && typeof value === "object" && "model" in value && "stream" in value) throw new Error("fixture");
+      return stringify(value, ...rest);
+    }) as typeof JSON.stringify);
+    try {
+      expect((await answer(frame)).frame).toMatchObject({ type: "error", status: 502, error: { type: "proxy_error" } });
+    } finally { spy.mockRestore(); }
+  });
+
+  test("a failure while the turn is set up gets a 502 and leaves nothing behind", () => {
+    const turns = getActiveTurnCount();
+    const { ws, sent } = mockWs();
+    ws.data = { lastModel: "before", responsesActivity: { touch() {}, beginTurn() { throw new Error("fixture"); } } } as unknown as WsData;
+    expect(() => handler.message(ws, create())).toThrow("fixture");
+    expect(sent.map(frame => JSON.parse(frame))).toMatchObject([{ type: "error", status: 502, error: { type: "proxy_error" } }]);
+    expect(sent.join()).not.toContain("fixture");
+    expect({ turns: getActiveTurnCount(), dispatched: ws.data.hasDispatchedTurn, model: ws.data.lastModel, cancel: ws.data.cancel })
+      .toEqual({ turns, dispatched: false, model: "before", cancel: undefined });
+  });
+});
 
 describe("WS endpoint re-framer (120/132)", () => {
   test.each(["tee", "eager"] as const)("%s delivers an untyped refusal without echoing the selected credential", async mode => {
