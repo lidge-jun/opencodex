@@ -177,6 +177,15 @@ export async function resolveJevModelDecision(
         }),
       };
     }
+    // Check the invoker's serialized envelope before dispatch so an oversized rebuilt
+    // request returns the documented invalid fallback without invoking the model.
+    const serializedFits = (candidateInstructions: string, candidateInput: string) =>
+      serializedBytes({ model: options.decisionModel, instructions: candidateInstructions, input: candidateInput })
+        <= JEV_MAX_REQUEST_BYTES;
+    if (!serializedFits(instructions, input)
+      && !(withoutQuota && serializedFits(withoutQuota.instructions, withoutQuota.input))) {
+      return failed("invalid");
+    }
   } catch {
     return failed("invalid");
   }

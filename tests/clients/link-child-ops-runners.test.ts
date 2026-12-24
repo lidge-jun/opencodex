@@ -505,6 +505,20 @@ describe("update runner", () => {
     expect(writes.some(write => "pendingUpdateRecovery" in write)).toBe(false);
   });
 
+  test("#9981: an automatic update of a recorded Windows Child is refused before any SSH, observe or write", async () => {
+    const ssh = fakeSsh({});
+    const { env, observes, writes } = updateEnv(ssh, observedPlan(plan({ installKind: "npm" }), { platform: "windows" }));
+    expect(await run(runUpdateItem, record({ remotePlatform: "windows" }), job("update", "none", "auto"), env)).toEqual({ state: "refused", reason: "windows-manual-only" });
+    expect({ sent: ssh.kinds(), observes: observes.length, writes }).toEqual({ sent: [], observes: 0, writes: [] });
+  });
+
+  test("#9981: the same automatic update of a POSIX Child still runs", async () => {
+    const ssh = ok();
+    const { env, observes } = updateEnv(ssh, observedPlan(plan()));
+    expect(await run(runUpdateItem, record(), job("update", "none", "auto"), env)).toMatchObject({ state: "succeeded" });
+    expect(observes).toHaveLength(1);
+  });
+
   test("Windows (H4): a recorded Windows Child is observed; orchestrated is refused, desktop-request is not windows-apply", async () => {
     const orchestrated = fakeSsh({ win: [SYNCED] });
     const first = updateEnv(orchestrated, observedPlan(plan({ installKind: "npm" }), { platform: "windows" }));

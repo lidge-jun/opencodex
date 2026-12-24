@@ -1,8 +1,9 @@
-import { effectiveAzureOutputBudget } from "../../adapters/azure";
+import { effectiveOutputBudget } from "../../adapters/output-budget";
 import { normalizeThinkingOptions } from "../../clients/reasoning-controls";
 import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/catalog";
 import { sanitizeLogMetadataString } from "../../lib/redact";
 import { stripBracketedModelSuffix } from "../../lib/model-suffix";
+import { isNewReasoningLevel } from "../../reasoning-effort";
 import type { RouteResult } from "../../router";
 import { hardLockRosterGuidance } from "./hard-lock-roster-guidance";
 import type { InboundWire } from "../../providers/registry";
@@ -244,9 +245,9 @@ export async function applyFinalRouteRequestNormalization(args: {
   // the final destination will send, and recompute from the caller on every fallback.
   const rawBudget = parsed._rawBody && typeof parsed._rawBody === "object"
     ? (parsed._rawBody as { max_output_tokens?: unknown }).max_output_tokens : undefined;
-  const outputBudget = effectiveAzureOutputBudget(route.provider,
+  const outputBudget = effectiveOutputBudget(route.provider,
     route.provider.adapter === "azure" || route.provider.adapter === "azure-openai"
-      ? rawBudget : parsed.options.maxOutputTokens);
+      ? rawBudget : parsed.options.maxOutputTokens, inboundWire === "anthropic");
   if (typeof outputBudget === "number" && outputBudget > 0) {
     logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
   }
@@ -391,6 +392,21 @@ export async function applyFinalRouteRequestNormalization(args: {
           injectionDebugLog(`[opencodex] ${route.modelId}: memory ${phase} effort applied (${applied.from ?? "none"} -> ${applied.to})`);
         }
       }
+    }
+  }
+
+  {
+    // Before anything reads the model's levels: a new one is settled against this target.
+    const { settleNewReasoningLevel } = await import("../new-reasoning-level");
+    const raw = parsed._rawBody as { reasoning?: unknown } | undefined;
+    const leftOut = settleNewReasoningLevel(route, config, finalSelectedModelId, parsed.options, raw?.reasoning);
+    if (leftOut) {
+      if (raw && Object.keys(raw.reasoning as object).length === 0) delete raw.reasoning;
+      logCtx.requestedEffort = `${leftOut}->none`;
+    } else {
+      // The parser has no name for it, so nothing has recorded what was asked for.
+      const kept = (raw?.reasoning as { effort?: unknown } | null | undefined)?.effort;
+      if (typeof kept === "string" && isNewReasoningLevel(kept)) logCtx.requestedEffort ??= kept;
     }
   }
 

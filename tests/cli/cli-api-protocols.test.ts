@@ -23,6 +23,7 @@ const INFO = {
   },
   settings: {
     unrepresentable: "legacy",
+    forcedToolChoice: "default",
     rollout: { nativeChatCombos: false, managedMessagesNative: false, managedMessagesNativeOAuth: false, directEncoders: false, shadowPlan: false },
   },
   features: ["request.tools", "request.seed"],
@@ -162,6 +163,15 @@ describe("ocx api policy", () => {
     expect(printed()).toContain("Protocol settings updated.");
   });
 
+  test("--forced-tool-choice sends each accepted value", async () => {
+    for (const forcedToolChoice of ["default", "refuse", "auto"]) {
+      const { requests, deps } = fakeRuntime();
+      expect(await handleApiCommand(["policy", "--forced-tool-choice", forcedToolChoice], deps)).toBe(0);
+      expect(requests.map(r => r.body)).toEqual([{ forcedToolChoice }]);
+    }
+    expect(printed()).toContain("Forced tool choice on Claude models that reject it: default");
+  });
+
   test("--json prints the server's answer", async () => {
     const { deps } = fakeRuntime();
     expect(await handleApiCommand(["policy", "--rollout", "shadowPlan=off", "--json"], deps)).toBe(0);
@@ -171,6 +181,7 @@ describe("ocx api policy", () => {
   test.each([
     ["a non on/off Messages value", ["policy", "--messages", "maybe"]],
     ["an unknown unrepresentable policy", ["policy", "--unrepresentable", "drop"]],
+    ["an unknown forced tool choice policy", ["policy", "--forced-tool-choice", "on"]],
     ["a rollout switch without a value", ["policy", "--rollout", "shadowPlan"]],
     ["a rollout value other than on/off", ["policy", "--rollout", "shadowPlan=true"]],
     ["the same switch twice", ["policy", "--rollout", "shadowPlan=on", "--rollout", "shadowPlan=off"]],

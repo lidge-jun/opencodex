@@ -91,7 +91,7 @@ describe("live custom model creation", () => {
     ["--context-window", "0"], ["--context-window", "-1"], ["--context-window", "1.5"],
     ["--context-window", "9007199254740992"], ["--context-window", "NaN"],
     ["--context-window", "2", "--context-window=3"], ["--modalities", "text,,audio"],
-    ["--display-name", "bad/name"], ["--reasoning-efforts", PRIVATE],
+    ["--display-name", "bad/name"], ["--reasoning-efforts", `${PRIVATE} ${PRIVATE}`],
     ["--reasoning-efforts", "low", "--default-reasoning-effort", "high"],
     ["--reasoning-efforts", "", "--default-reasoning-effort", "low"],
     ["--reasoning-efforts=", "--reasoning-efforts", "low"],
@@ -105,7 +105,7 @@ describe("live custom model creation", () => {
   for (const receipt of [
     [], {}, { ...stored, id: "" }, { ...stored, provider: "other" }, { ...stored, modelId: "other" },
     { ...stored, addedAt: "bad" }, { ...stored, inputModalities: ["video"] },
-    { ...stored, reasoningEfforts: ["nonsense"] }, { ...stored, defaultReasoningEffort: "low" },
+    { ...stored, reasoningEfforts: ["Not A Level"] }, { ...stored, defaultReasoningEffort: "low" },
     { ...stored, contextWindow: 1.5 }, { ...stored, displayName: "bad/name" },
   ]) test(`malformed model receipt refuses: ${JSON.stringify(receipt)}`, async () => {
     const f = fixture({ receipt: { ...receipt, catalogRefresh: committed, privateField: PRIVATE } });

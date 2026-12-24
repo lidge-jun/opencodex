@@ -3,8 +3,12 @@ import { ptr } from "bun:ffi";
 import { securityAttributes, wide, WIN64_CHILD_ABI, WindowsChildNative } from "./windows-cli-child-native";
 import { WindowsChildPipe } from "./windows-cli-child-pipe";
 import { startWindowsCliRecoveryGuardian } from "./windows-cli-recovery-guardian";
+import { nativeCodexCliJobPath, NT_STATUS, openNtObject, statusText } from "./windows-nt-object";
 import type { CodexCliUpdateNativeRecoveryProof } from "./cli-update-recovery";
 
+const JOB_OBJECT_ALL_ACCESS = 0x1f003f; // What CreateJobObjectW asks for.
+/** How long a finished child waits for its recovery observer, which is a PowerShell start of its own. */
+export const WINDOWS_CLI_OBSERVER_WAIT_MS = 60_000;
 export type WindowsCliChildPolicy = "installer" | "pack" | "version";
 export function windowsCliChildPolicy(policy: WindowsCliChildPolicy) {
   switch (policy) {
@@ -34,6 +38,8 @@ export interface WindowsCliChildResult {
   readonly overflow: boolean;
   readonly failed: boolean;
   readonly reason: string | null;
+  /** Why the observer gave no proof, or why its end is unknown. Never the reason of the child itself. */
+  readonly observerFailure: string | null;
 }
 /** CRT argv quoting, with explicit lpApplicationName; never cmd.exe or PATH lookup. */
 export function quoteWindowsChildArg(arg: string): string {
@@ -82,6 +88,9 @@ export class WindowsCliChild {
   process = 0n;
   job = 0n;
   recoveryGuardian = 0n;
+  observerWaitMs = WINDOWS_CLI_OBSERVER_WAIT_MS;
+  private observerWaitStartedAt: number | null = null;
+  private observerFailure: string | null = null;
   setupFailure: string | null = null;
   private stopAt: number | null = null;
   private terminationFailed = false;
@@ -114,7 +123,8 @@ export class WindowsCliChild {
   private result(terminal: boolean, exitCode: number | null): WindowsCliChildResult {
     return { terminal, cleanupComplete: terminal && this.native.handles.size === 0 && this.native.borrowedMemory.size === 0,
       exitCode, stdout: Buffer.concat(this.chunks, this.captured).toString("utf8"),
-      overflow: this.overflow, failed: this.failed || !!this.setupFailure, reason: this.setupFailure ?? this.reason };
+      overflow: this.overflow, failed: this.failed || !!this.setupFailure, reason: this.setupFailure ?? this.reason,
+      observerFailure: this.observerFailure };
   }
   /** A successful accounting query plus a signaled original process handle, never PID absence or STILL_ACTIVE. */
   observe(): { terminal: boolean; exitCode: number | null; unknown: boolean } {
@@ -139,19 +149,24 @@ export class WindowsCliChild {
     try {
       for (;;) {
         this.pipe.pump(this.consume);
-        if (this.pipe.error) { this.fail("pipe_read_failed"); if (this.policy.terminate) this.stop("pipe_read_failed"); }
+        if (this.pipe.error) { this.fail("pipe_read_failed_" + this.pipe.failure); if (this.policy.terminate) this.stop("pipe_read_failed"); }
         const observed = this.observe();
         if (observed.terminal && this.pipe.eof) {
           if (this.recoveryGuardian) {
+            // The child is over, so its own deadline no longer applies. Only the observer is still awaited.
+            this.observerWaitStartedAt ??= performance.now();
             const wait = Number(this.native.k.WaitForSingleObject!(this.recoveryGuardian, 0));
             if (wait === 258) {
-              if (this.policy.deadlineMs !== null && performance.now() - this.clockStartedAt
-                >= this.policy.deadlineMs + this.policy.reapMs!) {
-                this.fail("recovery_observer_state_unknown"); return this.result(false, null);
+              if (performance.now() - this.observerWaitStartedAt >= this.observerWaitMs) {
+                this.observerFailure = "recovery_observer_timeout"; return this.result(false, null);
               }
               await Bun.sleep(5); continue;
             }
-            if (wait !== 0) { this.fail("recovery_observer_wait_failed"); return this.result(false, null); }
+            if (wait !== 0) { this.observerFailure = "recovery_observer_wait_failed"; return this.result(false, null); }
+            this.observerFailure = null; // A later wait can see the end that an earlier one missed.
+            const code = Buffer.alloc(4);
+            if (!this.native.k.GetExitCodeProcess!(this.recoveryGuardian, ptr(code))) this.observerFailure = "recovery_observer_exit_unknown";
+            else if (code.readUInt32LE() !== 0) this.observerFailure = "recovery_observer_exit_" + code.readUInt32LE();
             this.native.close(this.recoveryGuardian);
           }
           await this.pipe.dispose();
@@ -160,8 +175,7 @@ export class WindowsCliChild {
           if (!released) this.fail("handle_close_failed");
           return this.finished = this.result(true, observed.exitCode);
         }
-        if (observed.unknown || this.terminationFailed || this.prestartTerminationFailed
-          || (this.pipe.error && this.pipe.pending)) return this.result(false, null);
+        if (observed.unknown || this.terminationFailed || this.prestartTerminationFailed) return this.result(false, null);
         if (this.policy.deadlineMs !== null && performance.now() - this.clockStartedAt >= this.policy.deadlineMs) this.stop("deadline");
         if (this.stopAt !== null && performance.now() - this.stopAt >= this.policy.reapMs!) return this.result(false, null);
         await Bun.sleep(5);
@@ -189,13 +203,14 @@ export function startWindowsCliChildWithNative(invocation: WindowsCliChildInvoca
   let inheritedHandles: Buffer | undefined, jobList: Buffer | undefined;
   try {
     if (invocation.recoveryJobName) {
-      const name = wide(invocation.recoveryJobName), descriptor = native.privateDescriptor();
+      const path = nativeCodexCliJobPath(invocation.recoveryJobName), descriptor = native.privateDescriptor();
       try {
-        const security = securityAttributes(false, descriptor);
-        k.SetLastError!(0);
-        child.job = native.keep(k.CreateJobObjectW!(ptr(security), ptr(name)));
         // Never adopt a pre-existing object, even inside the current-user boundary.
-        if (k.GetLastError!() === 183) throw new Error("windows_child_job_exists");
+        const { status, handle } = openNtObject(path, descriptor, [],
+          (output, attributes) => native.n.NtCreateJobObject!(output, JOB_OBJECT_ALL_ACCESS, attributes));
+        if (status === NT_STATUS.nameExists) throw new Error("windows_child_job_exists");
+        if (status !== NT_STATUS.success) throw new Error("windows_child_job_" + statusText(status));
+        child.job = native.keep(handle);
       } finally { k.LocalFree!(descriptor); }
     } else child.job = native.keep(k.CreateJobObjectW!(null, null));
     if (invocation.killOnJobClose) {
@@ -265,14 +280,14 @@ export function startWindowsCliChildWithNative(invocation: WindowsCliChildInvoca
   }
   // No await has occurred while any parent-owned inheritable stdio handle was open.
   if (!child.process) {
-    // No I/O read is issued until wait(). The connect call is the only possible pending operation.
-    // Caller receives the owner for async cancellation/settlement via cleanupUnstartedWindowsChild.
+    // No I/O read is issued until wait(), so nothing is pending here.
+    // Caller receives the owner and releases its handles via cleanupUnstartedWindowsChild.
     return child;
   }
   return child;
 }
 
-/** Setup never launched user code. Preserve owner until pending connect I/O is settled. */
+/** Setup never launched user code. Preserve owner until every handle is released. */
 export async function cleanupUnstartedWindowsChild(child: WindowsCliChild): Promise<boolean> {
   if (child.process || !child.setupFailure) return false;
   await child.pipe.dispose(); if (child.job) child.native.close(child.job);

@@ -93,6 +93,10 @@ const DISPOSITIONS: Readonly<Record<string, Disposition>> = {
     warmed: true,
     why: "the badge child loads the same src/cli/index.ts static graph as the other ocx commands",
   },
+  "tests/clients/client-catalog-adjustment.test.ts": {
+    warmed: true,
+    why: "every sync and disconnect child loads the same src/client/connect graph",
+  },
   "tests/clients/client-connect.test.ts": {
     warmed: true,
     why: "three graphs: the state eval, the connect-transaction eval, and the generated lifecycle fixture",

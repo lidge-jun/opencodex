@@ -100,7 +100,7 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     // No provider-wide reasoning effort contract is assumed from model names alone.
     reasoningEfforts: [],
     modelDiscovery: { path: "models", maxResponseBytes: 256 * 1024, maxModels: 256 },
-    note: "OpenDesign Router subscription with a workspace API key. Models and usage limits depend on the workspace plan. Setup: https://open-design.ai/help/cloud-api/.",
+    note: "OpenDesign Router subscription with a workspace API key. Published monthly model credits by plan (checked 2026-12-23): Go up to $220, Go Plus $310, Go Pro $780, Go Max $1,410, shared by the whole workspace. How far they go depends on the model. Current plans: https://open-design.ai/pricing/. Setup: https://open-design.ai/help/cloud-api/.",
   },
   {
     // Verified 2026-09-21: docs.typesafe.ai/introduction/quickstart and /api document the fixed

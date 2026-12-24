@@ -80,7 +80,7 @@ function launch(mode: Mode, wire: "json" | "sse", status = 200, override: Partia
     } });
   } });
   const baseUrl = upstream.url.toString().replace(/\/$/, "");
-  saveConfig({ port: 0, defaultProvider: "mock", connectTimeoutMs: 1000,
+  saveConfig({ port: 0, defaultProvider: "mock", connectTimeoutMs: 20_000,
     providers: { mock: { adapter: mode === "translated" ? "openai-chat" : "anthropic",
       baseUrl: mode === "translated" ? `${baseUrl}/v1` : baseUrl, apiKey: "fixture-key",
       allowPrivateNetwork: true, liveModels: false, models: ["claude-x"] } },

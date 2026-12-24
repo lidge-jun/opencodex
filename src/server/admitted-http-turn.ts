@@ -1,6 +1,8 @@
+import type { AdmissionLease } from "../lib/admission";
 import { normalizeMessagesProxyRefusal } from "../lib/messages-error-body";
 import { withCors, type RequestPolicyView } from "./auth-cors";
-import { runAdmittedBodyWork } from "./inbound-body-admission";
+import { requestContainerCapacityResponse, runAdmittedBodyWork } from "./inbound-body-admission";
+import { bindRequestContainerOwner, RequestContainerCapacityError } from "./request-container-budget";
 import { tryAdmitTurn, type ActiveTurnLease } from "./lifecycle";
 import { addFinalRequestLog } from "./request-log";
 import { requestBodyFactsHolder } from "./request-body-facts";
@@ -14,6 +16,27 @@ export interface AdmittedHttpTurnOptions {
   releaseAdmissionOnResponse?: boolean;
   mapRefusal?: (response: Response) => Response;
   onAdmissionError?: (error: unknown) => Response;
+}
+
+/** Read a body and answer from it alone, without a turn. A large body is charged until the answer is ready. */
+export async function runAdmittedBodyRead(
+  req: Request,
+  policy: RequestPolicyView,
+  configuredLimit: number | undefined,
+  work: () => Promise<Response>,
+  mapRefusal: (response: Response) => Response,
+  onAdmissionError: (error: unknown) => Response,
+): Promise<Response> {
+  let charge: AdmissionLease | undefined;
+  bindRequestContainerOwner(req, { attach: lease => { charge = lease; } });
+  try {
+    return await runAdmittedBodyWork(req, policy, configuredLimit, work, undefined, mapRefusal, onAdmissionError);
+  } catch (error) {
+    if (error instanceof RequestContainerCapacityError) return requestContainerCapacityResponse(error, req, policy, undefined, mapRefusal);
+    throw error;
+  } finally {
+    charge?.release();
+  }
 }
 
 export function createAdmittedHttpTurn(
@@ -44,6 +67,7 @@ export function createAdmittedHttpTurn(
       return withCors(await normalizeMessagesProxyRefusal(req, map(workflowDecisionRefusalResponse(workflow, undefined, refusalLog))), req, policy);
     }
     if (workflow?.admitted) lease.attach(workflow.lease);
+    bindRequestContainerOwner(req, lease);
     try {
       const response = await runAdmittedBodyWork(req, policy, configuredLimit(), () => work(lease), refusalLog,
         options?.mapRefusal, options?.onAdmissionError ? error => {
@@ -64,6 +88,9 @@ export function createAdmittedHttpTurn(
       return response;
     } catch (error) {
       lease.release();
+      if (error instanceof RequestContainerCapacityError) {
+        return requestContainerCapacityResponse(error, req, policy, refusalLog, options?.mapRefusal);
+      }
       throw error;
     }
   };

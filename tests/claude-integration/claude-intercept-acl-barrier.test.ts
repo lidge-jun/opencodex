@@ -363,8 +363,9 @@ test("new overlapping work cannot renew the admission deadline", async () => {
   let mutated = false, outcome: unknown = "pending";
   const admission = withConfigDirHardeningSettled(root, () => { mutated = true; }).catch(error => { outcome = error.code; });
   await nextTurn(); clock.advance(600);
-  const second = hardenSecretDirAsync(later, { required: false }); await secondEntered.promise;
-  firstRelease.resolve(); await first; await nextTurn();
+  // Registered while the first step still runs; its command starts only after that step has ended.
+  const second = hardenSecretDirAsync(later, { required: false });
+  firstRelease.resolve(); await first; await secondEntered.promise; await nextTurn();
   try {
     expect(outcome).toBe("pending");
     clock.advance(400); await nextTurn();

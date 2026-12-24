@@ -67,6 +67,20 @@ describe("bounded quota observation history", () => {
     expect(history.read("pool-a", identity, now + QUOTA_HISTORY_LIMITS.ageMs + 1).samples).toEqual([]);
   });
 
+  test("short-window absence survives disk only as WHAM proof without a contradicting window", () => {
+    const history = new CodexQuotaHistory();
+    const short = { family: "account" as const, window: "short" as const, usedPercent: 5 };
+    history.hydrate({ version: 1, accounts: { "pool-a": { identity, samples: [
+      { ...sample(now - 3), shortWindowAbsent: true },
+      { ...sample(now - 2), shortWindowAbsent: true, source: "response-header" },
+      { ...sample(now - 1), shortWindowAbsent: true, windows: [short, ...sample().windows] },
+      { ...sample(now), shortWindowAbsent: "yes" },
+    ] } } }, now);
+    const reloaded = new CodexQuotaHistory();
+    reloaded.hydrate(JSON.parse(JSON.stringify(history.serialize(now))), now);
+    expect(reloaded.read("pool-a", identity, now).samples.map(row => row.shortWindowAbsent)).toEqual([true, undefined, undefined, undefined]);
+  });
+
   test("global retention evicts oldest samples and stays below the serialized byte bound", () => {
     const history = new CodexQuotaHistory();
     for (let account = 0; account < 65; account++) {

@@ -17,7 +17,7 @@ import {
   removeExpiredApiKeyRotations,
   startApiKeyRotation,
 } from "./api-key-rotation";
-import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge } from "./body";
+import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge, readManagementJsonFields } from "./body";
 import type { ManagementContext } from "./context";
 import { commitProviderPatch } from "./provider-patch-transaction";
 import { isPlainRecord } from "./shared";
@@ -143,7 +143,7 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     });
   }
   if (url.pathname === "/api/providers/keys" && req.method === "POST") {
-    const body = await readManagementJsonBodyOr(req, {}) as { name?: string; key?: string; label?: string };
+    const body = await readManagementJsonFields(req) as { name?: string; key?: string; label?: string };
     const name = (body.name ?? "").trim();
     if (!name || !isValidProviderName(name) || !hasOwnProvider(config.providers, name)) return jsonResponse({ error: "unknown provider" }, 404);
     if (typeof body.key !== "string" || !body.key.trim()) return jsonResponse({ error: "key is required" }, 400);
@@ -177,7 +177,7 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     });
   }
   if (url.pathname === "/api/providers/keychain" && req.method === "POST") {
-    const body = await readManagementJsonBodyOr(req, {}) as { name?: unknown; action?: unknown };
+    const body = await readManagementJsonFields(req) as { name?: unknown; action?: unknown };
     const name = typeof body.name === "string" ? body.name.trim() : "";
     if (!name || !isValidProviderName(name) || !hasOwnProvider(config.providers, name)) return jsonResponse({ error: "unknown provider" }, 404);
     if (body.action !== "store" && body.action !== "restore") return jsonResponse({ error: "action must be store or restore" }, 400);
@@ -201,7 +201,7 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     return result.ok ? jsonResponse(result) : jsonResponse({ error: "key not found" }, 404);
   }
   if (url.pathname === "/api/providers/keys/active" && req.method === "PUT") {
-    const body = await readManagementJsonBodyOr(req, {}) as { name?: string; id?: string };
+    const body = await readManagementJsonFields(req) as { name?: string; id?: string };
     const name = (body.name ?? "").trim();
     if (!name || !isValidProviderName(name) || !hasOwnProvider(config.providers, name)) return jsonResponse({ error: "unknown provider" }, 404);
     if (!body.id) return jsonResponse({ error: "missing id" }, 400);
@@ -219,7 +219,7 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     return jsonResponse({ ok: true, name, activeId: body.id });
   }
   if (url.pathname === "/api/providers/keys/alias" && req.method === "PUT") {
-    const body = await readManagementJsonBodyOr(req, {}) as { name?: unknown; id?: unknown; alias?: unknown };
+    const body = await readManagementJsonFields(req) as { name?: unknown; id?: unknown; alias?: unknown };
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const id = typeof body.id === "string" ? body.id.trim() : "";
     const alias = typeof body.alias === "string" ? body.alias.trim() : "";

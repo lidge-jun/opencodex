@@ -81,6 +81,8 @@ import {
   freeOnlyInForce,
   modelPricingKnown,
   REASONING_EFFORT_LEVELS,
+  reasoningLevelChoices,
+  reasoningLevelLabel,
   routedModelOptions,
   parseContextWindowDraft,
   normalizeV2Status,
@@ -2453,11 +2455,14 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
                 </div>
                 {customFormReasoning && (
                   <div className="row models-field-row" style={{ flexWrap: "wrap" }}>
-                    {REASONING_EFFORT_LEVELS.map(effort => (
+                    {reasoningLevelChoices(
+                      models.find(m => m.provider === customModalProvider && m.id === customFormModelId)?.reasoningEfforts,
+                      customFormReasoningEfforts,
+                    ).map(({ level: effort, checked }) => (
                       <label key={effort} className="row models-modality-option">
                         <input
                           type="checkbox"
-                          checked={customFormReasoningEfforts.includes(effort)}
+                          checked={checked}
                           onChange={e => {
                             setCustomFormReasoningEfforts(prev => (
                               e.target.checked ? [...prev, effort] : prev.filter(level => level !== effort)
@@ -2465,7 +2470,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
                           }}
                           disabled={customSaving}
                         />
-                        <span className="text-control">{t(`models.reasoningEffort.${effort}` as TKey)}</span>
+                        <span className="text-control">{reasoningLevelLabel(effort, t)}</span>
                       </label>
                     ))}
                   </div>
