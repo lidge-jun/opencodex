@@ -83,6 +83,24 @@ const candidateVerdict = JSON.stringify({
 });
 
 describe("goal advisor policy", () => {
+  test("skips automatic assessment without tool evidence and permits it once evidence arrives", async () => {
+    const calls = fakeLoopback(candidateVerdict);
+    const config = configWith({ enabled: true, policy: "goal", model: "expert/mini", contextSharingConsent: "v1" });
+    const ledger = createAdvisorPreflightLedger();
+    const parsed = parseRequest({ model: "worker/deepseek-v4", input: [
+      { type: "function_call_output", id: "fco_goal_fixture", name: "goal_objective", namespace: "agent", output: "Fix all auth tests." },
+    ], client_metadata: { "x-codex-turn-metadata": JSON.stringify({ thread_id: "goal-thread", turn_id: "goal-turn-1", turn_trigger: "goal" }) } });
+    const makePlan = (request: OcxParsedRequest) => createAdvisorRuntimePlan({ config, parsed: request, ledger,
+      workerIdentity: "worker", workerModelId: "deepseek-v4", baseUrlOverride: "http://advisor.test" })!;
+    const before = [...parsed.context.messages];
+    expect(await makePlan(parsed).preflightInject(parsed)).toBe(false);
+    expect(parsed.context.messages).toEqual(before);
+    expect(calls).toHaveLength(0);
+    const withEvidence = goalParsed();
+    expect(await makePlan(withEvidence).preflightInject(withEvidence)).toBe(true);
+    expect(calls).toHaveLength(1);
+  });
+
   test("assesses each identifiable continuation once, without changing the worker model", async () => {
     const calls = fakeLoopback(candidateVerdict);
     const config = configWith({ enabled: true, policy: "goal", model: "expert/mini", contextSharingConsent: "v1" });

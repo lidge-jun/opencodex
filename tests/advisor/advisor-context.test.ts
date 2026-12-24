@@ -7,6 +7,7 @@ import {
   GOAL_WORKER_NOTICE,
   buildGoalEvaluationPrompt,
   formatGoalEvaluation,
+  hasGoalEvaluationEvidence,
   parseGoalEvaluation,
   readGoalTurn,
 } from "../../src/advisor/goal-evaluation";
@@ -72,6 +73,20 @@ function parsedGoal(input: unknown[] = [{
 }
 
 describe("goal evaluation helpers", () => {
+  test("requires usable non-advisor tool results", () => {
+    const parsed = parsedGoal();
+    parsed.context.messages = [
+      { role: "assistant", content: [{ type: "text", text: "Narrative only" },
+        { type: "toolCall", id: "advisor-call", name: "advisor", arguments: {} },
+        { type: "toolCall", id: "pending", name: "shell", arguments: {} }], timestamp: 1 },
+      { role: "toolResult", toolCallId: "advisor-call", toolName: "advisor", content: "advice", isError: false, timestamp: 1 },
+      { role: "toolResult", toolCallId: "private", toolName: "shell", content: "opaque", containsEncryptedContent: true, isError: false, timestamp: 1 },
+    ];
+    expect(hasGoalEvaluationEvidence(parsed)).toBe(false);
+    parsed.context.messages.push({ role: "toolResult", toolCallId: "readable", toolName: "shell", content: "tests passed", isError: false, timestamp: 1 });
+    expect(hasGoalEvaluationEvidence(parsed)).toBe(true);
+  });
+
   test("reads the native agent goal_objective function_call_output", () => {
     expect(readGoalTurn(parsedGoal())).toEqual({ threadId: "thread-1", turnId: "turn-2", objective: "Finish the migration" });
     expect(readGoalTurn(parsedGoal([{ type: "function_call_output", namespace: "other", name: "goal_objective", output: "x" }]))).toBeNull();

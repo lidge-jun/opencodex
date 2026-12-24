@@ -104,9 +104,11 @@ it does not prevent another worker from consulting the primary model.
 `turn_trigger=goal` and a current objective. The first user-started turn remains on the existing
 native goal workflow. Eligible native Codex passthrough continuations may
 receive automatic assessments, while unsupported paths retain the native workflow. This policy does
-not change native goal state.
+not change native goal state. Native passthrough still sends the worker request after the assessment.
+Advice adds input to that request, and reduced worker calls or total token usage have not been established.
 
-The evaluator uses limited evidence and returns advisory statuses. The worker remains responsible
+The evaluator uses limited evidence and returns advisory statuses. Automatic assessment is skipped
+when no usable tool result is available, and the native goal workflow continues. The worker remains responsible
 for the final confirmation and should perform one or two recommended checks. It makes one inexpensive
 automatic evaluation per continuation. After evidence changes, the worker may make at most one
 optional fresh candidate tool assessment. Advisor provider usage is separate from the native goal
@@ -120,7 +122,8 @@ responses skip native assessment.
 Goal review uses the existing `enabled`, `model`, `effort`, and context-sharing consent settings.
 Set it with `ocx advisor set --model <lightweight-model> --effort low --policy goal --context-mode context`, then enable Advisor with the existing context-sharing consent flow.
 If `effort` is unset while `policy` is `goal`, it resolves to `low`. An explicit effort is preserved.
-The goal assessment uses up to 12,000 evidence characters and requests at most 768 completion tokens.
+The goal assessment uses up to 12,000 evidence characters and requests 768 completion tokens.
+The canonical ChatGPT Codex backend strips the requested output cap, so 768 is not an enforced maximum on that route.
 `question-only` mode skips this policy. The default policy remains `manual`. The dashboard policy picker does not yet configure goal review.
 
 - **`manual`** — only an explicit worker call to the synthetic `advisor` tool consults. The call

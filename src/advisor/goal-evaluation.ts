@@ -61,6 +61,11 @@ function isAdvisorTool(name: string): boolean {
   return /(?:^|[._-])advisor(?:$|[._-])/i.test(name) || /consult_advisor/i.test(name);
 }
 
+export function hasGoalEvaluationEvidence(parsed: OcxParsedRequest): boolean {
+  return parsed.context.messages.some(message => message.role === "toolResult" && !isAdvisorTool(message.toolName)
+    && !message.containsEncryptedContent && (message.isError || textContent(message.content).trim().length > 0));
+}
+
 function textContent(value: unknown): string {
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return "";

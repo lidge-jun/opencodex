@@ -181,12 +181,57 @@ function workerRequest(input: unknown, threadId?: string, stream = true, tools?:
 }
 
 describe("advisor responses wiring (end-to-end)", () => {
+  test("native goal advice adds a consultation while preserving the worker dispatch", async () => {
+    releaseSpendHome = acquireOwnedSpendHome();
+    const workerBodies: string[] = [];
+    const advisorBodies: string[] = [];
+    const run = async (enabled: boolean) => {
+      const config = advisorConfig({ enabled, policy: "goal", model: "expert/gpt-6-astra", contextSharingConsent: "v1" }, workerProviderFetch([], []));
+      config.providers.worker!.adapter = "openai-responses";
+      config.providers.worker!.baseUrl = "https://chatgpt.com/backend-api/codex";
+      config.providers.worker!.authMode = "forward";
+      config.providers.worker!.fetch = (async (_url, init) => {
+        workerBodies.push(String(init?.body));
+        return sse([{ type: "response.completed", response: { id: `resp-cost-${enabled}`, status: "completed",
+          output: [{ type: "message", id: `msg-cost-${enabled}`, role: "assistant", content: [{ type: "output_text", text: "Done.", annotations: [] }] }],
+          usage: { input_tokens: 10, output_tokens: 2 } } }]);
+      }) as typeof fetch;
+      config.providers.expert!.fetch = (async (_url, init) => {
+        advisorBodies.push(String(init?.body));
+        return chatCompletion(JSON.stringify({ progress: "progress", completion: "candidate", evidence: "Tests pass", next: "Verify." }));
+      }) as typeof fetch;
+      loopbackInterceptor(config, { chatRequests: [] });
+      const body = { model: "worker/deepseek-v4", stream: false,
+        client_metadata: { "x-codex-turn-metadata": JSON.stringify({ thread_id: "cost-fixture", turn_id: "turn-1", turn_trigger: "goal" }) },
+        input: [
+          { type: "function_call_output", id: "goal-cost-fixture", name: "goal_objective", namespace: "agent", output: "Finish." },
+          { type: "function_call", call_id: "tool-1", name: "shell", arguments: "{}" },
+          { type: "function_call_output", call_id: "tool-1", output: "Tests pass" },
+        ] };
+      const response = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST", headers: { "content-type": "application/json", "thread-id": "cost-fixture",
+          authorization: `Bearer ${fakeChatGptJwt({ chatgpt_account_id: "acct-advisor" })}`, "chatgpt-account-id": "acct-advisor" },
+        body: JSON.stringify(body),
+      }), config, { model: "", provider: "" });
+      expect(response.status).toBe(200);
+      expect((await response.json()).status).toBe("completed");
+    };
+    await run(false);
+    await run(true);
+    expect(workerBodies).toHaveLength(2);
+    expect(advisorBodies).toHaveLength(1);
+    expect(workerBodies[1]!.length).toBeGreaterThan(workerBodies[0]!.length);
+  });
+
   test.each([
     { label: "opted-in goal", consent: "v1", input: [
       { type: "function_call_output", id: "goal-fixture", name: "goal_objective", namespace: "agent", output: "Finish the implementation." },
       { type: "function_call", call_id: "tool-1", name: "shell", arguments: "{}" },
       { type: "function_call_output", call_id: "tool-1", output: "Tests pass" },
     ], trigger: "goal", preflight: true },
+    { label: "goal without tool evidence", consent: "v1", input: [
+      { type: "function_call_output", id: "goal-fixture", name: "goal_objective", namespace: "agent", output: "Finish the implementation." },
+    ], trigger: "goal", preflight: false },
     { label: "missing consent", consent: undefined, input: [
       { type: "function_call_output", id: "goal-fixture", name: "goal_objective", namespace: "agent", output: "Finish the implementation." },
     ], trigger: "goal", preflight: false },
@@ -273,7 +318,11 @@ describe("advisor responses wiring (end-to-end)", () => {
       body: JSON.stringify({
         model: "worker/deepseek-v4",
         stream: false,
-        input: [{ type: "function_call_output", id: "goal-cancel", name: "goal_objective", namespace: "agent", output: "Finish." }],
+        input: [
+          { type: "function_call_output", id: "goal-cancel", name: "goal_objective", namespace: "agent", output: "Finish." },
+          { type: "function_call", call_id: "cancel-tool", name: "shell", arguments: "{}" },
+          { type: "function_call_output", call_id: "cancel-tool", output: "Tests pass" },
+        ],
         client_metadata: { "x-codex-turn-metadata": JSON.stringify({ thread_id: "native-goal-cancel", turn_id: "turn-1", turn_trigger: "goal" }) },
       }),
     }), config, logCtx);

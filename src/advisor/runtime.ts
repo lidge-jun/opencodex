@@ -56,7 +56,7 @@ import { createAdvisorTaskBudget, type AdvisorTaskBudget } from "./budget";
 import { collectAdvisorRepairEvidence, type AdvisorRepairEvidence } from "./evidence";
 import { advisorFailureScope } from "./failure-backoff";
 import type { AdmissionModelScope } from "../server/admission-model-scope";
-import { buildGoalEvaluationPrompt, formatGoalEvaluation, parseGoalEvaluation, readGoalTurn } from "./goal-evaluation";
+import { buildGoalEvaluationPrompt, formatGoalEvaluation, hasGoalEvaluationEvidence, parseGoalEvaluation, readGoalTurn } from "./goal-evaluation";
 
 /**
  * Process-local task ledger. Bounded (entries + per-state TTL) in src/advisor/state.ts; one
@@ -456,6 +456,7 @@ export function createAdvisorRuntimePlan(deps: AdvisorRuntimeDeps): AdvisorRunti
     }
     if (current.contextMode === "question-only" || current.policy === "manual" || preflightUsed
       || (current.policy === "goal") !== Boolean(goal)) return false;
+    if (goal && !hasGoalEvaluationEvidence(parsed)) return false;
     const cacheKey = goal ? createHash("sha256").update(JSON.stringify([
       identify(parsed).caller, goal.threadId, goal.objective, deps.workerProviderName, deps.workerModelId,
       advisorModelFor(current), current.effort, current.contextMode, buildGoalEvaluationPrompt(parsed, goal),
