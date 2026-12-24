@@ -45,6 +45,11 @@ describe("an answer", () => {
     });
   });
 
+  test("reads like a terminal: no colours, and the last state of a progress bar", async () => {
+    colab.onExecute = call => colab.result(call, { stdout: "\u001b[32mok\u001b[0m\r\n\r\n", stderr: "start\n 1%\r 50%\r100%\nend\r" });
+    expect(await ocx.job("run")).toMatchObject({ stdout: "ok\n\n", stderr: "start\n100%\nend" });
+  });
+
   test("is shortened, and says so", async () => {
     colab.onExecute = call => colab.result(call, { stdout: `first ${"é".repeat(100_000)} last`, stderr: "e".repeat(1024 * 1024), outputTruncated: true });
     const job = await ocx.job("run");

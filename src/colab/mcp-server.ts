@@ -79,6 +79,8 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
   /** Gives this agent sessions of its own on a runtime that another agent uses too. */
   const client = randomUUID();
   const ownJobs = new Set<string>();
+  /** Where the last code of this agent ran. */
+  let lastRuntime: string | undefined;
   const transfers = new Transfers();
   const closing = new AbortController();
   const pending = new Set<Promise<unknown>>();
@@ -176,10 +178,14 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     async (input, call) => {
       if ((input.code === undefined) === (input.code_file === undefined)) throw new ColabToolError("invalid_arguments", "Give either code or code_file.");
       const code = input.code ?? await readCodeFile(input.code_file!, await allowedFolders(call.signal));
-      return runJob(await openColabProxy(options), "/api/colab/run", {
+      const fields = await runJob(await openColabProxy(options), "/api/colab/run", {
         code, client, runtime: input.runtime, session: input.session, accelerator: input.accelerator, highMemory: input.high_memory,
         idleMinutes: input.idle_minutes, releaseAfter: input.release_after, jobMinutes: input.job_minutes,
       }, call);
+      const used = (fields.runtime as { runtime?: string } | undefined)?.runtime;
+      const moved = used !== undefined && lastRuntime !== undefined && used !== lastRuntime && input.runtime === undefined;
+      lastRuntime = used ?? lastRuntime;
+      return moved ? { ...fields, runtime_changed: "This is another runtime than that of your last run, because that one is gone, busy or different hardware. Its variables, packages and files are not here." } : fields;
     });
 
   tool("colab_job",

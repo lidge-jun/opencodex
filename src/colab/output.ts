@@ -22,6 +22,15 @@ export interface JobOutput {
   shortened?: ShortenedField[];
 }
 
+/** What a terminal would show: no colours, and of a progress bar that overwrites itself only the last state. */
+function asShown(text: string): string {
+  return text.replace(TERMINAL_COLOURS, "").split("\n").map(line => {
+    let end = line.length;
+    while (line[end - 1] === "\r") end -= 1;
+    return line.slice(line.lastIndexOf("\r", end - 1) + 1, end);
+  }).join("\n");
+}
+
 /** Keep the first quarter and the last three quarters: a log explains itself mostly at its end. */
 function shorten(text: string, kept: number): { text: string; omittedBytes: number } {
   const bytes = Buffer.from(text, "utf8");
@@ -37,7 +46,7 @@ export function boundedOutput(execution: ColabExecution): JobOutput {
   const shortened: ShortenedField[] = [];
   const keep = (field: ShortenedField["field"], text: string): string => {
     const cutByGoogle = execution.truncated && Buffer.byteLength(text) >= CUT_BY_GOOGLE_BYTES;
-    const kept = shorten(text, KEPT_BYTES[field]);
+    const kept = shorten(asShown(text), KEPT_BYTES[field]);
     if (cutByGoogle || kept.omittedBytes > 0) shortened.push({ field, omittedBytes: cutByGoogle ? null : kept.omittedBytes });
     return kept.text;
   };
@@ -48,7 +57,7 @@ export function boundedOutput(execution: ColabExecution): JobOutput {
     result: keep("result", execution.result),
   };
   if (error) {
-    const traceback = keep("traceback", error.traceback.replace(TERMINAL_COLOURS, ""));
+    const traceback = keep("traceback", error.traceback);
     output.executionError = { name: error.name, message: shorten(error.message, KEPT_MESSAGE_BYTES).text, ...(traceback ? { traceback } : {}) };
   }
   if (shortened.length > 0) output.shortened = shortened;

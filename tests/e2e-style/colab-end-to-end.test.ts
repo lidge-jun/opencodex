@@ -63,7 +63,9 @@ test("a run starts a runtime, and a second agent uses it without seeing the vari
   const second = await run("print(x)", {}, other);
   expect(second).toMatchObject({ status: "done", code_error: { name: "NameError" } });
   expect(runtimeOf(second)).toBe(runtimeOf(first));
-  expect(await run("print(x)")).toMatchObject({ stdout: "41\n" });
+  const again = await run("print(x)");
+  expect(again).toMatchObject({ stdout: "41\n" });
+  expect(again).not.toHaveProperty("runtime_changed");
   // A named session is shared on purpose.
   expect(await run("y = 7", { session: "shared" })).toMatchObject({ note: expect.stringContaining("printed nothing") });
   expect(await run("print(y)", { session: "shared" }, other)).toMatchObject({ stdout: "7\n" });
@@ -135,7 +137,10 @@ test("an agent stops one runtime, and the user sees and stops the rest", async (
 }, 2 * SPAWN_BUDGET_MS);
 
 test("turned off for agents, nothing starts, and stopping still works", async () => {
-  const runtime = runtimeOf(await run("x = 1"));
+  const fresh = await run("x = 1");
+  // The variables and files of the runtime that was stopped are not on the new one.
+  expect(fresh.runtime_changed).toContain("not here");
+  const runtime = runtimeOf(fresh);
   expect((await world.ocx("colab", "agents", "off")).code).toBe(0);
   expect(await ask("colab_status")).toMatchObject({ available: false, code: "agent_access_off", message: expect.stringContaining("Only the user") });
   expect(await run("print(x)")).toMatchObject({ status: "error", code: "agent_access_off" });
