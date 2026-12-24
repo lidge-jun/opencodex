@@ -16,12 +16,14 @@ import {
   OAuthTokenRefreshStaleError,
 } from "./refresh-flight-errors";
 export { OAuthTokenRefreshStaleError };
+import { GoogleAuthError } from "./google-client";
 import { MuseLoginError, museLoginErrorMessage } from "./meta-muse-errors";
 import { oauthConfig, OAUTH_PROVIDERS, type OAuthProviderDef } from "./provider-table";
 export { OAUTH_PROVIDERS, type OAuthProviderDef };
 import { DEPRECATED_OAUTH_PROVIDER_ALIASES } from "./deprecated-provider-aliases";
 export { DEPRECATED_OAUTH_PROVIDER_ALIASES };
 import type { KiroOAuthMetadata, OAuthController, OAuthCredentials } from "./types";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { mapFill } from "../providers/resolved-model-policy-merge";
 import { initializeProviderModelSelection } from "../providers/initial-model-selection";
 import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
@@ -230,6 +232,14 @@ export function isPublicOAuthProvider(name: string): boolean {
   return name !== "chatgpt" && isOAuthProvider(name);
 }
 
+/**
+ * Whether a login publishes a `config.providers` row. The ChatGPT login belongs to the Codex account
+ * pool and a login-only sign-in serves no models, so neither reads or writes provider config.
+ */
+function oauthLoginWritesProviderRow(name: string): boolean {
+  return name !== "chatgpt" && OAUTH_PROVIDERS[name]?.loginOnly !== true;
+}
+
 /** Providers that can log in from a displayed code, with no inbound port and no browser here. */
 export function supportsCodeLoginMode(name: string): boolean {
   return OAUTH_PROVIDERS[name]?.codeRedirectUri !== undefined;
@@ -288,6 +298,7 @@ export function publicOAuthAuthenticationErrorMessage(error: unknown): string {
   if (error instanceof AntigravityProjectDiscoveryError) return error.publicMessage;
   if (error instanceof M365BrowserUnavailableError) return error.message;
   if (error instanceof MuseLoginError) return museLoginErrorMessage(error.kind, error.status);
+  if (error instanceof GoogleAuthError) return error.publicMessage;
   if (error instanceof DshProfileUnavailableError) return publicDshLoginErrorMessage(error)!;
   if (error instanceof OAuthMutationBusyError) {
     return error.message === "OAuth mutation queue wait timed out"
@@ -378,7 +389,7 @@ export function observeActiveOAuthAccessToken(
   const authStore = normalizeAuthStoreBuffer(authStoreBuffer);
   if (authStore.kind === "absent") return { kind: "missing" };
   if (authStore.kind === "malformed") return { kind: "malformed" };
-  if (!isOAuthProvider(oauthCredentialSlot(provider))) return { kind: "unsupported" };
+  if (!isOAuthProvider(oauthCredentialSlot(provider)) || isLoginOnlyProviderId(provider)) return { kind: "unsupported" };
 
   const accountSet = authStore.store[oauthCredentialSlot(provider)];
   const account = accountSet?.accounts.find(candidate => candidate.id === accountSet.activeAccountId);
@@ -509,10 +520,36 @@ async function resolveAccessSnapshotForAccount(
   return resolveAccessSnapshotForAccount(provider, accountId, rejectedGeneration, requireUsableAccount, oauthProvider, undefined, false);
 }
 
+/**
+ * The general resolvers below feed model requests, discovery and sidecars, whose destination comes
+ * from a config row. A login-only token has exactly one permitted destination, chosen by the feature
+ * that owns it, so only `getLoginOnlyAccessSnapshot` hands it out.
+ */
+function assertServesModels(...providers: (string | undefined)[]): void {
+  for (const provider of providers) {
+    if (provider !== undefined && isLoginOnlyProviderId(provider)) throw new UnsupportedOAuthProviderError(provider);
+  }
+}
+
+/**
+ * Token of a login-only sign-in, for the feature that owns it. An account already known to need a
+ * fresh login is refused. Pass the snapshot an upstream 401 rejected to force one refresh.
+ */
+export async function getLoginOnlyAccessSnapshot(
+  provider: string,
+  rejected?: Pick<OAuthAccessSnapshot, "accountId" | "generation">,
+): Promise<OAuthAccessSnapshot> {
+  if (!isLoginOnlyProviderId(provider)) throw new UnsupportedOAuthProviderError(provider);
+  const accountId = rejected?.accountId ?? getAccountSet(provider)?.activeAccountId;
+  if (accountId === undefined) throw new OAuthLoginRequiredError(provider);
+  return resolveAccessSnapshotForAccount(provider, accountId, rejected?.generation, true);
+}
+
 export async function getValidAccessTokenSnapshot(
   provider: string,
   options: { oauthProvider?: string } = {},
 ): Promise<OAuthAccessSnapshot> {
+  assertServesModels(provider, options.oauthProvider);
   const set = getAccountSet(provider);
   if (!set) throw new OAuthLoginRequiredError(provider);
   return resolveAccessSnapshotForAccount(provider, set.activeAccountId, undefined, false, options.oauthProvider);
@@ -549,6 +586,7 @@ export async function getValidAccessToken(provider: string): Promise<string> {
  * a guardian refresh of a background account never switches the active account.
  */
 export async function getValidAccessTokenForAccount(provider: string, accountId: string): Promise<string> {
+  assertServesModels(provider);
   return (await resolveAccessSnapshotForAccount(provider, accountId)).accessToken;
 }
 
@@ -566,6 +604,7 @@ export async function getValidAccessSnapshotForAccount(
   accountId: string,
   opts: { requireUsableAccount?: boolean; authorityCurrent?: () => boolean } = {},
 ): Promise<OAuthAccessSnapshot> {
+  assertServesModels(provider);
   return resolveAccessSnapshotForAccount(provider, accountId, undefined, opts.requireUsableAccount === true, provider, opts.authorityCurrent);
 }
 
@@ -873,7 +912,7 @@ function projectOAuthProviderReconciliation(config: OcxConfig): OAuthReconcilePr
       // choice to disable discovery, so promote only that shape to the account live catalog.
       prov.liveModels = true;
     }
-    if (def && prov.authMode === "oauth") {
+    if (def?.providerConfig && prov.authMode === "oauth") {
       const preset = def.providerConfig;
       applyOAuthPresetCatalog(prov, preset);
     }
@@ -973,9 +1012,9 @@ const OAUTH_LOGIN_OWNED_PROVIDER_FIELDS = [
 /** Add/refresh only an OAuth provider's login-owned config fields (does not persist). */
 export function upsertOAuthProvider(config: OcxConfig, provider: string, row = provider): void {
   assertAnthropicInstanceLoginConfig(config, provider);
-  if (provider === "chatgpt") return;
+  if (!oauthLoginWritesProviderRow(provider)) return;
   const def = OAUTH_PROVIDERS[provider];
-  if (!def || (row !== provider && !isOAuthCredentialSiblingOf(row, provider))) { if (def) throw new UnsupportedOAuthProviderError(row); return; }
+  if (!def || def.loginOnly || (row !== provider && !isOAuthCredentialSiblingOf(row, provider))) { if (def) throw new UnsupportedOAuthProviderError(row); return; }
   if (provider === GOOGLE_ANTIGRAVITY_PROVIDER) migrateLegacyAntigravityStaticCatalog(config);
   const namespaceCollision = codexAccountNamespaceProviderCollisionError(config.codexAccountNamespaces, row);
   if (namespaceCollision) throw new OAuthProviderNamespaceCollisionError(namespaceCollision);
@@ -1062,7 +1101,8 @@ export async function runLogin(
   const loadLatestConfig = deps.loadConfig ?? loadConfig;
   const saveLatestConfig = deps.saveConfig ?? saveConfig;
   const initialBConfigState = provider === "anthropic2" ? observeInitialConfigState() : undefined;
-  let preflightConfig = provider !== "chatgpt" ? loadLatestConfig() : undefined;
+  const writesProviderRow = oauthLoginWritesProviderRow(provider);
+  let preflightConfig = writesProviderRow ? loadLatestConfig() : undefined;
   if (provider === "anthropic2" && preflightConfig && initialBConfigState === "missing") {
     // Explicit first-login onboarding may create the ordinary defaults, without a B row.
     // The create-only owner never replaces a concurrent file. Reload its winner before login;
@@ -1102,7 +1142,7 @@ export async function runLogin(
     deps.assertCurrentOwner?.();
     // Validate the provider row before credential persistence. A namespace claimed during the
     // credential write is handled again below before the latest row is re-upserted.
-    if (provider !== "chatgpt") {
+    if (writesProviderRow) {
       const preCommitConfig = loadLatestConfig();
       upsertOAuthProvider(preCommitConfig, provider, row);
     }
@@ -1137,7 +1177,7 @@ export async function runLogin(
         if (receipt) deps.onAccountPersisted?.(receipt.accountId);
       }
     }
-    if (provider !== "chatgpt") {
+    if (writesProviderRow) {
       // Re-run against post-credential state so same-provider API-key additions, removals,
       // and active-key switches survive. A late namespace claim wins over provider creation.
       if (provider === "anthropic2") {
@@ -1186,7 +1226,7 @@ export async function runLogin(
     throw error;
   }
   settleKiroTransaction(rawCred, true);
-  if (provider !== "chatgpt") {
+  if (writesProviderRow) {
     try {
       const { clearModelCache } = await import("../codex/model-cache");
       const { clearGatherRoutedModelsInflight } = await import("../codex/catalog/routed-gather");

@@ -41,6 +41,18 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     ],
   },
   {
+    name: "colab",
+    usage: "ocx colab [status|setup] [options]",
+    summary: "Show the Google Colab sign-in, plan and available hardware, and set up a Google client where one is needed.",
+    details: [
+      "status [--json]   Show the Google client in use (imported, built in or none), the signed-in account, the Colab plan and the hardware the account may use.",
+      "setup [--json]    Print the steps that create a Google client, or say that none is needed.",
+      "setup <client-file.json> [--json]   Import your own client, which is then used before a built-in one. Only its ID and secret are kept, in colab.json in the OpenCodex home. Never paste the file into a chat.",
+      "setup --remove [--json]   Forget the imported client. Changing or removing it needs a sign-out first.",
+      "Sign in with: ocx login google-colab. Sign out with: ocx logout google-colab.",
+    ],
+  },
+  {
     name: "chatgpt",
     usage: "ocx chatgpt <launch|restore|status>",
     summary: "Experimental ChatGPT app-server shim (macOS only, default off).",
@@ -285,6 +297,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "Codex/ChatGPT: ocx login codex runs the Codex account-pool login (same flow as ocx account login codex).",
       "That one needs a running proxy; the OAuth and API-key providers log in locally.",
       "'chatgpt' and 'openai' are the same route; an OpenAI platform API key is 'ocx login openai-apikey'.",
+      "google-colab: signs in to Google Colab, not to a model provider. If it asks for a Google client, see: ocx colab setup.",
     ],
   },
   { name: "logout", usage: "ocx logout <provider>", summary: "Remove a stored provider login." },

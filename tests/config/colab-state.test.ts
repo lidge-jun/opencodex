@@ -1,0 +1,116 @@
+/** `colab.json`: which client files are accepted, what is kept, and when a change is refused. */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { withConfigMutationLockSync } from "../../src/config/mutation-lock";
+import {
+  COLAB_CLIENT_FILE_MAX_BYTES, ColabSettingsError, importColabClient, parseColabClientFile, readColabClient, readColabState,
+  removeColabClient, summarizeColabClient,
+} from "../../src/colab/state";
+import { clientFile, ColabFixture, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, MARKER } from "../helpers/google-colab-fixture";
+
+let google: ColabFixture;
+const statePath = () => join(google.home, "colab.json");
+
+function code(run: () => unknown): string {
+  try { run(); } catch (error) {
+    expect(error).toBeInstanceOf(ColabSettingsError);
+    const { message, code: value } = error as ColabSettingsError;
+    expect(message).not.toContain(MARKER);
+    expect(message).not.toContain(google.home);
+    return value;
+  }
+  return "accepted";
+}
+
+beforeEach(() => { google = new ColabFixture(); });
+afterEach(async () => { await google.dispose(); });
+
+describe("Google client file", () => {
+  test("keeps the id and the secret of a Desktop client and nothing else", () => {
+    expect(readColabState()).toEqual({ client: null, agentAccess: true, limits: {} });
+    // Windows editors save JSON with a byte order mark.
+    expect(importColabClient(`\uFEFF${clientFile()}`)).toBe(true);
+    expect(JSON.parse(readFileSync(statePath(), "utf8"))).toEqual({
+      version: 1, client: { client_id: FAKE_CLIENT_ID, client_secret: FAKE_CLIENT_SECRET }, agentAccess: true, limits: {},
+    });
+    expect(readFileSync(statePath(), "utf8")).not.toContain("attacker.invalid");
+    if (process.platform !== "win32") expect(statSync(statePath()).mode & 0o777).toBe(0o600);
+    expect(summarizeColabClient(readColabClient())).toEqual({ source: "imported", projectNumber: "123456789012" });
+    expect(importColabClient(clientFile())).toBe(false);
+  });
+
+  test("names what is wrong with any other file", () => {
+    const cases: [string, string][] = [
+      [`not json ${MARKER}`, "client_file_not_json"],
+      ["[]", "client_file_not_desktop"],
+      [JSON.stringify({ client_secret: MARKER }), "client_file_not_desktop"],
+      [clientFile({}, "web"), "client_file_web"],
+      [JSON.stringify({ type: "service_account", private_key: MARKER }), "client_file_wrong_kind"],
+      [JSON.stringify({ type: "authorized_user", refresh_token: MARKER }), "client_file_wrong_kind"],
+      [clientFile({ client_id: `${MARKER}.example.com` }), "client_id_invalid"],
+      [clientFile({ client_id: undefined }), "client_id_invalid"],
+      [clientFile({ client_secret: undefined }), "client_secret_missing"],
+      [clientFile({ client_secret: `${MARKER}\r\nX-Header: 1` }), "client_secret_missing"],
+      [clientFile({ padding: "x".repeat(COLAB_CLIENT_FILE_MAX_BYTES) }), "client_file_too_large"],
+    ];
+    for (const [text, expected] of cases) expect(code(() => parseColabClientFile(text))).toBe(expected);
+    expect(code(() => importColabClient(clientFile({}, "web")))).toBe("client_file_web");
+    expect(existsSync(statePath())).toBe(false);
+  });
+
+  test("cannot change or disappear while signed in", async () => {
+    importColabClient(clientFile());
+    await google.signIn();
+    const before = readFileSync(statePath(), "utf8");
+    expect(code(() => importColabClient(clientFile({ client_secret: "ANOTHER-FAKE-SECRET-MARKER" })))).toBe("signed_in");
+    expect(code(() => removeColabClient())).toBe("signed_in");
+    // The same client again is not a change.
+    expect(importColabClient(clientFile())).toBe(false);
+    expect(readFileSync(statePath(), "utf8")).toBe(before);
+  });
+});
+
+describe("stored settings", () => {
+  test("a client change keeps a switched-off agent access and the limits", () => {
+    const stored = { version: 1, agentAccess: false, limits: { maxRuntimes: 2 } };
+    writeFileSync(statePath(), JSON.stringify(stored));
+    importColabClient(clientFile());
+    expect(readColabState()).toMatchObject({ agentAccess: false, limits: { maxRuntimes: 2 } });
+    expect(removeColabClient()).toBe(true);
+    expect(JSON.parse(readFileSync(statePath(), "utf8"))).toEqual(stored);
+    expect(removeColabClient()).toBe(false);
+  });
+
+  test("a damaged file is an error and is never replaced by the defaults", () => {
+    for (const text of [
+      `{ "client": "${MARKER}`, "null", JSON.stringify({ version: 2, agentAccess: true }), JSON.stringify({ version: 1 }),
+      JSON.stringify({ version: 1, agentAccess: true, limits: { maxRuntimes: 0 } }),
+      JSON.stringify({ version: 1, agentAccess: true, client: { client_id: FAKE_CLIENT_ID } }),
+    ]) {
+      writeFileSync(statePath(), text);
+      expect(code(readColabState)).toBe("settings_damaged");
+      expect(code(() => importColabClient(clientFile()))).toBe("settings_damaged");
+      expect(readFileSync(statePath(), "utf8")).toBe(text);
+    }
+  });
+
+  test("a write waits for no one: a held settings lock is reported", async () => {
+    // Another process holds the lock, as a second CLI or the proxy would.
+    const ready = join(google.home, "ready");
+    const holder = Bun.spawn([process.execPath, "-e", `
+      const { withConfigMutationLockSync } = await import(${JSON.stringify(join(import.meta.dir, "../../src/config/mutation-lock.ts"))});
+      withConfigMutationLockSync(() => { require("node:fs").writeFileSync(${JSON.stringify(ready)}, ""); Bun.sleepSync(20_000); });
+    `], { env: { ...process.env, OPENCODEX_HOME: google.home }, stdout: "ignore", stderr: "ignore" });
+    try {
+      for (let attempt = 0; attempt < 400 && !existsSync(ready); attempt += 1) await Bun.sleep(25);
+      expect(existsSync(ready)).toBe(true);
+      expect(code(() => importColabClient(clientFile()))).toBe("settings_busy");
+      expect(existsSync(statePath())).toBe(false);
+    } finally {
+      holder.kill();
+      await holder.exited;
+    }
+    expect(withConfigMutationLockSync(() => importColabClient(clientFile()))).toBe(true);
+  });
+});

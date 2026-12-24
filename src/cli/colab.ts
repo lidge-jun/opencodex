@@ -1,0 +1,139 @@
+/** `ocx colab`: one-time client setup and status. Signing in and out are `ocx login` and `ocx logout`. */
+import { readFileSync, statSync } from "node:fs";
+import type { ColabRuntimeSpec } from "../colab/google-api";
+import type { ColabClientSummary } from "../colab/state";
+import type { ColabStatus } from "../colab/status";
+import { CliUsageError, printData, rejectArgs, runCliAction, RuntimeApiError, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
+
+const USAGE = `Usage:
+  ocx colab [status] [--json]
+  ocx colab setup [<client-file.json> | --remove] [--json]`;
+
+/** Needed only while neither an imported nor a built-in Google client exists. */
+const SETUP_STEPS = [
+  "Google Colab needs a Google client. Create it once, with the Google account whose Colab plan you want to use:",
+  "  1. Open Google's Personal mode and create a new project: https://console.cloud.google.com/auth/overview/personal",
+  "  2. Choose the application type \"Desktop app\", accept Google's terms and continue.",
+  "  3. Choose \"Download JSON\" in the last window. Google shows the full secret only there.",
+  "  4. Enable the Colab API in the same project: https://console.cloud.google.com/apis/library/colaboratory.googleapis.com",
+  "  5. Import the file: ocx colab setup <client-file.json>",
+  "  6. Sign in: ocx login google-colab",
+  "The file holds a secret. Never paste it into a chat, not even with an AI assistant: the import needs only its path.",
+];
+
+const PLAN_LABELS: Readonly<Record<NonNullable<ColabStatus["plan"]>, string>> = {
+  free: "Free", pro: "Pro", pro_plus: "Pro+", unknown: "not reported by Google",
+};
+
+function specLabel(spec: ColabRuntimeSpec): string {
+  return `${spec.accelerator ? `${spec.variant} ${spec.accelerator}` : spec.variant}${spec.highMemory ? " (high memory)" : ""}`;
+}
+
+function clientLabel({ source, projectNumber }: ColabClientSummary): string {
+  const label = { imported: "imported", built_in: "built in", none: "none" }[source];
+  return projectNumber ? `${label} (project ${projectNumber})` : label;
+}
+
+function nextStep(status: ColabStatus): string | undefined {
+  if (status.problem) return undefined;
+  if (status.client.source === "none") return "Next: ocx colab setup";
+  return status.signIn.state === "signed_out" ? "Next: ocx login google-colab" : undefined;
+}
+
+function statusLines(status: ColabStatus): string[] {
+  const { signIn, plan, runtimeSpecs, problem } = status;
+  const signedIn = { signed_in: "yes", signed_out: "no", sign_in_again: "expired, sign in again" }[signIn.state];
+  const eligible = runtimeSpecs?.filter(spec => spec.eligible).map(specLabel) ?? [];
+  const next = nextStep(status);
+  return [
+    `Google client: ${clientLabel(status.client)}`,
+    `Signed in:     ${signedIn}${signIn.email ? ` (${signIn.email})` : ""}`,
+    ...(plan ? [`Colab plan:    ${PLAN_LABELS[plan]}`] : []),
+    ...(runtimeSpecs ? [`Hardware:      ${eligible.join(", ") || "none available to this account"}`] : []),
+    ...(problem ? [`Problem:       ${problem.message}`] : []),
+    ...(problem?.enableUrl ? [`               ${problem.enableUrl}`] : []),
+    ...(next ? [next] : []),
+  ];
+}
+
+/**
+ * The running proxy does the work when there is one. This process uses the same files itself when
+ * none runs, or when the running one predates Colab: its 404 is the only one these routes can give.
+ */
+async function viaProxy<T>(deps: RuntimeApiDeps, path: string, init: RequestInit, locally: () => Promise<T>): Promise<T> {
+  try {
+    return await runtimeRequest<T>(path, init, deps);
+  } catch (error) {
+    if (!(error instanceof RuntimeApiError) || (error.code !== "proxy_not_running" && error.status !== 404)) throw error;
+  }
+  return locally();
+}
+
+async function localStatus(): Promise<ColabStatus> {
+  const { collectColabStatus } = await import("../colab/status");
+  const { readConfigDiagnostics } = await import("../config");
+  const { emailMaskingEnabled } = await import("../lib/privacy");
+  return collectColabStatus({ maskEmails: emailMaskingEnabled(readConfigDiagnostics({ passive: true }).config) });
+}
+
+/** A client file is under 1 KB; the import itself has the exact rules. */
+function readClientFile(path: string): string {
+  try {
+    if (statSync(path).size <= 64 * 1024) return readFileSync(path, "utf8");
+  } catch {
+    // The reason is always one of: absent, a folder, or not readable by this user.
+    throw new RuntimeApiError(`Could not read the client file: ${path}`, 404, null);
+  }
+  throw new RuntimeApiError("This file is too large to be a Google client file.", 400, null);
+}
+
+interface ClientChange {
+  ok: true;
+  changed: boolean;
+  client: ColabClientSummary;
+}
+
+/** `text` is a client file to import and null forgets the stored client. Without it nothing changes. */
+async function localClient(text?: string | null): Promise<ClientChange> {
+  const state = await import("../colab/state");
+  try {
+    const changed = text === undefined ? false : text === null ? state.removeColabClient() : state.importColabClient(text);
+    return { ok: true, changed, client: state.summarizeColabClient(state.readColabClient()) };
+  } catch (error) {
+    if (error instanceof state.ColabSettingsError) throw new RuntimeApiError(error.message, error.httpStatus, null);
+    throw error;
+  }
+}
+
+async function setup(args: string[], json: boolean, deps: RuntimeApiDeps): Promise<void> {
+  const remove = takeFlag(args, "--remove");
+  const file = args[0]?.startsWith("-") ? undefined : args.shift();
+  rejectArgs(args, USAGE);
+  if (remove && file) throw new CliUsageError("Give a client file or --remove, not both.", USAGE);
+  if (!remove && !file) {
+    // Read here and not through the proxy, because `ocx login google-colab` runs in this process too.
+    const { client } = await localClient();
+    if (client.source === "none") return printData({ client, steps: SETUP_STEPS }, json, SETUP_STEPS);
+    return printData({ client, steps: [] }, json, [`Google client: ${clientLabel(client)}. There is nothing to set up.`, "Sign in with: ocx login google-colab"]);
+  }
+  if (remove) {
+    const result = await viaProxy(deps, "/api/colab/client", { method: "DELETE" }, () => localClient(null));
+    return printData(result, json, [result.changed ? "Imported Google client removed." : "No Google client was imported."]);
+  }
+  const clientFile = readClientFile(file!);
+  const result = await viaProxy(deps, "/api/colab/client", { method: "PUT", body: JSON.stringify({ clientFile }) }, () => localClient(clientFile));
+  printData(result, json, [`Google client ${result.changed ? "" : "already "}${clientLabel(result.client)}.`, "Next: ocx login google-colab"]);
+}
+
+export async function handleColabCommand(argv: string[], deps: RuntimeApiDeps = {}): Promise<number> {
+  return runCliAction(async () => {
+    const args = [...argv];
+    const json = takeFlag(args, "--json");
+    const sub = args.shift() ?? "status";
+    if (sub === "setup") return setup(args, json, deps);
+    if (sub !== "status") throw new CliUsageError(`Unknown colab command: ${sub}`, USAGE);
+    rejectArgs(args, USAGE);
+    const status = await viaProxy(deps, "/api/colab", {}, localStatus);
+    printData(status, json, statusLines(status));
+  });
+}

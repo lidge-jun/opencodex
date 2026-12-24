@@ -25,6 +25,7 @@ import { hasOwnProvider } from "./config/provider-name";
 import { resolveProviderSelectorName } from "./providers/provider-selector";
 import { anthropicInstanceRowShapeMatches } from "./providers/anthropic-instance-id";
 import { isProviderApiKeyPaused } from "./providers/api-key-pause";
+import { isLoginOnlyProviderId } from "./providers/login-only";
 import { reconcileRouterWarningMemos, routedProviderConfig } from "./providers/routed-config";
 import { assertProviderDestinationAllowed } from "./lib/destination-policy";
 import {
@@ -294,10 +295,12 @@ export { reconcileRouterWarningMemos, routedProviderConfig } from "./providers/r
  * compete would move a bare `claude-*` request onto Pool 2 by insertion order, or make a shared alias
  * ambiguous. Pool 2 is reached only through `anthropic2/<model>`, its provider alias, or an explicit
  * `defaultProvider`. An unmarked custom row named `anthropic2` keeps its ordinary custom meaning.
+ *
+ * A login-only id is reserved for a sign-in, so a hand-written row of that name serves nothing.
  */
 function activeProviderEntries(config: OcxConfig): [string, OcxProviderConfig][] {
   return Object.entries(config.providers)
-    .filter(([name, provider]) => name !== LEGACY_CHATGPT_PROVIDER_ID && provider.disabled !== true
+    .filter(([name, provider]) => name !== LEGACY_CHATGPT_PROVIDER_ID && !isLoginOnlyProviderId(name) && provider.disabled !== true
       && !(name === "anthropic2" && anthropicInstanceRowShapeMatches(name, provider)));
 }
 
@@ -409,6 +412,8 @@ function routeResult(
   if (providerName === "anthropic2" && provider.authMode === "oauth" && !anthropicInstanceRowShapeMatches(providerName, provider)) {
     throw new AnthropicSecondaryInstanceUnavailableError();
   }
+  // Every route ends here, so this also covers combo, policy, alias and redirect targets.
+  if (isLoginOnlyProviderId(providerName)) throw new Error(`No provider configured for model: ${providerName}/${modelId}`);
   const qualified = resolveBlockedModelRedirect(config, `${providerName}/${modelId}`);
   const bare = resolveBlockedModelRedirect(config, modelId);
   const crossTarget = config && (

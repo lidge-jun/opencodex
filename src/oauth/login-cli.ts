@@ -1,6 +1,7 @@
 import * as readline from "node:readline";
 import { modelSelectionGuidance } from "../cli/model-selection-guidance";
 import { initializeProviderModelSelection } from "../providers/initial-model-selection";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { openUrl } from "../lib/open-url";
 import { createBrowserLaunchReport } from "../lib/browser-launch-notice";
 import { isAgyAcpProvider } from "../config/schema/agy-acp-references";
@@ -200,6 +201,18 @@ export function listCodeLoginProviders(): string[] {
   return listOAuthProviders().filter(name => supportsCodeLoginMode(name) || supportsDeviceLoginMode(name));
 }
 
+async function reportOAuthLogin(name: string): Promise<void> {
+  // No provider row and no models: nothing to sync, reload or choose from.
+  if (isLoginOnlyProviderId(name)) {
+    console.log(`\n✅ Logged in to ${name}. Check it with: ocx colab status`);
+    return;
+  }
+  const reload = await notifyRunningProxyAfterOAuthLogin(name);
+  console.log(`\n✅ Logged in to ${name}. Try: ocx sync`);
+  for (const line of modelSelectionGuidance(name)) console.log(line);
+  warnIfLiveReloadSkipped(reload);
+}
+
 /**
  * `--headless`: nothing is launched and nothing listens, because the browser is on another machine.
  * A code-display provider shows the authorization code to paste back here; a provider with only a
@@ -240,10 +253,7 @@ async function handleCodeLogin(name: string, deps: LoginCliDeps): Promise<void> 
     console.error(`\n❌ ${name} login failed (${reason}): ${publicOAuthAuthenticationErrorMessage(error)}`);
     process.exit(1);
   }
-  const reload = await notifyRunningProxyAfterOAuthLogin(name);
-  console.log(`\n✅ Logged in to ${name}. Try: ocx sync`);
-  for (const line of modelSelectionGuidance(name)) console.log(line);
-  warnIfLiveReloadSkipped(reload);
+  await reportOAuthLogin(name);
 }
 
 export async function handleOAuthLogin(name: string, deps: LoginCliDeps = {}, opts: LoginCliOptions = {}): Promise<void> {
@@ -293,10 +303,7 @@ export async function handleOAuthLogin(name: string, deps: LoginCliDeps = {}, op
   // A device or polling provider never prompts, so nothing above waited on the launcher. It is
   // still owed an answer before this claims the login worked.
   await browser.settled();
-  const reload = await notifyRunningProxyAfterOAuthLogin(name);
-  console.log(`\n✅ Logged in to ${name}. Try: ocx sync`);
-  for (const line of modelSelectionGuidance(name)) console.log(line);
-  warnIfLiveReloadSkipped(reload);
+  await reportOAuthLogin(name);
 }
 
 export function providerConfigFromKeyLoginProvider(def: KeyLoginProvider, key: string, baseUrlOverride?: string): OcxProviderConfig {

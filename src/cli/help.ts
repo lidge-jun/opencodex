@@ -107,6 +107,7 @@ Usage:
   ocx telemetry <sub>         Anonymous usage telemetry status, preview, enable, and disable
   ocx lab <sub>               Inspect Lab evidence and control local automation
   ocx agy-task <sub>          Explicit Antigravity task delegation (status|enable|disable|config|run|mcp)
+  ocx colab [status|setup]    Google Colab sign-in status and Google client setup
   ocx codex-provider <sub>    Confirm custom Codex provider routing: status|allow|revoke
   ocx chatgpt <sub>          Experimental app-server shim: launch|restore|status (macOS)
   ocx claude [args...]        Launch Claude Code wired to the proxy (model discovery on)

@@ -26,6 +26,7 @@ import {
   observeAnthropicLoginContinuity,
   observeAnthropicSlotOrganizations,
 } from "./anthropic-login-slot";
+import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { normalizeWorkBuddyMetadata } from "../providers/workbuddy";
 import { normalizeM365WebSession } from "../providers/m365-copilot-discovery";
 import {
@@ -141,7 +142,7 @@ export function resetOAuthReauthReconcileStateForTests(): void {
 }
 
 /** Providers whose account set is pinned to a single slot (see module doc). */
-const SINGLE_SLOT_PROVIDERS = new Set(["chatgpt"]);
+const SINGLE_SLOT_PROVIDERS = new Set(["chatgpt", GOOGLE_COLAB_PROVIDER_ID]);
 
 export function getAuthStorePath(): string {
   return join(getConfigDir(), "auth.json");

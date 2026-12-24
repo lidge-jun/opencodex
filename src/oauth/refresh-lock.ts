@@ -19,6 +19,7 @@ import { mergeAnthropicIdentity, type AnthropicIdentityResolver } from "./anthro
 import { KiroTokenRefreshError } from "./kiro";
 import { NousTokenError, clearNousRefreshIntent, RefreshIntentIOError } from "./nous";
 import { ChatGptTokenRequestError, ChatGptTokenError } from "./chatgpt";
+import { GoogleAuthError } from "./google-client";
 import { XAI_LOCAL_CLI_DETACH_WARNING, XaiTokenRequestError } from "./xai";
 import { detectGrokCliToken, mayAdoptGrokDiskCredential, shouldAdoptGrokGeneration } from "./local-token-detect";
 import { observeOAuthRefresh } from "./refresh-outcomes";
@@ -84,6 +85,7 @@ function terminal(error:unknown):boolean{
   // ChatGPT carries the pool classifier's verdict on the error itself: revoked and
   // expired grants are terminal; unknown/transient failures stay retryable.
   if(error instanceof ChatGptTokenError)return error.terminal;
+  if(error instanceof GoogleAuthError)return error.oauthError==="invalid_grant";
   // Local durable-write/read/cleanup failures are operational, not credential
   // death: the provider credential was never rejected or consumed. Never mark
   // the account needsReauth for broken local persistence infrastructure.

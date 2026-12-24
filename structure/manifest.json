@@ -1104,7 +1104,14 @@
       "scope": "Anonymous daily usage telemetry contract, consent state, install identity, ledger aggregation, scheduler, management API, CLI, and Cloudflare Worker collector.",
       "documents": ["src/telemetry/", "src/types/telemetry.ts", "src/server/management/telemetry-routes.ts", "src/cli/telemetry.ts", "src/config/telemetry-carry.ts", "src/server/management/consent-session.ts", "src/server/background-lifecycle.ts", "services/telemetry-collector/"]
     },
-    {"path":"agy-delegation.md","tier":4,"title":"Explicit Antigravity Task Delegation","scope":"Opt-in local task delegation over stdio MCP and ocx agy-task to agy acp --sandbox, separate from model routing.","documents":["src/agy-delegation/","src/cli/agy-task-command.ts"]}
+    {"path":"agy-delegation.md","tier":4,"title":"Explicit Antigravity Task Delegation","scope":"Opt-in local task delegation over stdio MCP and ocx agy-task to agy acp --sandbox, separate from model routing.","documents":["src/agy-delegation/","src/cli/agy-task-command.ts"]},
+    {
+      "path": "colab.md",
+      "tier": 4,
+      "title": "Google Colab",
+      "scope": "Optional Google Colab sign-in: login-only provider rules, the shared Google sign-in and its client choice, colab.json, status, management routes and CLI.",
+      "documents": ["src/colab/", "src/oauth/google-client.ts", "src/oauth/opencodex-google-client.ts", "src/oauth/google-colab.ts", "src/oauth/provider-table.ts", "src/providers/login-only.ts", "src/server/management/colab-routes.ts", "src/cli/colab.ts"]
+    }
   ],
   "contracts": {
     "version": 1,

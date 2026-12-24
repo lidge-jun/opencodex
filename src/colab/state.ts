@@ -1,0 +1,206 @@
+/**
+ * Private settings of the optional Google Colab feature: `colab.json` in the OpenCodex home.
+ *
+ * It holds the user's own Google Desktop client if one was imported, whether agents may use Colab,
+ * and optional limits. It is a file of its own because `config.json` is shown, exported and edited
+ * by many surfaces and this one can hold a client secret. Only the Google sign-in described in
+ * `src/oauth/google-colab.ts` uses that secret; everything shown goes through `summarizeColabClient`.
+ */
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { atomicWriteFile, isMissingPathError } from "../config/atomic-write";
+import { ConfigMutationLockError, withConfigMutationLockSync } from "../config/mutation-lock";
+import { getConfigDir } from "../config/paths";
+import {
+  googleProjectNumber, isGoogleClientId, isGoogleClientSecret, resolveGoogleClient, sameGoogleClient,
+  type GoogleOAuthClient, type ResolvedGoogleClient,
+} from "../oauth/google-client";
+import { getCredential } from "../oauth/store";
+import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
+
+/** A client file from Google is under 1 KB. */
+export const COLAB_CLIENT_FILE_MAX_BYTES = 64 * 1024;
+
+const STATE_VERSION = 1;
+
+const messages = {
+  settings_damaged: "colab.json in the OpenCodex home could not be read. Move it away, then see the next step with: ocx colab status",
+  settings_busy: "Another OpenCodex process is saving settings right now. Try again.",
+  signed_in: "The Google client cannot change while you are signed in to Google Colab. Sign out first with: ocx logout google-colab",
+  client_file_too_large: "This file is too large to be a Google client file.",
+  client_file_not_json: "This file is not valid JSON. Use the client file downloaded from Google Cloud.",
+  client_file_web: "This is a Google client of type \"Web application\". Create one of type \"Desktop app\" and import its file.",
+  client_file_wrong_kind: "This is a Google credential file, but not an OAuth client. Create an OAuth client of type \"Desktop app\" and import its file.",
+  client_file_not_desktop: "This is not a Google OAuth client file of type \"Desktop app\": it has no \"installed\" section.",
+  client_id_invalid: "The client file has no valid client_id. Download it again from Google Cloud.",
+  client_secret_missing: "The client file has no valid client_secret. Google shows the secret only when it is created: add a new secret to the client, then download the file again.",
+} as const;
+
+export type ColabSettingsErrorCode = keyof typeof messages;
+
+/** Fixed text per code. Neither a path nor file content is ever part of it. */
+export class ColabSettingsError extends Error {
+  /** 409 when the stored state stands in the way, 400 when the offered file does. */
+  readonly httpStatus: 400 | 409;
+
+  constructor(readonly code: ColabSettingsErrorCode) {
+    super(messages[code]);
+    this.name = "ColabSettingsError";
+    this.httpStatus = code.startsWith("client_") ? 400 : 409;
+  }
+}
+
+/** Optional caps the user may set. An absent field means no limit, which is the default for all. */
+export interface ColabLimits {
+  maxRuntimes?: number;
+  maxRuntimeMinutes?: number;
+}
+
+export interface ColabState {
+  /** The user's own Google client. It wins over one that OpenCodex owns. */
+  client: GoogleOAuthClient | null;
+  /** Signing in is the consent, so agents may use Colab until the user turns this off. */
+  agentAccess: boolean;
+  limits: ColabLimits;
+}
+
+export function getColabStatePath(): string {
+  return join(getConfigDir(), "colab.json");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validClient(value: Record<string, unknown>): GoogleOAuthClient | ColabSettingsErrorCode {
+  const { client_id: clientId, client_secret: clientSecret } = value;
+  if (!isGoogleClientId(clientId)) return "client_id_invalid";
+  if (!isGoogleClientSecret(clientSecret)) return "client_secret_missing";
+  return { clientId, clientSecret };
+}
+
+function validLimits(value: unknown): ColabLimits | null {
+  if (value === undefined) return {};
+  if (!isRecord(value)) return null;
+  const limits: ColabLimits = {};
+  for (const key of ["maxRuntimes", "maxRuntimeMinutes"] as const) {
+    const limit = value[key];
+    if (limit === undefined) continue;
+    if (!Number.isSafeInteger(limit) || (limit as number) < 1) return null;
+    limits[key] = limit as number;
+  }
+  return limits;
+}
+
+/**
+ * A damaged file is an error, never the defaults: the default turns agent access on, which would
+ * silently undo a user who had turned it off.
+ */
+export function readColabState(): ColabState {
+  let text: string;
+  try {
+    text = readFileSync(getColabStatePath(), "utf8");
+  } catch (error) {
+    if (isMissingPathError(error)) return { client: null, agentAccess: true, limits: {} };
+    throw new ColabSettingsError("settings_damaged");
+  }
+  const stored = parseJson(text, "settings_damaged");
+  if (!isRecord(stored) || stored.version !== STATE_VERSION || typeof stored.agentAccess !== "boolean") {
+    throw new ColabSettingsError("settings_damaged");
+  }
+  const limits = validLimits(stored.limits);
+  const client = stored.client === undefined ? null : isRecord(stored.client) ? validClient(stored.client) : "client_id_invalid";
+  if (limits === null || typeof client === "string") throw new ColabSettingsError("settings_damaged");
+  return { client, agentAccess: stored.agentAccess, limits };
+}
+
+function parseJson(text: string, failure: ColabSettingsErrorCode): unknown {
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, ""));
+  } catch {
+    // The parser's own message quotes the text around the fault, which can be the secret.
+    throw new ColabSettingsError(failure);
+  }
+}
+
+function writeColabState(state: ColabState): void {
+  const dir = getConfigDir();
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  atomicWriteFile(getColabStatePath(), `${JSON.stringify({
+    version: STATE_VERSION,
+    ...(state.client ? { client: { client_id: state.client.clientId, client_secret: state.client.clientSecret } } : {}),
+    agentAccess: state.agentAccess,
+    limits: state.limits,
+  }, null, 2)}\n`);
+}
+
+/** Read, change and write under the cross-process lock, so the CLI and a running proxy do not race. */
+function mutateColabState(change: (state: ColabState) => ColabState | null): boolean {
+  try {
+    return withConfigMutationLockSync(() => {
+      const next = change(readColabState());
+      if (next) writeColabState(next);
+      return next !== null;
+    });
+  } catch (error) {
+    if (error instanceof ConfigMutationLockError) throw new ColabSettingsError("settings_busy");
+    throw error;
+  }
+}
+
+/** What may be shown about the Google client that a sign-in uses. */
+export interface ColabClientSummary {
+  /** The user's own client, the one OpenCodex owns, or none: only then is setup needed. */
+  source: ResolvedGoogleClient["source"];
+  projectNumber: string | null;
+}
+
+export function summarizeColabClient(imported: GoogleOAuthClient | null): ColabClientSummary {
+  const { source, client } = resolveGoogleClient(GOOGLE_COLAB_PROVIDER_ID, imported);
+  return { source, projectNumber: client ? googleProjectNumber(client) : null };
+}
+
+export function readColabClient(): GoogleOAuthClient | null {
+  return readColabState().client;
+}
+
+/**
+ * Read a client file downloaded from Google Cloud. Only the id and the secret are kept: the
+ * addresses such a file carries are ignored, because OpenCodex uses Google's fixed ones.
+ */
+export function parseColabClientFile(text: string): GoogleOAuthClient {
+  if (Buffer.byteLength(text, "utf8") > COLAB_CLIENT_FILE_MAX_BYTES) throw new ColabSettingsError("client_file_too_large");
+  const file = parseJson(text, "client_file_not_json");
+  if (!isRecord(file)) throw new ColabSettingsError("client_file_not_desktop");
+  if (!isRecord(file.installed)) {
+    if (isRecord(file.web)) throw new ColabSettingsError("client_file_web");
+    throw new ColabSettingsError(typeof file.type === "string" ? "client_file_wrong_kind" : "client_file_not_desktop");
+  }
+  const client = validClient(file.installed);
+  if (typeof client === "string") throw new ColabSettingsError(client);
+  return client;
+}
+
+/** The client in use issued the current tokens, so none is added or removed until the user signs out. */
+function assertSignedOut(): void {
+  if (getCredential(GOOGLE_COLAB_PROVIDER_ID)) throw new ColabSettingsError("signed_in");
+}
+
+/** Store the client from `text`. Returns false when that exact client is already stored. */
+export function importColabClient(text: string): boolean {
+  const client = parseColabClientFile(text);
+  return mutateColabState(state => {
+    if (sameGoogleClient(state.client, client)) return null;
+    assertSignedOut();
+    return { ...state, client };
+  });
+}
+
+/** Forget the stored client. Returns false when none was stored. */
+export function removeColabClient(): boolean {
+  return mutateColabState(state => {
+    if (!state.client) return null;
+    assertSignedOut();
+    return { ...state, client: null };
+  });
+}

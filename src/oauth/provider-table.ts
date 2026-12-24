@@ -27,8 +27,9 @@ import { loginWorkBuddy, refreshWorkBuddyToken } from "./workbuddy";
 import { DSH_ACCOUNT_AUTH } from "./dsh";
 import { loginOrcaRouter, orcaRouterInferenceBaseUrl, refreshOrcaRouterKey } from "./orcarouter";
 import { deriveOAuthDefaultModel, deriveOAuthProviderConfig } from "../providers/derive";
+import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 
-export interface OAuthProviderDef {
+interface OAuthLoginDef {
   login(ctrl: OAuthController, opts?: LoginOpts, providerConfig?: OcxProviderConfig): Promise<OAuthCredentials>;
   refresh(
     refreshToken: string,
@@ -37,11 +38,6 @@ export interface OAuthProviderDef {
     /** Store row being refreshed; passed by the generic lock only. */
     accountId?: string,
   ): Promise<OAuthCredentials>;
-  /** provider entry written into config.json on first login. */
-  providerConfig: OcxProviderConfig;
-  /** Resolve login-owned config from the latest disk state (for configurable OAuth origins). */
-  resolveProviderConfig?: (config: OcxConfig) => OcxProviderConfig;
-  defaultModel: string;
   /**
    * Built-in proactive-refresh policy, risk-tiered by the provider's ToS exposure (devlog
    * 260703_oauth-multi-account-refresh-and-tos). A user's per-provider `config.providers[x].refreshPolicy`
@@ -53,6 +49,26 @@ export interface OAuthProviderDef {
   /** Has an RFC 8628 device grant besides its browser login; `flow: "device"` selects it. */
   deviceLogin?: true;
 }
+
+/** A sign-in that serves models: its first login writes a `config.providers` row. */
+export interface OAuthModelProviderDef extends OAuthLoginDef {
+  loginOnly?: undefined;
+  /** provider entry written into config.json on first login. */
+  providerConfig: OcxProviderConfig;
+  /** Resolve login-owned config from the latest disk state (for configurable OAuth origins). */
+  resolveProviderConfig?: (config: OcxConfig) => OcxProviderConfig;
+  defaultModel: string;
+}
+
+/** A sign-in that serves no models. It owns no row, preset or default model. */
+export interface OAuthLoginOnlyProviderDef extends OAuthLoginDef {
+  loginOnly: true;
+  providerConfig?: undefined;
+  resolveProviderConfig?: undefined;
+  defaultModel?: undefined;
+}
+
+export type OAuthProviderDef = OAuthModelProviderDef | OAuthLoginOnlyProviderDef;
 
 export function oauthConfig(id: string): OcxProviderConfig {
   const config = deriveOAuthProviderConfig(id);
@@ -203,5 +219,12 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = {
     refresh: (rt, signal) => refreshChatGPTToken(rt, { signal }),
     providerConfig: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" as const },
     defaultModel: "gpt-5.6-luna",
+  },
+  [GOOGLE_COLAB_PROVIDER_ID]: {
+    loginOnly: true,
+    // Loaded on use: the login asks the optional Colab state for an imported Google client.
+    login: async ctrl => (await import("./google-colab")).loginGoogleColab(ctrl),
+    refresh: async (rt, signal) => (await import("./google-colab")).refreshGoogleColabToken(rt, signal),
+    defaultRefreshPolicy: "lazy-only",
   },
 };

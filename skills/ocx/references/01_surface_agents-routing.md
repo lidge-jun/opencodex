@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 79.
+Declared capabilities: 81.
 
 ### `ocx agent subagents force`
 
@@ -221,6 +221,46 @@ Drives no management route.
 | `--json` | boolean | Emit a versioned Claude Code session directory. |
 
 - macOS/Linux only. Invokes the selected local CLI once. Returns only UUID, interactive/background kind and busy/waiting/idle status. Does not test reachability or send a message.
+
+### `ocx colab status`
+
+Usage: `ocx colab status [--json]`
+
+Show the Google Colab sign-in, the Google client in use, the plan and the hardware the signed-in account may use.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/colab` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the status as JSON. |
+
+- Asks the running proxy and reads the same files locally when none runs. Asks Google only while signed in.
+- Never prints a token or the client secret. The account email follows privacy.maskEmails.
+
+### `ocx colab setup`
+
+Usage: `ocx colab setup [<client-file.json> | --remove] [--json]`
+
+Import or forget your own Google client for the Google Colab sign-in.
+
+State-changing: yes. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| PUT | `/api/colab/client` |
+| DELETE | `/api/colab/client` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--remove` | boolean | Forget the imported client. |
+| `--json` | boolean | Emit the client in use (imported, built_in or none) with its project number, and the steps or whether anything changed. |
+
+- Without a file it prints the steps that create a client, or says that an imported or built-in one makes them unnecessary.
+- Uses the running proxy and writes colab.json in the OpenCodex home itself when none runs. Refused while signed in: run ocx logout google-colab first.
 
 ### `ocx agy-task status`
 

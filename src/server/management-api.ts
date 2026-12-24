@@ -257,6 +257,13 @@ async function handleTelemetryRoutesOnDemand(ctx: ManagementContext): Promise<Re
   return handleTelemetryRoutes(ctx);
 }
 
+/** Lazy: Google Colab is optional, so a user without it never runs `src/colab/`. */
+async function handleColabRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/colab")) return null;
+  const { handleColabRoutes } = await import("./management/colab-routes");
+  return handleColabRoutes(ctx);
+}
+
 /** Lazy: Antigravity CLI named-account listing, selection, login launch and removal. */
 async function handleAgyAccountRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/antigravity-acp/accounts", false)) return null;
@@ -449,6 +456,7 @@ export async function handleManagementAPI(
     ??     (await handleSystemRoutes(ctx))
     ??     (await handleLabRoutesOnDemand(ctx))
       ?? (await handleTelemetryRoutesOnDemand(ctx))
+      ?? (await handleColabRoutesOnDemand(ctx))
       ?? (await handleUsageTimelineRoutes(ctx))
       ?? (await handleCompanionRoutes(ctx))
       ?? (await handleSidebarRoutes(ctx));

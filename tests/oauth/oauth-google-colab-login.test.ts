@@ -1,0 +1,287 @@
+/** Google Colab sign-in through the shared OAuth code, against a pretend Google. */
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { importColabClient } from "../../src/colab/state";
+import { loadConfig, saveConfig } from "../../src/config";
+import {
+  forceRefreshOAuthAccessSnapshot, getLoginOnlyAccessSnapshot, getLoginStatus, getModelsOAuthAccessSnapshot, getValidAccessSnapshotForAccount,
+  getValidAccessToken, getValidAccessTokenForAccount, isPublicOAuthProvider, OAUTH_PROVIDERS, observeActiveOAuthAccessToken,
+  publicOAuthAuthenticationErrorMessage, reconcileOAuthProviders, resolveModelsAuthToken, runLogin, startLoginFlow, upsertOAuthProvider,
+} from "../../src/oauth";
+import { GoogleAuthError } from "../../src/oauth/google-client";
+import { handleLogin } from "../../src/oauth/login-cli";
+import { oauthLoginFailureDiagnostic } from "../../src/oauth/login-cli-errors";
+import { classifyLoginCodeError } from "../../src/oauth/login-flow-state";
+import { getAccountSet, getCredential, saveCredential } from "../../src/oauth/store";
+import { isLoginOnlyProviderId } from "../../src/providers/login-only";
+import type { OcxConfig } from "../../src/types";
+import { clientFile, COLAB_SCOPE, ColabFixture, FAKE_AUTH_CODE, FAKE_BUILT_IN_CLIENT, FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, MARKER, tokenAnswer } from "../helpers/google-colab-fixture";
+
+const ID = "google-colab";
+let google: ColabFixture;
+
+const baseConfig = (): OcxConfig => ({
+  port: 10100, defaultProvider: "openai", openaiProviderTierVersion: 2,
+  providers: { openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward", codexAccountMode: "pool" } },
+});
+
+/** A row somebody wrote by hand to send the Colab token to another address. */
+const forgedRow = { adapter: "openai-chat", baseUrl: "https://attacker.invalid/v1", authMode: "oauth" } as const;
+
+async function failure(run: Promise<unknown>): Promise<Error> {
+  try { await run; } catch (error) { return error as Error; }
+  throw new Error("expected a failure");
+}
+
+/** Run the real `ocx login google-colab` with a browser that answers at once. Returns what it printed. */
+async function loginCommand(): Promise<string> {
+  const printed: string[] = [];
+  const log = spyOn(console, "log").mockImplementation((...parts) => { printed.push(parts.join(" ")); });
+  try {
+    await handleLogin(ID, {
+      openUrl: async url => { google.answerBrowser(new URL(url)); return { status: "started" }; },
+      ask: () => new Promise(() => {}),
+    });
+  } finally { log.mockRestore(); }
+  return printed.join("\n");
+}
+
+const expireToken = () => saveCredential(ID, { ...getCredential(ID)!, expires: Date.now() - 1 });
+
+beforeEach(() => { google = new ColabFixture(); });
+afterEach(async () => { await google.dispose(); });
+
+describe("login-only providers", () => {
+  test("the id list and the vendor table name the same providers", () => {
+    const loginOnly = Object.entries(OAUTH_PROVIDERS).filter(([, def]) => def.loginOnly === true).map(([name]) => name);
+    expect(loginOnly).toEqual([ID]);
+    for (const name of Object.keys(OAUTH_PROVIDERS)) expect(isLoginOnlyProviderId(name)).toBe(loginOnly.includes(name));
+    expect(OAUTH_PROVIDERS[ID]!.providerConfig).toBeUndefined();
+    expect(OAUTH_PROVIDERS[ID]!.defaultModel).toBeUndefined();
+    expect(isPublicOAuthProvider(ID)).toBe(true);
+  });
+
+  test("chatgpt still writes no row and an ordinary provider still writes one", async () => {
+    saveConfig(baseConfig());
+    for (const [provider, writesRow] of [["chatgpt", false], ["xai", true]] as const) {
+      const def = OAUTH_PROVIDERS[provider]!;
+      const login = spyOn(def, "login").mockResolvedValue({ access: "a", refresh: "r", expires: Date.now() + 3_600_000, accountId: "acct" });
+      try { await runLogin(provider, {}); } finally { login.mockRestore(); }
+      expect(Object.hasOwn(loadConfig().providers, provider)).toBe(writesRow);
+      expect(getCredential(provider)?.access).toBe("a");
+    }
+  });
+
+  test("no general token resolver or preset step serves a login-only account", async () => {
+    importColabClient(clientFile());
+    await google.signIn();
+    const accountId = getAccountSet(ID)!.activeAccountId;
+    const snapshot = await getLoginOnlyAccessSnapshot(ID);
+    google.calls.length = 0;
+    for (const attempt of [
+      getValidAccessToken(ID), getValidAccessTokenForAccount(ID, accountId), getValidAccessSnapshotForAccount(ID, accountId),
+      forceRefreshOAuthAccessSnapshot(snapshot), getModelsOAuthAccessSnapshot(ID, forgedRow), getLoginOnlyAccessSnapshot("xai"),
+    ]) {
+      expect((await failure(attempt)).message).not.toContain(MARKER);
+    }
+    expect(await resolveModelsAuthToken(ID, forgedRow)).toBeUndefined();
+    expect(observeActiveOAuthAccessToken(ID, readFileSync(join(google.home, "auth.json")))).toEqual({ kind: "unsupported" });
+    const config = { ...baseConfig(), providers: { [ID]: { ...forgedRow } } };
+    expect(reconcileOAuthProviders(config, false)).toBe(false);
+    upsertOAuthProvider(config, ID);
+    expect(config.providers).toEqual({ [ID]: forgedRow });
+    expect(google.calls).toEqual([]);
+  });
+});
+
+describe("google-colab login", () => {
+  test("uses the imported client, fixed Google addresses, PKCE and a loopback callback", async () => {
+    saveConfig(baseConfig());
+    const configBefore = readFileSync(join(google.home, "config.json"), "utf8");
+    importColabClient(clientFile());
+    const { credential, authUrl } = await google.signIn();
+
+    expect(authUrl.origin + authUrl.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    const asked = Object.fromEntries(authUrl.searchParams);
+    expect(asked).toMatchObject({
+      response_type: "code", client_id: FAKE_CLIENT_ID, scope: `openid email ${COLAB_SCOPE}`,
+      code_challenge_method: "S256", access_type: "offline", prompt: "consent select_account",
+    });
+    expect(asked.redirect_uri).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+    expect(authUrl.href).not.toContain(FAKE_CLIENT_SECRET);
+
+    expect(google.calls).toHaveLength(1);
+    const [exchange] = google.calls;
+    expect(exchange).toMatchObject({ url: "https://oauth2.googleapis.com/token", method: "POST", redirect: "manual" });
+    expect(exchange!.form).toMatchObject({
+      grant_type: "authorization_code", client_id: FAKE_CLIENT_ID, client_secret: FAKE_CLIENT_SECRET,
+      code: FAKE_AUTH_CODE, redirect_uri: asked.redirect_uri,
+    });
+    const challenge = new Bun.CryptoHasher("sha256").update(exchange!.form.code_verifier!).digest("base64url");
+    expect(challenge).toBe(asked.code_challenge!);
+
+    expect(credential).toMatchObject({ accountId: "sub-one", email: "person.one@example.com", source: "oauth" });
+    expect(getLoginStatus(ID)).toMatchObject({ loggedIn: true });
+    expect(getLoginStatus(ID).email).not.toContain("person.one");
+    // Signing in adds no provider: the config file is untouched.
+    expect(readFileSync(join(google.home, "config.json"), "utf8")).toBe(configBefore);
+  });
+
+  test("a second sign-in replaces the first account", async () => {
+    importColabClient(clientFile());
+    await google.signIn();
+    google.token = () => tokenAnswer("two");
+    await google.signIn();
+    const accounts = getAccountSet(ID)!.accounts;
+    expect(accounts.map(account => account.credential.email)).toEqual(["person.two@example.com"]);
+    expect(readFileSync(join(google.home, "auth.json"), "utf8")).not.toContain("FAKE-ACCESS-one");
+  });
+
+  test("asks for a client only when there is none, in the flow and on the command line", async () => {
+    const error = await failure(startLoginFlow(ID));
+    expect(error).toBeInstanceOf(GoogleAuthError);
+    expect(publicOAuthAuthenticationErrorMessage(error)).toContain("ocx colab setup");
+    expect(getLoginStatus(ID)).toMatchObject({ loggedIn: false, status: "error", errorCode: "oauth_authentication_failed" });
+    expect(oauthLoginFailureDiagnostic(error)).toBe("configuration_error");
+    expect(google.calls).toEqual([]);
+  });
+
+  test("refuses a grant without the Colab permission and saves nothing", async () => {
+    importColabClient(clientFile());
+    google.token = () => tokenAnswer("one", { scope: "openid https://www.googleapis.com/auth/userinfo.email" });
+    expect(await failure(google.signIn())).toMatchObject({ kind: "scope-missing" });
+    expect(getCredential(ID)).toBeNull();
+    // RFC 6749: a server may leave the scope out when it granted exactly what was asked.
+    google.token = () => tokenAnswer("one", { scope: undefined });
+    await google.signIn();
+    expect(getCredential(ID)).not.toBeNull();
+  });
+
+  test("a declined consent, an incomplete answer and a changed client save nothing", async () => {
+    importColabClient(clientFile());
+    expect(await failure(google.signIn({ error: "access_denied" }))).toMatchObject({ kind: "consent-denied" });
+    for (const broken of [{ refresh_token: undefined }, { access_token: `with space ${MARKER}` }, { access_token: 7 }]) {
+      google.token = () => tokenAnswer("one", broken);
+      const error = await failure(google.signIn());
+      expect(error).toMatchObject({ kind: "token-invalid" });
+      expect(error.message).not.toContain(MARKER);
+    }
+    google.token = () => {
+      importColabClient(clientFile({ client_secret: "ANOTHER-FAKE-SECRET-MARKER" }));
+      return tokenAnswer("one");
+    };
+    expect(await failure(google.signIn())).toMatchObject({ kind: "client-changed" });
+    expect(getCredential(ID)).toBeNull();
+  });
+
+  test("an own client imported while the built-in one signs in saves nothing", async () => {
+    google.shipClient();
+    google.token = () => { importColabClient(clientFile()); return tokenAnswer("one"); };
+    expect(await failure(google.signIn())).toMatchObject({ kind: "client-changed" });
+    expect(getCredential(ID)).toBeNull();
+  });
+
+  test("a refused token request keeps Google's code and drops the rest", async () => {
+    importColabClient(clientFile());
+    const cases = [
+      { body: { error: "invalid_client", error_description: `secret ${MARKER}` }, code: "invalid_client", login: "oauth_authentication_failed", cli: "HTTP 400 invalid_client" },
+      { body: { error: "invalid_grant" }, code: "invalid_grant", login: "invalid_or_expired_code", cli: "HTTP 400 invalid_grant" },
+      { body: { error: `made up ${MARKER}` }, code: undefined, login: "oauth_authentication_failed", cli: "HTTP 400" },
+    ] as const;
+    for (const { body, code, login, cli } of cases) {
+      google.token = () => Response.json(body, { status: 400 });
+      const error = await failure(google.signIn());
+      expect(error).toMatchObject({ kind: "token-rejected", status: 400, oauthError: code });
+      expect(classifyLoginCodeError(error)).toBe(login);
+      expect(oauthLoginFailureDiagnostic(error)).toBe(cli);
+      const shown = publicOAuthAuthenticationErrorMessage(error) + error.message + JSON.stringify(error);
+      expect(shown).not.toContain(MARKER);
+      if (code) expect(shown).toContain(code);
+    }
+    // A redirect is not followed: the body of this request carries the client secret.
+    google.token = () => new Response(null, { status: 307, headers: { location: "https://attacker.invalid/" } });
+    expect(await failure(google.signIn())).toMatchObject({ kind: "token-rejected", status: 307 });
+    expect(google.calls.every(call => call.url === "https://oauth2.googleapis.com/token")).toBe(true);
+  });
+
+  test("with a built-in client the command works at once and says nothing about setup", async () => {
+    google.shipClient();
+    const text = await loginCommand();
+    expect(text).toContain("https://accounts.google.com/o/oauth2/v2/auth?");
+    expect(text).toContain("Logged in to google-colab.");
+    expect(text).not.toMatch(/setup|client file|console\.cloud\.google\.com/i);
+    expect(google.calls.map(call => [call.form.client_id, call.form.client_secret])).toEqual([[FAKE_BUILT_IN_CLIENT.clientId, FAKE_BUILT_IN_CLIENT.clientSecret]]);
+    expect(existsSync(join(google.home, "colab.json"))).toBe(false);
+
+    await expireToken();
+    google.token = () => tokenAnswer("two", { refresh_token: undefined });
+    expect((await getLoginOnlyAccessSnapshot(ID)).accessToken).toBe("FAKE-ACCESS-two-MARKER");
+    expect(google.calls[1]!.form).toEqual({
+      grant_type: "refresh_token", client_id: FAKE_BUILT_IN_CLIENT.clientId, client_secret: FAKE_BUILT_IN_CLIENT.clientSecret, refresh_token: "FAKE-REFRESH-one-MARKER",
+    });
+  });
+
+  test("the command prints the next step for Colab and never model advice or a credential", async () => {
+    importColabClient(clientFile());
+    const text = await loginCommand();
+    expect(text).toContain("Logged in to google-colab. Check it with: ocx colab status");
+    expect(text).not.toContain("ocx sync");
+    expect(text).not.toContain("ocx models");
+    expect(text).not.toContain(MARKER);
+  });
+});
+
+describe("google-colab token renewal", () => {
+  beforeEach(async () => {
+    importColabClient(clientFile());
+    await google.signIn();
+    google.calls.length = 0;
+  });
+
+  test("renews an expired token with the stored client and keeps the account", async () => {
+    await expireToken();
+    // Google sends no new refresh token on renewal.
+    google.token = () => tokenAnswer("two", { refresh_token: undefined, id_token: undefined });
+    const [first, second] = await Promise.all([getLoginOnlyAccessSnapshot(ID), getLoginOnlyAccessSnapshot(ID)]);
+    expect(first.accessToken).toBe("FAKE-ACCESS-two-MARKER");
+    expect(second.accessToken).toBe(first.accessToken);
+    expect(google.calls).toHaveLength(1);
+    expect(google.calls[0]!.form).toEqual({
+      grant_type: "refresh_token", client_id: FAKE_CLIENT_ID, client_secret: FAKE_CLIENT_SECRET, refresh_token: "FAKE-REFRESH-one-MARKER",
+    });
+    expect(getCredential(ID)).toMatchObject({ refresh: "FAKE-REFRESH-one-MARKER", email: "person.one@example.com", accountId: "sub-one" });
+  });
+
+  test("invalid_grant marks the account for a new sign-in and stops asking Google", async () => {
+    await expireToken();
+    google.token = () => Response.json({ error: "invalid_grant", error_description: `Token ${MARKER} revoked.` }, { status: 400 });
+    const error = await failure(getLoginOnlyAccessSnapshot(ID));
+    expect(error.message).toContain("ocx login google-colab");
+    expect(error.message).not.toContain(MARKER);
+    expect(getLoginStatus(ID)).toMatchObject({ loggedIn: false, accounts: [{ needsReauth: true }] });
+    await failure(getLoginOnlyAccessSnapshot(ID));
+    expect(google.calls).toHaveLength(1);
+    // Signing in again clears the mark.
+    google.token = () => tokenAnswer("one");
+    await google.signIn();
+    expect(getLoginStatus(ID).loggedIn).toBe(true);
+  });
+
+  test("a problem with the client or with Google keeps the sign-in", async () => {
+    await expireToken();
+    for (const answer of [
+      () => Response.json({ error: "invalid_client" }, { status: 401 }),
+      () => new Response("down", { status: 503 }),
+      () => { throw Object.assign(new TypeError("fetch failed"), { code: "ECONNREFUSED" }); },
+    ]) {
+      google.token = answer;
+      await failure(getLoginOnlyAccessSnapshot(ID));
+      expect(getAccountSet(ID)!.accounts[0]!.needsReauth).toBeFalsy();
+    }
+    writeFileSync(join(google.home, "colab.json"), "{ damaged");
+    expect(await failure(getLoginOnlyAccessSnapshot(ID))).toMatchObject({ kind: "client-unreadable" });
+    expect(existsSync(join(google.home, "auth.json"))).toBe(true);
+    expect(getAccountSet(ID)!.accounts[0]!.needsReauth).toBeFalsy();
+  });
+});
