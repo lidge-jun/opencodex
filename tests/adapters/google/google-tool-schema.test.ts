@@ -352,6 +352,40 @@ describe("sanitizeGeminiToolParameters", () => {
     expect(sanitized.constructor).toEqual({ type: "number" });
   });
 
+  test("inlines $refs that point into properties, items and nested definitions", () => {
+    const point = { type: "object", properties: { x: { type: "number" } }, required: ["x"] };
+    expect(sanitizeGeminiToolParameters({
+      type: "object",
+      properties: {
+        from: point,
+        to: { $ref: "#/properties/from" },
+        x: { $ref: "#/properties/from/properties/x" },
+        "a/b~c": { type: "array", items: { type: "string" } },
+        tag: { $ref: "#/properties/a~1b~0c/items" },
+        size: { $ref: "#/$defs/Box/properties/size" },
+        missing: { $ref: "#/properties/nowhere" },
+      },
+      $defs: { Box: { type: "object", properties: { size: { type: "integer" } } } },
+    })).toEqual({
+      type: "object",
+      properties: {
+        from: point, to: point, x: { type: "number" },
+        "a/b~c": { type: "array", items: { type: "string" } }, tag: { type: "string" },
+        size: { type: "integer" }, missing: {},
+      },
+    });
+  });
+
+  test("a property that refers back to itself is expanded once", () => {
+    expect(sanitizeGeminiToolParameters({
+      type: "object",
+      properties: { tree: { type: "object", properties: { child: { $ref: "#/properties/tree" } } } },
+    })).toEqual({
+      type: "object",
+      properties: { tree: { type: "object", properties: { child: { type: "object", properties: { child: {} } } } } },
+    });
+  });
+
   test("inlines local $ref into $defs and removes the defs bag", () => {
     const out = sanitizeGeminiToolParameters({
       type: "object",
