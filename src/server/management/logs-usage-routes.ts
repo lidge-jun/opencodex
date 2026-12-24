@@ -136,7 +136,8 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
     if (rawCursor !== null && cursor === null) {
       return jsonResponse({ error: { code: "invalid_cursor", message: "invalid cursor" } }, 400);
     }
-    try { parseClassifierStageFilter(url.searchParams.getAll("classifierStage")); }
+    let classifierStage: ClassifierStageFilter | undefined;
+    try { classifierStage = parseClassifierStageFilter(url.searchParams.getAll("classifierStage")); }
     catch { return jsonResponse({ error: { code: "invalid_classifier_stage", message: "invalid classifierStage" } }, 400); }
     const all = getRequestLogEntries();
     const queried = queryRequestLogs(all, url.searchParams);
@@ -156,6 +157,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
       generatedAt,
       total,
       active,
+      ...(classifierStage !== undefined ? { classifierStage } : {}),
       ...poll,
     });
   }

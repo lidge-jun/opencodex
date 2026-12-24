@@ -18,6 +18,7 @@ interface CostRow {
   provider: string;
   model?: string;
   resolvedModel?: string;
+  measuredRequests?: number;
   requests: number;
   totalTokens: number;
   estimatedCostUsd?: number;
@@ -66,6 +67,7 @@ interface UsageReportInput {
   accounts?: {
     accountLogLabel: string;
     ambiguous?: boolean;
+    measuredAttempts?: number;
     requests: number;
     totalTokens: number;
     estimatedCostUsd?: number;
@@ -164,7 +166,8 @@ export function formatUsageReport(data: UsageReportInput, options?: { modelView?
     const breakdownComplete = typeof summary.requests === "number" && summary.requests > 0 && summary.breakdownRequests === summary.requests;
     lines.push(`Total           ${covered(summary.totalTokens, summary.measuredRequests)} (${measured(summary.measuredRequests)}/${measured(summary.requests)} requests measured)`);
     lines.push(`Input           ${breakdownComplete ? measured(summary.inputTokens) : "—"} (${measured(summary.breakdownRequests)}/${measured(summary.requests)} requests measured)`);
-    lines.push(`Cache reads     ${fullyCovered(summary.cacheReadInputTokens, summary.cacheObservedRequests)} (${measured(summary.cacheObservedRequests)}/${measured(summary.requests)} requests observed)`);
+    const cacheComplete = summary.nonReadInputRequests === summary.requests && summary.cacheObservedRequests === summary.requests;
+    lines.push(`Cache reads     ${cacheComplete ? fullyCovered(summary.cacheReadInputTokens, summary.cacheObservedRequests) : "—"} (${measured(summary.cacheObservedRequests)}/${measured(summary.requests)} requests observed)`);
     const nonReadPartial = typeof summary.nonReadInputRequests === "number" && summary.nonReadInputRequests > 0
       && (typeof summary.requests !== "number" || summary.nonReadInputRequests < summary.requests);
     lines.push(`Non-read input  ${covered(summary.nonReadInputTokens, summary.nonReadInputRequests)} (${nonReadPartial ? "partial, " : ""}${measured(summary.nonReadInputRequests)}/${measured(summary.requests)} requests measured)`);
@@ -183,12 +186,14 @@ export function formatUsageReport(data: UsageReportInput, options?: { modelView?
     lines.push(`           ${count(unpriced)} unpriced, ${count(unmetered)} unmetered excluded from ~$`);
   }
 
+  const rowTokens = (row: CostRow) => data.filter?.classifierStage && !(typeof row.measuredRequests === "number" && row.measuredRequests > 0)
+    ? "—" : count(row.totalTokens);
   const providers = (data.providers ?? []).filter(row => row.requests > 0);
   if (providers.length > 0) {
     lines.push("");
     lines.push(...table(
       ["PROVIDER", "REQUESTS", "TOKENS", "EST. COST"],
-      providers.map(row => [row.provider, count(row.requests), count(row.totalTokens), usd(row.estimatedCostUsd)]),
+      providers.map(row => [row.provider, count(row.requests), rowTokens(row), usd(row.estimatedCostUsd)]),
     ));
   }
 
@@ -210,7 +215,7 @@ export function formatUsageReport(data: UsageReportInput, options?: { modelView?
         // wrong conclusion. Mark it rather than presenting it as a single identity.
         row.ambiguous ? `${terminalText(row.accountLogLabel)} (ambiguous)` : terminalText(row.accountLogLabel),
         count(row.requests),
-        count(row.totalTokens),
+        data.filter?.classifierStage && !(typeof row.measuredAttempts === "number" && row.measuredAttempts > 0) ? "—" : count(row.totalTokens),
         usd(row.estimatedCostUsd),
       ]),
     ));
@@ -222,7 +227,7 @@ export function formatUsageReport(data: UsageReportInput, options?: { modelView?
     const shown = models.slice(0, view?.limit ?? options?.modelRowLimit ?? MAX_MODEL_ROWS);
     lines.push(...table(
       ["MODEL", "PROVIDER", "REQUESTS", "TOKENS", "EST. COST"],
-      shown.map(row => [row.resolvedModel && row.resolvedModel !== row.model ? `${row.model ?? "-"} → ${row.resolvedModel}` : row.model ?? row.resolvedModel ?? "-", row.provider, count(row.requests), count(row.totalTokens), usd(row.estimatedCostUsd)]),
+      shown.map(row => [row.resolvedModel && row.resolvedModel !== row.model ? `${row.model ?? "-"} → ${row.resolvedModel}` : row.model ?? row.resolvedModel ?? "-", row.provider, count(row.requests), rowTokens(row), usd(row.estimatedCostUsd)]),
     ));
     if (models.length > shown.length) {
       lines.push(`... ${models.length - shown.length} more (use --json)`);

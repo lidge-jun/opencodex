@@ -113,11 +113,28 @@ test("classifier cache reads with incomplete observed coverage are unavailable",
   await chooseOption(select, "all");
   const gate = requests[requests.length - 1]!;
   const data = report(gate, "cache-model");
-  await act(async () => { gate.resolve(Response.json({ ...data, filter: { classifierStage: "all" }, summary: { ...data.summary, requests: 2, cacheReadInputTokens: 800, cacheObservedRequests: 1 } })); });
+  await act(async () => { gate.resolve(Response.json({ ...data, filter: { classifierStage: "all" }, summary: { ...data.summary, requests: 2, cacheReadInputTokens: 800, cacheObservedRequests: 1, nonReadInputRequests: 1 } })); });
   const fact = [...container.querySelectorAll(".usage-fact")].find(item => item.textContent?.includes("Cache reads"));
   expect(fact?.textContent).toContain("—");
   expect(fact?.textContent).toContain("1 / 2 requests");
   expect(fact?.textContent).not.toContain("800");
+});
+
+test("classifier cache reads require complete retry coverage and preserve measured zero", async () => {
+  await mount();
+  const select = selectTrigger(container, '[role="combobox"][aria-label="Classifier stage"]');
+  await chooseOption(select, "stage1");
+  const gate = requests[requests.length - 1]!;
+  const data = report(gate, "retry-model");
+  await act(async () => { gate.resolve(Response.json({ ...data, filter: { classifierStage: "stage1" }, summary: { ...data.summary, cacheReadInputTokens: 80, cacheObservedRequests: 1, nonReadInputRequests: 0 } })); });
+  const fact = () => [...container.querySelectorAll(".usage-fact")].find(item => item.textContent?.includes("Cache reads"))?.textContent;
+  expect(fact()).toContain("—");
+  expect(fact()).toContain("0 / 1 requests");
+  expect(fact()).not.toContain("80");
+  await chooseOption(select, "stage2");
+  const next = requests[requests.length - 1]!;
+  await act(async () => { next.resolve(Response.json({ ...report(next, "zero-model"), filter: { classifierStage: "stage2" }, summary: { ...data.summary, cacheReadInputTokens: 0, cacheObservedRequests: 1, nonReadInputRequests: 1 } })); });
+  expect(fact()).toContain("0 (1 / 1 requests)");
 });
 
 test("classifier totals hide incomplete input output breakdown and retain measured zero", async () => {

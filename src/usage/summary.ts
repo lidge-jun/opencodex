@@ -1082,6 +1082,10 @@ function projectedEntryForFilter(
       ? { entry, comboOverlap: false }
       : null;
   }
+  // Stage/source/key admission selects whole rows; without attribution filters keep parent estimates.
+  if (filter.classifierStage !== undefined && filter.provider === null && filter.model === null) {
+    return { entry, comboOverlap: entry.attempts.length > 1 };
+  }
   const attempts = entry.attempts.filter(attempt => {
     const identity = usageModelIdentity(attempt.provider, attempt.model);
     return filterMatchesAttribution(filter, attempt.provider, identity.model);

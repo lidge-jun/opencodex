@@ -159,8 +159,29 @@ describe("request-history index (RI-02)", () => {
     for (const [selector, expected] of [["all", ["marked"]], ["stage1", ["marked"]], ["stage2", []]] as const) {
       const response = await apiGet(`/api/request-history?classifierStage=${selector}&limit=1`);
       expect(response.status).toBe(200);
-      expect((await response.json()).entries.map((row: { requestId: string }) => row.requestId)).toEqual([...expected]);
+      const body = await response.json();
+      expect(body.entries.map((row: { requestId: string }) => row.requestId)).toEqual([...expected]);
+      expect(body.classifierStage).toBe(selector);
+      const empty = await apiGet(`/api/request-history?classifierStage=${selector}&provider=missing`);
+      expect(await empty.json()).toMatchObject({ entries: [], classifierStage: selector });
     }
+    for (const selector of ["all", "stage1", "stage2"] as const) {
+      appendUsageEntry(entry(`next-${selector}-a`, 2000, "a", "m1", { classifierStage: selector === "all" ? "stage1" : selector }));
+      appendUsageEntry(entry(`next-${selector}-b`, 2000, "a", "m1", { classifierStage: selector === "all" ? "stage2" : selector }));
+      const firstResponse = await apiGet(`/api/request-history?classifierStage=${selector}&limit=1`);
+      const page = await firstResponse.json();
+      expect(page.classifierStage).toBe(selector);
+      expect(page.hasMore).toBe(true);
+      const nextResponse = await apiGet(`/api/request-history?classifierStage=${selector}&limit=1&cursor=${encodeURIComponent(page.nextCursor)}`);
+      const nextPage = await nextResponse.json();
+      expect(nextPage.classifierStage).toBe(selector);
+      expect(nextPage.entries).toHaveLength(1);
+    }
+    const unfiltered = await apiGet("/api/request-history?limit=1");
+    const first = await unfiltered.json();
+    expect(first).not.toHaveProperty("classifierStage");
+    const next = await apiGet(`/api/request-history?limit=1&cursor=${encodeURIComponent(first.nextCursor)}`);
+    expect(await next.json()).not.toHaveProperty("classifierStage");
   });
 
   test("SQLite source identities distinguish adjacent device and inode ids above 2^53", () => {

@@ -30,6 +30,42 @@ describe("classifier stage period totals", () => {
     expect(projectUsageSummary(base, { classifierStage: "stage2" }, rows).summary.requests).toBe(1);
   });
 
+  test("stage-only selection preserves request-level estimates when attempts have no usage", () => {
+    const estimated = normalizePersistedUsageRow(row("estimated", {
+      classifierStage: "stage1", client: "claude_code", usageStatus: "estimated", cacheProvenance: "unknown",
+      usage: { inputTokens: 321, outputTokens: 0, estimated: true }, totalTokens: 321,
+      attempts: [{ ordinal: 1, provider: "openai", model: "same-model", adapter: "openai-responses",
+        status: 502, durationMs: 40, sendCount: 1, recoveryKinds: [], usageStatus: "unreported" }],
+    }))!;
+    const baseline = summarizeUsage([estimated], "7d", NOW);
+    expect(baseline.summary).toMatchObject({ requests: 1, estimatedRequests: 1, inputTokens: 321, totalTokens: 321 });
+    for (const classifierStage of ["stage1", "all"] as const) for (const client of [undefined, "all", "claude_code"] as const) {
+      const accumulator = createUsageSummaryAccumulator({ filter: { classifierStage,
+        ...(client ? { sourceFilter: { client, device: { kind: "all" } } } : {}) } });
+      accumulator.add(estimated);
+      const report = accumulator.summarize("7d", NOW);
+      expect(report.summary).toEqual(baseline.summary);
+      expect(report.days).toEqual(baseline.days);
+      expect(report.models).toEqual(baseline.models);
+      expect(report.summary).toMatchObject({ nonReadInputRequests: 0, nonReadInputTokens: 0 });
+    }
+  });
+
+  test("partial retry cannot claim full cache-read coverage despite a measured parent", () => {
+    const attempt = { ordinal: 1, provider: "openai", model: "same-model", adapter: "openai-responses",
+      status: 200, durationMs: 10, sendCount: 1, recoveryKinds: [], usageStatus: "reported" as const,
+      usage: { inputTokens: 100, outputTokens: 2, cacheReadInputTokens: 80 }, cacheProvenance: "observed" as const };
+    const value = row("partial-cache", { classifierStage: "stage1", attempts: [attempt,
+      { ...attempt, ordinal: 2, usage: undefined, usageStatus: "unreported" }],
+      usage: { inputTokens: 100, outputTokens: 2, cacheReadInputTokens: 80 } });
+    for (const filter of [undefined, { classifierStage: "all" as const }]) {
+      const accumulator = createUsageSummaryAccumulator({ filter });
+      accumulator.add(value);
+      expect(accumulator.summarize("7d", NOW).summary).toMatchObject({ requests: 1,
+        nonReadInputRequests: 0, nonReadInputTokens: 0, breakdownRequests: 0, durationSamples: 1 });
+    }
+  });
+
   test("composes stage with provider, model, key, surface and exact window", () => {
     const accumulator = createUsageSummaryAccumulator({
       filter: { classifierStage: "all", provider: "openai", model: "same-model", apiKeyId: "key-A" },

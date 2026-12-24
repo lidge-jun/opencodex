@@ -41,7 +41,9 @@ test("classifier selection filters the server snapshot and labels its rows", asy
   await chooseOption(select, "stage1");
   await flushMicrotasks();
   expect(urls.some(url => new URL(url).searchParams.get("classifierStage") === "stage1")).toBe(true);
-  expect(container.textContent).toContain("Classifier stage 1");
+  const row = [...container.querySelectorAll("tbody tr")].find(item => item.textContent?.includes("req-1"));
+  expect(row).toBeDefined();
+  expect(row?.textContent).toContain("Classifier stage 1");
   await act(async () => root.unmount());
 });
 

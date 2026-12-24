@@ -43,6 +43,19 @@ async function scripted(bodies: unknown[], flags: string[] = ["--events"], paths
   });
 }
 
+test("follow validates classifier acknowledgment on every poll before output", async () => {
+  for (const flags of [["--events"], ["--jsonl"]]) {
+    out.mockClear(); err.mockClear();
+    const first = { logs: [{ id: "one" }], classifierStage: "stage1" };
+    expect(await scripted([first, { logs: [{ id: "unfiltered" }] }], [...flags, "--classifier-stage", "stage1"])).toBe(1);
+    expect(output()).toHaveLength(1);
+    expect(err.mock.calls.flat().join(" ")).toContain("Upgrade and restart");
+  }
+  out.mockClear(); err.mockClear();
+  expect(await scripted([{ logs: [], classifierStage: "stage2" }], ["--events", "--classifier-stage", "stage1"])).toBe(1);
+  expect(out).not.toHaveBeenCalled();
+});
+
 test("actual cursor codec and GUI conformance preserve amendments, duplicates, deletion and empty reset", async () => {
   const a = { requestId: "same", tokens: 1 }, b = { requestId: "same", tokens: 2 };
   const windows = [[], [a, a], [a, a], [b, a], [a], [], []];

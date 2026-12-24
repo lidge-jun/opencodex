@@ -135,6 +135,9 @@ export async function handleLogHistoryCommand(
     provider, model, requestedModel, status, conversationId, surface, classifierStage,
     inboundProtocol: protocol, apiKeyId, profileId, fallback, from, to, cursor, limit,
   })}`, {}, deps);
+  if (classifierStage !== undefined && (!record(data) || data.classifierStage !== classifierStage)) {
+    throw new Error("The server did not confirm the requested classifier stage. Upgrade and restart the proxy, then retry.");
+  }
   const page = historyPage(data);
   if (wantsJson) {
     printData(data, true);

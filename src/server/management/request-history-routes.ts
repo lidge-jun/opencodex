@@ -126,6 +126,7 @@ async function readRequestHistory(ctx: ManagementContext, ready: () => Promise<v
         entries: page.rows.map(row => requestLogDto(requestLogEntryFromPersistedUsage(row), { includeDecodeRate: false })),
         ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
         hasMore: page.hasMore,
+        ...(classifierStage !== undefined ? { classifierStage } : {}),
         index: {
           schemaVersion: page.meta.schemaVersion,
           indexedRows: page.meta.indexedRows,

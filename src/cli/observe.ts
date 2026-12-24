@@ -132,6 +132,10 @@ async function logs(argv: string[], deps: ObserveStreamDeps): Promise<number> {
     return followLogs({ query: new URLSearchParams(query(params)), limit, jsonl: wantsJsonl, events: wantsEvents, formatRow: formatLog }, deps);
   }
   const data = await runtimeRequest(`/api/logs${query(params)}`, {}, deps);
+  if (classifierStage !== undefined && (!data || typeof data !== "object" || Array.isArray(data)
+    || (data as Record<string, unknown>).classifierStage !== classifierStage)) {
+    throw new Error("The server did not confirm the requested classifier stage. Upgrade and restart the proxy, then retry.");
+  }
   const rows = logRows(data);
   if (!wantsJson && !wantsJsonl && rows.length === 0 && [provider, model, status, conversationId, account, classifierStage].some(Boolean)) {
     console.log("No log entry matched the filters.");

@@ -161,6 +161,33 @@ test("stage token breakdown requires full coverage while total retains measured 
   expect(normal).toMatch(/Output\s+5 \(1\/1/);
 });
 
+test("stage model and provider totals distinguish missing from measured zero", () => {
+  const body = payload({ filter: { classifierStage: "stage1", provider: null, model: null, matched: true, comboOverlap: false },
+    summary: { requests: 2, cacheObservedRequests: 2, nonReadInputRequests: 1, cacheReadInputTokens: 10 },
+    providers: [{ provider: "missing-p", requests: 1, measuredRequests: 0, totalTokens: 0 }, { provider: "zero-p", requests: 1, measuredRequests: 1, totalTokens: 0 }],
+    models: [{ provider: "p", model: "missing-m", requests: 1, measuredRequests: 0, totalTokens: 0 }, { provider: "p", model: "zero-m", requests: 1, measuredRequests: 1, totalTokens: 0 }] });
+  const text = formatUsageReport(body as never).join("\n");
+  expect(text).toMatch(/missing-p\s+1\s+—/);
+  expect(text).toMatch(/zero-p\s+1\s+0/);
+  expect(text).toMatch(/missing-m\s+p\s+1\s+—/);
+  expect(text).toMatch(/zero-m\s+p\s+1\s+0/);
+  expect(text).toMatch(/Cache reads\s+—/);
+});
+
+test("stage account totals distinguish absent coverage from measured zero", () => {
+  const accounts = [
+    { accountLogLabel: "unknown", requests: 1, totalTokens: 0 },
+    { accountLogLabel: "unreported", requests: 1, measuredAttempts: 0, totalTokens: 0 },
+    { accountLogLabel: "measured", requests: 1, measuredAttempts: 1, totalTokens: 0 },
+  ];
+  const stage = formatUsageReport(payload({ filter: { classifierStage: "all", provider: null, model: null, matched: true, comboOverlap: false }, accounts }) as never).join("\n");
+  expect(stage).toMatch(/unknown\s+1\s+—/);
+  expect(stage).toMatch(/unreported\s+1\s+—/);
+  expect(stage).toMatch(/measured\s+1\s+0/);
+  const legacy = formatUsageReport(payload({ accounts }) as never).join("\n");
+  expect(legacy).toMatch(/unknown\s+1\s+0/);
+});
+
 describe("formatUsageReport", () => {
   test("keeps malformed token counts and every human line inert", () => {
     const control = "before\x1b[2J\x07\u2028after\u2029";

@@ -27,6 +27,7 @@ interface LogPollEnvelope {
   generatedAt: number;
   timeZone: string;
   total: number;
+  classifierStage?: "all" | "stage1" | "stage2";
 }
 
 async function readLogPoll(query = "", cursor?: string): Promise<LogPollEnvelope> {
@@ -111,11 +112,29 @@ describe("GET /api/logs display metrics", () => {
       const body = await readLogPoll(query);
       expect(body.logs.map(row => row.requestId)).toEqual([...expected]);
       expect(body.total).toBe(total);
+      const selector = new URLSearchParams(query).get("classifierStage");
+      if (selector === null) expect(body).not.toHaveProperty("classifierStage");
+      else expect(body.classifierStage).toBe(selector);
     }
     const first = await readLogPoll("classifierStage=stage1");
     const switched = await readLogPoll("classifierStage=stage2", first.cursor);
     expect(switched.reset).toBe(true);
     expect(switched.logs.map(row => row.requestId)).toEqual(["two"]);
+    for (const selector of ["all", "stage1", "stage2"] as const) {
+      const query = `classifierStage=${selector}`;
+      const snapshot = await readLogPoll(query);
+      expect(snapshot.classifierStage).toBe(selector);
+      const empty = await readLogPoll(query, snapshot.cursor);
+      expect(empty.logs).toEqual([]);
+      expect(empty.classifierStage).toBe(selector);
+      addRequestLog(baseEntry({ requestId: `follow-${selector}`, classifierStage: selector === "all" ? "stage1" : selector }));
+      const appended = await readLogPoll(query, empty.cursor);
+      expect(appended.logs.map(row => row.requestId)).toEqual([`follow-${selector}`]);
+      expect(appended.classifierStage).toBe(selector);
+    }
+    const unfiltered = await readLogPoll();
+    expect(unfiltered).not.toHaveProperty("classifierStage");
+    expect(await readLogPoll("", unfiltered.cursor)).not.toHaveProperty("classifierStage");
   });
 
   test("live API rejects invalid or repeated classifier selectors instead of silently widening", async () => {

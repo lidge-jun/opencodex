@@ -89,11 +89,12 @@ export function UsageSummaryCards({
   const costSpark = days.some(day => day.estimatedCostUsd !== undefined) ? days.map(day => day.estimatedCostUsd ?? 0) : undefined;
   const cacheReads = summary.cacheReadInputTokens ?? summary.cachedInputTokens;
   const cacheWrites = summary.cacheCreationInputTokens ?? 0;
+  const cacheCoverage = classifierFiltered ? summary.nonReadInputRequests : summary.cacheObservedRequests;
   const facts: { label: string; value: string; title?: string }[] = [
     { label: t("usage.nonReadInput"), value: summary.nonReadInputRequests && summary.nonReadInputTokens !== undefined ? `${formatTokens(summary.nonReadInputTokens, locale)} (${t("usage.metricCoverage", { measured: number.format(summary.nonReadInputRequests), total: number.format(summary.requests) })})` : t("usage.unavailable") },
     { label: t("usage.averageDuration"), value: summary.durationSamples && summary.durationMs !== undefined ? [number.format(summary.durationMs / summary.durationSamples), "ms", `(${t("usage.metricCoverage", { measured: number.format(summary.durationSamples), total: number.format(summary.requests) })})`].join(" ") : t("usage.unavailable") },
     { label: t("usage.card.measured"), value: summary.measuredRequests === undefined ? t("usageV2.dayModelUnavailable") : number.format(summary.measuredRequests) },
-    { label: t("usage.card.cachedTokens"), value: summary.cacheObservedRequests ? `${classifierFiltered && summary.cacheObservedRequests !== summary.requests ? t("usage.unavailable") : formatTokens(cacheReads, locale)} (${t("usage.metricCoverage", { measured: number.format(summary.cacheObservedRequests), total: number.format(summary.requests) })})` : t("usage.unavailable"), title: t("usage.card.cachedTokensHint") },
+    { label: t("usage.card.cachedTokens"), value: cacheCoverage !== undefined && (cacheCoverage > 0 || classifierFiltered) ? `${classifierFiltered && (cacheCoverage !== summary.requests || summary.cacheObservedRequests !== summary.requests) ? t("usage.unavailable") : formatTokens(cacheReads, locale)} (${t("usage.metricCoverage", { measured: number.format(cacheCoverage), total: number.format(summary.requests) })})` : t("usage.unavailable"), title: t("usage.card.cachedTokensHint") },
     ...(cacheWrites > 0 ? [{ label: t("usage.card.cacheWriteTokens"), value: formatTokens(cacheWrites, locale) }] : []),
     {
       label: t("usage.col.tokPerSec"),
