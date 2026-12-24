@@ -17,6 +17,7 @@ import {
   normalizeCompatibilityDto,
 } from "../routing-profile-editor-data";
 import { readJsonIfOk } from "../fetch-json";
+import { RoutingAnalyticsPanel } from "../components/RoutingAnalyticsPanel";
 import { Notice, Select } from "../ui";
 import { confirmAction } from "../action-dialogs";
 import { useI18n, useT } from "../i18n/shared";
@@ -29,18 +30,6 @@ type DryRunCandidate = {
   exclusions: Array<{ code: string; detail?: string }>;
   score?: { total: number; components: Record<string, number | undefined> };
   cost?: { capOutcome?: string; estimatedUsd?: number; incomplete?: boolean; limitUsd?: number };
-};
-
-type Analytics = {
-  totalRequests: number;
-  successRate: number | null;
-  fallbackRate: number | null;
-  confidence: string | null;
-  historyTruncated: boolean;
-  cooldownTriggeringFailures: number;
-  durationMs: { p50?: number; p95?: number; p99?: number; sampleCount: number };
-  firstOutputMs: { p50?: number; p95?: number; p99?: number; sampleCount: number; coverage: number | null };
-  breakdown: Array<{ provider: string; model: string; requests: number; successRate: number | null; p50DurationMs?: number }>;
 };
 
 type DryRunResult = {
@@ -117,14 +106,6 @@ function suiteSelected(
 ): boolean {
   return requiredSuites.some(row =>
     row.suiteId === suite.suiteId && row.evidenceLayer === suite.evidenceLayer);
-}
-
-function fmtMs(value: number | undefined, unavailable: string): string {
-  return value === undefined ? unavailable : `${Math.round(value)}ms`;
-}
-
-function fmtRate(value: number | null | undefined, unavailable: string): string {
-  return value === null || value === undefined ? unavailable : `${Math.round(value * 100)}%`;
 }
 
 function fmtCapOutcome(
@@ -261,7 +242,6 @@ export default function RoutingProfiles({
   const unavailable = t("routing.unavailable");
   const [profiles, setProfiles] = useState<RoutingProfileDto[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [providerNames, setProviderNames] = useState<string[]>([]);
   const [providerDefaults, setProviderDefaults] = useState<Record<string, string>>({});
   const [models, setModels] = useState<ModelOption[]>([]);
@@ -351,17 +331,15 @@ export default function RoutingProfiles({
     setLoaded(false);
     setLoadError("");
     try {
-      const [profilesRes, analyticsRes, configRes, modelsRes, catalogRes] = await Promise.all([
+      const [profilesRes, configRes, modelsRes, catalogRes] = await Promise.all([
         fetch(`${apiBase}/api/routing-profiles`, { signal }),
-        fetch(`${apiBase}/api/routing-analytics`, { signal }),
         fetch(`${apiBase}/api/config`, { signal }),
         fetch(`${apiBase}/api/models`, { signal }),
         fetch(`${apiBase}/api/lab/catalog`, { signal }),
       ]);
       if (!profilesRes.ok) throw new Error(`load-${profilesRes.status}`);
-      const [profilesJson, analyticsJson, configJson, modelsJson, catalogJson] = await Promise.all([
+      const [profilesJson, configJson, modelsJson, catalogJson] = await Promise.all([
         profilesRes.json() as Promise<unknown>,
-        analyticsRes.ok ? analyticsRes.json() as Promise<Analytics> : Promise.resolve(null),
         configRes.ok ? configRes.json() as Promise<ConfigDto> : Promise.resolve({} as ConfigDto),
         modelsRes.ok ? modelsRes.json() as Promise<unknown> : Promise.resolve([]),
         catalogRes.ok
@@ -389,7 +367,6 @@ export default function RoutingProfiles({
       setLoaded(true);
       setSelected(refreshed);
       setDraft(refreshed ? routingProfileDraftFromDto(refreshed) : null);
-      setAnalytics(analyticsJson);
       setProviderNames(nextProviderNames);
       setProviderDefaults(nextDefaults);
       setModels(parseModels(modelsJson));
@@ -1096,48 +1073,7 @@ export default function RoutingProfiles({
       </div>
 
       )}
-      {profiles.length > 0 && (
-      <div className="panel" style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 10 }}>
-        <h3>{t("routing.analytics")}</h3>
-        {analytics ? (
-          <>
-            <div className="card-badges">
-              <span className="badge badge-muted">{t("routing.analyticsTotal")}: {analytics.totalRequests}</span>
-              <span className="badge badge-muted">{t("routing.analyticsSuccessRate")}: {fmtRate(analytics.successRate, unavailable)}</span>
-              <span className="badge badge-muted">{t("routing.analyticsFallbackRate")}: {fmtRate(analytics.fallbackRate, unavailable)}</span>
-              <span className="badge badge-muted">{t("routing.analyticsP50")}: {fmtMs(analytics.durationMs.p50, unavailable)}</span>
-              <span className="badge badge-muted">{t("routing.analyticsP95")}: {fmtMs(analytics.durationMs.p95, unavailable)}</span>
-              <span className="badge badge-muted">{t("routing.analyticsP99")}: {fmtMs(analytics.durationMs.p99, unavailable)}</span>
-              <span className="badge badge-muted">{t("routing.analyticsCooldown")}: {analytics.cooldownTriggeringFailures}</span>
-              <span className="badge badge-muted">{t("routing.analyticsConfidence")}: {analytics.confidence ?? unavailable}</span>
-              {analytics.historyTruncated ? <span className="badge badge-muted">{t("routing.analyticsTruncated")}</span> : null}
-            </div>
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>{t("routing.candidate")}</th>
-                  <th>{t("routing.analyticsRequests")}</th>
-                  <th>{t("routing.analyticsSuccessRate")}</th>
-                  <th>{t("routing.analyticsP50")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {analytics.breakdown.map(row => (
-                  <tr key={`${row.provider}/${row.model}`}>
-                    <td>{row.provider}/{row.model}</td>
-                    <td>{row.requests}</td>
-                    <td>{fmtRate(row.successRate, unavailable)}</td>
-                    <td>{fmtMs(row.p50DurationMs, unavailable)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </>
-        ) : (
-          <p className="muted">{t("routing.analyticsEmpty")}</p>
-        )}
-      </div>
-      )}
+      {profiles.length > 0 ? <RoutingAnalyticsPanel apiBase={apiBase} active={active} reloadToken={profiles} /> : null}
     </div>
   );
 }

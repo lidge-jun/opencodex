@@ -26,7 +26,7 @@ const LEVEL: Record<string, number> = { none: 0, read: 1, write: 2 };
 const LABELER_TYPES = ["edited", "labeled", "opened", "synchronize", "unlabeled"];
 const HYGIENE_TYPES = ["edited", "labeled", "opened", "reopened", "synchronize", "unlabeled"];
 const GATE_TYPES = ["edited", "labeled", "opened", "ready_for_review", "reopened", "synchronize", "unlabeled"];
-const CALLEES = { label: "pr-labeler.yml", hygiene: "pr-hygiene.yml", enforce: "enforce-pr-target.yml" } as const;
+const CALLEES = { label: "pr-labeler.yml", hygiene: "pr-hygiene.yml", "ci-labels": "pr-ci-labels.yml", enforce: "enforce-pr-target.yml" } as const;
 
 describe("PR gates caller (#7654)", () => {
   const caller = read("pr-gates.yml");
@@ -44,7 +44,7 @@ describe("PR gates caller (#7654)", () => {
   });
 
   test("calls each gate as a local reusable workflow from the caller's own commit", () => {
-    expect(Object.keys(caller.jobs ?? {})).toEqual(["label", "hygiene", "enforce"]);
+    expect(Object.keys(caller.jobs ?? {})).toEqual(["label", "hygiene", "ci-labels", "enforce"]);
     for (const [job, file] of Object.entries(CALLEES)) {
       const spec = caller.jobs![job]!;
       // ./ resolves from the caller's commit, which for pull_request_target and status is the
@@ -69,6 +69,31 @@ describe("PR gates caller (#7654)", () => {
     }
     // The gate decides for itself: resolve-pr keeps the trusted status / label filter.
     expect(caller.jobs!.enforce!.if).toBeUndefined();
+  });
+
+  test("only the three CI labels reach the job that may restart a run, and it runs no pull request code", () => {
+    const starts = (event_name: string, action: string, label?: string): boolean => {
+      const expression = caller.jobs!["ci-labels"]!.if!;
+      return Boolean(new Function("github", "contains", "fromJSON", "return (" + expression + ");")(
+        { event_name, event: { action, label: { name: label } } }, (list: string[], item: string) => list.includes(item), JSON.parse,
+      ));
+    };
+    for (const action of ["labeled", "unlabeled"]) {
+      for (const label of ["ci:full", "ci:windows", "ci:macos"]) expect(starts("pull_request_target", action, label)).toBe(true);
+      for (const label of ["bug", "enhancement", "ci:other", undefined]) expect(starts("pull_request_target", action, label)).toBe(false);
+    }
+    expect(starts("pull_request_target", "edited", "ci:full")).toBe(false);
+    expect(starts("status", "labeled", "ci:full")).toBe(false);
+
+    const callee = read(CALLEES["ci-labels"]);
+    expect(callee.permissions).toEqual({ contents: "read", "pull-requests": "read", actions: "write" });
+    const steps = callee.jobs!["apply-ci-labels"]!.steps as { uses?: string; run?: string; with?: Record<string, unknown> }[];
+    const checkouts = steps.filter(step => step.uses?.startsWith("actions/checkout@"));
+    expect(checkouts.map(step => step.with)).toEqual([{ ref: "${{ github.event.repository.default_branch }}", "persist-credentials": false }]);
+    for (const step of steps) {
+      expect(step.run).toBeUndefined();
+      expect(String(step.with?.script ?? "")).not.toContain("${{");
+    }
   });
 
   test("caps each callee token at exactly what its jobs request", () => {
@@ -99,6 +124,8 @@ describe("PR gate callees (#7654)", () => {
   test("keep their concurrency groups on their own jobs, which exist only when the caller job runs", () => {
     const label = read("pr-labeler.yml").jobs!.label!;
     expect(label.concurrency).toEqual({ group: "pr-labeler-${{ github.event.pull_request.number }}", "cancel-in-progress": true });
+    const ciLabels = read("pr-ci-labels.yml").jobs!["apply-ci-labels"]!;
+    expect(ciLabels.concurrency).toEqual({ group: "pr-ci-labels-${{ github.event.pull_request.number }}", "cancel-in-progress": false });
     const hygiene = read("pr-hygiene.yml").jobs!.hygiene!;
     expect(hygiene.concurrency).toEqual({ group: "pr-gate-comment-${{ github.event.pull_request.number }}", "cancel-in-progress": false });
     const gate = read("enforce-pr-target.yml").jobs!["enforce-target"]!;

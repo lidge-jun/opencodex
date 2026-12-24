@@ -16,6 +16,7 @@ export type GatePlatform = "macos" | "windows" | "linux";
 export type GateFormat = "dmg" | "msi" | "deb" | "appimage";
 
 import { join } from "node:path";
+import { quotePowerShell } from "../../src/lib/powershell-quote.mjs";
 
 export interface CommandSpec {
   file: string;
@@ -301,7 +302,7 @@ export function windowsAdapter(runtime: AdapterRuntime): PlatformAdapter {
       args: [
         "-NoProfile",
         "-Command",
-        `(Get-CimInstance Win32_Process -Filter "ExecutablePath LIKE '${scope.replace(/%/g, "")}%'").ProcessId`,
+        `(Get-CimInstance Win32_Process -Filter ${quotePowerShell(`ExecutablePath LIKE '${scope.replace(/%/g, "")}%'`)}).ProcessId`,
       ],
     }),
     appNameProbe: () => ({

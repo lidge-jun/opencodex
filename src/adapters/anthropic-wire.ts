@@ -67,6 +67,11 @@ function toAnthropicContentPart(p: OcxContentPart): unknown {
       ...(p.filename !== undefined ? { title: p.filename } : {}),
     };
   }
+  // Only tool-result audio reaches this wire: the input media guard refuses it in user content.
+  // Messages has no audio block, so say that the clip was not delivered.
+  if (p.type === "audio") {
+    return { type: "text", text: `${p.text} (not delivered: this model cannot receive audio)` };
+  }
   return { type: "text", text: p.text };
 }
 
@@ -797,7 +802,7 @@ function orphanToolResultText(msg: OcxToolResultMessage): string {
 }
 
 function orphanToolResultContent(msg: OcxToolResultMessage): string | unknown[] {
-  if (typeof msg.content === "string" || !msg.content.some(p => p.type === "image")) {
+  if (typeof msg.content === "string" || !msg.content.some(p => p.type === "image" || p.type === "audio")) {
     return orphanToolResultText(msg);
   }
   const label = msg.toolName ? `${msg.toolName} (${msg.toolCallId})` : msg.toolCallId;

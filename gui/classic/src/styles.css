@@ -1634,6 +1634,15 @@ dialog.modal-overlay::backdrop {
 .codex-ultrafast-copy { flex: 1 1 auto; min-width: 0; }
 .codex-ultrafast-copy .card-sub { padding: 2px 0 0; }
 .codex-ultrafast-controls { display: flex; align-items: flex-end; gap: 12px; flex: 0 0 auto; margin-left: auto; }
+.codex-ultrafast-accounts { flex: 1 0 100%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.codex-ultrafast-accounts .usage-segmented { max-width: 100%; flex-wrap: wrap; }
+.codex-ultrafast-accounts .usage-segmented-btn { white-space: normal; }
+.codex-ultrafast-accounts .card-sub { margin: 0; }
+.codex-ultrafast-list { width: 100%; display: grid; gap: 8px; }
+.codex-ultrafast-account { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.codex-ultrafast-account-copy { min-width: 0; display: grid; overflow-wrap: anywhere; }
+.codex-ultrafast-checkbox { margin-top: 3px; }
+.codex-ultrafast-warning { color: var(--amber); margin: 0; }
 .codex-ultrafast-feedback { flex: 1 0 100%; margin-top: -8px; color: var(--muted); font-size: var(--text-label); line-height: var(--leading-body); text-align: right; }
 .codex-ultrafast-feedback.is-error { color: var(--red); }
 .codex-account-picker-card { gap: 16px; flex-wrap: wrap; margin-top: 16px; }

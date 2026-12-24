@@ -1,11 +1,11 @@
 import type { OcxProviderConfig } from "../types";
-import { configuredPersistentReasoning, configuredReasoningEfforts, isPersistentReasoningEffort, resolveEffortAtOrBelow, isDeclaredReasoningEffort, isReasoningEffortOmitted, modelRecordValue, reasoningEffortMapFor } from "../reasoning-effort";
+import { configuredPersistentReasoning, configuredReasoningEfforts, isPersistentReasoningEffort, resolveEffortAtOrBelow, isListableReasoningLevel, isReasoningEffortOmitted, modelRecordValue, reasoningEffortMapFor } from "../reasoning-effort";
 import { resolveReasoningCapabilities } from "../providers/reasoning-capabilities";
 import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
 import { nativeEffortClamp } from "../codex/catalog/effort";
 
 function mappedClientEffort(provider: OcxProviderConfig, modelId: string, requested: string | undefined): string | undefined {
-  if (requested === undefined || !isDeclaredReasoningEffort(requested)) return undefined;
+  if (requested === undefined || !isListableReasoningLevel(requested)) return undefined;
   const key = requested === "ultra" ? "max" : requested;
   const map = reasoningEffortMapFor(provider, modelId);
   return map && Object.hasOwn(map, key) ? map[key] : requested;

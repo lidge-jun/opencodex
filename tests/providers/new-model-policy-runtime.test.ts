@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { loadConfig, saveConfig } from "../../src/config";
@@ -233,6 +234,73 @@ function admitFixture(): OcxConfig {
   config.providers.vendor.selectedModels = ["a"];
   return config;
 }
+
+test.each(["admit", "off"] as const)("a published %s choice survives a failed discovery finalizer", policy => {
+  saveConfig(policy === "admit" ? admitFixture() : fixture());
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const db = new Database(home.path("config-mutation.sqlite"), { create: false });
+  try {
+    db.exec("CREATE TRIGGER fail_discovery BEFORE UPDATE ON config_generation BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    expect(complete(live)).toBe(false);
+    const disk = loadConfig();
+    expect(disk.modelDiscovery?.knownModels?.vendor.ids).toEqual(["a", "b", "c"]);
+    if (policy === "admit") expect(disk.providers.vendor.selectedModels).toEqual(["a", "c"]);
+    else expect(disk.disabledModels).toContain("vendor/c");
+    expect(live.providers.vendor.selectedModels).toEqual(disk.providers.vendor.selectedModels);
+    expect(live.disabledModels).toEqual(disk.disabledModels);
+    expect(live.modelDiscovery).toEqual(disk.modelDiscovery);
+    db.exec("DROP TRIGGER fail_discovery");
+    const saved = bytes();
+    expect(complete(live)).toBe(true);
+    expect(bytes()).toBe(saved);
+  } finally {
+    db.close();
+  }
+});
+
+test("a failed discovery with competing edits adopts no tentative selection", () => {
+  saveConfig(admitFixture());
+  const live = loadConfig();
+  armClaudeCodeBaseline(live);
+  const previous = structuredClone(live.modelDiscovery);
+  setPersistedConfigMutationBeforeCommitForTests(() => {
+    const newer = loadConfig();
+    newer.providers.vendor.selectedModels = ["b"];
+    writeFileSync(home.path("config.json"), JSON.stringify(newer));
+    throw new Error("fixture interrupted before publication");
+  });
+  expect(complete(live)).toBe(false);
+  expect(live.providers.vendor.selectedModels).toEqual(["a"]);
+  expect(live.modelDiscovery).toEqual(previous);
+  expect(loadConfig().providers.vendor.selectedModels).toEqual(["b"]);
+});
+
+test.each(["off", "admit"] as const)("a full %s list rotates on disk and in the running catalog", policy => {
+  const initial = policy === "admit" ? admitFixture() : fixture();
+  initial.modelDiscovery!.knownModels!.vendor!.separateLimits = true;
+  saveConfig(initial);
+  const cfg = loadConfig();
+  armClaudeCodeBaseline(cfg);
+  const current = (c: OcxConfig) => policy === "admit" ? c.providers.vendor.selectedModels! : c.disabledModels!;
+  const next = (i: number) => Array.from({ length: 2_000 }, (_, j) => ({
+    provider: "vendor", id: `model-${i}-${j}`,
+  }));
+  let live = cfg;
+  for (const round of [0, 1, 2, 3]) {
+    if (round === 2) live = loadConfig();
+    const roster = next(round);
+    expect(finalizeModelDiscovery(live, captureModelDiscoveryBaseline(live), roster, ["vendor"], new Map())).toBe(true);
+    expect(current(live)).toEqual(current(loadConfig()));
+    expect(current(live).length).toBeLessThanOrEqual(4_001);
+    expect(filterCatalogVisibleModels(roster as never, live)).toHaveLength(policy === "off" ? 0 : 2_000);
+  }
+  expect(current(live)[0]).toBe(policy === "admit" ? "a" : "vendor/b");
+  expect(current(live)).not.toContain(policy === "admit" ? "model-0-0" : "vendor/model-0-0");
+  const before = bytes();
+  expect(finalizeModelDiscovery(live, captureModelDiscoveryBaseline(live), next(3), ["vendor"], new Map())).toBe(true);
+  expect(bytes()).toBe(before);
+});
 
 test("#8236 an admitted arrival reaches the running config and survives a later selection save", () => {
   saveConfig(admitFixture());

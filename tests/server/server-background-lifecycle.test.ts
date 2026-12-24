@@ -3,12 +3,14 @@
  * most recently started listener. These tests exercise real listeners because
  * bind rollback and out-of-order stop are the ownership boundaries that failed.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -294,6 +296,29 @@ afterEach(async () => {
 });
 
 describe("server background lifecycle", () => {
+  test.skipIf(process.platform === "win32")("finished Codex update records are removed once, after the start and in the background", async () => {
+    const folder = join(testDir, "codex-cli-update-recovery"), gone = Bun.spawnSync([process.execPath, "-e", ""]).pid;
+    chmodSync(testDir, 0o700); mkdirSync(folder, { mode: 0o700 });
+    for (let index = 0; index < 9; index++) {
+      const token = "00000000-0000-4000-8000-00000000000" + index;
+      writeFileSync(join(folder, token + ".json"), JSON.stringify({ version: 1, token, parentPid: gone, phase: "terminal", pgid: null }), { mode: 0o600 });
+    }
+    const later = globalThis.setTimeout, due: (() => void)[] = [];
+    const timers = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, delay?: number, ...args: unknown[]) => {
+      if (!String(run).includes("cli-update-recovery-cleanup")) return later(run, delay, ...args);
+      expect(delay).toBe(5_000); due.push(run); return later(() => {}, 0);
+    }) as typeof setTimeout);
+    try {
+      saveConfig(baseConfig());
+      servers.add(startServer(0)); servers.add(startServer(0));
+    } finally { timers.mockRestore(); }
+    expect(due).toHaveLength(1);
+    expect(readdirSync(folder)).toHaveLength(9);
+    due[0]!();
+    for (const until = Date.now() + INTERNAL_DEADLINE_MS; readdirSync(folder).length > 5 && Date.now() < until;) await Bun.sleep(10);
+    expect(readdirSync(folder)).toHaveLength(5);
+  }, SERVER_BUDGET_MS);
+
   test("a server without low-quota work releases its process owner synchronously", async () => {
     const lease = acquireServerBackgroundLifecycle(() => {}, baseConfig());
     const completion = lease.release();

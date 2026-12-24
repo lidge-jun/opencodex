@@ -29,15 +29,25 @@ const PROVENANCE: Record<CodexCliUpdatePlanView["provenance"], TKey> = {
 const REFUSAL: Record<string, TKey> = {
   windows_inspection_deferred: "codexCliUpdate.refusalWindowsInspectionDeferred",
   windows_apply_disabled: "codexCliUpdate.refusalWindowsApplyDisabled",
+  permission_check_timeout: "codexCliUpdate.refusalPermissionCheckTimeout",
   not_managed: "codexCliUpdate.refusalNotManaged",
   installed_version_unverified: "codexCliUpdate.refusalInstalledVersionUnverified",
   install_content_unverified: "codexCliUpdate.refusalInstallContentUnverified",
   target_unresolved: "codexCliUpdate.refusalTargetUnresolved",
+  target_unverified: "codexCliUpdate.refusalTargetUnverified",
+  node_unsupported: "codexCliUpdate.refusalNodeUnsupported",
+  node_not_trusted: "codexCliUpdate.refusalNodeNotTrusted",
   already_current: "codexCliUpdate.refusalAlreadyCurrent",
   target_not_newer: "codexCliUpdate.refusalTargetNotNewer",
   blocked_active_session: "codexCliUpdate.refusalBlockedActiveSession",
   blocked_process_state_unknown: "codexCliUpdate.refusalBlockedProcessStateUnknown",
 };
+/** Reasons of a job that also say what to do. */
+const REASON_WITH_ADVICE = new Set(["target_unresolved", "target_unverified", "node_unsupported", "node_not_trusted"]);
+/** The install command of the check that came before does not help after these, so it is no longer shown. */
+const REASON_WITHOUT_COMMAND = new Set(["target_unverified", "node_not_trusted"]);
+/** Reasons after which the shown install command helps. */
+const REASON_BY_HAND = new Set(["target_unresolved", "node_unsupported"]);
 const JOB_STATUS: Record<CodexCliUpdateJobView["status"], TKey> = {
   queued: "codexCliUpdate.jobQueued",
   running: "codexCliUpdate.jobRunning",
@@ -193,15 +203,18 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
           <div className="acc-desktop__stat"><dt>{t("codexCliUpdate.fieldTarget")}</dt><dd><code>{plan.targetVersion ?? t("codexCliUpdate.unknown")}</code></dd></div>
           <div className="acc-desktop__stat"><dt>{t("codexCliUpdate.fieldSession")}</dt><dd>{sessionLabel(plan, t)}</dd></div>
           {plan.location && <div className="acc-desktop__stat"><dt>{t("codexCliUpdate.fieldLocation")}</dt><dd><code style={{ overflowWrap: "anywhere" }}>{plan.location}</code></dd></div>}
-          {plan.command && <div className="acc-desktop__stat"><dt>{t("codexCliUpdate.fieldCommand")}</dt><dd><code style={{ overflowWrap: "anywhere" }}>{plan.command.join(" ")}</code></dd></div>}
+          {plan.node && <div className="acc-desktop__stat"><dt>{t("codexCliUpdate.fieldNode")}</dt><dd><code style={{ overflowWrap: "anywhere" }}>{plan.node.version ? plan.node.version + " · " : ""}{plan.node.path}</code></dd></div>}
+          {plan.command && !REASON_WITHOUT_COMMAND.has(job?.reason ?? "") && <div className="acc-desktop__stat"><dt>{t("codexCliUpdate.fieldCommand")}</dt><dd><code style={{ overflowWrap: "anywhere" }}>{plan.command.join(" ")}</code></dd></div>}
         </dl>
       )}
       {plan && plan.refusal && (
         <InlineBanner tone={plan.refusal === "already_current" ? "ok" : "warn"} role="status">
           <p className="m-0">{refusalKey ? t(refusalKey) : plan.refusal}</p>
+          {plan.command && REASON_BY_HAND.has(plan.refusal) && <p className="m-0">{t("codexCliUpdate.byHand")}</p>}
           {!refusalKey && <code className="text-[12px] text-fg-muted">{plan.refusal}</code>}
         </InlineBanner>
       )}
+      {plan?.openUpdate && <InlineBanner tone="warn" role="status"><p className="m-0">{t("codexCliUpdate.openUpdate")}</p></InlineBanner>}
       {plan && canApply(plan, true) && !job && (
         <fieldset className="acc-desktop__confirm" disabled={busy}>
           <legend>{t("codexCliUpdate.apply")}</legend>
@@ -222,6 +235,7 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
           <p className="m-0">{
             applyFailure.code === "local_dashboard_confirmation_required" ? t("codexCliUpdate.errLocalOnly")
               : applyFailure.code === "idempotency_conflict" ? t("codexCliUpdate.errIdempotencyConflict")
+                : applyFailure.code === "store_full" ? t("codexCliUpdate.errStoreFull")
                 : PERMANENT_STORE.has(applyFailure.code) ? t("codexCliUpdate.errStore")
                   : applyFailure.retryable ? t("codexCliUpdate.errRetry") : t("codexCliUpdate.errApplyFailed")
           }</p>
@@ -240,6 +254,9 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
         <InlineBanner tone={job.status === "applied" && settled ? "ok" : settled ? "warn" : "info"} role="status">
           <p className="m-0">{t(JOB_STATUS[settled ? job.status : job.status === "queued" ? "queued" : "running"])}</p>
           {settled && job.reason === "owner_state_unknown" && <p className="m-0">{t("codexCliUpdate.reasonOwnerStateUnknown")}</p>}
+          {settled && job.status === "refused" && job.reason === "permission_check_timeout" && <p className="m-0">{t("codexCliUpdate.refusalPermissionCheckTimeout")}</p>}
+          {settled && job.reason && REASON_WITH_ADVICE.has(job.reason) && <p className="m-0">{t(REFUSAL[job.reason]!)}</p>}
+          {settled && plan?.command && job.reason && REASON_BY_HAND.has(job.reason) && <p className="m-0">{t("codexCliUpdate.byHand")}</p>}
           {settled && job.reason && <p className="m-0 text-[12px] text-fg-muted">{t("codexCliUpdate.reasonLabel")}: <code>{job.reason}</code></p>}
         </InlineBanner>
       )}

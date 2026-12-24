@@ -3,7 +3,6 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
-import { startServer } from "../../src/server";
 import { imageResponseUsageFromBytes, imageResponseUsageObservationFromBytes, IMAGES_USAGE_MAX_JSON_BYTES } from "../../src/server/images";
 import { observeRequestLogsForTests, type RequestLogEntry } from "../../src/server/request-log";
 import { readUsageEntries, resetUsageReadCacheForTests } from "../../src/usage/log";
@@ -18,9 +17,12 @@ import type { OcxConfig } from "../../src/types";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { managementFetch } from "../helpers/management-auth";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
+import { createServerTracker } from "../helpers/leftover-servers";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 setDefaultTimeout(20_000);
+
+const { startServer, stopLeftoverServers } = createServerTracker();
 
 const DIRECT_TOKEN = fakeChatGptJwt({ chatgpt_account_id: "acct-image-usage" });
 
@@ -39,7 +41,9 @@ beforeEach(() => {
   resetUsageReadCacheForTests();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A case that times out never reaches its own stop, and its server would keep this home open.
+  await stopLeftoverServers();
   observerStop?.();
   observerStop = undefined;
   resetUsageSummaryCacheForTests();
@@ -315,38 +319,34 @@ test("input/output totals without total_tokens are accepted and computed once", 
   }
 });
 
-test("malformed JSON and invalid token counts never fail generation or change bytes", async () => {
-  for (const rawText of [
-    '{"created":1767000000,"data":[',
-    '{"created":1767000000,"data":[],"usage":{"input_tokens":-1,"output_tokens":2}}',
-    '{"created":1767000000,"data":[],"usage":{"input_tokens":1.5,"output_tokens":2}}',
-    '{"created":1767000000,"data":[],"usage":{"input_tokens":9007199254740992,"output_tokens":2}}',
-    '{"created":1767000000,"data":[],"usage":{"input_tokens":"10","output_tokens":2}}',
-    '{"created":1767000000,"data":[],"usage":{"total_tokens":-1}}',
-    '{"created":1767000000,"data":[],"usage":{"total_tokens":1.5}}',
-    '{"created":1767000000,"data":[],"usage":{"total_tokens":"10"}}',
-    '{"created":1767000000,"data":[],"usage":{"total_tokens":9007199254740992}}',
-    '{"created":1767000000,"data":[],"usage":{"input_tokens":-1,"output_tokens":2,"total_tokens":12}}',
-  ]) {
-    resetUsageSummaryCacheForTests();
-    usageAggregateCache.resetUsageAggregateCacheForTests();
-    resetUsageReadCacheForTests();
-    const raw = new TextEncoder().encode(rawText);
-    const upstream = startRawUpstream({ body: raw, headers: { "content-type": "application/json" } });
-    saveConfig(imagesConfig(upstream.baseUrl));
-    const server = startServer(0);
-    try {
-      const response = await postImage(server, "generations", { prompt: "a cat" });
-      expect(response.status).toBe(200);
-      expect(new Uint8Array(await response.arrayBuffer())).toEqual(raw);
-      const persisted = readUsageEntries();
-      expect(persisted.at(-1)?.usageStatus).toBe("unreported");
-      expect(persisted.at(-1)?.usage).toBeUndefined();
-      expect(persisted.at(-1)?.totalTokens).toBeUndefined();
-    } finally {
-      await server.stop(true);
-      await upstream.server.stop(true);
-    }
+// One case per server: ten starts in a single test exceeded its limit on a slow Windows runner.
+test.each([
+  '{"created":1767000000,"data":[',
+  '{"created":1767000000,"data":[],"usage":{"input_tokens":-1,"output_tokens":2}}',
+  '{"created":1767000000,"data":[],"usage":{"input_tokens":1.5,"output_tokens":2}}',
+  '{"created":1767000000,"data":[],"usage":{"input_tokens":9007199254740992,"output_tokens":2}}',
+  '{"created":1767000000,"data":[],"usage":{"input_tokens":"10","output_tokens":2}}',
+  '{"created":1767000000,"data":[],"usage":{"total_tokens":-1}}',
+  '{"created":1767000000,"data":[],"usage":{"total_tokens":1.5}}',
+  '{"created":1767000000,"data":[],"usage":{"total_tokens":"10"}}',
+  '{"created":1767000000,"data":[],"usage":{"total_tokens":9007199254740992}}',
+  '{"created":1767000000,"data":[],"usage":{"input_tokens":-1,"output_tokens":2,"total_tokens":12}}',
+])("malformed JSON and invalid token counts never fail generation or change bytes: %s", async rawText => {
+  const raw = new TextEncoder().encode(rawText);
+  const upstream = startRawUpstream({ body: raw, headers: { "content-type": "application/json" } });
+  saveConfig(imagesConfig(upstream.baseUrl));
+  const server = startServer(0);
+  try {
+    const response = await postImage(server, "generations", { prompt: "a cat" });
+    expect(response.status).toBe(200);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(raw);
+    const persisted = readUsageEntries();
+    expect(persisted.at(-1)?.usageStatus).toBe("unreported");
+    expect(persisted.at(-1)?.usage).toBeUndefined();
+    expect(persisted.at(-1)?.totalTokens).toBeUndefined();
+  } finally {
+    await server.stop(true);
+    await upstream.server.stop(true);
   }
 });
 

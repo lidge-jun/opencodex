@@ -439,6 +439,7 @@ export interface CatalogTrustedOpenAiApiPolicySnapshot {
 export interface CatalogProviderDiscoveryPolicySnapshot {
   readonly provider: string;
   readonly registryTransportMatch: boolean;
+  readonly reserveReasoningOutputHeadroom: boolean;
   readonly location: Readonly<{
     readonly spec: "absent" | "present";
     readonly url: CatalogDiscoveryPolicyField<string | undefined>;
