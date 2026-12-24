@@ -122,7 +122,7 @@ function poolPlacementResponse(
   }
   // Let the chain apply its own hop and spend guards. A local hold does
   // not prove upstream exhaustion for quota-only failover.
-  if (candidate) return markPolicyCandidateRefusal(response);
+  if (candidate) return markPolicyCandidateRefusal(response, "pool-placement");
   markLocalRefusalNonReplayable(response);
   return response;
 }

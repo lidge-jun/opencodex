@@ -41,8 +41,11 @@ diagnostics to the combo's logical row. The request context retains its resolved
 compaction policy checks. Both fields stay internal and the route trace keeps the initial pick.
 A synthetic exhaustion response can retain child diagnostics. For example, the quota-cooldown
 snapshot exit can adopt the last failed child's diagnostics before returning a synthetic 503 with
-quota cooldown advice. Only HTTP 402 and 429 qualify as retained quota responses, and the replay
-refusal marker excludes those refusals from quota retention. An HTTP 504 from a
+quota cooldown advice. Only HTTP 402 and 429 qualify as retained quota responses. A replay
+refusal or an unsent automatic Pool placement hold cannot claim that slot. On exhaustion,
+a skipped Pool candidate keeps its zero-send attempt row without replacing the last sent
+target's response or diagnostics. With no send, the local hold can still explain the failure.
+An HTTP 504 from a
 [local web-search deadline](../data-planes/error-detail.md) is ineligible by status and carries
 no upstream condition in the combo warning. The [combo fallback policy](../fallback-policy.md)
 defines when a committed hosted-search stream counts as a target success.

@@ -160,9 +160,10 @@ async function callLink(
   const turn = tryAdmitTurn();
   if (!turn) throw new Error("fixture turn not admitted");
   try {
-    const response = await handleResponses(req, cfg, { model: "", provider: "" }, { ...options, admission, turnAdmissionLease: turn });
+    const logCtx: RequestLogContext = { model: "", provider: "" };
+    const response = await handleResponses(req, cfg, logCtx, { ...options, admission, turnAdmissionLease: turn });
     return { status: response.status, body: await response.text(), retryAfter: response.headers.get("retry-after"),
-      nonReplayable: isNonReplayableResponse(response) };
+      nonReplayable: isNonReplayableResponse(response), logCtx };
   } finally { turn.release(); }
 }
 
@@ -473,6 +474,79 @@ for (const kind of ["combo", "policy"] as const) {
     if (result.status === 503) expect(result.nonReplayable).toBe(true);
   });
 }
+
+test.each([
+  ["quota", 429, true, 401], ["quota", 429, true, 403], ["quota", 429, false, 401],
+  ["health", 503, false, 401], ["paused", 403, false, 401],
+  ["quota", 429, false, 429], ["quota", 429, false, 402], ["health", 503, false, 429],
+] as const)("Combo %s skip (%i, first=%s) keeps the sent target's %i and attribution", async (hold, localStatus, first, status) => {
+  const fixture = fallbackFixture("combo", hold);
+  if (!first) fixture.cfg.combos!.chain!.targets.reverse();
+  const message = status === 429 ? "backup quota refusal" : "invalid api key";
+  const harness = installHarness({ responseForSend: () => Response.json({
+    error: { type: status === 429 ? "insufficient_quota" : "authentication_error", message },
+  }, { status }) });
+  const result = await callLink(fixture, "combo/chain");
+  expect(harness.sends).toEqual(["Bearer fixture-backup"]);
+  const local = { provider: "openai", status: localStatus, sendCount: 0 };
+  const sent = { provider: "backup", status, sendCount: 1 };
+  expect(result.logCtx.attempts).toMatchObject(first ? [local, sent] : [sent, local]);
+  expect(result.status).toBe(status);
+  expect(result.body).toContain(message);
+  expect(result.logCtx.comboFailureProvider).toBe("backup");
+  expect(result.logCtx.comboFailureRoute).toBe("backup/m");
+});
+
+test.each([[true, 401], [false, 401], [false, 502]] as const)(
+  "a local Pool hold (first=%s) preserves real quota precedence on a sent %i", async (first, status) => {
+    const fixture = fallbackFixture("combo", "quota");
+    const { cfg } = fixture;
+    cfg.providers.spare = { ...cfg.providers.backup!, apiKey: "fixture-spare", baseUrl: "https://spare.example/v1" };
+    const targets = cfg.combos!.chain!.targets;
+    targets.splice(1, 0, { provider: "spare", model: "m" });
+    if (!first) targets.push(targets.shift()!);
+    const harness = installHarness({ responseForSend: auth => auth === "Bearer fixture-spare"
+      ? Response.json({ error: { type: "insufficient_quota", message: "spare quota refusal" } }, { status: 429 })
+      : Response.json({ error: { message: status === 401 ? "invalid api key" : "bad gateway" } }, { status }) });
+    const result = await callLink(fixture, "combo/chain");
+    // The transport may retry the 502 on the same target.
+    expect(harness.sends[0]).toBe("Bearer fixture-spare");
+    expect([...new Set(harness.sends.slice(1))]).toEqual(["Bearer fixture-backup"]);
+    expect(result.logCtx.attempts).toHaveLength(3);
+    expect(result.status).toBe(status === 401 ? 429 : 502);
+    expect(result.body).toContain(status === 401 ? "spare quota refusal" : "bad gateway");
+    expect(result.logCtx.comboFailureProvider).toBe(status === 401 ? "spare" : "backup");
+  },
+);
+
+test("an intervening unsent target and a skipped Pool cannot displace a sent failure", async () => {
+  const fixture = fallbackFixture("combo", "quota");
+  const { cfg } = fixture;
+  cfg.providers.spare = { ...cfg.providers.backup!, apiKey: undefined, baseUrl: "https://spare.example/v1" };
+  const targets = cfg.combos!.chain!.targets;
+  targets.reverse();
+  targets.splice(1, 0, { provider: "spare", model: "m" });
+  const harness = installHarness({ responseForSend: () => Response.json({
+    error: { type: "insufficient_quota", message: "backup quota refusal" },
+  }, { status: 429 }) });
+  const result = await callLink(fixture, "combo/chain");
+  expect(harness.sends).toEqual(["Bearer fixture-backup"]);
+  expect(result.logCtx.attempts?.map(attempt => attempt.sendCount)).toEqual([1, 0, 0]);
+  expect(result.status).toBe(429);
+  expect(result.body).toContain("backup quota refusal");
+  expect(result.logCtx.comboFailureProvider).toBe("backup");
+});
+
+test("an unsent Pool can still explain an exhausted Combo when nothing dispatched", async () => {
+  const fixture = fallbackFixture("combo", "quota");
+  fixture.cfg.combos!.chain!.targets.pop();
+  const harness = installHarness();
+  const result = await callLink(fixture, "combo/chain");
+  expect(harness.sends).toEqual([]);
+  expect(result.status).toBe(429);
+  expect(result.body).toContain("quota or cooldown");
+  expect(result.logCtx.comboFailureProvider).toBe("openai");
+});
 
 test.each(["quota only", "no consent", "consent"] as const)(
   "a local Pool health hold preserves metered Combo controls with %s", async policy => {

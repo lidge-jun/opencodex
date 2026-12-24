@@ -17,7 +17,7 @@ import { isMetaAiResponsesDestination } from "../../responses/muse-tool-name-ali
 import { chatCanPreserveMandatoryToolChoice, hasMandatoryToolChoice } from "./combo-required-tool-contract";
 import { carriesCompactionTrigger, claudeRejectsForcedChoice, forcedToolChoiceHandling } from "../../protocols/forced-tool-choice";
 import { refuseMandatoryToolChoice, requestUserAgent } from "./mandatory-tool-choice";
-import { isComboVisionDescriptionRefusal, isPolicyCandidateRefusal, isMandatoryToolChoiceRefusal, forcedToolChoiceRefusalModel } from "./policy-request-scope";
+import { isComboVisionDescriptionRefusal, isPolicyCandidateRefusal, isPoolPlacementRefusal, isMandatoryToolChoiceRefusal, forcedToolChoiceRefusalModel } from "./policy-request-scope";
 import { isCodexAccountCooldownResponse } from "../../codex/account-cooldown-response";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { parseSyntheticRowId } from "../fast-row";
@@ -941,23 +941,26 @@ export async function executeComboResponses(
   // Dispatched targets, not attempted picks: it indexes the declared target list so the clamp
   // below can tell how many targets are still entitled to a send.
   let comboTargetsDispatched = 0;
-  // The child log behind `lastFailure`. The natural end of the ladder adopts it inside the
-  // no-more-targets branch; a budget refusal ends the ladder one iteration later, where that
-  // iteration's own `childLog` is already out of scope.
+  // A refused hop uses the current child even if exhaustion would report another target.
   let lastFailedChildLog: RequestLogContext | undefined;
   // The target behind `lastFailure`, so the next dispatch can tell a hop from a same-target retry.
   let lastFailedTarget: { provider: string; model: string } | undefined;
   let lastFailedRetryAfter: string | undefined;
-  // The exhausted-combo mapping below runs outside the loop, where `failure.upstreamCode`
-  // is gone, so carry the loop's own classification decision instead of re-deriving a
-  // weaker one from the status alone (#4149).
-  let lastFailureClassifiesOverflow = false;
+  // A skipped Pool target owns the hop decision, but the last dispatched target
+  // still owns the answer. Keep its log and overflow classification together (#4149).
+  type FailureOwner = {
+    response: Response;
+    childLog: RequestLogContext;
+    upstreamCode?: string;
+    classifiesOverflow: boolean;
+  };
+  let lastSentFailure: FailureOwner | undefined;
+  let exhaustionOwner: FailureOwner | undefined;
   const clientOverflowResponse = (source: Response, message?: string): Response => carryReplayRefusalToClient(source,
     (rawBody as { stream?: unknown } | null)?.stream === true
       ? streamingContextOverflowResponse(responseModel, options.translatorBudget, message)
       : jsonContextOverflowResponse(message));
   let zeroOutputLimitFailure: { childLog: RequestLogContext; usage?: OcxUsage } | undefined;
-  let lastFailureUpstreamCode: string | undefined;
   let lastFailureText: string | undefined;
   const wantsStream = (rawBody as { stream?: unknown } | null)?.stream === true || (body as { stream?: unknown } | null)?.stream === true;
   // Local input admission refusals (#1524), while every failed target so far was one: such a
@@ -976,15 +979,16 @@ export async function executeComboResponses(
   // fresh cooldown is not a reason the request found no target.
   const quotaCooldownSnapshot = snapshotComboQuotaCooldowns(config, comboId);
   const exhaustedFailure = (targetsExhausted = false): Response => {
-    const finalize = (response: Response, childLog = lastFailedChildLog): Response => {
+    const terminal = exhaustionOwner?.response ?? lastFailure;
+    const finalize = (response: Response, childLog = exhaustionOwner?.childLog ?? lastFailedChildLog): Response => {
       if (childLog) adoptFailedChildLog(childLog);
       return response;
     };
-    if (combo.quotaOnlyFallback && lastFailure) return finalize(lastFailure);
+    if (combo.quotaOnlyFallback && lastFailure) return finalize(lastFailure, lastFailedChildLog);
     if (contextFailure) {
       return finalize(contextFailure.response, contextFailure.childLog);
     }
-    if (lastFailure && lastFailureUpstreamCode === "zero_output_token_limit" && zeroOutputLimitFailure) {
+    if (exhaustionOwner?.upstreamCode === "zero_output_token_limit" && zeroOutputLimitFailure) {
       adoptFailedChildLog(zeroOutputLimitFailure.childLog);
       // The terminal builder normalizes wire usage even when the child supplied none.
       logCtx.clientResponseUsage = "synthetic";
@@ -994,11 +998,11 @@ export async function executeComboResponses(
     }
     if (targetsExhausted && toolChoiceRefusalsOnly === true && forcedChoiceModel) return finalize(refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel));
     if (targetsExhausted && toolChoiceRefusalsOnly === true) return finalize(comboUnavailableResponse("No available targets for combo; attempted targets cannot preserve mandatory tool_choice", { diagnostics: unsupportedToolChoice(comboTargetsDispatched) }));
-    if (lastFailure?.status === 429 || lastFailure?.status === 402) return finalize(lastFailure);
+    if (terminal?.status === 429 || terminal?.status === 402) return finalize(terminal);
     const privacyOrLastFailure = () => xaiPrivacyFailure
       ? finalize(xaiPrivacyFailure.response, xaiPrivacyFailure.childLog)
-      : finalize(lastFailure!);
-    if (!lastFailure || ![400, 401, 403].includes(lastFailure.status)) return privacyOrLastFailure();
+      : finalize(terminal!);
+    if (!terminal || ![400, 401, 403].includes(terminal.status)) return privacyOrLastFailure();
     if (quotaFailure) return finalize(quotaFailure, quotaFailedChildLog);
     // The quota-refused target was cooled before this request picked, so the ladder never saw
     // its refusal. The cooldown, with its Retry-After, is still the honest answer.
@@ -1654,14 +1658,15 @@ export async function executeComboResponses(
     }
     attemptRetained = true;
     lastFailure = failure.response;
-    lastFailureUpstreamCode = failure.upstreamCode;
     lastFailureText = failure.classificationText;
     toolChoiceRefusalsOnly = (toolChoiceRefusalsOnly ?? true) && isMandatoryToolChoiceRefusal(failure.response);
     forcedChoiceModel ??= forcedToolChoiceRefusalModel(failure.response);
     const localDeadline = failure.response.status === 504 && upstreamErrorIsLocal(childLog);
     // A real target failure ends the session pin (#7525).
     if (!localDeadline) jevPin?.forget();
-    if (!quotaFailure && !replayRefusal && (lastFailure.status === 429 || lastFailure.status === 402)) {
+    const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
+    const skippedPool = attempt.sendCount === 0 && !locallyConfirmedExhaustion && isPoolPlacementRefusal(lastFailure);
+    if (!quotaFailure && !replayRefusal && !skippedPool && (lastFailure.status === 429 || lastFailure.status === 402)) {
       quotaFailure = lastFailure;
       quotaFailedChildLog = childLog;
     }
@@ -1687,7 +1692,6 @@ export async function executeComboResponses(
     }
     // A non-replayable failure can come from a committed provider terminal or a send whose
     // outcome is ambiguous. Neither permits another target, regardless of the HTTP status.
-    const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
     // The request-local budget verdict belongs to the canonical OpenRouter destination that
     // priced this request. Another configured upstream echoing the wording earns no exception.
     const budgetRefusal = failure.openRouterWeightExceedsBudget === true
@@ -1718,7 +1722,11 @@ export async function executeComboResponses(
     const classifyOverflow = failure.response.status === 413 && !lateAttributionRefusal
       && (wantsStream || (failure.upstreamCode !== "outbound_body_too_large"
         && failure.upstreamCode !== "translation_buffer_limit"));
-    lastFailureClassifiesOverflow = classifyOverflow;
+    const currentFailure = {
+      response: failure.response, childLog, upstreamCode: failure.upstreamCode, classifiesOverflow: classifyOverflow,
+    };
+    if (attempt.sendCount > 0) lastSentFailure = currentFailure;
+    exhaustionOwner = skippedPool && lastSentFailure ? lastSentFailure : currentFailure;
     if (storedPool401ReplayDispatched) {
       if (failureDecision === "hop" && unreadableEncryptedAgentTask && !comboPayloadReadable) {
         const recoveredTarget = await pickWithWait({
@@ -1937,17 +1945,14 @@ export async function executeComboResponses(
       if (!initialSend?.producerOwned) initialSend?.permit.release();
     }
   }
-    const failure = exhaustedFailure(true);
-  if (
-    failure === lastFailure && lastFailure?.status === 413
-    && lastFailureClassifiesOverflow
-  ) {
+  const failure = exhaustedFailure(true);
+  if (failure === exhaustionOwner?.response && failure.status === 413 && exhaustionOwner.classifiesOverflow) {
     if (localAdmissionRefusals?.length) logCtx.errorCode = "input_admission_refused";
     const localMessage = localAdmissionRefusals?.length
       ? `opencodex refused this turn locally; nothing was sent upstream. No target of this combo `
         + `that was tried can fit its input: ${localAdmissionRefusals.join(" ")} Compact the conversation before retrying.`
       : undefined;
-    return clientOverflowResponse(lastFailure, localMessage);
+    return clientOverflowResponse(failure, localMessage);
   }
   return failure;
 }
