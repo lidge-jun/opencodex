@@ -72,7 +72,7 @@ and not a `/decisions` endpoint), `buildJevState` also includes `signals.estimat
 supplies a positive safe-integer input-token estimate via `resolveJevEstimatedInputTokens` in `src/combos/request-capability.ts`
 (reusing the `comboCapabilityGate` estimate for `union` combos without re-parsing, falling back to `estimateComboInputTokens` only for non-`union` combos, and skipping non-`systemone` or `/decisions` endpoints); canonical TypeSafe (`jev`) always omits it so
 `tests/fixtures/jev-typesafe-request-golden.json` stays byte-for-byte unchanged. All three text samples omit recognized Codex protected envelopes
-and Claude Code `<system-reminder>` blocks before clipping, including nested and unclosed blocks.
+and Claude Code `<system-reminder>` blocks before clipping, including nested and unclosed blocks. Clipping never keeps half of a surrogate pair.
 Only an envelope-only `codex_internal_context` goal outside a reminder may supply a fallback task;
 reminder-only text supplies no task. Reminder-free inputs keep their existing sampling behavior.
 When routing to a Decisions endpoint (`isDecisionsEndpoint`), `formatDecisionsInput` projects this state into

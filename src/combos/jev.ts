@@ -270,15 +270,19 @@ function appendTrimmedRange(
   }
 }
 
+/** A cut that keeps half of a surrogate pair makes the decision request invalid JSON for the service. */
+const wholeHead = (text: string): string => text.replace(/[\uD800-\uDBFF]$/, "");
+const wholeTail = (text: string): string => text.replace(/^[\uDC00-\uDFFF]/, "");
+
 function sampledTask(sample: BoundedTextSample): string {
   if (sample.length <= TASK_CHARS) return sample.head.slice(0, sample.length);
-  return `${sample.head.slice(0, TASK_HEAD_CHARS)}${TASK_CLIP_MARK}${sample.tail}`;
+  return `${wholeHead(sample.head.slice(0, TASK_HEAD_CHARS))}${TASK_CLIP_MARK}${wholeTail(sample.tail)}`;
 }
 
 function clipTask(text: string): string {
   const trimmed = text.trim();
   if (trimmed.length <= TASK_CHARS) return trimmed;
-  return `${trimmed.slice(0, TASK_HEAD_CHARS)}${TASK_CLIP_MARK}${trimmed.slice(-TASK_TAIL_CHARS)}`;
+  return `${wholeHead(trimmed.slice(0, TASK_HEAD_CHARS))}${TASK_CLIP_MARK}${wholeTail(trimmed.slice(-TASK_TAIL_CHARS))}`;
 }
 
 function taskWithoutProtectedEnvelopes(text: string): string {
@@ -437,14 +441,14 @@ export function buildJevState(
     if (isRecord(last)
       && (last.type === "function_call_output" || last.type === "custom_tool_call_output")) {
       step.type = "tool_step";
-      step.last_tool_output_tail = tailWithoutProtectedEnvelopes(outputText(last.output), TOOL_OUTPUT_TAIL_CHARS);
+      step.last_tool_output_tail = wholeTail(tailWithoutProtectedEnvelopes(outputText(last.output), TOOL_OUTPUT_TAIL_CHARS));
       const callId = typeof last.call_id === "string" ? last.call_id : "";
       if (callId) {
         for (let index = input.length - 2; index >= 0; index -= 1) {
           const call = input[index];
           if (!isRecord(call) || call.call_id !== callId) continue;
           if (call.type !== "function_call" && call.type !== "custom_tool_call") continue;
-          step.tool_call = { name: String(call.name ?? "").slice(0, TOOL_NAME_CHARS) };
+          step.tool_call = { name: wholeHead(String(call.name ?? "").slice(0, TOOL_NAME_CHARS)) };
           break;
         }
       }
@@ -474,7 +478,7 @@ export function buildJevState(
       ...(estimatedTokens !== undefined ? { estimated_tokens: estimatedTokens } : {}),
     },
     step,
-    ...(previousAssistant ? { previous_assistant: previousAssistant.slice(-ASSISTANT_TAIL_CHARS) } : {}),
+    ...(previousAssistant ? { previous_assistant: wholeTail(previousAssistant.slice(-ASSISTANT_TAIL_CHARS)) } : {}),
     ...(Object.keys(operatorNotes).length ? { operator_notes: operatorNotes } : {}),
   };
 }
