@@ -108,7 +108,7 @@ describe("a runtime of an account that is not in use", () => {
     await use(second);
     const shown = await status();
     expect(shown).toMatchObject({ runtimes: [], savedAccountRuntimes: [{ id: one, accelerator: "T4", state: "ready", account: "home-alias" }] });
-    const agent = JSON.stringify(statusFields(shown, [], new Set()));
+    const agent = JSON.stringify(statusFields(shown, [], ""));
     expect(agent).toContain('"available":true');
     for (const hidden of [one, "home-alias"]) expect(agent).not.toContain(hidden);
     // Without an alias it is the masked address.
