@@ -12,6 +12,7 @@ import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex
 import { saveConfig } from "../../src/config";
 import { MAX_JSON_BODY_CONTAINERS } from "../../src/lib/json-container-count";
 import { startServer } from "../../src/server";
+import { MAX_ACTIVE_REQUEST_CONTAINERS, requestContainerBudget } from "../../src/server/request-container-budget";
 import { resetLifecycleDrainStateForTests, tryAdmitTurn } from "../../src/server/lifecycle";
 import { resolveAudioClient } from "../../src/server/audio-client";
 import { handleLiveSessionCreate } from "../../src/server/audio-live-sessions";
@@ -189,7 +190,55 @@ test("brackets in a plain SDP offer are not counted", async () => {
   expect(fixture.calls.length).toBe(1);
 });
 
+for (const path of ["/v1/live", "/v1/realtime/calls"]) {
+  test(path + " with an audio key answers 503 while the budget for large requests is full", async () => {
+    fixture = createFixture();
+    const session = JSON.stringify({ model: "gpt-live-1.1", list: Array.from({ length: 30_000 }, () => []) });
+    const form = new FormData();
+    form.set("sdp", "v=0\r\n");
+    form.set("session", session);
+    const bodies: Array<[BodyInit, Record<string, string>]> = [
+      ['{"sdp":"v=0\\r\\n","session":' + session + "}", { "content-type": "application/json" }], [form, {}],
+    ];
+    for (const [body, type] of bodies) {
+      const send = () => fetchOriginal(new URL(path, fixture!.server.url), {
+        method: "POST", headers: { authorization: "Bearer " + KEY, ...type }, body,
+      });
+      const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS)!;
+      try {
+        fixture.calls.length = 0;
+        const refused = await send();
+        expect({ status: refused.status, retryAfter: refused.headers.get("retry-after") }).toEqual({ status: 503, retryAfter: "5" });
+        await refused.text();
+        expect(fixture.calls).toHaveLength(0);
+      } finally { others.release(); }
+      const accepted = await send();
+      await accepted.text();
+      expect(accepted.status).toBe(201);
+      expect(requestContainerBudget.metrics().charged).toBe(0);
+    }
+  }, 30_000);
+}
+
 describe("GPT-Live session creation", () => {
+  test("a large session shares the budget for large requests and returns its charge", async () => {
+    fixture = createFixture();
+    const large = { ...offer, session: { ...offer.session, list: Array.from({ length: 30_000 }, () => []) } };
+    const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS)!;
+    try {
+      const refused = await create(large);
+      expect(refused.status).toBe(503);
+      expect(refused.headers.get("retry-after")).toBe("5");
+      expect((await refused.json() as { error: { code: string } }).error.code).toBe("server_busy");
+      expect(fixture.creates).toHaveLength(0);
+      expect((await create()).status).toBe(201);
+    } finally { others.release(); }
+    const accepted = await create(large);
+    await accepted.text();
+    expect(accepted.status).toBe(201);
+    expect(requestContainerBudget.metrics().charged).toBe(0);
+  }, 30_000);
+
   test("relays the session to the API-key provider and answers with a key-bound alias", async () => {
     fixture = createFixture();
     const response = await create(offer, KEY, { "openai-safety-identifier": "hashed-user" });

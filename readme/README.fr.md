@@ -165,6 +165,10 @@ Voir [SPONSORS.md](../SPONSORS.md).
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>Merci à <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> de sponsoriser ce projet ! RunAPI est une passerelle d'API d'IA unifiée : une seule clé d'API ouvre un catalogue de plus de 200 modèles d'OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot et d'autres. Elle prend en charge les formats OpenAI Chat Completions et Responses, Anthropic Messages et l'API native de Gemini, selon le modèle. Le routage intelligent garantit un accès rapide et stable, avec basculement automatique. La facturation se fait à l'usage, avec des prix descendant jusqu'à 10 % des tarifs officiels de l'API. Choisissez <code>RunAPI</code> dans le sélecteur Add provider ou exécutez <code>ocx provider add runapi</code>.</td>
 </tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>Merci à <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> de sponsoriser ce projet ! CometAPI est une passerelle d'API multimodèle compatible avec OpenAI qui donne aux développeurs accès à plus de 480 modèles d'IA, dont GPT, Grok, Gemini et DeepSeek, via un seul point d'accès et une seule clé d'API. Changez de modèle dans vos flux de développement sans jongler avec des clés ou des facturations distinctes par fournisseur, avec une tarification à l'usage transparente. Choisissez <code>CometAPI</code> dans le sélecteur Add provider ou exécutez <code>ocx provider add cometapi</code>.</td>
+</tr>
 </tbody>
 </table>
 

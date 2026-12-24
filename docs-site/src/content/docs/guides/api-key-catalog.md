@@ -31,6 +31,21 @@ The catalog is fetched from `/models` with your workspace key; availability and 
 follow your plan. This preset uses Chat Completions through the existing adapter. It does not
 sign in to an OpenDesign account or display subscription allowance windows.
 
+OpenDesign publishes these monthly credit limits on its [pricing page](https://open-design.ai/pricing/)
+and in its [billing guide](https://open-design.ai/help/billing/) (checked 2026-12-23). Credits are model
+usage value in USD, and API calls and the OpenDesign app draw from the same workspace pool.
+
+| Plan | All model credits per month | DeepSeek V4.1 Flash per month | DeepSeek V4.1 Flash per 7 days |
+| --- | --- | --- | --- |
+| Go | up to $220 | up to $140 | up to $30 |
+| Go Plus | up to $310 | up to $190 | up to $40 |
+| Go Pro | up to $780 | up to $425 | up to $90 |
+| Go Max | up to $1,410 | up to $710 | up to $150 |
+
+The DeepSeek V4.1 Flash columns are caps within the plan's Coding Plan credits, not extra credits. Go also
+limits this model to $10 per 5 hours. Your remaining balance and reset time are shown only in the OpenDesign
+Cloud console.
+
 **ClinePass** uses a Cline API key with the [official subscription catalog](https://docs.cline.bot/getting-started/clinepass)
 and [Chat Completions endpoint](https://docs.cline.bot/api/chat-completions), operated by Cline Bot Inc. under
 [Cline's terms](https://cline.bot/tos). A routed id such as `cline-pass/cline-pass/kimi-k3` is

@@ -314,7 +314,9 @@ describe("Command Code provider", () => {
   test("the login callback reads a small body and parses only one that holds its state", async () => {
     let opened!: (url: string) => void;
     const auth = new Promise<string>(resolve => { opened = resolve; });
-    const login = loginCommandCode({ onAuth: info => opened(info.url), onProgress: () => {} }, { importLocal: "off" });
+    const controller = new AbortController();
+    const login = loginCommandCode({ onAuth: info => opened(info.url), onProgress: () => {}, signal: controller.signal }, { importLocal: "off" });
+    const ended = login.catch(() => undefined);
     const query = new URL(await auth).searchParams;
     const callback = query.get("callback")!;
     const state = query.get("state")!;
@@ -343,25 +345,34 @@ describe("Command Code provider", () => {
       expect(await login).toMatchObject({ access: "sk-callback", accountId: "u-1", source: "oauth" });
     } finally {
       parse.mockRestore();
+      controller.abort();
+      await ended;
     }
   });
 
   test("the login callback accepts a state written with JSON escapes", async () => {
     let opened!: (url: string) => void;
     const auth = new Promise<string>(resolve => { opened = resolve; });
-    const login = loginCommandCode({ onAuth: info => opened(info.url), onProgress: () => {} }, { importLocal: "off" });
+    const controller = new AbortController();
+    const login = loginCommandCode({ onAuth: info => opened(info.url), onProgress: () => {}, signal: controller.signal }, { importLocal: "off" });
+    const ended = login.catch(() => undefined);
     const query = new URL(await auth).searchParams;
     const escape = (text: string) => [...text].map(char => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0")).join("");
     const post = (state: string) => fetch(query.get("callback")!, {
       keepalive: false, method: "POST", headers: { "content-type": "application/json" },
       body: '{"apiKey":"sk-escaped","state":"' + escape(state) + '","userId":"u-2","userName":"tester","keyName":"cli"}',
     });
-    const wrong = await post("another-login");
-    expect(wrong.status).toBe(400);
-    expect(await wrong.text()).toContain("state mismatch");
-    const accepted = await post(query.get("state")!);
-    expect({ status: accepted.status, body: await accepted.text() }).toEqual({ status: 200, body: '{"success":true}' });
-    expect(await login).toMatchObject({ access: "sk-escaped", accountId: "u-2" });
+    try {
+      const wrong = await post("another-login");
+      expect(wrong.status).toBe(400);
+      expect(await wrong.text()).toContain("state mismatch");
+      const accepted = await post(query.get("state")!);
+      expect({ status: accepted.status, body: await accepted.text() }).toEqual({ status: 200, body: '{"success":true}' });
+      expect(await login).toMatchObject({ access: "sk-escaped", accountId: "u-2" });
+    } finally {
+      controller.abort();
+      await ended;
+    }
   });
 
   test("callback JSON pasted through the shared submit path: wrong state re-prompts, hashes survive", async () => {

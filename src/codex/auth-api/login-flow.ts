@@ -1,4 +1,4 @@
-import { readManagementJsonBodyOr, readOptionalManagementJsonBody, rethrowManagementBodyTooLarge } from "../../server/management/body";
+import { readManagementJsonBodyOr, readOptionalManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonFields, isJsonObject } from "../../server/management/body";
 import { withCodexAccountLogLabel } from "../account-label";
 import { isCodexAccountPaused, setCodexAccountPaused } from "../account-pause";
 import { getCodexAccountCredential, markCodexAccountValidated, readCodexAccountRecord, saveCodexAccountCredential, CodexCredentialRefreshLockTimeoutError, CodexCredentialRefreshBusyError, CodexCredentialRefreshStaleError } from "../account-store";
@@ -190,6 +190,7 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
     rethrowManagementBodyTooLarge(error);
     return jsonResponse({ error: "Invalid JSON" }, 400);
   }
+  if (!isJsonObject(body)) return jsonResponse({ error: "body must be an object" }, 400);
   const requestedAccountId = body.id?.trim();
   const reauth = body.reauth === true;
   if (requestedAccountId && !isValidCodexAccountId(requestedAccountId)) {
@@ -582,7 +583,7 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
 }
 
 export async function handleCodexAuthLoginCode(req: Request): Promise<Response> {
-  const body = (await readManagementJsonBodyOr(req, {})) as { flowId?: unknown; input?: unknown };
+  const body = (await readManagementJsonFields(req)) as { flowId?: unknown; input?: unknown };
   const flowId = typeof body.flowId === "string" ? body.flowId.trim() : "";
   const input = typeof body.input === "string" ? body.input : "";
   if (!flowId) return jsonResponse({ error: "flowId required" }, 400);
