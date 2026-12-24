@@ -457,7 +457,13 @@ explicit `wav`/`mp3` format, and produces an `OcxAudioContent` part. The parser 
 `src/adapters/openai-chat/messages.ts` emits it as an `input_audio` content part. A tool-result
 audio part cannot ride the text-only `role:"tool"` message; the adapter promotes it into a
 follow-up user message after the paired tool results, including audio from orphan tool results.
-Remote audio, unsupported formats, the
+
+The effective `anthropic` wire cannot carry audio, but `input_audio` in tool output is not refused
+there. The client replays that output on every later turn, so a refusal would lock the whole
+conversation. The parser's text marker is sent instead, and `src/adapters/anthropic-wire.ts` adds
+that an inline clip was not delivered. Audio in user content is still refused on this wire.
+
+Apart from that marker, remote audio, unsupported formats, the
 top-level `audio` spelling, developer audio, and audio in system or assistant content are
 refused. Native Responses, including both Azure aliases, forwards the original body; native Chat
 keeps its existing wire; the separate Chat-to-Responses projection still rejects audio/file

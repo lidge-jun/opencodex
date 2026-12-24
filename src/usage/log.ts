@@ -16,12 +16,14 @@ import { recordOwnedConfigPath } from "../lib/config-ownership";
 import {
   currentUsageLogRevision,
   openUsageLedger,
+  usageLedgerExists,
   readUsageLedgerExactly,
   readUsageLedgerToEnd,
   type UsageLedgerFile,
   type UsageLogRevision,
 } from "./ledger-file";
 export { currentUsageLogRevision, type UsageLogRevision } from "./ledger-file";
+import { usageLedgerLine } from "./ledger-row";
 import {
   usageLogPath,
   normalizeUsageEntry,
@@ -54,6 +56,7 @@ export {
   isKnownCacheAffinity,
   isKnownCacheAffinityReason,
   usageLogPath,
+  usageAttemptCount,
   usageTotalTokens,
   usageForFinalLog,
   usageStatusForFinalLog,
@@ -75,6 +78,7 @@ export type {
   RequestSpendTotals,
   CacheTelemetryProvenance,
   PersistedClaudeCompatibilityLog,
+  DroppedUsageAttempts,
   UsageStatus,
   UsageAccountLogLabel,
   CodexUsageAccountLogLabel,
@@ -131,9 +135,9 @@ export function setUsageLedgerAppendHook(hook: (() => void) | null): void {
 export function appendUsageEntry(entry: PersistedUsageEntry): void {
   const normalized = normalizeUsageEntry(entry);
   // Once invalid attempts are removed, persist their loss so future reads can still report it.
-  const line = `${JSON.stringify(normalized.attemptNormalizationDropped === true
+  const line = usageLedgerLine(normalized.attemptNormalizationDropped === true
     ? { ...normalized, attemptNormalizationDropped: true }
-    : normalized)}\n`;
+    : normalized);
   const path = usageLogPath();
   const now = Date.now();
   const doAppend = (): void => {
@@ -681,7 +685,7 @@ export async function readUsageSnapshotForManagement(maxReadBytes = MANAGEMENT_U
 }> {
   if (!Number.isSafeInteger(maxReadBytes) || maxReadBytes <= 0) throw new RangeError("management usage max read bytes must be positive");
   const path = usageLogPath();
-  if (!existsSync(path)) return { entries: [], revision: null, truncatedPrefixBytes: 0, entriesTruncated: false, entriesDropped: 0 };
+  if (!usageLedgerExists(path)) return { entries: [], revision: null, truncatedPrefixBytes: 0, entriesTruncated: false, entriesDropped: 0 };
   const observed = currentUsageLogRevision();
   const key = `${usageLogIdentityKey(observed)}\0${maxReadBytes}`;
   const observedSize = observed?.size ?? 0;
@@ -754,7 +758,7 @@ export function normalizePersistedUsageRow(value: unknown): PersistedUsageEntry 
 
 export function readUsageEntries(): PersistedUsageEntry[] {
   const path = usageLogPath();
-  if (!existsSync(path)) return [];
+  if (!usageLedgerExists(path)) return [];
   const ledger = openUsageLedger(path);
   let text: string;
   try {
@@ -797,11 +801,11 @@ function parseUsageLines(lines: string[]): PersistedUsageEntry[] {
 export function readRecentUsageEntries(limit: number, configDir?: string): PersistedUsageEntry[] {
   if (!Number.isFinite(limit) || limit <= 0) return [];
   const path = usageLogPath(configDir);
-  if (!existsSync(path)) return [];
+  if (!usageLedgerExists(path)) return [];
   let ledger: UsageLedgerFile | undefined;
   try {
     ledger = openUsageLedger(path);
-    const size = Number(ledger.stat().size);
+    const size = ledger.stat().size;
     if (size <= 0) return [];
     // Trace-sized rows need a larger per-row budget than the pre-trace ledger,
     // but startup hydration must never grow into an unbounded whole-file read.

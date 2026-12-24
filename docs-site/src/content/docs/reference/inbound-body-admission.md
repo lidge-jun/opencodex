@@ -113,6 +113,26 @@ Brackets inside strings do not count, so long text and images are not affected. 
 session measured for this limit had about 11,000. If a request reaches it, send fewer or simpler tool
 definitions, or start a shorter conversation.
 
+## Several very large requests at once
+
+Requests with more than **20,000 objects and arrays** also share a fixed limit of **4,000,000** across the
+process. A request counts from the moment its body is read until its response ends. Smaller requests are
+never counted, and a large request that is alone is always accepted.
+
+A large request that does not fit beside the others is refused with HTTP **503** and `Retry-After: 5`. No
+provider is contacted, and the refusal does not count as a provider failure. Repeat the request after the
+given time. The error body follows the API of the client. Most clients get the error code `server_busy`. A
+Gemini client gets `error.code` 503 with `error.status` `UNAVAILABLE`, and an Ollama client gets only a text
+in `error`. A WebSocket client gets an error frame with status 503 and `server_busy`. If the refused frame
+steers or continues a running turn, that turn keeps running.
+
+Large frames that steer or continue the same running turn add up until that turn ends. A later one can
+therefore be refused even when no other request is running. Waiting does not help then, because the space is
+free only after the turn has ended.
+
+`GET /api/system/memory` shows the current total, the highest total and the number of refusals under
+`requestContainers`.
+
 ## What the budget measures
 
 The configured budget counts admission units: full allowances before parsing, then measured

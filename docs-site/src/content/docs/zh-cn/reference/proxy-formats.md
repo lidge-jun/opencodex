@@ -181,6 +181,8 @@ choice 增量、带 `finish_reason` 的终止 choice，以及 `data: [DONE]`。�
 
 这些端点使用 Claude Code 和兼容客户端所采用的 Anthropic Messages 方言。大多数请求会被转换为 Responses，按常规路由，然后再转换回 Anthropic JSON 或 Anthropic SSE。
 
+转换后的请求发送到 `api.openai.com` 的 OpenAI Responses API 时，1 到 15 的 `max_tokens` 会按 16 发送，这是该 API 接受的最小值。因此响应最多可能有 16 个 token。其他值保持不变。
+
 转换后的 Messages 请求在重放推理数据时共享整个请求的转换预算，其中包含编码和解码产生的副本开销。
 超出预算时返回 HTTP 413 和 `translation_buffer_limit`，不会为了满足限制而截断签名或不透明推理数据。
 原生 Anthropic 透传使用独立的请求体大小限制。
@@ -228,7 +230,7 @@ user-agent。响应为 `{ "version": 1, "models": [...] }`，带有 `Cache-Contr
 不需要管理员令牌，也不上传配置。条目是 hub 发放的 Desktop 配置模型，不是 Codex 目录行。
 
 此格式与 `ids=cli` 或任意 `client_version` 一起使用时返回 HTTP 400。不指定格式时，上述普通
-契约保持不变。Claude 关闭时返回 `{ "version": 1, "models": [] }`；已连接的 Desktop apply
+契约保持不变。Messages API 关闭时返回 `{ "version": 1, "models": [] }`；已连接的 Desktop apply
 会视为不可用，不写入替代配置。返回普通目录而非版本 1 的旧 hub 不受支持，客户端不会回退到
 本地生成的 ID。
 

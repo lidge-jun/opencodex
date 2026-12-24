@@ -1,3 +1,4 @@
+import { rethrowRequestContainerCapacity } from "../request-container-budget";
 import type { ComboExclusion, ComboUnavailableDiagnostics } from "../../combos/resolve";
 import { markProxyError, markProxyQuotaExhaustion } from "../../lib/client-error-body";
 import { appendClientRetryIn, formatClientRetryAfter } from "../../lib/client-retry-after";
@@ -115,6 +116,7 @@ export function normalizeUpstreamErrorText(text: string, fallback: string): Norm
 
 
 export function decodeRequestErrorResponse(err: unknown, label: string, limitSource?: "xai-edit"): Response {
+  rethrowRequestContainerCapacity(err);
   if (isTranslatorBudgetExceededError(err)) {
     return markProxyError(formatErrorResponse(413, "request_too_large", "request translation buffer exceeded the safe limit", {
       code: "translation_buffer_limit",

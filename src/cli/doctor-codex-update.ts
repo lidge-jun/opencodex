@@ -1,16 +1,22 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { codexCliUpdateRecoveryBlocksAdmission } from "../codex/cli-update-recovery";
+import { readFullCodexCliUpdateJobList } from "../codex/cli-update-job";
+import { codexCliUpdateRecoveryBlocksAdmission, validRecord, type RecoveryRecord } from "../codex/cli-update-recovery";
 import { windowsCodexCliChildGone } from "../codex/windows-cli-recovery";
+import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 
 const LOCK = ".ocx-codex-cli-apply.lock", RECORDS = "codex-cli-update-recovery";
-const MAX_FILES = 1024;
+const MAX_FILES = 16_384, MAX_RECORDS = 256;
 
 export interface CodexUpdateLeftovers {
   readonly lines: string[];
   /** True when something of an unfinished update can refuse the next update or a settings change. */
   readonly failed: boolean;
+  /** True when an update may still be open, so nothing may go around it. */
+  readonly open?: boolean;
+  /** True when the records refuse the next update. A leftover lock refuses it too, but only after its job was accepted. */
+  readonly recordsRefuse?: boolean;
 }
 interface StoredRecord {
   readonly parentPid: number; readonly phase?: string; readonly pgid?: number | null;
@@ -45,29 +51,42 @@ const defaults: Probes = {
 
 const isFolder = (path: string): boolean => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
 
+function readRecordFile(path: string): StoredRecord | null {
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.size > 1024) throw new Error("record");
+  return JSON.parse(readFileSync(path, "utf8")) as StoredRecord | null;
+}
+const provenFinished = (record: StoredRecord | null, token: string): boolean =>
+  validRecord(record as RecoveryRecord, token) && record?.phase === "terminal";
+
 /** Reads only, and only describes: whether a record is open is decided by the check that an update and a setting use. */
-function describeRecords(folder: string, probes: Probes): { records: OpenRecord[]; unclear: boolean } {
+function describeRecords(folder: string, probes: Probes): { records: OpenRecord[]; unclear: boolean; total: number } {
   let names: string[];
-  try { names = readdirSync(folder).slice(0, MAX_FILES); } catch { return { records: [], unclear: true }; }
-  const records: OpenRecord[] = [], closed = new Set(names.filter(name => name.endsWith(".terminal")).map(name => name.slice(0, -9)));
+  try { names = readdirSync(folder).slice(0, MAX_FILES); } catch { return { records: [], unclear: true, total: 0 }; }
+  const records: OpenRecord[] = [], closed = new Set<string>();
   let unclear = names.length === MAX_FILES;
+  for (const name of names.filter(name => name.endsWith(".terminal"))) {
+    // Only its content says that a record is finished, not its name.
+    try { if (!provenFinished(readRecordFile(join(folder, name)), name.slice(0, -9))) throw new Error("record"); closed.add(name.slice(0, -9)); }
+    catch { unclear = true; }
+  }
   for (const name of names.filter(name => name.endsWith(".json"))) {
     const token = name.slice(0, -5);
     if (closed.has(token)) continue;
     try {
-      const path = join(folder, name), stat = lstatSync(path);
-      if (!stat.isFile() || stat.size > 1024) throw new Error("record");
-      const record = JSON.parse(readFileSync(path, "utf8")) as StoredRecord | null, pid = record?.pgid ?? 0;
+      const record = readRecordFile(join(folder, name)), pid = record?.pgid ?? 0;
       if (!record || !Number.isSafeInteger(record.parentPid) || record.parentPid <= 0) throw new Error("record");
-      if (record.phase === "terminal") { closed.add(token); continue; }
+      if (record.phase === "terminal") { if (!provenFinished(record, token)) throw new Error("record"); closed.add(token); continue; }
       // Only Windows names a child before it is created. Elsewhere a child may run although the record does not say so.
       records.push({ parentPid: record.parentPid, child: record.phase === "armed" && record.windows?.jobName === null ? "none"
         : Number.isSafeInteger(pid) && pid > 0 && probes.childGone(pid, record.windows?.creationTime ?? null, record.windows?.jobName ?? null) ? "gone" : "unknown" });
     } catch { unclear = true; }
   }
   // A write that was interrupted, or a file that no update writes.
-  if (names.some(name => !/\.(?:json|terminal|proof)$/.test(name) && !closed.has(name.slice(0, 36)))) unclear = true;
-  return { records, unclear };
+  const listed = new Set(names);
+  if (names.some(name => !/\.(?:json|terminal)$/.test(name) && !closed.has(name.slice(0, 36))
+    && !(name.endsWith(".proof") && listed.has(name.slice(0, -6) + ".json")))) unclear = true;
+  return { records, unclear, total: new Set(names.map(name => name.slice(0, 36))).size };
 }
 
 /** Leftover locks with the command they were found for: next to it on Windows, one level up elsewhere. */
@@ -91,11 +110,8 @@ function storedCommand(configDir: string): string | null {
   } catch { return null; }
 }
 
-/** PowerShell also ends a quoted text at a typographic quote, as in a user folder named O’Brien. Doubled, it stands for itself. */
-function quoted(path: string, platform: NodeJS.Platform): string {
-  return platform === "win32" ? "'" + path.replace(/['\u2018-\u201b]/g, "$&$&") + "'"
-    : "'" + path.replaceAll("'", "'\\''") + "'";
-}
+const quoted = (path: string, platform: NodeJS.Platform): string =>
+  platform === "win32" ? quotePowerShell(path) : "'" + path.replaceAll("'", "'\\''") + "'";
 
 /**
  * Reports what an unfinished Codex CLI update left behind, and how to clear it. Never removes anything:
@@ -106,14 +122,20 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
   const known = [...commands, storedCommand(configDir)].filter((command): command is string => !!command && isAbsolute(command));
   const locks = findLocks(known, probes.platform);
   const blocks = probes.blocks(configDir);
-  const { records, unclear } = blocks === false ? { records: [], unclear: false } : describeRecords(folder, probes);
-  const open = blocks ?? (records.length > 0 || unclear);
+  const { records, unclear, total } = blocks === false ? { records: [], unclear: false, total: 0 } : describeRecords(folder, probes);
+  // Too many records are refused before one of them is read. If all of them are finished, no update is open.
+  const onlyFinished = blocks === true && records.length === 0 && !unclear && total > MAX_RECORDS;
+  const open = !onlyFinished && (blocks ?? (records.length > 0 || unclear));
   const lines: string[] = [];
+  if (onlyFinished) {
+    lines.push("  !!  There are " + total + " records of finished Codex updates. Codex settings and updates are refused above " + MAX_RECORDS + ". None of these records is open.",
+      "      OpenCodex removes the old ones shortly after it starts. Restart it with 'ocx stop' and 'ocx start', wait a minute and run 'ocx doctor' again.");
+  }
   if (blocks === null && !open) {
     lines.push("  !!  Windows took too long to check the permissions of the Codex update records, so it is not known whether one is open.",
       "      Codex settings and updates can be refused for the same reason. Run 'ocx doctor' again when the PC is less busy.");
   }
-  if (locks.length === 0 && !open) return lines.length > 0 ? { lines, failed: true } : null;
+  if (locks.length === 0 && !open) return lines.length > 0 ? { lines, failed: true, open: !onlyFinished, recordsRefuse: blocks === true } : null;
   for (const { lock } of locks) lines.push("  !!  A Codex update left its lock, so the next update is refused: " + lock);
   if (open) lines.push("  !!  A Codex update has an open record, so Codex settings and updates can be refused: " + folder);
   const parents = [...new Set(records.map(record => record.parentPid))].filter(pid => probes.processAlive(pid));
@@ -135,5 +157,30 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
     lines.push("         " + (windows ? "Remove-Item -Recurse -Force -LiteralPath " : "rm -r ") + quoted(path, probes.platform));
   }
   lines.push("      5. Start OpenCodex again with 'ocx start'.");
-  return { lines, failed: true };
+  return { lines, failed: true, open: true, recordsRefuse: blocks === true };
+}
+
+/**
+ * Says why a full list of update jobs refuses the next update, and what helps. Null while there is room.
+ * While an update may still be open, its steps come first and no command is shown.
+ */
+export async function checkCodexUpdateJobList(configDir: string, leftovers: CodexUpdateLeftovers | null, read = readFullCodexCliUpdateJobList): Promise<CodexUpdateLeftovers | null> {
+  let full: Awaited<ReturnType<typeof read>>;
+  // A list that cannot be read is no full list. The update itself names that reason.
+  try { full = await read(configDir, leftovers?.recordsRefuse === true); } catch { return null; }
+  if (!full) return null;
+  const { finished, unclear, freeAt, waiting } = full;
+  const lines = [
+    "  !!  The list of Codex CLI updates is full (" + (finished + unclear) + "), so the next update is refused with store_full.",
+    "      " + finished + " finished, " + unclear + " still running or without a clear result.",
+    waiting ? "      Old finished ones make room for the next update once the steps above are done."
+      : freeAt ? "      Finished ones make room a day after they ended. The first one does so after " + new Date(freeAt).toLocaleString() + "."
+      : "      None of them makes room by itself, because OpenCodex does not know for sure how they ended.",
+  ];
+  if (leftovers?.open) lines.push("      Follow the steps above first, because an update may still be open. Then run 'ocx doctor' again.");
+  else if (waiting) return { failed: true, lines };
+  // Only the check shows a command, because it knows when the Node.js or the new version must not be used.
+  else lines.push((leftovers ? "      " : "      Codex settings still work. ") + (freeAt ? "To update before that" : "To update") + ", run 'ocx system codex-cli-update plan'. It shows the npm command, unless that is not safe here.",
+    "      Before you run that command, make sure that no update is running, and close Codex. It updates the Codex of the npm in your terminal.");
+  return { failed: true, lines };
 }
