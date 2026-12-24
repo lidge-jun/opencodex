@@ -1836,11 +1836,13 @@ test("Orca opens from the Codex card without a second toggle or a configuration 
   });
   const card = container.querySelector('.integration-card[data-client="codex"]')!;
   const link = [...card.querySelectorAll("button")].find(button => button.textContent?.trim() === "Orca")!;
+  link.focus();
   await act(async () => {
     link.click();
     await testWindow.happyDOM.waitUntilComplete();
   });
   expect(testWindow.location.hash).toBe("#integrations/orca");
+  expect(testWindow.document.activeElement?.id).toBe("integrations-tab-orca");
   expect(container.querySelector("#integrations-tab-orca")?.getAttribute("aria-selected")).toBe("true");
   const panel = container.querySelector<HTMLElement>("#integrations-panel-orca")!;
   expect(panel.hidden).toBe(false);

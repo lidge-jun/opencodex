@@ -80,7 +80,7 @@ function validFacets(value: Facets, filter: SourceFilter): boolean {
 
 type FacetResult = { key: string; facets?: Facets; inventory?: Inventory; failed?: boolean };
 type InventoryState = { identity: string; items: Inventory };
-type RosterState = { identity: string; devices: SourceDevice[] };
+type RosterState = { identity: string; devices: SourceDevice[]; unsupportedApps?: ReadonlySet<SourceClient> };
 
 // Keep the refresh lifecycle together: every request, timer, and event listener
 // belongs to this one subscription and is cancelled when it is disposed.
@@ -147,7 +147,9 @@ function subscribeToFacets({ apiBase, requested, generation, identity, resultKey
         return;
       }
       if (current()) {
-        setRoster({ identity, devices: facets.devices.map(row => row.device) });
+        // Capabilities survive a count refresh or failure for this proxy and session.
+        const unsupportedApps = new Set([...rosterDependentApps].filter(client => facets.apps[client] === undefined));
+        setRoster({ identity, devices: facets.devices.map(row => row.device), unsupportedApps });
         setResult({ key: resultKey, facets, inventory: selectableInventory });
       }
     } catch {
@@ -173,7 +175,7 @@ export function UsageSourcePicker({ apiBase, filter, onClient, onDevice, deviceL
   const [search, setSearch] = useState("");
   const [result, setResult] = useState<{ key: string; facets?: Facets; inventory?: Inventory; failed?: boolean }>({ key: "" });
   const [knownInventory, setKnownInventory] = useState<{ identity: string; items: Inventory }>({ identity: "", items: [] });
-  const [roster, setRoster] = useState<{ identity: string; devices: SourceDevice[] }>({ identity: "", devices: [] });
+  const [roster, setRoster] = useState<RosterState>({ identity: "", devices: [] });
   const identity = JSON.stringify([apiBase, session.generation]);
   const input = useRef<HTMLInputElement>(null);
   const filterKey = JSON.stringify(filter);
@@ -241,7 +243,7 @@ export function UsageSourcePicker({ apiBase, filter, onClient, onDevice, deviceL
         <div className="flex justify-between px-2 text-fg-muted"><span>{t("usageV2.apps")}</span><span>{t("usageV2.last30")}</span></div>
         {visibleClients.map(client => {
           const selected = filter?.client === client;
-          const unsupported = !selected && rosterDependentApps.has(client) && !!data.facets && data.facets.apps[client] === undefined;
+          const unsupported = !selected && roster.identity === identity && roster.unsupportedApps?.has(client);
           return <button key={client} type="button" role="radio" aria-checked={selected} tabIndex={selected || (!selectedClientVisible && visibleClients[0] === client) ? 0 : -1} onClick={() => onClient(client)} disabled={unsupported} className={cn("flex w-full items-center gap-3 rounded-control px-2 py-1.5 text-left hover:bg-surface focus-visible:outline-2 focus-visible:outline-highlight disabled:cursor-not-allowed disabled:opacity-50", selected && "bg-surface")}>
             <span className="shrink-0 text-fg-muted">{appMark(client)}</span><span className="min-w-0 flex-1"><span className="block">{clientLabel(client)}</span>{appDetail(client) && <span className="block text-xs text-fg-muted">{appDetail(client)}</span>}</span>
             <span className="text-fg-muted tabular-nums">{count(data.facets?.apps[client])}</span>{selected && <IconCheck width={16} height={16} aria-hidden="true" />}

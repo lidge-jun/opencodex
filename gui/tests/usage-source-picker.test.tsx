@@ -165,6 +165,31 @@ test("keeps existing app counts when an older proxy omits the Orca, GOAT and T3 
   expect(calls.some(call => call.url.includes("client=goat") || call.url.includes("client=t3code"))).toBe(false);
 });
 
+test("holds the last valid app roster during a refresh until the proxy advertises support", async () => {
+  const defaultFetch = globalThis.fetch;
+  let finishRefresh!: () => void;
+  let scans = 0;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    if (!url.includes("source-facets")) return defaultFetch(input, init);
+    const { orca: _orca, goat: _goat, t3code: _t3code, ...apps } = counts;
+    if (++scans === 1) return response({ ...facets(url), apps });
+    return new Promise<Response>(resolve => { finishRefresh = () => resolve(response(facets(url))); });
+  }) as typeof fetch;
+  await mount();
+  await click(trigger());
+  expect(radio("Orca").disabled).toBe(true);
+  await act(async () => win.dispatchEvent(new win.Event("focus")));
+  expect(scans).toBe(2);
+  expect(radio("Grok").textContent).toContain("—");
+  for (const name of ["Orca", "GOAT", "T3 Code"]) expect(radio(name).disabled).toBe(true);
+  await click(radio("Orca"));
+  expect(calls.some(call => call.url.includes("client=orca"))).toBe(false);
+  await act(async () => finishRefresh());
+  for (const name of ["Orca", "GOAT", "T3 Code"]) expect(radio(name).disabled).toBe(false);
+  expect(radio("Orca").textContent).toContain("9");
+});
+
 test("keeps existing app counts when an older proxy omits the Hermes facet", async () => {
   const defaultFetch = globalThis.fetch;
   globalThis.fetch = (async (input, init) => {

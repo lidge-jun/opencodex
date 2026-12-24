@@ -123,6 +123,12 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
     }
   };
 
+  const openOverviewLink = (hash: string) => {
+    const target = TABS.find(candidate => candidate.hash === hash);
+    if (target) selectTab(target.id, true);
+    else navigateHash(hash);
+  };
+
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const index = TABS.findIndex(candidate => candidate.id === tab);
     let nextIndex: number | null = null;
@@ -190,7 +196,7 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
             hidden={!active}
           >
             {definition.id === "overview" && (
-              <IntegrationsOverview apiBase={apiBase} active={active} />
+              <IntegrationsOverview apiBase={apiBase} active={active} onOpen={openOverviewLink} />
             )}
             {definition.id === "keys" && <ApiKeys apiBase={apiBase} active={active} />}
             {definition.id === "codex" && (
