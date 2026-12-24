@@ -1,0 +1,350 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import type { Root } from "react-dom/client";
+import { clearClientResourceStoresForTests } from "../src/client-resource";
+import { LanguageProvider } from "../src/i18n/provider";
+import Providers from "../src/pages/Providers";
+import { acceptActionDialog, actionDialogText, dismissActionDialog } from "./helpers/action-dialog";
+
+/**
+ * The Google Colab card on the real Providers page, against a stand-in for the proxy's routes that
+ * keeps state like the proxy does. No request leaves this process.
+ */
+
+const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
+const API_BASE = "/google-colab-card";
+const CLIENT_FILE = JSON.stringify({ installed: { client_id: "fake.apps.googleusercontent.com", client_secret: "fake-secret-do-not-render" } });
+
+interface Account { id: string; email: string; active: boolean; needsReauth?: boolean; plan?: string }
+interface Sent { method: string; path: string; body?: Record<string, unknown>; text: string }
+
+let previousGlobals: Record<(typeof globals)[number], unknown>;
+let win: Window;
+let host: HTMLElement;
+let root: Root | null;
+let sent: Sent[];
+let proxy: {
+  knowsColab: boolean;
+  client: "none" | "imported";
+  accounts: Account[];
+  flow: { status: string; error?: string };
+  agentAccess: boolean;
+  limits: Record<string, number>;
+  runtimes: Record<string, unknown>[];
+  jobs: Record<string, unknown>[];
+  problem: Record<string, unknown> | null;
+  clients: { id: string; label: string; detected: boolean; state: string }[];
+};
+
+function runtime(id: string, change: Record<string, unknown> = {}) {
+  return { id, variant: "GPU", accelerator: "T4", highMemory: false, state: "ready", idleReleaseAt: null, runningJobs: 0, ...change };
+}
+
+const active = () => proxy.accounts.find(account => account.active);
+
+function answer(method: string, path: string, query: URLSearchParams, body: Record<string, unknown>): Response {
+  const forColab = (query.get("provider") ?? body.provider) === "google-colab";
+  if (path === "/api/config") return Response.json({ port: 10100, defaultProvider: "kiro", providers: {} });
+  if (path === "/api/oauth/providers") return Response.json({ providers: ["kiro"] });
+  if (path === "/api/provider-presets") return Response.json({ providers: [] });
+  if (path === "/api/provider-quotas") return Response.json({ reports: [] });
+  if (path === "/api/usage") return Response.json({ providers: [], models: [] });
+  if (path === "/api/selected-models") return Response.json({ models: {} });
+  if (path === "/api/oauth/status") {
+    if (!forColab) return Response.json({ loggedIn: false });
+    if (!proxy.knowsColab) return Response.json({ error: "unknown oauth provider" }, { status: 400 });
+    const signedIn = active() !== undefined && !active()!.needsReauth;
+    return Response.json({ loggedIn: signedIn, email: active()?.email, ...proxy.flow, ...(proxy.accounts.length > 0 ? { accounts: proxy.accounts } : {}) });
+  }
+  if (path === "/api/oauth/accounts/active") {
+    proxy.accounts = proxy.accounts.map(account => ({ ...account, active: account.id === body.accountId }));
+    return Response.json({ ok: true, ...(active()?.needsReauth ? { needsReauth: true } : {}) });
+  }
+  if (path === "/api/oauth/accounts" && method === "DELETE") {
+    proxy.accounts = proxy.accounts.filter(account => account.id !== query.get("id"));
+    if (!active() && proxy.accounts[0]) proxy.accounts[0].active = true;
+    return Response.json({ ok: true });
+  }
+  if (path === "/api/oauth/accounts") return Response.json({ activeAccountId: active()?.id ?? null, accounts: forColab ? proxy.accounts.map(account => ({ ...account, accountLabel: account.email, maskedLabel: account.email })) : [] });
+  if (path === "/api/oauth/login") {
+    proxy.flow = { status: "pending" };
+    return Response.json({ url: "https://accounts.example.test/sign-in", browserLaunch: "skipped" });
+  }
+  if (path === "/api/colab") {
+    return Response.json({
+      client: { source: proxy.client, projectNumber: null }, signIn: { state: active() ? "signed_in" : "signed_out", email: active()?.email ?? null },
+      agentAccess: proxy.agentAccess, limits: proxy.limits, plan: active() && !proxy.problem ? "pro" : null,
+      runtimeSpecs: active() && !proxy.problem ? [
+        { variant: "CPU", accelerator: null, highMemory: false, eligible: true }, { variant: "GPU", accelerator: "T4", highMemory: true, eligible: true },
+        { variant: "GPU", accelerator: "H100", highMemory: true, eligible: false }, { variant: "TPU", accelerator: "V6E1", highMemory: false, eligible: true },
+      ] : null,
+      runtimes: proxy.runtimes, jobs: proxy.jobs, otherRuntimes: 0, problem: proxy.problem,
+    });
+  }
+  if (path === "/api/colab/client") {
+    if (!String(body.clientFile).includes('"installed"')) return Response.json({ error: "not a client file", code: "client_file_not_desktop" }, { status: 400 });
+    proxy.client = "imported";
+    return Response.json({ ok: true, changed: true });
+  }
+  if (path === "/api/colab/settings") {
+    if (typeof body.agentAccess === "boolean") proxy.agentAccess = body.agentAccess;
+    for (const [name, value] of Object.entries((body.limits ?? {}) as Record<string, number | null>)) {
+      if (value === null) delete proxy.limits[name]; else proxy.limits[name] = value;
+    }
+    return Response.json({ ok: true, agentAccess: proxy.agentAccess, limits: { ...proxy.limits } });
+  }
+  if (path.startsWith("/api/colab/runtimes/")) {
+    proxy.runtimes = proxy.runtimes.filter(row => row.id !== path.split("/").at(-1));
+    return Response.json({ ok: true, stopped: true });
+  }
+  if (path === "/api/colab/clients") return Response.json({ clients: proxy.clients });
+  if (path.startsWith("/api/colab/clients/")) {
+    const row = proxy.clients.find(client => client.id === path.split("/").at(-1))!;
+    row.state = method === "PUT" ? "connected" : "not_connected";
+    return Response.json({ ok: true, changed: true, client: { ...row } });
+  }
+  return Response.json({});
+}
+
+beforeEach(() => {
+  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
+  clearClientResourceStoresForTests();
+  win = new Window({ url: "http://localhost/#providers" });
+  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
+  sent = [];
+  proxy = {
+    knowsColab: true, client: "imported", accounts: [], flow: { status: "idle" }, agentAccess: true, limits: {}, runtimes: [], jobs: [], problem: null,
+    clients: [
+      { id: "codex", label: "Codex", detected: true, state: "not_connected" },
+      { id: "opencode", label: "OpenCode", detected: true, state: "foreign_entry" },
+      { id: "qoder", label: "Qoder", detected: false, state: "not_connected" },
+    ],
+  };
+  const values: Record<string, unknown> = {
+    document: win.document, window: win, navigator: win.navigator, localStorage: win.localStorage, sessionStorage: win.sessionStorage, IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const method = init?.method ?? "GET";
+      const path = url.pathname.slice(API_BASE.length);
+      const text = String(init?.body ?? "");
+      const body = text ? JSON.parse(text) as Record<string, unknown> : {};
+      sent.push({ method, path: path + url.search, ...(text ? { body } : {}), text });
+      return answer(method, path, url.searchParams, body);
+    },
+  };
+  for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  host = win.document.createElement("div") as unknown as HTMLElement;
+  win.document.body.appendChild(host as never);
+  root = null;
+});
+
+afterEach(async () => {
+  const current = root;
+  if (current) await act(async () => { current.unmount(); });
+  clearClientResourceStoresForTests();
+  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previousGlobals[key] });
+  await win.happyDOM?.close?.();
+});
+
+const page = () => win.document.body.textContent ?? "";
+const doc = () => win.document as unknown as Document;
+const changes = () => sent.filter(request => request.method !== "GET" && (request.path.includes("colab") || request.path.startsWith("/api/oauth")));
+
+async function until(what: string, check: () => unknown): Promise<void> {
+  for (const end = Date.now() + 5_000; Date.now() < end;) {
+    if (check()) return;
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  }
+  throw new Error(`never happened: ${what}\n${page()}`);
+}
+const shows = (text: string) => until(text, () => page().includes(text));
+
+function button(name: string, scope: ParentNode = doc()): HTMLButtonElement {
+  const found = [...scope.querySelectorAll("button")].filter(candidate => (candidate.getAttribute("aria-label") ?? candidate.textContent?.trim()) === name);
+  if (found.length !== 1) throw new Error(`${found.length} buttons named "${name}"\n${page()}`);
+  return found[0]!;
+}
+async function click(name: string, scope?: ParentNode): Promise<void> {
+  await act(async () => { button(name, scope).click(); });
+}
+
+async function openPage(): Promise<void> {
+  const { createRoot } = await import("react-dom/client");
+  await act(async () => {
+    root = createRoot(host);
+    root.render(<LanguageProvider><Providers apiBase={API_BASE} /></LanguageProvider>);
+  });
+  await until("the sign-in state is read", () => sent.some(request => request.path === "/api/oauth/status?provider=google-colab"));
+  await shows("Add Provider");
+}
+
+async function accountRows(): Promise<Element[]> {
+  await click("Add Provider");
+  await until("the catalog", () => doc().querySelector("[role=tab]"));
+  await act(async () => { ([...doc().querySelectorAll("[role=tab]")].find(tab => tab.textContent === "Accounts") as HTMLElement).click(); });
+  await until("the account rows", () => doc().querySelector(".provider-catalog-account-row"));
+  return [...doc().querySelectorAll(".provider-catalog-account-row")];
+}
+
+/** Open the card from its row in the provider list, which is there once an account is saved. */
+async function openSavedCard(): Promise<void> {
+  await openPage();
+  // The row is there for a user without any provider too.
+  await shows("Agent tools");
+  expect(page()).toContain("Connect your first provider");
+  await act(async () => { ([...host.querySelectorAll(".pws-rail button")].find(row => row.textContent?.includes("Google Colab")) as HTMLElement).click(); });
+  await shows("Google accounts");
+}
+
+const FIRST: Account = { id: "a1", email: "f***@example.test", active: true, plan: "pro" };
+const SECOND: Account = { id: "b2", email: "s***@example.test", active: false };
+
+test("a proxy without Google Colab offers nothing", async () => {
+  proxy.knowsColab = false;
+  await openPage();
+  expect((await accountRows()).some(row => row.textContent?.includes("Colab"))).toBe(false);
+  expect(page()).not.toContain("Google Colab");
+  expect(sent.some(request => request.path.startsWith("/api/colab"))).toBe(false);
+});
+
+test("the sign-in is found under Add provider, and its card starts with the client file", async () => {
+  proxy.client = "none";
+  await openPage();
+  // Nothing of the feature is asked for a user who never opens it.
+  expect(host.querySelector(".pws-rail")?.textContent ?? "").not.toContain("Google Colab");
+  const row = (await accountRows()).find(candidate => candidate.textContent?.includes("Google Colab"))!;
+  expect(sent.some(request => request.path.startsWith("/api/colab"))).toBe(false);
+  await click("Log in", row);
+  await shows("One-time setup");
+  expect(page()).not.toContain("Sign in with Google");
+  expect([...doc().querySelectorAll(".colab-steps a")].map(link => link.getAttribute("href"))).toEqual([
+    "https://console.cloud.google.com/auth/overview/personal", "https://console.cloud.google.com/apis/library/colaboratory.googleapis.com",
+  ]);
+
+  const pick = async (text: string) => {
+    const input = doc().querySelector("input[type=file]") as HTMLInputElement;
+    Object.defineProperty(input, "files", { configurable: true, value: [new win.File([text], "client.json")] });
+    await act(async () => { input.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event); });
+  };
+  await pick('{"web":{}}');
+  await shows("This is not a Google client file");
+  await pick(CLIENT_FILE);
+  await shows("Sign in with Google");
+  expect(changes()).toMatchObject([{ body: { clientFile: '{"web":{}}' } }, { method: "PUT", path: "/api/colab/client", body: { clientFile: CLIENT_FILE } }]);
+  // The file's text goes to that one route and nowhere else.
+  expect(sent.filter(request => request.text.includes("fake-secret"))).toHaveLength(1);
+  expect(win.document.documentElement.outerHTML).not.toContain("fake-secret");
+  expect(JSON.stringify({ ...win.localStorage, ...win.sessionStorage })).not.toContain("fake-secret");
+});
+
+test("signing in with another account saves it and leaves the one in use", async () => {
+  proxy.accounts = [{ ...FIRST }];
+  await openSavedCard();
+  await click("Add account");
+  await until("the wait for the browser", () => doc().querySelector(".pwi-auth-wait"));
+  expect(changes()).toMatchObject([{ method: "POST", path: "/api/oauth/login", body: { provider: "google-colab", addAccount: true } }]);
+  proxy.accounts.push({ ...SECOND });
+  proxy.flow = { status: "complete" };
+  await shows("s***@example.test is saved. The account in use did not change.");
+  expect(doc().querySelector("[aria-current=true]")?.textContent).toContain("f***@example.test");
+  expect(changes()).toHaveLength(1);
+
+  // One click, and nothing asks back.
+  await click("Use this account — s***@example.test");
+  await shows("Now using s***@example.test.");
+  expect(changes().at(-1)).toMatchObject({ method: "PUT", path: "/api/oauth/accounts/active", body: { provider: "google-colab", accountId: "b2" } });
+  expect(doc().querySelector("[aria-current=true]")?.textContent).toContain("s***@example.test");
+});
+
+test("switching to an account whose sign-in has ended says so and renews that one", async () => {
+  proxy.accounts = [{ ...FIRST }, { ...SECOND }];
+  await openSavedCard();
+  proxy.accounts[1]!.needsReauth = true;
+  await click("Use this account — s***@example.test");
+  await shows("Now using s***@example.test. Google no longer accepts the saved sign-in.");
+  await click("Sign in again — s***@example.test");
+  expect(changes().at(-1)).toMatchObject({ path: "/api/oauth/login", body: { provider: "google-colab", accountId: "b2", reauth: true } });
+});
+
+test("removing the account in use asks once and names the next one", async () => {
+  proxy.accounts = [{ ...FIRST }, { ...SECOND }];
+  await openSavedCard();
+  await click("Remove — f***@example.test");
+  await until("the question", () => doc().querySelector("dialog.modal-overlay"));
+  expect(actionDialogText(doc())).toContain("Remove f***@example.test?");
+  await act(async () => { dismissActionDialog(doc()); });
+  expect(changes()).toEqual([]);
+  await click("Remove — f***@example.test");
+  await until("the question", () => doc().querySelector("dialog.modal-overlay"));
+  await act(async () => { acceptActionDialog(doc()); });
+  await shows("f***@example.test is removed. Now using s***@example.test.");
+  expect(changes()).toMatchObject([{ method: "DELETE", path: "/api/oauth/accounts?provider=google-colab&id=a1" }]);
+});
+
+test("the plan, the runtimes and the jobs are shown, and one click stops a runtime", async () => {
+  proxy.accounts = [{ ...FIRST }];
+  proxy.runtimes = [runtime("ocx-111111111111", { runningJobs: 1 }), runtime("ocx-222222222222", { variant: "CPU", accelerator: null, highMemory: true })];
+  proxy.jobs = [
+    { jobId: "1", status: "in_progress", phase: "waiting_for_quota", elapsedMs: 61_000, runtime: proxy.runtimes[0] },
+    { jobId: "2", status: "in_progress", phase: "a_phase_of_a_newer_proxy", elapsedMs: 1_000, runtime: null },
+    { jobId: "3", status: "done", elapsedMs: 5_000, runtime: null },
+  ];
+  await openSavedCard();
+  await shows("Colab Pro");
+  expect([...doc().querySelectorAll(".colab-chips .badge")].map(badge => badge.textContent)).toEqual(["Colab Pro", "CPU", "T4", "TPU V6E1"]);
+  expect(page()).toContain("Not available to this account: H100");
+  expect(page()).toContain("CPU · high memory");
+  expect(page()).toContain("Waiting for Google's per-minute limit");
+  expect(doc().querySelectorAll(".pwi-spin-inline")).toHaveLength(2);
+  await click("Stop — ocx-222222222222");
+  await shows("The runtime is stopped.");
+  expect(changes()).toMatchObject([{ method: "DELETE", path: "/api/colab/runtimes/ocx-222222222222" }]);
+  expect(page()).not.toContain("ocx-222222222222");
+});
+
+test("the switch for agents, the clients and the limits save what the user chose", async () => {
+  proxy.accounts = [{ ...FIRST }];
+  await openSavedCard();
+  await shows("Not found on this computer: Qoder");
+  const access = doc().querySelector("[role=switch]") as HTMLElement;
+  expect(access.getAttribute("aria-checked")).toBe("true");
+  await act(async () => { access.click(); });
+  await until("the switch is off", () => doc().querySelector("[role=switch]")?.getAttribute("aria-checked") === "false");
+
+  await click("Connect — Codex");
+  await shows("Codex is connected. Restart it or open a new session");
+  await click("Disconnect — Codex");
+  await shows("Codex is disconnected.");
+  // An entry that OpenCodex did not write stays as it is.
+  expect(page()).toContain("Has an opencodex-colab entry that OpenCodex did not write");
+  expect([...doc().querySelectorAll("button")].filter(candidate => candidate.getAttribute("aria-label")?.endsWith("OpenCode"))).toEqual([]);
+
+  const [runtimes, minutes] = [...doc().querySelectorAll(".colab-limits input")] as HTMLInputElement[];
+  expect([runtimes!.value, minutes!.value]).toEqual(["", ""]);
+  const type = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(runtimes, value);
+      runtimes!.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+    });
+  };
+  await type("0");
+  expect(button("Save").disabled).toBe(true);
+  await type("2");
+  await act(async () => { button("Save").form!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event); });
+  await shows("The limits are saved.");
+  expect(changes().map(({ method, path, body }) => [method, path, body])).toEqual([
+    ["PUT", "/api/colab/settings", { agentAccess: false }],
+    ["PUT", "/api/colab/clients/codex", undefined],
+    ["DELETE", "/api/colab/clients/codex", undefined],
+    ["PUT", "/api/colab/settings", { limits: { maxRuntimes: 2, maxRuntimeMinutes: null } }],
+  ]);
+});
+
+test("a switched-off Colab API shows the page that turns it on", async () => {
+  proxy.accounts = [{ ...FIRST }];
+  proxy.problem = { code: "api_not_enabled", message: "off", enableUrl: "https://console.cloud.google.com/apis/library/colaboratory.googleapis.com?project=1" };
+  await openSavedCard();
+  await shows("The Colab API is still off in your Google project.");
+  expect(doc().querySelector(".colab-problem a")?.getAttribute("href")).toBe(String(proxy.problem.enableUrl));
+});

@@ -6,8 +6,8 @@ import { useT } from "../../i18n/shared";
 import { IconExternal, IconLock, IconPlus, IconTrash } from "../../icons";
 import { oauthAccountDisplayLabel } from "../../provider-workspace/auth";
 import { LoginHint } from "../login-url-block";
-import { colabRequest, GOOGLE_COLAB_PROVIDER_ID, problemText, type ColabAccount, type ColabStatus } from "./colab-api";
-import type { ColabNotify } from "./entry";
+import { colabRequest, GOOGLE_COLAB_PROVIDER_ID, planName, problemText, type ColabAccount, type ColabStatus } from "./colab-api";
+import type { ColabNotify } from "./use-colab-sign-in-status";
 import type { ColabSignIn } from "./use-colab-sign-in";
 
 const PERSONAL_MODE_URL = "https://console.cloud.google.com/auth/overview/personal";
@@ -112,10 +112,13 @@ export function ColabAccounts({ capture, client, accounts, loadFailed, signIn, n
 
   const use = async (account: ColabAccount) => {
     setChanging(account.id);
-    const answer = await colabRequest(capture, "/api/oauth/accounts/active", "PUT", { provider: GOOGLE_COLAB_PROVIDER_ID, accountId: account.id });
+    const answer = await colabRequest<{ needsReauth?: boolean }>(capture, "/api/oauth/accounts/active", "PUT", { provider: GOOGLE_COLAB_PROVIDER_ID, accountId: account.id });
     await onChanged();
     setChanging(null);
-    notify(answer.ok ? t("colab.accounts.switched", { email: label(account) }) : problemText(t, answer), answer.ok);
+    if (!answer.ok) { notify(problemText(t, answer), false); return; }
+    const switched = t("colab.accounts.switched", { email: label(account) });
+    const ended = answer.data.needsReauth === true;
+    notify(ended ? `${switched} ${t("colab.error.signInAgain")}` : switched, !ended);
   };
 
   const remove = async (account: ColabAccount) => {
@@ -154,6 +157,7 @@ export function ColabAccounts({ capture, client, accounts, loadFailed, signIn, n
                     {address && address !== name && <span className="pwi-auth-row-secondary">{address}</span>}
                   </span>
                   <span className="colab-row-actions">
+                    {account.plan && <span className="badge badge-muted">{planName(account.plan, t)}</span>}
                     {account.active && <span className="badge badge-primary">{t("colab.accounts.inUse")}</span>}
                     {account.needsReauth && <span className="badge badge-amber">{t("colab.accounts.expired")}</span>}
                     {account.needsReauth

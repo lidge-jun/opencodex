@@ -13,6 +13,7 @@
 .colab-problem { display: flex; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
 .colab-problem > svg { flex-shrink: 0; }
 .colab-problem > span { flex: 1 1 240px; min-width: 0; }
+.colab-problem .btn svg { color: inherit; }
 
 .colab-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; }
 .colab-row--card { border-radius: var(--radius-xs); background: var(--raised); }

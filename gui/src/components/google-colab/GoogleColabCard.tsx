@@ -11,7 +11,7 @@ import { ColabAdvanced, ColabAgentSwitch, ColabClients } from "./ColabAgents";
 import { ColabAccounts, ColabSetup } from "./ColabSignIn";
 import { ColabPlan, ColabRuntimes } from "./ColabUsage";
 import { colabRequest, GOOGLE_COLAB_PROVIDER_ID, problemText, readColab, type ColabAccount, type ColabStatus } from "./colab-api";
-import type { ColabNotify } from "./entry";
+import type { ColabNotify } from "./use-colab-sign-in-status";
 import { useColabSignIn } from "./use-colab-sign-in";
 import "./google-colab.css";
 

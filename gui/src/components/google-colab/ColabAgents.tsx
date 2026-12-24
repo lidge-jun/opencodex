@@ -5,7 +5,7 @@ import { setClientResourceData, useKeyedClientResource } from "../../client-reso
 import { useT, type TKey } from "../../i18n/shared";
 import { Switch } from "../../ui";
 import { colabRequest, problemText, readColab, type ColabClient, type ColabLimits, type ColabStatus } from "./colab-api";
-import type { ColabNotify } from "./entry";
+import type { ColabNotify } from "./use-colab-sign-in-status";
 
 interface PartProps {
   capture: ApiTargetCapture;

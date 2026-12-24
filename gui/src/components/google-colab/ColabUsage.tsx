@@ -3,19 +3,12 @@ import { useState } from "react";
 import type { ApiTargetCapture } from "../../api";
 import { formatUptime } from "../../formatUptime";
 import { useI18n, useT, type TFn, type TKey } from "../../i18n/shared";
-import { colabRequest, hardwareName, problemText, type ColabHardware, type ColabJob, type ColabRuntime, type ColabStatus } from "./colab-api";
-import type { ColabNotify } from "./entry";
-
-/** Google's names of the paid plans are the same in every language. */
-function planName(plan: NonNullable<ColabStatus["plan"]>, t: TFn): string {
-  if (plan === "pro") return "Colab Pro";
-  if (plan === "pro_plus") return "Colab Pro+";
-  return t(plan === "free" ? "colab.plan.free" : "colab.plan.unknown");
-}
+import { colabRequest, hardwareName, planName, problemText, type ColabHardware, type ColabJob, type ColabRuntime, type ColabStatus } from "./colab-api";
+import type { ColabNotify } from "./use-colab-sign-in-status";
 
 const PHASE_KEYS = {
   starting_runtime: "colab.jobs.starting", running: "colab.jobs.running",
-  reattaching: "colab.jobs.reattaching", waiting_for_session: "colab.jobs.waiting",
+  reattaching: "colab.jobs.reattaching", waiting_for_session: "colab.jobs.waiting", waiting_for_quota: "colab.jobs.quota",
 } as const satisfies Record<NonNullable<ColabJob["phase"]>, TKey>;
 
 function namesOf(specs: readonly ColabHardware[]): string[] {
@@ -110,7 +103,7 @@ export function ColabRuntimes({ capture, status, notify, onChanged }: {
               <li key={job.jobId} className="colab-row colab-row--card">
                 <span className="pwi-spin-inline" aria-hidden="true" />
                 <span className="pwi-auth-row-copy colab-row-copy">
-                  <span className="pwi-auth-row-label">{t(PHASE_KEYS[job.phase ?? "running"])}</span>
+                  <span className="pwi-auth-row-label">{t(PHASE_KEYS[job.phase ?? "running"] ?? PHASE_KEYS.running)}</span>
                   {job.runtime && <span className="pwi-auth-row-secondary">{title(job.runtime)} · <code>{job.runtime.id}</code></span>}
                 </span>
                 <span className="colab-row-actions muted text-label">{formatUptime(job.elapsedMs / 1000, locale)}</span>

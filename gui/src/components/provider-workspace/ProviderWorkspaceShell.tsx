@@ -410,7 +410,7 @@ export default function ProviderWorkspaceShell({
   }, [allItems, t]);
 
   const signInOnlyOpen = signInOnly !== undefined && selectedName === signInOnly.item.name;
-  if (allItems.length === 0 && !signInOnlyOpen) {
+  if (allItems.length === 0 && !signInOnly) {
     return <WorkspaceEmptyState onAddProvider={onAddProvider} />;
   }
 
@@ -661,7 +661,7 @@ export default function ProviderWorkspaceShell({
               </button>
             </div>
           )
-        ) : (
+        ) : allItems.length === 0 ? <WorkspaceEmptyState onAddProvider={onAddProvider} /> : (
           <ProviderOverviewDashboard
             sections={sections}
             quotaReports={quotaReports}

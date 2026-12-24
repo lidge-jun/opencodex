@@ -11,7 +11,7 @@ import { afterOAuthCancellation, cancelOAuthLogin } from "../../oauth-cancellati
 import { openBrowserRequestField } from "../../oauth-open-browser-pref";
 import type { LoginHintData, LoginHintPaste } from "../login-url-block";
 import { colabRequest, GOOGLE_COLAB_PROVIDER_ID, problemText, type ColabAccount, type ColabSignInStatus } from "./colab-api";
-import { useColabSignInStatus, type ColabNotify } from "./entry";
+import { useColabSignInStatus, type ColabNotify } from "./use-colab-sign-in-status";
 
 const NAME = "Google Colab";
 

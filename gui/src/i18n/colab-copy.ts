@@ -158,14 +158,19 @@ const rows = {
   "jobs.running": ["Running code", "코드 실행 중", "Code wird ausgeführt", "Exécution du code", "正在运行代码", "正在執行程式碼", "Выполняется код", "コードを実行中", "Kod çalışıyor", "Đang chạy mã", "Executando código", "Ejecutando código"],
   "jobs.reattaching": ["Reconnecting to the code", "실행 중인 코드에 다시 연결 중", "Verbindung zum Code wird erneuert", "Reconnexion au code", "正在重新连接代码", "正在重新連線到程式碼", "Повторное подключение к коду", "コードに再接続中", "Koda yeniden bağlanılıyor", "Đang kết nối lại với mã", "Reconectando ao código", "Reconectando con el código"],
   "jobs.waiting": ["Waiting for its turn", "순서를 기다리는 중", "Wartet, bis es an der Reihe ist", "En attente de son tour", "正在排队", "正在排隊", "Ожидает своей очереди", "順番待ち", "Sırasını bekliyor", "Đang chờ tới lượt", "Aguardando a vez", "Esperando su turno"],
+  "jobs.quota": [
+    "Waiting for Google's per-minute limit", "Google의 분당 한도가 풀리기를 기다리는 중", "Wartet auf das Minutenlimit von Google", "En attente de la limite par minute de Google",
+    "正在等待 Google 的每分钟限额", "正在等待 Google 的每分鐘限額", "Ожидает минутный лимит Google", "Google の 1 分あたりの上限が空くのを待っています",
+    "Google’ın dakikalık sınırını bekliyor", "Đang chờ giới hạn mỗi phút của Google", "Aguardando o limite por minuto do Google", "Esperando el límite por minuto de Google",
+  ],
 
   "agents.title": ["Agents", "에이전트", "Agenten", "Agents", "智能体", "代理", "Агенты", "エージェント", "Ajanlar", "Tác nhân", "Agentes", "Agentes"],
-  "agents.access": ["Let agents use Colab", "에이전트가 Colab 사용", "Agenten dürfen Colab nutzen", "Autoriser les agents à utiliser Colab", "允许智能体使用 Colab", "允許代理使用 Colab", "Разрешить агентам использовать Colab", "エージェントに Colab の使用を許可", "Ajanlar Colab’ı kullanabilsin", "Cho phép tác nhân dùng Colab", "Permitir que agentes usem o Colab", "Permitir que los agentes usen Colab"],
+  "agents.access": ["Let agents use Colab", "에이전트에게 Colab 사용 허용", "Agenten dürfen Colab nutzen", "Autoriser les agents à utiliser Colab", "允许智能体使用 Colab", "允許代理使用 Colab", "Разрешить агентам использовать Colab", "エージェントに Colab の使用を許可", "Ajanlar Colab’ı kullanabilsin", "Cho phép tác nhân dùng Colab", "Permitir que agentes usem o Colab", "Permitir que los agentes usen Colab"],
   "agents.hint": [
-    "They choose the hardware and how long it runs. All of it counts toward your Colab plan.", "하드웨어와 실행 시간은 에이전트가 정해요. 사용량은 모두 내 Colab 요금제에 포함돼요.",
+    "They choose the hardware and how long it runs. All of it counts toward your Colab plan.", "하드웨어와 실행 시간은 에이전트가 정해요. 쓴 만큼 내 Colab 요금제에서 차감돼요.",
     "Sie wählen Hardware und Laufzeit selbst. Alles zählt zu Ihrem Colab-Tarif.", "Ils choisissent le matériel et la durée. Tout est décompté de votre forfait Colab.",
     "硬件和运行时长由智能体选择，用量都计入你的 Colab 套餐。", "硬體和執行時間由代理選擇，用量都計入你的 Colab 方案。", "Они сами выбирают оборудование и время работы. Всё расходует ваш тариф Colab.",
-    "ハードウェアと実行時間はエージェントが選びます。使用量はすべてあなたの Colab プランに含まれます。", "Donanımı ve süreyi kendileri seçer. Tüm kullanım Colab planınızdan düşer.",
+    "ハードウェアと実行時間はエージェントが選びます。使った分はすべてあなたの Colab プランから消費されます。", "Donanımı ve süreyi kendileri seçer. Tüm kullanım Colab planınızdan düşer.",
     "Tác nhân tự chọn phần cứng và thời gian chạy. Mọi mức dùng đều tính vào gói Colab của bạn.", "Eles escolhem o hardware e a duração. Tudo conta no seu plano do Colab.", "Ellos eligen el hardware y la duración. Todo cuenta en tu plan de Colab.",
   ],
 

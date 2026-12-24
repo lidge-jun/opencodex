@@ -21,7 +21,8 @@ export interface ColabRuntime extends ColabHardware {
 export interface ColabJob {
   jobId: string;
   status: "in_progress" | "done" | "failed" | "cancelled";
-  phase?: "starting_runtime" | "running" | "reattaching" | "waiting_for_session";
+  /** A newer proxy may name one that this list does not have. */
+  phase?: "starting_runtime" | "running" | "reattaching" | "waiting_for_session" | "waiting_for_quota";
   elapsedMs: number;
   runtime: ColabRuntime | null;
 }
@@ -120,7 +121,16 @@ export function problemText(t: TFn, problem: { code?: string; error?: string; me
   return error ?? message ?? t("colab.error.failed");
 }
 
-/** "CPU", or Google's name of the accelerator. */
+/** "CPU", "T4" or "TPU V5E1": a TPU name alone tells a reader little. */
 export function hardwareName({ variant, accelerator }: ColabHardware): string {
-  return accelerator ?? variant;
+  if (accelerator === null) return variant;
+  return variant === "TPU" ? `TPU ${accelerator}` : accelerator;
+}
+
+/** Google's names of the paid plans are the same in every language. */
+export function planName(plan: string, t: TFn): string {
+  if (plan === "pro") return "Colab Pro";
+  if (plan === "pro_plus") return "Colab Pro+";
+  if (plan === "free") return t("colab.plan.free");
+  return plan === "unknown" ? t("colab.plan.unknown") : plan;
 }
