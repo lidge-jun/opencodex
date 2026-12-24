@@ -259,6 +259,17 @@ describe("combo catalog capability intersection", () => {
     });
   });
 
+  test("a combo-specific compaction limit lowers only that combo's advertised threshold", () => {
+    const members = [memberA, memberB];
+    const ordinary = deriveComboCatalogModel("ordinary", normalizedCombo(), members)!;
+    const economical = deriveComboCatalogModel("goal", normalizedCombo({ autoCompactTokenLimit: 64_000 }), members)!;
+    expect(economical).toMatchObject({ contextWindow: ordinary.contextWindow, maxInputTokens: ordinary.maxInputTokens,
+      autoCompactTokenLimit: 64_000 });
+    expect(ordinary.autoCompactTokenLimit).toBe(100_000);
+    const tooLarge = deriveComboCatalogModel("goal", normalizedCombo({ autoCompactTokenLimit: 999_999 }), members)!;
+    expect(tooLarge.autoCompactTokenLimit).toBe(ordinary.autoCompactTokenLimit);
+  });
+
   test("combo output ceiling is the smallest known member ceiling and stays unknown if any member is unknown", () => {
     const known = deriveComboCatalogModel("known-output", normalizedCombo(), [
       { provider: "a", id: "m1", contextWindow: 128_000, maxOutputTokens: 64_000 },

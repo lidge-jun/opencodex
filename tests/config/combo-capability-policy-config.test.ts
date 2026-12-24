@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { comboConfigIssues } from "../../src/combos";
+import { comboConfigIssues, normalizeComboConfig } from "../../src/combos";
 import { getConfigPath, saveConfig } from "../../src/config";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
@@ -54,6 +54,25 @@ const providers: OcxConfig["providers"] = {
 };
 
 describe("combo capabilityPolicy config", () => {
+  test("validates a positive safe integer compaction threshold and omits an unset value", () => {
+    expect(comboConfigIssues("u", { targets, autoCompactTokenLimit: 1 }, providers)).toEqual([]);
+    for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN, "100"]) {
+      expect(comboConfigIssues("u", { targets, autoCompactTokenLimit: value }, providers))
+        .toContainEqual(expect.objectContaining({ path: ["autoCompactTokenLimit"] }));
+    }
+    expect(normalizeComboConfig({ targets })).not.toHaveProperty("autoCompactTokenLimit");
+    expect(normalizeComboConfig({ targets, autoCompactTokenLimit: 64000 }).autoCompactTokenLimit).toBe(64000);
+  });
+
+  test("preserves a configured combo compaction threshold across management edits", async () => {
+    const config = freshConfig();
+    await comboApi(config, "PUT", { id: "u", combo: { targets, autoCompactTokenLimit: 64000 } });
+    await comboApi(config, "PUT", { id: "u", combo: { targets, strategy: "round-robin" } });
+    expect(config.combos?.u?.autoCompactTokenLimit).toBe(64000);
+    const onDisk = JSON.parse(readFileSync(getConfigPath(), "utf8")) as OcxConfig;
+    expect(onDisk.combos?.u?.autoCompactTokenLimit).toBe(64000);
+  });
+
   test("validates provider aliases against the resolved provider", () => {
     const base = providers.a!;
     const target = (provider: string) => ({ targets: [{ provider, model: "m1" }] });

@@ -72,6 +72,7 @@ export interface NormalizedComboTarget {
 }
 
 export interface NormalizedComboConfig {
+  autoCompactTokenLimit?: number;
   quotaOnlyFallback?: true;
   preserveFallbackModel?: true;
   /** Operator consent, effective only on a loopback-only proxy. */
@@ -256,6 +257,12 @@ export function comboConfigIssues(
       || body.stickyLimit < 1
       || body.stickyLimit > 100)) {
     issues.push({ path: ["stickyLimit"], message: "stickyLimit must be an integer from 1 to 100" });
+  }
+  if (body.autoCompactTokenLimit !== undefined
+    && (typeof body.autoCompactTokenLimit !== "number"
+      || !Number.isSafeInteger(body.autoCompactTokenLimit)
+      || body.autoCompactTokenLimit <= 0)) {
+    issues.push({ path: ["autoCompactTokenLimit"], message: "autoCompactTokenLimit must be a positive safe integer" });
   }
   if (body.cooldownMs !== undefined
     && (typeof body.cooldownMs !== "number" || !Number.isInteger(body.cooldownMs)
@@ -666,6 +673,8 @@ export function normalizeComboConfig(raw: OcxComboConfig): NormalizedComboConfig
     ? raw.defaultEffort
     : null;
   return {
+    ...(typeof raw.autoCompactTokenLimit === "number" && Number.isSafeInteger(raw.autoCompactTokenLimit)
+      && raw.autoCompactTokenLimit > 0 ? { autoCompactTokenLimit: raw.autoCompactTokenLimit } : {}),
     strategy: raw.strategy ?? "failover",
     ...((raw.strategy ?? "failover") === "failover" && raw.quotaOnlyFallback === true ? { quotaOnlyFallback: true as const } : {}),
     ...((raw.strategy ?? "failover") === "failover" && raw.preserveFallbackModel === true ? { preserveFallbackModel: true as const } : {}),

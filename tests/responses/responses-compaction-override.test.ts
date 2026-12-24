@@ -140,6 +140,23 @@ describe("manual compaction request selection", () => {
     }
   });
 
+  test("an explicit combo scope matches a fresh recalled combo for a bare native compaction model", () => {
+    const settings = getDefaultConfig();
+    settings.combos = { goal: { targets: [{ provider: "openai", model: "gpt-6.1-terra" }] } };
+    settings.compactionRouting = { model: "gpt-5.6-luna", triggers: ["auto"], sourceModels: ["combo/goal"] };
+    const headers = new Headers({ "thread-id": "goal-scope", "x-codex-turn-metadata": metadata("auto") });
+    const lane = sessionLaneIdFromRequest(headers);
+    rememberComboForLane(lane, "goal", { provider: "openai", model: "gpt-6.1-terra" }, "gpt-6.1-terra", captureConfigGeneration());
+    const input = { ...body(), model: "gpt-6.1-terra" };
+    expect(applyCompactionRoutingOverride(input, headers, settings)).toEqual({ sourceModel: "gpt-6.1-terra", sourceCombo: "goal" });
+    expect(input.model).toBe("gpt-5.6-luna");
+    const other = { ...body(), model: "gpt-6.1-terra" };
+    expect(applyCompactionRoutingOverride(other, new Headers({ "thread-id": "other", "x-codex-turn-metadata": metadata("auto") }), settings)).toBeNull();
+    expect(other.model).toBe("gpt-6.1-terra");
+    const differentModel = { ...body(), model: "gpt-6.1-sol" };
+    expect(applyCompactionRoutingOverride(differentModel, headers, settings)).toBeNull();
+  });
+
   test("source-scoped compaction keeps GPT native and only rewrites Kimi and agy", async () => {
     const settings = config();
     Object.assign(settings.compactionRouting!, {
@@ -482,6 +499,78 @@ describe("manual compaction reuses existing handlers", () => {
     expect(calls[0]!.body.input).toContainEqual({ type: "compaction_trigger" });
     expect(JSON.stringify(calls[0]!.body)).not.toContain(settings.compactionAdditionalInstructions);
     expect(JSON.stringify(calls[0]!.body)).not.toContain("CONTEXT CHECKPOINT COMPACTION");
+  });
+
+  test("automatic Luna compaction can be replayed by a Terra goal continuation", async () => {
+    const settings = getDefaultConfig();
+    settings.providers.openai!.codexAccountMode = "direct";
+    settings.compactionRouting = { model: "gpt-5.6-luna", reasoningEffort: "low", triggers: ["auto"] };
+    const calls: Array<Record<string, any>> = [];
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const outbound = JSON.parse(String(init?.body));
+      calls.push(outbound);
+      if (outbound.input.some((item: any) => item.type === "compaction_trigger")) {
+        const response = { ...completion(), model: outbound.model, output: [{ type: "compaction", encrypted_content: "native-goal-summary" }] };
+        return outbound.stream ? new Response(`event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response })}\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        }) : Response.json(response);
+      }
+      return upstreamCompletion(outbound);
+    }) as typeof fetch;
+    const headers = { "content-type": "application/json", "thread-id": "goal-compact-replay-fixture",
+      authorization: `Bearer ${fakeChatGptJwt({ chatgpt_account_id: "fixture-account" })}`, "chatgpt-account-id": "fixture-account" };
+    const send = (input: Record<string, unknown>, compact = false) => handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { ...headers, ...(compact ? { "x-codex-turn-metadata": metadata("auto") } : {}) }, body: JSON.stringify(input),
+    }), settings, { model: "", provider: "" });
+    const original = { model: "gpt-6.1-terra", stream: false, input: [{ role: "user", content: "Keep goal progress" }] };
+    const first = await send(original);
+    expect(first.status).toBe(200); await first.text();
+    const compact = await send({ ...original, input: [...original.input, { type: "compaction_trigger" }] }, true);
+    expect(compact.status).toBe(200);
+    const compacted = await compact.json() as { output: Array<Record<string, unknown>> };
+    expect(compacted.output).toContainEqual({ type: "compaction", encrypted_content: "native-goal-summary" });
+    const resumed = await send({ ...original, input: [...compacted.output, { role: "user", content: "Continue the goal" }] });
+    expect(resumed.status).toBe(200); await resumed.text();
+    expect(calls.map(call => call.model)).toEqual(["gpt-6.1-terra", "gpt-5.6-luna", "gpt-6.1-terra"]);
+    expect(calls[2]!.input).toContainEqual({ type: "compaction", encrypted_content: "native-goal-summary" });
+  });
+
+  test("goal-scoped automatic compaction routes a recalled Terra combo through Luna and resumes its summary", async () => {
+    const settings = getDefaultConfig();
+    settings.providers.openai!.codexAccountMode = "direct";
+    settings.combos = { goal: { targets: [{ provider: "openai", model: "gpt-6.1-terra" }] } };
+    settings.compactionRouting = { model: "gpt-5.6-luna", triggers: ["auto"], sourceModels: ["combo/goal"] };
+    const headers = new Headers({ "content-type": "application/json", "thread-id": "goal-combo-compact-replay",
+      "x-codex-turn-metadata": metadata("auto"),
+      authorization: `Bearer ${fakeChatGptJwt({ chatgpt_account_id: "fixture-account" })}`, "chatgpt-account-id": "fixture-account" });
+    const calls: Array<Record<string, any>> = [];
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const outbound = JSON.parse(String(init?.body));
+      calls.push(outbound);
+      return upstreamCompletion(outbound);
+    }) as typeof fetch;
+    headers.delete("x-codex-turn-metadata");
+    const first = await handleResponses(new Request("http://localhost/v1/responses", { method: "POST", headers,
+      body: JSON.stringify({ model: "combo/goal", input: [{ role: "user", content: "Start goal" }] }),
+    }), settings, { model: "", provider: "" });
+    expect(first.status).toBe(200); await first.text();
+    expect(recallComboForLane(settings, sessionLaneIdFromRequest(headers), "gpt-6.1-terra")).toBe("goal");
+    headers.set("x-codex-turn-metadata", metadata("auto"));
+    const input = { ...body(), model: "gpt-6.1-terra" };
+    const compact = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers, body: JSON.stringify(input),
+    }), settings, { model: "", provider: "" });
+    expect(compact.status).toBe(200);
+    const result = await compact.json() as { output: Array<Record<string, unknown>> };
+    expect(calls[1]!.model).toBe("gpt-5.6-luna");
+    expect(decodeCompactionSummary(result.output.find(item => item.type === "compaction")!.encrypted_content as string)).toContain("Retain progress");
+    headers.delete("x-codex-turn-metadata");
+    const resumed = await handleResponses(new Request("http://localhost/v1/responses", { method: "POST", headers,
+      body: JSON.stringify({ model: "gpt-6.1-terra", input: [...result.output, { role: "user", content: "Continue" }] }),
+    }), settings, { model: "", provider: "" });
+    expect(resumed.status).toBe(200); await resumed.text();
+    expect(calls[2]!.model).toBe("gpt-6.1-terra");
+    expect(JSON.stringify(calls[2]!.input)).toContain("Retain progress");
   });
 
   test("same-provider native compact retains its existing endpoint and reasoning behavior", async () => {

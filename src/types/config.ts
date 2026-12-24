@@ -1397,6 +1397,8 @@ export interface OcxComboTarget {
 
 export interface OcxComboConfig {
   targets: OcxComboTarget[];
+  /** Optional request-token threshold for combo auto-compaction. */
+  autoCompactTokenLimit?: number;
   /** Ordered failover advances only on confirmed target quota or billing exhaustion. */
   quotaOnlyFallback?: boolean;
   /** Require every failover destination to resolve to the original model ID. */

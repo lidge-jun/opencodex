@@ -993,10 +993,10 @@ existing all-model behavior; empty, duplicate, or malformed lists are invalid. T
 source-scope picker can edit the allowlist and preserves saved selectors absent from the current
 catalog. The model checklist shows at most 300 matching entries; use its search field to narrow
 large catalogs without removing saved selections. You can also edit it through `config.json` or `PUT /api/settings`.
-This checks the incoming compaction model, not an inferred conversation model. If Codex sends a
-bare native compaction model for a routed thread, it does not match those provider patterns and
-keeps its existing route. This conservative behavior protects GPT but can leave some automatic
-compactions on the native path. Ordinary non-compaction turns are never changed.
+Matching uses the incoming model and, for a bare native model, a fresh combo remembered for the
+same session lane and response model. An explicit `combo/<id>` or `combo/*` selector can match
+that remembered combo. If recall is missing, expired, or mismatched, only the incoming model
+matches. Provider patterns do not match a bare model. Ordinary non-compaction turns are unchanged.
 
 `reasoningEffort` is optional; omit it to preserve the incoming effort. Supported declarations
 are `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, and `ultra`.
@@ -1015,8 +1015,35 @@ turn, and OpenCodex reserves that for an enabled canonical `openai` provider whe
 exists, so the compaction fails with a quota error before the routed turn begins even though
 the thread itself runs elsewhere. Naming `"auto"` here points the compaction at a
 provider-qualified model with its own credentials and quota only when `sourceModels` is omitted
-or matches the incoming model. A list containing only `provider/*` entries does not cover a bare
-native compaction model.
+or matches the incoming model or its recalled combo. A list containing only provider patterns
+other than `combo/*` does not cover a bare native compaction model.
+
+For an opt-in long-running Terra session, this example advertises an earlier compaction threshold
+for the selected combo and routes its automatic compactions through Luna.
+
+```json
+{
+  "combos": {
+    "goal-terra": {
+      "targets": [{ "provider": "openai", "model": "gpt-6.1-terra" }],
+      "autoCompactTokenLimit": 64000
+    }
+  },
+  "compactionRouting": {
+    "model": "gpt-5.6-luna",
+    "reasoningEffort": "low",
+    "triggers": ["auto"],
+    "sourceModels": ["combo/goal-terra"]
+  }
+}
+```
+
+Select `combo/goal-terra` for the session. The threshold applies to all turns in that session,
+including non-Goal turns. The 64,000-token value is an example to measure. Compaction consumes
+tokens and can lose details. Earlier or more frequent compaction can increase cost or reduce
+cache reuse, so measure total usage and task quality. A separately enabled Goal advisor makes
+additional calls. Combo recall is process-local and expires, so an automatic compaction without
+a matching fresh lane follows its existing route.
 
 When `model` names a combo, a compaction whose targets are all cooling fails fast with
 `combo_unavailable`, and the message names the earliest recovery, for example `(retry in ~2m)`.
