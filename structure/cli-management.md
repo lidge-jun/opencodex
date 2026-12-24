@@ -140,7 +140,7 @@ live and latest durable rows are captured under the same mutation lock as deleti
 
 ## Account policy and runtime-setting results
 
-`ocx account probe google-antigravity` sends the management probe for the whole roster or resolves one account ID or alias through the passive Antigravity account list. `ocx models discover` requests a provider’s live-model refresh and reports the resulting arrival state or the recorded failure during cooldown. Both use the same endpoints as the dashboard.
+`ocx account probe google-antigravity` sends the management probe for the whole roster or resolves one account ID or alias through the passive Antigravity account list. `ocx models discover` requests a provider’s live-model refresh and reports the resulting arrival state or the recorded failure during cooldown. Both use the same endpoints as the dashboard. Tables that print names chosen by the operator (`ocx account list`, `ocx account main list`, `ocx access key list`, `ocx models list-custom` and `ocx usage`) measure and pad cells with `src/cli/table-cells.ts`, which counts terminal columns, so Korean, Chinese, Japanese and emoji names keep later columns aligned.
 
 `src/cli/account-policy.ts` and `src/cli/account-policy-dto.ts` use the selected runtime's supported pool fields and validated roster. `src/cli/account-target.ts` shares pure selection precedence with the existing async helper; new policy writers never use the legacy transport fallback. Per-account threshold, one/all paid-credit permission, display preference and quota-window activation remain distinct operations. Reset-grant status is a typed GET with possible upstream status work; consumption/session acquisition is not exposed.
 
