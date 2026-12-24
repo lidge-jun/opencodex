@@ -71,13 +71,14 @@ after 7 days. To replace the client file, remove the saved accounts first.
 ## Connect your coding clients
 
 Agents get the Colab tools in the clients you connect. Select **Connect** beside a client in the
-dashboard, or run:
+dashboard, or name it in a terminal:
 
 ```bash
-ocx colab connect            # every client found on this computer
-ocx colab connect codex      # only this one
+ocx colab connect codex
 ocx colab disconnect codex
 ```
+
+Without a name, `ocx colab connect` connects every client found on this computer.
 
 Codex, Claude Code, OpenCode, Cline CLI, WorkBuddy, Qoder and Command Code are supported. Restart
 the client or open a new session afterwards, and allow `opencodex-colab` if the client asks.
@@ -119,10 +120,13 @@ runtimes may exist at the same time and how long one may live.
 
 ## Remove it
 
+Take the tools out of the clients, sign out of the account in use, which also stops its runtimes, and
+delete the imported client file:
+
 ```bash
-ocx colab disconnect         # takes the tools out of the clients
-ocx logout google-colab      # signs out of the account in use and stops its runtimes
-ocx colab setup --remove     # deletes the imported client file
+ocx colab disconnect
+ocx logout google-colab
+ocx colab setup --remove
 ```
 
 With several saved accounts, sign out once for each, or remove them in the dashboard. To take back

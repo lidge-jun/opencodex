@@ -60,7 +60,8 @@ Puedes guardar varias cuentas de Google. Una está en uso y solo tú la cambias:
 - **Añadir cuenta** en el panel, o de nuevo `ocx login google-colab`, guarda otra cuenta. La que
   está en uso no cambia.
 - **Usar** en el panel cambia de cuenta con un clic. En un terminal, `ocx colab accounts` muestra
-  las cuentas guardadas y `ocx colab use <número>` cambia de una a otra.
+  las cuentas guardadas y `ocx colab use <number>` cambia a la que tiene ese
+  número.
 
 OpenCodex nunca cambia de cuenta por sí mismo, ni al llegar a un límite ni cuando caduca una
 sesión. Colab no permite usar varias cuentas para eludir sus límites.
@@ -76,13 +77,14 @@ cliente, quita antes las cuentas guardadas.
 ## Conectar tus clientes de programación
 
 Los agentes reciben las herramientas de Colab en los clientes que conectes. Selecciona **Conectar**
-junto a un cliente en el panel o ejecuta:
+junto a un cliente en el panel o indícalo en un terminal:
 
 ```bash
-ocx colab connect            # todos los clientes encontrados en este ordenador
-ocx colab connect codex      # solo este
+ocx colab connect codex
 ocx colab disconnect codex
 ```
+
+Sin nombre, `ocx colab connect` conecta todos los clientes encontrados en este ordenador.
 
 Se admiten Codex, Claude Code, OpenCode, Cline CLI, WorkBuddy, Qoder y Command Code. Después,
 reinicia el cliente o abre una sesión nueva y permite `opencodex-colab` si el cliente lo pregunta.
@@ -125,10 +127,13 @@ existir a la vez y cuánto puede durar cada uno.
 
 ## Quitarlo
 
+Quita las herramientas de los clientes, cierra la sesión de la cuenta en uso, lo que también detiene
+sus entornos, y borra el archivo de cliente importado:
+
 ```bash
-ocx colab disconnect         # quita las herramientas de los clientes
-ocx logout google-colab      # cierra la sesión de la cuenta en uso y detiene sus entornos
-ocx colab setup --remove     # borra el archivo de cliente importado
+ocx colab disconnect
+ocx logout google-colab
+ocx colab setup --remove
 ```
 
 Si hay varias cuentas guardadas, cierra sesión una vez por cada una o quítalas en el panel. Para

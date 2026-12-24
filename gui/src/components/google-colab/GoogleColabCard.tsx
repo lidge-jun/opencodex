@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { invalidateClientResource, setClientResourceData, useKeyedClientResource } from "../../client-resource";
 import { useT } from "../../i18n/shared";
 import { IconAlert, IconChevron, IconExternal, IconRefresh } from "../../icons";
+import { formatProviderDisplayName } from "../../provider-icons";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
 import { ProviderIcon } from "../provider-workspace/ProviderRail";
 import { ColabAdvanced, ColabAgentSwitch, ColabClients } from "./ColabAgents";
@@ -82,7 +83,7 @@ export default function GoogleColabCard({ apiBase, targetKey, onClose, notify }:
       <div className="pws-detail-head-main">
         <ProviderIcon name={GOOGLE_COLAB_PROVIDER_ID} cls="pws-detail-icon" />
         <div className="pws-detail-title-wrap">
-          <h2 className="pws-detail-title">Google Colab</h2>
+          <h2 className="pws-detail-title">{formatProviderDisplayName(GOOGLE_COLAB_PROVIDER_ID, t)}</h2>
           <p className="colab-note">{t("colab.intro")}</p>
         </div>
         <div className="pws-detail-actions">

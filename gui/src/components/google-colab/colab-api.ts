@@ -97,7 +97,7 @@ export async function colabRequest<T>(capture: ApiTargetCapture, path: string, m
 /** The reading half, for `useKeyedClientResource`: a failure keeps the last good data on screen. */
 export async function readColab<T>(capture: ApiTargetCapture, path: string, signal: AbortSignal): Promise<T> {
   const response = await targetFetch(capture, `${capture.apiBase}${path}`, { signal, cache: "no-store" });
-  if (!response.ok) throw new Error(`Google Colab: ${response.status}`);
+  if (!response.ok) throw new Error(String(response.status));
   return await response.json() as T;
 }
 
@@ -125,7 +125,7 @@ export function problemText(t: TFn, problem: { code?: string; error?: string; me
 /** "CPU", "T4" or "TPU V5E1": a TPU name alone tells a reader little. */
 export function hardwareName({ variant, accelerator }: ColabHardware): string {
   if (accelerator === null) return variant;
-  return variant === "TPU" ? `TPU ${accelerator}` : accelerator;
+  return variant === "TPU" ? `${variant} ${accelerator}` : accelerator;
 }
 
 /** Google's names of the paid plans are the same in every language. */
