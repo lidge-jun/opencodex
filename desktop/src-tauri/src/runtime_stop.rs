@@ -173,7 +173,8 @@ impl StopFailureCategory {
             }
             Self::ForeignPortHolder => "another program is holding the runtime's port",
             Self::SharedTeardownFailed => {
-                "the proxy stopped and client configuration cleanup failed"
+                "the proxy stopped and client configuration cleanup failed, so clients may still \
+                 point at the stopped proxy"
             }
             Self::Unknown => "the runtime did not stop",
         }

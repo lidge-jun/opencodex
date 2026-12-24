@@ -1070,16 +1070,16 @@ mod tests {
         let failure = super::InstallFailure::restart(readiness, true);
         assert_eq!(
             failure.retry_reason,
-            "the proxy stopped and client configuration cleanup failed"
+            "the proxy stopped and client configuration cleanup failed, so clients may still point at the stopped proxy"
         );
         assert!(!failure.manual_download);
         let page = serde_json::to_value(failure).unwrap();
-        assert_eq!(page["message"], "The update was downloaded and verified, but the proxy stopped and client configuration cleanup failed. Installation has not started. Choose Stop proxy in the tray menu, then select Install update again.");
+        assert_eq!(page["message"], "The update was downloaded and verified, but the proxy stopped and client configuration cleanup failed, so clients may still point at the stopped proxy. Installation has not started. Choose Stop proxy in the tray menu, then select Install update again.");
         assert_eq!(page["manualDownload"], false);
         assert_eq!(page.as_object().unwrap().len(), 2);
         // A session without a tray keeps the plain refusal: there is no Stop item to name.
         let trayless = super::InstallFailure::restart(readiness, false);
-        assert_eq!(serde_json::to_value(trayless).unwrap()["message"], "The update was downloaded and verified, but the proxy stopped and client configuration cleanup failed. Installation has not started.");
+        assert_eq!(serde_json::to_value(trayless).unwrap()["message"], "The update was downloaded and verified, but the proxy stopped and client configuration cleanup failed, so clients may still point at the stopped proxy. Installation has not started.");
         // The step names controls that exist: the tray's Stop item and the page's install button.
         assert!(include_str!("tray.rs").contains(r#""stop-proxy", "Stop proxy""#));
         assert!(include_str!("../../ui/update.html").contains(">Install update</button>"));
