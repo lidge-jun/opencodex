@@ -353,8 +353,14 @@ describe("antigravity-acp configuration", () => {
     const baseCombos = {
       mix: { alias: "my-mix", targets: [{ provider: "google", model: "gemini-4-argon" }, { provider: "antigravity-acp", model: "gemini-3.8-flash" }] },
     };
-    for (const decisionModel of ["combo/mix--fast", "combo/mix--high", "my-mix--fast"]) {
+    for (const [decisionModel, extra] of [
+      ["combo/mix--fast", {}],
+      ["my-mix--fast", {}],
+      ["combo/mix--high", { cursorEffortRows: true }],
+      ["my-mix--high", { cursorEffortRows: true }],
+    ] as const) {
       const candidate = config({
+        ...extra,
         combos: {
           ...baseCombos,
           judge: { strategy: "jev", decisionModel, targets: [{ provider: "google", model: "gemini-4-argon" }] },
@@ -371,6 +377,35 @@ describe("antigravity-acp configuration", () => {
     })).map(issue => issue.path.join("."));
     expect(fallbackPaths).toContain("subagentModelFallback.0");
     expect(fallbackPaths).toContain("subagentModelFallback.1");
+
+    const disabledFast = config({
+      defaultProvider: "antigravity-acp",
+      fastRows: false,
+      combos: { safe: { alias: "safe", targets: [{ provider: "google", model: "gemini-4-argon" }] } },
+      memoryModels: { extract: { model: "safe--fast" } },
+    });
+    expect(agyAcpConfigIssues(disabledFast).map(issue => issue.path.join("."))).toContain("memoryModels.extract.model");
+    const enabledFast = config({
+      defaultProvider: "antigravity-acp",
+      combos: { safe: { alias: "safe", targets: [{ provider: "google", model: "gemini-4-argon" }] } },
+      memoryModels: { extract: { model: "safe--fast" } },
+    });
+    expect(agyAcpConfigIssues(enabledFast)).toEqual([]);
+
+    const bareKeyOnly = config({
+      defaultProvider: "antigravity-acp",
+      syncCodexSubagentDefaults: true,
+      combos: { mix: { targets: [{ provider: "google", model: "gemini-4-argon" }] } },
+      injectionModel: "mix--fast",
+    });
+    expect(agyAcpConfigIssues(bareKeyOnly).map(issue => issue.path.join("."))).toContain("injectionModel");
+    const canonicalKey = config({
+      defaultProvider: "antigravity-acp",
+      syncCodexSubagentDefaults: true,
+      combos: { mix: { targets: [{ provider: "google", model: "gemini-4-argon" }] } },
+      injectionModel: "combo/mix--fast",
+    });
+    expect(agyAcpConfigIssues(canonicalKey)).toEqual([]);
 
     const exactWins = config({
       combos: {

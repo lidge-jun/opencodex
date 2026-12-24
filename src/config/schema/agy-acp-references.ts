@@ -39,13 +39,16 @@ export interface ConfigLike {
   syncCodexSubagentDefaults?: unknown;
   compactionRouting?: unknown;
   shadowCallIntercept?: unknown;
+  fastRows?: unknown;
+  cursorEffortRows?: unknown;
 }
 export interface AgyAcpConfigIssue { path: (string | number)[]; message: string }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const GEMINI_ID = /^(?:gemini|claude)[-.]/i;
 const EFFORT_SUFFIX = /(?:[-@:](?:minimal|low|medium|high|xhigh|max|none))$/i;
-const SYNTHETIC_ROW_SUFFIX = /(?:--fast|--(?:minimal|low|medium|high|xhigh|max|none))$/i;
+const FAST_ROW_SUFFIX = "--fast";
+const EFFORT_ROW_SUFFIX = /--(?:minimal|low|medium|high|xhigh|max|none)$/i;
 
 export function isAgyAcpProvider(name: string, provider: unknown): boolean {
   return name === AGY_ACP_PROVIDER_ID || (isRecord(provider) && provider.adapter === AGY_ACP_ADAPTER);
@@ -124,11 +127,25 @@ export function selectorCandidateProviders(config: ConfigLike, selector: string)
     providers: config.providers ?? {}, combos: isRecord(config.combos) ? config.combos : undefined,
   });
   const comboNamed = (name: string) => combos.filter(([id, combo]) => id === name || combo.alias === name);
-  const matchingCombos = (name: string) => {
+  const stripSyntheticComboSuffix = (name: string): string | null => {
+    if (config.fastRows !== false && name.endsWith(FAST_ROW_SUFFIX) && name.length > FAST_ROW_SUFFIX.length) {
+      return name.slice(0, -FAST_ROW_SUFFIX.length);
+    }
+    if (config.cursorEffortRows === true) {
+      const stripped = name.replace(EFFORT_ROW_SUFFIX, "");
+      if (stripped !== name && stripped.length > 0) return stripped;
+    }
+    return null;
+  };
+  const matchingCombos = (name: string, bare = false) => {
     const exact = comboNamed(name);
     if (exact.length > 0) return exact;
-    const stripped = name.replace(SYNTHETIC_ROW_SUFFIX, "");
-    return stripped !== name ? comboNamed(stripped) : [];
+    const stripped = stripSyntheticComboSuffix(name);
+    if (!stripped) return [];
+    // Bare suffixed selectors resolve combos only via public alias (resolveComboId / fastRowBases).
+    return bare
+      ? combos.filter(([, combo]) => typeof combo.alias === "string" && combo.alias.trim() === stripped)
+      : comboNamed(stripped);
   };
   if (!physicalCombo && raw.startsWith(`${COMBO_NAMESPACE}/`)) {
     for (const [, combo] of matchingCombos(raw.slice(COMBO_NAMESPACE.length + 1))) for (const p of comboTargetProviders(config, combo)) out.add(p);
@@ -177,7 +194,7 @@ export function selectorCandidateProviders(config: ConfigLike, selector: string)
     }
     if ([...bases].some(base => routingIds.has(base)) || lowerBases.some(base => aliases.has(base))) out.add(name);
   }
-  const directCombos = matchingCombos(raw);
+  const directCombos = matchingCombos(raw, true);
   const resolvedCombos = directCombos.length > 0
     ? directCombos
     : [...bases].filter(base => base !== raw).flatMap(base => comboNamed(base));
