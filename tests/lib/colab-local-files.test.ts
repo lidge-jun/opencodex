@@ -1,11 +1,11 @@
 /** Local files of the Colab tools: allowed folders, links, atomic downloads, and transfers that outlast one call. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  createLocalFile, LocalFileError, openLocalFile, readCodeFile, resolveAllowedFolders, type AllowedFolders, type FolderSources,
+  createLocalFile, FILE_PART_BYTES, LocalFileError, openLocalFile, readCodeFile, resolveAllowedFolders, type AllowedFolders, type FolderSources,
 } from "../../src/colab/local-files";
 import { ColabToolError, type SendToColab } from "../../src/colab/mcp-proxy";
 import { startDownload, startUpload, Transfers } from "../../src/colab/mcp-transfers";
@@ -127,6 +127,26 @@ describe("writing", () => {
     expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
   });
 
+  test("removes what a download that was ended hard left behind, and nothing else", async () => {
+    const part = (digit: string) => `.ocx-colab-${digit.repeat(8)}-1111-4111-8111-111111111111.part`;
+    const long = new Date(Date.now() - 60 * 60_000);
+    for (const name of [part("a"), part("b"), ".ocx-colab-notes.part", "old.part"]) writeFileSync(join(project, name), "x");
+    // The second one may belong to a download that is running in another process.
+    for (const name of [part("a"), ".ocx-colab-notes.part", "old.part"]) utimesSync(join(project, name), long, long);
+    await save("a.txt", "one");
+    expect(readdirSync(project).filter(name => name.endsWith(".part")).sort()).toEqual([part("b"), ".ocx-colab-notes.part", "old.part"].sort());
+  });
+
+  test.skipIf(process.platform !== "win32")("refuses names that ordinary Windows programs cannot open", async () => {
+    for (const path of ["NUL", "nul.txt", "sub/aux", "COM1", "trail.", "trail ", "sub /z.txt", "what?.txt"]) {
+      expect({ path, code: await codeOf(createLocalFile(path, "x", false, allowed)) }).toEqual({ path, code: "name_not_usable" });
+    }
+    // The name of the remote file counts when only a folder is given.
+    for (const name of ["NUL", "a:b.txt", "results."]) expect(await codeOf(createLocalFile(".", name, false, allowed))).toBe("name_not_usable");
+    expect(readdirSync(project).sort()).toEqual([".ocx", "code.py"]);
+    for (const path of ["console.txt", "nul-values.csv", "a.b.c", ".env"]) expect(await save(path, "x")).toBe(join(project, path));
+  });
+
   test("a link never leads the file out", async () => {
     symlinkSync(outside, join(project, "escape"), "junction");
     for (const path of ["escape", "escape/a.txt", "escape/new/a.txt", "../outside/a.txt"]) {
@@ -157,7 +177,7 @@ describe("a transfer that takes longer than one call", () => {
     const release = Promise.withResolvers<void>();
     const send: SendToColab = async () => { await release.promise; return Response.json({ path: "/content/code.py" }); };
     const transfers = new Transfers();
-    const id = await startUpload(transfers, send, { path: "code.py", runtime: "ocx-one" }, allowed);
+    const id = await startUpload(transfers, send, { path: "code.py", runtime: "ocx-one", client: "a" }, allowed);
     expect(Transfers.owns(id)).toBe(true);
     const first = await transfers.wait(id, 20);
     expect(first).toMatchObject({ status: "in_progress", job_id: id, kind: "upload", transferred_bytes: 0, total_bytes: 8, next_call_arguments: { job_id: id } });
@@ -168,6 +188,32 @@ describe("a transfer that takes longer than one call", () => {
     expect(await codeOf(transfers.wait("transfer-unknown", 1))).toBe("job_not_found");
   });
 
+  test("an upload that ends early says that the runtime does not have the new file", async () => {
+    writeFileSync(join(project, "big.bin"), new Uint8Array(FILE_PART_BYTES + 1));
+    const transfers = new Transfers();
+    const upload = (send: SendToColab) => startUpload(transfers, send, { path: "big.bin", remotePath: "out/big.bin", runtime: "ocx-one", client: "a" }, allowed);
+    const second = Promise.withResolvers<void>();
+    // The first part arrives, the second one gets this answer.
+    const then = (answer: (signal: AbortSignal) => Promise<Response>): SendToColab => async (path, { signal }) => {
+      if (path.includes("part=1&")) return Response.json({ path: "/content/out/big.bin" });
+      second.resolve();
+      return answer(signal!);
+    };
+    const hanging = await upload(then(signal => new Promise((_resolve, reject) => { signal.addEventListener("abort", () => reject(signal.reason)); })));
+    await second.promise;
+    transfers.cancel(hanging);
+    expect(await transfers.wait(hanging, 5_000)).toMatchObject({ status: "cancelled", transferred_bytes: FILE_PART_BYTES, remote_path: "out/big.bin", note: expect.stringContaining("Upload it again before you use it") });
+
+    const messageOf = async (error: Error) => {
+      const id = await upload(then(async () => { throw error; }));
+      return transfers.wait(id, 5_000).then(() => "no error", (failure: Error) => failure.message);
+    };
+    expect(await messageOf(new ColabToolError("no_answer", "OpenCodex did not answer in time."))).toMatch(/^OpenCodex did not answer in time\. .*Upload it again/);
+    expect(await messageOf(new LocalFileError("file_changed", "big.bin became shorter."))).toContain("Upload it again");
+    // A refusal of the route already says what is there.
+    expect(await messageOf(new ColabToolError("transfer_failed", "The runtime refused the last part."))).toBe("The runtime refused the last part.");
+  });
+
   test("a cancelled or closed download removes its unfinished file", async () => {
     // Answers the first part, then waits like a slow line until the request is given up.
     const send: SendToColab = async (path, { signal }) => {
@@ -175,7 +221,7 @@ describe("a transfer that takes longer than one call", () => {
       return new Promise((_resolve, reject) => { signal!.addEventListener("abort", () => reject(signal!.reason)); });
     };
     const transfers = new Transfers();
-    const request = { remotePath: "big.bin", path: "big.bin", runtime: "ocx-one", overwrite: false };
+    const request = { remotePath: "big.bin", path: "big.bin", runtime: "ocx-one", overwrite: false, client: "a" };
     const id = await startDownload(transfers, send, request, allowed);
     expect((await transfers.wait(id, 50)).transferred_bytes).toBe(10);
     transfers.cancel(id);
@@ -197,9 +243,9 @@ describe("a transfer that takes longer than one call", () => {
 
     let size = 1_000;
     const growing: SendToColab = async () => { size += 1; return new Response(new Uint8Array(10), { headers: { "x-colab-file-size": String(size) } }); };
-    const id = await startDownload(transfers, growing, { remotePath: "log", path: "copy.txt", runtime: "ocx-one", overwrite: false }, allowed);
+    const id = await startDownload(transfers, growing, { remotePath: "log", path: "copy.txt", runtime: "ocx-one", overwrite: false, client: "a" }, allowed);
     expect(await codeOf(transfers.wait(id, 5_000))).toBe("transfer_failed");
     expect(existsSync(join(project, "copy.txt"))).toBe(false);
-    expect(await codeOf(startUpload(transfers, never, { path: "absent", runtime: "ocx-one" }, allowed))).toBe("file_not_found");
+    expect(await codeOf(startUpload(transfers, never, { path: "absent", runtime: "ocx-one", client: "a" }, allowed))).toBe("file_not_found");
   });
 });

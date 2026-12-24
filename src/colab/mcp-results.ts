@@ -21,8 +21,18 @@ function runtimeFields(view: RuntimeView): ToolFields {
   };
 }
 
-function failureFields({ code, message, enableUrl }: { code: string; message: string; enableUrl?: string }): ToolFields {
-  return { code, message, ...(enableUrl ? { enable_url: enableUrl } : {}) };
+export function failureFields({ code, message, enableUrl }: { code: string; message: string; enableUrl?: string }): ToolFields {
+  const link = agentEnableUrl(enableUrl);
+  return { code, message, ...(link ? { enable_url: link, enable_note: "The user has to choose the right project on that page. ocx colab status shows the user a link that opens it there." } : {}) };
+}
+
+const CONSOLE_HOSTS: ReadonlySet<string> = new Set(["console.cloud.google.com", "console.developers.google.com"]);
+
+/** Google's page that turns the API on, without the number of the user's project that comes with it. */
+export function agentEnableUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || !URL.canParse(value)) return undefined;
+  const { protocol, host, origin, pathname } = new URL(value);
+  return protocol === "https:" && CONSOLE_HOSTS.has(host) ? origin + pathname : undefined;
 }
 
 /** The arguments `colab_run` and `colab_start_runtime` take for each kind of machine. */
@@ -48,8 +58,11 @@ function unavailable(status: ColabStatus): ToolFields | null {
   return answer("signed_out", "The user is not signed in to Google Colab, or the sign-in expired. The user can sign in with: ocx login google-colab");
 }
 
-/** `ownJobs` are those of the asking agent. The others belong to other agents, or to an earlier process of this one. */
-export function statusFields(status: ColabStatus, transfers: ToolFields[], ownJobs: ReadonlySet<string>): ToolFields {
+/** `client` is the ID that came with the request for the job. A proxy from before it was kept leaves it out. */
+export type SentJob = JobView & { client?: string | null };
+
+/** `client` is the ID of the asking process. Other jobs belong to other agents, or to an earlier process of this one. */
+export function statusFields(status: ColabStatus, transfers: ToolFields[], client: string): ToolFields {
   const { runtimes, jobs, otherRuntimes, limits, plan, runtimeSpecs, problem } = status;
   const blocked = unavailable(status);
   if (blocked) return blocked;
@@ -60,8 +73,8 @@ export function statusFields(status: ColabStatus, transfers: ToolFields[], ownJo
     cost: COST,
     runtimes: runtimes.map(runtimeFields),
     jobs: [
-      ...jobs.map(job => ({
-        job_id: job.jobId, status: job.status, started_by: ownJobs.has(job.jobId) ? "you" : "another agent, or this one before its restart", ...(job.phase ? { phase: job.phase } : {}), elapsed_ms: job.elapsedMs,
+      ...jobs.map((job: SentJob) => ({
+        job_id: job.jobId, status: job.status, started_by: job.client === client ? "you" : "another agent, or this one before its restart", ...(job.phase ? { phase: job.phase } : {}), elapsed_ms: job.elapsedMs,
         ...(job.runtime ? { runtime: job.runtime.id } : {}), ...(job.session ? { session: job.session } : {}),
       })),
       ...transfers,
@@ -120,6 +133,7 @@ export function jobFields(job: JobView): ToolFields {
     ...output,
     elapsed_ms: job.elapsedMs,
     ...place,
+    ...(job.kind === "start" && job.status === "done" ? { next: "Your next colab_run uses this runtime. Name it there to be sure, and in uploads and downloads." } : {}),
     ...(job.releasedRuntime !== undefined ? { runtime_stopped: job.releasedRuntime } : {}),
     ...(job.releasedRuntime === false ? { runtime_note: "Another job still uses the runtime, or Google did not confirm the stop. OpenCodex stops it as soon as it can." } : {}),
   };

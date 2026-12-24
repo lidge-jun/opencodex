@@ -8,7 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, mkdir, open, realpath, rename, rm, stat, type FileHandle } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, realpath, rename, rm, stat, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,10 +17,12 @@ import { transientWindowsReplaceCode } from "../lib/windows-atomic-replace";
 
 /** One request to the proxy carries at most this much of a file. */
 export const FILE_PART_BYTES = 16 * 1024 * 1024;
+/** One part goes through the proxy to Google, over the user's own line. */
+export const FILE_PART_TIMEOUT_MS = 15 * 60_000;
 /** `colab_run` sends code as JSON; anything longer belongs in an uploaded file. */
 export const MAX_CODE_CHARS = 1_000_000;
 
-export type LocalFileErrorCode = "path_not_allowed" | "file_not_found" | "not_a_file" | "file_exists" | "file_changed" | "code_file_invalid" | "file_not_saved";
+export type LocalFileErrorCode = "path_not_allowed" | "name_not_usable" | "file_not_found" | "not_a_file" | "file_exists" | "file_changed" | "code_file_invalid" | "file_not_saved";
 
 /** Text for the agent. It names only paths the agent gave and the allowed folders. */
 export class LocalFileError extends Error {
@@ -160,6 +162,14 @@ export async function readCodeFile(path: string, allowed: AllowedFolders): Promi
   }
 }
 
+/** Device names, a dot or a space at the end and these characters: Windows would store them for us, but most programs could not open the file again. */
+const UNUSABLE_ON_WINDOWS = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9\u00b9\u00b2\u00b3])[ ]*(?:\.|$)|[. ]$|[<>:"|?*\u0000-\u001f]/i;
+
+function assertUsableName(name: string): void {
+  if (process.platform !== "win32" || !UNUSABLE_ON_WINDOWS.test(name)) return;
+  throw new LocalFileError("name_not_usable", `"${name}" cannot be used as the name of a file or folder on Windows. Give a local path with another name.`);
+}
+
 /** The real path of a folder below an allowed one, created where it is missing. */
 async function realParent(absolute: string, path: string, allowed: AllowedFolders): Promise<string> {
   const missing: string[] = [];
@@ -169,6 +179,7 @@ async function realParent(absolute: string, path: string, allowed: AllowedFolder
       const real = await realpath(existing);
       assertInside(join(real, ...missing), path, allowed);
       if (missing.length === 0) return real;
+      missing.forEach(assertUsableName);
       await mkdir(join(real, ...missing), { recursive: true });
       // Read again: only what stands there now counts.
       const created = await realpath(join(real, ...missing));
@@ -227,6 +238,20 @@ async function publishOver(temporary: string, target: string): Promise<void> {
   }
 }
 
+const UNFINISHED = /^\.ocx-colab-[0-9a-f-]{36}\.part$/;
+
+/**
+ * Remove unfinished downloads of processes that were ended hard. A running one writes at least once
+ * per part, so a file that rests much longer has no owner. `now` is the time of the same file system.
+ */
+async function removeAbandoned(folder: string, now: number): Promise<void> {
+  for (const name of (await readdir(folder)).filter(entry => UNFINISHED.test(entry))) {
+    const path = join(folder, name);
+    const found = await lstat(path);
+    if (found.isFile() && now - found.mtimeMs > 2 * FILE_PART_TIMEOUT_MS) await rm(path);
+  }
+}
+
 /** `fallbackName` is used when `path` is an existing folder. */
 export async function createLocalFile(path: string, fallbackName: string, overwrite: boolean, allowed: AllowedFolders): Promise<LocalTarget> {
   const notSaved = (error: unknown): LocalFileError => error instanceof LocalFileError ? error
@@ -235,8 +260,10 @@ export async function createLocalFile(path: string, fallbackName: string, overwr
   try {
     if (await realFolder(absolute)) {
       assertInside(await realpath(absolute), path, allowed);
+      assertUsableName(fallbackName);
       absolute = absolutePath(join(absolute, fallbackName), allowed);
     }
+    assertUsableName(basename(absolute));
     const parent = await realParent(absolute, path, allowed);
     const target = join(parent, basename(absolute));
     assertInside(target, path, allowed);
@@ -245,6 +272,8 @@ export async function createLocalFile(path: string, fallbackName: string, overwr
     if (present && !overwrite) throw alreadyThere(path);
     const temporary = join(parent, `.ocx-colab-${randomUUID()}.part`);
     const handle = await open(temporary, "wx");
+    // Somebody else may be faster, or the file may be held: it is only tidying up.
+    await handle.stat().then(({ mtimeMs }) => removeAbandoned(parent, mtimeMs)).catch(() => undefined);
     let state: "open" | "closed" | "done" = "open";
     const discard = async (): Promise<void> => {
       if (state === "done") return;

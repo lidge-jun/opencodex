@@ -4,6 +4,7 @@
  * passes on names an address, a port or a path.
  */
 import type { RuntimeApiDeps } from "../cli/runtime-api";
+import { agentEnableUrl } from "./mcp-results";
 
 /** Text for the agent, and through it for the user. */
 export class ColabToolError extends Error {
@@ -29,16 +30,16 @@ export interface ColabRequest {
 
 export type SendToColab = (path: string, request: ColabRequest) => Promise<Response>;
 
+/** Sending code again would run it twice. */
+export const MAY_RUN = "What was started may be running: look in colab_status before you send it again.";
+
 /** Requests without a wait of their own. The status asks Google and can take a while. */
 export const SHORT_REQUEST_MS = 50_000;
-
-const ENABLE_LINK = "https://console.cloud.google.com/";
 
 async function refusalOf(response: Response): Promise<ColabToolError> {
   const body = await response.json().catch(() => null) as { error?: unknown; code?: unknown; enableUrl?: unknown } | null;
   if (typeof body?.code === "string" && typeof body.error === "string") {
-    const enableUrl = typeof body.enableUrl === "string" && body.enableUrl.startsWith(ENABLE_LINK) ? body.enableUrl : undefined;
-    return new ColabToolError(body.code, body.error, enableUrl);
+    return new ColabToolError(body.code, body.error, agentEnableUrl(body.enableUrl));
   }
   if (response.status === 404) return new ColabToolError("proxy_too_old", "The running OpenCodex does not know this Colab request. The user can restart it with: ocx restart");
   if (response.status === 401 || response.status === 403) return new ColabToolError("proxy_refused", "OpenCodex refused this request. The user can restart it with: ocx restart");
@@ -50,7 +51,7 @@ export async function openColabProxy(deps: ColabProxyDeps): Promise<SendToColab>
   await deps.prepareRuntime?.();
   const { runtimeBaseUrl, RuntimeApiError } = await import("../cli/runtime-api");
   const { runningProxyUpdateHeaders } = await import("../oauth/login-cli");
-  const { findLiveProxy, SERVICE_STOP_LIVENESS } = await import("../server/proxy-liveness");
+  const { findLiveProxy, isConnectionRefused, SERVICE_STOP_LIVENESS } = await import("../server/proxy-liveness");
   let baseUrl: string;
   try {
     // A proxy that is busy for a moment misses the usual single short look, and an agent would then tell the user to start it.
@@ -73,7 +74,11 @@ export async function openColabProxy(deps: ColabProxyDeps): Promise<SendToColab>
       });
     } catch (error) {
       if (signal?.aborted) throw error;
-      if (deadline.aborted) throw new ColabToolError("no_answer", "OpenCodex did not answer in time. What was started may still be running: see colab_status.");
+      if (deadline.aborted) throw new ColabToolError("no_answer", `OpenCodex did not answer in time.${method === "POST" ? ` ${MAY_RUN}` : ""}`);
+      // A refused connection carried nothing. Any other one can have broken after the request arrived.
+      if (method === "POST" && !isConnectionRefused(error)) {
+        throw new ColabToolError("no_answer", `The connection to OpenCodex broke before the answer. ${MAY_RUN}`);
+      }
       throw new ColabToolError("proxy_unreachable", "OpenCodex could not be reached. The user can check it with: ocx status");
     }
     if (!response.ok) throw await refusalOf(response);

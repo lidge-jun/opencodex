@@ -11,10 +11,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { JobView } from "./jobs";
 import { LocalFileError, MAX_CODE_CHARS, readCodeFile, resolveAllowedFolders, type AllowedFolders } from "./local-files";
-import { ColabToolError, openColabProxy, SHORT_REQUEST_MS, type ColabProxyDeps, type SendToColab } from "./mcp-proxy";
-import { jobFields, statusFields, type ToolFields } from "./mcp-results";
+import { ColabToolError, MAY_RUN, openColabProxy, SHORT_REQUEST_MS, type ColabProxyDeps, type SendToColab } from "./mcp-proxy";
+import { failureFields, jobFields, statusFields, type SentJob, type ToolFields } from "./mcp-results";
 import { startDownload, startUpload, Transfers } from "./mcp-transfers";
 import type { ColabStatus } from "./status";
 
@@ -36,15 +35,15 @@ const INSTRUCTIONS = `Google Colab gives you Linux machines in Google's cloud on
 You choose hardware, runtimes, sessions, lifetime and files. Start with colab_status, then colab_run.
 Google takes only a few runs per minute, so put several steps into one colab_run instead of many small ones.
 A machine starts empty: upload what you need or fetch it with code, and download results before the runtime stops. It is Linux, so it proves nothing about Windows or macOS.
-A long job answers status "in_progress" and keeps running: continue with colab_job and next_call_arguments.
+A long job answers status "in_progress" and keeps running: continue with colab_job and next_call_arguments. It also goes on when a call ended without an answer: find it in colab_status before you send code again.
 Never send login data, tokens or passwords to Colab.`;
 
 const runtime = z.string().min(1).max(63);
 const remotePath = z.string().min(1).max(4_096);
 const localPath = z.string().min(1).max(32_767);
-const accelerator = z.string().min(1).max(40).optional().describe("CPU, or a GPU or TPU name from colab_status such as T4. Default CPU.");
+const accelerator = (fallback: string) => z.string().min(1).max(40).optional().describe(`CPU, or a GPU or TPU name from colab_status such as T4. ${fallback}`);
 const highMemory = z.boolean().optional().describe("More memory, where colab_status lists it.");
-const idleMinutes = z.number().int().min(1).max(720).optional().describe("Stop the runtime after this many minutes without a job or call. Default 30.");
+const idleMinutes = z.number().int().min(1).max(720).optional().describe("Stop the runtime after this many minutes without a job or file transfer; looking at colab_status does not count. Default 30.");
 
 export interface ColabMcpOptions extends ColabProxyDeps {
   /** `--root` values: the only folders for local files when given. */
@@ -65,7 +64,7 @@ function textResult(fields: ToolFields, isError: boolean) {
 
 function errorFields(error: unknown): ToolFields {
   if (error instanceof ColabToolError) {
-    return { status: "error", code: error.code, message: error.message, ...(error.enableUrl ? { enable_url: error.enableUrl } : {}) };
+    return { status: "error", ...failureFields(error) };
   }
   if (error instanceof LocalFileError) return { status: "error", code: error.code, message: error.message };
   // An unforeseen text can hold a path or an address, so only the log of this process gets it.
@@ -78,8 +77,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
   const waitMs = options.waitMs ?? colabMcpWaitMs();
   /** Gives this agent sessions of its own on a runtime that another agent uses too. */
   const client = randomUUID();
-  const ownJobs = new Set<string>();
-  /** Where the last code of this agent ran. */
+  /** The runtime this agent ran code on, started or uploaded to last. */
   let lastRuntime: string | undefined;
   const transfers = new Transfers();
   const closing = new AbortController();
@@ -108,9 +106,13 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
   async function runJob(send: SendToColab, path: string, body: ToolFields, call: ToolCall): Promise<ToolFields> {
     const wait = call.waitLeftMs();
     const response = await send(path, { method: "POST", json: { ...body, waitMs: wait }, signal: call.signal, timeoutMs: wait + ANSWER_MARGIN_MS });
-    const job = await response.json() as JobView;
-    if (!path.startsWith("/api/colab/jobs/")) ownJobs.add(job.jobId);
-    return jobFields(job);
+    return jobFields(await response.json() as SentJob);
+  }
+
+  function remember(fields: ToolFields): string | undefined {
+    const used = (fields.runtime as { runtime?: string } | undefined)?.runtime;
+    lastRuntime = used ?? lastRuntime;
+    return used;
   }
 
   function tool<Shape extends z.ZodRawShape>(
@@ -129,7 +131,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
         const fields = await work;
         return textResult(fields, fields.status === "failed");
       } catch (error) {
-        return textResult(signal.aborted ? { status: "error", code: "call_ended", message: "The call was ended. Jobs go on: see colab_status." } : errorFields(error), true);
+        return textResult(signal.aborted ? { status: "error", code: "call_ended", message: `The call was ended. ${MAY_RUN}` } : errorFields(error), true);
       } finally {
         pending.delete(work);
       }
@@ -158,7 +160,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     async (_input, { signal }) => {
       const send = await openColabProxy(options);
       const response = await send("/api/colab", { method: "GET", signal, timeoutMs: SHORT_REQUEST_MS });
-      return statusFields(await response.json() as ColabStatus, transfers.running(), ownJobs);
+      return statusFields(await response.json() as ColabStatus, transfers.running(), client);
     });
 
   tool("colab_run",
@@ -168,10 +170,10 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
       code_file: localPath.optional().describe("Local Python file whose text is run."),
       runtime: runtime.optional().describe("A runtime from colab_status. Default: an idle one that fits, or a new one."),
       session: z.string().min(1).max(63).optional().describe("Name of a Python session. The same name shares variables, another one runs in parallel. Default: your own."),
-      accelerator,
+      accelerator: accelerator("Default: whatever idle runtime there is, also a GPU, or a new CPU one. Give CPU to keep the code off a GPU."),
       high_memory: highMemory,
       idle_minutes: idleMinutes,
-      release_after: z.boolean().optional().describe("Stop the runtime when the code has ended, for one-off work. Its files are lost."),
+      release_after: z.boolean().optional().describe("Stop the runtime when the code has ended, for one-off work. Its files are lost. A runtime another agent used is taken only when you name it."),
       job_minutes: z.number().int().min(1).optional().describe("Cancel the code after this many minutes. Default: no limit."),
     },
     { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
@@ -182,10 +184,10 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
         code, client, runtime: input.runtime, session: input.session, accelerator: input.accelerator, highMemory: input.high_memory,
         idleMinutes: input.idle_minutes, releaseAfter: input.release_after, jobMinutes: input.job_minutes,
       }, call);
-      const used = (fields.runtime as { runtime?: string } | undefined)?.runtime;
-      const moved = used !== undefined && lastRuntime !== undefined && used !== lastRuntime && input.runtime === undefined;
-      lastRuntime = used ?? lastRuntime;
-      return moved ? { ...fields, runtime_changed: "This is another runtime than that of your last run, because that one is gone, busy or different hardware. Its variables, packages and files are not here." } : fields;
+      const before = lastRuntime;
+      const used = remember(fields);
+      const moved = used !== undefined && before !== undefined && used !== before && input.runtime === undefined;
+      return moved ? { ...fields, runtime_changed: "This is another runtime than the one you used last, because that one is gone, busy, different hardware or shared with another agent. Its variables, packages and files are not here." } : fields;
     });
 
   tool("colab_job",
@@ -205,11 +207,15 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     });
 
   tool("colab_start_runtime",
-    "Start a machine to keep for several steps, for example to upload files before running code. Choose the hardware freely from colab_status. colab_run starts one by itself, so one-off code does not need this.",
-    { accelerator, high_memory: highMemory, idle_minutes: idleMinutes },
+    "Start a machine to keep for several steps, for example to upload files before running code. Choose the hardware freely from colab_status. Your next colab_run uses it; name it there and in uploads to be sure. colab_run starts one by itself, so one-off code does not need this.",
+    { accelerator: accelerator("Default CPU."), high_memory: highMemory, idle_minutes: idleMinutes },
     { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-    async (input, call) => runJob(await openColabProxy(options), "/api/colab/runtimes",
-      { accelerator: input.accelerator, highMemory: input.high_memory, idleMinutes: input.idle_minutes }, call));
+    async (input, call) => {
+      const fields = await runJob(await openColabProxy(options), "/api/colab/runtimes",
+        { client, accelerator: input.accelerator, highMemory: input.high_memory, idleMinutes: input.idle_minutes }, call);
+      remember(fields);
+      return fields;
+    });
 
   tool("colab_upload",
     "Copy a local file from the project folder to a runtime. Pack a folder into one archive first. Do not send login data, tokens or passwords.",
@@ -222,7 +228,8 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     async (input, call) => {
       const allowed = await allowedFolders(call.signal);
       const send = await openColabProxy(options);
-      const id = await startUpload(transfers, send, { path: input.path, remotePath: input.remote_path, runtime: input.runtime }, allowed);
+      const id = await startUpload(transfers, send, { path: input.path, remotePath: input.remote_path, runtime: input.runtime, client }, allowed);
+      lastRuntime = input.runtime;
       return transfers.wait(id, call.waitLeftMs(), call.signal);
     });
 
@@ -238,7 +245,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     async (input, call) => {
       const allowed = await allowedFolders(call.signal);
       const send = await openColabProxy(options);
-      const id = await startDownload(transfers, send, { remotePath: input.remote_path, path: input.path, runtime: input.runtime, overwrite: input.overwrite === true }, allowed);
+      const id = await startDownload(transfers, send, { remotePath: input.remote_path, path: input.path, runtime: input.runtime, overwrite: input.overwrite === true, client }, allowed);
       return transfers.wait(id, call.waitLeftMs(), call.signal);
     });
 

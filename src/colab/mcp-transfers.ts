@@ -4,17 +4,19 @@
  */
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
-import { createLocalFile, FILE_PART_BYTES, openLocalFile, type AllowedFolders } from "./local-files";
+import { createLocalFile, FILE_PART_BYTES, FILE_PART_TIMEOUT_MS, LocalFileError, openLocalFile, type AllowedFolders } from "./local-files";
 import { ColabToolError, type SendToColab } from "./mcp-proxy";
 import { unfinishedFields, type ToolFields } from "./mcp-results";
 
-/** One part goes through the proxy to Google, over the user's own line. */
-const PART_TIMEOUT_MS = 15 * 60_000;
 const MAX_FINISHED = 32;
+/** Failures without an answer of the route. Its own refusals say what became of the file. */
+const UNANSWERED: ReadonlySet<string> = new Set(["no_answer", "proxy_unreachable"]);
 
 export interface TransferProgress {
   doneBytes: number;
   totalBytes: number | null;
+  /** What an upload that ends now leaves on the runtime. */
+  unfinished?: { remote_path: string; note: string };
 }
 
 interface Transfer extends TransferProgress {
@@ -70,7 +72,7 @@ export class Transfers {
       if (outcome) return { status: "done", job_id: id, ...outcome };
       return unfinishedFields(id, Math.round(performance.now() - transfer.startedAt), this.#describe(transfer));
     } catch (error) {
-      if (transfer.stop.signal.aborted) return { status: "cancelled", job_id: id, ...this.#describe(transfer) };
+      if (transfer.stop.signal.aborted) return { status: "cancelled", job_id: id, ...this.#describe(transfer), ...transfer.unfinished };
       throw error;
     } finally {
       clearTimeout(timer);
@@ -102,11 +104,12 @@ export class Transfers {
   }
 }
 
-export interface UploadRequest { path: string; remotePath?: string; runtime: string }
-export interface DownloadRequest { remotePath: string; path: string; runtime: string; overwrite: boolean }
+/** `client` tells the proxy which agent prepares the runtime. */
+export interface UploadRequest { path: string; remotePath?: string; runtime: string; client: string }
+export interface DownloadRequest { remotePath: string; path: string; runtime: string; overwrite: boolean; client: string }
 
-/** Send a local file part by part. The core gives it its name once the last part has arrived. */
-export async function startUpload(transfers: Transfers, send: SendToColab, { path, remotePath, runtime }: UploadRequest, allowed: AllowedFolders): Promise<string> {
+/** Send a local file part by part. The proxy gives a file of several parts its name with the last one. */
+export async function startUpload(transfers: Transfers, send: SendToColab, { path, remotePath, runtime, client }: UploadRequest, allowed: AllowedFolders): Promise<string> {
   const file = await openLocalFile(path, allowed);
   return transfers.start("upload", runtime, async (progress, signal) => {
     try {
@@ -117,14 +120,24 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
       let stored = remote;
       for (let part = 1; part <= parts; part += 1) {
         signal.throwIfAborted();
+        progress.unfinished = {
+          remote_path: remote,
+          note: part < parts ? "The upload did not finish. remote_path does not hold the new file, and one that stood there before is unchanged. Upload it again before you use it."
+            : "The upload ended without an answer, so remote_path may or may not hold the new file. Upload it again before you use it.",
+        };
         const bytes = buffer.subarray(0, Math.min(FILE_PART_BYTES, file.size - progress.doneBytes));
         await file.read(bytes, progress.doneBytes);
-        const response = await send(filesPath(runtime, { path: remote, part, last: part === parts ? 1 : 0 }), { method: "PUT", bytes, signal, timeoutMs: PART_TIMEOUT_MS });
+        const response = await send(filesPath(runtime, { path: remote, part, last: part === parts ? 1 : 0, client }), { method: "PUT", bytes, signal, timeoutMs: FILE_PART_TIMEOUT_MS });
         const answer = await response.json() as { path?: unknown };
         if (typeof answer.path === "string") stored = answer.path;
         progress.doneBytes += bytes.byteLength;
       }
       return { remote_path: stored, bytes: file.size };
+    } catch (error) {
+      if (progress.unfinished && (error instanceof LocalFileError || (error instanceof ColabToolError && UNANSWERED.has(error.code)))) {
+        error.message += ` ${progress.unfinished.note}`;
+      }
+      throw error;
     } finally {
       await file.close();
     }
@@ -132,13 +145,13 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
 }
 
 /** Fetch a file part by part into a temporary file, which takes its name only when it is complete. */
-export async function startDownload(transfers: Transfers, send: SendToColab, { remotePath, path, runtime, overwrite }: DownloadRequest, allowed: AllowedFolders): Promise<string> {
+export async function startDownload(transfers: Transfers, send: SendToColab, { remotePath, path, runtime, overwrite, client }: DownloadRequest, allowed: AllowedFolders): Promise<string> {
   const target = await createLocalFile(path, posix.basename(remotePath), overwrite, allowed);
   return transfers.start("download", runtime, async (progress, signal) => {
     try {
       for (;;) {
         const offset = progress.doneBytes;
-        const response = await send(filesPath(runtime, { path: remotePath, offset, length: FILE_PART_BYTES }), { method: "GET", signal, timeoutMs: PART_TIMEOUT_MS });
+        const response = await send(filesPath(runtime, { path: remotePath, offset, length: FILE_PART_BYTES, client }), { method: "GET", signal, timeoutMs: FILE_PART_TIMEOUT_MS });
         const header = response.headers.get("x-colab-file-size");
         const size = header !== null && /^\d{1,15}$/.test(header) ? Number(header) : null;
         const bytes = new Uint8Array(await response.arrayBuffer());

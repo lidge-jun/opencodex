@@ -3,8 +3,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { openColabProxy } from "../../src/colab/mcp-proxy";
 import { colabMcpWaitMs } from "../../src/colab/mcp-server";
-import { ColabStandIn, jobView, statusView, TOKEN_MARKER, type ColabMcpSession } from "../helpers/colab-route-stand-in";
+import { ColabStandIn, jobView, runtimeView, statusView, TOKEN_MARKER, type ColabMcpSession } from "../helpers/colab-route-stand-in";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 
 const MIB = 1024 * 1024;
@@ -52,6 +53,11 @@ describe("the tools an agent sees", () => {
     const run = tools.find(tool => tool.name === "colab_run")!;
     for (const part of ["GPU", "OCR", "no need to ask", "tokens", "several steps into one run"]) expect(run.description).toContain(part);
     expect(JSON.stringify(run.inputSchema)).not.toContain("enum");
+    const argument = (tool: string, name: string) => (tools.find(({ name: id }) => id === tool)!.inputSchema.properties![name] as { description: string }).description;
+    // Without a choice a run takes any idle runtime, and only jobs and transfers keep one.
+    expect(argument("colab_run", "accelerator")).toMatch(/idle runtime.*also a GPU.*Give CPU/);
+    expect(argument("colab_start_runtime", "accelerator")).toContain("Default CPU.");
+    for (const tool of ["colab_run", "colab_start_runtime"]) expect(argument(tool, "idle_minutes")).toMatch(/without a job or file transfer.*colab_status does not count/);
     expect(proxy.requests).toEqual([]);
   });
 
@@ -72,6 +78,31 @@ describe("colab_status", () => {
       other_runtimes: 2,
     });
     expect(fields.cost).toContain("CPU is cheapest");
+  });
+
+  test("knows the agent's own jobs also when the call that started one was ended, and names no other account", async () => {
+    const arrived = Promise.withResolvers<string>();
+    proxy.answer = async request => {
+      if (request.path === "/api/colab/run") {
+        arrived.resolve(request.json!.client as string);
+        await Bun.sleep(60_000);
+      }
+      const client = await arrived.promise;
+      const job = (jobId: string, by: string | null) => ({ ...jobView({ jobId, status: "in_progress" }), client: by });
+      return Response.json(statusView({
+        jobs: [job("mine", client), job("other", "somebody-else"), job("unknown", null)],
+        savedAccountRuntimes: [{ ...runtimeView({ id: "ocx-saved" }), account: "person@example.com" }],
+      }));
+    };
+    const giveUp = new AbortController();
+    const waiting = agent.call("colab_run", { code: "train()" }, giveUp.signal).catch(() => "given up");
+    const client = await arrived.promise;
+    giveUp.abort();
+    expect(await waiting).toBe("given up");
+    const { fields, text } = await call("colab_status");
+    expect((fields.jobs as { job_id: string; started_by: string }[]).map(job => [job.job_id, job.started_by === "you"])).toEqual([["mine", true], ["other", false], ["unknown", false]]);
+    expect(text).not.toContain(client);
+    expect(text).not.toContain("ocx-saved");
   });
 
   test("says why it cannot be used and what the user can do", async () => {
@@ -129,8 +160,13 @@ describe("running code", () => {
     for (const args of [{}, { code: "1", code_file: "x.py" }]) expect((await call("colab_run", args)).fields.code).toBe("invalid_arguments");
     proxy.answer = () => Response.json(jobView({ status: "failed", failure: { code: "no_capacity", message: "No A100 is free now." } }));
     expect(await call("colab_run", { code: "1" })).toMatchObject({ isError: true, fields: { status: "failed", code: "no_capacity", message: "No A100 is free now." } });
-    proxy.answer = () => Response.json({ error: "Enable the API.", code: "api_not_enabled", enableUrl: "https://console.cloud.google.com/x" }, { status: 403 });
-    expect(await call("colab_start_runtime", { accelerator: "T4" })).toMatchObject({ isError: true, fields: { code: "api_not_enabled", enable_url: "https://console.cloud.google.com/x" } });
+    proxy.answer = () => Response.json({ error: "Enable the API.", code: "api_not_enabled", enableUrl: "https://console.developers.google.com/x?project=123456789012" }, { status: 403 });
+    // Without the number of the user's project, which the end of this file looks for.
+    expect(await call("colab_start_runtime", { accelerator: "T4" })).toMatchObject({
+      isError: true, fields: { code: "api_not_enabled", enable_url: "https://console.developers.google.com/x", enable_note: expect.stringContaining("ocx colab status") },
+    });
+    proxy.answer = () => Response.json(statusView({ problem: { code: "api_not_enabled", message: "Enable the API.", enableUrl: "https://console.cloud.google.com/y?project=123456789012" } }));
+    expect((await call("colab_status")).fields.problem).toMatchObject({ enable_url: "https://console.cloud.google.com/y" });
     proxy.answer = () => Response.json({ error: "Enable the API.", code: "api_not_enabled", enableUrl: "https://attacker.invalid/x" }, { status: 403 });
     expect((await call("colab_start_runtime")).fields).not.toHaveProperty("enable_url");
     proxy.answer = () => new Response("not found", { status: 404 });
@@ -155,6 +191,38 @@ describe("running code", () => {
     // This call is answered after the cancellation was handled.
     expect((await call("colab_job", { job_id: "job-1", action: "cancel" })).fields.status).toBe("cancelled");
     expect(proxy.requests.map(request => [request.path, request.json!.action])).toEqual([["/api/colab/run", undefined], ["/api/colab/jobs/job-1", "cancel"]]);
+  });
+
+  test("a machine prepared for the next run is announced, and a run that lands elsewhere says so", async () => {
+    const on = (id: string) => jobView({ runtime: runtimeView({ id }) });
+    proxy.answer = request => Response.json(request.path === "/api/colab/runtimes" ? { ...on("ocx-gpu"), kind: "start" } : on("ocx-cpu"));
+    await call("colab_run", { code: "check()", runtime: "ocx-cpu" });
+    expect((await call("colab_start_runtime", { accelerator: "T4" })).fields.next).toContain("colab_run uses this runtime");
+    expect((await call("colab_run", { code: "train()" })).fields.runtime_changed).toContain("not here");
+    // The run before was on the same runtime, and a named one is no surprise.
+    expect((await call("colab_run", { code: "train()" })).fields).not.toHaveProperty("runtime_changed");
+    proxy.answer = request => request.path.endsWith("/files") ? undefined : Response.json(on("ocx-cpu"));
+    writeFileSync(join(proxy.project, "data.txt"), "x");
+    await call("colab_upload", { path: "data.txt", runtime: "ocx-gpu" });
+    expect((await call("colab_run", { code: "train()" })).fields.runtime_changed).toContain("not here");
+    // The proxy can prefer the prepared runtime only when it knows who prepared it.
+    const client = proxy.requests[0]!.json!.client;
+    expect(proxy.requests.map(({ json, query }) => json?.client ?? query.client)).toEqual(proxy.requests.map(() => client));
+  });
+
+  test("a connection that breaks after the code was sent does not invite to send it again", async () => {
+    const codeOf = async (baseUrl: string, method: "POST" | "GET") => {
+      const send = await openColabProxy({ baseUrl });
+      return send("/api/colab/run", { method, timeoutMs: 5_000, ...(method === "POST" ? { json: { code: "train()" } } : {}) }).then(() => "answered", (error: Error & { code: string }) => `${error.code}: ${error.message}`);
+    };
+    const breaking = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data(socket) { socket.end(); } } });
+    try {
+      const address = `http://127.0.0.1:${breaking.port}`;
+      expect(await codeOf(address, "POST")).toMatch(/^no_answer: .*look in colab_status before you send it again/);
+      expect(await codeOf(address, "GET")).toStartWith("proxy_unreachable: ");
+    } finally { breaking.stop(true); }
+    // Nobody listens there, so nothing was sent.
+    expect(await codeOf("http://127.0.0.1:1", "POST")).toStartWith("proxy_unreachable: ");
   });
 
   test("stops a runtime by its name", async () => {
