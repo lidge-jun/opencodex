@@ -289,6 +289,12 @@ describe("google-colab login", () => {
     expect(text).not.toContain("ocx sync");
     expect(text).not.toContain("ocx models");
     expect(text).not.toContain(MARKER);
+    // With a second account it says which one is in use and how to switch.
+    expect(text).not.toContain("ocx colab use");
+    google.token = () => tokenAnswer("two");
+    const second = await loginCommand();
+    expect(second).toMatch(/Google Colab uses p\*+e@example\.com\. Signing in does not change that\.\n {2}1 .*in use\n {2}2 .*\nSwitch with: ocx colab use <number>/);
+    expect(second).not.toContain(MARKER);
   });
 });
 
