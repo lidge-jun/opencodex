@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pythonForWorker, workerEnv } from "../../src/chatgpt/skydive-worker";
@@ -8,13 +8,94 @@ import { parseSkydiveArgs, skydiveHandler, SKYDIVE_USAGE } from "../../src/chatg
 import { saveModel, visionIds } from "../../src/chatgpt/skydive-model";
 import { verifiedPreference, windowsPreference } from "../../src/chatgpt/skydive-windows";
 import { atomicWriteFileNoFollow } from "../../src/config/atomic-write";
-import { ASK_USAGE, parseAsk } from "../../src/chatgpt/skydive-ask";
+import { ASK_USAGE, askSkydive, collectAskReport, parseAsk, readReport, workerInput } from "../../src/chatgpt/skydive-ask";
 import { skipsCodexShimAutoRestore } from "../../src/cli/preflight-exemptions";
 import { CAPABILITIES } from "../../src/cli/capabilities";
 import { handleChatgptCommand } from "../../src/cli/chatgpt-command";
 
 const args = ["--model", "other/vision", "--cert", "local.pem", "--key", "local.key", "--token-file", "file"];
 const token = "a".repeat(48);
+
+describe("OpenCodex Skydive one-shot reports", () => {
+  const model = "other/vision";
+  const sending = '{"status":"sending"}\n';
+
+  test("MCP keeps the question and file contents off the worker command line", () => {
+    const bytes = new Uint8Array([0, 10, 255, 32]);
+    const prompt = '--screen\n"한글"';
+    const input = workerInput({ bytes }, prompt);
+    expect(input.args).toEqual(["--request-stdin"]);
+    expect(input.stdin).toEqual(Buffer.concat([Buffer.from(JSON.stringify(prompt) + "\n"), bytes]));
+  });
+
+  test("requires a coherent report to claim delivery or that nothing was sent", () => {
+    const refusal = '{"status":"not_sent","reason":"proxy_unavailable"}\n';
+    expect(readReport(refusal, model)).toEqual({ status: "not_sent", model, reason: "proxy_unavailable" });
+    const answered = '{"status":"answered","answer":"observed"}\n';
+    for (const output of [sending + refusal, refusal + sending, answered, sending + '{"status":', sending + answered + refusal,
+      '{"status":"not_sent","reason":"unexpected private detail"}\n', 'Traceback\n']) {
+      expect(readReport(output, model)).toEqual({ status: "unconfirmed", model, reason: "worker_report_invalid" });
+    }
+    const hidden = JSON.stringify({ status: "answered", answer: "\u0000\u202e\u200d\t" });
+    expect(readReport(sending + hidden, model)).toEqual({ status: "unconfirmed", model, reason: "no_usable_answer" });
+  });
+
+  test("an image stat failure produces JSON without the underlying path or exception", async () => {
+    const output = spyOn(console, "log").mockImplementation(() => {});
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const code = await askSkydive(["--image", "example.png", "--json", "describe"], "linux", () => {
+        throw new Error("synthetic private detail");
+      });
+      expect(code).toBe(1);
+      expect(output.mock.calls).toEqual([[JSON.stringify({ status: "not_sent", reason: "image_unusable" })]]);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      output.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  test("a lost worker report waits for cleanup and keeps delivery unconfirmed", async () => {
+    const { promise: exited, resolve: reap } = Promise.withResolvers<number>();
+    const { promise: stopped, resolve: stop } = Promise.withResolvers<void>();
+    const stdout = new ReadableStream<Uint8Array>({ start(controller) {
+      controller.error(new Error("synthetic private detail"));
+    } });
+    let settled = false;
+    const result = collectAskReport({ stdout, exited, kill() { stop(); } }, model, 5_000).then(answer => {
+      settled = true;
+      return answer;
+    });
+    await stopped;
+    expect(settled).toBe(false);
+    reap(1);
+    expect(await result).toEqual({ status: "unconfirmed", model, reason: "worker_report_lost" });
+  });
+
+  test("cancellation racing a timed-out worker sends only one stop signal", async () => {
+    const cancel = new AbortController();
+    const { promise: exited, resolve: reap } = Promise.withResolvers<number>();
+    const { promise: stopped, resolve: stop } = Promise.withResolvers<void>();
+    const stdout = new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(new TextEncoder().encode(sending));
+      controller.close();
+    } });
+    const signals: string[] = [];
+    const result = collectAskReport({ stdout, exited, kill(signal) { signals.push(signal); stop(); } }, model, 0, cancel.signal);
+    await stopped;
+    cancel.abort();
+    reap(1);
+    expect(await result).toEqual({ status: "unconfirmed", model, reason: "timeout" });
+    expect(signals).toEqual(["SIGKILL"]);
+  });
+
+  test("an old worker that rejects the CLI switch reports a startup failure", async () => {
+    const stdout = new ReadableStream<Uint8Array>({ start(controller) { controller.close(); } });
+    const result = await collectAskReport({ stdout, exited: Promise.resolve(2), kill() { throw new Error("already exited"); } }, model, 5_000);
+    expect(result).toEqual({ status: "not_sent", model, reason: "worker_failed" });
+  });
+});
 
 describe("OpenCodex Skydive listener", () => {
   test("requires explicit routing, defaults to no control and rejects ambiguous options before discovery", async () => {

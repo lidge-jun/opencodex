@@ -60,20 +60,34 @@ export function parseAsk(args: string[]) {
 /** Read the worker's JSON lines. A worker that stops early leaves only what it had already said. */
 export function readReport(output: string, model: string, interrupted?: string): AskResult {
   let sent = false;
+  let result: AskResult | undefined;
+  const invalid: AskResult = { status: "unconfirmed", model, reason: "worker_report_invalid" };
   for (const line of output.split("\n")) {
+    if (!line.trim()) continue;
+    if (result) return invalid;
     let message: { status?: unknown; answer?: unknown; reason?: unknown } | null;
-    try { message = JSON.parse(line); } catch { continue; }
-    if (message?.status === "sending") sent = true;
-    else if (message?.status === "answered" && typeof message.answer === "string") {
+    try { message = JSON.parse(line); } catch { return invalid; }
+    if (message?.status === "sending" && !sent) {
+      sent = true;
+    } else if (message?.status === "answered" && sent && typeof message.answer === "string") {
       // Model text reaches a terminal or another model. Keep line breaks and joiners, drop
       // escape sequences and invisible direction or tag characters.
-      return { status: "answered", model, answer: message.answer.replace(/(?![\n\t\u200c\u200d])[\p{Cc}\p{Cf}]/gu, "") };
-    } else if ((message?.status === "not_sent" || message?.status === "unconfirmed") && typeof message.reason === "string") {
-      return { status: message.status, model, reason: message.reason };
+      const answer = message.answer.replace(/(?![\n\t\u200c\u200d])[\p{Cc}\p{Cf}]/gu, "");
+      result = /[^\s\u200c\u200d]/u.test(answer) ? { status: "answered", model, answer }
+        : { status: "unconfirmed", model, reason: "no_usable_answer" };
+    } else if (message?.status === "not_sent" && !sent && typeof message.reason === "string"
+        && ["image_unusable", "screen_unavailable", "proxy_unavailable"].includes(message.reason)) {
+      result = { status: "not_sent", model, reason: message.reason };
+    } else if (message?.status === "unconfirmed" && sent && typeof message.reason === "string"
+        && (message.reason === "timeout" || message.reason === "no_usable_answer"
+          || (message.reason.length === 8 && /^http_[1-5]\d{2}$/.test(message.reason)))) {
+      result = { status: "unconfirmed", model, reason: message.reason };
+    } else {
+      return invalid;
     }
   }
-  return sent ? { status: "unconfirmed", model, reason: interrupted ?? "worker_stopped" }
-    : { status: "not_sent", model, reason: interrupted ?? "worker_failed" };
+  return result ?? (sent ? { status: "unconfirmed", model, reason: interrupted ?? "worker_stopped" }
+    : { status: "not_sent", model, reason: interrupted ?? "worker_failed" });
 }
 
 /** Send one image and question through the local proxy. There is no listener, token, pointer or retry. */
@@ -83,32 +97,73 @@ export async function requestAnswer(request: AskRequest): Promise<AskResult> {
   const script = join(workerDir, "desktop.py");
   if (!existsSync(python) || !existsSync(script)) return { status: "not_sent", reason: "worker_missing" };
   const model = request.model ?? await savedModel(signal);
-  if (!model) return { status: "not_sent", reason: signal?.aborted ? "cancelled" : "model_not_selected" };
-  const proxy = await localProxy();
+  if (signal?.aborted) return { status: "not_sent", model, reason: "cancelled" };
+  if (!model) return { status: "not_sent", reason: "model_not_selected" };
+  const proxy = await localProxy().catch(() => null);
   if (signal?.aborted) return { status: "not_sent", model, reason: "cancelled" };
   if (!proxy) return { status: "not_sent", model, reason: "proxy_unavailable" };
-  request.announce?.(model);
   const seconds = request.seconds ?? AGENT_SECONDS;
-  const source = image === "screen" ? ["--screen"] : "file" in image ? ["--image", image.file] : ["--image-stdin"];
+  // An MCP question can contain private text. Keep both it and the image off the command line.
+  const input = workerInput(image, request.prompt);
   const spawn = () => Bun.spawn([python, "-B", "-E", "-s", "-X", "utf8", script, "--json", "--proxy-port", String(proxy.port),
-    "--proxy-pid", String(proxy.pid), "--model", model, "--timeout", String(seconds), ...source, "--", request.prompt], {
-    cwd: workerDir, stdin: image !== "screen" && "bytes" in image ? image.bytes : "ignore",
+    "--proxy-pid", String(proxy.pid), "--model", model, "--timeout", String(seconds), ...input.args], {
+    cwd: workerDir, stdin: input.stdin,
     stdout: "pipe", stderr: "ignore", windowsHide: true,
     env: workerEnv(process.platform === "win32" ? tmpdir() : undefined),
   });
   let child: ReturnType<typeof spawn>;
   // An interpreter that cannot start has sent nothing.
-  try { child = spawn(); } catch { return { status: "not_sent", model, reason: "worker_failed" }; }
+  try {
+    request.announce?.(model);
+    child = spawn();
+  } catch { return { status: "not_sent", model, reason: "worker_failed" }; }
+  return collectAskReport(child, model, (seconds + STARTUP_SECONDS) * 1000, signal);
+}
+
+export function workerInput(image: AskRequest["image"], prompt: string) {
+  if (image !== "screen" && "bytes" in image) {
+    const header = Buffer.from(JSON.stringify(prompt) + "\n");
+    return { args: ["--request-stdin"], stdin: Buffer.concat([header, image.bytes]) };
+  }
+  const source = image === "screen" ? ["--screen"] : ["--image", image.file];
+  return { args: [...source, "--", prompt], stdin: "ignore" as const };
+}
+
+interface AskWorker {
+  stdout: ReadableStream<Uint8Array>;
+  exited: Promise<number>;
+  kill(signal: "SIGKILL"): void;
+}
+
+/** Drain the report and reap the child before another request can start. */
+export async function collectAskReport(child: AskWorker, model: string, timeoutMs: number, signal?: AbortSignal): Promise<AskResult> {
+  let reaped = false;
+  const exit = child.exited.then(code => { reaped = true; return code; }, () => null);
   let interrupted: string | undefined;
-  const halt = (reason: string) => { interrupted ??= reason; child.kill("SIGKILL"); };
+  const halt = (reason: string) => {
+    if (interrupted || reaped) return;
+    interrupted = reason;
+    // The worker may have exited before its exit event was observed.
+    try { child.kill("SIGKILL"); } catch { /* Wait for the same handle below. */ }
+  };
   const cancel = () => halt("cancelled");
-  const timer = setTimeout(() => halt("timeout"), (seconds + STARTUP_SECONDS) * 1000);
+  const timer = setTimeout(() => halt("timeout"), timeoutMs);
   signal?.addEventListener("abort", cancel, { once: true });
   if (signal?.aborted) cancel();
+  const lost: AskResult = { status: "unconfirmed", model, reason: "worker_report_lost" };
   try {
     const output = await new Response(child.stdout).text();
-    await child.exited;
+    const code = await exit;
+    if (code === null) {
+      halt("worker_report_lost");
+      return lost;
+    }
+    if (code === 0 && !output.trim()) return lost;
     return readReport(output, model, interrupted);
+  } catch {
+    halt("worker_report_lost");
+    await exit;
+    return lost;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", cancel);
@@ -116,8 +171,8 @@ export async function requestAnswer(request: AskRequest): Promise<AskResult> {
 }
 
 const FIXES: Record<string, string> = {
-  worker_missing: "Install the native/skydive worker environment or specify --worker-dir.",
-  worker_failed: "The native/skydive worker did not start. Reinstall its requirements.txt.",
+  worker_missing: "Install the native/skydive worker from this OpenCodex version or specify its --worker-dir.",
+  worker_failed: "Use the native/skydive files from this OpenCodex version and install their requirements.txt.",
   model_not_selected: "First run ocx chatgpt skydive set <id> or pass --model <id>.",
   proxy_unavailable: "Skydive requires a running OpenCodex IPv4 loopback proxy.",
   image_unusable: "Choose an existing image file of at most 16 megapixels.",
@@ -125,13 +180,18 @@ const FIXES: Record<string, string> = {
   screen_unsupported: "Screen capture requires macOS or Windows. Use --image with a saved file.",
 };
 
-export async function askSkydive(args: string[], platform: NodeJS.Platform): Promise<number> {
+function isImageFile(path: string, stat: typeof statSync): boolean {
+  try { return stat(path, { throwIfNoEntry: false })?.isFile() === true; }
+  catch { return false; }
+}
+
+export async function askSkydive(args: string[], platform: NodeJS.Platform, stat = statSync): Promise<number> {
   const options = parseAsk(args);
   if (!options) { console.error(ASK_USAGE); return 64; }
   const { image, screen, json, prompt, model, workerDir } = options;
   let result: AskResult;
   if (screen && platform !== "darwin" && platform !== "win32") result = { status: "not_sent", reason: "screen_unsupported" };
-  else if (image && !statSync(image, { throwIfNoEntry: false })?.isFile()) result = { status: "not_sent", reason: "image_unusable" };
+  else if (image && !isImageFile(image, stat)) result = { status: "not_sent", reason: "image_unusable" };
   else result = await requestAnswer({
     prompt, model, workerDir, seconds: TERMINAL_SECONDS, image: image ? { file: image } : "screen",
     announce: id => console.error(`Sending one ${screen ? "primary screen capture" : "image"} and prompt to ${id} via OpenCodex.`),

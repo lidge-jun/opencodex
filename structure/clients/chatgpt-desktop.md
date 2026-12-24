@@ -186,8 +186,9 @@ The CLI tests and `native/skydive/test_engine.py` exercise both routing modes.
 
 `requestAnswer` in `src/chatgpt/skydive-ask.ts` is the only one-shot path. `ask` and
 `src/chatgpt/skydive-mcp.ts` share it. The worker writes `sending` immediately before the
-Responses request. A failure before that line is `not_sent`. Every later failure is
-`unconfirmed`, including a refusal, a timeout, a cancelled call and a stopped worker. Neither
+Responses request. A confirmed failure before that line is `not_sent`. After `sending`,
+only an answer or `unconfirmed` is valid. Contradictory, malformed or lost reports also yield
+`unconfirmed`. The host drains the report and waits for exit before releasing the slot. Neither
 caller resends. A one-shot answer keeps its text up to 8192 characters and marks a longer one
 as shortened. The 240 character label limit applies only to WebRTC peers. The provider has
 45 seconds for an agent, 120 for `ask` and 35 for a WebRTC request.
@@ -200,11 +201,14 @@ its client. The host runs outside the agent's command sandbox and holds these li
   from that folder before any OpenCodex code runs, so the host cannot check this itself.
 - The agent supplies an absolute image path and a question. The model is always the saved
   Skydive selection. There is no screen capture, pointer, model or worker argument.
-- A path must be inside a root by name before the host touches it. Symbolic links, junctions
-  and files with several hard links are refused. After opening, the file must still be the one
-  named inside a root. The worker receives the bytes, never the path.
-- The worker decodes raster formats only and sends re-encoded pixels without file metadata, so a
-  file that is not an image cannot leave.
+- `src/chatgpt/skydive-files.ts` checks lexical containment before file access and verifies
+  the registered directory identity on open. From that directory it opens each component
+  relative to a held handle with `openat` on POSIX or the Windows file walker in
+  `src/codex/windows-installation-files.ts`. Links, junctions, multiple hard links and files
+  over 20 MiB are refused. The MCP host pipes a bounded JSON question line and image bytes to
+  the worker. The worker command line contains neither the question nor the image path.
+- The worker decodes raster formats only, composites transparency onto white and sends
+  re-encoded pixels without file metadata.
 - The tool is annotated as not read-only and open-world. The client's approval policy decides
   each call. A client that runs without approvals leaves the roots as the only limit.
 - One request runs at a time. The result carries the file's modification time, and the server

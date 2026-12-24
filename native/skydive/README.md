@@ -88,10 +88,11 @@ The CLI checks the proxy identity before sending. The selected provider sees the
 image and prompt and may charge for them. No TLS listener or pointer action is needed
 for `ask`.
 
-`ask --json` prints one object. `answered` carries `model` and `answer`, up to 8192 characters.
-`not_sent` means that no image left the machine. `unconfirmed` means that the provider may have
-received the image and may bill it. No command resends a request. `ask` waits up to 120 seconds
-for the provider.
+`ask --json` prints one object. `answered` carries `model` and `answer` (up to 8192 characters
+plus a marker for shortened text). `not_sent` indicates a failure before dispatch. A timeout after
+dispatch or an unreadable worker report returns `unconfirmed`. The provider may already have the
+image and may bill it. Check before retrying. Neither `ask` nor the MCP host automatically resends
+the request. `ask` waits up to 120 seconds for the provider.
 
 ## Let a coding agent ask about an image
 
@@ -115,10 +116,17 @@ its first request before the tool is ready. With it, Codex starts no session whi
 cannot start. `codex mcp remove skydive` undoes the registration. With a custom OpenCodex home,
 pass `--env OPENCODEX_HOME=/absolute/path` before `--`.
 
-The host runs outside the agent's command sandbox, so it accepts only ordinary files under a
-`--root` folder. It refuses links, reads at most 20 MB, and the worker decodes only PNG, JPEG,
-WebP, GIF and BMP. The agent cannot select a model, a worker or the screen. One request
-runs at a time and waits up to 45 seconds. `image_modified_at` shows the age of the file.
+The host runs outside the agent's command sandbox. Use a dedicated local `--root` folder on
+Windows x64, macOS or Linux. A drive or filesystem root is refused. The host resolves operator
+aliases at startup and checks the directory identity when opening an image. Restart the host
+if you replace the folder. It refuses symbolic links and junctions below the root, files with
+multiple hard links and files larger than 20 MiB. If it cannot check the path, the call fails
+before dispatch. Use a worker from the same version as the host. The host passes the question
+and file contents through standard input. The worker decodes only PNG, JPEG, WebP, GIF and BMP.
+It flattens transparency onto white and strips metadata before sending the image.
+
+The agent cannot select a model, a worker or the screen. One request runs at a time and waits
+up to 45 seconds for the provider. `image_modified_at` shows the file's modification time.
 
 Treat an answer as a description of that file. Capture the window again before acting on it.
 Codex normally asks before each call. It does not ask if the operator sets

@@ -547,9 +547,10 @@ with `--screen` sends one screenshot of your entire primary display to the selec
 provider. Close sensitive windows first. macOS requires Screen Recording permission.
 You can use `ask` without configuring an external engine.
 
-`ask` prints the full answer, up to 8192 characters. Add `--json` before the question for a
-script. The result has a `status` of `answered`, `not_sent` or `unconfirmed`. After
-`unconfirmed`, the provider may already have the image. Check before you send it again.
+`ask` prints up to 8192 characters and marks longer answers as shortened. Add `--json` before
+the question for a script. The `status` is `answered`, `not_sent` (failure before dispatch)
+or `unconfirmed` (for example, a lost reply or an invalid worker report). In the last case the
+provider may already have the image. Check before sending it again to avoid a second charge.
 
 ### Let a Codex agent ask about an image
 
@@ -574,16 +575,20 @@ required = true
   Codex starts no session while the tool cannot start, for example after you delete the
   `--root` folder. Run `codex mcp remove skydive` to recover.
 - An installed `ocx` can replace `bun` and the source path. Add `--worker-dir` with the
-  absolute path of the `native/skydive` folder that you prepared above. Keep `cwd`.
+  absolute path of the matching version's `native/skydive` folder. Keep `cwd`.
 - With a custom `OPENCODEX_HOME`, put `--env OPENCODEX_HOME=/absolute/path` before `--`.
   Codex does not pass that variable on by itself.
-- Repeat `--root` to allow more folders.
+- Repeat `--root` to allow more folders. Use dedicated local folders on Windows x64, macOS or
+  Linux. A drive or filesystem root is refused. The tool resolves folder aliases at startup.
+  Restart the tool if you replace a folder.
 
 Codex starts and stops this process with the session. It opens no port and also works when
 the sandbox denies network access to shell commands. The agent passes an absolute image path
 and a question. It cannot choose the model, capture the screen, move the pointer or read
-files outside those folders. Links are refused. The provider receives newly encoded pixels
-without the file's metadata.
+files outside those folders. The tool refuses symbolic links and junctions within the folder,
+files with multiple hard links and files larger than 20 MiB. If it cannot verify the path,
+it stops before sending. The worker places transparent images on a white background and
+removes file metadata before sending the image and question to the provider.
 
 Codex normally asks before each call, because the image leaves your machine. `codex exec`
 cannot ask, so it cancels the call. To allow every call, add

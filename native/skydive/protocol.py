@@ -71,7 +71,14 @@ def screenshot(image):
     # Bound both the cost of vision input and the coordinate system seen by the model.
     if image.width * image.height > 16_777_216:
         raise ValueError("frame too large")
-    image = image.convert('RGB')
+    # Dropping alpha can reveal hidden colors. Flatten before resizing or encoding.
+    if image.has_transparency_data:
+        from PIL import Image
+        rgba = image.convert("RGBA")
+        image = Image.new("RGB", rgba.size, "white")
+        image.paste(rgba, mask=rgba.getchannel("A"))
+    else:
+        image = image.convert("RGB")
     # Pillow would copy a file's comment into the new JPEG.
     image.info = {}
     image.thumbnail((1536, 1536))

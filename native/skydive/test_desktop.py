@@ -47,6 +47,22 @@ class AnswerTests(unittest.TestCase):
             self.assertEqual(protocol.answer_text(text), "x" * protocol.MAX_TEXT + "\n[answer shortened]")
         self.assertEqual(len(protocol.reply_event(json.dumps({"answer": LONG}), (1, 1), (1, 1), 0, False, 1)["title"]), 240)
 
+    def test_transparent_pixels_cannot_reappear_in_the_jpeg(self):
+        white = protocol.screenshot(Image.new("RGB", (24, 24), "white"))
+        for color in ("red", "blue"):
+            for mode in ("RGBA", "LA", "P", "RGB"):
+                with self.subTest(mode=mode, color=color):
+                    source = Image.new("RGB", (24, 24), color).convert(mode)
+                    if mode in ("RGBA", "LA"):
+                        source.putalpha(0)
+                    else:
+                        source.info["transparency"] = source.getpixel((0, 0))
+                    self.assertEqual(protocol.screenshot(source), white)
+        opaque = Image.new("RGBA", (24, 24), "red")
+        self.assertEqual(protocol.screenshot(opaque), protocol.screenshot(opaque.convert("RGB")))
+        opaque.putalpha(128)
+        self.assertEqual(protocol.screenshot(opaque), protocol.screenshot(Image.new("RGB", (24, 24), (255, 127, 127))))
+
     def test_only_a_one_shot_answer_asks_for_detail(self):
         sent = [protocol.request_body("m", "q", ((1, 1), "data:"), False, brief)["instructions"] for brief in (True, False)]
         self.assertIn('{"answer":"brief answer', sent[0])
@@ -58,12 +74,20 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.calls = []
         self.status = 200
         self.text = json.dumps({"answer": LONG})
-        self.gate = None
+        self.stall = False
+        self.received = asyncio.Event()
+        self.disconnected = asyncio.Event()
 
         async def respond(request):
             self.calls.append(await request.json())
-            if self.gate:
-                await self.gate.wait()
+            if self.stall:
+                self.received.set()
+                # TestServer cancels the handler when the peer closes. Observe that
+                # instead of writing a response to a worker that has already exited.
+                try:
+                    await asyncio.Future()
+                finally:
+                    self.disconnected.set()
             return web.json_response({"output_text": self.text}, status=self.status)
 
         async def health(_):
@@ -84,12 +108,24 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         # Resolve a short Windows temp name. An allowed folder is matched by its spelling.
         self.home = Path(directory.name).resolve()
 
-    async def worker(self, data, *extra, pid=12345):
+    async def worker(self, data, *extra, pid=12345, framed=False):
+        source = ["--request-stdin"] if framed else ["--image-stdin", "질문"]
         proc = await asyncio.to_thread(subprocess.run, [
             sys.executable, "-B", "-E", "-s", str(Path(__file__).with_name("desktop.py")), "--json", "--model", "other/vision",
-            "--proxy-port", str(self.proxy.port), "--proxy-pid", str(pid), "--image-stdin", *extra, "질문"],
+            "--proxy-port", str(self.proxy.port), "--proxy-pid", str(pid), *extra, *source],
             input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
         return proc.returncode, [json.loads(line) for line in proc.stdout.splitlines()]
+
+    async def test_agent_question_and_image_share_bounded_stdin(self):
+        question = '--screen\n"한글" ☃'
+        line = json.dumps(question, ensure_ascii=False).encode() + b"\n"
+        code, lines = await self.worker(line + picture(), framed=True)
+        self.assertEqual((code, lines[-1]["status"]), (0, "answered"))
+        self.assertEqual(self.calls.pop()["input"][0]["content"][0]["text"], question)
+        for bad in (b'{}\n', b'"bad"', b'"' + b"a" * (protocol.MAX_TEXT + 1) + b'"\n'):
+            self.assertEqual(await self.worker(bad + picture(), framed=True),
+                             (1, [{"status": "not_sent", "reason": "image_unusable"}]))
+        self.assertEqual(self.calls, [])
 
     async def test_every_failure_says_whether_the_image_left(self):
         self.text = json.dumps({"answer": "가\"" * 2500})
@@ -113,9 +149,10 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.status, self.text = 200, ""
         self.assertEqual((await self.worker(picture()))[1][-1], {"status": "unconfirmed", "reason": "no_usable_answer"})
         self.assertEqual(len(self.calls), 2)
-        self.gate = asyncio.Event()
+        self.stall = True
         self.assertEqual((await self.worker(picture(), "--timeout", "1"))[1][-1], {"status": "unconfirmed", "reason": "timeout"})
-        self.gate.set()
+        await asyncio.wait_for(self.disconnected.wait(), 5)
+        self.assertEqual(len(self.calls), 3)
 
     async def test_json_output_cannot_enable_control(self):
         code, lines = await self.worker(picture(), "--control")
@@ -161,9 +198,11 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             result = message["result"]
             return result if "content" not in result else (result["isError"], json.loads(result["content"][0]["text"]))
 
+        question = '--screen\n무슨 "화면"인가요?'
+
         async def tool(number, **extra):
             await send(id=number, method="tools/call", params=dict(name="skydive_ask", arguments=dict(
-                image_path=str(shots / "a.png"), question="무슨 화면인가요?", **extra)))
+                image_path=str(shots / "a.png"), question=question, **extra)))
 
         try:
             await send(id=1, method="initialize", params=dict(
@@ -179,16 +218,16 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             failed, answer = await reply(3)
             self.assertEqual((failed, answer["status"], answer["model"], answer["answer"]), (False, "answered", "other/vision", LONG))
             self.assertEqual(self.calls[-1]["model"], "other/vision")
-            self.assertEqual(self.calls[-1]["input"][0]["content"][0]["text"], "무슨 화면인가요?")
+            self.assertEqual(self.calls[-1]["input"][0]["content"][0]["text"], question)
 
             # Closing the client while the provider still works must end the host and its worker.
-            self.gate = asyncio.Event()
+            self.stall = True
             await tool(4)
-            while len(self.calls) < 4:
-                await asyncio.sleep(0.05)
+            await asyncio.wait_for(self.received.wait(), 40)
             proc.stdin.close()
             self.assertEqual(await asyncio.wait_for(proc.wait(), 10), 0)
-            self.gate.set()
+            await asyncio.wait_for(self.disconnected.wait(), 5)
+            self.assertEqual(len(self.calls), 4)
         finally:
             if proc.returncode is None:
                 proc.kill()

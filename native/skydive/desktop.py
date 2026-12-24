@@ -126,6 +126,14 @@ async def report(args):
         emit(status="sending")
 
     try:
+        if args.request_stdin:
+            # One UTF-8 JSON string line, then bounded raster bytes on the same pipe.
+            line = sys.stdin.buffer.readline(6 * protocol.MAX_TEXT + 4)
+            if not line.endswith(b"\n"):
+                raise ValueError("invalid request header")
+            args.prompt = protocol.validate_text(json.loads(line.decode("utf-8")))
+            if "\0" in args.prompt:
+                raise ValueError("invalid question")
         picture = protocol.screenshot(load(args))
         body = protocol.request_body(args.model, protocol.validate_text(args.prompt), picture, False, brief=False)
         stage = "proxy_unavailable"
@@ -165,12 +173,19 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--image", type=Path, help="Send only this saved image")
     group.add_argument("--image-stdin", action="store_true", help="Send only the image bytes on standard input")
+    group.add_argument("--request-stdin", action="store_true", help=argparse.SUPPRESS)
     group.add_argument("--screen", action="store_true", help="Send one primary-display screenshot")
     parser.add_argument("--control", action="store_true", help="Offer one confirmed move or click")
     parser.add_argument("--json", action="store_true", help="Report the full answer or a failure stage as JSON lines")
     parser.add_argument("--timeout", type=int, default=35, help="Seconds to wait for a --json answer")
-    parser.add_argument("prompt")
+    parser.add_argument("prompt", nargs="?")
     args = parser.parse_args()
+    if args.request_stdin:
+        if not args.json or args.prompt is not None:
+            parser.error("--request-stdin requires --json and no positional prompt")
+        args.image_stdin = True
+    elif args.prompt is None:
+        parser.error("a prompt is required")
     if args.control and not args.screen:
         parser.error("--control requires --screen")
     if args.control and args.json:

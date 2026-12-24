@@ -105,6 +105,22 @@ export async function inspectWindowsInstallationFiles(
   requests: readonly WindowsInstallationFileRequest[],
   finalize?: (files: Extract<WindowsInstallationFilesResult, { kind: "observed" }>["files"]) => boolean | Promise<boolean>,
 ): Promise<WindowsInstallationFilesResult> {
+  return inspectFiles(requests, finalize);
+}
+
+/** Read exactly one file beneath a previously observed directory. The installation
+ * reader keeps its existing limits. This entry point never accepts inspection flags. */
+export function readWindowsFileBeneath(
+  root: { path: string; identity: WindowsInstallationFileIdentity }, path: string, maxBytes: number,
+): Promise<WindowsInstallationFilesResult> {
+  return inspectFiles([{ path, maxBytes, requireCanonicalPath: true }], undefined, root);
+}
+
+async function inspectFiles(
+  requests: readonly WindowsInstallationFileRequest[],
+  finalize?: (files: Extract<WindowsInstallationFilesResult, { kind: "observed" }>["files"]) => boolean | Promise<boolean>,
+  boundary?: { path: string; identity: WindowsInstallationFileIdentity },
+): Promise<WindowsInstallationFilesResult> {
   if (!Array.isArray(requests) || requests.length === 0 || requests.length > 12) {
     return { kind: "refused", reason: "invalid-request" };
   }
@@ -119,7 +135,7 @@ export async function inspectWindowsInstallationFiles(
       || (request.directory !== undefined && typeof request.directory !== "boolean")
       || (request.requireCanonicalPath !== undefined && typeof request.requireCanonicalPath !== "boolean")
       || (request.directory && !request.metadataOnly)
-      || request.maxBytes > (request.hashOnly ? MAX_NATIVE_BACKING_BYTES : MIB)) return null;
+      || request.maxBytes > (request.hashOnly ? MAX_NATIVE_BACKING_BYTES : boundary ? 20 * MIB : MIB)) return null;
     ceiling += request.maxBytes;
     return parsedPath;
   });
@@ -162,6 +178,9 @@ export async function inspectWindowsInstallationFiles(
       if (Boolean(attributes & DIRECTORY) !== directory) throw new InspectionRefusal("not-regular-file");
       const id = info(handle, 18, 24); // FILE_ID_INFO: volume serial and 128-bit file ID.
       const standard = info(handle, 1, 24); // FILE_STANDARD_INFO.EndOfFile
+    if (boundary && !directory && (standard.readUInt32LE(16) !== 1 || standard[20])) {
+      throw new InspectionRefusal("not-regular-file");
+    }
       const size = standard.readBigInt64LE(8);
       if (size < 0n || size > BigInt(Number.MAX_SAFE_INTEGER)) throw new InspectionRefusal("size-limit");
       return { volumeSerial: id.readBigUInt64LE(0).toString(16), fileId: id.subarray(8, 24).toString("hex"),
@@ -225,8 +244,12 @@ export async function inspectWindowsInstallationFiles(
     };
     const files = requests.map((request, index) => {
       const { drive, names } = parsed[index]!;
+      if (boundary && !request.path.startsWith(boundary.path + "\\")) {
+        throw new InspectionRefusal("invalid-request");
+      }
       let parent = root(drive);
       let key = drive;
+      let matched = false;
       for (const component of names.slice(0, -1)) {
         key += `${component}\\`;
         let handle = directories.get(key);
@@ -234,8 +257,16 @@ export async function inspectWindowsInstallationFiles(
           handle = relativeOpen(parent, component, true);
           directories.set(key, handle);
         }
+        if (boundary && key === boundary.path + "\\") {
+          const held = inspect(handle, true);
+          if (held.volumeSerial !== boundary.identity.volumeSerial || held.fileId !== boundary.identity.fileId) {
+            throw new InspectionRefusal("identity-changed");
+          }
+          matched = true;
+        }
         parent = handle;
       }
+      if (boundary && !matched) throw new InspectionRefusal("invalid-request");
       const handle = relativeOpen(parent, names[names.length - 1]!, Boolean(request.directory));
       const identity = inspect(handle, Boolean(request.directory));
       if (request.requireCanonicalPath) checkCanonicalPath(handle, request.path);

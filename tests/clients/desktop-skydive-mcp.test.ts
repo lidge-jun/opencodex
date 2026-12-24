@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
-import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ASK_USAGE, parseAsk, readReport, requestAnswer, type AskRequest } from "../../src/chatgpt/skydive-ask";
@@ -16,13 +15,13 @@ import { repoPath } from "../helpers/repo-root";
 let home: string;
 let shots: string;
 let roots: AllowedRoot[];
-beforeEach(() => {
+beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), "ocx-sd-mcp-"));
   shots = join(home, "shots");
   mkdirSync(shots);
   writeFileSync(join(shots, "a.png"), "inside");
   writeFileSync(join(home, "secret.png"), "outside");
-  roots = allowRoots([shots])!;
+  roots = (await allowRoots([shots]))!;
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
@@ -38,7 +37,8 @@ describe("Skydive answers for agents", () => {
     }
     expect(await handleChatgptCommand(["skydive", "mcp"], "linux")).toBe(64);
     expect(await handleChatgptCommand(["skydive", "mcp", "--root", join(home, "missing")], "linux")).toBe(1);
-    expect(allowRoots([join(shots, "a.png")])).toBeNull();
+    expect(await allowRoots([join(shots, "a.png")])).toBeNull();
+    expect(await allowRoots([parse(shots).root])).toBeNull();
     expect(parseAsk(["--image", "a.png", "--json", "describe"])?.json).toBe(true);
     // Clients may show only this much while they choose a server.
     for (const rule of ["may be billed", "not_sent", "unconfirmed", "do NOT resend", "Never click"]) {
@@ -65,6 +65,11 @@ describe("Skydive answers for agents", () => {
     mkdirSync(join(shots, "folder"));
     expect(typeof await readAllowedImage(roots, join(shots, "folder"))).toBe("string");
     writeFileSync(join(shots, "huge.png"), "");
+    // MCP supports multi-megabyte images even though the Windows installer caps its own snapshots at 1 MiB.
+    truncateSync(join(shots, "huge.png"), 1024 * 1024 + 1);
+    const large = await readAllowedImage(roots, join(shots, "huge.png"));
+    if (typeof large === "string") throw new Error(large);
+    expect(large.bytes).toHaveLength(1024 * 1024 + 1);
     truncateSync(join(shots, "huge.png"), 20 * 1024 * 1024 + 1);
     expect(await readAllowedImage(roots, join(shots, "huge.png"))).toBe("image_too_large");
   });
@@ -77,10 +82,10 @@ describe("Skydive answers for agents", () => {
     expect(await readAllowedImage(roots, join(shots, "hard.png"))).toBe("links_not_allowed");
     // The operator may still name the folder itself through a link.
     symlinkSync(shots, join(home, "alias"), process.platform === "win32" ? "junction" : "dir");
-    expect(typeof await readAllowedImage(allowRoots([join(home, "alias")])!, join(home, "alias", "a.png"))).toBe("object");
+    expect(typeof await readAllowedImage((await allowRoots([join(home, "alias")]))!, join(home, "alias", "a.png"))).toBe("object");
   });
 
-  test("a folder replaced by a link during the checks is noticed after opening", async () => {
+  test("a folder replaced by a link after root selection is never followed", async () => {
     const folder = join(shots, "folder");
     const outside = join(home, "outside");
     for (const [dir, text] of [[folder, "inside"], [outside, "outside"]] as const) {
@@ -88,20 +93,51 @@ describe("Skydive answers for agents", () => {
       writeFileSync(join(dir, "a.png"), text);
     }
     let swapped = false;
-    const result = await readAllowedImage(roots, join(folder, "a.png"), async (...args: Parameters<typeof open>) => {
+    const result = await readAllowedImage(roots, join(folder, "a.png"), () => {
       renameSync(folder, join(shots, "moved"));
       symlinkSync(outside, folder, process.platform === "win32" ? "junction" : "dir");
       swapped = true;
-      return open(...args);
     });
     expect(swapped).toBe(true);
-    expect(result).toBe("outside_allowed_folders");
+    expect(result).toBe("links_not_allowed");
+  });
+
+  test("registration binds a folder identity, including a root named through an alias", async () => {
+    const alias = join(home, "alias");
+    symlinkSync(shots, alias, process.platform === "win32" ? "junction" : "dir");
+    const fromAlias = (await allowRoots([alias]))!;
+    renameSync(shots, join(home, "moved"));
+    mkdirSync(shots);
+    writeFileSync(join(shots, "a.png"), "replacement");
+    for (const [list, name] of [[roots, shots], [fromAlias, alias]] as const) {
+      expect(await readAllowedImage(list, join(name, "a.png"))).toBe("outside_allowed_folders");
+    }
+  });
+
+  test("the local reader accepts nested Unicode names and refuses a linked leaf", async () => {
+    const folder = join(shots, "화면 이미지");
+    mkdirSync(folder);
+    const file = join(folder, "화면.png");
+    writeFileSync(file, "nested");
+    const result = await readAllowedImage(roots, file);
+    if (typeof result === "string") throw new Error(result);
+    expect(Buffer.from(result.bytes).toString()).toBe("nested");
+    if (process.platform !== "win32") {
+      symlinkSync(file, join(folder, "alias.png"));
+      expect(await readAllowedImage(roots, join(folder, "alias.png"))).toBe("links_not_allowed");
+    }
+  });
+
+  test("pre-cancelled requests never hand bytes to the worker", async () => {
+    const tool = createSkydiveTool(roots, "worker", () => { throw new Error("worker should not run"); });
+    expect(await tool({ image_path: join(shots, "a.png"), question: "what?" }, AbortSignal.abort()))
+      .toEqual({ status: "not_sent", reason: "cancelled" });
   });
 
   test("a stopped worker reports whether the image may have left", () => {
     const sending = '{"status": "sending"}\n';
     expect(readReport("", "m")).toEqual({ status: "not_sent", model: "m", reason: "worker_failed" });
-    expect(readReport("Traceback\n", "m", "timeout")).toEqual({ status: "not_sent", model: "m", reason: "timeout" });
+    expect(readReport("Traceback\n", "m", "timeout")).toEqual({ status: "unconfirmed", model: "m", reason: "worker_report_invalid" });
     expect(readReport(sending, "m")).toEqual({ status: "unconfirmed", model: "m", reason: "worker_stopped" });
     expect(readReport(sending, "m", "cancelled")).toEqual({ status: "unconfirmed", model: "m", reason: "cancelled" });
     expect(readReport(sending + '{"status":"unconfirmed","reason":"http_429"}\n', "m")).toMatchObject({ status: "unconfirmed", reason: "http_429" });
@@ -114,8 +150,10 @@ describe("Skydive answers for agents", () => {
   test("the tool sends one verified image at a time and forwards cancellation", async () => {
     const sent: AskRequest[] = [];
     let finish!: () => void;
+    let started = Promise.withResolvers<void>();
     const tool = createSkydiveTool(roots, "worker", request => {
       sent.push(request);
+      started.resolve();
       return new Promise(resolve => { finish = () => resolve({ status: "answered", model: "saved/model", answer: "ok" }); });
     });
     const input = { image_path: join(shots, "a.png"), question: "What is this?", model: "agent/choice" };
@@ -124,14 +162,16 @@ describe("Skydive answers for agents", () => {
     const stop = new AbortController();
     const first = tool(input, stop.signal);
     expect(await tool(input)).toEqual({ status: "not_sent", reason: "busy" });
-    while (!sent.length) await Bun.sleep(1);
+    await Promise.race([started.promise, first]);
     expect(sent[0]).toMatchObject({ prompt: "What is this?", workerDir: "worker", signal: stop.signal });
     expect(sent[0]!.model).toBeUndefined();
     expect(sent[0]!.image).toEqual({ bytes: Buffer.from("inside") });
     finish();
     expect(await first).toMatchObject({ status: "answered", answer: "ok", image_modified_at: expect.any(String) });
+    started = Promise.withResolvers<void>();
     const next = tool(input);
-    while (sent.length < 2) await Bun.sleep(1);
+    await Promise.race([started.promise, next]);
+    expect(sent).toHaveLength(2);
     finish();
     expect((await next).status).toBe("answered");
   });

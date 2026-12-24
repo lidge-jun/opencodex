@@ -357,10 +357,11 @@ proveedor elegido una sola captura de toda la pantalla principal. Cierra las ven
 con datos privados antes de hacerlo. En macOS necesitas permiso de grabación de
 pantalla. Puedes usar `ask` sin configurar un motor externo en la aplicación.
 
-`ask` muestra la respuesta completa, hasta 8192 caracteres. Para usarla en un script, añade
-`--json` antes de la pregunta. El campo `status` puede ser `answered`, `not_sent` o
-`unconfirmed`. Con `unconfirmed`, es posible que el proveedor ya tenga la imagen.
-Compruébalo antes de volver a enviarla.
+`ask` muestra hasta 8192 caracteres e indica si ha acortado la respuesta. Para usarla en un
+script, añade `--json` antes de la pregunta. El campo `status` puede ser `answered`, `not_sent`
+(fallo previo al envío) o `unconfirmed` (por ejemplo, si se pierde la respuesta o el proceso
+auxiliar devuelve un informe no válido). En este último caso, es posible que el proveedor ya
+tenga la imagen. Compruébalo antes de volver a enviarla para evitar un segundo cargo.
 
 ### Permitir que un agente de Codex pregunte sobre una imagen
 
@@ -388,17 +389,22 @@ required = true
   arrancar, por ejemplo si borras la carpeta de `--root`. Para recuperarlo, ejecuta
   `codex mcp remove skydive`.
 - Un `ocx` instalado puede sustituir a `bun` y a la ruta del código fuente. Añade
-  `--worker-dir` con la ruta absoluta de la carpeta `native/skydive` que preparaste antes.
+  `--worker-dir` con la ruta absoluta de la carpeta `native/skydive` de esa misma versión.
   Mantén `cwd`.
 - Si usas otro `OPENCODEX_HOME`, escribe `--env OPENCODEX_HOME=/absolute/path` antes de `--`.
   Codex no transmite esa variable por sí mismo.
-- Repite `--root` para permitir más carpetas.
+- Repite `--root` para permitir más carpetas. Usa carpetas locales dedicadas en Windows x64,
+  macOS o Linux. No se admite la raíz de una unidad ni del sistema de archivos. La herramienta
+  resuelve los alias de las carpetas al iniciarse. Reiníciala si sustituyes una carpeta.
 
 Codex inicia y detiene este proceso con la sesión. No abre ningún puerto y funciona aunque el
 entorno aislado impida el acceso a la red a los comandos del shell. El agente envía la ruta
 absoluta de una imagen y una pregunta. No puede elegir el modelo, capturar la pantalla, mover
-el puntero ni leer archivos fuera de esas carpetas. Los enlaces se rechazan. El proveedor
-recibe los píxeles codificados de nuevo, sin los metadatos del archivo.
+el puntero ni leer archivos fuera de esas carpetas. La herramienta rechaza los enlaces simbólicos
+y los puntos de unión dentro de las carpetas, los archivos con varios enlaces físicos y los de
+más de 20 MiB. Si no puede verificar la ruta, se detiene antes del envío. El proceso auxiliar
+coloca las imágenes transparentes sobre un fondo blanco y elimina los metadatos del archivo
+antes de enviar la imagen y la pregunta al proveedor.
 
 Normalmente, Codex pregunta antes de cada llamada, porque la imagen sale de tu equipo.
 `codex exec` no puede preguntar, así que cancela la llamada. Para permitir todas las llamadas,
