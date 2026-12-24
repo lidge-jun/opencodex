@@ -214,7 +214,7 @@ describe("Codex CLI update dry-run plan", () => {
     }));
     expect(plan.refusal).toBe("target_unresolved");
     expect(plan.targetVersion).toBeNull();
-    expect(plan.command).toBeNull();
+    expect(plan.planId).toBeNull();
   });
 
   test("an already current installation has nothing to apply", async () => {

@@ -136,7 +136,7 @@ The bounds are 8,192 entries, 128 MiB per file and 512 MiB total; unsupported au
 `src/codex/windows-npm-execution.ts` installs an argv-bound synchronous Node resolution hook before
 npm's entrypoint. Both CommonJS and ESM may load only builtins and files within the held npm tree;
 ancestor/global fallback, including a later-created volume-root node_modules, refuses before module
-execution. Node versions without synchronous hooks fail closed. Executable-local DLLs are pinned too.
+execution. Node before 22.15 (and 23.0 to 23.4) lacks these hooks and stops before npm; metadata and pack read the marker that the module then prints (`npmNodeUnsupported`), Node before 18.18 is asked for its version, and the plan refuses with `node_unsupported`, that Node's version and path, and the npm command. The install runs only after both on the same pinned Node. A toolchain whose permissions or layout are not accepted is never started and refuses with `node_not_trusted` and the refused path, without a command, which could start the same Node; one that could not be opened just now stays `target_unresolved`, and an entry whose checksum, address or package metadata is not accepted is `target_unverified`, without a command. A version that changes between the two queries or cannot be read is `target_unresolved`. The worker removes the command from every plan while the recovery records refuse admission (`withoutCommandWhileUpdateIsOpen`). Executable-local DLLs are pinned too.
 A completed Windows plan has a deterministic ID. Only the bounded x64 prefix predicate below
 may set `applicable: true`; other observed layouts retain `windows_apply_disabled`.
 Active/unknown sessions still refuse earlier. Apply never overrides a refused plan.
@@ -165,9 +165,12 @@ isolation from unrelated inheritable handles, not reverse protection from a fore
 
 The output pipe uses an unpredictable name, a protected current-token-user DACL, remote-client
 rejection, and a real overlapped read buffer/event. Cancellation retains that memory until native
-completion settles; neither `PeekNamedPipe` nor a Worker script URL is used. Captured bytes are
-decoded together as UTF-8. Installer output is discarded; pack captures 1 MiB and continues draining
-excess without termination. Neither policy adds an overall deadline or running-abort kill. Version
+completion settles; neither `PeekNamedPipe` nor a Worker script URL is used. Whether a read is pending, over or failed is
+decided by the status that Windows returns or writes into that memory, never by `GetLastError`: that is a second call, and Bun
+can make a Windows call of its own in between. The log names a failed read with the call and its status, unless the child
+already had another reason to fail, such as its deadline. The log keeps the first one. The memory comes from
+`src/lib/fixed-buffer.ts`, so Bun does not move it while a read is pending. Captured bytes are decoded together
+as UTF-8. Installer output is discarded; pack captures 1 MiB and continues draining excess without termination. Neither policy adds an overall deadline or running-abort kill. Version
 alone has the existing 16 KiB, 8 second deadline and 1 second reap policy and may terminate its Job.
 A termination acknowledgment, timeout, I/O error, failed wait/query or PID absence is not terminal.
 The original primary handle must signal and a successful Job accounting query must report zero
@@ -177,7 +180,7 @@ emptiness. Normal `CreateProcess` descendants are covered; WMI-created processes
 handles owned. Such owners and lease/staging remain retained with `child_cleanup_failed`; the job
 projects the child as terminal and the lease as retained, without claiming successful cleanup.
 Unknown results retain the owner and all lease/staging obligations. Setup failures with no process
-use `cleanupUnstartedWindowsChild` to settle any connect operation and release only owned handles.
+use `cleanupUnstartedWindowsChild` to release only owned handles.
 
 The Windows transaction adopts lifetime and lease/staging retention before every child start,
 including pack. Its strong owner registry keeps unknown children and their toolchain pins alive.
@@ -452,27 +455,21 @@ Windows-native async ACL regressions live in `tests/codex-integration/codex-cli-
 `tests/codex-integration/codex-cli-update-windows-pending.test.ts` covers async pending-child publication
 and flush, hardening, rename and readback refusal under the same protocol.
 The gate's holder word carries a unique generation; release compares that exact owner, so an obsolete
-observer cannot clear a later window. An installer/verifier with unconfirmed terminal state retains the
-gate as well as lease/staging. `src/codex/cli-update-worker-recovery.ts` observes worker close: a fence
-that never committed is atomically cancelled before releasing that worker's owner, preventing a late
-commit after Bun's close notification. A committed fence is sealed against a subsequent verifier spawn. After commit,
-worker close alone does not release admission: the published detached POSIX process group must be absent,
-or the worker must have published terminal cleanup. Missing child publication stays uncertain. Recovery
-continues probing a known group after dispatch settlement. Preparation refusal and terminal readback release it.
-Cancellation precedes the holder check, including a close before gate acquisition. Verifier arming
-failure before invocation preserves no-child proof; terminal durable writes retry while admission
-stays closed. Publication uses a bounded pair of owner-specific temporary names, so transient storage
-failures cannot consume admission capacity with one new partial file per retry.
+observer cannot clear a later window. An installer/verifier with unconfirmed terminal state retains the gate as well as lease/staging. `src/codex/cli-update-worker-recovery.ts` observes worker close:
+a fence that never committed is atomically cancelled before releasing that worker's owner, preventing a late commit after Bun's close notification. A committed fence is sealed against a subsequent
+verifier spawn. After commit, worker close alone does not release admission: the published detached POSIX process group must be absent, or the worker must have published terminal cleanup. Missing
+child publication stays uncertain. Recovery continues probing a known group after dispatch settlement. Preparation refusal and terminal readback release it. Cancellation precedes the holder check,
+including a close before gate acquisition. Verifier arming failure before invocation preserves no-child proof; terminal durable writes retry while admission stays closed. Publication uses a bounded
+pair of owner-specific temporary names, so transient storage failures cannot consume admission capacity with one new partial file per retry.
 
 `src/codex/cli-update-recovery.ts` persists a private, token-scoped recovery record under the config root
 before commit/spawn, publishes each child group after spawn, and records terminal cleanup before gate
 release. On Windows the same protocol uses the native job-store backend's pinned canonical ancestry,
 private DACLs, bounded regular-file reads, file flush and handle-bound publication. Uncertainty is
 durable before commit; each installer/verifier Job name is armed before native creation. Its primary
-PID and native creation FILETIME are published after start. `src/codex/windows-cli-recovery.ts`
-opens only that random global Job for query and verifies the original process lifetime is terminal.
-`src/codex/windows-cli-recovery-guardian.ts` starts a separate observer after Job assignment and
-before primary resume. It inherits only a query-only Job handle and a pre-opened private proof file;
+PID and native creation FILETIME are published after start. `src/codex/windows-cli-recovery.ts` opens only that random global Job
+for query and verifies the original process lifetime is terminal. Only the ntdll statuses for an unknown name and an unknown PID
+mean absence, never `GetLastError`. `src/codex/windows-cli-recovery-guardian.ts` starts a separate observer after Job assignment and before primary resume. It inherits only a query-only Job handle and a pre-opened private proof file;
 it cannot terminate the installer. Only zero Job members permits its flushed terminal proof. This
 proof is also required after restart: name disappearance alone cannot prove descendant termination.
 An observer that dies or fails leaves its armed evidence fenced for a restart. Normal settlement also
@@ -486,6 +483,10 @@ folder is tried three times with all checks repeated, and only then leaves the l
 `src/cli/doctor-codex-update.ts` lets `ocx doctor` name a leftover lock and open records with the steps to clear them. It
 removes nothing, because a lock without a record can belong to an update that is still preparing. A
 permission check that ran out of time is reported as `permission_check_timeout` once nothing is retained. The log names the step and a fixed code for each of these.
+`src/codex/cli-update-recovery-cleanup.ts` removes the records of finished updates once, five seconds after OpenCodex starts, except for the newest five. It goes through the same private folder and file checks as the writer. A
+record goes only when all its files are of a known kind and were read, it says that it is finished, and the process that wrote it is gone; a reused process number keeps it, unless it is the own number and the record is older than this process. Each file is removed only while it is still the one that was read, and the
+deciding file goes last, so an interruption leaves a finished record. Nothing is removed while an update runs in this or another process. A check that meets a record which is being removed looks again and counts it as absent once
+all its files are gone.
 The observer loads the module of `Add-Type` by its path below `$PSHOME`, since finding it by name with the
 empty analysis cache took over 20 seconds, and falls back to the name. Its HOME/profile/AppData, compiler temp and PowerShell analysis-cache paths all
 resolve inside that private staging root. Access/query failure, missing identity and
@@ -538,7 +539,7 @@ Standalone pairing requires the configured literal `127.0.0.1` or `::1` loopback
 On Windows, `src/codex/cli-update-job-store-windows.ts` maps the same ledger contract onto NTFS handle semantics and the public admit/read/finish API in `src/codex/cli-update-job.ts` dispatches to it asynchronously. Each ancestor from the volume root is opened relative to its already-held parent — never a re-parsed path — and refused on any reparse attribute, then evaluated under the "trusted-ancestry" ACL policy (owner is the serving token or SYSTEM/Administrators/TrustedInstaller; untrusted grantees may hold read and, on admin-owned ancestors only, broad create-only rights). The config-root parent and a pre-existing config root are verified under the "write-private" policy and are never rehardened; only a directory the call itself creates is icacls-hardened and held to the strict "private" rule. File identity is the volume serial plus 128-bit file ID with single link and no pending delete, the dev:ino analog. Ledger writes go through a private hardened temp that is byte/ACL/identity-verified, renamed while its handle is held, re-read through the published name, and flushed at the directory. The admission mutex is a mkdir lock plus an owner record released only while both held pins still show this call identity and content, so a leftover lock blocks later admission exactly like POSIX. ACL snapshots are taken per phase through the shared bounded PowerShell read in `src/lib/windows-owner-acl.ts` (async variant), not per path. Pins bind each object to its verified state for the operation and the private DACL confines writers, but this is not a proof against concurrent mutation by the serving account or an elevated process, which sit inside the trust boundary as on POSIX. The backend is x64-only; cross-account (other-SID) and ARM64 behavior are unverified.
 
 The job ledger continues to use the serving-account ACL policies from
-`src/lib/windows-owner-acl.ts`. The machine-only policies are for
+`src/lib/windows-owner-acl.ts`, which [reads in the process first](config-ownership.md#checks-that-read-in-the-process-first). The machine-only policies are for
 [Windows Desktop scheduler discovery](ops/desktop-supervision.md#windows-desktop-service-runtime).
 
 The existing-ancestor policy ignores inherit-only templates; it never authorizes creating a child
@@ -571,19 +572,17 @@ ACL hardening and descriptor reads use extended-length command targets, includin
 publication, ledger temps, admission locks and apply leases. Native pinning and alias comparisons
 retain canonical long DOS paths; command spelling does not admit an aliased mutation root.
 
-An ACL-query timeout fails closed without accepting a late result. Its PowerShell child may still
-hold transient handles while termination settles, so lock cleanup may fail and retain a busy mutex;
+An ACL-query timeout fails closed without accepting a late result. Its PowerShell child may still hold transient handles while termination settles, so lock cleanup may fail and retain a busy mutex;
 the store does not automatically reclaim that leftover lock. Filtered-token behavior is also unverified.
 
-The async Windows ledger stays in the parent realm: CLI/HTTP await admission and status reads,
-and one generation-fenced callback dispatches the Worker. The store/Worker regressions in
-`tests/windows/windows-codex-cli-job-store.test.ts` cover stale completion refusal and an unknown
-still-live fixture Worker whose persisted child/lease state remains unknown. The production-entry
-case refuses the null proof-bound snapshot in the enabled Windows lane; neither store case claims a successful Windows installation.
+The async Windows ledger stays in the parent realm: CLI/HTTP await admission and status reads, and one generation-fenced callback dispatches the Worker. The store/Worker regressions in
+`tests/windows/windows-codex-cli-job-store.test.ts` cover stale completion refusal and an unknown still-live fixture Worker whose persisted child/lease state remains unknown. The production-entry case
+refuses the null proof-bound snapshot in the enabled Windows lane; neither store case claims a successful Windows installation.
 
-The ledger retains at most 64 jobs, including terminal jobs, and never prunes request IDs automatically.
-At capacity it refuses new request IDs with `store_full`; existing matching retries still return the same job.
-Capacity expansion and operator recovery require a separate design that preserves deduplication and job-status evidence.
+The ledger holds at most 64 jobs. At capacity, admission removes the oldest jobs until 32 are left, in the same locked write that adds the new one. A job goes only with a proven end: `applied`, `not_applied` or `refused`, no
+retained lease, no cleanup error, not owned by this process, and more than 24 hours since `updatedAt` (an unreadable or future time keeps it). So a repeated request returns its job for at least 24 hours; after that it can count as
+new and must still pass the plan check. Jobs do not name their recovery record, so all of them stay while the records refuse admission. The records are read before the second locked attempt, so an update that arms its record in between does not keep these old jobs; its own job always stays. If none can go, admission refuses with `store_full` and writes nothing; `ocx doctor` reports
+the full list through `readFullCodexCliUpdateJobList`.
 `src/codex/cli-update-job-execution.ts` allows at most eight worker start/completion lock attempts,
 with asynchronous 25 ms waits and no stale-lock reclamation. HTTP admission reports `job_store_busy`
 with status 503 and `Retry-After: 1`; permanent admission failures do not advertise a retry delay.

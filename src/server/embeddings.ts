@@ -1,3 +1,4 @@
+import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { formatErrorResponse } from "../bridge/errors";
 import { openAIChatTransport } from "../adapters/openai-chat/wire";
 import { resolveComboId } from "../combos/identifiers";
@@ -139,6 +140,7 @@ async function serveEmbeddings(
     body = await readBoundedJsonRequestBody(req, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));
   } catch (error) {
     if (req.signal.aborted) return finish(formatErrorResponse(499, "client_cancelled", "Client cancelled request"));
+    rethrowRequestContainerCapacity(error);
     if (error instanceof DecompressedBodyTooLargeError) {
       return finish(formatErrorResponse(413, "inbound_body_too_large", "The request body exceeds the configured limit."));
     }

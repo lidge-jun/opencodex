@@ -1,4 +1,4 @@
-import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge } from "../../server/management/body";
+import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge, readManagementJsonFields, readManagementJsonObject } from "../../server/management/body";
 import { hasHumanDashboardSession } from "../../server/management/consent-session";
 import type { ManagementContext } from "../../server/management/context";
 import { handleCodexAccountPreservation } from "./account-preservation";
@@ -88,7 +88,7 @@ export async function handleCodexAuthAPI(
   }
 
   if (url.pathname === "/api/codex-auth/accounts/alias" && req.method === "PUT") {
-    const body = await readManagementJsonBodyOr(req, {}) as { id?: unknown; alias?: unknown };
+    const body = await readManagementJsonFields(req) as { id?: unknown; alias?: unknown };
     const id = typeof body.id === "string" ? body.id.trim() : "";
     const alias = typeof body.alias === "string" ? body.alias.trim() : "";
     if (id === MAIN_CODEX_ACCOUNT_ID) return jsonResponse({ error: "Main Codex account alias is not configurable" }, 400);
@@ -106,7 +106,7 @@ export async function handleCodexAuthAPI(
   }
 
   if (url.pathname === "/api/codex-auth/accounts/pause" && req.method === "PUT") {
-    const body = await readManagementJsonBodyOr(req, {}) as { id?: unknown; paused?: unknown; ifHealthy?: unknown };
+    const body = await readManagementJsonFields(req) as { id?: unknown; paused?: unknown; ifHealthy?: unknown };
     const id = typeof body.id === "string" ? body.id.trim() : "";
     if (id !== MAIN_CODEX_ACCOUNT_ID && !isValidCodexAccountId(id)) {
       return jsonResponse({ error: "Invalid account id format" }, 400);
@@ -288,7 +288,7 @@ export async function handleCodexAuthAPI(
   // to enumerate configured accounts. Cooldown state is runtime-only and independent of the
   // account list, so 404 would carry no useful meaning anyway.
   if (url.pathname === "/api/codex-auth/accounts/clear-cooldown" && req.method === "POST") {
-    const body = await readManagementJsonBodyOr(req, {}) as { id?: unknown };
+    const body = await readManagementJsonFields(req) as { id?: unknown };
     const id = typeof body.id === "string" ? body.id.trim() : "";
     if (id !== MAIN_CODEX_ACCOUNT_ID && !isValidCodexAccountId(id)) {
       return jsonResponse({ error: "Invalid account id format" }, 400);
@@ -416,7 +416,7 @@ export async function handleCodexAuthAPI(
 
   if (url.pathname === "/api/codex-auth/failover" && req.method === "PUT") {
     let body: { threshold: number };
-    try { body = (await readManagementJsonBody(req)) as typeof body; } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "Invalid JSON" }, 400); }
+    try { body = (await readManagementJsonObject(req)) as typeof body; } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "Invalid JSON" }, 400); }
     if (typeof body.threshold !== "number" || !Number.isInteger(body.threshold) || body.threshold < 0 || body.threshold > 20) {
       return jsonResponse({ error: "Threshold must be an integer 0-20" }, 400);
     }

@@ -183,7 +183,7 @@ to `false` in `~/.opencodex/config.json` and restart the proxy. Merge this field
 existing `openai` provider; preserve its account mode and other settings. Omit the field
 to restore the default upstream WebSocket selection. This setting does not change the
 client-facing `websockets` switch or the ChatGPT account used for the request. Native
-mid-turn steering and injection need upstream WebSocket and are unavailable while it is off.
+mid-turn steering and injection need upstream WebSocket and are unavailable while it is off. To switch to HTTP / SSE only for a short time after repeated disconnects, see [`upstreamWebsocketCooldown`](/reference/configuration/providers/#provider-entries-ocxproviderconfig).
 
 **Reasoning usage metadata (2.90.0 and later).** For HTTP/SSE clients on the canonical
 ChatGPT route, the upstream WebSocket relay preserves an actual `x-reasoning-included`

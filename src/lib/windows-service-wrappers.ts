@@ -21,12 +21,8 @@
  */
 import { spawnSync } from "node:child_process";
 
+import { quotePowerShell } from "./powershell-quote.mjs";
 import { resolveTrustedWindowsPowerShellExe } from "./windows-elevation";
-
-/** Quote for PowerShell: single-quote the value and double any embedded quote. */
-function quoteForPowerShell(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
 
 /**
  * The PowerShell that finds and stops the wrappers for exactly these paths.
@@ -35,7 +31,7 @@ function quoteForPowerShell(value: string): string {
  */
 export function windowsWrapperKillScript(paths: readonly string[]): string {
   return [
-    `$pats = @(${paths.map(quoteForPowerShell).join(", ")});`,
+    `$pats = @(${paths.map(quotePowerShell).join(", ")});`,
     "Get-CimInstance Win32_Process | Where-Object {",
     "  if ($_.ProcessId -eq $PID) { return $false };",
     "  $c = $_.CommandLine; if (-not $c) { return $false };",

@@ -4,6 +4,7 @@
  */
 import { existsSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { quotePowerShell } from "../../lib/powershell-quote.mjs";
 import { redactUserPath } from "../../lib/redact";
 import {
   adminGatewayOverride, assertClientSize, checkedClientDestination, clientRefusal, dropStash, envGatewayOverride,
@@ -31,7 +32,6 @@ interface Entry {
 interface Stash { version: 1; files: Entry[] }
 
 const posixQuote = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
-const psQuote = (v: string) => `'${v.replace(/'/g, "''")}'`;
 
 export function agyBlock(kind: Kind, target: GatewayTarget): string {
   if (kind === "posix") {
@@ -45,8 +45,8 @@ export function agyBlock(kind: Kind, target: GatewayTarget): string {
     "    $names = 'AGY_LLM_GATEWAY_URL', 'AGY_LLM_GATEWAY_API_KEY', 'AGY_LLM_GATEWAY_WIRE_PROTOCOL'",
     "    $saved = @{}",
     "    foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n, 'Process') }",
-    `    $env:AGY_LLM_GATEWAY_URL = ${psQuote(target.url)}`,
-    `    $env:AGY_LLM_GATEWAY_API_KEY = ${psQuote(target.apiKey)}`,
+    `    $env:AGY_LLM_GATEWAY_URL = ${quotePowerShell(target.url)}`,
+    `    $env:AGY_LLM_GATEWAY_API_KEY = ${quotePowerShell(target.apiKey)}`,
     "    $env:AGY_LLM_GATEWAY_WIRE_PROTOCOL = 'genai'",
     "    try { & $real @args } finally { foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $saved[$n], 'Process') } }",
     "}",
