@@ -1174,6 +1174,9 @@ export function resolveCodexAccountForThreadDetailed(
       // Retention checks health before credentials. A stale cursor cannot supply
       // evidence that waiting will restore a route that no longer exists.
       const held = activeExclusion === "soft_avoid" || activeExclusion === "refresh_cooldown";
+      if (activeExclusion === "usage_limit" || activeExclusion === "cooldown" || activeExclusion === "quota_avoided") {
+        selectionOptions?.quotaEvidenceAccountIds?.add(active);
+      }
       selectionOptions?.onCandidateExcluded?.(held && unavailable ? unavailable : activeExclusion);
       return { status: "none", affinity: affinityOnNoAccount(threadId, releaseReason) };
     }

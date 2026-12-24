@@ -1,5 +1,5 @@
-import { readCodexAccountRecord } from "./account-store";
-import { isAccountNeedsReauth } from "./account-runtime-state";
+import { codexAccountRecordFromSnapshot, peekCodexAccountRecordStore, readCodexAccountRecord } from "./account-store";
+import { isAccountNeedsReauth, isAccountNeedsReauthForRecord } from "./account-runtime-state";
 import {
   MAIN_CODEX_ACCOUNT_ID,
   getMainAccountCredentialStatus,
@@ -13,6 +13,8 @@ import {
   codexCollisionIdentityMatchesAny,
   codexPoolAccountCollisionIdentity,
   configuredCodexMainDuplicate,
+  getObservedMainCodexCollisionIdentity,
+  sameCodexCollisionIdentity,
   type CodexCollisionIdentity,
 } from "./collision-identity";
 
@@ -43,6 +45,8 @@ export interface CodexAccountUsabilityOptions {
   observedDeniedModelAccountIds?: ReadonlySet<string>;
   /** Reports the first guard that excludes a candidate, without its identity. */
   onCandidateExcluded?: (reason: CodexPoolCandidateExclusion) => void;
+  /** Internal to this selection. Never include slot IDs in the diagnostic above. */
+  quotaEvidenceAccountIds?: Set<string>;
   /**
    * This request's conversation carries live uploaded-file references (#4778).
    *
@@ -139,20 +143,44 @@ export function codexAccountUnusableReason(
       : credential.usable;
     return mainLive ? undefined : "main_credential_unavailable";
   }
+  return storedAccountUnusableReason(config, accountId, options);
+}
+
+function storedAccountUnusableReason(
+  config: OcxConfig,
+  accountId: string,
+  options: CodexAccountUsabilityOptions,
+  snapshot?: ReturnType<typeof peekCodexAccountRecordStore>,
+): CodexAccountUnusableReason | undefined {
   const exists = (config.codexAccounts ?? [])
     .some(account => isSelectableCodexPoolAccount(account) && account.id === accountId);
   if (!exists) return "not_in_pool";
-  if (isAccountNeedsReauth(accountId)) return "needs_reauth";
-  const record = readCodexAccountRecord(accountId);
+  if (!snapshot && isAccountNeedsReauth(accountId)) return "needs_reauth";
+  const record = snapshot ? codexAccountRecordFromSnapshot(snapshot, accountId) : readCodexAccountRecord(accountId);
+  if (snapshot && isAccountNeedsReauthForRecord(accountId, record)) return "needs_reauth";
   if (!record?.credential) return "missing_credential";
-  if (codexCollisionIdentityMatchesAny(
-    codexPoolAccountCollisionIdentity(config, accountId, record.credential),
-    options.excludeIdentities,
-  )) return "already_attempted";
+  const identity = codexPoolAccountCollisionIdentity(config, accountId, record.credential);
+  if (codexCollisionIdentityMatchesAny(identity, options.excludeIdentities)) return "already_attempted";
   if (record.deletedAt != null) return "deleted";
   if (record.codexValidationPending) return "validation_pending";
-  if (configuredCodexMainDuplicate(config, accountId)) return "duplicate_main";
+  if (snapshot) {
+    const main = getObservedMainCodexCollisionIdentity();
+    if (identity && main && sameCodexCollisionIdentity(identity, main)) return "duplicate_main";
+  } else if (configuredCodexMainDuplicate(config, accountId)) return "duplicate_main";
   return undefined;
+}
+
+/** Inspect only a rejected selection. One read-only view covers every stored slot and its generation. */
+export function storedQuotaCredentialsUsable(config: OcxConfig, options: CodexAccountUsabilityOptions): boolean {
+  if (!options.quotaEvidenceAccountIds?.size) return false;
+  let snapshot: ReturnType<typeof peekCodexAccountRecordStore> | undefined;
+  for (const id of options.quotaEvidenceAccountIds) {
+    if (id === MAIN_CODEX_ACCOUNT_ID) continue;
+    if (options.excludeAccountIds?.has(id)) return false;
+    snapshot ??= peekCodexAccountRecordStore();
+    if (storedAccountUnusableReason(config, id, options, snapshot)) return false;
+  }
+  return true;
 }
 
 export function isCodexAccountUsable(

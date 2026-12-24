@@ -955,6 +955,8 @@ export async function executeComboResponses(
     classifiesOverflow: boolean;
   };
   let lastSentFailure: FailureOwner | undefined;
+  // This is useful only when no target sent. It is never evidence of upstream exhaustion.
+  let skippedPoolQuota: FailureOwner | undefined;
   let exhaustionOwner: FailureOwner | undefined;
   const clientOverflowResponse = (source: Response, message?: string): Response => carryReplayRefusalToClient(source,
     (rawBody as { stream?: unknown } | null)?.stream === true
@@ -982,6 +984,17 @@ export async function executeComboResponses(
     const terminal = exhaustionOwner?.response ?? lastFailure;
     const finalize = (response: Response, childLog = exhaustionOwner?.childLog ?? lastFailedChildLog): Response => {
       if (childLog) adoptFailedChildLog(childLog);
+      // A denied reservation normally preserves the immediate failure verbatim.
+      // After a Pool skip, the earlier 413 needs the same conversion as at loop end.
+      if ((targetsExhausted || response !== lastFailure) && response === exhaustionOwner?.response
+        && response.status === 413 && exhaustionOwner.classifiesOverflow) {
+        if (localAdmissionRefusals?.length) logCtx.errorCode = "input_admission_refused";
+        const localMessage = localAdmissionRefusals?.length
+          ? `opencodex refused this turn locally; nothing was sent upstream. No target of this combo `
+            + `that was tried can fit its input: ${localAdmissionRefusals.join(" ")} Compact the conversation before retrying.`
+          : undefined;
+        return clientOverflowResponse(response, localMessage);
+      }
       return response;
     };
     if (combo.quotaOnlyFallback && lastFailure) return finalize(lastFailure, lastFailedChildLog);
@@ -999,6 +1012,10 @@ export async function executeComboResponses(
     if (targetsExhausted && toolChoiceRefusalsOnly === true && forcedChoiceModel) return finalize(refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel));
     if (targetsExhausted && toolChoiceRefusalsOnly === true) return finalize(comboUnavailableResponse("No available targets for combo; attempted targets cannot preserve mandatory tool_choice", { diagnostics: unsupportedToolChoice(comboTargetsDispatched) }));
     if (terminal?.status === 429 || terminal?.status === 402) return finalize(terminal);
+    // Even without a send, an input refusal needs the client's overflow handling.
+    if (!lastSentFailure && skippedPoolQuota && !quotaFailure && !xaiPrivacyFailure && terminal?.status !== 413) {
+      return finalize(skippedPoolQuota.response, skippedPoolQuota.childLog);
+    }
     const privacyOrLastFailure = () => xaiPrivacyFailure
       ? finalize(xaiPrivacyFailure.response, xaiPrivacyFailure.childLog)
       : finalize(terminal!);
@@ -1726,6 +1743,7 @@ export async function executeComboResponses(
       response: failure.response, childLog, upstreamCode: failure.upstreamCode, classifiesOverflow: classifyOverflow,
     };
     if (attempt.sendCount > 0) lastSentFailure = currentFailure;
+    else if (skippedPool && !replayRefusal && failure.response.status === 429) skippedPoolQuota ??= currentFailure;
     exhaustionOwner = skippedPool && lastSentFailure ? lastSentFailure : currentFailure;
     if (storedPool401ReplayDispatched) {
       if (failureDecision === "hop" && unreadableEncryptedAgentTask && !comboPayloadReadable) {
@@ -1945,14 +1963,5 @@ export async function executeComboResponses(
       if (!initialSend?.producerOwned) initialSend?.permit.release();
     }
   }
-  const failure = exhaustedFailure(true);
-  if (failure === exhaustionOwner?.response && failure.status === 413 && exhaustionOwner.classifiesOverflow) {
-    if (localAdmissionRefusals?.length) logCtx.errorCode = "input_admission_refused";
-    const localMessage = localAdmissionRefusals?.length
-      ? `opencodex refused this turn locally; nothing was sent upstream. No target of this combo `
-        + `that was tried can fit its input: ${localAdmissionRefusals.join(" ")} Compact the conversation before retrying.`
-      : undefined;
-    return clientOverflowResponse(failure, localMessage);
-  }
-  return failure;
+  return exhaustedFailure(true);
 }

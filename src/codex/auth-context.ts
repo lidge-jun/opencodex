@@ -14,7 +14,10 @@ import {
   isCodexAccountGenerationLive, readCodexAccountRecord,
 } from "./account-store";
 import { isAccountNeedsReauth, markAccountNeedsReauth } from "./account-runtime-state";
-import { codexAccountUnusableReason, codexPoolOnlyExcludesMain, isCodexAccountUsable, type CodexPoolCandidateExclusion } from "./account-usability";
+import {
+  codexAccountUnusableReason, codexPoolOnlyExcludesMain, isCodexAccountUsable,
+  storedQuotaCredentialsUsable, type CodexPoolCandidateExclusion,
+} from "./account-usability";
 import { reconcileMainCodexAccountRuntimeState } from "./account-lifecycle";
 import {
   MAIN_CODEX_ACCOUNT_ID,
@@ -1039,6 +1042,7 @@ async function resolveCodexAuthContextUnannotated(
         ? new Set([...(options.excludeAccountIds ?? []), MAIN_CODEX_ACCOUNT_ID]) : options.excludeAccountIds,
       excludeIdentities: options.excludeIdentities,
       onCandidateExcluded: (reason: CodexPoolCandidateExclusion) => { candidateExclusions.add(reason); },
+      quotaEvidenceAccountIds: new Set<string>(),
       // A fixed selector (exact account, Reserve) is outside the pool-only policy (#7410).
       explicitAccountSelector: fixedAccountId !== undefined,
       // Temporary switch drain keeps the candidate until the atomic claim rejects
@@ -1216,23 +1220,24 @@ async function resolveCodexAuthContextUnannotated(
       }
       // Do not infer quota from a missing credential or a model restriction. Only
       // classify an initial refusal when all observed causes support that conclusion.
-      if (!options.excludeAccountId && candidateExclusions.size) {
-        const reasons = [...candidateExclusions];
-        if (reasons.every(reason => reason === "paused" || reason === "plan_excluded" || reason === "pool_only")) {
-          throw new CodexPoolAuthenticationError(undefined, { placement: "policy" });
-        }
-        // A cooldown on its own proves neither quota exhaustion nor a usable
-        // credential. Preserve the existing admission response in that case.
-        if (candidateExclusions.has("usage_limit")
-          && reasons.every(reason => reason === "cooldown" || reason === "quota_avoided" || reason === "usage_limit")) {
-          throw new CodexPoolAuthenticationError(undefined, { placement: "quota" });
-        }
+      const reasons = [...candidateExclusions];
+      if (!options.excludeAccountId && reasons.length
+        && reasons.every(reason => reason === "paused" || reason === "plan_excluded" || reason === "pool_only")) {
+        throw new CodexPoolAuthenticationError(undefined, { placement: "policy" });
+      }
+      const mainReason = !nativeMainReadsForbidden && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
+        && !policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID)
+        ? codexAccountUnusableReason(config, MAIN_CODEX_ACCOUNT_ID, selectionOptions) : undefined;
+      // A cooldown alone is not proof of exhaustion. Waiting for quota cannot
+      // restore a missing or quarantined credential behind the first guard.
+      if (!options.excludeAccountId && !mainReason && candidateExclusions.has("usage_limit")
+        && reasons.every(reason => reason === "cooldown" || reason === "quota_avoided" || reason === "usage_limit")
+        && storedQuotaCredentialsUsable(config, selectionOptions)) {
+        throw new CodexPoolAuthenticationError(undefined, { placement: "quota" });
       }
       throw new CodexPoolAuthenticationError(undefined, {
-        quarantinedMain: !nativeMainReadsForbidden
-          && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
-          && !policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID)
-          && codexAccountUnusableReason(config, MAIN_CODEX_ACCOUNT_ID, selectionOptions) === "needs_reauth",
+        placement: options.excludeAccountId ? undefined : "credential",
+        quarantinedMain: mainReason === "needs_reauth",
       });
     }
     accountId = selected;

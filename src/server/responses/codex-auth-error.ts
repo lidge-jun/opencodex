@@ -103,9 +103,8 @@ function recoveryWithheldResponse(message: string, retryAfter: string): Response
   });
 }
 
-function poolPlacementResponse(
-  placement: NonNullable<CodexPoolAuthenticationError["placement"]>, candidate = false,
-): Response {
+function poolPlacementResponse(error: CodexPoolAuthenticationError, candidate = false): Response {
+  const { placement } = error;
   let response: Response;
   if (placement === "quota") {
     response = markProxyError(formatErrorResponse(
@@ -115,10 +114,12 @@ function poolPlacementResponse(
     response = markProxyError(formatErrorResponse(
       403, "permission_denied", "Automatic Codex Pool selection is disabled by account policy",
     ), "scope");
-  } else {
+  } else if (placement === "health") {
     response = markProxyError(recoveryWithheldResponse(
       "Codex Pool has no available account while temporary health holds are active", "30",
     ), "recovery");
+  } else {
+    response = credentialRefusal(error);
   }
   // Let the chain apply its own hop and spend guards. A local hold does
   // not prove upstream exhaustion for quota-only failover.
@@ -127,11 +128,17 @@ function poolPlacementResponse(
   return response;
 }
 
+function credentialRefusal(error: CodexPoolAuthenticationError | CodexDirectAuthenticationError): Response {
+  return markProxyError(formatErrorResponse(401, "authentication_error",
+    error instanceof CodexPoolAuthenticationError && error.quarantinedMain
+      ? CODEX_MAIN_SIGN_IN_REQUIRED_MESSAGE : error.message));
+}
+
 /** Sidecars keep their original admission refusal for paused or unavailable stored
  * auth. Only a transient hold should advertise recovery to these callers. */
 export function codexSidecarPoolErrorResponse(error: CodexPoolAuthenticationError): Response {
   return error.placement === "health"
-    ? poolPlacementResponse(error.placement)
+    ? poolPlacementResponse(error)
     : formatErrorResponse(401, "authentication_error", error.message);
 }
 
@@ -189,12 +196,10 @@ export function mapCodexAuthContextErrorToResponse(
     return codexModelAvailabilityErrorResponse(error);
   }
   if (error instanceof CodexPoolAuthenticationError && error.placement) {
-    return poolPlacementResponse(error.placement, options.poolCandidate);
+    return poolPlacementResponse(error, options.poolCandidate);
   }
   if (error instanceof CodexPoolAuthenticationError || error instanceof CodexDirectAuthenticationError) {
-    return markProxyError(formatErrorResponse(401, "authentication_error",
-      error instanceof CodexPoolAuthenticationError && error.quarantinedMain
-        ? CODEX_MAIN_SIGN_IN_REQUIRED_MESSAGE : error.message));
+    return credentialRefusal(error);
   }
   if (error instanceof CodexMainSubstitutionUnavailableError) {
     return markProxyError(formatErrorResponse(

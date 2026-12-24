@@ -36,7 +36,7 @@ export class CodexAuthContextError extends Error {
 }
 
 /** A local first-placement refusal, before any upstream send. */
-type CodexPoolPlacementFailure = "health" | "quota" | "policy";
+type CodexPoolPlacementFailure = "health" | "quota" | "policy" | "credential";
 
 export class CodexPoolAuthenticationError extends Error {
   readonly quarantinedMain: boolean;

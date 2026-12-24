@@ -7,6 +7,15 @@ other CLI commands retain their existing format, even with an inherited marker.
 Existing redaction stays in the producers; this adds no request-body capture or
 diagnostic fields. Windows service-wrapper messages retain their wrapper format.
 
+## Pool selection diagnostics
+
+For an empty initial selection, `pool_selection_empty` records the distinct first exclusion
+reasons at `before_dispatch`. Slot IDs stay private to the resolver. A usage limit can precede
+credential checks. Before reporting quota as the sole cause, the resolver verifies native
+Main under its existing ownership rules and checks the held stored accounts against a single
+read-only snapshot. A missing credential or a current reauthentication requirement prevents
+a quota-only diagnosis. Replacing a credential retires only generation-specific evidence.
+
 ## Combo diagnostics
 
 `src/combos/resolve.ts` and `src/server/responses/core-combo.ts` name combos by their
@@ -44,7 +53,10 @@ snapshot exit can adopt the last failed child's diagnostics before returning a s
 quota cooldown advice. Only HTTP 402 and 429 qualify as retained quota responses. A replay
 refusal or an unsent automatic Pool placement hold cannot claim that slot. On exhaustion,
 a skipped Pool candidate keeps its zero-send attempt row without replacing the last sent
-target's response or diagnostics. With no send, the local hold can still explain the failure.
+target's response or diagnostics. If no target sent and the backup lacks a configured key,
+the Pool quota response retains its own diagnostics. Local input-size refusals still reach
+the client as context errors. When policy or budget ends the ladder after a Pool skip,
+an earlier provider 413 receives the same context conversion as at normal exhaustion.
 An HTTP 504 from a
 [local web-search deadline](../data-planes/error-detail.md) is ineligible by status and carries
 no upstream condition in the combo warning. The [combo fallback policy](../fallback-policy.md)

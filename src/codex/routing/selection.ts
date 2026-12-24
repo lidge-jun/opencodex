@@ -303,6 +303,8 @@ export function getEligiblePoolAccounts(
     // request's visited set can establish that a credential was attempted.
     if (id === excludeId) return false;
     const reason = codexPoolAccountExclusion(config, id, now, quotaScope, selectionOptions, placement);
+    // Cold placement checks usage before credentials, but credentials before cooldown.
+    if (reason === "usage_limit") selectionOptions?.quotaEvidenceAccountIds?.add(id);
     if (reason) selectionOptions?.onCandidateExcluded?.(reason);
     return !reason;
   });

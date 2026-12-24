@@ -3,6 +3,7 @@ import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beginCodexAccountGenerationLiveCheck, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
+import * as accountStore from "../../src/codex/account-store";
 import { setObservedDenialGenerationCheck } from "../../src/codex/observed-model-denials";
 import { clearAccountQuota, updateAccountQuota } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexQuotaHealthSnapshot, recordCodexUpstreamOutcome } from "../../src/codex/routing";
@@ -408,13 +409,85 @@ test.each(["quota", "paused-active", "missing"] as const)(
   },
 );
 
-function fallbackFixture(kind: "combo" | "policy", hold: "health" | "quota" | "paused" = "health") {
+test.each([
+  "reauth", "active", "missing", "missing-main", "cooled-main", "mixed", "reversed",
+  "replacement", "pending", "duplicate", "unrelated",
+] as const)(
+  "a usage hold preserves its first diagnostic and checks the credential (%s)", async cause => {
+    const fixture = linkPoolFixture("b");
+    const { cfg, now } = fixture;
+    const reset = Math.floor(now / 1000) + 3600;
+    updateAccountQuota("b", 100, reset);
+    if (cause === "missing-main") updateAccountQuota(MAIN_CODEX_ACCOUNT_ID, 100, reset);
+    else recordCodexUpstreamOutcome(cfg, MAIN_CODEX_ACCOUNT_ID, 429, { now, modelId: model, retryAfter: "3600" });
+    if (cause === "cooled-main" || cause === "missing-main") {
+      if (cause === "cooled-main") cfg.activeCodexAccountId = MAIN_CODEX_ACCOUNT_ID;
+      unlinkSync(join(home, "auth.json"));
+    }
+    if (cause === "active") cfg.activeCodexAccountId = "b";
+    if (cause === "mixed" || cause === "reversed") {
+      cfg.codexAccounts![0]!.plan = "plus";
+      if (cause === "reversed") cfg.codexAccounts!.reverse();
+    }
+    const original = readCodexAccountRecord("b")!;
+    if (cause === "missing") {
+      cfg.codexAccounts!.push({ id: "absent", plan: "plus", email: "", isMain: false });
+      updateAccountQuota("absent", 100, reset);
+    } else if (cause === "pending") {
+      saveCodexAccountCredential("b", original.credential!, { validationPending: true });
+    } else if (cause === "duplicate") {
+      saveCodexAccountCredential("b", { ...original.credential!, chatgptAccountId: "fixture-main-workspace" });
+    } else if (cause === "unrelated") markAccountNeedsReauth("c");
+    else if (cause !== "missing-main" && cause !== "cooled-main") {
+      markAccountNeedsReauth("b", undefined, original.generation);
+    }
+    const info = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const harness = installHarness();
+      const result = await callLink(fixture);
+      const trace = info.mock.calls.find(args => args[0] === "[codex] pool_selection_empty");
+      expect(JSON.parse(String(trace?.[1]))).toEqual({ stage: "before_dispatch", reasons: ["cooldown", "usage_limit"] });
+      expect(result.status).toBe(cause === "unrelated" ? 429 : 401);
+      expect(result.nonReplayable).toBe(true);
+      if (cause === "reauth" || cause === "replacement") {
+        if (cause === "reauth") clearAccountNeedsReauth("b");
+        else saveCodexAccountCredential("b", { ...original.credential!, accessToken: "fixture-replacement" });
+        expect((await callLink(fixture)).status).toBe(429);
+      }
+      expect(harness.sends).toEqual([]);
+      expect(harness.refreshes).toEqual([]);
+    } finally {
+      info.mockRestore();
+      clearAccountNeedsReauth("b");
+      clearAccountNeedsReauth("c");
+    }
+  },
+);
+
+test.each([false, true])("quota diagnosis reads stored credentials only on exhaustion, held=%s", async held => {
+  const fixture = linkPoolFixture();
+  fixture.cfg.codexAccounts![0]!.plan = "plus";
+  if (held) recordCodexUpstreamOutcome(fixture.cfg, MAIN_CODEX_ACCOUNT_ID, 429, {
+    now: fixture.now, modelId: model, retryAfter: "3600",
+  });
+  const snapshot = spyOn(accountStore, "peekCodexAccountRecordStore");
+  try {
+    const harness = installHarness();
+    expect((await callLink(fixture)).status).toBe(held ? 429 : 200);
+    expect(snapshot).toHaveBeenCalledTimes(held ? 1 : 0);
+    expect(harness.sends).toEqual(held ? [] : [fixture.mainBearer]);
+  } finally { snapshot.mockRestore(); }
+});
+
+function fallbackFixture(kind: "combo" | "policy", hold: "health" | "quota" | "paused" | "credential" = "health") {
   const fixture = linkPoolFixture();
   const { cfg, now } = fixture;
   if (hold === "health") {
     for (let i = 0; i < 20; i++) noteCodexFailureWindowSample(cfg, MAIN_CODEX_ACCOUNT_ID, i < 6, now - 2000 + i);
   } else if (hold === "quota") {
     recordCodexUpstreamOutcome(cfg, MAIN_CODEX_ACCOUNT_ID, 429, { now, modelId: model, retryAfter: "3600" });
+  } else if (hold === "credential") {
+    updateAccountQuota(MAIN_CODEX_ACCOUNT_ID, 100, Math.floor(now / 1000) + 3600);
   } else cfg.pausedCodexAccountIds = [MAIN_CODEX_ACCOUNT_ID, "a", "b"];
   cfg.providers.backup = { adapter: "openai-responses", baseUrl: "https://backup.example/v1",
     authMode: "key", apiKey: "fixture-backup", models: ["m"] };
@@ -425,6 +498,20 @@ function fallbackFixture(kind: "combo" | "policy", hold: "health" | "quota" | "p
 }
 
 for (const kind of ["combo", "policy"] as const) {
+  test(`a mixed credential refusal keeps an existing conversation on its ${kind} target`, async () => {
+    const fixture = fallbackFixture(kind, "credential");
+    markAccountNeedsReauth("a");
+    try {
+      const harness = installHarness();
+      const result = await callLink(fixture, `${kind}/chain`, undefined, {}, { conversation: "conv_fixture" });
+      expect(result.status).toBe(401);
+      expect(result.nonReplayable).toBe(true);
+      expect(harness.sends).toEqual([]);
+      expect((await callLink(fixture, `${kind}/chain`)).status).toBe(200);
+      expect(harness.sends).toEqual(["Bearer fixture-backup"]);
+    } finally { clearAccountNeedsReauth("a"); }
+  });
+
   test.each(["health", "quota", "paused"] as const)(
     `Link ${kind} can skip an unsent Pool target on a local %s hold`, async hold => {
       const fixture = fallbackFixture(kind, hold);
@@ -546,6 +633,88 @@ test("an unsent Pool can still explain an exhausted Combo when nothing dispatche
   expect(result.status).toBe(429);
   expect(result.body).toContain("quota or cooldown");
   expect(result.logCtx.comboFailureProvider).toBe("openai");
+});
+
+test.each(["quota", "health", "paused"] as const)(
+  "a %s Pool skip followed by an unconfigured key retains only a local quota diagnosis", async hold => {
+    const fixture = fallbackFixture("combo", hold);
+    delete fixture.cfg.providers.backup!.apiKey;
+    const harness = installHarness();
+    const result = await callLink(fixture, "combo/chain");
+    expect(harness.sends).toEqual([]);
+    expect(result.logCtx.attempts?.map(attempt => attempt.sendCount)).toEqual([0, 0]);
+    expect(result.status).toBe(hold === "quota" ? 429 : 502);
+    expect(result.logCtx.comboFailureProvider).toBe(hold === "quota" ? "openai" : "backup");
+    if (hold === "quota") expect(result.body).toContain("quota or cooldown");
+  },
+);
+
+test.each([false, true])("a local input refusal outranks an unsent Pool quota hold, stream=%s", async stream => {
+  const fixture = fallbackFixture("combo", "quota");
+  fixture.cfg.providers.backup!.modelContextWindows = { m: 1_000 };
+  const harness = installHarness();
+  const result = await callLink(fixture, "combo/chain", undefined, {}, {
+    input: "x".repeat(20_000), max_output_tokens: 500, stream,
+  });
+  expect(harness.sends).toEqual([]);
+  expect(result.status).toBe(stream ? 200 : 413);
+  expect(result.logCtx.comboFailureProvider).toBe("backup");
+  expect(result.body).toContain("context_length_exceeded");
+});
+
+test.each(["fresh", "quota only", "conversation", "tool result"] as const)(
+  "a reauth hold under a usage limit keeps Combo fallback constraints (%s)", async state => {
+    const fixture = fallbackFixture("combo", "quota");
+    if (state === "quota only") fixture.cfg.combos!.chain!.quotaOnlyFallback = true;
+    const body = state === "conversation" ? { conversation: "conv_fixture" }
+      : state === "tool result" ? { input: [{ type: "function_call_output", call_id: "fixture", output: "done" }] } : {};
+    markAccountNeedsReauth("b");
+    try {
+      const harness = installHarness();
+      const result = await callLink(fixture, "combo/chain", undefined, {}, body);
+      expect(result.logCtx.attempts?.[0]).toMatchObject({ status: 401, sendCount: 0 });
+      expect(result.status).toBe(state === "fresh" ? 200 : 401);
+      expect(harness.sends).toEqual(state === "fresh" ? ["Bearer fixture-backup"] : []);
+    } finally { clearAccountNeedsReauth("b"); }
+  },
+);
+
+test.each([
+  ["policy", false], ["policy", true], ["budget", false], ["budget", true], ["end", false], ["end", true],
+] as const)("a sent 413 survives a skipped Pool and %s exhaustion, stream=%s", async (exit, stream) => {
+  const fixture = fallbackFixture("combo", "quota");
+  const { cfg } = fixture;
+  const chain = cfg.combos!.chain!;
+  chain.targets.reverse();
+  if (exit !== "end") {
+    cfg.providers.spare = { ...cfg.providers.backup!, apiKey: "fixture-spare", baseUrl: "https://spare.example/v1" };
+    chain.targets.push({ provider: "spare", model: "m" });
+  }
+  // Least-used considers all three targets before the first send. Deny the spare at dispatch.
+  if (exit === "policy") chain.strategy = "least-used";
+  let refused = 0;
+  const sendBudget = createRequestExecutionBudget(undefined, undefined, {
+    charge(options) {
+      if (options?.targetKey !== "spare/m" || exit !== "budget") return true;
+      refused++;
+      return false;
+    },
+    refund() {},
+  });
+  const harness = installHarness({ responseForSend: () => {
+    if (exit === "policy") cfg.deniedModels = ["spare/m"];
+    return Response.json({ error: { message: "Request Entity Too Large: fixture-echo", type: "invalid_request_error" } },
+      { status: 413 });
+  } });
+  const result = await callLink(fixture, "combo/chain", undefined, { sendBudget }, { stream });
+  expect(refused).toBe(exit === "budget" ? 1 : 0);
+  expect(harness.sends).toEqual(["Bearer fixture-backup"]);
+  expect(result.logCtx.attempts).toMatchObject([{ status: 413, sendCount: 1 }, { status: 429, sendCount: 0 }]);
+  expect(result.logCtx.comboFailureProvider).toBe("backup");
+  expect(result.body).not.toContain("fixture-echo");
+  expect(result.status).toBe(stream ? 200 : 413);
+  if (stream) expect(result.body).toContain("response.failed");
+  expect(result.body).toContain("context_length_exceeded");
 });
 
 test.each(["quota only", "no consent", "consent"] as const)(
