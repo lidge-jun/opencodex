@@ -95,9 +95,12 @@ export function currentColabAccount(): string | null {
   return getAccountSet(GOOGLE_COLAB_PROVIDER_ID)?.activeAccountId ?? null;
 }
 
-/** The saved accounts. OpenCodex looks after the runtimes of each one, also of those not in use. */
-export function savedColabAccounts(): ReadonlySet<string> {
-  return new Set(listAccounts(GOOGLE_COLAB_PROVIDER_ID).map(account => account.id));
+/**
+ * The saved accounts. OpenCodex looks after the runtimes of each one, also of those not in use. The
+ * value is another one after each sign-in, also after one in another process.
+ */
+export function savedColabAccounts(): ReadonlyMap<string, string | undefined> {
+  return new Map(listAccounts(GOOGLE_COLAB_PROVIDER_ID).map(account => [account.id, account.loginId]));
 }
 
 /**

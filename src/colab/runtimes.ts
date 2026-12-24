@@ -25,6 +25,8 @@ export const DEFAULT_IDLE_MINUTES = 30;
 export const MAX_IDLE_MINUTES = 720;
 /** How often the runtimes are looked at. Idle release is late by at most this much. */
 const LOOK_MS = 15_000;
+/** The longest pause before a deletion that Google refuses again and again is tried once more. */
+const LONGEST_DELETION_PAUSE_MS = 30 * MINUTE_MS;
 const POLL_MS = 3_000;
 const LONGEST_PAUSE_MS = 30_000;
 /** Google creates a runtime within minutes. After this it counts as failed. */
@@ -36,8 +38,11 @@ const CREATE_SETTLED_MS = 20 * MINUTE_MS;
 const SIGN_OUT_LIMIT_MS = 15_000;
 /** Errors that come from the sign-in, so no request was sent. */
 const SIGN_IN_ERRORS: ReadonlySet<ColabApiErrorCode> = new Set(["not_signed_in", "sign_in_again", "sign_in_failed", "account_changed"]);
-/** Colab ends every runtime within about a day, so an older row of an account that is not saved is of no use. */
+/** Colab ends every runtime within about a day, so an older row that nobody could delete is of no use. */
 const FORGET_AFTER_MS = 7 * 24 * 60 * MINUTE_MS;
+
+/** A pause that grows with the time waited so far, so that waiting costs few requests and adds a tenth at most. */
+const growingPause = (waited: number, shortest: number, longest: number): number => Math.min(Math.max(waited / 10, shortest), longest);
 
 export interface RuntimeView {
   id: string;
@@ -69,12 +74,16 @@ export interface OwnRuntime {
   readonly hardware: ColabHardware;
   readonly createdAt: number;
   idleMinutes: number;
+  /** Google confirmed that it exists. */
+  confirmed: boolean;
   state: "starting" | "ready" | "stopping";
   /** Settles when Google has made the runtime. Rejects with the reason when that failed. */
   ready: Promise<void>;
   readonly sessions: Map<string, ColabSession>;
   /** Unfinished jobs by ID: "run" has code to run, "start" only waits for the runtime. */
   readonly jobs: Map<string, "run" | "start">;
+  /** Who started it or ran code or moved files on it. Null stands for callers that did not say who they are. */
+  readonly clients: Map<string | null, ClientUse>;
   transfers: number;
   lastUsedAt: number;
   /** Give the runtime back as soon as its last job is over. */
@@ -83,6 +92,21 @@ export interface OwnRuntime {
   readonly gone: AbortController;
   /** The deletion under way, so that two callers share one. */
   releasing?: Promise<boolean>;
+}
+
+/** When a client last did something, counted over all uses of all runtimes. 0 means never. */
+interface ClientUse {
+  /** It started the runtime or uploaded to it, so its next code belongs here. */
+  prepared: number;
+  ran: number;
+}
+
+/** A client that needs a runtime for code. */
+export interface RuntimeSeeker {
+  client: string;
+  session: string;
+  /** It wants to end the runtime early, so one that somebody else uses as well must not be taken. */
+  alone: boolean;
 }
 
 export interface HardwareWish {
@@ -130,7 +154,8 @@ function createVerdict(error: unknown, polling: boolean): "none" | "later" | "un
   // Without an HTTP status the operation itself ended with this error.
   const ended = polling && error.status !== undefined && error.httpStatus === undefined;
   if (error.code === "unreachable" || (error.code === "unavailable" && !(ended && error.status === "INTERNAL"))) return "unsure";
-  if (error.code === "quota") return "later";
+  // An operation that ended with it made nothing. Over the limit for questions, it goes on.
+  if (error.code === "quota") return polling && !ended ? "unsure" : "later";
   if (polling && !ended) return error.status === "NOT_FOUND" ? "unsure" : "maybe";
   return error.status !== undefined && error.status !== "INTERNAL" || SIGN_IN_ERRORS.has(error.code) ? "none" : "maybe";
 }
@@ -139,6 +164,8 @@ function createVerdict(error: unknown, polling: boolean): "none" | "later" | "un
 function nameOf(error: unknown): string {
   return describeColabError(error)?.failure.code ?? (error instanceof Error ? error.name : typeof error);
 }
+
+const stoppedElsewhere = (): ColabRequestError => new ColabRequestError("runtime_not_found", "The Colab runtime was stopped.");
 
 export interface ColabRuntimesOptions {
   clock: ColabClock;
@@ -155,14 +182,64 @@ export class ColabRuntimes {
   readonly #stopped = new AbortController();
   /** Accounts being removed. Nothing may start in one, or the runtime would outlive the sign-in. */
   readonly #ending: string[] = [];
-  /** Runtimes whose failed deletion is in the log already. */
-  readonly #reported = new Set<string>();
+  /** Runtimes Google did not delete: since when, when to try again, and the sign-in that was used. */
+  readonly #refused = new Map<string, { since: number; next: number; signIn: string | undefined }>();
+  /** Files that cannot be read, each of which is in the log already. */
+  readonly #unread = new Set<string>();
+  /** The user's limits as they were last read. */
+  #limits: ColabLimits = {};
+  /** Counts the uses of runtimes. */
+  #uses = 0;
   #looking = false;
 
   constructor({ clock, owner = { pid: process.pid, ...selfHolderIdentity() }, ownerGone = holder => observeRecordedHolder(holder) === "gone" }: ColabRuntimesOptions) {
     this.#clock = clock;
     this.#owner = owner;
     this.#ownerGone = ownerGone;
+  }
+
+  // --- Files that can be damaged -----------------------------------------------------------------
+
+  /** Null while the file cannot be read. That is no reason to leave a runtime running, but the log says it once. */
+  #read<T>(file: string, read: () => T): T | null {
+    try {
+      const value = read();
+      this.#unread.delete(file);
+      return value;
+    } catch (error) {
+      if (!(error instanceof ColabSettingsError)) throw error;
+      if (!this.#unread.has(file)) console.warn(`[colab] ${error.message}`);
+      this.#unread.add(file);
+      return null;
+    }
+  }
+
+  #ledger(): LedgerRow[] | null {
+    return this.#read("ledger", readLedger);
+  }
+
+  /** While `colab.json` cannot be read, the last known limits hold. */
+  #currentLimits(): ColabLimits {
+    this.#limits = this.#read("settings", readColabState)?.limits ?? this.#limits;
+    return this.#limits;
+  }
+
+  /** What this process knows without the ledger: its own runtimes. */
+  #ownRows(): LedgerRow[] {
+    return [...this.#own.values()].map(({ id, account, hardware, idleMinutes, createdAt, confirmed }) => ({ id, account, owner: this.#owner, hardware, idleMinutes, createdAt, confirmed }));
+  }
+
+  #rows(): LedgerRow[] {
+    return this.#ledger() ?? this.#ownRows();
+  }
+
+  /** Remove the row of a runtime that is gone. In a file that cannot be read it stays, and the look after that removes it. */
+  async #dropRow(id: string): Promise<void> {
+    try {
+      await dropLedgerRow(id);
+    } catch (error) {
+      if (!(error instanceof ColabSettingsError) || this.#ledger() !== null) throw error;
+    }
   }
 
   // --- Views and choice --------------------------------------------------------------------------
@@ -187,7 +264,7 @@ export class ColabRuntimes {
 
   /** The runtimes of the account in use. While signed out, every one that Google did not confirm to be gone. */
   views(account = currentColabAccount()): RuntimeView[] {
-    return readLedger().filter(row => account === null || row.account === account).map(row => this.#view(row));
+    return this.#rows().filter(row => account === null || row.account === account).map(row => this.#view(row));
   }
 
   /** Null once the runtime is gone. */
@@ -202,17 +279,38 @@ export class ColabRuntimes {
   find(id: string, begun = false): OwnRuntime {
     const own = this.#own.get(id);
     if (own && own.state !== "stopping" && (begun || own.account === currentColabAccount())) return own;
-    if (!own && this.views().some(view => view.id === id)) throw new ColabRequestError("runtime_busy", "Another OpenCodex process looks after this runtime. Start one of your own.");
+    const account = currentColabAccount();
+    if (!own && readLedger().some(row => row.id === id && (account === null || row.account === account))) {
+      throw new ColabRequestError("runtime_busy", "Another OpenCodex process looks after this runtime. Start one of your own.");
+    }
     throw new ColabRequestError("runtime_not_found");
   }
 
-  /** A runtime with this hardware and no code to run, also one that is still starting: one where the client has a session, then a ready one, then the last used. */
-  pick(wish: HardwareWish, sessionId: string): OwnRuntime | undefined {
+  /** Remember what a client did with a runtime. "read" says nothing about where its next code belongs. */
+  noteUse(runtime: OwnRuntime, client: string | null, how: keyof ClientUse | "read"): void {
+    const use = runtime.clients.get(client) ?? { prepared: 0, ran: 0 };
+    if (how !== "read") use[how] = this.#uses += 1;
+    runtime.clients.set(client, use);
+  }
+
+  /**
+   * A runtime with this hardware and no code to run, also one that is still starting. The first of:
+   * one the client started or uploaded to after its last run, one with the session, the one of its
+   * last run, a ready one, the last used.
+   */
+  pick(wish: HardwareWish, { client, session, alone }: RuntimeSeeker): OwnRuntime | undefined {
     const account = currentColabAccount();
-    const rank = (runtime: OwnRuntime): number => (runtime.sessions.has(sessionId) ? 2 : 0) + (runtime.state === "ready" ? 1 : 0);
-    return [...this.#own.values()]
-      .filter(runtime => runtime.state !== "stopping" && runtime.account === account && codeJobs(runtime) === 0 && !runtime.releaseAfterJobs && fits(runtime.hardware, wish))
-      .sort((a, b) => rank(b) - rank(a) || b.lastUsedAt - a.lastUsedAt)[0];
+    const own = [...this.#own.values()];
+    const lastRun = Math.max(0, ...own.map(runtime => runtime.clients.get(client)?.ran ?? 0));
+    const rank = (runtime: OwnRuntime): number[] => {
+      const { prepared = 0, ran = 0 } = runtime.clients.get(client) ?? {};
+      return [prepared > lastRun ? prepared : 0, Number(runtime.sessions.has(session)), ran, Number(runtime.state === "ready"), runtime.lastUsedAt];
+    };
+    return own
+      .filter(runtime => runtime.state !== "stopping" && runtime.account === account && codeJobs(runtime) === 0 && !runtime.releaseAfterJobs && fits(runtime.hardware, wish)
+        && (!alone || [...runtime.clients.keys()].every(user => user === client)))
+      .map(runtime => ({ runtime, rank: rank(runtime) }))
+      .sort((a, b) => b.rank.map((value, index) => value - a.rank[index]!).find(difference => difference !== 0) ?? 0)[0]?.runtime;
   }
 
   // --- Start -------------------------------------------------------------------------------------
@@ -223,7 +321,7 @@ export class ColabRuntimes {
   }
 
   /** Record a new runtime and ask Google for it. The answer comes before the runtime is ready. */
-  async start(wish: HardwareWish, idleMinutes: number): Promise<OwnRuntime> {
+  async start(wish: HardwareWish, idleMinutes: number, client: string | null = null): Promise<OwnRuntime> {
     const account = currentColabAccount();
     this.#assertStarting(account);
     const hardware = chooseHardware(await listColabRuntimeSpecs(account), wish);
@@ -240,9 +338,10 @@ export class ColabRuntimes {
       return [...rows, row];
     });
     const runtime: OwnRuntime = {
-      id: row.id, account, hardware, createdAt, idleMinutes, state: "starting", ready: Promise.resolve(),
-      sessions: new Map(), jobs: new Map(), transfers: 0, lastUsedAt: createdAt, releaseAfterJobs: false, gone: new AbortController(),
+      id: row.id, account, hardware, createdAt, idleMinutes, confirmed: false, state: "starting", ready: Promise.resolve(),
+      sessions: new Map(), jobs: new Map(), clients: new Map(), transfers: 0, lastUsedAt: createdAt, releaseAfterJobs: false, gone: new AbortController(),
     };
+    this.noteUse(runtime, client, "prepared");
     this.#own.set(row.id, runtime);
     runtime.ready = this.#create(runtime, row);
     // Whoever waits for it gets the reason. Nobody has to.
@@ -255,30 +354,35 @@ export class ColabRuntimes {
     const { id, account, hardware, gone: { signal } } = runtime;
     const request = { id, account, hardware, requestId: randomUUID() };
     let operation: string | null = null;
-    let pause = POLL_MS;
+    /** Grows with every failure, also when Google accepted a request in between. */
+    let retryPause = POLL_MS;
     /** An earlier request may have reached Google, so a refusal of a later one proves nothing. */
     let unsure = false;
     for (;;) {
+      let pause: number;
       try {
         operation = operation === null ? await requestColabRuntime(request, signal) : await pollColabOperation(operation, account, signal);
         if (operation === null) break;
-        pause = POLL_MS;
+        const waited = this.#clock.now() - runtime.createdAt;
+        if (waited >= CREATE_GIVE_UP_MS) throw new ColabApiError("unavailable", { message: "Google did not finish creating the runtime within 15 minutes, so OpenCodex gave it up. Try again, or choose other hardware." });
+        pause = growingPause(waited, POLL_MS, LONGEST_PAUSE_MS);
       } catch (error) {
         if (signal.aborted) throw signal.reason;
         const waited = this.#clock.now() - runtime.createdAt;
         const verdict = createVerdict(error, operation !== null);
-        unsure ||= verdict === "unsure" || (verdict === "later" && operation !== null);
+        unsure ||= verdict === "unsure";
         const limit = verdict === "none" || verdict === "maybe" ? 0 : unsure ? CREATE_GIVE_UP_MS : CREATE_REFUSED_GIVE_UP_MS;
         if (waited >= limit) throw await this.#createFailed(runtime, error, unsure || verdict === "maybe");
         // The identical request waits for the same runtime instead of making another one.
         operation = null;
-        pause = Math.min(pause * 2, LONGEST_PAUSE_MS);
+        pause = retryPause = Math.min(retryPause * 2, LONGEST_PAUSE_MS);
       }
       await this.#clock.sleep(pause, signal);
       if (signal.aborted) throw signal.reason;
     }
+    runtime.confirmed = true;
     try {
-      await changeLedger(rows => [...rows.filter(other => other.id !== id), { ...row, confirmed: true }]);
+      await changeLedger(rows => [...rows.filter(other => other.id !== id), { ...row, ...rows.find(other => other.id === id), confirmed: true }]);
     } catch (error) {
       void this.#release(runtime, error);
       throw error;
@@ -296,7 +400,7 @@ export class ColabRuntimes {
     if (mayExist) await this.#release(runtime, reason);
     else {
       this.#leave(runtime, reason);
-      await dropLedgerRow(runtime.id);
+      await this.#dropRow(runtime.id);
     }
     return reason;
   }
@@ -312,9 +416,10 @@ export class ColabRuntimes {
   }
 
   /** Run a part of a file transfer, during which the runtime is not idle. `begun`: not the first part. */
-  async transfer<T>(id: string, begun: boolean, work: (runtime: OwnRuntime) => Promise<T>): Promise<T> {
+  async transfer<T>(id: string, { client, kind, begun }: { client: string | null; kind: "upload" | "download"; begun: boolean }, work: (runtime: OwnRuntime) => Promise<T>): Promise<T> {
     const runtime = this.find(id, begun);
     if (runtime.state !== "ready") throw new ColabRequestError("runtime_busy", "The runtime is still starting. Try again when colab_status shows it as ready.");
+    this.noteUse(runtime, client, kind === "upload" ? "prepared" : "read");
     runtime.transfers += 1;
     try {
       return await work(runtime);
@@ -335,7 +440,7 @@ export class ColabRuntimes {
   async confirmGone(runtime: OwnRuntime): Promise<boolean> {
     if (await colabRuntimeExists(runtime.id, runtime.account)) return false;
     this.#leave(runtime, new ColabRequestError("runtime_not_found", "The Colab runtime has stopped, and its files and variables are gone. Google ends runtimes at the limits of the plan, and the user can stop them in Colab."));
-    await dropLedgerRow(runtime.id);
+    await this.#dropRow(runtime.id);
     return true;
   }
 
@@ -362,16 +467,17 @@ export class ColabRuntimes {
 
   /** Ask Google to delete a runtime. Throws when that failed, and answers false while Google may still be creating it. */
   async #delete(id: string, signal?: AbortSignal): Promise<boolean> {
-    const row = readLedger().find(candidate => candidate.id === id);
+    // An own one without a row may still run: the user can have moved the file away.
+    const row = [...this.#rows(), ...this.#ownRows()].find(candidate => candidate.id === id);
     if (row) {
       const outcome = await deleteColabRuntime(id, row.account, signal);
       const settled = row.confirmed || this.#clock.now() - row.createdAt >= CREATE_SETTLED_MS;
       // Unless another request has just deleted it.
-      if (outcome === "absent" && !settled && readLedger().some(candidate => candidate.id === id)) return false;
-      await dropLedgerRow(id);
+      if (outcome === "absent" && !settled && this.#rows().some(candidate => candidate.id === id)) return false;
+      await this.#dropRow(id);
     }
     this.#own.delete(id);
-    this.#reported.delete(id);
+    this.#refused.delete(id);
     return true;
   }
 
@@ -385,10 +491,25 @@ export class ColabRuntimes {
     }
   }
 
-  /** Once per runtime, because the deletion is tried again and again. */
+  /** In the log once per runtime, because the deletion is tried again and again. The pause before that grows. */
   #report(id: string, code: string): void {
-    if (!this.#reported.has(id)) console.warn(`[colab] Google did not confirm that runtime ${id} stopped (${code}).`);
-    this.#reported.add(id);
+    const now = this.#clock.now();
+    const before = this.#refused.get(id);
+    if (!before) console.warn(`[colab] Google did not confirm that runtime ${id} stopped (${code}).`);
+    const signIn = this.#signInOf(id);
+    const since = before && before.signIn === signIn ? before.since : now;
+    this.#refused.set(id, { since, next: now + growingPause(now - since, LOOK_MS, LONGEST_DELETION_PAUSE_MS), signIn });
+  }
+
+  #signInOf(id: string): string | undefined {
+    const row = [...this.#rows(), ...this.#ownRows()].find(candidate => candidate.id === id);
+    return row && savedColabAccounts().get(row.account);
+  }
+
+  /** Whether it is too early for the next attempt. A new sign-in may change Google's answer, so it ends the pause. */
+  #pausing(id: string, signIn: string | undefined, now: number): boolean {
+    const refused = this.#refused.get(id);
+    return refused !== undefined && now < refused.next && refused.signIn === signIn;
   }
 
   /** True once Google confirmed that the runtime is gone. */
@@ -400,8 +521,10 @@ export class ColabRuntimes {
 
   /** Stop a runtime by name, also one that another OpenCodex process looks after or that an account not in use started. */
   async stop(id: string): Promise<void> {
-    const row = readLedger().find(candidate => candidate.id === id);
+    // For one that is not known here, a ledger that cannot be read is the error to report.
+    const row = this.#rows().find(candidate => candidate.id === id) ?? readLedger().find(candidate => candidate.id === id);
     if (!row || !savedColabAccounts().has(row.account)) throw new ColabRequestError("runtime_not_found");
+    this.#refused.delete(id);
     const own = this.#own.get(id);
     if (own) {
       this.#end(own, new ColabRequestError("runtime_not_found", "The Colab runtime was stopped."));
@@ -409,35 +532,37 @@ export class ColabRuntimes {
     }
     // Not through #release, because the caller has to hear why it failed.
     if (await this.#delete(id)) return;
+    // The process that creates it would keep it otherwise.
+    if (!own) await changeLedger(rows => rows.map(other => other.id === id ? { ...other, stopWanted: true } : other));
+    this.look();
     throw new ColabRequestError("runtime_busy", "Google is still creating this runtime. OpenCodex stops it as soon as that is over.");
   }
 
   /**
    * Give back every runtime of one account, then run `commit`, which removes its credential. `left`
-   * names the runtimes Google did not confirm to be gone within the limit.
+   * names the runtimes Google did not confirm to be gone within the limit. A damaged ledger does not
+   * keep the user signed in, but there may be runtimes nobody knows of then: `complete` is false.
    */
-  async endAccount<T>(account: string, commit: () => Promise<T>): Promise<{ value: T; left: string[] }> {
+  async endAccount<T>(account: string, commit: () => Promise<T>): Promise<{ value: T; left: string[]; complete: boolean }> {
     this.#ending.push(account);
     try {
       const reason = new ColabApiError("not_signed_in", { message: "The Google Colab sign-in ended while this was running, so its runtime was stopped." });
       for (const runtime of this.#own.values()) if (runtime.account === account) this.#end(runtime, reason);
-      const ids = this.#recorded().filter(row => row.account === account).map(row => row.id);
       const limit = this.#clock.now() + SIGN_OUT_LIMIT_MS;
       const signal = AbortSignal.timeout(SIGN_OUT_LIMIT_MS);
-      const gone = await Promise.all(ids.map(id => this.#deleteUntil(id, limit, signal)));
-      return { value: await commit(), left: ids.filter((_id, index) => !gone[index]) };
+      const gone = new Map<string, boolean>();
+      const unasked = (ledger: LedgerRow[] | null): string[] =>
+        [...new Set([...ledger ?? [], ...this.#ownRows()].filter(row => row.account === account && !gone.has(row.id)).map(row => row.id))];
+      let ledger = this.#ledger();
+      // Another process can start one until the credential is gone: only this one knows that the account ends.
+      for (let ids = unasked(ledger); ids.length > 0 && this.#clock.now() < limit; ids = unasked(ledger = this.#ledger())) {
+        await Promise.all(ids.map(async id => { gone.set(id, await this.#deleteUntil(id, limit, signal)); }));
+      }
+      const value = await commit();
+      const after = this.#ledger();
+      return { value, left: [...[...gone].flatMap(([id, confirmed]) => confirmed ? [] : id), ...unasked(after)], complete: ledger !== null || after !== null };
     } finally {
       this.#ending.splice(this.#ending.indexOf(account), 1);
-    }
-  }
-
-  /** A damaged ledger must not keep the user signed in. */
-  #recorded(): LedgerRow[] {
-    try {
-      return readLedger();
-    } catch (error) {
-      if (error instanceof ColabSettingsError) return [];
-      throw error;
     }
   }
 
@@ -458,12 +583,17 @@ export class ColabRuntimes {
     }
   }
 
-  /** The process is about to exit. What Google does not confirm in time is left to the next start. */
+  /** The process is about to exit. What Google does not confirm in time is named in the log and left to the next start. */
   async shutdown(deadlineMs: number): Promise<void> {
     this.#stopped.abort();
     const reason = new ColabRequestError("shutting_down");
-    const signal = AbortSignal.timeout(Math.max(0, deadlineMs - Date.now() - 150));
-    await Promise.all([...this.#own.values()].map(runtime => this.#release(runtime, reason, signal)));
+    const left = Math.max(0, deadlineMs - Date.now() - 150);
+    const limit = this.#clock.now() + left;
+    const signal = AbortSignal.timeout(left);
+    await Promise.all([...this.#own.values()].map(runtime => {
+      this.#end(runtime, reason);
+      return this.#deleteUntil(runtime.id, limit, signal);
+    }));
   }
 
   // --- Looking after -----------------------------------------------------------------------------
@@ -489,7 +619,7 @@ export class ColabRuntimes {
   /** The same when there is a runtime of a saved account, also one that another process left and one of an account not in use. */
   lookIfAny(): void {
     const saved = savedColabAccounts();
-    if (this.#recorded().some(row => saved.has(row.account))) this.look();
+    if (this.#rows().some(row => saved.has(row.account))) this.look();
   }
 
   /** One failed look must not end the looking, or an idle runtime would stay. */
@@ -510,27 +640,50 @@ export class ColabRuntimes {
 
   /** Release what is idle, over a limit, or left behind. True while something is left to look after. */
   async lookOnce(): Promise<boolean> {
-    let rows: LedgerRow[];
-    let limits: ColabLimits;
-    try {
-      rows = readLedger();
-      limits = readColabState().limits;
-    } catch (error) {
-      if (!(error instanceof ColabSettingsError)) throw error;
-      return this.#hasRuntimes();
-    }
+    const limits = this.#currentLimits();
+    const ledger = this.#ledger();
     const saved = savedColabAccounts();
     const now = this.#clock.now();
+    const known = ledger ?? this.#ownRows();
+    await Promise.all(known.filter(row => now - row.createdAt > FORGET_AFTER_MS && (!saved.has(row.account) || this.#refused.has(row.id))).map(row => this.#forget(row.id)));
     const work: Promise<boolean>[] = [];
-    for (const runtime of [...this.#own.values()]) {
-      if (!rows.some(row => row.id === runtime.id)) this.#leave(runtime, new ColabRequestError("runtime_not_found", "The Colab runtime was stopped."));
-      else if (saved.has(runtime.account)) work.push(this.#lookAt(runtime, limits, now));
+    for (const runtime of this.#own.values()) {
+      const row = known.find(candidate => candidate.id === runtime.id);
+      if (this.#pausing(runtime.id, saved.get(runtime.account), now)) continue;
+      if (!row) work.push(this.#withoutRow(runtime, saved.has(runtime.account)));
+      else if (saved.has(runtime.account)) work.push(row.stopWanted ? this.#release(runtime, stoppedElsewhere()) : this.#lookAt(runtime, limits, now));
     }
-    const left = rows.filter(row => !this.#own.has(row.id) && saved.has(row.account) && this.#leftBehind(row, now));
-    work.push(...left.map(row => this.#tryDelete(row.id)));
-    const forgotten = rows.filter(row => !saved.has(row.account) && now - row.createdAt > FORGET_AFTER_MS);
-    await Promise.all(forgotten.map(row => dropLedgerRow(row.id)));
-    return (await Promise.all(work)).includes(false) || this.#hasRuntimes();
+    const left = known.filter(row => !this.#own.has(row.id) && saved.has(row.account) && this.#leftBehind(row, now));
+    work.push(...left.map(async row => !this.#pausing(row.id, saved.get(row.account), now) && await this.#tryDelete(row.id)));
+    // Without the ledger nobody knows what is left, for example while another program holds the file.
+    return (await Promise.all(work)).includes(false) || ledger === null || this.#hasRuntimes();
+  }
+
+  /** Stop following a runtime that Google must have ended long ago. */
+  async #forget(id: string): Promise<void> {
+    const own = this.#own.get(id);
+    if (own) this.#leave(own, new ColabRequestError("runtime_not_found"));
+    this.#refused.delete(id);
+    await this.#dropRow(id);
+  }
+
+  /**
+   * The row of an own runtime has gone. Either another process has stopped the runtime, or the user moved a
+   * damaged file away, and then it still runs and gets its row back.
+   */
+  async #withoutRow(runtime: OwnRuntime, saved: boolean): Promise<boolean> {
+    try {
+      if (saved && await colabRuntimeExists(runtime.id, runtime.account)) {
+        const row = this.#ownRows().find(candidate => candidate.id === runtime.id);
+        if (row) await changeLedger(rows => rows.some(other => other.id === row.id) ? null : [...rows, row]);
+        return true;
+      }
+    } catch (error) {
+      this.#report(runtime.id, nameOf(error));
+      return false;
+    }
+    this.#leave(runtime, stoppedElsewhere());
+    return true;
   }
 
   /** The process that started it is gone, or it was this one and it lost track of the runtime. */

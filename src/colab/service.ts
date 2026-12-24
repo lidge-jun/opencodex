@@ -48,9 +48,14 @@ export async function cleanUpColabRuntimes(): Promise<void> {
 
 /** Give the runtimes of an account back while its credential still works, then run `commit`, which removes it. */
 export async function endColabSignIn<T>(account: string, commit: () => Promise<T>): Promise<{ value: T; warning?: string }> {
-  const { value, left } = await colabService().runtimes.endAccount(account, commit);
-  return left.length === 0 ? { value } : {
+  const { value, left, complete } = await colabService().runtimes.endAccount(account, commit);
+  if (left.length === 0 && complete) return { value };
+  return {
     value,
-    warning: `Google did not confirm that ${left.join(", ")} stopped. ${left.length === 1 ? "It may go on using" : "They may go on using"} the Colab plan of that account. Check it at https://colab.research.google.com under Manage sessions, or sign in to that account again and OpenCodex tries once more.`,
+    warning: [
+      ...(left.length > 0 ? [`Google did not confirm that ${left.join(", ")} stopped. ${left.length === 1 ? "It may go on using" : "They may go on using"} the Colab plan of that account.`] : []),
+      ...(complete ? [] : ["OpenCodex could not read its list of Colab runtimes (colab-runtimes.json), so one that it does not know of may go on using the Colab plan of that account."]),
+      `Check it at https://colab.research.google.com under Manage sessions${left.length > 0 ? ", or sign in to that account again and OpenCodex tries once more" : ""}.`,
+    ].join(" "),
   };
 }

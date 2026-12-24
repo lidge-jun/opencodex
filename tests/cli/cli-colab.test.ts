@@ -196,7 +196,7 @@ describe("ocx colab status", () => {
     ]);
     const json = JSON.parse((await run(["status", "--json"])).out) as ColabStatus;
     expect(json).toMatchObject({ plan: "pro", problem: null, agentAccess: true });
-    const loggedOut = await run([], () => handleLogoutCommand(["google-colab"]));
+    const loggedOut = await run([], () => handleLogoutCommand(["google-colab"], { findLiveProxy: async () => null }));
     expect(loggedOut).toMatchObject({ code: 0, out: "Logged out of google-colab." });
     expect(getCredential("google-colab")).toBeNull();
     // Signing out keeps the client, so the next sign-in needs no setup.

@@ -1,12 +1,15 @@
 /** Runtimes: how one is created, who looks after it, and that none is left behind. All on a fake clock. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { ColabStatus } from "../../src/colab/status";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
-import { readColabState } from "../../src/colab/state";
+import { getColabStatePath, readColabState } from "../../src/colab/state";
+import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { getCredential } from "../../src/oauth/store";
 import { runOptionalShutdownHooks, resetOptionalShutdownHooksForTests } from "../../src/lib/optional-shutdown-hooks";
 import { acquireServerBackgroundLifecycle } from "../../src/server/background-lifecycle";
 import type { OcxConfig } from "../../src/types";
+import { currentColabAccount } from "../../src/colab/google-api";
 import { cleanUpColabRuntimes, colabService, setColabServiceForTests } from "../../src/colab/service";
 import { creationRefusal, settle, ColabHarness, MINUTE, stream, type FakeColab } from "../helpers/google-colab-server";
 import { googleError, MARKER } from "../helpers/google-colab-fixture";
@@ -21,6 +24,12 @@ afterEach(async () => { await ocx.dispose(); });
 const status = async () => (await ocx.call<ColabStatus>("GET", "/api/colab")).body;
 const failedOperation = (error: Record<string, unknown>) => Response.json({ name: "operations/create-1", done: true, error: { message: MARKER, ...error } });
 const deletions = () => colab.requests.filter(request => request.startsWith("DELETE"));
+/** Google takes the creation and answers every question about it that it is not finished. */
+const neverFinished = (answer: (method: string, path: string) => Response | undefined = () => undefined) => {
+  colab.onCreate = () => Response.json({ name: "operations/slow" });
+  colab.onRest = (method, path) => path === "operations/slow" ? Response.json({ name: path }) : answer(method, path);
+};
+const noProxy = { findLiveProxy: async () => null, agentDriven: () => false };
 
 describe("creating a runtime", () => {
   test("is written down first, and a creation that takes long is asked for again with the same IDs", async () => {
@@ -91,11 +100,38 @@ describe("creating a runtime", () => {
     colab.onCreate = () => Response.json({ name: "operations/slow" });
     let polls = 0;
     colab.onRest = (_method, path) => path !== "operations/slow" ? undefined
-      : (polls += 1) < 80 ? Response.json({ name: path }) : polls < 83 ? googleError(429, { status: "RESOURCE_EXHAUSTED" }) : Response.json({ name: path, done: true });
+      : (polls += 1) < 30 ? Response.json({ name: path }) : polls < 33 ? googleError(429, { status: "RESOURCE_EXHAUSTED" }) : Response.json({ name: path, done: true });
     const slow = await ocx.job("runtimes");
     await colab.clock.advance(6 * MINUTE);
     expect(await ocx.follow(slow.jobId)).toMatchObject({ status: "done" });
     expect(deletions()).toEqual([]);
+  });
+
+  test("a creation that ended at the limit made nothing, and is given up as soon as one that was refused", async () => {
+    colab.onCreate = () => Response.json({ name: "operations/create-1" });
+    colab.onRest = (_method, path) => path === "operations/create-1" ? failedOperation({ code: 8 }) : undefined;
+    const job = await ocx.job("runtimes");
+    await colab.clock.advance(3 * MINUTE);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "failed", failure: { code: "quota" } });
+    // The pause grows although Google accepts every request at first.
+    expect(colab.creations.length).toBeLessThan(10);
+    expect([deletions(), ocx.ledger.runtimes]).toEqual([[], []]);
+  });
+
+  test("one that Google never finishes is given up, and deleted should it appear after all", async () => {
+    neverFinished();
+    const job = await ocx.job("runtimes");
+    await colab.clock.advance(14 * MINUTE);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress", phase: "starting_runtime" });
+    await colab.clock.advance(2 * MINUTE);
+    expect(await ocx.follow(job.jobId)).toMatchObject({ status: "failed", failure: { code: "unavailable", message: expect.stringContaining("within 15 minutes") } });
+    const polls = colab.requests.filter(request => request.includes("operations/")).length;
+    expect(polls).toBeLessThan(70);
+    colab.addRuntime(job.runtime!.id);
+    await colab.clock.advance(MINUTE);
+    expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
+    await colab.clock.advance(60 * MINUTE);
+    expect(colab.requests.filter(request => request.includes("operations/")).length).toBe(polls);
   });
 
   test("hardware is chosen by name, and a refusal lists what the account can use", async () => {
@@ -147,6 +183,57 @@ describe("choosing a runtime", () => {
     expect((await ocx.job("run", { accelerator: "T4" })).runtime!.id).not.toBe(gpu);
     expect(await ocx.job("run", { runtime: gpu, client: "client-b" })).toMatchObject({ status: "done", runtime: { id: gpu } });
     expect(await ocx.call("POST", "/api/colab/run", { client: "client-a", code: "1", runtime: gpu, accelerator: "CPU" })).toMatchObject({ status: 400, body: { code: "invalid_body" } });
+  });
+
+  test("a run that ends a runtime early takes none that somebody else uses", async () => {
+    const kept = await ocx.ready({ client: "client-a", accelerator: "T4", idleMinutes: 720 });
+    const put = (part: number, last: 0 | 1) => ocx.raw("PUT", `/api/colab/runtimes/${kept}/files?path=data&part=${part}&last=${last}&client=client-a`, { bytes: Buffer.from("x") });
+    expect((await put(1, 0)).status).toBe(200);
+    // Neither once it has run, nor while it is only prepared.
+    for (const early of [{ releaseAfter: true }, { idleMinutes: 1 }]) {
+      expect((await ocx.job("run", { client: "client-b", ...early })).status).toBe("done");
+      await colab.clock.advance(3 * MINUTE);
+      expect([...colab.runtimes.keys()]).toEqual([kept]);
+    }
+    expect((await put(2, 1)).status).toBe(200);
+    // Code that ends nothing early may share it. From then on client-a's one-off code goes elsewhere too.
+    expect((await ocx.job("run", { client: "client-a", releaseAfter: false })).runtime!.id).toBe(kept);
+    expect((await ocx.job("run", { client: "client-b" })).runtime!.id).toBe(kept);
+    expect(await ocx.job("run", { client: "client-a", releaseAfter: true })).toMatchObject({ status: "done", releasedRuntime: true });
+    expect([...colab.runtimes.keys()]).toEqual([kept]);
+    expect((await status()).runtimes).toEqual([expect.objectContaining({ id: kept, idleMinutes: 720 })]);
+    // One that somebody started without saying who is somebody else's.
+    await ocx.call("DELETE", `/api/colab/runtimes/${kept}`);
+    const unknown = await ocx.ready();
+    await ocx.job("run", { releaseAfter: true });
+    expect([...colab.runtimes.keys()]).toEqual([unknown]);
+  });
+
+  test("the idle time of a runtime that was not named only gets longer", async () => {
+    const id = await ocx.ready({ client: "client-a", idleMinutes: 60 });
+    const idle = async (body: Record<string, unknown>) => (await ocx.job("run", body)).runtime;
+    expect(await idle({ idleMinutes: 5 })).toMatchObject({ id, idleMinutes: 60 });
+    expect(await idle({ idleMinutes: 90 })).toMatchObject({ id, idleMinutes: 90 });
+    expect(await idle({ idleMinutes: 5, runtime: id })).toMatchObject({ id, idleMinutes: 5 });
+    expect(await idle({ idleMinutes: 5, accelerator: "T4" })).toMatchObject({ accelerator: "T4", idleMinutes: 5 });
+  });
+
+  test("code goes to the runtime its client prepared last, else to that of its last run", async () => {
+    const where = async (body: Record<string, unknown> = {}) => (await ocx.job("run", body)).runtime!.id;
+    const cpu = await where();
+    const gpu = await ocx.ready({ client: "client-a", accelerator: "T4" });
+    expect(await where()).toBe(gpu);
+    // Another client's use changes nothing, and neither does reading a result.
+    expect(await where({ client: "client-b", runtime: cpu })).toBe(cpu);
+    colab.runtimes.get(cpu)!.files.set("/content/a", Buffer.from("a"));
+    expect((await ocx.raw("GET", `/api/colab/runtimes/${cpu}/files?path=a&offset=0&length=9&client=client-a`)).status).toBe(200);
+    expect(await where()).toBe(gpu);
+    expect((await ocx.raw("PUT", `/api/colab/runtimes/${cpu}/files?path=b&part=1&last=1&client=client-a`, { bytes: Buffer.from("b") })).status).toBe(200);
+    expect(await where()).toBe(cpu);
+    // A session with a name is found again wherever it is.
+    expect(await where({ runtime: gpu, session: "data" })).toBe(gpu);
+    expect(await where({ runtime: cpu })).toBe(cpu);
+    expect(await where({ session: "data" })).toBe(gpu);
   });
 
   test("code sent while the only runtime starts waits for that one", async () => {
@@ -235,6 +322,107 @@ describe("giving a runtime back", () => {
     expect(await ocx.call("DELETE", `/api/colab/runtimes/${second}`)).toMatchObject({ status: 404, body: { code: "runtime_not_found" } });
   });
 
+  test("goes on while colab.json is damaged, with the limits as they were", async () => {
+    await ocx.call("PUT", "/api/colab/settings", { limits: { maxRuntimeMinutes: 60 } });
+    const idle = await ocx.ready({ idleMinutes: 5 });
+    const kept = await ocx.ready({ idleMinutes: 720 });
+    await colab.clock.advance(MINUTE);
+    writeFileSync(getColabStatePath(), "{\"version\": 1,}");
+    // The user can see and stop them all the same.
+    expect(await status()).toMatchObject({ problem: { code: "settings_damaged" }, runtimes: [{ id: idle }, { id: kept }] });
+    await colab.clock.advance(6 * MINUTE);
+    expect([...colab.runtimes.keys()]).toEqual([kept]);
+    await colab.clock.advance(60 * MINUTE);
+    expect(colab.runtimes.size).toBe(0);
+    expect(ocx.logs.match(/colab\.json/g)).toHaveLength(1);
+  });
+
+  test("goes on while the ledger is damaged", async () => {
+    const [idle, stopped] = [await ocx.ready({ idleMinutes: 5 }), await ocx.ready()];
+    writeFileSync(colabLedgerPath(), "{");
+    expect(await status()).toMatchObject({ problem: { code: "ledger_damaged" }, runtimes: [{ id: idle }, { id: stopped }] });
+    expect((await ocx.call("DELETE", `/api/colab/runtimes/${stopped}`)).status).toBe(200);
+    // Whether there is one of this name nobody can say.
+    expect(await ocx.call("DELETE", "/api/colab/runtimes/ocx-0123456789ab")).toMatchObject({ status: 409, body: { code: "ledger_damaged" } });
+    await colab.clock.advance(6 * MINUTE);
+    expect(colab.runtimes.size).toBe(0);
+    expect(ocx.logs.match(/colab-runtimes\.json/g)).toHaveLength(1);
+    rmSync(colabLedgerPath());
+  });
+
+  test("a runtime whose row went with a damaged ledger gets it back while it runs", async () => {
+    const id = await ocx.ready({ idleMinutes: 5 });
+    rmSync(colabLedgerPath());
+    await colab.clock.advance(20 * SECOND);
+    expect(ocx.ledger.runtimes).toEqual([expect.objectContaining({ id, confirmed: true })]);
+    await colab.clock.advance(6 * MINUTE);
+    expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
+  });
+
+  test("a deletion that Google refuses is tried less and less often, and not for ever", async () => {
+    const id = await ocx.ready({ idleMinutes: 1 });
+    colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+    await colab.clock.advance(3 * 60 * MINUTE);
+    const before = deletions().length;
+    expect(before).toBeGreaterThan(20);
+    expect(before).toBeLessThan(70);
+    // The user's own attempt is made at once.
+    expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(403);
+    expect(deletions()).toHaveLength(before + 1);
+    await colab.clock.jump(6 * 24 * 60 * MINUTE);
+    expect((await status()).runtimes).toEqual([expect.objectContaining({ id, state: "stopping" })]);
+    // Google ends every runtime within a day, so after a week nothing is left to delete.
+    await colab.clock.jump(24 * 60 * MINUTE);
+    expect([(await status()).runtimes, ocx.ledger.runtimes]).toEqual([[], []]);
+    const all = deletions().length;
+    await colab.clock.advance(60 * MINUTE);
+    expect(deletions()).toHaveLength(all);
+  });
+
+  test("a new sign-in ends the pause after refused deletions, also one through another process", async () => {
+    await ocx.ready({ idleMinutes: 1 });
+    colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+    await colab.clock.advance(2 * 60 * MINUTE);
+    colab.onRest = undefined;
+    const proxy = ocx.service;
+    ocx.restart({ ownerGone: () => false });
+    await ocx.google.signIn();
+    expect(colab.runtimes.size).toBe(1);
+    await colab.clock.advance(20 * SECOND);
+    expect([colab.runtimes.size, proxy.runtimes.views()]).toEqual([0, []]);
+  });
+
+  test("a stopping proxy asks again as long as it has time, and names what is left", async () => {
+    neverFinished();
+    const { runtimes } = ocx.service;
+    const { id } = await runtimes.start({}, 30);
+    const over = runtimes.shutdown(Date.now() + 7_000);
+    await settle();
+    expect(deletions()).toHaveLength(1);
+    colab.addRuntime(id);
+    await colab.clock.advance(2 * SECOND);
+    await over;
+    expect([colab.runtimes.size, ocx.ledger.runtimes, ocx.logs]).toEqual([0, [], ""]);
+
+    ocx.restart();
+    colab.onCreate = undefined;
+    let refusals = 0;
+    colab.onRest = method => method === "DELETE" && (refusals += 1) < 3 ? new Response(null, { status: 503 }) : undefined;
+    await ocx.ready();
+    const second = ocx.service.runtimes.shutdown(Date.now() + 7_000);
+    await colab.clock.advance(5 * SECOND);
+    await second;
+    expect([colab.runtimes.size, refusals]).toEqual([0, 3]);
+
+    ocx.restart();
+    colab.onRest = method => method === "DELETE" ? new Response(null, { status: 503 }) : undefined;
+    const left = await ocx.ready();
+    const third = ocx.service.runtimes.shutdown(Date.now() + 7_000);
+    await colab.clock.advance(8 * SECOND);
+    await third;
+    expect(ocx.logs).toContain(left);
+  });
+
   test("a stopping proxy does it too, and says no to new work", async () => {
     resetOptionalShutdownHooksForTests();
     setColabServiceForTests(undefined);
@@ -280,6 +468,21 @@ describe("runtimes nobody looks after", () => {
     expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
   });
 
+  test("are cleaned up although a file was damaged at the start", async () => {
+    await ocx.ready();
+    const [settings, ledger] = [readFileSync(getColabStatePath()), readFileSync(colabLedgerPath())];
+    ocx.restart();
+    writeFileSync(colabLedgerPath(), "{");
+    await cleanUpColabRuntimes();
+    expect(colab.runtimes.size).toBe(1);
+    writeFileSync(colabLedgerPath(), ledger);
+    // Without the settings only the sign-in cannot be renewed, and it need not be yet.
+    writeFileSync(getColabStatePath(), "{");
+    await colab.clock.advance(20 * SECOND);
+    expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
+    writeFileSync(getColabStatePath(), settings);
+  });
+
   test("two proxies share the ledger without taking each other's runtimes", async () => {
     const first = ocx.service;
     const [a, b] = [await ocx.ready(), await ocx.ready()];
@@ -300,6 +503,20 @@ describe("runtimes nobody looks after", () => {
     ocx.restart({ ownerGone: owner => owner.pid === 1 });
     await cleanUpColabRuntimes();
     expect(colab.runtimes.has(b)).toBe(false);
+  });
+
+  test("one that another proxy is still starting is stopped by that one when it is ready", async () => {
+    neverFinished();
+    const start = await ocx.job("runtimes", { idleMinutes: 720 });
+    const id = start.runtime!.id;
+    const first = ocx.service;
+    ocx.restart({ ownerGone: () => false });
+    expect(await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).toMatchObject({ status: 409, body: { code: "runtime_busy", error: expect.stringContaining("stops it as soon as") } });
+    // Google finishes before the first proxy has looked at the ledger.
+    colab.addRuntime(id);
+    colab.onRest = (_method, path) => path === "operations/slow" ? Response.json({ name: path, done: true }) : undefined;
+    await colab.clock.advance(20 * SECOND);
+    expect([colab.runtimes.size, ocx.ledger.runtimes, first.runtimes.views()]).toEqual([0, [], []]);
   });
 
   test("the user's own runtimes are counted and nothing else", async () => {
@@ -392,7 +609,7 @@ describe("the end of the sign-in", () => {
     const proxy = ocx.service;
     ocx.restart({ ownerGone: () => false });
     colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
-    expect(await handleLogoutCommand(["google-colab"])).toBe(0);
+    expect(await handleLogoutCommand(["google-colab"], noProxy)).toBe(0);
     expect(ocx.logs).toContain(`Logged out of google-colab.\nGoogle did not confirm that ${id} stopped.`);
     colab.onRest = undefined;
     // Signing in to the same account again is the next chance.
@@ -401,6 +618,56 @@ describe("the end of the sign-in", () => {
     expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
     await colab.clock.advance(20 * SECOND);
     expect(proxy.runtimes.views()).toEqual([]);
+  });
+
+  test("ocx logout lets the running proxy do it", async () => {
+    const id = await ocx.ready();
+    const requests: string[] = [];
+    const fetchImpl = (async (url: string, init: RequestInit = {}) => {
+      requests.push(`${init.method} ${new URL(url).pathname}`);
+      colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+      return ocx.raw(init.method!, new URL(url).pathname + new URL(url).search);
+    }) as unknown as typeof fetch;
+    const deps = { baseUrl: "http://127.0.0.1:1", fetchImpl, agentDriven: () => false };
+    expect(await handleLogoutCommand(["google-colab"], deps)).toBe(0);
+    expect(requests).toEqual(["POST /api/oauth/logout"]);
+    expect(getCredential("google-colab")).toBeNull();
+    expect(ocx.logs).toContain(`Logged out of google-colab.\nGoogle did not confirm that ${id} stopped.`);
+    // Without an account there is nothing to ask for.
+    expect(await handleLogoutCommand(["google-colab"], deps)).toBe(4);
+    expect(requests).toHaveLength(1);
+  });
+
+  test("a runtime that another process starts meanwhile is given back as well, or named", async () => {
+    await ocx.ready();
+    const proxy = ocx.service;
+    ocx.restart({ ownerGone: () => false });
+    let proxyStarts: (() => Promise<unknown>) | undefined = () => proxy.runtimes.start({}, 30);
+    colab.onRest = method => {
+      if (method === "DELETE") void proxyStarts?.();
+      proxyStarts = undefined;
+      return undefined;
+    };
+    expect(await handleLogoutCommand(["google-colab"], noProxy)).toBe(0);
+    expect(colab.creations).toHaveLength(2);
+    expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
+    expect(ocx.logs).toBe("Logged out of google-colab.");
+
+    await ocx.google.signIn();
+    const { runtimes } = ocx.restart();
+    let late = "";
+    const { value, left } = await runtimes.endAccount(currentColabAccount()!, async () => { late = (await proxy.runtimes.start({}, 30)).id; return "gone"; });
+    expect([value, left]).toEqual(["gone", [late]]);
+  });
+
+  test("with a damaged ledger gives back what this process knows, and says that there may be more", async () => {
+    await ocx.ready();
+    writeFileSync(colabLedgerPath(), "{");
+    const { status: code, body } = await ocx.call("POST", "/api/oauth/logout?provider=google-colab");
+    expect([code, colab.runtimes.size]).toEqual([200, 0]);
+    expect(body).toEqual({ success: true, warning: expect.stringContaining("could not read its list of Colab runtimes") });
+    rmSync(colabLedgerPath());
+    expect(getCredential("google-colab")).toBeNull();
   });
 
   test("a runtime whose account is not saved any more is left alone, and forgotten once Google must have ended it", async () => {

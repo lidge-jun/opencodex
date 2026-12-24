@@ -82,6 +82,11 @@ class Fields {
     return Math.min(this.integer("waitMs", 0, Number.MAX_SAFE_INTEGER) ?? DEFAULT_WAIT_MS, LONGEST_WAIT_MS);
   }
 
+  /** The ID of the calling program. */
+  client(): string | undefined {
+    return this.text("client", 128);
+  }
+
   hardware(): HardwareWish {
     return { accelerator: this.text("accelerator", 64)?.trim(), highMemory: this.flag("highMemory") };
   }
@@ -90,6 +95,10 @@ class Fields {
 async function readFields(req: Request): Promise<Fields> {
   const body = await readManagementJsonBodyOr(req, null);
   return new Fields(isJsonObject(body) ? body : invalid("The body must be a JSON object."));
+}
+
+function queryClient(url: URL): string | null {
+  return new Fields({ client: url.searchParams.get("client") }).client() ?? null;
 }
 
 function queryInteger(url: URL, name: string, min: number, max: number): number {
@@ -122,7 +131,7 @@ async function runJob(req: Request): Promise<JobView> {
   const waitMs = fields.waitMs();
   const job = await colabService().jobs.run({
     code: fields.text("code") ?? invalid("code must be the Python source to run."),
-    client: fields.text("client", 128) ?? invalid("client must be an ID of the calling program."),
+    client: fields.client() ?? invalid("client must be an ID of the calling program."),
     runtime,
     session,
     ...fields.hardware(),
@@ -137,7 +146,9 @@ async function startRuntime(req: Request): Promise<JobView> {
   assertAgentAccess();
   const fields = await readFields(req);
   const waitMs = fields.waitMs();
-  const job = await colabService().jobs.start({ ...fields.hardware(), idleMinutes: fields.integer("idleMinutes", 1, MAX_IDLE_MINUTES) ?? DEFAULT_IDLE_MINUTES });
+  const job = await colabService().jobs.start({
+    ...fields.hardware(), client: fields.client() ?? null, idleMinutes: fields.integer("idleMinutes", 1, MAX_IDLE_MINUTES) ?? DEFAULT_IDLE_MINUTES,
+  });
   return jobAnswer(job, waitMs, req.signal);
 }
 
@@ -158,6 +169,7 @@ async function uploadPart(req: Request, url: URL, id: string): Promise<Response>
   const path = remotePath(url.searchParams.get("path") ?? "");
   const part = queryInteger(url, "part", 1, 1_000_000);
   const last = queryInteger(url, "last", 0, 1) === 1;
+  const client = queryClient(url);
   let bytes: Uint8Array;
   try {
     bytes = await readBoundedRequestBodyBytes(req, FILE_PART_MAX_BYTES);
@@ -165,7 +177,7 @@ async function uploadPart(req: Request, url: URL, id: string): Promise<Response>
     if (error instanceof DecompressedBodyTooLargeError) throw new ColabRequestError("file_too_large");
     throw error;
   }
-  await colabService().files.upload(id, path, part, last, bytes);
+  await colabService().files.upload(id, path, part, last, bytes, client);
   return jsonResponse({ ok: true, path, receivedBytes: bytes.byteLength });
 }
 
@@ -173,7 +185,7 @@ async function downloadPart(url: URL, id: string): Promise<Response> {
   assertAgentAccess();
   const path = remotePath(url.searchParams.get("path") ?? "");
   const { bytes, fileSize } = await colabService().files.download(
-    id, path, queryInteger(url, "offset", 0, Number.MAX_SAFE_INTEGER), queryInteger(url, "length", 1, FILE_PART_MAX_BYTES),
+    id, path, queryInteger(url, "offset", 0, Number.MAX_SAFE_INTEGER), queryInteger(url, "length", 1, FILE_PART_MAX_BYTES), queryClient(url),
   );
   return new Response(bytes as Uint8Array<ArrayBuffer>, {
     headers: {

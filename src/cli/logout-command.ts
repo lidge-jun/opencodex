@@ -31,14 +31,31 @@ interface LocalLogout {
   accountInUse?: string;
 }
 
+type RemoveCredential = (provider: string) => Promise<LocalLogout["outcome"]>;
+
 /** A login-only feature gives back what it holds in the account before the credential goes, and another saved account may take its place. */
-async function removeLocally(provider: string, remove: (provider: string) => Promise<LocalLogout["outcome"]>): Promise<LocalLogout> {
-  if (!isLoginOnlyProviderId(provider)) return { outcome: await remove(provider) };
+async function signOutLoginOnlyHere(provider: string, remove: RemoveCredential): Promise<LocalLogout> {
   const { oauthAccountInUse, signOutOfOAuthAccount } = await import("../oauth");
   const { readConfigDiagnostics } = await import("../config");
   const { emailMaskingEnabled } = await import("../lib/privacy");
   const result = await signOutOfOAuthAccount(provider, remove);
   return { ...result, accountInUse: oauthAccountInUse(provider, emailMaskingEnabled(readConfigDiagnostics({ passive: true }).config)) };
+}
+
+/**
+ * The running proxy looks after what a login-only feature holds in the account, so it signs out when there is
+ * one. From another process it could still start something in the account that is just being left.
+ */
+async function signOutLoginOnly(provider: string, remove: RemoveCredential, deps: RuntimeApiDeps): Promise<LocalLogout> {
+  const { getAccountSet } = await import("../oauth/store");
+  // The route does not say whether there was an account.
+  if (!getAccountSet(provider)) return { outcome: "not-found" };
+  const { viaProxy } = await import("./colab-shared");
+  const { outcome, success, warning, accountInUse } = await viaProxy<Partial<LocalLogout> & { success?: boolean }>(
+    deps, `/api/oauth/logout?provider=${encodeURIComponent(provider)}`, { method: "POST", redirect: "error" }, () => signOutLoginOnlyHere(provider, remove),
+  );
+  if (!outcome && success !== true) throw new Error("Unverified logout result");
+  return { outcome: outcome ?? "removed", warning, accountInUse };
 }
 
 function accountInUseLine(accountInUse: string): string {
@@ -82,7 +99,8 @@ export async function handleLogoutCommand(argv: string[], deps: LogoutCommandDep
       return 0;
     }
     const remove = deps.removeCredential ?? (await import("../oauth/store")).removeCredential;
-    const { outcome, warning, accountInUse } = await removeLocally(oauthCredentialSlot(provider), remove);
+    const { outcome, warning, accountInUse }: LocalLogout = isLoginOnlyProviderId(provider)
+      ? await signOutLoginOnly(provider, remove, deps) : { outcome: await remove(oauthCredentialSlot(provider)) };
     if (outcome === "not-found") {
       if (json) printData({ schemaVersion: 1, ok: false, provider, removed: false, reason: "not_found" }, true);
       else console.error(`No stored credential for '${provider}'.`);

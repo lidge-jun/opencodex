@@ -32,6 +32,8 @@ const CUT_OFF_GIVE_UP_MS = 30 * MINUTE_MS;
 export interface JobView extends Partial<JobOutput> {
   jobId: string;
   kind: "run" | "start";
+  /** The ID its client sent, by which that client knows its own jobs. Null when it sent none. */
+  client: string | null;
   /** Code that raised an error is "done": `executionError` says so. */
   status: "in_progress" | "done" | "failed" | "cancelled";
   phase?: JobPhase;
@@ -50,6 +52,7 @@ type JobOutcome = Pick<JobView, "status" | "failure" | "releasedRuntime"> & Part
 export interface Job {
   readonly id: string;
   readonly kind: JobView["kind"];
+  readonly client: string | null;
   readonly startedAt: number;
   readonly runtime: OwnRuntime;
   readonly session?: string;
@@ -62,6 +65,7 @@ export interface Job {
 }
 
 export interface StartRequest extends HardwareWish {
+  client: string | null;
   idleMinutes: number;
 }
 
@@ -93,24 +97,27 @@ export class ColabJobs {
   /** Start a runtime. Refusals that need no answer from Google's side throw here. */
   async start(request: StartRequest): Promise<Job> {
     this.#makeRoom();
-    const runtime = await this.runtimes.start(request, request.idleMinutes);
-    return this.#add("start", runtime, undefined, job => this.#untilReady(job).then(() => ({ status: "done" })), false);
+    const runtime = await this.runtimes.start(request, request.idleMinutes, request.client);
+    return this.#add("start", runtime, request.client, undefined, job => this.#untilReady(job).then(() => ({ status: "done" })), false);
   }
 
   async run(request: RunRequest): Promise<Job> {
     this.#makeRoom();
-    const session = request.session ?? sessionOfClient(request.client);
+    const { client, idleMinutes, releaseAfter } = request;
+    const session = request.session ?? sessionOfClient(client);
     const named = request.runtime === undefined ? undefined : this.#named(request.runtime, request);
-    const picked = named ?? this.runtimes.pick(request, session);
-    const runtime = picked ?? await this.runtimes.start(request, request.idleMinutes ?? DEFAULT_IDLE_MINUTES);
-    if (request.idleMinutes !== undefined) runtime.idleMinutes = request.idleMinutes;
+    // Both end the runtime earlier than whoever else keeps files on it expects.
+    const picked = named ?? this.runtimes.pick(request, { client, session, alone: releaseAfter || idleMinutes !== undefined });
+    const runtime = picked ?? await this.runtimes.start(request, idleMinutes ?? DEFAULT_IDLE_MINUTES, client);
+    this.runtimes.noteUse(runtime, client, "ran");
+    if (idleMinutes !== undefined) runtime.idleMinutes = named ? idleMinutes : Math.max(idleMinutes, runtime.idleMinutes);
     // A fresh runtime has no session yet, and a name derived from a random client ID belongs to nobody else.
     const check = picked !== undefined && request.session !== undefined;
-    return this.#add("run", runtime, session, async job => {
+    return this.#add("run", runtime, client, session, async job => {
       await this.#untilReady(job);
       const execution = await this.#inTurn(job, session, check, () => this.#execute(job, session, request.code, request.jobMinutes));
       return { status: "done", ...boundedOutput(execution) };
-    }, request.releaseAfter);
+    }, releaseAfter);
   }
 
   get(id: string): Job {
@@ -146,6 +153,7 @@ export class ColabJobs {
     return {
       jobId: job.id,
       kind: job.kind,
+      client: job.client,
       status: "in_progress",
       ...(outcome ? {} : { phase: job.phase }),
       elapsedMs: Math.max(0, (job.finishedAt ?? this.clock.now()) - job.startedAt),
@@ -180,9 +188,9 @@ export class ColabJobs {
   }
 
   /** `work` gets the result. Releasing the runtime belongs to the job, so a finished one says whether that worked. */
-  #add(kind: Job["kind"], runtime: OwnRuntime, session: string | undefined, work: (job: Job) => Promise<JobOutcome>, releaseAfter: boolean): Job {
+  #add(kind: Job["kind"], runtime: OwnRuntime, client: string | null, session: string | undefined, work: (job: Job) => Promise<JobOutcome>, releaseAfter: boolean): Job {
     const job: Job = {
-      id: randomUUID(), kind, runtime, session, startedAt: this.clock.now(),
+      id: randomUUID(), kind, runtime, client, session, startedAt: this.clock.now(),
       phase: runtime.state === "starting" ? "starting_runtime" : "running", end: new AbortController(), settled: Promise.resolve(),
     };
     runtime.jobs.set(job.id, kind);

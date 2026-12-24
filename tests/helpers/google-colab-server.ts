@@ -61,6 +61,12 @@ export class FakeClock implements ColabClock {
     }
     this.#now = end;
   }
+
+  /** The computer sleeps for `ms`: whoever should have woken up meanwhile does so once, at the end. */
+  async jump(ms: number): Promise<void> {
+    this.#now += ms;
+    await this.advance(0);
+  }
 }
 
 export interface FakeRuntime {

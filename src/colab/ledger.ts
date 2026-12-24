@@ -30,6 +30,8 @@ export interface LedgerRow {
   createdAt: number;
   /** Google confirmed that the runtime exists. */
   confirmed: boolean;
+  /** Somebody stopped it through another process while Google was still creating it. Its owner has to do it. */
+  stopWanted?: true;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

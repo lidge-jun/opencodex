@@ -38,6 +38,14 @@ describe("an answer", () => {
     expect(colab.executions).toHaveLength(1);
   });
 
+  test("names the client that asked for it, also in the status and after the client left", async () => {
+    await ocx.job("run", { client: "agent-one" });
+    await ocx.job("runtimes", { client: "agent-two" });
+    await ocx.job("runtimes");
+    const { jobs } = (await ocx.call<{ jobs: { client: string | null }[] }>("GET", "/api/colab")).body;
+    expect(jobs.map(job => job.client)).toEqual(["agent-one", "agent-two", null]);
+  });
+
   test("of code that raised an error is a finished job", async () => {
     colab.onExecute = call => colab.result(call, { executionError: { name: "NameError", value: "name 'x' is not defined", traceback: ["\u001b[31mline 1\u001b[0m", "NameError"] } });
     expect(await ocx.job("run")).toMatchObject({

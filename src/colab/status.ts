@@ -21,6 +21,11 @@ export interface ColabStatus {
   runtimeSpecs: ColabRuntimeSpec[] | null;
   /** Runtimes OpenCodex created. While signed out, those Google did not confirm to be gone. */
   runtimes: RuntimeView[];
+  /**
+   * Runtimes of saved accounts that are not in use, with the alias or address of the account. They are for the
+   * user, who may want to stop one. Agents are not told that other accounts are saved.
+   */
+  savedAccountRuntimes: (RuntimeView & { account: string })[];
   /** Jobs of the last 30 minutes, without their output. */
   jobs: JobView[];
   /** How many runtimes of the account OpenCodex did not create. Nothing else is said about them. */
@@ -50,7 +55,17 @@ function signInStatus(account: string | null, maskEmails: boolean): ColabStatus[
   return { state: row.needsReauth ? "sign_in_again" : "signed_in", email: row.email ?? null };
 }
 
-/** Only about the account in use. The status is also what agents see, and they are not told that others are saved. */
+/** The runtimes OpenCodex created, those of the account in use apart from those of the others. */
+function runtimeViews(account: string | null, maskEmails: boolean): Pick<ColabStatus, "runtimes" | "savedAccountRuntimes"> {
+  const { runtimes } = colabService();
+  const others = getLoginStatus(GOOGLE_COLAB_PROVIDER_ID, maskEmails).accounts?.filter(({ id }) => id !== account) ?? [];
+  return {
+    runtimes: runtimes.views(account),
+    savedAccountRuntimes: others.flatMap(({ id, alias, email }) => runtimes.views(id).map(view => ({ ...view, account: alias ?? email ?? id }))),
+  };
+}
+
+/** Only about the account in use, except for `savedAccountRuntimes`. */
 export async function collectColabStatus({ maskEmails, signal }: { maskEmails: boolean; signal?: AbortSignal }): Promise<ColabStatus> {
   // One account for the whole answer, also when the user switches while Google is being asked.
   const account = currentColabAccount();
@@ -61,19 +76,18 @@ export async function collectColabStatus({ maskEmails, signal }: { maskEmails: b
     limits: {},
     plan: null,
     runtimeSpecs: null,
-    runtimes: [],
-    jobs: [],
+    // Also when one of the files is damaged, because the user has to be able to stop what runs.
+    ...runtimeViews(account, maskEmails),
+    jobs: colabService().jobs.views(account),
     otherRuntimes: null,
     problem: null,
   };
-  const { runtimes, jobs } = colabService();
   try {
     const { client, agentAccess, limits } = readColabState();
     status.client = summarizeColabClient(client);
     status.agentAccess = agentAccess;
     status.limits = limits;
-    status.jobs = jobs.views(account);
-    status.runtimes = runtimes.views(account);
+    readLedger();
   } catch (error) {
     // Without the client no token can be renewed, so Google is not asked either.
     return { ...status, problem: problemOf(error) };
@@ -93,6 +107,5 @@ export async function collectColabStatus({ maskEmails, signal }: { maskEmails: b
   if (failed) status.problem = problemOf(failed.reason);
   // A refused renewal marks the account during these calls, and a runtime can turn out to be gone.
   status.signIn = signInStatus(account, maskEmails);
-  status.runtimes = runtimes.views(account);
-  return status;
+  return { ...status, ...runtimeViews(account, maskEmails) };
 }

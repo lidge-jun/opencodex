@@ -1,5 +1,6 @@
 /** Several saved Google accounts: only the user switches, and a runtime stays with the account that started it. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { statusFields } from "../../src/colab/mcp-results";
 import type { ColabStatus } from "../../src/colab/status";
 import { getAccountSet, getCredential, listAccounts, saveAccountCredential, setAccountAlias } from "../../src/oauth/store";
 import { MARKER } from "../helpers/google-colab-fixture";
@@ -98,6 +99,21 @@ describe("a runtime of an account that is not in use", () => {
     await colab.clock.advance(31 * MINUTE);
     expect(askedAs()).toEqual(["one"]);
     expect(colab.runtimes.size).toBe(0);
+  });
+
+  test("is shown to the user apart from the others, and not to agents", async () => {
+    await setAccountAlias(ID, first, "home-alias");
+    const one = await ocx.ready({ accelerator: "T4" });
+    expect(await status()).toMatchObject({ runtimes: [{ id: one }], savedAccountRuntimes: [] });
+    await use(second);
+    const shown = await status();
+    expect(shown).toMatchObject({ runtimes: [], savedAccountRuntimes: [{ id: one, accelerator: "T4", state: "ready", account: "home-alias" }] });
+    const agent = JSON.stringify(statusFields(shown, [], new Set()));
+    expect(agent).toContain('"available":true');
+    for (const hidden of [one, "home-alias"]) expect(agent).not.toContain(hidden);
+    // Without an alias it is the masked address.
+    await setAccountAlias(ID, first, undefined);
+    expect((await status()).savedAccountRuntimes).toEqual([expect.objectContaining({ id: one, account: expect.stringMatching(/^p\*+e@example\.com$/) })]);
   });
 
   test("can still be told to stop its code", async () => {
