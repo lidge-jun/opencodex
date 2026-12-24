@@ -218,6 +218,16 @@ describe("a connection that breaks around the sending", () => {
     expect(colab.started).toHaveLength(2);
   });
 
+  test("code that did not arrive is not sent any more after a cancel", async () => {
+    await ocx.job("run");
+    breakAtNextCode(false);
+    const job = await ocx.job("run");
+    const cancelled = ocx.follow(job.jobId, { action: "cancel", waitMs: 60_000 });
+    await colab.clock.advance(2 * SECOND);
+    expect((await cancelled).status).toBe("cancelled");
+    expect(colab.started).toHaveLength(1);
+  });
+
   test("when the kernel cannot say whether it arrived, it is not sent again and the job says so", async () => {
     await ocx.job("run");
     colab.kernel.forgetful = true;

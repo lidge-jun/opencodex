@@ -441,7 +441,7 @@ export class ColabRuntimes {
   async #used(runtime: OwnRuntime): Promise<boolean> {
     runtime.lastUsedAt = this.#clock.now();
     const { releaseWish: wish } = runtime;
-    if (wish !== undefined && wish !== "always" && !this.usedOnlyBy(runtime, wish.whileOnlyUsedBy)) runtime.releaseWish = undefined;
+    if (wish !== undefined && wish !== "always" && !runtime.gone.signal.aborted && !this.usedOnlyBy(runtime, wish.whileOnlyUsedBy)) runtime.releaseWish = undefined;
     return runtime.releaseWish && runtime.jobs.size === 0 && runtime.transfers === 0
       ? this.#release(runtime, new ColabRequestError("runtime_not_found"))
       : false;

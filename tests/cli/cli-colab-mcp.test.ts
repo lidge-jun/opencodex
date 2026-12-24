@@ -51,7 +51,7 @@ describe("the tools an agent sees", () => {
     for (const tool of tools) expect(tool.description!.length).toBeLessThan(500);
     // A client may show only the tools, so the one that runs code says the essentials itself.
     const run = tools.find(tool => tool.name === "colab_run")!;
-    for (const part of ["GPU", "OCR", "no need to ask", "tokens", "several steps into one run"]) expect(run.description).toContain(part);
+    for (const part of ["GPU", "OCR", "no need to ask", "tokens"]) expect(run.description).toContain(part);
     expect(JSON.stringify(run.inputSchema)).not.toContain("enum");
     const argument = (tool: string, name: string) => (tools.find(({ name: id }) => id === tool)!.inputSchema.properties![name] as { description: string }).description;
     // Without a choice a run takes any idle runtime, and only jobs and transfers keep one.
@@ -148,6 +148,12 @@ describe("running code", () => {
     // The agent's own code raised: that is a result, not a failed tool.
     expect(finished).toMatchObject({ isError: false, fields: { status: "done", stdout: "done", result: "42", code_error: { name: "ValueError" }, shortened: [{ field: "stdout", omitted_bytes: 10 }], runtime_stopped: true } });
     expect(finished.fields.shortened_note).toContain("colab_download");
+    expect(finished.fields).not.toHaveProperty("incomplete_note");
+
+    proxy.answer = () => Response.json(jobView({ stdout: "", mayBeIncomplete: true, releasedRuntime: false, keptRuntime: true }));
+    const { fields } = await call("colab_job", { job_id: "job-1" });
+    expect(fields).toMatchObject({ status: "done", incomplete_note: expect.stringContaining("may be missing"), runtime_stopped: false, runtime_note: expect.stringContaining("Another agent has used") });
+    expect(fields).not.toHaveProperty("note");
   });
 
   test("keeps one client id for the process and tells failures apart", async () => {

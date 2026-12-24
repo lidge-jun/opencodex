@@ -2,17 +2,15 @@
  * What a coding agent meets with Google Colab, through a real proxy, two real `ocx colab mcp` processes
  * and the real commands. Only Google is pretended (`colab-world.ts`). The steps build on each other.
  */
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ColabMcpSession } from "../helpers/colab-route-stand-in";
 import { ColabWorld } from "../helpers/colab-world";
 import { MARKER } from "../helpers/google-colab-fixture";
-import { htmlPage } from "../helpers/google-colab-server";
 import { COLD_SPAWN_BUDGET_MS, SPAWN_BUDGET_MS } from "../helpers/test-budget";
 
 type Fields = Record<string, unknown>;
-const callLimit = { ms: 5 * 60_000, answer: () => htmlPage(502) };
 let world: ColabWorld;
 let agent: ColabMcpSession;
 let other: ColabMcpSession;
@@ -35,11 +33,6 @@ beforeAll(async () => {
   await world.start();
   [agent, other] = [await world.agent(), await world.agent()];
 }, COLD_SPAWN_BUDGET_MS + 2 * SPAWN_BUDGET_MS);
-
-beforeEach(() => {
-  world.colab.callLimit = callLimit;
-  world.colab.runsPerMinute = Infinity;
-});
 
 afterAll(async () => {
   const { output, agentOutput } = world;
@@ -83,28 +76,21 @@ test("a run longer than one call goes on and is continued with colab_job", async
   expect(timesStarted(code)).toBe(1);
 }, SPAWN_BUDGET_MS);
 
-test("a run whose call Google cuts goes on and does not start twice", async () => {
-  world.colab.callLimit = { ...callLimit, ms: 1_500 };
-  const code = "sleep(5)\nprint(x)";
-  const before = world.colab.executions.length;
-  expect(await finish(await run(code))).toMatchObject({ status: "done", stdout: "41\n" });
-  const calls = world.colab.executions.slice(before);
-  expect(calls.length).toBeGreaterThan(1);
-  expect(new Set(calls.map(call => call.executionId)).size).toBe(1);
+test("a run whose connection breaks goes on, does not start twice and says that output may be missing", async () => {
+  const code = "print(x)\ndrop()\nprint(x)\nsleep(1)\nprint(x)";
+  const sockets = world.google.sockets.length;
+  const done = await finish(await run(code));
+  // The second line went into the broken connection, and the runtime held back the third.
+  expect(done).toMatchObject({ status: "done", stdout: "41\n41\n", incomplete_note: expect.stringContaining("may be missing") });
+  expect(world.google.sockets.length - sockets).toBe(2);
   expect(timesStarted(code)).toBe(1);
-  expect(world.colab.cancelled).toEqual([]);
 }, SPAWN_BUDGET_MS);
 
-test("a run over Google's limit per minute says so and starts later by itself", async () => {
-  world.colab.runsPerMinute = 1;
-  await run("print(x)");
-  const code = "z = 1\nprint(z)";
-  const waiting = await run(code);
-  expect(waiting).toMatchObject({ status: "in_progress", phase: "waiting_for_quota", instruction: expect.stringContaining("Do not send it again") });
-  expect(timesStarted(code)).toBe(0);
-  world.colab.runsPerMinute = Infinity;
-  expect(await finish(waiting)).toMatchObject({ status: "done", stdout: "1\n" });
-  expect(timesStarted(code)).toBe(1);
+test("a Python process that dies ends its run at once, and the next one gets a new process", async () => {
+  await run("w = 1", { session: "short" });
+  expect(await run("die()", { session: "short" })).toMatchObject({ status: "failed", code: "session_lost", message: expect.stringContaining("memory") });
+  expect(await run("print(w)", { session: "short" })).toMatchObject({ status: "done", code_error: { name: "NameError" } });
+  expect(await run("print(x)")).toMatchObject({ stdout: "41\n" });
 }, SPAWN_BUDGET_MS);
 
 test("a file of several parts goes up and comes back unchanged", async () => {
@@ -117,10 +103,10 @@ test("a file of several parts goes up and comes back unchanged", async () => {
   expect(await ask("colab_download", { remote_path: "missing.txt", path: ".", runtime })).toMatchObject({ status: "error", code: "file_not_found" });
 }, SPAWN_BUDGET_MS);
 
-test("a cancelled run is stopped at Google, and its session stays", async () => {
+test("a cancelled run is stopped on the runtime, and its variables stay", async () => {
   const started = await run("sleep(20)");
   expect(await ask("colab_job", { job_id: started.job_id, action: "cancel" })).toMatchObject({ status: "cancelled" });
-  expect(world.colab.cancelled.map(call => call.code)).toEqual(["sleep(20)"]);
+  expect(world.colab.fileRequests.filter(({ url }) => url.endsWith("/interrupt"))).toHaveLength(1);
   expect(await run("print(x)")).toMatchObject({ stdout: "41\n" });
 }, SPAWN_BUDGET_MS);
 

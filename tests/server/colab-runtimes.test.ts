@@ -231,6 +231,12 @@ describe("choosing a runtime", () => {
     await settle();
     expect(await ocx.follow(second.jobId)).toMatchObject({ status: "done", runtime: { id: shared, state: "ready" } });
 
+    // One that is gone by then was not kept.
+    const last = await ocx.job("run", { client: "client-a", code: "one-off", releaseAfter: true, accelerator: "T4" });
+    await put(last.runtime!.id, "client-b");
+    await ocx.call("DELETE", `/api/colab/runtimes/${last.runtime!.id}`);
+    expect(await ocx.follow(last.jobId)).toEqual(expect.not.objectContaining({ keptRuntime: true }));
+
     // Naming the runtime says that this very one shall go.
     expect((await oneOff({ runtime: shared })).end).toMatchObject({ status: "done", releasedRuntime: true, runtime: null });
   });

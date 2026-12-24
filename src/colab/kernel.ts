@@ -191,7 +191,7 @@ export class ColabKernels {
   }
 
   /** Follow the code over one connection. */
-  async #follow({ runtime, session }: KernelRequest, run: CodeRun, signal: AbortSignal, onOpen: () => void): Promise<Ending> {
+  async #follow({ runtime, session, stop }: KernelRequest, run: CodeRun, signal: AbortSignal, onOpen: () => void): Promise<Ending> {
     if (!run.sent) run.kernel = await this.#openSession(runtime, session, signal);
     else if (await this.#stateOf(runtime, run.kernel, signal) === "dead") return "process";
     const ending = Promise.withResolvers<Ending>();
@@ -225,7 +225,8 @@ export class ColabKernels {
       const known = before !== undefined && cell !== undefined;
       if (known && cell!.process !== before.process) return ending.resolve("process");
       if (run.arrived || (known && cell!.number > before.number)) return ending.resolve("code");
-      if (known && cell!.number === before.number) return sendCode();
+      // After a stop it is as good as ended.
+      if (known && cell!.number === before.number) return stop.aborted ? ending.resolve("code") : sendCode();
       ending.reject(new ColabRequestError("run_unclear"));
     };
     /** Its "idle" is the last message about something. Without it, silence says the same. */
@@ -310,7 +311,7 @@ export class ColabKernels {
    */
   async #openSession(runtime: OwnRuntime, session: string, signal: AbortSignal): Promise<string> {
     const name = `${SESSION_PREFIX}${session}`;
-    const { kernel } = await this.#request(runtime, "/api/sessions", signal, "POST", { path: name, name, type: "notebook", kernel: { name: "python3" } }) ?? {};
+    const { kernel } = await this.#request(runtime, "/api/sessions", signal, "POST", { path: name, name, type: "console", kernel: { name: "python3" } }) ?? {};
     const id = isRecord(kernel) ? textOf(kernel.id) : "";
     if (!/^[A-Za-z0-9-]{1,64}$/.test(id)) throw new ColabApiError("unexpected_response");
     return id;
