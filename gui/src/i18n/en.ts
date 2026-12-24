@@ -1374,6 +1374,7 @@ export const en = {
   "usage.nonReadInput": "Non-read input",
   "usage.averageDuration": "Average duration",
   "usage.metricCoverage": "{measured} / {total} requests",
+  "logs.classifierUnavailable": "Classifier stage filtering is unavailable on this server.",
   "logs.filter.classifier.label": "Classifier stage",
   "logs.filter.classifier.traffic": "All traffic",
   "logs.filter.classifier.all": "Both classifier stages",

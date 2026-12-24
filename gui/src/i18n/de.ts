@@ -1314,6 +1314,7 @@ export const de: Record<TKey, string> = {
   "usage.nonReadInput": "Eingabe ohne Cache-Lesen",
   "usage.averageDuration": "Durchschnittliche Dauer",
   "usage.metricCoverage": "{measured} / {total} Anfragen",
+  "logs.classifierUnavailable": "Die Filterung nach Klassifizierungsstufe ist auf diesem Server nicht verfügbar.",
   "logs.filter.classifier.label": "Klassifizierungsstufe",
   "logs.filter.classifier.traffic": "Alle Anfragen",
   "logs.filter.classifier.all": "Beide Klassifizierungsstufen",

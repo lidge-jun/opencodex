@@ -1358,6 +1358,7 @@ export const tr: Record<TKey, string> = {
   "usage.nonReadInput": "Önbellekten okunmayan girdi",
   "usage.averageDuration": "Ortalama süre",
   "usage.metricCoverage": "{measured} / {total} istek",
+  "logs.classifierUnavailable": "Bu sunucuda sınıflandırıcı aşamasına göre filtreleme kullanılamıyor.",
   "logs.filter.classifier.label": "Sınıflandırıcı aşaması",
   "logs.filter.classifier.traffic": "Tüm istekler",
   "logs.filter.classifier.all": "Her iki sınıflandırıcı aşaması",

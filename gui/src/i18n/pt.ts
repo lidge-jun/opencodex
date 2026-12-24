@@ -1369,6 +1369,7 @@ export const pt: Record<TKey, string> = {
   "usage.nonReadInput": "Entrada sem leitura do cache",
   "usage.averageDuration": "Duração média",
   "usage.metricCoverage": "{measured} / {total} solicitações",
+  "logs.classifierUnavailable": "O filtro por etapa do classificador não está disponível neste servidor.",
   "logs.filter.classifier.label": "Etapa do classificador",
   "logs.filter.classifier.traffic": "Todas as solicitações",
   "logs.filter.classifier.all": "Ambas as etapas do classificador",

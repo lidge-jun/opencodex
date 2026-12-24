@@ -34,7 +34,7 @@ test("classifier selection filters the server snapshot and labels its rows", asy
     const url = String(input);
     if (url.includes("/api/settings")) return jsonResponse({});
     urls.push(url);
-    return jsonResponse({ logs: [{ ...sampleLog, classifierStage: "stage1" }] });
+    return jsonResponse({ logs: [{ ...sampleLog, classifierStage: "stage1" }], ...(new URL(url).searchParams.has("classifierStage") ? { classifierStage: "stage1" } : {}) });
   }) as typeof fetch;
   const { root, container } = await mountLogs();
   const select = selectTrigger(container, '[role="combobox"][aria-label="Classifier stage"]');
@@ -44,6 +44,42 @@ test("classifier selection filters the server snapshot and labels its rows", asy
   const row = [...container.querySelectorAll("tbody tr")].find(item => item.textContent?.includes("req-1"));
   expect(row).toBeDefined();
   expect(row?.textContent).toContain("Classifier stage 1");
+  await act(async () => root.unmount());
+});
+
+test.each([undefined, "stage2", ""])('stage poll rejects unconfirmed echo %s', async echo => {
+  globalThis.fetch = (async input => {
+    const url = String(input);
+    if (url.includes("/api/settings")) return jsonResponse({});
+    const stage = new URL(url).searchParams.get("classifierStage");
+    return jsonResponse(stage ? { logs: [], ...(echo === undefined ? {} : { classifierStage: echo }) } : { logs: [sampleLog] });
+  }) as typeof fetch;
+  const { root, container } = await mountLogs();
+  const select = selectTrigger(container, '[role="combobox"][aria-label="Classifier stage"]');
+  await chooseOption(select, "stage1");
+  await flushMicrotasks();
+  expect(container.textContent).toContain("Classifier stage filtering is unavailable");
+  await act(async () => root.unmount());
+});
+
+test("a repeated stage poll without confirmation reports failure even after a confirmed empty window", async () => {
+  let polls = 0;
+  globalThis.fetch = (async input => {
+    const url = String(input);
+    if (url.includes("/api/settings")) return jsonResponse({});
+    const stage = new URL(url).searchParams.get("classifierStage");
+    if (!stage) return jsonResponse({ logs: [sampleLog] });
+    polls++;
+    return jsonResponse(polls === 1 ? { logs: [], classifierStage: "stage1" } : { logs: [] });
+  }) as typeof fetch;
+  const { root, container } = await mountLogs();
+  await chooseOption(selectTrigger(container, '[role="combobox"][aria-label="Classifier stage"]'), "stage1");
+  await flushMicrotasks();
+  expect(container.textContent).not.toContain("Classifier stage filtering is unavailable");
+  await act(async () => { jest.advanceTimersByTime(2500); await Promise.resolve(); });
+  await flushMicrotasks();
+  expect(polls).toBeGreaterThan(1);
+  expect(container.textContent).toContain("Classifier stage filtering is unavailable");
   await act(async () => root.unmount());
 });
 

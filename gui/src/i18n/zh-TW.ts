@@ -1160,6 +1160,7 @@ export const zhTW: Record<TKey, string> = {
   "usage.nonReadInput": "非快取讀取輸入",
   "usage.averageDuration": "平均耗時",
   "usage.metricCoverage": "{measured} / {total} 個請求",
+  "logs.classifierUnavailable": "此伺服器不支援依分類器階段篩選。",
   "logs.filter.classifier.label": "分類器階段",
   "logs.filter.classifier.traffic": "所有請求",
   "logs.filter.classifier.all": "分類器兩個階段",

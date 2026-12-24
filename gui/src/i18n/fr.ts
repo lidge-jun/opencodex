@@ -1355,6 +1355,7 @@ export const fr: Record<TKey, string> = {
   "usage.nonReadInput": "Entrée hors lecture du cache",
   "usage.averageDuration": "Durée moyenne",
   "usage.metricCoverage": "{measured} / {total} requêtes",
+  "logs.classifierUnavailable": "Le filtrage par étape du classificateur est indisponible sur ce serveur.",
   "logs.filter.classifier.label": "Étape du classificateur",
   "logs.filter.classifier.traffic": "Toutes les requêtes",
   "logs.filter.classifier.all": "Les deux étapes du classificateur",

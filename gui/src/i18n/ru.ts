@@ -1331,6 +1331,7 @@ export const ru: Record<TKey, string> = {
   "usage.nonReadInput": "Вход вне чтения кэша",
   "usage.averageDuration": "Средняя длительность",
   "usage.metricCoverage": "{measured} / {total} запросов",
+  "logs.classifierUnavailable": "Фильтрация по этапу классификатора недоступна на этом сервере.",
   "logs.filter.classifier.label": "Этап классификатора",
   "logs.filter.classifier.traffic": "Все запросы",
   "logs.filter.classifier.all": "Оба этапа классификатора",

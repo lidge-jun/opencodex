@@ -473,6 +473,8 @@ function summarizeFilteredLogs(entries: LogEntry[]): {
 }
 
 /** The Logs / Debug tab buttons: a raised plate on the selected one. */
+class ClassifierStageUnavailableError extends Error {}
+
 function tabClass(selected: boolean): string {
   return cn(
     "ui-v2 inline-flex h-7 cursor-pointer items-center rounded-[8px] px-3 text-[13px] font-medium transition-colors duration-200",
@@ -588,6 +590,8 @@ export default function Logs({ apiBase }: { apiBase: string }) {
       const res = await fetch(url, { signal });
       if (!res.ok) throw new Error(`${res.status} ${res.statusText}`.trim());
       const body: unknown = await res.json();
+      if (filters.classifierStage && (!body || typeof body !== "object" || Array.isArray(body)
+        || (body as Record<string, unknown>).classifierStage !== filters.classifierStage)) throw new ClassifierStageUnavailableError();
       const receivedAt = performance.now();
       const parsed = parseLogPollResponse<LogEntry>(body);
       const incoming = parsed.rows.map(sanitizeLogEntryRouteDecision);
@@ -674,7 +678,8 @@ export default function Logs({ apiBase }: { apiBase: string }) {
   }
   // Auto-refresh off: one settled failure is enough — there is no next poll to recover quietly.
   const pollFailing =
-    failureStreak.count >= STALE_POLL_FAILURE_LIMIT
+    logsState.error instanceof ClassifierStageUnavailableError && settledFailure
+    || failureStreak.count >= STALE_POLL_FAILURE_LIMIT
     || (!autoRefresh && settledFailure);
 
   const detailInfo = detail ? statusCodeInfo(detail.status, locale) : null;
@@ -888,7 +893,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
           */}
           {logsState.kind === "failed-cold" && (
             <Notice tone="err">
-              {logsState.error instanceof Error ? `${t("logs.loadError")} ${logsState.error.message}` : t("logs.loadError")}{" "}
+              {logsState.error instanceof ClassifierStageUnavailableError ? t("logs.classifierUnavailable") : logsState.error instanceof Error ? `${t("logs.loadError")} ${logsState.error.message}` : t("logs.loadError")}{" "}
               <button type="button" className="btn btn-ghost btn-sm" onClick={retryLogs} disabled={logsState.refreshing}>
                 {t("common.retry")}
               </button>
@@ -896,9 +901,9 @@ export default function Logs({ apiBase }: { apiBase: string }) {
           )}
           {/* Stale rows after a sustained poll outage, or any settled failure while auto-refresh is
               off (no next tick will recover). Cleared by the first successful fetch. */}
-          {pollFailing && (logs.length > 0 || activeRequests.length > 0) && (
+          {pollFailing && logsState.kind !== "failed-cold" && (logs.length > 0 || activeRequests.length > 0 || logsState.error instanceof ClassifierStageUnavailableError) && (
             <Notice tone="err">
-              {t("logs.loadError")}{" "}
+              {logsState.error instanceof ClassifierStageUnavailableError ? t("logs.classifierUnavailable") : t("logs.loadError")}{" "}
               <button type="button" className="btn btn-ghost btn-sm" onClick={retryLogs} disabled={logsResource.refreshing}>
                 {t("common.retry")}
               </button>

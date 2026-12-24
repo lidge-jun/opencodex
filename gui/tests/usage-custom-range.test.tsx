@@ -7,6 +7,7 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { en } from "../src/i18n/en";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import Usage from "../src/pages/Usage";
+import { tokenTotalOrUnknown, dayDetail } from "../src/components/v2-usage/usage-model";
 import { chooseOption, selectTrigger } from "./helpers/custom-select";
 
 const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "ResizeObserver", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -107,6 +108,24 @@ test("classifier stage selection requests the seven-day report and rejects a sta
   expect(container.textContent).not.toContain("stale-model");
 });
 
+test("zero token totals require a measured request across summary and row consumers", () => {
+  const row = { requests: 1, totalTokens: 0, measuredRequests: 0 };
+  expect(tokenTotalOrUnknown(row)).toBeUndefined();
+  expect(tokenTotalOrUnknown({ ...row, measuredRequests: 1 })).toBe(0);
+  expect(tokenTotalOrUnknown({ requests: 1, totalTokens: 12 })).toBe(12);
+  expect(tokenTotalOrUnknown({ requests: 1, totalTokens: 0 })).toBeUndefined();
+  expect(dayDetail({ ...row, date: "2020-09-15" }, "en", (key, vars) => `${key} ${vars?.tokens}`)).toContain("usageV2.dayModelUnavailable");
+});
+
+test("unfiltered legacy cache total remains visible without coverage", async () => {
+  await mount();
+  const data = report(requests[0], "legacy-cache");
+  await act(async () => { requests[0].resolve(Response.json({ ...data, summary: { ...data.summary, cacheReadInputTokens: 600 } })); });
+  const fact = [...container.querySelectorAll(".usage-fact")].find(item => item.textContent?.includes("Cache reads"));
+  expect(fact?.textContent).toContain("600");
+  expect(fact?.textContent).not.toContain(" / 1 requests");
+});
+
 test("classifier cache reads with incomplete observed coverage are unavailable", async () => {
   await mount();
   const select = selectTrigger(container, '[role="combobox"][aria-label="Classifier stage"]');
@@ -155,7 +174,7 @@ test("classifier totals hide incomplete input output breakdown and retain measur
 test("unknown classifier metrics do not appear as measured zero", async () => {
   await mount();
   const data = report(requests[0], "model");
-  await act(async () => { requests[0].resolve(Response.json({ ...data, summary: { ...data.summary, nonReadInputTokens: 0, nonReadInputRequests: 0, durationMs: 0, durationSamples: 0 } })); });
+  await act(async () => { requests[0].resolve(Response.json({ ...data, summary: { ...data.summary, nonReadInputTokens: 0, nonReadInputRequests: 0, cacheObservedRequests: 0, durationMs: 0, durationSamples: 0 } })); });
   const facts = [...container.querySelectorAll(".usage-fact")];
   expect(facts.find(fact => fact.textContent?.includes("Non-read input"))?.textContent).toContain("—");
   expect(facts.find(fact => fact.textContent?.includes("Average duration"))?.textContent).toContain("—");

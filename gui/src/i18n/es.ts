@@ -1361,6 +1361,7 @@ export const es = {
   "usage.nonReadInput": "Entrada sin lectura de caché",
   "usage.averageDuration": "Duración media",
   "usage.metricCoverage": "{measured} / {total} solicitudes",
+  "logs.classifierUnavailable": "El filtrado por etapa del clasificador no está disponible en este servidor.",
   "logs.filter.classifier.label": "Etapa del clasificador",
   "logs.filter.classifier.traffic": "Todas las solicitudes",
   "logs.filter.classifier.all": "Ambas etapas del clasificador",

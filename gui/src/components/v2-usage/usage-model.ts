@@ -160,6 +160,7 @@ export interface UsageResponse extends UsageReadMetadata {
 }
 
 export function tokenTotalOrUnknown(row: { requests: number; totalTokens: number; attemptCount?: number; measuredRequests?: number; reportedRequests?: number; measuredAttempts?: number; measuredTotalTokens?: number; coverageRatio?: number }): number | undefined {
+  if (row.requests > 0 && row.totalTokens === 0 && row.measuredRequests === 0) return undefined;
   if (row.requests > 0 && row.totalTokens === 0 && row.measuredRequests === undefined && row.reportedRequests === undefined && row.measuredAttempts === undefined && row.measuredTotalTokens === undefined && row.coverageRatio === undefined) return undefined;
   return row.totalTokens;
 }

@@ -1338,6 +1338,7 @@ export const vi: Record<TKey, string> = {
   "usage.nonReadInput": "Đầu vào không đọc từ bộ nhớ đệm",
   "usage.averageDuration": "Thời gian trung bình",
   "usage.metricCoverage": "{measured} / {total} yêu cầu",
+  "logs.classifierUnavailable": "Máy chủ này không hỗ trợ lọc theo giai đoạn phân loại.",
   "logs.filter.classifier.label": "Giai đoạn phân loại",
   "logs.filter.classifier.traffic": "Tất cả yêu cầu",
   "logs.filter.classifier.all": "Cả hai giai đoạn phân loại",

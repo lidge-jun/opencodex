@@ -1326,6 +1326,7 @@ export const zh: Record<TKey, string> = {
   "usage.nonReadInput": "非缓存读取输入",
   "usage.averageDuration": "平均耗时",
   "usage.metricCoverage": "{measured} / {total} 个请求",
+  "logs.classifierUnavailable": "此服务器不支持按分类器阶段筛选。",
   "logs.filter.classifier.label": "分类器阶段",
   "logs.filter.classifier.traffic": "所有请求",
   "logs.filter.classifier.all": "分类器两个阶段",

@@ -1353,6 +1353,7 @@ export const ko: Record<TKey, string> = {
   "usage.nonReadInput": "캐시 읽기 제외 입력",
   "usage.averageDuration": "평균 소요 시간",
   "usage.metricCoverage": "{measured} / {total} 요청",
+  "logs.classifierUnavailable": "이 서버에서는 분류기 단계 필터를 사용할 수 없습니다.",
   "logs.filter.classifier.label": "분류기 단계",
   "logs.filter.classifier.traffic": "모든 요청",
   "logs.filter.classifier.all": "분류기 두 단계",

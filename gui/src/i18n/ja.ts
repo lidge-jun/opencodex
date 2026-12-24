@@ -1255,6 +1255,7 @@ export const ja: Record<TKey, string> = {
   "usage.nonReadInput": "キャッシュ読み取り以外の入力",
   "usage.averageDuration": "平均所要時間",
   "usage.metricCoverage": "{measured} / {total} リクエスト",
+  "logs.classifierUnavailable": "このサーバーでは分類器の段階による絞り込みを利用できません。",
   "logs.filter.classifier.label": "分類器の段階",
   "logs.filter.classifier.traffic": "すべてのリクエスト",
   "logs.filter.classifier.all": "分類器の両段階",
