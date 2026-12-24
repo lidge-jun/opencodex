@@ -7,5 +7,9 @@
   "colab-jobs.test.ts": "server",
   "colab-runtimes.test.ts": "server",
   "cli-colab.test.ts": "cli",
-  "login-only-provider.test.ts": "routing"
+  "login-only-provider.test.ts": "routing",
+  "cli-colab-mcp.test.ts": "cli",
+  "colab-client-connect.test.ts": "clients",
+  "colab-local-files.test.ts": "lib",
+  "colab-client-routes.test.ts": "server"
 }

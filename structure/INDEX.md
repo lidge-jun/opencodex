@@ -144,7 +144,7 @@ Per-vendor contracts and the adapter authority that constructs them.
 | [`adapters/compatibility-contracts.md`](adapters/compatibility-contracts.md) | Versioned provider compatibility claims and fixture-evidence boundaries. |
 | [`adapters/compatibility-lab.md`](adapters/compatibility-lab.md) | Optional Lab evidence, automation, and its core-runtime isolation boundary. |
 | [`agy-delegation.md`](agy-delegation.md) | Opt-in local task delegation over stdio MCP and ocx agy-task to agy acp --sandbox, separate from model routing. |
-| [`colab.md`](colab.md) | Optional Google Colab sign-in: login-only provider rules, the shared Google sign-in and its client choice, colab.json, status, runtimes with their ledger and clean-up, jobs, file transfer, management routes and CLI. |
+| [`colab.md`](colab.md) | Optional Google Colab sign-in: login-only provider rules, the shared Google sign-in and its client choice, colab.json, status, runtimes with their ledger and clean-up, jobs, file transfer, the tools for coding agents, connected clients, management routes and CLI. |
 
 ### Tier 5 — Surfaces and clients
 
@@ -308,6 +308,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/cli/alias.ts` | [`routing-policy.md`](routing-policy.md) |
 | `src/cli/codex-cli-update.ts` | [`codex-cli-update.md`](codex-cli-update.md) |
 | `src/cli/codex-provider.ts` | [`codex-provider-routing.md`](codex-provider-routing.md) |
+| `src/cli/colab-clients.ts` | [`colab.md`](colab.md) |
 | `src/cli/colab.ts` | [`colab.md`](colab.md) |
 | `src/cli/desktop-runtime-guidance.ts` | [`ops/desktop-supervision.md`](ops/desktop-supervision.md) |
 | `src/cli/ensure-desktop-cold-start.ts` | [`desktop-recovery.md`](desktop-recovery.md) |
@@ -435,6 +436,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/index.ts` | [`runtime.md`](runtime.md) |
 | `src/integrations/` | [`clients/export-model-names.md`](clients/export-model-names.md)<br>[`clients/integrations.md`](clients/integrations.md)<br>[`clients/connections.md`](clients/connections.md)<br>[`clients/hermes.md`](clients/hermes.md)<br>[`clients/qoder.md`](clients/qoder.md)<br>[`clients/client-support-matrix.md`](clients/client-support-matrix.md)<br>[`clients/t3code.md`](clients/t3code.md)<br>[`clients/github-copilot-app.md`](clients/github-copilot-app.md)<br>[`clients/github-copilot.md`](clients/github-copilot.md) |
 | `src/integrations/gateway-clients/` | [`clients/antigravity-gateway.md`](clients/antigravity-gateway.md) |
+| `src/integrations/mcp-client-config.ts` | [`colab.md`](colab.md) |
 | `src/lab/` | [`runtime.md`](runtime.md)<br>[`adapters/compatibility-lab.md`](adapters/compatibility-lab.md) |
 | `src/lib/` | [`overview.md`](overview.md)<br>[`runtime.md`](runtime.md)<br>[`transports/byte-accounting.md`](transports/byte-accounting.md)<br>[`transports/responses-wire-shapes.md`](transports/responses-wire-shapes.md)<br>[`transports/responses-failover.md`](transports/responses-failover.md)<br>[`transports/responses-spend.md`](transports/responses-spend.md)<br>[`transports/inventory.md`](transports/inventory.md)<br>[`gui-and-management-api.md`](gui-and-management-api.md)<br>[`dashboard-and-usage.md`](dashboard-and-usage.md)<br>[`clients/integrations.md`](clients/integrations.md)<br>[`clients/connections.md`](clients/connections.md)<br>[`ops/service-and-sidecars.md`](ops/service-and-sidecars.md)<br>[`ops/docs-and-release.md`](ops/docs-and-release.md) |
 | `src/lib/abort.ts` | [`transports/timeouts.md`](transports/timeouts.md) |
@@ -600,6 +602,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/management/advisor-routes.ts` | [`advisor.md`](advisor.md) |
 | `src/server/management/anthropic-pool-settings.ts` | [`providers/anthropic-account-pool.md`](providers/anthropic-account-pool.md) |
 | `src/server/management/codex-cli-update-routes.ts` | [`codex-cli-update.md`](codex-cli-update.md) |
+| `src/server/management/colab-client-routes.ts` | [`colab.md`](colab.md) |
 | `src/server/management/colab-routes.ts` | [`colab.md`](colab.md) |
 | `src/server/management/companion-routes.ts` | [`desktop-shell.md`](desktop-shell.md) |
 | `src/server/management/consent-session.ts` | [`telemetry.md`](telemetry.md) |

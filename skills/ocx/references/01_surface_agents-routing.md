@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 81.
+Declared capabilities: 86.
 
 ### `ocx agent subagents force`
 
@@ -261,6 +261,89 @@ State-changing: yes. JSON mode: `envelope`.
 
 - Without a file it prints the steps that create a client, or says that an imported or built-in one makes them unnecessary.
 - Uses the running proxy and writes colab.json in the OpenCodex home itself when none runs. Refused while signed in: run ocx logout google-colab first.
+
+### `ocx colab agents`
+
+Usage: `ocx colab agents [on|off] [--json]`
+
+Show or change whether coding agents may use Google Colab, and list which clients have the tools.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the access switch, and without on or off also the state of every client. |
+
+- Access is on after signing in, because signing in is the consent. Only the user should turn it on again.
+- Changes the switch through the running proxy, or in colab.json itself when none runs.
+
+### `ocx colab connect`
+
+Usage: `ocx colab connect [<client>...] [--root <folder>]... [--json]`
+
+Add the Google Colab MCP server to coding clients on this computer.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--root` | string | Folder whose files the tools may read and write (repeatable). Default: the client's project folder. |
+| `--json` | boolean | Emit what changed per client. |
+
+- Without a name it connects every client found: codex, workbuddy, workbuddy-ai, qoder, qoder-cn, commandcode, cline, opencode, claude.
+- Writes the client's own configuration once with a backup, records the entry, and refuses an entry of the same name that OpenCodex did not write.
+
+### `ocx colab disconnect`
+
+Usage: `ocx colab disconnect [<client>...] [--json]`
+
+Remove the Google Colab MCP server from coding clients.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit what changed per client. |
+
+- Removes exactly the recorded entry; without a name, from every connected client. Signing out removes nothing.
+
+### `ocx colab stop`
+
+Usage: `ocx colab stop [<runtime>] [--json]`
+
+Stop Google Colab runtimes that OpenCodex created.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the stopped runtimes. |
+
+- Needs the running proxy, which owns the runtimes. Without a name it stops all of them. Runtimes of the user's own notebooks are never touched.
+
+### `ocx colab mcp`
+
+Usage: `ocx colab mcp [--root <folder>]...`
+
+Serve the Google Colab tools to a coding client over stdio MCP.
+
+State-changing: yes. JSON mode: `none`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--root` | string | Folder whose files the tools may read and write (repeatable). |
+
+- Started by the client itself after ocx colab connect. Holds no Google credential and asks the running proxy for everything.
 
 ### `ocx agy-task status`
 

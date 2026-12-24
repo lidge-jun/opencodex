@@ -1,16 +1,21 @@
-/** `ocx colab setup` and `ocx colab status`, including exit codes and what is never printed. */
+/** `ocx colab` except its MCP server, including exit codes and what is never printed. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { handleColabCommand } from "../../src/cli/colab";
+import { offerColabClients } from "../../src/cli/colab-clients";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
-import { readColabClient } from "../../src/colab/state";
+import { listColabClients } from "../../src/colab/client-connect";
+import { readColabClient, readColabState } from "../../src/colab/state";
 import type { ColabStatus } from "../../src/colab/status";
 import { getCredential } from "../../src/oauth/store";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { LiveProxy } from "../../src/server/proxy-liveness";
 import { clientFile, ColabFixture, FAKE_CLIENT_ID, googleError, MARKER, proAccountApi } from "../helpers/google-colab-fixture";
 import { ManagementRequest } from "../helpers/management-auth";
+import { colabHome } from "../helpers/colab-route-stand-in";
+import { repoPath } from "../helpers/repo-root";
+import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 
 let google: ColabFixture;
 const noProxy = { findLiveProxy: async () => null };
@@ -102,6 +107,10 @@ describe("a client file given by its content", () => {
     ["as a made-up option", ["setup", `--file=${content}`], 2],
     ["without setup", [content], 2],
     ["after status", ["status", content], 2],
+    ["as a client to connect", ["connect", content], 2],
+    ["as a folder", ["connect", "--root", content], 2],
+    ["after agents", ["agents", content], 2],
+    ["after stop", ["stop", "ocx-one", content], 2],
   ] as [string, string[], number][])("is not repeated: %s", async (_name, args, code) => {
     // run() itself fails when the made-up secret is printed.
     const result = await run(args);
@@ -199,5 +208,90 @@ describe("ocx colab status", () => {
     const { out } = await run(["status"]);
     expect(out).toContain("Problem:       The Colab API is not enabled");
     expect(out).toContain("https://console.cloud.google.com/apis/library/colaboratory.googleapis.com?project=123456789012");
+  });
+});
+
+describe("ocx colab agents and stop", () => {
+  test("turns the access off and on, with and without a proxy", async () => {
+    expect(await run(["agents", "off"])).toMatchObject({ code: 0, out: expect.stringContaining("Agents can no longer use Google Colab.") });
+    expect(readColabState().agentAccess).toBe(false);
+    expect(JSON.parse((await run(["agents", "on", "--json"])).out)).toEqual({ ok: true, agentAccess: true, limits: {} });
+    expect(readColabState()).toMatchObject({ agentAccess: true, client: null });
+    expect((await run(["agents", "maybe"])).code).toBe(2);
+
+    const requests: [string, string, unknown][] = [];
+    const fetchImpl = (async (url: string, init: RequestInit = {}) => {
+      requests.push([init.method ?? "GET", new URL(url).pathname, init.body ? JSON.parse(String(init.body)) : undefined]);
+      return Response.json({ ok: true, agentAccess: false, limits: { maxRuntimes: 1 } });
+    }) as unknown as typeof fetch;
+    expect((await run([], () => handleColabCommand(["agents", "off"], { baseUrl: "http://127.0.0.1:1", fetchImpl }))).code).toBe(0);
+    expect(requests).toEqual([["PUT", "/api/colab/settings", { agentAccess: false }]]);
+  });
+
+  test("stops one runtime or all of them, and goes on after a failure", async () => {
+    const requests: string[] = [];
+    const deps = {
+      baseUrl: "http://127.0.0.1:1",
+      fetchImpl: (async (url: string, init: RequestInit = {}) => {
+        const request = `${init.method ?? "GET"} ${new URL(url).pathname}`;
+        requests.push(request);
+        if (request.endsWith("/ocx-gone")) return Response.json({ error: "There is no such runtime.", code: "runtime_not_found" }, { status: 404 });
+        return Response.json(request === "GET /api/colab" ? { runtimes: [{ id: "ocx-gone" }, { id: "ocx-two" }] } : { ok: true, stopped: true });
+      }) as unknown as typeof fetch,
+    };
+    const stop = (...args: string[]) => run([], () => handleColabCommand(["stop", ...args], deps));
+    expect(await stop("ocx-one")).toMatchObject({ code: 0, out: "Stopped ocx-one." });
+    expect(await stop()).toMatchObject({ code: 4, out: "Stopped ocx-two.", err: expect.stringContaining("There is no such runtime.") });
+    expect(requests).toEqual(["DELETE /api/colab/runtimes/ocx-one", "GET /api/colab", "DELETE /api/colab/runtimes/ocx-gone", "DELETE /api/colab/runtimes/ocx-two"]);
+    expect((await run(["stop"]))).toMatchObject({ code: 1, err: expect.stringContaining("ocx start") });
+  });
+});
+
+describe("connecting clients", () => {
+  test("connects every client found, reports each one, and disconnects them again", async () => {
+    // The real command in a temporary user home: the only way a test may let it look for clients.
+    const { env, home, openCodexHome, dispose } = colabHome();
+    const [codex, claude] = [join(home, ".codex", "config.toml"), join(home, ".claude.json")];
+    async function ocx(...args: string[]): Promise<{ code: number; out: string }> {
+      const child = Bun.spawn([process.execPath, repoPath("src/cli/index.ts"), "colab", ...args], { env, cwd: home, stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+      const [code, out] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+      return { code, out: out.trim() };
+    }
+    try {
+      mkdirSync(join(home, ".codex"));
+      writeFileSync(codex, 'model = "x"\n');
+      writeFileSync(claude, '{ "mcpServers": { "opencodex-colab": { "command": "mine" } } }');
+      const connected = await ocx("connect", "--json");
+      expect(connected.code).toBe(5);
+      expect(JSON.parse(connected.out)).toMatchObject({ ok: false, clients: [{ id: "codex", changed: true, client: { state: "connected" } }, { id: "claude", error: { code: "foreign_entry" } }] });
+      expect((await ocx("agents")).out.split("\n")).toEqual([
+        "Agents may use Google Colab: yes",
+        `Codex: connected (${codex})`,
+        `Claude Code: has an entry OpenCodex did not write (${claude})`,
+      ]);
+      expect(await ocx("disconnect")).toMatchObject({ code: 0, out: expect.stringContaining("Codex: disconnected") });
+      expect(readFileSync(codex, "utf8")).toBe('model = "x"\n');
+      expect(readFileSync(join(openCodexHome, "colab-client-entries.json"), "utf8")).toBe("{}\n");
+    } finally { dispose(); }
+  }, 4 * SPAWN_BUDGET_MS);
+
+  test("the question after the first sign-in is asked once, and only a person answers it", async () => {
+    const options = { homeDir: google.home, configDir: google.home };
+    writeFileSync(join(google.home, ".claude.json"), "{}\n");
+    const questions: string[] = [];
+    const offer = (answer: string, canAsk = true) => run([], async () => {
+      await offerColabClients({ canAsk, ask: async question => { questions.push(question); return answer; } }, options);
+      return 0;
+    });
+    const state = () => listColabClients(options).find(client => client.id === "claude")!.state;
+    expect((await offer("y", false)).out).toBe("Let your coding agents use it with: ocx colab connect");
+    expect((await offer("n")).out).toContain("ocx colab connect");
+    expect((await offer("y")).out).toBe("");
+    expect(questions).toEqual([expect.stringContaining("Claude Code")]);
+    expect(state()).toBe("not_connected");
+    // A user who has not decided yet: Enter is the yes the question shows.
+    rmSync(join(google.home, "colab-client-entries.json"));
+    expect((await offer("")).out).toContain("Claude Code: connected");
+    expect(state()).toBe("connected");
   });
 });

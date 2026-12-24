@@ -570,7 +570,7 @@ Integration pages show completed-installation guidance only for a mounted Adviso
 `contextMode: "full"` expands bounded per-message/transcript caps (128k/512k chars) and strips
 `<system-reminder>` wrappers before clipping.
 
-`src/advisor/client-mcp.ts` manages per-client `opencodex-advisor` MCP registration (`selfLaunchArgv`
+`src/advisor/client-mcp.ts` manages per-client `opencodex-advisor` MCP registration (the clients' paths and entry formats come from `src/integrations/mcp-client-config.ts`, which Google Colab shares; `selfLaunchArgv`
 for both source-entrypoint and standalone executable installs plus explicit `OPENCODEX_HOME` and `BUN_BE_BUN=1`
 propagation), hooks (OpenCodex appends one standalone `UserPromptSubmit` group running the POSIX single-quoted script path, and records it with the hook script and skill file in `<configDir>/advisor-hook-registrations.json`; when the same command is already registered by the user, or ambiguously, the file is left as it is and nothing is recorded; the hook script's own path assignments are single-quoted too), and skills across compatible clients (`workbuddy`, `workbuddy-ai`, `qoder`, `qoder-cn`,
 `commandcode`, `cline` with 900s timeout and explicit user confirmation, `opencode` with 900_000ms

@@ -260,6 +260,10 @@ async function handleTelemetryRoutesOnDemand(ctx: ManagementContext): Promise<Re
 /** Lazy: Google Colab is optional, so a user without it never runs `src/colab/`. */
 async function handleColabRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/colab")) return null;
+  if (pathInManagementNamespace(ctx.url.pathname, "/api/colab/clients")) {
+    const { handleColabClientRoutes } = await import("./management/colab-client-routes");
+    return handleColabClientRoutes(ctx);
+  }
   const { handleColabRoutes } = await import("./management/colab-routes");
   return handleColabRoutes(ctx);
 }

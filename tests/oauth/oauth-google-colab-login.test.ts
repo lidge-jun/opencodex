@@ -227,6 +227,8 @@ describe("google-colab login", () => {
     importColabClient(clientFile());
     const text = await loginCommand();
     expect(text).toContain("Logged in to google-colab. Check it with: ocx colab status");
+    // Nobody sits at this test: it is told how to connect clients, and none is touched.
+    expect(text).toEndWith("ocx colab connect");
     expect(text).not.toContain("ocx sync");
     expect(text).not.toContain("ocx models");
     expect(text).not.toContain(MARKER);

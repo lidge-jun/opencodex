@@ -27,7 +27,7 @@ export function skipsCodexShimAutoRestore(command: string | undefined, args: str
   if (command === "message") return true;
   // Explicit Antigravity task delegation owns its stdio MCP and CLI subcommands without shim repair.
   if (command === "agy-task") return true;
-  // Google Colab setup and status touch only the Colab sign-in, never a Codex shim.
+  // Google Colab owns its commands and its stdio MCP server; none of them needs the Codex shim.
   if (command === "colab") return true;
   // `resolve` is read-only inspection for embedding shells: a lookup made to populate
   // a consent surface must not trigger a shim repair side effect first.

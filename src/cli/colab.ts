@@ -1,13 +1,20 @@
-/** `ocx colab`: one-time client setup and status. Signing in and out are `ocx login` and `ocx logout`. */
+/** `ocx colab`: setup, status, and the use by agents. Signing in and out are `ocx login` and `ocx logout`. */
 import { readFileSync, statSync } from "node:fs";
 import type { ColabRuntimeSpec } from "../colab/google-api";
-import type { ColabClientSummary } from "../colab/state";
+import type { ColabClientSummary, ColabSettingsChange, ColabState } from "../colab/state";
 import type { ColabStatus } from "../colab/status";
 import { CliUsageError, printData, runCliAction, RuntimeApiError, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
 
+type ColabSettings = Pick<ColabState, "agentAccess" | "limits">;
+
 const USAGE = `Usage:
   ocx colab [status] [--json]
-  ocx colab setup [<client-file.json> | --remove] [--json]`;
+  ocx colab setup [<client-file.json> | --remove] [--json]
+  ocx colab agents [on|off] [--json]
+  ocx colab connect [<client>...] [--root <folder>]... [--json]
+  ocx colab disconnect [<client>...] [--json]
+  ocx colab stop [<runtime>] [--json]
+  ocx colab mcp [--root <folder>]...`;
 
 /** Needed only while neither an imported nor a built-in Google client exists. */
 const SETUP_STEPS = [
@@ -132,12 +139,81 @@ async function setup(args: string[], json: boolean, deps: RuntimeApiDeps): Promi
   printData(result, json, [`Google client ${result.changed ? "" : "already "}${clientLabel(result.client)}.`, "Next: ocx login google-colab"]);
 }
 
+/** Without a change it only reads. The stored client never leaves this function. */
+async function localSettings(change?: ColabSettingsChange): Promise<ColabSettings> {
+  const state = await import("../colab/state");
+  try {
+    const { agentAccess, limits } = change ? state.updateColabSettings(change) : state.readColabState();
+    return { agentAccess, limits };
+  } catch (error) {
+    if (error instanceof state.ColabSettingsError) throw new RuntimeApiError(error.message, error.httpStatus, null);
+    throw error;
+  }
+}
+
+/** Without on or off: whether agents may use Colab, and which clients have the tools. */
+async function agents(args: string[], json: boolean, deps: RuntimeApiDeps): Promise<void> {
+  const value = args.shift();
+  rejectRest(args);
+  if (value !== undefined && value !== "on" && value !== "off") throw new CliUsageError("agents takes on or off.", USAGE);
+  if (value === undefined) {
+    const { listColabClients } = await import("../colab/client-connect");
+    const { clientLines } = await import("./colab-clients");
+    const { agentAccess } = await localSettings();
+    const clients = listColabClients();
+    return printData({ agentAccess, clients }, json, [`Agents may use Google Colab: ${agentAccess ? "yes" : "no"}`, ...clientLines(clients)]);
+  }
+  const change = { agentAccess: value === "on" };
+  const { agentAccess, limits } = await viaProxy(deps, "/api/colab/settings", { method: "PUT", body: JSON.stringify(change) }, () => localSettings(change));
+  printData({ ok: true, agentAccess, limits }, json, agentAccess
+    ? ["Agents may use Google Colab.", "Give them the tools with: ocx colab connect"]
+    : ["Agents can no longer use Google Colab.", "Stop running machines with: ocx colab stop"]);
+}
+
+/** Only runtimes that OpenCodex created. The proxy owns them, so there is no way around it. */
+async function stop(args: string[], json: boolean, deps: RuntimeApiDeps): Promise<void> {
+  const named = args.shift();
+  rejectRest(args);
+  const ids = named === undefined
+    ? (await runtimeRequest<{ runtimes?: { id: string }[] }>("/api/colab", {}, deps)).runtimes?.map(runtime => runtime.id) ?? []
+    : [named];
+  const stopped: string[] = [];
+  let failure: unknown;
+  for (const id of ids) {
+    try {
+      await runtimeRequest(`/api/colab/runtimes/${encodeURIComponent(id)}`, { method: "DELETE" }, deps);
+      stopped.push(id);
+    } catch (error) {
+      failure ??= error;
+    }
+  }
+  if (!failure || stopped.length > 0) {
+    printData({ ok: !failure, stopped }, json, stopped.length > 0 ? stopped.map(id => `Stopped ${id}.`) : ["OpenCodex has no Google Colab runtime running."]);
+  }
+  if (failure) throw failure;
+}
+
+async function mcp(args: string[]): Promise<void> {
+  const { takeRoots } = await import("./colab-clients");
+  const roots = takeRoots(args, USAGE);
+  rejectRest(args);
+  const { serveColabMcp } = await import("../colab/mcp-server");
+  await serveColabMcp({ roots });
+}
+
 export async function handleColabCommand(argv: string[], deps: RuntimeApiDeps = {}): Promise<number> {
   return runCliAction(async () => {
     const args = [...argv];
     const json = takeFlag(args, "--json");
     const sub = args.shift() ?? "status";
     if (sub === "setup") return setup(args, json, deps);
+    if (sub === "agents") return agents(args, json, deps);
+    if (sub === "stop") return stop(args, json, deps);
+    if (sub === "mcp") return mcp(args);
+    if (sub === "connect" || sub === "disconnect") {
+      const { connectCommand, disconnectCommand } = await import("./colab-clients");
+      return (sub === "connect" ? connectCommand : disconnectCommand)(args, json, USAGE);
+    }
     if (sub !== "status") throw new CliUsageError("Unknown colab command.", USAGE);
     rejectRest(args);
     const status = await viaProxy(deps, "/api/colab", {}, localStatus);

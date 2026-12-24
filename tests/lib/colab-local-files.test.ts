@@ -1,0 +1,205 @@
+/** Local files of the Colab tools: allowed folders, links, atomic downloads, and transfers that outlast one call. */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, parse } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  createLocalFile, LocalFileError, openLocalFile, readCodeFile, resolveAllowedFolders, type AllowedFolders, type FolderSources,
+} from "../../src/colab/local-files";
+import { ColabToolError, type SendToColab } from "../../src/colab/mcp-proxy";
+import { startDownload, startUpload, Transfers } from "../../src/colab/mcp-transfers";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+
+let home: string;
+let project: string;
+let outside: string;
+let openCodexHome: string;
+let allowed: AllowedFolders;
+
+const sources = (overrides: Partial<FolderSources> = {}): FolderSources => ({ roots: [], clientRoots: [], cwd: project, openCodexHome, home, ...overrides });
+const codeOf = async (work: Promise<unknown>): Promise<string> => work.then(() => "no error", (error: unknown) => error instanceof LocalFileError || error instanceof ColabToolError ? error.code : String(error));
+
+beforeEach(async () => {
+  home = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-colab-files-")));
+  [project, outside, openCodexHome] = [join(home, "project"), join(home, "outside"), join(home, "project", ".ocx")];
+  for (const folder of [project, outside, openCodexHome]) mkdirSync(folder, { recursive: true });
+  writeFileSync(join(outside, "private.txt"), "private");
+  writeFileSync(join(project, "code.py"), "print(1)");
+  allowed = await resolveAllowedFolders(sources());
+});
+afterEach(() => { removeTreeWithRetry(home); });
+
+describe("allowed folders", () => {
+  test("--root wins over the client's folders, those over the working directory", async () => {
+    const offered = [pathToFileURL(outside).href, "https://example.com/", "file:///does/not/exist"];
+    expect(allowed.folders).toEqual([project]);
+    expect((await resolveAllowedFolders(sources({ clientRoots: offered }))).folders).toEqual([outside]);
+    expect((await resolveAllowedFolders(sources({ clientRoots: offered, roots: [home] }))).folders).toEqual([home]);
+    // A named folder that is gone must not open another one instead.
+    expect((await resolveAllowedFolders(sources({ clientRoots: offered, roots: [join(home, "gone")] }))).folders).toEqual([]);
+  });
+
+  test("a drive root, the home folder and the OpenCodex home are no project", async () => {
+    for (const cwd of [parse(home).root, home, openCodexHome]) expect((await resolveAllowedFolders(sources({ cwd }))).folders).toEqual([]);
+    const none = await resolveAllowedFolders(sources({ cwd: home }));
+    expect(await codeOf(openLocalFile(join(project, "code.py"), none))).toBe("path_not_allowed");
+  });
+
+  test("the OpenCodex home stays closed inside an allowed folder", async () => {
+    writeFileSync(join(openCodexHome, "auth.json"), "{}");
+    expect(await codeOf(openLocalFile(".ocx/auth.json", allowed))).toBe("path_not_allowed");
+    expect(await codeOf(createLocalFile(".ocx/auth.json", "x", true, allowed))).toBe("path_not_allowed");
+  });
+});
+
+describe("reading", () => {
+  test("follows a link that stays inside and refuses one that leads out", async () => {
+    mkdirSync(join(project, "real"));
+    writeFileSync(join(project, "real", "a.txt"), "inside");
+    symlinkSync(join(project, "real"), join(project, "alias"), "junction");
+    symlinkSync(outside, join(project, "escape"), "junction");
+    const file = await openLocalFile("alias/a.txt", allowed);
+    const bytes = new Uint8Array(file.size);
+    await file.read(bytes, 0);
+    await file.close();
+    expect(new TextDecoder().decode(bytes)).toBe("inside");
+    for (const path of ["escape/private.txt", "real/../escape/private.txt", join(outside, "private.txt"), "../outside/private.txt"]) {
+      expect(await codeOf(openLocalFile(path, allowed))).toBe("path_not_allowed");
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("refuses a file link that leads out, and a pipe without waiting", async () => {
+    symlinkSync(join(outside, "private.txt"), join(project, "notes.txt"));
+    expect(await codeOf(openLocalFile("notes.txt", allowed))).toBe("path_not_allowed");
+    expect(Bun.spawnSync(["mkfifo", join(project, "pipe")]).exitCode).toBe(0);
+    expect(await codeOf(openLocalFile("pipe", allowed))).toBe("not_a_file");
+  });
+
+  test.skipIf(process.platform !== "win32")("refuses network paths, device paths and hidden streams", async () => {
+    for (const path of ["\\\\127.0.0.1\\share\\a.txt", "//127.0.0.1/share/a.txt", `\\\\?\\${join(project, "code.py")}`, "code.py:hidden", join(project, "code.py:hidden")]) {
+      expect(await codeOf(openLocalFile(path, allowed))).toBe("path_not_allowed");
+    }
+    // Another spelling of the same place is the same place.
+    const file = await openLocalFile(join(project, "code.py").toUpperCase(), allowed);
+    expect(file.size).toBe(8);
+    await file.close();
+  });
+
+  test("names what is wrong with a path or a code file", async () => {
+    expect(await codeOf(openLocalFile("absent.txt", allowed))).toBe("file_not_found");
+    expect(await codeOf(openLocalFile(".", allowed))).toBe("not_a_file");
+    expect(await readCodeFile("code.py", allowed)).toBe("print(1)");
+    writeFileSync(join(project, "binary.py"), new Uint8Array([0xff, 0xfe, 0x00]));
+    writeFileSync(join(project, "long.py"), "x".repeat(1_000_001));
+    expect(await codeOf(readCodeFile("binary.py", allowed))).toBe("code_file_invalid");
+    expect(await codeOf(readCodeFile("long.py", allowed))).toBe("code_file_invalid");
+  });
+});
+
+describe("writing", () => {
+  const save = async (path: string, text: string, overwrite = false): Promise<string> => {
+    const target = await createLocalFile(path, "remote-name.txt", overwrite, allowed);
+    await target.write(new TextEncoder().encode(text));
+    expect(existsSync(target.path) && readFileSync(target.path, "utf8") === text).toBe(false);
+    await target.commit();
+    await target.discard();
+    return target.path;
+  };
+
+  test("gives the file its name only when it is complete, in folders it creates", async () => {
+    expect(await save("new/deep/a.txt", "one")).toBe(join(project, "new", "deep", "a.txt"));
+    expect(await save("new", "two")).toBe(join(project, "new", "remote-name.txt"));
+    expect(readFileSync(join(project, "new", "deep", "a.txt"), "utf8")).toBe("one");
+    expect(readdirSync(join(project, "new")).sort()).toEqual(["deep", "remote-name.txt"]);
+  });
+
+  test("replaces a file only when asked, also one that appeared meanwhile", async () => {
+    await save("a.txt", "one");
+    expect(await codeOf(save("a.txt", "two"))).toBe("file_exists");
+    await save("a.txt", "three", true);
+    expect(readFileSync(join(project, "a.txt"), "utf8")).toBe("three");
+    const late = await createLocalFile("late.txt", "x", false, allowed);
+    await late.write(new TextEncoder().encode("ours"));
+    writeFileSync(join(project, "late.txt"), "theirs");
+    expect(await codeOf(late.commit())).toBe("file_exists");
+    expect(readFileSync(join(project, "late.txt"), "utf8")).toBe("theirs");
+    expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
+  });
+
+  test("a link never leads the file out", async () => {
+    symlinkSync(outside, join(project, "escape"), "junction");
+    for (const path of ["escape", "escape/a.txt", "escape/new/a.txt", "../outside/a.txt"]) {
+      expect(await codeOf(createLocalFile(path, "a.txt", true, allowed))).toBe("path_not_allowed");
+    }
+    expect(readdirSync(outside)).toEqual(["private.txt"]);
+  });
+
+  test.skipIf(process.platform === "win32")("notices a folder that became a link during the download", async () => {
+    mkdirSync(join(project, "out"));
+    const target = await createLocalFile("out/a.txt", "a.txt", false, allowed);
+    await target.write(new TextEncoder().encode("data"));
+    renameSync(join(project, "out"), join(project, "moved"));
+    symlinkSync(outside, join(project, "out"));
+    expect(await codeOf(target.commit())).toBe("file_changed");
+    expect(readdirSync(outside)).toEqual(["private.txt"]);
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("says when a folder cannot be written", async () => {
+    mkdirSync(join(project, "locked"));
+    chmodSync(join(project, "locked"), 0o500);
+    expect(await codeOf(createLocalFile("locked/a.txt", "a.txt", false, allowed))).toBe("file_not_saved");
+  });
+});
+
+describe("a transfer that takes longer than one call", () => {
+  test("answers in_progress, goes on, and gives its result to a later call", async () => {
+    const release = Promise.withResolvers<void>();
+    const send: SendToColab = async () => { await release.promise; return Response.json({ path: "/content/code.py" }); };
+    const transfers = new Transfers();
+    const id = await startUpload(transfers, send, { path: "code.py", runtime: "ocx-one" }, allowed);
+    expect(Transfers.owns(id)).toBe(true);
+    const first = await transfers.wait(id, 20);
+    expect(first).toMatchObject({ status: "in_progress", job_id: id, kind: "upload", transferred_bytes: 0, total_bytes: 8, next_call_arguments: { job_id: id } });
+    expect(transfers.running()).toMatchObject([{ job_id: id, runtime: "ocx-one" }]);
+    release.resolve();
+    expect(await transfers.wait(id, 5_000)).toEqual({ status: "done", job_id: id, remote_path: "/content/code.py", bytes: 8 });
+    expect(transfers.running()).toEqual([]);
+    expect(await codeOf(transfers.wait("transfer-unknown", 1))).toBe("job_not_found");
+  });
+
+  test("a cancelled or closed download removes its unfinished file", async () => {
+    // Answers the first part, then waits like a slow line until the request is given up.
+    const send: SendToColab = async (path, { signal }) => {
+      if (path.includes("offset=0&")) return new Response(new Uint8Array(10), { headers: { "x-colab-file-size": "1000" } });
+      return new Promise((_resolve, reject) => { signal!.addEventListener("abort", () => reject(signal!.reason)); });
+    };
+    const transfers = new Transfers();
+    const request = { remotePath: "big.bin", path: "big.bin", runtime: "ocx-one", overwrite: false };
+    const id = await startDownload(transfers, send, request, allowed);
+    expect((await transfers.wait(id, 50)).transferred_bytes).toBe(10);
+    transfers.cancel(id);
+    expect((await transfers.wait(id, 5_000)).status).toBe("cancelled");
+    await startDownload(transfers, send, request, allowed);
+    expect(readdirSync(project).filter(name => name.endsWith(".part"))).toHaveLength(1);
+    await transfers.close();
+    expect(readdirSync(project).sort()).toEqual([".ocx", "code.py"]);
+  });
+
+  test("a file that changes on either side fails instead of arriving damaged", async () => {
+    const transfers = new Transfers();
+    writeFileSync(join(project, "log.txt"), "x".repeat(100));
+    const never: SendToColab = async () => { throw new Error("nothing may be sent"); };
+    const source = await openLocalFile("log.txt", allowed);
+    truncateSync(join(project, "log.txt"), 10);
+    expect(await codeOf(source.read(new Uint8Array(100), 0))).toBe("file_changed");
+    await source.close();
+
+    let size = 1_000;
+    const growing: SendToColab = async () => { size += 1; return new Response(new Uint8Array(10), { headers: { "x-colab-file-size": String(size) } }); };
+    const id = await startDownload(transfers, growing, { remotePath: "log", path: "copy.txt", runtime: "ocx-one", overwrite: false }, allowed);
+    expect(await codeOf(transfers.wait(id, 5_000))).toBe("transfer_failed");
+    expect(existsSync(join(project, "copy.txt"))).toBe(false);
+    expect(await codeOf(startUpload(transfers, never, { path: "absent", runtime: "ocx-one" }, allowed))).toBe("file_not_found");
+  });
+});

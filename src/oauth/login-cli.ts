@@ -201,11 +201,20 @@ export function listCodeLoginProviders(): string[] {
   return listOAuthProviders().filter(name => supportsCodeLoginMode(name) || supportsDeviceLoginMode(name));
 }
 
-async function reportOAuthLogin(name: string): Promise<void> {
+/** readline writes the question to stdout, so both ends must be a terminal. */
+function terminalUser(deps: LoginCliDeps): boolean {
+  return (deps.isInteractive ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))();
+}
+
+async function reportOAuthLogin(name: string, deps: LoginCliDeps): Promise<void> {
   // No provider row and no models: nothing to sync, reload or choose from.
   if (isLoginOnlyProviderId(name)) {
     console.log(`\n✅ Logged in to ${name}. Check it with: ocx colab status`);
-    return;
+    const { offerColabClients } = await import("../cli/colab-clients");
+    return offerColabClients({
+      canAsk: terminalUser(deps) && !(deps.agentDriven ?? isAgentDriven)(),
+      ask: question => withPrompt(deps.ask, ask => ask(question)),
+    });
   }
   const reload = await notifyRunningProxyAfterOAuthLogin(name);
   console.log(`\n✅ Logged in to ${name}. Try: ocx sync`);
@@ -253,7 +262,7 @@ async function handleCodeLogin(name: string, deps: LoginCliDeps): Promise<void> 
     console.error(`\n❌ ${name} login failed (${reason}): ${publicOAuthAuthenticationErrorMessage(error)}`);
     process.exit(1);
   }
-  await reportOAuthLogin(name);
+  await reportOAuthLogin(name, deps);
 }
 
 export async function handleOAuthLogin(name: string, deps: LoginCliDeps = {}, opts: LoginCliOptions = {}): Promise<void> {
@@ -262,8 +271,7 @@ export async function handleOAuthLogin(name: string, deps: LoginCliDeps = {}, op
   if (requiresAntigravityRiskAcknowledgement(name)) {
     const decision = await resolveAntigravityRiskAcknowledgement({
       flag: opts.acceptAntigravityRisk === true,
-      // readline writes the question to stdout, so both ends must be a terminal.
-      interactive: (deps.isInteractive ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))(),
+      interactive: terminalUser(deps),
       agentDriven: (deps.agentDriven ?? isAgentDriven)(),
       warn: text => console.error(text),
       ask: question => withPrompt(deps.ask, ask => ask(question)),
@@ -303,7 +311,7 @@ export async function handleOAuthLogin(name: string, deps: LoginCliDeps = {}, op
   // A device or polling provider never prompts, so nothing above waited on the launcher. It is
   // still owed an answer before this claims the login worked.
   await browser.settled();
-  await reportOAuthLogin(name);
+  await reportOAuthLogin(name, deps);
 }
 
 export function providerConfigFromKeyLoginProvider(def: KeyLoginProvider, key: string, baseUrlOverride?: string): OcxProviderConfig {

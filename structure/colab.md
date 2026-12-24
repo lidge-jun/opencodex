@@ -1,6 +1,6 @@
 # Google Colab
 
-`src/colab/` is an optional subsystem that uses a Google account's own Colab plan. It holds the sign-in, its settings, a status, the runtimes OpenCodex creates and the jobs that run code on them. A user who never signs in to Colab executes none of it.
+`src/colab/` is an optional subsystem that uses a Google account's own Colab plan. It holds the sign-in, its settings, a status, the runtimes OpenCodex creates, the jobs that run code on them, and the tools for coding agents. A user who never signs in to Colab executes none of it.
 
 ## Login-only provider
 
@@ -92,9 +92,37 @@ A runtime uses the user's plan as long as it exists, so every way to lose sight 
 
 With `agentAccess` off every one of them answers `agent_access_off`, except stopping a runtime and cancelling a job. `src/colab/errors.ts` holds the refusals and maps every error of the feature to its code, text and HTTP status.
 
+## Tools for coding agents
+
+`ocx colab mcp` serves seven tools over stdio: `colab_status`, `colab_run`, `colab_job`, `colab_start_runtime`, `colab_upload`, `colab_download` and `colab_stop_runtime`. The user's consent is the sign-in; after it the agent chooses hardware, runtimes, sessions, lifetime and files itself. The tool descriptions in `src/colab/mcp-server.ts` give it what it needs for that and set no limit of their own.
+
+- The process holds no Google credential. `src/colab/mcp-proxy.ts` finds the running proxy like every other command and passes on only a refusal's code, its fixed text and a Google Cloud console link. `src/colab/mcp-results.ts` copies the answers field by field, so no account, project number, address or token reaches an agent.
+- One call waits 45 seconds, because many clients end a tool call after 60. Clients whose entry sets a long timeout wait up to 240 seconds through `OCX_COLAB_MCP_WAIT_MS`. A job that goes on answers `in_progress` with `next_call_arguments` for `colab_job`. A client that cancels or times out only stops waiting; `action: "cancel"` is the one way to cancel a job.
+- `ocx colab agents on` and `off` change `agentAccess` through the running proxy, or in `colab.json` itself when none runs; without a value the command also lists the state of every client. `ocx colab stop` stops one runtime or all that OpenCodex created, and needs the running proxy, which owns them.
+- Each process has a random `client` id, which gives its agent sessions of its own on a runtime shared with another agent.
+- Uploads and downloads run in this process as jobs called `transfer-...` and end with it. `src/colab/mcp-transfers.ts` moves one part of at most 16 MiB at a time.
+
+## Local files
+
+`src/colab/local-files.ts` is the only code that opens a path an agent names; the proxy never does.
+
+- Allowed are the `--root` folders; without them the folders the client offers as MCP roots; without those the working directory, unless that is a drive root, the home folder or inside the OpenCodex home. The OpenCodex home stays closed also inside an allowed folder, because it holds the sign-ins.
+- A path is resolved to its real place before it is compared, so neither a symbolic link nor a junction leads out. After opening, the open file is compared with that place again. On Windows a network path outside the allowed folders is refused before it is looked at, because looking already signs in to that computer.
+- A download is written to a temporary file in the target folder and takes its name in one step when it is complete. An existing file is kept unless the agent sets `overwrite`.
+
+## Connected clients
+
+- `src/integrations/mcp-client-config.ts` holds where each client keeps its MCP servers and what an entry looks like there. The Advisor uses the same module.
+- `src/colab/client-connect.ts` registers `opencodex-colab` for the Advisor's clients and for Codex, only when the user connects a client. `colab-client-entries.json` in the OpenCodex home records the exact entry before it is written. Only a recorded entry is replaced or removed; one that OpenCodex did not write, or that was changed since, is refused with its file unchanged. The first edit of a file keeps one copy in `colab-client-backups/`.
+- `src/colab/client-entry-files.ts` makes the edits as text. A JSON file keeps its indentation and line breaks. In Codex's `config.toml` one table is added at the end and everything else stays byte for byte; the edit is refused when parsing shows any other difference. Codex's file is written under the lock of `src/codex/config-write-lock.ts`, and every file only while it still holds what was read.
+- Moving an installation leaves an entry with the old path: its state is `outdated`, and connecting again renews it. Signing out removes no entry.
+- `src/server/management/colab-client-routes.ts` serves `GET /api/colab/clients` and `PUT` and `DELETE /api/colab/clients/{client}` for the dashboard. `src/cli/colab-clients.ts` does the same work in the command's own process, so that `CODEX_HOME` and similar variables of the terminal count. It also asks once, after the first sign-in in a terminal, whether to connect the clients found; an agent or a script only gets the hint.
+
 ## Verification
 
 - `tests/routing/login-only-provider.test.ts` covers the refusal of a hand-written row and the startup boundary: the core files reach `src/colab/` through no static import.
 - `tests/oauth/oauth-google-client.test.ts` covers the client order and a second, made-up service.
 - `tests/oauth/oauth-google-colab-login.test.ts`, `tests/config/colab-state.test.ts`, `tests/server/colab-routes.test.ts` and `tests/cli/cli-colab.test.ts` run against a pretend Google (`tests/helpers/google-colab-fixture.ts`) whose credentials share one marker word that no output may contain. No test signs in to Google.
 - `tests/server/colab-jobs.test.ts`, `tests/server/colab-runtimes.test.ts` and `tests/server/colab-files.test.ts` go through the management routes to a pretend Colab with a fake clock (`tests/helpers/google-colab-server.ts`). It starts code by Google's rules, so a test sees code that ran twice. Every answer, log line and ledger is searched for the marker word.
+- `tests/cli/cli-colab-mcp.test.ts` starts the real `ocx colab mcp` and talks to it over stdio, with a stand-in for the proxy's routes (`tests/helpers/colab-route-stand-in.ts`). `tests/lib/colab-local-files.test.ts` covers folders, links and broken transfers.
+- `tests/clients/colab-client-connect.test.ts` and `tests/server/colab-client-routes.test.ts` connect clients in temporary homes only.
