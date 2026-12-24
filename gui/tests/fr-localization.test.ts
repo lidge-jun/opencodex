@@ -126,6 +126,7 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "modal.apiKeyTransportBearer",
   "modal.baseUrlPlaceholder",
   "integrations.tab.codex",
+  "integrations.tab.orca",
   "integrations.tab.claude",
   "integrations.tab.grok",
   // Product name for the remote hub; French keeps the same word.

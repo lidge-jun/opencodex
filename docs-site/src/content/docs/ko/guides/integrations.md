@@ -78,6 +78,12 @@ opencodex는 자체 환경에서 이 값을 읽습니다. 게이트웨이가 프
 
 CLI의 `ocx integration client enable|disable --client <id>`는 대시보드 토글처럼 이 컴퓨터만 바꿉니다. route 의도를 쓰는 Remote Link Home에서는 이 변경을 Home 자신의 결정으로 기록하므로 `ocx sync`가 유지하고, 연결된 Child는 기본값을 그대로 따릅니다. Child가 상속하는 값을 바꾸려면 `ocx route to <client> on|off`를 사용하세요. Remote Link Child에서는 일반 토글을 거부하고 그 기기용 Home 명령을 출력합니다. 해당 Child만 제외하려면 그곳에서 `ocx route to <client> off --local`을 사용하세요. [Remote Link](/ko/guides/remote-link/)를 참고하세요.
 
+## Orca
+
+**라우트 → Orca**를 열거나 개요의 Codex 카드에서 **Orca**를 선택하세요. Orca는 자신이 실행한 Codex의 라우팅 설정을 따릅니다. Orca가 별도 설정 폴더를 쓴다면 [Codex 홈](/ko/guides/codex-integration/)이 OpenCodex에 연결된 폴더와 같은지 확인하세요. Orca 탭에서 Codex 설정과 사용량, 로그를 열 수 있습니다. 이 탭은 Orca 파일을 수정하지 않으며 별도 스위치가 없습니다.
+
+Orca의 Codex 채팅에서 메시지를 보낸 뒤 [앱별 사용량](/ko/guides/web-dashboard/#앱별-사용량)에서 **Orca**를 선택하세요. Orca 터미널에서 직접 실행한 일반 Codex CLI는 Codex로 집계될 수 있습니다.
+
 ## 스위치가 아닌 다른 다섯 서피스
 
 **API Keys**는 클라이언트가 아니라 opencodex 자체 자격 증명을 관리합니다. **Codex CLI**는 프록시 서비스가 직접 연결합니다. opencodex를 시작하면 적용되고 멈추면 네이티브 라우팅이 복원되므로 파일별 스위치가 없습니다. **Claude**는 자체 활성화 플래그와 Desktop의 Save/Apply 흐름을 유지하고, **Grok Build**는 모델을 선택한 뒤 적용하는 경계를 유지합니다. 모두 이 기능보다 먼저 있던 동작이며 바뀌지 않았습니다. **Cursor**는 아무 파일도 쓰지 않습니다. 탭에서 탐지 결과, 게이트웨이 값, 마지막 요청을 보여주고 나머지는 Cursor Private Inference 안에서 처리합니다.

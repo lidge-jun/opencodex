@@ -160,6 +160,7 @@ const ZH_TW_KEEP_ENGLISH: ReadonlySet<string> = new Set([
   "grok.title",
   // Integration tabs: client/product proper nouns kept in English
   "integrations.tab.codex",
+  "integrations.tab.orca",
   "integrations.tab.claude",
   "integrations.tab.grok",
   "integrations.tab.opencode",

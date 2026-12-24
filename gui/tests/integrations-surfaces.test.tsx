@@ -1825,6 +1825,33 @@ test("the tab strip marks every client tab and leaves the two non-client tabs ba
   expect(codexTab.textContent).toBe("Codex");
 });
 
+test("Orca opens from the Codex card without a second toggle or a configuration write", async () => {
+  testWindow.location.hash = "#integrations";
+  const [{ createRoot }, { LanguageProvider }, { default: Integrations }] = await Promise.all([
+    import("react-dom/client"), import("../src/i18n/provider"), import("../src/pages/Integrations"),
+  ]);
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<LanguageProvider><Integrations apiBase={apiBase} /></LanguageProvider>);
+  });
+  const card = container.querySelector('.integration-card[data-client="codex"]')!;
+  const link = [...card.querySelectorAll("button")].find(button => button.textContent?.trim() === "Orca")!;
+  await act(async () => {
+    link.click();
+    await testWindow.happyDOM.waitUntilComplete();
+  });
+  expect(testWindow.location.hash).toBe("#integrations/orca");
+  expect(container.querySelector("#integrations-tab-orca")?.getAttribute("aria-selected")).toBe("true");
+  const panel = container.querySelector<HTMLElement>("#integrations-panel-orca")!;
+  expect(panel.hidden).toBe(false);
+  expect(panel.textContent).toContain("Codex");
+  expect(panel.querySelectorAll('[role="switch"]')).toHaveLength(0);
+  expect(container.querySelectorAll('.integration-card[data-client="orca"]')).toHaveLength(0);
+  expect(requests.filter(request => request.method !== "GET")).toEqual([]);
+  await act(async () => { panel.querySelector<HTMLButtonElement>("button")!.click(); });
+  expect(testWindow.location.hash).toBe("#integrations/codex");
+});
+
 test("the LazyCodex role section sits on the omo tab and only when LazyCodex is detected", async () => {
   const [{ createRoot }, { LanguageProvider }, { default: Integrations }] = await Promise.all([
     import("react-dom/client"),

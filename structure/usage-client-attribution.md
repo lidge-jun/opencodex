@@ -22,6 +22,13 @@ Hermes exports set `extra_headers.originator` to `hermes` in the managed provide
 The classifier also accepts the native versioned `HermesAgent/` user agent. The dashboard shows
 the bounded `hermes` value as **Hermes Agent** in Usage and Logs.
 
+Orca [initializes the Codex app server](https://github.com/stablyai/orca/blob/3321bbd02283b7a0c4f4bc6a950cce7b7edb9329/src/main/codex/app-server/codex-app-server-handshake.ts#L10)
+with the name `orca_desktop`. That exact originator or a versioned `orca_desktop/` user agent
+identifies `orca` in Logs, Usage and the app filter. Conflicting recognized signatures stay
+`unknown`. Orca has its own app counter, separate from the three native Codex clients.
+Historical `clientName` hints alone cannot establish the original pair of headers and never
+reclassify an old row.
+
 T3 Code, and GOAT releases before `goat2`, launch Codex with `CODEX_INTERNAL_ORIGINATOR_OVERRIDE` set
 to `T3 Code`, so their requests carry originator `T3 Code` and a `T3 Code/<version>` user agent.
 Either one is `t3code`. Codex appends the

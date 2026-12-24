@@ -206,6 +206,23 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
                 </button>
               </section>
             )}
+            {definition.id === "orca" && (
+              <section className="integration-native-page" aria-labelledby="orca-integration-title">
+                <h3 id="orca-integration-title">{t("integrations.tab.orca")}</h3>
+                <p>{t("integrations.orca.body")}</p>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="btn btn-ghost" onClick={() => selectTab("codex", true)}>
+                    {t("integrations.tab.codex")}
+                  </button>
+                  <button type="button" className="btn btn-ghost" onClick={() => navigateHash("usage")}>
+                    {t("nav.usage")}
+                  </button>
+                  <button type="button" className="btn btn-ghost" onClick={() => navigateHash("logs")}>
+                    {t("nav.logs")}
+                  </button>
+                </div>
+              </section>
+            )}
             {definition.id === "grok" && <Grok apiBase={apiBase} active={active} />}
             {definition.id === "claude" && <Claude apiBase={apiBase} active={active} embedded />}
             {definition.id === "claudeDesktop" && (

@@ -6,7 +6,7 @@ import { useT } from "../../i18n/shared";
 import { Notice, Switch, type NoticeTone } from "../../ui";
 import ClientMark from "../../components/ClientMark";
 import { useHelpToggle } from "../../components/v2-connect/help-toggle";
-import { markFor } from "../../components/integration-marks";
+import { INTEGRATION_MARKS, markFor } from "../../components/integration-marks";
 import IntegrationStateBadge from "./IntegrationStateBadge";
 import ConsequenceDialog, { type ConsequenceCopy } from "./ConsequenceDialog";
 import RestoreDialog from "./RestoreDialog";
@@ -255,6 +255,12 @@ function OverviewCard({
             />
             {blockedText && <p className="integration-toggle-blocked">{blockedText}</p>}
           </div>
+        )}
+        {row.id === "codex" && (
+          <button type="button" className="btn btn-ghost" onClick={() => navigateHash("integrations/orca")}>
+            <ClientMark src={INTEGRATION_MARKS.orca} label={t("integrations.tab.orca")} size={14} />
+            {t("integrations.tab.orca")}
+          </button>
         )}
         <button type="button" className="btn btn-ghost" onClick={onOpen} tabIndex={-1}>
           {t("integrations.action.settings")}

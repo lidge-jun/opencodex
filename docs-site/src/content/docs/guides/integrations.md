@@ -366,6 +366,16 @@ opencodex reads these from its own environment. If your gateway runs with a prof
 or a relocated home, start opencodex with the same variables set, or it will
 correctly follow a different installation.
 
+## Orca
+
+Open **Route → Orca** or choose **Orca** on the Codex card. Orca uses the routing settings
+of the Codex app server it starts. Check that this instance uses the [Codex home](/guides/codex-integration/)
+set up for OpenCodex, especially when Orca uses a separate home. The tab links to Codex,
+Usage and Logs without changing Orca files or adding a second switch.
+
+Send a message in an Orca Codex chat, then [filter Usage by app](/guides/web-dashboard/#usage-by-app)
+and choose **Orca**. Running the ordinary Codex CLI in an Orca terminal may still count as Codex.
+
 ## The other five surfaces are not switches
 
 **API Keys** manages opencodex's own credentials and is not a client at all. **Codex
