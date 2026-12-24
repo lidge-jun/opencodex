@@ -49,6 +49,9 @@ const DPAPI_SIGNATURE = { args: ["ptr", "ptr", "ptr", "ptr", "ptr", "u32", "ptr"
 
 type NativeDpapi = (operation: Operation, data: Uint8Array) => Uint8Array;
 let nativeDpapi: NativeDpapi | undefined;
+// A DATA_BLOB holds the raw address of its bytes, which keeps nothing alive. So everything that Windows reads or
+// writes in a call stays in here until the call is over.
+const usedByWindows = new Set<Uint8Array>();
 
 function dataBlob(bytes: Uint8Array): Buffer {
   const blob = Buffer.alloc(DATA_BLOB_BYTES);
@@ -88,11 +91,14 @@ function loadNativeDpapi(): NativeDpapi | null {
     const input = dataBlob(data);
     const entropy = dataBlob(ENTROPY);
     const output = Buffer.alloc(DATA_BLOB_BYTES);
-    const call = operation === "protect" ? CryptProtectData : CryptUnprotectData;
-    // Description, reserved and prompt are null; Windows reports no detail worth propagating.
-    if (!call(ptr(input), null, ptr(entropy), null, null, CRYPTPROTECT_UI_FORBIDDEN, ptr(output))) {
-      throw new Error("desktop_compatibility_key_protection_failed");
-    }
+    const call = operation === "protect" ? CryptProtectData : CryptUnprotectData, used = [data, input, ENTROPY, entropy, output];
+    for (const bytes of used) usedByWindows.add(bytes);
+    try {
+      // Description, reserved and prompt are null; Windows reports no detail worth propagating.
+      if (!call(ptr(input), null, ptr(entropy), null, null, CRYPTPROTECT_UI_FORBIDDEN, ptr(output))) {
+        throw new Error("desktop_compatibility_key_protection_failed");
+      }
+    } finally { for (const bytes of used) usedByWindows.delete(bytes); }
     const length = output.readUInt32LE(0);
     const address = Number(output.readBigUInt64LE(8)) as Pointer;
     // Every step after a successful call sits inside try so the native buffer is always

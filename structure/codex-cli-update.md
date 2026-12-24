@@ -165,9 +165,12 @@ isolation from unrelated inheritable handles, not reverse protection from a fore
 
 The output pipe uses an unpredictable name, a protected current-token-user DACL, remote-client
 rejection, and a real overlapped read buffer/event. Cancellation retains that memory until native
-completion settles; neither `PeekNamedPipe` nor a Worker script URL is used. Captured bytes are
-decoded together as UTF-8. Installer output is discarded; pack captures 1 MiB and continues draining
-excess without termination. Neither policy adds an overall deadline or running-abort kill. Version
+completion settles; neither `PeekNamedPipe` nor a Worker script URL is used. Whether a read is pending, over or failed is
+decided by the status that Windows returns or writes into that memory, never by `GetLastError`: that is a second call, and Bun
+can make a Windows call of its own in between. The log names a failed read with the call and its status, unless the child
+already had another reason to fail, such as its deadline. The log keeps the first one. The memory comes from
+`src/lib/fixed-buffer.ts`, so Bun does not move it while a read is pending. Captured bytes are decoded together
+as UTF-8. Installer output is discarded; pack captures 1 MiB and continues draining excess without termination. Neither policy adds an overall deadline or running-abort kill. Version
 alone has the existing 16 KiB, 8 second deadline and 1 second reap policy and may terminate its Job.
 A termination acknowledgment, timeout, I/O error, failed wait/query or PID absence is not terminal.
 The original primary handle must signal and a successful Job accounting query must report zero
@@ -177,7 +180,7 @@ emptiness. Normal `CreateProcess` descendants are covered; WMI-created processes
 handles owned. Such owners and lease/staging remain retained with `child_cleanup_failed`; the job
 projects the child as terminal and the lease as retained, without claiming successful cleanup.
 Unknown results retain the owner and all lease/staging obligations. Setup failures with no process
-use `cleanupUnstartedWindowsChild` to settle any connect operation and release only owned handles.
+use `cleanupUnstartedWindowsChild` to release only owned handles.
 
 The Windows transaction adopts lifetime and lease/staging retention before every child start,
 including pack. Its strong owner registry keeps unknown children and their toolchain pins alive.
@@ -464,10 +467,9 @@ before commit/spawn, publishes each child group after spawn, and records termina
 release. On Windows the same protocol uses the native job-store backend's pinned canonical ancestry,
 private DACLs, bounded regular-file reads, file flush and handle-bound publication. Uncertainty is
 durable before commit; each installer/verifier Job name is armed before native creation. Its primary
-PID and native creation FILETIME are published after start. `src/codex/windows-cli-recovery.ts`
-opens only that random global Job for query and verifies the original process lifetime is terminal.
-`src/codex/windows-cli-recovery-guardian.ts` starts a separate observer after Job assignment and
-before primary resume. It inherits only a query-only Job handle and a pre-opened private proof file;
+PID and native creation FILETIME are published after start. `src/codex/windows-cli-recovery.ts` opens only that random global Job
+for query and verifies the original process lifetime is terminal. Only the ntdll statuses for an unknown name and an unknown PID
+mean absence, never `GetLastError`. `src/codex/windows-cli-recovery-guardian.ts` starts a separate observer after Job assignment and before primary resume. It inherits only a query-only Job handle and a pre-opened private proof file;
 it cannot terminate the installer. Only zero Job members permits its flushed terminal proof. This
 proof is also required after restart: name disappearance alone cannot prove descendant termination.
 An observer that dies or fails leaves its armed evidence fenced for a restart. Normal settlement also
@@ -537,7 +539,7 @@ Standalone pairing requires the configured literal `127.0.0.1` or `::1` loopback
 On Windows, `src/codex/cli-update-job-store-windows.ts` maps the same ledger contract onto NTFS handle semantics and the public admit/read/finish API in `src/codex/cli-update-job.ts` dispatches to it asynchronously. Each ancestor from the volume root is opened relative to its already-held parent — never a re-parsed path — and refused on any reparse attribute, then evaluated under the "trusted-ancestry" ACL policy (owner is the serving token or SYSTEM/Administrators/TrustedInstaller; untrusted grantees may hold read and, on admin-owned ancestors only, broad create-only rights). The config-root parent and a pre-existing config root are verified under the "write-private" policy and are never rehardened; only a directory the call itself creates is icacls-hardened and held to the strict "private" rule. File identity is the volume serial plus 128-bit file ID with single link and no pending delete, the dev:ino analog. Ledger writes go through a private hardened temp that is byte/ACL/identity-verified, renamed while its handle is held, re-read through the published name, and flushed at the directory. The admission mutex is a mkdir lock plus an owner record released only while both held pins still show this call identity and content, so a leftover lock blocks later admission exactly like POSIX. ACL snapshots are taken per phase through the shared bounded PowerShell read in `src/lib/windows-owner-acl.ts` (async variant), not per path. Pins bind each object to its verified state for the operation and the private DACL confines writers, but this is not a proof against concurrent mutation by the serving account or an elevated process, which sit inside the trust boundary as on POSIX. The backend is x64-only; cross-account (other-SID) and ARM64 behavior are unverified.
 
 The job ledger continues to use the serving-account ACL policies from
-`src/lib/windows-owner-acl.ts`. The machine-only policies are for
+`src/lib/windows-owner-acl.ts`, which [reads in the process first](config-ownership.md#checks-that-read-in-the-process-first). The machine-only policies are for
 [Windows Desktop scheduler discovery](ops/desktop-supervision.md#windows-desktop-service-runtime).
 
 The existing-ancestor policy ignores inherit-only templates; it never authorizes creating a child

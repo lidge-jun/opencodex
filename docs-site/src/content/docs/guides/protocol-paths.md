@@ -223,6 +223,9 @@ These paths still use the internal Responses bridge or are not covered:
   on adaptive or enabled thinking. The proxy strips that nested field when the beta is absent or
   the destination does not support it, preserving the rest of the thinking configuration. Cloud
   vendor endpoints and third-party compatible providers do not inherit first-party beta support.
+  An `output_config` on a single message is sent only with `per-turn-control-2026-07-01` or
+  `mid-conversation-output-config-2026-07-01`. When neither is forwarded, the proxy removes that
+  field, so the message uses the request's top-level `output_config`.
   Pairing uses the final header, including operator-configured betas; a beta alone is valid for
   [thinking transformation diagnostics](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking).
   Dropped beta names appear once in the proxy log as `anthropic-beta-dropped=<names>`.
