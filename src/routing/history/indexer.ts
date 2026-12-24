@@ -445,7 +445,7 @@ function fullRebuild(dbHandle: Database, reason: string): void {
   const path = usageLogPath();
   const revision = sourceIdentity();
   recordSourceMeta(dbHandle, revision);
-  if (!existsSync(path)) {
+  if (revision === null) {
     setMeta(dbHandle, HISTORY_META_KEYS.sourceSize, 0);
     setMeta(dbHandle, HISTORY_META_KEYS.indexedOffset, 0);
     setMeta(dbHandle, HISTORY_META_KEYS.indexedRows, 0);

@@ -159,7 +159,7 @@ owns its [recovery attempt telemetry](transports/response-turn-membership.md). C
 Recovery recognises all four codex-rs message types (NEW_TASK, MESSAGE, FOLLOWUP_TASK,
 FINAL_ANSWER); a FINAL_ANSWER envelope may omit the Task name line, in which case the
 structured recipient is not cross-checked because the envelope names no recipient, and
-admission remains the trust boundary.
+admission remains the trust boundary. [Policy candidates](data-planes/policy-task-recovery.md) share one recovery.
 
 `src/server/responses/encrypted-payload.ts` uses bounded concatenation only to recognize otherwise
 unreadable split-token shapes. The sanitizer preserves just those fragment objects and continues

@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 14.
+Declared capabilities: 19.
 
 ### `ocx codex-provider`
 
@@ -239,3 +239,89 @@ Drives no management route.
 
 - Local OS service manager: macOS launchd, Linux systemd, Windows Task Scheduler or WinSW. No management API or JSON mode.
 - remove is an alias for uninstall.
+
+### `ocx tray install`
+
+Usage: `ocx tray install [--no-start] [--json]`
+
+Windows tray install.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--no-start` | boolean | Install without starting the tray. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- Lifecycle writes require Windows.
+
+### `ocx tray start`
+
+Usage: `ocx tray start [--json]`
+
+Windows tray start.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- Lifecycle writes require Windows.
+
+### `ocx tray stop`
+
+Usage: `ocx tray stop [--json]`
+
+Windows tray stop.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- Lifecycle writes require Windows.
+
+### `ocx tray status`
+
+Usage: `ocx tray status [--json]`
+
+Windows tray status.
+
+State-changing: no. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- Lifecycle writes require Windows.
+
+### `ocx tray uninstall`
+
+Usage: `ocx tray uninstall [--json]`
+
+Windows tray uninstall.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- remove aliases uninstall.

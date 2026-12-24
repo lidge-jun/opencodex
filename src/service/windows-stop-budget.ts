@@ -7,7 +7,8 @@
  * step after admission that waits on the machine has a cap, and these constants are those
  * caps. Opening the bind-time watches and the caller's authorizer are not capped; the
  * authorizer normally runs inside terminateAndWait. Scheduler restarts can apply unused
- * deadline slack to registration rechecks without extending the termination work itself.
+ * deadline slack to registration rechecks without extending the termination work itself, and
+ * package updates to the process list and to ending the task.
  *
  * Pure arithmetic; the callers own the clock.
  */

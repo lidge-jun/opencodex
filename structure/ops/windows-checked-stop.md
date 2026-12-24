@@ -124,7 +124,7 @@ and task-instance proof. It reserves all later steps and can use deadline slack 
 up to 10 s each. Binding reserves the 2 s task proof; the proof can use the 3 s termination window
 only if no bound target remains. During a Windows npm or pnpm package update, the first fresh
 process snapshot for a registered Scheduler task can use up to 10 s after reserving time for
-all later stop steps. A read that finishes without a usable process list (neither a timeout nor a denial) is read once more, only while a whole 5 s enumeration cap still fits before that reserved time, and the stop binds to the second read alone; a second failure refuses with nothing changed (#9270). The task-end proof keeps its 2 s cap. Reused snapshots,
+all later stop steps. A read that finishes without a usable process list (neither a timeout nor a denial) is read once more, only while a whole 5 s enumeration cap still fits before that reserved time, and the stop binds to the second read alone; a second failure refuses with nothing changed (#9270). The task-end proof of the same update can use what is left before that reserved time, from 2 s up to 10 s, because starting PowerShell alone can take longer than 2 s (#10165). The total deadline stays the same. Reused snapshots,
 ordinary CLI stops and HTTP stops retain their normal budgets.
 Windows access refusal, a helper timeout, and an unreadable process table have separate messages.
 Opening bind-time watches and the other authorization calls have no individual cap. Authorization

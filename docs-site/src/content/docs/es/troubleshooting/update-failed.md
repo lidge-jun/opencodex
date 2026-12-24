@@ -35,6 +35,8 @@ Para otros fallos, ejecuta `ocx update` en un terminal para ver los detalles. El
 
 Si una actualización con npm, pnpm o Bun necesita una lista de procesos actualizada para una tarea programada de Windows registrada, el límite habitual de cinco segundos puede ampliarse a diez si queda tiempo suficiente para detener la tarea y verificar el resultado. Si esa consulta termina sin una lista utilizable, se repite una vez mientras todavía quepa un límite completo de cinco segundos. La parada de una actualización dispone de 75 segundos, salvo que `OCX_STOP_DEADLINE_MS` esté definido. Al ejecutar `ocx stop` directamente, se mantienen el límite de cinco segundos, una sola consulta y 60 segundos.
 
+Para finalizar la tarea programada se inicia PowerShell, que puede tardar en un PC muy ocupado. Durante una actualización, este paso puede usar hasta diez segundos de la misma manera. Al ejecutar `ocx stop` directamente, se mantienen dos segundos.
+
 <a id="finish-the-update"></a>
 
 ## Finalizar la actualización

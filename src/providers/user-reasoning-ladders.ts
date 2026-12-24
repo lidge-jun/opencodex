@@ -22,25 +22,26 @@ function setMarks(provider: OcxProviderConfig, models: readonly string[]): void 
 /**
  * Preserve explicit per-model choices when a provider form omits reasoning metadata.
  * `live` is the saved row at the same destination, `builtIn` the preset lists for a new row.
+ * Returns an error when the request names a default that a kept list does not offer.
  */
 export function carryUserReasoningLadders(
   candidate: OcxProviderConfig,
   submitted: Record<string, unknown>,
   live: OcxProviderConfig | undefined,
   builtIn?: Ladders,
-): void {
-  if (Object.hasOwn(submitted, "userReasoningEffortModels")) return;
+): string | undefined {
+  if (Object.hasOwn(submitted, "userReasoningEffortModels")) return undefined;
   if (Object.hasOwn(submitted, "modelReasoningEfforts")) {
     setMarks(candidate, userLadderModels(submitted.modelReasoningEfforts,
       live?.modelReasoningEfforts ?? builtIn, live?.userReasoningEffortModels));
-    return;
+    return undefined;
   }
   // A mark without a saved list protects nothing, and would claim the built-in list instead.
   const marks = live?.userReasoningEffortModels?.filter(model => live.modelReasoningEfforts
     && Object.hasOwn(live.modelReasoningEfforts, model));
   if (!marks?.length) {
     delete candidate.userReasoningEffortModels;
-    return;
+    return undefined;
   }
   const lists = { ...candidate.modelReasoningEfforts };
   const maps = { ...candidate.modelReasoningEffortMap };
@@ -48,15 +49,23 @@ export function carryUserReasoningLadders(
   for (const model of marks) {
     const saved = live?.modelReasoningEfforts?.[model];
     if (saved) lists[model] = [...saved];
-    const map = live?.modelReasoningEffortMap?.[model];
-    if (map !== undefined) maps[model] = { ...map }; else delete maps[model];
-    const defaultEffort = live?.modelDefaultReasoningEfforts?.[model];
-    if (defaultEffort !== undefined) defaults[model] = defaultEffort; else delete defaults[model];
+    // A map or default that the request names is an edit, and wins over the saved one.
+    if (!Object.hasOwn(submitted, "modelReasoningEffortMap")) {
+      const map = live?.modelReasoningEffortMap?.[model];
+      if (map !== undefined) maps[model] = { ...map }; else delete maps[model];
+    }
+    if (!Object.hasOwn(submitted, "modelDefaultReasoningEfforts")) {
+      const defaultEffort = live?.modelDefaultReasoningEfforts?.[model];
+      if (defaultEffort !== undefined) defaults[model] = defaultEffort; else delete defaults[model];
+    } else if (typeof defaults[model] === "string" && !lists[model]?.includes(defaults[model])) {
+      return `modelDefaultReasoningEfforts.${model} must be one of the levels you chose for this model: ${lists[model]?.join(", ") || "none"}`;
+    }
   }
   candidate.modelReasoningEfforts = lists;
   if (Object.keys(maps).length) candidate.modelReasoningEffortMap = maps; else delete candidate.modelReasoningEffortMap;
   if (Object.keys(defaults).length) candidate.modelDefaultReasoningEfforts = defaults; else delete candidate.modelDefaultReasoningEfforts;
   candidate.userReasoningEffortModels = [...marks];
+  return undefined;
 }
 
 /** The raw provider editor sends whole rows, so only changed model entries are manual writes. */
@@ -64,6 +73,9 @@ export function markChangedEditorReasoningLadders(
   candidate: OcxProviderConfig,
   before: OcxProviderConfig | undefined,
 ): void {
+  // Leave a malformed value for the validation that follows, which rejects it by name.
+  const written: unknown = candidate.userReasoningEffortModels;
+  if (written !== undefined && (!Array.isArray(written) || written.some(id => typeof id !== "string"))) return;
   const oldLists = before?.modelReasoningEfforts ?? {};
   const newLists = candidate.modelReasoningEfforts ?? {};
   const marks = new Set(candidate.userReasoningEffortModels ?? []);

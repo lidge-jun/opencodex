@@ -1,18 +1,12 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { toBuffer, type Pointer } from "bun:ffi";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { applyCodexCliUpdate } from "../../src/codex/cli-update-apply";
-import { allocateCodexCliUpdateGateOwner, beginCodexCliSelectionParentWrite, codexCliUpdateSelectionGate, createCodexCliUpdateFence,
-  resetCodexCliSelectionGatesForTests } from "../../src/codex/cli-update-selection-gate";
 import { recoverWindowsCodexCliInstallations } from "../../src/codex/cli-update-windows-apply";
-import { createCodexCliWorkerCommitWindow } from "../../src/codex/cli-update-worker";
-import { startWindowsCliChild, WindowsCliChild, WINDOWS_CLI_OBSERVER_WAIT_MS, type WindowsCliChildPolicy } from "../../src/codex/windows-cli-child";
+import { WindowsCliChild, WINDOWS_CLI_OBSERVER_WAIT_MS, type WindowsCliChildPolicy } from "../../src/codex/windows-cli-child";
 import type { WindowsChildNative } from "../../src/codex/windows-cli-child-native";
 import { WINDOWS_CLI_RECOVERY_OBSERVER_SCRIPT } from "../../src/codex/windows-cli-recovery-guardian";
 import { resolveTrustedWindowsPowerShellExe } from "../../src/lib/windows-elevation";
-import { hardenSecretDirAsync } from "../../src/lib/windows-secret-acl";
 import { artifacts, createWindowsApplyFixtures, native, WINDOWS_APPLY_BUDGET_MS } from "../helpers/codex-cli-windows-apply-fixture";
+import { createWindowsWholeUpdates, codexSettingsAllowed as settingsAllowed } from "../helpers/codex-cli-windows-whole-update";
 
 const RUNNING = 258, WAIT_FAILED = 0xffffffff;
 const PROCESS = 1n, JOB = 2n, OBSERVER = 3n;
@@ -85,33 +79,8 @@ describe("a finished child and its observer", () => {
 });
 
 const { fixture, approved } = createWindowsApplyFixtures();
-type Fixture = Awaited<ReturnType<typeof fixture>>;
-const home = process.env.OPENCODEX_HOME;
-afterEach(() => {
-  resetCodexCliSelectionGatesForTests();
-  if (home === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = home;
-});
+const { update, locked, installed } = createWindowsWholeUpdates(approved);
 
-/** One whole update as the worker runs it: durable recovery record, real npm and version child, real observers. */
-async function update(f: Fixture, deps: Fixture["deps"], change: (child: WindowsCliChild, step: WindowsCliChildPolicy) => void = () => {}) {
-  const config = f.deps.inspectionDeps.configDir;
-  if (!existsSync(config)) { mkdirSync(config); await hardenSecretDirAsync(config, { required: true }); }
-  process.env.OPENCODEX_HOME = config; resetCodexCliSelectionGatesForTests();
-  const id = await approved({ ...f, deps });
-  const gate = codexCliUpdateSelectionGate(), fence = createCodexCliUpdateFence();
-  const commitWindow = createCodexCliWorkerCommitWindow({ gate, fence, requestId: crypto.randomUUID(), owner: allocateCodexCliUpdateGateOwner(gate) });
-  const lines: string[] = [], warn = spyOn(console, "warn").mockImplementation((...args) => { lines.push(args.join(" ")); });
-  const started = performance.now();
-  try {
-    const result = await applyCodexCliUpdate(id, { ...deps, commitWindow,
-      startWindowsChild(invocation) { const child = startWindowsCliChild(invocation); change(child, invocation.policy); return child; } });
-    console.log("whole update: " + Math.round(performance.now() - started) + " ms, " + result.outcome);
-    return { result, log: lines.filter(line => line.includes("Codex CLI update")) };
-  } finally { warn.mockRestore(); }
-}
-const locked = (f: Fixture) => existsSync(join(f.prefix, ".ocx-codex-cli-apply.lock"));
-const installed = (f: Fixture) => JSON.parse(readFileSync(join(f.prefix, "node_modules/@openai/codex/package.json"), "utf8")).version;
-function settingsAllowed() { const write = beginCodexCliSelectionParentWrite(); write.exit(); return write.entered; }
 /** Changes what Windows answers about one handle of the child. Returns the way back. */
 function answer(child: WindowsCliChild, handle: bigint, wait: () => number | null, exit?: number) {
   const k = child.native.k, before = { wait: k.WaitForSingleObject, exit: k.GetExitCodeProcess };

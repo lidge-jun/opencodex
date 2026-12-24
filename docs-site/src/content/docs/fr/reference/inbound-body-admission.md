@@ -112,9 +112,19 @@ occupé.
 
 ## Limite d'objets et de tableaux
 
-Le corps JSON d'une requête peut contenir au maximum **1 000 000 d'objets et de tableaux**. Cette limite est fixe et indépendante de `maxInboundBodyBytes`. Le proxy les compte avant d'analyser le corps. Au-delà, il répond par HTTP **413** et aucun fournisseur n'est contacté. `/v1/chat/completions` répond **400**, comme pour tout corps qu'il ne peut pas lire. Un client WebSocket reçoit un message d'erreur avec le statut 413.
+Le corps JSON d'une requête peut contenir au maximum **1 000 000 d'objets et de tableaux**. Cette limite est fixe et indépendante de `maxInboundBodyBytes`. Le proxy les compte avant d'analyser le corps. Au-delà, il répond par HTTP **413** et aucun fournisseur n'est contacté. `/v1/chat/completions` répond **400**, comme pour tout corps qu'il ne peut pas lire. Un client WebSocket reçoit un message d'erreur avec le statut 413. Les messages d'une connexion vocale en direct déjà ouverte sont traités séparément.
 
 Les crochets et accolades à l'intérieur des chaînes ne comptent pas, donc les longs textes et les images ne sont pas concernés. La plus grande session réelle mesurée pour cette limite en comptait environ 11 000. Si une requête l'atteint, envoyez des définitions d'outils moins nombreuses ou plus simples, ou démarrez une conversation plus courte.
+
+## Plusieurs requêtes très volumineuses à la fois
+
+Les requêtes contenant plus de **20 000 objets et tableaux** partagent en plus une limite fixe de **4 000 000** pour tout le processus. Une requête compte depuis la lecture de son corps jusqu'à la fin de sa réponse. Les requêtes plus petites ne comptent jamais, et une requête volumineuse qui est seule est toujours acceptée.
+
+Une requête volumineuse qui ne tient pas à côté des autres est refusée par HTTP **503** avec `Retry-After: 5`. Aucun fournisseur n'est contacté et le refus ne compte pas comme un échec du fournisseur. Renvoyez la requête après le délai indiqué. Le corps de l'erreur suit l'API du client. La plupart des clients reçoivent le code d'erreur `server_busy`. Un client Gemini reçoit `error.code` 503 avec `error.status` `UNAVAILABLE`, et un client Ollama ne reçoit qu'un texte dans `error`. Un client WebSocket reçoit un message d'erreur avec le statut 503 et `server_busy`. Si le message refusé oriente ou poursuit un tour en cours, ce tour continue.
+
+Les messages volumineux qui orientent ou poursuivent un même tour s'additionnent jusqu'à la fin de ce tour. Un message suivant peut donc être refusé même si aucune autre requête n'est en cours. Attendre ne sert alors à rien, car la place n'est libérée qu'à la fin du tour.
+
+`GET /api/system/memory` indique dans `requestContainers` le total actuel, le total le plus élevé et le nombre de refus.
 
 ## Ce que mesure le budget
 
