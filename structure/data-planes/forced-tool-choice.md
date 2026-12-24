@@ -13,7 +13,9 @@ The native route filters the initial list and system-message tool changes togeth
 definition changes, removals and references in order, preserving text and history. An `any` choice keeps the full list.
 For a caller-forward Messages continuation, the server may hold earlier declarations. Before a named choice
 would change to `auto`, ask for a stateless resend with `thread_unsupported_request`. Record the refusal
-as `blocked` with the reason `forced-tool-choice` and no upstream attempt. A new thread has no inherited catalog.
+as `blocked` with the reason `forced-tool-choice` and no upstream attempt. For thread creation, require the
+same resend only if the conversion drops a top-level tool or an inline tool change. Otherwise the stored
+catalog remains complete for future turns.
 The ingress judges the original Messages body and passes
 the answer on, because translation drops those tools. An encrypted agent task is not recovered for a choice that will be refused. A Messages request forwarded with the caller's own Anthropic
 credential has no bridge, so `src/server/claude-messages.ts` applies the same rule before it forwards. Compaction turns and hosted tools are exempt, and a namespace entry is a group, so its own name never matches a selector.

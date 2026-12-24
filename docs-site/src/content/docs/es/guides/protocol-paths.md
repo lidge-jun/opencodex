@@ -90,7 +90,9 @@ Claude Opus 5.5 y posteriores, Sonnet 5.5 y posteriores, y Fable 5.1 y posterior
 
 Al continuar un hilo de Messages, Anthropic puede conservar definiciones de herramientas de turnos anteriores.
 Si OpenCodex necesita sustituir una elección por nombre por `auto`, devuelve HTTP 400 con `thread_unsupported_request`
-antes de enviar la solicitud. Vuelve a enviar la conversación completa y las definiciones de las herramientas
+antes de enviar la solicitud. Al crear un hilo, devuelve ese error solo si la conversión eliminaría una
+herramienta o un cambio de herramientas en los mensajes que podría necesitarse en turnos posteriores.
+Vuelve a enviar la conversación completa y las definiciones de las herramientas
 sin `thread` para que OpenCodex pueda ofrecer solo la herramienta elegida.
 Si el cliente no puede reintentar tras un 400, envía la solicitud completa sin `thread` desde el primer intento.
 

@@ -109,8 +109,10 @@ choice is still tried, and the request is refused only when none can.
 | `refuse` | Refuse for every client, OpenCode 1.x included. |
 | `auto` | Send `auto` instead for every client. A named tool is then the only tool offered, but the model may still answer without calling it. |
 
-On a Messages thread continuation, Anthropic may hold tool definitions from earlier turns. If OpenCodex needs
-to replace a named choice with `auto`, it returns HTTP 400 with `thread_unsupported_request` before forwarding.
+When a Messages thread continues, Anthropic may hold earlier tool definitions. Replacing a named choice
+with `auto` requires a full conversation, so OpenCodex returns HTTP 400 with `thread_unsupported_request`
+before forwarding. When a thread starts, the same response is needed only if the conversion would remove
+a tool or an inline tool change that later turns may need.
 Resend the full conversation and tool definitions without `thread` so OpenCodex can offer only the named tool.
 If the client cannot retry a 400, send that full request without `thread` on the first attempt.
 

@@ -150,7 +150,7 @@ import { checkRepresentable, unrepresentableMessage } from "../protocols/guard";
 import { requestPathForLane } from "../protocols/path";
 import { resolveApiSurfaceSettings, resolveProtocolSettings } from "../protocols/settings";
 import { addProtocolReason, markProtocolBlocked, markProtocolEntry } from "../protocols/trace";
-import { forcedMessagesToolChoiceHandling, forcedToolChoiceRefusalMessage, forcesClientMessagesTool, withAutoMessagesToolChoice } from "../protocols/forced-tool-choice";
+import { forcedMessagesToolChoiceHandling, forcedToolChoiceRefusalMessage, forcesClientMessagesTool, projectAutoMessagesToolChoice, withAutoMessagesToolChoice } from "../protocols/forced-tool-choice";
 import { recordProtocolShadowPlan } from "../protocols/shadow-plan";
 import { captureAnthropicClientIdentity } from "../adapters/anthropic/client-identity";
 import { nativeMessagesDeclineReason, type NativeMessagesSelector } from "./messages-native-eligibility";
@@ -560,17 +560,18 @@ async function handleClaudeMessagesWithBudget(
         if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
         return anthropicErrorResponse(400, forcedToolChoiceRefusalMessage(anthropicBody.model as string), "invalid_request_error");
       }
-      // A continuation may inherit tool declarations that are absent from this request.
-      // Ask for the full turn before narrowing the list, even when the delta includes tools.
-      if (forcedChoice?.action === "auto" && isRec(anthropicBody.tool_choice) && anthropicBody.tool_choice.type === "tool"
-        && isRec(anthropicBody.thread) && anthropicBody.thread.type !== "create") {
+      const projectedChoice = forcedChoice ? projectAutoMessagesToolChoice(anthropicBody) : undefined;
+      // A continuation can inherit unseen tools. A create must preserve every declaration
+      // and inline change so that a later turn can rely on the stored catalog.
+      if (projectedChoice && isRec(anthropicBody.tool_choice) && anthropicBody.tool_choice.type === "tool"
+        && isRec(anthropicBody.thread) && (anthropicBody.thread.type !== "create" || projectedChoice.narrowed)) {
         logCtx.errorCode = "claude_thread_unsupported";
         markProtocolBlocked(logCtx, { inbound: "messages", reasonCodes: ["forced-tool-choice"], features: messagesFeatures });
         if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
         return messageThreadUnsupportedResponse("named-tool");
       }
       markProtocolEntry(logCtx, { inbound: "messages", lane: "native", features: messagesFeatures });
-      const forwardBody: Rec = forcedChoice ? withAutoMessagesToolChoice(anthropicBody) : anthropicBody;
+      const forwardBody: Rec = projectedChoice?.body ?? anthropicBody;
       if (forcedChoice) addProtocolReason(logCtx, forcedChoice.reason);
       recordProtocolShadowPlan(logCtx, config, { inbound: "messages", model: requestedModel });
       if (classifierEffortOverride) applyClassifierEffortOverride(forwardBody, classifierEffortOverride);

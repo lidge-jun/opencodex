@@ -133,23 +133,34 @@ function keepToolBlock(block: unknown, name: string | undefined): boolean {
 
 /** The model may decline to call the named tool. It must not be offered a different one instead. */
 export function withAutoMessagesToolChoice(body: Readonly<Rec>): Rec {
+  return projectAutoMessagesToolChoice(body).body;
+}
+
+/** A new thread will retain the catalog we forward. Track losses in the filter itself. */
+export function projectAutoMessagesToolChoice(body: Readonly<Rec>): { body: Rec; narrowed: boolean } {
   const choice = body.tool_choice as Rec;
   const copy: Rec = {
     ...body,
     tool_choice: { type: "auto", ...(choice.disable_parallel_tool_use === true ? { disable_parallel_tool_use: true } : {}) },
   };
-  if (choice.type !== "tool") return copy;
+  if (choice.type !== "tool") return { body: copy, narrowed: false };
   const name = typeof choice.name === "string" ? choice.name : undefined;
-  if (Array.isArray(body.tools)) copy.tools = body.tools.filter(tool => name && isRec(tool) && tool.name === name);
+  let narrowed = false;
+  if (Array.isArray(body.tools)) {
+    const tools = body.tools.filter(tool => name && isRec(tool) && tool.name === name);
+    narrowed = tools.length !== body.tools.length;
+    copy.tools = tools;
+  }
   if (Array.isArray(body.messages)) {
     copy.messages = body.messages.flatMap(message => {
       if (!isRec(message) || message.role !== "system" || !Array.isArray(message.content)) return [message];
       const content = message.content.filter(block => keepToolBlock(block, name));
       if (content.length === message.content.length) return [message];
+      narrowed = true;
       return content.length ? [{ ...message, content }] : [];
     });
   }
-  return copy;
+  return { body: copy, narrowed };
 }
 
 /** A compaction turn: its summary never runs tools, whatever the caller chose. */

@@ -270,6 +270,26 @@ describe("Messages forwarded with the caller's own Anthropic credential", () => 
     expect(hosted.wires[0]).toMatchObject({ thread, tool_choice: search });
   });
 
+  test("thread creation never persists a narrowed catalog for later turns", async () => {
+    const thread = { type: "create" };
+    const todo = { name: "todo", input_schema: { type: "object" } };
+    const other = { ...todo, name: "other" };
+    const add = (definition: typeof todo) => ({ type: "tool_addition", tool: { type: "tool_definition", definition } });
+    const messages = (...content: unknown[]) => [{ role: "user", content: "hi" }, { role: "system", content }];
+    const remove = { type: "tool_removal", tool: { type: "tool_reference", name: "other" } };
+    for (const policy of [{ setting: "auto" }, { userAgent: OPENCODE_1 }] as const) {
+      expectNamedResend(await forward({ ...policy, thread, tools: [todo, other] }));
+      expectNamedResend(await forward({ ...policy, thread, tools: [other], messages: messages(add(todo)) }));
+      expectNamedResend(await forward({ ...policy, thread, tools: [todo], messages: messages(add(other), remove) }));
+      // With no declarations to discard, the provider can safely save the complete thread.
+      const inline = messages(add(todo));
+      const accepted = await forward({ ...policy, thread, tools: null, messages: inline });
+      expect(accepted.response.status).toBe(200);
+      expect(accepted.wires).toHaveLength(1);
+      expect(accepted.wires[0]).toMatchObject({ thread, messages: inline, tool_choice: { type: "auto" } });
+    }
+  });
+
   test("first-party threads stay native when the choice needs no named downgrade", async () => {
     const thread = { type: "continue", previous_message_id: "msg_previous" };
     const choice = { type: "tool", name: "todo" };
@@ -280,8 +300,10 @@ describe("Messages forwarded with the caller's own Anthropic credential", () => 
       const { wires } = await forward({ setting: "auto", thread, ...options });
       expect(wires[0].thread).toEqual(thread);
     }
-    const first = await forward({ setting: "auto", thread: { type: "create" } });
+    const tools = [{ name: "todo", input_schema: { type: "object" } }];
+    const first = await forward({ setting: "auto", thread: { type: "create" }, tools });
     expect(first.wires[0].thread).toEqual({ type: "create" });
+    expect(first.wires[0].tools).toEqual(tools);
     expect(first.wires[0].tool_choice).toEqual({ type: "auto", disable_parallel_tool_use: true });
   });
 
