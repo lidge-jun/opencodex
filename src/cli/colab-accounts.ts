@@ -14,7 +14,7 @@ import { getAccountCredential, setActiveAccount } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { isAgentDriven } from "./agent-driven";
 import { PLAN_LABELS, viaProxy } from "./colab-shared";
-import { CliUsageError, printData, RuntimeApiError, type RuntimeApiDeps } from "./runtime-api";
+import { CliUsageError, printData, RuntimeApiError, runtimeRequest, terminalSafeText, type RuntimeApiDeps } from "./runtime-api";
 
 export interface ColabAccountDeps extends RuntimeApiDeps {
   /** Whether an agent or a CI runner drives this process. Defaults to `isAgentDriven`. */
@@ -159,6 +159,28 @@ export async function useAccount(text: string | undefined, json: boolean, deps: 
     ...(needsReauth ? ["Its sign-in has expired. Sign in to this account again with: ocx login google-colab"] : []),
     ...(left.length > 0 ? [`Still running in the account before, until idle: ${left.join(", ")}. Stop one now with: ocx colab stop <runtime>`] : []),
   ]);
+}
+
+/**
+ * Wait for a sign-in that the proxy runs for `ocx account login`. Whether somebody is signed in says
+ * nothing about it, because the account in use stays the same.
+ */
+export async function waitForSignIn(json: boolean, deps: RuntimeApiDeps): Promise<number> {
+  // A little longer than the sign-in itself may take, so that the reason it ended with arrives.
+  for (let attempt = 0; attempt < 470; attempt += 1) {
+    await Bun.sleep(2_000);
+    const { done, error } = await runtimeRequest<{ done?: boolean; error?: unknown }>(`/api/oauth/status?provider=${GOOGLE_COLAB_PROVIDER_ID}`, { redirect: "error" }, deps);
+    if (error) {
+      // The proxy sends fixed texts only, for example that the time ran out and how to start again.
+      console.error(`Error: ${terminalSafeText(String(error))}`);
+      return 1;
+    }
+    if (done === true) {
+      printData({ ok: true, accounts: savedAccounts() }, json, [`Logged in to ${GOOGLE_COLAB_PROVIDER_ID}. Check it with: ocx colab status`, ...linesAfterSignIn()]);
+      return 0;
+    }
+  }
+  throw new CliUsageError("login timed out");
 }
 
 /** After a sign-in, which never changes the account in use. Nothing to say while only one is saved. */

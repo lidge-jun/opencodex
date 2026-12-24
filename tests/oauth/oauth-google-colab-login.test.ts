@@ -194,6 +194,52 @@ describe("google-colab login", () => {
     expect(getCredential(ID)).toBeNull();
   });
 
+  test("a sign-in nobody finishes has 15 minutes, and its error names the way to start again", async () => {
+    importColabClient(clientFile());
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    const over = new AbortController();
+    const cancel = new AbortController();
+    /** What happens while the browser is waited for. */
+    let end = () => over.abort(new DOMException("The operation timed out.", "TimeoutError"));
+    const timeout = spyOn(AbortSignal, "timeout").mockImplementation(ms => {
+      if (ms !== 15 * 60_000) return real(ms);
+      setTimeout(() => end(), 0);
+      return over.signal.aborted ? real(ms) : over.signal;
+    });
+    try {
+      const error = await failure(runLogin(ID, { onAuth: () => {} }));
+      expect(error).toMatchObject({ kind: "timed-out", message: "The time for the Google Colab sign-in ran out, so nothing was saved. Start again with: ocx login google-colab" });
+      // The dashboard and the command show the same text.
+      expect(publicOAuthAuthenticationErrorMessage(error)).toBe(error.message);
+      expect([classifyLoginCodeError(error), oauthLoginFailureDiagnostic(error)]).toEqual(["no_pending_login", "timeout"]);
+      // Whoever cancels needs no advice.
+      end = () => cancel.abort();
+      expect(await failure(runLogin(ID, { signal: cancel.signal, onAuth: () => {} }))).not.toHaveProperty("kind");
+    } finally { timeout.mockRestore(); }
+    expect(getAccountSet(ID)).toBeNull();
+  });
+
+  test("a page of an earlier sign-in is refused, says so, and leaves the new one waiting", async () => {
+    importColabClient(clientFile());
+    let page = "";
+    await runLogin(ID, {
+      onAuth: ({ url }) => {
+        const authUrl = new URL(url);
+        const old = new URL(authUrl.searchParams.get("redirect_uri")!);
+        old.search = new URLSearchParams({ state: "earlier-state", code: FAKE_AUTH_CODE }).toString();
+        void fetch(old).then(async response => {
+          page = `${response.status} ${await response.text()}`;
+          google.answerBrowser(authUrl);
+        });
+      },
+    });
+    expect(page).toStartWith("400 ");
+    expect(/<p>(.*)<\/p>/.exec(page)?.[1]).toBe("This page belongs to an earlier or a different sign-in, so it was not accepted. Use the newest sign-in window.");
+    // Google was asked once, for the answer that belongs to this sign-in.
+    expect(google.calls).toHaveLength(1);
+    expect(getAccountSet(ID)!.accounts).toHaveLength(1);
+  });
+
   test("a refused token request keeps Google's code and drops the rest", async () => {
     importColabClient(clientFile());
     const cases = [

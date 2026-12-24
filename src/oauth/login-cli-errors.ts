@@ -24,6 +24,7 @@ export function oauthLoginFailureDiagnostic(error: unknown): string {
     return "configuration_error";
   }
   if (error instanceof GoogleAuthError && error.status === undefined) {
+    if (error.kind === "timed-out") return "timeout";
     return CONFIGURATION_KINDS.has(error.kind) ? "configuration_error" : "oauth_authentication_failed";
   }
   // A refused redirect is a definitive server answer, not a transport fault: the request was

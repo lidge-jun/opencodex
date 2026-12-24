@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { cmdAccount } from "../../src/cli/account";
+import { handleAccountAuthCommand } from "../../src/cli/account-auth";
 import { handleColabCommand } from "../../src/cli/colab";
 import type { ColabAccountDeps } from "../../src/cli/colab-accounts";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
@@ -170,6 +171,31 @@ describe("the account commands", () => {
     const removed = await account(["remove", ID, "lab", "--yes"]);
     expect(removed).toMatchObject({ code: 0, out: expect.stringContaining("active account is now home") });
     expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
+  });
+});
+
+describe("signing in through a running proxy", () => {
+  /** `ocx account login` against a proxy that reports these states one after the other. */
+  async function login(...states: Record<string, unknown>[]) {
+    const sleep = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+    const fetchImpl = (async (url: string) => Response.json(new URL(url).pathname === "/api/oauth/login" ? { url: "https://accounts.example.test/auth" } : states.shift() ?? {})) as unknown as typeof fetch;
+    try {
+      return await capture(() => handleAccountAuthCommand("login", [ID], { baseUrl: "http://127.0.0.1:1", fetchImpl }));
+    } finally { sleep.mockRestore(); }
+  }
+
+  test("waits for the new sign-in, not for the one that is there, and leaves that in use", async () => {
+    const result = await login({ loggedIn: true, done: false }, { loggedIn: false, done: true });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("Logged in to google-colab. Check it with: ocx colab status");
+    expect(result.out).toMatch(/Google Colab uses p\*+e@example\.com\. Signing in does not change that\./);
+    expect(result.out).toEndWith("Switch with: ocx colab use <number>");
+    expect(result.out).not.toContain("ocx models");
+  });
+
+  test("shows why it ended", async () => {
+    const reason = "The time for the Google Colab sign-in ran out, so nothing was saved. Start again with: ocx login google-colab";
+    expect(await login({ done: false }, { done: true, error: reason })).toMatchObject({ code: 1, err: `Error: ${reason}` });
   });
 });
 

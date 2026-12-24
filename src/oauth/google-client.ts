@@ -38,6 +38,8 @@ const TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const IDENTITY_SCOPES = ["openid", "email"];
 /** Google accepts any loopback port for a Desktop client; a taken one falls back to a free one. */
 const PREFERRED_CALLBACK_PORT = 51132;
+/** Choosing an account, a second factor, the warning page and the permissions take longer than the usual five minutes. */
+const SIGN_IN_TIMEOUT_MS = 15 * 60_000;
 // Keep provider-side margins small: the shared OAuth freshness gate applies an additional minute.
 const REFRESH_SKEW_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -110,6 +112,7 @@ const messages = {
   "client-unreadable": service => service.texts.clientUnreadable,
   "client-changed": () => "The Google client changed during the sign-in, so it was not saved. Sign in again.",
   "scope-missing": ({ name }) => `Google did not grant access to ${name}, so the sign-in was not saved. Sign in again and leave every permission ticked.`,
+  "timed-out": ({ id, name }) => `The time for the ${name} sign-in ran out, so nothing was saved. Start again with: ocx login ${id}`,
   "consent-denied": () => "The Google sign-in was declined, so nothing was saved.",
   "token-rejected": ({ name }) => `Google refused the ${name} sign-in.`,
   "token-invalid": () => "Google's sign-in answer was incomplete, so it was not used. Sign in again.",
@@ -244,6 +247,7 @@ class GoogleOAuthFlow extends OAuthCallbackFlow {
       preferredPort: PREFERRED_CALLBACK_PORT,
       callbackHostname: "127.0.0.1",
       callbackBindHostname: "127.0.0.1",
+      timeoutMs: SIGN_IN_TIMEOUT_MS,
     });
     this.#service = service;
     this.#client = client;
@@ -292,6 +296,10 @@ export async function loginWithGoogle(service: GoogleService, ctrl: OAuthControl
     // The callback server reports a declined consent as text that starts with Google's error code.
     if (error instanceof Error && error.message.startsWith("Authorization failed: access_denied")) {
       throw new GoogleAuthError(service, "consent-denied");
+    }
+    // It ends in the same way when the time is over and when the caller cancels, which needs no advice.
+    if (error instanceof Error && error.message.startsWith("OAuth callback cancelled") && !ctrl.signal?.aborted) {
+      throw new GoogleAuthError(service, "timed-out");
     }
     throw error;
   }

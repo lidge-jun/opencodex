@@ -29,6 +29,7 @@ const SETUP_STEPS = [
   "  4. Enable the Colab API in the same project: https://console.cloud.google.com/apis/library/colaboratory.googleapis.com",
   "  5. Import the file: ocx colab setup <client-file.json>",
   "  6. Sign in: ocx login google-colab",
+  "If Google says that the app is only for its organization (org_internal), open Audience in the same project (https://console.cloud.google.com/auth/audience), set it to External and add the account as a test user. The sign-in then ends after 7 days. Or create the client in Personal mode as above, where it does not.",
   "The file holds a secret. Never paste it into a chat, not even with an AI assistant: the import needs only its path.",
 ];
 

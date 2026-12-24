@@ -216,6 +216,7 @@ export function classifyLoginCodeError(error: unknown): LoginCodeError {
     return "oauth_authentication_failed";
   }
   if (error instanceof GoogleAuthError) {
+    if (error.kind === "timed-out") return "no_pending_login";
     if (error.status === 429 || (error.status !== undefined && error.status >= 500)) return "provider_unreachable";
     return error.oauthError === "invalid_grant" ? "invalid_or_expired_code" : "oauth_authentication_failed";
   }

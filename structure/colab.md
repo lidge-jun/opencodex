@@ -25,7 +25,8 @@ Several Google accounts can be saved, one of them is in use, and only the user c
 ## Shared Google sign-in
 
 - `src/oauth/google-client.ts` is the Google sign-in for OpenCodex's own Google features: client choice, PKCE, token exchange, renewal, granted-scope check and error codes. A feature passes a `GoogleService`: its provider id, name, scopes, texts and a reader for an imported client. `src/oauth/google-colab.ts` is that description for Colab and the only one today. Google Antigravity does not use it, because its terms tie that sign-in to Google's own app.
-- The login uses PKCE, a loopback callback on `127.0.0.1` with a free port, and the scopes `openid` and `email` plus those of the service, which for Colab is `https://www.googleapis.com/auth/colaboratory`. It saves nothing when Google reports a grant that lacks a service scope.
+- The login uses PKCE, a loopback callback on `127.0.0.1` with a free port, and the scopes `openid` and `email` plus those of the service, which for Colab is `https://www.googleapis.com/auth/colaboratory`. It saves nothing when Google reports a grant that lacks a service scope. The browser step has 15 minutes; after that the error says so and names the login command.
+- The callback page that all browser sign-ins share refuses an answer with a foreign `state`, tells the user that the page belongs to an earlier or a different sign-in, and leaves the one under way waiting.
 - `GoogleAuthError` carries fixed text only. Google's error code survives when it is on a fixed list, its description never does. `invalid_grant` on renewal marks the account for a new sign-in; every other failure keeps it.
 
 ## Which Google client is used
@@ -51,7 +52,7 @@ Without any client, `ocx colab setup` prints these steps:
 2. Enable the [Colab API](https://console.cloud.google.com/apis/library/colaboratory.googleapis.com) in the same project.
 3. Import the file with `ocx colab setup <client-file.json>`, then sign in with `ocx login google-colab`.
 
-In Personal mode only the account that created the client can sign in. It needs no verification and no publishing, and the sign-in does not end after 7 days. An "External" project left in "Testing" ends it after 7 days and cannot be switched to Personal mode.
+In Personal mode only the account that created the client can sign in. It needs no verification and no publishing, and the sign-in does not end after 7 days. An "External" project left in "Testing" ends it after 7 days and cannot be switched to Personal mode. When Google says that the app is only for its organization (`org_internal`), the project's Audience is "Internal": set it to "External" and add the account as a test user, or create the client in Personal mode.
 
 The file holds a client secret. Its text never belongs in a chat, including one with an AI agent; the import needs only the path.
 

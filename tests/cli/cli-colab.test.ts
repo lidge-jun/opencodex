@@ -48,8 +48,10 @@ describe("ocx colab setup", () => {
       "https://console.cloud.google.com/auth/overview/personal", "https://console.cloud.google.com/apis/library/colaboratory.googleapis.com",
       "Desktop app", "Download JSON", "Never paste it into a chat", "ocx login google-colab",
     ]) expect(steps.out).toContain(part);
-    // Google's Personal mode needs neither a published app nor test users.
-    expect(steps.out).not.toMatch(/external|publish|test user/i);
+    // Google's Personal mode needs neither a published app nor test users. Only the last line is about another mode.
+    const [exception, ...others] = steps.out.split("\n").filter(line => /external|publish|test user/i.test(line));
+    expect(exception).toMatch(/only for its organization.*Audience.*External.*test user.*7 days.*Personal mode/);
+    expect(others).toEqual([]);
     const path = google.writeClientFile();
     expect(await run(["setup", path])).toMatchObject({ code: 0, out: "Google client imported (project 123456789012).\nNext: ocx login google-colab" });
     expect(readColabClient()?.clientId).toBe(FAKE_CLIENT_ID);

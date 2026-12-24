@@ -460,7 +460,7 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
     printData({ ...start, modelSelection: modelSelectionNextSteps(provider, true) }, wantsJson, modelSelectionGuidance(provider, true));
     return;
   }
-  const loginOnly = isLoginOnlyProviderId(provider);
+  if (isLoginOnlyProviderId(provider)) return (await import("./colab-accounts")).waitForSignIn(wantsJson, pinned);
   // Outlast the xAI device grant and the proxy-owned M365 browser session.
   for (let attempt = 0; attempt < (device ? 930 : managedM365 ? 375 : 100); attempt++) {
     await Bun.sleep(2_000);
@@ -470,13 +470,6 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
     const state = publicLoginStatus(raw);
     if (state.done === true && state.loggedIn !== true && !(scopedFlow && raw.status === "complete")) throw new Error("Provider login ended without authentication");
     // A device login adds an account, so an already signed-in provider is not done until its flow is.
-    if (loginOnly && state.done === true) {
-      // It saves an account beside the one in use and brings no models, so there is another next step.
-      const { linesAfterSignIn } = await import("./colab-accounts");
-      printData(state, wantsJson, [`Logged in to ${provider}. Check it with: ocx colab status`, ...linesAfterSignIn()]);
-      return;
-    }
-    if (loginOnly) continue;
     if (scopedFlow ? raw.status === "complete" : state.loggedIn === true && (!device || state.done === true)) {
       printData({ ...state, modelSelection: modelSelectionNextSteps(provider) }, wantsJson, [`Logged in to ${provider}.`, ...modelSelectionGuidance(provider)]);
       return;
