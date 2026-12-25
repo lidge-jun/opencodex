@@ -3,6 +3,7 @@ import { rememberCodexCredits } from "../credits";
 import { fetchCodexUsage } from "../quota-query-backoff";
 import type { CodexUsageOwner } from "../quota-query-backoff";
 import { capturePoolQuotaWriter, getValidCodexToken, isCodexAccountGenerationLive, forceRefreshCodexPoolToken, markCodexAccountValidated, markCodexAccountValidationFailed, readCodexAccountRecord, isTerminalCodexPoolRefreshFailure, CodexCredentialGenerationConflictError, CodexCredentialRefreshLockTimeoutError, CodexCredentialRefreshBusyError, CodexCredentialRefreshStaleError, TokenRefreshError } from "../account-store";
+import type { CodexAccountCredentialRecord } from "../../types";
 import type { PoolQuotaWriter } from "../quota-types";
 import { isValidWhamHistoryObservation, getAccountQuota, isCompleteCodexQuotaRecoverySnapshot, parseObservedUsageQuota, parseWhamCredits, poolQuotaRefreshObservedAt, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../quota";
 import type { StoredAccountQuota, WhamUsageResponse } from "../quota";
@@ -525,6 +526,13 @@ export async function fetchFreshPoolAccountQuota(
   finally { readState.owner?.settle(readState.usable, outcome); }
 }
 
+export function cachedPoolAccountQuota(existing: StoredAccountQuota | null, record: CodexAccountCredentialRecord | null): PoolQuotaResult | null {
+  if (existing && Date.now() - poolQuotaRefreshObservedAt(existing, record) < POOL_CACHE_TTL) {
+    return { quota: existing, needsReauth: false, credentialGeneration: record?.generation };
+  }
+  return null;
+}
+
 export async function fetchPoolAccountQuota(
   accountId: string,
   forceRefresh = false,
@@ -538,13 +546,9 @@ export async function fetchPoolAccountQuota(
 ): Promise<PoolQuotaResult> {
   const existing = getAccountQuota(accountId);
   const record = readCodexAccountRecord(accountId);
-  if (afterDispatchSequence === undefined && !forceRefresh && existing
-    && Date.now() - poolQuotaRefreshObservedAt(existing, record) < POOL_CACHE_TTL) {
-    return {
-      quota: existing,
-      needsReauth: false,
-      credentialGeneration: record?.generation,
-    };
+  if (afterDispatchSequence === undefined && !forceRefresh) {
+    const cached = cachedPoolAccountQuota(existing, record);
+    if (cached) return cached;
   }
   // The token endpoint already called this grant revoked or expired. Only a re-login or a
   // completed validation rewrites the record and drops the marker, so until then a passive read
