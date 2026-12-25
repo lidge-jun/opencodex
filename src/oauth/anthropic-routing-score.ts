@@ -15,6 +15,13 @@ import type { AnthropicQuotaWindow, AnthropicRateLimitHeaders } from "./anthropi
 
 /** What a usage limit is about: a shared window, or the weekly window of one model family. */
 export type AnthropicLimitWindow = AnthropicQuotaWindow | AnthropicModelFamily;
+/** Anthropic's representative-claim name for each window. */
+export const ANTHROPIC_WINDOW_CLAIM: Readonly<Record<AnthropicLimitWindow, string>> = {
+  "five-hour": "five_hour", weekly: "seven_day",
+  Fable: "seven_day_overage_included", Opus: "seven_day_opus", Sonnet: "seven_day_sonnet",
+};
+const CLAIM_WINDOW: ReadonlyMap<string, AnthropicLimitWindow> = new Map(
+  (Object.keys(ANTHROPIC_WINDOW_CLAIM) as AnthropicLimitWindow[]).map(window => [ANTHROPIC_WINDOW_CLAIM[window], window]));
 
 const MAX_AFFINITY_COMPONENT_BYTES = 512;
 const DEFAULT_QUOTA_WINDOW: OcxAccountPoolQuotaWindow = "five-hour";
@@ -84,7 +91,7 @@ export function parseRateLimitReset(
  */
 export function rejectedWindowsReset(
   headers: AnthropicRateLimitHeaders | null | undefined, now: number,
-): { resetAt: number; window?: AnthropicQuotaWindow } | undefined {
+): { resetAt: number; window?: AnthropicLimitWindow } | undefined {
   if (!headers) return undefined;
   const usableReset = (header: string): number | undefined => {
     const resetAt = Number(headers.get(header)?.trim()) * 1000;
@@ -95,8 +102,8 @@ export function rejectedWindowsReset(
     if (headers.get("anthropic-ratelimit-unified-status")?.trim() !== "rejected") return undefined;
     const resetAt = usableReset("anthropic-ratelimit-unified-reset");
     if (resetAt === undefined) return undefined;
-    const claim = headers.get("anthropic-ratelimit-unified-representative-claim")?.trim();
-    return { resetAt, ...(claim === "five_hour" ? { window: "five-hour" } : claim === "seven_day" ? { window: "weekly" } : {}) };
+    const window = CLAIM_WINDOW.get(headers.get("anthropic-ratelimit-unified-representative-claim")?.trim() ?? "");
+    return { resetAt, ...(window ? { window } : {}) };
   }
   let latest: { resetAt: number; window: AnthropicQuotaWindow } | undefined;
   for (const window of rejected) {

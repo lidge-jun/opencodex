@@ -150,7 +150,7 @@ interface AccountHealth {
    * When the rejected windows reopen according to upstream's reset headers, kept even when
    * Retry-After set the deadline. A usage-limit answer reports this, never an admission deadline.
    */
-  quotaReset?: { resetAt: number; window?: AnthropicQuotaWindow };
+  quotaReset?: { resetAt: number; window?: AnthropicLimitWindow };
 }
 
 /** See `anthropicAccountHold`: the latest hold on one account and its known window reset. */
@@ -641,7 +641,9 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       if (until === undefined || until <= now) return;
       if (quota) {
         if (reset === undefined || reset.resetAt <= now) quotaResetKnown = false;
-        else if (latest.reset === undefined || reset.resetAt > latest.reset.resetAt) latest.reset = reset;
+        // On a tie the reset that names its window wins, here and across accounts below.
+        else if (latest.reset === undefined || reset.resetAt > latest.reset.resetAt
+          || (reset.resetAt === latest.reset.resetAt && !latest.reset.window)) latest.reset = reset;
       }
       if (until < latest.until || (until === latest.until && quota)) return;
       latest.until = until;
@@ -684,7 +686,8 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       if (!hold) continue;
       if (!hold.quota) allQuota = false;
       else if (hold.reset === undefined) resetsKnown = false;
-      else if (earliestReset === undefined || hold.reset.resetAt < earliestReset.resetAt) earliestReset = hold.reset;
+      else if (earliestReset === undefined || hold.reset.resetAt < earliestReset.resetAt
+        || (hold.reset.resetAt === earliestReset.resetAt && !earliestReset.window)) earliestReset = hold.reset;
       if (earliest === null || hold.until < earliest) earliest = hold.until;
     }
     if (earliest === null) return new AnthropicAccountCooldownError(null, decision?.position);

@@ -446,10 +446,10 @@ test("a combo child keeps the retryable form and wording so its combo still owns
 const LIMIT = "anthropic-ratelimit-unified";
 const limitHeaders = (response: Response) => Object.fromEntries([...response.headers].filter(([name]) => name.startsWith("anthropic-ratelimit-")));
 
-function postMessages(config: OcxConfig, model = "anthropic/claude-sonnet-4-5") {
+function postMessages(config: OcxConfig, model = "anthropic/claude-sonnet-4-5", extra: Record<string, unknown> = {}) {
   return handleClaudeMessages(new Request("http://localhost/v1/messages", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model, messages: [{ role: "user", content: "fixture" }], max_tokens: 32, stream: false }),
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "fixture" }], max_tokens: 32, stream: false, ...extra }),
   }), config, { model: "", provider: "" }, { admission: { kind: "loopback", source: "loopback" }, requestId: "fixture", start: Date.now() });
 }
 
@@ -486,7 +486,7 @@ test.each([["Fable", "claude-fable-5", "seven_day_overage_included"], ["Opus", "
   });
 });
 
-test.each([["five_hour", "five-hour"], ["seven_day", "weekly"], ["fixture_unknown", undefined], [undefined, undefined]] as const)(
+test.each([["five_hour", "five-hour"], ["seven_day", "weekly"], ["seven_day_overage_included", "Fable"], ["seven_day_opus", "Opus"], ["seven_day_sonnet", "Sonnet"], ["fixture_unknown", undefined], [undefined, undefined]] as const)(
   "a refusal that marked no window rejected takes it from the claim %p", async (claim, window) => {
     const ids = await seed(2);
     const config = configFor(true);
@@ -510,4 +510,29 @@ test.each(["transient hold", "unknown reset", "combo", "Responses client"] as co
   expect(response.status).toBeGreaterThanOrEqual(429);
   expect(limitHeaders(response)).toEqual({});
   expect(sent).toHaveLength(0);
+});
+
+test("a Messages web-search turn keeps the limit headers of the refusal", async () => {
+  await seed(2);
+  const config = configFor(true, () => spent("5h", 1800));
+  config.webSearchSidecar = { backend: "anthropic", enabled: true };
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const response = await postMessages(config, undefined, { tools: [{ type: "web_search_20250305", name: "web_search" }] });
+    expect(response.status).toBe(429);
+    expect(sent).toHaveLength(2);
+    expect(limitHeaders(response)).toMatchObject({ [`${LIMIT}-status`]: "rejected", [`${LIMIT}-representative-claim`]: "five_hour" });
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test.each(["accounts", "holds of one account"] as const)("a tie between two %s reports the reset that names its window", async kind => {
+  const ids = await seed(kind === "accounts" ? 2 : 1);
+  const config = configFor(true);
+  const now = Date.now();
+  const reset = Math.ceil(now / 1000) + 600;
+  expect(recordAnthropicAccount429(config, ids[0]!, "600", now, new Headers({ [`${LIMIT}-status`]: "rejected", [`${LIMIT}-reset`]: String(reset) }))).toBe(true);
+  observeAnthropicFamilyQuota(ids.at(-1)!, [{ label: "Fable", scope: "model", percent: 100, rejected: true, resetAt: reset * 1000 }], now, true);
+  expect(anthropicPoolCooldownError(now, null, "claude-fable-5").usageLimit).toEqual({ resetsAt: reset * 1000, window: "Fable" });
 });

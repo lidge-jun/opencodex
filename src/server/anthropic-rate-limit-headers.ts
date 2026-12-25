@@ -1,4 +1,4 @@
-import type { AnthropicLimitWindow } from "../oauth/anthropic-routing-score";
+import { ANTHROPIC_WINDOW_CLAIM, type AnthropicLimitWindow } from "../oauth/anthropic-routing-score";
 
 type Normalize = (value: string) => string | undefined;
 const MAX_EPOCH = 253402300799;
@@ -73,10 +73,6 @@ const EXACT: ReadonlyMap<string, Normalize> = new Map([
   ] as [string, Normalize][]),
   [CLAIM_HEADER, claim],
 ]);
-const WINDOW_CLAIM: Readonly<Record<AnthropicLimitWindow, string>> = {
-  "five-hour": "five_hour", weekly: "seven_day",
-  Fable: "seven_day_overage_included", Opus: "seven_day_opus", Sonnet: "seven_day_sonnet",
-};
 /**
  * The limit headers of a refusal this proxy builds for a spent account pool. Claude Code reads a 429
  * without a representative claim as a server throttle: it shows no reset and never arms "Continue
@@ -92,7 +88,7 @@ export function anthropicUsageLimitHeaders(
   return {
     "anthropic-ratelimit-unified-status": "rejected",
     "anthropic-ratelimit-unified-reset": reset,
-    [CLAIM_HEADER]: WINDOW_CLAIM[limit.window],
+    [CLAIM_HEADER]: ANTHROPIC_WINDOW_CLAIM[limit.window],
   };
 }
 export function anthropicRateLimitHeaders(upstream: Headers): Record<string, string> {
