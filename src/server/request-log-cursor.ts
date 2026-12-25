@@ -85,13 +85,14 @@ function countNewRows(
   limit: number,
   digestsBefore: (count: number) => string[],
 ): number | null {
-  if (cursor.n === 0) return window.length;
+  if (cursor.n === 0) return cursor.h === windowDigest([]) ? window.length : null;
   const newest = cursor.h.slice(0, NEWEST_ROW_DIGITS);
   for (let added = 0; added < window.length; added++) {
     const kept = window.length - added;
     const pushedOut = cursor.n - kept;
     if (pushedOut < 0 || (pushedOut > 0 && window.length !== limit) || !window[kept - 1]!.startsWith(newest)) continue;
-    if (windowDigest([...digestsBefore(pushedOut), ...window.slice(0, kept)]) === cursor.h) return added;
+    const before = digestsBefore(pushedOut);
+    if (before.length === pushedOut && windowDigest([...before, ...window.slice(0, kept)]) === cursor.h) return added;
   }
   return null;
 }

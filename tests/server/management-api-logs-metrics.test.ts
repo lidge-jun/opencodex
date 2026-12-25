@@ -467,6 +467,10 @@ describe("GET /api/logs snapshot polling", () => {
     append(1);
     getRequestLogEntries()[7]!.status = 500;
     await check(true, 2000);
+    // A budget eviction can be hidden by the next append before the client polls.
+    evictOldestRequestLogForBudget();
+    append(1);
+    await check(true, 2000);
     evictOldestRequestLogForBudget();
     await check(true, 1999);
     append(2);
@@ -495,6 +499,19 @@ describe("GET /api/logs snapshot polling", () => {
     append("e", "f", "g");
     const burst = await readLogPoll("limit=3", nextPage.cursor);
     expect({ reset: burst.reset, ids: ids(burst) }).toEqual({ reset: true, ids: ["e", "f", "g"] });
+  });
+
+  test("a cursor whose count disagrees with its fingerprint resets the window", async () => {
+    addRequestLog(baseEntry({ requestId: "first" }));
+    addRequestLog(baseEntry({ requestId: "second" }));
+    const initial = await readLogPoll("limit=2");
+    const payload = JSON.parse(Buffer.from(initial.cursor, "base64url").toString());
+    for (const n of [0, 3]) {
+      const stale = Buffer.from(JSON.stringify({ ...payload, n })).toString("base64url");
+      const poll = await readLogPoll("limit=2", stale);
+      expect(poll.reset).toBe(true);
+      expect(poll.logs).toEqual(initial.logs);
+    }
   });
 
   test("legacy cursors reset; invalid cursors return generic errors without reflecting input", async () => {

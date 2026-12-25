@@ -487,7 +487,7 @@ const requestLog: RequestLogEntry[] = [];
 const requestLogObserversForTests = new Set<(entry: RequestLogEntry) => void>();
 const requestLogEntryBytes = new WeakMap<RequestLogEntry, number>();
 let requestLogBytes = 0;
-/** Digests of the last rows to leave the ring, oldest first. A log cursor may still cover them. */
+/** Rows pushed out by appends since the last budget eviction, oldest digest first. */
 const evictedRequestLogDigests: string[] = [];
 /** True after hydrateRequestLogsFromDisk ran once in this process. */
 let requestLogsHydratedFromDisk = false;
@@ -496,14 +496,19 @@ function retainedRequestLogBytes(entry: RequestLogEntry): number {
   return Buffer.byteLength(JSON.stringify(entry), "utf8");
 }
 
-function removeOldestRequestLogEntry(): number {
+function removeOldestRequestLogEntry(reason: "rollover" | "budget"): number {
   const entry = requestLog.shift();
   if (!entry) return 0;
   const bytes = requestLogEntryBytes.get(entry) ?? retainedRequestLogBytes(entry);
   requestLogEntryBytes.delete(entry);
   requestLogBytes = Math.max(0, requestLogBytes - bytes);
-  evictedRequestLogDigests.push(requestLogRowDigest(entry));
-  if (evictedRequestLogDigests.length > MAX_LOG_SIZE) evictedRequestLogDigests.shift();
+  if (reason === "rollover") {
+    evictedRequestLogDigests.push(requestLogRowDigest(entry));
+    if (evictedRequestLogDigests.length > MAX_LOG_SIZE) evictedRequestLogDigests.shift();
+  } else {
+    // A later append may fill the ring again before the next poll. Don't bridge that gap.
+    evictedRequestLogDigests.length = 0;
+  }
   return bytes;
 }
 
@@ -512,7 +517,7 @@ function retainRequestLogEntry(entry: RequestLogEntry): void {
   requestLog.push(entry);
   requestLogEntryBytes.set(entry, bytes);
   requestLogBytes += bytes;
-  while (requestLog.length > MAX_LOG_SIZE) removeOldestRequestLogEntry();
+  while (requestLog.length > MAX_LOG_SIZE) removeOldestRequestLogEntry("rollover");
   enforceAppOwnedMemoryBudget();
 }
 
@@ -527,7 +532,7 @@ export function requestLogRetainedStoreSnapshot(): RetainedStoreSnapshot {
 }
 
 export function evictOldestRequestLogForBudget(): number {
-  return removeOldestRequestLogEntry();
+  return removeOldestRequestLogEntry("budget");
 }
 
 function asTerminalStatus(value: string | undefined): ResponsesTerminalStatus | undefined {
