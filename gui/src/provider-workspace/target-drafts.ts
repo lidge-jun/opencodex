@@ -16,7 +16,7 @@ import { canConfigureResponsesReasoningReplay } from "../responses-reasoning-rep
 import { isCatalogProviderId } from "../provider-icons";
 import { openAiAccountProviderState } from "../provider-payload";
 import { isVertexProvider, providerSupportsLiveModelDiscovery, type WorkspaceItem } from "./catalog";
-import type { ProviderUpdatePatch } from "../components/provider-workspace/types";
+import type { ProviderUpdatePatch, SubscriptionRetryEdit } from "../components/provider-workspace/types";
 
 export type ProviderSettingsPacingRule = {
   requestsPerMinute?: number;
@@ -394,30 +394,14 @@ export function providerSettingsDeltaPatch(
   const countChanged = draft.subscriptionRetries !== baseline.subscriptionRetries;
   const waitChanged = draft.extendedOverloadWait !== baseline.extendedOverloadWait;
   const holdChanged = draft.subscriptionRetryHoldMs !== baseline.subscriptionRetryHoldMs;
-  const savedRetries = subscriptionRetries(saved);
-  const retries = countChanged ? draft.subscriptionRetries : savedRetries;
+  const retries = countChanged ? draft.subscriptionRetries : subscriptionRetries(saved);
   if (subscription && (countChanged || holdChanged || (waitChanged && Number(retries) > 0))) {
-    const retryPolicy = { ...(saved.transientRetryOn5xx ?? {}) };
-    if (holdChanged) {
-      delete retryPolicy.holdMaxMs;
-      if (draft.subscriptionRetryHoldMs !== "") retryPolicy.holdMaxMs = Number(draft.subscriptionRetryHoldMs);
-    }
-    if (countChanged && retries === "") {
-      // Pool can use its own pre-output hold without an explicit Main send budget.
-      patch.transientRetryOn5xx = retryPolicy.holdMaxMs === undefined ? null : { holdMaxMs: retryPolicy.holdMaxMs };
-    } else {
-      if (countChanged) {
-        // Only an explicit count can opt back in. Zero extra retries still means one send.
-        if (retryPolicy.enabled === false) delete retryPolicy.enabled;
-        retryPolicy.attempts = Number(retries) + 1;
-      }
-      // A newly visible picker wins over a dormant extended wait in the saved policy.
-      if (waitChanged || (countChanged && (Number(retries) === 0 || Number(savedRetries) === 0))) {
-        delete retryPolicy.overloadBackoff;
-        if (Number(retries) > 0 && draft.extendedOverloadWait) retryPolicy.overloadBackoff = "extended";
-      }
-      patch.transientRetryOn5xx = retryPolicy;
-    }
+    // Do not echo untouched settings. The server merges the edit under its write lock.
+    const edit: SubscriptionRetryEdit = {};
+    if (countChanged) edit.attempts = retries === "" ? null : Number(retries) + 1;
+    if (holdChanged) edit.holdMaxMs = draft.subscriptionRetryHoldMs === "" ? null : Number(draft.subscriptionRetryHoldMs);
+    if (waitChanged && Number(retries) > 0) edit.overloadBackoff = draft.extendedOverloadWait ? "extended" : null;
+    patch.transientRetryOn5xx = { edit };
   }
   if (adapter === "cursor" && draft.cursorHttpVersion !== baseline.cursorHttpVersion) {
     patch.upstreamHttpVersion = draft.cursorHttpVersion === "http1.1" ? "http1.1" : null;

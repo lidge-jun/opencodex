@@ -38,7 +38,7 @@ test("ChatGPT settings display retries and save total sends including the first"
   for (const retries of ["0", "9", ""]) {
     const draft = { ...baseline, subscriptionRetries: retries };
     const { patch } = providerSettingsDeltaPatch(draft, baseline, saved, saved.baseUrl);
-    expect(patch).toEqual({ transientRetryOn5xx: retries === "" ? null : { attempts: Number(retries) + 1 } });
+    expect(patch).toEqual({ transientRetryOn5xx: { edit: { attempts: retries === "" ? null : Number(retries) + 1 } } });
   }
 });
 
@@ -48,22 +48,22 @@ test("ChatGPT settings preserve and patch the pre-output hold window", () => {
   expect(baseline.subscriptionRetryHoldMs).toBe("90000");
   const draft = { ...baseline, subscriptionRetryHoldMs: "60000" };
   expect(providerSettingsDeltaPatch(draft, baseline, saved, saved.baseUrl).patch)
-    .toEqual({ transientRetryOn5xx: { attempts: 3, holdMaxMs: 60000 } });
+    .toEqual({ transientRetryOn5xx: { edit: { holdMaxMs: 60000 } } });
 
   const cleared = { ...baseline, subscriptionRetryHoldMs: "" };
   expect(providerSettingsDeltaPatch(cleared, baseline, saved, saved.baseUrl).patch)
-    .toEqual({ transientRetryOn5xx: { attempts: 3 } });
+    .toEqual({ transientRetryOn5xx: { edit: { holdMaxMs: null } } });
 });
 
-test("editing either overload control preserves its saved sibling", () => {
+test("each retry control sends only its own change", () => {
   const policy = { attempts: 3, holdMaxMs: 90000, overloadBackoff: "extended" } as const;
   const saved = chatgpt(policy);
   const baseline = providerSettingsDraftFromItem(saved);
   const patch = (changes: Partial<typeof baseline>) =>
     providerSettingsDeltaPatch({ ...baseline, ...changes }, baseline, saved, saved.baseUrl).patch;
-  expect(patch({ subscriptionRetryHoldMs: "60000" })).toEqual({ transientRetryOn5xx: { ...policy, holdMaxMs: 60000 } });
-  expect(patch({ extendedOverloadWait: false })).toEqual({ transientRetryOn5xx: { attempts: 3, holdMaxMs: 90000 } });
-  expect(patch({ subscriptionRetries: "5" })).toEqual({ transientRetryOn5xx: { ...policy, attempts: 6 } });
+  expect(patch({ subscriptionRetryHoldMs: "60000" })).toEqual({ transientRetryOn5xx: { edit: { holdMaxMs: 60000 } } });
+  expect(patch({ extendedOverloadWait: false })).toEqual({ transientRetryOn5xx: { edit: { overloadBackoff: null } } });
+  expect(patch({ subscriptionRetries: "5" })).toEqual({ transientRetryOn5xx: { edit: { attempts: 6 } } });
 });
 
 test("ChatGPT drafts display the default until an enabled send total is configured", () => {
@@ -80,11 +80,11 @@ test("a retry selection takes precedence over a disabled policy without restorin
     providerSettingsDeltaPatch({ ...baseline, ...changes }, baseline, saved, saved.baseUrl).patch;
   expect(patch({ note: "edited" })).toEqual({ note: "edited" });
   expect(patch({ subscriptionRetryHoldMs: "60000" })).toEqual({
-    transientRetryOn5xx: { ...saved.transientRetryOn5xx, holdMaxMs: 60_000 },
+    transientRetryOn5xx: { edit: { holdMaxMs: 60_000 } },
   });
   for (const retries of ["0", "2", "5"]) {
     expect(patch({ subscriptionRetries: retries })).toEqual({
-      transientRetryOn5xx: { attempts: Number(retries) + 1, holdMaxMs: 45_000 },
+      transientRetryOn5xx: { edit: { attempts: Number(retries) + 1 } },
     });
   }
   expect(saved.transientRetryOn5xx?.enabled).toBe(false);
@@ -96,17 +96,17 @@ test("selecting retries cannot inherit a wait hidden by an absent or single-send
     const baseline = providerSettingsDraftFromItem(saved);
     const selected = { ...baseline, subscriptionRetries: "2" };
     expect(providerSettingsDeltaPatch(selected, baseline, saved, saved.baseUrl).patch)
-      .toEqual({ transientRetryOn5xx: { attempts: 3 } });
+      .toEqual({ transientRetryOn5xx: { edit: { attempts: 3 } } });
   }
 });
 
 test("resetting the retry count keeps the independent Pool hold, including a simultaneous edit", () => {
   const saved = chatgpt({ attempts: 3, holdMaxMs: 45_000, overloadBackoff: "extended" });
   const baseline = providerSettingsDraftFromItem(saved);
-  for (const [hold, expected] of [["45000", 45_000], ["90000", 90_000], ["", null]] as const) {
+  for (const [hold, expected] of [["45000", undefined], ["90000", 90_000], ["", null]] as const) {
     const draft = { ...baseline, subscriptionRetries: "", subscriptionRetryHoldMs: hold, extendedOverloadWait: false };
     expect(providerSettingsDeltaPatch(draft, baseline, saved, saved.baseUrl).patch).toEqual({
-      transientRetryOn5xx: expected === null ? null : { holdMaxMs: expected },
+      transientRetryOn5xx: { edit: { attempts: null, ...(expected === undefined ? {} : { holdMaxMs: expected }) } },
     });
   }
 });
@@ -120,10 +120,10 @@ test("timing can be reset independently and is discarded when retries are disabl
   const patchFor = (changes: Partial<typeof baseline>) =>
     providerSettingsDeltaPatch({ ...baseline, ...changes }, baseline, saved, saved.baseUrl).patch;
   expect(patchFor({})).toEqual({});
-  expect(patchFor({ extendedOverloadWait: false })).toEqual({ transientRetryOn5xx: { enabled: true, attempts: 3 } });
-  expect(patchFor({ subscriptionRetries: "1" })).toEqual({ transientRetryOn5xx: { ...policy, attempts: 2 } });
-  expect(patchFor({ subscriptionRetries: "0" })).toEqual({ transientRetryOn5xx: { enabled: true, attempts: 1 } });
-  expect(patchFor({ subscriptionRetries: "" })).toEqual({ transientRetryOn5xx: null });
+  expect(patchFor({ extendedOverloadWait: false })).toEqual({ transientRetryOn5xx: { edit: { overloadBackoff: null } } });
+  expect(patchFor({ subscriptionRetries: "1" })).toEqual({ transientRetryOn5xx: { edit: { attempts: 2 } } });
+  expect(patchFor({ subscriptionRetries: "0" })).toEqual({ transientRetryOn5xx: { edit: { attempts: 1 } } });
+  expect(patchFor({ subscriptionRetries: "" })).toEqual({ transientRetryOn5xx: { edit: { attempts: null } } });
 });
 
 test("a timing-only edit uses the current retry count and cannot restore disabled retries", () => {
@@ -133,7 +133,7 @@ test("a timing-only edit uses the current retry count and cannot restore disable
   const patchAfter = (attempts: number) => providerSettingsDeltaPatch(draft, baseline, {
     ...saved, transientRetryOn5xx: { attempts },
   }, saved.baseUrl).patch;
-  expect(patchAfter(5)).toEqual({ transientRetryOn5xx: { attempts: 5, overloadBackoff: "extended" } });
+  expect(patchAfter(5)).toEqual({ transientRetryOn5xx: { edit: { overloadBackoff: "extended" } } });
   expect(patchAfter(1)).toEqual({});
 });
 

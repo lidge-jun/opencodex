@@ -136,7 +136,7 @@ test("opting into extended overload waits preserves the configured number of sen
   await chooseOption(wait, "extended");
   const save = container.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!;
   await act(async () => { save.click(); });
-  expect(patches).toEqual([{ transientRetryOn5xx: { attempts: 3, overloadBackoff: "extended" } }]);
+  expect(patches).toEqual([{ transientRetryOn5xx: { edit: { overloadBackoff: "extended" } } }]);
   await act(async () => { root.unmount(); });
 });
 
@@ -165,7 +165,7 @@ test("the ChatGPT settings picker saves the selected number of extra retries", a
   await act(async () => {
     saveButton.click();
   });
-  expect(patches).toEqual([{ transientRetryOn5xx: { attempts: 6, holdMaxMs: 90000 } }]);
+  expect(patches).toEqual([{ transientRetryOn5xx: { edit: { attempts: 6, holdMaxMs: 90000 } } }]);
   await act(async () => {
     root.unmount();
   });
@@ -203,11 +203,11 @@ test("save a Blue pin and re-enable retries together, then reload and clear the 
   await chooseOption(select(first.container, wait), "extended");
   await save(first.container);
   expect(first.patches).toEqual([{ codexDaybreakModel: "gpt-6-sol",
-    transientRetryOn5xx: { attempts: 3, holdMaxMs: 45_000, overloadBackoff: "extended" } }]);
+    transientRetryOn5xx: { edit: { attempts: 3, overloadBackoff: "extended" } } }]);
   await act(async () => { first.root.unmount(); });
 
   const next = await mountSettings({ ...item, codexDaybreakModel: first.patches[0].codexDaybreakModel!,
-    transientRetryOn5xx: first.patches[0].transientRetryOn5xx! });
+    transientRetryOn5xx: { attempts: 3, overloadBackoff: "extended", holdMaxMs: item.transientRetryOn5xx.holdMaxMs } });
   expect(selectValue(select(next.container, blue))).toBe("gpt-6-sol");
   expect(selectValue(select(next.container, count))).toBe("2");
   expect(selectValue(select(next.container, wait))).toBe("extended");

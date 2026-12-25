@@ -58,13 +58,17 @@ afterEach(() => {
   clearReasoningReplayCacheForTests();
 });
 
-async function withServer(providers: Record<string, OcxProviderConfig>, run: (url: URL) => Promise<void>): Promise<void> {
+async function withServer(
+  providers: Record<string, OcxProviderConfig>,
+  run: (url: URL) => Promise<void>,
+  resolveDestination: () => Promise<string | null> = async () => null,
+): Promise<void> {
   home = mkdtempSync(join(tmpdir(), "ocx-provider-compat-carry-"));
   process.env.OPENCODEX_HOME = home;
   const base = config("127.0.0.1");
   saveConfig({ ...base, providers: { ...base.providers, ...providers } });
   const server = startServer(0);
-  const resolved = spyOn(destinationPolicy, "providerDestinationResolvedError").mockResolvedValue(null);
+  const resolved = spyOn(destinationPolicy, "providerDestinationResolvedError").mockImplementation(resolveDestination);
   try {
     await run(server.url);
   } finally {
@@ -623,6 +627,76 @@ describe("PATCH and POST validate the settings they name", () => {
       expect(loadConfig().providers.openai?.transientRetryOn5xx).toEqual({ attempts: 6 });
       expect((await send(url, path, "PATCH", { transientRetryOn5xx: null })).status).toBe(200);
       expect(loadConfig().providers.openai?.transientRetryOn5xx).toBeUndefined();
+    });
+  });
+
+  test("a dashboard count reset replays against the Pool hold at commit time", async () => {
+    let suspend: (() => Promise<void>) | undefined;
+    await withServer({ openai: { adapter: "openai-responses", authMode: "forward",
+      baseUrl: "https://chatgpt.com/backend-api/codex", codexAccountMode: "pool" } }, async url => {
+      const write = (value: unknown) => send(url, "/api/providers?name=openai", "PATCH", { transientRetryOn5xx: value });
+      const saved = () => loadConfig().providers.openai!;
+      // Pause only the first writer while it awaits destination validation.
+      async function race(edit: unknown, concurrent: unknown) {
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        suspend = () => { suspend = undefined; entered.resolve(); return release.promise; };
+        const pending = write({ edit });
+        try {
+          await Promise.race([entered.promise, pending.then(() => { throw new Error("edit skipped validation"); })]);
+          expect((await write(concurrent)).status).toBe(200);
+        } finally {
+          release.resolve();
+          await pending;
+        }
+        return (await pending).status;
+      }
+      expect((await write({ attempts: 3, holdMaxMs: 45_000, overloadBackoff: "extended" })).status).toBe(200);
+      expect(await race({ attempts: null }, { edit: { holdMaxMs: null } })).toBe(200);
+      expect(saved().transientRetryOn5xx).toBeUndefined();
+      expect((await write({ attempts: 3 })).status).toBe(200);
+      expect(await race({ holdMaxMs: 60_000 }, { edit: { attempts: null } })).toBe(200);
+      expect(saved().transientRetryOn5xx).toEqual({ holdMaxMs: 60_000 });
+      expect(transientRetryPolicyFor(saved())).toBeNull();
+
+      // A timing edit prepared before a legacy client disabled retries is now stale.
+      expect((await write({ attempts: 3 })).status).toBe(200);
+      const disabled = { enabled: false, attempts: 3 };
+      expect(await race({ overloadBackoff: "extended" }, disabled)).toBe(409);
+      expect(saved().transientRetryOn5xx).toEqual(disabled);
+    }, async () => { await suspend?.(); return null; });
+  });
+
+  test("retry edits validate the entire change and only an explicit budget reactivates Main", async () => {
+    const disabled = { enabled: false, attempts: 3, overloadBackoff: "extended" } as const;
+    await withServer({ openai: { adapter: "openai-responses", authMode: "forward", codexAccountMode: "direct",
+      baseUrl: "https://chatgpt.com/backend-api/codex" },
+      relay: { adapter: "openai-responses", baseUrl: BASE_URL } }, async url => {
+      const path = "/api/providers?name=openai";
+      const patch = (edit: unknown) => send(url, path, "PATCH", { transientRetryOn5xx: { edit } });
+      const saved = () => loadConfig().providers.openai!.transientRetryOn5xx;
+      expect((await send(url, path, "PATCH", { transientRetryOn5xx: disabled })).status).toBe(200);
+      expect(saved()).toEqual(disabled);
+      for (const invalid of [null, [], {}, { enabled: true }, { attempts: 0 }, { attempts: 11 },
+        { holdMaxMs: 999 }, { holdMaxMs: 120_001 }, { overloadBackoff: "extended" },
+        { attempts: 1, overloadBackoff: "extended" }, { attempts: 3, unknown: null }]) {
+        expect((await patch(invalid)).status).toBe(400);
+      }
+      const mixed = { transientRetryOn5xx: { edit: { attempts: 2 }, attempts: 4 } };
+      expect((await send(url, path, "PATCH", mixed)).status).toBe(400);
+      expect((await send(url, "/api/providers?name=relay", "PATCH", { transientRetryOn5xx: { edit: { attempts: 2 } } })).status).toBe(400);
+      expect(saved()).toEqual(disabled);
+      expect((await patch({ holdMaxMs: 45_000 })).status).toBe(200);
+      expect(saved()).toEqual({ ...disabled, holdMaxMs: 45_000 });
+      expect((await patch({ attempts: 3 })).status).toBe(200);
+      expect(saved()).toEqual({ attempts: 3, holdMaxMs: 45_000 });
+      expect((await patch({ overloadBackoff: "extended" })).status).toBe(200);
+      expect(saved()).toEqual({ attempts: 3, holdMaxMs: 45_000, overloadBackoff: "extended" });
+      expect((await patch({ attempts: 1 })).status).toBe(200);
+      expect(saved()).toEqual({ attempts: 1, holdMaxMs: 45_000 });
+      expect(transientRetryPolicyFor(loadConfig().providers.openai!)?.attempts).toBe(1);
+      expect((await patch({ attempts: null, holdMaxMs: 60_000 })).status).toBe(200);
+      expect(saved()).toEqual({ holdMaxMs: 60_000 });
     });
   });
 
