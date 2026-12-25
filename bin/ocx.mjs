@@ -1183,6 +1183,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
                 session.retainInstallerFence();
                 return { ...result, processTreeExited: false };
               }
+              session.confirmPosixInstallerExit();
               return { ...result, processTreeExited: true };
               } catch (error) { session.retainInstallerFence(); throw error; }
             }
@@ -1240,6 +1241,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
                 session.retainInstallerFence();
                 return { ...result, processTreeExited: false };
               }
+              session.confirmPosixInstallerExit();
               return { ...result, processTreeExited: true };
               } catch (error) { session.retainInstallerFence(); throw error; }
             });
