@@ -196,7 +196,8 @@ export function runOwnedPnpm(
         session.retainInstallerFence();
         return { ...result, processTreeExited: false };
       }
-      session.confirmPosixInstallerExit();
+      try { session.confirmPosixInstallerExit(); }
+      catch { session.retainInstallerFence(); }
       return { ...result, processTreeExited: true };
     }
     const result = authorizeMutation("package") ? guardedSpawnSync(authorizeMutation, "package", target.bin, target.args, {
@@ -1130,7 +1131,10 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
           authorizeMutation: homePolicy.authorizeMutation, env: mutation.unprivilegedEnvironment() });
         installerUncertain = !Number.isInteger(supervised.status) || Boolean(supervised.signal) || !supervised.groupExited || supervised.groupKilled !== false || supervised.processTreeExited === false;
         if (installerUncertain) session.retainInstallerFence();
-        else session.confirmPosixInstallerExit();
+        else {
+          try { session.confirmPosixInstallerExit(); }
+          catch { session.retainInstallerFence(); }
+        }
         r = supervised;
       } catch (error) { session.retainInstallerFence(); throw error; }
     } else r = guardedSpawnSync(homePolicy.authorizeMutation, "package", target.bin, target.args, {

@@ -235,6 +235,32 @@ test("confirmPosixInstallerExit retains witnesses when the fence is retained or 
   s2.finish({ phase: "failed" });
 });
 
+test.skipIf(process.platform === "win32")("runOwnedPnpm retains the fence and succeeds when POSIX confirmation write fails", async () => {
+  const f = fixture(), pnpm = join(f.home, "pnpm"), markerPath = join(f.home, "update-orchestrated.json");
+  writeFileSync(pnpm, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  const owner = { commandPath: pnpm, packagePath: f.home, globalDir: f.home, globalRoot: f.home, globalBinDir: f.home };
+  const session = createOrchestratedChildSession({ ...f, verifyIdentity: () => true });
+  expect(session.start()).toEqual({ ok: true });
+  expect(await session.enterMutation()).toEqual({ ok: true });
+  let retained = 0;
+  const wrapped = {
+    noteUntrackedInstaller: () => session.noteUntrackedInstaller(),
+    confirmInstallerExit: () => session.confirmInstallerExit(),
+    confirmPosixInstallerExit: () => { throw new Error("simulated EIO"); },
+    retainInstallerFence: () => { retained++; session.retainInstallerFence(); },
+  };
+  const result = runOwnedPnpm(owner, ["add", "-g", "fixture@1"], false, "pipe", spawnSync, () => true, wrapped, markerPath);
+  expect(result).toMatchObject({ status: 0, processTreeExited: true });
+  expect(retained).toBe(1);
+  session.finish({ phase: "installed", activeRoot: f.home });
+  const marker = read(markerPath);
+  expect(marker.phase).toBe("installed");
+  expect(marker.fenceUntil).toBeGreaterThan(Date.now());
+  expect(marker.installerPid).toBeNumber();
+  expect(marker.installerPgid).toBe(marker.installerPid);
+  expect(isUpdateInFlight(f.home)).toBe(true);
+});
+
 test("preflight must be writable before proceeding", () => {
   const f = fixture();
   rmSync(f.resultPath);

@@ -357,7 +357,11 @@ test.skipIf(process.platform === "win32")("Bun-global apply runs the real child 
     const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     expect({ code, stderr, stdout }).toMatchObject({ code: 0 });
     expect(JSON.parse(stdout)).toMatchObject({ schema: "ocx.update.result/1", applied: true, healthy: true, toVersion: "2.1.0" });
-    expect(JSON.parse(readFileSync(join(ocxHome, "update-orchestrated.json"), "utf8")).fenceUntil).toBeUndefined();
+    const bunFinalMarker = JSON.parse(readFileSync(join(ocxHome, "update-orchestrated.json"), "utf8"));
+    expect(bunFinalMarker.fenceUntil).toBeUndefined();
+    expect(bunFinalMarker.installerPid).toBeUndefined();
+    expect(bunFinalMarker.installerStartTime).toBeUndefined();
+    expect(bunFinalMarker.installerPgid).toBeUndefined();
     expect(isUpdateInFlight(ocxHome)).toBe(false);
     expectSyncAdmission(pkg, root, { ...process.env, HOME: home, USERPROFILE: home, OPENCODEX_HOME: ocxHome,
       CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), PATH: `${path}:/usr/bin:/bin`,
@@ -374,6 +378,27 @@ test.skipIf(process.platform === "win32")("Bun-global apply runs the real child 
     rmSync(join(pkg, "tag-queried"));
     const updateSource = join(pkg, "src/update/index.ts");
     const source = readFileSync(updateSource, "utf8");
+    // Inject a marker-confirmation write failure after a successful supervised POSIX exit:
+    // post-install completion and runtime restoration must still succeed while the fence stays retained.
+    const confirmPoint = "        if (installerUncertain) session.retainInstallerFence();\n        else {\n          try { session.confirmPosixInstallerExit(); }";
+    if (!source.includes(confirmPoint)) throw new Error("confirmation injection point missing");
+    writeFileSync(updateSource, source.replace(confirmPoint, '        if (installerUncertain) session.retainInstallerFence();\n        else {\n          try { throw new Error("fixture confirmation EIO"); }'));
+    const confirmFailed = Bun.spawn([process.execPath, join(pkg, "src/cli/index.ts"), "update", "--yes", "--json"], {
+      cwd: root, stdout: "pipe", stderr: "pipe", env: { ...process.env, HOME: home, USERPROFILE: home, OPENCODEX_HOME: ocxHome,
+        CODEX_HOME: join(home, ".codex"), CLAUDE_CONFIG_DIR: join(home, ".claude"), PATH: `${path}:/usr/bin:/bin`,
+        OCX_TEST_HOME_GUARD: "1", OCX_REAL_HOME: process.env.OCX_REAL_HOME ?? homedir(), OCX_FIXTURE_LOG: log, OCX_FIXTURE_PKG: pkg },
+    });
+    const [cfOut, cfErr, cfCode] = await Promise.all([new Response(confirmFailed.stdout).text(), new Response(confirmFailed.stderr).text(), confirmFailed.exited]);
+    expect({ code: cfCode, stderr: cfErr, stdout: cfOut }).toMatchObject({ code: 0 });
+    expect(JSON.parse(cfOut)).toMatchObject({ schema: "ocx.update.result/1", applied: true, healthy: true, toVersion: "2.1.0" });
+    const fencedMarker = JSON.parse(readFileSync(join(ocxHome, "update-orchestrated.json"), "utf8"));
+    expect(fencedMarker.phase).toBe("installed");
+    expect(fencedMarker.fenceUntil).toBeGreaterThan(Date.now());
+    expect(fencedMarker.installerPid).toBeNumber();
+    expect(fencedMarker.installerPgid).toBe(fencedMarker.installerPid);
+    expireFixtureFence(ocxHome);
+    writeFileSync(join(pkg, "package.json"), JSON.stringify(reset));
+    rmSync(join(pkg, "tag-queried"), { force: true });
     const point = '  if (r.status === 0) {\n    if (homePolicy.packageOnly)';
     if (!source.includes(point)) throw new Error("recovery injection point missing");
     writeFileSync(updateSource, source.replace(point, '  if (r.status === 0) {\n    throw new Error("fixture recovery failure");\n    if (homePolicy.packageOnly)'));
