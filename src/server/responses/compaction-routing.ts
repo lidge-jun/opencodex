@@ -1,13 +1,11 @@
 import type { OcxConfig } from "../../types";
-import { isDeclaredReasoningEffort } from "../../reasoning-effort";
-import { COMPACTION_TRIGGERS, validCompactionSourceModels } from "../../config/schema/compaction-triggers";
 import { routeConcreteModel, type RouteResult } from "../../router";
 import { resolveComboId } from "../../combos/identifiers";
 import { resolvePolicyProfileId } from "../../routing/profile";
 import { parseSyntheticRowId } from "../fast-row";
 import { recallComboForLane } from "./combo-session-recall";
 import { sessionLaneIdFromRequest } from "../request-log-conversation";
-import { isLocalCompactionCheckpoint } from "../../responses/compaction-history-framing";
+import { resolveCompactionRoutingPlan } from "./gpt-compaction-routing";
 
 /** `sourceModel` is the conversation's own selector before the rewrite. */
 export interface CompactionRoutingOverride {
@@ -16,26 +14,16 @@ export interface CompactionRoutingOverride {
   sourceCombo?: string;
   /** Combo the configured override resolves to; its children route concretely but stay portable. */
   targetCombo?: string;
+  /** Exclude Antigravity (`agy-acp`) targets from combo selection during automatic compaction. */
+  excludeAgyTargets?: boolean;
+  /** True when automatic compaction fell back from `agy-acp` to the default GPT target. */
+  autoGptFallback?: boolean;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
-}
-
-/**
- * Triggers this override covers. Absent means manual only, which is the narrowest
- * reading of the setting and leaves automatic compaction exactly as it routes today.
- * A hand-edited value the schema would have rejected disables the override rather
- * than widening it, so a malformed edit can never route more than it names.
- */
-function configuredTriggers(value: unknown): readonly string[] | null {
-  if (value === undefined) return ["manual"];
-  if (!Array.isArray(value) || value.length === 0) return null;
-  if (!value.every(entry => typeof entry === "string" && (COMPACTION_TRIGGERS as readonly string[]).includes(entry))) return null;
-  if (new Set(value).size !== value.length) return null;
-  return value as readonly string[];
 }
 
 export interface CompactionRoutingOverrideOptions {
@@ -50,62 +38,7 @@ export function applyCompactionRoutingOverride(
   config: OcxConfig,
   options: CompactionRoutingOverrideOptions = {},
 ): CompactionRoutingOverride | null {
-  const override = config.compactionRouting;
-  const raw = record(body);
-  if (!raw || typeof raw.model !== "string" || !raw.model.trim()
-    || typeof override?.model !== "string" || !override.model.trim()) return null;
-  if (override.reasoningEffort !== undefined
-    && (typeof override.reasoningEffort !== "string" || !isDeclaredReasoningEffort(override.reasoningEffort))) return null;
-  const triggers = configuredTriggers(override.triggers);
-  if (!triggers) return null;
-  if (override.sourceModels !== undefined) {
-    if (!validCompactionSourceModels(override.sourceModels)) return null;
-    // Match the selector the conversation actually routed on: a synthetic `--fast` or
-    // effort suffix is ingress decoration, so `cheap--fast` is still the allowlisted `cheap`.
-    const source = sourceSelectorOf(config, raw.model);
-    if (!override.sourceModels.some(selector => selector.endsWith("/*")
-      ? source.startsWith(selector.slice(0, -1)) && source.length > selector.length - 1
-      : source === selector)) return null;
-  }
-  const remoteTrigger = Array.isArray(raw.input) && raw.input.some(item => record(item)?.type === "compaction_trigger");
-  const localCheckpoint = options.endpoint !== "compact" && !remoteTrigger
-    && config.codexClientCompaction === true && isLocalCompactionCheckpoint(raw.input);
-  if (options.endpoint !== "compact" && !remoteTrigger && !localCheckpoint) return null;
-
-  const metadata: unknown[] = [];
-  const header = headers.get("x-codex-turn-metadata");
-  if (options.transport !== "websocket" && header !== null) metadata.push(header);
-  const client = record(raw.client_metadata);
-  if (client && Object.hasOwn(client, "x-codex-turn-metadata")) metadata.push(client["x-codex-turn-metadata"]);
-  if (metadata.length === 0) return null;
-  let trigger: string | undefined;
-  for (const value of metadata) {
-    if (typeof value !== "string") return null;
-    try {
-      const parsed = record(JSON.parse(value));
-      if (parsed?.request_kind !== "compaction") return null;
-      const compaction = record(parsed.compaction);
-      if (localCheckpoint && compaction?.implementation !== "responses") return null;
-      const carried = compaction?.trigger;
-      if (typeof carried !== "string" || !triggers.includes(carried)) return null;
-      // Copies that name different triggers are not agreement, and picking either one would
-      // let a caller widen an override by disagreeing with itself.
-      if (trigger !== undefined && trigger !== carried) return null;
-      trigger = carried;
-    } catch {
-      return null;
-    }
-  }
-  if (trigger === undefined) return null;
-
-  const sourceModel = raw.model;
-  const sourceCombo = recallComboForLane(config, sessionLaneIdFromRequest(headers), sourceSelectorOf(config, sourceModel));
-  const targetCombo = resolveComboId(config, override.model.trim()) ?? undefined;
-  raw.model = override.model.trim();
-  if (override.reasoningEffort !== undefined) {
-    raw.reasoning = { ...record(raw.reasoning), effort: override.reasoningEffort };
-  }
-  return { sourceModel, ...(sourceCombo ? { sourceCombo } : {}), ...(targetCombo ? { targetCombo } : {}) };
+  return resolveCompactionRoutingPlan(body, headers, config, options);
 }
 
 /**

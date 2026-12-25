@@ -1,0 +1,291 @@
+import { describe, expect, test } from "bun:test";
+import { getDefaultConfig } from "../../src/config/proxy-env";
+import { validateConfigCandidate } from "../../src/config/diagnostics";
+import { gptCompactionRoutingConfigError } from "../../src/config/schema/gpt-compaction-config";
+import { NATIVE_GPT6_LUNA_MODEL } from "../../src/codex/catalog/native-models";
+import {
+  analyzeCompactionCombo,
+  isGptFamilyModelId,
+  resolveCompactionComboId,
+  resolveDefaultGptCompactionTarget,
+} from "../../src/server/responses/gpt-compaction-routing";
+import { applyCompactionRoutingOverride } from "../../src/server/responses/compaction-routing";
+import { agyAcpPreflightResponse } from "../../src/server/responses/agy-acp-preflight";
+import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
+import type { OcxConfig } from "../../src/types";
+import type { RequestLogContext } from "../../src/server/request-log";
+
+function baseConfig(overrides: Partial<OcxConfig> = {}): OcxConfig {
+  const defaults = getDefaultConfig();
+  return {
+    ...defaults,
+    defaultProvider: "openai",
+    providers: {
+      openai: {
+        adapter: "openai-responses",
+        authMode: "forward",
+        baseUrl: "https://chatgpt.com/backend-api/codex",
+        models: ["gpt-6-luna", "gpt-6.1-sol"],
+      },
+      "antigravity-acp": {
+        adapter: "agy-acp",
+        baseUrl: "https://antigravity.google/docs/cli/acp",
+        models: ["gemini-3.8-flash", "gemini-4-neon"],
+      },
+      "agy-alias": {
+        adapter: "agy-acp",
+        alias: "myagy",
+        baseUrl: "https://antigravity.google/docs/cli/acp",
+        models: ["gemini-3.8-flash"],
+      },
+    },
+    ...overrides,
+  };
+}
+
+function autoHeaders(trigger: "auto" | "manual" = "auto"): Headers {
+  return new Headers({
+    "x-codex-turn-metadata": JSON.stringify({
+      request_kind: "compaction",
+      compaction: { trigger, implementation: "responses" },
+    }),
+  });
+}
+
+describe("GPT-only compaction routing", () => {
+  test("classifies GPT-family model ids including prefixes and synthetic suffixes", () => {
+    expect(isGptFamilyModelId("gpt-6-luna")).toBe(true);
+    expect(isGptFamilyModelId("openai/gpt-6.1-sol--fast")).toBe(true);
+    expect(isGptFamilyModelId("o3-mini--high")).toBe(true);
+    expect(isGptFamilyModelId("chatgpt-4o-latest")).toBe(true);
+    expect(isGptFamilyModelId("gemini-3.8-flash")).toBe(false);
+    expect(isGptFamilyModelId("antigravity-acp/claude-opus-5-5")).toBe(false);
+  });
+
+  test("resolves bare Combo IDs, combo/<id>, and aliases for compactionRouting", () => {
+    const config = baseConfig({
+      combos: {
+        "gpt-compact": {
+          targets: [
+            { provider: "openai", model: "gpt-6-luna" },
+            { provider: "openai", model: "gpt-6.1-sol" },
+          ],
+          alias: "compact-fast",
+        },
+      },
+    });
+    expect(resolveCompactionComboId(config, "gpt-compact")).toBe("gpt-compact");
+    expect(resolveCompactionComboId(config, "combo/gpt-compact")).toBe("gpt-compact");
+    expect(resolveCompactionComboId(config, "compact-fast")).toBe("gpt-compact");
+    expect(resolveCompactionComboId(config, "nonexistent")).toBeNull();
+  });
+
+  test("routes auto-compaction through a bare GPT-only Combo ID", () => {
+    const config = baseConfig({
+      compactionRouting: {
+        model: "gpt-compact",
+        triggers: ["auto"],
+      },
+      combos: {
+        "gpt-compact": {
+          targets: [
+            { provider: "openai", model: "gpt-6-luna" },
+            { provider: "openai", model: "gpt-6.1-sol" },
+          ],
+        },
+      },
+    });
+    const body = { model: "antigravity-acp/gemini-3.8-flash", input: [{ type: "compaction_trigger" }] };
+    const override = applyCompactionRoutingOverride(body, autoHeaders("auto"), config, { endpoint: "responses" });
+    expect(override).toMatchObject({
+      sourceModel: "antigravity-acp/gemini-3.8-flash",
+      targetCombo: "gpt-compact",
+    });
+    expect(body.model).toBe("combo/gpt-compact");
+  });
+
+  test("excludes agy-acp targets from mixed combo during auto-compaction", () => {
+    const config = baseConfig({
+      compactionRouting: {
+        model: "mixed-combo",
+        triggers: ["auto"],
+      },
+      combos: {
+        "mixed-combo": {
+          targets: [
+            { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+            { provider: "openai", model: "gpt-6-luna" },
+          ],
+        },
+      },
+    });
+    const analysis = analyzeCompactionCombo(config, "mixed-combo");
+    expect(analysis.hasAgy).toBe(true);
+    expect(analysis.isGptOnly).toBe(false);
+    expect(analysis.gptTargets).toHaveLength(1);
+
+    const body = { model: "gpt-6.1-sol", input: [{ type: "compaction_trigger" }] };
+    const override = applyCompactionRoutingOverride(body, autoHeaders("auto"), config, { endpoint: "responses" });
+    expect(override).toMatchObject({
+      targetCombo: "mixed-combo",
+      excludeAgyTargets: true,
+    });
+    expect(body.model).toBe("combo/mixed-combo");
+  });
+
+  test("falls back to default GPT target when auto-compaction targets agy-acp with no compactionRouting", () => {
+    const config = baseConfig();
+    const body = { model: "antigravity-acp/gemini-3.8-flash", input: [{ type: "compaction_trigger" }] };
+    const override = applyCompactionRoutingOverride(body, autoHeaders("auto"), config, { endpoint: "responses" });
+    expect(override).toMatchObject({
+      sourceModel: "antigravity-acp/gemini-3.8-flash",
+      excludeAgyTargets: true,
+      autoGptFallback: true,
+    });
+    expect(body.model).toBe(`openai/${NATIVE_GPT6_LUNA_MODEL}`);
+  });
+
+  test("falls back to default GPT target when compactionRouting.model itself targets agy-acp", () => {
+    const config = baseConfig({
+      compactionRouting: {
+        model: "antigravity-acp/gemini-3.8-flash",
+        triggers: ["auto"],
+      },
+    });
+    const body = { model: "gpt-6.1-sol", input: [{ type: "compaction_trigger" }] };
+    const override = applyCompactionRoutingOverride(body, autoHeaders("auto"), config, { endpoint: "responses" });
+    expect(override).toMatchObject({
+      excludeAgyTargets: true,
+      autoGptFallback: true,
+    });
+    expect(body.model).toBe(`openai/${NATIVE_GPT6_LUNA_MODEL}`);
+    expect(resolveDefaultGptCompactionTarget(config)?.model).toBe(`openai/${NATIVE_GPT6_LUNA_MODEL}`);
+    const emptyOpenAi = baseConfig({
+      providers: {
+        openai: {
+          adapter: "openai-responses",
+          authMode: "forward",
+          baseUrl: "https://chatgpt.com/backend-api/codex",
+          models: [],
+        },
+      },
+    });
+    expect(resolveDefaultGptCompactionTarget(emptyOpenAi)?.model).toBe(`openai/${NATIVE_GPT6_LUNA_MODEL}`);
+  });
+
+  test("resolves default GPT fallback target by priority: defaultModel, models, NATIVE_GPT6_LUNA_MODEL, alternate GPT provider", () => {
+    const withDefaultModel = baseConfig({
+      providers: {
+        openai: {
+          adapter: "openai-responses",
+          authMode: "forward",
+          baseUrl: "https://chatgpt.com/backend-api/codex",
+          defaultModel: "gpt-6.1-sol",
+          models: ["gpt-6-luna"],
+        },
+      },
+    });
+    expect(resolveDefaultGptCompactionTarget(withDefaultModel)?.model).toBe("openai/gpt-6.1-sol");
+
+    const withModelsOnly = baseConfig({
+      providers: {
+        openai: {
+          adapter: "openai-responses",
+          authMode: "forward",
+          baseUrl: "https://chatgpt.com/backend-api/codex",
+          models: ["gpt-6.1-sol"],
+        },
+      },
+    });
+    expect(resolveDefaultGptCompactionTarget(withModelsOnly)?.model).toBe("openai/gpt-6.1-sol");
+
+    const withNoOpenAi = baseConfig({
+      providers: {
+        "antigravity-acp": {
+          adapter: "agy-acp",
+          baseUrl: "https://antigravity.google/docs/cli/acp",
+          models: ["gemini-3.8-flash"],
+        },
+        "custom-gpt": {
+          adapter: "openai-responses",
+          baseUrl: "https://example.invalid/v1",
+          defaultModel: "gpt-6.1-sol",
+          models: ["gpt-6.1-sol"],
+        },
+      },
+    });
+    expect(resolveDefaultGptCompactionTarget(withNoOpenAi)?.model).toBe("custom-gpt/gpt-6.1-sol");
+  });
+
+  test("does not alter manual compaction when compactionRouting is absent", () => {
+    const config = baseConfig();
+    const body = { model: "antigravity-acp/gemini-3.8-flash", input: [{ type: "compaction_trigger" }] };
+    const override = applyCompactionRoutingOverride(body, autoHeaders("manual"), config, { endpoint: "responses" });
+    expect(override).toBeNull();
+    expect(body.model).toBe("antigravity-acp/gemini-3.8-flash");
+  });
+
+  test("preflight unconditionally refuses automatic compaction on agy-acp", async () => {
+    const logCtx = {} as RequestLogContext;
+    const response = runWithRequestPeer({ local: true }, () =>
+      agyAcpPreflightResponse({
+        adapterName: "agy-acp",
+        requestHeaders: autoHeaders("auto"),
+        forwardHeaders: new Headers(),
+        body: {},
+        comboAttempt: false,
+        internalDecisionCall: false,
+        subagentFallback: false,
+        logCtx,
+      }),
+    );
+    expect(response?.status).toBe(403);
+    expect(await response!.json()).toMatchObject({
+      error: { type: "permission_error", code: "agy_acp_interactive_only" },
+    });
+  });
+
+  test("validates bare Combo ID and auto-compaction agy exclusion at config write time", () => {
+    const valid = baseConfig({
+      compactionRouting: { model: "gpt-compact", triggers: ["auto"] },
+      combos: {
+        "gpt-compact": {
+          targets: [
+            { provider: "openai", model: "gpt-6-luna" },
+            { provider: "openai", model: "gpt-6.1-sol" },
+          ],
+        },
+      },
+    });
+    expect(gptCompactionRoutingConfigError(valid)).toBeNull();
+    expect(validateConfigCandidate(valid).ok).toBe(true);
+
+    const bareNonGpt = baseConfig({
+      compactionRouting: { model: "mixed-combo", triggers: ["manual"] },
+      combos: {
+        "mixed-combo": {
+          targets: [
+            { provider: "openai", model: "gpt-6-luna" },
+            { provider: "myagy", model: "gemini-3.8-flash" },
+          ],
+        },
+      },
+    });
+    expect(gptCompactionRoutingConfigError(bareNonGpt)).toContain("bare combo ID");
+    expect(validateConfigCandidate(bareNonGpt).ok).toBe(false);
+
+    const autoWithAgy = baseConfig({
+      compactionRouting: { model: "combo/mixed-combo", triggers: ["auto"] },
+      combos: {
+        "mixed-combo": {
+          targets: [
+            { provider: "openai", model: "gpt-6-luna" },
+            { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+          ],
+        },
+      },
+    });
+    expect(gptCompactionRoutingConfigError(autoWithAgy)).toContain("cannot include Antigravity");
+    expect(validateConfigCandidate(autoWithAgy).ok).toBe(false);
+  });
+});

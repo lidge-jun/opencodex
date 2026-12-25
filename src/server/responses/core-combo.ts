@@ -174,6 +174,8 @@ import { carryReplayRefusalToClient, isReplayRefusalCode, settleOperatorReplacem
 import { createComboProtocolLanes, dispatchNativeComboChild } from "./core-combo-native";
 import { createJevModelInvoker } from "./jev-model-invoke";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
+import { isAutoCompactionTurn } from "../../adapters/agy-acp/policy";
+import { isAgyProviderTarget } from "./gpt-compaction-routing";
 import { clientWireOf } from "../inference/client-wire";
 import { resolveContextPrincipal } from "../auth-cors";
 
@@ -489,7 +491,9 @@ export async function executeComboResponses(
   const denial = comboDenialPolicy(config, responseModel, logCtx, target => routeAdmittedComboTarget(config, admittedBindings, target));
   const comboMembers = comboBilledMembers(combo.targets);
   const targetEligible = (target: (typeof combo.targets)[number]): boolean =>
-    payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
+    payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model)
+    && !((options.compactionRoutingOverride?.excludeAgyTargets || isAutoCompactionTurn({ headers: req.headers, body, inboundTransport: options.inboundTransport }))
+      && isAgyProviderTarget(selectionConfig, target.provider));
   const onlyReplayIncompatibleTargetsRemain = (excluded: Iterable<string> = []): boolean => {
     const excludedKeys = new Set(excluded);
     const remaining = combo.targets.filter(target => {

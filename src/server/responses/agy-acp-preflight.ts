@@ -3,7 +3,7 @@
  * with a structured HTTP 403 before sidecars run or a streaming response is committed. The adapter
  * repeats the same check before it starts the CLI, so internal and direct callers cannot bypass it.
  */
-import { agyAcpPolicyRefusal } from "../../adapters/agy-acp/policy";
+import { agyAcpPolicyRefusal, isAutoCompactionTurn, localInteractiveAcpRefusal } from "../../adapters/agy-acp/policy";
 import { markProxyError, rememberProxyErrorMessage } from "../../lib/client-error-body";
 import { markPolicyCandidateRefusal } from "./policy-request-scope";
 import type { RequestLogContext } from "../request-log";
@@ -26,10 +26,14 @@ export function agyAcpPreflightResponse(input: {
   // is for this decision only; nothing here is forwarded.
   const headers = new Headers(input.requestHeaders);
   input.forwardHeaders.forEach((value, name) => headers.set(name, value));
-  const refusal = agyAcpPolicyRefusal({
+  const signals = {
     headers, body: input.body, comboAttempt: input.comboAttempt, internalDecisionCall: input.internalDecisionCall,
     subagentFallback: input.subagentFallback, inboundTransport: input.inboundTransport, unattendedHttpTurn: input.unattendedHttpTurn,
-  });
+  };
+  // Automatic compaction is unconditionally forbidden on agy-acp, even under OCX_AGY_ACP_DELEGATION=1.
+  const refusal = isAutoCompactionTurn(signals)
+    ? localInteractiveAcpRefusal(signals)
+    : agyAcpPolicyRefusal(signals);
   if (!refusal) return undefined;
   const response = new Response(JSON.stringify({ error: {
     type: refusal.errorType, code: refusal.code, param: null, message: refusal.message,

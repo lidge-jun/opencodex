@@ -59,7 +59,7 @@ function isAutoCompactionMetadata(value: unknown): boolean {
 }
 
 /** Codex labelled this turn as its own automatic compaction, in the frame's copy or (HTTP) the header. */
-function isAutoCompactionTurn({ headers, body, inboundTransport }: AgyAcpPolicySignals): boolean {
+export function isAutoCompactionTurn({ headers, body, inboundTransport }: AgyAcpPolicySignals): boolean {
   const client = body && typeof body === "object" && "client_metadata" in body ? body.client_metadata : undefined;
   const turn = client && typeof client === "object" && "x-codex-turn-metadata" in client
     ? client["x-codex-turn-metadata"] : undefined;
