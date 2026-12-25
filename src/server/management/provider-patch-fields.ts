@@ -53,8 +53,12 @@ function materializeRetryEdit(
   const saved = current.transientRetryOn5xx;
   const policy: Record<string, unknown> = { ...saved };
   if (Object.hasOwn(edit, "attempts")) {
-    // Only a count selection can reactivate retries. A hidden wait cannot opt itself back in.
-    if (edit.attempts === null || saved?.enabled === false) delete policy.enabled;
+    // A reset can drop a redundant enable, but must keep a disabled Pool hold dormant.
+    if (edit.attempts === null) {
+      if (saved?.enabled === true) delete policy.enabled;
+    } else if (saved?.enabled === false) {
+      delete policy.enabled; // Only an explicit count opts back in.
+    }
     if (edit.attempts === null || edit.attempts === 1 || saved?.enabled === false || (saved?.attempts ?? 0) <= 1) {
       delete policy.overloadBackoff;
     }

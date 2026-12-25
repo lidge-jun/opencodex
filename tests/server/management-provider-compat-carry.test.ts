@@ -664,6 +664,12 @@ describe("PATCH and POST validate the settings they name", () => {
       const disabled = { enabled: false, attempts: 3 };
       expect(await race({ overloadBackoff: "extended" }, disabled)).toBe(409);
       expect(saved().transientRetryOn5xx).toEqual(disabled);
+
+      // A budget reset must not wake up a custom Pool hold disabled by the other writer.
+      expect((await write({ attempts: 3 })).status).toBe(200);
+      expect(await race({ attempts: null }, { ...disabled, holdMaxMs: 45_000 })).toBe(200);
+      expect(saved().transientRetryOn5xx).toEqual({ enabled: false, holdMaxMs: 45_000 });
+      expect(transientRetryPolicyFor(saved())).toBeNull();
     }, async () => { await suspend?.(); return null; });
   });
 
