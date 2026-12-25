@@ -180,6 +180,8 @@ El esfuerzo convertido describe lo que serializó el adaptador; no garantiza el 
 
 Ante un límite de uso o un rechazo de acceso o de modelo, OpenCodex suspende las consultas automáticas y la herramienta Advisor para la misma tarea y configuración durante al menos una hora. Si `Retry-After` indica más tiempo, espera ese plazo. El trabajador continúa sin avisos automáticos repetidos. Una llamada de herramienta ya solicitada recibe un resultado breve. Sin identidad estable la pausa dura solo la solicitud. Cambiar la configuración permite volver a consultar; las consultas explícitas por CLI o MCP siguen disponibles. Otros fallos, como un tiempo de espera agotado, conservan el aviso de indisponibilidad. Una consulta cancelada, deshabilitada, sin modelo o sin consentimiento vigente no añade avisos automáticos. Sin consentimiento, una llamada manual devuelve el requisito de consentimiento sin enviar contexto. El modelo principal se mantiene.
 
+Si falla una consulta externa con un plazo de espera, la API devuelve `backoffStartedAt` (hora Unix en milisegundos) y `backoffMs` (duración en milisegundos). El mensaje de MCP indica a partir de qué hora UTC se recomienda reintentar automáticamente o, si la fecha queda fuera de rango, cuánto esperar. Consultar el mismo ID mantiene el plazo y no consume otro intento. Una consulta nueva cuenta como otro intento con la política adaptativa. El mismo proxy conserva en memoria el resultado durante un máximo de 30 minutos. Cuando caduca el ID o se reinicia el proxy, la consulta del resultado devuelve `404` sin enviar otra pregunta.
+
 <a id="limitations"></a>
 
 ## Limitaciones
