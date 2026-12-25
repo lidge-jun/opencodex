@@ -9,7 +9,7 @@ de cuentas y los proveedores locales siguen en esa página.
 
 Para rotar cuentas de suscripción, consulta [`reset-near-weighted`](/es/reference/configuration/providers/#reset-near-weighted) en los grupos OAuth de Codex y Anthropic. Los grupos de claves API usan sus propios [ajustes de selección de claves](/es/reference/configuration/providers/).
 
-opencodex incluye 126 preajustes integrados: 102 con clave, 18 OAuth, cinco locales y uno predeterminado de reenvío a ChatGPT. El selector **Añadir proveedor** abre el formulario del proveedor con clave, valida la credencial cuando el proveedor permite comprobarla y la guarda; cada proveedor tiene su propia validación. Entre ellos:
+opencodex incluye 127 preajustes integrados: 103 con clave, 18 OAuth, cinco locales y uno predeterminado de reenvío a ChatGPT. El selector **Añadir proveedor** abre el formulario del proveedor con clave, valida la credencial cuando el proveedor permite comprobarla y la guarda; cada proveedor tiene su propia validación. Entre ellos:
 
 **[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (enlace de afiliado)** ofrece acceso a modelos por suscripción mediante una
 clave API del espacio de trabajo. Para utilizarlo:
@@ -88,6 +88,7 @@ restablecimiento solo aparecen en la consola de OpenDesign Cloud.
 | Scaleway Generative APIs | `https://api.scaleway.ai/v1` |
 | Featherless AI | `https://api.featherless.ai/v1` |
 | Novita AI | `https://api.novita.ai/openai/v1` |
+| Telnyx | `https://api.telnyx.com/v2/ai/openai` |
 | Together | `https://api.together.xyz/v1` |
 | Fireworks | `https://api.fireworks.ai/inference/v1` |
 | Moonshot (Kimi API) · Kimi (coding) | `https://api.moonshot.ai/v1` · `https://api.kimi.com/coding/v1` |
@@ -318,6 +319,14 @@ Para una configuración admitida, use `meta-model` de arriba con su propia clave
 **Descubrimiento de Featherless.** El preajuste consulta el host fijo compatible con OpenAI y pide solo los primeros 100 modelos populares filtrados por el servicio para chat y el plan actual. Las reglas del registro rechazan cada fila salvo que declare disponibilidad en el plan, ausencia de restricciones de acceso de Hugging Face y `features.tool_use: true`. El descubrimiento se limita a 128 KiB y 100 filas originales; nunca se descarga ni almacena completo el catálogo de decenas de miles de modelos. Como `/v1/models` admite consultas con o sin autenticación, esa respuesta no demuestra que la clave proporcionada sea válida; las solicitudes de chat sí usan la clave Bearer configurada. Featherless reserva sus planes individuales para uso interactivo y prototipos; las aplicaciones generales necesitan un plan Scale. Crea una clave en el [panel de Featherless](https://featherless.ai/account/api-keys).
 
 **Detección de Novita.** El preajuste basado en claves usa el adaptador `openai-chat` y envía su clave Bearer solo al host fijo compatible con OpenAI de Novita. Su lista pública de modelos se filtra a las filas que informan tanto `model_type: chat` como el endpoint `chat/completions`, con el descubrimiento limitado a 512 KiB y 256 filas sin procesar. Los identificadores de modelo deben conservarse exactamente como los devuelve Novita, incluidos los delimitados por barras, y no deben normalizarse ni reescribirse antes del enrutamiento. Como el catálogo es público, el inicio de sesión informa la clave como no verificable en lugar de tratar una respuesta de lista exitosa como prueba. Las capacidades de los modelos varían, así que el preajuste no anuncia llamadas a herramientas paralelas para todo el proveedor ni `reasoning_effort` de OpenAI. Cree una clave en el [gestor de claves de Novita](https://novita.ai/settings/key-management).
+
+**Descubrimiento de Telnyx.** El preajuste basado en claves usa el adaptador `openai-chat` contra
+`https://api.telnyx.com/v2/ai/openai`. El descubrimiento lee `/models` y conserva solo las filas que informan
+`owned_by: Telnyx` y una tarea de generación de texto, así que quedan fuera los modelos de terceros que Telnyx
+redirige, los ajustes finos y las filas de voz o de incrustación. `google/gemma-4-31B-it` también queda fuera
+porque rechaza el nivel de servicio predeterminado. El preajuste envía el rol `developer` como `system` y limita
+la escalera de esfuerzo en los modelos que rechazan algunos niveles. Crea una clave en el
+[Mission Control Portal](https://portal.telnyx.com/#/app/api-keys).
 
 > **Alcance de Baseten:** El preajuste cubre solo las [API de modelos](https://docs.baseten.co/inference/model-apis/overview) compartidas de Baseten. Use una [clave API](https://docs.baseten.co/organization/api-keys) personal para uso local o una clave de equipo con acceso **API de modelo de llamada** para uso compartido/de producción. Los endpoints dedicados de Truss `predict` usan diferentes hosts y esquemas y no son enrutados por este preajuste. El descubrimiento en vivo para este preajuste se limita a una respuesta de 1 MiB y 256 filas de modelos sin procesar.
 

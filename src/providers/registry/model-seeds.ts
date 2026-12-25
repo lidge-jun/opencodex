@@ -1606,3 +1606,61 @@ const NOTHOLY_TEXT_ONLY_MODELS = ["notholy-specter"];
 export const NOTHOLY_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
   NOTHOLY_MODELS.map(id => [id, NOTHOLY_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"]]),
 );
+
+/*
+ * Telnyx-hosted chat catalog, checked 2026-12-24 against GET https://api.telnyx.com/v2/ai/openai/models
+ * and live chat/completions requests. Live discovery supplies the current roster and context windows;
+ * these rows cover the fields discovery does not read (max_completion_tokens, is_vision_supported,
+ * supported_reasoning_efforts) and the fallback roster.
+ */
+export const TELNYX_MODELS = [
+  "zai-org/GLM-5.3",
+  "zai-org/GLM-5.3-Flash",
+  "moonshotai/Kimi-K3",
+  "MiniMaxAI/MiniMax-M3-MXFP8",
+  "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+];
+export const TELNYX_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "zai-org/GLM-5.3": 1_048_576,
+  "zai-org/GLM-5.3-Flash": 1_048_576,
+  "moonshotai/Kimi-K3": 1_000_000,
+  "MiniMaxAI/MiniMax-M3-MXFP8": 1_000_000,
+  "deepseek-ai/DeepSeek-V4.1-Flash-1214": 1_048_576,
+};
+export const TELNYX_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
+  "moonshotai/Kimi-K3": 64_000,
+  "moonshotai/Kimi-K3.1-Pro": 64_000,
+  "deepseek-ai/DeepSeek-V4.1-Flash-1017": 64_000,
+  "deepseek-ai/DeepSeek-V4.1-Flash-1214": 64_000,
+  "zai-org/GLM-5.2": 131_072,
+};
+const TELNYX_VISION_MODELS = [
+  "zai-org/GLM-5.3-Flash",
+  "moonshotai/Kimi-K2.6",
+  "moonshotai/Kimi-K3",
+  "moonshotai/Kimi-K3.1-Pro",
+  "MiniMaxAI/MiniMax-M3-MXFP8",
+  "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+  "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+  "Qwen/Qwen3.8-27B",
+];
+export const TELNYX_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
+  TELNYX_VISION_MODELS.map(id => [id, ["text", "image"]]),
+);
+export const TELNYX_TEXT_ONLY_MODELS = [
+  "zai-org/GLM-5.3",
+  "zai-org/GLM-5.2",
+  "openai/gpt-oss-120b",
+  "poolside/Laguna-S-2.1",
+  "google/gemma-4-26B-A4B-it",
+  "meta-llama/Llama-3.3-70B-Instruct",
+];
+// Models that reject some effort levels with HTTP 400/422. Unlisted models accepted every level.
+export const TELNYX_MODEL_REASONING_EFFORTS: Record<string, string[]> = {
+  "moonshotai/Kimi-K3": ["low", "high", "max"],
+  "moonshotai/Kimi-K3.1-Pro": ["low", "high", "max"],
+  "deepseek-ai/DeepSeek-V4.1-Flash-1017": ["low", "high", "max"],
+  "deepseek-ai/DeepSeek-V4.1-Flash-1214": ["low", "high", "max"],
+  "openai/gpt-oss-120b": ["low", "medium", "high"],
+  "Qwen/Qwen3.8-27B": ["low", "medium", "xhigh"],
+};

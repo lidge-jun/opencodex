@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 126 built-in presets: 102 key-based, 18 OAuth, five local, and one default
+opencodex ships 127 built-in presets: 103 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -116,6 +116,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | Scaleway Generative APIs | `https://api.scaleway.ai/v1` |
 | Featherless AI | `https://api.featherless.ai/v1` |
 | Novita AI | `https://api.novita.ai/openai/v1` |
+| Telnyx | `https://api.telnyx.com/v2/ai/openai` |
 | Together | `https://api.together.xyz/v1` |
 | Fireworks | `https://api.fireworks.ai/inference/v1` |
 | Moonshot (Kimi API) · Kimi (coding) | `https://api.moonshot.ai/v1` · `https://api.kimi.com/coding/v1` |
@@ -883,6 +884,14 @@ and must not be normalized or rewritten before routing. Because the catalog is p
 the key as unverifiable instead of treating a successful list response as proof. Model capabilities
 vary, so the preset does not advertise provider-wide parallel tool calls or OpenAI `reasoning_effort`.
 Create a key in [Novita's key manager](https://novita.ai/settings/key-management).
+
+**Telnyx discovery.** The key-based preset uses the `openai-chat` adapter against
+`https://api.telnyx.com/v2/ai/openai`. Discovery reads `/models` and keeps only rows that report
+`owned_by: Telnyx` and a text generation task, so proxied third-party models, fine-tunes, speech and
+embedding rows are left out. `google/gemma-4-31B-it` is also left out because it rejects the default
+service tier. The preset sends the `developer` role as `system`, and limits the effort ladder for the
+models that reject some levels. Create a key in the
+[Mission Control Portal](https://portal.telnyx.com/#/app/api-keys).
 
 > **Baseten scope:** The preset covers Baseten's shared [Model APIs](https://docs.baseten.co/inference/model-apis/overview)
 > only. Use a personal [API key](https://docs.baseten.co/organization/api-keys) for local use, or a team key

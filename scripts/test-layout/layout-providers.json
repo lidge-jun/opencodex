@@ -100,6 +100,7 @@
   "xai-loaded-tool-provenance.test.ts": "providers/xai",
   "abliteratedllm-provider.test.ts": "providers",
   "modapi-provider.test.ts": "providers",
+  "telnyx-provider.test.ts": "providers",
   "nodecode-provider.test.ts": "providers",
   "cometapi-provider.test.ts": "providers",
   "nodehelix-provider.test.ts": "providers",

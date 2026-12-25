@@ -691,6 +691,14 @@
     "subq-savant-1.4": [["high,low,max",{"medium":"high","minimal":"low","none":"low","xhigh":"max"},"high"]],
     "subq-savant-latest": [["high,low,max",{"medium":"high","minimal":"low","none":"low","xhigh":"max"},"high"]]
   },
+  "telnyx": {
+    "Qwen/Qwen3.8-27B": [["low,medium,xhigh",null,null]],
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": [["high,low,max",null,null]],
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": [["high,low,max",null,null]],
+    "moonshotai/Kimi-K3": [["high,low,max",null,null]],
+    "moonshotai/Kimi-K3.1-Pro": [["high,low,max",null,null]],
+    "openai/gpt-oss-120b": [["high,low,medium",null,null]]
+  },
   "umans": {
     "umans-coder": [["high,low,medium,xhigh",null,null],["high,low,max,medium,xhigh",null,null]],
     "umans-flash": [["high,low,medium",null,null],["high,low,max,medium,xhigh",null,null]],
