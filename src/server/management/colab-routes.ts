@@ -173,7 +173,7 @@ async function followJob(req: Request, id: string): Promise<JobView> {
   if (action !== "wait" && action !== "cancel") invalid("action must be wait or cancel.");
   // Stopping what runs stays possible when the user has turned access off.
   if (action === "wait") assertAgentAccess();
-  const job = jobs.get(id);
+  const job = action === "wait" ? jobs.follow(id) : jobs.get(id);
   const waitMs = fields.waitMs();
   const readable = allowed && (action === "wait" || canReadJob());
   if (action === "cancel") jobs.cancel(job);
@@ -203,19 +203,57 @@ async function uploadPart(req: Request, url: URL, id: string): Promise<Response>
   return response;
 }
 
+/** A progress response contains JSON whitespace followed by one final boolean. It never carries file bytes. */
+function verificationResponse(req: Request, check: (signal: AbortSignal, progress: () => void) => Promise<void>): Response {
+  const cancelled = new AbortController();
+  const signal = AbortSignal.any([req.signal, cancelled.signal]);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let last = -Infinity;
+      const progress = (): void => {
+        signal.throwIfAborted();
+        const now = performance.now();
+        if (now - last < 15_000) return;
+        assertAgentAccess();
+        last = now;
+        controller.enqueue(Uint8Array.of(32));
+      };
+      const finish = (ok: boolean): void => {
+        if (cancelled.signal.aborted) return;
+        controller.enqueue(new TextEncoder().encode(ok && !signal.aborted && canReadJob() ? "true" : "false"));
+        controller.close();
+      };
+      void check(signal, progress).then(() => finish(true), () => finish(false));
+    },
+    cancel() { cancelled.abort(); },
+  });
+  return new Response(body, { headers: {
+    "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+    "x-ocx-colab-verified": "v1",
+  } });
+}
+
 async function downloadPart(req: Request, url: URL, id: string): Promise<Response> {
   assertAgentAccess();
   const path = remotePath(url.searchParams.get("path") ?? "");
-  const { bytes, fileSize, continuation } = await colabService().files.download(
-    id, path, queryInteger(url, "offset", 0, Number.MAX_SAFE_INTEGER), queryInteger(url, "length", 1, FILE_PART_MAX_BYTES),
-    queryClient(url), req.headers.get("x-ocx-colab-next"),
+  const offset = queryInteger(url, "offset", 0, Number.MAX_SAFE_INTEGER);
+  const client = queryClient(url);
+  const ticket = req.headers.get("x-ocx-colab-next");
+  const mode = url.searchParams.get("verification");
+  const { files } = colabService();
+  if (mode === "check") return verificationResponse(req, files.verification(id, path, offset, client, ticket));
+  const { bytes, fileSize, continuation, verification } = await files.download(
+    id, path, offset, queryInteger(url, "length", 1, FILE_PART_MAX_BYTES), client, ticket,
+    { deferVerification: mode === "defer", caller: req.signal },
   );
   assertAgentAccess();
   return new Response(bytes as Uint8Array<ArrayBuffer>, {
+    status: verification ? 202 : 200,
     headers: {
       "Content-Type": "application/octet-stream", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
       ...(fileSize === null ? {} : { "x-colab-file-size": String(fileSize) }),
       ...(continuation ? { "x-ocx-colab-next": continuation } : {}),
+      ...(verification ? { "x-ocx-colab-verify": verification } : {}),
     },
   });
 }

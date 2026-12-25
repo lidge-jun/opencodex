@@ -78,7 +78,7 @@ export async function collectColabStatus({ maskEmails, signal }: { maskEmails: b
     runtimeSpecs: null,
     // Also when one of the files is damaged, because the user has to be able to stop what runs.
     ...runtimeViews(account, maskEmails),
-    jobs: colabService().jobs.views(account),
+    jobs: [],
     otherRuntimes: null,
     problem: null,
   };
@@ -90,7 +90,7 @@ export async function collectColabStatus({ maskEmails, signal }: { maskEmails: b
     readLedger();
   } catch (error) {
     // The user has to repair the file first, so Google is not asked.
-    return { ...status, problem: problemOf(error) };
+    return { ...status, jobs: account === null ? [] : colabService().jobs.views(account), problem: problemOf(error) };
   }
   if (account === null) return status;
   const [plan, specs, others] = await Promise.allSettled([
@@ -107,5 +107,7 @@ export async function collectColabStatus({ maskEmails, signal }: { maskEmails: b
   if (failed) status.problem = problemOf(failed.reason);
   // A refused renewal marks the account during these calls, and a runtime can turn out to be gone.
   status.signIn = signInStatus(account, maskEmails);
+  // A removal or selection change can finish while Google answers. Never return stale job metadata.
+  if (account === currentColabAccount()) status.jobs = colabService().jobs.views(account);
   return { ...status, ...runtimeViews(account, maskEmails) };
 }

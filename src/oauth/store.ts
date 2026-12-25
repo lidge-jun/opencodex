@@ -482,6 +482,12 @@ function distinctAccountId(cred: OAuthCredentials, accounts: readonly ProviderAc
   }
 }
 
+function rotateLoginIdentity(provider: string, account: ProviderAccount): void {
+  // A saved login predating registration IDs can already have jobs bound to its login ID.
+  if (isLoginOnlyProviderId(provider)) account.loginOnlyRegistrationId ??= account.loginId ?? randomUUID();
+  account.loginId = randomUUID();
+}
+
 function normalizeAccount(value: unknown): ProviderAccount | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Partial<ProviderAccount>;
@@ -515,6 +521,10 @@ function normalizeAccount(value: unknown): ProviderAccount | null {
   if (typeof candidate.loginId === "string"
     && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate.loginId)) {
     account.loginId = candidate.loginId;
+  }
+  if (typeof candidate.loginOnlyRegistrationId === "string"
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate.loginOnlyRegistrationId)) {
+    account.loginOnlyRegistrationId = candidate.loginOnlyRegistrationId;
   }
   const revision = candidate.credentialRevision;
   if (revision && Number.isSafeInteger(revision.sequence) && revision.sequence > 0
@@ -960,7 +970,7 @@ export async function saveCredentialWithReceipt(
     }
     if (updatedSet && previousActiveAccountId !== undefined && isLoginOnlyProviderId(provider)) updatedSet.activeAccountId = previousActiveAccountId;
     // Every explicit login, including an in-place legacy slot upgrade, starts new evidence.
-    store[provider]!.accounts.find(account => account.id === accountId)!.loginId = randomUUID();
+    rotateLoginIdentity(provider, savedAccount!);
     return {
       provider,
       accountId,
@@ -1253,7 +1263,7 @@ export async function saveAccountCredential(
       account.credential = safe;
     }
     written = true;
-    if (opts.rotateLoginId) account.loginId = randomUUID();
+    if (opts.rotateLoginId) rotateLoginIdentity(provider, account);
     delete account.needsReauth;
     delete account.needsReauthReason;
     delete account.refreshAttentionGeneration;
@@ -1623,6 +1633,7 @@ export async function replaceProviderAccountSet(
         ...(account.needsReauthReason === "verify_account" ? { needsReauthReason: account.needsReauthReason, ...(account.needsReauthCause === "tos_violation" ? { needsReauthCause: account.needsReauthCause } : {}) } : {}),
         ...(account.addedAt !== undefined ? { addedAt: account.addedAt } : {}),
         ...(account.loginId ? { loginId: account.loginId } : {}),
+        ...(isLoginOnlyProviderId(provider) ? { loginOnlyRegistrationId: randomUUID() } : {}),
       })),
     };
     return false;

@@ -10,7 +10,6 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { ADVISOR_MCP_CLIENT_IDS } from "../advisor/settings";
 import { resolveCodexHomeDir } from "../codex/home";
 import {
   assertConfigWriteDestination, configDigest, configWriteLockFailureMessage, publishConfigWrite, recordPublishedConfigDigest,
@@ -20,7 +19,7 @@ import { atomicWriteFile, isMissingPathError, type AtomicWriteHooks } from "../c
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../config/mutation-lock";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import {
-  buildClientMcpEntry, canonicalClientPath, isPlainObject, MCP_CLIENTS, mcpClientEnv, ocxMcpCommand, resolveOpencodeConfigDir,
+  buildClientMcpEntry, canonicalClientPath, isPlainObject, JSON_MCP_CLIENT_IDS, MCP_CLIENTS, mcpClientEnv, ocxMcpCommand, resolveOpencodeConfigDir,
   resolveSafeHome, syncOwnershipFingerprintIfClean, type JsonMcpClientId, type McpClientOptions,
 } from "../integrations/mcp-client-config";
 import {
@@ -29,7 +28,7 @@ import {
 
 export { COLAB_MCP_SERVER_NAME } from "./client-entry-files";
 
-export const COLAB_CLIENT_IDS = ["codex", ...ADVISOR_MCP_CLIENT_IDS] as const;
+export const COLAB_CLIENT_IDS = ["codex", ...JSON_MCP_CLIENT_IDS] as const;
 export type ColabClientId = (typeof COLAB_CLIENT_IDS)[number];
 
 export function isColabClientId(value: string): value is ColabClientId {
@@ -123,13 +122,21 @@ function openSession(options: McpClientOptions | undefined): Session {
   if (!home) throw new Error("No home folder is available for the coding clients.");
   const env = mcpClientEnv(options);
   const configDir = resolveOpencodeConfigDir(options);
+  const codexRoot = (): string => {
+    // An explicitly supplied home is authoritative even when empty. WSL discovery and
+    // host-relative tilde expansion belong to a normal session only.
+    if (!options?.homeDir) return resolveCodexHomeDir({ env, homedir: () => home });
+    const custom = env.CODEX_HOME?.trim();
+    if (!custom) return join(home, ".codex");
+    return custom === "~" ? resolve(home) : resolve(home, custom.replace(/^~[/\\]/, ""));
+  };
   const command = (roots: readonly string[]) =>
     ocxMcpCommand(["colab", "mcp", ...roots.flatMap(root => ["--root", root])], configDir, options);
   return {
     configDir,
     target(id) {
       if (id === "codex") {
-        const rootDir = resolveCodexHomeDir({ env, homedir: () => home });
+        const rootDir = codexRoot();
         return {
           id, label: "Codex", rootDir, configPath: join(rootDir, "config.toml"), sharedWithRouting: false,
           format: codexEntryFormat, desired: roots => codexEntryText(command(roots)),

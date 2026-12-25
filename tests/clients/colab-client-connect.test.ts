@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { ADVISOR_MCP_CLIENT_IDS } from "../../src/advisor/settings";
 import {
   COLAB_CLIENT_IDS, COLAB_MCP_SERVER_NAME, ColabClientError, connectColabClient, disconnectColabClient, disconnectRecordedColabClients, listColabClients,
   type ColabClientId, type ColabConnectOptions,
@@ -27,7 +26,7 @@ const LOCATIONS: Record<ColabClientId, { path: string; container: string }> = {
   opencode: { path: ".config/opencode/opencode.json", container: "mcp" },
   claude: { path: ".claude.json", container: "mcpServers" },
 };
-const JSON_CLIENTS = ADVISOR_MCP_CLIENT_IDS;
+const JSON_CLIENTS = mcpConfig.JSON_MCP_CLIENT_IDS;
 
 const fileOf = (id: ColabClientId) => join(home, ...LOCATIONS[id].path.split("/"));
 const read = (id: ColabClientId) => readFileSync(fileOf(id), "utf8");
@@ -55,8 +54,21 @@ afterEach(() => {
   removeTreeWithRetry(home);
 });
 
-test("serves the Advisor's clients and Codex, and finds none in an empty home", () => {
-  expect(COLAB_CLIENT_IDS as readonly string[]).toEqual(["codex", ...ADVISOR_MCP_CLIENT_IDS]);
+test("an explicit home controls Codex even when empty or when CODEX_HOME uses a tilde", () => {
+  for (const [custom, expected] of [
+    ["", join(home, ".codex")], ["~", home], ["~/profiles/test", join(home, "profiles", "test")],
+    ["~\\local", join(home, "local")], ["relative", join(home, "relative")], [join(home, "absolute"), join(home, "absolute")],
+  ]) {
+    const clients = listColabClients({ ...options, env: { CODEX_HOME: custom } });
+    expect(clients.filter(c => c.id === "codex").map(c => c.configPath)).toEqual([join(expected, "config.toml")]);
+  }
+  expect(readdirSync(home)).toEqual([]);
+});
+
+test("Codex appears once beside the JSON clients, and none are found in an empty home", () => {
+  expect(JSON_CLIENTS as readonly string[]).not.toContain("codex");
+  expect(COLAB_CLIENT_IDS as readonly string[]).toEqual(Object.keys(LOCATIONS));
+  for (const id of JSON_CLIENTS) expect(mcpConfig.MCP_CLIENTS[id].id).toBe(id);
   const clients = listColabClients(options);
   expect(clients.map(client => [client.state, client.detected])).toEqual(COLAB_CLIENT_IDS.map(() => ["not_connected", false]));
   expect(clients.map(client => client.configPath)).toEqual(COLAB_CLIENT_IDS.map(fileOf));

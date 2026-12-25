@@ -197,6 +197,8 @@ export interface LocalTarget {
   /** The full path the file will have. */
   path: string;
   write(part: Uint8Array): Promise<void>;
+  /** Keep a staged result from aging out while the source is being verified. */
+  touch(): Promise<void>;
   /**
    * Give the finished file its name. Until then nothing stands at `path`. It takes one step, except
    * for a new file on a volume without hard links, where the content is copied under the name.
@@ -333,6 +335,10 @@ export async function createLocalFile(path: string, fallbackName: string, overwr
         try {
           for (let done = 0; done < part.byteLength;) done += (await handle.write(part, done, part.byteLength - done)).bytesWritten;
         } catch (error) { throw notSaved(error); }
+      },
+      async touch() {
+        const now = new Date();
+        await handle.utimes(now, now).catch(error => { throw notSaved(error); });
       },
       async commit(signal) {
         try {

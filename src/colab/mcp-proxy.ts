@@ -28,6 +28,8 @@ export interface ColabRequest {
   /** The caller stops waiting. What OpenCodex started goes on. */
   signal?: AbortSignal;
   timeoutMs: number;
+  /** A verification stream renews its deadline on progress. Other requests keep a fixed deadline. */
+  readDeadline?: AbortSignal;
 }
 
 export type SendToColab = (path: string, request: ColabRequest) => Promise<Response>;
@@ -64,11 +66,11 @@ export async function openColabProxy(deps: ColabProxyDeps): Promise<SendToColab>
       ? new ColabToolError("proxy_not_running", "OpenCodex is not running on this computer. The user can start it with: ocx start")
       : new ColabToolError("proxy_elsewhere", "This computer uses the OpenCodex of another computer. The Colab tools work only on the computer where OpenCodex itself runs.");
   }
-  return async (path, { method, json, bytes, continuation, signal, timeoutMs }) => {
+  return async (path, { method, json, bytes, continuation, signal, timeoutMs, readDeadline }) => {
     const headers = runningProxyUpdateHeaders();
     if (continuation) headers.set("x-ocx-colab-next", continuation);
     if (bytes) headers.set("content-type", "application/octet-stream");
-    const deadline = AbortSignal.timeout(timeoutMs);
+    const deadline = readDeadline ?? AbortSignal.timeout(timeoutMs);
     let response: Response;
     try {
       response = await (deps.fetchImpl ?? fetch)(`${baseUrl}${path}`, {

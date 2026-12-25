@@ -13,7 +13,7 @@ import type { ColabRuntimes, OwnRuntime } from "./runtimes";
 const TOKEN_HEADER = "X-Colab-Runtime-Proxy-Token";
 /** A token that ends sooner than this is replaced before it is used. */
 const TOKEN_MARGIN_MS = 2 * 60_000;
-const REQUEST_TIMEOUT_MS = 180_000;
+export const REQUEST_TIMEOUT_MS = 180_000;
 /** The server opens a socket once the Python process answers it, and that may be starting. */
 const OPEN_TIMEOUT_MS = 60_000;
 const PING_MS = 20_000;
@@ -80,21 +80,21 @@ export class ColabConnections {
   }
 
   /** Send one request. A refused token looks like a missing file, so then it is sent once more with a new one. */
-  async send(runtime: OwnRuntime, path: string, init: RequestInit = {}): Promise<Response> {
+  async send(runtime: OwnRuntime, path: string, init: RequestInit = {}, readDeadline?: AbortSignal): Promise<Response> {
     const first = await this.#connection(runtime, init.signal);
-    const response = await this.#sendOnce(runtime, first, path, init);
+    const response = await this.#sendOnce(runtime, first, path, init, readDeadline);
     if (!REFUSED.has(response.status)) return response;
     this.#known.delete(runtime);
     const second = await this.#connection(runtime, init.signal);
     if (second.token === first.token) return response;
     await response.body?.cancel();
-    return this.#sendOnce(runtime, second, path, init);
+    return this.#sendOnce(runtime, second, path, init, readDeadline);
   }
 
-  async #sendOnce(runtime: OwnRuntime, connection: ColabConnection, path: string, init: RequestInit): Promise<Response> {
+  async #sendOnce(runtime: OwnRuntime, connection: ColabConnection, path: string, init: RequestInit, readDeadline?: AbortSignal): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set(TOKEN_HEADER, connection.token);
-    const signals = [runtime.gone.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(init.signal ? [init.signal] : [])];
+    const signals = [runtime.gone.signal, readDeadline ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(init.signal ? [init.signal] : [])];
     try {
       return await fetch(addressOf(connection, path), { ...init, headers, redirect: "manual", signal: AbortSignal.any(signals) });
     } catch {

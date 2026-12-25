@@ -4,7 +4,8 @@
  */
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
-import { createLocalFile, FILE_PART_BYTES, FILE_PART_TIMEOUT_MS, LocalFileError, openLocalFile, type AllowedFolders } from "./local-files";
+import { idleDeadline } from "./clock";
+import { createLocalFile, FILE_PART_BYTES, FILE_PART_TIMEOUT_MS, LocalFileError, openLocalFile, type AllowedFolders, type LocalTarget } from "./local-files";
 import { ColabToolError, type SendToColab } from "./mcp-proxy";
 import { unfinishedFields, type ToolFields } from "./mcp-results";
 
@@ -166,6 +167,47 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
   }, () => file.close());
 }
 
+/** A staged result stays private until a single full-file read has matched the parts. */
+async function confirmDownload(send: SendToColab, path: string, ticket: string, signal: AbortSignal, target: LocalTarget) {
+  const timeout = idleDeadline(FILE_PART_TIMEOUT_MS);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    const response = await send(path, {
+      method: "GET", continuation: ticket, signal, timeoutMs: FILE_PART_TIMEOUT_MS, readDeadline: timeout.signal,
+    });
+    reader = response.body?.getReader();
+    if (!reader || response.status !== 200 || response.headers.get("x-ocx-colab-verified") !== "v1") throw unverifiable();
+    const expected = new TextEncoder().encode("true");
+    let matched = 0;
+    let lastTouch = performance.now();
+    for (;;) {
+      const { value, done } = await reader.read();
+      signal.throwIfAborted();
+      timeout.signal.throwIfAborted();
+      if (done) break;
+      if (value.byteLength === 0) continue;
+      timeout.progress();
+      for (const byte of value) {
+        if (!matched && byte === 32) continue;
+        if (byte !== expected[matched++]) throw unverifiable();
+      }
+      if (performance.now() - lastTouch >= 60_000) {
+        await target.touch();
+        lastTouch = performance.now();
+      }
+    }
+    if (matched !== expected.length) throw unverifiable();
+  } catch (error) {
+    if (error instanceof ColabToolError || error instanceof LocalFileError) throw error;
+    throw unverifiable();
+  } finally {
+    timeout.close();
+    void reader?.cancel().catch(() => undefined);
+  }
+}
+
+const unverifiable = () => new ColabToolError("transfer_failed", "The source file changed or verification did not finish. The local file was not replaced.");
+
 /** Fetch a file part by part into a temporary file, which takes its name only when it is complete. */
 export async function startDownload(transfers: Transfers, send: SendToColab, { remotePath, path, runtime, overwrite, client }: DownloadRequest, allowed: AllowedFolders): Promise<string> {
   const target = await createLocalFile(path, posix.basename(remotePath), overwrite, allowed);
@@ -174,8 +216,13 @@ export async function startDownload(transfers: Transfers, send: SendToColab, { r
     for (;;) {
       signal.throwIfAborted();
       const offset = progress.doneBytes;
-      const response = await send(filesPath(runtime, { path: remotePath, offset, length: FILE_PART_BYTES, client }), { method: "GET", continuation, signal, timeoutMs: FILE_PART_TIMEOUT_MS });
+      const response = await send(filesPath(runtime, { path: remotePath, offset, length: FILE_PART_BYTES, client, verification: "defer" }), { method: "GET", continuation, signal, timeoutMs: FILE_PART_TIMEOUT_MS });
       continuation = response.headers.get("x-ocx-colab-next");
+      const ticket = response.headers.get("x-ocx-colab-verify");
+      if ((response.status === 202) !== !!ticket || (ticket && continuation)) {
+        await response.body?.cancel();
+        throw unverifiable();
+      }
       const header = response.headers.get("x-colab-file-size");
       const size = header !== null && /^\d{1,15}$/.test(header) ? Number(header) : progress.totalBytes;
       const bytes = new Uint8Array(await response.arrayBuffer());
@@ -188,7 +235,12 @@ export async function startDownload(transfers: Transfers, send: SendToColab, { r
       progress.totalBytes = size;
       await target.write(bytes);
       progress.doneBytes = end;
-      if (bytes.byteLength === 0 || end === size) break;
+      const finished = bytes.byteLength === 0 || end === size;
+      if (ticket) {
+        if (!finished) throw unverifiable();
+        await confirmDownload(send, filesPath(runtime, { path: remotePath, offset: end, client, verification: "check" }), ticket, signal, target);
+      }
+      if (finished) break;
     }
     signal.throwIfAborted();
     await target.commit(signal);

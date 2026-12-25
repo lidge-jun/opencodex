@@ -208,6 +208,17 @@ describe("running code", () => {
     }
   });
 
+  test("a withheld logout receipt explains the stop without forwarding job contents", async () => {
+    proxy.answer = () => Response.json(jobView({
+      status: "failed", outputWithheld: true, stdout: TOKEN_MARKER, session: TOKEN_MARKER,
+      failure: { code: "not_signed_in", message: TOKEN_MARKER, enableUrl: TOKEN_MARKER },
+    }));
+    const { fields, text } = await call("colab_job", { job_id: "job-1" });
+    expect(fields).toMatchObject({ status: "failed", output_withheld: true, code: "not_signed_in",
+      message: expect.stringContaining("stopped"), note: expect.stringContaining("Do not run the code again") });
+    expect(text).not.toContain(TOKEN_MARKER);
+  });
+
   test("a client that gives up cancels nothing; the agent can", async () => {
     const arrived = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -500,6 +511,29 @@ describe("files", () => {
     expect(readFileSync(join(proxy.project, "kept.txt"), "utf8")).toBe("mine");
     expect((await call("colab_download", { remote_path: "empty.txt", path: "kept.txt", runtime: "ocx-one", overwrite: true })).fields.status).toBe("done");
     expect(readFileSync(join(proxy.project, "kept.txt"), "utf8")).toBe("");
+  });
+
+  test("a pending download needs a complete positive verification before replacing a file", async () => {
+    const path = join(proxy.project, "check.txt");
+    writeFileSync(path, "previous");
+    for (const proof of [" false", " tru", " true!", "  true"]) {
+      proxy.answer = request => {
+        if (request.query.verification === "check") {
+          expect(request.continuation).toBe("check-only");
+          expect(request.query.offset).toBe("3");
+          expect(readFileSync(path, "utf8")).toBe("previous");
+          return new Response(proof, { headers: { "x-ocx-colab-verified": "v1" } });
+        }
+        expect(request.query.verification).toBe("defer");
+        return new Response("new", { status: 202, headers: { "x-colab-file-size": "3", "x-ocx-colab-verify": "check-only" } });
+      };
+      const answer = await call("colab_download", { remote_path: "x", path: "check.txt", runtime: "ocx-one", overwrite: true });
+      const success = proof === "  true";
+      expect(answer.fields.status).toBe(success ? "done" : "error");
+      expect(answer.text).not.toContain("check-only");
+      expect(readFileSync(path, "utf8")).toBe(success ? "new" : "previous");
+      expect(leftovers(proxy.project)).toEqual([]);
+    }
   });
 
   test("a download that breaks off leaves no file and does not touch the old one", async () => {

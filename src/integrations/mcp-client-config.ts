@@ -10,14 +10,13 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AdvisorMcpClientId } from "../advisor/settings";
 import { getConfigDir } from "../config/paths";
 import { selfLaunchArgv } from "../lib/self-launch-argv";
 import { isBunTestFileProcess } from "../lib/test-home-guard";
 import { fingerprint, integrationsDir, readRecords, writeRecord, type OwnershipRecord } from "./ownership";
 
 /** The clients that keep their MCP servers in a JSON file. */
-export type JsonMcpClientId = AdvisorMcpClientId;
+export type JsonMcpClientId = keyof typeof MCP_CLIENTS;
 export type JsonObj = Record<string, unknown>;
 
 export interface McpClientOptions {
@@ -36,7 +35,7 @@ export interface McpClientLocation {
   sharedWithRouting: boolean;
 }
 
-export interface McpClientFacts<Id extends JsonMcpClientId = JsonMcpClientId> {
+export interface McpClientFacts<Id extends string = JsonMcpClientId> {
   id: Id;
   label: string;
   mcpContainer: "mcpServers" | "mcp";
@@ -80,7 +79,12 @@ function qoder(rootDir: string): McpClientLocation {
   return { rootDir, mcpConfigPath: join(rootDir, "settings.json"), sharedWithRouting: true };
 }
 
-export const MCP_CLIENTS: { [Id in JsonMcpClientId]: McpClientFacts<Id> } = {
+// Keep the JSON registry independent of features that also support native TOML clients.
+function jsonClients<Id extends string>(clients: { [K in Id]: McpClientFacts<K> }) {
+  return clients;
+}
+
+export const MCP_CLIENTS = jsonClients({
   workbuddy: {
     id: "workbuddy", label: "WorkBuddy (CN)", mcpContainer: "mcpServers", entryFormat: "workbuddy",
     locate: (home, env) => workbuddy("workbuddy", home, env),
@@ -125,7 +129,9 @@ export const MCP_CLIENTS: { [Id in JsonMcpClientId]: McpClientFacts<Id> } = {
       return { rootDir, mcpConfigPath: join(env.CLAUDE_CONFIG_DIR?.trim() ? rootDir : home, ".claude.json"), sharedWithRouting: false };
     },
   },
-};
+});
+
+export const JSON_MCP_CLIENT_IDS = Object.keys(MCP_CLIENTS) as JsonMcpClientId[];
 
 /** The home whose clients may be changed. A test that names none has none, so it cannot reach the real one. */
 export function resolveSafeHome(options?: McpClientOptions): string | undefined {

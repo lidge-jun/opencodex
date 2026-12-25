@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { statusFields } from "../../src/colab/mcp-results";
 import type { ColabStatus } from "../../src/colab/status";
-import { getAccountSet, getCredential, listAccounts, saveAccountCredential, setAccountAlias } from "../../src/oauth/store";
+import { getAccountSet, getCredential, listAccounts, removeAccount, saveAccountCredential, setAccountAlias } from "../../src/oauth/store";
 import { MARKER } from "../helpers/google-colab-fixture";
 import { settle, ColabHarness, MINUTE, type FakeColab } from "../helpers/google-colab-server";
 
@@ -157,14 +157,18 @@ describe("a runtime of an account that is not in use", () => {
     });
   }
 
-  test("a finished job ID cannot be used to cancel while signed out", async () => {
+  test("a finished job cannot be listed, read or cancelled while signed out", async () => {
     const { jobId } = await ocx.job("run");
     expect((await remove(second)).status).toBe(200);
     expect((await ocx.call("POST", `/api/oauth/logout?provider=${ID}`)).status).toBe(200);
     expect(getCredential(ID)).toBeNull();
     expect(ocx.service.jobs.get(jobId).outcome?.status).toBe("done");
-    expect(await ocx.call("POST", `/api/colab/jobs/${jobId}`, { action: "cancel" }))
-      .toMatchObject({ status: 404, body: { code: "job_not_found" } });
+    expect((await status()).jobs).toEqual([]);
+    expect(ocx.service.jobs.views(null)).toEqual([]);
+    for (const action of ["wait", "cancel"]) {
+      expect(await ocx.call("POST", `/api/colab/jobs/${jobId}`, { action }))
+        .toMatchObject({ status: 404, body: { code: "job_not_found" } });
+    }
   });
 
   test("an upload across a switch requires the next part from the admitted transfer", async () => {
@@ -334,6 +338,85 @@ describe("a runtime of an account that is not in use", () => {
 
 describe("removing an account", () => {
   const guarded = (id: string) => ocx.call("DELETE", `/api/oauth/accounts?provider=${ID}&idWithoutSwitch=${id}`);
+
+  test("adding the same identity back cannot recover a released runtime's cached output", async () => {
+    colab.python = () => ({ stdout: "private output\n" });
+    const { jobId } = await ocx.job("run", { session: "private-session", releaseAfter: true });
+    expect(colab.runtimes.size).toBe(0);
+    await use(second);
+    const read = (action = "wait") => ocx.call("POST", `/api/colab/jobs/${jobId}`, { action, waitMs: 0 });
+    expect(await read()).toMatchObject({ status: 200, body: { stdout: "private output\n" } });
+    expect((await guarded(first)).status).toBe(200);
+    expect(await read()).toMatchObject({ status: 404, body: { code: "job_not_found" } });
+    await ocx.google.signInAs("one");
+    expect((await use(first)).status).toBe(200);
+    expect(inUse()).toBe(first);
+    expect((await status()).jobs).toEqual([]);
+    expect(ocx.service.jobs.views(null)).toEqual([]);
+    for (const action of ["wait", "cancel"]) {
+      expect(await read(action)).toMatchObject({ status: 404, body: { code: "job_not_found" } });
+    }
+    expect(await ocx.job("run")).toMatchObject({ status: "done", stdout: "private output\n" });
+  });
+
+  test("a wait interrupted by logout keeps only the local stop receipt", async () => {
+    await remove(second);
+    colab.python = (_code, _variables, { print }) => {
+      print("private output\n");
+      return new Promise(() => {});
+    };
+    const { jobId } = await ocx.job("run", { session: "private-session" });
+    const pending = ocx.follow(jobId, { waitMs: MINUTE });
+    await settle();
+    expect((await ocx.call("POST", `/api/oauth/logout?provider=${ID}`)).status).toBe(200);
+    const receipt = {
+      jobId, kind: "run", status: "failed", outputWithheld: true, runtime: null, client: null, elapsedMs: expect.any(Number),
+      failure: { code: "not_signed_in", message: expect.stringContaining("sign-in ended") },
+    };
+    expect(await pending).toEqual(receipt);
+    expect(await ocx.follow(jobId)).toEqual(receipt);
+    expect((await status()).jobs).toEqual([]);
+  });
+
+  test("a replacement in the shared account store during a wait withholds even a successful result", async () => {
+    let finish = () => {};
+    colab.python = () => new Promise(resolve => { finish = () => resolve({ stdout: "private output\n" }); });
+    const { jobId } = await ocx.job("run", { session: "private-session" });
+    const pending = ocx.follow(jobId, { waitMs: MINUTE });
+    await settle();
+    // A change outside this proxy does not fire its local runtime's sign-out signal.
+    expect(await removeAccount(ID, first)).toBe(true);
+    await ocx.google.signInAs("one");
+    expect((await use(first)).status).toBe(200);
+    finish();
+    expect(await pending).toEqual({
+      jobId, kind: "run", status: "done", outputWithheld: true, runtime: null, client: null, elapsedMs: expect.any(Number),
+    });
+    expect(ocx.service.jobs.get(jobId).outcome?.stdout).toBe("private output\n");
+    expect(ocx.service.jobs.views(first)).toEqual([]);
+    expect(await ocx.follow(jobId)).toMatchObject({ code: "job_not_found" });
+  });
+
+  for (const change of ["switch", "remove"]) {
+    test(`a ${change} during a status request hides the previous job list`, async () => {
+      await ocx.job("run", { session: "private-session", releaseAfter: true });
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const answer = ocx.google.intercept!;
+      ocx.google.intercept = async (url, init) => {
+        const response = await answer(url, init);
+        if (String(url).includes("runtimespecs")) { entered.resolve(); await release.promise; }
+        return response;
+      };
+      const pending = status();
+      try {
+        await entered.promise;
+        expect((await use(second)).status).toBe(200);
+        if (change === "remove") expect((await guarded(first)).status).toBe(200);
+      } finally { release.resolve(); }
+      expect((await pending).jobs).toEqual([]);
+    });
+  }
 
   test("a switch that won the race leaves the selected account's work untouched", async () => {
     await use(second);

@@ -115,6 +115,8 @@ export function jobFields(job: JobView): ToolFields {
     return {
       status: job.status, job_id: job.jobId, elapsed_ms: job.elapsedMs, output_withheld: true,
       ...(job.failure && (job.failure.code === "still_running" || job.failure.code === "session_ended") ? failureFields(job.failure) : {}),
+      ...(job.status === "failed" && job.failure?.code === "not_signed_in"
+        ? { code: "not_signed_in", message: "The runtime stopped when the Google Colab sign-in ended." } : {}),
       note: "OpenCodex could not confirm permission to read the output. Do not run the code again. Ask the user to check the job in OpenCodex.",
     };
   }

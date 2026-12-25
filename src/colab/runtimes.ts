@@ -416,17 +416,33 @@ export class ColabRuntimes {
       if (signal.aborted) throw signal.reason;
     }
     runtime.confirmed = true;
+    let detached = false;
     try {
       let stopWanted = false;
       await changeLedger(rows => {
         const current = rows.find(other => other.id === id);
-        stopWanted = current?.stopWanted === true;
-        return [...rows.filter(other => other.id !== id), { ...row, ...current, confirmed: true }];
+        // A delayed reply can outlive another proxy's DELETE and sign-out. Never
+        // recreate its row or take over a replacement with the same runtime ID.
+        if (!current) {
+          const saved = savedColabAccounts();
+          detached = !saved.has(account) || saved.get(account) !== loginId;
+          throw stoppedElsewhere();
+        }
+        if (current.account !== account || current.createdAt !== row.createdAt || current.owner.pid !== row.owner.pid
+          || current.owner.startTime !== row.owner.startTime || JSON.stringify(current.owner.ownerScope) !== JSON.stringify(row.owner.ownerScope)) {
+          detached = true;
+          throw stoppedElsewhere();
+        }
+        stopWanted = current.stopWanted === true;
+        return rows.map(other => other === current ? { ...current, confirmed: true } : other);
       });
       // A stop from another process takes precedence over all work waiting for this runtime.
       if (stopWanted) throw stoppedElsewhere();
     } catch (error) {
-      void this.#release(runtime, error);
+      // A missing file with the original sign-in may still mean a billable
+      // runtime. Keep the normal cleanup and retry path in that case.
+      if (detached) this.#leave(runtime, error);
+      else void this.#release(runtime, error);
       throw error;
     }
     if (signal.aborted) throw signal.reason;
@@ -569,6 +585,8 @@ export class ColabRuntimes {
 
   /** True once Google confirmed that the runtime is gone. */
   #release(runtime: OwnRuntime, reason: unknown, signal?: AbortSignal): Promise<boolean> {
+    // A waiting job can finish with a release wish after we lost ownership.
+    if (this.#own.get(runtime.id) !== runtime) return Promise.resolve(false);
     this.#end(runtime, reason);
     runtime.releasing ??= this.#tryDelete(runtime.id, signal).finally(() => { runtime.releasing = undefined; });
     return runtime.releasing;

@@ -328,6 +328,31 @@ describe("a transfer that takes longer than one call", () => {
     expect(await messageOf(new ColabToolError("transfer_failed", "The runtime refused the last part."))).toBe("The runtime refused the last part.");
   });
 
+  test("cancelling a pending source check discards the stage even if a positive answer arrives", async () => {
+    const transfers = new Transfers();
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const send: SendToColab = async (path, { continuation }) => {
+      if (!path.includes("verification=check")) {
+        return new Response("next", { status: 202, headers: { "x-colab-file-size": "4", "x-ocx-colab-verify": "one" } });
+      }
+      expect(continuation).toBe("one");
+      sent.resolve();
+      await release.promise;
+      return new Response(" true", { headers: { "x-ocx-colab-verified": "v1" } });
+    };
+    const old = readFileSync(join(project, "code.py"));
+    const id = await startDownload(transfers, send,
+      { remotePath: "code.py", path: "code.py", runtime: "ocx-one", client: "a", overwrite: true }, allowed);
+    try {
+      await sent.promise;
+      transfers.cancel(id);
+    } finally { release.resolve(); }
+    expect((await transfers.wait(id, 5_000)).status).toBe("cancelled");
+    expect(readFileSync(join(project, "code.py"))).toEqual(old);
+    expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
+  });
+
   test("a cancelled or closed download removes its unfinished file", async () => {
     // Answers the first part, then waits like a slow line until the request is given up.
     const send: SendToColab = async (path, { signal }) => {

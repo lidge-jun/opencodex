@@ -157,6 +157,8 @@ runtimes may exist at the same time and how long one may live.
 
 Disconnect the tools, sign out of the current account and remove the imported client file.
 Signing out asks Google to stop only the runtimes OpenCodex created in that account.
+Save any results you need first. Switching between saved accounts keeps earlier jobs readable.
+Removing an account ends access to its old job results, even if you add it again.
 While OpenCodex removes a Colab account, other clients sharing the same OpenCodex home may
 need to wait for removal to finish before starting a new runtime.
 

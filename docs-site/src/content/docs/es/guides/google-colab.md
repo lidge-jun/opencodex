@@ -168,6 +168,9 @@ existir a la vez y cuánto puede durar cada uno.
 Quita las herramientas de los clientes, cierra la sesión de la cuenta en uso y borra el archivo
 de cliente importado. Al cerrar sesión, OpenCodex pide a Google que detenga únicamente los entornos
 que OpenCodex creó en esa cuenta.
+Guarda antes los resultados que necesites. Al cambiar entre cuentas guardadas, los resultados
+anteriores siguen disponibles. Si eliminas una cuenta, pierdes el acceso a sus resultados
+anteriores aunque vuelvas a añadirla.
 Mientras OpenCodex elimina una cuenta de Colab, es posible que los demás clientes que comparten
 la misma carpeta de OpenCodex tengan que esperar a que termine para iniciar un entorno nuevo.
 

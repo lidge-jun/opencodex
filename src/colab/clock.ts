@@ -22,3 +22,14 @@ export const systemClock: ColabClock = {
     signal?.addEventListener("abort", end, { once: true });
   }),
 };
+
+/** A long read can take many request intervals. Only real progress renews its deadline. */
+export function idleDeadline(ms: number) {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), ms);
+  return {
+    signal: stop.signal,
+    progress() { stop.signal.throwIfAborted(); timer.refresh(); },
+    close() { clearTimeout(timer); },
+  };
+}

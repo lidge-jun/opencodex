@@ -195,6 +195,59 @@ describe("upload", () => {
 describe("download", () => {
   const next = (part: Response) => part.headers.get("x-ocx-colab-next");
 
+  const part = (offset: number, ticket: string | null = null) => ocx.raw("GET",
+    `${files()}?client=client-a&path=a&offset=${offset}&length=2&verification=defer`, { continuation: ticket });
+  const verify = (ticket: string | null, size = 4, client = "client-a") => ocx.raw("GET",
+    `${files()}?client=${client}&path=a&offset=${size}&verification=check`, { continuation: ticket });
+
+  test("a separate verification stream checks the whole source once and binds its receipt", async () => {
+    colab.runtimes.get(id)!.files.set("/content/a", Buffer.from("abcd"));
+    const first = await part(0);
+    expect((await verify(next(first))).status).toBe(404);
+    const last = await part(2, next(first));
+    expect(last.status).toBe(202);
+    expect(await last.text()).toBe("cd");
+    const ticket = last.headers.get("x-ocx-colab-verify");
+    expect(ticket).toBeTruthy();
+    expect(next(last)).toBeNull();
+    expect((await verify(ticket, 3)).status).toBe(404);
+    expect((await verify(ticket, 4, "client-b")).status).toBe(404);
+    expect((await part(4, ticket)).status).toBe(404);
+    expect(colab.fileRequests).toHaveLength(2);
+    const proof = await verify(ticket);
+    expect(proof.headers.get("x-ocx-colab-verified")).toBe("v1");
+    expect(await proof.json()).toBe(true);
+    expect((await verify(ticket)).status).toBe(404);
+    expect(colab.fileRequests.map(r => r.range)).toEqual(["bytes=0-1", "bytes=2-3", "bytes=0-4"]);
+  });
+
+  test("a deferred check never confirms changed contents or survives loss of agent access", async () => {
+    const stock = colab.runtimes.get(id)!.files;
+    stock.set("/content/a", Buffer.from("abcd"));
+    const result = async () => (await part(2, next(await part(0)))).headers.get("x-ocx-colab-verify");
+    const first = await result();
+    stock.set("/content/a", Buffer.from("ABCD"));
+    expect(await (await verify(first)).json()).toBe(false);
+    const second = await result();
+    const entered = Promise.withResolvers<void>();
+    const flush = Promise.withResolvers<void>();
+    colab.onFile = () => new Response(new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(new TextEncoder().encode("AB"));
+        entered.resolve();
+        await flush.promise;
+        controller.enqueue(new TextEncoder().encode("CD"));
+        controller.close();
+      },
+    }));
+    const proof = verify(second);
+    await entered.promise;
+    try {
+      expect((await ocx.call("PUT", "/api/colab/settings", { agentAccess: false })).status).toBe(200);
+    } finally { flush.resolve(); }
+    expect(await (await proof).json()).toBe(false);
+  });
+
   test("pins a strong ETag across all parts without an extra read", async () => {
     colab.runtimes.get(id)!.files.set("/content/a", Buffer.from("abcdef"));
     const answer = ocx.google.intercept!;
@@ -227,6 +280,21 @@ describe("download", () => {
     expect([refused.status, await refused.json(), next(refused)]).toEqual([502, expect.objectContaining({ code: "transfer_failed" }), null]);
     expect((await get("a", 2, 2, ticket)).status).toBe(404);
     expect(colab.fileRequests).toHaveLength(2);
+  });
+
+  test.each([true, false])("an exact EOF without an ETag revalidates a pinned source, unchanged=%s", async same => {
+    const replies = [
+      new Response("ab", { status: 206, headers: { etag: '"v1"', "content-range": "bytes 0-1/*" } }),
+      new Response(null, { status: 416, headers: { "content-range": "bytes */2" } }),
+      new Response("a", { status: 206, headers: { etag: same ? '"v1"' : '"v2"', "content-range": "bytes 0-0/2" } }),
+    ];
+    colab.onFile = () => replies.shift();
+    const first = await get("a", 0, 2);
+    const end = await get("a", 2, 2, next(first));
+    expect(end.status).toBe(same ? 200 : 502);
+    if (same) expect(await end.text()).toBe("");
+    expect(next(end)).toBeNull();
+    expect(colab.fileRequests.map(r => r.range)).toEqual(["bytes=0-1", "bytes=2-3", "bytes=0-0"]);
   });
 
   test.each([true, false])("without a validator reads back once before completion, same-size replacement=%s", async replace => {

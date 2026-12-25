@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { ColabStatus } from "../../src/colab/status";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
 import { getColabStatePath, readColabState } from "../../src/colab/state";
+import { changeLedger } from "../../src/colab/ledger";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { getAccountSet, getCredential, saveAccountCredential } from "../../src/oauth/store";
 import { runOptionalShutdownHooks, resetOptionalShutdownHooksForTests } from "../../src/lib/optional-shutdown-hooks";
@@ -32,6 +33,17 @@ const neverFinished = (answer: (method: string, path: string) => Response | unde
   colab.onRest = (method, path) => path === "operations/slow" ? Response.json({ name: path }) : answer(method, path);
 };
 const noProxy = { findLiveProxy: async () => null, agentDriven: () => false };
+
+/** Google has created the runtime, but the proxy has not received the acknowledgement. */
+async function delayedCreation() {
+  const reply = Promise.withResolvers<Response>();
+  colab.onCreate = id => { colab.addRuntime(id); return reply.promise; };
+  const runtimes = ocx.service.runtimes;
+  const pending = await runtimes.start({}, 30);
+  await settle();
+  expect(colab.runtimes.has(pending.id)).toBe(true);
+  return { runtimes, pending, finish: () => reply.resolve(Response.json({ name: "operations/create-1", done: true })) };
+}
 
 describe("creating a runtime", () => {
   test("is written down first, and a creation that takes long is asked for again with the same IDs", async () => {
@@ -417,6 +429,20 @@ describe("giving a runtime back", () => {
     expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
   });
 
+  test("a ledger lost during creation still leaves a billable runtime to clean up", async () => {
+    const { pending, finish } = await delayedCreation();
+    rmSync(colabLedgerPath());
+    colab.onRest = method => method === "DELETE" ? new Response(null, { status: 503 }) : undefined;
+    finish();
+    await expect(pending.ready).rejects.toMatchObject({ code: "runtime_not_found" });
+    await settle();
+    expect(deletions()).toHaveLength(1);
+    expect(ocx.ledger.runtimes).toEqual([]);
+    colab.onRest = undefined;
+    await colab.clock.advance(MINUTE);
+    expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
+  });
+
   test("a deletion that Google refuses is tried less and less often, and not for ever", async () => {
     const id = await ocx.ready({ idleMinutes: 1 });
     colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
@@ -578,6 +604,17 @@ describe("runtimes nobody looks after", () => {
     expect(first.jobs.get(waiting.jobId).outcome).toMatchObject({ status: "failed", failure: { code: "runtime_not_found" } });
     expect(colab.started).toHaveLength(0);
     expect([colab.runtimes.size, ocx.ledger.runtimes, first.runtimes.views()]).toEqual([0, [], []]);
+  });
+
+  test("a delayed acknowledgement cannot confirm or stop another owner's runtime", async () => {
+    const { runtimes, pending, finish } = await delayedCreation();
+    await changeLedger(rows => rows.map(row => ({ ...row, owner: { pid: 2 } })));
+    const replacement = ocx.ledger.runtimes;
+    finish();
+    await expect(pending.ready).rejects.toMatchObject({ code: "runtime_not_found" });
+    expect(runtimes.view(pending)).toBeNull();
+    await runtimes.jobEnded(pending, "waiting", "always");
+    expect([ocx.ledger.runtimes, deletions()]).toEqual([replacement, []]);
   });
 
   test("the user's own runtimes are counted and nothing else", async () => {
@@ -768,6 +805,18 @@ describe("the end of the sign-in", () => {
       expect((await logout).status).toBe(200);
     }
     expect(ocx.ledger.runtimes).toEqual([]);
+  });
+
+  test("a delayed create acknowledgement cannot restore a row another proxy removed at logout", async () => {
+    const { runtimes, pending, finish } = await delayedCreation();
+    ocx.restart({ ownerGone: () => false });
+    expect(await ocx.call("POST", "/api/oauth/logout?provider=google-colab")).toEqual({ status: 200, body: { success: true } });
+    expect([getCredential("google-colab"), colab.runtimes.size, ocx.ledger.runtimes]).toEqual([null, 0, []]);
+    finish();
+    await expect(pending.ready).rejects.toMatchObject({ code: "runtime_not_found" });
+    expect(runtimes.view(pending)).toBeNull();
+    expect(ocx.ledger.runtimes).toEqual([]);
+    expect(deletions()).toHaveLength(1);
   });
 
   test("a start waiting for specs cannot use a replacement login after sign-out", async () => {
