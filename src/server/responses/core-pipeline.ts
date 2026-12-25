@@ -36,6 +36,7 @@ import { COMPACT_CONTEXT_UNAVAILABLE_MESSAGE } from "./core-replay";
 import { compactReplayInputSnapshot, routedCompactLacksReadableHistory } from "./compact-readable-guard";
 import { jsonProviderContextOverflowResponse } from "./context-overflow";
 import { autoCompactionAbortResponse, wrapAutoCompactionGpt6LunaErrorResponse } from "./compaction-routing";
+import { tryExecuteDirectSubagentAgyDelegation } from "../../task-delegation-combo/subagent-agy-delegation";
 
 /** Compose request phases while retaining the original admission-finally ownership. */
 export async function handleResponsesInner(
@@ -64,6 +65,12 @@ export async function handleResponsesInner(
     // reported as a compaction-recovery source route either.
     const decisionRefusal = commandCodeDecisionRouteRefusal(requestState.route.provider, requestState.parsed.modelId, logCtx);
     if (decisionRefusal) return decisionRefusal;
+    const directSubagentAgy = await tryExecuteDirectSubagentAgyDelegation({
+      req, config, route: requestState.route, parsed: requestState.parsed, logCtx, options,
+    });
+    if (directSubagentAgy) {
+      return wrapSessionInspectorResponse(logCtx, directSubagentAgy, "openai-responses");
+    }
     const routedCompactReplayGuard = options.compactionRecoveryKind === "compaction-v1"
       && requestState.parsed._compactionRequest === true;
     const compactReplayInputBefore = routedCompactReplayGuard ? compactReplayInputSnapshot(requestState.parsed) : undefined;

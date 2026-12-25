@@ -1409,6 +1409,7 @@
   "cli-agy-task.test.ts": "cli",
   "agy-delegation-config.test.ts": "config",
   "jev-model-profile-routing.test.ts": "routing",
+  "subagent-agy-delegation.test.ts": "routing",
   "task-delegation-combo.test.ts": "routing",
   "provider-header-env-refs.test.ts": "providers",
   "generation-fence.test.ts": "lib",
