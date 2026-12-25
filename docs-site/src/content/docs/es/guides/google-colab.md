@@ -108,11 +108,14 @@ Si muestra `run_unclear`, comprueba el trabajo y sus resultados antes de decidir
 Si falla la sustitución de un archivo, ambas copias pueden quedar en el entorno. Comprueba los
 nombres que figuran en el error antes de mover o borrar cualquiera de ellas.
 
-Los agentes solo pueden detener entornos que inició OpenCodex. De tus propios cuadernos solo ven
-cuántos hay.
+Un agente solo puede detener los entornos que OpenCodex inició en la cuenta en uso. De tus
+cuadernos solo ve cuántos hay. Puedes detener los entornos de otras cuentas guardadas desde el panel.
 
-Para pausar esto sin cerrar sesión, desactiva **Permitir que los agentes usen Colab** o ejecuta
-`ocx colab agents off`.
+Para pausar el acceso sin cerrar sesión, desactiva **Permitir que los agentes usen Colab** o ejecuta
+`ocx colab agents off`. Los agentes aún pueden cancelar un trabajo o detener un entorno, pero no
+reciben los resultados mientras el acceso esté desactivado. Si falta `colab.json` o se daña con
+una sesión abierta, restaura la configuración o cierra sesión en todas las cuentas de Colab y
+vuelve a configurar el acceso y los límites antes de iniciar otro trabajo.
 
 ## Qué cuesta
 
@@ -141,8 +144,8 @@ existir a la vez y cuánto puede durar cada uno.
 
 ## Quitarlo
 
-Quita las herramientas de los clientes, cierra la sesión de la cuenta en uso, lo que también detiene
-sus entornos, y borra el archivo de cliente importado:
+Quita las herramientas de los clientes, cierra la sesión de la cuenta en uso y borra el archivo
+de cliente importado. Al cerrar sesión, OpenCodex pide a Google que detenga los entornos de esa cuenta.
 
 ```bash
 ocx colab disconnect
@@ -150,7 +153,10 @@ ocx logout google-colab
 ocx colab setup --remove
 ```
 
-Si hay varias cuentas guardadas, cierra sesión una vez por cada una o quítalas en el panel.
+Si el comando termina con el código 6 (`cleanupIncomplete`), la cuenta se ha quitado, pero algún
+entorno podría seguir gastando unidades de computación. Revisa **Gestionar sesiones** en Colab.
+No repitas el comando. Podrías cerrar la sesión de otra cuenta. Para quitar varias cuentas,
+selecciona cada una en el panel.
 `ocx uninstall` también quita las herramientas de los clientes.
 
 Para retirar el permiso en Google, quita la aplicación en

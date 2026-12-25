@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { importColabClient } from "../../src/colab/state";
+import { importColabClient, readColabRenewalClient, readColabState, updateColabSettings } from "../../src/colab/state";
 import { loadConfig, saveConfig } from "../../src/config";
 import { reconcileLiveStateStores, setLiveStateStoreConfig } from "../../src/lib/state-store-registrations";
 import {
@@ -195,6 +195,66 @@ describe("google-colab login", () => {
     expect(getCredential(ID)).toBeNull();
   });
 
+  test("a rejected or superseded first login does not initialize a policy", async () => {
+    google.shipClient();
+    const path = join(google.home, "colab.json");
+    expect(await failure(google.signIn({ error: "access_denied" }))).toMatchObject({ kind: "consent-denied" });
+    expect(existsSync(path)).toBe(false);
+    const attempt = runLogin(ID, { onAuth: ({ url }) => google.answerBrowser(new URL(url)) }, {}, {
+      assertCurrentOwner: () => { throw new Error("superseded"); },
+    });
+    expect((await failure(attempt)).message).toBe("superseded");
+    expect(existsSync(path)).toBe(false);
+    expect(getAccountSet(ID)).toBeNull();
+  });
+
+  test("built-in login preserves an explicit policy and refuses to replace a missing one", async () => {
+    google.shipClient();
+    const path = join(google.home, "colab.json");
+    updateColabSettings({ agentAccess: false, limits: { maxRuntimeMinutes: 20 } });
+    const before = readFileSync(path, "utf8");
+    await google.signIn();
+    expect(readFileSync(path, "utf8")).toBe(before);
+    rmSync(path);
+    expect(await failure(google.signIn())).toMatchObject({ kind: "client-unreadable" });
+    expect(existsSync(path)).toBe(false);
+    await removeAccount(ID, getAccountSet(ID)!.activeAccountId);
+    await google.signIn();
+    expect(readColabState()).toEqual({ client: null, agentAccess: true, limits: {} });
+  });
+
+  test("status between publication and the save callback cannot lose the issuing client", async () => {
+    importColabClient(clientFile());
+    await google.signInAs("one");
+    google.token = () => tokenAnswer("two");
+    const path = join(google.home, "colab.json");
+    await runLogin(ID, { onAuth: ({ url }) => google.answerBrowser(new URL(url)) }, {}, {
+      saveCredential: async (provider, credential, options) => {
+        const receipt = await saveCredential(provider, credential, options);
+        // A separate settings-only rewrite becomes visible before the observer is notified.
+        writeFileSync(path, JSON.stringify({ version: 1, agentAccess: false }));
+        expect(readColabState().agentAccess).toBe(false);
+        return receipt;
+      },
+    });
+    rmSync(path);
+    expect(readColabRenewalClient()).toEqual({ clientId: FAKE_CLIENT_ID, clientSecret: FAKE_CLIENT_SECRET });
+  });
+
+  test("the save callback does not bind a grant replaced before notification", async () => {
+    importColabClient(clientFile());
+    const path = join(google.home, "colab.json");
+    await runLogin(ID, { onAuth: ({ url }) => google.answerBrowser(new URL(url)) }, {}, {
+      saveCredential: async (provider, credential, options) => {
+        const receipt = await saveCredential(provider, credential, options);
+        rmSync(path);
+        await saveCredential(provider, { ...credential, refresh: "FAKE-OTHER-MARKER" });
+        return receipt;
+      },
+    });
+    expect(readColabRenewalClient()).toBeNull();
+  });
+
   test("a client replaced after the browser check cannot commit a new account", async () => {
     google.shipClient();
     const attempt = runLogin(ID, { onAuth: ({ url }) => google.answerBrowser(new URL(url)) }, {}, {
@@ -299,7 +359,9 @@ describe("google-colab login", () => {
     expect(text).toContain("Logged in to google-colab.");
     expect(text).not.toMatch(/setup|client file|console\.cloud\.google\.com/i);
     expect(google.calls.map(call => [call.form.client_id, call.form.client_secret])).toEqual([[FAKE_BUILT_IN_CLIENT.clientId, FAKE_BUILT_IN_CLIENT.clientSecret]]);
-    expect(existsSync(join(google.home, "colab.json"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(google.home, "colab.json"), "utf8"))).toEqual({
+      version: 1, agentAccess: true, limits: {},
+    });
 
     await expireToken();
     google.token = () => tokenAnswer("two", { refresh_token: undefined });

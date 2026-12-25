@@ -488,10 +488,13 @@ export class ColabRuntimes {
   }
 
   /** Ask Google to delete a runtime. Throws when that failed, and answers false while Google may still be creating it. */
-  async #delete(id: string, signal?: AbortSignal): Promise<boolean> {
+  async #delete(id: string, signal?: AbortSignal, activeAccount?: string): Promise<boolean> {
     // An own one without a row may still run: the user can have moved the file away.
     const row = [...this.#rows(), ...this.#ownRows()].find(candidate => candidate.id === id);
     if (row) {
+      if (activeAccount !== undefined && (row.account !== activeAccount || currentColabAccount() !== activeAccount)) {
+        throw new ColabRequestError("runtime_not_found");
+      }
       const outcome = await deleteColabRuntime(id, row.account, signal);
       const settled = row.confirmed || this.#clock.now() - row.createdAt >= CREATE_SETTLED_MS;
       // Unless another request has just deleted it.
@@ -541,21 +544,23 @@ export class ColabRuntimes {
     return runtime.releasing;
   }
 
-  /** Stop a runtime by name, also one that another OpenCodex process looks after or that an account not in use started. */
-  async stop(id: string): Promise<void> {
+  /** Only the user's management command may stop a runtime of another saved account. */
+  async stop(id: string, scope: "active" | "saved" = "saved"): Promise<void> {
     // For one that is not known here, a ledger that cannot be read is the error to report.
     const row = this.#rows().find(candidate => candidate.id === id) ?? readLedger().find(candidate => candidate.id === id);
-    if (!row || !savedColabAccounts().has(row.account)) throw new ColabRequestError("runtime_not_found");
+    if (!row || (scope === "active" && row.account !== currentColabAccount()) || !savedColabAccounts().has(row.account)) {
+      throw new ColabRequestError("runtime_not_found");
+    }
     this.#refused.delete(id);
     const own = this.#own.get(id);
     if (own) {
       this.#end(own, new ColabRequestError("runtime_not_found", "The Colab runtime was stopped."));
-      await own.releasing;
+      if (own.releasing && await own.releasing) return;
     }
     // Not through #release, because the caller has to hear why it failed.
-    if (await this.#delete(id)) return;
+    if (await this.#delete(id, undefined, scope === "active" ? row.account : undefined)) return;
     // The process that creates it would keep it otherwise.
-    if (!own) await changeLedger(rows => rows.map(other => other.id === id ? { ...other, stopWanted: true } : other));
+    if (!own) await changeLedger(rows => rows.map(other => other.id === id && other.account === row.account ? { ...other, stopWanted: true } : other));
     this.look();
     throw new ColabRequestError("runtime_busy", "Google is still creating this runtime. OpenCodex stops it as soon as that is over.");
   }
@@ -573,16 +578,20 @@ export class ColabRuntimes {
       const limit = this.#clock.now() + SIGN_OUT_LIMIT_MS;
       const signal = AbortSignal.timeout(SIGN_OUT_LIMIT_MS);
       const gone = new Map<string, boolean>();
-      const unasked = (ledger: LedgerRow[] | null): string[] =>
-        [...new Set([...ledger ?? [], ...this.#ownRows()].filter(row => row.account === account && !gone.has(row.id)).map(row => row.id))];
-      let ledger = this.#ledger();
+      // A later readable ledger cannot prove that it still contains every row missed earlier.
+      let complete = true;
+      const unasked = (): string[] => {
+        const ledger = this.#ledger();
+        if (ledger === null) complete = false;
+        return [...new Set([...ledger ?? [], ...this.#ownRows()].filter(row => row.account === account && !gone.has(row.id)).map(row => row.id))];
+      };
       // Another process can start one until the credential is gone: only this one knows that the account ends.
-      for (let ids = unasked(ledger); ids.length > 0 && this.#clock.now() < limit; ids = unasked(ledger = this.#ledger())) {
+      for (let ids = unasked(); ids.length > 0 && this.#clock.now() < limit; ids = unasked()) {
         await Promise.all(ids.map(async id => { gone.set(id, await this.#deleteUntil(id, limit, signal)); }));
       }
       const value = await commit();
-      const after = this.#ledger();
-      return { value, left: [...[...gone].flatMap(([id, confirmed]) => confirmed ? [] : id), ...unasked(after)], complete: ledger !== null || after !== null };
+      const left = [...[...gone].flatMap(([id, confirmed]) => confirmed ? [] : id), ...unasked()];
+      return { value, left, complete };
     } finally {
       this.#ending.splice(this.#ending.indexOf(account), 1);
     }

@@ -1514,7 +1514,8 @@ export async function setAccountPaused(
 
 export class AccountSwitchRefusedError extends Error {}
 
-const removalReservationPath = (provider: string) => join(getConfigDir(), `auth.${provider}.removal.lock`);
+const removalReservationPath = (provider: string, preventSwitch = true) =>
+  join(getConfigDir(), `auth.${provider}.${preventSwitch ? "removal" : "logout"}.lock`);
 
 // All reservation checks run inside the auth writer. Never wait there for cleanup, which
 // can itself need the writer to renew a token. The normal OAuth lock reclaims stale files.
@@ -1527,15 +1528,19 @@ async function claimRemovalReservation(path: string) {
   }
 }
 
-/** Fence concurrent selections across processes before a login-only provider stops any work. */
-export async function reserveLoginOnlyRemoval(provider: string, accountId: string) {
+/** All login-only removals exclude one another. Only a guarded one also blocks user selection. */
+export async function reserveLoginOnlyRemoval(provider: string, accountId: string, preventSwitch = true) {
   if (!isLoginOnlyProviderId(provider)) throw new AccountSwitchRefusedError();
   const writer = await createOAuthFileLock({ path: getAuthStoreLockPath(), staleAfterMs: 30_000 }).acquire();
   try {
     const set = getAccountSet(provider);
     if (!set?.accounts.some(account => account.id === accountId)) return null;
-    if (set.accounts.length > 1 && set.activeAccountId === accountId) throw new AccountSwitchRefusedError();
-    return await claimRemovalReservation(removalReservationPath(provider));
+    if (preventSwitch && set.accounts.length > 1 && set.activeAccountId === accountId) throw new AccountSwitchRefusedError();
+    // The auth writer serializes both claims. Check the other mode under it, before stopping
+    // any runtime. An explicit logout can still promote a survivor when its own commit runs.
+    const other = removalReservationPath(provider, !preventSwitch);
+    if (lstatSync(other, { throwIfNoEntry: false })) (await claimRemovalReservation(other)).release();
+    return await claimRemovalReservation(removalReservationPath(provider, preventSwitch));
   } finally {
     writer.release();
   }

@@ -101,10 +101,13 @@ If it reports `run_unclear`, check the job and its outputs before deciding wheth
 A failed file replacement can leave both copies in the runtime. Check the names in the error
 before moving or removing either copy.
 
-Agents can stop only runtimes that OpenCodex started. Your own notebooks appear to them as a number
-and nothing else.
+An agent can stop runtimes that OpenCodex started in the account currently in use. Your own
+notebooks appear only as a count. You can still stop a runtime in another saved account from the dashboard.
 
-To pause this without signing out, turn off **Let agents use Colab** or run `ocx colab agents off`.
+To pause access without signing out, turn off **Let agents use Colab** or run `ocx colab agents off`.
+Agents can still cancel a job or stop a runtime. They receive no job output while access is off.
+If `colab.json` is lost or damaged while you are signed in, restore your settings or sign out of
+all Colab accounts and configure the limits and access again before starting work.
 
 ## What it costs
 
@@ -133,8 +136,8 @@ runtimes may exist at the same time and how long one may live.
 
 ## Remove it
 
-Take the tools out of the clients, sign out of the account in use, which also stops its runtimes, and
-delete the imported client file:
+Disconnect the tools, sign out of the current account and remove the imported client file.
+Signing out asks Google to stop the account's runtimes.
 
 ```bash
 ocx colab disconnect
@@ -142,7 +145,9 @@ ocx logout google-colab
 ocx colab setup --remove
 ```
 
-With several saved accounts, sign out once for each, or remove them in the dashboard.
+If the command exits with code 6 (`cleanupIncomplete`), the account was removed but some
+runtimes might still use compute units. Check **Manage sessions** in Colab. Do not repeat the
+command. It could sign out another account. To remove multiple accounts, select each in the dashboard.
 `ocx uninstall` takes the tools out of the clients as well.
 
 To take back the permission at Google, remove the app under

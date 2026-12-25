@@ -258,12 +258,12 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     });
 
   tool("colab_stop_runtime",
-    "Stop a runtime you no longer need, so that it stops using the plan's units. Its files, packages and running jobs are lost, also those of another agent, which colab_status shows. Works only for runtimes that OpenCodex created.",
+    "Stop a runtime you no longer need, so that it stops using the plan's units. Its files, packages and running jobs are lost, also those of another agent, which colab_status shows. Works only for runtimes OpenCodex created in the account now in use.",
     { runtime },
     { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     async (input, { signal }) => {
       const send = await openColabProxy(options);
-      await send(`/api/colab/runtimes/${encodeURIComponent(input.runtime)}`, { method: "DELETE", signal, timeoutMs: SHORT_REQUEST_MS });
+      await send(`/api/colab/agent/runtimes/${encodeURIComponent(input.runtime)}`, { method: "DELETE", signal, timeoutMs: SHORT_REQUEST_MS });
       return { status: "done", runtime: input.runtime, stopped: true };
     });
 

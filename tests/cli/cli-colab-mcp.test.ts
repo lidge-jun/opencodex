@@ -191,6 +191,19 @@ describe("running code", () => {
     expect((await call("colab_start_runtime")).fields.code).toBe("proxy_too_old");
   });
 
+  test("a receipt after access was withdrawn is neither an empty success nor a request to poll again", async () => {
+    for (const status of ["done", "in_progress"] as const) {
+      proxy.answer = () => Response.json(jobView({
+        status, outputWithheld: true, stdout: TOKEN_MARKER, result: TOKEN_MARKER,
+      }));
+      const { fields } = await call("colab_job", { job_id: "job-1", action: "cancel" });
+      expect(fields).toEqual({
+        status, job_id: "job-1", elapsed_ms: expect.any(Number), output_withheld: true,
+        note: expect.stringContaining("Do not run the code again"),
+      });
+    }
+  });
+
   test("a client that gives up cancels nothing; the agent can", async () => {
     const arrived = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -261,7 +274,7 @@ describe("running code", () => {
 
   test("stops a runtime by its name", async () => {
     expect((await call("colab_stop_runtime", { runtime: "ocx-one" })).fields).toEqual({ status: "done", runtime: "ocx-one", stopped: true });
-    expect(proxy.requests).toMatchObject([{ method: "DELETE", path: "/api/colab/runtimes/ocx-one" }]);
+    expect(proxy.requests).toMatchObject([{ method: "DELETE", path: "/api/colab/agent/runtimes/ocx-one" }]);
   });
 });
 

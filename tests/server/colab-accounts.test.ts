@@ -161,6 +161,18 @@ describe("a runtime of an account that is not in use", () => {
     expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
   });
 
+  test("a known ID does not let the agent stop a runtime on an inactive account", async () => {
+    const id = await ocx.ready();
+    await use(second);
+    askedAs();
+    expect(await ocx.call("DELETE", `/api/colab/agent/runtimes/${id}`)).toMatchObject({ status: 404, body: { code: "runtime_not_found" } });
+    expect(askedAs()).toEqual([]);
+    expect(colab.runtimes.has(id)).toBe(true);
+    // The user may still stop their other account's machine explicitly.
+    expect((await ocx.call("DELETE", `/api/colab/runtimes/${id}`)).status).toBe(200);
+    expect(colab.runtimes.has(id)).toBe(false);
+  });
+
   test("is cleaned up by the next start, and can be stopped by name", async () => {
     const id = await ocx.ready();
     const other = await ocx.job("runtimes", { accelerator: "T4" });
@@ -213,6 +225,52 @@ describe("removing an account", () => {
     expect((await use(added.id)).status).toBe(200);
   });
 
+  for (const guardedFirst of [true, false]) {
+    test(`conflicting removals fail before cleanup even when ${guardedFirst ? "guarded removal" : "explicit logout"} goes first`, async () => {
+      const one = await ocx.ready();
+      await use(second);
+      const two = await ocx.ready();
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const answer = ocx.google.intercept!;
+      let deletes = 0;
+      ocx.google.intercept = async (url, init) => {
+        if (init.method === "DELETE" && ++deletes === 1) {
+          entered.resolve();
+          await release.promise;
+        }
+        return answer(url, init);
+      };
+      const logout = () => ocx.call("POST", `/api/oauth/logout?provider=${ID}`);
+      const firstRequest = guardedFirst ? guarded(first) : logout();
+      try {
+        await entered.promise;
+        const conflict = guardedFirst ? logout() : guarded(first);
+        expect(await conflict).toMatchObject({ status: 503, body: { error: { code: "oauth_mutation_busy" } } });
+        expect((await remove(guardedFirst ? second : first)).status).toBe(503);
+        expect(deletes).toBe(1);
+        expect(inUse()).toBe(second);
+      } finally { release.resolve(); }
+      expect((await firstRequest).status).toBe(200);
+      expect([...colab.runtimes.keys()]).toEqual([guardedFirst ? two : one]);
+      expect(inUse()).toBe(guardedFirst ? second : first);
+      expect((await logout()).status).toBe(200);
+      expect(colab.runtimes.size).toBe(0);
+    });
+  }
+
+  test("removal of a saved account reports incomplete cleanup separately from credential deletion", async () => {
+    const id = await ocx.ready();
+    await use(second);
+    colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+    expect(await remove(first)).toMatchObject({
+      status: 200, body: { ok: true, cleanupIncomplete: true, warning: expect.stringContaining(id) },
+    });
+    expect(listAccounts(ID).map(account => account.id)).toEqual([second]);
+    expect(inUse()).toBe(second);
+    expect(colab.runtimes.has(id)).toBe(true);
+  });
+
   test("gives back only its runtimes, with its own token, and leaves the account in use", async () => {
     const one = await ocx.ready();
     await use(second);
@@ -224,6 +282,19 @@ describe("removing an account", () => {
     expect(listAccounts(ID).map(account => account.id)).toEqual([second]);
     expect(inUse()).toBe(second);
     expect((await remove(first)).status).toBe(404);
+  });
+
+  test("guarded logout and ambiguous logout leave the active account and its runtimes alone", async () => {
+    const id = await ocx.ready();
+    const path = `/api/oauth/logout?providerWithoutSwitch=${ID}`;
+    expect(await ocx.call("POST", path)).toMatchObject({ status: 409, body: { code: "agent_consent_required" } });
+    expect((await ocx.call("POST", path + "&provider=" + ID)).status).toBe(400);
+    expect((await ocx.call("POST", "/api/oauth/logout?providerWithoutSwitch=anthropic")).status).toBe(400);
+    expect(colab.runtimes.has(id)).toBe(true);
+    expect(inUse()).toBe(first);
+    await remove(second);
+    expect(await ocx.call("POST", path)).toEqual({ status: 200, body: { success: true } });
+    expect(colab.runtimes.size).toBe(0);
   });
 
   test("signing out of the one in use names the saved one that takes over", async () => {

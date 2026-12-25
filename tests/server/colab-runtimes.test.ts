@@ -619,6 +619,24 @@ describe("what the user decides", () => {
     expect(readColabState()).toMatchObject({ client: expect.anything(), agentAccess: true, limits: { maxRuntimeMinutes: 90 } });
   });
 
+  test("damaged settings allow cancellation without exposing a finished traceback", async () => {
+    colab.python = () => ({ executionError: { name: "NameError", value: "private value", traceback: ["private line"] } });
+    const done = await ocx.job("run");
+    expect(done.executionError?.message).toBe("private value");
+    writeFileSync(getColabStatePath(), "{");
+    expect(await ocx.follow(done.jobId, { action: "cancel" })).toEqual({
+      jobId: done.jobId, kind: "run", status: "done", client: null, runtime: null, elapsedMs: expect.any(Number), outputWithheld: true,
+    });
+  });
+
+  test("the agent can stop an active-account runtime even after access is disabled", async () => {
+    const id = await ocx.ready();
+    await ocx.call("PUT", "/api/colab/settings", { agentAccess: false });
+    expect(await ocx.call("DELETE", `/api/colab/agent/runtimes/${id}`)).toEqual({ status: 200, body: { ok: true, stopped: true } });
+    expect(deletions()).toEqual([`DELETE runtimes/${id}`]);
+    expect(ocx.ledger.runtimes).toEqual([]);
+  });
+
   test("without agent access nothing starts and nothing is read", async () => {
     const id = await ocx.ready();
     const { jobId } = await ocx.job("run");
@@ -655,7 +673,7 @@ describe("the end of the sign-in", () => {
     await settle();
     expect(await ocx.call("POST", "/api/colab/runtimes", {})).toMatchObject({ status: 409, body: { code: "not_signed_in" } });
     await colab.clock.advance(20 * SECOND);
-    expect(await signedOut).toMatchObject({ status: 200, body: { success: true, warning: expect.stringContaining(id) } });
+    expect(await signedOut).toMatchObject({ status: 200, body: { success: true, cleanupIncomplete: true, warning: expect.stringContaining(id) } });
     expect(getCredential("google-colab")).toBeNull();
     expect(await status()).toMatchObject({ signIn: { state: "signed_out" }, runtimes: [{ id, state: "stopping" }] });
     colab.onRest = undefined;
@@ -670,7 +688,7 @@ describe("the end of the sign-in", () => {
     const proxy = ocx.service;
     ocx.restart({ ownerGone: () => false });
     colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
-    expect(await handleLogoutCommand(["google-colab"], noProxy)).toBe(0);
+    expect(await handleLogoutCommand(["google-colab"], noProxy)).toBe(6);
     expect(ocx.logs).toContain(`Logged out of google-colab.\nGoogle did not confirm that ${id} stopped.`);
     colab.onRest = undefined;
     // Signing in to the same account again is the next chance.
@@ -690,7 +708,7 @@ describe("the end of the sign-in", () => {
       return ocx.raw(init.method!, new URL(url).pathname + new URL(url).search);
     }) as unknown as typeof fetch;
     const deps = { baseUrl: "http://127.0.0.1:1", fetchImpl, agentDriven: () => false };
-    expect(await handleLogoutCommand(["google-colab"], deps)).toBe(0);
+    expect(await handleLogoutCommand(["google-colab"], deps)).toBe(6);
     expect(requests).toEqual(["POST /api/oauth/logout"]);
     expect(getCredential("google-colab")).toBeNull();
     expect(ocx.logs).toContain(`Logged out of google-colab.\nGoogle did not confirm that ${id} stopped.`);
@@ -721,12 +739,29 @@ describe("the end of the sign-in", () => {
     expect([value, left]).toEqual(["gone", [late]]);
   });
 
+  for (const broken of ["before", "after"]) {
+    test(`a ledger unreadable only ${broken} credential removal still counts as incomplete cleanup`, async () => {
+      const path = colabLedgerPath();
+      if (broken === "before") writeFileSync(path, "{");
+      try {
+        const result = await ocx.service.runtimes.endAccount(currentColabAccount()!, async () => {
+          if (broken === "before") rmSync(path);
+          else writeFileSync(path, "{");
+          return "removed";
+        });
+        expect(result).toEqual({ value: "removed", left: [], complete: false });
+      } finally {
+        if (broken === "after") rmSync(path);
+      }
+    });
+  }
+
   test("with a damaged ledger gives back what this process knows, and says that there may be more", async () => {
     await ocx.ready();
     writeFileSync(colabLedgerPath(), "{");
     const { status: code, body } = await ocx.call("POST", "/api/oauth/logout?provider=google-colab");
     expect([code, colab.runtimes.size]).toEqual([200, 0]);
-    expect(body).toEqual({ success: true, warning: expect.stringContaining("could not read its list of Colab runtimes") });
+    expect(body).toEqual({ success: true, removed: true, cleanupIncomplete: true, warning: expect.stringContaining("could not read its list of Colab runtimes") });
     rmSync(colabLedgerPath(ocx.google.home));
     expect(getCredential("google-colab")).toBeNull();
   });

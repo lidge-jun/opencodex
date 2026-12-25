@@ -78,6 +78,45 @@ const reachable = (): void => {
 };
 
 describe("an answer", () => {
+  test("revoking access during a wait also hides the finished output from a later cancel", async () => {
+    const code = untilTold();
+    const { jobId } = await ocx.job("run", { session: "private-session" });
+    const waiting = ocx.follow(jobId, { waitMs: MINUTE });
+    await settle();
+    await ocx.call("PUT", "/api/colab/settings", { agentAccess: false });
+    code.finish({ stderr: "private error", result: "private result" });
+    const receipt = { jobId, kind: "run", status: "done", client: null, runtime: null, elapsedMs: expect.any(Number), outputWithheld: true };
+    expect(await waiting).toEqual(receipt);
+    expect(await ocx.follow(jobId, { action: "cancel" })).toEqual(receipt);
+    await ocx.call("PUT", "/api/colab/settings", { agentAccess: true });
+    expect(await ocx.follow(jobId)).toMatchObject({ stdout: "start\n", result: "private result", session: "private-session" });
+    expect(colab.started).toHaveLength(1);
+  });
+
+  test("an emergency cancellation stops the code without returning its output", async () => {
+    untilTold();
+    const { jobId } = await ocx.job("run");
+    await ocx.call("PUT", "/api/colab/settings", { agentAccess: false });
+    expect(await ocx.follow(jobId, { action: "cancel", waitMs: MINUTE })).toEqual({
+      jobId, kind: "run", status: "cancelled", client: null, runtime: null, elapsedMs: expect.any(Number), outputWithheld: true,
+    });
+    expect(interrupts()).toBe(1);
+  });
+
+  test("revoking access during cancellation preserves only the warning that code may still run", async () => {
+    untilTold();
+    const { jobId } = await ocx.job("run");
+    unreachable();
+    const cancelling = ocx.follow(jobId, { action: "cancel", waitMs: MINUTE });
+    await settle();
+    await ocx.call("PUT", "/api/colab/settings", { agentAccess: false });
+    await colab.clock.advance(20 * SECOND);
+    expect(await cancelling).toEqual({
+      jobId, kind: "run", status: "cancelled", client: null, runtime: null, elapsedMs: expect.any(Number), outputWithheld: true,
+      failure: { code: "still_running", message: expect.stringContaining("may still be running") },
+    });
+  });
+
   test("comes back with the output, and the caller need not wait for it", async () => {
     let finish = (): void => {};
     colab.python = async code => {

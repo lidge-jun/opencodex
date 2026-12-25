@@ -176,6 +176,8 @@ function genericOAuthProviderConfig(provider: string, config: ManagementContext[
   return definition?.resolveProviderConfig?.(config) ?? definition?.providerConfig;
 }
 
+const switchRefusal = () => jsonResponse({ error: "Changing the Google Colab account requires the user (agent_consent_required).", code: "agent_consent_required" }, 409);
+
 let accountProbeRunning = false;
 
 export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<Response | null> {
@@ -456,9 +458,20 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
   if (url.pathname === "/api/oauth/logout" && req.method === "POST") {
     // A sibling row (kimi-responses) has no login of its own: logging out of it removes the
     // active account of the shared slot, exactly as the neighbouring account routes map it.
-    const provider = oauthCredentialSlot((url.searchParams.get("provider") ?? "").trim().toLowerCase());
+    const preventSwitch = url.searchParams.has("providerWithoutSwitch");
+    const provider = oauthCredentialSlot((url.searchParams.get(preventSwitch ? "providerWithoutSwitch" : "provider") ?? "").trim().toLowerCase());
+    if (preventSwitch && (url.searchParams.has("provider") || !isLoginOnlyProviderId(provider))) {
+      return jsonResponse({ error: "invalid guarded logout" }, 400);
+    }
     if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
-    const { warning } = await signOutOfOAuthAccount(provider);
+    let logout: Awaited<ReturnType<typeof signOutOfOAuthAccount>>;
+    try {
+      logout = await signOutOfOAuthAccount(provider, undefined, preventSwitch);
+    } catch (error) {
+      if (error instanceof AccountSwitchRefusedError) return switchRefusal();
+      throw error;
+    }
+    const { warning, cleanupIncomplete } = logout;
     reconcileLiveStateStores();
     clearLoginState(provider);
     const { clearModelCache } = await import("../../codex/model-cache");
@@ -476,7 +489,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     if (isDevinCloudDirectProvider(provider)) await clearDevinCloudDirectCaches();
     // Another saved account of a login-only sign-in is in use now, and the user has to know which one.
     const accountInUse = isLoginOnlyProviderId(provider) ? oauthAccountInUse(provider, emailMaskingEnabled(config)) : undefined;
-    return jsonResponse({ success: true, ...(accountInUse ? { accountInUse } : {}), ...(warning ? { warning } : {}) });
+    return jsonResponse({ success: true, ...(accountInUse ? { accountInUse } : {}), ...(cleanupIncomplete ? { removed: true, cleanupIncomplete } : {}), ...(warning ? { warning } : {}) });
   }
 
   // Multiauth account management: list a provider's logged-in accounts, switch the active
@@ -1145,16 +1158,15 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       return jsonResponse({ error: "session-affinity reset is only supported for Anthropic OAuth instances" }, 400);
     }
     const { getAccountSet } = await import("../../oauth/store");
-    const refusal = () => jsonResponse({ error: "Changing the Google Colab account requires the user (agent_consent_required).", code: "agent_consent_required" }, 409);
     // removeOAuthAccount holds the selection reservation across runtime cleanup and commit.
     let result: Awaited<ReturnType<typeof removeOAuthAccount>>;
     try {
       result = await removeOAuthAccount(provider, id, preventSwitch);
     } catch (error) {
-      if (error instanceof AccountSwitchRefusedError) return refusal();
+      if (error instanceof AccountSwitchRefusedError) return switchRefusal();
       throw error;
     }
-    const { removed, warning } = result;
+    const { removed, warning, cleanupIncomplete } = result;
     if (!removed) return jsonResponse({ error: "account not found" }, 404);
     reconcileLiveStateStores();
     let affinityReset: Promise<boolean> | undefined;
@@ -1181,7 +1193,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       return jsonResponse({ code: "affinity_reset_not_persisted", provider, accountId: id,
         deletionCommitted: true, retryable: true }, 503);
     }
-    return jsonResponse({ ok: true, ...(retryReset === "true" ? { affinityResetConfirmed: true } : {}), ...(warning ? { warning } : {}) });
+    return jsonResponse({ ok: true, ...(retryReset === "true" ? { affinityResetConfirmed: true } : {}), ...(cleanupIncomplete ? { removed: true, cleanupIncomplete } : {}), ...(warning ? { warning } : {}) });
   }
 
   const keyRoute = await handleProviderKeyRoutes(ctx);

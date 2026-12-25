@@ -109,6 +109,15 @@ export function unfinishedFields(jobId: string, elapsedMs: number, more: ToolFie
 }
 
 export function jobFields(job: JobView): ToolFields {
+  // A cancellation or a wait can finish after the user withdraws access. A receipt is
+  // not an empty result, and must never instruct the caller to repeat the request.
+  if (job.outputWithheld) {
+    return {
+      status: job.status, job_id: job.jobId, elapsed_ms: job.elapsedMs, output_withheld: true,
+      ...(job.failure && (job.failure.code === "still_running" || job.failure.code === "session_ended") ? failureFields(job.failure) : {}),
+      note: "OpenCodex could not confirm permission to read the output. Do not run the code again. Ask the user to check the job in OpenCodex.",
+    };
+  }
   const output = {
     // First, because the job counts as done and a long output would hide it.
     ...(job.executionError ? { code_error: job.executionError } : {}),

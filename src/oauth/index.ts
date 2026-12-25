@@ -244,27 +244,30 @@ function oauthLoginWritesProviderRow(name: string): boolean {
 }
 
 /**
- * Remove one stored account. A login-only feature may use its credential one last time before.
- * `warning` says what is left in that account.
+ * Remove one stored account. A login-only feature may need the credential for cleanup.
+ * A committed removal with incomplete cleanup must never be repeated against the next account.
  */
-export async function removeOAuthAccount(provider: string, accountId: string, preventSwitch = false): Promise<{ removed: boolean; warning?: string }> {
-  const reservation = preventSwitch ? await reserveLoginOnlyRemoval(provider, accountId) : undefined;
+export async function removeOAuthAccount(provider: string, accountId: string, preventSwitch = false): Promise<{ removed: boolean; warning?: string; cleanupIncomplete?: true }> {
+  const reservation = preventSwitch || isLoginOnlyProviderId(provider)
+    ? await reserveLoginOnlyRemoval(provider, accountId, preventSwitch)
+    : undefined;
   if (reservation === null) return { removed: false };
   try {
     const remove = () => removeAccount(provider, accountId, preventSwitch);
-    const { value: removed, warning } = await OAUTH_PROVIDERS[provider]?.endSignIn?.(accountId, remove) ?? { value: await remove() };
-    return { removed, warning };
+    const { value: removed, ...cleanup } = await OAUTH_PROVIDERS[provider]?.endSignIn?.(accountId, remove) ?? { value: await remove() };
+    return { removed, ...cleanup };
   } finally {
     reservation?.release();
   }
 }
 
 /** Sign out of the account in use. A login-only one is named first, because the user may switch while its feature lets go of it. */
-export async function signOutOfOAuthAccount(provider: string, remove = removeCredential): Promise<{ outcome: "removed" | "not-found"; warning?: string }> {
-  const accountId = isLoginOnlyProviderId(provider) ? getAccountSet(provider)?.activeAccountId : undefined;
-  if (accountId === undefined) return { outcome: await remove(provider) };
-  const { removed, warning } = await removeOAuthAccount(provider, accountId);
-  return { outcome: removed ? "removed" : "not-found", warning };
+export async function signOutOfOAuthAccount(provider: string, remove = removeCredential, preventSwitch = false): Promise<{ outcome: "removed" | "not-found"; warning?: string; cleanupIncomplete?: true }> {
+  if (!isLoginOnlyProviderId(provider)) return { outcome: await remove(provider) };
+  const accountId = getAccountSet(provider)?.activeAccountId;
+  if (accountId === undefined) return { outcome: "not-found" };
+  const { removed, ...cleanup } = await removeOAuthAccount(provider, accountId, preventSwitch);
+  return { outcome: removed ? "removed" : "not-found", ...cleanup };
 }
 
 /**

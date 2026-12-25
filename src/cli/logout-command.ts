@@ -2,6 +2,7 @@ import { isValidProviderName } from "../config/provider-name";
 import { oauthCredentialSiblingsOf, oauthCredentialSlot } from "../oauth/credential-siblings";
 import { isLoginOnlyProviderId } from "../providers/login-only";
 import { runCatalogAction } from "./catalog-command-result";
+import { isAgentDriven } from "./agent-driven";
 import { CliUsageError, printData, runtimeBaseUrl, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
 
 export interface LogoutCommandDeps extends RuntimeApiDeps {
@@ -28,17 +29,23 @@ function sharedLoginLine(shared: { slot: string; rows: string[] }): string {
 interface LocalLogout {
   outcome: "removed" | "not-found";
   warning?: string;
+  cleanupIncomplete?: true;
   accountInUse?: string;
 }
 
 type RemoveCredential = (provider: string) => Promise<LocalLogout["outcome"]>;
 
+// A proxy that does not understand guarded sign-out must see no provider to remove.
+function logoutPath(provider: string, preventSwitch: boolean): string {
+  return `/api/oauth/logout?${preventSwitch ? "providerWithoutSwitch" : "provider"}=${encodeURIComponent(provider)}`;
+}
+
 /** A login-only feature gives back what it holds in the account before the credential goes, and another saved account may take its place. */
-async function signOutLoginOnlyHere(provider: string, remove: RemoveCredential): Promise<LocalLogout> {
+async function signOutLoginOnlyHere(provider: string, remove: RemoveCredential, preventSwitch: boolean): Promise<LocalLogout> {
   const { oauthAccountInUse, signOutOfOAuthAccount } = await import("../oauth");
   const { readConfigDiagnostics } = await import("../config");
   const { emailMaskingEnabled } = await import("../lib/privacy");
-  const result = await signOutOfOAuthAccount(provider, remove);
+  const result = await signOutOfOAuthAccount(provider, remove, preventSwitch);
   return { ...result, accountInUse: oauthAccountInUse(provider, emailMaskingEnabled(readConfigDiagnostics({ passive: true }).config)) };
 }
 
@@ -46,16 +53,16 @@ async function signOutLoginOnlyHere(provider: string, remove: RemoveCredential):
  * The running proxy looks after what a login-only feature holds in the account, so it signs out when there is
  * one. From another process it could still start something in the account that is just being left.
  */
-async function signOutLoginOnly(provider: string, remove: RemoveCredential, deps: RuntimeApiDeps): Promise<LocalLogout> {
+async function signOutLoginOnly(provider: string, remove: RemoveCredential, deps: RuntimeApiDeps, preventSwitch: boolean): Promise<LocalLogout> {
   const { getAccountSet } = await import("../oauth/store");
   // The route does not say whether there was an account.
   if (!getAccountSet(provider)) return { outcome: "not-found" };
   const { viaProxy } = await import("./colab-shared");
-  const { outcome, success, warning, accountInUse } = await viaProxy<Partial<LocalLogout> & { success?: boolean }>(
-    deps, `/api/oauth/logout?provider=${encodeURIComponent(provider)}`, { method: "POST", redirect: "error" }, () => signOutLoginOnlyHere(provider, remove),
+  const { outcome, success, warning, accountInUse, cleanupIncomplete } = await viaProxy<Partial<LocalLogout> & { success?: boolean }>(
+    deps, logoutPath(provider, preventSwitch), { method: "POST", redirect: "error" }, () => signOutLoginOnlyHere(provider, remove, preventSwitch),
   );
   if (!outcome && success !== true) throw new Error("Unverified logout result");
-  return { outcome: outcome ?? "removed", warning, accountInUse };
+  return { outcome: outcome ?? "removed", warning, accountInUse, cleanupIncomplete };
 }
 
 function accountInUseLine(accountInUse: string): string {
@@ -72,8 +79,9 @@ export async function handleLogoutCommand(argv: string[], deps: LogoutCommandDep
     if (!provider || !isValidProviderName(provider) || args.length) {
       throw new CliUsageError("Expected one provider and no unknown or repeated options.", "Usage: ocx logout <provider> [--live] [--json]");
     }
-    if (isLoginOnlyProviderId(provider)) {
-      const refusal = (await import("./colab-accounts")).agentRemovalRefusal(undefined, `ocx logout ${provider}`, deps.agentDriven);
+    const preventSwitch = isLoginOnlyProviderId(provider) && (deps.agentDriven ?? isAgentDriven)();
+    if (preventSwitch && !live) {
+      const refusal = (await import("./colab-accounts")).agentRemovalRefusal(undefined, `ocx logout ${provider}`, () => true);
       if (refusal) {
         console.error(`Error: ${refusal}`);
         return 1;
@@ -85,30 +93,31 @@ export async function handleLogoutCommand(argv: string[], deps: LogoutCommandDep
       const { isPublicOAuthProvider } = await import("../oauth");
       if (!isPublicOAuthProvider(oauthCredentialSlot(provider))) throw new CliUsageError("Live logout requires a public OAuth provider; Codex and native-main logout are not supported.");
       const pinned = { ...deps, baseUrl: await runtimeBaseUrl(deps) };
-      const data = await runtimeRequest<unknown>(`/api/oauth/logout?provider=${encodeURIComponent(provider)}`, {
+      const data = await runtimeRequest<unknown>(logoutPath(provider, preventSwitch), {
         method: "POST", redirect: "error",
       }, pinned);
       if (!data || typeof data !== "object" || Array.isArray(data) || (data as Record<string, unknown>).success !== true) {
         throw new Error("Unverified logout result");
       }
-      const { accountInUse, warning } = data as { accountInUse?: unknown; warning?: unknown };
+      const { accountInUse, warning, cleanupIncomplete } = data as { accountInUse?: unknown; warning?: unknown; cleanupIncomplete?: unknown };
+      const partial = isLoginOnlyProviderId(provider) && cleanupIncomplete === true;
       const inUse = typeof accountInUse === "string" ? accountInUse : undefined;
       const warnings = typeof warning === "string" ? [warning] : [];
-      printData({ schemaVersion: 1, success: true, provider, live: true, ...sharedFields, ...(inUse ? { accountInUse } : {}), ...(warnings[0] ? { warning } : {}) }, json,
+      printData({ schemaVersion: 1, success: true, provider, live: true, ...sharedFields, ...(partial ? { removed: true, cleanupIncomplete: true } : {}), ...(inUse ? { accountInUse } : {}), ...(warnings[0] ? { warning } : {}) }, json,
         [`Logged out of ${provider} on the selected proxy.`, ...(shared ? [sharedLoginLine(shared)] : []), ...(inUse ? [accountInUseLine(inUse)] : []), ...warnings]);
-      return 0;
+      return partial ? 6 : 0;
     }
     const remove = deps.removeCredential ?? (await import("../oauth/store")).removeCredential;
-    const { outcome, warning, accountInUse }: LocalLogout = isLoginOnlyProviderId(provider)
-      ? await signOutLoginOnly(provider, remove, deps) : { outcome: await remove(oauthCredentialSlot(provider)) };
+    const { outcome, warning, accountInUse, cleanupIncomplete }: LocalLogout = isLoginOnlyProviderId(provider)
+      ? await signOutLoginOnly(provider, remove, deps, preventSwitch) : { outcome: await remove(oauthCredentialSlot(provider)) };
     if (outcome === "not-found") {
       if (json) printData({ schemaVersion: 1, ok: false, provider, removed: false, reason: "not_found" }, true);
       else console.error(`No stored credential for '${provider}'.`);
       return 4;
     }
     if (outcome !== "removed") throw new Error("Unverified local logout result");
-    printData({ schemaVersion: 1, ok: true, provider, removed: true, ...sharedFields, ...(accountInUse ? { accountInUse } : {}), ...(warning ? { warning } : {}) }, json,
+    printData({ schemaVersion: 1, ok: true, provider, removed: true, ...sharedFields, ...(cleanupIncomplete === true ? { cleanupIncomplete } : {}), ...(accountInUse ? { accountInUse } : {}), ...(warning ? { warning } : {}) }, json,
       [`Logged out of ${provider}.`, ...(shared ? [sharedLoginLine(shared)] : []), ...(accountInUse ? [accountInUseLine(accountInUse)] : []), ...(warning ? [warning] : [])]);
-    return 0;
+    return cleanupIncomplete === true ? 6 : 0;
   });
 }

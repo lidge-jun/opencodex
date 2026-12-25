@@ -516,24 +516,36 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   if (response.status !== 200) return fail(errorText(response.json, `failed to remove ${requestedId}`));
   const catalogRefreshPending = classified.type === "codex"
     && codexCatalogRefreshPending(response.json);
-  const after = await fetchRows(deps, baseUrl, name, classified.type);
-  if (after.networkDown || after.errorJson) {
-    const detail = after.networkDown ? "proxy not reachable" : typeof after.errorJson?.error === "string" ? after.errorJson.error : "unknown error";
-    return fail(`post-delete verification failed; delete may have succeeded: ${detail}`);
-  }
-  const removedActive = before.activeId === id;
-  const result = {
+  const partial = isLoginOnlyProviderId(name) && response.json.ok === true && response.json.cleanupIncomplete === true;
+  const receipt = {
     ok: true,
     provider: name,
     id,
-    removedActive,
-    promotedActiveId: after.activeId,
-    ...(classified.type === "codex" ? { catalogRefreshPending } : {}),
-    // Only a login-only feature has one: what it could not give back in the removed account.
+    removedActive: before.activeId === id,
+    ...(partial ? { removed: true, cleanupIncomplete: true } : {}),
     ...(typeof response.json.warning === "string" ? { warning: response.json.warning } : {}),
   };
+  const after = await fetchRows(deps, baseUrl, name, classified.type);
+  if (after.networkDown || after.errorJson) {
+    // A failed read-back must not hide a committed removal or invite another DELETE.
+    if (partial) {
+      if (wantsJson) console.log(JSON.stringify({ ...receipt, verificationFailed: true }, null, 2));
+      else {
+        console.log(`${name}: account removed. Could not verify the remaining accounts.`);
+        if (receipt.warning) console.log(terminalSafeText(receipt.warning));
+      }
+      return 6;
+    }
+    const detail = after.networkDown ? "proxy not reachable" : typeof after.errorJson?.error === "string" ? after.errorJson.error : "unknown error";
+    return fail(`post-delete verification failed; delete may have succeeded: ${detail}`);
+  }
+  const result = {
+    ...receipt,
+    promotedActiveId: after.activeId,
+    ...(classified.type === "codex" ? { catalogRefreshPending } : {}),
+  };
   if (wantsJson) console.log(JSON.stringify(result, null, 2));
-  else if (classified.type === "codex" && removedActive && after.activeId === null) console.log(`openai: ${AUTO_NOTE}`);
+  else if (classified.type === "codex" && result.removedActive && after.activeId === null) console.log(`openai: ${AUTO_NOTE}`);
   else if (classified.type === "oauth") {
     const active = isLoginOnlyProviderId(name) ? terminalSafeText(after.rows.find(row => row.active)?.label ?? "") : after.activeId;
     console.log(after.rows.length ? `${name}: active account is now ${active}` : `${name}: no accounts remaining`);
@@ -542,7 +554,7 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   else console.log(`${name}: removed account ${requestedId}`);
   if (!wantsJson && result.warning) console.log(terminalSafeText(result.warning));
   if (!wantsJson && catalogRefreshPending) warnIfCodexCatalogRefreshPending(response.json);
-  return 0;
+  return partial ? 6 : 0;
 }
 
 export async function cmdAddKey(args: string[], deps: AccountDeps): Promise<number> {

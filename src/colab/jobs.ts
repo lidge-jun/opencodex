@@ -27,6 +27,8 @@ const UNCONFIRMED = "The runtime has not confirmed that the code ended, so it ma
 
 export interface JobView extends Partial<JobOutput> {
   jobId: string;
+  /** A receipt only. Agent access was off or could not be verified. */
+  outputWithheld?: true;
   kind: "run" | "start";
   /** The ID its client sent, by which that client knows its own jobs. Null when it sent none. */
   client: string | null;
@@ -165,6 +167,17 @@ export class ColabJobs {
   views(account: string | null): JobView[] {
     this.#prune();
     return [...this.#jobs.values()].filter(job => account === null || job.runtime.account === account).map(job => this.view(job, false));
+  }
+
+  /** A cancellation must still be possible without granting a read of the job or its runtime. */
+  receipt(job: Job): JobView {
+    const failure = job.outcome?.failure;
+    return {
+      jobId: job.id, kind: job.kind, status: job.outcome?.status ?? "in_progress", outputWithheld: true,
+      client: null, runtime: null, elapsedMs: Math.max(0, (job.finishedAt ?? this.clock.now()) - job.startedAt),
+      // Only locally generated warnings about the cancellation itself may cross this boundary.
+      ...(failure?.code === "still_running" || failure?.code === "session_ended" ? { failure } : {}),
+    };
   }
 
   view(job: Job, withOutput = true): JobView {

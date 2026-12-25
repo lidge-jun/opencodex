@@ -114,15 +114,27 @@ function assertAgentAccess(): void {
 
 // --- Answers -----------------------------------------------------------------------------------
 
-async function jobAnswer(job: Job, waitMs: number, caller: AbortSignal): Promise<JobView> {
+/** A damaged settings file must neither expose output nor prevent an emergency cancellation. */
+function canReadJob(): boolean {
+  try {
+    return readColabState().agentAccess;
+  } catch (error) {
+    if (error instanceof ColabSettingsError) return false;
+    throw error;
+  }
+}
+
+async function jobAnswer(job: Job, waitMs: number, caller: AbortSignal, allowed = true): Promise<JobView> {
   const { jobs } = colabService();
   await jobs.wait(job, waitMs, caller);
-  return jobs.view(job);
+  // A long poll may outlive the permission that admitted it. Keep its job ID to prevent resubmission.
+  return allowed && canReadJob() ? jobs.view(job) : jobs.receipt(job);
 }
 
 async function runJob(req: Request): Promise<JobView> {
   assertAgentAccess();
   const fields = await readFields(req);
+  assertAgentAccess();
   const runtime = fields.text("runtime", 63);
   const session = fields.text("session", 63);
   if (session !== undefined && !RESOURCE_ID.test(session)) {
@@ -145,6 +157,7 @@ async function runJob(req: Request): Promise<JobView> {
 async function startRuntime(req: Request): Promise<JobView> {
   assertAgentAccess();
   const fields = await readFields(req);
+  assertAgentAccess();
   const waitMs = fields.waitMs();
   const job = await colabService().jobs.start({
     ...fields.hardware(), client: fields.client() ?? null, idleMinutes: fields.integer("idleMinutes", 1, MAX_IDLE_MINUTES) ?? DEFAULT_IDLE_MINUTES,
@@ -154,14 +167,17 @@ async function startRuntime(req: Request): Promise<JobView> {
 
 async function followJob(req: Request, id: string): Promise<JobView> {
   const { jobs } = colabService();
+  const allowed = canReadJob();
   const fields = await readFields(req);
   const action = fields.text("action", 16) ?? "wait";
   if (action !== "wait" && action !== "cancel") invalid("action must be wait or cancel.");
   // Stopping what runs stays possible when the user has turned access off.
   if (action === "wait") assertAgentAccess();
   const job = jobs.get(id);
+  const waitMs = fields.waitMs();
+  const readable = allowed && (action === "wait" || canReadJob());
   if (action === "cancel") jobs.cancel(job);
-  return jobAnswer(job, fields.waitMs(), req.signal);
+  return jobAnswer(job, waitMs, req.signal, readable);
 }
 
 async function uploadPart(req: Request, url: URL, id: string): Promise<Response> {
@@ -237,13 +253,14 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
     return answered(() => startRuntime(req));
   }
 
-  const [, runtimeId, files] = /^\/api\/colab\/runtimes\/([a-z0-9-]{1,63})(\/files)?$/.exec(url.pathname) ?? [];
+  const [, agent, runtimeId, files] = /^\/api\/colab\/(agent\/)?runtimes\/([a-z0-9-]{1,63})(\/files)?$/.exec(url.pathname) ?? [];
   if (runtimeId && !files && req.method === "DELETE") {
     return answered(async () => {
-      await colabService().runtimes.stop(runtimeId);
+      await colabService().runtimes.stop(runtimeId, agent ? "active" : "saved");
       return jsonResponse({ ok: true, stopped: true });
     });
   }
+  if (agent) return null;
   if (runtimeId && files && req.method === "PUT") return answered(() => uploadPart(req, url, runtimeId));
   if (runtimeId && files && req.method === "GET") return answered(() => downloadPart(url, runtimeId));
 

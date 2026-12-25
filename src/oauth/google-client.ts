@@ -31,8 +31,8 @@ export interface GoogleService {
   };
   /** The user's own client, if one is stored. Throws `client-unreadable` when that is unknown. */
   importedClient(): GoogleOAuthClient | null;
-  /** Observe the committed login, after the store assigns its durable login id. */
-  onGrantSaved?(client: GoogleOAuthClient, id: string, issued: OAuthCredentials): void;
+  /** Run under the config lock before persistence, then observe only a committed login. */
+  prepareGrant?(client: GoogleOAuthClient): (id: string, issued: OAuthCredentials) => void;
 }
 
 const AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -322,9 +322,13 @@ export async function loginWithGoogle(service: GoogleService, ctrl: OAuthControl
     if (!sameGoogleClient(requireClient(service), client)) throw new GoogleAuthError(service, "client-changed");
   };
   assertClient();
+  let committed: ((id: string, issued: OAuthCredentials) => void) | undefined;
   loginGuards.set(credentials, {
-    assertClient,
-    saved: (id, issued) => service.onGrantSaved?.(client, id, issued),
+    assertClient() {
+      assertClient();
+      committed = service.prepareGrant?.(client);
+    },
+    saved: (id, issued) => committed?.(id, issued),
   });
   return credentials;
 }

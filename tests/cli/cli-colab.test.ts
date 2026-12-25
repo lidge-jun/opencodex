@@ -18,7 +18,7 @@ import { repoPath } from "../helpers/repo-root";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 
 let google: ColabFixture;
-const noProxy = { findLiveProxy: async () => null };
+const noProxy = { findLiveProxy: async () => null, agentDriven: () => false };
 
 /** Run one command and return its exit code and output. No made-up credential may be printed. */
 async function run(args: string[], command: () => Promise<number> = () => handleColabCommand(args, noProxy)) {
@@ -230,10 +230,31 @@ describe("ocx colab agents and stop", () => {
     expect(requests).toEqual([["PUT", "/api/colab/settings", { agentAccess: false }]]);
   });
 
+  test("an agent cannot turn its own access on or stop saved-account runtimes", async () => {
+    const paths: string[] = [];
+    const deps = {
+      agentDriven: () => true,
+      baseUrl: "http://127.0.0.1:1",
+      fetchImpl: (async (url: string, init: RequestInit = {}) => {
+        paths.push(new URL(url).pathname);
+        return init.method === "DELETE" ? Response.json({ ok: true }) :
+          Response.json({ runtimes: [{ id: "ocx-active" }], savedAccountRuntimes: [{ id: "ocx-other" }] });
+      }) as unknown as typeof fetch,
+    };
+    const command = (...args: string[]) => run([], () => handleColabCommand(args, deps));
+    expect((await command("agents", "on")).err).toContain("agent_consent_required");
+    expect(paths).toEqual([]);
+    expect((await command("stop")).out).toBe("Stopped ocx-active.");
+    expect(paths).toEqual(["/api/colab", "/api/colab/agent/runtimes/ocx-active"]);
+    await command("stop", "ocx-other");
+    expect(paths.at(-1)).toBe("/api/colab/agent/runtimes/ocx-other");
+  });
+
   test("shows and stops the runtimes of a saved account that is not in use, too", async () => {
     const runtime = { id: "ocx-saved", variant: "GPU", accelerator: "T4", highMemory: false, runningJobs: 1, account: "work (w***k@example.com)" };
     const deleted: string[] = [];
     const deps = {
+      agentDriven: () => false,
       baseUrl: "http://127.0.0.1:1",
       fetchImpl: (async (url: string, init: RequestInit = {}) => {
         if (init.method === "DELETE") { deleted.push(new URL(url).pathname); return Response.json({ ok: true, stopped: true }); }
@@ -252,6 +273,7 @@ describe("ocx colab agents and stop", () => {
   test("stops one runtime or all of them, and goes on after a failure", async () => {
     const requests: string[] = [];
     const deps = {
+      agentDriven: () => false,
       baseUrl: "http://127.0.0.1:1",
       fetchImpl: (async (url: string, init: RequestInit = {}) => {
         const request = `${init.method ?? "GET"} ${new URL(url).pathname}`;

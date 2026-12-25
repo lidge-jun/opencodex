@@ -251,6 +251,69 @@ describe("signing in through a running proxy", () => {
 });
 
 describe("signing out", () => {
+  test.each(["proxy", "live"])("%s rechecks consent at the selected proxy when a second login arrives", async mode => {
+    expect((await removeOAuthAccount(ID, ids[1]!)).removed).toBe(true);
+    const { deps } = proxy();
+    const fetch = deps.fetchImpl;
+    let calls = 0;
+    deps.fetchImpl = (async (url: string, init?: RequestInit) => {
+      calls++;
+      expect(new URL(url).search).toBe("?providerWithoutSwitch=google-colab");
+      await google.signInAs("two");
+      return fetch(url, init);
+    }) as unknown as typeof fetch;
+    const result = await capture(() => handleLogoutCommand([ID, ...(mode === "live" ? ["--live"] : [])], { ...deps, agentDriven: () => true }));
+    expect(result.code).not.toBe(0);
+    expect(calls).toBe(1);
+    expect(listAccounts(ID)).toHaveLength(2);
+    expect(getAccountSet(ID)?.activeAccountId).toBe(ids[0]);
+  });
+
+  test("a guarded local logout still removes the only login", async () => {
+    await removeOAuthAccount(ID, ids[1]!);
+    const result = await capture(() => handleLogoutCommand([ID], { ...person, agentDriven: () => true }));
+    expect(result.code).toBe(0);
+    expect(listAccounts(ID)).toHaveLength(0);
+  });
+
+  test.each(["local", "proxy", "live", "remove", "remove without read-back", "plain"])("%s: unconfirmed cleanup reports a committed removal exactly once", async mode => {
+    const def = OAUTH_PROVIDERS[ID]!;
+    if (!def.loginOnly || !def.endSignIn) throw new Error("missing Colab cleanup");
+    const original = def.endSignIn;
+    const warning = "Check the remaining runtime in Google Colab.";
+    const calls: string[] = [];
+    def.endSignIn = async (id, commit) => {
+      calls.push(id);
+      return { value: await commit(), warning, cleanupIncomplete: true as const };
+    };
+    try {
+      const { requests, deps } = proxy();
+      const remove = mode.startsWith("remove");
+      if (mode === "remove without read-back") {
+        const fetch = deps.fetchImpl;
+        deps.fetchImpl = (async (url: string, init?: RequestInit) => calls.length
+          ? Response.json({ error: "read-back unavailable" }, { status: 500 })
+          : fetch(url, init)) as unknown as typeof fetch;
+      }
+      const result = await capture(() => remove
+        ? cmdAccount(["remove", ID, "lab", "--yes", "--json"], deps)
+        : handleLogoutCommand([ID, ...(mode === "live" ? ["--live"] : []), ...(mode === "plain" ? [] : ["--json"])], mode === "local" ? person : deps));
+      expect(result.code).toBe(6);
+      if (mode === "plain") {
+        expect(result.out).toContain("Logged out of google-colab");
+        expect(result.out).toContain(warning);
+      } else {
+        expect(JSON.parse(result.out)).toMatchObject({
+          removed: true, cleanupIncomplete: true, warning,
+          ...(mode === "remove without read-back" ? { verificationFailed: true } : {}),
+        });
+      }
+      expect(calls).toEqual([ids[remove ? 1 : 0]!]);
+      expect(requests.filter(request => /^(POST|DELETE) /.test(request))).toHaveLength(mode === "local" ? 0 : 1);
+      expect(listAccounts(ID).map(row => row.id)).toEqual([ids[remove ? 0 : 1]!]);
+    } finally { def.endSignIn = original; }
+  });
+
   test("names the account that takes over, and the client stays bound until the last one is gone", async () => {
     const refusal = (change: () => unknown): string => { try { change(); return ""; } catch (error) { return (error as Error).message; } };
     expect(refusal(removeColabClient)).toContain("ocx logout google-colab");

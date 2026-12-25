@@ -74,10 +74,23 @@ describe("Google client file", () => {
 });
 
 describe("stored settings", () => {
-  test("recreating settings after moving the file preserves the saved account's client", async () => {
+  test("losing policy with a saved login blocks access and partial updates until explicit recovery", async () => {
     importColabClient(clientFile());
+    const limits = { maxRuntimes: 2, maxRuntimeMinutes: 17 };
+    updateColabSettings({ agentAccess: false, limits });
     await google.signIn();
+    const policy = readFileSync(statePath(), "utf8");
+    expect(readColabState()).toMatchObject({ agentAccess: false, limits });
+    writeFileSync(statePath(), "{ broken");
+    expect(code(readColabState)).toBe("settings_damaged");
     rmSync(statePath());
+    expect(code(readColabState)).toBe("settings_missing");
+    expect(() => readColabState()).toThrow("ocx logout google-colab");
+    expect(code(() => updateColabSettings({ agentAccess: true }))).toBe("settings_missing");
+    expect(code(() => updateColabSettings({ agentAccess: false }))).toBe("settings_missing");
+    expect(existsSync(statePath())).toBe(false);
+    writeFileSync(statePath(), policy);
+    expect(readColabState()).toMatchObject({ agentAccess: false, limits });
     updateColabSettings({ agentAccess: false });
     expect(JSON.parse(readFileSync(statePath(), "utf8"))).toMatchObject({
       agentAccess: false, client: { client_id: FAKE_CLIENT_ID, client_secret: FAKE_CLIENT_SECRET },
@@ -98,8 +111,8 @@ describe("stored settings", () => {
     const after = getAccountSet("google-colab")!;
     expect(after.activeAccountId).toBe(before.activeAccountId);
     expect(after.accounts[0]!.loginId).not.toBe(before.accounts[0]!.loginId);
-    updateColabSettings({ agentAccess: false });
-    expect(JSON.parse(readFileSync(statePath(), "utf8"))).not.toHaveProperty("client");
+    expect(code(() => updateColabSettings({ agentAccess: false }))).toBe("settings_missing");
+    expect(existsSync(statePath())).toBe(false);
     expect(readColabRenewalClient()).toBeNull();
   });
 

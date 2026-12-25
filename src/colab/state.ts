@@ -16,7 +16,7 @@ import {
   googleProjectNumber, isGoogleClientId, isGoogleClientSecret, resolveGoogleClient, sameGoogleClient,
   type GoogleOAuthClient, type ResolvedGoogleClient,
 } from "../oauth/google-client";
-import { getAccountSet, peekAuthStore } from "../oauth/store";
+import { getAccountSet, getAuthStorePath, normalizeAuthStoreBuffer, peekAuthStore } from "../oauth/store";
 import type { OAuthCredentials } from "../oauth/types";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 
@@ -26,7 +26,8 @@ export const COLAB_CLIENT_FILE_MAX_BYTES = 64 * 1024;
 const STATE_VERSION = 1;
 
 const messages = {
-  settings_damaged: "colab.json in the OpenCodex home is damaged. Move it away, then see the next step with: ocx colab status",
+  settings_damaged: "colab.json in the OpenCodex home is damaged. Restore a valid copy, or sign out of every Colab account with ocx logout google-colab before moving the file away and configuring Colab again.",
+  settings_missing: "colab.json is missing while Google Colab is signed in. Restore it with your previous limits and agent settings, or sign out of every account with ocx logout google-colab and configure Colab again before signing in.",
   settings_unreadable: "colab.json in the OpenCodex home could not be opened. Another program may be using it, so try again. If that does not help, check the permissions of the file. On Windows, ocx doctor can repair them.",
   settings_not_saved: "colab.json in the OpenCodex home could not be saved. Check that the file and its folder are not read-only and that the disk is not full.",
   settings_busy: "Another OpenCodex process is saving settings right now. Try again.",
@@ -88,12 +89,28 @@ function rememberClient(path: string, client: GoogleOAuthClient | null): void {
   lastRead = { path, client, grants: new Set(accounts.flatMap(row => row.loginId ? [row.loginId] : [])) };
 }
 
-/** The last settings check preceded this login's write. Bind only the row it actually saved. */
-export function rememberColabGrant(client: GoogleOAuthClient, id: string, issued: OAuthCredentials): void {
-  if (!lastRead || lastRead.path !== getColabStatePath() || !sameGoogleClient(lastRead.client, client)) return;
-  const row = observedAccounts().find(account => account.id === id);
-  if (row?.loginId && row.credential.accountId === issued.accountId && row.credential.refresh === issued.refresh
-    && row.credential.access === issued.access) lastRead.grants.add(row.loginId);
+/** Called under the settings lock immediately before the auth-store write. */
+export function prepareColabGrant(client: GoogleOAuthClient): (id: string, issued: OAuthCredentials) => void {
+  const path = getColabStatePath();
+  const state = readSettings(true);
+  if (!sameGoogleClient(resolveGoogleClient(GOOGLE_COLAB_PROVIDER_ID, state.client).client, client)) {
+    throw new ColabSettingsError("signed_in");
+  }
+  // Status may see the new login id before the save callback and discard the old cache.
+  // Keep this exchange's grant ids independently until its exact committed row is verified.
+  const imported = state.client ? client : null;
+  const grants = new Set(lastRead?.path === path ? lastRead.grants : []);
+  return (id, issued) => {
+    if (path !== getColabStatePath()) return;
+    const row = observedAccounts().find(account => account.id === id);
+    if (!row?.loginId || row.credential.accountId !== issued.accountId || row.credential.refresh !== issued.refresh
+      || row.credential.access !== issued.access || row.credential.expires !== issued.expires) return;
+    if (lastRead?.path === path && sameGoogleClient(lastRead.client, imported)) {
+      for (const grant of lastRead.grants) grants.add(grant);
+    }
+    grants.add(row.loginId);
+    lastRead = { path, client: imported, grants };
+  };
 }
 
 // A different process may have signed out the old accounts and started over with another client.
@@ -142,13 +159,29 @@ function validLimits(value: unknown): ColabLimits | null {
  * because following the advice for a damaged one would throw away good settings.
  */
 export function readColabState(): ColabState {
+  return readSettings(false);
+}
+
+function readSettings(initializeForLogin: boolean): ColabState {
   const path = getColabStatePath();
   hardenExistingSecret(path);
   let text: string;
   try {
     text = readFileSync(path, "utf8");
   } catch (error) {
-    if (isMissingPathError(error)) return { client: cachedSignedInClient(path) ?? null, agentAccess: true, limits: {} };
+    if (isMissingPathError(error)) {
+      // Defaults are a first-use policy. An unreadable store cannot prove this is first use.
+      let auth;
+      try { auth = normalizeAuthStoreBuffer(readFileSync(getAuthStorePath())); }
+      catch (cause) {
+        if (!isMissingPathError(cause)) throw new ColabSettingsError("settings_unreadable");
+      }
+      if (auth?.kind === "malformed") throw new ColabSettingsError("settings_unreadable");
+      if (auth?.kind === "ready" && auth.store[GOOGLE_COLAB_PROVIDER_ID]) throw new ColabSettingsError("settings_missing");
+      const defaults = { client: null, agentAccess: true, limits: {} };
+      if (initializeForLogin) writeColabState(defaults);
+      return defaults;
+    }
     throw new ColabSettingsError("settings_unreadable");
   }
   const stored = parseJson(text, "settings_damaged");
@@ -235,6 +268,8 @@ export function readColabRenewalClient(): GoogleOAuthClient | null {
   } catch (error) {
     if (!(error instanceof ColabSettingsError)) throw error;
     const cached = cachedSignedInClient(getColabStatePath());
+    // Cleanup can still renew with the built-in client when no imported grant is known.
+    if (cached === undefined && error.code === "settings_missing") return null;
     if (cached === undefined) throw error;
     return cached;
   }

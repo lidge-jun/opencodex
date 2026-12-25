@@ -71,7 +71,7 @@ export interface OAuthLoginOnlyProviderDef extends OAuthLoginDef {
    * Runs `commit`, which removes the credential of one account. It is the last chance to use that
    * credential, for example to give back what the feature holds in the account.
    */
-  endSignIn?<T>(accountId: string, commit: () => Promise<T>): Promise<{ value: T; warning?: string }>;
+  endSignIn?<T>(accountId: string, commit: () => Promise<T>): Promise<{ value: T; warning?: string; cleanupIncomplete?: true }>;
   providerConfig?: undefined;
   resolveProviderConfig?: undefined;
   defaultModel?: undefined;
