@@ -215,17 +215,22 @@ interface ColabCall {
   account: string;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** The account in use may change while a shared token refresh is pending. */
+  beforeSend?: () => void;
 }
 
-async function colabCall(path: string, { method = "GET", body, account, signal, timeoutMs = REQUEST_TIMEOUT_MS }: ColabCall): Promise<JsonRecord> {
+async function colabCall(path: string, { method = "GET", body, account, signal, beforeSend, timeoutMs = REQUEST_TIMEOUT_MS }: ColabCall): Promise<JsonRecord> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const response = await sendWithColabToken(accessToken => fetchFromGoogle(`${API_BASE}/${path}`, {
-    method,
-    headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}`, ...(body ? { "Content-Type": "application/json" } : {}) },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-    signal: requestSignal,
-  }), account, requestSignal);
+  const response = await sendWithColabToken(accessToken => {
+    beforeSend?.();
+    return fetchFromGoogle(`${API_BASE}/${path}`, {
+      method,
+      headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: requestSignal,
+    });
+  }, account, requestSignal);
   const answer = await readGoogleJson(response, requestSignal);
   if (!response.ok) throw colabErrorFromResponse(response.status, answer);
   // A deletion has nothing to say beyond its status.
@@ -332,9 +337,9 @@ export async function pollColabOperation(name: string, account: string, signal: 
 }
 
 /** "absent" means that Google knows no such runtime. */
-export async function deleteColabRuntime(id: string, account: string, signal?: AbortSignal): Promise<"deleted" | "absent"> {
+export async function deleteColabRuntime(id: string, account: string, signal?: AbortSignal, beforeSend?: () => void): Promise<"deleted" | "absent"> {
   try {
-    await colabCall(`runtimes/${id}`, { method: "DELETE", account, signal });
+    await colabCall(`runtimes/${id}`, { method: "DELETE", account, signal, beforeSend });
     return "deleted";
   } catch (error) {
     if (error instanceof ColabApiError && error.status === "NOT_FOUND") return "absent";

@@ -185,6 +185,8 @@ export class ColabRuntimes {
   readonly #ownerGone: (owner: LedgerRow["owner"]) => boolean;
   readonly #own = new Map<string, OwnRuntime>();
   readonly #stopped = new AbortController();
+  /** Defer local cancellation until an agent stop is accepted. Do not start new work in the meantime. */
+  readonly #agentStops = new Set<string>();
   /** Accounts being removed. Nothing may start in one, or the runtime would outlive the sign-in. */
   readonly #ending: string[] = [];
   /** Runtimes Google did not delete: since when, when to try again, and the sign-in that was used. */
@@ -283,7 +285,7 @@ export class ColabRuntimes {
    */
   find(id: string, begun = false): OwnRuntime {
     const own = this.#own.get(id);
-    if (own && own.state !== "stopping" && (begun || own.account === currentColabAccount())) return own;
+    if (own && !this.#agentStops.has(id) && own.state !== "stopping" && (begun || own.account === currentColabAccount())) return own;
     const account = currentColabAccount();
     if (!own && readLedger().some(row => row.id === id && (account === null || row.account === account))) {
       throw new ColabRequestError("runtime_busy", "Another OpenCodex process looks after this runtime. Start one of your own.");
@@ -318,7 +320,7 @@ export class ColabRuntimes {
       return [prepared > lastRun ? prepared : 0, Number(runtime.sessions.has(session)), ran, Number(runtime.state === "ready"), runtime.lastUsedAt];
     };
     return own
-      .filter(runtime => runtime.state !== "stopping" && runtime.account === account && codeJobs(runtime) === 0 && !runtime.releaseWish && fits(runtime.hardware, wish)
+      .filter(runtime => runtime.state !== "stopping" && !this.#agentStops.has(runtime.id) && runtime.account === account && codeJobs(runtime) === 0 && !runtime.releaseWish && fits(runtime.hardware, wish)
         && ![...runtime.sessions.values()].some(({ stuck }) => stuck)
         && (!alone || this.usedOnlyBy(runtime, client)))
       .map(runtime => ({ runtime, rank: rank(runtime) }))
@@ -492,13 +494,19 @@ export class ColabRuntimes {
     // An own one without a row may still run: the user can have moved the file away.
     const row = [...this.#rows(), ...this.#ownRows()].find(candidate => candidate.id === id);
     if (row) {
-      if (activeAccount !== undefined && (row.account !== activeAccount || currentColabAccount() !== activeAccount)) {
-        throw new ColabRequestError("runtime_not_found");
-      }
-      const outcome = await deleteColabRuntime(id, row.account, signal);
+      const check = activeAccount === undefined ? undefined : () => {
+        if (row.account !== activeAccount || currentColabAccount() !== activeAccount) {
+          throw new ColabRequestError("runtime_not_found");
+        }
+      };
+      check?.();
+      const outcome = await deleteColabRuntime(id, row.account, signal, check);
       const settled = row.confirmed || this.#clock.now() - row.createdAt >= CREATE_SETTLED_MS;
-      // Unless another request has just deleted it.
-      if (outcome === "absent" && !settled && this.#rows().some(candidate => candidate.id === id)) return false;
+      const pending = outcome === "absent" && !settled && this.#rows().some(candidate => candidate.id === id);
+      if (pending) check?.();
+      const own = this.#own.get(id);
+      if (check && own) this.#end(own, new ColabRequestError("runtime_not_found", "The Colab runtime was stopped."));
+      if (pending) return false;
       await this.#dropRow(id);
     }
     this.#own.delete(id);
@@ -551,18 +559,27 @@ export class ColabRuntimes {
     if (!row || (scope === "active" && row.account !== currentColabAccount()) || !savedColabAccounts().has(row.account)) {
       throw new ColabRequestError("runtime_not_found");
     }
-    this.#refused.delete(id);
+    if (this.#agentStops.has(id)) throw new ColabRequestError("runtime_busy", "A stop request is already in progress.");
+    const activeOnly = scope === "active";
     const own = this.#own.get(id);
-    if (own) {
-      this.#end(own, new ColabRequestError("runtime_not_found", "The Colab runtime was stopped."));
-      if (own.releasing && await own.releasing) return;
+    if (activeOnly) this.#agentStops.add(id);
+    else {
+      this.#refused.delete(id);
+      if (own) this.#end(own, new ColabRequestError("runtime_not_found", "The Colab runtime was stopped."));
     }
-    // Not through #release, because the caller has to hear why it failed.
-    if (await this.#delete(id, undefined, scope === "active" ? row.account : undefined)) return;
-    // The process that creates it would keep it otherwise.
-    if (!own) await changeLedger(rows => rows.map(other => other.id === id && other.account === row.account ? { ...other, stopWanted: true } : other));
-    this.look();
-    throw new ColabRequestError("runtime_busy", "Google is still creating this runtime. OpenCodex stops it as soon as that is over.");
+    try {
+      if (own?.releasing && await own.releasing) return;
+      // The caller needs to know why a deletion failed. A denied agent stop must not arm #release.
+      if (await this.#delete(id, undefined, activeOnly ? row.account : undefined)) return;
+      if (!own) await changeLedger(rows => {
+        if (activeOnly && currentColabAccount() !== row.account) throw new ColabRequestError("runtime_not_found");
+        return rows.map(other => other.id === id && other.account === row.account ? { ...other, stopWanted: true } : other);
+      });
+      this.look();
+      throw new ColabRequestError("runtime_busy", "Google is still creating this runtime. OpenCodex stops it as soon as that is over.");
+    } finally {
+      if (activeOnly) this.#agentStops.delete(id);
+    }
   }
 
   /**

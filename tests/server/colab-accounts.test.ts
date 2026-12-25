@@ -173,6 +173,56 @@ describe("a runtime of an account that is not in use", () => {
     expect(colab.runtimes.has(id)).toBe(false);
   });
 
+  for (const during of ["initial token lookup", "renewal after 401"]) {
+    test(`agent stop respects a switch during ${during}`, async () => {
+      const id = await ocx.ready();
+      const initial = during === "initial token lookup";
+      if (initial) await expire(first);
+      const token = ocx.google.token;
+      const answer = ocx.google.intercept!;
+      const release = Promise.withResolvers<void>();
+      const entered = Promise.withResolvers<void>();
+      ocx.google.token = async form => {
+        entered.resolve();
+        await release.promise;
+        return token(form);
+      };
+      let sent = 0;
+      ocx.google.intercept = async (url, init) => {
+        if (init.method === "DELETE" && ++sent === 1 && !initial) return new Response(null, { status: 401 });
+        return answer(url, init);
+      };
+      const stopping = ocx.call("DELETE", `/api/colab/agent/runtimes/${id}`);
+      try {
+        await entered.promise;
+        expect(() => ocx.service.runtimes.find(id)).toThrow();
+        expect(await ocx.call("DELETE", `/api/colab/agent/runtimes/${id}`)).toMatchObject({ status: 409, body: { code: "runtime_busy" } });
+        expect((await use(second)).status).toBe(200);
+      } finally { release.resolve(); }
+      expect(await stopping).toMatchObject({ status: 404, body: { code: "runtime_not_found" } });
+      expect(sent).toBe(initial ? 0 : 1);
+      // A denied stop cannot become an automatic release on the next maintenance pass.
+      await colab.clock.advance(MINUTE);
+      expect(sent).toBe(initial ? 0 : 1);
+      expect(colab.runtimes.has(id)).toBe(true);
+      expect((await use(first)).status).toBe(200);
+      expect(ocx.service.runtimes.find(id).state).toBe("ready");
+    });
+  }
+
+  test("agent stop can refresh once when the selected account is unchanged", async () => {
+    const id = await ocx.ready();
+    let sent = 0;
+    const answer = ocx.google.intercept!;
+    ocx.google.intercept = async (url, init) => {
+      if (init.method === "DELETE" && ++sent === 1) return new Response(null, { status: 401 });
+      return answer(url, init);
+    };
+    expect((await ocx.call("DELETE", `/api/colab/agent/runtimes/${id}`)).status).toBe(200);
+    expect(sent).toBe(2);
+    expect(colab.runtimes.has(id)).toBe(false);
+  });
+
   test("is cleaned up by the next start, and can be stopped by name", async () => {
     const id = await ocx.ready();
     const other = await ocx.job("runtimes", { accelerator: "T4" });
