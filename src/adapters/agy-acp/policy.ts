@@ -6,7 +6,8 @@
  * unattended Codex turn that Codex itself labels (a memory-pipeline turn, an automatic compaction or a spawned thread), a
  * combo member or a combo's internal decision call, a route chosen by subagent fallback, and a
  * request the listener classified as remote. No heuristic beyond those is applied.
- * `OCX_AGY_ACP_DELEGATION=1` at process startup lifts both refusals for every admitted request. Config selector
+ * `OCX_AGY_ACP_DELEGATION=1` at process startup lifts both refusals for every admitted request
+ * except Codex automatic compaction (`isAutoCompactionTurn`), which remains unconditionally refused. Config selector
  * rules for this provider are unchanged.
  */
 import { detectMemoryModelPhase } from "../../server/responses/memory-models";
@@ -110,7 +111,12 @@ export function isUnattendedAgyAcpHttpTurn(headers: Headers, body?: unknown): bo
 
 /** The refusal for a turn this provider must not serve, or undefined when it may run. */
 export function agyAcpPolicyRefusal(signals: AgyAcpPolicySignals): AgyAcpPolicyRefusal | undefined {
-  return AGY_ACP_DELEGATION ? undefined : localInteractiveAcpRefusal(signals);
+  if (AGY_ACP_DELEGATION) {
+    return isAutoCompactionTurn(signals)
+      ? { status: 403, errorType: "permission_error", code: AGY_ACP_INTERACTIVE_ONLY, message: AUTO_COMPACTION_MESSAGE }
+      : undefined;
+  }
+  return localInteractiveAcpRefusal(signals);
 }
 
 /** Shared turn classification. Each provider owns any exception to these restrictions. */

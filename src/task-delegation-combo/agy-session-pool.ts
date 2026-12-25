@@ -9,7 +9,6 @@
  */
 import { randomUUID } from "node:crypto";
 import {
-  ACP_AUTH_REQUIRED,
   MAX_ACP_LINE_BYTES,
   MAX_ACP_PROMPT_BYTES,
   MAX_ACP_TOTAL_BYTES,
@@ -65,7 +64,6 @@ import { killTrackedAgyProcesses, trackAgyChild } from "../adapters/agy-acp/shut
 import { createHarnessFailureScanner } from "../adapters/agy-acp/stderr";
 import {
   DEFAULT_DELEGATION_TIMEOUT_MS,
-  DEFAULT_MAX_CONCURRENT_TASKS,
   isExecutionModeAllowed,
   resolveDelegationBinary,
   type ResolvedAgyDelegationConfig,
@@ -83,7 +81,8 @@ import {
   validateTaskRequest,
 } from "../agy-delegation/prompt";
 import { isAgyOrchestratorModel } from "../agy-delegation/orchestrator-model";
-import { createAgyDelegationLimiter, runDelegationVersionProbe, type AgyDelegationDeps } from "../agy-delegation/runner";
+import { acquireCrossProcessSlot } from "../agy-delegation/lock";
+import { runDelegationVersionProbe, type AgyDelegationDeps } from "../agy-delegation/runner";
 import {
   extractToolUpdateMeta,
   type AgyDelegationStreamEvent,
@@ -99,13 +98,24 @@ import { validateAuthorizedWorkspace } from "../agy-delegation/workspace";
 import { getConfigDir } from "../config/paths";
 import { registerAsyncOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
 import type { OcxUsage } from "../types/request";
+import {
+  applyRecursiveDelegationMarkerEnv,
+  classifyAgyGuardError,
+  createAgyDelegationGuards,
+  isRecursiveAgyDelegation,
+  type AgyDelegationGuards,
+  type AgyGuardAdmission,
+  type AgyGuardErrorKind,
+} from "./agy-guards";
 import { DEFAULT_SESSION_IDLE_TTL_MS } from "./config";
 
 const AGY_DELEGATION_ARGS = ["acp", "--sandbox"] as const;
 const CANCEL_GRACE_MS = 1_500;
 const KILL_GRACE_MS = 2_000;
 const REAP_TIMEOUT_MS = 5_000;
+const SESSION_DELETE_GRACE_MS = 500;
 const DEFAULT_MAX_SESSIONS = 4;
+const POOL_MAX_CONCURRENT_PROMPTS = 1;
 
 export interface AgySessionTurnRequest extends AgyDelegationTaskRequest {
   /** Existing delegation session id to continue. Omit to start a fresh session. */
@@ -159,6 +169,10 @@ interface PoolSessionEntry {
 export interface AgyDelegationSessionPool {
   hasSession(sessionId: string): boolean;
   size(): number;
+  checkAdmission(now?: number): AgyGuardAdmission;
+  getExcludedModels(now?: number): ReadonlySet<string>;
+  isModelExcluded(model: string, now?: number): boolean;
+  readonly guards: AgyDelegationGuards;
   runTurn(
     request: AgySessionTurnRequest,
     options: AgySessionTurnOptions,
@@ -195,6 +209,11 @@ function failResult(
     permissionRefusals?: number;
     outputTruncated?: boolean;
     cleanupUnconfirmed?: boolean;
+    lockReleaseFailed?: boolean;
+    localError?: boolean;
+    retryable?: boolean;
+    doNotRetry?: boolean;
+    retryAfterMs?: number;
     usage?: OcxUsage;
   },
 ): AgyDelegationTaskResult {
@@ -230,6 +249,11 @@ function failResult(
       message,
       outputTruncated: extra?.outputTruncated ?? false,
       ...(extra?.cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+      ...(extra?.lockReleaseFailed ? { lockReleaseFailed: true } : {}),
+      ...(extra?.localError !== undefined ? { localError: extra.localError } : {}),
+      ...(extra?.retryable !== undefined ? { retryable: extra.retryable } : {}),
+      ...(extra?.doNotRetry !== undefined ? { doNotRetry: extra.doNotRetry } : {}),
+      ...(extra?.retryAfterMs !== undefined ? { retryAfterMs: extra.retryAfterMs } : {}),
       ...(extra?.executionMode ? { executionMode: extra.executionMode } : {}),
       ...(extra?.model ? { model: extra.model } : {}),
       ...(extra?.cliVersion ? { cliVersion: extra.cliVersion } : {}),
@@ -309,6 +333,8 @@ interface PoolTurnOutcome {
   state: AcpConfigOption[];
   nextId: number;
   canKeepLive: boolean;
+  guardError?: AgyGuardErrorKind;
+  resetAtMs?: number;
 }
 
 async function drivePoolTurn(params: {
@@ -351,7 +377,7 @@ async function drivePoolTurn(params: {
   } = params;
   const { stdin, stdout, stderr } = child;
 
-  type Pending = "initialize" | "session/new" | "session/resume" | "set_mode" | "set_model" | "set_thought" | "prompt";
+  type Pending = "initialize" | "session/new" | "session/resume" | "session/delete" | "set_mode" | "set_model" | "set_thought" | "prompt";
   const outstanding = new Map<JsonRpcId, Pending>();
   let nextId = params.initialNextId;
   let sessionId = params.acpSessionId;
@@ -362,6 +388,9 @@ async function drivePoolTurn(params: {
   })();
   let requestedModelValue: string | undefined;
   let prompting = false;
+  let deleteSupported = true;
+  let deletePending: { message: string } | undefined;
+  let deleteTimer: ReturnType<typeof setTimeout> | undefined;
   let settled = false;
   let sawFrame = false;
   let totalBytes = 0;
@@ -374,6 +403,8 @@ async function drivePoolTurn(params: {
   let provisionalUsage: OcxUsage | undefined;
   let promptReplyUsage: OcxUsage | undefined;
   let harnessFailed = false;
+  let guardError: AgyGuardErrorKind | undefined;
+  let resetAtMs: number | undefined;
   let cancelPending: { kind: "cancelled" | "timed_out"; code: string; message: string } | undefined;
   let cancelTimer: ReturnType<typeof setTimeout> | undefined;
   let turnTimer: ReturnType<typeof setTimeout> | undefined;
@@ -418,6 +449,7 @@ async function drivePoolTurn(params: {
     settled = true;
     clearTimeout(turnTimer);
     clearTimeout(cancelTimer);
+    clearTimeout(deleteTimer);
     signal?.removeEventListener("abort", onCallerAbort);
     child.off("error", onChildError);
     child.off("close", onChildClose);
@@ -453,6 +485,8 @@ async function drivePoolTurn(params: {
       state,
       nextId,
       canKeepLive,
+      ...(guardError ? { guardError } : {}),
+      ...(resetAtMs !== undefined ? { resetAtMs } : {}),
     });
   };
 
@@ -552,6 +586,30 @@ async function drivePoolTurn(params: {
     confirmModeAndSend();
   };
 
+  const finishWithModelNotOffered = (message: string): void => {
+    if (settled || deletePending) return;
+    if (
+      mode === "new"
+      && sessionId
+      && deleteSupported
+      && stdin
+      && !stdin.destroyed
+      && !stdin.writableEnded
+      && child.exitCode === null
+      && child.signalCode === null
+    ) {
+      deletePending = { message };
+      const id = nextId++;
+      outstanding.set(id, "session/delete");
+      send({ jsonrpc: "2.0", id, method: "session/delete", params: { sessionId } });
+      deleteTimer = setTimeout(() => {
+        finish("invalid_request", "agy_model_not_offered", message);
+      }, SESSION_DELETE_GRACE_MS);
+      return;
+    }
+    finish("invalid_request", "agy_model_not_offered", message);
+  };
+
   const afterModeSelected = (): void => {
     const modelSelector = findSelector(state, "model");
     if (modelSelector.ok) {
@@ -559,12 +617,12 @@ async function drivePoolTurn(params: {
     }
     if (requestedModel) {
       if (!modelSelector.ok) {
-        finish("invalid_request", "agy_model_not_offered", "The Antigravity CLI did not expose a model selector.");
+        finishWithModelNotOffered("The Antigravity CLI did not expose a model selector.");
         return;
       }
       const matched = matchValue(modelSelector.selector.values, [requestedModel]);
       if (!matched.ok) {
-        finish("invalid_request", "agy_model_not_offered", "The requested model is not offered by this Antigravity CLI.");
+        finishWithModelNotOffered("The requested model is not offered by this Antigravity CLI.");
         return;
       }
       requestedModelValue = matched.value.value;
@@ -602,7 +660,18 @@ async function drivePoolTurn(params: {
     afterModeSelected();
   };
 
-  const onReply = (kind: Pending, result: unknown, error?: { code?: unknown; signInRequired?: boolean }): void => {
+  const onReply = (
+    kind: Pending,
+    result: unknown,
+    error?: { code?: unknown; signInRequired?: boolean; recovery?: import("../adapters/agy-acp/recovery").AgyRecoveryPlan },
+    rawError?: { code?: unknown; message?: unknown; data?: unknown },
+  ): void => {
+    if (deletePending) {
+      if (kind === "session/delete") {
+        finish("invalid_request", "agy_model_not_offered", deletePending.message);
+      }
+      return;
+    }
     if (cancelPending) {
       if (!error && kind === "prompt" && result && typeof result === "object") {
         promptReplyUsage = mapAcpUsage((result as Record<string, unknown>).usage) ?? promptReplyUsage;
@@ -611,8 +680,27 @@ async function drivePoolTurn(params: {
       return;
     }
     if (error) {
-      if (error.code === ACP_AUTH_REQUIRED || error.signInRequired) {
+      const classified = classifyAgyGuardError({
+        code: rawError?.code ?? error.code,
+        message: rawError?.message,
+        data: rawError?.data,
+        signInRequired: error.signInRequired,
+        recovery: error.recovery,
+      });
+      if (classified.kind === "auth_401") {
+        guardError = "auth_401";
         finish("login_required", "agy_login_required", "Antigravity CLI is not signed in. Run `agy acp --login` (or `agy`) and sign in.");
+        return;
+      }
+      if (classified.kind === "forbidden_403") {
+        guardError = "forbidden_403";
+        finish("unavailable", "agy_access_forbidden", "Antigravity CLI refused access (403/forbidden). Verify account access before retrying.");
+        return;
+      }
+      if (classified.kind === "rate_limit_429") {
+        guardError = "rate_limit_429";
+        resetAtMs = classified.resetAtMs;
+        finish("quota_exhausted", AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE);
         return;
       }
       const codeNum = typeof error.code === "number" && Number.isSafeInteger(error.code) ? error.code : undefined;
@@ -625,6 +713,8 @@ async function drivePoolTurn(params: {
         finish("failed", "agy_acp_protocol", "Antigravity CLI returned an unsupported ACP protocol version.");
         return;
       }
+      const caps = r.agentCapabilities as { sessionCapabilities?: { delete?: unknown } } | undefined;
+      if (caps?.sessionCapabilities?.delete === false) deleteSupported = false;
       if (mode === "resume_followup" && sessionId) {
         onEvent?.({ type: "phase", phase: "resuming", sessionId, toolCallsObserved });
         sendRequest("session/resume", id => sessionResumeFrame(id, sessionId!, workspacePath, [], cliVersion, false));
@@ -732,7 +822,8 @@ async function drivePoolTurn(params: {
         return;
       }
       outstanding.delete(frame.id);
-      onReply(kind, frame.result, frame.error);
+      const rawObj = raw && typeof raw === "object" ? (raw as { error?: { code?: unknown; message?: unknown; data?: unknown } }).error : undefined;
+      onReply(kind, frame.result, frame.error, rawObj);
       return;
     }
     if (frame.method !== "session/update") return;
@@ -818,6 +909,10 @@ async function drivePoolTurn(params: {
 
   const onChildClose = (code: number | null): void => {
     if (settled) return;
+    if (deletePending) {
+      finish("invalid_request", "agy_model_not_offered", deletePending.message);
+      return;
+    }
     if (cancelPending) {
       finish(cancelPending.kind, cancelPending.code, cancelPending.message, true);
       return;
@@ -947,11 +1042,15 @@ function attachIdleDrain(entry: PoolSessionEntry, live: LivePoolChild): void {
 export function createAgyDelegationSessionPool(poolOptions: {
   maxSessions?: number;
   defaultIdleTtlMs?: number;
+  guards?: AgyDelegationGuards;
+  now?: () => number;
 } = {}): AgyDelegationSessionPool {
   const maxSessions = Math.max(1, poolOptions.maxSessions ?? DEFAULT_MAX_SESSIONS);
   const defaultIdleTtlMs = poolOptions.defaultIdleTtlMs ?? DEFAULT_SESSION_IDLE_TTL_MS;
+  const guards = poolOptions.guards ?? createAgyDelegationGuards();
+  const now = poolOptions.now ?? Date.now;
   const sessions = new Map<string, PoolSessionEntry>();
-  const limiter = createAgyDelegationLimiter();
+  let activeTurnCount = 0;
 
   const clearIdleTimer = (entry: PoolSessionEntry): void => {
     if (entry.idleTimer) {
@@ -1018,7 +1117,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
     options: AgySessionTurnOptions,
     deps: AgyDelegationDeps = {},
   ): Promise<AgyDelegationTaskResult> => {
-    const startedAt = Date.now();
+    const startedAt = now();
     const platform = deps.platform ?? process.platform;
     const configDir = options.configDir ?? getConfigDir();
 
@@ -1028,6 +1127,15 @@ export function createAgyDelegationSessionPool(poolOptions: {
         "invalid_request",
         "delegation_disabled",
         "Antigravity task delegation is disabled. Enable it explicitly with `ocx agy-task enable --workspace <path>`.",
+      );
+    }
+    if (isRecursiveAgyDelegation(deps.env)) {
+      return failResult(
+        startedAt,
+        "invalid_request",
+        "agy_recursive_delegation_blocked",
+        "Recursive Antigravity task delegation is blocked.",
+        { retryable: false, doNotRetry: true },
       );
     }
 
@@ -1080,19 +1188,66 @@ export function createAgyDelegationSessionPool(poolOptions: {
       }
     }
 
-    const maxConcurrent = options.config.maxConcurrentTasks || DEFAULT_MAX_CONCURRENT_TASKS;
-    const activeLimiter = deps.limiter ?? limiter;
-    const slot = activeLimiter.tryAcquire(maxConcurrent, ws.workspacePath, platform);
-    if (!slot.ok) {
+    const admission = guards.checkAdmission(now());
+    if (!admission.allowed) {
+      return failResult(
+        startedAt,
+        admission.status,
+        admission.code,
+        admission.message,
+        {
+          executionMode: effectiveMode,
+          retryable: admission.retryable,
+          doNotRetry: admission.doNotRetry,
+          retryAfterMs: admission.retryAfterMs,
+        },
+      );
+    }
+
+    const effectiveModel = existing?.model ?? request.model;
+    if (effectiveModel && guards.isModelExcluded(effectiveModel, now())) {
+      return failResult(
+        startedAt,
+        "invalid_request",
+        "agy_model_temporarily_excluded",
+        `Model "${effectiveModel}" is temporarily excluded after being reported unavailable by Antigravity CLI.`,
+        { executionMode: effectiveMode, model: effectiveModel, retryable: false },
+      );
+    }
+
+    if (activeTurnCount >= POOL_MAX_CONCURRENT_PROMPTS) {
       return failResult(
         startedAt,
         "busy",
-        slot.reason === "workspace_busy" ? "workspace_busy" : "delegation_busy",
-        "Antigravity task delegation concurrency limit or workspace lock reached.",
+        "delegation_busy",
+        "Antigravity session pool allows at most 1 concurrent prompt at a time.",
         { executionMode: effectiveMode },
       );
     }
 
+    const slot = deps.limiter
+      ? deps.limiter.tryAcquire(POOL_MAX_CONCURRENT_PROMPTS, ws.workspacePath, platform)
+      : acquireCrossProcessSlot(configDir, POOL_MAX_CONCURRENT_PROMPTS, ws.workspacePath, platform, deps.lockHooks);
+    if (!slot.ok) {
+      if (slot.reason === "lock_unavailable") {
+        return failResult(
+          startedAt,
+          "unavailable",
+          "delegation_lock_unavailable",
+          "Could not acquire the shared Antigravity delegation lock; refusing to admit overlapping work.",
+          { executionMode: effectiveMode },
+        );
+      }
+      return failResult(
+        startedAt,
+        "busy",
+        slot.reason === "workspace_busy" ? "workspace_busy" : "delegation_busy",
+        "Antigravity task delegation concurrency limit (1) or workspace lock reached.",
+        { executionMode: effectiveMode },
+      );
+    }
+
+    activeTurnCount++;
     const delegationSessionId = existing?.delegationSessionId ?? (rawRequest.sessionId?.trim() || `agy-sess-${randomUUID()}`);
     if (existing) {
       existing.inFlight = true;
@@ -1101,6 +1256,8 @@ export function createAgyDelegationSessionPool(poolOptions: {
 
     let spawnedChild: LivePoolChild | undefined;
     let spawnFailed = false;
+    let releaseSucceeded = true;
+    let taskResult: AgyDelegationTaskResult;
     try {
       if (options.signal?.aborted) {
         return failResult(startedAt, "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled before starting.", {
@@ -1173,6 +1330,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
         let childEnv: Record<string, string>;
         try {
           childEnv = agyAcpNetworkEnv(tempWorkspace, undefined, activeDeps.env);
+          applyRecursiveDelegationMarkerEnv(childEnv, activeDeps.env);
         } catch (error) {
           await tempWorkspace.remove().catch(() => { /* best effort */ });
           if (error instanceof InvalidProviderEgressError) {
@@ -1186,6 +1344,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
           cwd: ws.workspacePath,
           env: childEnv,
         });
+        slot.markChildLaunched?.();
         const untrack = !activeDeps.spawn && child.pid !== undefined ? trackAgyChild(child) : undefined;
         live = {
           child,
@@ -1284,9 +1443,37 @@ export function createAgyDelegationSessionPool(poolOptions: {
           : outcome.stopReason === "max_tokens" ? "partial" : "completed")
         : outcome.kind;
 
-      return {
+      let retryable: boolean | undefined;
+      let doNotRetry: boolean | undefined;
+      let finalMessage = outcome.message;
+
+      if (outcome.code === "agy_model_not_offered" && (existing?.model ?? request.model)) {
+        guards.excludeModel((existing?.model ?? request.model)!, now());
+      }
+
+      if (outcome.guardError === "auth_401" || outcome.guardError === "forbidden_403") {
+        guards.recordAuthOrForbidden(outcome.guardError, now());
+        retryable = false;
+        doNotRetry = true;
+      } else if (outcome.kind === "quota_exhausted") {
+        guards.recordRateLimit(now(), outcome.resetAtMs);
+        retryable = true;
+      } else if (status === "completed") {
+        guards.recordSuccess();
+      } else if (status === "permission_refused" || (status === "partial" && permissionRefused)) {
+        retryable = false;
+        doNotRetry = true;
+        finalMessage = `${outcome.message} Do not automatically retry this task; human operator authorization (executionMode) is required.`;
+      } else if (
+        (status === "failed" || status === "unavailable" || status === "timed_out")
+        && outcome.code !== "agy_model_not_offered"
+      ) {
+        guards.recordFailure(now());
+      }
+
+      taskResult = {
         status,
-        summary: outcome.outputText || outcome.message,
+        summary: outcome.outputText || finalMessage,
         ...(keepSession ? { sessionId: delegationSessionId } : {}),
         sessionReused: reusingSession,
         changedFiles: gitDiff.changedFiles,
@@ -1312,14 +1499,16 @@ export function createAgyDelegationSessionPool(poolOptions: {
         agentReported: extractAgentReport(outcome.outputText),
         diagnostics: {
           code: outcome.code,
-          message: outcome.message,
+          message: finalMessage,
           outputTruncated: outcome.outputTruncated,
           ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+          ...(retryable !== undefined ? { retryable } : {}),
+          ...(doNotRetry !== undefined ? { doNotRetry } : {}),
           executionMode: effectiveMode,
           ...(outcome.selectedModel ? { model: outcome.selectedModel } : {}),
           cliVersion,
         },
-        durationMs: Math.max(0, Date.now() - startedAt),
+        durationMs: Math.max(0, now() - startedAt),
         ...(outcome.usage ? { usage: outcome.usage } : {}),
       };
     } catch (error) {
@@ -1330,7 +1519,8 @@ export function createAgyDelegationSessionPool(poolOptions: {
         existing.inFlight = false;
         sessions.delete(delegationSessionId);
       }
-      return failResult(
+      guards.recordFailure(now());
+      taskResult = failResult(
         startedAt,
         "failed",
         "agy_session_error",
@@ -1338,16 +1528,31 @@ export function createAgyDelegationSessionPool(poolOptions: {
         { sessionReused: reusingSession, executionMode: effectiveMode },
       );
     } finally {
+      activeTurnCount = Math.max(0, activeTurnCount - 1);
       if (existing && sessions.has(delegationSessionId)) {
         existing.inFlight = false;
       }
-      slot.release();
+      releaseSucceeded = slot.release();
     }
+    if (!releaseSucceeded && !taskResult.diagnostics.cleanupUnconfirmed) {
+      return {
+        ...taskResult,
+        diagnostics: {
+          ...taskResult.diagnostics,
+          lockReleaseFailed: true,
+        },
+      };
+    }
+    return taskResult;
   };
 
   return {
     hasSession: sessionId => sessions.has(sessionId),
     size: () => sessions.size,
+    checkAdmission: ts => guards.checkAdmission(ts ?? now()),
+    getExcludedModels: ts => guards.getExcludedModels(ts ?? now()),
+    isModelExcluded: (model, ts) => guards.isModelExcluded(model, ts ?? now()),
+    guards,
     runTurn,
     reclaimIdle,
     closeSession,

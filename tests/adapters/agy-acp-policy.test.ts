@@ -324,9 +324,11 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
   };
   const stock = run();
 
-  test("set to 1, every admitted Antigravity request passes while Vibe stays local and interactive", () => {
+  test("set to 1, every admitted Antigravity request passes except automatic compaction while Vibe stays local and interactive", () => {
     const enabled = run("1");
-    expect(enabled.runtime).toEqual(Array(stock.runtime.length).fill(null));
+    const expected = Array(stock.runtime.length).fill(null);
+    expected[3] = "agy_acp_interactive_only";
+    expect(enabled.runtime).toEqual(expected);
     expect(stock.vibe).toEqual([null, "vibe_acp_local_only", ...Array(6).fill("vibe_acp_interactive_only")]);
     expect(enabled.vibe).toEqual(stock.vibe);
   });

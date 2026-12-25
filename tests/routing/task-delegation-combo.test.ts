@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -12,8 +12,10 @@ import { createAgyDelegationMcpServer } from "../../src/agy-delegation/mcp-serve
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { getDefaultConfig } from "../../src/config/proxy-env";
 import { validateConfigCandidate } from "../../src/config/diagnostics";
+import { createAgyDelegationGuards } from "../../src/task-delegation-combo/agy-guards";
 import { createAgyDelegationSessionPool } from "../../src/task-delegation-combo/agy-session-pool";
 import { taskDelegationCombosConfigError } from "../../src/task-delegation-combo/config";
+import { loadExternalGptQuotaSnapshot } from "../../src/task-delegation-combo/gpt-quota";
 import { runTaskDelegationCombo } from "../../src/task-delegation-combo/runner";
 import type { OcxConfig } from "../../src/types";
 
@@ -721,5 +723,372 @@ describe("task-delegation combo", () => {
     } finally {
       await pool.closeAll();
     }
+  });
+});
+
+describe("audit hardening guards", () => {
+  test("tries all gptTargets before falling back to JEV and agy-acp", async () => {
+    const root = makeTempDir("ocx-combo-all-gpt-");
+    const ws = join(root, "repo");
+    const configDir = join(root, "ocx-home");
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+
+    const config = makeConfig(ws);
+    config.taskDelegationCombos = {
+      default: {
+        gptTargets: [
+          { provider: "openai", model: "gpt-6.1-sol" },
+          { provider: "openai", model: "gpt-6-luna" },
+        ],
+        agyTargets: [{ model: "gemini-3.8-flash", reasoningEfforts: ["low", "medium"] }],
+      },
+    };
+
+    const triedModels: string[] = [];
+    let jevCalls = 0;
+    const child = new FakeAgyChild();
+    attachFakeAgySession(child, "sess-after-all-gpt", (_text, msgId) => {
+      child.emitFrame({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: "sess-after-all-gpt", update: { sessionUpdate: "agent_message_chunk", content: { text: "agy-ok" } } },
+      });
+      child.emitFrame({ jsonrpc: "2.0", id: msgId, result: { stopReason: "end_turn" } });
+    });
+
+    const result = await runTaskDelegationCombo(
+      { task: "Do task", workspace: ws },
+      { config, configDir },
+      {
+        quotaDeps: {
+          isDestinationQuotaExhausted: () => false,
+          readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }),
+        },
+        runGptTask: async ({ target }) => {
+          triedModels.push(target.model);
+          return { status: "quota_exhausted", code: "gpt_quota_exhausted", message: "limit", durationMs: 5 };
+        },
+        resolveJevDecision: async ({ fallback }) => {
+          jevCalls++;
+          return { ...fallback, gate: "apply", reason: "ok", source: "typesafe", durationMs: 5 };
+        },
+        agyRunnerDeps: {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+          createTempWorkspace: async () => makeTempWorkspace(root, "all-gpt"),
+          reap: async c => (c as unknown as FakeAgyChild).finishExit(0),
+          spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+          runGit: async () => null,
+          limiter: createAgyDelegationLimiter(),
+        },
+      },
+    );
+
+    expect(triedModels).toEqual(["gpt-6.1-sol", "gpt-6-luna"]);
+    expect(jevCalls).toBe(1);
+    expect(result.backend).toBe("agy-acp");
+    expect(result.status).toBe("completed");
+  });
+
+  test("does not fall back on local GPT execution error or timeout", async () => {
+    const root = makeTempDir("ocx-combo-local-err-");
+    const ws = join(root, "repo");
+    const configDir = join(root, "ocx-home");
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+
+    const config = makeConfig(ws);
+    config.taskDelegationCombos = {
+      default: {
+        gptTargets: [
+          { provider: "openai", model: "gpt-6.1-sol" },
+          { provider: "openai", model: "gpt-6-luna" },
+        ],
+        agyTargets: [{ model: "gemini-3.8-flash" }],
+      },
+    };
+
+    let jevCalls = 0;
+    const localModels: string[] = [];
+    const localRes = await runTaskDelegationCombo(
+      { task: "Do task", workspace: ws },
+      { config, configDir },
+      {
+        quotaDeps: {
+          isDestinationQuotaExhausted: () => false,
+          readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }),
+        },
+        runGptTask: async ({ target }) => {
+          localModels.push(target.model);
+          return { status: "failed", code: "codex_exec_unavailable", localError: true, message: "spawn enoent", durationMs: 2 };
+        },
+        resolveJevDecision: async ({ fallback }) => {
+          jevCalls++;
+          return { ...fallback, gate: "apply", reason: "ok", source: "typesafe", durationMs: 2 };
+        },
+      },
+    );
+
+    expect(localModels).toEqual(["gpt-6.1-sol"]);
+    expect(jevCalls).toBe(0);
+    expect(localRes.backend).toBe("gpt");
+    expect(localRes.status).toBe("failed");
+    expect(localRes.diagnostics.localError).toBe(true);
+    expect(localRes.diagnostics.retryable).toBe(false);
+
+    const timeoutRes = await runTaskDelegationCombo(
+      { task: "Slow task", workspace: ws, timeoutMs: 500 },
+      { config, configDir },
+      {
+        quotaDeps: {
+          isDestinationQuotaExhausted: () => false,
+          readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }),
+        },
+        runGptTask: async ({ request }) => {
+          expect(request.timeoutMs).toBeLessThanOrEqual(500);
+          return { status: "timed_out", code: "codex_exec_timeout", message: "timed out", durationMs: 500 };
+        },
+        resolveJevDecision: async ({ fallback }) => {
+          jevCalls++;
+          return { ...fallback, gate: "apply", reason: "ok", source: "typesafe", durationMs: 2 };
+        },
+      },
+    );
+
+    expect(jevCalls).toBe(0);
+    expect(timeoutRes.backend).toBe("gpt");
+    expect(timeoutRes.status).toBe("timed_out");
+  });
+
+  test("loads standalone GPT quota snapshot from proxy API and disk cache fallback", async () => {
+    const root = makeTempDir("ocx-combo-ext-quota-");
+    const ws = join(root, "repo");
+    const configDir = join(root, "ocx-home");
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+    const config = makeConfig(ws);
+    const now = Date.now();
+
+    const fromProxy = await loadExternalGptQuotaSnapshot(
+      config,
+      { configDir, now },
+      {
+        fetchProxyQuotaPool: async () => ({
+          schema: "ocx.quota-pool/1",
+          producer: { version: "2.100.0", role: "standalone", homeId: "h1" },
+          generatedAt: new Date(now).toISOString(),
+          providers: [{
+            provider: "openai",
+            accounts: [{
+              provider: "openai",
+              accountRef: "acc-1",
+              state: "exhausted",
+              windows: [{
+                id: "5h",
+                kind: "burst_5h",
+                label: "5h",
+                usedPercent: 100,
+                source: "measured",
+                observedAt: new Date(now - 60_000).toISOString(),
+                exhausted: true,
+              }],
+            }],
+            pooled: { windows: [] },
+          }],
+        }),
+      },
+    );
+    expect(fromProxy?.openai).toMatchObject({ exhausted: true, source: "proxy_api" });
+
+    writeFileSync(
+      join(configDir, "codex-quota-cache.json"),
+      JSON.stringify({
+        version: 1,
+        quotas: {
+          "__native_main__": {
+            updatedAt: now - 60_000,
+            shortPercent: 98,
+            shortResetAt: now + 3_600_000,
+          },
+        },
+      }),
+      "utf8",
+    );
+    const fromDisk = await loadExternalGptQuotaSnapshot(
+      config,
+      { configDir, now },
+      { fetchProxyQuotaPool: async () => null },
+    );
+    expect(fromDisk?.openai).toMatchObject({ usedPercent: 98, source: "disk_cache" });
+  });
+
+  test("sends session/delete and excludes model on agy_model_not_offered", async () => {
+    const root = makeTempDir("ocx-combo-model-del-");
+    const ws = join(root, "repo");
+    const configDir = join(root, "ocx-home");
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+
+    const child = new FakeAgyChild();
+    const sentMethods: string[] = [];
+    let buf = "";
+    child.stdin.setEncoding("utf8");
+    child.stdin.on("data", chunk => {
+      buf += chunk;
+      let idx: number;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line) as { id?: unknown; method?: string; params?: Record<string, unknown> };
+        if (msg.method) sentMethods.push(msg.method);
+        if (msg.method === "initialize") {
+          child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { delete: true } } } });
+        } else if (msg.method === "session/new") {
+          child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess-del-1", configOptions: DEFAULT_CONFIG_OPTIONS } });
+        } else if (msg.method === "session/delete") {
+          child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: {} });
+        }
+      }
+    });
+
+    const pool = createAgyDelegationSessionPool();
+    try {
+      const result = await pool.runTurn(
+        { task: "Check missing model", workspace: ws, model: "missing-model" },
+        { config: resolveAgyDelegationConfig(makeConfig(ws).agyDelegation), configDir },
+        {
+          resolveBinary: () => process.execPath,
+          probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+          createTempWorkspace: async () => makeTempWorkspace(root, "del"),
+          reap: async c => (c as unknown as FakeAgyChild).finishExit(0),
+          spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+          runGit: async () => null,
+          limiter: createAgyDelegationLimiter(),
+        },
+      );
+
+      expect(result.status).toBe("invalid_request");
+      expect(result.diagnostics.code).toBe("agy_model_not_offered");
+      expect(sentMethods).toContain("session/delete");
+      expect(pool.isModelExcluded("missing-model")).toBe(true);
+    } finally {
+      await pool.closeAll();
+    }
+  });
+
+  test("trips 401/403 circuit breaker, 429/consecutive-failure cooldown, blocks recursion, and marks permission_refused doNotRetry", async () => {
+    const root = makeTempDir("ocx-combo-guards-");
+    const ws = join(root, "repo");
+    const configDir = join(root, "ocx-home");
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+
+    let clock = 1_000_000;
+    const guards = createAgyDelegationGuards({
+      authCircuitTtlMs: 60_000,
+      rateLimitBaseCooldownMs: 30_000,
+      consecutiveFailureThreshold: 3,
+      failureBaseCooldownMs: 20_000,
+    });
+    const pool = createAgyDelegationSessionPool({ guards, now: () => clock });
+    const cfg = resolveAgyDelegationConfig(makeConfig(ws).agyDelegation);
+
+    // Recursive guard blocks before spawn
+    const recursiveRes = await pool.runTurn(
+      { task: "Nested task", workspace: ws },
+      { config: cfg, configDir },
+      { env: { OCX_AGY_DELEGATION_ACTIVE: "1" } },
+    );
+    expect(recursiveRes.status).toBe("invalid_request");
+    expect(recursiveRes.diagnostics.code).toBe("agy_recursive_delegation_blocked");
+    expect(recursiveRes.diagnostics.doNotRetry).toBe(true);
+
+    // Spawned child receives recursive delegation marker env
+    let spawnedEnv: Record<string, string> | undefined;
+    const permChild = new FakeAgyChild();
+    attachFakeAgySession(permChild, "sess-perm-1", (_text, msgId) => {
+      permChild.emitFrame({ jsonrpc: "2.0", id: 99, method: "session/request_permission", params: {} });
+      permChild.emitFrame({ jsonrpc: "2.0", id: msgId, result: { stopReason: "end_turn" } });
+    });
+    const permRes = await pool.runTurn(
+      { task: "Needs approval", workspace: ws },
+      { config: cfg, configDir },
+      {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+        createTempWorkspace: async () => makeTempWorkspace(root, "perm"),
+        reap: async c => (c as unknown as FakeAgyChild).finishExit(0),
+        spawn: ((_bin: string, _args: readonly string[], opts: { env: Record<string, string> }) => {
+          spawnedEnv = opts.env;
+          return permChild as unknown as AgyAcpChild;
+        }) as AgyAcpSpawn,
+        runGit: async () => null,
+        limiter: createAgyDelegationLimiter(),
+      },
+    );
+    expect(spawnedEnv?.OCX_AGY_DELEGATION_ACTIVE).toBe("1");
+    expect(spawnedEnv?.OCX_AGY_DELEGATION_DEPTH).toBe("1");
+    expect(permRes.status).toBe("permission_refused");
+    expect(permRes.diagnostics.retryable).toBe(false);
+    expect(permRes.diagnostics.doNotRetry).toBe(true);
+
+    // 403 trips auth circuit breaker (0 spawns on follow-up)
+    const errChild = new FakeAgyChild();
+    let buf = "";
+    errChild.stdin.setEncoding("utf8");
+    errChild.stdin.on("data", chunk => {
+      buf += chunk;
+      let idx: number;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line) as { id?: unknown; method?: string };
+        if (msg.method === "initialize") {
+          errChild.emitFrame({ jsonrpc: "2.0", id: msg.id, error: { code: 403, message: "PERMISSION_DENIED: forbidden" } });
+        }
+      }
+    });
+    const forbiddenRes = await pool.runTurn(
+      { task: "Forbidden task", workspace: ws },
+      { config: cfg, configDir },
+      {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+        createTempWorkspace: async () => makeTempWorkspace(root, "403"),
+        reap: async c => (c as unknown as FakeAgyChild).finishExit(0),
+        spawn: (() => errChild as unknown as AgyAcpChild) as AgyAcpSpawn,
+        runGit: async () => null,
+        limiter: createAgyDelegationLimiter(),
+      },
+    );
+    expect(forbiddenRes.diagnostics.code).toBe("agy_access_forbidden");
+    expect(forbiddenRes.diagnostics.doNotRetry).toBe(true);
+
+    let spawnCount = 0;
+    const blockedRes = await pool.runTurn(
+      { task: "Should skip spawn", workspace: ws },
+      { config: cfg, configDir },
+      {
+        spawn: (() => { spawnCount++; return new FakeAgyChild() as unknown as AgyAcpChild; }) as AgyAcpSpawn,
+      },
+    );
+    expect(spawnCount).toBe(0);
+    expect(blockedRes.diagnostics.code).toBe("agy_auth_circuit_open");
+    expect(blockedRes.diagnostics.doNotRetry).toBe(true);
+
+    // 429 cooldown & 3-consecutive-failure cooldown
+    guards.reset();
+    guards.recordRateLimit(clock);
+    expect(guards.checkAdmission(clock)).toMatchObject({ allowed: false, kind: "rate_limit_cooldown", code: "agy_cooldown_active" });
+    guards.reset();
+    guards.recordFailure(clock);
+    guards.recordFailure(clock);
+    expect(guards.checkAdmission(clock).allowed).toBe(true);
+    guards.recordFailure(clock);
+    expect(guards.checkAdmission(clock)).toMatchObject({ allowed: false, kind: "failure_cooldown", code: "agy_cooldown_active" });
+    await pool.closeAll();
   });
 });

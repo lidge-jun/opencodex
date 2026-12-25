@@ -71,6 +71,7 @@ describe("agy-acp subagent bridge", () => {
     const collabHint = agySubagentDelegationGuidance(collabParsed, { agyDelegation: { enabled: true } });
     expect(collabHint).toContain(AGY_DELEGATION_GUIDANCE_OPEN_TAG);
     expect(collabHint).toContain("delegate_antigravity_task");
+    expect(collabHint).toContain("do not copy full conversation transcripts or chat history");
 
     const comboHint = agySubagentDelegationGuidance(mcpParsed, {
       agyDelegation: { enabled: true },

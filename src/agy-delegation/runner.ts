@@ -96,6 +96,10 @@ import {
 } from "./lock";
 import { isAgyOrchestratorModel } from "./orchestrator-model";
 import {
+  applyRecursiveDelegationMarkerEnv,
+  isRecursiveAgyDelegation,
+} from "../task-delegation-combo/agy-guards";
+import {
   extractToolUpdateMeta,
   type AgyDelegationStreamEvent,
 } from "./stream-events";
@@ -372,6 +376,14 @@ export async function runAgyDelegatedTask(
       "Antigravity task delegation is disabled. Enable it explicitly with `ocx agy-task enable --workspace <path>`.",
     );
   }
+  if (isRecursiveAgyDelegation(deps.env)) {
+    return makeFailureResult(
+      startedAt,
+      "invalid_request",
+      "agy_recursive_delegation_blocked",
+      "Recursive Antigravity task delegation is blocked.",
+    );
+  }
   if (options.config.invalidBinaryPath && !deps.resolveBinary && options.hostBinaryPath === undefined) {
     return makeFailureResult(
       startedAt,
@@ -551,6 +563,7 @@ export async function runAgyDelegatedTask(
       let childEnv: Record<string, string>;
       try {
         childEnv = agyAcpNetworkEnv(tempWorkspace, options.providerEgress, deps.env);
+        applyRecursiveDelegationMarkerEnv(childEnv, deps.env);
       } catch (error) {
         if (error instanceof InvalidProviderEgressError) {
           return makeFailureResult(startedAt, "invalid_request", "agy_invalid_proxy", "The Antigravity proxy configuration is invalid.", {
@@ -969,6 +982,7 @@ function classifySessionResult(params: {
       message,
       outputTruncated: outcome.outputTruncated,
       ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+      ...(permissionRefused ? { retryable: false, doNotRetry: true } : {}),
       executionMode: effectiveMode,
       ...(outcome.selectedModel ? { model: outcome.selectedModel } : {}),
       cliVersion,

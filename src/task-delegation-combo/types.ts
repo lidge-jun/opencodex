@@ -94,6 +94,13 @@ export type TaskDelegationGptResult =
     status: "failed";
     message: string;
     code?: string;
+    localError?: boolean;
+    durationMs: number;
+  }
+  | {
+    status: "timed_out";
+    message: string;
+    code?: string;
     durationMs: number;
   }
   | {

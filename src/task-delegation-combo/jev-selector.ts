@@ -67,9 +67,17 @@ export interface SelectAgyTargetOptions {
   config: OcxConfig;
   combo: OcxTaskDelegationComboConfig;
   request: TaskDelegationComboRequest;
+  excludedModels?: ReadonlySet<string>;
   signal?: AbortSignal;
   resolveDecision?: (options: ResolveJevComboDecisionOptions) => Promise<JevDecision>;
   now?: () => number;
+}
+
+export class NoEligibleAgyModelsError extends Error {
+  constructor(message = "All configured Antigravity delegation models are temporarily excluded.") {
+    super(message);
+    this.name = "NoEligibleAgyModelsError";
+  }
 }
 
 /**
@@ -85,7 +93,13 @@ export async function selectAgyTargetWithJev(
 
   const now = options.now ?? Date.now;
   const includeQuota = combo.decisionQuotaSignals !== false;
-  const candidates: JevCandidate[] = combo.agyTargets.map(target => {
+  const eligibleTargets = options.excludedModels?.size
+    ? combo.agyTargets.filter(target => !options.excludedModels!.has(target.model.trim().toLowerCase()))
+    : combo.agyTargets;
+  if (eligibleTargets.length === 0) {
+    throw new NoEligibleAgyModelsError();
+  }
+  const candidates: JevCandidate[] = eligibleTargets.map(target => {
     const reasoningEfforts = candidateEffortsFor(target);
     const quota = includeQuota
       ? jevQuotaSignalForTarget(config, AGY_ACP_PROVIDER_ID, target.model, now())

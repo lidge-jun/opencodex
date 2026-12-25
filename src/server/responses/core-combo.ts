@@ -481,9 +481,15 @@ export async function executeComboResponses(
   let omittingImages = capability.unservable === "image";
   const useImageDegradation = (target: (typeof combo.targets)[number]): boolean =>
     payloadEligible(target) && capabilityCandidate(target) && capability.imageDegradationEligible(target);
+  const autoCompactionExcludesAgy = Boolean(
+    options.compactionRoutingOverride?.excludeAgyTargets
+    || isAutoCompactionTurn({ headers: req.headers, body, inboundTransport: options.inboundTransport }),
+  );
+  const agyEligibleForTurn = (target: (typeof combo.targets)[number]): boolean =>
+    !(autoCompactionExcludesAgy && isAgyProviderTarget(selectionConfig, target.provider));
   // Recovery can replace unreadable encrypted input, but cannot relax other admission checks.
   const recoveryEligible = (target: (typeof combo.targets)[number]): boolean =>
-    capabilityCandidate(target) && (omittingImages && capability.unservable !== "image"
+    capabilityCandidate(target) && agyEligibleForTurn(target) && (omittingImages && capability.unservable !== "image"
       ? capability.imageDegradationEligible(target)
       : !visionRejectedTargets.has(targetKey(target)) && capability.eligible(target));
   // Operator denials exclude a member from selection like a disabled provider does; the refusal
@@ -491,9 +497,7 @@ export async function executeComboResponses(
   const denial = comboDenialPolicy(config, responseModel, logCtx, target => routeAdmittedComboTarget(config, admittedBindings, target));
   const comboMembers = comboBilledMembers(combo.targets);
   const targetEligible = (target: (typeof combo.targets)[number]): boolean =>
-    payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model)
-    && !((options.compactionRoutingOverride?.excludeAgyTargets || isAutoCompactionTurn({ headers: req.headers, body, inboundTransport: options.inboundTransport }))
-      && isAgyProviderTarget(selectionConfig, target.provider));
+    payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
   const onlyReplayIncompatibleTargetsRemain = (excluded: Iterable<string> = []): boolean => {
     const excludedKeys = new Set(excluded);
     const remaining = combo.targets.filter(target => {

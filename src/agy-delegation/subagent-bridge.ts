@@ -89,6 +89,7 @@ export function agySubagentDelegationGuidance(
   const text =
     `Antigravity whole-task subagent delegation is enabled. For independent tasks in authorized workspaces, `
     + `you may call ${toolsText}; Antigravity runs its own loop and built-in tools and returns the final result. `
+    + `Pass only a self-contained independent task description (do not copy full conversation transcripts or chat history). `
     + `For follow-up instructions in the same Antigravity session, pass the returned \`sessionId\`.`;
   return `${AGY_DELEGATION_GUIDANCE_OPEN_TAG}${text}${AGY_DELEGATION_GUIDANCE_CLOSE_TAG}`;
 }
