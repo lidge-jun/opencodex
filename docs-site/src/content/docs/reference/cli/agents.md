@@ -562,6 +562,11 @@ without mixing the token into the row stream. Empty matches succeed. `get`
 returns one canonical row by request ID; `ocx logs explain` remains the
 route-decision view for that same ID.
 
+Look for `kind=alpha_search` in `ocx logs`, `ocx logs history` and `ocx logs get`
+to identify a standalone `POST /v1/alpha/search` request even when it names the
+same model as a chat turn. JSON and JSONL rows use `requestKind` with the value
+`alpha_search`. Older rows can lack this field. Unreported usage stays unknown.
+
 Use the same conversation ID, stored digest, or copied Codex chat link as in the
 recent Logs filter. Requests attributed to the parent conversation can include
 subagent work. To narrow the page further, add a model or time filter.
