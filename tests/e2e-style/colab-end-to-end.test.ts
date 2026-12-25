@@ -3,7 +3,7 @@
  * and the real commands. Only Google is pretended (`colab-world.ts`). The steps build on each other.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ColabMcpSession } from "../helpers/colab-route-stand-in";
 import { ColabWorld } from "../helpers/colab-world";
@@ -160,9 +160,14 @@ test("turned off for agents, nothing starts, and stopping still works", async ()
   expect((await world.ocx("colab", "agents", "off")).code).toBe(0);
   expect(await ask("colab_status")).toMatchObject({ available: false, code: "agent_access_off", message: expect.stringContaining("Only the user") });
   expect(await run("print(x)")).toMatchObject({ status: "error", code: "agent_access_off" });
+  expect(await ask("colab_run", { code_file: "absent.py" })).toMatchObject({ code: "agent_access_off" });
+  expect(await ask("colab_upload", { runtime, path: "absent.txt" })).toMatchObject({ code: "agent_access_off" });
+  expect(await ask("colab_download", { runtime, remote_path: "out", path: "paused/result" })).toMatchObject({ code: "agent_access_off" });
+  expect(existsSync(join(world.project, "paused"))).toBe(false);
   expect(await ask("colab_stop_runtime", { runtime })).toMatchObject({ stopped: true });
   expect((await world.ocx("colab", "agents", "on")).code).toBe(0);
   expect(await ask("colab_status")).toMatchObject({ available: true, runtimes: [] });
+  expect(await ask("colab_upload", { runtime, path: "absent.txt" })).toMatchObject({ code: "file_not_found" });
 }, 2 * SPAWN_BUDGET_MS);
 
 test("signing out while code runs stops its runtime and ends the job", async () => {

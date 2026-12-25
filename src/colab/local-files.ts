@@ -39,9 +39,10 @@ export interface AllowedFolders {
   openCodexHome: string | null;
 }
 
-async function realFolder(path: string): Promise<string | null> {
+async function realFolder(path: string, automatic = false): Promise<string | null> {
   try {
     const real = await realpath(path);
+    if (automatic && process.platform === "win32" && !isWindowsProjectPath(real)) return null;
     return (await stat(real)).isDirectory() ? real : null;
   } catch {
     return null;
@@ -58,19 +59,35 @@ export interface FolderSources {
   home?: string;
 }
 
+// Even probing a UNC path can send credentials. Require a drive and an absolute
+// path on that drive, excluding device names and alternate streams as well.
+function isWindowsProjectPath(path: string): boolean {
+  return /^[a-z]:[\\/]/i.test(path) && path.slice(3).split(/[\\/]/).every(
+    part => part === "." || part === ".." || !UNUSABLE_ON_WINDOWS.test(part),
+  );
+}
+
+/** Select automatic candidates without touching the file system. An invalid offer never enables cwd. */
+export function automaticProjectPaths({ clientRoots, cwd }: Pick<FolderSources, "clientRoots" | "cwd">, windows = process.platform === "win32"): string[] {
+  const paths = clientRoots.length === 0 ? [cwd] : clientRoots.flatMap(uri => {
+    try {
+      if (!uri.startsWith("file:")) return [];
+      const url = new URL(uri);
+      return url.hostname ? [] : [fileURLToPath(url)];
+    } catch { return []; }
+  });
+  return windows ? paths.filter(isWindowsProjectPath) : paths;
+}
+
 export async function resolveAllowedFolders(sources: FolderSources): Promise<AllowedFolders> {
   const openCodexHome = await realFolder(sources.openCodexHome);
-  const known = async (paths: readonly string[]): Promise<string[]> =>
-    [...new Set((await Promise.all(paths.map(realFolder))).filter(folder => folder !== null))];
-  const named = await known(sources.roots);
-  if (sources.roots.length > 0) return { folders: named, openCodexHome };
-  const offered = await known(sources.clientRoots.flatMap(uri => {
-    try { return uri.startsWith("file:") ? [fileURLToPath(uri)] : []; }
-    catch { return []; }
-  }));
+  const automatic = sources.roots.length === 0;
+  const paths = automatic ? automaticProjectPaths(sources) : sources.roots;
+  const real = await Promise.all(paths.map(path => realFolder(path, automatic)));
+  const candidates = [...new Set(real.filter(folder => folder !== null))];
+  if (!automatic) return { folders: candidates, openCodexHome };
   // A client can advertise its startup folder as a root. Apply the same project checks
   // to both sources, without substituting an unrelated cwd for a rejected folder.
-  const candidates = sources.clientRoots.length > 0 ? offered : await known([sources.cwd]);
   const home = await realFolder(sources.home ?? homedir());
   const folders = candidates.filter(folder => parse(folder).root !== folder
     && (home === null || !isPathWithinRoot(home, folder))

@@ -101,11 +101,22 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     return answer?.roots.map(root => root.uri) ?? [];
   }
 
-  /** Asked for on every call, because the user can open another project meanwhile. */
-  async function allowedFolders(signal: AbortSignal): Promise<AllowedFolders> {
+  /** Resolve projects afresh on every call. Asking the client for roots can take time,
+   * so check access afterwards, before touching any project file or directory. */
+  async function allowedFolders(send: SendToColab, signal: AbortSignal): Promise<AllowedFolders> {
     const { getConfigDir } = await import("../config/config-dir");
     const roots = options.roots ?? [];
-    return resolveAllowedFolders({ roots, clientRoots: roots.length > 0 ? [] : await clientRoots(signal), cwd: process.cwd(), openCodexHome: getConfigDir() });
+    const offered = roots.length > 0 ? [] : await clientRoots(signal);
+    signal.throwIfAborted();
+    const response = await send("/api/colab?accessOnly=1", { method: "GET", signal, timeoutMs: SHORT_REQUEST_MS });
+    // Older proxies return a complete status here. Never assume a missing decision means yes.
+    const status = await response.json().catch(() => null) as { agentAccess?: boolean; signIn?: { state?: string } } | null;
+    if (status?.agentAccess === false) throw new ColabToolError("agent_access_off", "The user has turned off Google Colab for agents.");
+    if (status?.agentAccess !== true || (status.signIn !== undefined && status.signIn?.state !== "signed_in")) {
+      throw new ColabToolError("access_unverified", "OpenCodex could not confirm file access. Check colab_status before trying again.");
+    }
+    signal.throwIfAborted();
+    return resolveAllowedFolders({ roots, clientRoots: offered, cwd: process.cwd(), openCodexHome: getConfigDir() });
   }
 
   async function runJob(send: SendToColab, path: string, body: ToolFields, call: ToolCall): Promise<{ job: SentJob; fields: ToolFields }> {
@@ -205,8 +216,9 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     async (input, call) => {
       if ((input.code === undefined) === (input.code_file === undefined)) throw new ColabToolError("invalid_arguments", "Give either code or code_file.");
       const request = ++issued;
-      const code = input.code ?? await readCodeFile(input.code_file!, await allowedFolders(call.signal));
-      const { job, fields } = await runJob(await openColabProxy(options), "/api/colab/run", {
+      const send = await openColabProxy(options);
+      const code = input.code ?? await readCodeFile(input.code_file!, await allowedFolders(send, call.signal));
+      const { job, fields } = await runJob(send, "/api/colab/run", {
         code, client, runtime: input.runtime, session: input.session, accelerator: input.accelerator, highMemory: input.high_memory,
         idleMinutes: input.idle_minutes, releaseAfter: input.release_after, jobMinutes: input.job_minutes,
       }, call);
@@ -256,8 +268,8 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     async (input, call) => {
       const request = ++issued;
-      const allowed = await allowedFolders(call.signal);
       const send = await openColabProxy(options);
+      const allowed = await allowedFolders(send, call.signal);
       const id = await startUpload(transfers, send, { path: input.path, remotePath: input.remote_path, runtime: input.runtime, client }, allowed);
       if (request > lastIssued) [lastRuntime, lastBegan, lastOrder, lastIssued] = [input.runtime, Date.now(), undefined, request];
       return transfers.wait(id, call.waitLeftMs(), call.signal);
@@ -273,8 +285,8 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     },
     { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     async (input, call) => {
-      const allowed = await allowedFolders(call.signal);
       const send = await openColabProxy(options);
+      const allowed = await allowedFolders(send, call.signal);
       const id = await startDownload(transfers, send, { remotePath: input.remote_path, path: input.path, runtime: input.runtime, overwrite: input.overwrite === true, client }, allowed);
       return transfers.wait(id, call.waitLeftMs(), call.signal);
     });

@@ -69,6 +69,20 @@ describe("GET /api/colab", () => {
     expect(google.calls).toEqual([]);
   });
 
+  test("the local file access check returns only permission and never asks Google", async () => {
+    const access = () => call("GET", "/api/colab?accessOnly=1");
+    expect(await access()).toMatchObject({ status: 409, body: { code: "not_signed_in" } });
+    importColabClient(clientFile());
+    await google.signIn();
+    google.calls.length = 0;
+    expect(await access()).toEqual({ status: 200, body: { agentAccess: true } });
+    expect((await call("PUT", "/api/colab/settings", { agentAccess: false })).status).toBe(200);
+    expect(await access()).toMatchObject({ status: 403, body: { code: "agent_access_off" } });
+    writeFileSync(join(google.home, "colab.json"), "{");
+    expect((await access()).body).toMatchObject({ code: "settings_damaged" });
+    expect(google.calls).toEqual([]);
+  });
+
   test("shows plan and hardware with a bearer sent only to the Colab API", async () => {
     importColabClient(clientFile());
     await google.signIn();

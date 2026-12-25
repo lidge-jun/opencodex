@@ -7,6 +7,7 @@
  */
 import { ColabRequestError, describeColabError } from "../../colab/errors";
 import { FILE_PART_MAX_BYTES, remotePath } from "../../colab/files";
+import { ColabApiError, currentColabAccount } from "../../colab/google-api";
 import type { Job, JobView } from "../../colab/jobs";
 import { DEFAULT_IDLE_MINUTES, MAX_IDLE_MINUTES, type HardwareWish } from "../../colab/runtimes";
 import { colabService } from "../../colab/service";
@@ -281,6 +282,13 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
   const { req, url, config } = ctx;
 
   if (url.pathname === "/api/colab" && req.method === "GET") {
+    // A local file operation needs only the current decision. Do not contact Google,
+    // collect job output or trigger background runtime cleanup for this check.
+    if (url.searchParams.get("accessOnly") === "1") return answered(async () => {
+      assertAgentAccess();
+      if (currentColabAccount() === null) throw new ColabApiError("not_signed_in");
+      return jsonResponse({ agentAccess: true });
+    });
     const status = await collectColabStatus({ maskEmails: emailMaskingEnabled(config), signal: req.signal });
     // After a new sign-in this is where runtimes left over from the time before are noticed.
     colabService().runtimes.lookIfAny();

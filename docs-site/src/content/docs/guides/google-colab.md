@@ -108,6 +108,8 @@ notebooks appear only as a count. You can still stop a runtime in another saved 
 To pause access without signing out, turn off **Let agents use Colab** or run `ocx colab agents off`.
 Agents can still cancel jobs and stop runtimes in the selected account. OpenCodex withholds job
 output while access is off. Agents can check the progress of file transfers they already started.
+Before opening a local code file, reading an upload or preparing a download, the MCP server
+checks access with the local proxy. While paused it leaves those files and folders untouched.
 
 ### Recover your settings
 
@@ -140,7 +142,8 @@ runtimes may exist at the same time and how long one may live.
 - Code and files that agents send go to a Colab runtime in your Google account. By default,
   agents can copy files in the project folders reported by the client, or in the working
   directory if the client reports none. A drive root, your home folder and its parents cannot
-  become project folders automatically. OpenCodex keeps its own settings folder off limits.
+  become project folders automatically. On Windows, the tools also reject network and device
+  paths offered as project folders. OpenCodex always excludes its own settings folder.
   To pin specific folders, use `ocx colab connect <client> --root <folder>`. Reconnecting keeps
   these choices. Avoid moving or replacing folders during transfers.
   On a drive without hard links, such as FAT32 or Google Drive, a new file can be visible while

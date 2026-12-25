@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  createLocalFile, FILE_PART_BYTES, LocalFileError, openLocalFile, readCodeFile, resolveAllowedFolders, type AllowedFolders, type FolderSources,
+  automaticProjectPaths, createLocalFile, FILE_PART_BYTES, LocalFileError, openLocalFile, readCodeFile, resolveAllowedFolders, type AllowedFolders, type FolderSources,
 } from "../../src/colab/local-files";
 import { ColabToolError, type SendToColab } from "../../src/colab/mcp-proxy";
 import { startDownload, startUpload, Transfers } from "../../src/colab/mcp-transfers";
@@ -32,6 +32,26 @@ beforeEach(async () => {
 afterEach(() => { removeTreeWithRetry(home); });
 
 describe("allowed folders", () => {
+  test("filters automatic Windows paths before any filesystem lookup", () => {
+    const select = (cwd: string) => automaticProjectPaths({ cwd, clientRoots: [] }, true);
+    for (const cwd of [
+      "\\\\server.invalid\\share\\project", "//server.invalid/share/project", "\\\\?\\C:\\project",
+      "\\\\.\\pipe\\project", "\\project", "/project", "C:project", "C:", "project",
+      "C:\\project:stream", "C:\\NUL.txt", "C:/project/COM1",
+    ]) expect(select(cwd)).toEqual([]);
+    for (const cwd of ["C:\\project", "d:/my project/.env", "D:\\작업\\folder"]) expect(select(cwd)).toEqual([cwd]);
+  });
+
+  test("drops remote file URLs without probing them or falling back to cwd", () => {
+    const remote = "file://server.invalid/share/project";
+    const local = pathToFileURL(outside).href;
+    expect(automaticProjectPaths({ cwd: project, clientRoots: [remote] })).toEqual([]);
+    expect(automaticProjectPaths({ cwd: project, clientRoots: [remote, local] })).toEqual([outside]);
+    for (const uri of ["file:////server.invalid/share", "file:///C:project", "file:///C:/project%3Astream"]) {
+      expect(automaticProjectPaths({ cwd: project, clientRoots: [uri] }, true)).toEqual([]);
+    }
+  });
+
   test("--root wins over the client's folders, those over the working directory", async () => {
     const offered = [pathToFileURL(outside).href, "https://example.com/", "file:///does/not/exist"];
     expect(allowed.folders).toEqual([project]);

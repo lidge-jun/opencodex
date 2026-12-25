@@ -39,6 +39,8 @@ afterAll(async () => {
 beforeEach(() => {
   proxy.answer = () => undefined;
   proxy.requests.length = 0;
+  proxy.accessChecks = 0;
+  proxy.access = () => Response.json({ agentAccess: true });
 });
 
 describe("the tools an agent sees", () => {
@@ -458,6 +460,32 @@ describe("files", () => {
   const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
   const leftovers = (folder: string) => readdirSync(folder).filter(name => name.includes("ocx-colab"));
 
+  test("a connected client checks access before touching local inputs or preparing a download", async () => {
+    const parent = join(proxy.project, "paused-download");
+    const download = { runtime: "ocx-one", path: "paused-download/out", remote_path: "out" };
+    const result = await call("colab_run", { code: "1" });
+    expect(result.fields.status).toBe("done");
+    expect(proxy.accessChecks).toBe(0);
+    proxy.requests.length = 0;
+    proxy.access = () => Response.json({ code: "agent_access_off", error: "Paused" }, { status: 403 });
+    expect((await call("colab_download", download)).fields.code).toBe("agent_access_off");
+    expect(existsSync(parent)).toBe(false);
+    expect((await call("colab_upload", { path: "missing", runtime: "ocx-one" })).fields.code).toBe("agent_access_off");
+    expect((await call("colab_run", { code_file: "missing.py" })).fields.code).toBe("agent_access_off");
+    expect(proxy.accessChecks).toBe(3);
+    expect(proxy.requests).toEqual([]);
+    // A missing decision, including on an older proxy, is never permission to write.
+    proxy.access = () => Response.json({});
+    expect((await call("colab_download", download)).fields.code).toBe("access_unverified");
+    proxy.access = () => Response.json(statusView({ agentAccess: false }));
+    expect((await call("colab_download", download)).fields.code).toBe("agent_access_off");
+    expect(existsSync(parent)).toBe(false);
+    expect(proxy.requests).toEqual([]);
+    proxy.access = () => Response.json(statusView());
+    expect((await call("colab_upload", { path: "missing", runtime: "ocx-one" })).fields.code).toBe("file_not_found");
+    expect(proxy.accessChecks).toBe(6);
+  });
+
   test("a cancelled download keeps the warning about a failed exclusive copy", async () => {
     const transfers = new Transfers();
     const copying = Promise.withResolvers<void>();
@@ -495,6 +523,7 @@ describe("files", () => {
     expect(proxy.requests.slice(3).map(request => request.continuation)).toEqual([undefined, "download-0", `download-${16 * MIB}`]);
     expect(JSON.stringify(down.fields)).not.toContain("download-0");
     expect(leftovers(join(proxy.project, "out"))).toEqual([]);
+    expect(proxy.accessChecks).toBe(2); // One per operation, independent of the number of parts.
   }, SPAWN_BUDGET_MS);
 
   test("an existing file is kept unless overwrite is set, and an empty file is one empty part", async () => {

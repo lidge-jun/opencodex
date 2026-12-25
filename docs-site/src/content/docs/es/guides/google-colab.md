@@ -116,6 +116,9 @@ Para pausar el acceso sin cerrar sesión, desactiva **Permitir que los agentes u
 `ocx colab agents off`. Los agentes aún pueden cancelar trabajos y detener entornos de la cuenta
 seleccionada. Mientras el acceso está desactivado, no reciben los resultados de los trabajos, pero
 pueden consultar el progreso de las transferencias que ya iniciaron.
+Antes de abrir un archivo de código, leer un archivo para subirlo o preparar una descarga,
+el servidor MCP consulta el permiso en el proxy local. Mientras el acceso está en pausa, deja
+intactos esos archivos y carpetas.
 
 ### Recuperar la configuración
 
@@ -150,6 +153,7 @@ existir a la vez y cuánto puede durar cada uno.
   Google. Por defecto, los agentes pueden copiar archivos de las carpetas de proyecto que
   indique el cliente. Si no indica ninguna, se usa el directorio de trabajo. La raíz de una
   unidad, tu carpeta personal y sus directorios superiores no se aceptan automáticamente.
+  En Windows tampoco se admiten automáticamente rutas de red o de dispositivos.
   OpenCodex siempre protege su propia carpeta de configuración. Para fijar carpetas concretas,
   usa `ocx colab connect <client> --root <folder>`. Al volver a conectar se conservan esas carpetas.
   Evita mover o sustituir carpetas durante la transferencia. En una unidad sin enlaces

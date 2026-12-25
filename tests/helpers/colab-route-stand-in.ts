@@ -82,6 +82,9 @@ type Answer = (request: SeenRequest) => Response | Promise<Response> | undefined
 
 export class ColabStandIn {
   readonly requests: SeenRequest[] = [];
+  /** Keep policy reads separate from the requests that actually perform work. */
+  accessChecks = 0;
+  access = () => Response.json({ agentAccess: true });
   /** Files on the pretend runtime, by path. */
   readonly files = new Map<string, Uint8Array[]>();
   /** Answers first; undefined leaves the request to the defaults. */
@@ -107,6 +110,10 @@ export class ColabStandIn {
       method: request.method, path: url.pathname, query: Object.fromEntries(url.searchParams),
       json: isJson ? JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown> : null, bytes: isJson ? 0 : bytes.byteLength,
     };
+    if (seen.method === "GET" && seen.path === "/api/colab" && seen.query.accessOnly === "1") {
+      this.accessChecks++;
+      return this.access();
+    }
     this.requests.push(seen);
     return await this.answer(seen) ?? this.#default(seen, bytes);
   }
