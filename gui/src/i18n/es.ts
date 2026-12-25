@@ -2443,7 +2443,7 @@ export const es = {
   "time.minutesAgo": "Hace {n}m",
   "time.hoursAgo": "Hace {n}h",
   "time.daysAgo": "Hace {n}d",
-  "time.expiredOn": "Caducó {date}",
+  "time.expiredOn": "Caducó el {date}",
   "modal.noMatch": "No hay coincidencia.",
   "modal.oauthDefaultNote": "Inicie sesión con su cuenta — sin necesidad de la clave API.",
   "modal.oauthComingSoon": "El inicio de sesión de OAuth para {label} llega en la próxima actualización. Usa una clave API por ahora.",

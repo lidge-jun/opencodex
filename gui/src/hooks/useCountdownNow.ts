@@ -1,18 +1,33 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
- * The current time for a countdown to `targetMs`, re-read often enough for its text: every
- * second in the final minute, where the text counts seconds, and every 30 s before that, where
- * it counts minutes at most. Without a future target it does not tick at all.
+ * Milliseconds until a countdown with `remaining` ms left should re-read the clock, or null when
+ * it has nothing left to count. Every second in the final minute, where the text counts seconds;
+ * before that every 30 s at most, but never past the start of the final minute, so the
+ * second-by-second part is not skipped.
+ */
+export function countdownTickDelay(remaining: number): number | null {
+  if (!Number.isFinite(remaining) || remaining <= 0) return null;
+  if (remaining <= 61_000) return 1_000;
+  return Math.max(1_000, Math.min(30_000, remaining - 60_000));
+}
+
+/**
+ * The current time for a countdown to `targetMs`, re-read as often as `countdownTickDelay` asks.
+ * A changed target re-reads the clock on the next task, so a new expiry is not left measured
+ * against a sample taken while an earlier one had stopped ticking. Without a future target it does not tick.
  */
 export function useCountdownNow(targetMs: number | null): number {
   const [now, setNow] = useState(() => Date.now());
-  const remaining = targetMs === null || !Number.isFinite(targetMs) ? null : targetMs - now;
-  const period = remaining === null || remaining <= 0 ? null : remaining <= 61_000 ? 1_000 : 30_000;
+  const sampledFor = useRef(targetMs);
+  const delay = targetMs === null ? null : countdownTickDelay(targetMs - now);
   useEffect(() => {
-    if (period === null) return;
-    const id = window.setTimeout(() => setNow(Date.now()), period);
+    const retargeted = sampledFor.current !== targetMs;
+    sampledFor.current = targetMs;
+    const wait = retargeted ? 0 : delay;
+    if (wait === null) return;
+    const id = window.setTimeout(() => setNow(Date.now()), wait);
     return () => window.clearTimeout(id);
-  }, [now, period]);
+  }, [now, delay, targetMs]);
   return now;
 }
