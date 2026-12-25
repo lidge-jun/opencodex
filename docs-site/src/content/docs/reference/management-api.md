@@ -618,9 +618,12 @@ This adds exact range selection and existing cost estimates; it does not add hou
 or offline reporting.
 
 The runtime ledger is append-only. Replacing or truncating it, or changing local pricing/time-zone
-inputs, triggers a complete rebuild. If you manually edit an older row in place while the proxy is
-running, restart the proxy (or replace the file) before relying on the new total; incremental refreshes
-verify the append boundary, not every previously aggregated byte.
+inputs, triggers a complete rebuild. The proxy keeps the unfiltered totals in
+`~/.opencodex/usage-totals-cache.json`, so the first report after a restart reads only the rows added
+since they were saved. That file is private to your user and can be deleted at any time. If you manually edit an older row
+in place, replace the ledger file, or stop the proxy and delete `usage-totals-cache.json`, before relying on
+the new total. A restart alone is not enough: refreshes verify the append boundary, not every previously
+aggregated byte.
 
 The response still includes `historyTruncated`, `truncatedPrefixBytes`, `entriesTruncated`, and
 `entriesDropped` so older clients can consume the same wire shape. A successful whole-ledger scan

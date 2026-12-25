@@ -4,7 +4,8 @@ import { usageDisplayTotalTokens } from "./totals";
 import { foldUsageAppRows, MAX_PARTITION_APP_KEYS, usageAppIdentity, usageAppKey, type UsageAppSummary } from "./app-breakdown";
 import { isLegacyCodexUsage, matchesUsageSource, snapshotConfiguredKeyIds, type UsageSourceFilter } from "./source-filter";
 import type { UsageTimeWindow } from "./time-range";
-import { isUnresolvedRequestedModel } from "./model-identity";
+import { isUnresolvedRequestedModel, usageModelPriceOptions } from "./model-identity";
+import { usagePriceAnswer, usagePriceKey } from "./price-answers";
 import { cacheObservationFromUsage, cacheTokensFromUsage } from "./cache-provenance";
 import {
   isCodexUsageAccountLogLabel,
@@ -279,7 +280,10 @@ export interface UsageFilterEcho {
 
 const DAY_MS = 86_400_000;
 export const MAX_USAGE_MODEL_BREAKDOWN_ROWS = 256;
-/** Bumped when accumulator output adds fields cached aggregates cannot reconstruct. */
+/**
+ * Bumped when accumulator output adds fields cached aggregates cannot reconstruct, or when code outside
+ * this directory changes how a row is folded: saved totals (`saved-totals.ts`) outlive the process.
+ */
 export const USAGE_SUMMARY_SHAPE_VERSION = 2;
 
 export function parseRange(input: string | null | undefined): UsageRange {
@@ -761,6 +765,10 @@ export interface UsageSummaryAccumulator {
     surface?: UsageSurface,
   ): UsageSummary & { filter?: UsageFilterEcho };
   readonly snapshotWindow: { start: number | null; end: number | null };
+  /** What each price lookup answered when the first row that needed it was folded. */
+  readonly priceAnswers: ReadonlyMap<string, string>;
+  /** JSON lines `restoreUsageSummaryAccumulator` reads back. Throws when JSON cannot hold the totals exactly. */
+  saveLines(): Iterable<string>;
   /** Conservative O(1) retained-state estimate; excludes scan and summarize temporaries. */
   readonly estimatedBytes: number;
 }
@@ -1255,6 +1263,7 @@ const ESTIMATED_OVERLAP_MODEL_BYTES = 256;
 
 class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
   private readonly partitions = new Map<string, UsagePartition>();
+  readonly priceAnswers = new Map<string, string>();
   private readonly requestIds: Map<string, number> | null;
   private readonly filter: NormalizedUsageFilter | null;
   private readonly mode: UsageAccumulatorMode;
@@ -1323,6 +1332,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     cloned.snapshotEnd = this.snapshotEnd;
     cloned.comboOverlap = this.comboOverlap;
     cloned.estimatedRetainedBytes = this.estimatedRetainedBytes;
+    for (const [key, answer] of this.priceAnswers) cloned.priceAnswers.set(key, answer);
     if (this.requestIds && cloned.requestIds) {
       for (const [requestId, key] of this.requestIds) cloned.requestIds.set(requestId, key);
     }
@@ -1351,6 +1361,33 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       });
     }
     return cloned;
+  }
+
+  *saveLines(): Generator<string> {
+    if (this.filter || this.window || this.mode !== "row-unique") throw new Error("only whole-ledger totals are saved");
+    // JSON would turn a sum that overflowed, or the day of a row without a valid time, into null.
+    const exact = (_key: string, value: unknown): unknown => {
+      if (typeof value === "number" && !Number.isFinite(value)) throw new RangeError("usage totals are not finite");
+      return value;
+    };
+    yield JSON.stringify([this.nextOrdinal, this.snapshotStart, this.snapshotEnd, this.estimatedRetainedBytes, [...this.priceAnswers]], exact);
+    for (const partition of this.partitions.values()) {
+      const { apps, models, providers, accounts, modelOverlaps } = partition;
+      yield JSON.stringify({ ...partition, apps: [...apps], models: [...models], providers: [...providers ?? []],
+        accounts: [...accounts], modelOverlaps: [...modelOverlaps] }, exact);
+    }
+  }
+
+  restoreLines([head, ...partitions]: readonly string[]): this {
+    let answers: Array<[string, string]>;
+    [this.nextOrdinal, this.snapshotStart, this.snapshotEnd, this.estimatedRetainedBytes, answers] = JSON.parse(head!);
+    for (const [key, answer] of answers) this.priceAnswers.set(key, answer);
+    for (const line of partitions) {
+      const saved = JSON.parse(line);
+      this.partitions.set(`${saved.date}\0${saved.surface}`, { ...saved, apps: new Map(saved.apps), models: new Map(saved.models),
+        providers: new Map(saved.providers), accounts: new Map(saved.accounts), modelOverlaps: new Map(saved.modelOverlaps) });
+    }
+    return this;
   }
 
   private requestKey(requestId: string): number {
@@ -1582,6 +1619,17 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     }
   }
 
+  private notePriceAnswers(entry: PersistedUsageEntry): void {
+    for (const target of entry.attempts?.length ? entry.attempts : [entry]) {
+      if (!target.usage || !isMeasuredStatus(target.usageStatus)) continue;
+      const key = usagePriceKey(target.provider, target.model, usageModelPriceOptions(entry, target).allowModelLevelFallback !== false);
+      if (this.priceAnswers.has(key)) continue;
+      const answer = usagePriceAnswer(key);
+      this.priceAnswers.set(key, answer);
+      this.estimatedRetainedBytes += (key.length + answer.length) * 2;
+    }
+  }
+
   add(sourceEntry: PersistedUsageEntry): void {
     if (!this.filter?.sourceFilter) this.noteSnapshot(sourceEntry);
     if (this.window && (!Number.isFinite(sourceEntry.timestamp)
@@ -1594,6 +1642,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     const partition = this.partitionFor(entry);
     if ((!this.filter || this.filter.sourceFilter) && isLegacyCodexUsage(entry)) partition.legacyUnclassifiedRequests += 1;
     const costInfo = computeEntryCost(entry);
+    if (!this.filter) this.notePriceAnswers(entry);
     const displayTotal = usageDisplayTotalTokens(entry.usage, entry.totalTokens);
     bumpStatus(partition.totals, entry.usageStatus);
     if (isMeasuredStatus(entry.usageStatus) && displayTotal === undefined) partition.totals.measuredRequests -= 1;
@@ -1814,6 +1863,11 @@ export function createUsageSummaryAccumulator(options?: {
   window?: UsageTimeWindow;
 }): UsageSummaryAccumulator {
   return new StreamingUsageSummaryAccumulator(options);
+}
+
+/** Rebuild whole-ledger totals from the lines the same code saved; the caller has checked they are intact. */
+export function restoreUsageSummaryAccumulator(lines: readonly string[]): UsageSummaryAccumulator {
+  return new StreamingUsageSummaryAccumulator({ mode: "row-unique" }).restoreLines(lines);
 }
 
 export function summarizeUsage(

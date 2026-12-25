@@ -1267,6 +1267,7 @@
   "usage-prompt-length-pricing.test.ts": "usage",
   "usage-provider-credit-price.test.ts": "usage",
   "usage-provider-label.test.ts": "usage",
+  "usage-saved-totals.test.ts": "usage",
   "usage-shape-extraction.test.ts": "usage",
   "usage-snapshot-digest-reuse.test.ts": "usage",
   "usage-spend-cache-provenance.test.ts": "usage",

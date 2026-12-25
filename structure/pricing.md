@@ -222,7 +222,9 @@ means no catalog, and a source or row timestamp `Date` cannot represent is dropp
 never throws) and never touches the network.
 `src/usage/price-catalog-version.ts` holds the version counter that
 `userCostOverlayVersion()` folds in, so the estimate memo and the usage caches rebuild when a
-snapshot changes.
+snapshot changes. The unfiltered usage totals are the
+exception: when the counter moves they compare the operator's price configuration and the answers their rows
+used, and stay if none changed (`src/usage/price-answers.ts`, see [saved totals](usage-client-attribution.md#saved-totals)).
 
 Refresh rules, all in the background and never on a request path:
 
