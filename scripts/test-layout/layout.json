@@ -1385,6 +1385,7 @@
     "provider-quota-observed-marker.test.ts": "providers",
     "provider-quota-codex-applicability.test.ts": "providers",
     "provider-quota-ollama-cloud.test.ts": "providers",
+    "provider-quota-synthetic-counters.test.ts": "providers",
     "provider-quota-venice.test.ts": "providers", "provider-agy-acp-quota.test.ts": "providers", "provider-quota.test.ts": "providers",
     "gateway-registry-parity.test.ts": "providers", "provider-registry-parity.test.ts": "providers", "haiku-5-5-catalog.test.ts": "providers", "claude-5-6-catalog.test.ts": "providers",
     "provider-send-path-import.test.ts": "server",
