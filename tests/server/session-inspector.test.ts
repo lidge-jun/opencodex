@@ -1281,6 +1281,25 @@ describe("Session Inspector long tool arguments", () => {
     expect(stored).toMatch(/\[truncated \d+ chars\]/);
   });
 
+  test("redacts a credential that a streamed reply carries across its 200,000 character limit", () => {
+    const stream = (text: string) => {
+      const acc = new SseResponseAccumulator("openai-chat");
+      for (let offset = 0; offset < text.length; offset += 50_000) {
+        acc.push(`data: ${JSON.stringify({ choices: [{ delta: { content: text.slice(offset, offset + 50_000) } }] })}\n\n`);
+      }
+      return acc.finish()[0]!;
+    };
+    const crossing = stream(`${"x".repeat(199_980)} ${key} tail${"y".repeat(20_000)}`);
+    expect(crossing.text).not.toContain("ocx_data_");
+    expect(crossing.truncated).toBe(true);
+    expect(crossing.text!.length).toBeGreaterThan(199_000);
+    expect(crossing.text!.length).toBeLessThan(200_100);
+    // Redaction shortens this reply enough to pull the place where collection stopped below the limit.
+    const shortened = stream(`${`${key} `.repeat(200)}${"x".repeat(194_075)} ${key.repeat(2)}`);
+    expect(shortened.text).not.toContain("ocx_data_");
+    expect(shortened.truncated).toBe(true);
+  });
+
   test("still bounds the stored text", () => {
     for (const redactSecrets of [true, false]) {
       const block = parse(redactSecrets).blocks.find(entry => entry.toolName === "Write");
