@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n, type TFn } from "../i18n/shared";
 import { IconAlert, IconTicket } from "../icons";
 import type { CodexAccountEntry } from "./codex-account-pool-types";
-import { CodexCreditItem } from "./codex-account-pool-helpers";
+import { CodexCreditItem, CreditExpiry } from "./codex-account-pool-helpers";
 import type { ResetCreditRequest, ResetCreditResult } from "./codex-account-pool-handlers";
 import { readResetCreditHold, writeResetCreditHold, type ResetCreditHold } from "./codex-reset-credit-hold";
+import { expiryTime, formatCreditDate, usableResetCredits, type CodexResetCredit } from "./codex-account-pool-utils";
 import { ResetSessionNotice } from "./reset-session-notice";
-import { daysUntil, expiryTime, formatCreditDate, formatCreditDateTime, usableResetCredits, type CodexResetCredit } from "./codex-account-pool-utils";
 
 /** Rows without ids are keyed by grant and expiry; repeats of the same pair get an occurrence suffix. */
 function keyedCredits(credits: readonly CodexResetCredit[]): { credit: CodexResetCredit; key: string }[] {
@@ -33,18 +33,12 @@ function newOperationId(): string | undefined {
 }
 
 function CreditDates({ credit, locale, t }: { credit: CodexResetCredit; locale: string; t: TFn }) {
-  const expires = expiryTime(credit);
-  const days = credit.expires_at !== null && expires !== null ? daysUntil(credit.expires_at) : null;
   return (
     <div className="credit-item-dates">
       <span>{t("codexAuth.creditGranted", { date: formatCreditDate(credit.granted_at, locale) })}</span>
       {credit.expires_at === null
         ? <span>{t("codexAuth.creditNoExpiry")}</span>
-        : days !== null && (
-          <span className={days <= 7 ? "credit-urgent" : ""}>
-            {t("codexAuth.creditExpires", { date: formatCreditDateTime(credit.expires_at, locale), days: String(days) })}
-          </span>
-        )}
+        : <CreditExpiry expiresAt={credit.expires_at} template="codexAuth.creditExpires" locale={locale} t={t} />}
     </div>
   );
 }
