@@ -1655,6 +1655,17 @@ export const TELNYX_TEXT_ONLY_MODELS = [
   "google/gemma-4-26B-A4B-it",
   "meta-llama/Llama-3.3-70B-Instruct",
 ];
+// Thinking models whose replayed `reasoning_content` Telnyx passes to the model: prompt_tokens on a
+// tool-result turn grows with it (checked 2026-12-24). Setting the list replaces the DeepSeek
+// family default, so the DeepSeek rows are named here too.
+export const TELNYX_REASONING_REPLAY_MODELS = [
+  "moonshotai/Kimi-K3",
+  "moonshotai/Kimi-K3.1-Pro",
+  "zai-org/GLM-5.3",
+  "zai-org/GLM-5.3-Flash",
+  "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+  "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+];
 // Models that reject some effort levels with HTTP 400/422. Unlisted models accepted every level.
 export const TELNYX_MODEL_REASONING_EFFORTS: Record<string, string[]> = {
   "moonshotai/Kimi-K3": ["low", "high", "max"],

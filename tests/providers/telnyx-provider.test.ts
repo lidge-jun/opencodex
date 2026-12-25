@@ -105,6 +105,39 @@ describe("Telnyx provider", () => {
     }
   });
 
+  test("replays reasoning_content on a tool-result turn for thinking models only", () => {
+    const assistantTurn = (modelId: string, thinking: boolean) => {
+      const route = routeModel(config(), `telnyx/${modelId}`);
+      const built = createOpenAIChatAdapter(route.provider).buildRequest({
+        modelId: route.modelId,
+        context: {
+          messages: [
+            { role: "user", content: "weather in Paris?", timestamp: 0 },
+            {
+              role: "assistant",
+              content: [
+                ...(thinking ? [{ type: "thinking", thinking: "I need the tool." }] : []),
+                { type: "toolCall", id: "call_1", name: "get_weather", arguments: { city: "Paris" } },
+              ],
+              model: route.modelId,
+              timestamp: 1,
+            },
+            { role: "toolResult", toolCallId: "call_1", toolName: "get_weather", content: "18C", isError: false, timestamp: 2 },
+          ],
+        },
+        stream: true,
+        options: {},
+      }) as { body: string };
+      return JSON.parse(built.body).messages.find((message: { role: string }) => message.role === "assistant");
+    };
+
+    for (const modelId of ["moonshotai/Kimi-K3", "zai-org/GLM-5.3", "deepseek-ai/DeepSeek-V4.1-Flash-1214"]) {
+      expect(assistantTurn(modelId, true).reasoning_content).toBe("I need the tool.");
+      expect(assistantTurn(modelId, false).reasoning_content).toBeUndefined();
+    }
+    expect(assistantTurn("openai/gpt-oss-120b", true).reasoning_content).toBeUndefined();
+  });
+
   test("keeps a same-named custom destination instead of retargeting it", () => {
     const custom = config({ baseUrl: "https://relay.example.test/v1" });
     expect(routeModel(custom, "telnyx/custom-model").provider.baseUrl).toBe("https://relay.example.test/v1");

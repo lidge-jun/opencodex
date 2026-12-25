@@ -88,6 +88,7 @@ import {
   TELNYX_MODEL_INPUT_MODALITIES,
   TELNYX_TEXT_ONLY_MODELS,
   TELNYX_MODEL_REASONING_EFFORTS,
+  TELNYX_REASONING_REPLAY_MODELS,
 } from "./model-seeds";
 import { PROVIDER_REGISTRY_GATEWAYS } from "./entries-gateways";
 
@@ -473,6 +474,9 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     modelInputModalities: TELNYX_MODEL_INPUT_MODALITIES,
     noVisionModels: TELNYX_TEXT_ONLY_MODELS,
     modelReasoningEfforts: TELNYX_MODEL_REASONING_EFFORTS,
+    preserveReasoningContentModels: TELNYX_REASONING_REPLAY_MODELS,
+    // A tool-result turn without reasoning_content answers 200, so a cache miss needs no placeholder.
+    requiresReasoningPlaceholderModels: [],
     foldDeveloperRoleToSystem: true,
     modelDiscovery: {
       path: "models",
