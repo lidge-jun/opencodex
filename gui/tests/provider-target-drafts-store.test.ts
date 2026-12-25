@@ -10,6 +10,7 @@ import {
   providerSettingsPacingDirty,
   mergeProviderPacing,
   providerDraftTargetLabel,
+  rebaseProviderSettingsDraft,
 } from "../src/provider-workspace/target-drafts";
 import { threeWayMergeJson } from "../src/provider-workspace/provider-draft-merge";
 
@@ -25,8 +26,13 @@ function provider(overrides: Partial<WorkspaceItem> = {}): WorkspaceItem {
   } as WorkspaceItem;
 }
 
+function chatgpt(policy?: WorkspaceItem["transientRetryOn5xx"]): WorkspaceItem {
+  return provider({ name: "openai", adapter: "openai-responses", authMode: "forward",
+    baseUrl: "https://chatgpt.com/backend-api/codex", transientRetryOn5xx: policy });
+}
+
 test("ChatGPT settings display retries and save total sends including the first", () => {
-  const saved = provider({ name: "openai", transientRetryOn5xx: { attempts: 5 } });
+  const saved = chatgpt({ attempts: 5 });
   const baseline = providerSettingsDraftFromItem(saved);
   expect(baseline.subscriptionRetries).toBe("4");
   for (const retries of ["0", "9", ""]) {
@@ -37,7 +43,7 @@ test("ChatGPT settings display retries and save total sends including the first"
 });
 
 test("ChatGPT settings preserve and patch the pre-output hold window", () => {
-  const saved = provider({ name: "openai", transientRetryOn5xx: { attempts: 3, holdMaxMs: 90_000 } });
+  const saved = chatgpt({ attempts: 3, holdMaxMs: 90_000 });
   const baseline = providerSettingsDraftFromItem(saved);
   expect(baseline.subscriptionRetryHoldMs).toBe("90000");
   const draft = { ...baseline, subscriptionRetryHoldMs: "60000" };
@@ -51,7 +57,7 @@ test("ChatGPT settings preserve and patch the pre-output hold window", () => {
 
 test("editing either overload control preserves its saved sibling", () => {
   const policy = { attempts: 3, holdMaxMs: 90000, overloadBackoff: "extended" } as const;
-  const saved = provider({ name: "openai", transientRetryOn5xx: policy });
+  const saved = chatgpt(policy);
   const baseline = providerSettingsDraftFromItem(saved);
   const patch = (changes: Partial<typeof baseline>) =>
     providerSettingsDeltaPatch({ ...baseline, ...changes }, baseline, saved, saved.baseUrl).patch;
@@ -62,14 +68,52 @@ test("editing either overload control preserves its saved sibling", () => {
 
 test("ChatGPT drafts display the default until an enabled send total is configured", () => {
   for (const transientRetryOn5xx of [undefined, {}, { enabled: true }, { enabled: false, attempts: 4 }]) {
-    const saved = provider({ name: "openai", transientRetryOn5xx });
+    const saved = chatgpt(transientRetryOn5xx);
     expect(providerSettingsDraftFromItem(saved).subscriptionRetries).toBe("");
+  }
+});
+
+test("a retry selection takes precedence over a disabled policy without restoring a hidden wait", () => {
+  const saved = chatgpt({ enabled: false, attempts: 6, holdMaxMs: 45_000, overloadBackoff: "extended" });
+  const baseline = providerSettingsDraftFromItem(saved);
+  const patch = (changes: Partial<typeof baseline>) =>
+    providerSettingsDeltaPatch({ ...baseline, ...changes }, baseline, saved, saved.baseUrl).patch;
+  expect(patch({ note: "edited" })).toEqual({ note: "edited" });
+  expect(patch({ subscriptionRetryHoldMs: "60000" })).toEqual({
+    transientRetryOn5xx: { ...saved.transientRetryOn5xx, holdMaxMs: 60_000 },
+  });
+  for (const retries of ["0", "2", "5"]) {
+    expect(patch({ subscriptionRetries: retries })).toEqual({
+      transientRetryOn5xx: { attempts: Number(retries) + 1, holdMaxMs: 45_000 },
+    });
+  }
+  expect(saved.transientRetryOn5xx?.enabled).toBe(false);
+});
+
+test("selecting retries cannot inherit a wait hidden by an absent or single-send budget", () => {
+  for (const attempts of [undefined, 1]) {
+    const saved = chatgpt({ attempts, overloadBackoff: "extended" });
+    const baseline = providerSettingsDraftFromItem(saved);
+    const selected = { ...baseline, subscriptionRetries: "2" };
+    expect(providerSettingsDeltaPatch(selected, baseline, saved, saved.baseUrl).patch)
+      .toEqual({ transientRetryOn5xx: { attempts: 3 } });
+  }
+});
+
+test("resetting the retry count keeps the independent Pool hold, including a simultaneous edit", () => {
+  const saved = chatgpt({ attempts: 3, holdMaxMs: 45_000, overloadBackoff: "extended" });
+  const baseline = providerSettingsDraftFromItem(saved);
+  for (const [hold, expected] of [["45000", 45_000], ["90000", 90_000], ["", null]] as const) {
+    const draft = { ...baseline, subscriptionRetries: "", subscriptionRetryHoldMs: hold, extendedOverloadWait: false };
+    expect(providerSettingsDeltaPatch(draft, baseline, saved, saved.baseUrl).patch).toEqual({
+      transientRetryOn5xx: expected === null ? null : { holdMaxMs: expected },
+    });
   }
 });
 
 test("timing can be reset independently and is discarded when retries are disabled", () => {
   const policy = { enabled: true, attempts: 3, overloadBackoff: "extended" } as const;
-  const saved = provider({ name: "openai", transientRetryOn5xx: policy });
+  const saved = chatgpt(policy);
   const baseline = providerSettingsDraftFromItem(saved);
   expect(baseline.extendedOverloadWait).toBe(true);
   expect(providerSettingsDirty(baseline, saved)).toBe(false);
@@ -83,7 +127,7 @@ test("timing can be reset independently and is discarded when retries are disabl
 });
 
 test("a timing-only edit uses the current retry count and cannot restore disabled retries", () => {
-  const saved = provider({ name: "openai", transientRetryOn5xx: { attempts: 3 } });
+  const saved = chatgpt({ attempts: 3 });
   const baseline = providerSettingsDraftFromItem(saved);
   const draft = { ...baseline, extendedOverloadWait: true };
   const patchAfter = (attempts: number) => providerSettingsDeltaPatch(draft, baseline, {
@@ -91,6 +135,38 @@ test("a timing-only edit uses the current retry count and cannot restore disable
   }, saved.baseUrl).patch;
   expect(patchAfter(5)).toEqual({ transientRetryOn5xx: { attempts: 5, overloadBackoff: "extended" } });
   expect(patchAfter(1)).toEqual({});
+});
+
+test("a parked subscription draft cannot opt a replacement key provider into retries", () => {
+  const original = chatgpt({ attempts: 3 });
+  const baseline = providerSettingsDraftFromItem(original);
+  const draft = { ...baseline, note: "edited", subscriptionRetries: "4", subscriptionRetryHoldMs: "55000",
+    codexDaybreakModel: "blue", extendedOverloadWait: true };
+  for (const changed of [{ authMode: "key" }, { baseUrl: "https://other.example.test/v1" }, { adapter: "openai-chat" }]) {
+    const saved = { ...original, ...changed, transientRetryOn5xx: { enabled: false, attempts: 4 } };
+    const latest = providerSettingsDraftFromItem(saved);
+    const kept = rebaseProviderSettingsDraft(baseline, draft, latest);
+    expect(kept).toEqual({ ...latest, note: "edited" });
+    expect(providerSettingsDeltaPatch(kept, latest, saved, saved.baseUrl).patch).toEqual({ note: "edited" });
+    expect(providerSettingsDeltaPatch(draft, baseline, saved, draft.baseUrl).patch).toEqual({ note: "edited" });
+  }
+  for (const changed of [{ authMode: "key" }, { baseUrl: "https://other.example.test/v1" }]) {
+    const next = { ...draft, ...changed };
+    const { patch } = providerSettingsDeltaPatch(next, baseline, original, next.baseUrl);
+    expect(patch).toEqual({ ...changed, note: "edited" });
+  }
+  const endpoint = "https://other.example.test/v1";
+  expect(providerSettingsDeltaPatch(draft, baseline, original, endpoint).patch)
+    .toEqual({ baseUrl: endpoint, note: "edited" });
+});
+
+test("a kept timing edit cannot outlive the retry picker", () => {
+  const baseline = providerSettingsDraftFromItem(chatgpt({ attempts: 3 }));
+  for (const policy of [{ enabled: false, attempts: 4 }, { attempts: 1 }]) {
+    const latest = providerSettingsDraftFromItem(chatgpt(policy));
+    const kept = rebaseProviderSettingsDraft(baseline, { ...baseline, extendedOverloadWait: true }, latest);
+    expect(kept.extendedOverloadWait).toBe(false);
+  }
 });
 
 test("the draft store isolates a same-name provider on two targets", () => {

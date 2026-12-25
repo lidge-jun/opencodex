@@ -186,6 +186,38 @@ test("Daybreak uses authenticated options even when the general model picker hid
   await act(async () => { root.unmount(); });
 });
 
+test("save a Blue pin and re-enable retries together, then reload and clear the pin alone", async () => {
+  mockDaybreakRoster(() => Response.json({ models: ["gpt-6-sol"] }));
+  const item = { ...openAiItem("pool"), supportsCodexDaybreakModelSelection: true,
+    transientRetryOn5xx: { enabled: false, attempts: 3, holdMaxMs: 45_000 } };
+  const first = await mountSettings(item);
+  const select = (el: HTMLElement, label: string) => el.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+  const save = async (el: HTMLElement) => {
+    await act(async () => { el.querySelector<HTMLButtonElement>(".pwi-settings-sticky-bar .btn-primary")!.click(); });
+  };
+  const blue = "Daybreak Blue model";
+  const count = "Same-model retries on server errors";
+  const wait = "Wait between retries on overload";
+  await chooseOption(select(first.container, blue), "gpt-6-sol");
+  await chooseOption(select(first.container, count), "2");
+  await chooseOption(select(first.container, wait), "extended");
+  await save(first.container);
+  expect(first.patches).toEqual([{ codexDaybreakModel: "gpt-6-sol",
+    transientRetryOn5xx: { attempts: 3, holdMaxMs: 45_000, overloadBackoff: "extended" } }]);
+  await act(async () => { first.root.unmount(); });
+
+  const next = await mountSettings({ ...item, codexDaybreakModel: first.patches[0].codexDaybreakModel!,
+    transientRetryOn5xx: first.patches[0].transientRetryOn5xx! });
+  expect(selectValue(select(next.container, blue))).toBe("gpt-6-sol");
+  expect(selectValue(select(next.container, count))).toBe("2");
+  expect(selectValue(select(next.container, wait))).toBe("extended");
+  expect(next.container.querySelector(".pwi-settings-sticky-bar")).toBeNull();
+  await chooseOption(select(next.container, blue), "");
+  await save(next.container);
+  expect(next.patches).toEqual([{ codexDaybreakModel: null }]);
+  await act(async () => { next.root.unmount(); });
+});
+
 test("a saved Daybreak pin stays visible when unavailable and can be cleared to automatic", async () => {
   mockDaybreakRoster(() => Response.json({ models: [] }));
   const item = { ...openAiItem("direct"), codexDaybreakModel: "previous-blue", supportsCodexDaybreakModelSelection: true };
