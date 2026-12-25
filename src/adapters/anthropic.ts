@@ -479,7 +479,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       let currentToolCallName = "";
       let currentToolCallJson = "";
       let currentToolCallJsonBytes = 0;
-      // Last non-empty fragment. Reading the end of the growing string itself would flatten it on every delta.
+      // Last code unit of the last non-empty fragment. Reading the end of the growing string itself would flatten it on every delta.
       let currentToolCallJsonTail = "";
       let pendingUsage: PendingAnthropicUsage;
       let pendingStopReason: string | undefined;
@@ -663,7 +663,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                     reservation.commitRetained();
                     budget.releaseRetained(previousBytes, { kind: "tool_args", callId: currentToolCallId });
                     currentToolCallJsonBytes = nextBytes;
-                    if (delta.partial_json) currentToolCallJsonTail = delta.partial_json;
+                    if (delta.partial_json) currentToolCallJsonTail = delta.partial_json.charAt(delta.partial_json.length - 1);
                   } catch (error) {
                     reservation.release();
                     throw error;
@@ -695,6 +695,8 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
                   budget.closeCall(currentToolCallId);
                   currentToolCallId = "";
                   currentToolCallJson = "";
+                  currentToolCallJsonTail = "";
+                  currentToolCallJsonBytes = 0;
                 }
                 currentBlockType = "";
                 break;
