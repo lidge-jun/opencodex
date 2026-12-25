@@ -133,7 +133,7 @@ an account to keep it out of failover. For **new**
 sessions,
 `anthropicAccountPool.strategy` selects among eligible accounts: `quota` (default) keeps the active account until its usage in the window set by `quotaWindow`
 (`five-hour` by default, or `weekly` / `max-utilization`) reaches `autoSwitchThreshold`
-(default 80), then moves to the least-used account, preferring accounts still under their own threshold; `round-robin` spreads unbound new sessions evenly across eligible accounts still under their effective `autoSwitchThreshold` in `quotaWindow` (falling back to all eligible accounts when all are at or over threshold; `stickyLimit`, default `1`); `fill-first` drains the active account until cooldown,
+(default 80), then moves to the least-used account, preferring accounts still under their own threshold; `round-robin` spreads unbound new sessions evenly across eligible accounts still under their effective `autoSwitchThreshold` in `quotaWindow` (unknown usage and effective `0` count as headroom; when none has threshold headroom, it retains non-model-exhausted and non-exhausted candidates before widening to all eligible accounts only when those exhaustion filters leave none; `stickyLimit`, default `1`); `fill-first` drains the active account until cooldown,
 reauthentication, or threshold, then advances. It is **off by default** and experimental.
 
 Each account row also has a **Selection order** (First, Earlier, Normal, Later, Last). While the pool
@@ -190,11 +190,15 @@ Operational contract when enabled:
   changing the existing cooldown or failover limits; `round-robin` keeps plain ring order for
   failover alternates, while unbound new-session placements evaluate each candidate's effective
   `autoSwitchThreshold` in `quotaWindow` (skipping accounts at or over threshold while another
-  eligible account has headroom, and falling back to full rotation when all are drained).
+  candidate has headroom; unknown usage and effective `0` count as headroom; when none has
+  threshold headroom, it retains non-model-exhausted and non-exhausted candidates and widens to all
+  eligible accounts only when those exhaustion filters leave none).
 - `autoSwitchThreshold: 0` turns off **proactive** usage-based switching and `round-robin`
-  placement headroom filtering only. Under `quota`, new-session replacement selection and 429
-  recovery still consult `quotaWindow`; under `round-robin`, `0` falls back to plain rotation.
-  `fill-first` evaluates its drain threshold in the selected window.
+  placement headroom filtering for accounts whose effective threshold is `0`. A positive
+  per-account override still applies. Under `quota`, replacement selection and 429 recovery still
+  consult `quotaWindow`; in the `weekly` window, an effective `0` also skips the 5-hour exhaustion
+  exclusion, while model-exhaustion filtering still applies. `fill-first` evaluates its drain
+  threshold in the selected window.
 
 See [Configuration](/reference/configuration/providers/#anthropicaccountpool-experimental).
 

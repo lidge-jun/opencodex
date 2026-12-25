@@ -17,7 +17,7 @@ sticky session affinity 與依用量的新工作階段選擇。它**不**控制 
 會在合格帳號之間選擇：`quota`（預設）保留現用帳號，直到 `anthropicAccountPool.quotaWindow` 所設定視窗的用量
 （`five-hour` 為預設，亦可選 `weekly` 或 `max-utilization`）達到 `autoSwitchThreshold`
 （預設 80），然後轉到用量最低的帳號，並優先選擇低於自身閾值的帳號；
-`round-robin` 會將未綁定的新工作階段平均分配至在 `quotaWindow` 中仍低於各自有效 `autoSwitchThreshold` 的合格帳號（當所有合格帳號皆達或超過閾值時退回輪替全部合格帳號；`stickyLimit`，預設 `1`）；`fill-first` 一直使用作用中帳號直到冷卻、重新認證
+`round-robin` 會將未綁定的新工作階段平均分配至在 `quotaWindow` 中仍低於各自有效 `autoSwitchThreshold` 的合格帳號（未知用量與有效門檻 `0` 也視為有餘量；若所有候選皆無門檻餘量，會先保留未耗盡模型與未耗盡視窗的候選，僅在這些耗盡過濾不留任何候選時才放寬回全部合格帳號；`stickyLimit`，預設 `1`）；`fill-first` 一直使用作用中帳號直到冷卻、重新認證
 或達到閾值，然後前進。它**預設關閉**，仍屬實驗性功能。
 
 儀表板會列出帳號池的適用條件：你本人擁有或獲授權使用的訂閱、官方 Claude Code 用戶端，以及有人看顧的工作階段。

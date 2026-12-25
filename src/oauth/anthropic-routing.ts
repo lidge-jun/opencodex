@@ -828,8 +828,13 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return normalizeAccountPoolStrategy(anthropicAccountPoolConfig(config).strategy);
   }
 
-  function isActiveUnderFillFirstThreshold(config: OcxConfig, accountId: string, model?: string): boolean {
-    const threshold = anthropicAccountAutoSwitchThreshold(config, accountId);
+  function isActiveUnderFillFirstThreshold(
+    config: OcxConfig,
+    accountId: string,
+    model?: string,
+    resolvedThreshold?: number,
+  ): boolean {
+    const threshold = resolvedThreshold ?? anthropicAccountAutoSwitchThreshold(config, accountId);
     if (threshold <= 0) return true;
     const window = anthropicQuotaWindow(anthropicAccountPoolConfig(config));
     if (window === "weekly" && exhausted5h(accountId)) return false;
@@ -881,13 +886,18 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       const modelAvailable = model ? eligible.filter(id => !anthropicModelExhausted(id, model)) : eligible;
       return modelAvailable.length > 0 ? modelAvailable : eligible;
     }
+    if (eligible.length === 0) return eligible;
+    // Load one fresh account snapshot per pass so peek and commit each see live policy
+    // without caching across a credential await or reloading the auth store per candidate.
+    const accountsById = new Map((getAccountSet(PROVIDER)?.accounts ?? []).map(row => [row.id, row]));
+    const thresholdOf = (id: string) => effectiveAnthropicAccountThresholdForInstance(instance, config, accountsById.get(id));
     const window = anthropicQuotaWindow(anthropicAccountPoolConfig(config));
     const available = window === "weekly"
-      ? eligible.filter(id => !exhausted5h(id) || anthropicAccountAutoSwitchThreshold(config, id) === 0)
+      ? eligible.filter(id => !exhausted5h(id) || thresholdOf(id) === 0)
       : eligible;
     const modelAvailable = model ? available.filter(id => !anthropicModelExhausted(id, model)) : available;
     const base = modelAvailable.length > 0 ? modelAvailable : available.length > 0 ? available : eligible;
-    const withHeadroom = base.filter(id => isActiveUnderFillFirstThreshold(config, id, model));
+    const withHeadroom = base.filter(id => isActiveUnderFillFirstThreshold(config, id, model, thresholdOf(id)));
     return withHeadroom.length > 0 ? withHeadroom : base;
   }
 
