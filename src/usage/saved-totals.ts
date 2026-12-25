@@ -12,10 +12,13 @@
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { lstat, opendir, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { atomicWriteFileAsync } from "../config/atomic-write";
+import { atomicTempScope, atomicWriteFileAsync } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
+import { holderPidMayBeAlive } from "../lib/process-holder.mjs";
+import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { packageVersion } from "../lib/package-version";
 import type { UsageLogRevision } from "./log";
 import { restoreUsageSummaryAccumulator, USAGE_SUMMARY_SHAPE_VERSION, type UsageSummaryAccumulator } from "./summary";
@@ -25,7 +28,17 @@ const FORMAT_VERSION = 1;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_SAVE_SLICE_MS = 8;
 
+/** Counts in configured order. The digest binds them to the exact list without saving the IDs. */
+export interface SavedKeyUsage {
+  config: string;
+  countedAt: number;
+  oldestRecent: number | null;
+  attributionSince?: string;
+  counts: Array<{ ambiguous: true } | { requests7d: number; totalRequests: number; lastUsedAt?: string }>;
+}
+
 export interface SavedUsageTotals {
+  keyUsage?: SavedKeyUsage;
   accumulator: UsageSummaryAccumulator;
   usageIncomplete: boolean;
   usageInvalidRows: boolean;
@@ -65,9 +78,33 @@ export async function saveUsageTotals({ accumulator, ...facts }: SavedUsageTotal
   }
   const body = lines.join("\n");
   if (body.length > MAX_FILE_BYTES) return;
+  const content = `${checksum(body)}\n${body}`;
+  if (Buffer.byteLength(content, "utf8") > MAX_FILE_BYTES) return;
   const path = join(dir, SAVED_USAGE_TOTALS_FILENAME);
   recordOwnedConfigPath(dir, path);
-  await atomicWriteFileAsync(path, `${checksum(body)}\n${body}`);
+  await atomicWriteFileAsync(path, content, undefined, { scopedTemp: true });
+}
+
+const TEMP_NAME = /^usage-totals-cache\.json\.ocx\.([1-9]\d{0,9})\.([1-9]\d*)\.([a-f0-9]{32})\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.tmp$/;
+
+/** No age proves a writer has stopped. Only reclaim its private sibling on a confirmed local exit. */
+export async function reclaimUsageTemps(dir: string): Promise<void> {
+  const scope = atomicTempScope();
+  if (!scope) return;
+  assertNotRealHomeUnderTest(dir);
+  let remaining = 4096;
+  for await (const entry of await opendir(dir)) {
+    if (--remaining < 0) break;
+    const match = TEMP_NAME.exec(entry.name);
+    if (!match || match[3] !== scope || !Number.isSafeInteger(Number(match[2]))) continue;
+    const pid = Number(match[1]);
+    if (pid > 0x7fffffff || pid === process.pid || holderPidMayBeAlive(pid)) continue;
+    const path = join(dir, entry.name);
+    try {
+      const file = await lstat(path);
+      if (file.isFile() && file.nlink === 1) await unlink(path);
+    } catch { /* another reader may have removed it */ }
+  }
 }
 
 export function readSavedUsageTotals(): SavedUsageTotals | null {

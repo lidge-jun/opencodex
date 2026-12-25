@@ -28,7 +28,7 @@ import { trackBackgroundWork } from "../../lib/background-work";
 import { awaitHomeUsageFilterIndexWork } from "../../usage/filter-index-home-work";
 import { usagePriceAnswersHold, usagePriceConfigDigest } from "../../usage/price-answers";
 import { providerPricingVersion } from "../../usage/provider-pricing";
-import { readSavedUsageTotals, saveUsageTotals } from "../../usage/saved-totals";
+import { readSavedUsageTotals, reclaimUsageTemps, saveUsageTotals, type SavedKeyUsage } from "../../usage/saved-totals";
 import { scanUsageLedgerShared } from "../../usage/shared-ledger-scan";
 import {
   createUsageSummaryAccumulator,
@@ -47,6 +47,8 @@ import {
 import {
   cacheApiKeyUsageFromRollup,
   createApiKeyUsageAccumulator,
+  keyUsageConfig,
+  restoreApiKeyUsage,
 } from "./api-key-usage";
 
 interface RetainedUsageAggregate {
@@ -77,6 +79,7 @@ interface RetainedJevStatsAggregate {
 
 /** The unfiltered totals, which also survive a restart (`src/usage/saved-totals.ts`). */
 interface RetainedBaseAggregate extends RetainedUsageAggregate {
+  keyUsage?: SavedKeyUsage;
   priceConfig: string;
   /** False once a scan met an unfinished last row: its diagnostic is provisional, so it stays in memory. */
   savable: boolean;
@@ -137,6 +140,7 @@ export const MAX_RETAINED_FILTERED_AGGREGATES = 32;
 let retainedAggregate: RetainedBaseAggregate | null = null;
 /** The ledger home whose saved totals this process already tried; later cold reads scan. */
 let restoreTriedFor: string | null = null;
+let sweptHome: string | null = null;
 let savingTotals = false;
 const pinnedAggregates = new Set<RetainedAggregateState>();
 let baseFlight: Promise<UsageAggregateResult> | null = null;
@@ -202,7 +206,13 @@ function publishRetainedAggregate(state: RetainedBaseAggregate, update: UsageAgg
  * registered provider callback stay in memory, because the next process cannot compare code.
  */
 function saveTotalsWhenDue(state: RetainedBaseAggregate): void {
-  if (savingTotals || !state.savable || state.processedThroughBytes === 0 || isPassiveRead() || providerPricingVersion() !== 0) return;
+  if (isPassiveRead()) return;
+  const home = getConfigDir();
+  if (sweptHome !== home) {
+    sweptHome = home;
+    void trackBackgroundWork("usage-totals-cleanup", reclaimUsageTemps(home).catch(() => { /* best effort */ }));
+  }
+  if (savingTotals || !state.savable || state.processedThroughBytes === 0 || providerPricingVersion() !== 0) return;
   if (state.savedThroughBytes !== null && state.processedThroughBytes - state.savedThroughBytes < SAVE_EVERY_BYTES) return;
   // Set before the write: a home that cannot be written is tried again only after as many new rows.
   state.savedThroughBytes = state.processedThroughBytes;
@@ -210,6 +220,7 @@ function saveTotalsWhenDue(state: RetainedBaseAggregate): void {
   const { accumulator, usageIncomplete, usageInvalidRows, revision, processedThroughBytes, processedThroughDigest, timeZone, priceConfig } = state;
   void trackBackgroundWork("usage-totals-save", saveUsageTotals({
     accumulator, usageIncomplete, usageInvalidRows, revision, processedThroughBytes, processedThroughDigest, timeZone, priceConfig,
+    keyUsage: state.keyUsage,
   }).catch(() => { /* the next process scans the ledger */ }).finally(() => { savingTotals = false; }));
 }
 
@@ -270,8 +281,9 @@ async function rebuildAggregate(options: UsageAggregateOptions): Promise<UsageAg
     const priceConfig = usagePriceConfigDigest();
     const timeZone = currentTimeZone();
     const accumulator = createUsageSummaryAccumulator({ mode: "row-unique" });
+    const countedAt = options.now ?? Date.now();
     const apiKeyAccumulator = options.configuredApiKeyIds
-      ? createApiKeyUsageAccumulator(options.configuredApiKeyIds, options.now)
+      ? createApiKeyUsageAccumulator(options.configuredApiKeyIds, countedAt)
       : null;
     try {
       const scan = await scanUsageLedgerCooperatively({
@@ -287,11 +299,18 @@ async function rebuildAggregate(options: UsageAggregateOptions): Promise<UsageAg
       }
 
       const state = makeRetainedAggregate(accumulator, scan, userCostOverlayVersion(), timeZone, priceConfig);
-      const result = publishRetainedAggregate(state, "rebuild");
       if (apiKeyAccumulator && options.configuredApiKeyIds) {
+        const snapshot = apiKeyAccumulator.snapshot();
+        if (options.configuredApiKeyIds.length <= 1024) {
+          state.keyUsage = {
+            config: keyUsageConfig(options.configuredApiKeyIds, options.managementUsageMaxReadBytes),
+            countedAt, oldestRecent: apiKeyAccumulator.oldestRecent,
+            attributionSince: snapshot.attributionSince, counts: [...snapshot.rollup.values()],
+          };
+        }
         cacheApiKeyUsageFromRollup(
           {
-            ...apiKeyAccumulator.snapshot(),
+            ...snapshot,
             ...(state.usageIncomplete ? { usageIncomplete: true as const, usageIncompleteReason: "oversized_rows" as const } : {}),
           },
           options.configuredApiKeyIds,
@@ -301,7 +320,7 @@ async function rebuildAggregate(options: UsageAggregateOptions): Promise<UsageAg
           options.now,
         );
       }
-      return result;
+      return publishRetainedAggregate(state, "rebuild");
     } catch (error) {
       lastError = error;
       if (!(error instanceof UsageLedgerRebuildRequiredError) || attempt + 1 >= MAX_REBUILD_ATTEMPTS) {
@@ -360,6 +379,7 @@ async function appendAggregate(
     } else {
       return publishRetainedAggregate({
         ...state,
+        keyUsage: undefined,
         accumulator: candidate,
         // A partial unterminated row can be scanned again on the next append.
         // Preserve a boolean diagnostic rather than double-counting omissions.
@@ -395,7 +415,13 @@ async function refreshAggregate(options: UsageAggregateOptions): Promise<UsageAg
     retainedAggregate = null;
     return rebuildAggregate(options);
   }
-  if (usageLogRevisionKey(observed) === state.revisionKey) return publishRetainedAggregate(state, "unchanged");
+  if (usageLogRevisionKey(observed) === state.revisionKey) {
+    if (!retainedAggregate && state.keyUsage && options.configuredApiKeyIds) {
+      restoreApiKeyUsage(state.keyUsage, options.configuredApiKeyIds, options.managementUsageMaxReadBytes,
+        state.identityKey, state.revisionKey, state.usageIncomplete);
+    }
+    return publishRetainedAggregate(state, "unchanged");
+  }
   return appendAggregate(state, options);
 }
 
@@ -1225,7 +1251,7 @@ export function discardRetainedUsageAggregate(): number {
 
 /** `restart` also forgets that this home's saved totals were tried, as a new process would. */
 export function resetUsageAggregateCacheForTests(options: { restart?: boolean } = {}): void {
-  if (options.restart) restoreTriedFor = null;
+  if (options.restart) restoreTriedFor = sweptHome = null;
   retainedAggregate = null;
   pinnedAggregates.clear();
   baseFlight = null;

@@ -2,8 +2,11 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { appendFileSync, chmodSync, existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { provableOwnerScope } from "../../src/lib/process-holder.mjs";
 import { settleBackgroundWork } from "../../src/lib/background-work";
 import { runPassiveRead } from "../../src/lib/passive-read";
+import { clearApiKeyUsageCacheForTests, readApiKeyUsageRollup } from "../../src/server/management/api-key-usage";
+import { usageFilterIndexPath } from "../../src/usage/filter-index";
 import { getUsageAggregate, resetUsageAggregateCacheForTests } from "../../src/server/management/usage-aggregate-cache";
 import type { OcxConfig } from "../../src/types/config";
 import { compactUsageLedger } from "../../src/usage/ledger-compaction";
@@ -12,6 +15,7 @@ import { refreshPriceCatalogs, resetPriceCatalogForTests, setPriceCatalogFetchFo
 import { createUsageSummaryAccumulator, USAGE_RANGES, USAGE_SURFACES, type UsageSummaryAccumulator } from "../../src/usage/summary";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
 import { installCatalogSandbox, MODELS_DEV_URL, modelsDevFeed } from "../helpers/price-catalog-fixtures";
+import { repoRoot } from "../helpers/repo-root";
 import { rewriteInPlace } from "../helpers/rewrite-in-place";
 
 const sandbox = installCatalogSandbox();
@@ -129,6 +133,94 @@ describe("usage totals after a restart", () => {
     expect(readdirSync(join(sandbox.dir, "usage-segments")).filter(name => name.endsWith(".zst")).length).toBeGreaterThan(0);
     appendFileSync(ledger(), rows(200, 205));
     expect(await readAfterRestart()).toBe(5);
+  });
+
+  test("restored key counts avoid the index only through the inclusive seven-day cutoff", async () => {
+    const ids = ["first-key", "second-key", "dup", "dup"];
+    const options = { configuredApiKeyIds: ids, managementUsageMaxReadBytes: 2048 };
+    const at = NOW - 7 * DAY + 10_000;
+    const keyed = (id: number, timestamp: number) => JSON.stringify({
+      ...JSON.parse(row(id)), timestamp, apiKeyId: ids[id], admissionKind: "configured",
+    }) + "\n";
+    const clock = spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      writeFileSync(ledger(), keyed(0, at) + keyed(1, at - 20_000));
+      await getUsageAggregate(options);
+      await settleBackgroundWork();
+      expect(readFileSync(saved(), "utf8")).not.toContain(ids[0]!);
+      clearApiKeyUsageCacheForTests();
+      resetUsageAggregateCacheForTests({ restart: true });
+      clock.mockReturnValue(NOW + 10_000);
+      expect((await getUsageAggregate(options)).update).toBe("unchanged");
+      const keys = await readApiKeyUsageRollup(ids, 2048);
+      expect(keys.attributionSince).toBe(new Date(at - 20_000).toISOString());
+      expect(keys.rollup.get(ids[0]!)).toEqual({ totalRequests: 1, requests7d: 1, lastUsedAt: new Date(at).toISOString() });
+      expect(keys.rollup.get("dup")).toEqual({ ambiguous: true });
+      expect(existsSync(usageFilterIndexPath(sandbox.dir))).toBe(false);
+      clock.mockReturnValue(NOW + 10_001);
+      expect((await readApiKeyUsageRollup(ids, 2048)).rollup.get(ids[0]!)).toMatchObject({ requests7d: 0 });
+      clearApiKeyUsageCacheForTests();
+      resetUsageAggregateCacheForTests({ restart: true });
+      clock.mockReturnValue(NOW);
+      const reversed = [...ids].reverse();
+      await getUsageAggregate({ ...options, configuredApiKeyIds: reversed });
+      expect((await readApiKeyUsageRollup(reversed, 2048)).rollup.get(ids[0]!)).toMatchObject({ requests7d: 1 });
+
+      clearApiKeyUsageCacheForTests();
+      resetUsageAggregateCacheForTests({ restart: true });
+      await getUsageAggregate(options);
+      clock.mockReturnValue(NOW - 20_000);
+      expect((await readApiKeyUsageRollup(ids, 2048)).rollup.get(ids[1]!)).toMatchObject({ requests7d: 1 });
+
+      clearApiKeyUsageCacheForTests();
+      resetUsageAggregateCacheForTests({ restart: true });
+      clock.mockReturnValue(NOW);
+      await getUsageAggregate(options);
+      appendFileSync(ledger(), keyed(1, NOW));
+      expect((await readApiKeyUsageRollup(ids, 2048)).rollup.get(ids[1]!)).toMatchObject({ totalRequests: 2, requests7d: 1 });
+    } finally {
+      clearApiKeyUsageCacheForTests();
+      clock.mockRestore();
+    }
+  });
+
+  test.skipIf(!provableOwnerScope())("only an active restart reclaims a dead writer's private temp", async () => {
+    await readAfterRestart();
+    await settleBackgroundWork();
+    const writer = Bun.spawn([process.execPath, "-e", `
+      import { atomicWriteFileAsync } from "./src/config/atomic-write";
+      await atomicWriteFileAsync(process.env.TOTALS_PATH, "partial", undefined, {
+        scopedTemp: true,
+        afterTempWrite: async () => { console.log("ready"); await Bun.stdin.text(); process.exit(0); },
+      });
+    `], { cwd: repoRoot(), env: { ...process.env, TOTALS_PATH: saved() }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    let temp: string;
+    try {
+      const ready = await writer.stdout.getReader().read();
+      expect(new TextDecoder().decode(ready.value).trim()).toBe("ready");
+      const files = readdirSync(sandbox.dir).filter(name => name.startsWith("usage-totals-cache.json.ocx."));
+      expect(files).toHaveLength(1);
+      temp = join(sandbox.dir, files[0]!);
+      expect(await readAfterRestart()).toBe(0);
+      await settleBackgroundWork();
+      expect(readFileSync(temp, "utf8")).toBe("partial");
+    } finally {
+      writer.stdin.end();
+      await writer.exited;
+    }
+    const unknown = saved() + `.ocx.${writer.pid}.999.tmp`;
+    const foreign = temp.replace(/\.([a-f0-9]{32})\./, (_, scope: string) => `.${scope[0] === "0" ? "1" : "0"}${scope.slice(1)}.`);
+    if (foreign !== temp) writeFileSync(foreign, "foreign");
+    writeFileSync(unknown, "unknown");
+    await runPassiveRead(() => readAfterRestart());
+    await settleBackgroundWork();
+    expect(existsSync(temp)).toBe(true);
+    await getUsageAggregate();
+    await settleBackgroundWork();
+    expect(existsSync(temp)).toBe(false);
+    expect(readFileSync(unknown, "utf8")).toBe("unknown");
+    expect(readFileSync(foreign, "utf8")).toBe("foreign");
+    expect(await readAfterRestart()).toBe(0);
   });
 
   test("a passive read writes nothing, and an active read saves what it built", async () => {

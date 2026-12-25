@@ -286,6 +286,17 @@ identity, size, times and the 64 KiB digest, time zone, and prices. A change to 
 saved by a passive read, while the last row is unfinished, when a number is not finite (a row without a valid time),
 or while a provider pricing callback is registered. A failed write changes nothing: the next process scans.
 
+A full scan with up to 1,024 configured API keys also saves their counts in configuration order,
+with a digest of the ID list and read limit instead of the IDs. An unchanged restore can seed the
+60-second Keys cache. Each hit requires the same ledger revision, matching configuration and a clock
+between the scan time and the first seven-day expiration, inclusive. Otherwise Keys uses its usual
+projection or scan. Append saves omit the counts.
+
+On the first active read, a background sweep checks up to 4,096 home entries for abandoned totals
+files. Each temporary name includes the writer's PID space and a random suffix so a reused PID cannot
+reuse a name. Only a single-link regular file in the same PID space with a confirmed dead writer is
+removed. Older names without a scope stay put.
+
 Prices are compared by content (`src/usage/price-answers.ts`). The accumulator records what each price lookup
 answered, and the totals are kept while the operator's price configuration and every recorded answer are
 unchanged. So a catalog refresh rescans the ledger only when it changes a price that recorded rows use.
