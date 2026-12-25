@@ -36,6 +36,8 @@ export interface JobView extends Partial<JobOutput> {
   status: "in_progress" | "done" | "failed" | "cancelled";
   phase?: JobPhase;
   elapsedMs: number;
+  /** By which a client tells its latest job. Missing in a receipt. */
+  startedAt?: number;
   runtime: RuntimeView | null;
   session?: string;
   /** In progress, it says what the user has to put right before OpenCodex can reach the runtime again. */
@@ -191,6 +193,7 @@ export class ColabJobs {
       status: "in_progress",
       ...(outcome ? {} : { phase: job.phase, ...(job.obstacle ? { failure: job.obstacle } : {}) }),
       elapsedMs: Math.max(0, (job.finishedAt ?? this.clock.now()) - job.startedAt),
+      startedAt: job.startedAt,
       runtime: this.runtimes.view(job.runtime),
       ...(job.session ? { session: job.session } : {}),
       ...output,

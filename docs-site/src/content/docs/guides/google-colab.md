@@ -140,8 +140,9 @@ runtimes may exist at the same time and how long one may live.
 - The code agents run and the files they copy go to a Colab runtime in your Google account. Agents
   can copy files only from and to the project folder, or the folders you name with
   `ocx colab connect <client> --root <folder>`.
-  Reconnecting keeps the selected folders. A new download without overwrite needs a file system
-  that supports hard links. Avoid moving or replacing folders during transfers.
+  Reconnecting keeps the selected folders. On a drive without hard links, such as FAT32 or Google
+  Drive, a new file can be seen before it is complete, so wait until the download has finished.
+  Avoid moving or replacing folders during transfers.
 - Your login and client file stay in the OpenCodex home on this computer. File permissions protect
   them. They are stored without encryption. MCP tools receive no Google credentials, email address
   or project number. When OpenCodex detects an agent-driven CLI, it hides saved account lists and

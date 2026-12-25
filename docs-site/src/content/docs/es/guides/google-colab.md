@@ -149,8 +149,9 @@ existir a la vez y cuánto puede durar cada uno.
 - El código que ejecutan los agentes y los archivos que copian van a un entorno de Colab en tu
   cuenta de Google. Los agentes solo pueden copiar archivos desde y hacia la carpeta del proyecto, o
   las carpetas que indiques con `ocx colab connect <client> --root <folder>`.
-  Al volver a conectar se conservan esas carpetas. Para descargar sin sobrescribir, el sistema de
-  archivos debe admitir enlaces físicos. Evita mover o sustituir carpetas durante la transferencia.
+  Al volver a conectar se conservan esas carpetas. En una unidad sin enlaces físicos, como FAT32 o
+  Google Drive, un archivo nuevo puede verse antes de estar completo; espera a que termine la descarga.
+  Evita mover o sustituir carpetas durante la transferencia.
 - La sesión y el archivo de cliente se guardan sin cifrar en la carpeta de OpenCodex de este
   ordenador. Los protegen los permisos de los archivos. Las herramientas MCP no reciben credenciales
   de Google, dirección de correo ni número de proyecto. Cuando la CLI detecta un agente, oculta las

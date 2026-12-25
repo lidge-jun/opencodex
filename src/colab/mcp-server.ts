@@ -78,6 +78,8 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
   const client = randomUUID();
   /** The runtime this agent ran code on, started or uploaded to last. */
   let lastRuntime: string | undefined;
+  /** When that run, start or upload began, by the clock of this computer, which the proxy shares. */
+  let lastBegan = 0;
   const transfers = new Transfers();
   const closing = new AbortController();
   const pending = new Set<Promise<unknown>>();
@@ -102,22 +104,28 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     return resolveAllowedFolders({ roots, clientRoots: roots.length > 0 ? [] : await clientRoots(signal), cwd: process.cwd(), openCodexHome: getConfigDir() });
   }
 
-  async function runJob(send: SendToColab, path: string, body: ToolFields, call: ToolCall): Promise<ToolFields> {
+  async function runJob(send: SendToColab, path: string, body: ToolFields, call: ToolCall): Promise<{ job: SentJob; fields: ToolFields }> {
     const wait = call.waitLeftMs();
     const response = await send(path, { method: "POST", json: { ...body, waitMs: wait }, signal: call.signal, timeoutMs: wait + ANSWER_MARGIN_MS });
     try {
       const job = await response.json() as SentJob;
       if (!job?.jobId || !["in_progress", "done", "failed", "cancelled"].includes(job.status)) throw new Error();
-      return jobFields(job);
+      return { job, fields: jobFields(job) };
     } catch {
       // A successful header is no receipt: the stream, timeout or JSON parser can fail after submission.
       throw new ColabToolError("no_answer", `OpenCodex did not return a complete job result. ${MAY_RUN}`);
     }
   }
 
-  function remember(fields: ToolFields): string | undefined {
-    const used = (fields.runtime as { runtime?: string } | undefined)?.runtime;
-    lastRuntime = used ?? lastRuntime;
+  /**
+   * Answers can get lost or arrive in another order, and `colab_job` can show any job. So the job of
+   * this agent that began last counts, whichever answer names it. One whose runtime is gone names none.
+   */
+  function remember(job: SentJob): string | undefined {
+    const used = job.runtime?.id;
+    if (used !== undefined && job.client === client && job.startedAt !== undefined && job.startedAt >= lastBegan) {
+      [lastRuntime, lastBegan] = [used, job.startedAt];
+    }
     return used;
   }
 
@@ -186,12 +194,12 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     async (input, call) => {
       if ((input.code === undefined) === (input.code_file === undefined)) throw new ColabToolError("invalid_arguments", "Give either code or code_file.");
       const code = input.code ?? await readCodeFile(input.code_file!, await allowedFolders(call.signal));
-      const fields = await runJob(await openColabProxy(options), "/api/colab/run", {
+      const { job, fields } = await runJob(await openColabProxy(options), "/api/colab/run", {
         code, client, runtime: input.runtime, session: input.session, accelerator: input.accelerator, highMemory: input.high_memory,
         idleMinutes: input.idle_minutes, releaseAfter: input.release_after, jobMinutes: input.job_minutes,
       }, call);
       const before = lastRuntime;
-      const used = remember(fields);
+      const used = remember(job);
       const moved = used !== undefined && before !== undefined && used !== before && input.runtime === undefined;
       return moved ? { ...fields, runtime_changed: "This is another runtime than the one you used last, because that one is gone, busy, different hardware or, for release_after, shared with another agent. Its variables, packages and files are not here." } : fields;
     });
@@ -209,8 +217,8 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
         if (action === "cancel") transfers.cancel(jobId);
         return transfers.wait(jobId, call.waitLeftMs(), call.signal);
       }
-      const fields = await runJob(await openColabProxy(options), `/api/colab/jobs/${encodeURIComponent(jobId)}`, { action }, call);
-      remember(fields);
+      const { job, fields } = await runJob(await openColabProxy(options), `/api/colab/jobs/${encodeURIComponent(jobId)}`, { action }, call);
+      remember(job);
       return fields;
     });
 
@@ -219,9 +227,9 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     { accelerator: accelerator("Default CPU."), high_memory: highMemory, idle_minutes: idleMinutes },
     { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     async (input, call) => {
-      const fields = await runJob(await openColabProxy(options), "/api/colab/runtimes",
+      const { job, fields } = await runJob(await openColabProxy(options), "/api/colab/runtimes",
         { client, accelerator: input.accelerator, highMemory: input.high_memory, idleMinutes: input.idle_minutes }, call);
-      remember(fields);
+      remember(job);
       return fields;
     });
 
@@ -237,7 +245,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
       const allowed = await allowedFolders(call.signal);
       const send = await openColabProxy(options);
       const id = await startUpload(transfers, send, { path: input.path, remotePath: input.remote_path, runtime: input.runtime, client }, allowed);
-      lastRuntime = input.runtime;
+      [lastRuntime, lastBegan] = [input.runtime, Date.now()];
       return transfers.wait(id, call.waitLeftMs(), call.signal);
     });
 

@@ -197,7 +197,10 @@ export interface LocalTarget {
   /** The full path the file will have. */
   path: string;
   write(part: Uint8Array): Promise<void>;
-  /** Give the finished file its name in one step. Until then nothing stands at `path`. */
+  /**
+   * Give the finished file its name. Until then nothing stands at `path`. It takes one step, except
+   * for a new file on a volume without hard links, where the content is copied under the name.
+   */
   commit(signal?: AbortSignal): Promise<void>;
   /** Forget an unfinished file. Harmless after `commit`. */
   discard(): Promise<void>;
@@ -209,17 +212,65 @@ function alreadyThere(path: string): LocalFileError {
   return new LocalFileError("file_exists", `${path} exists already. Give another path, or set overwrite to true.`);
 }
 
+const taken = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === "EEXIST";
+
 /** Fails when the name is taken, without a moment in which another file could be replaced. */
-async function publishNew(temporary: string, target: string, path: string): Promise<void> {
+async function publishNew(temporary: string, target: string, path: string, signal?: AbortSignal): Promise<void> {
   try {
     await fs.link(temporary, target);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw alreadyThere(path);
-    // A reservation followed by rename can overwrite a file another writer put there meanwhile.
-    // Only an atomic no-replace operation is safe, even on volumes without hard links.
-    throw new LocalFileError("file_not_saved", `Could not save ${path} without replacing another file. Choose a writable folder that supports hard links.`);
+    if (taken(error)) throw alreadyThere(path);
+    // For example FAT32, exFAT or a cloud drive: no hard links.
+    await copyToNew(temporary, target, path, signal);
   }
-  await rm(temporary, { force: true });
+  // The file is saved now. What another program still holds goes with a later download.
+  await fs.rm(temporary, { force: true }).catch(() => undefined);
+}
+
+/**
+ * Remove an unfinished copy while it is still open, so that nothing can take its name between the
+ * check and the removal but in that instant. On Windows another program can hold it: emptied, it is
+ * not taken for the whole file. Emptying fails while a program has it mapped, so that is tried again too.
+ */
+async function removeCopy(copy: FileHandle, target: string): Promise<void> {
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    await copy.truncate(0).catch(() => undefined);
+    if (!await standsAt(copy, target).catch(() => false)) return;
+    try { return await fs.rm(target, { force: true }); }
+    catch (error) {
+      if (!transientWindowsReplaceCode(process.platform, error)) return;
+      await Bun.sleep(50 * attempt);
+    }
+  }
+}
+
+/**
+ * Write the content into a file that this call creates itself. A rename onto a reserved name could
+ * replace what another writer put there meanwhile; here such a file is never written to or removed.
+ */
+async function copyToNew(temporary: string, target: string, path: string, signal?: AbortSignal): Promise<void> {
+  const from = await fs.open(temporary, "r");
+  try {
+    const to = await fs.open(target, "wx").catch((error: unknown) => { throw taken(error) ? alreadyThere(path) : error; });
+    try {
+      const buffer = new Uint8Array(1024 * 1024);
+      for (;;) {
+        signal?.throwIfAborted();
+        const { bytesRead } = await from.read(buffer, 0, buffer.byteLength, null);
+        if (bytesRead === 0) break;
+        for (let done = 0; done < bytesRead;) done += (await to.write(buffer, done, bytesRead - done)).bytesWritten;
+      }
+      await to.sync();
+      signal?.throwIfAborted();
+    } catch (error) {
+      await removeCopy(to, target);
+      await to.close();
+      throw error;
+    }
+    await to.close();
+  } finally {
+    await from.close();
+  }
 }
 
 /** Replace what stands at the name. On Windows a virus scanner can hold the old file for a moment. */
@@ -296,7 +347,7 @@ export async function createLocalFile(path: string, fallbackName: string, overwr
           state = "closed";
           signal?.throwIfAborted();
           if (overwrite) await publishOver(temporary, target, signal);
-          else await publishNew(temporary, target, path);
+          else await publishNew(temporary, target, path, signal);
           state = "done";
         } catch (error) {
           await discard();

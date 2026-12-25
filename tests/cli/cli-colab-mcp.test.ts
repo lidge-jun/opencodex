@@ -225,14 +225,14 @@ describe("running code", () => {
   });
 
   test("a machine prepared for the next run is announced, and a run that lands elsewhere says so", async () => {
-    const on = (id: string) => jobView({ runtime: runtimeView({ id }) });
-    proxy.answer = request => Response.json(request.path === "/api/colab/runtimes" ? { ...on("ocx-gpu"), kind: "start" } : on("ocx-cpu"));
+    const on = (id: string, { json }: { json?: Record<string, unknown> }) => jobView({ client: String(json!.client), runtime: runtimeView({ id }) });
+    proxy.answer = request => Response.json(request.path === "/api/colab/runtimes" ? { ...on("ocx-gpu", request), kind: "start" } : on("ocx-cpu", request));
     await call("colab_run", { code: "check()", runtime: "ocx-cpu" });
     expect((await call("colab_start_runtime", { accelerator: "T4" })).fields.next).toContain("colab_run uses this runtime");
     expect((await call("colab_run", { code: "train()" })).fields.runtime_changed).toContain("not here");
     // The run before was on the same runtime, and a named one is no surprise.
     expect((await call("colab_run", { code: "train()" })).fields).not.toHaveProperty("runtime_changed");
-    proxy.answer = request => request.path.endsWith("/files") ? undefined : Response.json(on("ocx-cpu"));
+    proxy.answer = request => request.path.endsWith("/files") ? undefined : Response.json(on("ocx-cpu", request));
     writeFileSync(join(proxy.project, "data.txt"), "x");
     await call("colab_upload", { path: "data.txt", runtime: "ocx-gpu" });
     expect((await call("colab_run", { code: "train()" })).fields.runtime_changed).toContain("not here");
@@ -242,19 +242,97 @@ describe("running code", () => {
   });
 
   test("a lost job body is uncertain, and following the job restores the runtime change warning", async () => {
-    const on = (id: string) => Response.json(jobView({ runtime: runtimeView({ id }) }));
-    proxy.answer = () => on("ocx-first");
+    let client = "";
+    const on = (id: string, jobId = "job-1") => Response.json(jobView({ jobId, client, runtime: runtimeView({ id }) }));
+    proxy.answer = request => { client = String(request.json!.client); return on("ocx-first"); };
     await call("colab_run", { code: "prepare()" });
-    proxy.answer = () => new Response('{"jobId":"job-1","stdout":"' + TOKEN_MARKER);
+    proxy.answer = () => new Response('{"jobId":"job-2","stdout":"' + TOKEN_MARKER);
     const lost = await call("colab_run", { code: "one_time_work()" });
     expect(lost).toMatchObject({ isError: true, fields: { code: "no_answer", message: expect.stringContaining("look in colab_status") } });
     expect(proxy.requests.filter(r => r.json?.code === "one_time_work()")).toHaveLength(1);
-    proxy.answer = () => on("ocx-second");
-    expect((await call("colab_job", { job_id: "job-1" })).fields.runtime).toMatchObject({ runtime: "ocx-second" });
+    proxy.answer = () => on("ocx-second", "job-2");
+    expect((await call("colab_job", { job_id: "job-2" })).fields.runtime).toMatchObject({ runtime: "ocx-second" });
     proxy.answer = () => on("ocx-first");
     expect((await call("colab_run", { code: "next()" })).fields.runtime_changed).toContain("not here");
     proxy.answer = () => Response.json({});
     expect((await call("colab_start_runtime")).fields.code).toBe("no_answer");
+  });
+
+  test("the runtime used last is that of the job that began last, whichever answer names it", async () => {
+    let client = "";
+    let clock = Date.now();
+    const jobs = new Map<string, { began: number; runtime: string | null; by?: string }>();
+    const on = (jobId: string) => {
+      const { began, runtime, by = client } = jobs.get(jobId)!;
+      return Response.json(jobView({ jobId, client: by, startedAt: began, runtime: runtime === null ? null : runtimeView({ id: runtime }) }));
+    };
+    const send = async (jobId: string, runtime: string | null, answer: () => Response | Promise<Response> = () => on(jobId)) => {
+      proxy.answer = request => {
+        client = String(request.json!.client);
+        jobs.set(jobId, { began: ++clock, runtime });
+        return answer();
+      };
+      return (await call("colab_run", { code: "train()" })).fields;
+    };
+    const lose = async (jobId: string, runtime: string) => {
+      expect((await send(jobId, runtime, () => new Response("{"))).code).toBe("no_answer");
+    };
+    const look = async (jobId: string) => {
+      proxy.answer = () => on(jobId);
+      expect((await call("colab_job", { job_id: jobId })).fields.job_id).toBe(jobId);
+    };
+    /** Runs on `runtime` and says whether that is announced as another one than the last. */
+    const changed = async (runtime: string) => "runtime_changed" in await send(`next-${++clock}`, runtime);
+
+    // An older job, and one of another agent.
+    await send("a", "ocx-one");
+    await send("b", "ocx-two");
+    jobs.set("foreign", { began: ++clock, runtime: "ocx-one", by: "somebody-else" });
+    await look("a");
+    await look("foreign");
+    expect(await changed("ocx-two")).toBe(false);
+
+    // Two lost answers, found again in either order.
+    for (const order of [["c", "d"], ["d", "c"]]) {
+      await lose("c", "ocx-one");
+      await lose("d", "ocx-two");
+      for (const jobId of order) await look(jobId);
+      expect(await changed("ocx-two")).toBe(false);
+    }
+
+    // A lost one that is watched on after later runs, one of them lost as well.
+    await lose("e", "ocx-one");
+    await send("f", "ocx-two");
+    await look("e");
+    await lose("g", "ocx-two");
+    await look("e");
+    expect(await changed("ocx-two")).toBe(false);
+
+    // A later run whose machine is gone names none, and the lost one before it still counts.
+    await send("earlier", "ocx-one");
+    await lose("h", "ocx-two");
+    await send("gone", null);
+    await look("h");
+    expect(await changed("ocx-two")).toBe(false);
+
+    // The earlier of two runs answers after the later one.
+    const release = Promise.withResolvers<void>();
+    const arrived = Promise.withResolvers<void>();
+    const early = send("i", "ocx-one", async () => { arrived.resolve(); await release.promise; return on("i"); });
+    await arrived.promise;
+    await send("j", "ocx-two");
+    release.resolve();
+    await early;
+    expect(await changed("ocx-two")).toBe(false);
+
+    // An upload is later than every job before it.
+    writeFileSync(join(proxy.project, "data.txt"), "x");
+    proxy.answer = () => undefined;
+    clock = Date.now() - 1;
+    await call("colab_upload", { path: "data.txt", runtime: "ocx-one" });
+    await look("j");
+    clock = Date.now();
+    expect(await changed("ocx-one")).toBe(false);
   });
 
   test("a connection that breaks after the code was sent does not invite to send it again", async () => {

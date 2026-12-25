@@ -34,7 +34,7 @@ export const runtimeView = (overrides: Partial<RuntimeView> = {}): RuntimeView =
 });
 
 export const jobView = (overrides: Partial<JobView> = {}): JobView & { client: string | null } => ({
-  jobId: "job-1", kind: "run", client: null, status: "done", elapsedMs: 1_200, runtime: runtimeView(), session: "main", ...overrides,
+  jobId: "job-1", kind: "run", client: null, status: "done", elapsedMs: 1_200, startedAt: Date.now(), runtime: runtimeView(), session: "main", ...overrides,
 });
 
 export const statusView = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({

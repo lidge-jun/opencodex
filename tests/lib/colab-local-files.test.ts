@@ -1,7 +1,7 @@
 /** Local files of the Colab tools: allowed folders, links, atomic downloads, and transfers that outlast one call. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs/promises";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -128,19 +128,103 @@ describe("writing", () => {
     expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
   });
 
-  test("a volume without hard links never falls back to a replacing rename", async () => {
+  describe("on a volume without hard links", () => {
+    const path = () => join(project, "fresh.bin");
+    const theirs = (): void => { rmSync(path(), { force: true }); writeFileSync(path(), "theirs"); };
+    /** Longer than one step of the copy. */
+    const ours = new Uint8Array(2_500_000).map((_, at) => at % 251);
+
+    /** Saves `ours`. `meanwhile` happens as soon as the copy has its own file at the name. */
+    async function save(meanwhile: (copy: fs.FileHandle, controller: AbortController) => void = () => {}): Promise<string> {
+      const target = await createLocalFile("fresh.bin", "x", false, allowed);
+      for (let at = 0; at < ours.length; at += 1_000_000) await target.write(ours.subarray(at, at + 1_000_000));
+      const controller = new AbortController();
+      const openFile = fs.open;
+      const link = spyOn(fs, "link").mockRejectedValue(Object.assign(new Error("unsupported"), { code: "ENOTSUP" }));
+      const opening = spyOn(fs, "open").mockImplementation((async (...args: Parameters<typeof openFile>) => {
+        const handle = await openFile(...args);
+        if (args[0] === path()) meanwhile(handle, controller);
+        return handle;
+      }) as typeof openFile);
+      try {
+        return await codeOf(target.commit(controller.signal));
+      } finally {
+        expect(link).toHaveBeenCalledTimes(1);
+        link.mockRestore();
+        opening.mockRestore();
+        expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
+      }
+    }
+
+    test("a new file is saved whole", async () => {
+      expect(await save()).toBe("no error");
+      expect(Buffer.compare(readFileSync(path()), ours)).toBe(0);
+    });
+
+    test("a file that another writer put there first stays as it is", async () => {
+      const target = await createLocalFile("fresh.bin", "x", false, allowed);
+      await target.write(ours);
+      theirs();
+      const link = spyOn(fs, "link").mockRejectedValueOnce(Object.assign(new Error("unsupported"), { code: "ENOTSUP" }));
+      try { expect(await codeOf(target.commit())).toBe("file_exists"); }
+      finally { link.mockRestore(); }
+      expect(readFileSync(path(), "utf8")).toBe("theirs");
+      expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
+    });
+
+    test("a failed or cancelled copy leaves nothing behind, and never removes the file of another writer", async () => {
+      const fails = (copy: fs.FileHandle): void => { copy.sync = () => Promise.reject(new Error("disk full")); };
+      expect(await save(fails)).toBe("file_not_saved");
+      expect(existsSync(path())).toBe(false);
+      expect(await save((_copy, controller) => { controller.abort(); })).toBe("file_not_saved");
+      expect(existsSync(path())).toBe(false);
+      expect(await save(copy => { theirs(); fails(copy); })).toBe("file_not_saved");
+      expect(readFileSync(path(), "utf8")).toBe("theirs");
+      // Closing can take a while, because the volume writes what it still holds.
+      rmSync(path());
+      expect(await save(copy => {
+        fails(copy);
+        const close = copy.close.bind(copy);
+        copy.close = async () => { await close(); theirs(); };
+      })).toBe("file_not_saved");
+      expect(readFileSync(path(), "utf8")).toBe("theirs");
+    });
+
+    test("a copy that another program holds is emptied, and removed as soon as that is possible", async () => {
+      const fails = (copy: fs.FileHandle): void => { copy.sync = () => Promise.reject(new Error("disk full")); };
+      const remove = fs.rm;
+      const held = { times: Number.POSITIVE_INFINITY };
+      const removing = spyOn(fs, "rm").mockImplementation((async (...args: Parameters<typeof remove>) => {
+        if (args[0] === path() && held.times-- > 0) throw Object.assign(new Error("held"), { code: "EBUSY" });
+        return remove(...args);
+      }) as typeof remove);
+      try {
+        expect(await save(fails)).toBe("file_not_saved");
+        expect(readFileSync(path()).byteLength).toBe(0);
+        rmSync(path());
+        if (process.platform !== "win32") return;
+        held.times = 2;
+        expect(await save(fails)).toBe("file_not_saved");
+        expect(existsSync(path())).toBe(false);
+        // It cannot be emptied at first.
+        held.times = Number.POSITIVE_INFINITY;
+        expect(await save(copy => {
+          fails(copy);
+          const truncate = copy.truncate.bind(copy);
+          copy.truncate = async size => { copy.truncate = truncate; throw Object.assign(new Error("mapped"), { code: "EUNKNOWN" }); };
+        })).toBe("file_not_saved");
+        expect(readFileSync(path()).byteLength).toBe(0);
+      } finally { removing.mockRestore(); }
+    });
+  });
+
+  test("a saved file counts as saved, also when its temporary file cannot be removed", async () => {
     const target = await createLocalFile("fresh.txt", "x", false, allowed);
     await target.write(new TextEncoder().encode("ours"));
-    const noLinks = spyOn(fs, "link").mockRejectedValueOnce(Object.assign(new Error("unsupported"), { code: "ENOTSUP" }));
-    try {
-      expect(await codeOf(target.commit())).toBe("file_not_saved");
-      expect(noLinks).toHaveBeenCalledTimes(1);
-    } finally {
-      noLinks.mockRestore();
-      await target.discard();
-    }
-    expect(existsSync(target.path)).toBe(false);
-    expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
+    const removing = spyOn(fs, "rm").mockRejectedValueOnce(Object.assign(new Error("held"), { code: "EBUSY" }));
+    try { expect(await codeOf(target.commit())).toBe("no error"); }
+    finally { removing.mockRestore(); }
+    expect(readFileSync(target.path, "utf8")).toBe("ours");
   });
 
   test("cancellation during the final flush cannot replace the previous file", async () => {
