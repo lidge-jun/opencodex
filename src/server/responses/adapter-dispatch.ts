@@ -1930,7 +1930,7 @@ export async function prepareAdapterExchange(
           subagentQuotaFailureModel,
           upstreamResponse.status === 429 || upstreamResponse.status === 402
             ? upstreamResponse.status
-            : `Provider error ${upstreamResponse.status}: ${redactSecretString(errorText).slice(0, 500)}`,
+            : `Provider error ${upstreamResponse.status}: ${redactSecretString(errorText.slice(0, 500))}`,
           config,
           requestState.subagentFallbackAccountId,
         );
