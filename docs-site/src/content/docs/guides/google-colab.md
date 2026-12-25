@@ -137,10 +137,12 @@ runtimes may exist at the same time and how long one may live.
 
 ## Privacy
 
-- The code agents run and the files they copy go to a Colab runtime in your Google account. Agents
-  can copy files only from and to the project folder, or the folders you name with
-  `ocx colab connect <client> --root <folder>`.
-  Reconnecting keeps the selected folders. Avoid moving or replacing folders during transfers.
+- Code and files that agents send go to a Colab runtime in your Google account. By default,
+  agents can copy files in the project folders reported by the client, or in the working
+  directory if the client reports none. A drive root, your home folder and its parents cannot
+  become project folders automatically. OpenCodex keeps its own settings folder off limits.
+  To pin specific folders, use `ocx colab connect <client> --root <folder>`. Reconnecting keeps
+  these choices. Avoid moving or replacing folders during transfers.
   On a drive without hard links, such as FAT32 or Google Drive, a new file can be visible while
   the download finishes. If copying fails or you cancel, check the destination before retrying.
   An empty or incomplete file can remain.

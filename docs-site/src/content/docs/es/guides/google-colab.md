@@ -146,11 +146,14 @@ existir a la vez y cuánto puede durar cada uno.
 
 ## Privacidad
 
-- El código que ejecutan los agentes y los archivos que copian van a un entorno de Colab en tu
-  cuenta de Google. Los agentes solo pueden copiar archivos desde y hacia la carpeta del proyecto, o
-  las carpetas que indiques con `ocx colab connect <client> --root <folder>`.
-  Al volver a conectar se conservan esas carpetas. Evita mover o sustituir carpetas durante la
-  transferencia. En una unidad sin enlaces físicos, como FAT32 o Google Drive, el archivo nuevo
+- El código y los archivos que envían los agentes van a un entorno de Colab en tu cuenta de
+  Google. Por defecto, los agentes pueden copiar archivos de las carpetas de proyecto que
+  indique el cliente. Si no indica ninguna, se usa el directorio de trabajo. La raíz de una
+  unidad, tu carpeta personal y sus directorios superiores no se aceptan automáticamente.
+  OpenCodex siempre protege su propia carpeta de configuración. Para fijar carpetas concretas,
+  usa `ocx colab connect <client> --root <folder>`. Al volver a conectar se conservan esas carpetas.
+  Evita mover o sustituir carpetas durante la transferencia. En una unidad sin enlaces
+  físicos, como FAT32 o Google Drive, el archivo nuevo
   puede verse antes de que termine la descarga. Si la copia falla o la cancelas, comprueba el
   destino antes de volver a intentarlo. Puede quedar un archivo vacío o incompleto.
 - No modifiques el archivo de origen durante la descarga. Si el entorno no proporciona un

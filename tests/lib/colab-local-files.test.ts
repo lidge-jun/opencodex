@@ -47,6 +47,29 @@ describe("allowed folders", () => {
     expect(await codeOf(openLocalFile(join(project, "code.py"), none))).toBe("path_not_allowed");
   });
 
+  test("rejects broad client roots without substituting the working directory", async () => {
+    for (const folder of [parse(home).root, join(home, ".."), home, openCodexHome]) {
+      const clientRoots = [pathToFileURL(folder).href];
+      expect((await resolveAllowedFolders(sources({ clientRoots }))).folders).toEqual([]);
+    }
+    const missing = pathToFileURL(join(home, "no-longer-a-project")).href;
+    expect((await resolveAllowedFolders(sources({ clientRoots: [missing] }))).folders).toEqual([]);
+    const alias = join(project, "alias");
+    symlinkSync(outside, alias, "junction");
+    const clientRoots = [pathToFileURL(alias).href];
+    expect((await resolveAllowedFolders(sources({ clientRoots, home: outside }))).folders).toEqual([]);
+  });
+
+  test("keeps only the client's projects in order and still honors an explicit home root", async () => {
+    const clientRoots = [home, outside, parse(home).root, openCodexHome, project].map(folder => pathToFileURL(folder).href);
+    const selected = await resolveAllowedFolders(sources({ clientRoots }));
+    expect(selected.folders).toEqual([outside, project]);
+    expect(await readCodeFile("private.txt", selected)).toBe("private");
+    const explicit = await resolveAllowedFolders(sources({ clientRoots, roots: [home] }));
+    expect(explicit.folders).toEqual([home]);
+    expect(await codeOf(createLocalFile(join(openCodexHome, "blocked"), "x", false, explicit))).toBe("path_not_allowed");
+  });
+
   test("the OpenCodex home stays closed inside an allowed folder", async () => {
     writeFileSync(join(openCodexHome, "auth.json"), "{}");
     expect(await codeOf(openLocalFile(".ocx/auth.json", allowed))).toBe("path_not_allowed");

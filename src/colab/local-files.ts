@@ -68,12 +68,14 @@ export async function resolveAllowedFolders(sources: FolderSources): Promise<All
     try { return uri.startsWith("file:") ? [fileURLToPath(uri)] : []; }
     catch { return []; }
   }));
-  if (offered.length > 0) return { folders: offered, openCodexHome };
-  // Some clients start their servers in a drive root or the home folder: that is no choice of a project.
-  const cwd = await realFolder(sources.cwd);
+  // A client can advertise its startup folder as a root. Apply the same project checks
+  // to both sources, without substituting an unrelated cwd for a rejected folder.
+  const candidates = sources.clientRoots.length > 0 ? offered : await known([sources.cwd]);
   const home = await realFolder(sources.home ?? homedir());
-  const unsuitable = cwd === null || parse(cwd).root === cwd || cwd === home || (openCodexHome !== null && isPathWithinRoot(cwd, openCodexHome));
-  return { folders: unsuitable ? [] : [cwd], openCodexHome };
+  const folders = candidates.filter(folder => parse(folder).root !== folder
+    && (home === null || !isPathWithinRoot(home, folder))
+    && (openCodexHome === null || !isPathWithinRoot(folder, openCodexHome)));
+  return { folders, openCodexHome };
 }
 
 function notAllowed(path: string, { folders }: AllowedFolders): LocalFileError {

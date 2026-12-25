@@ -30,7 +30,7 @@ export interface LedgerRow {
   createdAt: number;
   /** Google confirmed that the runtime exists. */
   confirmed: boolean;
-  /** Somebody stopped it through another process while Google was still creating it. Its owner has to do it. */
+  /** Another process requested a stop. The owner must finish cleanup even after a failed sign-out deletion. */
   stopWanted?: true;
 }
 

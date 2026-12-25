@@ -7,11 +7,9 @@
  * the code by then, that is pursued without the job, and the next code of the session waits for it.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { listAccounts } from "../oauth/store";
-import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import type { ColabClock } from "./clock";
 import { ColabRequestError, describeColabError, type ColabFailure } from "./errors";
-import { ColabApiError, colabRuntimeExists, currentColabAccount } from "./google-api";
+import { ColabApiError, colabRegistrations, colabRuntimeExists, currentColabAccount } from "./google-api";
 import type { ColabKernels } from "./kernel";
 import { OutputCollector, type JobOutput } from "./output";
 import { DEFAULT_IDLE_MINUTES, fits, type ColabRuntimes, type ColabSession, type HardwareWish, type OwnRuntime, type ReleaseWish, type RuntimeView } from "./runtimes";
@@ -62,8 +60,6 @@ export interface Job {
   readonly startedAt: number;
   readonly startOrder: number;
   readonly runtime: OwnRuntime;
-  /** The saved row that admitted this job. A new row can reuse the same Google account ID. */
-  readonly registrationId?: string;
   readonly session?: string;
   phase: JobPhase;
   /** What the user has to put right before OpenCodex can reach the runtime again. */
@@ -95,18 +91,13 @@ export interface RunRequest extends HardwareWish {
 
 const CANCELLED = "cancelled";
 
-/** A renewal of a saved account keeps its jobs. Removing and adding it back does not. */
-function registrations(): ReadonlyMap<string, string | undefined> {
-  return new Map(listAccounts(GOOGLE_COLAB_PROVIDER_ID).map(row => [row.id, row.loginOnlyRegistrationId ?? row.loginId]));
-}
-
 function stoppedBySignOut(job: Job): boolean {
   const reason: unknown = job.runtime.gone.signal.reason;
   return reason instanceof ColabApiError && reason.code === "not_signed_in";
 }
 
-function stillSaved(job: Job, saved = registrations()): boolean {
-  return !!job.registrationId && saved.get(job.runtime.account) === job.registrationId && !stoppedBySignOut(job);
+function stillSaved(job: Job, saved = colabRegistrations().saved): boolean {
+  return !!job.runtime.registrationId && saved.get(job.runtime.account) === job.runtime.registrationId && !stoppedBySignOut(job);
 }
 
 /** Two agents never share variables by accident, because each client has its own session name. */
@@ -127,7 +118,6 @@ export class ColabJobs {
   /** Start a runtime. Refusals that need no answer from Google's side throw here. */
   async start(request: StartRequest): Promise<Job> {
     this.#makeRoom();
-    const saved = registrations();
     let runtime: OwnRuntime;
     this.#starting += 1;
     try {
@@ -135,12 +125,11 @@ export class ColabJobs {
     } finally {
       this.#starting -= 1;
     }
-    return this.#add("start", runtime, saved.get(runtime.account), request.client, undefined, job => this.#untilReady(job).then(() => ({ status: "done" })));
+    return this.#add("start", runtime, request.client, undefined, job => this.#untilReady(job).then(() => ({ status: "done" })));
   }
 
   async run(request: RunRequest): Promise<Job> {
     this.#makeRoom();
-    const saved = registrations();
     const { client, idleMinutes, releaseAfter } = request;
     const session = request.session ?? sessionOfClient(client);
     const named = request.runtime === undefined ? undefined : this.#named(request.runtime, request);
@@ -157,7 +146,7 @@ export class ColabJobs {
     this.runtimes.noteUse(runtime, client, "ran");
     // Whoever else keeps files on it may count on the time it has now.
     if (idleMinutes !== undefined) runtime.idleMinutes = named || this.runtimes.usedOnlyBy(runtime, client) ? idleMinutes : Math.max(idleMinutes, runtime.idleMinutes);
-    return this.#add("run", runtime, saved.get(runtime.account), client, session, async (job, deadline) => {
+    return this.#add("run", runtime, client, session, async (job, deadline) => {
       await this.#untilReady(job);
       const { jobMinutes } = request;
       const stuck = Promise.withResolvers<JobOutcome>();
@@ -202,7 +191,7 @@ export class ColabJobs {
   /** Null selects all saved accounts. No job metadata survives the removal of its account. */
   views(account: string | null): JobView[] {
     this.#prune();
-    const saved = registrations();
+    const saved = colabRegistrations().saved;
     return [...this.#jobs.values()].filter(job => (account === null || job.runtime.account === account) && stillSaved(job, saved))
       .map(job => this.#view(job, false));
   }
@@ -267,12 +256,12 @@ export class ColabJobs {
   }
 
   /** `work` gets the result. Releasing the runtime belongs to the job, so a finished one says whether that worked. */
-  #add(kind: Job["kind"], runtime: OwnRuntime, registrationId: string | undefined, client: string | null, session: string | undefined, work: (job: Job, deadline: Promise<JobOutcome>) => Promise<JobOutcome>, wish?: ReleaseWish): Job {
+  #add(kind: Job["kind"], runtime: OwnRuntime, client: string | null, session: string | undefined, work: (job: Job, deadline: Promise<JobOutcome>) => Promise<JobOutcome>, wish?: ReleaseWish): Job {
     const startedAt = this.clock.now();
     this.#startOrder = this.#lastStart === startedAt ? this.#startOrder + 1 : 1;
     this.#lastStart = startedAt;
     const job: Job = {
-      id: randomUUID(), kind, runtime, registrationId, client, session, startedAt, startOrder: this.#startOrder,
+      id: randomUUID(), kind, runtime, client, session, startedAt, startOrder: this.#startOrder,
       phase: runtime.state === "starting" ? "starting_runtime" : "running",
       cancelled: new AbortController(), output: new OutputCollector(), settled: Promise.resolve(),
     };

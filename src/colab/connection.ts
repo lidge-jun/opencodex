@@ -92,6 +92,7 @@ export class ColabConnections {
   }
 
   async #sendOnce(runtime: OwnRuntime, connection: ColabConnection, path: string, init: RequestInit, readDeadline?: AbortSignal): Promise<Response> {
+    this.runtimes.assertRegistered(runtime);
     const headers = new Headers(init.headers);
     headers.set(TOKEN_HEADER, connection.token);
     const signals = [runtime.gone.signal, readDeadline ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(init.signal ? [init.signal] : [])];
@@ -113,6 +114,7 @@ export class ColabConnections {
     const proxy = proxyFor(address);
     address.protocol = "wss:";
     signal.throwIfAborted();
+    this.runtimes.assertRegistered(runtime);
     const socket = openNativeSocket(address.href, { headers: { [TOKEN_HEADER]: connection.token }, ...(proxy ? { proxy } : {}) });
     const opened = Promise.withResolvers<void>();
     const over = new AbortController();

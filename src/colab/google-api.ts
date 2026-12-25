@@ -95,6 +95,15 @@ export function currentColabAccount(): string | null {
   return getAccountSet(GOOGLE_COLAB_PROVIDER_ID)?.activeAccountId ?? null;
 }
 
+/** Read selection and identity from one store snapshot. Login refresh and account removal
+ * have different lifetimes. Never forward either identity to an agent or a runtime. */
+export function colabRegistrations() {
+  const set = getAccountSet(GOOGLE_COLAB_PROVIDER_ID);
+  const active = set?.accounts.find(row => row.id === set.activeAccountId);
+  const saved = new Map((set?.accounts ?? []).map(row => [row.id, row.loginOnlyRegistrationId ?? row.loginId]));
+  return { account: active?.id ?? null, loginId: active?.loginId, saved };
+}
+
 /**
  * The saved accounts. OpenCodex looks after the runtimes of each one, also of those not in use. The
  * value is another one after each sign-in, also after one in another process.

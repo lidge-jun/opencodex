@@ -16,7 +16,7 @@ import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import type { ColabClock } from "./clock";
 import { ColabRequestError, describeColabError } from "./errors";
 import {
-  ColabApiError, colabRuntimeExists, currentColabAccount, deleteColabRuntime, listColabRuntimeSpecs, pollColabOperation, requestColabRuntime, savedColabAccounts,
+  ColabApiError, colabRegistrations, colabRuntimeExists, currentColabAccount, deleteColabRuntime, listColabRuntimeSpecs, pollColabOperation, requestColabRuntime, savedColabAccounts,
   type ColabApiErrorCode, type ColabHardware, type ColabRuntimeSpec,
 } from "./google-api";
 import { changeLedger, dropLedgerRow, readLedger, type LedgerRow } from "./ledger";
@@ -75,6 +75,8 @@ export interface ColabSession {
 export interface OwnRuntime {
   readonly id: string;
   readonly account: string;
+  /** Private identity of the account row admitted under the auth writer. Never written to the ledger. */
+  readonly registrationId: string;
   readonly hardware: ColabHardware;
   readonly createdAt: number;
   idleMinutes: number;
@@ -255,9 +257,8 @@ export class ColabRuntimes {
 
   // --- Views and choice --------------------------------------------------------------------------
 
-  #view(runtime: Pick<LedgerRow, "id" | "hardware" | "createdAt" | "idleMinutes">): RuntimeView {
+  #view(runtime: Pick<LedgerRow, "id" | "hardware" | "createdAt" | "idleMinutes">, own?: OwnRuntime): RuntimeView {
     const { id, hardware, createdAt } = runtime;
-    const own = this.#own.get(id);
     const idle = own?.state === "ready" && own.jobs.size === 0;
     return {
       id,
@@ -274,13 +275,21 @@ export class ColabRuntimes {
   }
 
   /** The runtimes of the account in use. While signed out, every one that Google did not confirm to be gone. */
-  views(account = currentColabAccount()): RuntimeView[] {
-    return this.#rows().filter(row => account === null || row.account === account).map(row => this.#view(row));
+  views(account?: string | null): RuntimeView[] {
+    const { account: selected, saved } = colabRegistrations();
+    const filter = account === undefined ? selected : account;
+    return this.#rows().filter(row => filter === null || row.account === filter).map(row => {
+      const own = this.#own.get(row.id);
+      if (!own || own.account !== row.account || own.createdAt !== row.createdAt) return this.#view(row);
+      if (saved.get(own.account) === own.registrationId) return this.#view(row, own);
+      // Preserve cleanup status, but never show old sessions to a replacement registration.
+      return { ...this.#view(row), state: own.state === "stopping" ? "stopping" : "unknown" };
+    });
   }
 
   /** Null once the runtime is gone. */
   view(runtime: OwnRuntime): RuntimeView | null {
-    return this.#own.has(runtime.id) ? this.#view(runtime) : null;
+    return this.#own.get(runtime.id) === runtime ? this.#view(runtime, runtime) : null;
   }
 
   /**
@@ -289,8 +298,9 @@ export class ColabRuntimes {
    */
   find(id: string, begun = false): OwnRuntime {
     const own = this.#own.get(id);
-    if (own && !this.#agentStops.has(id) && own.state !== "stopping" && (begun || own.account === currentColabAccount())) return own;
-    const account = currentColabAccount();
+    const { account, saved } = colabRegistrations();
+    if (own && !this.#agentStops.has(id) && own.state !== "stopping" && saved.get(own.account) === own.registrationId
+        && (begun || own.account === account)) return own;
     if (!own && readLedger().some(row => row.id === id && (account === null || row.account === account))) {
       throw new ColabRequestError("runtime_busy", "Another OpenCodex process looks after this runtime. Start one of your own.");
     }
@@ -316,8 +326,8 @@ export class ColabRuntimes {
    * last run, a ready one, the last used.
    */
   pick(wish: HardwareWish, { client, session, alone }: RuntimeSeeker): OwnRuntime | undefined {
-    const account = currentColabAccount();
-    const own = [...this.#own.values()];
+    const { account, saved } = colabRegistrations();
+    const own = [...this.#own.values()].filter(runtime => saved.get(runtime.account) === runtime.registrationId);
     const lastRun = Math.max(0, ...own.map(runtime => runtime.clients.get(client)?.ran ?? 0));
     const rank = (runtime: OwnRuntime): number[] => {
       const { prepared = 0, ran = 0 } = runtime.clients.get(client) ?? {};
@@ -333,17 +343,18 @@ export class ColabRuntimes {
 
   // --- Start -------------------------------------------------------------------------------------
 
-  #startingAccount(): { account: string; loginId?: string } {
+  #startingAccount() {
     if (this.#stopped.signal.aborted) throw new ColabRequestError("shutting_down");
-    const account = currentColabAccount();
-    const saved = savedColabAccounts();
+    const { account, loginId, saved } = colabRegistrations();
     if (account === null || this.#ending.includes(account) || !saved.has(account)) throw new ColabApiError("not_signed_in");
-    return { account, loginId: saved.get(account) };
+    const registrationId = saved.get(account);
+    if (!registrationId) throw new ColabApiError("sign_in_again");
+    return { account, loginId, registrationId };
   }
 
   /** Record a new runtime and ask Google for it. The answer comes before the runtime is ready. */
   async start(wish: HardwareWish, idleMinutes: number, client: string | null = null): Promise<OwnRuntime> {
-    const { account, loginId } = this.#startingAccount();
+    const { account, loginId, registrationId } = this.#startingAccount();
     const hardware = chooseHardware(await listColabRuntimeSpecs(account), wish);
     const createdAt = this.#clock.now();
     const row: LedgerRow = {
@@ -352,7 +363,7 @@ export class ColabRuntimes {
     try {
       await withLoginOnlyAdmission(GOOGLE_COLAB_PROVIDER_ID, () => changeLedger(rows => {
         const active = this.#startingAccount();
-        if (active.account !== account || active.loginId !== loginId) throw new ColabApiError("account_changed");
+        if (active.account !== account || active.loginId !== loginId || active.registrationId !== registrationId) throw new ColabApiError("account_changed");
         const { maxRuntimes } = readColabState().limits;
         if (maxRuntimes !== undefined && rows.filter(other => other.account === account).length >= maxRuntimes) {
           throw new ColabRequestError("limit_reached", `The user allows at most ${maxRuntimes} Colab runtime${maxRuntimes === 1 ? "" : "s"} at a time. Use or stop a running one.`);
@@ -364,7 +375,7 @@ export class ColabRuntimes {
       throw error;
     }
     const runtime: OwnRuntime = {
-      id: row.id, account, hardware, createdAt, idleMinutes, confirmed: false, state: "starting", ready: Promise.resolve(),
+      id: row.id, account, registrationId, hardware, createdAt, idleMinutes, confirmed: false, state: "starting", ready: Promise.resolve(),
       sessions: new Map(), jobs: new Map(), clients: new Map(), transfers: 0, lastUsedAt: createdAt, gone: new AbortController(),
     };
     this.noteUse(runtime, client, "prepared");
@@ -424,8 +435,7 @@ export class ColabRuntimes {
         // A delayed reply can outlive another proxy's DELETE and sign-out. Never
         // recreate its row or take over a replacement with the same runtime ID.
         if (!current) {
-          const saved = savedColabAccounts();
-          detached = !saved.has(account) || saved.get(account) !== loginId;
+          detached = colabRegistrations().saved.get(account) !== runtime.registrationId;
           throw stoppedElsewhere();
         }
         if (current.account !== account || current.createdAt !== row.createdAt || current.owner.pid !== row.owner.pid
@@ -439,7 +449,7 @@ export class ColabRuntimes {
       // A stop from another process takes precedence over all work waiting for this runtime.
       if (stopWanted) throw stoppedElsewhere();
     } catch (error) {
-      // A missing file with the original sign-in may still mean a billable
+      // A missing file with the same saved registration may still mean a billable
       // runtime. Keep the normal cleanup and retry path in that case.
       if (detached) this.#leave(runtime, error);
       else void this.#release(runtime, error);
@@ -474,6 +484,11 @@ export class ColabRuntimes {
     return this.#used(runtime);
   }
 
+  /** A fresh account registration never inherits access to a cached runtime token. */
+  assertRegistered(runtime: OwnRuntime): void {
+    if (colabRegistrations().saved.get(runtime.account) !== runtime.registrationId) throw new ColabRequestError("runtime_not_found");
+  }
+
   /** Only a receipt for this exact instance admits more work on an inactive account. */
   async transfer<T>(id: string, { client, kind, previous }: { client: string | null; kind: "upload" | "download"; previous?: OwnRuntime }, work: (runtime: OwnRuntime) => Promise<T>): Promise<T> {
     const runtime = this.find(id, previous !== undefined);
@@ -482,7 +497,9 @@ export class ColabRuntimes {
     this.noteUse(runtime, client, kind === "upload" ? "prepared" : "read");
     runtime.transfers += 1;
     try {
-      return await work(runtime);
+      const result = await work(runtime);
+      this.assertRegistered(runtime);
+      return result;
     } finally {
       runtime.transfers -= 1;
       void this.#used(runtime);
@@ -637,12 +654,12 @@ export class ColabRuntimes {
       const gone = new Map<string, boolean>();
       // A later readable ledger cannot prove that it still contains every row missed earlier.
       let complete = true;
-      // Another owner may be waiting to retry an unconfirmed create. Fence those requests
-      // before issuing DELETE. Problems with the ledger must never prevent sign-out.
+      // Ask other owners to stop pending creates and retry failed cleanup when this account
+      // can be reached again. Problems with the ledger must never prevent sign-out.
       try {
         await changeLedger(rows => {
-          const pending = (row: LedgerRow) => row.account === account && !row.confirmed && !row.stopWanted;
-          return rows.some(pending) ? rows.map(row => pending(row) ? { ...row, stopWanted: true } : row) : null;
+          const needsStop = (row: LedgerRow) => row.account === account && !row.stopWanted;
+          return rows.some(needsStop) ? rows.map(row => needsStop(row) ? { ...row, stopWanted: true } : row) : null;
         });
       } catch (error) {
         if (!(error instanceof ColabSettingsError)) throw error;

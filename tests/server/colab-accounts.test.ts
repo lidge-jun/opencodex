@@ -1,5 +1,6 @@
 /** Several saved Google accounts: only the user switches, and a runtime stays with the account that started it. */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { setColabServiceForTests } from "../../src/colab/service";
 import { statusFields } from "../../src/colab/mcp-results";
 import type { ColabStatus } from "../../src/colab/status";
 import { getAccountSet, getCredential, listAccounts, removeAccount, saveAccountCredential, setAccountAlias } from "../../src/oauth/store";
@@ -179,6 +180,7 @@ describe("a runtime of an account that is not in use", () => {
     const start = await put("/content/a.txt", 1, false);
     expect(start.status).toBe(200);
     const ticket = start.headers.get("x-ocx-colab-next");
+    await ocx.google.signInAs("one"); // Renewing the saved row keeps the begun transfer valid.
     await use(second);
     const sent = colab.fileRequests.length;
     expect((await put("b.txt", 1, true)).status).toBe(404);
@@ -339,6 +341,76 @@ describe("a runtime of an account that is not in use", () => {
 describe("removing an account", () => {
   const guarded = (id: string) => ocx.call("DELETE", `/api/oauth/accounts?provider=${ID}&idWithoutSwitch=${id}`);
 
+  for (const kind of ["run", "runtimes"] as const) {
+    test(`a ${kind} job follows the registration selected by runtime admission`, async () => {
+      // Stand in for another writer replacing the saved row just before start reads it.
+      const owner = ocx.service.runtimes;
+      const start = owner.start.bind(owner);
+      const swap = spyOn(owner, "start").mockImplementationOnce(async (...args) => {
+        await removeAccount(ID, first);
+        await ocx.google.signInAs("one");
+        expect((await use(first)).status).toBe(200);
+        return start(...args);
+      });
+      try {
+        const job = await ocx.job(kind);
+        expect(job).toMatchObject({ status: "done", runtime: { state: "ready" } });
+        expect(ocx.service.jobs.view(ocx.service.jobs.get(job.jobId))).not.toHaveProperty("outputWithheld");
+        const row = listAccounts(ID).find(r => r.id === first)!;
+        expect(JSON.stringify([job, ocx.ledger, await status()])).not.toContain(row.loginOnlyRegistrationId!);
+      } finally { swap.mockRestore(); }
+    });
+  }
+
+  test("removal in another proxy fences cached transfers, including after the same account is added back", async () => {
+    const id = await ocx.ready();
+    const proxy = ocx.service;
+    const root = `/api/colab/runtimes/${id}/files`;
+    const stock = colab.runtimes.get(id)!.files;
+    stock.set("/content/read", Buffer.from("abcdef"));
+    const read = (offset: number, continuation?: string | null) =>
+      ocx.raw("GET", `${root}?path=read&offset=${offset}&length=2`, { continuation });
+    const upload = (part: number, continuation?: string | null) => ocx.raw("PUT",
+      `${root}?path=write&upload=one&part=${part}&last=${part === 1 ? 0 : 1}`, { bytes: Buffer.from("x"), continuation });
+    const next = (r: Response) => r.headers.get("x-ocx-colab-next");
+    const downloadTicket = next(await read(0));
+    const secondTicket = next(await read(0));
+    const uploadTicket = next(await upload(1));
+    for (const ticket of [downloadTicket, secondTicket, uploadTicket]) expect(ticket).toBeTruthy();
+    const sent = colab.fileRequests.length;
+    ocx.restart({ ownerGone: () => false });
+    colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+    expect(await remove(first)).toMatchObject({ status: 200, body: { cleanupIncomplete: true } });
+    expect(colab.runtimes.has(id)).toBe(true);
+    expect(ocx.ledger.runtimes).toMatchObject([{ id, confirmed: true, stopWanted: true }]);
+    setColabServiceForTests(proxy);
+    try {
+      expect((await read(2, downloadTicket)).status).toBe(404);
+      expect((await upload(2, uploadTicket)).status).toBe(404);
+      await ocx.google.signInAs("one");
+      expect((await use(first)).status).toBe(200);
+      expect((await read(2, secondTicket)).status).toBe(404);
+      expect((await read(0)).status).toBe(404);
+      expect(colab.fileRequests).toHaveLength(sent);
+      expect(stock.has("/content/write")).toBe(false);
+      // Reauthentication may already have retried the refused DELETE. Respect the cleanup backoff.
+      expect(colab.runtimes.has(id)).toBe(true);
+      colab.onRest = undefined;
+      await colab.clock.advance(MINUTE);
+      expect(colab.runtimes.has(id)).toBe(false);
+      expect(ocx.ledger.runtimes).toEqual([]);
+    } finally { setColabServiceForTests(ocx.service); }
+  });
+
+  test("a file response in flight is withheld when the registration disappears", async () => {
+    const id = await ocx.ready();
+    const response = ocx.service.runtimes.transfer(id, { client: null, kind: "download" }, async () => {
+      expect(await removeAccount(ID, first)).toBe(true);
+      return Buffer.from("withheld");
+    });
+    await expect(response).rejects.toMatchObject({ code: "runtime_not_found" });
+  });
+
   test("adding the same identity back cannot recover a released runtime's cached output", async () => {
     colab.python = () => ({ stdout: "private output\n" });
     const { jobId } = await ocx.job("run", { session: "private-session", releaseAfter: true });
@@ -394,6 +466,9 @@ describe("removing an account", () => {
     });
     expect(ocx.service.jobs.get(jobId).outcome?.stdout).toBe("private output\n");
     expect(ocx.service.jobs.views(first)).toEqual([]);
+    const visible = ocx.service.runtimes.views(first);
+    expect(visible).toHaveLength(1); // Keep the information needed to release a billable runtime.
+    expect(visible[0]).toMatchObject({ sessions: [], runningJobs: 0 });
     expect(await ocx.follow(jobId)).toMatchObject({ code: "job_not_found" });
   });
 

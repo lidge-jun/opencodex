@@ -429,8 +429,15 @@ describe("giving a runtime back", () => {
     expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
   });
 
-  test("a ledger lost during creation still leaves a billable runtime to clean up", async () => {
+  test.each([false, true])("a lost ledger during creation still requires cleanup, reauthenticated=%s", async reauth => {
     const { pending, finish } = await delayedCreation();
+    const before = getAccountSet("google-colab")!.accounts[0]!;
+    if (reauth) {
+      await ocx.google.signIn();
+      const after = getAccountSet("google-colab")!.accounts[0]!;
+      expect(after.loginId).not.toBe(before.loginId);
+      expect(after.loginOnlyRegistrationId).toBe(before.loginOnlyRegistrationId);
+    }
     rmSync(colabLedgerPath());
     colab.onRest = method => method === "DELETE" ? new Response(null, { status: 503 }) : undefined;
     finish();
