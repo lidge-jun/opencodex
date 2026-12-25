@@ -365,11 +365,9 @@ export function evaluateGptTargetQuota(
   }
 
   if (signal.tier === "unknown" && deps.externalSnapshot) {
-    const ext = (resolved.codexAccountId
+    const ext = resolved.codexAccountId
       ? deps.externalSnapshot[`codexAccount:${resolved.codexAccountId}`]
-      : undefined)
-      ?? deps.externalSnapshot[target.provider]
-      ?? deps.externalSnapshot[resolved.providerName];
+      : (deps.externalSnapshot[target.provider] ?? deps.externalSnapshot[resolved.providerName]);
     if (ext) {
       if (ext.exhausted) {
         return {

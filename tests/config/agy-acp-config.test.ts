@@ -263,13 +263,12 @@ describe("antigravity-acp configuration", () => {
     expect(messages(validateConfigCandidate(config({}, { "antigravity-acp": { ...acp, adapter: "google", apiKey: "AIza-test" } })))).toContain("uses the CLI's own sign-in");
   });
 
-  test("never a combo target, disabled members included", () => {
+  test("allowed as a combo target (delegated via official agy acp --sandbox, never raw proxy)", () => {
     const result = validateConfigCandidate(config({ combos: { mixed: { targets: [
       { provider: "google", model: "gemini-3.8-flash" },
       { provider: "antigravity-acp", model: "gemini-3.8-flash", disabled: true },
     ] } } }));
-    expect(result.ok).toBe(false);
-    expect(messages(result)).toContain("cannot be a combo target");
+    expect(result.ok).toBe(true);
   });
 
   test("never a combo's decision model: a JEV decision call is combo machinery, not a person", () => {

@@ -25,6 +25,7 @@ import { parseSyntheticRowId } from "../fast-row";
 import { recallComboForLane } from "./combo-session-recall";
 import { sessionLaneIdFromRequest } from "../request-log-conversation";
 import { isLocalCompactionCheckpoint } from "../../responses/compaction-history-framing";
+import { isLaneSwitchedToAgy } from "../../task-delegation-combo/combo-agy-session-registry";
 
 const GPT_FAMILY_PATTERN = /^(?:gpt-|o1(?:$|[-.])|o3(?:$|[-.])|o4(?:$|[-.])|chatgpt-)/i;
 const SYNTHETIC_ROW_SUFFIX = /--(?:fast|minimal|low|medium|high|xhigh|max|none)$/i;
@@ -317,7 +318,8 @@ export function resolveCompactionRoutingPlan(
 
   const sourceModel = raw.model;
   const baseSource = sourceSelectorOf(config, sourceModel);
-  const sourceCombo = recallComboForLane(config, sessionLaneIdFromRequest(headers), baseSource);
+  const lane = sessionLaneIdFromRequest(headers);
+  const sourceCombo = recallComboForLane(config, lane, baseSource);
   const override = config.compactionRouting;
   const configuredModel = typeof override?.model === "string" ? override.model.trim() : "";
   const effortValid = override?.reasoningEffort === undefined
@@ -335,6 +337,7 @@ export function resolveCompactionRoutingPlan(
   const agyInvolved = trigger === "auto"
     && (
       selectorTargetsAgy(config, effectiveSelector)
+      || isLaneSwitchedToAgy(lane, options.now)
       || (overrideMatches && selectorTargetsAgy(config, configuredModel))
     );
 

@@ -1497,4 +1497,49 @@ describe("audit hardening guards", () => {
       await server.close();
     }
   });
+
+  test("account-pinned GPT target does not fall back to provider-wide externalSnapshot when codexAccount entry is missing", () => {
+    const root = makeTempDir("ocx-tdc-acct-pin-");
+    const ws = join(root, "repo");
+    mkdirSync(ws, { recursive: true });
+    const cfg = makeConfig(ws);
+    cfg.codexAccounts = [
+      { id: "acct-1", email: "a1@example.com", accessToken: "tok", refreshToken: "ref", accountId: "acct-1" },
+    ] as never;
+    cfg.codexAccountNamespaces = { acct1: "acct-1" };
+
+    const result = evaluateGptTargetQuota(
+      cfg,
+      { provider: "acct1", model: "gpt-6.1-sol" },
+      Date.now(),
+      95,
+      {
+        isDestinationQuotaExhausted: () => false,
+        readQuotaSignal: () => ({ tier: "unknown" }),
+        externalSnapshot: {
+          openai: { usedPercent: 100, exhausted: true, source: "disk_cache" },
+          acct1: { usedPercent: 100, exhausted: true, source: "disk_cache" },
+        },
+      },
+    );
+    expect(result.available).toBe(true);
+    expect(result.reason).toBe("ok");
+    expect(result.tier).toBe("unknown");
+
+    const pinnedExhausted = evaluateGptTargetQuota(
+      cfg,
+      { provider: "acct1", model: "gpt-6.1-sol" },
+      Date.now(),
+      95,
+      {
+        isDestinationQuotaExhausted: () => false,
+        readQuotaSignal: () => ({ tier: "unknown" }),
+        externalSnapshot: {
+          "codexAccount:acct-1": { usedPercent: 99, exhausted: true, source: "disk_cache" },
+        },
+      },
+    );
+    expect(pinnedExhausted.available).toBe(false);
+    expect(pinnedExhausted.reason).toBe("quota_exhausted");
+  });
 });

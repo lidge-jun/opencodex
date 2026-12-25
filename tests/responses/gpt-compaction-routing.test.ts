@@ -413,4 +413,57 @@ describe("GPT-only compaction routing", () => {
     expect(gptCompactionRoutingConfigError(autoWithAgy)).toContain("cannot include Antigravity");
     expect(validateConfigCandidate(autoWithAgy).ok).toBe(false);
   });
+
+  test("leaves non-AGY combo compactionRouting untouched while locking AGY-switched lanes to openai/gpt-6-luna", async () => {
+    const { markLaneSwitchedToAgy, resetComboAgySessionRegistryForTests } = await import("../../src/task-delegation-combo/combo-agy-session-registry");
+    const { sessionLaneIdFromRequest } = await import("../../src/server/request-log-conversation");
+    resetComboAgySessionRegistryForTests();
+    try {
+      const config = baseConfig({
+        compactionRouting: { model: "openai/gpt-6.1-sol", triggers: ["auto"] },
+        combos: {
+          "gpt-only": { targets: [{ provider: "openai", model: "gpt-6.1-sol" }] },
+        },
+      });
+      const normalHeaders = new Headers({
+        "session-id": "non-agy-lane",
+        "x-codex-turn-metadata": JSON.stringify({
+          request_kind: "compaction",
+          compaction: { trigger: "auto", implementation: "responses" },
+        }),
+      });
+      const normalBody = { model: "combo/gpt-only", input: [{ type: "compaction_trigger" }] };
+      const normalOverride = applyCompactionRoutingOverride(normalBody, normalHeaders, config, { endpoint: "responses" });
+      expect(normalOverride?.autoGptFallback).toBeUndefined();
+      expect(normalOverride?.autoCompactionAbort).toBeUndefined();
+      expect(normalBody.model).toBe("openai/gpt-6.1-sol");
+
+      const agyHeaders = new Headers({
+        "session-id": "switched-agy-lane",
+        "x-codex-turn-metadata": JSON.stringify({
+          request_kind: "compaction",
+          compaction: { trigger: "auto", implementation: "responses" },
+        }),
+      });
+      markLaneSwitchedToAgy(sessionLaneIdFromRequest(agyHeaders));
+      const switchedBody = { model: "combo/gpt-only", input: [{ type: "compaction_trigger" }] };
+      const switchedOverride = applyCompactionRoutingOverride(switchedBody, agyHeaders, config, { endpoint: "responses" });
+      expect(switchedOverride).toMatchObject({ excludeAgyTargets: true, autoGptFallback: true });
+      expect(switchedBody.model).toBe(AUTO_COMPACTION_GPT6_LUNA_MODEL);
+
+      const manualHeaders = new Headers({
+        "session-id": "switched-agy-lane",
+        "x-codex-turn-metadata": JSON.stringify({
+          request_kind: "compaction",
+          compaction: { trigger: "manual", implementation: "responses" },
+        }),
+      });
+      const manualBody = { model: "combo/gpt-only", input: [{ type: "compaction_trigger" }] };
+      const manualOverride = applyCompactionRoutingOverride(manualBody, manualHeaders, config, { endpoint: "responses" });
+      expect(manualOverride?.autoCompactionAbort).toBeUndefined();
+      expect(manualOverride?.autoGptFallback).toBeUndefined();
+    } finally {
+      resetComboAgySessionRegistryForTests();
+    }
+  });
 });

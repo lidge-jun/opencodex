@@ -55,6 +55,7 @@
   "codex-ws-incremental.test.ts": "responses",
   "codex-ws-pool-contention.test.ts": "responses",
   "codex-ws-recovery-budget.test.ts": "responses",
+  "combo-agy-delegation.test.ts": "responses",
   "combo-codex-ws-overload-failover.test.ts": "responses",
   "combo-replay-refusal-attribution.test.ts": "responses",
   "combo-stream-attempt-timing.test.ts": "responses",

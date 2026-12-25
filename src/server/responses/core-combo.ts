@@ -62,7 +62,6 @@ import {
   comboFailureCooldownScope,
   JEV_PROVIDER_ID,
   jevDecisionBackendFor,
-  resolveJevComboDecision,
   type ComboPick,
   type JevCandidate,
   type JevDecision,
@@ -176,6 +175,7 @@ import { createJevModelInvoker } from "./jev-model-invoke";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
 import { isAutoCompactionTurn } from "../../adapters/agy-acp/policy";
 import { isAgyProviderTarget } from "./gpt-compaction-routing";
+import { checkToolLoopQuotaSwitchToAgy, executeComboAgyDelegation, resolveComboJevDecisionSafe, tryComboAgyActiveFollowup } from "../../task-delegation-combo/combo-agy-delegation";
 import { clientWireOf } from "../inference/client-wire";
 import { resolveContextPrincipal } from "../auth-cors";
 
@@ -588,12 +588,16 @@ export async function executeComboResponses(
   // selectable (#7298). Override routes never record a lane target, so they never pin either.
   // The model that served the lane's last turn is read first, since an unusable pin can forget its lane.
   const overrideRoute = Boolean(options.compactionRoutingOverride || options.mainHardLockFallbackOverride);
+  if (!overrideRoute && !autoCompactionExcludesAgy && toolLoopLane) {
+    const activeAgyResponse = await tryComboAgyActiveFollowup({ req, body, comboId, combo, config: selectionConfig, responseModel, lane: toolLoopLane, ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", abortSignal: options.abortSignal, targetEligible });
+    if (activeAgyResponse) return activeAgyResponse;
+  }
   const recordedServingModel = overrideRoute || !isToolLoopContinuation(body) ? undefined : servingModelForLane(toolLoopLane, comboId);
   // A quota-only pin that only lacks paid-call consent is refused for consent, as a new turn is.
   let pinBlockedByConsent = false;
   // A quota-only pin whose Claude model rejects the forced choice is refused for that, naming the model.
   let pinBlockedByForcedChoice: string | undefined;
-  const toolLoopPinRaw = options.compactionRoutingOverride || options.mainHardLockFallbackOverride
+  const toolLoopPinRawInner = options.compactionRoutingOverride || options.mainHardLockFallbackOverride
     ? undefined
     : toolLoopPinnedPick({
       config: selectionConfig,
@@ -609,11 +613,17 @@ export async function executeComboResponses(
       quotaExhausted,
       now: initialNow,
     });
-  const toolLoopPin = withComboTargetBinding(admittedBindings, toolLoopPinRaw);
+  const toolLoopPinRaw = withComboTargetBinding(admittedBindings, toolLoopPinRawInner);
+  const toolLoopQuotaSwitch = toolLoopPinRaw === "quota-exhausted" && !options.abortSignal?.aborted
+    ? checkToolLoopQuotaSwitchToAgy({ config: selectionConfig, combo, body, headers: req.headers, eligible: targetEligible })
+    : null;
+  if (toolLoopQuotaSwitch instanceof Response) return toolLoopQuotaSwitch;
+  const toolLoopPin = toolLoopQuotaSwitch === "allow" ? undefined : toolLoopPinRaw;
+  const toolLoopExhaustedKey = toolLoopQuotaSwitch === "allow" ? recallComboTargetForLane(config, toolLoopLane, comboId) : undefined;
   if (toolLoopPin === "quota-exhausted") {
     return options.abortSignal?.aborted ? clientCancelledResponse() : toolLoopQuotaExhaustedResponse();
   }
-  if (!toolLoopPin && combo.quotaOnlyFallback && isToolLoopContinuation(body)) {
+  if (!toolLoopPin && combo.quotaOnlyFallback && isToolLoopContinuation(body) && toolLoopQuotaSwitch !== "allow") {
     if (options.abortSignal?.aborted) return clientCancelledResponse();
     if (pinBlockedByForcedChoice) return refuseMandatoryToolChoice(logCtx, options, pinBlockedByForcedChoice);
     return pinBlockedByConsent ? comboMeteredConsentRefused() : toolLoopTargetUnavailableResponse();
@@ -622,6 +632,7 @@ export async function executeComboResponses(
   const pinnedRouteIdentity = toolLoopPin && combo.quotaOnlyFallback
     ? recallComboTargetForLane(config, toolLoopLane, comboId)?.routeIdentity : undefined;
   let pick = toolLoopPin ?? await pickWithWait({
+    exclude: toolLoopExhaustedKey ? [targetKey(toolLoopExhaustedKey)] : undefined,
     eligible: targetEligible,
     now: initialNow,
   });
@@ -759,7 +770,8 @@ export async function executeComboResponses(
       combo.decisionQuotaSignals === true ? { config, tiers: combo.decisionQuotaTiers } : undefined,
     );
     const decide = (candidates: JevCandidate[], fallbackDecision: Pick<JevDecision, "targetKey" | "effort">) =>
-      resolveJevComboDecision({
+      resolveComboJevDecisionSafe({
+        combo,
         body,
         candidates,
         fallback: fallbackDecision,
@@ -1373,7 +1385,17 @@ export async function executeComboResponses(
     });
     let response: Response;
     let sendRefused = false;
-    try {
+    if (targetRoute.provider.adapter === "agy-acp" || isAgyProviderTarget(selectionConfig, pick.target.provider)) {
+      const agyOutcome = await executeComboAgyDelegation({
+        req, body, comboId, config: selectionConfig, target: pick.target, targetRoute, responseModel, lane: toolLoopLane,
+        ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", effort: jevEffortApplies ? turnEffort?.effort : combo.defaultEffort,
+        abortSignal: options.abortSignal,
+        onSuccess: info => { settleServingSuccess(); if (!overrideRoute) { rememberComboForLane(toolLoopLane, comboId, completedTarget, info.model, writerGeneration, jevEffortApplies ? turnEffort : undefined); jevPin?.complete(targetKey(completedTarget), failedPinEffortDecision ? undefined : initialJevDecision, writerGeneration); } },
+      });
+      if (agyOutcome.ok) { attemptRetained = true; finishRequestAttempt(attempt, 200, Date.now() - segmentStartedAt(), agyOutcome.usage); return agyOutcome.response; }
+      if (!agyOutcome.retryable) { attemptRetained = true; finishRequestAttempt(attempt, agyOutcome.status, Date.now() - segmentStartedAt(), childLog.usage); return agyOutcome.response; }
+      response = agyOutcome.response;
+    } else try {
       const currentTargetProvider = pick.target.provider;
       const remainingTargets = combo.strategy === "jev"
         ? combo.targets.filter(target => !pick!.attempted.includes(targetKey(target)))
@@ -1702,7 +1724,11 @@ export async function executeComboResponses(
       && isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl);
     const confirmedExhaustion = combo.quotaOnlyFallback
       && confirmedComboExhaustion(failure, { openRouterBudgetAllowed: isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl) });
-    const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || toolLoopPin))
+    const toolLoopHopCheck = toolLoopPin && confirmedExhaustion && !failure.nonReplayable && !spentReplacement
+      ? checkToolLoopQuotaSwitchToAgy({ config: selectionConfig, combo, body, headers: req.headers, eligible: targetEligible })
+      : null;
+    if (toolLoopHopCheck instanceof Response) { adoptFailedChildLog(childLog); return toolLoopHopCheck; }
+    const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || (toolLoopPin && toolLoopHopCheck !== "allow")))
       ? "stop"
       : localDeadline || isPolicyCandidateRefusal(failure.response) ? "hop"
       : comboFailureDecision(failure.response.status, failure.classificationText, {

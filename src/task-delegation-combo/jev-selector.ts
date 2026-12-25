@@ -7,12 +7,13 @@
  */
 import type { OcxComboDefaultEffort, OcxConfig } from "../types";
 import type { JevCandidate, JevDecision } from "../combos/jev";
-import { resolveJevComboDecision, type ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
+import type { ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
 import type { JevModelInvoke } from "../combos/jev-model-backend";
 import { jevQuotaSignalForTarget } from "../combos/jev-quota";
 import { AGY_ACP_PROVIDER_ID } from "../config/schema/agy-acp-references";
 import { isAgyOrchestratorModel } from "../agy-delegation/orchestrator-model";
 import type { AgyDelegationEffort } from "../agy-delegation/types";
+import { resolveComboJevDecisionSafe } from "./combo-agy-delegation";
 import type { OcxTaskDelegationAgyTarget, OcxTaskDelegationComboConfig, TaskDelegationComboRequest } from "./types";
 
 const DEFAULT_AGY_EFFORTS: readonly AgyDelegationEffort[] = ["low", "medium", "high"];
@@ -126,7 +127,6 @@ export async function selectAgyTargetWithJev(
       : first.reasoningEfforts[0]!;
   const fallback = { targetKey: first.key, effort: fallbackEffort };
 
-  const invoke = options.resolveDecision ?? resolveJevComboDecision;
   const decisionModel = combo.decisionModel?.trim();
   let invokeModel = options.invokeModel;
   if (decisionModel && !invokeModel && !options.resolveDecision) {
@@ -145,7 +145,9 @@ export async function selectAgyTargetWithJev(
     ? (combo.decisionTimeoutMs !== undefined ? Math.min(combo.decisionTimeoutMs, Math.max(1, Math.floor(options.timeoutMs))) : Math.max(1, Math.floor(options.timeoutMs)))
     : combo.decisionTimeoutMs;
 
-  const decision = await invoke({
+  const decision = await resolveComboJevDecisionSafe({
+    combo: { decisionProvider: combo.decisionProvider, decisionModel },
+    resolveDecision: options.resolveDecision,
     body: buildCleanTaskStateBody(request),
     candidates,
     fallback,

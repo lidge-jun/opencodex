@@ -5,6 +5,7 @@
   "chat-data-only-sse.test.ts": "responses",
   "chat-video-input-refusal.test.ts": "responses",
   "codex-eager-tool-catalog.test.ts": "responses",
+  "combo-agy-delegation.test.ts": "responses",
   "compaction-overflow-shrink.test.ts": "responses",
   "current-turn-tool-catalog-direct.test.ts": "responses",
   "current-turn-tool-catalog-namespace.test.ts": "responses",
