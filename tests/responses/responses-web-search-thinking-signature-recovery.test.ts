@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { anthropicToolCallId } from "../../src/adapters/tool-call-id";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import { markResponseNonReplayable, SendBudgetExhaustedError, providerErrorDestinationLabel } from "../../src/lib/upstream-retry";
 import { createSpendReservationLedger, DEFAULT_SPEND_RESERVATION_POLICY, type SpendJournal } from "../../src/lib/spend-reservation-ledger";
@@ -794,6 +795,23 @@ describe("Anthropic thinking after a replayed hosted search", () => {
     expect(body.thinking).toEqual({ type: "adaptive", display: "updates", block_binding: { prefix_mismatch_behavior: "drop_block" } });
     expect(betas).toContain(binding);
     expect(betas).toContain("thinking-display-updates-2026-08-18");
+  });
+
+  test.each([false, true])("tracks normalized search IDs through the wire allocator (collision=%s)", async collision => {
+    const id = "w".repeat(65);
+    const reserved = anthropicToolCallId(id)!;
+    const prior = collision ? [
+      { type: "function_call", call_id: reserved, name: "lookup", arguments: "{}" },
+      { type: "function_call_output", call_id: reserved, output: "client result" },
+    ] : [];
+    const { body, betas } = await replay([...prior, { ...hosted, id }, signed]);
+    const blocks = body.messages.flatMap((message: { content: unknown }) => Array.isArray(message.content) ? message.content : []);
+    const search = blocks.find((block: { name?: string }) => block.name === "web_search");
+    expect(search.id.length).toBeLessThanOrEqual(64);
+    expect(search.id === reserved).toBe(!collision);
+    expect(blocks).toContainEqual(expect.objectContaining({ type: "tool_result", tool_use_id: search.id }));
+    expect(body.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
+    expect(betas).toContain(binding);
   });
 
   test("also covers redacted thinking following a reconstructed search", async () => {

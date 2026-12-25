@@ -825,7 +825,7 @@ export function messagesToAnthropicFormat(
   toolNames: { toWire: (name: string) => string },
   serverReplay?: ReadonlyMap<string, readonly Record<string, unknown>[]>,
   relocateCallerSystem = false,
-): { system: string[]; callerSystem: string[]; messages: unknown[] } {
+): { system: string[]; callerSystem: string[]; messages: unknown[]; thinkingAfterSearchReplay: boolean } {
   // The client's server-tool exchanges go back ahead of the block they preceded. Their anchors are
   // unique in the caller's history (replayedAnthropicServerBlocks drops repeated ones); each is used once.
   const pendingReplay = new Map(serverReplay);
@@ -838,6 +838,10 @@ export function messagesToAnthropicFormat(
   // call got, and two distinct raw ids must never collapse into one. Conforming ids are claimed
   // first so a rewritten id can never squat on an id another call legitimately owns.
   const callIds = createToolCallIdAllocator();
+  const replayIds = parsed._replayedWebSearchCells?.length
+    ? new Set(parsed._replayedWebSearchCells.map(cell => cell.callId)) : undefined;
+  let replayedSearchResult = false;
+  let thinkingAfterSearchReplay = false;
   for (const message of parsed.context.messages) {
     if (message.role === "assistant") {
       for (const part of (message as OcxAssistantMessage).content) {
@@ -971,6 +975,11 @@ export function messagesToAnthropicFormat(
         }
         const content = (captured ?? (signed ? originalOrder : [...preface, ...toolUses])).filter(block => keepAnthropicReplayBlock(parsed, block as Record<string, unknown>));
         if (content.length === 0) break;
+        // Only count thinking that survived the destination and rejection filters.
+        if (replayedSearchResult && !thinkingAfterSearchReplay) {
+          thinkingAfterSearchReplay = content.some(block => isAnthropicRecord(block)
+            && (block.type === "thinking" || block.type === "redacted_thinking"));
+        }
         messages.push({ role: "assistant", content });
         if (toolUseIds.length > 0) {
           const requiredIds = new Set(toolUseIds);
@@ -985,6 +994,9 @@ export function messagesToAnthropicFormat(
             // missing-result block. lookup() never mints an id: a result with no call stays orphan.
             const wireResultId = callIds.lookup(tr.toolCallId);
             if (wireResultId !== undefined && requiredIds.has(wireResultId) && !seen.has(wireResultId)) {
+              // Match the parser's raw ID only after the allocator has paired this result
+              // on the wire. Long or colliding IDs may have been rewritten.
+              if (replayIds?.has(tr.toolCallId)) replayedSearchResult = true;
               resultBlocks.push(toAnthropicToolResult(tr, wireResultId));
               seen.add(wireResultId);
             } else {
@@ -1027,7 +1039,7 @@ export function messagesToAnthropicFormat(
     messages.push({ role: "user", content: "(continue)" });
   }
 
-  return { system, callerSystem, messages };
+  return { system, callerSystem, messages, thinkingAfterSearchReplay };
 }
 
 export function toolsToAnthropicFormat(parsed: OcxParsedRequest, toolNames: { toWire: (name: string) => string }): unknown[] | undefined {

@@ -10,26 +10,6 @@ export const THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
  * top-level `safeguards` field and the verdicts come back in `message_delta.delta.safeguard_results`. */
 export const DANGEROUS_TOOL_USE_BETA = "dangerous-tool-use-2026-09-03";
 
-/**
- * A replayed hosted cell cannot reproduce the entire assistant turn that ran the search.
- * Check the serialized history so stripped thinking and search-only declarations do not
- * opt a request into the binding beta. A fresh search inside this request is lossless.
- */
-export function hasThinkingAfterReplayedSearch(messages: readonly unknown[], cells: readonly { callId: string }[]): boolean {
-  const ids = new Set(cells.map(cell => cell.callId));
-  let afterSearch = false;
-  for (const message of messages) {
-    if (!isRec(message) || !Array.isArray(message.content)) continue;
-    for (const block of message.content) {
-      if (!isRec(block)) continue;
-      if (message.role === "user" && block.type === "tool_result" && typeof block.tool_use_id === "string"
-        && ids.has(block.tool_use_id)) afterSearch = true;
-      if (afterSearch && message.role === "assistant" && (block.type === "thinking" || block.type === "redacted_thinking")) return true;
-    }
-  }
-  return false;
-}
-
 interface BetaBodyPair {
   beta: string;
   path: readonly string[];
