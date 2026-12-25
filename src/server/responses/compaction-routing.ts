@@ -5,7 +5,14 @@ import { resolvePolicyProfileId } from "../../routing/profile";
 import { parseSyntheticRowId } from "../fast-row";
 import { recallComboForLane } from "./combo-session-recall";
 import { sessionLaneIdFromRequest } from "../request-log-conversation";
-import { resolveCompactionRoutingPlan } from "./gpt-compaction-routing";
+import {
+  autoCompactionAbortResponse,
+  resolveCompactionRoutingPlan,
+  wrapAutoCompactionGpt6LunaErrorResponse,
+  type AutoCompactionAbortInfo,
+} from "./gpt-compaction-routing";
+
+export { autoCompactionAbortResponse, wrapAutoCompactionGpt6LunaErrorResponse };
 
 /** `sourceModel` is the conversation's own selector before the rewrite. */
 export interface CompactionRoutingOverride {
@@ -16,8 +23,10 @@ export interface CompactionRoutingOverride {
   targetCombo?: string;
   /** Exclude Antigravity (`agy-acp`) targets from combo selection during automatic compaction. */
   excludeAgyTargets?: boolean;
-  /** True when automatic compaction fell back from `agy-acp` to the default GPT target. */
+  /** True when automatic compaction fell back from `agy-acp` to dedicated `openai/gpt-6-luna`. */
   autoGptFallback?: boolean;
+  /** Set when dedicated `openai/gpt-6-luna` auto-compaction cannot run and manual `/compact` is required. */
+  autoCompactionAbort?: AutoCompactionAbortInfo;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {

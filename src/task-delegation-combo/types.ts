@@ -112,6 +112,8 @@ export type TaskDelegationGptResult =
 export type GptTaskExecutor = (params: {
   target: OcxTaskDelegationGptTarget;
   request: TaskDelegationComboRequest;
+  /** Internal remaining deadline budget in ms; separated from public `request.timeoutMs`. */
+  timeoutBudgetMs?: number;
   signal?: AbortSignal;
   onEvent?: (event: AgyDelegationStreamEvent) => void;
 }) => Promise<TaskDelegationGptResult>;

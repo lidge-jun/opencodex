@@ -45,7 +45,13 @@ export interface GptTargetQuotaEvaluation {
 
 export interface GptTargetQuotaDeps {
   isDestinationQuotaExhausted?: (config: OcxConfig, target: { provider: string; model: string }, now: number) => boolean;
-  readQuotaSignal?: (config: OcxConfig, provider: string, model: string, now: number) => {
+  readQuotaSignal?: (
+    config: OcxConfig,
+    provider: string,
+    model: string,
+    now: number,
+    fixedCodexAccountId?: string,
+  ) => {
     tier: string;
     usedPercent?: number;
   };
@@ -151,16 +157,17 @@ function readCodexDiskQuotaSnapshot(
   configDir: string,
   now: number,
   readDiskFile: (path: string) => string | null,
-): ExternalGptQuotaEntry | null {
+): ExternalGptQuotaSnapshot {
+  const out: ExternalGptQuotaSnapshot = {};
   const raw = readDiskFile(join(configDir, CODEX_QUOTA_CACHE_FILE));
-  if (!raw) return null;
+  if (!raw) return out;
   let parsed: { version?: unknown; quotas?: Record<string, StoredAccountQuota>; mainPolicyQuota?: { quota?: StoredAccountQuota } };
   try {
     parsed = JSON.parse(raw) as typeof parsed;
   } catch {
-    return null;
+    return out;
   }
-  if (!parsed || parsed.version !== 1) return null;
+  if (!parsed || parsed.version !== 1) return out;
   const paused = new Set(config.pausedCodexAccountIds ?? []);
   const selectableIds = new Set((config.codexAccounts ?? []).filter(isSelectableCodexPoolAccount).map(a => a.id));
   const samples: number[] = [];
@@ -170,20 +177,35 @@ function readCodexDiskQuotaSnapshot(
       if (paused.has(id)) continue;
       if (id !== MAIN_CODEX_ACCOUNT_ID && selectableIds.size > 0 && !selectableIds.has(id)) continue;
       const pct = activeCodexQuotaPercent(quota, now);
-      if (pct !== undefined) samples.push(pct);
+      if (pct !== undefined) {
+        samples.push(pct);
+        out[`codexAccount:${id}`] = {
+          usedPercent: pct,
+          exhausted: pct >= CODEX_EXHAUSTED_USAGE_PERCENT,
+          source: "disk_cache",
+        };
+      }
     }
   }
   if (!paused.has(MAIN_CODEX_ACCOUNT_ID) && parsed.mainPolicyQuota?.quota && samples.length === 0) {
     const pct = activeCodexQuotaPercent(parsed.mainPolicyQuota.quota, now);
-    if (pct !== undefined) samples.push(pct);
+    if (pct !== undefined) {
+      samples.push(pct);
+      out[`codexAccount:${MAIN_CODEX_ACCOUNT_ID}`] = {
+        usedPercent: pct,
+        exhausted: pct >= CODEX_EXHAUSTED_USAGE_PERCENT,
+        source: "disk_cache",
+      };
+    }
   }
-  if (samples.length === 0) return null;
+  if (samples.length === 0) return out;
   const best = Math.min(...samples);
-  return {
+  out.openai = {
     usedPercent: best,
     exhausted: samples.every(p => p >= CODEX_EXHAUSTED_USAGE_PERCENT),
     source: "disk_cache",
   };
+  return out;
 }
 
 function readProviderDiskQuotaSnapshot(
@@ -291,8 +313,8 @@ export async function loadExternalGptQuotaSnapshot(
   }
 
   const codexDisk = readCodexDiskQuotaSnapshot(config, configDir, now, readDiskFile);
-  if (codexDisk && !Object.hasOwn(merged, "openai")) {
-    merged.openai = codexDisk;
+  for (const [key, entry] of Object.entries(codexDisk)) {
+    if (!Object.hasOwn(merged, key)) merged[key] = entry;
   }
 
   return Object.keys(merged).length > 0 ? merged : null;
@@ -319,29 +341,35 @@ export function evaluateGptTargetQuota(
     return { target, available: false, reason: "quota_exhausted" };
   }
 
-  const readSignal = deps.readQuotaSignal ?? ((cfg, prov, model, ts) => jevQuotaSignalForTarget(cfg, prov, model, ts));
-  const signal = readSignal(config, resolved.providerName, target.model, now);
-  if (signal.tier === "nearly_exhausted") {
+  const readSignal = deps.readQuotaSignal
+    ?? ((cfg, prov, model, ts, fixedCodexAccountId) =>
+      jevQuotaSignalForTarget(cfg, prov, model, ts, undefined, fixedCodexAccountId));
+  const signal = readSignal(config, resolved.providerName, target.model, now, resolved.codexAccountId);
+  if (signal.usedPercent !== undefined) {
+    if (signal.usedPercent >= exhaustedPercent) {
+      return {
+        target,
+        available: false,
+        reason: "quota_threshold_reached",
+        tier: signal.tier,
+        usedPercent: signal.usedPercent,
+      };
+    }
+  } else if (signal.tier === "nearly_exhausted") {
     return {
       target,
       available: false,
       reason: "quota_exhausted",
       tier: signal.tier,
-      ...(signal.usedPercent !== undefined ? { usedPercent: signal.usedPercent } : {}),
-    };
-  }
-  if (signal.usedPercent !== undefined && signal.usedPercent >= exhaustedPercent) {
-    return {
-      target,
-      available: false,
-      reason: "quota_threshold_reached",
-      tier: signal.tier,
-      usedPercent: signal.usedPercent,
     };
   }
 
   if (signal.tier === "unknown" && deps.externalSnapshot) {
-    const ext = deps.externalSnapshot[resolved.providerName] ?? deps.externalSnapshot[target.provider];
+    const ext = (resolved.codexAccountId
+      ? deps.externalSnapshot[`codexAccount:${resolved.codexAccountId}`]
+      : undefined)
+      ?? deps.externalSnapshot[target.provider]
+      ?? deps.externalSnapshot[resolved.providerName];
     if (ext) {
       if (ext.exhausted) {
         return {

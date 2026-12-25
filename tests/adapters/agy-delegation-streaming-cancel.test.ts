@@ -459,4 +459,60 @@ describe("agy-delegation streaming events and session/cancel hardening", () => {
     expect(result.summary).toBe("Orchestrator OK");
     expect(setConfigCalls.map(c => c.configId)).toEqual(["model"]);
   });
+
+  test("throwing onEvent callback does not break session/cancel or cleanup", async () => {
+    const root = makeTempDir("ocx-agy-throwing-event-");
+    const workspace = join(root, "repo");
+    const configDir = join(root, "ocx-home");
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+
+    const child = new FakeAgyChild();
+    const controller = new AbortController();
+    const cancelFrames: Array<Record<string, unknown>> = [];
+    let reaped = false;
+    let buf = "";
+    child.stdin.setEncoding("utf8");
+    child.stdin.on("data", chunk => {
+      buf += chunk;
+      let idx: number;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line) as { id?: unknown; method?: string };
+        if (msg.method === "initialize") {
+          child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+        } else if (msg.method === "session/new") {
+          child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess-throw-1", configOptions: DEFAULT_OPTIONS } });
+        } else if (msg.method === "session/prompt") {
+          setTimeout(() => controller.abort(), 10);
+        } else if (msg.method === "session/cancel") {
+          cancelFrames.push(msg);
+          child.emitFrame({ jsonrpc: "2.0", id: 3, result: { stopReason: "cancelled" } });
+        }
+      }
+    });
+
+    const result = await runAgyDelegatedTask(
+      { task: "Throw in callback", workspace },
+      {
+        config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace], executionMode: "default" }),
+        configDir,
+        signal: controller.signal,
+        onEvent: () => { throw new Error("observer boom"); },
+      },
+      {
+        ...makeDeps(root, child),
+        reap: async () => {
+          reaped = true;
+          child.finishExit(0);
+        },
+      },
+    );
+
+    expect(result.status).toBe("cancelled");
+    expect(cancelFrames).toHaveLength(1);
+    expect(reaped).toBe(true);
+  });
 });

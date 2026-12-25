@@ -580,4 +580,37 @@ describe("ocx agy-task CLI and MCP server", () => {
     expect(slotB2.ok).toBe(true);
     if (slotB2.ok) slotB2.release();
   });
+
+  test("rejects --session on one-shot ocx agy-task run with exit 64", async () => {
+    const root = makeTempDir("agy-task-cli-session-");
+    const ws = join(root, "ws");
+    mkdirSync(ws, { recursive: true });
+
+    for (const extra of [[], ["--combo", "default"]]) {
+      const out: string[] = [];
+      const err: string[] = [];
+      const jsonCode = await runAgyTaskCommand(["run", "--workspace", ws, "--task", "Continue", "--session", "sess-1", ...extra, "--json"], {
+        configDir: root,
+        env: {},
+        stdout: line => out.push(line),
+        stderr: line => err.push(line),
+      });
+      expect(jsonCode).toBe(64);
+      expect(JSON.parse(out[0]!)).toMatchObject({
+        status: "invalid_request",
+        diagnostics: { code: "session_not_supported_in_cli" },
+      });
+
+      const textOut: string[] = [];
+      const textErr: string[] = [];
+      const textCode = await runAgyTaskCommand(["run", "--workspace", ws, "--task", "Continue", "--session", "sess-1", ...extra], {
+        configDir: root,
+        env: {},
+        stdout: line => textOut.push(line),
+        stderr: line => textErr.push(line),
+      });
+      expect(textCode).toBe(64);
+      expect(textErr.join("\n")).toContain("--session");
+    }
+  });
 });

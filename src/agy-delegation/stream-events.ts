@@ -79,6 +79,34 @@ export function extractToolUpdateMeta(update: Record<string, unknown>): ToolUpda
   };
 }
 
+/** Wrap an optional streaming event callback so observer exceptions never disrupt session control or cleanup. */
+export function createSafeEventDispatcher(
+  onEvent?: (event: AgyDelegationStreamEvent) => void,
+): (event: AgyDelegationStreamEvent) => void {
+  if (!onEvent) return () => {};
+  return event => {
+    try {
+      onEvent(event);
+    } catch {
+      /* ignore observer exceptions */
+    }
+  };
+}
+
+/** Wrap an optional progress callback so observer exceptions never disrupt session control or cleanup. */
+export function createSafeProgressDispatcher(
+  onProgress?: (info: { phase: string; toolCallsObserved: number }) => void,
+): (info: { phase: string; toolCallsObserved: number }) => void {
+  if (!onProgress) return () => {};
+  return info => {
+    try {
+      onProgress(info);
+    } catch {
+      /* ignore observer exceptions */
+    }
+  };
+}
+
 /** Format a streaming ACP event into a concise, safe MCP `notifications/progress` message. */
 export function formatStreamEventProgressMessage(event: AgyDelegationStreamEvent): string {
   switch (event.type) {

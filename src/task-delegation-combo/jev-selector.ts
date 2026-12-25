@@ -8,6 +8,7 @@
 import type { OcxComboDefaultEffort, OcxConfig } from "../types";
 import type { JevCandidate, JevDecision } from "../combos/jev";
 import { resolveJevComboDecision, type ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
+import type { JevModelInvoke } from "../combos/jev-model-backend";
 import { jevQuotaSignalForTarget } from "../combos/jev-quota";
 import { AGY_ACP_PROVIDER_ID } from "../config/schema/agy-acp-references";
 import { isAgyOrchestratorModel } from "../agy-delegation/orchestrator-model";
@@ -68,6 +69,8 @@ export interface SelectAgyTargetOptions {
   combo: OcxTaskDelegationComboConfig;
   request: TaskDelegationComboRequest;
   excludedModels?: ReadonlySet<string>;
+  timeoutMs?: number;
+  invokeModel?: JevModelInvoke;
   signal?: AbortSignal;
   resolveDecision?: (options: ResolveJevComboDecisionOptions) => Promise<JevDecision>;
   now?: () => number;
@@ -124,14 +127,33 @@ export async function selectAgyTargetWithJev(
   const fallback = { targetKey: first.key, effort: fallbackEffort };
 
   const invoke = options.resolveDecision ?? resolveJevComboDecision;
+  const decisionModel = combo.decisionModel?.trim();
+  let invokeModel = options.invokeModel;
+  if (decisionModel && !invokeModel && !options.resolveDecision) {
+    const [{ createJevModelInvoker }, { handleResponses }] = await Promise.all([
+      import("../server/responses/jev-model-invoke"),
+      import("../server/responses/core"),
+    ]);
+    invokeModel = createJevModelInvoker({
+      req: new Request("http://localhost/internal/task-delegation-combo/decision"),
+      config,
+      options: {},
+      handleResponses,
+    });
+  }
+  const effectiveTimeoutMs = options.timeoutMs !== undefined
+    ? (combo.decisionTimeoutMs !== undefined ? Math.min(combo.decisionTimeoutMs, Math.max(1, Math.floor(options.timeoutMs))) : Math.max(1, Math.floor(options.timeoutMs)))
+    : combo.decisionTimeoutMs;
+
   const decision = await invoke({
     body: buildCleanTaskStateBody(request),
     candidates,
     fallback,
     config,
     ...(combo.decisionProvider ? { decisionProvider: combo.decisionProvider } : {}),
-    ...(combo.decisionModel ? { decisionModel: combo.decisionModel } : {}),
-    ...(combo.decisionTimeoutMs !== undefined ? { timeoutMs: combo.decisionTimeoutMs } : {}),
+    ...(decisionModel ? { decisionModel } : {}),
+    ...(decisionModel && invokeModel ? { invokeModel } : {}),
+    ...(effectiveTimeoutMs !== undefined ? { timeoutMs: effectiveTimeoutMs } : {}),
     ...(combo.decisionQuotaSignals !== undefined ? { decisionQuotaSignals: combo.decisionQuotaSignals } : {}),
     ...(combo.decisionTrustModelProfiles !== undefined ? { decisionTrustModelProfiles: combo.decisionTrustModelProfiles } : {}),
     signal,

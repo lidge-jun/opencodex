@@ -10,6 +10,7 @@
   "current-turn-tool-catalog-namespace.test.ts": "responses",
   "graceful-max-output-tokens-exclusions.test.ts": "responses",
   "graceful-max-output-tokens.test.ts": "responses",
+  "gpt-compaction-routing.test.ts": "responses",
   "model-custom-tool-capability.test.ts": "responses",
   "passthrough-abort.test.ts": "responses",
   "passthrough-headers.test.ts": "responses",

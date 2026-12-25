@@ -81,9 +81,11 @@ import {
   validateTaskRequest,
 } from "../agy-delegation/prompt";
 import { isAgyOrchestratorModel } from "../agy-delegation/orchestrator-model";
-import { acquireCrossProcessSlot } from "../agy-delegation/lock";
+import { acquireCrossProcessSlot, taintWorkspaceCleanupUnconfirmed } from "../agy-delegation/lock";
 import { runDelegationVersionProbe, type AgyDelegationDeps } from "../agy-delegation/runner";
 import {
+  createSafeEventDispatcher,
+  createSafeProgressDispatcher,
   extractToolUpdateMeta,
   type AgyDelegationStreamEvent,
 } from "../agy-delegation/stream-events";
@@ -94,7 +96,13 @@ import type {
   AgyDelegationTaskRequest,
   AgyDelegationTaskResult,
 } from "../agy-delegation/types";
-import { validateAuthorizedWorkspace } from "../agy-delegation/workspace";
+import {
+  isPathWithinRoot,
+  pinWorkspaceBeforeSpawn,
+  validateAuthorizedWorkspace,
+  verifyPinnedWorkspaceAfterSpawn,
+  type PinnedWorkspaceHandle,
+} from "../agy-delegation/workspace";
 import { getConfigDir } from "../config/paths";
 import { registerAsyncOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
 import type { OcxUsage } from "../types/request";
@@ -130,6 +138,8 @@ export interface AgySessionTurnOptions {
   hostBinaryPath?: string;
   extraAllowedWorkspaces?: readonly string[];
   idleTtlMs?: number;
+  /** Internal remaining deadline budget in ms; separated from public `request.timeoutMs` validation. */
+  budgetMs?: number;
   signal?: AbortSignal;
   onProgress?: (info: { phase: string; toolCallsObserved: number }) => void;
   onEvent?: (event: AgyDelegationStreamEvent) => void;
@@ -158,6 +168,7 @@ interface PoolSessionEntry {
   idleTtlMs: number;
   idleTimer?: ReturnType<typeof setTimeout>;
   live?: LivePoolChild;
+  pendingIdleReap?: Promise<boolean>;
   inFlight: boolean;
   reclaimedIdle: boolean;
   deps: AgyDelegationDeps;
@@ -294,13 +305,9 @@ async function reapLiveChild(
     else await defaultReap(live.child, immediate, platform);
     live.untrack?.();
     live.untrack = undefined;
-  } catch (error) {
-    if (error instanceof AgyAcpCleanupError) {
-      cleanupConfirmed = false;
-      live.retainTempOnClose = true;
-    } else {
-      throw error;
-    }
+  } catch {
+    cleanupConfirmed = false;
+    live.retainTempOnClose = true;
   }
   try { live.child.stdout?.destroy(); } catch { /* ignore */ }
   try { live.child.stderr?.destroy(); } catch { /* ignore */ }
@@ -375,6 +382,8 @@ async function drivePoolTurn(params: {
     onProgress,
     onEvent,
   } = params;
+  const emitEvent = createSafeEventDispatcher(onEvent);
+  const emitProgress = createSafeProgressDispatcher(onProgress);
   const { stdin, stdout, stderr } = child;
 
   type Pending = "initialize" | "session/new" | "session/resume" | "session/delete" | "set_mode" | "set_model" | "set_thought" | "prompt";
@@ -422,9 +431,9 @@ async function drivePoolTurn(params: {
   const output = new AcpTurnOutput((type, text) => {
     if (type === "text_delta") {
       appendOutput(text);
-      onEvent?.({ type: "text_delta", text });
+      emitEvent({ type: "text_delta", text });
     } else if (type === "thinking_delta") {
-      onEvent?.({ type: "thought_delta", text });
+      emitEvent({ type: "thought_delta", text });
     }
   });
   const quotaBanner = new AcpQuotaBannerGate(text => output.push("text_delta", text));
@@ -517,7 +526,7 @@ async function drivePoolTurn(params: {
       return;
     }
     cancelPending = { kind, code, message };
-    onEvent?.({ type: "phase", phase: "cancelling", sessionId, toolCallsObserved });
+    emitEvent({ type: "phase", phase: "cancelling", sessionId, toolCallsObserved });
     send(sessionCancelFrame(sessionId));
     cancelTimer = setTimeout(() => finish(kind, code, message), CANCEL_GRACE_MS);
   };
@@ -539,8 +548,8 @@ async function drivePoolTurn(params: {
     }
     prompting = true;
     sendRequest("prompt", id => sessionPromptFrame(id, sessionId!, promptText));
-    onProgress?.({ phase: "running", toolCallsObserved });
-    onEvent?.({ type: "phase", phase: "running", sessionId, toolCallsObserved });
+    emitProgress({ phase: "running", toolCallsObserved });
+    emitEvent({ type: "phase", phase: "running", sessionId, toolCallsObserved });
   };
 
   const confirmModeAndSend = (): void => {
@@ -553,6 +562,12 @@ async function drivePoolTurn(params: {
       const matched = matchValue(modeSelector.values, [effectiveMode]);
       if (!matched.ok || currentSelection(modeSelector)?.value !== matched.value.value) {
         finish("failed", "agy_mode_unconfirmed", "Antigravity CLI changed the authorized execution mode before prompting.");
+        return;
+      }
+    } else if (modeSelector) {
+      const matched = matchValue(modeSelector.values, ["default"]);
+      if (matched.ok && currentSelection(modeSelector)?.value !== matched.value.value) {
+        finish("failed", "agy_mode_unconfirmed", "Antigravity CLI changed from default execution mode before prompting.");
         return;
       }
     }
@@ -716,11 +731,11 @@ async function drivePoolTurn(params: {
       const caps = r.agentCapabilities as { sessionCapabilities?: { delete?: unknown } } | undefined;
       if (caps?.sessionCapabilities?.delete === false) deleteSupported = false;
       if (mode === "resume_followup" && sessionId) {
-        onEvent?.({ type: "phase", phase: "resuming", sessionId, toolCallsObserved });
+        emitEvent({ type: "phase", phase: "resuming", sessionId, toolCallsObserved });
         sendRequest("session/resume", id => sessionResumeFrame(id, sessionId!, workspacePath, [], cliVersion, false));
       } else {
-        onProgress?.({ phase: "initializing", toolCallsObserved });
-        onEvent?.({ type: "phase", phase: "initializing", toolCallsObserved });
+        emitProgress({ phase: "initializing", toolCallsObserved });
+        emitEvent({ type: "phase", phase: "initializing", toolCallsObserved });
         sendRequest("session/new", id => sessionNewFrame(id, workspacePath, undefined, [], "session", cliVersion, false));
       }
       return;
@@ -796,7 +811,7 @@ async function drivePoolTurn(params: {
       finish("failed", "agy_acp_harness_failed", "The Antigravity CLI harness failed during the task.");
       return;
     }
-    onEvent?.({ type: "phase", phase: "completed", sessionId, toolCallsObserved });
+    emitEvent({ type: "phase", phase: "completed", sessionId, toolCallsObserved });
     finish("acp_terminal", "acp_end_turn", "Antigravity ACP turn ended.", true, stopReason);
   };
 
@@ -843,9 +858,9 @@ async function drivePoolTurn(params: {
       const nextUsage = mapAcpUsageUpdate(update, provisionalUsage);
       if (nextUsage) {
         provisionalUsage = nextUsage;
-        onEvent?.({ type: "usage_update", usage: nextUsage });
+        emitEvent({ type: "usage_update", usage: nextUsage });
       }
-      onProgress?.({ phase: "running", toolCallsObserved });
+      emitProgress({ phase: "running", toolCallsObserved });
       return;
     }
     if (kind === "tool_call") {
@@ -853,16 +868,16 @@ async function drivePoolTurn(params: {
       invalidEnvelope.flush();
       quotaBanner.onNonTextActivity();
       const meta = extractToolUpdateMeta(update);
-      onProgress?.({ phase: "tool_call", toolCallsObserved });
-      onEvent?.({ type: "tool_call", ...meta, toolCallsObserved });
+      emitProgress({ phase: "tool_call", toolCallsObserved });
+      emitEvent({ type: "tool_call", ...meta, toolCallsObserved });
       return;
     }
     if (kind === "tool_call_update") {
       invalidEnvelope.flush();
       quotaBanner.onNonTextActivity();
       const meta = extractToolUpdateMeta(update);
-      onProgress?.({ phase: "tool_update", toolCallsObserved });
-      onEvent?.({ type: "tool_call_update", ...meta, toolCallsObserved });
+      emitProgress({ phase: "tool_update", toolCallsObserved });
+      emitEvent({ type: "tool_call_update", ...meta, toolCallsObserved });
       return;
     }
     if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
@@ -988,7 +1003,7 @@ async function drivePoolTurn(params: {
   if (signal?.aborted) {
     onCallerAbort();
   } else if (mode === "live_followup") {
-    sendPrompt();
+    applyModeOrProceed();
   } else {
     sendRequest("initialize", id => initializeFrame(id, clientVersion));
   }
@@ -996,7 +1011,11 @@ async function drivePoolTurn(params: {
   return done;
 }
 
-function attachIdleDrain(entry: PoolSessionEntry, live: LivePoolChild): void {
+function attachIdleDrain(
+  entry: PoolSessionEntry,
+  live: LivePoolChild,
+  onUnexpectedClose: (entry: PoolSessionEntry, live: LivePoolChild) => void,
+): void {
   let buf = "";
   const onData = (chunk: string): void => {
     buf += chunk;
@@ -1026,6 +1045,7 @@ function attachIdleDrain(entry: PoolSessionEntry, live: LivePoolChild): void {
     if (entry.live === live) {
       entry.live = undefined;
       entry.reclaimedIdle = true;
+      onUnexpectedClose(entry, live);
     }
   };
   live.child.stdout?.on("data", onData);
@@ -1050,7 +1070,48 @@ export function createAgyDelegationSessionPool(poolOptions: {
   const guards = poolOptions.guards ?? createAgyDelegationGuards();
   const now = poolOptions.now ?? Date.now;
   const sessions = new Map<string, PoolSessionEntry>();
+  const unconfirmedWorkspaces: Array<{ workspacePath: string; platform: NodeJS.Platform }> = [];
   let activeTurnCount = 0;
+
+  const isWorkspaceUnconfirmed = (workspacePath: string, platform: NodeJS.Platform): boolean =>
+    unconfirmedWorkspaces.some(held =>
+      isPathWithinRoot(workspacePath, held.workspacePath, platform)
+      || isPathWithinRoot(held.workspacePath, workspacePath, platform));
+
+  const recordUnconfirmedWorkspace = (workspacePath: string, platform: NodeJS.Platform): void => {
+    if (!isWorkspaceUnconfirmed(workspacePath, platform)) {
+      unconfirmedWorkspaces.push({ workspacePath, platform });
+    }
+  };
+
+  const taintWorkspaceForEntry = (entry: PoolSessionEntry): void => {
+    recordUnconfirmedWorkspace(entry.workspacePath, entry.platform);
+    if (entry.deps.limiter) {
+      const s = entry.deps.limiter.tryAcquire(POOL_MAX_CONCURRENT_PROMPTS, entry.workspacePath, entry.platform);
+      if (s.ok) {
+        s.markCleanupUnconfirmed?.();
+        s.release();
+      }
+      return;
+    }
+    taintWorkspaceCleanupUnconfirmed(entry.configDir, entry.workspacePath, entry.deps.lockHooks);
+  };
+
+  const handleUnexpectedIdleClose = (entry: PoolSessionEntry, live: LivePoolChild): void => {
+    const reapPromise = reapLiveChild(live, entry.deps, entry.platform, true)
+      .then(confirmed => {
+        if (!confirmed) taintWorkspaceForEntry(entry);
+        return confirmed;
+      })
+      .catch(() => {
+        taintWorkspaceForEntry(entry);
+        return false;
+      })
+      .finally(() => {
+        if (entry.pendingIdleReap === reapPromise) entry.pendingIdleReap = undefined;
+      });
+    entry.pendingIdleReap = reapPromise;
+  };
 
   const clearIdleTimer = (entry: PoolSessionEntry): void => {
     if (entry.idleTimer) {
@@ -1088,7 +1149,10 @@ export function createAgyDelegationSessionPool(poolOptions: {
     const live = entry.live;
     entry.live = undefined;
     entry.reclaimedIdle = true;
-    await reapLiveChild(live, entry.deps, entry.platform, false);
+    const confirmed = await reapLiveChild(live, entry.deps, entry.platform, false);
+    if (!confirmed) {
+      taintWorkspaceForEntry(entry);
+    }
     return true;
   };
 
@@ -1097,10 +1161,17 @@ export function createAgyDelegationSessionPool(poolOptions: {
     if (!entry) return false;
     clearIdleTimer(entry);
     sessions.delete(sessionId);
+    if (entry.pendingIdleReap) {
+      const confirmed = await entry.pendingIdleReap;
+      if (!confirmed) taintWorkspaceForEntry(entry);
+    }
     if (entry.live) {
       const live = entry.live;
       entry.live = undefined;
-      await reapLiveChild(live, entry.deps, entry.platform, false);
+      const confirmed = await reapLiveChild(live, entry.deps, entry.platform, false);
+      if (!confirmed) {
+        taintWorkspaceForEntry(entry);
+      }
     }
     return true;
   };
@@ -1144,6 +1215,14 @@ export function createAgyDelegationSessionPool(poolOptions: {
       return failResult(startedAt, "invalid_request", "invalid_task_request", validated.message);
     }
     const request = validated.request;
+    if (options.budgetMs !== undefined && options.budgetMs <= 0) {
+      return failResult(
+        startedAt,
+        "timed_out",
+        "agy_delegation_timeout",
+        "The delegated task exceeded its timeout budget before starting Antigravity.",
+      );
+    }
     const effectiveMode = request.mode ?? options.config.executionMode;
     if (!isExecutionModeAllowed(effectiveMode, options.config.executionMode)) {
       return failResult(
@@ -1186,6 +1265,19 @@ export function createAgyDelegationSessionPool(poolOptions: {
           { sessionId: existing.delegationSessionId, executionMode: effectiveMode },
         );
       }
+      if (existing.pendingIdleReap) {
+        await existing.pendingIdleReap;
+      }
+    }
+
+    if (isWorkspaceUnconfirmed(ws.workspacePath, platform)) {
+      return failResult(
+        startedAt,
+        "busy",
+        "workspace_busy",
+        "Antigravity child process-tree cleanup was not confirmed for this workspace; overlapping tasks remain blocked until cleared by a human.",
+        { executionMode: effectiveMode, cleanupUnconfirmed: true, retryable: false },
+      );
     }
 
     const admission = guards.checkAdmission(now());
@@ -1257,6 +1349,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
     let spawnedChild: LivePoolChild | undefined;
     let spawnFailed = false;
     let releaseSucceeded = true;
+    let pinnedWorkspaceHandle: PinnedWorkspaceHandle | undefined;
     let taskResult: AgyDelegationTaskResult;
     try {
       if (options.signal?.aborted) {
@@ -1267,7 +1360,10 @@ export function createAgyDelegationSessionPool(poolOptions: {
         });
       }
 
-      const timeoutMs = request.timeoutMs ?? options.config.defaultTimeoutMs ?? DEFAULT_DELEGATION_TIMEOUT_MS;
+      const baseTimeoutMs = request.timeoutMs ?? options.config.defaultTimeoutMs ?? DEFAULT_DELEGATION_TIMEOUT_MS;
+      const timeoutMs = options.budgetMs !== undefined
+        ? Math.min(baseTimeoutMs, Math.max(1, Math.floor(options.budgetMs)))
+        : baseTimeoutMs;
       const beforeGit = await captureGitWorkspaceSnapshot(ws.workspacePath, deps.runGit, {
         timeoutMs,
         platform,
@@ -1283,6 +1379,29 @@ export function createAgyDelegationSessionPool(poolOptions: {
       let live: LivePoolChild;
 
       if (existing?.live && existing.live.child.exitCode === null && existing.live.child.signalCode === null) {
+        const revalidatedLive = await validateAuthorizedWorkspace(request.workspace, mergedAllowed, {
+          configDir,
+          platform,
+          fs: activeDeps.workspaceFs,
+        });
+        if (!revalidatedLive.ok || revalidatedLive.workspacePath !== ws.workspacePath) {
+          return failResult(
+            startedAt,
+            "invalid_request",
+            revalidatedLive.ok ? "invalid_workspace" : revalidatedLive.code,
+            revalidatedLive.ok ? "Workspace target changed during follow-up validation." : revalidatedLive.message,
+            { sessionId: delegationSessionId, sessionReused: reusingSession, executionMode: effectiveMode },
+          );
+        }
+        if (slot.markChildLaunched && !slot.markChildLaunched()) {
+          return failResult(
+            startedAt,
+            "unavailable",
+            "delegation_lock_unavailable",
+            "Could not persist child-launch state in the shared Antigravity delegation lock; refusing to send follow-up prompt.",
+            { sessionId: delegationSessionId, sessionReused: reusingSession, executionMode: effectiveMode },
+          );
+        }
         live = existing.live;
         existing.live = undefined;
         live.detachIdle();
@@ -1340,11 +1459,47 @@ export function createAgyDelegationSessionPool(poolOptions: {
           }
           throw error;
         }
+        const revalidated = await validateAuthorizedWorkspace(request.workspace, mergedAllowed, {
+          configDir,
+          platform,
+          fs: activeDeps.workspaceFs,
+        });
+        if (!revalidated.ok || revalidated.workspacePath !== ws.workspacePath) {
+          await tempWorkspace.remove().catch(() => { /* best effort */ });
+          return failResult(
+            startedAt,
+            "invalid_request",
+            revalidated.ok ? "invalid_workspace" : revalidated.code,
+            revalidated.ok ? "Workspace target changed during startup validation." : revalidated.message,
+            { executionMode: effectiveMode },
+          );
+        }
+        if (!activeDeps.workspaceFs && !activeDeps.spawn) {
+          const pin = await pinWorkspaceBeforeSpawn(ws.workspacePath, platform);
+          if (!pin.ok) {
+            await tempWorkspace.remove().catch(() => { /* best effort */ });
+            return failResult(startedAt, "invalid_request", "invalid_workspace", pin.message, {
+              executionMode: effectiveMode,
+            });
+          }
+          pinnedWorkspaceHandle = pin.pinned;
+        }
+        if (slot.markChildLaunched && !slot.markChildLaunched()) {
+          await pinnedWorkspaceHandle?.close().catch(() => { /* ignore */ });
+          pinnedWorkspaceHandle = undefined;
+          await tempWorkspace.remove().catch(() => { /* best effort */ });
+          return failResult(
+            startedAt,
+            "unavailable",
+            "delegation_lock_unavailable",
+            "Could not persist child-launch state in the shared Antigravity delegation lock; refusing to spawn child process.",
+            { executionMode: effectiveMode },
+          );
+        }
         const child = (activeDeps.spawn ?? defaultAgyAcpSpawn)(execInfo.path, [...AGY_DELEGATION_ARGS], {
           cwd: ws.workspacePath,
           env: childEnv,
         });
-        slot.markChildLaunched?.();
         const untrack = !activeDeps.spawn && child.pid !== undefined ? trackAgyChild(child) : undefined;
         live = {
           child,
@@ -1355,6 +1510,23 @@ export function createAgyDelegationSessionPool(poolOptions: {
           untrack,
           retainTempOnClose: false,
         };
+        if (pinnedWorkspaceHandle) {
+          const identityMatches = await verifyPinnedWorkspaceAfterSpawn(ws.workspacePath, pinnedWorkspaceHandle.identity);
+          if (!identityMatches) {
+            const confirmed = await reapLiveChild(live, activeDeps, platform, true);
+            if (!confirmed) {
+              slot.markCleanupUnconfirmed?.();
+              recordUnconfirmedWorkspace(ws.workspacePath, platform);
+            }
+            return failResult(
+              startedAt,
+              "invalid_request",
+              "invalid_workspace",
+              "Workspace target changed during child launch.",
+              { executionMode: effectiveMode, ...(confirmed ? {} : { cleanupUnconfirmed: true }) },
+            );
+          }
+        }
         mode = existing ? "resume_followup" : "new";
         acpSessionId = existing?.acpSessionId;
       }
@@ -1416,7 +1588,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
         entry.live = live;
         entry.inFlight = false;
         entry.reclaimedIdle = false;
-        attachIdleDrain(entry, live);
+        attachIdleDrain(entry, live, handleUnexpectedIdleClose);
         sessions.set(delegationSessionId, entry);
         scheduleIdleReclaim(entry);
       } else {
@@ -1427,6 +1599,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
           if (!confirmed) {
             cleanupUnconfirmed = true;
             slot.markCleanupUnconfirmed?.();
+            recordUnconfirmedWorkspace(ws.workspacePath, platform);
           }
         } else {
           await live.tempWorkspace.remove().catch(() => { /* best effort */ });
@@ -1437,15 +1610,25 @@ export function createAgyDelegationSessionPool(poolOptions: {
       const gitDiff = await diffGitWorkspaceSnapshots(beforeGit, afterGit, activeDeps.runGit, undefined, { platform });
       const permissionRefused = outcome.permissionRefusals > 0;
       const protocolCompleted = outcome.kind === "acp_terminal" && (outcome.stopReason === "end_turn" || outcome.stopReason === "max_tokens");
-      const status: AgyDelegationStatus = outcome.kind === "acp_terminal"
+      const hasPartialWork = outcome.outputText.trim().length > 0 || gitDiff.changedFiles.length > 0;
+      let status: AgyDelegationStatus = outcome.kind === "acp_terminal"
         ? (permissionRefused
-          ? (outcome.outputText.trim().length > 0 || gitDiff.changedFiles.length > 0 ? "partial" : "permission_refused")
+          ? (hasPartialWork ? "partial" : "permission_refused")
           : outcome.stopReason === "max_tokens" ? "partial" : "completed")
-        : outcome.kind;
+        : (outcome.kind === "failed" && permissionRefused && (outcome.code === "agy_acp_cancelled" || outcome.code === "agy_permission_refused"))
+          ? (hasPartialWork ? "partial" : "permission_refused")
+          : outcome.kind;
 
+      let resultCode = outcome.code;
       let retryable: boolean | undefined;
       let doNotRetry: boolean | undefined;
       let finalMessage = outcome.message;
+
+      if (cleanupUnconfirmed && outcome.kind === "acp_terminal" && outcome.stopReason === "end_turn") {
+        status = "failed";
+        resultCode = "agy_cleanup_unconfirmed";
+        finalMessage = "Antigravity child process-tree cleanup was not confirmed; overlapping tasks remain blocked until cleared by a human.";
+      }
 
       if (outcome.code === "agy_model_not_offered" && (existing?.model ?? request.model)) {
         guards.excludeModel((existing?.model ?? request.model)!, now());
@@ -1458,12 +1641,12 @@ export function createAgyDelegationSessionPool(poolOptions: {
       } else if (outcome.kind === "quota_exhausted") {
         guards.recordRateLimit(now(), outcome.resetAtMs);
         retryable = true;
-      } else if (status === "completed") {
-        guards.recordSuccess();
-      } else if (status === "permission_refused" || (status === "partial" && permissionRefused)) {
+      } else if (permissionRefused) {
         retryable = false;
         doNotRetry = true;
-        finalMessage = `${outcome.message} Do not automatically retry this task; human operator authorization (executionMode) is required.`;
+        finalMessage = `${finalMessage} Do not automatically retry this task; human operator authorization (executionMode) is required.`;
+      } else if (status === "completed") {
+        guards.recordSuccess();
       } else if (
         (status === "failed" || status === "unavailable" || status === "timed_out")
         && outcome.code !== "agy_model_not_offered"
@@ -1498,7 +1681,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
         },
         agentReported: extractAgentReport(outcome.outputText),
         diagnostics: {
-          code: outcome.code,
+          code: resultCode,
           message: finalMessage,
           outputTruncated: outcome.outputTruncated,
           ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
@@ -1512,8 +1695,14 @@ export function createAgyDelegationSessionPool(poolOptions: {
         ...(outcome.usage ? { usage: outcome.usage } : {}),
       };
     } catch (error) {
+      let cleanupUnconfirmed = false;
       if (spawnedChild && !spawnFailed) {
-        await reapLiveChild(spawnedChild, existing?.deps ?? deps, platform, true).catch(() => { /* best effort */ });
+        const confirmed = await reapLiveChild(spawnedChild, existing?.deps ?? deps, platform, true).catch(() => false);
+        if (!confirmed) {
+          cleanupUnconfirmed = true;
+          slot.markCleanupUnconfirmed?.();
+          recordUnconfirmedWorkspace(ws.workspacePath, platform);
+        }
       }
       if (existing) {
         existing.inFlight = false;
@@ -1525,9 +1714,14 @@ export function createAgyDelegationSessionPool(poolOptions: {
         "failed",
         "agy_session_error",
         error instanceof Error ? error.message : String(error),
-        { sessionReused: reusingSession, executionMode: effectiveMode },
+        {
+          sessionReused: reusingSession,
+          executionMode: effectiveMode,
+          ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+        },
       );
     } finally {
+      await pinnedWorkspaceHandle?.close().catch(() => { /* ignore */ });
       activeTurnCount = Math.max(0, activeTurnCount - 1);
       if (existing && sessions.has(delegationSessionId)) {
         existing.inFlight = false;

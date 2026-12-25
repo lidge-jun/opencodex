@@ -21,13 +21,20 @@ export const MAX_TASK_DELEGATION_COMBOS = 32;
 export const MAX_TARGETS_PER_LIST = 16;
 
 const gptTargetSchema = z.object({
-  provider: z.string().trim().min(1).max(128),
-  model: z.string().trim().min(1).max(128),
+  provider: z.string().trim().min(1).max(128).refine(
+    provider => !isAgyAcpProvider(provider, undefined),
+    { message: "GPT targets cannot use an Antigravity (agy-acp) provider" },
+  ),
+  model: z.string().trim().min(1).max(128).regex(GPT_FAMILY_PATTERN, {
+    message: "must be a GPT-family model id",
+  }),
   reasoningEffort: z.enum(EFFORT_VALUES).optional(),
 }).strict();
 
 const agyTargetSchema = z.object({
-  model: z.string().trim().min(1).max(128),
+  model: z.string().trim().min(1).max(128).regex(AGY_MODEL_PATTERN, {
+    message: "Antigravity targets must be Gemini or Claude models",
+  }),
   reasoningEfforts: z.array(z.enum(EFFORT_VALUES)).min(1).max(6).optional(),
   modelProfile: z.string().max(256).optional(),
   costTier: z.enum(COST_TIER_VALUES).optional(),
@@ -94,15 +101,6 @@ export function taskDelegationCombosConfigError(rawConfig: unknown): string | nu
       const target = combo.gptTargets[i]!;
       if (isAgyProvider(providers, target.provider)) {
         return `taskDelegationCombos.${comboId}.gptTargets.${i}.provider: GPT targets cannot use an Antigravity (agy-acp) provider`;
-      }
-      if (!GPT_FAMILY_PATTERN.test(target.model)) {
-        return `taskDelegationCombos.${comboId}.gptTargets.${i}.model: must be a GPT-family model id`;
-      }
-    }
-    for (let i = 0; i < combo.agyTargets.length; i++) {
-      const target = combo.agyTargets[i]!;
-      if (!AGY_MODEL_PATTERN.test(target.model)) {
-        return `taskDelegationCombos.${comboId}.agyTargets.${i}.model: Antigravity targets must be Gemini or Claude models`;
       }
     }
   }

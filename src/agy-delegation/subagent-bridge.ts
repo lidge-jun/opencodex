@@ -9,6 +9,7 @@
  *   management for `~/.codex/config.toml`.
  */
 import type { OcxConfig, OcxParsedRequest } from "../types";
+import { rootAssignmentKey, sourceText, splitSourceLines, type SourceLine } from "../codex/toml-source-lines";
 import { collabSurface } from "../server/responses/collaboration";
 import { resolveAgyDelegationConfig, type ResolvedAgyDelegationConfig } from "./config";
 import { runAgyDelegatedTask, type AgyDelegationDeps } from "./runner";
@@ -94,39 +95,102 @@ export function agySubagentDelegationGuidance(
   return `${AGY_DELEGATION_GUIDANCE_OPEN_TAG}${text}${AGY_DELEGATION_GUIDANCE_CLOSE_TAG}`;
 }
 
-function isTargetTableHeader(line: string): boolean {
-  return /^\s*\[mcp_servers\.opencodex_agy_task\]\s*(?:#.*)?$/.test(line);
+function parseStructuralTableHeader(line: SourceLine): Record<string, unknown> | null {
+  if (!line.structural || !/^\s*\[/.test(line.text)) return null;
+  try {
+    const parsed = Bun.TOML.parse(`${line.text}\n`);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
 }
 
-function isAnyTableHeader(line: string): boolean {
-  return /^\s*\[/.test(line);
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function removeManagedBlock(content: string): { content: string; hadUserTable: boolean } {
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  const kept: string[] = [];
+function isExactManagedTargetHeader(line: SourceLine): boolean {
+  const parsed = parseStructuralTableHeader(line);
+  if (!parsed || Object.keys(parsed).length !== 1 || !Object.hasOwn(parsed, "mcp_servers")) return false;
+  const mcpServers = parsed.mcp_servers;
+  if (!isPlainRecord(mcpServers) || Object.keys(mcpServers).length !== 1 || !Object.hasOwn(mcpServers, "opencodex_agy_task")) {
+    return false;
+  }
+  const target = mcpServers.opencodex_agy_task;
+  return isPlainRecord(target) && Object.keys(target).length === 0;
+}
+
+function isAnyTargetHeader(line: SourceLine): boolean {
+  const parsed = parseStructuralTableHeader(line);
+  if (!parsed || !Object.hasOwn(parsed, "mcp_servers")) return false;
+  const mcpServers = parsed.mcp_servers;
+  return isPlainRecord(mcpServers) && Object.hasOwn(mcpServers, "opencodex_agy_task");
+}
+
+function isMcpServersRootHeader(line: SourceLine): boolean {
+  const parsed = parseStructuralTableHeader(line);
+  if (!parsed || Object.keys(parsed).length !== 1 || !Object.hasOwn(parsed, "mcp_servers")) return false;
+  const mcpServers = parsed.mcp_servers;
+  return isPlainRecord(mcpServers) && Object.keys(mcpServers).length === 0;
+}
+
+function isStructuralTableHeader(line: SourceLine): boolean {
+  return line.structural && /^\s*\[/.test(line.text);
+}
+
+function dominantEol(content: string): "\r\n" | "\n" {
+  const crlf = (content.match(/\r\n/g) ?? []).length;
+  if (crlf === 0) return "\n";
+  const bareLf = (content.match(/\n/g) ?? []).length - crlf;
+  return crlf >= bareLf ? "\r\n" : "\n";
+}
+
+function removeManagedBlock(content: string): { content: string; hadUserTable: boolean; removedManaged: boolean } {
+  const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const lines = splitSourceLines(content.slice(bom.length));
+  const kept: SourceLine[] = [];
   let hadUserTable = false;
+  let removedManaged = false;
+  let inMcpServersTable = false;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (line.trim() === AGY_TASK_MCP_MARKER_LINE && i + 1 < lines.length && isTargetTableHeader(lines[i + 1]!)) {
+    if (
+      line.structural
+      && line.text.trim() === AGY_TASK_MCP_MARKER_LINE
+      && i + 1 < lines.length
+      && isExactManagedTargetHeader(lines[i + 1]!)
+    ) {
+      removedManaged = true;
+      inMcpServersTable = false;
       i += 1;
-      while (i + 1 < lines.length && !isAnyTableHeader(lines[i + 1]!)) {
+      while (i + 1 < lines.length && !isStructuralTableHeader(lines[i + 1]!)) {
         i += 1;
       }
-      if (kept.length > 0 && kept[kept.length - 1]!.trim() === "") kept.pop();
+      if (kept.length > 0 && kept[kept.length - 1]!.structural && kept[kept.length - 1]!.text.trim() === "") {
+        kept.pop();
+      }
       continue;
     }
-    if (isTargetTableHeader(line)) {
+    if (isStructuralTableHeader(line)) {
+      if (isAnyTargetHeader(line)) {
+        hadUserTable = true;
+        inMcpServersTable = false;
+      } else {
+        inMcpServersTable = isMcpServersRootHeader(line);
+      }
+    } else if (inMcpServersTable && line.structural && rootAssignmentKey(line.text) === "opencodex_agy_task") {
       hadUserTable = true;
     }
     kept.push(line);
   }
 
   return {
-    content: hadUserTable ? kept.join(eol) : (kept.length > 0 ? `${kept.join(eol)}${eol}` : ""),
+    content: bom + sourceText(kept),
     hadUserTable,
+    removedManaged,
   };
 }
 
@@ -137,14 +201,11 @@ function removeManagedBlock(content: string): { content: string; hadUserTable: b
  * - When `enabled === true`: appends the marker-owned block unless a user-owned table exists.
  */
 export function transformManagedAgyTaskMcpServer(content: string, enabled: boolean): string {
-  const hadMarker = content.includes(AGY_TASK_MCP_MARKER_LINE);
-  if (!enabled && !hadMarker) return content;
-
   const cleaned = removeManagedBlock(content);
-  if (!enabled) return cleaned.content;
+  if (!enabled) return cleaned.removedManaged ? cleaned.content : content;
   if (cleaned.hadUserTable) return cleaned.content;
 
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
+  const eol = dominantEol(content);
   const base = cleaned.content.replace(/(?:\r?\n)+$/, "");
   const block = [
     AGY_TASK_MCP_MARKER_LINE,

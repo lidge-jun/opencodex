@@ -100,6 +100,8 @@ import {
   isRecursiveAgyDelegation,
 } from "../task-delegation-combo/agy-guards";
 import {
+  createSafeEventDispatcher,
+  createSafeProgressDispatcher,
   extractToolUpdateMeta,
   type AgyDelegationStreamEvent,
 } from "./stream-events";
@@ -1007,6 +1009,8 @@ async function driveDelegationSession(params: {
   onSpawnNoProcess: () => void;
 }): Promise<SessionOutcome> {
   const { child, workspacePath, workspaceName, request, effectiveMode, cliVersion, clientVersion, timeoutMs, signal, onProgress, onEvent } = params;
+  const emitEvent = createSafeEventDispatcher(onEvent);
+  const emitProgress = createSafeProgressDispatcher(onProgress);
   const { stdin, stdout, stderr } = child;
 
   type Pending = "initialize" | "session/new" | "set_mode" | "set_model" | "set_thought" | "prompt";
@@ -1046,9 +1050,9 @@ async function driveDelegationSession(params: {
   const output = new AcpTurnOutput((type, text) => {
     if (type === "text_delta") {
       appendOutput(text);
-      onEvent?.({ type: "text_delta", text });
+      emitEvent({ type: "text_delta", text });
     } else if (type === "thinking_delta") {
-      onEvent?.({ type: "thought_delta", text });
+      emitEvent({ type: "thought_delta", text });
     }
   });
   const quotaBanner = new AcpQuotaBannerGate(text => output.push("text_delta", text));
@@ -1120,7 +1124,7 @@ async function driveDelegationSession(params: {
       return;
     }
     cancelPending = { kind, code, message };
-    onEvent?.({ type: "phase", phase: "cancelling", sessionId, toolCallsObserved });
+    emitEvent({ type: "phase", phase: "cancelling", sessionId, toolCallsObserved });
     send(sessionCancelFrame(sessionId));
     cancelTimer = setTimeout(() => finish(kind, code, message), CANCEL_GRACE_MS);
   };
@@ -1180,8 +1184,8 @@ async function driveDelegationSession(params: {
     }
     prompting = true;
     sendRequest("prompt", id => sessionPromptFrame(id, sessionId!, prompt));
-    onProgress?.({ phase: "running", toolCallsObserved });
-    onEvent?.({ type: "phase", phase: "running", sessionId, toolCallsObserved });
+    emitProgress({ phase: "running", toolCallsObserved });
+    emitEvent({ type: "phase", phase: "running", sessionId, toolCallsObserved });
   };
 
   const afterModelSelected = (): void => {
@@ -1252,8 +1256,8 @@ async function driveDelegationSession(params: {
         finish("failed", "agy_acp_protocol", "Antigravity CLI returned an unsupported ACP protocol version.");
         return;
       }
-      onProgress?.({ phase: "initializing", toolCallsObserved });
-      onEvent?.({ type: "phase", phase: "initializing", toolCallsObserved });
+      emitProgress({ phase: "initializing", toolCallsObserved });
+      emitEvent({ type: "phase", phase: "initializing", toolCallsObserved });
       sendRequest("session/new", id => sessionNewFrame(id, workspacePath, undefined, [], "session", cliVersion));
       return;
     }
@@ -1388,7 +1392,7 @@ async function driveDelegationSession(params: {
       finish("failed", "agy_acp_harness_failed", "The Antigravity CLI harness failed during the task.");
       return;
     }
-    onEvent?.({ type: "phase", phase: "completed", sessionId, toolCallsObserved });
+    emitEvent({ type: "phase", phase: "completed", sessionId, toolCallsObserved });
     finish("acp_terminal", "acp_end_turn", "Antigravity ACP turn ended.", true, stopReason);
   };
 
@@ -1433,9 +1437,9 @@ async function driveDelegationSession(params: {
       const nextUsage = mapAcpUsageUpdate(update, provisionalUsage);
       if (nextUsage) {
         provisionalUsage = nextUsage;
-        onEvent?.({ type: "usage_update", usage: nextUsage });
+        emitEvent({ type: "usage_update", usage: nextUsage });
       }
-      onProgress?.({ phase: "running", toolCallsObserved });
+      emitProgress({ phase: "running", toolCallsObserved });
       return;
     }
     if (kind === "tool_call") {
@@ -1443,16 +1447,16 @@ async function driveDelegationSession(params: {
       invalidEnvelope.flush();
       quotaBanner.onNonTextActivity();
       const meta = extractToolUpdateMeta(update);
-      onProgress?.({ phase: "tool_call", toolCallsObserved });
-      onEvent?.({ type: "tool_call", ...meta, toolCallsObserved });
+      emitProgress({ phase: "tool_call", toolCallsObserved });
+      emitEvent({ type: "tool_call", ...meta, toolCallsObserved });
       return;
     }
     if (kind === "tool_call_update") {
       invalidEnvelope.flush();
       quotaBanner.onNonTextActivity();
       const meta = extractToolUpdateMeta(update);
-      onProgress?.({ phase: "tool_update", toolCallsObserved });
-      onEvent?.({ type: "tool_call_update", ...meta, toolCallsObserved });
+      emitProgress({ phase: "tool_update", toolCallsObserved });
+      emitEvent({ type: "tool_call_update", ...meta, toolCallsObserved });
       return;
     }
     if (kind === "agent_message_chunk") {

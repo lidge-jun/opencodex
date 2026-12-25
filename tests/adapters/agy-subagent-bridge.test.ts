@@ -108,6 +108,36 @@ describe("agy-acp subagent bridge", () => {
     expect(transformManagedAgyTaskMcpServer(userOwned, false)).toBe(userOwned);
   });
 
+  test("recognizes TOML header variants and ignores markers/headers inside multiline strings", () => {
+    const baseToml = 'model = "gpt-6.1-sol"\n';
+    const variants = [
+      `${baseToml}\n[ mcp_servers . "opencodex_agy_task" ] # comment\ncommand = "custom"\n`,
+      `${baseToml}\n['mcp_servers'.'opencodex_agy_task']\ncommand = "custom"\n`,
+      `${baseToml}\n[mcp_servers.opencodex_agy_task.env]\nFOO = "1"\n`,
+      `${baseToml}\n[mcp_servers]\nopencodex_agy_task = { command = "custom" }\n`,
+    ];
+    for (const variant of variants) {
+      expect(transformManagedAgyTaskMcpServer(variant, true)).toBe(variant);
+      expect(transformManagedAgyTaskMcpServer(variant, false)).toBe(variant);
+    }
+
+    const withMultiline = [
+      'model = "gpt-6.1-sol"',
+      'note = """',
+      AGY_TASK_MCP_MARKER_LINE,
+      AGY_TASK_MCP_TABLE_HEADER,
+      'command = "not-real"',
+      '"""',
+      '',
+    ].join("\n");
+    expect(transformManagedAgyTaskMcpServer(withMultiline, false)).toBe(withMultiline);
+
+    const enabled = transformManagedAgyTaskMcpServer(withMultiline, true);
+    expect(enabled).toContain(withMultiline.trimEnd());
+    expect(enabled.split(AGY_TASK_MCP_MARKER_LINE)).toHaveLength(3);
+    expect(transformManagedAgyTaskMcpServer(enabled, false)).toBe(withMultiline);
+  });
+
   test("invokeAgySubagentTask delegates whole task directly to agy acp --sandbox", async () => {
     const root = mkdtempSync(join(tmpdir(), "ocx-subagent-bridge-"));
     tempRoots.push(root);

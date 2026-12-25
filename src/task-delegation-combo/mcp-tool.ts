@@ -129,8 +129,9 @@ export function registerTaskDelegationComboMcpTool(options: RegisterTaskComboToo
             sessionPool,
           },
         );
-        if (input.closeSession && result.sessionId) {
-          await sessionPool.closeSession(result.sessionId).catch(() => { /* best effort */ });
+        const sessionToClose = result.sessionId ?? input.sessionId;
+        if (input.closeSession && sessionToClose) {
+          await sessionPool.closeSession(sessionToClose).catch(() => { /* best effort */ });
         }
         return result;
       })();

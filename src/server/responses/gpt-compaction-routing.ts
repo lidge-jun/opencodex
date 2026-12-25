@@ -15,9 +15,12 @@ import { isDeclaredReasoningEffort } from "../../reasoning-effort";
 import { COMPACTION_TRIGGERS, validCompactionSourceModels } from "../../config/schema/compaction-triggers";
 import { isAgyAcpProvider, selectorCandidateProviders } from "../../config/schema/agy-acp-references";
 import { effectiveProviderAlias } from "../../providers/default-aliases";
-import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";
+import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";
 import { NATIVE_GPT6_LUNA_MODEL } from "../../codex/catalog/native-models";
 import { resolveComboId } from "../../combos/identifiers";
+import { comboDestinationQuotaExhausted } from "../../router";
+import { markProxyError } from "../../lib/client-error-body";
+import { markResponseNonReplayable } from "../../lib/upstream-retry";
 import { parseSyntheticRowId } from "../fast-row";
 import { recallComboForLane } from "./combo-session-recall";
 import { sessionLaneIdFromRequest } from "../request-log-conversation";
@@ -26,8 +29,29 @@ import { isLocalCompactionCheckpoint } from "../../responses/compaction-history-
 const GPT_FAMILY_PATTERN = /^(?:gpt-|o1(?:$|[-.])|o3(?:$|[-.])|o4(?:$|[-.])|chatgpt-)/i;
 const SYNTHETIC_ROW_SUFFIX = /--(?:fast|minimal|low|medium|high|xhigh|max|none)$/i;
 
-function qualifyProviderModel(providerName: string, model: string): string {
-  return model.includes("/") ? model : `${providerName}/${model}`;
+/**
+ * Qualify a model identifier with its provider prefix, preserving `providerName/`
+ * even when `model` itself contains a slash (e.g. `openrouter/openai/gpt-6-luna`).
+ */
+export function qualifyProviderModel(providerName: string, model: string): string {
+  const provider = providerName.trim();
+  const targetModel = model.trim();
+  if (!provider) return targetModel;
+  return `${provider}/${targetModel}`;
+}
+
+export const AUTO_COMPACTION_GPT6_LUNA_MODEL = qualifyProviderModel(OPENAI_CODEX_PROVIDER_ID, NATIVE_GPT6_LUNA_MODEL);
+export const AUTO_COMPACTION_MANUAL_REQUIRED_CODE = "auto_compaction_manual_required";
+
+export interface AutoCompactionAbortInfo {
+  status: 429 | 503;
+  code: string;
+  reason: "unconfigured" | "quota_exhausted";
+  message: string;
+}
+
+export interface AutoCompactionLunaQuotaDeps {
+  isDestinationQuotaExhausted?: (config: OcxConfig, target: { provider: string; model: string }, now: number) => boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -150,68 +174,46 @@ export interface DefaultGptCompactionTarget {
 }
 
 /**
- * Resolve the default GPT compaction fallback destination when an automatic compaction
- * request would otherwise reach Antigravity (`agy-acp`).
+ * Check whether the dedicated `openai/gpt-6-luna` automatic compaction destination
+ * is configured, enabled, non-AGY, and not quota-exhausted.
  */
-export function resolveDefaultGptCompactionTarget(config: OcxConfig): DefaultGptCompactionTarget | null {
-  const configured = typeof config.compactionRouting?.model === "string"
-    ? config.compactionRouting.model.trim()
-    : "";
-  if (configured) {
-    const comboId = resolveCompactionComboId(config, configured);
-    if (comboId) {
-      const analysis = analyzeCompactionCombo(config, comboId);
-      if (analysis.gptTargets.length > 0) {
-        return {
-          model: `combo/${comboId}`,
-          targetCombo: comboId,
-          ...(analysis.hasAgy ? { excludeAgyTargets: true } : {}),
-        };
-      }
-    } else if (!selectorTargetsAgy(config, configured) && isGptFamilyModelId(configured)) {
-      return { model: configured };
-    }
-  }
-
+export function isAutoCompactionGpt6LunaAvailable(
+  config: OcxConfig,
+  now = Date.now(),
+  deps: AutoCompactionLunaQuotaDeps = {},
+): { ok: true; model: string } | { ok: false; reason: "unconfigured" | "quota_exhausted"; message: string } {
   const providers = config.providers ?? {};
   const openai = Object.hasOwn(providers, OPENAI_CODEX_PROVIDER_ID)
     ? providers[OPENAI_CODEX_PROVIDER_ID]
     : undefined;
-  if (openai && openai.disabled !== true && !isAgyAcpProvider(OPENAI_CODEX_PROVIDER_ID, openai)) {
-    const fromDefault = typeof openai.defaultModel === "string" && isGptFamilyModelId(openai.defaultModel)
-      ? openai.defaultModel.trim()
-      : undefined;
-    const fromModels = Array.isArray(openai.models)
-      ? openai.models.find(m => typeof m === "string" && isGptFamilyModelId(m))?.trim()
-      : undefined;
-    const chosen = fromDefault ?? fromModels ?? NATIVE_GPT6_LUNA_MODEL;
-    return { model: qualifyProviderModel(OPENAI_CODEX_PROVIDER_ID, chosen) };
+  if (!openai || openai.disabled === true || isAgyAcpProvider(OPENAI_CODEX_PROVIDER_ID, openai)) {
+    return {
+      ok: false,
+      reason: "unconfigured",
+      message: `Automatic compaction requires ${AUTO_COMPACTION_GPT6_LUNA_MODEL}, but provider "${OPENAI_CODEX_PROVIDER_ID}" is not configured or is disabled. Run /compact manually to compact this conversation.`,
+    };
   }
-
-  for (const [name, provider] of Object.entries(providers)) {
-    if (!provider || provider.disabled === true || isAgyAcpProvider(name, provider)) continue;
-    if (isCanonicalOpenAiForwardProvider(provider)) {
-      const model = (typeof provider.defaultModel === "string" && isGptFamilyModelId(provider.defaultModel)
-        ? provider.defaultModel.trim()
-        : undefined)
-        ?? (Array.isArray(provider.models) ? provider.models.find(m => typeof m === "string" && isGptFamilyModelId(m))?.trim() : undefined)
-        ?? NATIVE_GPT6_LUNA_MODEL;
-      return { model: qualifyProviderModel(name, model) };
-    }
+  const checkExhausted = deps.isDestinationQuotaExhausted ?? comboDestinationQuotaExhausted;
+  if (checkExhausted(config, { provider: OPENAI_CODEX_PROVIDER_ID, model: NATIVE_GPT6_LUNA_MODEL }, now)) {
+    return {
+      ok: false,
+      reason: "quota_exhausted",
+      message: `Automatic compaction via ${AUTO_COMPACTION_GPT6_LUNA_MODEL} is unavailable because its quota is exhausted. Run /compact manually to compact this conversation.`,
+    };
   }
+  return { ok: true, model: AUTO_COMPACTION_GPT6_LUNA_MODEL };
+}
 
-  for (const [name, provider] of Object.entries(providers)) {
-    if (!provider || provider.disabled === true || isAgyAcpProvider(name, provider)) continue;
-    if (typeof provider.defaultModel === "string" && isGptFamilyModelId(provider.defaultModel)) {
-      return { model: qualifyProviderModel(name, provider.defaultModel.trim()) };
-    }
-    const gptModel = Array.isArray(provider.models)
-      ? provider.models.find(m => typeof m === "string" && isGptFamilyModelId(m))
-      : undefined;
-    if (gptModel) return { model: qualifyProviderModel(name, gptModel.trim()) };
-  }
-
-  return null;
+/**
+ * Resolve the dedicated GPT automatic compaction fallback target (`openai/gpt-6-luna` only).
+ * Never reuses `config.compactionRouting` and never falls back to another GPT model or AGY.
+ */
+export function resolveDefaultGptCompactionTarget(
+  config: OcxConfig,
+  options: { now?: number; deps?: AutoCompactionLunaQuotaDeps } = {},
+): DefaultGptCompactionTarget | null {
+  const check = isAutoCompactionGpt6LunaAvailable(config, options.now, options.deps);
+  return check.ok ? { model: check.model } : null;
 }
 
 function configuredTriggers(value: unknown): readonly string[] | null {
@@ -230,6 +232,8 @@ function sourceSelectorOf(config: OcxConfig, sourceModel: string): string {
 export interface CompactionRoutingPlanOptions {
   endpoint?: "responses" | "compact";
   transport?: "websocket";
+  now?: number;
+  quotaDeps?: AutoCompactionLunaQuotaDeps;
 }
 
 export interface ResolvedCompactionRoutingPlan {
@@ -238,6 +242,7 @@ export interface ResolvedCompactionRoutingPlan {
   targetCombo?: string;
   excludeAgyTargets?: boolean;
   autoGptFallback?: boolean;
+  autoCompactionAbort?: AutoCompactionAbortInfo;
 }
 
 /**
@@ -326,37 +331,46 @@ export function resolveCompactionRoutingPlan(
     && sourceMatchesAllowlist(config, sourceModel, override?.sourceModels),
   );
 
+  const effectiveSelector = sourceCombo ? `combo/${sourceCombo}` : baseSource;
+  const agyInvolved = trigger === "auto"
+    && (
+      selectorTargetsAgy(config, effectiveSelector)
+      || (overrideMatches && selectorTargetsAgy(config, configuredModel))
+    );
+
+  // AGY-targeted automatic compaction is locked strictly to `openai/gpt-6-luna`.
+  // Never fall back to another GPT model, a multi-target combo, or Antigravity.
+  if (agyInvolved) {
+    const luna = isAutoCompactionGpt6LunaAvailable(config, options.now, options.quotaDeps);
+    if (!luna.ok) {
+      return {
+        sourceModel,
+        ...(sourceCombo ? { sourceCombo } : {}),
+        excludeAgyTargets: true,
+        autoGptFallback: true,
+        autoCompactionAbort: {
+          status: luna.reason === "quota_exhausted" ? 429 : 503,
+          code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE,
+          reason: luna.reason,
+          message: luna.message,
+        },
+      };
+    }
+    raw.model = luna.model;
+    if (overrideMatches && override?.reasoningEffort !== undefined) {
+      raw.reasoning = { ...asRecord(raw.reasoning), effort: override.reasoningEffort };
+    }
+    return {
+      sourceModel,
+      ...(sourceCombo ? { sourceCombo } : {}),
+      excludeAgyTargets: true,
+      autoGptFallback: true,
+    };
+  }
+
   if (overrideMatches && override) {
     const targetComboId = resolveCompactionComboId(config, configuredModel);
     if (targetComboId) {
-      const analysis = analyzeCompactionCombo(config, targetComboId);
-      if (trigger === "auto") {
-        if (analysis.gptTargets.length > 0) {
-          raw.model = `combo/${targetComboId}`;
-          if (override.reasoningEffort !== undefined) {
-            raw.reasoning = { ...asRecord(raw.reasoning), effort: override.reasoningEffort };
-          }
-          return {
-            sourceModel,
-            ...(sourceCombo ? { sourceCombo } : {}),
-            targetCombo: targetComboId,
-            ...(analysis.hasAgy ? { excludeAgyTargets: true } : {}),
-          };
-        }
-        const fallback = resolveDefaultGptCompactionTarget(config);
-        if (!fallback) return null;
-        raw.model = fallback.model;
-        if (override.reasoningEffort !== undefined) {
-          raw.reasoning = { ...asRecord(raw.reasoning), effort: override.reasoningEffort };
-        }
-        return {
-          sourceModel,
-          ...(sourceCombo ? { sourceCombo } : {}),
-          ...(fallback.targetCombo ? { targetCombo: fallback.targetCombo } : {}),
-          excludeAgyTargets: true,
-          autoGptFallback: true,
-        };
-      }
       raw.model = `combo/${targetComboId}`;
       if (override.reasoningEffort !== undefined) {
         raw.reasoning = { ...asRecord(raw.reasoning), effort: override.reasoningEffort };
@@ -365,19 +379,6 @@ export function resolveCompactionRoutingPlan(
         sourceModel,
         ...(sourceCombo ? { sourceCombo } : {}),
         targetCombo: targetComboId,
-      };
-    }
-
-    if (trigger === "auto" && selectorTargetsAgy(config, configuredModel)) {
-      const fallback = resolveDefaultGptCompactionTarget(config);
-      if (!fallback) return null;
-      raw.model = fallback.model;
-      return {
-        sourceModel,
-        ...(sourceCombo ? { sourceCombo } : {}),
-        ...(fallback.targetCombo ? { targetCombo: fallback.targetCombo } : {}),
-        excludeAgyTargets: true,
-        autoGptFallback: true,
       };
     }
 
@@ -391,47 +392,59 @@ export function resolveCompactionRoutingPlan(
     };
   }
 
-  // Automatic compaction must never reach agy-acp even without an explicit compactionRouting override.
-  if (trigger === "auto") {
-    const effectiveSelector = sourceCombo ? `combo/${sourceCombo}` : baseSource;
-    const directComboId = resolveCompactionComboId(config, effectiveSelector);
-    if (directComboId) {
-      const analysis = analyzeCompactionCombo(config, directComboId);
-      if (analysis.hasAgy) {
-        if (analysis.gptTargets.length > 0) {
-          raw.model = `combo/${directComboId}`;
-          return {
-            sourceModel,
-            ...(sourceCombo ? { sourceCombo } : {}),
-            targetCombo: directComboId,
-            excludeAgyTargets: true,
-            autoGptFallback: true,
-          };
-        }
-        const fallback = resolveDefaultGptCompactionTarget(config);
-        if (!fallback) return null;
-        raw.model = fallback.model;
-        return {
-          sourceModel,
-          ...(sourceCombo ? { sourceCombo } : {}),
-          ...(fallback.targetCombo ? { targetCombo: fallback.targetCombo } : {}),
-          excludeAgyTargets: true,
-          autoGptFallback: true,
-        };
-      }
-    } else if (selectorTargetsAgy(config, effectiveSelector)) {
-      const fallback = resolveDefaultGptCompactionTarget(config);
-      if (!fallback) return null;
-      raw.model = fallback.model;
-      return {
-        sourceModel,
-        ...(sourceCombo ? { sourceCombo } : {}),
-        ...(fallback.targetCombo ? { targetCombo: fallback.targetCombo } : {}),
-        excludeAgyTargets: true,
-        autoGptFallback: true,
-      };
-    }
-  }
-
   return null;
+}
+
+/** Build the non-replayable manual-`/compact` error response when `openai/gpt-6-luna` auto-compaction is blocked. */
+export function autoCompactionAbortResponse(
+  override: { autoCompactionAbort?: AutoCompactionAbortInfo } | null | undefined,
+): Response | null {
+  const abort = override?.autoCompactionAbort;
+  if (!abort) return null;
+  const errorType = abort.status === 429 ? "rate_limit_error" : "service_unavailable_error";
+  const response = new Response(JSON.stringify({
+    error: {
+      type: errorType,
+      code: abort.code,
+      message: abort.message,
+    },
+  }), {
+    status: abort.status,
+    headers: { "content-type": "application/json" },
+  });
+  markProxyError(response);
+  markResponseNonReplayable(response);
+  return response;
+}
+
+/**
+ * Convert upstream errors during dedicated `openai/gpt-6-luna` auto-compaction into
+ * a clear, non-replayable message instructing the user to run `/compact` manually.
+ */
+export function wrapAutoCompactionGpt6LunaErrorResponse(
+  override: { autoGptFallback?: boolean; autoCompactionAbort?: AutoCompactionAbortInfo } | null | undefined,
+  response: Response,
+): Response {
+  if (!override?.autoGptFallback || override.autoCompactionAbort || response.ok || response.status === 499) {
+    return response;
+  }
+  try {
+    void response.body?.cancel().catch(() => undefined);
+  } catch { /* ignore */ }
+  const status = response.status >= 400 && response.status < 600 ? response.status : 502;
+  const errorType = status === 429 ? "rate_limit_error" : "service_unavailable_error";
+  const message = `Automatic compaction via ${AUTO_COMPACTION_GPT6_LUNA_MODEL} failed (HTTP ${status}) and will not fall back to another model or Antigravity. Run /compact manually to compact this conversation.`;
+  const wrapped = new Response(JSON.stringify({
+    error: {
+      type: errorType,
+      code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE,
+      message,
+    },
+  }), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+  markProxyError(wrapped);
+  markResponseNonReplayable(wrapped);
+  return wrapped;
 }

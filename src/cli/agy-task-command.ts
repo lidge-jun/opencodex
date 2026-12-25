@@ -593,6 +593,19 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   }
 
   // subcommand === "run"
+  if (parsed.sessionId) {
+    const msg = "`--session` is not supported in one-shot `ocx agy-task run`. Use the persistent MCP server (`ocx agy-task mcp` with `delegate_task_combo`) to continue an existing session.";
+    if (parsed.json) {
+      stdout(JSON.stringify({
+        status: "invalid_request",
+        diagnostics: { code: "session_not_supported_in_cli", message: msg },
+      }));
+    } else {
+      stderr(`Error: ${msg}`);
+    }
+    return 64;
+  }
+
   let taskText = parsed.task;
   if (parsed.taskStdin) {
     try {
