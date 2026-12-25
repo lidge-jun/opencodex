@@ -522,6 +522,7 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/colab/run", module: "server/management/colab-routes", mutates: true },
   { method: "POST", path: "/api/colab/runtimes", module: "server/management/colab-routes", mutates: true },
   { method: "DELETE", path: "/api/colab/runtimes/{id}", module: "server/management/colab-routes", mutates: true, mechanism: "regex" },
+  { method: "DELETE", path: "/api/colab/agent/runtimes/{id}", module: "server/management/colab-routes", mutates: true, mechanism: "regex" },
   { method: "PUT", path: "/api/colab/runtimes/{id}/files", module: "server/management/colab-routes", mutates: true, mechanism: "regex" },
   { method: "GET", path: "/api/colab/runtimes/{id}/files", module: "server/management/colab-routes", mutates: false, mechanism: "regex" },
   { method: "POST", path: "/api/colab/jobs/{id}", module: "server/management/colab-routes", mutates: true, mechanism: "regex" },

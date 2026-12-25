@@ -82,6 +82,18 @@ describe("capability table is a checked data graph", () => {
     expect(CAPABILITIES.some(c => c.command[0] === "capabilities")).toBe(true);
   });
 
+  test("Colab agent stops use the active-account route while a user can also stop saved runtimes", async () => {
+    const { MANAGEMENT_ROUTES } = await import("../../src/server/management/route-registry");
+    const agent = "/api/colab/agent/runtimes/{id}";
+    const user = "/api/colab/runtimes/{id}";
+    for (const path of [agent, user]) {
+      expect(MANAGEMENT_ROUTES.find(r => r.method === "DELETE" && r.path === path))
+        .toMatchObject({ mechanism: "regex", mutates: true, module: "server/management/colab-routes" });
+    }
+    expect(capabilitiesForRoute(agent).map(capabilityInvocation).sort()).toEqual(["ocx colab mcp", "ocx colab stop"]);
+    expect(capabilitiesForRoute(user).map(capabilityInvocation)).toEqual(["ocx colab stop"]);
+  });
+
   test("stop discovery covers preservation preflight and shutdown with its JSON envelope", () => {
     const stop = capabilitiesForRoute("/api/stop");
     expect(stop.map(capabilityInvocation)).toEqual(["ocx stop"]);

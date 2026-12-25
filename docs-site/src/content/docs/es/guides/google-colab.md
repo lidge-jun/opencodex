@@ -114,8 +114,9 @@ cuadernos solo ve cuántos hay. Puedes detener los entornos de otras cuentas gua
 Para pausar el acceso sin cerrar sesión, desactiva **Permitir que los agentes usen Colab** o ejecuta
 `ocx colab agents off`. Los agentes aún pueden cancelar un trabajo o detener un entorno, pero no
 reciben los resultados mientras el acceso esté desactivado. Si falta `colab.json` o se daña con
-una sesión abierta, restaura la configuración o cierra sesión en todas las cuentas de Colab y
-vuelve a configurar el acceso y los límites antes de iniciar otro trabajo.
+una sesión abierta, restaura una copia válida con tu configuración. Si prefieres empezar de nuevo,
+cierra primero la sesión de todas las cuentas de Colab. Después, mueve el archivo dañado a otra
+carpeta si existe, configura de nuevo el acceso y los límites y vuelve a iniciar sesión.
 
 ## Qué cuesta
 
@@ -145,7 +146,8 @@ existir a la vez y cuánto puede durar cada uno.
 ## Quitarlo
 
 Quita las herramientas de los clientes, cierra la sesión de la cuenta en uso y borra el archivo
-de cliente importado. Al cerrar sesión, OpenCodex pide a Google que detenga los entornos de esa cuenta.
+de cliente importado. Al cerrar sesión, OpenCodex pide a Google que detenga únicamente los entornos
+que OpenCodex creó en esa cuenta.
 
 ```bash
 ocx colab disconnect
@@ -153,7 +155,7 @@ ocx logout google-colab
 ocx colab setup --remove
 ```
 
-Si el comando termina con el código 6 (`cleanupIncomplete`), la cuenta se ha quitado, pero algún
+Si `ocx logout google-colab` termina con el código 6 (`cleanupIncomplete`), la cuenta se ha quitado, pero algún
 entorno podría seguir gastando unidades de computación. Revisa **Gestionar sesiones** en Colab.
 No repitas el comando. Podrías cerrar la sesión de otra cuenta. Para quitar varias cuentas,
 selecciona cada una en el panel.

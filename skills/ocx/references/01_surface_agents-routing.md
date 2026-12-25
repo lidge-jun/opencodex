@@ -313,7 +313,7 @@ State-changing: yes. JSON mode: `envelope`.
 |---|---|---|
 | `--json` | boolean | Emit the access switch, and without on or off also the state of every client. |
 
-- Access is on after signing in, because signing in is the consent. Only the user should turn it on again.
+- The first sign-in enables access by default. Later sign-ins preserve settings. Only the user can turn access on again.
 - Changes the switch through the running proxy, or in colab.json itself when none runs.
 
 ### `ocx colab connect`
@@ -362,12 +362,13 @@ State-changing: yes. JSON mode: `envelope`.
 |---|---|
 | GET | `/api/colab` |
 | DELETE | `/api/colab/runtimes/{id}` |
+| DELETE | `/api/colab/agent/runtimes/{id}` |
 
 | Flag | Value | Meaning |
 |---|---|---|
 | `--json` | boolean | Emit the stopped runtimes. |
 
-- Needs the running proxy, which owns the runtimes. Without a name it stops all of them, in every saved account. Runtimes of the user's own notebooks are never touched.
+- Needs the running proxy. Without a name, a user stops all OpenCodex runtimes across saved accounts. Agent-driven commands can stop only OpenCodex runtimes on the active account. Other notebooks are unaffected.
 
 ### `ocx colab mcp`
 
@@ -383,7 +384,7 @@ State-changing: yes. JSON mode: `none`.
 | POST | `/api/colab/run` |
 | POST | `/api/colab/jobs/{id}` |
 | POST | `/api/colab/runtimes` |
-| DELETE | `/api/colab/runtimes/{id}` |
+| DELETE | `/api/colab/agent/runtimes/{id}` |
 | PUT | `/api/colab/runtimes/{id}/files` |
 | GET | `/api/colab/runtimes/{id}/files` |
 

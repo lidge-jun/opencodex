@@ -106,8 +106,9 @@ notebooks appear only as a count. You can still stop a runtime in another saved 
 
 To pause access without signing out, turn off **Let agents use Colab** or run `ocx colab agents off`.
 Agents can still cancel a job or stop a runtime. They receive no job output while access is off.
-If `colab.json` is lost or damaged while you are signed in, restore your settings or sign out of
-all Colab accounts and configure the limits and access again before starting work.
+If `colab.json` is missing or damaged while you are signed in, restore a valid copy with your settings.
+To start over instead, sign out of every Colab account first. Then move the damaged file aside if
+it exists, configure access and limits again, and sign back in.
 
 ## What it costs
 
@@ -137,7 +138,7 @@ runtimes may exist at the same time and how long one may live.
 ## Remove it
 
 Disconnect the tools, sign out of the current account and remove the imported client file.
-Signing out asks Google to stop the account's runtimes.
+Signing out asks Google to stop only the runtimes OpenCodex created in that account.
 
 ```bash
 ocx colab disconnect
@@ -145,7 +146,7 @@ ocx logout google-colab
 ocx colab setup --remove
 ```
 
-If the command exits with code 6 (`cleanupIncomplete`), the account was removed but some
+If `ocx logout google-colab` exits with code 6 (`cleanupIncomplete`), the account was removed but some
 runtimes might still use compute units. Check **Manage sessions** in Colab. Do not repeat the
 command. It could sign out another account. To remove multiple accounts, select each in the dashboard.
 `ocx uninstall` takes the tools out of the clients as well.

@@ -114,7 +114,7 @@ A runtime uses the user's plan as long as it exists, so every way to lose sight 
 | `POST /api/colab/run`, `POST /api/colab/jobs/{id}` | run code; wait for a job or cancel it |
 | `PUT` and `GET /api/colab/runtimes/{id}/files` | write and read a part of a file |
 
-With `agentAccess` off, only cancellation and runtime stops remain available. Cancellation and a pending wait recheck read access before returning output. When access is off or unverified, the response carries a receipt with `outputWithheld: true`. It excludes results, tracebacks, session names, client and runtime details. The MCP response uses `output_withheld`. `src/colab/errors.ts` maps errors to codes, messages and HTTP status.
+With `agentAccess` off, agents can still cancel jobs, stop runtimes on the active account and poll local transfer records. A transfer poll can show its byte count, runtime ID and path. Each new file part requires access at the proxy. No file content is available through the poll. Cancellation and a pending wait recheck read access before returning output. When access is off or unverified, the response carries a receipt with `outputWithheld: true`. It excludes results, tracebacks, session names, client and runtime details. The MCP response uses `output_withheld`. `src/colab/errors.ts` maps errors to codes, messages and HTTP status.
 
 ## Tools for coding agents
 
