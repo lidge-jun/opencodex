@@ -1,0 +1,110 @@
+/**
+ * Strict schema, pure fail-closed resolver, and write-time validator for
+ * `config.taskDelegationCombos`.
+ */
+import * as z from "zod/v4";
+import { isAgyAcpProvider } from "../config/schema/agy-acp-references";
+import { effectiveProviderAlias } from "../providers/default-aliases";
+import type { OcxTaskDelegationComboConfig } from "./types";
+
+const GPT_FAMILY_PATTERN = /^(?:gpt-|o1(?:$|[-.])|o3(?:$|[-.])|o4(?:$|[-.])|chatgpt-)/i;
+const AGY_MODEL_PATTERN = /^(?:gemini|claude)[-.]/i;
+const EFFORT_VALUES = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const COST_TIER_VALUES = ["low", "medium", "high"] as const;
+const COMBO_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+export const DEFAULT_GPT_QUOTA_EXHAUSTED_PERCENT = 95;
+export const DEFAULT_SESSION_IDLE_TTL_MS = 900_000;
+export const MIN_SESSION_IDLE_TTL_MS = 10_000;
+export const MAX_SESSION_IDLE_TTL_MS = 3_600_000;
+export const MAX_TASK_DELEGATION_COMBOS = 32;
+export const MAX_TARGETS_PER_LIST = 16;
+
+const gptTargetSchema = z.object({
+  provider: z.string().trim().min(1).max(128),
+  model: z.string().trim().min(1).max(128),
+  reasoningEffort: z.enum(EFFORT_VALUES).optional(),
+}).strict();
+
+const agyTargetSchema = z.object({
+  model: z.string().trim().min(1).max(128),
+  reasoningEfforts: z.array(z.enum(EFFORT_VALUES)).min(1).max(6).optional(),
+  modelProfile: z.string().max(256).optional(),
+  costTier: z.enum(COST_TIER_VALUES).optional(),
+}).strict();
+
+export const taskDelegationComboSchema = z.object({
+  gptTargets: z.array(gptTargetSchema).min(1).max(MAX_TARGETS_PER_LIST),
+  agyTargets: z.array(agyTargetSchema).min(1).max(MAX_TARGETS_PER_LIST),
+  gptQuotaExhaustedPercent: z.number().int().min(1).max(100).optional(),
+  fallbackOnGptError: z.boolean().optional(),
+  decisionProvider: z.string().trim().min(1).max(128).optional(),
+  decisionModel: z.string().trim().min(1).max(128).optional(),
+  decisionTimeoutMs: z.number().int().min(1_000).max(120_000).optional(),
+  decisionQuotaSignals: z.boolean().optional(),
+  decisionTrustModelProfiles: z.boolean().optional(),
+  sessionIdleTtlMs: z.number().int().min(MIN_SESSION_IDLE_TTL_MS).max(MAX_SESSION_IDLE_TTL_MS).optional(),
+}).strict();
+
+export const taskDelegationCombosSchema = z.record(
+  z.string().regex(COMBO_ID_PATTERN),
+  taskDelegationComboSchema,
+).refine(map => Object.keys(map).length <= MAX_TASK_DELEGATION_COMBOS, {
+  message: `taskDelegationCombos supports at most ${MAX_TASK_DELEGATION_COMBOS} entries`,
+});
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isAgyProvider(providers: Record<string, unknown>, providerName: string): boolean {
+  const direct = Object.hasOwn(providers, providerName) ? providers[providerName] : undefined;
+  if (isAgyAcpProvider(providerName, direct)) return true;
+  const lower = providerName.toLowerCase();
+  for (const [name, row] of Object.entries(providers)) {
+    if (!isRecord(row)) continue;
+    const alias = typeof row.alias === "string"
+      ? row.alias.trim().toLowerCase()
+      : effectiveProviderAlias(name)?.toLowerCase();
+    if (alias === lower && isAgyAcpProvider(name, row)) return true;
+  }
+  return false;
+}
+
+/** Pure fail-closed reader for `config.taskDelegationCombos`. */
+export function resolveTaskDelegationCombosConfig(
+  raw: unknown,
+): Record<string, OcxTaskDelegationComboConfig> {
+  const parsed = taskDelegationCombosSchema.safeParse(raw);
+  if (!parsed.success) return {};
+  return parsed.data as Record<string, OcxTaskDelegationComboConfig>;
+}
+
+/** Strict write-time validator used by `src/config/diagnostics.ts`. */
+export function taskDelegationCombosConfigError(rawConfig: unknown): string | null {
+  if (!isRecord(rawConfig) || rawConfig.taskDelegationCombos === undefined) return null;
+  const parsed = taskDelegationCombosSchema.safeParse(rawConfig.taskDelegationCombos);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    return `schema_invalid: taskDelegationCombos${first?.path.length ? "." + first.path.join(".") : ""}: ${first?.message ?? "invalid configuration"}`;
+  }
+  const providers = isRecord(rawConfig.providers) ? rawConfig.providers : {};
+  for (const [comboId, combo] of Object.entries(parsed.data)) {
+    for (let i = 0; i < combo.gptTargets.length; i++) {
+      const target = combo.gptTargets[i]!;
+      if (isAgyProvider(providers, target.provider)) {
+        return `taskDelegationCombos.${comboId}.gptTargets.${i}.provider: GPT targets cannot use an Antigravity (agy-acp) provider`;
+      }
+      if (!GPT_FAMILY_PATTERN.test(target.model)) {
+        return `taskDelegationCombos.${comboId}.gptTargets.${i}.model: must be a GPT-family model id`;
+      }
+    }
+    for (let i = 0; i < combo.agyTargets.length; i++) {
+      const target = combo.agyTargets[i]!;
+      if (!AGY_MODEL_PATTERN.test(target.model)) {
+        return `taskDelegationCombos.${comboId}.agyTargets.${i}.model: Antigravity targets must be Gemini or Claude models`;
+      }
+    }
+  }
+  return null;
+}

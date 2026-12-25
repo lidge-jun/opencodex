@@ -72,9 +72,17 @@ describe("agy-acp subagent bridge", () => {
     expect(collabHint).toContain(AGY_DELEGATION_GUIDANCE_OPEN_TAG);
     expect(collabHint).toContain("delegate_antigravity_task");
 
-    const mcpHint = agySubagentDelegationGuidance(mcpParsed, { agyDelegation: { enabled: true } });
-    expect(mcpHint).toContain("delegate_antigravity_task");
-    expect(mcpHint).toContain("sessionId");
+    const comboHint = agySubagentDelegationGuidance(mcpParsed, {
+      agyDelegation: { enabled: true },
+      taskDelegationCombos: {
+        default: {
+          gptTargets: [{ provider: "openai", model: "gpt-6-luna" }],
+          agyTargets: [{ model: "gemini-3.8-flash" }],
+        },
+      },
+    });
+    expect(comboHint).toContain("delegate_task_combo");
+    expect(comboHint).toContain("sessionId");
   });
 
   test("manages marker-owned [mcp_servers.opencodex_agy_task] idempotently without overriding user tables", () => {

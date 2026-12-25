@@ -4,7 +4,7 @@
  * - `invokeAgySubagentTask`: programmatic facade routing subagent tasks straight
  *   to unmodified `agy acp --sandbox` (with built-in tools intact).
  * - `agySubagentDelegationGuidance`: concise developer hint telling Codex it can
- *   invoke `delegate_antigravity_task` for subagent tasks.
+ *   invoke `delegate_antigravity_task` / `delegate_task_combo` for subagent tasks.
  * - `transformManagedAgyTaskMcpServer`: marker-owned `[mcp_servers.opencodex_agy_task]`
  *   management for `~/.codex/config.toml`.
  */
@@ -64,24 +64,31 @@ export function invokeAgySubagentTask(
 
 function declaresDelegationTool(parsed: OcxParsedRequest): boolean {
   const tools = parsed.context.tools ?? [];
-  return tools.some(tool => tool.name === "delegate_antigravity_task");
+  return tools.some(tool =>
+    tool.name === "delegate_antigravity_task" || tool.name === "delegate_task_combo");
 }
 
 /**
  * Return concise developer guidance advertising whole-task Antigravity delegation
  * when `agyDelegation.enabled` is true on a subagent/collaboration surface or when
- * the delegation MCP tool is declared in the request.
+ * the delegation MCP tools are declared in the request.
  */
 export function agySubagentDelegationGuidance(
   parsed: OcxParsedRequest,
-  config: Pick<OcxConfig, "agyDelegation">,
+  config: Pick<OcxConfig, "agyDelegation" | "taskDelegationCombos">,
 ): string | null {
   if (config.agyDelegation?.enabled !== true) return null;
   if (collabSurface(parsed) === null && !declaresDelegationTool(parsed)) return null;
 
+  const hasTaskCombos = Boolean(
+    config.taskDelegationCombos && Object.keys(config.taskDelegationCombos).length > 0,
+  );
+  const toolsText = hasTaskCombos
+    ? "`delegate_task_combo` (GPT-first with JEV fallback to `agy-acp`) or `delegate_antigravity_task`"
+    : "`delegate_antigravity_task`";
   const text =
     `Antigravity whole-task subagent delegation is enabled. For independent tasks in authorized workspaces, `
-    + `you may call \`delegate_antigravity_task\`; Antigravity runs its own loop and built-in tools and returns the final result. `
+    + `you may call ${toolsText}; Antigravity runs its own loop and built-in tools and returns the final result. `
     + `For follow-up instructions in the same Antigravity session, pass the returned \`sessionId\`.`;
   return `${AGY_DELEGATION_GUIDANCE_OPEN_TAG}${text}${AGY_DELEGATION_GUIDANCE_CLOSE_TAG}`;
 }

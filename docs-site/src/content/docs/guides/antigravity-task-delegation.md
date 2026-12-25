@@ -60,3 +60,10 @@ Codex invokes `delegate_antigravity_task` with `{ task, workspace, constraints?,
 ```bash
 ocx agy-task run --workspace /path/to/your/worktree --task "Fix the parser bug and run bun test" --json
 ```
+
+## Policy boundary: turn-level `combos` vs `taskDelegationCombos`
+
+Antigravity Terms of Service Section 6(b) permits calling the unmodified Antigravity harness as a tool or subagent, while prohibiting repurposing it as a raw model proxy for an external agent loop or inference backend.
+
+- **Turn-level `config.combos` and automatic compaction (`triggers: ["auto"]`) remain blocked for `antigravity-acp`:** Automatic compaction never routes to Antigravity; `compactionRouting.model` accepts GPT models, `combo/<id>`, combo aliases, and bare GPT-only Combo IDs, and falls back to the configured/active OpenAI GPT model (defaulting to `openai/gpt-6-luna`) if an automatic compaction request would otherwise hit `agy-acp`.
+- **Whole-task `config.taskDelegationCombos` (`delegate_task_combo`):** Operates strictly at task granularity, separate from turn-level model combos. It tries configured GPT targets first when quota allows. If GPT quota is exhausted or fails, it makes a single task-entry JEV decision to pick an `agy-acp` model (automatically omitting `thought_level` for Orchestrator models) and delegates the entire task to unmodified `agy acp --sandbox`. Subsequent follow-ups carrying `sessionId` reuse the active ACP session without per-turn proxy calls or replaying full conversation history.

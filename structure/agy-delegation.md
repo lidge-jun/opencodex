@@ -22,10 +22,20 @@
 
 ## Local stdio MCP surface
 
-- `src/agy-delegation/mcp-server.ts` (`serveAgyDelegationMcp`, `ocx agy-task mcp`) exposes `delegate_antigravity_task` over stdio using `@modelcontextprotocol/sdk`. It is inert at import and startup, re-reads live `config.agyDelegation` on each call, emits `notifications/progress` when a progress token is supplied, and aborts in-flight tasks on client disconnect or signal.
+- `src/agy-delegation/mcp-server.ts` (`serveAgyDelegationMcp`, `ocx agy-task mcp`) exposes `delegate_antigravity_task` and `delegate_task_combo` over stdio using `@modelcontextprotocol/sdk`. It is inert at import and startup, re-reads live `config.agyDelegation` on each call, emits `notifications/progress` when a progress token is supplied, and aborts in-flight tasks on client disconnect or signal.
+
+## Why turn-level `config.combos` blocks `antigravity-acp` vs `taskDelegationCombos`
+
+- Turn-level `config.combos` and automatic compaction (`triggers: ["auto"]`) continue to exclude/block `antigravity-acp` to respect the Antigravity Terms of Service Section 6(b) boundary against using the unmodified Antigravity harness as a raw model proxy for an external agent loop or compaction summarizer.
+- `src/server/responses/gpt-compaction-routing.ts` enforces GPT-only automatic compaction (`compactionRouting.model` accepts single GPT models, `combo/<id>`, aliases, and bare GPT-only Combo IDs) and automatically excludes `agy-acp` targets or falls back to the configured/active OpenAI GPT model (defaulting to `openai/gpt-6-luna`).
+- `src/task-delegation-combo/` implements a separate whole-task delegation combo (`config.taskDelegationCombos`): it tries GPT targets while quota/usage permits, and on quota exhaustion or failure performs a single task-entry JEV selection (`jev-selector.ts`) to choose an `agy-acp` model (omitting `thought_level` for Orchestrator models via `src/agy-delegation/orchestrator-model.ts`) and delegates the entire task to unmodified `agy acp --sandbox`. Follow-up instructions with `sessionId` reuse the active ACP session without per-turn proxy calls or full conversation history replay.
 
 ## Verification boundaries
 
 - `tests/adapters/agy-delegation-runner.test.ts` covers successful delegation, disabled refusal, workspace/symlink/Windows path boundaries, missing/old CLI, permission refusal, cancellation, timeout, concurrency limits, quota banners, and secret redaction with deterministic fake ACP child streams.
+- `tests/adapters/agy-delegation-streaming-cancel.test.ts` covers ACP streaming events, `session/cancel` propagation, and Orchestrator effort omission.
+- `tests/adapters/agy-subagent-bridge.test.ts` covers subagent guidance, marker-owned `[mcp_servers.opencodex_agy_task]` management, and `invokeAgySubagentTask`.
+- `tests/routing/task-delegation-combo.test.ts` covers GPT-first quota routing, 1-shot JEV fallback, session reuse, and `agy --version` probe integration.
+- `tests/responses/gpt-compaction-routing.test.ts` covers GPT-family classification, bare GPT Combo ID resolution, mixed-combo `agy-acp` exclusion, and `openai/gpt-6-luna` fallback priority.
 - `tests/cli/cli-agy-task.test.ts` covers CLI argument parsing, `agent_consent_required` enforcement, human enable/status/disable flow, and MCP `delegate_antigravity_task` handshake/invocation.
 - `tests/config/agy-delegation-config.test.ts` covers load-time degradation, write-time validation, Windows `binaryPath`, and preservation of `agy_acp_interactive_only` and `agy_acp_local_only`.

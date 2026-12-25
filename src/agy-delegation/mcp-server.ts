@@ -5,11 +5,18 @@ import { readConfigDiagnostics } from "../config/diagnostics";
 import { getConfigDir } from "../config/paths";
 import { resolveAgyDelegationConfig, type ResolvedAgyDelegationConfig } from "./config";
 import { runAgyDelegatedTask, type AgyDelegationDeps } from "./runner";
+import { formatStreamEventProgressMessage, type AgyDelegationStreamEvent } from "./stream-events";
 import type { AgyDelegationTaskRequest, AgyDelegationTaskResult } from "./types";
+import { createAgyDelegationSessionPool } from "../task-delegation-combo/agy-session-pool";
+import { registerTaskDelegationComboMcpTool } from "../task-delegation-combo/mcp-tool";
+import type { RunTaskDelegationComboDeps } from "../task-delegation-combo/runner";
+import type { OcxConfig } from "../types";
 
 const DELEGATE_INPUT_SCHEMA = {
   task: z.string().min(1).describe("Complete engineering task description for Antigravity to execute independently."),
   workspace: z.string().min(1).describe("Absolute path to an authorized workspace or git worktree directory."),
+  sessionId: z.string().min(1).optional().describe("Optional existing Antigravity delegation sessionId to continue without replaying history."),
+  closeSession: z.boolean().optional().describe("If true, closes the session after completing this call."),
   constraints: z.array(z.string().min(1)).max(32).optional().describe("Optional explicit constraints the delegated agent must follow."),
   acceptanceCriteria: z.array(z.string().min(1)).max(32).optional().describe("Optional explicit acceptance criteria to satisfy and verify."),
   model: z.string().min(1).optional().describe("Optional supported Antigravity model identifier."),
@@ -28,6 +35,8 @@ export interface AgyDelegationMcpOptions {
 
 export interface AgyDelegationMcpDeps {
   readConfig?: () => ResolvedAgyDelegationConfig;
+  readFullConfig?: () => { ok: true; config: OcxConfig } | { ok: false; message: string };
+  comboDeps?: Omit<RunTaskDelegationComboDeps, "sessionPool">;
   runTask?: (
     request: AgyDelegationTaskRequest,
     options: {
@@ -37,6 +46,7 @@ export interface AgyDelegationMcpDeps {
       extraAllowedWorkspaces?: readonly string[];
       signal?: AbortSignal;
       onProgress?: (info: { phase: string; toolCallsObserved: number }) => void;
+      onEvent?: (event: AgyDelegationStreamEvent) => void;
     },
   ) => Promise<AgyDelegationTaskResult>;
   runnerDeps?: AgyDelegationDeps;
@@ -71,6 +81,7 @@ export function createAgyDelegationMcpServer(
 } {
   const controller = new AbortController();
   const pending = new Set<Promise<unknown>>();
+  const sessionPool = createAgyDelegationSessionPool();
   const server = new McpServer(
     { name: "opencodex-agy-task", version: "1.0.0" },
     {
@@ -129,8 +140,7 @@ export function createAgyDelegationMcpServer(
       let progressCount = 0;
       let lastToolCalls = 0;
       let progressTimer: ReturnType<typeof setInterval> | undefined;
-      const sendProgress = (phase: string, toolCallsObserved: number): void => {
-        lastToolCalls = toolCallsObserved;
+      const sendProgressMessage = (message: string): void => {
         if (progressToken === undefined) return;
         progressCount++;
         void extra.sendNotification({
@@ -138,22 +148,40 @@ export function createAgyDelegationMcpServer(
           params: {
             progressToken,
             progress: progressCount,
-            message: `Antigravity ${phase} (${toolCallsObserved} tool calls observed)`,
+            message,
           },
         }).catch(() => { /* ignore closed transport during progress */ });
+      };
+      const sendProgress = (phase: string, toolCallsObserved: number): void => {
+        lastToolCalls = toolCallsObserved;
+        sendProgressMessage(`Antigravity ${phase} (${toolCallsObserved} tool calls observed)`);
       };
       if (progressToken !== undefined) {
         progressTimer = setInterval(() => sendProgress("running", lastToolCalls), 5_000);
         progressTimer.unref?.();
       }
-      const taskPromise = executeTask(input, {
+      const runOptions = {
         config: liveConfig,
         configDir: options.configDir ?? getConfigDir(),
         hostBinaryPath: options.binaryPath,
         extraAllowedWorkspaces: options.allowedWorkspaces,
         signal: combinedSignal,
-        onProgress: info => sendProgress(info.phase, info.toolCallsObserved),
-      });
+        onProgress: (info: { phase: string; toolCallsObserved: number }) => sendProgress(info.phase, info.toolCallsObserved),
+        onEvent: (event: AgyDelegationStreamEvent) => {
+          if ("toolCallsObserved" in event) lastToolCalls = event.toolCallsObserved;
+          sendProgressMessage(formatStreamEventProgressMessage(event));
+        },
+      };
+      const useSessionPool = Boolean(input.sessionId) && !deps.runTask;
+      const taskPromise = (async () => {
+        const result = useSessionPool
+          ? await sessionPool.runTurn(input, runOptions, deps.runnerDeps)
+          : await executeTask(input, runOptions);
+        if (input.closeSession && (result.sessionId ?? input.sessionId)) {
+          await sessionPool.closeSession(result.sessionId ?? input.sessionId!).catch(() => { /* best effort */ });
+        }
+        return result;
+      })();
       pending.add(taskPromise);
       try {
         const result = await taskPromise;
@@ -168,11 +196,24 @@ export function createAgyDelegationMcpServer(
     },
   );
 
+  registerTaskDelegationComboMcpTool({
+    server,
+    sessionPool,
+    controller,
+    pending,
+    configDir: options.configDir,
+    binaryPath: options.binaryPath,
+    allowedWorkspaces: options.allowedWorkspaces,
+    readFullConfig: deps.readFullConfig,
+    comboDeps: deps.comboDeps,
+  });
+
   return {
     server,
     stop: () => controller.abort(),
     waitForPending: async () => {
       await Promise.allSettled([...pending]);
+      await sessionPool.closeAll().catch(() => { /* best effort */ });
     },
   };
 }
