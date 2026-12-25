@@ -117,6 +117,20 @@ describe("an answer", () => {
     });
   });
 
+  test("jobs admitted within one clock tick keep their order when observed in reverse", async () => {
+    const first = await ocx.job("run");
+    const second = await ocx.job("run");
+    expect(second.startedAt).toBeDefined();
+    expect(second.startedAt).toBe(first.startedAt);
+    expect(second.startOrder!).toBeGreaterThan(first.startOrder!);
+    expect((await ocx.follow(second.jobId)).startOrder).toBe(second.startOrder);
+    expect((await ocx.follow(first.jobId)).startOrder).toBe(first.startOrder);
+    await colab.clock.advance(1);
+    const later = await ocx.job("run");
+    expect(later.startedAt!).toBeGreaterThan(second.startedAt!);
+    expect(later.startOrder).toBe(1);
+  });
+
   test("comes back with the output, and the caller need not wait for it", async () => {
     let finish = (): void => {};
     colab.python = async code => {

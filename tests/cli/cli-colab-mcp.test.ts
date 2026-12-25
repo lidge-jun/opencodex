@@ -258,6 +258,57 @@ describe("running code", () => {
     expect((await call("colab_start_runtime")).fields.code).toBe("no_answer");
   });
 
+  test("same-millisecond starts preserve a newer runtime across late polls and proxy upgrades", async () => {
+    const session = await proxy.connect();
+    let startedAt = Date.now();
+    let client = "";
+    const view = (jobId: string, id: string, startOrder?: number) => Response.json({
+      ...jobView({ jobId, client, startedAt, runtime: runtimeView({ id }) }), startOrder,
+    });
+    try {
+      const run = async (jobId: string, id: string, order?: number, start = false) => {
+        proxy.answer = req => { client = String(req.json?.client); return view(jobId, id, order); };
+        const result = start ? await call("colab_start_runtime", {}, session) : await call("colab_run", { code: "1" }, session);
+        expect(result.fields.job_id).toBe(jobId);
+        expect(result.fields).not.toHaveProperty("startOrder");
+        return result.fields;
+      };
+      for (const [first, second] of [[1, 2], [undefined, undefined], [undefined, 2], [1, undefined]] as const) {
+        for (const start of [false, true]) {
+          ++startedAt;
+          await run("one", "ocx-one", first);
+          const next = await run("two", "ocx-two", second, start);
+          if (!start) expect(next).toHaveProperty("runtime_changed");
+          proxy.answer = () => view("one", "ocx-one", first);
+          expect((await call("colab_job", { job_id: "one" }, session)).fields.job_id).toBe("one");
+          expect(await run("three", "ocx-two", 3)).not.toHaveProperty("runtime_changed");
+        }
+      }
+      // A poll can also recover a newer, lost answer when the proxy knows the order.
+      ++startedAt;
+      await run("seen", "ocx-one", 1);
+      proxy.answer = () => view("recovered", "ocx-two", 2);
+      await call("colab_job", { job_id: "recovered" }, session);
+      expect(await run("after", "ocx-two", 3)).not.toHaveProperty("runtime_changed");
+      // No startOrder on a legacy proxy: a late direct answer is not a new call.
+      ++startedAt;
+      const arrived = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      proxy.answer = async () => { arrived.resolve(); await release.promise; return view("early", "ocx-one"); };
+      const early = call("colab_run", { code: "2" }, session);
+      await arrived.promise;
+      try {
+        await run("late", "ocx-two");
+      } finally {
+        release.resolve();
+      }
+      expect((await early).fields.job_id).toBe("early");
+      expect(await run("next", "ocx-two")).not.toHaveProperty("runtime_changed");
+    } finally {
+      await session.client.close();
+    }
+  }, SPAWN_BUDGET_MS);
+
   test("the runtime used last is that of the job that began last, whichever answer names it", async () => {
     let client = "";
     let clock = Date.now();

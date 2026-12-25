@@ -38,6 +38,8 @@ export interface JobView extends Partial<JobOutput> {
   elapsedMs: number;
   /** By which a client tells its latest job. Missing in a receipt. */
   startedAt?: number;
+  /** Admission order for jobs that start in the same millisecond. */
+  startOrder?: number;
   runtime: RuntimeView | null;
   session?: string;
   /** In progress, it says what the user has to put right before OpenCodex can reach the runtime again. */
@@ -56,6 +58,7 @@ export interface Job {
   readonly kind: JobView["kind"];
   readonly client: string | null;
   readonly startedAt: number;
+  readonly startOrder: number;
   readonly runtime: OwnRuntime;
   readonly session?: string;
   phase: JobPhase;
@@ -96,6 +99,8 @@ export function sessionOfClient(client: string): string {
 export class ColabJobs {
   readonly #jobs = new Map<string, Job>();
   #starting = 0;
+  #lastStart?: number;
+  #startOrder = 0;
 
   constructor(readonly runtimes: ColabRuntimes, readonly kernels: ColabKernels, readonly clock: ColabClock) {}
 
@@ -194,6 +199,7 @@ export class ColabJobs {
       ...(outcome ? {} : { phase: job.phase, ...(job.obstacle ? { failure: job.obstacle } : {}) }),
       elapsedMs: Math.max(0, (job.finishedAt ?? this.clock.now()) - job.startedAt),
       startedAt: job.startedAt,
+      startOrder: job.startOrder,
       runtime: this.runtimes.view(job.runtime),
       ...(job.session ? { session: job.session } : {}),
       ...output,
@@ -226,8 +232,11 @@ export class ColabJobs {
 
   /** `work` gets the result. Releasing the runtime belongs to the job, so a finished one says whether that worked. */
   #add(kind: Job["kind"], runtime: OwnRuntime, client: string | null, session: string | undefined, work: (job: Job, deadline: Promise<JobOutcome>) => Promise<JobOutcome>, wish?: ReleaseWish): Job {
+    const startedAt = this.clock.now();
+    this.#startOrder = this.#lastStart === startedAt ? this.#startOrder + 1 : 1;
+    this.#lastStart = startedAt;
     const job: Job = {
-      id: randomUUID(), kind, runtime, client, session, startedAt: this.clock.now(),
+      id: randomUUID(), kind, runtime, client, session, startedAt, startOrder: this.#startOrder,
       phase: runtime.state === "starting" ? "starting_runtime" : "running",
       cancelled: new AbortController(), output: new OutputCollector(), settled: Promise.resolve(),
     };

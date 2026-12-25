@@ -234,7 +234,8 @@ describe("ocx colab status", () => {
       await google.signIn();
       const limits = { maxRuntimes: 1, maxRuntimeMinutes: 45 };
       updateColabSettings({ agentAccess: false, limits });
-      const path = getColabStatePath();
+      const path = join(google.home, "colab.json");
+      expect(getColabStatePath()).toBe(path);
       if (damage === "missing") rmSync(path);
       else writeFileSync(path, "{");
       expect((await run(["agents", "off"])).code).not.toBe(0);
