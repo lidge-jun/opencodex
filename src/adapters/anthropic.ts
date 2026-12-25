@@ -8,6 +8,8 @@ import { createAnthropicReplayCapture } from "./anthropic-replay";
 import { withAnthropicProgressUpdates } from "./anthropic-progress";
 import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "./base";
 import { createAdapterTierMetadata, type AdapterTierMetadata } from "../providers/fastwire";
+import { anthropicProviderClass } from "../protocols/opaque-state";
+import { hasThinkingAfterReplayedSearch, THINKING_BINDING_BETA } from "./anthropic/beta-body-pairs";
 import { mergeAnthropicBetaHeader } from "../providers/anthropic-fast";
 import { applyCommandCodeProviderSessionHeader } from "../providers/command-code-session";
 import { debugDroppedFrame } from "../lib/debug";
@@ -56,6 +58,7 @@ import {
   rejectsForcedToolChoice,
   rejectsSamplingParameters,
   supportsExplicitThinkingDisable,
+  supportsPreservedThinking,
   usesAdaptiveThinking,
   usesBetweenToolsFloor,
 } from "./anthropic-model-contract";
@@ -420,7 +423,17 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       }
       Object.assign(headers, providerHeaders);
       applyCommandCodeProviderSessionHeader(headers, url, { parsed, incomingHeaders: incoming?.headers });
-      mergeAnthropicBetaHeader(headers, [...(fastSpeed?.betas ?? []), ...(progressUpdates ? ["thinking-display-updates-2026-08-18"] : []), ...serverToolPlan.betas]);
+      const betas = [...(fastSpeed?.betas ?? [])];
+      if (progressUpdates) betas.push("thinking-display-updates-2026-08-18");
+      // Let Anthropic keep every valid block even when the reconstructed search changed
+      // the prefix. Do this on the original send, without retrying a rejected request.
+      if (parsed._replayedWebSearchCells?.length && anthropicProviderClass(provider) === "first-party"
+        && supportsPreservedThinking(parsed.modelId) && isAnthropicRecord(body.thinking) && body.thinking.type === "adaptive"
+        && hasThinkingAfterReplayedSearch(messages, parsed._replayedWebSearchCells)) {
+        body.thinking.block_binding = { prefix_mismatch_behavior: "drop_block" };
+        betas.push(THINKING_BINDING_BETA);
+      }
+      mergeAnthropicBetaHeader(headers, [...betas, ...serverToolPlan.betas]);
 
       // Prompt caching: native Anthropic supports top-level automatic caching, which
       // follows the moving final block across turns. Keep one breakpoint slot free for it.

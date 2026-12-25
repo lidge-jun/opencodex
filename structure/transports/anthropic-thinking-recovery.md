@@ -74,6 +74,18 @@ a failed delivery-body read. A failed repair is terminal, including a replacemen
 credential/rate-limit ladder. The actual-adapter hosted-search contract lives in
 `tests/responses/responses-web-search-thinking-signature-recovery.test.ts`.
 
+## Replayed hosted searches across requests
+
+A Responses `web_search_call` preserves a search card, not the entire Anthropic assistant turn.
+Even a cached result cannot reconstruct every block that preceded later thinking. On first-party
+adaptive requests to models with preserved thinking, `src/adapters/anthropic.ts` pairs the
+[thinking binding beta](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)
+with `prefix_mismatch_behavior: "drop_block"` when signed or redacted thinking follows a reconstructed
+search result on the wire. Anthropic decides which blocks still match. This adds no retries,
+changes no stored history and leaves the existing replay refusal and send budgets intact.
+The check in `src/adapters/anthropic/beta-body-pairs.ts` matches only parser-assigned search IDs.
+A fresh search, a caller tool named `web_search` or thinking only before the result does not opt in.
+
 ## Lossless in-memory search continuations
 
 `src/adapters/anthropic-replay.ts` captures known Anthropic assistant content blocks from the

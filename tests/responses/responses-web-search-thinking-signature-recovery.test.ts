@@ -757,3 +757,66 @@ for (const stream of [true, false]) test(`generic Bedrock HTTP signature refusal
   expect(result.text).toContain("Invalid `signature` in `thinking` block");
   expect(result.log.activeAttempt?.recoveryKinds ?? []).toEqual([]);
 });
+
+describe("Anthropic thinking after a replayed hosted search", () => {
+  const binding = "thinking-binding-controls-2026-08-01";
+  const hosted = { type: "web_search_call", id: "ws_example", status: "completed", action: { type: "search", query: "fixture" } };
+  const answer = { type: "message", role: "assistant", content: [{ type: "output_text", text: "found it" }] };
+  const followUp = { type: "message", role: "user", content: [{ type: "input_text", text: "continue" }] };
+  const signed = { type: "reasoning", summary: [], encrypted_content: encodeReasoningEnvelope({ sig: SIGNATURE }) };
+  const redacted = { type: "reasoning", summary: [], encrypted_content: encodeReasoningEnvelope({ red: [REDACTED] }) };
+
+  async function replay(items: unknown[], baseUrl = "https://api.anthropic.com", model = "claude-opus-5-6", effort = "high") {
+    const cfg = config();
+    Object.assign(cfg.providers["anthropic-test"], { baseUrl, models: [model] });
+    const data = await request(true, "fixture", false).json();
+    data.model = "anthropic-test/" + model;
+    data.reasoning = { effort };
+    data.input.push(...items, answer, followUp);
+    const headers: Headers[] = [];
+    const { bodies, queries } = transport((_, init) => {
+      headers.push(new Headers(init?.headers));
+      return success();
+    });
+    const result = await send({}, cfg, new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data),
+    }));
+    expect(result.text).toContain("response.completed");
+    expect(queries).toHaveLength(0);
+    expect(bodies).toHaveLength(1);
+    return { body: JSON.parse(bodies[0]!), betas: headers[0]!.get("anthropic-beta")?.split(",") ?? [] };
+  }
+
+  test("pairs the binding beta with adaptive thinking and retains signed blocks and the search pair", async () => {
+    const { body, betas } = await replay([hosted, signed]);
+    expect(JSON.stringify(body.messages)).toContain(SIGNATURE);
+    expect(JSON.stringify(body.messages)).toContain('"tool_use_id":"ws_example"');
+    expect(body.thinking).toEqual({ type: "adaptive", display: "updates", block_binding: { prefix_mismatch_behavior: "drop_block" } });
+    expect(betas).toContain(binding);
+    expect(betas).toContain("thinking-display-updates-2026-08-18");
+  });
+
+  test("also covers redacted thinking following a reconstructed search", async () => {
+    const { body, betas } = await replay([hosted, redacted], undefined, "claude-sonnet-5-6");
+    expect(JSON.stringify(body.messages)).toContain(REDACTED);
+    expect(body.thinking.block_binding).toEqual({ prefix_mismatch_behavior: "drop_block" });
+    expect(betas).toContain(binding);
+  });
+
+  test.each([
+    { name: "only earlier thinking", items: [signed, hosted] },
+    { name: "no search", items: [signed] },
+    { name: "no thinking", items: [hosted] },
+    { name: "compatible gateway", items: [hosted, signed], baseUrl: "https://anthropic.example.test" },
+    { name: "a model without preserved thinking", items: [hosted, signed], model: "claude-opus-4-8" },
+    { name: "a client tool with the same name", items: [
+      { type: "function_call", call_id: "ws_example", name: "web_search", arguments: "{}" },
+      { type: "function_call_output", call_id: "ws_example", output: "client result" }, signed,
+    ] },
+    { name: "thinking off", items: [hosted, signed], model: "claude-sonnet-5-5", effort: "none" },
+  ])("leaves the request unchanged with $name", async ({ items, baseUrl, model, effort }) => {
+    const { body, betas } = await replay(items, baseUrl, model, effort);
+    expect(body.thinking?.block_binding).toBeUndefined();
+    expect(betas).not.toContain(binding);
+  });
+});
