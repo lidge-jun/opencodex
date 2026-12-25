@@ -247,6 +247,38 @@ test.each(["account", "provider"] as const)(
   },
 );
 
+test.each(["account", "provider"] as const)(
+  "an Anthropic %s probe with only an inactive session adds its display row to the retained meters",
+  async probeKind => {
+    const hub = config({ providers: { anthropic: {
+      adapter: "anthropic", authMode: "oauth", baseUrl: "https://api.anthropic.com/v1",
+    } } });
+    saveConfig(hub);
+    const accountId = await login("anthropic", `session-${probeKind}@example.test`);
+    server = startServer(0);
+    const now = Date.now();
+    const weeklyResetAt = now + 86_400_000;
+    const fable = { label: "Fable", percent: 4 };
+    accountQuotaCache.set(accountCacheKey("anthropic", accountId), {
+      ts: 0,
+      quota: { updatedAt: now, weeklyPercent: 37, weeklyResetAt, displayWindows: [{ label: "5h", percent: 1 }, fable] },
+    });
+    const upstream = spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({
+      five_hour: { utilization: 20 }, limits: [{ kind: "session", percent: 20, is_active: false }],
+    }));
+    try {
+      if (probeKind === "account") await fetchAnthropicAccountQuota("anthropic", accountId, true, hub, true);
+      else await fetchAnthropicQuota("anthropic", hub);
+      const merged = getCachedProviderAccountQuota("anthropic", accountId);
+      expect(merged).toMatchObject({ updatedAt: now, weeklyPercent: 37, weeklyResetAt });
+      expect(merged?.fiveHourPercent).toBeUndefined();
+      expect(merged?.displayWindows).toEqual([{ label: "5h", percent: 20 }, fable]);
+    } finally {
+      upstream.mockRestore();
+    }
+  },
+);
+
 test("Remote Link's route allowlist excludes usage windows", () => {
   const req = new Request("https://hub.example.test/v1/usage/windows");
   expect(linkRouteAllowed(new URL(req.url), req)).toBe(false);

@@ -351,7 +351,7 @@ export function getCachedProviderAccountQuota(provider: string, accountId: strin
 /** Both refresh entry points timestamp new meters and keep carried meters under their original owner. */
 export function anthropicAccountProbeEvidence(
   instance: AnthropicInstanceId, accountId: string, now: number,
-  result?: { quota: ProviderQuota | null; credentialKey: string; isCurrent: () => boolean },
+  result?: { quota: ProviderQuota | null; sessionDisplay?: ProviderQuotaWindow; credentialKey: string; isCurrent: () => boolean },
 ): Pick<AccountQuotaCacheEntry, "quota" | "quotaOwnerIsCurrent" | "anthropicCredentialKey"> {
   if (result?.quota) return {
     quota: stampAnthropicUsageObservation(normalizeAnthropicQuota(result.quota, now), result.quota),
@@ -360,7 +360,11 @@ export function anthropicAccountProbeEvidence(
   };
   const retained = getCurrentAccountQuotaEntry(instance, accountId);
   const previous = retained?.quota ?? null;
-  const meters = result ? withoutAnthropicMonthlyFallback(previous) : previous;
+  let meters = result ? withoutAnthropicMonthlyFallback(previous) : previous;
+  const session = result?.sessionDisplay;
+  if (meters && session) {
+    meters = { ...meters, displayWindows: [session, ...(meters.displayWindows ?? []).filter(row => row.label !== session.label)] };
+  }
   const quota = stampAnthropicUsageObservation(normalizeAnthropicQuota(meters, now), undefined, previous);
   if (!quota) return { quota: null };
   return {
