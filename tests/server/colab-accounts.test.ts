@@ -362,6 +362,8 @@ describe("removing an account", () => {
       expect(await use(first)).toMatchObject({ status: 503, body: { error: { code: "oauth_mutation_busy" } } });
       expect(inUse()).toBe(second);
       expect((await guarded(first)).status).toBe(503);
+      // Guarded removal reserves this provider across all proxies until the cleanup commits.
+      await expect(ocx.service.runtimes.start({}, 30)).rejects.toMatchObject({ code: "settings_busy" });
     } finally { release.resolve(); }
     expect((await removing).status).toBe(200);
     expect(colab.runtimes.has(id)).toBe(false);

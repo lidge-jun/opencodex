@@ -238,6 +238,23 @@ describe("the account commands", () => {
     expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
   });
 
+  test("an agent can rename an inactive Colab account by number without learning its ID", async () => {
+    const { deps, requests } = proxy();
+    const agent = { ...deps, agentDriven: () => true };
+    const result = await account(["alias", ID, "2", "new", "--json"], agent);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out)).toEqual({ ok: true, provider: ID, alias: "new" });
+    expect(result.out + result.err).not.toContain(ids[1]!);
+    expect(requests).toEqual(["PUT /api/oauth/accounts/alias"]);
+    expect(listAccounts(ID).find(row => row.id === ids[1])?.alias).toBe("new");
+    expect(inUse()).toBe(1);
+
+    const active = await account(["alias", ID, "1", "home", "--json"], agent);
+    expect(JSON.parse(active.out)).toMatchObject({ ok: true, id: ids[0], alias: "home" });
+    const human = await account(["alias", ID, "new", "-", "--json"], deps);
+    expect(JSON.parse(human.out)).toMatchObject({ ok: true, id: ids[1], alias: null });
+  });
+
   test("list, use, alias and remove work with the same names", async () => {
     const list = await account(["list", ID]);
     expect(list.code).toBe(0);

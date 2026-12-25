@@ -1528,6 +1528,24 @@ async function claimRemovalReservation(path: string) {
   }
 }
 
+/**
+ * Register local work before a login-only provider's cleanup scan, or decline it while removal
+ * is reserved. Only take the configuration lock inside the writer, never call the provider here.
+ */
+export async function withLoginOnlyAdmission(provider: string, register: () => Promise<void>): Promise<void> {
+  if (!isLoginOnlyProviderId(provider)) throw new AccountSwitchRefusedError();
+  const writer = await createOAuthFileLock({ path: getAuthStoreLockPath(), staleAfterMs: 30_000 }).acquire();
+  try {
+    for (const guarded of [true, false]) {
+      const path = removalReservationPath(provider, guarded);
+      if (lstatSync(path, { throwIfNoEntry: false })) (await claimRemovalReservation(path)).release();
+    }
+    await register();
+  } finally {
+    writer.release();
+  }
+}
+
 /** All login-only removals exclude one another. Only a guarded one also blocks user selection. */
 export async function reserveLoginOnlyRemoval(provider: string, accountId: string, preventSwitch = true) {
   if (!isLoginOnlyProviderId(provider)) throw new AccountSwitchRefusedError();

@@ -11,6 +11,8 @@
  */
 import { randomUUID } from "node:crypto";
 import { observeRecordedHolder, selfHolderIdentity } from "../lib/process-holder.mjs";
+import { OAuthFileLockError, OAuthMutationBusyError, withLoginOnlyAdmission } from "../oauth/store";
+import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import type { ColabClock } from "./clock";
 import { ColabRequestError, describeColabError } from "./errors";
 import {
@@ -155,6 +157,8 @@ export function chooseHardware(specs: ColabRuntimeSpec[], wish: HardwareWish): C
  * asking again does not help. `polling`: the failure is about an operation Google had accepted.
  */
 function createVerdict(error: unknown, polling: boolean): "none" | "later" | "unsure" | "maybe" {
+  // A stop observed just before submitting a create leaves only earlier, uncertain attempts to clean up.
+  if (!polling && error instanceof ColabRequestError && error.code === "runtime_not_found") return "none";
   if (!(error instanceof ColabApiError)) return "maybe";
   // Without an HTTP status the operation itself ended with this error.
   const ended = polling && error.status !== undefined && error.httpStatus === undefined;
@@ -329,44 +333,61 @@ export class ColabRuntimes {
 
   // --- Start -------------------------------------------------------------------------------------
 
-  #assertStarting(account: string | null): asserts account is string {
+  #startingAccount(): { account: string; loginId?: string } {
     if (this.#stopped.signal.aborted) throw new ColabRequestError("shutting_down");
-    if (account === null || this.#ending.includes(account) || !savedColabAccounts().has(account)) throw new ColabApiError("not_signed_in");
+    const account = currentColabAccount();
+    const saved = savedColabAccounts();
+    if (account === null || this.#ending.includes(account) || !saved.has(account)) throw new ColabApiError("not_signed_in");
+    return { account, loginId: saved.get(account) };
   }
 
   /** Record a new runtime and ask Google for it. The answer comes before the runtime is ready. */
   async start(wish: HardwareWish, idleMinutes: number, client: string | null = null): Promise<OwnRuntime> {
-    const account = currentColabAccount();
-    this.#assertStarting(account);
+    const { account, loginId } = this.#startingAccount();
     const hardware = chooseHardware(await listColabRuntimeSpecs(account), wish);
-    const { maxRuntimes } = readColabState().limits;
     const createdAt = this.#clock.now();
     const row: LedgerRow = {
       id: `ocx-${randomUUID().replaceAll("-", "").slice(0, 12)}`, account, owner: this.#owner, hardware, idleMinutes, createdAt, confirmed: false,
     };
-    await changeLedger(rows => {
-      this.#assertStarting(account);
-      if (maxRuntimes !== undefined && rows.filter(other => other.account === account).length >= maxRuntimes) {
-        throw new ColabRequestError("limit_reached", `The user allows at most ${maxRuntimes} Colab runtime${maxRuntimes === 1 ? "" : "s"} at a time. Use or stop a running one.`);
-      }
-      return [...rows, row];
-    });
+    try {
+      await withLoginOnlyAdmission(GOOGLE_COLAB_PROVIDER_ID, () => changeLedger(rows => {
+        const active = this.#startingAccount();
+        if (active.account !== account || active.loginId !== loginId) throw new ColabApiError("account_changed");
+        const { maxRuntimes } = readColabState().limits;
+        if (maxRuntimes !== undefined && rows.filter(other => other.account === account).length >= maxRuntimes) {
+          throw new ColabRequestError("limit_reached", `The user allows at most ${maxRuntimes} Colab runtime${maxRuntimes === 1 ? "" : "s"} at a time. Use or stop a running one.`);
+        }
+        return [...rows, row];
+      }));
+    } catch (error) {
+      if (error instanceof OAuthMutationBusyError || error instanceof OAuthFileLockError) throw new ColabSettingsError("settings_busy");
+      throw error;
+    }
     const runtime: OwnRuntime = {
       id: row.id, account, hardware, createdAt, idleMinutes, confirmed: false, state: "starting", ready: Promise.resolve(),
       sessions: new Map(), jobs: new Map(), clients: new Map(), transfers: 0, lastUsedAt: createdAt, gone: new AbortController(),
     };
     this.noteUse(runtime, client, "prepared");
     this.#own.set(row.id, runtime);
-    runtime.ready = this.#create(runtime, row);
+    runtime.ready = this.#create(runtime, row, loginId);
     // Whoever waits for it gets the reason. Nobody has to.
     runtime.ready.catch(() => undefined);
     this.look();
     return runtime;
   }
 
-  async #create(runtime: OwnRuntime, row: LedgerRow): Promise<void> {
+  async #create(runtime: OwnRuntime, row: LedgerRow, loginId: string | undefined): Promise<void> {
     const { id, account, hardware, gone: { signal } } = runtime;
     const request = { id, account, hardware, requestId: randomUUID() };
+    // Check every create submission, including retries and a resend after a 401. A poll
+    // for an accepted operation and the DELETE used for cleanup must stay available.
+    const beforeSend = (): void => {
+      const saved = savedColabAccounts();
+      if (!saved.has(account)) throw new ColabApiError("not_signed_in");
+      if (saved.get(account) !== loginId) throw new ColabApiError("account_changed");
+      const current = readLedger().find(entry => entry.id === id && entry.account === account);
+      if (!current || current.stopWanted) throw stoppedElsewhere();
+    };
     let operation: string | null = null;
     /** Grows with every failure, also when Google accepted a request in between. */
     let retryPause = POLL_MS;
@@ -375,7 +396,7 @@ export class ColabRuntimes {
     for (;;) {
       let pause: number;
       try {
-        operation = operation === null ? await requestColabRuntime(request, signal) : await pollColabOperation(operation, account, signal);
+        operation = operation === null ? await requestColabRuntime(request, signal, beforeSend) : await pollColabOperation(operation, account, signal);
         if (operation === null) break;
         const waited = this.#clock.now() - runtime.createdAt;
         if (waited >= CREATE_GIVE_UP_MS) throw new ColabApiError("unavailable", { message: "Google did not finish creating the runtime within 15 minutes, so OpenCodex gave it up. Try again, or choose other hardware." });
@@ -598,12 +619,23 @@ export class ColabRuntimes {
       const gone = new Map<string, boolean>();
       // A later readable ledger cannot prove that it still contains every row missed earlier.
       let complete = true;
+      // Another owner may be waiting to retry an unconfirmed create. Fence those requests
+      // before issuing DELETE. Problems with the ledger must never prevent sign-out.
+      try {
+        await changeLedger(rows => {
+          const pending = (row: LedgerRow) => row.account === account && !row.confirmed && !row.stopWanted;
+          return rows.some(pending) ? rows.map(row => pending(row) ? { ...row, stopWanted: true } : row) : null;
+        });
+      } catch (error) {
+        if (!(error instanceof ColabSettingsError)) throw error;
+        complete = false;
+      }
       const unasked = (): string[] => {
         const ledger = this.#ledger();
         if (ledger === null) complete = false;
         return [...new Set([...ledger ?? [], ...this.#ownRows()].filter(row => row.account === account && !gone.has(row.id)).map(row => row.id))];
       };
-      // Another process can start one until the credential is gone: only this one knows that the account ends.
+      // Also collect late rows from older processes that did not check the removal reservation.
       for (let ids = unasked(); ids.length > 0 && this.#clock.now() < limit; ids = unasked()) {
         await Promise.all(ids.map(async id => { gone.set(id, await this.#deleteUntil(id, limit, signal)); }));
       }

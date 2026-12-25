@@ -717,22 +717,82 @@ describe("the end of the sign-in", () => {
     expect(requests).toHaveLength(1);
   });
 
-  test("a runtime that another process starts meanwhile is given back as well, or named", async () => {
+  test("a second proxy cannot admit a runtime while logout releases the first one", async () => {
     await ocx.ready();
     const proxy = ocx.service;
     ocx.restart({ ownerGone: () => false });
-    let proxyStarts: (() => Promise<unknown>) | undefined = () => proxy.runtimes.start({}, 30);
-    colab.onRest = method => {
-      if (method === "DELETE") void proxyStarts?.();
-      proxyStarts = undefined;
-      return undefined;
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const answer = ocx.google.intercept!;
+    ocx.google.intercept = async (url, init) => {
+      if (init.method === "DELETE") { entered.resolve(); await release.promise; }
+      return answer(url, init);
     };
-    expect(await handleLogoutCommand(["google-colab"], noProxy)).toBe(0);
-    expect(colab.creations).toHaveLength(2);
+    const logout = ocx.call("POST", "/api/oauth/logout?provider=google-colab");
+    try {
+      await entered.promise;
+      await expect(proxy.runtimes.start({}, 30)).rejects.toMatchObject({ code: "settings_busy" });
+    } finally {
+      release.resolve();
+      expect((await logout).status).toBe(200);
+    }
+    expect(colab.creations).toHaveLength(1);
     expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
-    expect(ocx.logs).toBe("Logged out of google-colab.");
+    expect(getCredential("google-colab")).toBeNull();
+  });
 
-    await ocx.google.signIn();
+  test("a create retry in another proxy stays stopped throughout logout", async () => {
+    colab.onCreate = (_id, attempt) => attempt === 1 ? googleError(429, { status: "RESOURCE_EXHAUSTED" }) : undefined;
+    const proxy = ocx.service;
+    const pending = await proxy.runtimes.start({}, 30);
+    await settle();
+    expect(colab.creations).toHaveLength(1);
+    ocx.restart({ ownerGone: () => false });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const answer = ocx.google.intercept!;
+    ocx.google.intercept = async (url, init) => {
+      if (init.method === "DELETE") { entered.resolve(); await release.promise; }
+      return answer(url, init);
+    };
+    const logout = ocx.call("POST", "/api/oauth/logout?provider=google-colab");
+    try {
+      await entered.promise;
+      // The first retry is due after six seconds. The logout deadline is fifteen.
+      await colab.clock.advance(9 * SECOND);
+      expect(colab.creations).toHaveLength(1);
+      await expect(pending.ready).rejects.toMatchObject({ code: "runtime_not_found" });
+    } finally {
+      release.resolve();
+      await colab.clock.advance(20 * SECOND);
+      expect((await logout).status).toBe(200);
+    }
+    expect(ocx.ledger.runtimes).toEqual([]);
+  });
+
+  test("a start waiting for specs cannot use a replacement login after sign-out", async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const answer = ocx.google.intercept!;
+    ocx.google.intercept = async (url, init) => {
+      const response = await answer(url, init);
+      if (String(url).includes("runtimespecs")) { entered.resolve(); await release.promise; }
+      return response;
+    };
+    const pending = ocx.service.runtimes.start({}, 30);
+    try {
+      await entered.promise;
+      expect((await ocx.call("POST", "/api/oauth/logout?provider=google-colab")).status).toBe(200);
+      await ocx.google.signIn();
+    } finally { release.resolve(); }
+    await expect(pending).rejects.toMatchObject({ code: "account_changed" });
+    expect(colab.creations).toHaveLength(0);
+    expect(ocx.ledger.runtimes).toEqual([]);
+    expect(await ocx.ready()).toMatch(/^ocx-/);
+  });
+
+  test("a late ledger row from a legacy writer during removal is named", async () => {
+    const proxy = ocx.service;
     const { runtimes } = ocx.restart();
     let late = "";
     const { value, left } = await runtimes.endAccount(currentColabAccount()!, async () => { late = (await proxy.runtimes.start({}, 30)).id; return "gone"; });

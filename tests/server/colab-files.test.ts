@@ -20,7 +20,8 @@ const put = async (path: string, part: number, last: 0 | 1, bytes: string | Uint
   const response = await ocx.raw("PUT", `${files()}?${new URLSearchParams({ path, part: String(part), last: String(last), upload, client: "client-a" })}`, { bytes: typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes, signal });
   return { status: response.status, body: await response.json() as Record<string, unknown> };
 };
-const get = (path: string, offset: number, length: number) => ocx.raw("GET", `${files()}?${new URLSearchParams({ path, offset: String(offset), length: String(length) })}`);
+const get = (path: string, offset: number, length: number, continuation?: string | null) =>
+  ocx.raw("GET", `${files()}?${new URLSearchParams({ path, offset: String(offset), length: String(length) })}`, { continuation });
 const stored = (path: string) => colab.runtimes.get(id)!.files.get(path)?.toString();
 const names = () => [...colab.runtimes.get(id)!.files.keys()].sort();
 
@@ -192,6 +193,88 @@ describe("upload", () => {
 });
 
 describe("download", () => {
+  const next = (part: Response) => part.headers.get("x-ocx-colab-next");
+
+  test("pins a strong ETag across all parts without an extra read", async () => {
+    colab.runtimes.get(id)!.files.set("/content/a", Buffer.from("abcdef"));
+    const answer = ocx.google.intercept!;
+    const conditions: (string | null)[] = [];
+    ocx.google.intercept = async (url, init) => {
+      const response = await answer(url, init);
+      if (url.pathname === "/files/content/a") {
+        conditions.push(new Headers(init.headers).get("if-match"));
+        response!.headers.set("etag", '"v1"');
+      }
+      return response;
+    };
+    const first = await get("a", 0, 2);
+    const middle = await get("a", 2, 2, next(first));
+    const last = await get("a", 4, 2, next(middle));
+    expect([await first.text(), await middle.text(), await last.text(), next(last)]).toEqual(["ab", "cd", "ef", null]);
+    expect(conditions).toEqual([null, '"v1"', '"v1"']);
+  });
+
+  test.each(["replaced", "missing", "refused", "early EOF"])("fails closed if the pinned version is %s", async reason => {
+    colab.onFile = () => new Response("ab", { status: 206, headers: { etag: '"v1"', "content-range": "bytes 0-1/4" } });
+    const ticket = next(await get("a", 0, 2));
+    expect(ticket).toBeTruthy();
+    colab.onFile = () => {
+      if (reason === "refused") return new Response(null, { status: 412 });
+      if (reason === "early EOF") return new Response(null, { status: 416, headers: { etag: '"v1"', "content-range": "bytes */2" } });
+      return new Response("XY", { status: 206, headers: { "content-range": "bytes 2-3/4", ...(reason === "missing" ? {} : { etag: '"v2"' }) } });
+    };
+    const refused = await get("a", 2, 2, ticket);
+    expect([refused.status, await refused.json(), next(refused)]).toEqual([502, expect.objectContaining({ code: "transfer_failed" }), null]);
+    expect((await get("a", 2, 2, ticket)).status).toBe(404);
+    expect(colab.fileRequests).toHaveLength(2);
+  });
+
+  test.each([true, false])("without a validator reads back once before completion, same-size replacement=%s", async replace => {
+    const stock = colab.runtimes.get(id)!.files;
+    stock.set("/content/a", Buffer.from("abcdef"));
+    const first = await get("a", 0, 2);
+    if (replace) stock.set("/content/a", Buffer.from("ABCDEF"));
+    const middle = await get("a", 2, 2, next(first));
+    expect(await middle.text()).toBe(replace ? "CD" : "cd");
+    const last = await get("a", 4, 2, next(middle));
+    expect(next(last)).toBeNull();
+    if (replace) expect([last.status, await last.json()]).toEqual([502, expect.objectContaining({ code: "transfer_failed" })]);
+    else expect([last.status, await last.text()]).toEqual([200, "ef"]);
+    expect(colab.fileRequests.map(request => request.range)).toEqual(["bytes=0-1", "bytes=2-3", "bytes=4-5", "bytes=0-6"]);
+  });
+
+  test("a weak ETag on a whole-file response cannot vouch for the parts", async () => {
+    let contents = "abcd";
+    colab.onFile = () => new Response(contents, { headers: { "content-length": "4", etag: 'W/"same"' } });
+    const first = await get("a", 0, 2);
+    contents = "ABCD";
+    const last = await get("a", 2, 2, next(first));
+    expect([last.status, await last.json()]).toEqual([502, expect.objectContaining({ code: "transfer_failed" })]);
+  });
+
+  test("an unknown total on readback can match an independently confirmed end", async () => {
+    const part = () => new Response("ab", { status: 206, headers: { "content-range": "bytes 0-1/*" } });
+    const replies = [part(), new Response(null, { status: 416, headers: { "content-range": "bytes */2" } }), part()];
+    colab.onFile = () => replies.shift();
+    const first = await get("a", 0, 2);
+    const end = await get("a", 2, 2, next(first));
+    expect([end.status, await end.text(), next(end)]).toEqual([200, "", null]);
+    expect(replies).toHaveLength(0);
+  });
+
+  test("an unknown size still requires a complete readback at EOF", async () => {
+    const replies = [
+      new Response("ab", { status: 206, headers: { "content-range": "bytes 0-1/*" } }),
+      new Response(null, { status: 416, headers: { "content-range": "bytes */2" } }),
+      new Response("a", { status: 206, headers: { "content-range": "bytes 0-1/2" } }),
+    ];
+    colab.onFile = () => replies.shift();
+    const first = await get("a", 0, 2);
+    const end = await get("a", 2, 2, next(first));
+    expect([end.status, await end.json()]).toEqual([502, expect.objectContaining({ code: "transfer_failed" })]);
+    expect(replies).toHaveLength(0);
+  });
+
   test("reads ranges until an empty answer", async () => {
     colab.runtimes.get(id)!.files.set("/content/data.csv", Buffer.from("0123456789"));
     const parts: string[] = [];

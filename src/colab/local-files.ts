@@ -228,17 +228,14 @@ async function publishNew(temporary: string, target: string, path: string, signa
 }
 
 /**
- * Remove an unfinished copy while it is still open, so that nothing can take its name between the
- * check and the removal but in that instant. On Windows another program can hold it: emptied, it is
- * not taken for the whole file. Emptying fails while a program has it mapped, so that is tried again too.
+ * Only the open handle identifies our copy. Even after an identity check another writer can take
+ * the name before an unlink. Leave the entry in place and try to clear our bytes by handle.
  */
-async function removeCopy(copy: FileHandle, target: string): Promise<void> {
+async function emptyCopy(copy: FileHandle): Promise<void> {
   for (let attempt = 1; attempt <= 5; attempt += 1) {
-    await copy.truncate(0).catch(() => undefined);
-    if (!await standsAt(copy, target).catch(() => false)) return;
-    try { return await fs.rm(target, { force: true }); }
+    try { return await copy.truncate(0); }
     catch (error) {
-      if (!transientWindowsReplaceCode(process.platform, error)) return;
+      if (attempt === 5 || !transientWindowsReplaceCode(process.platform, error)) return;
       await Bun.sleep(50 * attempt);
     }
   }
@@ -250,9 +247,10 @@ async function removeCopy(copy: FileHandle, target: string): Promise<void> {
  */
 async function copyToNew(temporary: string, target: string, path: string, signal?: AbortSignal): Promise<void> {
   const from = await fs.open(temporary, "r");
+  let to: FileHandle | undefined;
   try {
-    const to = await fs.open(target, "wx").catch((error: unknown) => { throw taken(error) ? alreadyThere(path) : error; });
     try {
+      to = await fs.open(target, "wx").catch((error: unknown) => { throw taken(error) ? alreadyThere(path) : error; });
       const buffer = new Uint8Array(1024 * 1024);
       for (;;) {
         signal?.throwIfAborted();
@@ -263,13 +261,14 @@ async function copyToNew(temporary: string, target: string, path: string, signal
       await to.sync();
       signal?.throwIfAborted();
     } catch (error) {
-      await removeCopy(to, target);
-      await to.close();
+      if (to) await emptyCopy(to);
       throw error;
+    } finally {
+      await Promise.all([to?.close(), from.close()]);
     }
-    await to.close();
-  } finally {
-    await from.close();
+  } catch (error) {
+    if (!to) throw error;
+    throw new LocalFileError("file_not_saved", "The download could not be saved. An empty or incomplete file may remain at the destination. Check it before retrying.");
   }
 }
 

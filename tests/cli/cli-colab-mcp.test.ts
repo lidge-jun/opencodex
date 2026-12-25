@@ -3,6 +3,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { LocalFileError } from "../../src/colab/local-files";
+import { Transfers } from "../../src/colab/mcp-transfers";
 import { openColabProxy } from "../../src/colab/mcp-proxy";
 import { colabMcpWaitMs } from "../../src/colab/mcp-server";
 import { ColabStandIn, jobView, runtimeView, statusView, TOKEN_MARKER, type ColabMcpSession } from "../helpers/colab-route-stand-in";
@@ -309,6 +313,38 @@ describe("running code", () => {
     }
   }, SPAWN_BUDGET_MS);
 
+  test("recovering a lost job does not displace a pending upload", async () => {
+    const session = await proxy.connect({ roots: [proxy.project] });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    session.client.setRequestHandler(ListRootsRequestSchema, async () => {
+      entered.resolve();
+      await release.promise;
+      return { roots: [{ uri: pathToFileURL(proxy.project).href }] };
+    });
+    const startedAt = Date.now();
+    let client = "";
+    try {
+      proxy.answer = req => { client = String(req.json?.client); return new Response("{"); };
+      expect((await call("colab_run", { code: "1" }, session)).fields.code).toBe("no_answer");
+      writeFileSync(join(proxy.project, "pending.txt"), "x");
+      const upload = call("colab_upload", { path: "pending.txt", runtime: "ocx-two" }, session);
+      await entered.promise;
+      proxy.answer = () => Response.json(jobView({ client, jobId: "lost", startedAt, runtime: runtimeView({ id: "ocx-one" }) }));
+      expect((await call("colab_job", { job_id: "lost" }, session)).fields.job_id).toBe("lost");
+      proxy.answer = () => undefined;
+      release.resolve();
+      expect((await upload).fields.status).toBe("done");
+      proxy.answer = () => Response.json(jobView({ client, runtime: runtimeView({ id: "ocx-two" }) }));
+      const after = await call("colab_run", { code: "2" }, session);
+      expect(after.fields.status).toBe("done");
+      expect(after.fields).not.toHaveProperty("runtime_changed");
+    } finally {
+      release.resolve();
+      await session.client.close();
+    }
+  }, SPAWN_BUDGET_MS);
+
   test("the runtime used last is that of the job that began last, whichever answer names it", async () => {
     let client = "";
     let clock = Date.now();
@@ -379,8 +415,8 @@ describe("running code", () => {
     // An upload is later than every job before it.
     writeFileSync(join(proxy.project, "data.txt"), "x");
     proxy.answer = () => undefined;
-    clock = Date.now() - 1;
-    await call("colab_upload", { path: "data.txt", runtime: "ocx-one" });
+    if (clock >= Date.now()) await Bun.sleep(Math.max(1, clock + 1 - Date.now()));
+    expect((await call("colab_upload", { path: "data.txt", runtime: "ocx-one" })).fields.status).toBe("done");
     await look("j");
     clock = Date.now();
     expect(await changed("ocx-one")).toBe(false);
@@ -410,6 +446,21 @@ describe("running code", () => {
 describe("files", () => {
   const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
   const leftovers = (folder: string) => readdirSync(folder).filter(name => name.includes("ocx-colab"));
+
+  test("a cancelled download keeps the warning about a failed exclusive copy", async () => {
+    const transfers = new Transfers();
+    const copying = Promise.withResolvers<void>();
+    const id = await transfers.start("download", "ocx-one", async (_, signal) => {
+      const cancelled = Promise.withResolvers<void>();
+      signal.addEventListener("abort", () => cancelled.resolve(), { once: true });
+      copying.resolve();
+      await cancelled.promise;
+      throw new LocalFileError("file_not_saved", "An incomplete file may remain.");
+    }, async () => {});
+    await copying.promise;
+    transfers.cancel(id);
+    expect(await transfers.wait(id, 2_000)).toMatchObject({ status: "cancelled", note: "An incomplete file may remain." });
+  });
 
   test("a file larger than one part goes up and comes back in parts of at most 16 MiB", async () => {
     const content = new Uint8Array(33 * MIB + 5);

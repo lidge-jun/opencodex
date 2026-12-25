@@ -1250,6 +1250,7 @@ export async function cmdAlias(args: string[], deps: AccountDeps): Promise<numbe
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();
   let id = requestedId;
+  let hideAccountId = false;
   if (classified.type === "codex") {
     const target = await resolveCodexAccountTarget(deps, baseUrl, requestedId);
     if ("networkDown" in target) return proxyUnreachable(target.transportError);
@@ -1262,6 +1263,7 @@ export async function cmdAlias(args: string[], deps: AccountDeps): Promise<numbe
       return 1;
     }
     id = found.id;
+    hideAccountId = !found.inUse && (deps.agentDriven ?? isAgentDriven)();
   }
   const path = classified.type === "codex"
     ? "/api/codex-auth/accounts/alias"
@@ -1276,7 +1278,7 @@ export async function cmdAlias(args: string[], deps: AccountDeps): Promise<numbe
   const response = await apiJson(deps, baseUrl, "PUT", path, body);
   if (response.status === 0) return proxyUnreachable(response.transportError);
   if (response.status !== 200) return apiError(response.json, `failed to rename ${requestedId}`, response.status);
-  const result = { ok: true, provider: name, id, alias: alias || null };
+  const result = { ok: true, provider: name, id: hideAccountId ? undefined : id, alias: alias || null };
   if (wantsJson) console.log(JSON.stringify(result, null, 2));
   else console.log(alias ? `${name}: ${requestedId} is now “${alias}”` : `${name}: cleared alias for ${requestedId}`);
   return 0;

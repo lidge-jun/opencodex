@@ -140,9 +140,13 @@ runtimes may exist at the same time and how long one may live.
 - The code agents run and the files they copy go to a Colab runtime in your Google account. Agents
   can copy files only from and to the project folder, or the folders you name with
   `ocx colab connect <client> --root <folder>`.
-  Reconnecting keeps the selected folders. On a drive without hard links, such as FAT32 or Google
-  Drive, a new file can be seen before it is complete, so wait until the download has finished.
-  Avoid moving or replacing folders during transfers.
+  Reconnecting keeps the selected folders. Avoid moving or replacing folders during transfers.
+  On a drive without hard links, such as FAT32 or Google Drive, a new file can be visible while
+  the download finishes. If copying fails or you cancel, check the destination before retrying.
+  An empty or incomplete file can remain.
+- Keep the source file unchanged during a download. If the runtime supplies no strong version
+  identifier for a multipart download, OpenCodex reads the file again to check the contents.
+  If the check fails, OpenCodex leaves any previous local copy in place.
 - Your login and client file stay in the OpenCodex home on this computer. File permissions protect
   them. They are stored without encryption. MCP tools receive no Google credentials, email address
   or project number. When OpenCodex detects an agent-driven CLI, it hides saved account lists and
@@ -153,6 +157,8 @@ runtimes may exist at the same time and how long one may live.
 
 Disconnect the tools, sign out of the current account and remove the imported client file.
 Signing out asks Google to stop only the runtimes OpenCodex created in that account.
+While OpenCodex removes a Colab account, other clients sharing the same OpenCodex home may
+need to wait for removal to finish before starting a new runtime.
 
 ```bash
 ocx colab disconnect

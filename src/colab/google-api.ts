@@ -316,7 +316,7 @@ function unfinishedOperation(operation: JsonRecord): string | null {
 }
 
 /** Ask for a runtime. Null means it is ready, otherwise the answer names the operation to ask about. */
-export async function requestColabRuntime({ id, requestId, hardware, account }: ColabRuntimeRequest, signal: AbortSignal): Promise<string | null> {
+export async function requestColabRuntime({ id, requestId, hardware, account }: ColabRuntimeRequest, signal: AbortSignal, beforeSend?: () => void): Promise<string | null> {
   const runtimeSpec = {
     variant: `VARIANT_${hardware.variant}`,
     accelerator: hardware.accelerator ?? "NONE",
@@ -324,7 +324,7 @@ export async function requestColabRuntime({ id, requestId, hardware, account }: 
   };
   try {
     return unfinishedOperation(await colabCall(`runtimes?${new URLSearchParams({ runtimeId: id, requestId })}`, {
-      method: "POST", body: { runtimeSpec }, account, signal, timeoutMs: CREATE_TIMEOUT_MS,
+      method: "POST", body: { runtimeSpec }, account, signal, beforeSend, timeoutMs: CREATE_TIMEOUT_MS,
     }));
   } catch (error) {
     if (error instanceof ColabApiError && error.status === "ALREADY_EXISTS") return null;

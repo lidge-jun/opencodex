@@ -134,7 +134,8 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     if (used !== undefined && job.client === client && startedAt !== undefined
         && (lastRuntime === undefined || startedAt > lastBegan || laterInTick)) {
       [lastRuntime, lastBegan, lastOrder] = [used, startedAt, startOrder];
-      lastIssued = Math.max(lastIssued, request ?? issued);
+      // A recovered job has no local call number and cannot claim an in-flight upload's turn.
+      if (request !== undefined) lastIssued = Math.max(lastIssued, request);
     }
     return used;
   }

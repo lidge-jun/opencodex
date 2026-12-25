@@ -135,7 +135,7 @@ describe("writing", () => {
     const ours = new Uint8Array(2_500_000).map((_, at) => at % 251);
 
     /** Saves `ours`. `meanwhile` happens as soon as the copy has its own file at the name. */
-    async function save(meanwhile: (copy: fs.FileHandle, controller: AbortController) => void = () => {}): Promise<string> {
+    async function save(meanwhile: (copy: fs.FileHandle, controller: AbortController) => void = () => {}): Promise<void> {
       const target = await createLocalFile("fresh.bin", "x", false, allowed);
       for (let at = 0; at < ours.length; at += 1_000_000) await target.write(ours.subarray(at, at + 1_000_000));
       const controller = new AbortController();
@@ -147,7 +147,7 @@ describe("writing", () => {
         return handle;
       }) as typeof openFile);
       try {
-        return await codeOf(target.commit(controller.signal));
+        await target.commit(controller.signal);
       } finally {
         expect(link).toHaveBeenCalledTimes(1);
         link.mockRestore();
@@ -157,7 +157,7 @@ describe("writing", () => {
     }
 
     test("a new file is saved whole", async () => {
-      expect(await save()).toBe("no error");
+      await save();
       expect(Buffer.compare(readFileSync(path()), ours)).toBe(0);
     });
 
@@ -172,49 +172,52 @@ describe("writing", () => {
       expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
     });
 
-    test("a failed or cancelled copy leaves nothing behind, and never removes the file of another writer", async () => {
-      const fails = (copy: fs.FileHandle): void => { copy.sync = () => Promise.reject(new Error("disk full")); };
-      expect(await save(fails)).toBe("file_not_saved");
-      expect(existsSync(path())).toBe(false);
-      expect(await save((_copy, controller) => { controller.abort(); })).toBe("file_not_saved");
-      expect(existsSync(path())).toBe(false);
-      expect(await save(copy => { theirs(); fails(copy); })).toBe("file_not_saved");
-      expect(readFileSync(path(), "utf8")).toBe("theirs");
-      // Closing can take a while, because the volume writes what it still holds.
-      rmSync(path());
-      expect(await save(copy => {
-        fails(copy);
-        const close = copy.close.bind(copy);
-        copy.close = async () => { await close(); theirs(); };
-      })).toBe("file_not_saved");
-      expect(readFileSync(path(), "utf8")).toBe("theirs");
-    });
+    const fails = (copy: fs.FileHandle): void => { copy.sync = () => Promise.reject(new Error(`disk full: ${path()}`)); };
+    const incomplete = {
+      code: "file_not_saved",
+      message: "The download could not be saved. An empty or incomplete file may remain at the destination. Check it before retrying.",
+    };
 
-    test("a copy that another program holds is emptied, and removed as soon as that is possible", async () => {
-      const fails = (copy: fs.FileHandle): void => { copy.sync = () => Promise.reject(new Error("disk full")); };
+    test("a failed copy never requests removal by name, even if the name was ours at the last check", async () => {
       const remove = fs.rm;
-      const held = { times: Number.POSITIVE_INFINITY };
       const removing = spyOn(fs, "rm").mockImplementation((async (...args: Parameters<typeof remove>) => {
-        if (args[0] === path() && held.times-- > 0) throw Object.assign(new Error("held"), { code: "EBUSY" });
+        // Simulate a replacement after the last possible identity check, just before removal.
+        if (args[0] === path()) theirs();
         return remove(...args);
       }) as typeof remove);
       try {
-        expect(await save(fails)).toBe("file_not_saved");
-        expect(readFileSync(path()).byteLength).toBe(0);
-        rmSync(path());
-        if (process.platform !== "win32") return;
-        held.times = 2;
-        expect(await save(fails)).toBe("file_not_saved");
-        expect(existsSync(path())).toBe(false);
-        // It cannot be emptied at first.
-        held.times = Number.POSITIVE_INFINITY;
-        expect(await save(copy => {
-          fails(copy);
-          const truncate = copy.truncate.bind(copy);
-          copy.truncate = async size => { copy.truncate = truncate; throw Object.assign(new Error("mapped"), { code: "EUNKNOWN" }); };
-        })).toBe("file_not_saved");
+        await expect(save(fails)).rejects.toMatchObject(incomplete);
+        expect(removing.mock.calls.some(([name]) => name === path())).toBe(false);
         expect(readFileSync(path()).byteLength).toBe(0);
       } finally { removing.mockRestore(); }
+      expect(await codeOf(createLocalFile("fresh.bin", "x", false, allowed))).toBe("file_exists");
+    });
+
+    test("cancellation after exclusive creation warns about the empty file", async () => {
+      await expect(save((_copy, controller) => controller.abort())).rejects.toMatchObject(incomplete);
+      expect(readFileSync(path()).byteLength).toBe(0);
+    });
+
+    test("a failed copy warns even when the volume refuses to clear its bytes", async () => {
+      await expect(save(copy => {
+        fails(copy);
+        copy.truncate = async () => { throw new Error("mapped"); };
+      })).rejects.toMatchObject(incomplete);
+      expect(Buffer.compare(readFileSync(path()), ours)).toBe(0);
+    });
+
+    test("emptying a failed copy leaves another writer's replacement intact", async () => {
+      await expect(save(copy => { theirs(); fails(copy); })).rejects.toMatchObject(incomplete);
+      expect(readFileSync(path(), "utf8")).toBe("theirs");
+    });
+
+    test("a replacement made while closing a failed copy survives", async () => {
+      await expect(save(copy => {
+        fails(copy);
+        const close = copy.close.bind(copy);
+        copy.close = async () => { await close(); theirs(); };
+      })).rejects.toMatchObject(incomplete);
+      expect(readFileSync(path(), "utf8")).toBe("theirs");
     });
   });
 

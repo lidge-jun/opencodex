@@ -86,7 +86,11 @@ export class Transfers {
       if (outcome) return { status: "done", job_id: id, ...outcome };
       return unfinishedFields(id, Math.round(performance.now() - transfer.startedAt), this.#describe(transfer));
     } catch (error) {
-      if (transfer.stop.signal.aborted) return { status: "cancelled", job_id: id, ...this.#describe(transfer), ...transfer.unfinished };
+      if (transfer.stop.signal.aborted) {
+        const warning = transfer.kind === "download" && error instanceof LocalFileError && error.code === "file_not_saved"
+          ? { note: error.message } : transfer.unfinished;
+        return { status: "cancelled", job_id: id, ...this.#describe(transfer), ...warning };
+      }
       throw error;
     } finally {
       clearTimeout(timer);
@@ -110,7 +114,7 @@ export class Transfers {
     }));
   }
 
-  /** The process ends: stop everything and wait until unfinished local files are gone. */
+  /** The process ends: cancel transfers and wait for local cleanup to finish. */
   async close(): Promise<void> {
     this.#closed = true;
     const all = [...this.#all.values()];

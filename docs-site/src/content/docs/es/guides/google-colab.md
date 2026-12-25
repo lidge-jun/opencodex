@@ -149,9 +149,13 @@ existir a la vez y cuánto puede durar cada uno.
 - El código que ejecutan los agentes y los archivos que copian van a un entorno de Colab en tu
   cuenta de Google. Los agentes solo pueden copiar archivos desde y hacia la carpeta del proyecto, o
   las carpetas que indiques con `ocx colab connect <client> --root <folder>`.
-  Al volver a conectar se conservan esas carpetas. En una unidad sin enlaces físicos, como FAT32 o
-  Google Drive, un archivo nuevo puede verse antes de estar completo; espera a que termine la descarga.
-  Evita mover o sustituir carpetas durante la transferencia.
+  Al volver a conectar se conservan esas carpetas. Evita mover o sustituir carpetas durante la
+  transferencia. En una unidad sin enlaces físicos, como FAT32 o Google Drive, el archivo nuevo
+  puede verse antes de que termine la descarga. Si la copia falla o la cancelas, comprueba el
+  destino antes de volver a intentarlo. Puede quedar un archivo vacío o incompleto.
+- No modifiques el archivo de origen durante la descarga. Si el entorno no proporciona un
+  identificador de versión fiable para una descarga por partes, OpenCodex vuelve a leer el
+  archivo para comprobar su contenido. Si la comprobación falla, se conserva la copia local anterior.
 - La sesión y el archivo de cliente se guardan sin cifrar en la carpeta de OpenCodex de este
   ordenador. Los protegen los permisos de los archivos. Las herramientas MCP no reciben credenciales
   de Google, dirección de correo ni número de proyecto. Cuando la CLI detecta un agente, oculta las
@@ -164,6 +168,8 @@ existir a la vez y cuánto puede durar cada uno.
 Quita las herramientas de los clientes, cierra la sesión de la cuenta en uso y borra el archivo
 de cliente importado. Al cerrar sesión, OpenCodex pide a Google que detenga únicamente los entornos
 que OpenCodex creó en esa cuenta.
+Mientras OpenCodex elimina una cuenta de Colab, es posible que los demás clientes que comparten
+la misma carpeta de OpenCodex tengan que esperar a que termine para iniciar un entorno nuevo.
 
 ```bash
 ocx colab disconnect

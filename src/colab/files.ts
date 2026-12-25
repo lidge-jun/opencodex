@@ -2,7 +2,7 @@
  * Files of a runtime, one part per call. The bytes come from and go to the MCP process of the
  * agent, so nothing here opens a local file.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, type Hash } from "node:crypto";
 import { posix } from "node:path";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { RuntimeUnreachableError, type ColabConnections } from "./connection";
@@ -54,11 +54,20 @@ function totalSize(response: Response): number | null {
   return Number.isSafeInteger(size) ? size : null;
 }
 
+// A weak ETag or a modification time can cover different bytes. Without a strong
+// validator compare the assembled parts to one independent read before releasing the last part.
+type DownloadVersion = { size: number | null } & ({ etag: string; digest?: never } | { digest: Hash; etag?: never });
+
+function changedFile(): ColabRequestError {
+  return new ColabRequestError("transfer_failed", "The runtime file changed or its version could not be verified. Try again when nothing writes to it.");
+}
+
 interface Continuation {
   runtime: WeakRef<OwnRuntime>;
   scope: string;
   next: number;
   expires: number;
+  download?: DownloadVersion;
 }
 
 export class ColabFiles {
@@ -68,14 +77,14 @@ export class ColabFiles {
 
   constructor(readonly runtimes: ColabRuntimes, readonly connections: ColabConnections, readonly clock: { now(): number } = Date) {}
 
-  #issue(runtime: OwnRuntime, scope: string, next: number): string {
+  #issue(runtime: OwnRuntime, scope: string, next: number, download?: DownloadVersion): string {
     const key = randomUUID();
     if (this.#continuations.size >= 128) this.#continuations.delete(this.#continuations.keys().next().value!);
-    this.#continuations.set(key, { runtime: new WeakRef(runtime), scope, next, expires: this.clock.now() + 15 * 60_000 });
+    this.#continuations.set(key, { runtime: new WeakRef(runtime), scope, next, download, expires: this.clock.now() + 15 * 60_000 });
     return key;
   }
 
-  #take(key: string | null | undefined, scope: string, next: number): OwnRuntime | undefined {
+  #take(key: string | null | undefined, scope: string, next: number): { runtime: OwnRuntime; download?: DownloadVersion } | undefined {
     // Without a receipt this must pass the normal active-account check, including a fresh range read.
     if (key == null) return undefined;
     const entry = this.#continuations.get(key);
@@ -86,7 +95,7 @@ export class ColabFiles {
     }
     if (entry.scope !== scope || entry.next !== next) throw new ColabRequestError("runtime_not_found");
     this.#continuations.delete(key); // consume before the first await
-    return runtime;
+    return { runtime, download: entry.download };
   }
 
   /**
@@ -98,7 +107,7 @@ export class ColabFiles {
     const whole = part === 1 && last;
     const written = whole ? path : partialPath(path, upload);
     const scope = JSON.stringify(["upload", id, path, client, upload]);
-    const previous = this.#take(continuation, scope, part);
+    const previous = this.#take(continuation, scope, part)?.runtime;
     return this.runtimes.transfer(id, { client, kind: "upload", previous }, async runtime => {
       if (part === 1) await this.#makeFolders(runtime, posix.dirname(path));
       const content = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
@@ -162,26 +171,77 @@ export class ColabFiles {
   /** Read up to `length` bytes from `offset`. No bytes mean that the file ends before it. */
   download(id: string, path: string, offset: number, length: number, client: string | null = null, continuation?: string | null): Promise<FilePart> {
     const scope = JSON.stringify(["download", id, path, client]);
-    const previous = this.#take(continuation, scope, offset);
-    return this.runtimes.transfer(id, { client, kind: "download", previous }, async runtime => {
-      const response = await this.#send(runtime, "files", path, { headers: { Range: `bytes=${offset}-${offset + length - 1}`, "Accept-Encoding": "identity" } });
-      if (response.status === 416) {
-        await response.body?.cancel();
-        return { bytes: new Uint8Array(0), fileSize: totalSize(response) };
-      }
-      if (response.status !== 206 && response.status !== 200) {
+    const receipt = this.#take(continuation, scope, offset);
+    const version = receipt?.download;
+    return this.runtimes.transfer(id, { client, kind: "download", previous: receipt?.runtime }, async runtime => {
+      const headers = new Headers({ Range: `bytes=${offset}-${offset + length - 1}`, "Accept-Encoding": "identity" });
+      if (version?.etag) headers.set("If-Match", version.etag);
+      const response = await this.#send(runtime, "files", path, { headers });
+      if (response.status !== 206 && response.status !== 200 && response.status !== 416) {
         await response.body?.cancel();
         if (response.status === 404) throw new ColabRequestError("file_not_found");
+        if (response.status === 412) throw changedFile();
         throw new ColabRequestError("transfer_failed", `The runtime did not send the file (HTTP ${response.status}).`);
       }
-      const fileSize = totalSize(response);
+      const fileSize = totalSize(response) ?? version?.size ?? null;
+      const etag = response.headers.get("etag");
+      // Some runtimes ignore conditional requests. Check their replies as well.
+      if ((version?.etag && etag !== version.etag) || (version?.size != null && version.size !== fileSize) ||
+          (response.status === 206 && !response.headers.get("content-range")?.startsWith(`bytes ${offset}-`))) {
+        await response.body?.cancel();
+        throw changedFile();
+      }
+      if (response.status === 416) {
+        await response.body?.cancel();
+        if (version && fileSize !== null && offset !== fileSize) throw changedFile();
+        if (version?.digest) await this.#verifyDownload(runtime, path, version.digest, offset, fileSize === offset);
+        return { bytes: new Uint8Array(0), fileSize };
+      }
       // A whole file in place of a range starts at its beginning.
       const skip = response.status === 200 ? offset : 0;
       const bytes = await this.#read(response, skip, length);
       const next = offset + bytes.byteLength;
-      const more = (offset === 0 || previous !== undefined) && bytes.byteLength > 0 && (fileSize === null || next < fileSize);
-      return { bytes, fileSize, ...(more ? { continuation: this.#issue(runtime, scope, next) } : {}) };
+      if (offset !== 0 && !version) return { bytes, fileSize }; // independent range
+      if (fileSize !== null && (next > fileSize || (!bytes.byteLength && next < fileSize))) throw changedFile();
+      const more = bytes.byteLength > 0 && (fileSize === null || next < fileSize);
+      if (!more && !version) return { bytes, fileSize };
+      const pinned: DownloadVersion = version ?? (etag && /^"[\x21\x23-\x7e]*"$/.test(etag)
+        ? { size: fileSize, etag } : { size: fileSize, digest: createHash("sha256") });
+      pinned.size = fileSize;
+      pinned.digest?.update(bytes);
+      if (more) return { bytes, fileSize, continuation: this.#issue(runtime, scope, next, pinned) };
+      if (pinned.digest) await this.#verifyDownload(runtime, path, pinned.digest, next, fileSize === next);
+      return { bytes, fileSize };
     });
+  }
+
+  /** One streaming pass, not a re-read per part. Request one extra byte to detect growth even without a known size. */
+  async #verifyDownload(runtime: OwnRuntime, path: string, assembled: Hash, size: number, knownEnd: boolean): Promise<void> {
+    const response = await this.#send(runtime, "files", path, { headers: { Range: `bytes=0-${size}`, "Accept-Encoding": "identity" } });
+    const reader = response.body?.getReader();
+    try {
+      const total = totalSize(response);
+      const range = response.headers.get("content-range");
+      const fullRange = range === `bytes 0-${size - 1}/${size}` || (knownEnd && range === `bytes 0-${size - 1}/*`);
+      if (!reader || (total !== null && total !== size) ||
+          (response.status !== 200 && !(response.status === 206 && fullRange))) {
+        throw changedFile();
+      }
+      const current = createHash("sha256");
+      let seen = 0;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        seen += value.byteLength;
+        if (seen > size) throw changedFile();
+        current.update(value);
+      }
+      if (seen !== size || !current.digest().equals(assembled.digest())) throw changedFile();
+    } catch (error) {
+      throw error instanceof ColabRequestError ? error : new ColabRequestError("transfer_failed");
+    } finally {
+      void reader?.cancel().catch(() => undefined);
+    }
   }
 
   async #read(response: Response, skip: number, length: number): Promise<Uint8Array> {
