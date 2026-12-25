@@ -10,8 +10,11 @@ import {
   clearRequestLogsForTests,
   evictOldestRequestLogForBudget,
   getRequestLogEntries,
+  hydrateRequestLogsFromDisk,
+  rehydrateRequestLogsAfterLedgerReplacement,
   type RequestLogEntry,
 } from "../../src/server/request-log";
+import { mergeLogDelta } from "../../gui/src/pages/log-poll";
 import type { OcxConfig } from "../../src/types";
 import { markNativeGeminiProtocol, protocolTraceForRequest } from "../../src/protocols/trace";
 import { buildRouteDecisionTrace } from "../../src/routing/trace";
@@ -441,6 +444,57 @@ describe("GET /api/logs snapshot polling", () => {
     } finally {
       refreshUserCostOverlays(config);
     }
+  });
+
+  test("a full ring sends only the rows logged since the cursor and still resets for every other change", async () => {
+    const seed = (prefix: string) => () => Array.from({ length: 2000 }, (_, index) =>
+      ({ ...baseEntry({ requestId: `${prefix}-${index}`, timestamp: index + 1 }), client: "unknown" as const }));
+    const append = (count: number) => { for (let index = 0; index < count; index++) addRequestLog(baseEntry({})); };
+    expect(hydrateRequestLogsFromDisk(seed("seed"))).toBe(2000);
+    let held = await readLogPoll("limit=2000");
+    const check = async (reset: boolean, sent: number) => {
+      const poll = await readLogPoll("limit=2000", held.cursor);
+      expect({ reset: poll.reset, sent: poll.logs.length }).toEqual({ reset, sent });
+      const logs = poll.reset ? poll.logs : mergeLogDelta(held.logs, poll.logs);
+      expect(logs).toEqual((await readLogPoll("limit=2000")).logs);
+      held = { ...poll, logs };
+    };
+    append(1);
+    await check(false, 1);
+    append(3);
+    await check(false, 3);
+    await check(false, 0);
+    append(1);
+    getRequestLogEntries()[7]!.status = 500;
+    await check(true, 2000);
+    evictOldestRequestLogForBudget();
+    await check(true, 1999);
+    append(2);
+    await check(false, 2);
+    rehydrateRequestLogsAfterLedgerReplacement(seed("replacement"));
+    await check(true, 2000);
+  });
+
+  test("a page of the newest rows follows new ones by the same rule, filtered or not", async () => {
+    const append = (...ids: string[]) => {
+      for (const requestId of ids) addRequestLog(baseEntry({ requestId, provider: requestId.startsWith("x") ? "openai" : "anthropic" }));
+    };
+    const ids = (poll: LogPollEnvelope) => poll.logs.map(row => row.requestId);
+    append("a", "x1", "b", "c");
+    const page = await readLogPoll("limit=3");
+    const filtered = await readLogPoll("provider=anthropic&limit=3");
+    append("x2", "d");
+    const nextPage = await readLogPoll("limit=3", page.cursor);
+    expect({ reset: nextPage.reset, ids: ids(nextPage) }).toEqual({ reset: false, ids: ["x2", "d"] });
+    const nextFiltered = await readLogPoll("provider=anthropic&limit=3", filtered.cursor);
+    expect({ reset: nextFiltered.reset, ids: ids(nextFiltered) }).toEqual({ reset: false, ids: ["d"] });
+    // The row that left the filtered page was edited afterwards, so what the client holds is unproven.
+    getRequestLogEntries()[0]!.status = 500;
+    expect((await readLogPoll("provider=anthropic&limit=3", filtered.cursor)).reset).toBe(true);
+    // A burst as large as the page keeps nothing the client already has.
+    append("e", "f", "g");
+    const burst = await readLogPoll("limit=3", nextPage.cursor);
+    expect({ reset: burst.reset, ids: ids(burst) }).toEqual({ reset: true, ids: ["e", "f", "g"] });
   });
 
   test("legacy cursors reset; invalid cursors return generic errors without reflecting input", async () => {

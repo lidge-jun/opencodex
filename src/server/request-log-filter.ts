@@ -25,7 +25,7 @@ export function matchesProtocolMode(entry: Pick<RequestLogEntry, "protocolTrace"
 export function queryRequestLogs(
   logs: RequestLogEntry[],
   params: URLSearchParams,
-): { total: number; logs: RequestLogEntry[] } {
+): { total: number; logs: RequestLogEntry[]; earlier?: RequestLogEntry[] } {
   const provider = params.get("provider")?.trim();
   const conversationId = params.get("conversationId")?.trim() || params.get("conversation")?.trim();
   // #2704: there was no `model` clause at all, so `?model=x` was ACCEPTED and silently
@@ -67,6 +67,8 @@ export function queryRequestLogs(
     if (Number.isFinite(tail) && tail > 0) filtered = filtered.slice(-Math.min(tail, MAX_LOG_SIZE));
   }
   const total = filtered.length;
+  // Matching rows just older than the page. A cursor poll checks against the ones that left it.
+  let earlier: RequestLogEntry[] | undefined;
   const offsetRaw = params.get("offset")?.trim();
   const limitRaw = params.get("limit")?.trim();
   if (limitRaw) {
@@ -79,11 +81,12 @@ export function queryRequestLogs(
       if (end <= 0) filtered = [];
       else {
         const begin = Math.max(0, end - capped);
+        if (begin > 0) earlier = filtered.slice(0, begin);
         filtered = filtered.slice(begin, end);
       }
     }
   }
-  return { total, logs: filtered };
+  return { total, logs: filtered, ...(earlier ? { earlier } : {}) };
 }
 
 export function filterRequestLogs(logs: RequestLogEntry[], params: URLSearchParams): RequestLogEntry[] {

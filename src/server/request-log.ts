@@ -106,6 +106,7 @@ import {
   type UsageDebugBodyKind,
 } from "../usage/debug";
 import { MAX_LOG_SIZE } from "./request-log-filter";
+import { requestLogRowDigest } from "./request-log-cursor";
 export { filterRequestLogs, filteredRequestLogCount, queryRequestLogs } from "./request-log-filter";
 import { enforceAppOwnedMemoryBudget, type RetainedStoreSnapshot } from "../lib/app-owned-memory";
 import { capEstimateAtContextWindow } from "../lib/token-estimate";
@@ -486,6 +487,8 @@ const requestLog: RequestLogEntry[] = [];
 const requestLogObserversForTests = new Set<(entry: RequestLogEntry) => void>();
 const requestLogEntryBytes = new WeakMap<RequestLogEntry, number>();
 let requestLogBytes = 0;
+/** Digests of the last rows to leave the ring, oldest first. A log cursor may still cover them. */
+const evictedRequestLogDigests: string[] = [];
 /** True after hydrateRequestLogsFromDisk ran once in this process. */
 let requestLogsHydratedFromDisk = false;
 
@@ -499,6 +502,8 @@ function removeOldestRequestLogEntry(): number {
   const bytes = requestLogEntryBytes.get(entry) ?? retainedRequestLogBytes(entry);
   requestLogEntryBytes.delete(entry);
   requestLogBytes = Math.max(0, requestLogBytes - bytes);
+  evictedRequestLogDigests.push(requestLogRowDigest(entry));
+  if (evictedRequestLogDigests.length > MAX_LOG_SIZE) evictedRequestLogDigests.shift();
   return bytes;
 }
 
@@ -706,6 +711,7 @@ export function rehydrateRequestLogsAfterLedgerReplacement(
 ): number {
   requestLog.length = 0;
   requestLogBytes = 0;
+  evictedRequestLogDigests.length = 0;
   requestLogsHydratedFromDisk = false;
   return hydrateRequestLogsFromDisk(reader);
 }
@@ -1866,10 +1872,13 @@ export function finishRequestAttempt(
 
 export function getRequestLogEntries(): RequestLogEntry[] { return requestLog; }
 
+export function getEvictedRequestLogDigests(): readonly string[] { return evictedRequestLogDigests; }
+
 /** Test-only process-state reset for isolated integration harnesses. */
 export function clearRequestLogsForTests(): void {
   requestLog.length = 0;
   requestLogBytes = 0;
+  evictedRequestLogDigests.length = 0;
   requestLogsHydratedFromDisk = false;
   requestLogObserversForTests.clear();
   clearClientDeliveryLiveForTests();
