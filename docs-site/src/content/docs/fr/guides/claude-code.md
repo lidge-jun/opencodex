@@ -18,7 +18,7 @@ sessions uniquement, `anthropicAccountPool.strategy` sélectionne un compte éli
 conserve le compte actif jusqu'à ce que son utilisation dans la fenêtre définie par
 `anthropicAccountPool.quotaWindow` (`five-hour` par défaut, `weekly` ou `max-utilization`) atteigne
 `autoSwitchThreshold` (80 par défaut), puis passe au compte le moins utilisé, en privilégiant les comptes encore sous leur propre seuil ; `round-robin`
-répartit les sessions uniformément (`stickyLimit`, `1` par défaut) ; `fill-first` utilise le compte actif jusqu'à
+répartit uniformément les nouvelles sessions non liées entre les comptes éligibles encore sous leur `autoSwitchThreshold` effectif dans `quotaWindow` (en revenant à tous les comptes éligibles lorsqu'aucun n'a de marge ; `stickyLimit`, `1` par défaut) ; `fill-first` utilise le compte actif jusqu'à
 un délai de récupération, une réauthentification ou le seuil, puis passe au suivant. Cette fonction est
 **désactivée par défaut** et reste expérimentale.
 
@@ -42,7 +42,8 @@ Comportement lorsque cette option est activée :
   lorsqu'il est connu.
 - La récupération, y compris le basculement 429, utilise `quotaWindow` pour classer les comptes de
   remplacement admissibles, sans modifier les limites existantes de temporisation ou de basculement ;
-  `round-robin` ignore `quotaWindow`.
+  `round-robin` conserve l'ordre d'anneau simple pour les basculements 429, tandis que le placement de
+  nouvelles sessions non liées évalue le `autoSwitchThreshold` effectif de chaque candidat dans `quotaWindow`.
 
 Voir [Configuration](/fr/reference/configuration/providers/#anthropicaccountpool-expérimental).
 

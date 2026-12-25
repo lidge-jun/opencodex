@@ -864,6 +864,34 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
   }
 
   /**
+   * Narrow eligible round-robin placement candidates to accounts with quota headroom under
+   * their effective auto-switch threshold (matching Codex `roundRobinPlacementCandidates` and
+   * Anthropic's `preferredTier` / `fill-first` headroom predicate). Thresholds are preferences,
+   * never eligibility: when no candidate has headroom, fall back to non-model-exhausted accounts
+   * and then the full eligible list. `reset-near-weighted` keeps its own fixed cutoffs and does
+   * not apply `autoSwitchThreshold` here.
+   */
+  function roundRobinPlacementCandidates(
+    config: OcxConfig,
+    eligible: string[],
+    strategy: "round-robin" | "reset-near-weighted",
+    model?: string,
+  ): string[] {
+    if (strategy !== "round-robin") {
+      const modelAvailable = model ? eligible.filter(id => !anthropicModelExhausted(id, model)) : eligible;
+      return modelAvailable.length > 0 ? modelAvailable : eligible;
+    }
+    const window = anthropicQuotaWindow(anthropicAccountPoolConfig(config));
+    const available = window === "weekly"
+      ? eligible.filter(id => !exhausted5h(id) || anthropicAccountAutoSwitchThreshold(config, id) === 0)
+      : eligible;
+    const modelAvailable = model ? available.filter(id => !anthropicModelExhausted(id, model)) : available;
+    const base = modelAvailable.length > 0 ? modelAvailable : available.length > 0 ? available : eligible;
+    const withHeadroom = base.filter(id => isActiveUnderFillFirstThreshold(config, id, model));
+    return withHeadroom.length > 0 ? withHeadroom : base;
+  }
+
+  /**
    * Unbound new-session pick for round-robin / fill-first. Returns null to fall through
    * to the legacy quota path (or when the strategy is quota).
    */
@@ -879,8 +907,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     if (strategy === "round-robin" || strategy === "reset-near-weighted") {
       const eligible = preferredTier(config, routeCandidates(getEligibleAnthropicAccounts(now, model), decision), decision, model);
       const limit = stickyLimitForPool(config);
-      const headroom = model ? eligible.filter(id => !anthropicModelExhausted(id, model)) : eligible;
-      const candidates = headroom.length ? headroom : eligible;
+      const candidates = roundRobinPlacementCandidates(config, eligible, strategy, model);
       const weightOf = strategy === "reset-near-weighted" ? anthropicResetNearWeightOf(candidates, now) : undefined;
       const picked = peekRoundRobinAccount(poolKey, candidates, limit, weightOf);
       if (!picked) return null;
@@ -1244,8 +1271,9 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
         const limit = stickyLimitForPool(options.config);
         const now = Date.now();
         const eligible = preferredTier(options.config, routeCandidates(getEligibleAnthropicAccounts(now, options.model), options.routeDecision ?? null), options.routeDecision ?? null, options.model);
-        const headroom = weighted && options.model ? eligible.filter(id => !anthropicModelExhausted(id, options.model)) : eligible;
-        const candidates = headroom.length ? headroom : eligible;
+        const candidates = options.reason === "round-robin" || weighted
+          ? roundRobinPlacementCandidates(options.config, eligible, rotationStrategy, options.model)
+          : eligible;
         const weightOf = weighted ? anthropicResetNearWeightOf(candidates, now) : undefined;
         const picked = pickRoundRobinAccount(poolKey, candidates, limit, weightOf);
         if (picked !== accountId) seedPoolRotationAccount(poolKey, accountId);

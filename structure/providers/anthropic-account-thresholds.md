@@ -23,14 +23,21 @@ explicit provider row is absent. A successful write returns its validated commit
 derived effective value directly; it never re-reads a newer concurrent mutation into the response.
 
 `src/oauth/anthropic-routing.ts` compares quota and fill-first source/candidates against each
-account's effective threshold. Zero disables usage-driven switching for that account, including
-the weekly five-hour exhaustion guard. Unknown source usage does not force a switch. Existing
-reset-aware last-good normalization remains the freshness authority. Known below-threshold
-candidates are preferred; unknown and all-drained sets retain the legacy ranking/fallback.
-Thresholds are preferences, not exclusions: model routes do not widen merely because candidates
-are drained. Manual/affinity and identity-less RR/fill-first priorities remain subject to the requested
-model's shared/family exhaustion evidence; unrelated family windows cannot displace them.
-round-robin is not usage-driven. With pooling disabled, reactive recovery ignores stored policy.
+account's effective threshold, and narrows unbound `round-robin` new-session placements through
+`roundRobinPlacementCandidates` (shared by both `pickUnboundStrategyAccount` peek and
+`commitAnthropicSelectionRouting` commit for `reason === "round-robin"`, so the ring rotates evenly
+across headroom candidates without starving siblings). Zero disables usage-driven switching and
+round-robin threshold filtering for that account, including the weekly five-hour exhaustion guard.
+Unknown source usage does not force a switch, and unknown usage counts as headroom for round-robin
+placement. Existing reset-aware last-good normalization remains the freshness authority. Known
+below-threshold candidates are preferred; unknown and all-drained sets retain the legacy
+ranking/fallback (for `round-robin`, falling back to non-exhausted candidates and then all eligible
+accounts). Thresholds are preferences, not exclusions: model routes do not widen merely because
+candidates are drained. Manual/affinity and identity-less RR/fill-first priorities remain subject to
+the requested model's shared/family exhaustion evidence; unrelated family windows cannot displace
+them. Failover alternates (`pickAlternateAnthropicAccount`) keep plain ring order under
+`round-robin`, and `reset-near-weighted` keeps its own fixed cutoffs. With pooling disabled,
+reactive recovery ignores stored policy.
 Pause, reauthentication, cooldown and credential admission continue to take precedence over zero.
 
 > Decision record: [ADR-6014](../decisions/ADR-6014-anthropic-account-threshold.md)

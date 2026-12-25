@@ -20,8 +20,7 @@ bağlılığı ve kullanıma dayalı yeni oturum seçimi ekler. 429 yük devretm
 **yeni** oturumlar için `anthropicAccountPool.strategy` uygun hesaplar arasından
 seçim yapar: `quota` (varsayılan), etkin hesabı `anthropicAccountPool.quotaWindow` ile belirlenen penceredeki
 kullanımı (`five-hour` varsayılandır; `weekly` ve `max-utilization` da kullanılabilir)
-`autoSwitchThreshold` değerine (varsayılan 80) ulaşana kadar korur, sonra kendi eşiğinin altındaki hesapları tercih ederek en az kullanılan hesaba geçer; `round-robin` eşit olarak dağıtır
-(`stickyLimit`, varsayılan `1`); `fill-first`, bekleme süresi, yeniden kimlik
+`autoSwitchThreshold` değerine (varsayılan 80) ulaşana kadar korur, sonra kendi eşiğinin altındaki hesapları tercih ederek en az kullanılan hesaba geçer; `round-robin` yeni ve bağlı olmayan oturumları `quotaWindow` penceresinde etkin `autoSwitchThreshold` eşiğinin altında kalan uygun hesaplara eşit olarak dağıtır (hiçbirinde pay kalmadığında tüm uygun hesaplar arasında döner; `stickyLimit`, varsayılan `1`); `fill-first`, bekleme süresi, yeniden kimlik
 doğrulama veya eşiğe kadar aktif hesabı tüketir, ardından ilerler. **Varsayılan
 olarak kapalıdır** ve deneyseldir.
 
@@ -45,7 +44,7 @@ Etkinleştirildiğinde operasyonel sözleşme:
   birlikte **429** (401 değil) döndürür.
 - 429 yük devretmesi dahil kurtarma, mevcut soğuma ve yük devretme sınırlarını
   değiştirmeden uygun yedek hesapları sıralamak için `quotaWindow` kullanır;
-  `round-robin` ise `quotaWindow` ayarını yok sayar.
+  `round-robin` 429 yedekleri için düz halka sırasını korurken yeni oturum yerleştirmelerinde her adayın etkin `autoSwitchThreshold` payını `quotaWindow` içinde değerlendirir.
 
 Bkz.
 [Yapılandırma](/tr/reference/configuration/providers/#anthropicaccountpool-deneysel).
