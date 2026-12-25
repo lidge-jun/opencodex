@@ -1,6 +1,6 @@
 import { closeSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { canonicalRootUnchanged, rootIdentity, trustedCreationParent, type RootIdentity } from "../lib/config-ownership-removal";
+import { canonicalRootUnchanged, creationParentRefusal, rootIdentity, type CreationParentRefusal, type RootIdentity } from "../lib/config-ownership-removal";
 import { sameFileIdentity } from "../lib/file-identity";
 import { createBatchStage } from "./openai-batch-stage";
 
@@ -8,15 +8,24 @@ type BatchParent = { path: string; identity: RootIdentity };
 
 /** Staging can fall back to a different directory. The requested publication parent cannot. */
 export function checkBatchParent(directory: string, selected?: BatchParent): BatchParent {
+  let refusal: CreationParentRefusal | null = null;
   try {
     const path = realpathSync.native(directory);
     const parent = selected ?? { path, identity: rootIdentity(path) };
-    if (path === parent.path && parent.identity.ino !== 0n && trustedCreationParent(directory)
+    if (path === parent.path && parent.identity.ino !== 0n && (refusal = creationParentRefusal(directory)) === null
       && realpathSync.native(directory) === path && canonicalRootUnchanged(path, parent.identity)) return parent;
   } catch {
     // Filesystem errors may include private paths.
   }
-  throw new Error("Could not verify the Batch output directory. Check permissions up to the volume root. To preview without saving, keep --dry-run and omit --output FILE.");
+  throw new Error(`Could not verify the Batch output directory. ${refusalAdvice(refusal)} To preview without saving, keep --dry-run and omit --output FILE.`);
+}
+
+/** Name the refused directory by its position: paths stay out of the message. */
+function refusalAdvice(refusal: CreationParentRefusal | null): string {
+  if (refusal === null || refusal === "unknown") return "Check permissions up to the volume root.";
+  const { levelsUp } = refusal;
+  const where = levelsUp === 0 ? "the output directory itself" : levelsUp === 1 ? "its parent directory" : `the directory ${levelsUp} levels above it`;
+  return `OpenCodex could not confirm that only your account and system administrators can change ${where}. Check the permissions there and up to the volume root, or choose another directory.`;
 }
 
 /** Publish the complete reviewed bytes to a new name on the destination volume. */

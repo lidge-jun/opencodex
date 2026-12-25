@@ -293,6 +293,8 @@ export const runUpdateItem: ItemRunner = async (record, job, env) => {
   // on it; the gap left before apply is the probe itself (at most 60 s).
   const identityPlatform = await platformOf(record, env);
   if (typeof identityPlatform !== "string") return identityPlatform;
+  // #9981: childUpdateMode, enforced where every update passes: no automatic job reaches a Windows Child.
+  if (job.trigger === "auto" && identityPlatform === "windows") return { state: "refused", reason: "windows-manual-only" };
   const identity = await pinnedSync(record, identityPlatform, "none", env);
   if (identity.state !== "synced") return syncOutcome(identity);
   // D3: a fresh plan every time. Windows Children are observed too: desktop-request is the one route they can take (H4, A5).

@@ -18,14 +18,24 @@ import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearAccountQuota } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, recordCodexUpstreamOutcome } from "../../src/codex/routing";
+import { noteSubagentModelFailure, resetSubagentModelFallbackStateForTests } from "../../src/codex/subagent-model-fallback";
 import { configSchema } from "../../src/config/schema/config-schema";
+import { comboPickQuotaBinding } from "../../src/combos/resolve";
+import type { ComboPick } from "../../src/combos";
+import * as requestCapability from "../../src/combos/request-capability";
+import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
 import { clearResponseStateForTests, flushResponseState } from "../../src/responses/state";
-import { routeModel } from "../../src/router";
+import { ComboCodexAccountBindingUnavailableError, routeComboTargetModel, routeModel } from "../../src/router";
 import { handleResponses } from "../../src/server/responses";
+import * as coreAuth from "../../src/server/responses/core-auth";
 import { clearRequestLogsForTests, getRequestLogEntries, type RequestLogContext } from "../../src/server/request-log";
 import { responseWithDeferredRequestLog } from "../../src/server/relay";
 import { admittedBindingSelectionConfig, captureComboTargetBindings, withComboTargetBinding } from "../../src/server/responses/combo-target-binding";
-import { comboPickQuotaBinding } from "../../src/combos/resolve";
+import { dispatchedComboQuotaBinding } from "../../src/server/responses/core-combo-failure";
+import * as comboModelDenial from "../../src/server/responses/combo-model-denial";
+import { clearComboRecallForTests, rememberComboForLane } from "../../src/server/responses/combo-session-recall";
+import { comboToolLoopRouteIdentity, toolLoopPinnedPick } from "../../src/server/responses/combo-tool-loop-pin";
+import { clearFallbackEventsForTests, recentFallbackEvents } from "../../src/routing/fallback-policy";
 import { readUsageEntries } from "../../src/usage/log";
 import type { OcxConfig } from "../../src/types";
 import { responsesSuccess } from "../helpers/combo-failover-upstream";
@@ -103,17 +113,50 @@ async function post(
   return { response: logged, text: await logged.text(), requestId };
 }
 
+function collapsedNamespaceConfig(): OcxConfig {
+  const config = baseConfig();
+  config.providers.home = {
+    adapter: "openai-chat",
+    baseUrl: "https://home.example.test/v1",
+    apiKey: "fixture-home",
+    models: ["m0"],
+  };
+  config.combos = {
+    single: {
+      strategy: "failover",
+      quotaOnlyFallback: true,
+      allowMeteredTargets: true,
+      alias: "auto-model",
+      targets: [{ provider: NS_A, model: MODEL }],
+    },
+  };
+  config.subagentModelFallback = ["auto-model"];
+  noteSubagentModelFailure("home/m0", "429", config);
+  return config;
+}
+
+function spawnRequest(input: unknown, lane: string): Request {
+  return new Request("http://localhost/v1/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-openai-subagent": "collab_spawn", "thread-id": lane },
+    body: JSON.stringify({ model: "home/m0", input, stream: false }),
+  });
+}
+
 beforeEach(() => {
   temp = createTempHome("ocx-combo-account-namespace-");
   releaseSpendHome = acquireOwnedSpendHome();
   clearCodexUpstreamHealth();
   clearComboSelectionState();
+  clearComboRecallForTests();
+  resetSubagentModelFallbackStateForTests();
   clearComboTargetCooldowns();
   clearAccountQuota();
   clearAccountNeedsReauth(ACCOUNT_A);
   clearAccountNeedsReauth(ACCOUNT_B);
   clearRequestLogsForTests();
   clearResponseStateForTests();
+  clearFallbackEventsForTests();
   saveAccount(ACCOUNT_A, "a");
   saveAccount(ACCOUNT_B, "b");
   hits = [];
@@ -138,6 +181,8 @@ afterEach(async () => {
   clearResponseStateForTests();
   clearCodexUpstreamHealth();
   clearComboSelectionState();
+  clearComboRecallForTests();
+  resetSubagentModelFallbackStateForTests();
   clearComboTargetCooldowns();
   clearAccountQuota();
   clearRequestLogsForTests();
@@ -277,6 +322,35 @@ describe("combo target Codex account namespace routing", () => {
     expect(comboExclusionReasons(spent, "single", undefined, now)).toContain("quota exhausted");
   });
 
+  test("quota-only fallback advances past scoped exhaustion during an account-wide throttle", () => {
+    const now = Date.now();
+    const config = baseConfig({
+      combos: {
+        dual: {
+          strategy: "failover",
+          quotaOnlyFallback: true,
+          targets: [
+            { provider: NS_A, model: MODEL },
+            { provider: NS_B, model: MODEL },
+          ],
+        },
+      },
+    });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, {
+      now,
+      resetAt: Math.floor((now + 120_000) / 1_000),
+      modelId: MODEL,
+      fixedAccount: true,
+    });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, {
+      now,
+      retryAfter: "60",
+      modelId: MODEL,
+      fixedAccount: true,
+    });
+    expect(pickComboTarget(config, "dual")?.target.provider).toBe(NS_B);
+  });
+
   test("an account cooldown is classed as quota, also after a later transient failure", () => {
     const now = Date.now();
     const config = baseConfig({ combos: { single: { targets: [{ provider: NS_A, model: MODEL }] } } });
@@ -334,15 +408,12 @@ describe("combo target Codex account namespace routing", () => {
     const slept: number[] = [];
     const pick = await pickComboTargetWithWait(config, "single", {
       now,
-      waitForCooldownMs: 180_000,
+      waitForCooldownMs: 130_000,
       sleep: async ms => { slept.push(ms); },
     });
-    expect(slept).toHaveLength(2);
-    expect(slept[0]).toBe(60_000);
-    expect(slept[1]).toBeGreaterThan(0);
-    expect(slept[1]).toBeLessThanOrEqual(60_000);
-    expect(slept[0]! + slept[1]!).toBeGreaterThanOrEqual(118_000);
-    expect(slept[0]! + slept[1]!).toBeLessThanOrEqual(120_000);
+    expect(slept).toHaveLength(1);
+    expect(slept[0]).toBeGreaterThanOrEqual(118_000);
+    expect(slept[0]).toBeLessThanOrEqual(120_000);
     expect(pick?.target.provider).toBe(NS_A);
     const tooShort: number[] = [];
     expect(await pickComboTargetWithWait(config, "single", {
@@ -350,7 +421,7 @@ describe("combo target Codex account namespace routing", () => {
       waitForCooldownMs: 110_000,
       sleep: async ms => { tooShort.push(ms); },
     })).toBeNull();
-    expect(tooShort).toEqual([60_000]);
+    expect(tooShort).toEqual([]);
   });
 
   test("before-last-resort waits through overlapping normal-account cooldowns", async () => {
@@ -385,10 +456,9 @@ describe("combo target Codex account namespace routing", () => {
       waitForCooldownMs: 180_000,
       sleep: async ms => { slept.push(ms); },
     });
-    expect(slept).toHaveLength(2);
-    expect(slept[0]).toBe(60_000);
-    expect(slept[1]).toBeGreaterThan(0);
-    expect(slept[1]).toBeLessThanOrEqual(60_000);
+    expect(slept).toHaveLength(1);
+    expect(slept[0]).toBeGreaterThanOrEqual(118_000);
+    expect(slept[0]).toBeLessThanOrEqual(120_000);
     expect(pick?.target.provider).toBe(NS_A);
     const shortSlept: number[] = [];
     const shortPick = await pickComboTargetWithWait(config, "single", {
@@ -396,7 +466,7 @@ describe("combo target Codex account namespace routing", () => {
       waitForCooldownMs: 110_000,
       sleep: async ms => { shortSlept.push(ms); },
     });
-    expect(shortSlept).toEqual([60_000]);
+    expect(shortSlept).toEqual([]);
     expect(shortPick?.target.provider).toBe(NS_B);
   });
 
@@ -413,8 +483,8 @@ describe("combo target Codex account namespace routing", () => {
     const dateSpy = spyOn(Date, "now").mockImplementation(() => clock);
     try {
       const sleeps: number[] = [];
-      const pick = await pickComboTargetWithWait(config, "single", { now, waitForCooldownMs: 10_000, sleep: async ms => { sleeps.push(ms); clock += 10_000; } });
-      expect(sleeps).toEqual([5000]);
+      const pick = await pickComboTargetWithWait(config, "single", { now, waitForCooldownMs: 10_000, sleep: async ms => { sleeps.push(ms); clock += 15_000; } });
+      expect(sleeps).toEqual([10_000]);
       expect(pick?.target.provider).toBe(NS_A);
     } finally { dateSpy.mockRestore(); }
   });
@@ -429,6 +499,39 @@ describe("combo target Codex account namespace routing", () => {
     expect(pickComboTarget(selection, "single")?.target.provider).toBe(NS_A);
     delete config.codexAccountNamespaces[NS_A];
     expect(pickComboTarget(selection, "single")).toBeNull();
+  });
+
+  test("attaching the admitted binding preserves pick identity and quota metadata", () => {
+    const config = baseConfig({
+      combos: { single: { strategy: "failover", quotaOnlyFallback: true, targets: [{ provider: NS_A, model: MODEL }] } },
+    });
+    const bindings = captureComboTargetBindings(config.codexAccountNamespaces, config.combos!.single!.targets!);
+    const route = routeComboTargetModel(config, { provider: NS_A, model: MODEL });
+    const pick = pickComboTarget(config, "single");
+    expect(pick).not.toBeNull();
+    const quotaBinding = comboPickQuotaBinding(pick!);
+    expect(quotaBinding).toBeDefined();
+    expect(dispatchedComboQuotaBinding(pick!, route)).toBe(quotaBinding);
+    const bound = withComboTargetBinding(bindings, pick);
+    expect(bound).toBe(pick);
+    expect(dispatchedComboQuotaBinding(bound!, route)).toBe(quotaBinding);
+
+    const lane = "fixture-quota-binding-pin";
+    rememberComboForLane(lane, "single", { provider: NS_A, model: MODEL }, MODEL, captureConfigGeneration(), undefined,
+      comboToolLoopRouteIdentity(route), MODEL);
+    const pinned = toolLoopPinnedPick({
+      config,
+      comboId: "single",
+      lane,
+      body: { input: [{ type: "function_call_output", call_id: "call_1", output: "ok" }] },
+      eligible: () => true,
+    });
+    if (!pinned || typeof pinned === "string") throw new Error("expected a tool-loop pick");
+    const pinnedPick = pinned as ComboPick;
+    expect(comboPickQuotaBinding(pinnedPick)).toBeDefined();
+    const boundPinned = withComboTargetBinding(bindings, pinnedPick);
+    expect(boundPinned).toBe(pinnedPick);
+    expect(dispatchedComboQuotaBinding(boundPinned, route)).toBe(comboPickQuotaBinding(pinnedPick));
   });
 
   test("refuses removed, paused and missing namespace bindings without falling back to the default account", () => {
@@ -613,6 +716,359 @@ describe("combo target Codex account namespace dispatch", () => {
     }
   });
 
+  test("a tool-loop continuation keeps its admitted account when the namespace is rebound during admission", async () => {
+    const config = baseConfig({
+      combos: { single: { strategy: "failover", quotaOnlyFallback: true, targets: [{ provider: NS_A, model: MODEL }] } },
+    });
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const lane = "fixture-tool-loop-rebind";
+    const makeRequest = (input: unknown) => new Request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json", "thread-id": lane },
+      body: JSON.stringify({ model: "combo/single", input, stream: false }),
+    });
+    const first = await handleResponses(makeRequest("hello"), config, { model: "", provider: "" });
+    const firstText = await first.text();
+    expect(first.status, firstText).toBe(200);
+    expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
+    hits = [];
+    const originalGate = requestCapability.comboCapabilityGate;
+    const gateSpy = spyOn(requestCapability, "comboCapabilityGate").mockImplementation(async (...args) => {
+      config.codexAccountNamespaces = { [NS_A]: ACCOUNT_B };
+      return originalGate(...args);
+    });
+    try {
+      const continuation = await handleResponses(
+        makeRequest([{ type: "function_call_output", call_id: "call_1", output: "ok" }]),
+        config,
+        { model: "", provider: "" },
+      );
+      const text = await continuation.text();
+      expect(continuation.status, text).toBe(200);
+      expect(gateSpy).toHaveBeenCalled();
+      expect(config.codexAccountNamespaces?.[NS_A]).toBe(ACCOUNT_B);
+      expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
+    } finally {
+      gateSpy.mockRestore();
+    }
+  });
+
+  test("a bound combo child refuses at send admission when its namespace is removed during preparation", async () => {
+    const config = baseConfig({ codexAccountNamespaces: { [NS_A]: ACCOUNT_A } });
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    let entered!: () => void;
+    const authEntered = new Promise<void>(resolve => { entered = resolve; });
+    let release!: () => void;
+    const authRelease = new Promise<void>(resolve => { release = resolve; });
+    const originalAuth = coreAuth.resolveResponsesCodexAuth;
+    const authSpy = spyOn(coreAuth, "resolveResponsesCodexAuth").mockImplementation(async (...args) => {
+      const result = await originalAuth(...args);
+      entered();
+      await authRelease;
+      return result;
+    });
+    try {
+      const pending = handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: `${NS_A}/${MODEL}`, input: "hello", stream: false }),
+      }), config, { model: "", provider: "" }, {
+        comboAttempt: true,
+        comboExpectedCodexAccount: { namespace: NS_A, accountId: ACCOUNT_A },
+      });
+      await authEntered;
+      config.codexAccountNamespaces = {};
+      release();
+      const response = await pending;
+      const text = await response.text();
+      expect(response.status, text).toBe(503);
+      expect(text).toContain("combo_unavailable");
+      expect(hits).toEqual([]);
+    } finally {
+      authSpy.mockRestore();
+    }
+  });
+
+  test("a collapsed combo route refuses at send admission when its namespace is removed during preparation", async () => {
+    const config = collapsedNamespaceConfig();
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    let entered!: () => void;
+    const authEntered = new Promise<void>(resolve => { entered = resolve; });
+    let release!: () => void;
+    const authRelease = new Promise<void>(resolve => { release = resolve; });
+    const originalAuth = coreAuth.resolveResponsesCodexAuth;
+    const authSpy = spyOn(coreAuth, "resolveResponsesCodexAuth").mockImplementation(async (...args) => {
+      const result = await originalAuth(...args);
+      entered();
+      await authRelease;
+      return result;
+    });
+    try {
+      const pending = handleResponses(spawnRequest("hello", "collapsed-remove"), config, { model: "", provider: "" }, {
+        admission: { kind: "loopback", source: "loopback" },
+      });
+      await authEntered;
+      config.codexAccountNamespaces = {};
+      release();
+      const response = await pending;
+      const text = await response.text();
+      expect(response.status, text).toBe(503);
+      expect(text).toContain("combo_unavailable");
+      expect(hits).toEqual([]);
+    } finally {
+      authSpy.mockRestore();
+    }
+  });
+
+  test("a pinned collapsed continuation keeps its admitted account when the namespace is rebound during preparation", async () => {
+    const config = collapsedNamespaceConfig();
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const lane = "collapsed-rebind";
+    const options = { admission: { kind: "loopback" as const, source: "loopback" as const } };
+    const first = await handleResponses(spawnRequest("hello", lane), config, { model: "", provider: "" }, options);
+    const firstText = await first.text();
+    expect(first.status, firstText).toBe(200);
+    expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
+    hits = [];
+    let entered!: () => void;
+    const authEntered = new Promise<void>(resolve => { entered = resolve; });
+    let release!: () => void;
+    const authRelease = new Promise<void>(resolve => { release = resolve; });
+    const originalAuth = coreAuth.resolveResponsesCodexAuth;
+    const authSpy = spyOn(coreAuth, "resolveResponsesCodexAuth").mockImplementation(async (...args) => {
+      const result = await originalAuth(...args);
+      entered();
+      await authRelease;
+      return result;
+    });
+    let rebinds = 0;
+    try {
+      const pending = handleResponses(
+        spawnRequest([{ type: "function_call_output", call_id: "call_1", output: "ok" }], lane),
+        config,
+        { model: "", provider: "" },
+        options,
+      );
+      await authEntered;
+      rebinds += 1;
+      config.codexAccountNamespaces = { [NS_A]: ACCOUNT_B };
+      release();
+      const response = await pending;
+      const text = await response.text();
+      expect(rebinds).toBe(1);
+      expect(config.codexAccountNamespaces?.[NS_A]).toBe(ACCOUNT_B);
+      expect(response.status, text).toBe(200);
+      expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
+    } finally {
+      authSpy.mockRestore();
+    }
+  });
+
+  test("a held pick whose admitted account becomes unusable skips to a sibling target", async () => {
+    const config = baseConfig();
+    config.fallback = { provider: false };
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const originalDenial = comboModelDenial.comboDenialPolicy;
+    let unavailableThrown = 0;
+    const denialSpy = spyOn(comboModelDenial, "comboDenialPolicy").mockImplementation((...args) => {
+      const policy = originalDenial(...args);
+      return {
+        ...policy,
+        route(provider, model) {
+          if (provider === NS_A && unavailableThrown++ === 0) {
+            delete config.codexAccountNamespaces![NS_A];
+            throw new ComboCodexAccountBindingUnavailableError(NS_A);
+          }
+          return policy.route(provider, model);
+        },
+      };
+    });
+    try {
+      const { response, text } = await post(config);
+      expect(response.status, text).toBe(200);
+      expect(unavailableThrown).toBe(1);
+      expect(hits).toEqual([{ account: "fixture-account-b", model: MODEL }]);
+    } finally {
+      denialSpy.mockRestore();
+    }
+  });
+
+  test("a held pick whose admitted account becomes unusable cannot bypass provider fallback policy", async () => {
+    const config = baseConfig({
+      combos: {
+        dual: {
+          strategy: "failover",
+          targets: [
+            { provider: NS_A, model: MODEL },
+            { provider: "backup", model: MODEL },
+          ],
+          cooldownMs: 60_000,
+        },
+      },
+      fallback: { provider: false },
+    });
+    config.providers.backup = {
+      adapter: "openai-responses",
+      baseUrl: "https://backup.example/v1",
+      authMode: "key",
+      apiKey: "fixture-backup",
+    };
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const originalDenial = comboModelDenial.comboDenialPolicy;
+    let unavailableThrown = 0;
+    const denialSpy = spyOn(comboModelDenial, "comboDenialPolicy").mockImplementation((...args) => {
+      const policy = originalDenial(...args);
+      return {
+        ...policy,
+        route(provider, model) {
+          if (provider === NS_A && unavailableThrown++ === 0) {
+            throw new ComboCodexAccountBindingUnavailableError(NS_A);
+          }
+          return policy.route(provider, model);
+        },
+      };
+    });
+    try {
+      const { response, text } = await post(config);
+      expect(response.status, text).toBe(503);
+      expect(response.headers.get("x-opencodex-fallback")).toBe("refused");
+      const body = JSON.parse(text) as { error: { code: string; fallback: Record<string, string> } };
+      expect(body.error.code).toBe("fallback_refused");
+      expect(body.error.fallback).toMatchObject({
+        kind: "provider",
+        from: `openai/${MODEL}`,
+        to: `backup/${MODEL}`,
+        trigger: "unavailable",
+      });
+      expect(unavailableThrown).toBe(1);
+      expect(hits).toEqual([]);
+    } finally {
+      denialSpy.mockRestore();
+    }
+  });
+
+  test("a quota-only combo skips a held pick whose admitted account becomes unusable", async () => {
+    const config = baseConfig({
+      combos: {
+        dual: {
+          strategy: "failover",
+          quotaOnlyFallback: true,
+          targets: [
+            { provider: NS_A, model: MODEL },
+            { provider: NS_B, model: MODEL },
+          ],
+          cooldownMs: 60_000,
+        },
+      },
+    });
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const originalDenial = comboModelDenial.comboDenialPolicy;
+    let unavailableThrown = 0;
+    const denialSpy = spyOn(comboModelDenial, "comboDenialPolicy").mockImplementation((...args) => {
+      const policy = originalDenial(...args);
+      return {
+        ...policy,
+        route(provider, model) {
+          if (provider === NS_A && unavailableThrown++ === 0) {
+            throw new ComboCodexAccountBindingUnavailableError(NS_A);
+          }
+          return policy.route(provider, model);
+        },
+      };
+    });
+    try {
+      const { response, text } = await post(config);
+      expect(response.status, text).toBe(200);
+      expect(unavailableThrown).toBe(1);
+      expect(hits).toEqual([{ account: "fixture-account-b", model: MODEL }]);
+    } finally {
+      denialSpy.mockRestore();
+    }
+  });
+
+  test("a skipped replacement updates the proactive hop recorded for the first send", async () => {
+    const config = baseConfig();
+    config.providers.primary = {
+      adapter: "openai-responses",
+      baseUrl: "https://primary.example/v1",
+      authMode: "key",
+      apiKey: "fixture-primary",
+      disabled: true,
+    };
+    config.providers.backup = {
+      adapter: "openai-responses",
+      baseUrl: "https://backup.example/v1",
+      authMode: "key",
+      apiKey: "fixture-backup",
+    };
+    config.combos = {
+      dual: {
+        strategy: "failover",
+        targets: [
+          { provider: "primary", model: MODEL },
+          { provider: NS_A, model: MODEL },
+          { provider: "backup", model: MODEL },
+        ],
+        cooldownMs: 60_000,
+      },
+    };
+    reply = account => Response.json(responsesSuccess(`served-${account ?? "backup"}`, MODEL));
+    const originalDenial = comboModelDenial.comboDenialPolicy;
+    let unavailableThrown = 0;
+    const denialSpy = spyOn(comboModelDenial, "comboDenialPolicy").mockImplementation((...args) => {
+      const policy = originalDenial(...args);
+      return {
+        ...policy,
+        route(provider, model) {
+          if (provider === NS_A && unavailableThrown++ === 0) {
+            throw new ComboCodexAccountBindingUnavailableError(NS_A);
+          }
+          return policy.route(provider, model);
+        },
+      };
+    });
+    try {
+      const { response, text } = await post(config);
+      expect(response.status, text).toBe(200);
+      expect(hits).toEqual([{ account: null, model: MODEL }]);
+      expect(recentFallbackEvents()).toMatchObject([{
+        outcome: "taken",
+        route: "combo/dual",
+        kind: "provider",
+        from: `primary/${MODEL}`,
+        to: `backup/${MODEL}`,
+      }]);
+    } finally {
+      denialSpy.mockRestore();
+    }
+  });
+
+  test("a held pick whose admitted account becomes unusable fails closed without a sibling", async () => {
+    const config = baseConfig({
+      combos: { single: { strategy: "failover", targets: [{ provider: NS_A, model: MODEL }] } },
+    });
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const originalDenial = comboModelDenial.comboDenialPolicy;
+    const denialSpy = spyOn(comboModelDenial, "comboDenialPolicy").mockImplementation((...args) => {
+      const policy = originalDenial(...args);
+      return {
+        ...policy,
+        route(provider, model) {
+          if (provider === NS_A) throw new ComboCodexAccountBindingUnavailableError(NS_A);
+          return policy.route(provider, model);
+        },
+      };
+    });
+    try {
+      const { response, text } = await post(config, "combo/single");
+      expect(response.status, text).toBe(503);
+      expect(text).toContain("combo_unavailable");
+      expect(hits).toEqual([]);
+    } finally {
+      denialSpy.mockRestore();
+    }
+  });
+
   test("a combo keeps its admitted account when the namespace is rebound during the JEV decision", async () => {
     const config = baseConfig({
       combos: {
@@ -626,6 +1082,7 @@ describe("combo target Codex account namespace dispatch", () => {
       },
     });
     config.providers.openai = { ...config.providers.openai!, modelReasoningEfforts: { [MODEL]: ["low", "high"] } };
+    let rebinds = 0;
     config.providers.jev = {
       adapter: "jev-decision",
       baseUrl: "https://api.typesafe.ai/v1/systemone",
@@ -633,6 +1090,7 @@ describe("combo target Codex account namespace dispatch", () => {
       apiKey: "fixture-judge",
       liveModels: false,
       fetch: (async () => {
+        rebinds += 1;
         config.codexAccountNamespaces = { ...config.codexAccountNamespaces, [NS_A]: ACCOUNT_B };
         return Response.json({ answers: { route: { choice: `${NS_A}/${MODEL}:low`, confidence: 0.8 } } });
       }) as typeof fetch,
@@ -640,6 +1098,8 @@ describe("combo target Codex account namespace dispatch", () => {
     reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
     const { response, text } = await post(config);
     expect(response.status, text).toBe(200);
+    expect(rebinds).toBe(1);
+    expect(config.codexAccountNamespaces?.[NS_A]).toBe(ACCOUNT_B);
     expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
   });
 });

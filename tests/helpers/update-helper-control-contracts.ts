@@ -81,6 +81,8 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/service-home-probe.mjs","probeUpdateServiceHome","run(bin, [...prefix, ...UPDATE_HOME_PROBE_ARGS],",1,"read-only bounded process/registration/registry probe"],
   ["src/update/service-home-probe.mjs","probeUpdatePackageOnlyLauncher","run(node, [launcher, \"__update-package-only-probe\"],",1,"read-only bounded process/registration/registry probe"],
   ["src/update/supervised-recovery.mjs","defaultRun","guardedSpawnSync(authorizeMutation, \"service\", file, args,",1,"one synchronous manager dispatch; restart callers have fresh service guards, other args are probes"],
+  ["src/update/timed-mutation-child.ts","runMutationChild","guardedSpawn(authorizeMutation, kind, file, args, childOptions)",1,"guarded: the caller's mutation kind is authorized immediately before the dashboard worker's child starts; the child is never signalled"],
+  ["src/update/timed-mutation-child.ts","runMutationChild","guardedRun(authorizeMutation, kind, io.spawnFn, [file, args, childOptions])",1,"guarded: the same dispatch through the injected test spawn"],
   ["src/update/supervised-recovery.mjs","restartServiceManagerJob","guardedRun(authorizeMutation, \"service\", run, [\"/bin/launchctl\",",1,"single synchronous service dispatch, no blocking observation after caller guard"],
   ["src/update/supervised-recovery.mjs","restartServiceManagerJob","guardedRun(authorizeMutation, \"service\", run, [\"systemctl\",",1,"single synchronous service dispatch, no blocking observation after caller guard"],
   ["src/update/supervised-recovery.mjs","readServiceManagerPid","run(\"/bin/launchctl\", [\"print\",",1,"read-only bounded process/registration/registry probe"],

@@ -121,7 +121,7 @@ import {
   type RequestLogContext,
   type RequestLogEntry,
 } from "./request-log";
-import { setUsageLedgerRetention } from "./usage-ledger-retention";
+import { configureUsageLedger, usageLedgerSettings } from "./usage-ledger-retention";
 export {
   addFinalRequestLog,
   filterRequestLogs, queryRequestLogs,
@@ -212,8 +212,12 @@ export { waitForFailedStartRollback } from "./index/spend-ledger-lifecycle";
 
 export function startServer(port?: number, deps: StartServerDeps = {}): Server<WsData> {
   const spendLedgerLifecycle = acquireSpendLedgerServerLifecycle(getConfigDir());
+  const previousLedgerSettings = usageLedgerSettings();
   try { return withLocalCredentialObservation(() => startServerWithSpendLedgerOwner(port, deps, spendLedgerLifecycle)); }
-  catch (error) { recordFailedStartRollback(error, spendLedgerLifecycle.releaseAfterFailedStart()); throw error; }
+  catch (error) {
+    configureUsageLedger(previousLedgerSettings);
+    recordFailedStartRollback(error, spendLedgerLifecycle.releaseAfterFailedStart()); throw error;
+  }
 }
 
 function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartServerDeps, spendLedgerLifecycle: SpendLedgerServerLifecycle): Server<WsData> {
@@ -309,7 +313,7 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   spendLedgerLifecycle.configure(config.spend, config.spendPoolAliases, Object.keys(config.providers));
   // After ownership: a second server on the same home is refused above, so the process running
   // this line is the only one appending to usage.jsonl and the only one that may compact it.
-  setUsageLedgerRetention(config.usageLedgerMaxBytes);
+  configureUsageLedger(config);
   registerCodexCooldownRecoveryProbeWorker(config);
   // Issue #42 Phase 3: opt-in archived auto-cleanup (default OFF). Unref'd hourly
   // tick for daily/weekly; startup evaluation is fire-and-forget after listen.

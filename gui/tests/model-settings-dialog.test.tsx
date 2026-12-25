@@ -345,6 +345,34 @@ describe("Models per-model settings dialog", () => {
     expect(dialog()).toBeNull();
   });
 
+  function level(name: string): HTMLInputElement | undefined {
+    return [...container.querySelectorAll<HTMLLabelElement>("dialog label.models-modality-option")]
+      .find(node => node.textContent === name)?.querySelector<HTMLInputElement>("input") ?? undefined;
+  }
+
+  test("a stored level the dashboard has no name for is shown, and survives an unrelated edit", async () => {
+    rows[0] = { ...rows[0]!, reasoningEfforts: ["low", "future"], defaultReasoningEffort: "future", reasoningOverridden: true };
+    await mount();
+    await open();
+    expect(level("future")?.checked).toBe(true);
+    expect(dialog()!.textContent).not.toContain("models.reasoningEffort.");
+    await act(async () => level("High")!.click());
+    await click("Apply");
+    expect(mutations).toEqual([{ provider: "vendor-demo", modelId: "chat-large", reasoningEfforts: ["low", "future", "high"] }]);
+  });
+
+  test("a level the dashboard has no name for can be removed and put back", async () => {
+    rows[0] = { ...rows[0]!, reasoningEfforts: ["low", "future"], defaultReasoningEffort: "low", reasoningOverridden: true };
+    await mount();
+    await open();
+    await act(async () => level("future")!.click());
+    expect(level("future")?.checked).toBe(false);
+    await act(async () => level("future")!.click());
+    await act(async () => level("future")!.click());
+    await click("Apply");
+    expect(mutations).toEqual([{ provider: "vendor-demo", modelId: "chat-large", reasoningEfforts: ["low"] }]);
+  });
+
   test("a no-op receipt with retained overrides uses neutral feedback", async () => {
     await mount();
     settingsResponse = body => Response.json({ ok: true, provider: body.provider, modelId: body.modelId,

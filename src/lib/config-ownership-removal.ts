@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, rmdirSy
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { isWindowsReparsePoint, nativeReparseProbeApplies } from "./private-sqlite-path";
 import { isCurrentWindowsProcessElevated } from "./windows-elevation";
-import { verifyWindowsEntriesAcl, WINDOWS_OWNER_ACL_TIMEOUT_MS, type WindowsAclEntry } from "./windows-owner-acl";
+import { refusedWindowsEntry, verifyWindowsEntriesAcl, WINDOWS_OWNER_ACL_TIMEOUT_MS, type WindowsAclEntry } from "./windows-owner-acl";
 
 /**
  * Path checks for `ocx uninstall`'s owned-state removal. Every recorded path is resolved from the
@@ -363,22 +363,31 @@ export function darwinAclsDenyOnly(paths: readonly string[]): boolean {
   return true;
 }
 
+/** Why a creation parent is refused: how many levels above it the refused directory is (Windows), or unknown. */
+export type CreationParentRefusal = { levelsUp: number } | "unknown";
+
 /** Check an existing creation parent and the path used to reach it, without inspecting its children. */
-export function trustedCreationParent(directory: string): boolean {
+export function creationParentRefusal(directory: string): CreationParentRefusal | null {
   const path = resolve(directory);
   if (process.platform === "win32") {
-    return windowsSpellingNearest(path) === path && windowsAclAllows([
+    if (windowsSpellingNearest(path) !== path) return "unknown";
+    const entries: WindowsAclEntry[] = [
       { path, directory: true, policy: "write-private" },
       ...rootAncestors(path).map(path => ({ path, directory: true, policy: "trusted-ancestry" as const })),
-    ]);
+    ];
+    for (let start = 0; start < entries.length; start += WINDOWS_ACL_BATCH) {
+      const refused = refusedWindowsEntry(entries.slice(start, start + WINDOWS_ACL_BATCH), WINDOWS_OWNER_ACL_TIMEOUT_MS);
+      if (refused !== null) return refused === undefined ? "unknown" : { levelsUp: start + refused };
+    }
+    return null;
   }
   const uid = process.geteuid?.();
-  if (uid === undefined) return false;
+  if (uid === undefined) return "unknown";
   const visited = posixSpellingVisited(path, uid);
-  if (!visited) return false;
+  if (!visited) return "unknown";
   const parent = lstatSync(realpathSync.native(path));
   return parent.isDirectory() && !posixSharedWritable(parent, uid)
-    && (process.platform !== "darwin" || darwinAclsDenyOnly(visited));
+    && (process.platform !== "darwin" || darwinAclsDenyOnly(visited)) ? null : "unknown";
 }
 
 /**

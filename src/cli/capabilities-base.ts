@@ -543,6 +543,16 @@ export const CAPABILITIES: readonly Capability[] = [
     usage: "ocx storage policy [show] [--json] | ocx storage policy set [--enabled <true|false>] [--percent <1-100>] [--mode <quarantine|permanent>] [--schedule <startup|daily|weekly|manual>] [--json] | ocx storage policy run --yes [--json]",
   },
   {
+    command: ["storage","ledger"],
+    summary: "Show, print or restore the compressed request history.",
+    routes: [],
+    flags: [{"name":"--yes","value":"boolean","summary":"Required for restore, which rewrites usage.jsonl."},{"name":"--ignore-running","value":"boolean","summary":"Restore although another OpenCodex command may be writing to the history."},{"name":"--json","value":"boolean","summary":"Emit the status or restore result as JSON."}],
+    mutates: true,
+    json: "payload",
+    details: ["Works on the files in the OpenCodex home; no management HTTP. Status and print also work while the proxy runs.","Restore puts all rows back into one plain usage.jsonl. It refuses while the proxy or an `ocx batch` runs, and without --yes it only says what it would do. Run it before going back to a version that cannot read compressed history.","Print writes the whole history to standard output, one JSON row per line, whether or not it is compressed."],
+    usage: "ocx storage ledger [status] [--json] | ocx storage ledger print | ocx storage ledger restore [--yes] [--ignore-running] [--json]",
+  },
+  {
     command: ["inspect", "config"],
     summary: "The effective merged configuration the proxy is running.",
     routes: [{ method: "GET", path: "/api/config" }],
@@ -928,12 +938,12 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["api","policy"],
-    summary: "Read the protocol policy, or change the Messages surface, unrepresentable policy and rollout switches.",
+    summary: "Read the protocol policy, or change the Messages surface, unrepresentable policy, forced tool choice policy and rollout switches.",
     routes: [{"method":"GET","path":"/api/protocols"},{"method":"PATCH","path":"/api/protocols/settings"}],
-    flags: [{"name":"--messages","value":"string","summary":"Open or close the Messages API: on or off. Off also turns the Claude integration off."},{"name":"--unrepresentable","value":"string","summary":"legacy keeps today's behavior; reject refuses a request its path cannot carry."},{"name":"--rollout","value":"string","summary":"One switch as name=on or name=off; repeatable. Every switch defaults off except antigravityDirect."},{"name":"--json","value":"boolean","summary":"Emit the resulting GET /api/protocols body."}],
+    flags: [{"name":"--messages","value":"string","summary":"Open or close the Messages API: on or off. Off also turns the Claude integration off."},{"name":"--unrepresentable","value":"string","summary":"legacy keeps today's behavior; reject refuses a request its path cannot carry."},{"name":"--forced-tool-choice","value":"string","summary":"For Claude models that reject a forced tool_choice: refuse answers 400, auto sends auto instead, default refuses except for OpenCode 1.x."},{"name":"--rollout","value":"string","summary":"One switch as name=on or name=off; repeatable. Every switch defaults off except antigravityDirect."},{"name":"--json","value":"boolean","summary":"Emit the resulting GET /api/protocols body."}],
     mutates: true,
     json: "payload",
     details: ["A bare invocation reads and never writes.","A setting flag changes the operator's config; run it only when the operator asks for that change."],
-    usage: "ocx api policy [--messages <on|off>] [--unrepresentable <legacy|reject>] [--rollout <switch>=<on|off>]... [--json]",
+    usage: "ocx api policy [--messages <on|off>] [--unrepresentable <legacy|reject>] [--forced-tool-choice <default|refuse|auto>] [--rollout <switch>=<on|off>]... [--json]",
   },
 ];

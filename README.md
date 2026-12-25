@@ -170,6 +170,10 @@ See [SPONSORS.md](./SPONSORS.md).
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/runapi-dark.svg"><img src="assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>Thanks to <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> for sponsoring this project! RunAPI is a unified AI API gateway: one API key opens a catalog of 200+ models from OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot and more. It supports OpenAI Chat Completions and Responses, Anthropic Messages, and Gemini native API formats, depending on the model. Smart routing ensures fast and stable access with automatic failover. Pricing is pay-as-you-go, with prices as low as 10% of official API rates. Pick <code>RunAPI</code> in the Add provider picker or run <code>ocx provider add runapi</code>.</td>
 </tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/cometapi-dark.png"><img src="assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>Thanks to <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> for sponsoring this project! CometAPI is an OpenAI-compatible multi-model API gateway giving developers access to 480+ AI models, including GPT, Grok, Gemini, and DeepSeek, through a single endpoint and API key. Switch models across coding workflows without juggling separate provider keys or billing setups, with transparent pay-as-you-go pricing. Pick <code>CometAPI</code> in the Add provider picker or run <code>ocx provider add cometapi</code>.</td>
+</tr>
 </tbody>
 </table>
 

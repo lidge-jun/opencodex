@@ -32,6 +32,13 @@ describe("modelCapabilityProbes validation", () => {
     expect(parsed.providers.p).toEqual({ adapter: "openai-chat" } as any);
     expect(warnings).toHaveLength(1);
   });
+  test("load degradation drops a malformed reasoning choice mark with a warning", () => {
+    const parsed = { providers: { p: { adapter: "openai-chat", userReasoningEffortModels: [3], modelReasoningEfforts: { m: ["low"] } } } };
+    const warnings: string[] = [];
+    sanitizeCapabilityDeclarationsForLoad(parsed, message => warnings.push(message));
+    expect(parsed.providers.p).toEqual({ adapter: "openai-chat", modelReasoningEfforts: { m: ["low"] } });
+    expect(warnings).toHaveLength(1);
+  });
   test("load repair of malformed input modalities drops only the repaired model's modality flag", () => {
     const parsed = { providers: { p: { adapter: "openai-chat",
       modelCapabilities: { m: { inputModalities: ["text", "hologram"] }, n: { inputModalities: ["text", "image"] } },
@@ -156,6 +163,31 @@ describe("modelCapabilityProbes management round trip", () => {
     expect(loadConfig().providers.caps!.modelCapabilityProbes).toBeUndefined();
   });
 
+  test("batch editor marks a changed reasoning ladder and includes its mark in the editor export", async () => {
+    const live = fixture();
+    saveConfig(live);
+    const baseline = providerEditorConfigDTO(loadConfig());
+    const next = structuredClone(baseline);
+    next.providers.caps!.modelReasoningEfforts = { m: ["low"] };
+    expect((await request(live, "PUT", "/api/providers", { baseline, next })).status).toBe(200);
+    const saved = loadConfig();
+    expect(saved.providers.caps!.userReasoningEffortModels).toEqual(["m"]);
+    expect(providerEditorConfigDTO(saved).providers.caps!.userReasoningEffortModels).toEqual(["m"]);
+  });
+
+  test("batch editor rejects a malformed user mark and saves nothing", async () => {
+    const live = fixture();
+    saveConfig(live);
+    for (const mark of ["model", 42, { m: true }, ["m", 42]]) {
+      const baseline = providerEditorConfigDTO(loadConfig());
+      const next = structuredClone(baseline);
+      Object.assign(next.providers.caps!, { modelReasoningEfforts: { m: ["low"] }, userReasoningEffortModels: mark });
+      const response = await request(live, "PUT", "/api/providers", { baseline, next });
+      expect([mark, response.status]).toEqual([mark, 400]);
+      expect(loadConfig().providers.caps!.userReasoningEffortModels).toBeUndefined();
+    }
+  });
+
   test("model-settings edit of a probed ladder makes it manual and stays sparse", async () => {
     const live = fixture();
     live.providers.caps!.modelCapabilityProbes = { m: { probedAt: AT, reasoningEfforts: true } };
@@ -182,4 +214,13 @@ describe("capability source of a probe-written ladder", () => {
     expect(source(true)).toBe("probed");
     expect(source(false)).toBe("reported");
   });
+});
+
+test("one malformed entry does not cost the other models their user mark", () => {
+  const config = { providers: { relay: { userReasoningEffortModels: ["model", 42, "", "constructor", "other"] }, broken: { userReasoningEffortModels: "model" } } };
+  const warnings: string[] = [];
+  sanitizeCapabilityDeclarationsForLoad(config, message => warnings.push(message));
+  expect(config.providers.relay.userReasoningEffortModels).toEqual(["model", "other"]);
+  expect(config.providers.broken).toEqual({} as never);
+  expect(warnings).toHaveLength(2);
 });

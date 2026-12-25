@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clearCodexUpstreamHealth } from "../../src/codex/routing";
 import { updateAccountQuota } from "../../src/codex/quota";
 import { setCachedProviderAccountQuotaForTests, clearAccountQuotaCache } from "../../src/providers/quota";
 import { quotaEvidenceForCandidate, quotaScore } from "../../src/routing/quota";
@@ -16,6 +17,8 @@ let testDir = "";
 let previousHome: string | undefined;
 
 beforeEach(() => {
+  // Another file in the same process can leave a live cooldown on an account id used here.
+  clearCodexUpstreamHealth();
   previousHome = process.env.OPENCODEX_HOME;
   testDir = mkdtempSync(join(tmpdir(), "ocx-quota-"));
   process.env.OPENCODEX_HOME = testDir;

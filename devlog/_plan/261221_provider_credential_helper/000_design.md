@@ -61,7 +61,7 @@ Two things bit me here:
 
 In memory only. We refresh when there's under a minute left (under 20% for short TTLs). If a refresh is already running, other requests wait for it. If it fails they all get that error and we don't try again for 10 seconds.
 
-The token is only sent when the provider's base URL matches `origin`, which has to be https unless it's loopback. A plugin can still move the request somewhere else after that, same as with an API key. Plugins already see every header, so checking again there would only break local sidecars.
+Check the provider's base URL against `origin` (https unless it's loopback). A plugin can change the URL and headers after that check. Compare the final URL's origin with the configured one after `rewriteUpstream`, just before each send. A path change is fine. If the scheme, host or port changes, fail before sending anything, even on a retry. Handle redirects manually and apply the same check to each hop. A sidecar on another origin can't receive the token. Plugins still see the headers, so they have to be trusted.
 
 My first try was to put the token on the provider like OAuth does. That fails, because `providerApiKeySelectionIsCurrent` looks the key up again before sending and doesn't find it. What worked was letting `routedProviderConfig` fall back to the cached token when there's no key. With that, chat completions, Responses and Messages all picked up a new token without a restart. I put the tokens in memory by hand for this, so a real helper hasn't been through it yet.
 
@@ -85,9 +85,13 @@ We never log what the helper printed, even when it fails. The error has the prov
 
 `Credential helper for provider "example" exited with code 1. Run it in a terminal to sign in, then retry.`
 
-`outbound-credential-registry.ts` covers tokens we've sent, as long as the sender records them. Images, model discovery and the provider test will have to do that too. A token we've fetched but not sent yet has to be added in `configured-credentials.ts`.
+Include cached tokens in `configured-credentials.ts` even before the first send. Call `outboundCredentials().remember(headers)` with the final headers before each fetch. That includes both image paths in `images.ts` (the regular provider and CCA), model discovery and the provider test.
 
-A gateway might echo the token back in an error, so image errors have to go through `guardBareCopy` before the client gets them.
+Recording a token doesn't stop the image relay from copying it back to the client. On both paths, run upstream error text through `guardBareCopy` before returning it. If it gets redacted or we can't safely decode the body, return a generic error with the upstream status. Drop any headers that describe the old body. Leave successful images alone.
+
+Keep old tokens in the registry after refresh. A late response can still contain one. That costs us diagnostics on a long-running proxy. Once the strict tier loses a value (4,096 entries or 1 MiB by default), bare upstream errors stay redacted and diagnostic fields that need a complete registry stay unavailable until restart. Don't clear the registry on rotation.
+
+Test a same-origin rewrite and a cross-origin rewrite or redirect with a second server that should see no requests. On both image paths check a successful image, an error echoing the previous token after refresh and an unrelated error before and after forcing eviction with a small registry.
 
 `ocx config export` will still show the command, so the docs should say not to put secrets in it.
 

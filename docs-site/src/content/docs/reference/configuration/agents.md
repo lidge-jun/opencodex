@@ -285,6 +285,16 @@ guaranteed. A scoped cache miss may add an authenticated ChatGPT request, consum
 add latency before the routed request. Concurrent requests for the same scoped task share one
 recovery request. Startup prints a warning whenever the feature is enabled.
 
+When a routing profile moves to its next candidate, that candidate receives the readable task, as the
+first one does. opencodex makes at most one recovery for the whole request and remembers its failure.
+The ChatGPT credentials are not passed to any candidate, and a candidate that is skipped or refused by
+the fallback rules does not receive the task.
+
+Two limits apply to a candidate that cannot read the encrypted task itself, which is the usual case for
+a routed provider. If the ChatGPT login expires before the next candidate is tried, that candidate is not
+contacted and the client gets HTTP 400 `unreadable_encrypted_agent_task`. A task that comes only from the
+stored history of an earlier response can be recovered only for the first candidate.
+
 Admission and retention are deliberately narrow:
 
 - recovery is available only while the proxy is bound to loopback;

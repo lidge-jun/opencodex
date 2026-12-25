@@ -531,7 +531,7 @@ Inspeccione y establezca cómo viajan las solicitudes entre las API del cliente 
 | `ocx api protocols [--provider <name>] [--json]` | `GET /api/protocols` | No |
 | `ocx api explain --model <id> --inbound <responses\|chat\|messages> [--feature <key>]... [--json]` | `POST /api/protocols/plan` | No |
 | `ocx api policy [--json]` | `GET /api/protocols` | No |
-| `ocx api policy [--messages <on\|off>] [--unrepresentable <legacy\|reject>] [--rollout <switch>=<on\|off>]... [--json]` | `PATCH /api/protocols/settings` | Sí |
+| `ocx api policy [--messages <on\|off>] [--unrepresentable <legacy\|reject>] [--forced-tool-choice <default\|refuse\|auto>] [--rollout <switch>=<on\|off>]... [--json]` | `PATCH /api/protocols/settings` | Sí |
 
 - `protocols` imprime la versión del contrato, si cada cliente API está atendido y por qué, la política no representable, cada interruptor de implementación y la revisión de la política. `--provider` agrega el cable ascendente que recibe el proveedor, quién lo decidió y los modelos en otro cable.
 - `explain` previsualiza la ruta que tomaría un modelo de un cliente API. `--feature` es repetible y acepta una lista separada por comas; `ocx api protocols --json` enumera las claves de características conocidas. La vista previa se calcula a partir de la configuración: no se envía nada aguas arriba, no se avanza en la rotación combinada y la entrada no se registra.
@@ -912,7 +912,16 @@ admitidas en Windows usan el Node/npm observado con handles coincidentes manteni
 Windows x64 solo puede producir un plan aplicable para un prefijo npm acotado con permisos de
 escritura verificados; otros prefijos observados conservan `windows_apply_disabled`. Las sesiones
 activas o desconocidas siguen causando rechazo antes. Los diseños de Windows no admitidos devuelven
-`windows_inspection_deferred` antes de consultar el registro o los procesos. Un rechazo termina con 0:
+`windows_inspection_deferred` antes de consultar el registro o los procesos. Si Windows tarda demasiado en
+comprobar los permisos, el plan y la aplicación informan `permission_check_timeout`: inténtalo de nuevo cuando el
+equipo esté menos ocupado. En Windows, el Node.js que usa npm debe ser 22.15, 23.5 o posterior. Con uno más
+antiguo, el plan y la aplicación informan `node_unsupported`. El resto de OpenCodex funciona con versiones
+anteriores. Informan `node_not_trusted`, sin iniciar ese Node.js, cuando otra cuenta puede cambiar sus archivos o una
+carpeta superior, o cuando un enlace lleva a ellos. Usa un Node.js en una carpeta que solo tú y los administradores
+podáis cambiar y vuelve a comprobar. En ambos casos el plan indica cuál es ese Node.js. `target_unresolved` significa que
+no se pudo leer la última versión: inténtalo de nuevo y comprueba la red y el proxy. Con `node_unsupported` y
+`target_unresolved`, el plan también muestra el comando npm para actualizar Codex por tu cuenta. Asegúrate de que no haya ninguna actualización en curso y cierra antes Codex. Ese comando actualiza el Codex del npm de tu terminal; si tienes varios, `npm prefix -g` muestra la carpeta que se actualiza. Mientras una actualización anterior siga abierta o no se pueda leer su registro, ningún plan muestra un comando. En ese caso, `ocx doctor` indica qué hacer. `target_unverified` significa que la entrada del registro no tiene una suma de
+comprobación válida o una dirección oficial. No instales esa versión a mano. Un rechazo termina con 0:
 inspecciona `applicable` y `refusal`. Los argumentos de instalación mostrados son orientativos.
 Este comando no instala nada, no cambia el estado de la aplicación ni envía señales a las sesiones.
 Un identificador de plan por sí solo no autoriza instalar: aplicar exige una confirmación explícita adicional.
@@ -938,7 +947,10 @@ La observación incluye paquetes y shims ajenos, con límites de 4096 entradas, 
 y 384 MiB por archivo. Deben conservarse sus bytes e identidades. Los prefijos mayores o inseguros,
 ARM64, la reparación de shims, las aplicaciones nativas y otros gestores de instalación siguen sin
 admitirse. Si no se conoce la duración de los hijos o la limpieza de handles queda incompleta,
-se conservan la preparación y el bloqueo de instalación; no borres el bloqueo para reintentar.
+se conservan la preparación y el bloqueo de instalación. No borres el bloqueo mientras pueda seguir activo
+un proceso de esa actualización: si después se rechaza otra actualización o un ajuste de Codex, `ocx doctor`
+indica qué ha quedado y da los pasos para eliminarlo. Si la actualización usó un `CODEX_CLI_PATH` explícito,
+usa el mismo valor con `ocx doctor` para que examine la misma instalación.
 La lectura posterior incluye archivos auxiliares, raíces de respaldo nuevas o ausentes y el archivo
 de bloqueo oculto de npm. `not_applied` significa que se observó sin cambios el estado de instalación
 dentro del ámbito inspeccionado, no que npm no haya hecho E/S en ningún lugar.
@@ -968,7 +980,7 @@ La recuperación no modifica un resultado ambiguo, no reintenta la instalación 
 
 La aplicación termina con código 0 solo si el trabajo queda `applied`. Los estados `not_applied`, `refused`, `ambiguous` y los trabajos duplicados aún pendientes terminan con 1, también con `--json`. La consulta de estado lee el mismo registro privado sin necesitar un proxy en ejecución ni un token del dashboard. Si se pierde una respuesta, repite el mismo identificador opcional de solicitud: la misma clave y el mismo plan devuelven el trabajo original; reutilizar la clave con otro plan se rechaza.
 
-El registro privado conserva hasta 64 trabajos, incluidos los terminados, sin purga automática. Al llegar al límite, rechaza identificadores nuevos con `store_full`; los reintentos coincidentes siguen devolviendo su trabajo original. La gestión de capacidad y la recuperación del operador quedan para un aporte separado que debe conservar esta deduplicación. Un registro de admisión ocupado produce `job_store_busy` (HTTP 503 con `Retry-After: 1`); los fallos permanentes no incluyen una cabecera de demora de reintento. Si el estado CLI no existe o no puede leerse, devuelve `job_unavailable` y un código distinto de cero. Un fallo al guardar la finalización no vuelve a ejecutar el instalador ni convierte un resultado incierto en un éxito confirmado.
+Una solicitud repetida recibe su trabajo anterior durante al menos 24 horas. Después puede contar como nueva. La lista privada guarda hasta 64 trabajos. Cuando está llena, la siguiente actualización elimina los trabajos más antiguos que terminaron hace más de 24 horas con un resultado claro, hasta que quedan 32. Los trabajos en curso, con resultado incierto o que dejaron algo pendiente se conservan, y se conservan todos mientras una actualización tenga un registro de recuperación abierto. Si otra actualización abre su registro en ese mismo momento, los trabajos antiguos ya terminados aún pueden eliminarse. Si no se puede eliminar ninguno, la actualización se rechaza con `store_full`. En ese caso, `ocx doctor` indica cuándo vuelve a haber sitio y, si no hay ninguna actualización abierta, indica la comprobación que muestra el comando de npm para actualizar a mano. Los registros de recuperación de las actualizaciones terminadas se eliminan poco después de iniciar OpenCodex, salvo los 5 más recientes. Un registro de admisión ocupado produce `job_store_busy` (HTTP 503 con `Retry-After: 1`); los fallos permanentes no incluyen una cabecera de demora de reintento. Si el estado CLI no existe o no puede leerse, devuelve `job_unavailable` y un código distinto de cero. Un fallo al guardar la finalización no vuelve a ejecutar el instalador ni convierte un resultado incierto en un éxito confirmado.
 
 Un resultado ambiguo nunca se reintenta ni se revierte automáticamente. Tras reiniciar el proceso propietario, un trabajo sin terminar informa de propiedad desconocida en lugar de afirmar que el proceso anterior terminó. Inspecciona el resultado del trabajo, los procesos hijos, el bloqueo y los errores de limpieza; el código de salida del comando por sí solo no demuestra qué se instaló.
 

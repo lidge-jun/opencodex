@@ -6,6 +6,7 @@
  * final request-log row, and errors use the Google {error:{code,message,status}} body with a fixed
  * message chosen by status. Streams use the Interactions SSE vocabulary.
  */
+import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import {
   InteractionsCodecError,
   chatCompletionAnswer,
@@ -75,6 +76,7 @@ export async function handleGeminiInteraction(
     plan = interactionsToChat(originalBody);
   } catch (error) {
     if (req.signal.aborted) return failBeforeInner(ids, logCtx, 499, "request cancelled");
+    rethrowRequestContainerCapacity(error);
     if (error instanceof DecompressedBodyTooLargeError) return failBeforeInner(ids, logCtx, 413, "request body too large");
     if (isTranslatorBudgetExceededError(error)) return failBeforeInner(ids, logCtx, 502, "request translation buffer exceeded the safe limit");
     return failBeforeInner(ids, logCtx, 400, error instanceof InteractionsCodecError ? error.message : "invalid JSON body");

@@ -87,13 +87,13 @@ async function waitFor(predicate: () => boolean, timeoutMs = 8_000): Promise<boo
   return predicate();
 }
 
-function snapshotIndex(): { rows: Array<{ request_id: string; row_json: string }>; offset: number; indexedRows: number; sourceSize: number } {
+function snapshotIndex(): { rows: unknown[]; offset: number; indexedRows: number; sourceSize: number } {
   const handle = requestHistoryDb();
   const meta = Object.fromEntries(
     (handle.query("SELECT key, value FROM schema_meta").all() as Array<{ key: string; value: string }>).map(row => [row.key, row.value]),
   );
   return {
-    rows: handle.query("SELECT request_id, row_json FROM requests ORDER BY request_id").all() as Array<{ request_id: string; row_json: string }>,
+    rows: handle.query("SELECT * FROM history_rows ORDER BY request_id").all(),
     offset: Number(meta.indexed_offset),
     indexedRows: Number(meta.indexed_rows),
     sourceSize: Number(meta.source_size),
@@ -242,7 +242,7 @@ describe("request-history worker rebuild (#6990)", () => {
     writeLedger(ledgerLines(150, "new"));
     const meta = await pending;
     expect(meta.indexedRows).toBe(150);
-    const ids = (requestHistoryDb().query("SELECT request_id FROM requests").all() as Array<{ request_id: string }>).map(row => row.request_id);
+    const ids = (requestHistoryDb().query("SELECT request_id FROM history_rows").all() as Array<{ request_id: string }>).map(row => row.request_id);
     expect(ids.every(id => id.startsWith("new-"))).toBe(true);
   });
 

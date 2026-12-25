@@ -4,13 +4,8 @@ import {
 } from "node:crypto";
 import {
   chmodSync,
-  closeSync,
   existsSync,
-  fstatSync,
   mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
   appendFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +13,17 @@ import { chmodIfDrifted, getConfigDir } from "../config";
 import { enforceAppOwnedMemoryBudget } from "../lib/app-owned-memory";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 
+import {
+  currentUsageLogRevision,
+  openUsageLedger,
+  usageLedgerExists,
+  readUsageLedgerExactly,
+  readUsageLedgerToEnd,
+  type UsageLedgerFile,
+  type UsageLogRevision,
+} from "./ledger-file";
+export { currentUsageLogRevision, type UsageLogRevision } from "./ledger-file";
+import { usageLedgerLine } from "./ledger-row";
 import {
   usageLogPath,
   normalizeUsageEntry,
@@ -50,6 +56,7 @@ export {
   isKnownCacheAffinity,
   isKnownCacheAffinityReason,
   usageLogPath,
+  usageAttemptCount,
   usageTotalTokens,
   usageForFinalLog,
   usageStatusForFinalLog,
@@ -71,6 +78,7 @@ export type {
   RequestSpendTotals,
   CacheTelemetryProvenance,
   PersistedClaudeCompatibilityLog,
+  DroppedUsageAttempts,
   UsageStatus,
   UsageAccountLogLabel,
   CodexUsageAccountLogLabel,
@@ -127,9 +135,9 @@ export function setUsageLedgerAppendHook(hook: (() => void) | null): void {
 export function appendUsageEntry(entry: PersistedUsageEntry): void {
   const normalized = normalizeUsageEntry(entry);
   // Once invalid attempts are removed, persist their loss so future reads can still report it.
-  const line = `${JSON.stringify(normalized.attemptNormalizationDropped === true
+  const line = usageLedgerLine(normalized.attemptNormalizationDropped === true
     ? { ...normalized, attemptNormalizationDropped: true }
-    : normalized)}\n`;
+    : normalized);
   const path = usageLogPath();
   const now = Date.now();
   const doAppend = (): void => {
@@ -155,20 +163,6 @@ export function appendUsageEntry(entry: PersistedUsageEntry): void {
   }
   afterUsageLedgerAppend?.();
 }
-
-export type UsageLogRevision = {
-  path: string;
-  /**
-   * Exact decimal device and file id. NTFS file ids carry a sequence number in their
-   * high bits and routinely exceed 2^53, so a Number would let two files compare equal.
-   */
-  dev: string;
-  ino: string;
-  birthtimeMs: number;
-  size: number;
-  mtimeMs: number;
-  ctimeMs: number;
-};
 
 let usageReadCacheStats = { fullReads: 0, tailReads: 0, parsedLines: 0 };
 const MANAGEMENT_USAGE_MAX_READ_BYTES = 64 * 1024 * 1024;
@@ -288,14 +282,14 @@ const RETAINED_USAGE_DIGEST_CHUNK_BYTES = 1024 * 1024;
  * window, and bytes below the retained start describe no retained row, so reading them
  * would prove nothing.
  */
-function updateUsageDigest(hash: Hash, fd: number, from: number, to: number): boolean {
+function updateUsageDigest(hash: Hash, ledger: UsageLedgerFile, from: number, to: number): boolean {
   if (to <= from) return true;
   const buffer = Buffer.allocUnsafe(Math.min(RETAINED_USAGE_DIGEST_CHUNK_BYTES, to - from));
   for (let position = from; position < to;) {
     const length = Math.min(buffer.byteLength, to - position);
     let offset = 0;
     while (offset < length) {
-      const read = readSync(fd, buffer, offset, length - offset, position + offset);
+      const read = ledger.read(buffer, offset, length - offset, position + offset);
       if (read === 0) return false;
       offset += read;
     }
@@ -311,10 +305,10 @@ function updateUsageDigest(hash: Hash, fd: number, from: number, to: number): bo
  * The range is bound into the digest so a region cannot be confused with an equal-length
  * region at a different offset.
  */
-function usageRegionDigest(fd: number, from: number, to: number): string | null {
+function usageRegionDigest(ledger: UsageLedgerFile, from: number, to: number): string | null {
   if (to <= from) return `${from}:${to}:empty`;
   const hash = createHash("sha256");
-  if (!updateUsageDigest(hash, fd, from, to)) return null;
+  if (!updateUsageDigest(hash, ledger, from, to)) return null;
   return `${from}:${to}:${hash.digest("hex")}`;
 }
 
@@ -355,35 +349,6 @@ export function resetUsageReadCacheForTests(): void {
   ensuredUsageLogFile = null;
 }
 
-function readExactly(fd: number, length: number, position: number): Buffer | null {
-  const output = Buffer.allocUnsafe(length);
-  let offset = 0;
-  while (offset < length) {
-    const read = readSync(fd, output, offset, length - offset, position + offset);
-    if (read === 0) return null;
-    offset += read;
-  }
-  return output;
-}
-
-/** Exact dev/ino of an open file, read through bigint stats so large ids keep every bit. */
-export function exactFileIdentity(fd: number): { dev: string; ino: string } {
-  const exact = fstatSync(fd, { bigint: true });
-  return { dev: exact.dev.toString(), ino: exact.ino.toString() };
-}
-
-function usageLogRevision(path: string, fd: number, stat: ReturnType<typeof fstatSync>): UsageLogRevision {
-  if (!stat.isFile()) throw new Error("usage log is not a regular file");
-  return {
-    path,
-    ...exactFileIdentity(fd),
-    birthtimeMs: Number(stat.birthtimeMs),
-    size: Number(stat.size),
-    mtimeMs: Number(stat.mtimeMs),
-    ctimeMs: Number(stat.ctimeMs),
-  };
-}
-
 /**
  * ChangeTime is part of the key on POSIX only. On NTFS the config home's background icacls
  * harden re-applies inherited ACEs to usage.jsonl and moves its ChangeTime with every other
@@ -411,18 +376,6 @@ export function usageLogRevisionKey(
 export function usageLogIdentityKey(revision: UsageLogRevision | null): string {
   if (!revision) return "missing";
   return [revision.path, revision.dev, revision.ino, revision.birthtimeMs].join("\0");
-}
-
-export function currentUsageLogRevision(): UsageLogRevision | null {
-  const path = usageLogPath();
-  if (!existsSync(path)) return null;
-  let fd: number | undefined;
-  try {
-    fd = openSync(path, "r");
-    return usageLogRevision(path, fd, fstatSync(fd));
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
 }
 
 async function parseUsageTextCooperatively(text: string, signal: AbortSignal): Promise<{
@@ -500,17 +453,16 @@ async function readUsageEntriesFullCooperatively(
   signal: AbortSignal,
   maxReadBytes: number,
 ): Promise<ManagementUsageSnapshot> {
-  let fd: number | undefined;
+  const ledger = openUsageLedger(path);
   try {
-    fd = openSync(path, "r");
-    const stat = fstatSync(fd);
-    const size = Number(stat.size);
+    const revision = ledger.revision();
+    const size = revision.size;
     const start = Math.max(0, size - maxReadBytes);
     const chunks: Buffer[] = [];
     for (let position = start; position < size;) {
       if (signal.aborted) throw signal.reason;
       const length = Math.min(MANAGEMENT_USAGE_READ_CHUNK_BYTES, size - position);
-      const chunk = readExactly(fd, length, position);
+      const chunk = readUsageLedgerExactly(ledger, length, position);
       if (chunk === null) throw new Error("usage log changed while it was being read");
       chunks.push(chunk);
       position += length;
@@ -518,7 +470,7 @@ async function readUsageEntriesFullCooperatively(
     let bytes = Buffer.concat(chunks);
     let truncatedPrefixBytes = start;
     if (start > 0) {
-      const preceding = readExactly(fd, 1, start - 1);
+      const preceding = readUsageLedgerExactly(ledger, 1, start - 1);
       if (preceding === null) throw new Error("usage log changed while it was being read");
       if (preceding[0] !== 0x0a) {
         const newline = bytes.indexOf(0x0a);
@@ -540,11 +492,11 @@ async function readUsageEntriesFullCooperatively(
     const rowsBeginAtBytes = truncatedPrefixBytes + parsed.cappedPrefixBytes;
     // Digest the exact prefix these rows describe, so a later incremental read can
     // prove the file was appended to rather than rewritten under the same inode.
-    const prefixDigest = usageRegionDigest(fd, rowsBeginAtBytes, Number(stat.size));
+    const prefixDigest = usageRegionDigest(ledger, rowsBeginAtBytes, size);
     if (prefixDigest === null) throw new Error("usage log changed while it was being read");
     return {
       entries: parsed.entries,
-      revision: usageLogRevision(path, fd, stat),
+      revision,
       truncatedPrefixBytes,
       entriesTruncated: parsed.entriesDropped > 0,
       entriesDropped: parsed.entriesDropped,
@@ -554,7 +506,7 @@ async function readUsageEntriesFullCooperatively(
       rowsBeginAtBytes,
     };
   } finally {
-    if (fd !== undefined) closeSync(fd);
+    ledger.close();
   }
 }
 
@@ -572,13 +524,11 @@ async function readUsageEntriesIncrementally(
   maxReadBytes: number,
   retained: RetainedUsageSnapshot,
 ): Promise<ManagementUsageSnapshot | null> {
-  let fd: number | undefined;
+  const ledger = openUsageLedger(path);
   try {
-    fd = openSync(path, "r");
-    const stat = fstatSync(fd);
-    const revision = usageLogRevision(path, fd, stat);
+    const revision = ledger.revision();
     if (usageLogIdentityKey(revision) !== retained.identityKey) return null;
-    const size = Number(stat.size);
+    const size = revision.size;
     // A shrink means truncation or replacement-in-place; the retained rows may no
     // longer correspond to file contents, so refuse to extend them.
     if (size < retained.coveredThroughBytes) return null;
@@ -597,7 +547,7 @@ async function readUsageEntriesIncrementally(
     // this optimization into a pessimization on exactly the growth curve an append-only
     // ledger follows. Bytes before the retained start are not described by any retained
     // row, so re-reading them proves nothing.
-    const covered = usageRegionDigest(fd, retained.rowsBeginAtBytes, retained.coveredThroughBytes);
+    const covered = usageRegionDigest(ledger, retained.rowsBeginAtBytes, retained.coveredThroughBytes);
     if (covered === null || covered !== retained.prefixDigest) return null;
     // Read and parse ONLY the appended bytes.
     let appendedEntries: PersistedUsageEntry[] = [];
@@ -608,14 +558,14 @@ async function readUsageEntriesIncrementally(
       // The covered offset must land immediately after a newline, or the retained rows
       // and the appended text do not join on a record boundary.
       if (retained.coveredThroughBytes > 0) {
-        const preceding = readExactly(fd, 1, retained.coveredThroughBytes - 1);
+        const preceding = readUsageLedgerExactly(ledger, 1, retained.coveredThroughBytes - 1);
         if (preceding === null || preceding[0] !== 0x0a) return null;
       }
       const chunks: Buffer[] = [];
       for (let position = retained.coveredThroughBytes; position < size;) {
         if (signal.aborted) throw signal.reason;
         const length = Math.min(MANAGEMENT_USAGE_READ_CHUNK_BYTES, size - position);
-        const chunk = readExactly(fd, length, position);
+        const chunk = readUsageLedgerExactly(ledger, length, position);
         if (chunk === null) throw new Error("usage log changed while it was being read");
         chunks.push(chunk);
         position += length;
@@ -709,13 +659,13 @@ async function readUsageEntriesIncrementally(
       // Reuse this read's verified digest only for identical bounds. Growth or trimming
       // needs a new digest of the returned region; metadata alone never proves reuse.
       prefixDigest: rowsBeginAtBytes === retained.rowsBeginAtBytes && size === retained.coveredThroughBytes
-        ? covered : usageRegionDigest(fd, rowsBeginAtBytes, size) ?? "",
+        ? covered : usageRegionDigest(ledger, rowsBeginAtBytes, size) ?? "",
       entryLengths: lengths,
       trailingSkippedBytes: appendedTrailingSkipped,
       rowsBeginAtBytes,
     };
   } finally {
-    if (fd !== undefined) closeSync(fd);
+    ledger.close();
   }
 }
 
@@ -735,7 +685,7 @@ export async function readUsageSnapshotForManagement(maxReadBytes = MANAGEMENT_U
 }> {
   if (!Number.isSafeInteger(maxReadBytes) || maxReadBytes <= 0) throw new RangeError("management usage max read bytes must be positive");
   const path = usageLogPath();
-  if (!existsSync(path)) return { entries: [], revision: null, truncatedPrefixBytes: 0, entriesTruncated: false, entriesDropped: 0 };
+  if (!usageLedgerExists(path)) return { entries: [], revision: null, truncatedPrefixBytes: 0, entriesTruncated: false, entriesDropped: 0 };
   const observed = currentUsageLogRevision();
   const key = `${usageLogIdentityKey(observed)}\0${maxReadBytes}`;
   const observedSize = observed?.size ?? 0;
@@ -808,8 +758,15 @@ export function normalizePersistedUsageRow(value: unknown): PersistedUsageEntry 
 
 export function readUsageEntries(): PersistedUsageEntry[] {
   const path = usageLogPath();
-  if (!existsSync(path)) return [];
-  const lines = readFileSync(path, "utf-8").split(/\r?\n/);
+  if (!usageLedgerExists(path)) return [];
+  const ledger = openUsageLedger(path);
+  let text: string;
+  try {
+    text = readUsageLedgerToEnd(ledger).toString("utf-8");
+  } finally {
+    ledger.close();
+  }
+  const lines = text.split(/\r?\n/);
   const entries: PersistedUsageEntry[] = [];
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -844,11 +801,11 @@ function parseUsageLines(lines: string[]): PersistedUsageEntry[] {
 export function readRecentUsageEntries(limit: number, configDir?: string): PersistedUsageEntry[] {
   if (!Number.isFinite(limit) || limit <= 0) return [];
   const path = usageLogPath(configDir);
-  if (!existsSync(path)) return [];
-  let fd: number | undefined;
+  if (!usageLedgerExists(path)) return [];
+  let ledger: UsageLedgerFile | undefined;
   try {
-    fd = openSync(path, "r");
-    const size = fstatSync(fd).size;
+    ledger = openUsageLedger(path);
+    const size = ledger.stat().size;
     if (size <= 0) return [];
     // Trace-sized rows need a larger per-row budget than the pre-trace ledger,
     // but startup hydration must never grow into an unbounded whole-file read.
@@ -857,7 +814,11 @@ export function readRecentUsageEntries(limit: number, configDir?: string): Persi
     while (true) {
       const start = Math.max(0, size - windowBytes);
       const buf = Buffer.alloc(size - start);
-      readSync(fd, buf, 0, buf.length, start);
+      for (let filled = 0; filled < buf.length;) {
+        const read = ledger.read(buf, filled, buf.length - filled, start + filled);
+        if (read === 0) break;
+        filled += read;
+      }
       let text = buf.toString("utf-8");
       if (start > 0) {
         const nl = text.indexOf("\n");
@@ -880,8 +841,6 @@ export function readRecentUsageEntries(limit: number, configDir?: string): Persi
   } catch {
     return [];
   } finally {
-    if (fd !== undefined) {
-      try { closeSync(fd); } catch { /* ignore */ }
-    }
+    try { ledger?.close(); } catch { /* ignore */ }
   }
 }

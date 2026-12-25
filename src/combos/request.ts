@@ -1,6 +1,6 @@
 import { errorDestinationText, providerErrorDestinationLabel } from "../lib/error-destination";
 import type { OcxComboDefaultEffort, OcxComboDefaultEffortMode, OcxComboReasoningEffortMode, OcxComboTarget, OcxConfig } from "../types";
-import { isCodexReasoningEffort, isDeclaredReasoningEffort, resolveEffortAtOrBelow } from "../reasoning-effort";
+import { isCodexReasoningEffort, isDeclaredReasoningEffort, isNewReasoningLevel, resolveEffortAtOrBelow } from "../reasoning-effort";
 import { resolveComboId } from "./types";
 
 const warnedUnsupportedDefaults = new Set<string>();
@@ -85,7 +85,9 @@ export function concreteComboRequestBody(
   const hasEffort = reasoningRecord !== undefined
     && Object.prototype.hasOwnProperty.call(reasoningRecord, "effort");
   const callerEffort = reasoningRecord?.effort;
-  const declaredCallerEffort = typeof callerEffort === "string" && isDeclaredReasoningEffort(callerEffort);
+  const declaredCallerEffort = typeof callerEffort === "string" && (isDeclaredReasoningEffort(callerEffort)
+    // A name OpenCodex does not know is a level only when the target lists it (#10031).
+    || (isNewReasoningLevel(callerEffort) && targetReasoningEfforts?.includes(callerEffort) === true));
   const needsDefault = reasoning === undefined || (reasoningRecord !== undefined && !hasEffort);
   // `none` and `minimal` are valid request sentinels even though they are outside the ranked
   // low..ultra Codex ladder. Force mode means the combo policy wins over any valid declared

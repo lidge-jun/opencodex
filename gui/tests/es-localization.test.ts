@@ -46,7 +46,7 @@ const identicalValues = new Set([
   "Factory Droid", "GentleShell", "Kimi CLI", "MCode", "Prime CLI", "Codex CLI", "TypeSafe",
   "Gentle Shell", "Kimi Code", "MiniMax Code", "Command Code", "Prime Agent", "Command Code - Auth",
   "OrcaRouter - API", "OrcaRouter - Auth", "Volcengine Ark", "Volcengine Ark Coding Plan", "Volcengine Ark Agent Plan",
-  "Command Code - OAuth", "Command Code - API", "Windows PowerShell", "macOS", "Windows", "Linux",
+  "Command Code - OAuth", "Command Code - API", "Windows PowerShell", "macOS", "Windows", "Linux", "Node.js",
   "AWS IAM Identity Center", "npm (global)", "Qoder CN", "WorkBuddy (CN)", "WorkBuddy AI", "T3 Code", "GitHub Copilot CLI", "GOAT",
   "Responses", "Messages", "Chat Completions", "Responses API", "Messages API", "Chat Completions API",
   "CODEX_HOME", "AGENTS.md", "ArrayBuffers", "OAuth", "API", "IR", "ID", "TTFT", "JEV", "RPM", "rev",

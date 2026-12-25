@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { atomicWriteFile, getConfigDir, loadConfig } from "../config";
 import { readPid, readRuntimePort, verifyPidIdentity } from "../config/process-state";
 import { isProcessAlive } from "../lib/process-control";
+import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { selfLaunchArgv } from "../lib/self-launch-argv";
 import { buildWindowsElevatedArgumentList,
   resolveTrustedWindowsPowerShellExe,
@@ -48,7 +49,7 @@ import type { PnpmGlobalOwner } from "./pnpm-global-install.mjs";
 import { isNewer } from "./notify";
 import { isRealBunBinary } from "../lib/bun-binary-validator.mjs";
 import { planWindowsTrayUpdate } from "./tray-update-plan.mjs";
-import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, dashboardTimeoutFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, readDashboardProxyDown, readDashboardProxyRestored, readDashboardStopReason } from "./update-failure-guidance.mjs";
+import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, readDashboardProxyDown, readDashboardProxyRestored, readDashboardStopReason } from "./update-failure-guidance.mjs";
 import type { StopServiceReason } from "../cli/stop-report";
 import {
   npmCachePreflightFailureMessage,
@@ -62,6 +63,7 @@ import { spawnWorkerPinnedStart } from "./job-pinned-start";
 import type { UpdateMutationAuthorizer } from "./mutation-guard.mjs";
 import { spawnBindProbe, strictBindProbeScript } from "./bind-probe";
 import { withoutUpdateTeardownHandover, withUpdateTeardownHandover } from "./teardown-handover";
+import { runMutationChild } from "./timed-mutation-child";
 import type { WorkerLaunchContext } from "./worker-launch";
 import { debPackageOwning, debUpdateHint } from "./deb-ownership";
 
@@ -70,9 +72,8 @@ const UPDATE_JOB_FILENAME = "update-job.json";
 export const UPDATE_TIMEOUT_MS = 480_000; // in launcher order: 75 s stop, 180 s install, 10 s tree join, one 150 s repair, 60 s status read (#9273)
 const RESTART_TIMEOUT_MS = 60_000;
 // A Windows `service repair` can spend up to 45s in its own serving probe after
-// Task Scheduler/ACL work. The generic 60s child ceiling can kill that valid repair
-// and launch a competing foreground proxy. Keep this below the update worker's
-// ceiling while covering the measured probe plus bounded Windows setup work.
+// Task Scheduler/ACL work. Past this the worker reports the overrun and keeps waiting:
+// killing the repair would leave Task Scheduler state unknown.
 export const WINDOWS_SERVICE_REPAIR_TIMEOUT_MS = 150_000;
 const RESTART_HEALTH_TIMEOUT_MS = 30_000;
 const RESTART_STABILITY_WINDOW_MS = 15_000;
@@ -458,11 +459,10 @@ export function spawnGuiUpdateWorker(
 
   // Single -ArgumentList string with CommandLineToArgvW quoting so paths with
   // spaces survive Start-Process's space-join (array elements lose outer quotes).
-  const psQuote = (value: string): string => `'${value.replace(/'/g, "''")}'`;
   const argumentList = buildWindowsElevatedArgumentList(args);
   const ps = [
     `$env:OCX_SERVICE = '1'`,
-    `$p = Start-Process -FilePath ${psQuote(process.execPath)} -ArgumentList ${psQuote(argumentList)} -WindowStyle Hidden -PassThru`,
+    `$p = Start-Process -FilePath ${quotePowerShell(process.execPath)} -ArgumentList ${quotePowerShell(argumentList)} -WindowStyle Hidden -PassThru`,
     `if (-not $p) { exit 1 }`,
     `Write-Output $p.Id`,
   ].join("; ");
@@ -560,53 +560,54 @@ export function startUpdateJob(
   child.unref();
   return startedJob;
 }
-
 /**
  * Run an update step and record WHAT HAPPENED, not what the tool printed.
  *
- * Raw installer output used to be persisted verbatim, which put local paths and account names
- * into a stored file. Six rounds of trying to sanitize it after the fact each produced a new
- * leak — a wrap inside the keyword, a wrap inside the account name, an indented continuation,
- * three consecutive wraps, an empty continuation line. Every fix was an attempt to reconstruct
- * arbitrary multi-line text well enough to match it, and that is not a problem a redactor can
- * win: the leak surface is whatever npm decides to print.
- *
- * So the raw stream is no longer persisted at all. The job keeps the command, its exit status,
- * and a bounded, structured summary — enough to tell a user which step failed and how, with no
- * free-form vendor text passing through the boundary. Detailed output stays ephemeral.
+ * Raw installer output can carry local paths and account names in any shape npm decides to print,
+ * and redacting it after the fact leaked six times. The job keeps the command, its exit status and
+ * a bounded, structured summary; the raw stream is never persisted.
  */
 function runLoggedCommand(
   job: UpdateJobState,
   bin: string,
   args: string[],
   timeout: number,
-  env?: NodeJS.ProcessEnv,
-  authorizeMutation: UpdateMutationAuthorizer = () => false,
-  kind: Parameters<UpdateMutationAuthorizer>[0] = "runtime",
-  io?: Pick<GuiUpdateWorkerIo, "platform" | "spawnUpdateFn">,
-): { status: number | null; signal: NodeJS.Signals | null; timedOut: boolean; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null; proxyRestored?: "service" | null } {
+  authorizeMutation: UpdateMutationAuthorizer,
+  kind: Parameters<UpdateMutationAuthorizer>[0],
+): { status: number | null; signal: NodeJS.Signals | null } {
   job = updateJob(job, {}, `$ ${formatCommand(bin, args)}`);
-  if (!authorizeMutation(kind)) return { status: 1, signal: null, timedOut: false };
+  if (!authorizeMutation(kind)) return { status: 1, signal: null };
+  const result = guardedSpawnSync(authorizeMutation, kind, bin, args, { encoding: "utf8", timeout, windowsHide: true });
+  const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+  const summary = summarizeCommandOutput(text(result.stdout), text(result.stderr), result.status, result.signal);
+  if (summary) updateJob(job, {}, summary);
+  return { status: result.status, signal: result.signal };
+}
+
+/** The package and service steps: same record, but past `timeout` the child is reported, never killed (#9273). */
+async function runLoggedMutationCommand(
+  job: UpdateJobState,
+  bin: string,
+  args: string[],
+  timeout: number,
+  env: NodeJS.ProcessEnv | undefined,
+  authorizeMutation: UpdateMutationAuthorizer,
+  kind: "package" | "service",
+  io?: Pick<GuiUpdateWorkerIo, "platform" | "spawnMutationFn" | "mutationTimerFn" | "mutationClearTimerFn">,
+): Promise<{ status: number | null; signal: NodeJS.Signals | null; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null; proxyRestored?: "service" | null }> {
+  job = updateJob(job, {}, `$ ${formatCommand(bin, args)}`);
+  if (!authorizeMutation(kind)) return { status: 1, signal: null };
   const captureStop = kind === "package" && (io?.platform ?? process.platform) === "win32"
     && usesNodeLauncher(job.installer) && args.at(-1) === "--update-worker-result" && !args.includes("--update-package-only");
   const token = captureStop ? crypto.randomUUID().replaceAll("-", "") : null;
   const spawnArgs = token ? [...args, DASHBOARD_STOP_ARG + token] : args;
-  const result = guardedSpawnSync(authorizeMutation, kind, bin, spawnArgs, {
-    encoding: "utf8",
-    timeout,
-    windowsHide: true,
-    ...(env ? { env } : {}),
-  }, io?.spawnUpdateFn);
-  const stdout = typeof result.stdout === "string" ? result.stdout.trim() : "";
-  const stderr = typeof result.stderr === "string" ? result.stderr.trim() : "";
-  const summary = summarizeCommandOutput(stdout, stderr, result.status, result.signal);
+  const result = await runMutationChild(authorizeMutation, kind, bin, spawnArgs, { timeoutMs: timeout, ...(env ? { env } : {}) }, {
+    spawnFn: io?.spawnMutationFn, setTimer: io?.mutationTimerFn, clearTimer: io?.mutationClearTimerFn,
+    onOverrun: () => { job = updateJob(job, {}, `${kind === "service" ? "Service repair" : "Update step"} is taking longer than expected and is still running. It must not be interrupted or started a second time.`); },
+  });
+  const summary = summarizeCommandOutput(result.stdout.trim(), result.stderr.trim(), result.status, result.signal);
   if (summary) updateJob(job, {}, summary);
-  return {
-    status: result.status,
-    signal: result.signal,
-    timedOut: (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT",
-    stopReason: readDashboardStopReason(token, result), proxyDown: readDashboardProxyDown(token, result), proxyRestored: readDashboardProxyRestored(token, result),
-  };
+  return { status: result.status, signal: result.signal, stopReason: readDashboardStopReason(token, result), proxyDown: readDashboardProxyDown(token, result), proxyRestored: readDashboardProxyRestored(token, result) };
 }
 
 /** npm prints `npm ERR! code EACCES`; anchor on that position rather than scanning free text. */
@@ -840,13 +841,13 @@ export interface RestartIo {
   now?: () => number;
   /** Test seam — defaults to process.platform so the Windows-only branch is reachable off Windows. */
   platform?: NodeJS.Platform;
-  /** Service-mode install/reinstall command (defaults to spawnSync via runLoggedCommand). */
+  /** Service-mode install/reinstall command (defaults to the async mutation runner). */
   runService?: (
     job: UpdateJobState,
     bin: string,
     args: string[],
     timeoutMs: number,
-  ) => { status: number | null; signal?: NodeJS.Signals | null; timedOut?: boolean };
+  ) => { status: number | null; signal?: NodeJS.Signals | null } | Promise<{ status: number | null; signal?: NodeJS.Signals | null }>;
   /** Override the explicit restart path (used by finishGuiUpdateRestart tests). */
   restartAfterUpdateFn?: (
     job: UpdateJobState,
@@ -1009,34 +1010,20 @@ async function restartAfterUpdate(
       }
     }
     if (!skipServiceInstall) {
-      // `service repair` re-activates a manager whose `ocx start` child cannot join
-      // this lease; holding it through the serving wait kills that child at the deadline (#5760).
+      // `service repair` re-activates a manager whose `ocx start` child cannot join this lease (#5760).
       io.releaseForServiceManagerFn?.();
       if (!homePolicy.authorizeMutation("runtime")) return false;
       const prevBake = process.env.OCX_BAKE_PORT;
       process.env.OCX_BAKE_PORT = String(Math.trunc(port));
       let serviceOk = false;
       try {
-        const repairTimeoutMs = (io.platform ?? process.platform) === "win32"
-          ? WINDOWS_SERVICE_REPAIR_TIMEOUT_MS
-          : RESTART_TIMEOUT_MS;
-        const run = io.runService ?? ((j, bin, args, timeoutMs) => runLoggedCommand(j, bin, args, timeoutMs, undefined, homePolicy.authorizeMutation, "service"));
-        const result = homePolicy.authorizeMutation("service") ? run(job, cmd.bin, cmd.args, repairTimeoutMs) : { status: 0, timedOut: false };
+        const repairTimeoutMs = (io.platform ?? process.platform) === "win32" ? WINDOWS_SERVICE_REPAIR_TIMEOUT_MS : RESTART_TIMEOUT_MS;
+        const run = io.runService ?? ((j, bin, args, timeoutMs) => runLoggedMutationCommand(j, bin, args, timeoutMs, undefined, homePolicy.authorizeMutation, "service", io));
+        const result = homePolicy.authorizeMutation("service") ? await run(job, cmd.bin, cmd.args, repairTimeoutMs) : { status: 0 };
         serviceOk = homePolicy.serviceAllowed && result.status === 0;
         if (!serviceOk && homePolicy.serviceAllowed) {
-          if (result.timedOut) {
-            // UAC and scheduler mutation can outlive a fixed child deadline. Once the
-            // worker kills that child, ownership is ambiguous: launching a foreground
-            // proxy here can race a registration that completes moments later.
-            updateJob(job, {}, "Service repair timed out with Task Scheduler state unknown; refusing a competing direct start.");
-            throw new Error(
-              "Service repair timed out with Task Scheduler state unknown; refusing a competing direct start. "
-              + "Run 'ocx service status', then 'ocx service repair' by hand.",
-            );
-          }
-          // The refresh that just failed was `ocx service repair`. Advising `install`
-          // here would send the user to re-registration (UAC, possible WinSW backend
-          // switch) for a service that is already registered; name the failed command.
+          // Name the command that failed: advising `install` would re-register (UAC, possible
+          // WinSW backend switch) a service that is already registered.
           updateJob(
             job,
             {},
@@ -1608,7 +1595,6 @@ async function confirmPackageManagerExplicitRestart(
  * observable: a failed pre-flight must leave `runCommand` untouched.
  */
 export interface GuiUpdateWorkerIo {
-  spawnUpdateFn?: typeof import("node:child_process").spawnSync;
   cachePreflightFn?: () => { ok: boolean; reason: string };
   /** Force the resolved update target. A source checkout otherwise aborts before the update branch. */
   checkForUpdateFn?: (channel: Channel) => ReturnType<typeof checkForUpdate>;
@@ -1628,13 +1614,17 @@ export interface GuiUpdateWorkerIo {
   trayHandoffFn?: (capturePlan?: Parameters<typeof defaultWorkerTrayHandoff>[0], authorizeMutation?: UpdateMutationAuthorizer) => ReturnType<typeof planWindowsTrayUpdate> | Promise<ReturnType<typeof planWindowsTrayUpdate>>;
   /** Isolated tray command runner for focused worker tests (default: runLoggedCommand). */
   trayCommandFn?: GuiUpdateWorkerIo["runCommandFn"];
+  /** Async child seam for the package and service mutation runner. */
+  spawnMutationFn?: typeof import("node:child_process").spawn;
+  mutationTimerFn?: (callback: () => void, timeoutMs: number) => unknown;
+  mutationClearTimerFn?: (timer: unknown) => void;
   runCommandFn?: (
     job: UpdateJobState,
     bin: string,
     args: string[],
     timeout: number,
     env?: NodeJS.ProcessEnv,
-  ) => { status: number | null; signal: NodeJS.Signals | null; timedOut?: boolean; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null; proxyRestored?: "service" | null };
+  ) => { status: number | null; signal: NodeJS.Signals | null; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null; proxyRestored?: "service" | null };
 }
 export async function runGuiUpdateWorker(
   jobId: string,
@@ -1669,7 +1659,7 @@ export async function runGuiUpdateWorker(
   const trayRun = (args: string[], timeout: number) => {
     if (!workerAuthorizeMutation(args[1] === "start" ? "own-tray" : "tray")) return { status: 1, signal: null };
     return io.trayCommandFn ? io.trayCommandFn(job!, process.execPath, [activeLauncher, ...args], timeout)
-      : runLoggedCommand(job!, process.execPath, [activeLauncher, ...args], timeout, undefined, workerAuthorizeMutation, args[1] === "start" ? "own-tray" : "tray");
+      : runLoggedCommand(job!, process.execPath, [activeLauncher, ...args], timeout, workerAuthorizeMutation, args[1] === "start" ? "own-tray" : "tray");
   };
   if (!job) {
     job = {
@@ -1768,7 +1758,9 @@ export async function runGuiUpdateWorker(
     const updateEnv = restart ? withUpdateTeardownHandover(process.env) : withoutUpdateTeardownHandover(process.env);
     // Raw package-manager lanes cannot carry the baseline argv; the parent rechecks it at the boundary.
     if (!homePolicy.authorizeMutation("package")) { refuseWorkerHome(); return; }
-    const result = (io.runCommandFn ?? runLoggedCommand)(job, cmd.bin, cmd.args, UPDATE_TIMEOUT_MS, updateEnv, homePolicy.authorizeMutation, "package", io);
+    const result = io.runCommandFn
+      ? await io.runCommandFn(job, cmd.bin, cmd.args, UPDATE_TIMEOUT_MS, updateEnv)
+      : await runLoggedMutationCommand(job, cmd.bin, cmd.args, UPDATE_TIMEOUT_MS, updateEnv, homePolicy.authorizeMutation, "package", io);
     if (packageOnlyUpdateSucceeded(cmd, result.status, homePolicy.packageOnly)) {
       homePolicy.check({ kind: "unknown" });
       if (!homePolicy.authorizeMutation("package-publish")) { refuseWorkerHome(); return; }
@@ -1788,7 +1780,7 @@ export async function runGuiUpdateWorker(
         status: "failed",
         exitCode: result.status,
         signal: result.signal,
-        error: result.timedOut ? dashboardTimeoutFailureMessage(UPDATE_TIMEOUT_MS) : dashboardStopFailureMessage(result.stopReason, result.proxyDown, result.proxyRestored)
+        error: dashboardStopFailureMessage(result.stopReason, result.proxyDown, result.proxyRestored)
           || `update command failed (${result.status ?? "?"}). ${GUI_UPDATE_FAILURE_NEXT_STEP}`,
       });
       return;

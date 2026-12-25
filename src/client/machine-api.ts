@@ -1,6 +1,7 @@
 import { journalOwner } from "../codex/journal";
 import { diagnoseCodexShim, installCodexShimAsync, uninstallCodexShimAsync } from "../codex/shim";
 import { readManagementJsonBody } from "../server/management/body";
+import { DecompressedBodyTooLargeError } from "../server/request-decompress";
 import type { OcxClientConnectionConfig } from "../types";
 import { disconnectClient, syncConnectedClient } from "./connect";
 import { linkHomeName } from "./link-home";
@@ -53,7 +54,8 @@ function strictObject(value: unknown, allowed: readonly string[]): Record<string
 async function jsonBody(req: Request): Promise<unknown | Response> {
   try {
     return await readManagementJsonBody(req);
-  } catch {
+  } catch (error) {
+    if (error instanceof DecompressedBodyTooLargeError) return Response.json({ error: "request body too large" }, { status: 413 });
     return Response.json({ error: "invalid JSON body" }, { status: 400 });
   }
 }

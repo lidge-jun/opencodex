@@ -10,7 +10,19 @@
  * Plain ESM with no Bun APIs: the Node launcher (`bin/ocx.mjs`) imports it.
  */
 
+import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { pnpmGlobalCommandArgs } from "./pnpm-global-install.mjs";
+
+const PACKAGE_SPEC = /^((?:@[\w.-]+\/)?[\w.-]+)@(.*)$/s;
+const VERSION_OR_TAG = /^(?:\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|[A-Za-z][0-9A-Za-z-]*)$/;
+/**
+ * Only a version or a tag gets into a command to copy. Anything else a registry answers becomes the latest tag.
+ * @param {string} arg
+ */
+function knownPackageSpec(arg) {
+  const [, name, version] = PACKAGE_SPEC.exec(arg) ?? [];
+  return name === undefined || VERSION_OR_TAG.test(version ?? "") ? arg : name + "@latest";
+}
 
 /**
  * Manual replacement must wait for recovery and stop the runtime through its owner first.
@@ -20,9 +32,10 @@ import { pnpmGlobalCommandArgs } from "./pnpm-global-install.mjs";
 export function manualUpdateFailureGuidance({ bin, args, owner, platform = process.platform }) {
   const windows = platform === "win32";
   const quote = value => /^[a-zA-Z0-9_@./:=-]+$/.test(value) ? value
-    : "'" + value.replaceAll("'", windows ? "''" : "'\\''") + "'";
+    : windows ? quotePowerShell(value) : "'" + value.replaceAll("'", "'\\''") + "'";
   const commandBin = owner ? owner.commandPath : bin;
-  const commandArgs = owner ? pnpmGlobalCommandArgs(args, owner) : args;
+  const specs = args.map(knownPackageSpec);
+  const commandArgs = owner ? pnpmGlobalCommandArgs(specs, owner) : specs;
   const install = (windows ? "& " : "") + [commandBin, ...commandArgs].map(quote).join(" ");
   return [
     "Next: run 'ocx status' and let any in-progress recovery finish.",
@@ -201,17 +214,3 @@ export function dashboardStopFailureMessage(reason, proxyDown = null, proxyResto
   const verified = `Update stopped before package replacement. ${recovery.message} ${recovery.action}. Once the stop is verified, run 'ocx update'.`;
   return down ? `${verified} ${down}` : verified;
 }
-
-/**
- * The job error when the dashboard worker had to end the update at its own limit (#9273). A killed
- * update runs none of its recovery. An update that stops the proxy first may already have done so
- * with Codex still routed to it; one that never stops it (a Bun or package-only update) has not, so
- * the restarts are named only for a proxy that is not answering, the same ones as a proven proxy-down.
- */
-export function dashboardTimeoutFailureMessage(timeoutMs) {
-  return `The update did not finish within the dashboard's ${Math.round(timeoutMs / 1000)} s limit and was stopped before it could finish or recover. `
-    + "If it had already stopped the proxy, it did not start it again, and Codex may still be routed to it. "
-    + "Run 'ocx status'; if the proxy is not answering, run 'ocx service restart' (or 'ocx start' without a background service) to serve again, "
-    + "or 'ocx stop' to return Codex to its native setup. Then run 'ocx update' in a terminal to see each step.";
-}
-

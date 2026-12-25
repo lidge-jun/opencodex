@@ -25,6 +25,15 @@ describe("usage client attribution", () => {
     ["T3 Code", "T3 Code/0.178.0 dumb (GOAT; )", "t3code"],
     ["T3 Code", "T3 Code/0.178.0 dumb (GOAT; 0.1.0) trailing", "t3code"],
     ["T3 Code", "claude-code/1.0", "unknown"],
+    ["goat2", "goat2/0.179.0 (Mac OS 27.2.0; arm64) dumb (GOAT; 0.1.0)", "goat"],
+    ["goat2", "", "goat"],
+    ["", "goat2/0.178.0 (Mac OS 27.0.0; arm64) dumb (GOAT; 0.1.0)", "goat"],
+    ["goat2", "claude-code/1.0", "unknown"],
+    ["goat2", "codex_cli_rs/0.178.0 dumb (GOAT; 0.1.0)", "unknown"],
+    ["goat2", "T3 Code/0.178.0 dumb (T3 Code; 2.0.0)", "unknown"],
+    ["T3 Code", "goat2/0.178.0 dumb (GOAT; 0.1.0)", "unknown"],
+    ["GOAT2", "", "unknown"],
+    ["goat20", "goat20/0.178.0 dumb", "unknown"],
     ["", "", "unknown"],
   ])("classifies captured client headers %s %s", (originator, userAgent, expected) => {
     expect(classifyUsageClient(new Headers({ originator, "user-agent": userAgent }))).toBe(expected);
@@ -40,14 +49,15 @@ describe("usage client attribution", () => {
     ["HTTP", (h: Headers) => forwardLinkRequestHeaders(h, "link-key", "/v1/responses")],
     ["WebSocket upgrade", (h: Headers) => forwardLinkUpgradeHeaders(h, "link-key")!],
   ] as const;
-  const goatHeaders = () => new Headers({ originator: "T3 Code", "user-agent": "T3 Code/0.178.0 (Mac OS 27.0.0; arm64) dumb (GOAT; 0.1.0)" });
+  const goatHeaders = (originator = "T3 Code") => new Headers({ originator, "user-agent": `${originator}/0.178.0 (Mac OS 27.0.0; arm64) dumb (GOAT; 0.1.0)` });
 
   test.each(relayForwarders)("a Remote Link %s relay keeps the identity the Home classifies as GOAT", (_name, forward) => {
-    const source = goatHeaders();
-    const result = forward(source);
-    expect(result.get("originator")).toBe(source.get("originator"));
-    expect(result.get("user-agent")).toBe(source.get("user-agent"));
-    expect(classifyUsageClient(result)).toBe("goat");
+    for (const source of [goatHeaders(), goatHeaders("goat2")]) {
+      const result = forward(source);
+      expect(result.get("originator")).toBe(source.get("originator"));
+      expect(result.get("user-agent")).toBe(source.get("user-agent"));
+      expect(classifyUsageClient(result)).toBe("goat");
+    }
   });
 
   test.each(relayForwarders)("a Remote Link %s relay drops identity headers the caller nominated in Connection", (_name, forward) => {
