@@ -603,6 +603,8 @@ La sección **Límites de solicitudes** de la descripción general de proveedore
 
 Proveedores con una consulta activa: OpenAI/Codex, Anthropic, xAI, Cursor, Kimi, Google Antigravity, OpenCode Go, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax, Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code y proveedores personalizados basados en a6api, Abliteration o bf16.ai.
 
+**Ventanas de uso de Synthetic.** Cuando Synthetic responde con contadores de solicitudes, OpenCodex muestra una ventana Subscription, el límite semanal del plan y el límite de búsqueda por hora. Si la ventana Subscription o la semanal se agota, el combo usa su siguiente destino. Un límite de búsqueda agotado no lo cambia. El límite semanal se recupera en pasos pequeños, así que no tiene hora de reinicio.
+
 **Saldos de Venice.** Cualquier alias de proveedor que utilice el endpoint canónico `https://api.venice.ai/api/v1` puede mostrar ventanas separadas de saldo DIEM y USD. La ventana DIEM también muestra el uso del periodo cuando está disponible. La sonda consulta primero `/billing/balance` y recurre a `/api_keys/rate_limits` si la facturación falla o no devuelve un saldo utilizable.
 
 **Uso mensual de Anthropic.** Las cuentas con facturación por uso, como las de Enterprise,
