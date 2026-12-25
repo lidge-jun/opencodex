@@ -39,8 +39,6 @@ export interface AnthropicUsageProbe {
   quota: ProviderQuota | null;
   retireMonthlyFallback?: true;
   failure?: QuotaFailureCode;
-  /** An inactive session's reading from a response without any meter; added to retained rows for display. */
-  sessionDisplay?: ProviderQuotaWindow;
 }
 
 export async function probeAnthropicUsageQuota(
@@ -87,10 +85,10 @@ export async function probeAnthropicUsageQuota(
   const inactiveSessionPercent = inactiveSession ? normalizePercent(inactiveSession.row.percent) : undefined;
   const displayWindows = displayBuckets.flatMap(bucket => familyWindow(bucket) ?? []);
   // An inactive session stays out of fiveHourPercent, which routing reads, but is still worth showing.
-  const sessionResetAt = inactiveSessionPercent === undefined ? undefined : normalizeResetAt(inactiveSession!.row.resets_at);
-  const sessionDisplay: ProviderQuotaWindow | undefined = inactiveSessionPercent === undefined ? undefined
-    : { label: "5h", percent: inactiveSessionPercent, ...(sessionResetAt !== undefined ? { resetAt: sessionResetAt } : {}) };
-  if (sessionDisplay) displayWindows.unshift(sessionDisplay);
+  if (inactiveSessionPercent !== undefined) {
+    const resetAt = normalizeResetAt(inactiveSession!.row.resets_at);
+    displayWindows.unshift({ label: "5h", percent: inactiveSessionPercent, ...(resetAt !== undefined ? { resetAt } : {}) });
+  }
   const paidUsage = parseAnthropicExtraUsage(body.extra_usage)?.state;
   const monthlyPercent = anthropicExtraUsageMonthlyPercent(body, windows);
   if (monthlyPercent !== undefined) shared.monthlyPercent = monthlyPercent;
@@ -103,8 +101,7 @@ export async function probeAnthropicUsageQuota(
   };
   if (!hasQuotaRows(quota)) {
     const retireMonthlyFallback = windows.hasPlanWindow || paidUsage === "disabled";
-    return { quota: null, failure: "response_unusable", ...(retireMonthlyFallback ? { retireMonthlyFallback: true } : {}),
-      ...(sessionDisplay ? { sessionDisplay } : {}) };
+    return { quota: null, failure: "response_unusable", ...(retireMonthlyFallback ? { retireMonthlyFallback: true } : {}) };
   }
   if (decisionQuotaSinkActive()) bindRawDecisionWindows(quota, rawAnthropicUsageWindows(body, quota.updatedAt));
   return { quota: markAnthropicInactiveSessionPercent(markAnthropicFamilyEnumeration(quota, familyEnumeration), inactiveSessionPercent) };

@@ -27,7 +27,6 @@ export type AnthropicQuotaRecoveryResult = Readonly<{
   credentialKey: string;
   /** Null only when the response retires the monthly fallback without supplying meters. */
   quota: ProviderQuota | null;
-  sessionDisplay?: AnthropicUsageProbe["sessionDisplay"];
   /** Account cache diagnostics for a retirement-only response. */
   failureFields?: Pick<AccountQuotaCacheEntry, "unavailable" | "quotaFailure" | "quotaFailureIsCurrent">;
   dispatch?: number;
@@ -184,7 +183,6 @@ function createAnthropicCooldownRecovery(instance: AnthropicInstanceId) {
       const isCurrent = () => probe.isCurrent() && observationCurrent();
       return {
         instance, credentialKey: probe.credentialKey, quota: null, dispatch: observation.dispatch, isCurrent,
-        sessionDisplay: observation.sessionDisplay,
         failureFields: {
           unavailable: true,
           ...(observation.failure ? { quotaFailure: observation.failure, quotaFailureIsCurrent: isCurrent } : {}),
