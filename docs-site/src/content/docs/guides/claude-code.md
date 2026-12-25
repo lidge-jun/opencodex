@@ -102,6 +102,11 @@ Unrecognized names and invalid values are omitted; missing observations are not 
 Tests check the forwarded-header contract used by Claude Code statusLine consumers, including
 fractional utilization and reset times. Account selection and retry behavior are unchanged.
 
+When every usable Claude account has spent its quota and the reset times are known, the 429 answer
+also names the limit and the earliest reset. Claude Code then reports a usage limit instead of a
+temporary server limit, and its **Continue automatically at usage limit** setting works through the
+proxy. If a reset time is unknown, the answer omits both.
+
 Usage reads support Ultra (formerly Max 20x). Pro, Max 5x and Team keep their measured weekly
 meter whichever limit is currently binding. When Anthropic marks the session limit inactive, no
 five-hour meter is shown and that session does not affect routing or exhaustion; the legacy

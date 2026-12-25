@@ -1,6 +1,11 @@
+import type { AnthropicLimitWindow } from "../oauth/anthropic-routing-score";
+
 type Normalize = (value: string) => string | undefined;
 const MAX_EPOCH = 253402300799;
 const STATUS: ReadonlyMap<string, string> = new Map([["allowed", "allowed"], ["rejected", "rejected"]]);
+const CLAIM_HEADER = "anthropic-ratelimit-unified-representative-claim";
+/** The window that set the unified status: `five_hour`, `seven_day` or a `seven_day_<family>` limit. */
+const claim: Normalize = value => /^(?:five_hour|seven_day(?:_[a-z]{1,16}){0,3})$/.test(value) ? value : undefined;
 const count: Normalize = value => {
   if (!/^[0-9]{1,16}$/.test(value)) return undefined;
   const n = Number(value);
@@ -66,7 +71,30 @@ const EXACT: ReadonlyMap<string, Normalize> = new Map([
     [`anthropic-ratelimit-unified${window}-reset`, epoch],
     ...(window ? [[`anthropic-ratelimit-unified${window}-utilization`, utilization] as [string, Normalize]] : []),
   ] as [string, Normalize][]),
+  [CLAIM_HEADER, claim],
 ]);
+const WINDOW_CLAIM: Readonly<Record<AnthropicLimitWindow, string>> = {
+  "five-hour": "five_hour", weekly: "seven_day",
+  Fable: "seven_day_overage_included", Opus: "seven_day_opus", Sonnet: "seven_day_sonnet",
+};
+/**
+ * The limit headers of a refusal this proxy builds for a spent account pool. Claude Code reads a 429
+ * without a representative claim as a server throttle: it shows no reset and never arms "Continue
+ * automatically at usage limit". Empty unless both the reset and the window behind it are known.
+ */
+export function anthropicUsageLimitHeaders(
+  limit: { readonly resetsAt: number | null; readonly window?: AnthropicLimitWindow } | null,
+): Record<string, string> {
+  if (limit === null || limit.resetsAt === null || limit.window === undefined) return {};
+  // Whole seconds, rounded up: a client that wakes at the reset must not arrive before it.
+  const reset = epoch(String(Math.ceil(limit.resetsAt / 1000)));
+  if (reset === undefined) return {};
+  return {
+    "anthropic-ratelimit-unified-status": "rejected",
+    "anthropic-ratelimit-unified-reset": reset,
+    [CLAIM_HEADER]: WINDOW_CLAIM[limit.window],
+  };
+}
 export function anthropicRateLimitHeaders(upstream: Headers): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const [name, normalize] of EXACT) {

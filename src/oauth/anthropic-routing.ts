@@ -1,3 +1,4 @@
+import { anthropicModelFamily } from "./anthropic-model-family";
 import { clearAllAnthropicFamilyQuota, anthropicModelQuotaFor, anthropicModelPercents, anthropicModelRankPercent, anthropicModelWeeklyPercent } from "./anthropic-model-quota";
 import { resetNearWeightOf } from "../routing/machine-weighted-routing";
 import { getAnthropicResetNearQuota } from "../providers/quota/account-cache";
@@ -46,8 +47,9 @@ import {
   parseRateLimitReset,
   parseRetryAfterMs,
   rejectedQuotaWindowsIn,
-  rejectedWindowsResetAt,
+  rejectedWindowsReset,
   usesDeclaredRouteOrder,
+  type AnthropicLimitWindow,
   type OAuthAccountSelection,
   type ScoredAccount,
 } from "./anthropic-routing-score";
@@ -99,10 +101,11 @@ export class AnthropicAccountCooldownError extends Error {
     /**
      * Set only when no account the route can use is admissible and every held one is out on
      * spent quota (#6991). `resetsAt` is the earliest upstream window reset among them (epoch
-     * ms), or null when any held account's reset is unknown. Null overall means at least one hold
-     * is a transient throttle or an entitlement refusal, which a client retry may outlast.
+     * ms), or null when any held account's reset is unknown. `window` is what that reset reopens,
+     * absent when upstream did not name it. Null overall means at least one hold is a transient
+     * throttle or an entitlement refusal, which a client retry may outlast.
      */
-    readonly usageLimit: { readonly resetsAt: number | null } | null = null,
+    readonly usageLimit: { readonly resetsAt: number | null; readonly window?: AnthropicLimitWindow } | null = null,
   ) {
     const scope = routePosition === undefined ? "All Anthropic OAuth accounts" : "Anthropic OAuth accounts for this model route";
     const retryable = `${scope} are temporarily rate-limited`;
@@ -147,14 +150,14 @@ interface AccountHealth {
    * When the rejected windows reopen according to upstream's reset headers, kept even when
    * Retry-After set the deadline. A usage-limit answer reports this, never an admission deadline.
    */
-  quotaResetAt?: number;
+  quotaReset?: { resetAt: number; window?: AnthropicQuotaWindow };
 }
 
 /** See `anthropicAccountHold`: the latest hold on one account and its known window reset. */
 interface AnthropicAccountHold {
   until: number;
   quota: boolean;
-  resetAt?: number;
+  reset?: { resetAt: number; window?: AnthropicLimitWindow };
 }
 
 
@@ -632,27 +635,27 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
    * sixty-second default or the thirty-minute family evidence lifetime.
    */
   function anthropicAccountHold(accountId: string, now: number, model?: string): AnthropicAccountHold | null {
-    const latest = { until: 0, quota: false };
-    let quotaResetAt = 0;
+    const latest: AnthropicAccountHold = { until: 0, quota: false };
     let quotaResetKnown = true;
-    const consider = (until: number | undefined, quota: boolean, reset?: number) => {
+    const consider = (until: number | undefined, quota: boolean, reset?: AnthropicAccountHold["reset"]) => {
       if (until === undefined || until <= now) return;
       if (quota) {
-        if (reset === undefined || reset <= now) quotaResetKnown = false;
-        else quotaResetAt = Math.max(quotaResetAt, reset);
+        if (reset === undefined || reset.resetAt <= now) quotaResetKnown = false;
+        else if (latest.reset === undefined || reset.resetAt > latest.reset.resetAt) latest.reset = reset;
       }
       if (until < latest.until || (until === latest.until && quota)) return;
       latest.until = until;
       latest.quota = quota;
     };
     const entry = getAnthropicAccountHealthSnapshot(accountId, now) ? upstreamHealth.get(accountId) : undefined;
-    consider(entry?.cooldownUntil, entry?.refusalStatus === 429, entry?.quotaResetAt);
+    consider(entry?.cooldownUntil, entry?.refusalStatus === 429, entry?.quotaReset);
     consider(anthropicRatePauseUntil(accountId, now), false);
     const family = anthropicFamilyHoldState(accountId, model);
-    consider(anthropicFamilyRetryAt(accountId, model, now), family?.revalidating === false, family?.resetAt);
+    consider(anthropicFamilyRetryAt(accountId, model, now), family?.revalidating === false,
+      family?.resetAt === undefined ? undefined : { resetAt: family.resetAt, window: anthropicModelFamily(model) });
     if (latest.until === 0) return null;
     return { until: latest.until, quota: latest.quota,
-      ...(latest.quota && quotaResetKnown && quotaResetAt > 0 ? { resetAt: quotaResetAt } : {}) };
+      ...(latest.quota && quotaResetKnown && latest.reset ? { reset: latest.reset } : {}) };
   }
 
   /**
@@ -672,7 +675,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       && !getEligibleAnthropicAccounts(now, model).some(id => decision.accounts.includes(id));
     let earliest: number | null = null;
     let allQuota = true;
-    let earliestReset: number | null = null;
+    let earliestReset: AnthropicAccountHold["reset"];
     let resetsKnown = true;
     for (const account of set.accounts) {
       if (account.paused === true || account.needsReauth === true || !isPoolCredentialUsable(account.id, now)) continue;
@@ -680,14 +683,15 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       const hold = anthropicAccountHold(account.id, now, model);
       if (!hold) continue;
       if (!hold.quota) allQuota = false;
-      else if (hold.resetAt === undefined) resetsKnown = false;
-      else if (earliestReset === null || hold.resetAt < earliestReset) earliestReset = hold.resetAt;
+      else if (hold.reset === undefined) resetsKnown = false;
+      else if (earliestReset === undefined || hold.reset.resetAt < earliestReset.resetAt) earliestReset = hold.reset;
       if (earliest === null || hold.until < earliest) earliest = hold.until;
     }
     if (earliest === null) return new AnthropicAccountCooldownError(null, decision?.position);
     const exhausted = allQuota && routeCandidates(getEligibleAnthropicAccounts(now, model), decision).length === 0;
     return new AnthropicAccountCooldownError(Math.max(1, Math.ceil((earliest - now) / 1000)), decision?.position,
-      exhausted ? { resetsAt: resetsKnown ? earliestReset : null } : null);
+      !exhausted ? null : !resetsKnown || earliestReset === undefined ? { resetsAt: null }
+        : { resetsAt: earliestReset.resetAt, ...(earliestReset.window ? { window: earliestReset.window } : {}) });
   }
 
   /**
@@ -1184,7 +1188,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     // account is back in the rotation a minute later.
     const parsedRetry = parseRetryAfterMs(retryAfterHeader, now);
     const resetDerived = status === 429 && parsedRetry === undefined ? parseRateLimitReset(rateLimitHeaders, now) : undefined;
-    const quotaResetAt = status === 429 ? rejectedWindowsResetAt(rateLimitHeaders, now) : undefined;
+    const quotaReset = status === 429 ? rejectedWindowsReset(rateLimitHeaders, now) : undefined;
     const cooldownMs = parsedRetry ?? resetDerived?.delayMs ?? (status === 403 ? ACCOUNT_REFUSAL_COOLDOWN_MS : DEFAULT_COOLDOWN_MS);
     const cooldownGeneration = noteAnthropicCooldownMutation(failedAccountId);
     upstreamHealth.set(failedAccountId, {
@@ -1197,7 +1201,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       recordedAt: now,
       refusalStatus: status,
       refusedQuotaWindows: status === 429 ? rejectedQuotaWindowsIn(rateLimitHeaders) : [],
-      ...(quotaResetAt !== undefined ? { quotaResetAt } : {}),
+      ...(quotaReset !== undefined ? { quotaReset } : {}),
     });
     sweepExpiredOnWrite(now);
     clearAnthropicSessionAffinityForAccount(failedAccountId);

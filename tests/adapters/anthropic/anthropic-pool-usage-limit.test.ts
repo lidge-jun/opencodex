@@ -322,7 +322,7 @@ test("the reported reset is the last quota window to reopen, not the admission d
   observeAnthropicFamilyQuota(ids[0]!, [{ label: "Fable", scope: "model", percent: 100, rejected: true, resetAt: second + 60 * MINUTE }], now, true);
   holdOnQuota(config, ids[1]!, 600, now, 4 * 3600);
   const refusal = anthropicPoolCooldownError(now, null, "claude-fable-5");
-  expect(refusal.usageLimit).toEqual({ resetsAt: second + 3 * 60 * MINUTE });
+  expect(refusal.usageLimit).toEqual({ resetsAt: second + 3 * 60 * MINUTE, window: "weekly" });
   expect(refusal.retryAfterSeconds).toBe(600);
 });
 
@@ -413,7 +413,7 @@ test("a spent model family is quota, but a family revalidation in flight is not"
   observeAnthropicFamilyQuota(ids[1]!, fable, now, true);
   const spentFamily = anthropicPoolCooldownError(now, null, "claude-fable-5");
   // Both resets are known (the shared window's header and the family window's), so the earlier one.
-  expect(spentFamily.usageLimit).toEqual({ resetsAt: Math.ceil(now / 1000) * 1000 + 20 * MINUTE });
+  expect(spentFamily.usageLimit).toEqual({ resetsAt: Math.ceil(now / 1000) * 1000 + 20 * MINUTE, window: "weekly" });
   // The family does not hold other models, so the pool is not exhausted for Sonnet at all.
   expect(anthropicPoolCooldownError(now, null, "claude-sonnet-4-5").usageLimit).toBeNull();
 
@@ -441,4 +441,73 @@ test("a combo child keeps the retryable form and wording so its combo still owns
   const direct = anthropicPoolCooldownResponse(refusal, { logCtx });
   expect(await errorOf(direct)).toMatchObject({ type: "usage_limit_reached", resets_at: Math.ceil((now + MINUTE) / 1000) });
   expect(logCtx.errorCode).toBe("usage_limit_reached");
+});
+
+const LIMIT = "anthropic-ratelimit-unified";
+const limitHeaders = (response: Response) => Object.fromEntries([...response.headers].filter(([name]) => name.startsWith("anthropic-ratelimit-")));
+
+function postMessages(config: OcxConfig, model = "anthropic/claude-sonnet-4-5") {
+  return handleClaudeMessages(new Request("http://localhost/v1/messages", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "fixture" }], max_tokens: 32, stream: false }),
+  }), config, { model: "", provider: "" }, { admission: { kind: "loopback", source: "loopback" }, requestId: "fixture", start: Date.now() });
+}
+
+// Claude Code reads a 429 without a representative claim as a server throttle, so it shows no reset
+// and never arms "Continue automatically at usage limit".
+test.each([["5h", "five_hour"], ["7d", "seven_day"]] as const)("translated Messages names the spent %s window of an exhausted pool", async (window, claim) => {
+  const ids = await seed(2);
+  const config = configFor(true, () => spent(window, 1800));
+  const before = Math.floor(Date.now() / 1000);
+  for (const phase of ["last upstream refusal", "local selection refusal"]) {
+    const response = await postMessages(config);
+    const text = await response.text();
+    expect(response.status, phase).toBe(429);
+    expect(JSON.parse(text).error.type, phase).toBe("rate_limit_error");
+    const headers = limitHeaders(response);
+    expect(headers, phase).toEqual({ [`${LIMIT}-status`]: "rejected", [`${LIMIT}-representative-claim`]: claim, [`${LIMIT}-reset`]: expect.any(String) });
+    expect(Number(headers[`${LIMIT}-reset`]) - before, phase).toBeWithin(1800, 1811);
+    expectNoAccountMaterial(text + JSON.stringify(headers), ids);
+    // Both accounts refused in the first turn; the second turn must not send at all.
+    expect(sent, phase).toHaveLength(2);
+  }
+});
+
+test.each([["Fable", "claude-fable-5", "seven_day_overage_included"], ["Opus", "claude-opus-5-6", "seven_day_opus"], ["Sonnet", "claude-sonnet-4-5", "seven_day_sonnet"]] as const)(
+  "the claim follows the account that reopens first, and a spent %s family names its own window", async (label, model, claim) => {
+  const ids = await seed(2);
+  const config = configFor(true);
+  const now = Date.now();
+  const second = Math.ceil(now / 1000);
+  holdOnQuota(config, ids[0]!, 6 * 3600, now);
+  observeAnthropicFamilyQuota(ids[1]!, [{ label, scope: "model", percent: 100, rejected: true, resetAt: (second + 3600) * 1000 }], now, true);
+  expect(limitHeaders(await postMessages(config, `anthropic/${model}`))).toEqual({
+    [`${LIMIT}-status`]: "rejected", [`${LIMIT}-reset`]: String(second + 3600), [`${LIMIT}-representative-claim`]: claim,
+  });
+});
+
+test.each([["five_hour", "five-hour"], ["seven_day", "weekly"], ["fixture_unknown", undefined], [undefined, undefined]] as const)(
+  "a refusal that marked no window rejected takes it from the claim %p", async (claim, window) => {
+    const ids = await seed(2);
+    const config = configFor(true);
+    const now = Date.now();
+    const reset = Math.ceil(now / 1000) + 600;
+    for (const id of ids) recordAnthropicAccount429(config, id, "600", now, new Headers({ [`${LIMIT}-status`]: "rejected",
+      [`${LIMIT}-reset`]: String(reset), ...(claim ? { [`${LIMIT}-representative-claim`]: claim } : {}) }));
+    expect(anthropicPoolCooldownError(now).usageLimit).toEqual({ resetsAt: reset * 1000, ...(window ? { window } : {}) });
+    expect(Object.keys(limitHeaders(await postMessages(config)))).toHaveLength(window ? 3 : 0);
+  });
+
+test.each(["transient hold", "unknown reset", "combo", "Responses client"] as const)("no limit headers for: %s", async kind => {
+  const ids = await seed(2);
+  const config = configFor(true);
+  const now = Date.now();
+  holdOnQuota(config, ids[0]!, 600, now);
+  if (kind === "transient hold") pauseAnthropicRateAdmission(ids[1]!, now + 10 * MINUTE);
+  else holdOnQuota(config, ids[1]!, 600, now, kind === "unknown reset" ? null : 600);
+  config.combos = { ordinary: { strategy: "failover", targets: [{ provider: "anthropic", model: "claude-sonnet-4-5" }] } };
+  const response = kind === "Responses client" ? await post(config) : await postMessages(config, kind === "combo" ? "combo/ordinary" : undefined);
+  expect(response.status).toBeGreaterThanOrEqual(429);
+  expect(limitHeaders(response)).toEqual({});
+  expect(sent).toHaveLength(0);
 });
