@@ -6982,6 +6982,23 @@ describe("OpenAI API trusted catalog augmentation", () => {
     expect(lowered.find(row => row.id === "gpt-5.6-luna")).toMatchObject({ contextWindow: 350_000, maxInputTokens: 350_000 });
   });
 
+  test("trusted API rows keep the user-configured reasoning ladder and persistent opt-in (#10235)", () => {
+    const rows = augmentRoutedModelsWithRegistryOpenAiApiRows([], openAiApiCatalogConfig({
+      modelReasoningEfforts: {
+        "gpt-6.3-astra": ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
+      },
+    }));
+    const astra = rows.find(row => row.provider === "openai-apikey" && row.id === "gpt-6.3-astra");
+    expect(astra?.reasoningEfforts).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+    expect(astra?.configuredPersistentReasoning).toBe(true);
+
+    const entries = buildCatalogEntries(nativeTemplate(), [], rows);
+    const entry = entries.find(row => row.slug === "openai-apikey/gpt-6.3-astra");
+    const levels = (entry?.supported_reasoning_levels as Array<{ effort: string }> | undefined)
+      ?.map(level => level.effort);
+    expect(levels).toContain("persistent");
+  });
+
   test("routed auto-compaction is bounded by max-input after effective context caps", () => {
     const entries = buildCatalogEntries(nativeTemplate(), [], [
       { provider: "openai-apikey", id: "gpt-5.6-sol", contextWindow: 1_050_000, maxInputTokens: 922_000 },
