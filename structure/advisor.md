@@ -570,9 +570,9 @@ Integration pages show completed-installation guidance only for a mounted Adviso
 `contextMode: "full"` expands bounded per-message/transcript caps (128k/512k chars) and strips
 `<system-reminder>` wrappers before clipping.
 
-`src/advisor/client-mcp.ts` manages per-client `opencodex-advisor` MCP registration (the clients' paths and entry formats come from `src/integrations/mcp-client-config.ts`, which Google Colab shares; `selfLaunchArgv`
-for both source-entrypoint and standalone executable installs plus explicit `OPENCODEX_HOME` and `BUN_BE_BUN=1`
-propagation), hooks (OpenCodex appends one standalone `UserPromptSubmit` group running the POSIX single-quoted script path, and records it with the hook script and skill file in `<configDir>/advisor-hook-registrations.json`; when the same command is already registered by the user, or ambiguously, the file is left as it is and nothing is recorded; the hook script's own path assignments are single-quoted too), and skills across compatible clients (`workbuddy`, `workbuddy-ai`, `qoder`, `qoder-cn`,
+`src/advisor/client-mcp.ts` manages per-client `opencodex-advisor` MCP registration. It shares the JSON client registry in `src/integrations/mcp-client-config.ts` with Google Colab. Only registered JSON clients update routing fingerprints. Command Code receives exactly the command, arguments and environment. Advisor uses `selfLaunchArgv`
+for both source and standalone installs. It passes `OPENCODEX_HOME` and `BUN_BE_BUN=1` to the launched process.
+OpenCodex appends one standalone `UserPromptSubmit` group running the POSIX single-quoted script path, and records it with the hook script and skill file in `<configDir>/advisor-hook-registrations.json`. A user-owned or ambiguous command is left untouched and unrecorded. The hook script also single-quotes its path assignments. Client support includes skills and MCP registration (`workbuddy`, `workbuddy-ai`, `qoder`, `qoder-cn`,
 `commandcode`, `cline` with 900s timeout and explicit user confirmation, `opencode` with 900_000ms
 timeout and `skills/`, optional `claude`). The reminder requires readable Advisor settings and an executable runtime before checking proxy health. Skill files (`ADVISOR_SKILL_MARKER`) and hook scripts
 (`ADVISOR_HOOK_MARKER`) carry markers for status display only; ownership is the recorded path and content hash, so a marked file OpenCodex did not record writing, and symlinks, are never

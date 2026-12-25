@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { ADVISOR_MCP_SERVER_NAME, advisorCommandArgs, mountAdvisorMcpForClient, unmountAdvisorMcpForClient } from "../../src/advisor/client-mcp";
 import {
   COLAB_CLIENT_IDS, COLAB_MCP_SERVER_NAME, ColabClientError, connectColabClient, disconnectColabClient, disconnectRecordedColabClients, listColabClients,
   type ColabClientId, type ColabConnectOptions,
@@ -74,6 +75,24 @@ test("Codex appears once beside the JSON clients, and none are found in an empty
   expect(clients.map(client => client.configPath)).toEqual(COLAB_CLIENT_IDS.map(fileOf));
   for (const id of COLAB_CLIENT_IDS) expect(refusal(() => connectColabClient(id, options))).toMatchObject({ code: "client_not_found", httpStatus: 404 });
   expect(readdirSync(home)).toEqual([]);
+});
+
+test("Command Code keeps separate Advisor and Colab entries when either is disconnected", () => {
+  const id = "commandcode";
+  write(id, '{"mcpServers":{"other":{"command":"keep"}}}');
+  expect(mountAdvisorMcpForClient(id, options).ok).toBe(true);
+  const advisor = parse(id).mcpServers[ADVISOR_MCP_SERVER_NAME];
+  expect(advisor).toEqual(mcpConfig.buildClientMcpEntry("commandcode", advisorCommandArgs(join(home, ".opencodex"), options),
+    { waitVariable: "OCX_ADVISOR_MCP_WAIT_MS", description: "" }));
+  expect(connectColabClient(id, options).client.state).toBe("connected");
+  expect(parse(id).mcpServers[ADVISOR_MCP_SERVER_NAME]).toEqual(advisor);
+  expect(disconnectColabClient(id, options).changed).toBe(true);
+  expect(parse(id).mcpServers[ADVISOR_MCP_SERVER_NAME]).toEqual(advisor);
+  const original = connectColabClient(id, options);
+  expect(original.client.state).toBe("connected");
+  const entry = entryOf(id);
+  expect(unmountAdvisorMcpForClient(id, options).ok).toBe(true);
+  expect(parse(id).mcpServers).toEqual({ other: { command: "keep" }, [COLAB_MCP_SERVER_NAME]: entry });
 });
 
 describe.each(JSON_CLIENTS.map(id => [id] as const))("%s", id => {

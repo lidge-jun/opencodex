@@ -230,12 +230,13 @@ export function readJsonObject(path: string): { text: string | null; doc: JsonOb
  */
 export function syncOwnershipFingerprintIfClean(
   configDir: string,
-  clientId: JsonMcpClientId,
+  clientId: string,
   configPath: string,
   beforeText: string | null,
   afterText: string,
 ): void {
-  if (beforeText === null) return;
+  // A pending cleanup can refer to a client outside this JSON registry.
+  if (beforeText === null || !Object.hasOwn(MCP_CLIENTS, clientId)) return;
   const dir = integrationsDir(configDir);
   const records = readRecords(dir);
   const record = records[clientId as keyof typeof records] as OwnershipRecord | undefined;

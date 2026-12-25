@@ -19,7 +19,6 @@ import {
   resolveSafeHome,
   syncOwnershipFingerprintIfClean,
   type JsonObj,
-  type McpClientFacts,
   type McpClientLocation,
   type McpClientOptions,
   type McpServerCommand,
@@ -86,8 +85,12 @@ interface ResolvedClientPaths extends McpClientLocation {
   approvalsPath?: string;
 }
 
-interface ClientSpec extends McpClientFacts {
+interface ClientSpec {
+  id: AdvisorMcpClientId;
+  label: string;
   defaultAutoMount: boolean;
+  mcpContainer: "mcpServers" | "mcp";
+  entryFormat: "workbuddy" | "qoder" | "commandcode" | "cline" | "opencode" | "claude";
   supportsHooks: boolean;
   supportsSkills: boolean;
   resolvePaths: (home: string, env: NodeJS.ProcessEnv) => ResolvedClientPaths;
@@ -219,10 +222,16 @@ export function advisorCommandArgs(configDir: string, options?: AdvisorMcpSyncOp
 }
 
 function buildMcpEntry(spec: ClientSpec, configDir: string, options?: AdvisorMcpSyncOptions): JsonObj {
-  return buildClientMcpEntry(spec.entryFormat, advisorCommandArgs(configDir, options), {
-    waitVariable: "OCX_ADVISOR_MCP_WAIT_MS",
-    description: "OpenCodex Advisor MCP server (consult the configured stronger expert model)",
-  });
+  const { command, args, env } = advisorCommandArgs(configDir, options);
+  switch (spec.entryFormat) {
+    case "commandcode":
+      return { command, args, env };
+    default:
+      return buildClientMcpEntry(spec.entryFormat, { command, args, env }, {
+        waitVariable: "OCX_ADVISOR_MCP_WAIT_MS",
+        description: "OpenCodex Advisor MCP server (consult the configured stronger expert model)",
+      });
+  }
 }
 
 function backupOnceBeforeEdit(configDir: string, clientId: AdvisorMcpClientId, targetPath: string, text: string | null): void {
