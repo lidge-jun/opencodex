@@ -31,8 +31,9 @@ round-robin threshold filtering for that account, including the weekly five-hour
 Unknown source usage does not force a switch, and unknown usage counts as headroom for round-robin
 placement. Existing reset-aware last-good normalization remains the freshness authority. Known
 below-threshold candidates are preferred; unknown and all-drained sets retain the legacy
-ranking/fallback (for `round-robin`, falling back to non-exhausted candidates and then all eligible
-accounts). Thresholds are preferences, not exclusions: model routes do not widen merely because
+ranking/fallback (for `round-robin`, building the candidate base in tiers: model-and-window-available,
+then window-available when the model filter leaves none, then all eligible accounts only when the
+window filter also leaves none, before applying the threshold headroom preference to that base). Thresholds are preferences, not exclusions: model routes do not widen merely because
 candidates are drained. Manual/affinity and identity-less RR/fill-first priorities remain subject to
 the requested model's shared/family exhaustion evidence; unrelated family windows cannot displace
 them. Failover alternates (`pickAlternateAnthropicAccount`) keep plain ring order under

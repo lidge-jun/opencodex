@@ -18,7 +18,7 @@ sessions uniquement, `anthropicAccountPool.strategy` sélectionne un compte éli
 conserve le compte actif jusqu'à ce que son utilisation dans la fenêtre définie par
 `anthropicAccountPool.quotaWindow` (`five-hour` par défaut, `weekly` ou `max-utilization`) atteigne
 `autoSwitchThreshold` (80 par défaut), puis passe au compte le moins utilisé, en privilégiant les comptes encore sous leur propre seuil ; `round-robin`
-répartit uniformément les nouvelles sessions non liées entre les comptes éligibles encore sous leur `autoSwitchThreshold` effectif dans `quotaWindow` (une utilisation inconnue et un seuil effectif de `0` comptent comme ayant de la marge ; si aucun n'a de marge de seuil, il conserve les candidats non épuisés par modèle ou fenêtre et n'élargit à tous les comptes éligibles que lorsque ces filtres d'épuisement ne laissent aucun candidat ; `stickyLimit`, `1` par défaut) ; `fill-first` utilise le compte actif jusqu'à
+répartit uniformément les nouvelles sessions non liées entre les candidats encore sous leur `autoSwitchThreshold` effectif dans `quotaWindow` (une utilisation inconnue et un seuil effectif de `0` comptent comme ayant de la marge ; le filtrage privilégie d'abord les comptes qui passent les filtres de fenêtre 5 heures en `weekly` et d'épuisement de modèle, retombe sur les comptes disponibles par fenêtre si le filtre de modèle n'en laisse aucun, puis sur tous les comptes éligibles uniquement si le filtre de fenêtre n'en laisse aucun, avant d'appliquer la préférence de seuil à cet ensemble ; `stickyLimit`, `1` par défaut) ; `fill-first` utilise le compte actif jusqu'à
 un délai de récupération, une réauthentification ou le seuil, puis passe au suivant. Cette fonction est
 **désactivée par défaut** et reste expérimentale.
 
