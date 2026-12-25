@@ -6,7 +6,7 @@ import { handleColabCommand } from "../../src/cli/colab";
 import { offerColabClients } from "../../src/cli/colab-clients";
 import { handleLogoutCommand } from "../../src/cli/logout-command";
 import { listColabClients } from "../../src/colab/client-connect";
-import { readColabClient, readColabState } from "../../src/colab/state";
+import { getColabStatePath, readColabClient, readColabState, updateColabSettings } from "../../src/colab/state";
 import type { ColabStatus } from "../../src/colab/status";
 import { getCredential } from "../../src/oauth/store";
 import { handleManagementAPI } from "../../src/server/management-api";
@@ -182,6 +182,80 @@ describe("with a running proxy", () => {
 });
 
 describe("ocx colab status", () => {
+  test("both agent formats omit saved accounts, and withhold work when access or sign-in is missing", async () => {
+    const status = {
+      client: { source: "imported", projectNumber: "private-project" },
+      signIn: { state: "signed_in", email: "active@example.com" },
+      agentAccess: true as boolean | null, limits: {}, plan: "pro", runtimeSpecs: null, problem: null,
+      runtimes: [{ id: "ocx-active", variant: "CPU", runningJobs: 1 }],
+      jobs: [{ jobId: "job-active", client: "private-client", status: "in_progress" }],
+      savedAccountRuntimes: [{ id: "ocx-saved", account: "private-alias" }], otherRuntimes: 0,
+    };
+    const deps = {
+      baseUrl: "http://127.0.0.1:1",
+      fetchImpl: (async () => Response.json(status)) as unknown as typeof fetch,
+      agentDriven: () => true,
+    };
+    const read = async (...args: string[]) => {
+      const result = await run([], () => handleColabCommand(args, deps));
+      expect(result).toMatchObject({ code: 0, err: "" });
+      expect(result.out).not.toMatch(/private-|example\.com|ocx-saved|savedAccountRuntimes|Other account/);
+      return result.out;
+    };
+    expect(await read()).toContain("ocx-active");
+    expect(JSON.parse(await read("status", "--json"))).toMatchObject({ agentAccess: true, jobs: [{ jobId: "job-active" }] });
+    for (const access of [false, null]) {
+      status.agentAccess = access;
+      expect(await read("status")).not.toMatch(/ocx-active|job-active/);
+      expect(JSON.parse(await read("--json"))).toEqual({ agentAccess: access });
+    }
+    status.agentAccess = true;
+    status.signIn.state = "signed_out";
+    expect(await read("status")).not.toContain("ocx-active");
+    expect(JSON.parse(await read("--json"))).toMatchObject({ runtimes: [], jobs: [] });
+    const person = await run([], () => handleColabCommand(["status", "--json"], { ...deps, agentDriven: () => false }));
+    expect(JSON.parse(person.out)).toEqual(status);
+  });
+
+  test("local status also withholds the address after agent access is turned off", async () => {
+    await run(["setup", google.writeClientFile()]);
+    await google.signIn();
+    google.api = proAccountApi;
+    await run(["agents", "off"]);
+    const result = await run([], () => handleColabCommand(["status", "--json"], { ...noProxy, agentDriven: () => true }));
+    expect(JSON.parse(result.out)).toEqual({ agentAccess: false });
+    expect((await run(["status"])).out).toContain("@example.com");
+  });
+
+  for (const damage of ["missing", "damaged"]) {
+    test(`recovering a ${damage} policy keeps agents off while restoring the client and limits`, async () => {
+      const original = google.writeClientFile();
+      expect((await run(["setup", original])).code).toBe(0);
+      await google.signIn();
+      const limits = { maxRuntimes: 1, maxRuntimeMinutes: 45 };
+      updateColabSettings({ agentAccess: false, limits });
+      const path = getColabStatePath();
+      if (damage === "missing") rmSync(path);
+      else writeFileSync(path, "{");
+      expect((await run(["agents", "off"])).code).not.toBe(0);
+      expect((await run([], () => handleLogoutCommand(["google-colab"], noProxy))).code).toBe(0);
+      expect(getCredential("google-colab")).toBeNull();
+      if (damage === "damaged") rmSync(path);
+      expect((await run(["agents", "off"])).code).toBe(0);
+      expect((await run(["setup", original])).code).toBe(0);
+      await google.signIn();
+      expect(readColabState()).toMatchObject({ agentAccess: false, client: { clientId: FAKE_CLIENT_ID } });
+      const request = new ManagementRequest("http://localhost/api/colab/settings", {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ limits }),
+      });
+      const saved = await handleManagementAPI(request, new URL(request.url), { port: 10100, defaultProvider: "openai", providers: {} }, {}, "admin-token");
+      expect(saved?.status).toBe(200);
+      expect(readColabState()).toMatchObject({ agentAccess: false, limits });
+      expect((await run(["agents", "on"])).code).toBe(0);
+      expect(readColabState()).toMatchObject({ agentAccess: true, limits });
+    });
+  }
+
   test("leads from setup to sign-in to the plan and back out, without a proxy", async () => {
     expect((await run([])).out.split("\n")).toEqual(["Google client: none", "Signed in:     no", "Next: ocx colab setup"]);
     await run(["setup", google.writeClientFile()]);

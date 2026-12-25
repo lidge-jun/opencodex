@@ -21,7 +21,7 @@ export function createColabService(options: ColabRuntimesOptions): ColabService 
   const { clock } = options;
   const runtimes = new ColabRuntimes(options);
   const connections = new ColabConnections(runtimes, clock);
-  return { clock, runtimes, jobs: new ColabJobs(runtimes, new ColabKernels(connections, clock), clock), files: new ColabFiles(runtimes, connections) };
+  return { clock, runtimes, jobs: new ColabJobs(runtimes, new ColabKernels(connections, clock), clock), files: new ColabFiles(runtimes, connections, clock) };
 }
 
 let service: ColabService | undefined;

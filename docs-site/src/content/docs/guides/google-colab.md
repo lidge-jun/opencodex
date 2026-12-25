@@ -61,9 +61,10 @@ You can save several Google accounts. One is in use, and only you change that:
 OpenCodex never switches by itself, not at a limit and not when a sign-in has expired. Colab does
 not allow several accounts to be used to get around its limits.
 
-After a switch, new work goes to the account in use. Work that is already running finishes in the
-account that started it. The dashboard and `ocx colab status` still list the runtimes of that
-account, and you can stop them there or with `ocx colab stop`.
+New work uses the selected account. Jobs already running in another account can finish there.
+To cancel one, select its account first. A transfer already in progress can continue with its
+next verified part. You can stop OpenCodex runtimes across saved accounts from the dashboard or
+by running `ocx colab stop` in your own terminal.
 
 All saved accounts use the same client file, so the client has to admit each of them. For that, use
 the client file of an **External** app that lists every account as a test user. Those sign-ins end
@@ -105,10 +106,21 @@ An agent can stop runtimes that OpenCodex started in the account currently in us
 notebooks appear only as a count. You can still stop a runtime in another saved account from the dashboard.
 
 To pause access without signing out, turn off **Let agents use Colab** or run `ocx colab agents off`.
-Agents can still cancel a job or stop a runtime. They receive no job output while access is off.
-If `colab.json` is missing or damaged while you are signed in, restore a valid copy with your settings.
-To start over instead, sign out of every Colab account first. Then move the damaged file aside if
-it exists, configure access and limits again, and sign back in.
+Agents can still cancel jobs and stop runtimes in the selected account. OpenCodex withholds job
+output while access is off. Agents can check the progress of file transfers they already started.
+
+### Recover your settings
+
+If `colab.json` is missing or damaged while you are signed in, restore a valid copy with your
+settings. If you have to start over, follow these steps in your own terminal and the dashboard.
+
+1. Sign out of all Colab accounts. Check any unconfirmed runtime stops in **Manage sessions** in Colab.
+   Move the damaged file aside only after signing out. Skip that step if the file is missing.
+2. Run `ocx colab agents off` so agents cannot start work during recovery.
+3. If you imported a Google client, import it again with `ocx colab setup <client-file.json>`.
+   Use the original Desktop app JSON file.
+4. Sign in with `ocx login google-colab`. Restore your limits under **Advanced** in the dashboard.
+   Check the limits and the selected account before turning access back on, if you want it.
 
 ## What it costs
 
@@ -130,9 +142,10 @@ runtimes may exist at the same time and how long one may live.
   `ocx colab connect <client> --root <folder>`.
   Reconnecting keeps the selected folders. A new download without overwrite needs a file system
   that supports hard links. Avoid moving or replacing folders during transfers.
-- The sign-in and the client file stay on this computer, in the OpenCodex home. They are readable
-  only by your user account but not encrypted. Agents never get them, nor your address or project
-  number.
+- Your login and client file stay in the OpenCodex home on this computer. File permissions protect
+  them. They are stored without encryption. MCP tools receive no Google credentials, email address
+  or project number. When OpenCodex detects an agent-driven CLI, it hides saved account lists and
+  limits the status output. An agent with shell access still has your OS account's file permissions.
 - OpenCodex asks Google only for your account's identity and address and for access to Colab.
 
 ## Remove it

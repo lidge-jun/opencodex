@@ -62,6 +62,47 @@ beforeEach(async () => {
 afterEach(async () => { await google.dispose(); });
 
 describe("ocx colab accounts", () => {
+  test("an agent cannot list saved accounts through either command or an ambiguous match", async () => {
+    const { deps, requests } = proxy();
+    const agent = { ...deps, agentDriven: () => true };
+    for (const flags of [[], ["--json"]]) {
+      for (const result of [
+        await colab(["accounts", ...flags], agent),
+        await capture(() => cmdAccount(["list", ID, ...flags], agent)),
+      ]) {
+        expect(result).toMatchObject({ code: 1, out: "", err: expect.stringContaining("agent_consent_required") });
+        expect(result.err).not.toMatch(/example\.com|\blab\b/);
+      }
+    }
+    expect(requests).toEqual([]);
+    for (const args of [["remove", ID, "example.com", "--yes"], ["alias", ID, "example.com", "new"]]) {
+      const result = await capture(() => cmdAccount(args, agent));
+      expect(result.err).toContain("Several saved accounts match");
+      expect(result.err).not.toMatch(/example\.com|\blab\b/);
+    }
+    expect(listAccounts(ID).map(row => row.id)).toEqual(ids);
+  });
+
+  test("agent list fan-out skips Colab without suppressing other providers", async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname === "/api/oauth/providers") return Response.json({ providers: [ID, "anthropic"] });
+      if (pathname === "/api/oauth/accounts") seen.push(searchParams.get("provider")!);
+      return Response.json({ accounts: [] });
+    }) as unknown as typeof fetch;
+    for (const flags of [[], ["--json"]]) {
+      seen.length = 0;
+      const result = await capture(() => cmdAccount(["list", "--all", ...flags], {
+        baseUrl: "http://127.0.0.1:1", agentDriven: () => true, fetchImpl,
+      }));
+      expect(result.code).toBe(0);
+      expect(seen).toContain("anthropic");
+      expect(seen).not.toContain(ID);
+      expect(result.out).not.toContain(ID);
+    }
+  });
+
   test("numbers the saved accounts, masks them and marks the one in use", async () => {
     await setAccountPlan(ID, ids[0]!, "pro_plus");
     const { code, out } = await colab(["accounts"]);
@@ -214,11 +255,12 @@ describe("the account commands", () => {
 
 describe("signing in through a running proxy", () => {
   /** `ocx account login` against a proxy that reports these states one after the other. */
-  async function login(...states: Record<string, unknown>[]) {
+  async function login(agent: boolean, json: boolean, ...states: Record<string, unknown>[]) {
     const sleep = spyOn(Bun, "sleep").mockResolvedValue(undefined);
     const fetchImpl = (async (url: string) => Response.json(new URL(url).pathname === "/api/oauth/login" ? { url: "https://accounts.example.test/auth" } : states.shift() ?? {})) as unknown as typeof fetch;
     try {
-      return await capture(() => handleAccountAuthCommand("login", [ID], { baseUrl: "http://127.0.0.1:1", fetchImpl }));
+      const deps = { baseUrl: "http://127.0.0.1:1", fetchImpl, agentDriven: () => agent };
+      return await capture(() => handleAccountAuthCommand("login", [ID, ...(json ? ["--json"] : [])], deps));
     } finally { sleep.mockRestore(); }
   }
 
@@ -236,7 +278,7 @@ describe("signing in through a running proxy", () => {
   });
 
   test("waits for the new sign-in, not for the one that is there, and leaves that in use", async () => {
-    const result = await login({ loggedIn: true, done: false }, { loggedIn: false, done: true });
+    const result = await login(false, false, { loggedIn: true, done: false }, { loggedIn: false, done: true });
     expect(result.code).toBe(0);
     expect(result.out).toContain("Logged in to google-colab. Check it with: ocx colab status");
     expect(result.out).toMatch(/Google Colab uses p\*+e@example\.com\. Signing in does not change that\./);
@@ -244,9 +286,17 @@ describe("signing in through a running proxy", () => {
     expect(result.out).not.toContain("ocx models");
   });
 
+  test("a completed sign-in only shows the saved accounts to a person", async () => {
+    const plain = await login(true, false, { done: true });
+    expect(plain.out).toContain("Logged in to google-colab. Check it with: ocx colab status");
+    expect(plain.out).not.toMatch(/example\.com|\blab\b|Switch with/);
+    expect(JSON.parse((await login(true, true, { done: true })).out)).toEqual({ ok: true });
+    expect(JSON.parse((await login(false, true, { done: true })).out).accounts).toHaveLength(2);
+  });
+
   test("shows why it ended", async () => {
     const reason = "The time for the Google Colab sign-in ran out, so nothing was saved. Start again with: ocx login google-colab";
-    expect(await login({ done: false }, { done: true, error: reason })).toMatchObject({ code: 1, err: `Error: ${reason}` });
+    expect(await login(false, false, { done: false }, { done: true, error: reason })).toMatchObject({ code: 1, err: `Error: ${reason}` });
   });
 });
 

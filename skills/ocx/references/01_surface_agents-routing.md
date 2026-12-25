@@ -239,7 +239,7 @@ State-changing: no. JSON mode: `payload`.
 | `--json` | boolean | Emit the status as JSON. |
 
 - Asks the running proxy and reads the same files locally when none runs. Asks Google only while signed in.
-- Never prints a token or the client secret. The account email follows privacy.maskEmails.
+- Never prints a token or the client secret. User output follows privacy.maskEmails. Agent-driven output omits email, project number and other accounts. When agent access is off or unknown, it shows only the access state.
 
 ### `ocx colab setup`
 
@@ -276,7 +276,7 @@ Drives no management route.
 |---|---|---|
 | `--json` | boolean | Emit number, ID, alias, email, plan, inUse and signInAgain per account. |
 
-- Reads the stored sign-ins of this machine and asks Google nothing. The email follows privacy.maskEmails, and the plan is the one the last status showed.
+- User command only. Reads the stored sign-ins of this machine and asks Google nothing. The email follows privacy.maskEmails, and the plan is the one the last status showed.
 
 ### `ocx colab use`
 

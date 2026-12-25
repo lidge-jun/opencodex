@@ -118,24 +118,120 @@ describe("a runtime of an account that is not in use", () => {
     expect((await status()).savedAccountRuntimes).toEqual([expect.objectContaining({ id: one, account: expect.stringMatching(/^p\*+e@example\.com$/) })]);
   });
 
-  test("can still be told to stop its code", async () => {
-    colab.python = () => new Promise(() => {});
-    const job = await ocx.job("run");
-    await use(second);
-    await ocx.follow(job.jobId, { action: "cancel" });
-    await settle();
-    expect(await ocx.follow(job.jobId)).toEqual(expect.not.objectContaining({ failure: expect.anything() }));
-    expect((await ocx.follow(job.jobId)).status).toBe("cancelled");
+  for (const agentAccess of [true, false]) {
+    test(`only the selected account can cancel its job with agent access ${agentAccess ? "on" : "off"}`, async () => {
+      colab.python = (_code, _variables, { print }) => {
+        print("before cancel\n");
+        return new Promise(() => {});
+      };
+      const job = await ocx.job("run", { session: "original" });
+      const id = job.runtime!.id;
+      const cancel = () => ocx.call("POST", `/api/colab/jobs/${job.jobId}`, { action: "cancel", waitMs: 1_000 });
+      const interrupts = () => colab.fileRequests.filter(request => request.url.endsWith("/interrupt")).length;
+      await use(second);
+      expect(inUse()).toBe(second);
+      if (!agentAccess) expect((await ocx.call("PUT", "/api/colab/settings", { agentAccess })).status).toBe(200);
+      expect(await cancel()).toMatchObject({ status: 404, body: { code: "job_not_found" } });
+      await settle();
+      expect(interrupts()).toBe(0);
+      expect(colab.kernel.state).toBe("busy");
+      expect(colab.started).toHaveLength(1);
+      expect([...colab.runtimes.keys()]).toEqual([id]);
+      expect(ocx.service.jobs.get(job.jobId).cancelled.signal.aborted).toBe(false);
+      if (agentAccess) expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress", session: "original", runtime: { id } });
+
+      await use(first);
+      expect(inUse()).toBe(first);
+      const answer = await cancel();
+      expect(answer).toMatchObject({ status: 200, body: { status: "cancelled" } });
+      expect(interrupts()).toBe(1);
+      if (!agentAccess) {
+        expect(answer.body).toMatchObject({ outputWithheld: true, runtime: null });
+        expect(answer.body).not.toHaveProperty("stdout");
+        await ocx.call("PUT", "/api/colab/settings", { agentAccess: true });
+      }
+      const ended = await ocx.follow(job.jobId);
+      expect(ended).not.toHaveProperty("failure");
+      expect(ended).toMatchObject({ status: "cancelled", stdout: "before cancel\n", session: "original", runtime: { id } });
+      expect(colab.started).toHaveLength(1);
+    });
+  }
+
+  test("a finished job ID cannot be used to cancel while signed out", async () => {
+    const { jobId } = await ocx.job("run");
+    expect((await remove(second)).status).toBe(200);
+    expect((await ocx.call("POST", `/api/oauth/logout?provider=${ID}`)).status).toBe(200);
+    expect(getCredential(ID)).toBeNull();
+    expect(ocx.service.jobs.get(jobId).outcome?.status).toBe("done");
+    expect(await ocx.call("POST", `/api/colab/jobs/${jobId}`, { action: "cancel" }))
+      .toMatchObject({ status: 404, body: { code: "job_not_found" } });
   });
 
-  test("finishes a file transfer that has begun, and starts none", async () => {
+  test("an upload across a switch requires the next part from the admitted transfer", async () => {
     const id = await ocx.ready();
-    const put = (path: string, part: number, last: boolean) => ocx.raw("PUT", `/api/colab/runtimes/${id}/files?${new URLSearchParams({ path, part: String(part), last: last ? "1" : "0", upload: "one" })}`, { bytes: Buffer.from(`part ${part}. `) });
-    expect((await put("/content/a.txt", 1, false)).status).toBe(200);
+    const put = (path: string, part: number, last: boolean, continuation?: string | null, upload = "one", client = "client-a") =>
+      ocx.raw("PUT", `/api/colab/runtimes/${id}/files?${new URLSearchParams({ path, part: String(part), last: last ? "1" : "0", upload, client })}`,
+        { bytes: Buffer.from(`part ${part}. `), continuation });
+    const start = await put("/content/a.txt", 1, false);
+    expect(start.status).toBe(200);
+    const ticket = start.headers.get("x-ocx-colab-next");
     await use(second);
-    expect((await put("/content/a.txt", 2, true)).status).toBe(200);
+    const sent = colab.fileRequests.length;
+    expect((await put("b.txt", 1, true)).status).toBe(404);
+    expect((await put("a.txt", 2, true)).status).toBe(404);
+    expect((await put("b.txt", 2, true, ticket)).status).toBe(404);
+    expect((await put("a.txt", 2, true, ticket, "two")).status).toBe(404);
+    expect((await put("a.txt", 2, true, ticket, "one", "client-b")).status).toBe(404);
+    expect((await put("a.txt", 3, true, ticket)).status).toBe(404);
+    expect(colab.fileRequests).toHaveLength(sent);
+    expect(ticket).toBeTruthy();
+    const last = await put("a.txt", 2, true, ticket);
+    expect(last.status).toBe(200);
+    expect(last.headers.has("x-ocx-colab-next")).toBe(false);
+    expect((await put("a.txt", 2, true, ticket)).status).toBe(404);
     expect(colab.runtimes.get(id)!.files.get("/content/a.txt")!.toString()).toBe("part 1. part 2. ");
-    expect((await put("/content/b.txt", 1, true)).status).toBe(404);
+  });
+
+  test("a range alone grants no cross-account read and a continuation can be spent only once", async () => {
+    const id = await ocx.ready();
+    colab.runtimes.get(id)!.files.set("/content/a", Buffer.from("0123456789"));
+    const read = (offset: number, continuation?: string | null, path = "a", client = "client-a") =>
+      ocx.raw("GET", `/api/colab/runtimes/${id}/files?path=${path}&offset=${offset}&length=4&client=${client}`, { continuation });
+    const start = await read(0);
+    expect(await start.text()).toBe("0123");
+    const ticket = start.headers.get("x-ocx-colab-next");
+    await use(second);
+    const sent = colab.fileRequests.length;
+    expect((await read(4)).status).toBe(404);
+    expect((await read(4, ticket, "b")).status).toBe(404);
+    expect((await read(4, ticket, "a", "client-b")).status).toBe(404);
+    expect((await read(5, ticket)).status).toBe(404);
+    expect(colab.fileRequests).toHaveLength(sent);
+    const replies = await Promise.all([read(4, ticket), read(4, ticket)]);
+    expect(replies.map(response => response.status).sort()).toEqual([200, 404]);
+    const next = replies.find(response => response.ok)!;
+    expect(await next.text()).toBe("4567");
+    const other = next.headers.get("x-ocx-colab-next");
+    expect(other).toBeTruthy();
+    expect(other).not.toBe(ticket);
+    expect((await read(8, ticket)).status).toBe(404);
+    const end = await read(8, other);
+    expect(await end.text()).toBe("89");
+    expect(end.headers.has("x-ocx-colab-next")).toBe(false);
+    expect((await read(8, other)).status).toBe(404);
+  });
+
+  test("an abandoned download cannot be resumed on another account after expiry", async () => {
+    const id = await ocx.ready({ idleMinutes: 60 });
+    colab.runtimes.get(id)!.files.set("/content/a", Buffer.from("abcdef"));
+    const url = `/api/colab/runtimes/${id}/files?path=a&length=2&offset=`;
+    const response = await ocx.raw("GET", url + "0");
+    const continuation = response.headers.get("x-ocx-colab-next");
+    expect(continuation).toBeTruthy();
+    await use(second);
+    await colab.clock.advance(16 * MINUTE);
+    expect((await ocx.raw("GET", url + "2", { continuation })).status).toBe(404);
+    expect(colab.runtimes.has(id)).toBe(true);
   });
 
   test("is released after its idle time, held to the user's limits and given back at the end", async () => {

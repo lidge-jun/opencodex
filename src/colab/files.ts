@@ -13,6 +13,7 @@ export const FILE_PART_MAX_BYTES = 16 * 1024 * 1024;
 
 export interface FilePart {
   bytes: Uint8Array;
+  continuation?: string;
   /** Size of the whole file when the runtime says it. */
   fileSize: number | null;
 }
@@ -25,6 +26,7 @@ export interface SentPart {
   /** The ID its sender gave this upload. A file in one part needs none. */
   upload: string | null;
   client: string | null;
+  continuation?: string | null;
   /** Aborts when the sender stops waiting. It sends no further part then. */
   caller: AbortSignal;
 }
@@ -52,18 +54,52 @@ function totalSize(response: Response): number | null {
   return Number.isSafeInteger(size) ? size : null;
 }
 
+interface Continuation {
+  runtime: WeakRef<OwnRuntime>;
+  scope: string;
+  next: number;
+  expires: number;
+}
+
 export class ColabFiles {
-  constructor(readonly runtimes: ColabRuntimes, readonly connections: ColabConnections) {}
+  // A byte offset or a part number alone cannot establish that a transfer began before
+  // an account switch. Keep at most 128 short-lived receipts, never file bytes or credentials.
+  readonly #continuations = new Map<string, Continuation>();
+
+  constructor(readonly runtimes: ColabRuntimes, readonly connections: ColabConnections, readonly clock: { now(): number } = Date) {}
+
+  #issue(runtime: OwnRuntime, scope: string, next: number): string {
+    const key = randomUUID();
+    if (this.#continuations.size >= 128) this.#continuations.delete(this.#continuations.keys().next().value!);
+    this.#continuations.set(key, { runtime: new WeakRef(runtime), scope, next, expires: this.clock.now() + 15 * 60_000 });
+    return key;
+  }
+
+  #take(key: string | null | undefined, scope: string, next: number): OwnRuntime | undefined {
+    // Without a receipt this must pass the normal active-account check, including a fresh range read.
+    if (key == null) return undefined;
+    const entry = this.#continuations.get(key);
+    const runtime = entry?.runtime.deref();
+    if (!entry || !runtime || this.clock.now() >= entry.expires) {
+      this.#continuations.delete(key);
+      throw new ColabRequestError("runtime_not_found");
+    }
+    if (entry.scope !== scope || entry.next !== next) throw new ColabRequestError("runtime_not_found");
+    this.#continuations.delete(key); // consume before the first await
+    return runtime;
+  }
 
   /**
    * Write part `part` of a file. Several parts are collected beside the target, whose name they get
    * with the last one. So an upload that breaks off leaves what was there before, and never half a file.
    */
-  upload(id: string, path: string, { part, last, bytes, upload, client, caller }: SentPart): Promise<void> {
+  upload(id: string, path: string, { part, last, bytes, upload, client, caller, continuation }: SentPart): Promise<string | undefined> {
     if (bytes.byteLength > FILE_PART_MAX_BYTES) throw new ColabRequestError("file_too_large");
     const whole = part === 1 && last;
     const written = whole ? path : partialPath(path, upload);
-    return this.runtimes.transfer(id, { client, kind: "upload", begun: part > 1 }, async runtime => {
+    const scope = JSON.stringify(["upload", id, path, client, upload]);
+    const previous = this.#take(continuation, scope, part);
+    return this.runtimes.transfer(id, { client, kind: "upload", previous }, async runtime => {
       if (part === 1) await this.#makeFolders(runtime, posix.dirname(path));
       const content = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
       try {
@@ -76,6 +112,7 @@ export class ColabFiles {
         throw error;
       }
       if (last && !whole) await this.#rename(runtime, written, path, caller);
+      return last || (part !== 1 && !previous) ? undefined : this.#issue(runtime, scope, part + 1);
     });
   }
 
@@ -123,8 +160,10 @@ export class ColabFiles {
   }
 
   /** Read up to `length` bytes from `offset`. No bytes mean that the file ends before it. */
-  download(id: string, path: string, offset: number, length: number, client: string | null = null): Promise<FilePart> {
-    return this.runtimes.transfer(id, { client, kind: "download", begun: offset > 0 }, async runtime => {
+  download(id: string, path: string, offset: number, length: number, client: string | null = null, continuation?: string | null): Promise<FilePart> {
+    const scope = JSON.stringify(["download", id, path, client]);
+    const previous = this.#take(continuation, scope, offset);
+    return this.runtimes.transfer(id, { client, kind: "download", previous }, async runtime => {
       const response = await this.#send(runtime, "files", path, { headers: { Range: `bytes=${offset}-${offset + length - 1}`, "Accept-Encoding": "identity" } });
       if (response.status === 416) {
         await response.body?.cancel();
@@ -138,7 +177,10 @@ export class ColabFiles {
       const fileSize = totalSize(response);
       // A whole file in place of a range starts at its beginning.
       const skip = response.status === 200 ? offset : 0;
-      return { bytes: await this.#read(response, skip, length), fileSize };
+      const bytes = await this.#read(response, skip, length);
+      const next = offset + bytes.byteLength;
+      const more = (offset === 0 || previous !== undefined) && bytes.byteLength > 0 && (fileSize === null || next < fileSize);
+      return { bytes, fileSize, ...(more ? { continuation: this.#issue(runtime, scope, next) } : {}) };
     });
   }
 

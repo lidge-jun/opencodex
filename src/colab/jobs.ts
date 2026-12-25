@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ColabClock } from "./clock";
 import { ColabRequestError, describeColabError, type ColabFailure } from "./errors";
-import { colabRuntimeExists } from "./google-api";
+import { colabRuntimeExists, currentColabAccount } from "./google-api";
 import type { ColabKernels } from "./kernel";
 import { OutputCollector, type JobOutput } from "./output";
 import { DEFAULT_IDLE_MINUTES, fits, type ColabRuntimes, type ColabSession, type HardwareWish, type OwnRuntime, type ReleaseWish, type RuntimeView } from "./runtimes";
@@ -158,8 +158,9 @@ export class ColabJobs {
     over.abort();
   }
 
-  /** Stop the code of a job, or the start of a runtime. A finished job stays as it is. */
+  /** Following an existing job survives an account switch. Asking it to stop is a new action. */
   cancel(job: Job): void {
+    if (job.runtime.account !== currentColabAccount()) throw new ColabRequestError("job_not_found");
     if (!job.outcome) job.cancelled.abort(CANCELLED);
   }
 

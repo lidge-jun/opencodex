@@ -67,9 +67,10 @@ Puedes guardar varias cuentas de Google. Una está en uso y solo tú la cambias:
 OpenCodex nunca cambia de cuenta por sí mismo, ni al llegar a un límite ni cuando caduca una
 sesión. Colab no permite usar varias cuentas para eludir sus límites.
 
-Tras un cambio, el trabajo nuevo va a la cuenta en uso. El que ya está en marcha termina en la
-cuenta que lo inició. El panel y `ocx colab status` siguen mostrando los entornos de esa cuenta, y
-puedes detenerlos ahí o con `ocx colab stop`.
+El trabajo nuevo usa la cuenta seleccionada. Los trabajos en curso pueden terminar en la cuenta
+anterior. Para cancelar uno, selecciona primero su cuenta. Una transferencia en curso puede continuar
+con la siguiente parte verificada. Puedes detener los entornos de OpenCodex de otras cuentas desde
+el panel o ejecutando `ocx colab stop` en tu propio terminal.
 
 Todas las cuentas guardadas usan el mismo archivo de cliente, así que el cliente debe admitirlas a
 todas. Para ello, usa el archivo de cliente de una aplicación **Externo (External)** que tenga cada
@@ -112,11 +113,23 @@ Un agente solo puede detener los entornos que OpenCodex inició en la cuenta en 
 cuadernos solo ve cuántos hay. Puedes detener los entornos de otras cuentas guardadas desde el panel.
 
 Para pausar el acceso sin cerrar sesión, desactiva **Permitir que los agentes usen Colab** o ejecuta
-`ocx colab agents off`. Los agentes aún pueden cancelar un trabajo o detener un entorno, pero no
-reciben los resultados mientras el acceso esté desactivado. Si falta `colab.json` o se daña con
-una sesión abierta, restaura una copia válida con tu configuración. Si prefieres empezar de nuevo,
-cierra primero la sesión de todas las cuentas de Colab. Después, mueve el archivo dañado a otra
-carpeta si existe, configura de nuevo el acceso y los límites y vuelve a iniciar sesión.
+`ocx colab agents off`. Los agentes aún pueden cancelar trabajos y detener entornos de la cuenta
+seleccionada. Mientras el acceso está desactivado, no reciben los resultados de los trabajos, pero
+pueden consultar el progreso de las transferencias que ya iniciaron.
+
+### Recuperar la configuración
+
+Si falta `colab.json` o se daña con una sesión abierta, restaura una copia válida con tu configuración.
+Si necesitas empezar de nuevo, sigue estos pasos en tu terminal y en el panel.
+
+1. Cierra la sesión de todas las cuentas de Colab. Comprueba en **Gestionar sesiones** de Colab
+   si quedó algún entorno sin detener. Después de cerrar sesión, mueve el archivo dañado a otra
+   carpeta si existe.
+2. Ejecuta `ocx colab agents off` para impedir que los agentes inicien trabajos durante la recuperación.
+3. Si importaste un cliente de Google, vuelve a importarlo con `ocx colab setup <client-file.json>`.
+   Usa el archivo JSON original de la aplicación de escritorio.
+4. Inicia sesión con `ocx login google-colab`. Restablece los límites en **Avanzado** en el panel.
+   Comprueba los límites y la cuenta seleccionada antes de volver a activar el acceso si lo deseas.
 
 ## Qué cuesta
 
@@ -138,9 +151,11 @@ existir a la vez y cuánto puede durar cada uno.
   las carpetas que indiques con `ocx colab connect <client> --root <folder>`.
   Al volver a conectar se conservan esas carpetas. Para descargar sin sobrescribir, el sistema de
   archivos debe admitir enlaces físicos. Evita mover o sustituir carpetas durante la transferencia.
-- La sesión y el archivo de cliente se quedan en este ordenador, en la carpeta de OpenCodex. Solo tu
-  usuario puede leerlos, pero no están cifrados. Los agentes nunca los reciben, ni tampoco tu
-  dirección ni el número del proyecto.
+- La sesión y el archivo de cliente se guardan sin cifrar en la carpeta de OpenCodex de este
+  ordenador. Los protegen los permisos de los archivos. Las herramientas MCP no reciben credenciales
+  de Google, dirección de correo ni número de proyecto. Cuando la CLI detecta un agente, oculta las
+  listas de cuentas y limita la información de estado. El agente con acceso al terminal conserva los
+  permisos de tu usuario del sistema operativo.
 - OpenCodex solo pide a Google la identidad y la dirección de tu cuenta y el acceso a Colab.
 
 ## Quitarlo

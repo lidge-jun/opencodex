@@ -134,6 +134,7 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
       const buffer = new Uint8Array(Math.min(file.size, FILE_PART_BYTES));
       /** Keeps the parts apart from those of any other upload, also of the same file. */
       const upload = randomUUID();
+      let continuation: string | null = null;
       let stored = remote;
       for (let part = 1; part <= parts; part += 1) {
         signal.throwIfAborted();
@@ -145,7 +146,8 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
           note: part < parts ? "The upload did not finish. remote_path does not hold the new file, and one that stood there before is unchanged. Upload it again before you use it."
             : "The upload ended without an answer, so remote_path may or may not hold the new file. Check the remote file before retrying.",
         };
-        const response = await send(filesPath(runtime, { path: remote, part, last: part === parts ? 1 : 0, upload, client }), { method: "PUT", bytes, signal, timeoutMs: FILE_PART_TIMEOUT_MS });
+        const response = await send(filesPath(runtime, { path: remote, part, last: part === parts ? 1 : 0, upload, client }), { method: "PUT", bytes, continuation, signal, timeoutMs: FILE_PART_TIMEOUT_MS });
+        continuation = response.headers.get("x-ocx-colab-next");
         const answer = await response.json() as { path?: unknown };
         if (typeof answer.path === "string") stored = answer.path;
         progress.doneBytes += bytes.byteLength;
@@ -164,10 +166,12 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
 export async function startDownload(transfers: Transfers, send: SendToColab, { remotePath, path, runtime, overwrite, client }: DownloadRequest, allowed: AllowedFolders): Promise<string> {
   const target = await createLocalFile(path, posix.basename(remotePath), overwrite, allowed);
   return transfers.start("download", runtime, async (progress, signal) => {
+    let continuation: string | null = null;
     for (;;) {
       signal.throwIfAborted();
       const offset = progress.doneBytes;
-      const response = await send(filesPath(runtime, { path: remotePath, offset, length: FILE_PART_BYTES, client }), { method: "GET", signal, timeoutMs: FILE_PART_TIMEOUT_MS });
+      const response = await send(filesPath(runtime, { path: remotePath, offset, length: FILE_PART_BYTES, client }), { method: "GET", continuation, signal, timeoutMs: FILE_PART_TIMEOUT_MS });
+      continuation = response.headers.get("x-ocx-colab-next");
       const header = response.headers.get("x-colab-file-size");
       const size = header !== null && /^\d{1,15}$/.test(header) ? Number(header) : progress.totalBytes;
       const bytes = new Uint8Array(await response.arrayBuffer());

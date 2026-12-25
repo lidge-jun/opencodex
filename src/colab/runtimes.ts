@@ -437,9 +437,10 @@ export class ColabRuntimes {
     return this.#used(runtime);
   }
 
-  /** Run a part of a file transfer, during which the runtime is not idle. `begun`: not the first part. */
-  async transfer<T>(id: string, { client, kind, begun }: { client: string | null; kind: "upload" | "download"; begun: boolean }, work: (runtime: OwnRuntime) => Promise<T>): Promise<T> {
-    const runtime = this.find(id, begun);
+  /** Only a receipt for this exact instance admits more work on an inactive account. */
+  async transfer<T>(id: string, { client, kind, previous }: { client: string | null; kind: "upload" | "download"; previous?: OwnRuntime }, work: (runtime: OwnRuntime) => Promise<T>): Promise<T> {
+    const runtime = this.find(id, previous !== undefined);
+    if (previous && previous !== runtime) throw new ColabRequestError("runtime_not_found");
     if (runtime.state !== "ready") throw new ColabRequestError("runtime_busy", "The runtime is still starting. Try again when colab_status shows it as ready.");
     this.noteUse(runtime, client, kind === "upload" ? "prepared" : "read");
     runtime.transfers += 1;

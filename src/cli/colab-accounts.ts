@@ -63,14 +63,16 @@ function accountLines(accounts: readonly SavedAccount[]): string[] {
  * The account `text` means: its number, alias, ID or address, or else a part of its alias or
  * address. Digits alone are a number or an alias, so a wrong number never finds an address.
  */
-export function findSavedAccount(text: string, accounts = savedAccounts()): SavedAccount | { error: string; status: 404 | 409 } {
+export function findSavedAccount(text: string, accounts = savedAccounts(), agentDriven = isAgentDriven): SavedAccount | { error: string; status: 404 | 409 } {
   const wanted = text.trim().toLowerCase();
   const names = (account: SavedAccount) => [account.alias, getAccountCredential(GOOGLE_COLAB_PROVIDER_ID, account.id)?.email].flatMap(name => name ? [name.toLowerCase()] : []);
   let matches = accounts.filter(account => [String(account.number), account.id, ...names(account)].includes(wanted));
   if (matches.length === 0 && !/^\d*$/.test(wanted)) matches = accounts.filter(account => names(account).some(name => name.includes(wanted)));
   const [match, ...others] = matches;
   if (!match) return { status: 404, error: "No saved account matches, so nothing was changed. See them with: ocx colab accounts" };
-  if (others.length > 0) return { status: 409, error: ["Several saved accounts match, so nothing was changed. Give the number of one:", ...accountLines(matches)].join("\n") };
+  if (others.length > 0) return { status: 409, error: agentDriven()
+    ? "Several saved accounts match, so nothing was changed. Ask the user to identify the account."
+    : ["Several saved accounts match, so nothing was changed. Give the number of one:", ...accountLines(matches)].join("\n") };
   return match;
 }
 
@@ -88,7 +90,8 @@ export function agentRemovalRefusal(accountId: string | undefined, command: stri
 
 const say = (...lines: string[]): void => printData(null, false, lines);
 
-export function accountsCommand(json: boolean): void {
+export function accountsCommand(json: boolean, agentDriven = isAgentDriven): void {
+  if (agentDriven()) throw new RuntimeApiError("Only the user can list saved Google Colab accounts (agent_consent_required). Check availability with: ocx colab status", 403, null);
   const accounts = savedAccounts();
   printData({ accounts }, json, accounts.length === 0 ? ["No account is saved for Google Colab.", "Sign in with: ocx login google-colab"] : [
     ...accountLines(accounts),
@@ -145,7 +148,7 @@ export async function useAccount(text: string | undefined, json: boolean, deps: 
   if (text === undefined && !ask) throw new CliUsageError("Say which account to use. See the numbers with: ocx colab accounts", usage);
   const wanted = text ?? await askForAccount(accounts, ask!);
   if (wanted === undefined) return;
-  const account = findSavedAccount(wanted, accounts);
+  const account = findSavedAccount(wanted, accounts, deps.agentDriven);
   if ("error" in account) throw new RuntimeApiError(account.error, account.status, null);
 
   const before = accounts.find(candidate => candidate.inUse)?.id;
@@ -165,7 +168,7 @@ export async function useAccount(text: string | undefined, json: boolean, deps: 
  * Wait for a sign-in that the proxy runs for `ocx account login`. Whether somebody is signed in says
  * nothing about it, because the account in use stays the same.
  */
-export async function waitForSignIn(json: boolean, deps: RuntimeApiDeps): Promise<number> {
+export async function waitForSignIn(json: boolean, deps: ColabAccountDeps): Promise<number> {
   // A little longer than the sign-in itself may take, so that the reason it ended with arrives.
   for (let attempt = 0; attempt < 470; attempt += 1) {
     await Bun.sleep(2_000);
@@ -176,7 +179,9 @@ export async function waitForSignIn(json: boolean, deps: RuntimeApiDeps): Promis
       return 1;
     }
     if (done === true) {
-      printData({ ok: true, accounts: savedAccounts() }, json, [`Logged in to ${GOOGLE_COLAB_PROVIDER_ID}. Check it with: ocx colab status`, ...linesAfterSignIn()]);
+      const agent = (deps.agentDriven ?? isAgentDriven)();
+      printData(agent ? { ok: true } : { ok: true, accounts: savedAccounts() }, json,
+        [`Logged in to ${GOOGLE_COLAB_PROVIDER_ID}. Check it with: ocx colab status`, ...linesAfterSignIn(() => agent)]);
       return 0;
     }
   }
@@ -184,7 +189,8 @@ export async function waitForSignIn(json: boolean, deps: RuntimeApiDeps): Promis
 }
 
 /** After a sign-in, which never changes the account in use. Nothing to say while only one is saved. */
-export function linesAfterSignIn(): string[] {
+export function linesAfterSignIn(agentDriven = isAgentDriven): string[] {
+  if (agentDriven()) return [];
   const accounts = savedAccounts();
   const inUse = accounts.find(account => account.inUse);
   if (!inUse || accounts.length < 2) return [];

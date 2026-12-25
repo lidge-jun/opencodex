@@ -20,6 +20,7 @@ export const TOKEN_MARKER = "FAKE-ADMIN-TOKEN-MARKER";
 const ADMIN_TOKEN = `ocx_admin_${TOKEN_MARKER.replaceAll("-", "_").padEnd(43, "x")}`;
 
 export interface SeenRequest {
+  continuation?: string | null;
   method: string;
   path: string;
   query: Record<string, string>;
@@ -102,6 +103,7 @@ export class ColabStandIn {
     const bytes = new Uint8Array(await request.arrayBuffer());
     const isJson = request.headers.get("content-type")?.includes("json") === true && bytes.byteLength > 0;
     const seen: SeenRequest = {
+      ...(request.headers.has("x-ocx-colab-next") ? { continuation: request.headers.get("x-ocx-colab-next") } : {}),
       method: request.method, path: url.pathname, query: Object.fromEntries(url.searchParams),
       json: isJson ? JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown> : null, bytes: isJson ? 0 : bytes.byteLength,
     };
@@ -117,14 +119,19 @@ export class ColabStandIn {
     if (path.endsWith("/files") && method === "PUT") {
       const parts = query.part === "1" ? [] : this.files.get(query.path!) ?? [];
       this.files.set(query.path!, [...parts, bytes]);
-      return Response.json({ ok: true, path: `/content/${query.path}`, receivedBytes: bytes.byteLength });
+      return Response.json({ ok: true, path: `/content/${query.path}`, receivedBytes: bytes.byteLength }, {
+        headers: query.last === "0" ? { "x-ocx-colab-next": `upload-${query.part}` } : {},
+      });
     }
     if (path.endsWith("/files")) {
       const parts = this.files.get(query.path!);
       if (!parts) return Response.json({ error: "There is no such file on the runtime.", code: "file_not_found" }, { status: 404 });
       const file = Buffer.concat(parts);
       const offset = Number(query.offset);
-      return new Response(file.subarray(offset, offset + Number(query.length)), { headers: { "x-colab-file-size": String(file.byteLength) } });
+      return new Response(file.subarray(offset, offset + Number(query.length)), { headers: {
+        "x-colab-file-size": String(file.byteLength),
+        ...(offset + Number(query.length) < file.byteLength ? { "x-ocx-colab-next": `download-${offset}` } : {}),
+      } });
     }
     if (method === "DELETE") return Response.json({ ok: true, stopped: true });
     return Response.json({ error: "not found" }, { status: 404 });

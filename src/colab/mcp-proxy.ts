@@ -23,6 +23,8 @@ export interface ColabRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
   json?: unknown;
   bytes?: Uint8Array<ArrayBuffer>;
+  /** A one-use Colab file continuation. Local management transport only. */
+  continuation?: string | null;
   /** The caller stops waiting. What OpenCodex started goes on. */
   signal?: AbortSignal;
   timeoutMs: number;
@@ -62,8 +64,9 @@ export async function openColabProxy(deps: ColabProxyDeps): Promise<SendToColab>
       ? new ColabToolError("proxy_not_running", "OpenCodex is not running on this computer. The user can start it with: ocx start")
       : new ColabToolError("proxy_elsewhere", "This computer uses the OpenCodex of another computer. The Colab tools work only on the computer where OpenCodex itself runs.");
   }
-  return async (path, { method, json, bytes, signal, timeoutMs }) => {
+  return async (path, { method, json, bytes, continuation, signal, timeoutMs }) => {
     const headers = runningProxyUpdateHeaders();
+    if (continuation) headers.set("x-ocx-colab-next", continuation);
     if (bytes) headers.set("content-type", "application/octet-stream");
     const deadline = AbortSignal.timeout(timeoutMs);
     let response: Response;

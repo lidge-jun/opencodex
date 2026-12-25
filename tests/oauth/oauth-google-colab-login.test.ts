@@ -36,11 +36,12 @@ async function failure(run: Promise<unknown>): Promise<Error> {
 }
 
 /** Run the real `ocx login google-colab` with a browser that answers at once. Returns what it printed. */
-async function loginCommand(): Promise<string> {
+async function loginCommand(agent = false): Promise<string> {
   const printed: string[] = [];
   const log = spyOn(console, "log").mockImplementation((...parts) => { printed.push(parts.join(" ")); });
   try {
     await handleLogin(ID, {
+      agentDriven: () => agent, isInteractive: () => false,
       openUrl: async url => { google.answerBrowser(new URL(url)); return { status: "started" }; },
       ask: () => new Promise(() => {}),
     });
@@ -386,6 +387,10 @@ describe("google-colab login", () => {
     const second = await loginCommand();
     expect(second).toMatch(/Google Colab uses p\*+e@example\.com\. Signing in does not change that\.\n {2}1 .*in use\n {2}2 .*\nSwitch with: ocx colab use <number>/);
     expect(second).not.toContain(MARKER);
+    const agent = await loginCommand(true);
+    expect(agent).toContain("Check it with: ocx colab status");
+    expect(agent).not.toMatch(/@example\.com|Google Colab uses |ocx colab use|Signing in does not change/);
+    expect(agent).not.toContain(MARKER);
   });
 });
 

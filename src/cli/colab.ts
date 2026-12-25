@@ -9,7 +9,7 @@ import { PLAN_LABELS, viaProxy } from "./colab-shared";
 import { CliUsageError, printData, runCliAction, RuntimeApiError, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
 
 /** Runtimes of saved accounts that are not in use. The running proxy may predate the field. */
-type FullStatus = ColabStatus & { savedAccountRuntimes?: (ColabStatus["runtimes"][number] & { account: string })[] };
+type FullStatus = Omit<ColabStatus, "savedAccountRuntimes"> & Partial<Pick<ColabStatus, "savedAccountRuntimes">>;
 type ColabSettings = Pick<ColabState, "agentAccess" | "limits">;
 
 const USAGE = `Usage:
@@ -45,7 +45,7 @@ function clientLabel({ source, projectNumber }: ColabClientSummary): string {
   return projectNumber ? `${label} (project ${projectNumber})` : label;
 }
 
-function nextStep(status: ColabStatus): string | undefined {
+function nextStep(status: Pick<ColabStatus, "problem" | "client" | "signIn">): string | undefined {
   if (status.problem) return undefined;
   if (status.client.source === "none") return "Next: ocx colab setup";
   return status.signIn.state === "signed_out" ? "Next: ocx login google-colab" : undefined;
@@ -201,7 +201,32 @@ async function accounts(sub: "accounts" | "use", args: string[], json: boolean, 
   if (wanted !== undefined && (wanted.trim() === "" || wanted.startsWith("-"))) throw new CliUsageError("use takes the number, the alias or a part of the address of one account.", USAGE);
   rejectRest(args);
   const { accountsCommand, useAccount } = await import("./colab-accounts");
-  return sub === "accounts" ? accountsCommand(json) : useAccount(wanted, json, deps, USAGE);
+  return sub === "accounts" ? accountsCommand(json, deps.agentDriven) : useAccount(wanted, json, deps, USAGE);
+}
+
+/** The management response is for a person. Select the agent's fields before either renderer sees it. */
+function printAgentStatus(status: FullStatus, json: boolean): void {
+  if (status.agentAccess !== true) {
+    const off = status.agentAccess === false;
+    return printData({ agentAccess: off ? false : null }, json, [off
+      ? "The user turned off Google Colab for agents. Only the user may turn it on again."
+      : "Could not verify agent access to Google Colab."]);
+  }
+  // Without an active account the management list can contain orphaned machines and jobs from any account.
+  const active = status.signIn.state === "signed_in";
+  const visible: FullStatus = {
+    agentAccess: true,
+    client: { source: status.client.source, projectNumber: null },
+    signIn: { state: status.signIn.state, email: null },
+    limits: status.limits,
+    plan: active ? status.plan : null,
+    runtimeSpecs: active ? status.runtimeSpecs : null,
+    runtimes: active ? status.runtimes : [],
+    jobs: active ? status.jobs.map(({ jobId, kind, status, elapsedMs, phase, runtime }) => ({ jobId, kind, status, elapsedMs, phase, runtime, client: null })) : [],
+    otherRuntimes: active ? status.otherRuntimes : null,
+    problem: status.problem ? { code: status.problem.code, message: status.problem.message } : null,
+  };
+  printData(visible, json, statusLines(visible));
 }
 
 async function mcp(args: string[]): Promise<void> {
@@ -229,6 +254,7 @@ export async function handleColabCommand(argv: string[], deps: ColabAccountDeps 
     if (sub !== "status") throw new CliUsageError("Unknown colab command.", USAGE);
     rejectRest(args);
     const status = await viaProxy<FullStatus>(deps, "/api/colab", {}, localStatus);
+    if ((deps.agentDriven ?? isAgentDriven)()) return printAgentStatus(status, json);
     printData(status, json, statusLines(status));
   });
 }

@@ -194,20 +194,28 @@ async function uploadPart(req: Request, url: URL, id: string): Promise<Response>
     if (error instanceof DecompressedBodyTooLargeError) throw new ColabRequestError("file_too_large");
     throw error;
   }
-  await colabService().files.upload(id, path, { part, last, bytes, upload, client, caller: req.signal });
-  return jsonResponse({ ok: true, path, receivedBytes: bytes.byteLength });
+  assertAgentAccess();
+  const next = await colabService().files.upload(id, path, {
+    part, last, bytes, upload, client, caller: req.signal, continuation: req.headers.get("x-ocx-colab-next"),
+  });
+  const response = jsonResponse({ ok: true, path, receivedBytes: bytes.byteLength });
+  if (next) response.headers.set("x-ocx-colab-next", next);
+  return response;
 }
 
-async function downloadPart(url: URL, id: string): Promise<Response> {
+async function downloadPart(req: Request, url: URL, id: string): Promise<Response> {
   assertAgentAccess();
   const path = remotePath(url.searchParams.get("path") ?? "");
-  const { bytes, fileSize } = await colabService().files.download(
-    id, path, queryInteger(url, "offset", 0, Number.MAX_SAFE_INTEGER), queryInteger(url, "length", 1, FILE_PART_MAX_BYTES), queryClient(url),
+  const { bytes, fileSize, continuation } = await colabService().files.download(
+    id, path, queryInteger(url, "offset", 0, Number.MAX_SAFE_INTEGER), queryInteger(url, "length", 1, FILE_PART_MAX_BYTES),
+    queryClient(url), req.headers.get("x-ocx-colab-next"),
   );
+  assertAgentAccess();
   return new Response(bytes as Uint8Array<ArrayBuffer>, {
     headers: {
       "Content-Type": "application/octet-stream", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
       ...(fileSize === null ? {} : { "x-colab-file-size": String(fileSize) }),
+      ...(continuation ? { "x-ocx-colab-next": continuation } : {}),
     },
   });
 }
@@ -262,7 +270,7 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
   }
   if (agent) return null;
   if (runtimeId && files && req.method === "PUT") return answered(() => uploadPart(req, url, runtimeId));
-  if (runtimeId && files && req.method === "GET") return answered(() => downloadPart(url, runtimeId));
+  if (runtimeId && files && req.method === "GET") return answered(() => downloadPart(req, url, runtimeId));
 
   const jobId = /^\/api\/colab\/jobs\/([0-9a-f-]{1,64})$/.exec(url.pathname)?.[1];
   if (jobId && req.method === "POST") return answered(() => followJob(req, jobId));

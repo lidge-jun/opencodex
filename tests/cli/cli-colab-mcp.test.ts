@@ -294,11 +294,15 @@ describe("files", () => {
     const uploads = proxy.requests.map(({ query }) => query.upload);
     expect(uploads).toEqual(Array(3).fill(expect.stringMatching(/^[0-9a-f-]{36}$/)));
     expect(new Set(uploads).size).toBe(1);
+    expect(proxy.requests.map(request => request.continuation)).toEqual([undefined, "upload-1", "upload-2"]);
+    expect(JSON.stringify(up.fields)).not.toContain("upload-1");
 
     const down = await call("colab_download", { remote_path: "in/data.bin", path: "out/copy.bin", runtime: "ocx-one" });
     expect(down.fields).toMatchObject({ status: "done", path: join(proxy.project, "out", "copy.bin"), bytes: content.byteLength });
     expect(hash(readFileSync(join(proxy.project, "out", "copy.bin")))).toBe(hash(content));
     expect(proxy.requests.slice(3).map(({ query }) => [query.offset, query.length])).toEqual([0, 16 * MIB, 32 * MIB].map(offset => [String(offset), String(16 * MIB)]));
+    expect(proxy.requests.slice(3).map(request => request.continuation)).toEqual([undefined, "download-0", `download-${16 * MIB}`]);
+    expect(JSON.stringify(down.fields)).not.toContain("download-0");
     expect(leftovers(join(proxy.project, "out"))).toEqual([]);
   }, SPAWN_BUDGET_MS);
 

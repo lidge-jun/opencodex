@@ -59,7 +59,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     flags: [{ name: "--json", value: "boolean", summary: "Emit the status as JSON." }],
     mutates: false,
     json: "payload",
-    details: ["Asks the running proxy and reads the same files locally when none runs. Asks Google only while signed in.", "Never prints a token or the client secret. The account email follows privacy.maskEmails."],
+    details: ["Asks the running proxy and reads the same files locally when none runs. Asks Google only while signed in.", "Never prints a token or the client secret. User output follows privacy.maskEmails. Agent-driven output omits email, project number and other accounts. When agent access is off or unknown, it shows only the access state."],
   },
   {
     command: ["colab", "setup"],
@@ -82,7 +82,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     flags: [{ name: "--json", value: "boolean", summary: "Emit number, ID, alias, email, plan, inUse and signInAgain per account." }],
     mutates: false,
     json: "payload",
-    details: ["Reads the stored sign-ins of this machine and asks Google nothing. The email follows privacy.maskEmails, and the plan is the one the last status showed."],
+    details: ["User command only. Reads the stored sign-ins of this machine and asks Google nothing. The email follows privacy.maskEmails, and the plan is the one the last status showed."],
   },
   {
     command: ["colab", "use"],

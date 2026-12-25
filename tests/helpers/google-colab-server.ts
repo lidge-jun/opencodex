@@ -296,12 +296,16 @@ export class ColabHarness {
   }
 
   /** One management request, whose answer must not contain any made-up credential. */
-  async raw(method: string, path: string, init: { json?: unknown; bytes?: Uint8Array; signal?: AbortSignal } = {}): Promise<Response> {
+  async raw(method: string, path: string, init: { json?: unknown; bytes?: Uint8Array; signal?: AbortSignal; continuation?: string | null } = {}): Promise<Response> {
     const body = init.json === undefined ? init.bytes as Uint8Array<ArrayBuffer> | undefined : new TextEncoder().encode(JSON.stringify(init.json));
     const request = new ManagementRequest(`http://localhost${path}`, {
       method, signal: init.signal,
       // The length is what a real client names, and what the management server looks at first.
-      ...(body ? { headers: { "content-type": init.bytes ? "application/octet-stream" : "application/json", "content-length": String(body.byteLength) }, body } : {}),
+      headers: {
+        ...(body ? { "content-type": init.bytes ? "application/octet-stream" : "application/json", "content-length": String(body.byteLength) } : {}),
+        ...(init.continuation ? { "x-ocx-colab-next": init.continuation } : {}),
+      },
+      ...(body ? { body } : {}),
     });
     const response = (await handleManagementAPI(request, new URL(request.url), this.#config, {}, "admin-token"))!;
     expect(await response.clone().text()).not.toContain(MARKER);

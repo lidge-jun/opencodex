@@ -498,7 +498,7 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
     id = target.id;
   } else if (isLoginOnlyProviderId(name)) {
     const { agentRemovalRefusal, findSavedAccount } = await import("./colab-accounts");
-    const found = findSavedAccount(requestedId);
+    const found = findSavedAccount(requestedId, undefined, deps.agentDriven);
     if ("error" in found) return fail(found.error);
     id = found.id;
     preventSwitch = (deps.agentDriven ?? isAgentDriven)();
@@ -1256,7 +1256,7 @@ export async function cmdAlias(args: string[], deps: AccountDeps): Promise<numbe
     if ("error" in target) return reportCodexAccountTargetError(target);
     id = target.id;
   } else if (isLoginOnlyProviderId(name)) {
-    const found = (await import("./colab-accounts")).findSavedAccount(requestedId);
+    const found = (await import("./colab-accounts")).findSavedAccount(requestedId, undefined, deps.agentDriven);
     if ("error" in found) {
       console.error(`Error: ${found.error}`);
       return 1;
