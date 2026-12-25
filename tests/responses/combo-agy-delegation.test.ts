@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getDefaultConfig } from "../../src/config/proxy-env";
@@ -697,5 +697,117 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     });
     expect(authBlocked.ok).toBe(false);
     if (!authBlocked.ok) expect(authBlocked.status).toBe(403);
+  });
+
+  test("management API, loadConfig reload, and catalog derivation preserve AGY combo targets while rejecting AGY decisionModel", async () => {
+    const { handleComboRoutes } = await import("../../src/server/management/combo-routes");
+    const { deriveComboCatalogModel } = await import("../../src/codex/catalog/aggregation");
+    const { getCombo } = await import("../../src/combos");
+    const { loadConfig } = await import("../../src/config");
+    const { decisionModelRouteError } = await import("../../src/server/management/decision-model-validation");
+
+    const root = makeTempDir("ocx-cagy-reload-");
+    const ws = join(root, "repo");
+    const configDir = join(root, "ocx-home");
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+    const prevHome = process.env.OPENCODEX_HOME;
+    process.env.OPENCODEX_HOME = configDir;
+
+    try {
+      const cfg = makeConfig(ws);
+      const savedDiskPath = join(configDir, "config.json");
+      const noopCtx = (req: Request) => ({
+        req,
+        url: new URL(req.url),
+        config: cfg,
+        deps: {
+          saveConfigPreservingClaudeCode: (next: OcxConfig) => {
+            writeFileSync(savedDiskPath, JSON.stringify(next, null, 2));
+          },
+        },
+        convergeCodexCatalog: async () => undefined,
+        syncClaudeAgentDefsBestEffort: () => undefined,
+      });
+
+      // PUT /api/combos accepts an antigravity-acp target in a standard combo.
+      const putOk = await handleComboRoutes(noopCtx(new Request("http://localhost/api/combos", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          id: "agy-mix",
+          combo: {
+            strategy: "failover",
+            targets: [
+              { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+              { provider: "openai", model: "gpt-6.1-sol" },
+            ],
+          },
+        }),
+      })) as never);
+      expect(putOk?.status).toBe(200);
+
+      // GET /api/combos exposes the persisted AGY combo.
+      const getRes = await handleComboRoutes(noopCtx(new Request("http://localhost/api/combos", { method: "GET" })) as never);
+      expect(getRes?.status).toBe(200);
+      const listed = await getRes!.json() as { combos: Array<{ id: string; targets: Array<{ provider: string; model: string }> }> };
+      expect(listed.combos.find(c => c.id === "agy-mix")?.targets.map(t => ({ provider: t.provider, model: t.model }))).toEqual([
+        { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+        { provider: "openai", model: "gpt-6.1-sol" },
+      ]);
+
+      // decisionModelRouteError refuses both agy-acp and vibe-acp as JEV decisionModel.
+      expect(decisionModelRouteError(cfg, "agy-mix", "antigravity-acp/gemini-3.8-flash")).toContain("agy-acp");
+      expect(decisionModelRouteError(cfg, "agy-mix", "mistral-vibe-acp/devstral-small")).toContain("vibe-acp");
+
+      // PUT /api/combos rejects antigravity-acp as decisionModel with HTTP 400.
+      const putBadDecision = await handleComboRoutes(noopCtx(new Request("http://localhost/api/combos", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          id: "agy-judge",
+          combo: {
+            strategy: "jev",
+            decisionModel: "antigravity-acp/gemini-3.8-flash",
+            targets: [{ provider: "openai", model: "gpt-6.1-sol" }],
+          },
+        }),
+      })) as never);
+      expect(putBadDecision?.status).toBe(400);
+
+      // Disk reload via loadConfig() (which runs sanitizeAgyAcpForLoad) preserves the AGY combo intact.
+      const reloaded = loadConfig();
+      expect(reloaded.combos?.["agy-mix"]?.targets.map(t => ({ provider: t.provider, model: t.model }))).toEqual([
+        { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+        { provider: "openai", model: "gpt-6.1-sol" },
+      ]);
+
+      // Catalog derivation emits a selectable entry for the AGY combo.
+      const normalized = getCombo(reloaded, "agy-mix")!;
+      const catalogEntry = deriveComboCatalogModel("agy-mix", normalized, [
+        {
+          provider: "antigravity-acp",
+          id: "gemini-3.8-flash",
+          displayName: "Gemini 3.8 Flash",
+          contextWindow: 1_048_576,
+          inputModalities: ["text"],
+          reasoningEfforts: ["low", "medium", "high"],
+        },
+        {
+          provider: "openai",
+          id: "gpt-6.1-sol",
+          displayName: "GPT-6.1 Sol",
+          contextWindow: 400_000,
+          inputModalities: ["text"],
+          reasoningEfforts: ["low", "medium", "high"],
+        },
+      ]);
+      expect(catalogEntry).not.toBeNull();
+      expect(catalogEntry?.provider).toBe("combo");
+      expect(catalogEntry?.id).toBe("agy-mix");
+    } finally {
+      if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = prevHome;
+    }
   });
 });
