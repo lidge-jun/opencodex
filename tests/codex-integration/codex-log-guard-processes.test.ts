@@ -13,10 +13,12 @@ describe("Codex Log Guard process gate", () => {
     expect(isCodexWriterCommandLine("/opt/codex-x86_64-unknown-linux-musl exec")).toBe(true);
     expect(isCodexWriterCommandLine("codex-code-mode-host")).toBe(true);
     expect(isCodexWriterCommandLine("node /opt/codex-code-mode-host")).toBe(true);
+    expect(isCodexWriterCommandLine("bun.native /opt/codex-code-mode-host")).toBe(true);
     expect(isCodexWriterCommandLine("/opt/Example Tools/codex exec --json", "/opt/Example Tools/codex")).toBe(true);
     expect(isCodexWriterCommandLine("node /opt/Example Tools/codex-code-mode-host")).toBe(false);
     expect(isCodexWriterCommandLine("node worker.js codex exec")).toBe(false);
     expect(isCodexWriterCommandLine("node worker.js codex-code-mode-host")).toBe(false);
+    expect(isCodexWriterCommandLine("bun.native worker.js codex-code-mode-host")).toBe(false);
     expect(isCodexWriterCommandLine("bun /repo/opencodex/src/cli/index.ts storage codex-logs protect")).toBe(false);
     expect(isCodexWriterCommandLine("hermes-codex-bridge-mcp")).toBe(false);
   });

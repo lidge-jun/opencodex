@@ -22,6 +22,16 @@ Read this section first; it is the part people miss.
   [`ocx-cursor`](https://www.npmjs.com/package/ocx-cursor) bridge with a public HTTPS
   endpoint instead.
 - **Cursor sign-in is still required.** The login wall comes before the gateway dialog.
+- **Cursor 3.35.x enforces server-side Private Inference team entitlement.** Starting in
+  Cursor Private Inference 3.35.x (observed on 3.35.4 and 3.35.11), Cursor added a server-side
+  `PrivateInferenceService/AdmitRun` admission check. Even after the gateway config and
+  `/v1/models` load, agent turns fail inside Cursor with
+  `[permission_denied] Private inference is not enabled for this team` before any turn request
+  reaches `127.0.0.1` unless the signed-in Cursor account belongs to a team with Private
+  Inference enabled. Cursor Private Inference 3.34.23 worked locally without that server-side
+  entitlement check. Note also that 3.35.x ignores `CURSOR_LOCAL_AGENT_BASE_URL` /
+  `CURSOR_LOCAL_AGENT_API_KEY` and reads a `private-inference.toml` file (or
+  `CURSOR_PRIVATE_INFERENCE_CONFIG`) instead.
 - **Cursor's own models are unavailable.** In local mode the picker lists only what your
   gateway returns. Tab completion, Cursor's catalog (Composer, Auto) and Cloud Agents are
   off. You can still reach Cursor-provider models through opencodex's own `cursor/*`
@@ -212,3 +222,4 @@ itself.
 | models listed but no Reasoning control | opencodex older than v2.41, or the id is not in Cursor's table (the dashboard marks it —); turn on `cursorEffortRows` or set a provider default |
 | a schema change is not picked up | Cursor caches `/models` per Base URL string with no expiry; Refresh model list re-reads it, otherwise restart the app or temporarily save a different spelling of the URL (`localhost` vs `127.0.0.1`) |
 | 23k-token first turn | expected; that is Cursor's local system prompt |
+| `[permission_denied] Private inference is not enabled for this team` (on Cursor 3.35.x) | Cursor 3.35.x enforces a server-side `PrivateInferenceService/AdmitRun` team entitlement check before calling `127.0.0.1`; only Cursor accounts in a team with Private Inference enabled can run turns on 3.35.x (3.34.23 worked locally without this check) |

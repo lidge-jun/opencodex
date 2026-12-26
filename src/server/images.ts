@@ -62,7 +62,7 @@ import { findXaiProvider, resolveXaiImageAuthToken } from "../images/plan";
 import { callXaiImages, XAI_DEFAULT_IMAGE_MODEL, XAI_MAX_EDIT_IMAGES } from "../images/xai-client";
 import type { AdmissionLease } from "../lib/admission";
 import { codexAccountSelectionForTurn } from "./lifecycle";
-import { codexModelAvailabilityErrorResponse } from "./responses/codex-auth-error";
+import { codexModelAvailabilityErrorResponse, codexSidecarPoolErrorResponse } from "./responses/codex-auth-error";
 
 export type ImagesEndpoint = "generations" | "edits";
 
@@ -875,7 +875,7 @@ export async function handleImages(
       } else if (err instanceof CodexModelAvailabilityError) {
         forwardAuthError = codexModelAvailabilityErrorResponse(err);
       } else if (err instanceof CodexPoolAuthenticationError) {
-        forwardAuthError = formatErrorResponse(401, "authentication_error", err.message);
+        forwardAuthError = codexSidecarPoolErrorResponse(err);
       } else if (err instanceof TypeError) {
         // The sidecar releases any acquired probe lease if credential materialization fails.
         return formatErrorResponse(500, "internal_error", "image generation request failed forward credential validation");

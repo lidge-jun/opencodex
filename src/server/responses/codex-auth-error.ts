@@ -5,6 +5,7 @@ import { CodexInstallationIdUnavailableError } from "../../codex/installation-id
 import { formatErrorResponse } from "../../bridge";
 import { formatClientRetryAfter } from "../../lib/client-retry-after";
 import { markLocalRefusalNonReplayable } from "../../lib/upstream-retry";
+import { markPolicyCandidateRefusal } from "./policy-request-scope";
 import {
   CodexAccountCooldownError, CodexMainAccountHardLockError, CodexMainAccountCreditsOffError, CodexPoolAccountCreditsOffError, CodexReserveUnavailableError, CodexRecoveryWithheldError,
   codexMainProfileDrainingResponse,
@@ -27,6 +28,8 @@ import { markCodexAccountCooldownResponse } from "../../codex/account-cooldown-r
 
 export interface CodexAuthContextErrorResponseOptions {
   accountSelector?: string;
+  /** An unsent, portable candidate inside an admitted failover chain. */
+  poolCandidate?: boolean;
   now: number;
 }
 
@@ -100,6 +103,45 @@ function recoveryWithheldResponse(message: string, retryAfter: string): Response
   });
 }
 
+function poolPlacementResponse(error: CodexPoolAuthenticationError, candidate = false): Response {
+  const { placement } = error;
+  let response: Response;
+  if (placement === "quota") {
+    response = markProxyError(formatErrorResponse(
+      429, "rate_limit_error", "Automatic Codex Pool selection is limited by quota or cooldown",
+    ), "cooldown");
+  } else if (placement === "policy") {
+    response = markProxyError(formatErrorResponse(
+      403, "permission_denied", "Automatic Codex Pool selection is disabled by account policy",
+    ), "scope");
+  } else if (placement === "health") {
+    response = markProxyError(recoveryWithheldResponse(
+      "Codex Pool has no available account while temporary health holds are active", "30",
+    ), "recovery");
+  } else {
+    response = credentialRefusal(error);
+  }
+  // Let the chain apply its own hop and spend guards. A local hold does
+  // not prove upstream exhaustion for quota-only failover.
+  if (candidate) return markPolicyCandidateRefusal(response, "pool-placement");
+  markLocalRefusalNonReplayable(response);
+  return response;
+}
+
+function credentialRefusal(error: CodexPoolAuthenticationError | CodexDirectAuthenticationError): Response {
+  return markProxyError(formatErrorResponse(401, "authentication_error",
+    error instanceof CodexPoolAuthenticationError && error.quarantinedMain
+      ? CODEX_MAIN_SIGN_IN_REQUIRED_MESSAGE : error.message));
+}
+
+/** Sidecars keep their original admission refusal for paused or unavailable stored
+ * auth. Only a transient hold should advertise recovery to these callers. */
+export function codexSidecarPoolErrorResponse(error: CodexPoolAuthenticationError): Response {
+  return error.placement === "health"
+    ? poolPlacementResponse(error)
+    : formatErrorResponse(401, "authentication_error", error.message);
+}
+
 /** Shared HTTP contract for Codex auth-context failures on Responses surfaces. */
 export function mapCodexAuthContextErrorToResponse(
   error: unknown,
@@ -153,10 +195,11 @@ export function mapCodexAuthContextErrorToResponse(
   if (error instanceof CodexModelAvailabilityError) {
     return codexModelAvailabilityErrorResponse(error);
   }
+  if (error instanceof CodexPoolAuthenticationError && error.placement) {
+    return poolPlacementResponse(error, options.poolCandidate);
+  }
   if (error instanceof CodexPoolAuthenticationError || error instanceof CodexDirectAuthenticationError) {
-    return markProxyError(formatErrorResponse(401, "authentication_error",
-      error instanceof CodexPoolAuthenticationError && error.quarantinedMain
-        ? CODEX_MAIN_SIGN_IN_REQUIRED_MESSAGE : error.message));
+    return credentialRefusal(error);
   }
   if (error instanceof CodexMainSubstitutionUnavailableError) {
     return markProxyError(formatErrorResponse(

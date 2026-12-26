@@ -5,6 +5,7 @@ import type { CodexAccountEntry } from "./codex-account-pool-types";
 import { CodexCreditItem } from "./codex-account-pool-helpers";
 import type { ResetCreditRequest, ResetCreditResult } from "./codex-account-pool-handlers";
 import { readResetCreditHold, writeResetCreditHold, type ResetCreditHold } from "./codex-reset-credit-hold";
+import { ResetSessionNotice } from "./reset-session-notice";
 import { daysUntil, expiryTime, formatCreditDate, formatCreditDateTime, usableResetCredits, type CodexResetCredit } from "./codex-account-pool-utils";
 
 /** Rows without ids are keyed by grant and expiry; repeats of the same pair get an occurrence suffix. */
@@ -63,6 +64,7 @@ export function CodexAccountResetModal({
   creditDetailsError,
   accountReceipt,
   availableCount,
+  sessionCanSpend = true,
   redeeming,
   onClose,
   onShowConfirm,
@@ -77,6 +79,7 @@ export function CodexAccountResetModal({
   creditDetailsError?: string;
   accountReceipt?: string;
   availableCount?: number;
+  sessionCanSpend?: boolean;
   redeeming: boolean;
   onClose: () => void;
   onShowConfirm: () => void;
@@ -128,7 +131,7 @@ export function CodexAccountResetModal({
   const listedCredits = keyedCredits(credits.filter(c => c.status === undefined || c.status === "available")
     .sort((a, b) => (expiryTime(a) ?? Infinity) - (expiryTime(b) ?? Infinity)));
   // A failed detail read (null) cannot tell an older proxy from a lost list, so it spends nothing.
-  const canSpend = !!accountReceipt && !creditDetailsLoading && !redeeming && creditDetails !== null && (picker ? chosen !== undefined : count > 0);
+  const canSpend = sessionCanSpend && !!accountReceipt && !creditDetailsLoading && !redeeming && creditDetails !== null && (picker ? chosen !== undefined : count > 0);
 
   const showConfirm = () => {
     if (!canSpend) return;
@@ -157,7 +160,7 @@ export function CodexAccountResetModal({
 
   /** Only a definite answer ends an attempt; an unknown one is held for a same-id retry. */
   const send = async (request: ResetCreditRequest) => {
-    if (!accountReceipt || (hold && hold.accountReceipt !== accountReceipt)) return;
+    if (!sessionCanSpend || !accountReceipt || (hold && hold.accountReceipt !== accountReceipt)) return;
     const credit = credits.find(row => row.id === request.creditId) ?? hold?.credit;
     const next: ResetCreditHold = { creditId: request.creditId, operationId: request.operationId, accountReceipt, ...(credit ? { credit } : {}) };
     if (!writeResetCreditHold(holdScope, resetPopup.id, next)) {
@@ -224,11 +227,12 @@ export function CodexAccountResetModal({
                 <p className="pws-status-warn" role="alert">{creditDetailsError ?? t("codexAuth.resetCreditDetailsFailed")}</p>
               )}
               {holdStorageFailed && <p className="pws-status-warn" role="alert">{t("codexAuth.resetCreditStorageFailed")}</p>}
+              {!sessionCanSpend && <ResetSessionNotice t={t} />}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={onClose}>{t("common.close")}</button>
               <button type="button" className="btn btn-primary" data-codex-reset-retry
-                onClick={() => { if (!redeeming) void send(hold); }} disabled={redeeming || !accountReceipt || hold.accountReceipt !== accountReceipt}>
+                onClick={() => { if (!redeeming) void send(hold); }} disabled={redeeming || !sessionCanSpend || !accountReceipt || hold.accountReceipt !== accountReceipt}>
                 {redeeming ? t("codexAuth.redeeming") : t("codexAuth.resetCreditRetrySame")}
               </button>
             </div>
@@ -297,6 +301,7 @@ export function CodexAccountResetModal({
                   {noOperationId && (
                     <p className="pws-status-warn" role="alert" style={{ marginTop: 8 }}>{t("codexAuth.resetCreditNoOperationId")}</p>
                   )}
+                  {!sessionCanSpend && <ResetSessionNotice t={t} />}
                   <button type="button" className="btn btn-primary" style={{ marginTop: 12, width: "100%" }}
                     onClick={showConfirm} disabled={!canSpend}>
                     {t("codexAuth.useOneCredit")}

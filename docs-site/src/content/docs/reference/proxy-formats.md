@@ -753,6 +753,9 @@ non-empty `messages` array. It translates system, user, assistant, and tool mess
 Responses items; translates function tools, tool choice, images, reasoning effort, and supported
 response formats; runs the normal Responses routing pipeline; then translates the result back.
 
+When a request goes to the OpenAI Responses API at `api.openai.com`, the output limit from 1 to 15 is sent
+as 16 (`max_completion_tokens`, or `max_tokens` when it is not set), the minimum that API accepts. The answer can then have up to 16 tokens. Other values are not changed.
+
 Image URLs and base64 data URLs use Chat `image_url` content parts. Translation preserves
 supported `detail` values (`auto`, `low`, `high`). On translated routes, OpenCodex also accepts
 image-bearing tool-result arrays as a compatibility extension: Responses routes retain structured
@@ -845,6 +848,9 @@ Once a slot is reserved, the proxy has ten minutes to wait in the provider queue
 These endpoints speak the Anthropic Messages dialect used by Claude Code and compatible clients.
 Most requests are translated to Responses, routed normally, then translated back to Anthropic JSON
 or Anthropic SSE.
+
+When a translated request goes to the OpenAI Responses API at `api.openai.com`, a `max_tokens` from 1 to 15 is sent as 16,
+the minimum that API accepts. The answer can then have up to 16 tokens. Other values are not changed.
 
 Native and caller-forward SSE use error-response normalization only when the first non-comment
 field of a block is exactly `event:error` or `event: error`. Leading comments pass through without
@@ -942,7 +948,7 @@ with `Cache-Control: no-store`. The connected client sends `Accept: application/
 upload is involved. Entries are the hub-issued Desktop configuration models, not Codex catalog rows.
 
 Combining this format with `ids=cli` or any `client_version` returns HTTP 400. Without the
-format selector, the ordinary contracts above remain unchanged. When Claude is disabled,
+format selector, the ordinary contracts above remain unchanged. When the Messages API is off,
 the snapshot is `{ "version": 1, "models": [] }`; connected Desktop apply treats this as
 unavailable and does not write a replacement profile. Old hubs returning an ordinary catalog
 instead of version 1 are unsupported; the client does not fall back to locally generated IDs.

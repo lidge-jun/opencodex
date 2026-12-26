@@ -457,7 +457,13 @@ explicit `wav`/`mp3` format, and produces an `OcxAudioContent` part. The parser 
 `src/adapters/openai-chat/messages.ts` emits it as an `input_audio` content part. A tool-result
 audio part cannot ride the text-only `role:"tool"` message; the adapter promotes it into a
 follow-up user message after the paired tool results, including audio from orphan tool results.
-Remote audio, unsupported formats, the
+
+The effective `anthropic` wire cannot carry audio, but `input_audio` in tool output is not refused
+there. The client replays that output on every later turn, so a refusal would lock the whole
+conversation. The parser's text marker is sent instead, and `src/adapters/anthropic-wire.ts` adds
+that an inline clip was not delivered. Audio in user content is still refused on this wire.
+
+Apart from that marker, remote audio, unsupported formats, the
 top-level `audio` spelling, developer audio, and audio in system or assistant content are
 refused. Native Responses, including both Azure aliases, forwards the original body; native Chat
 keeps its existing wire; the separate Chat-to-Responses projection still rejects audio/file
@@ -530,7 +536,8 @@ implement legacy call/result pairing. Modern tool-image carriers are unchanged.
 `src/server/responses/input-admission.ts` charges supported inline audio by decoded payload
 size at a conservative 256-bytes-per-token proxy. That is an admission estimate, not an
 upstream token formula; base64 inflation is not charged, and the scanner and guard never log
-the payload.
+the payload. The combo checks charge tool-result audio for an `anthropic` wire as its text marker,
+because that adapter does not send the clip.
 
 `tests/adapters/openai/openai-chat-audio.test.ts` covers user and tool-result audio mapping;
 `tests/adapters/video-input-guard.test.ts` covers each video carrier and refusal through registered

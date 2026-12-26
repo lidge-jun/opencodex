@@ -7,13 +7,13 @@
  */
 
 import type { Database } from "bun:sqlite";
-import type { BigIntStats } from "node:fs";
 import {
   encodePersistedRequestedModel,
+  usageAttemptCount,
   type PersistedUsageEntry,
   type UsageLogRevision,
 } from "../../usage/log";
-import { openUsageLedger, type UsageLedgerFile } from "../../usage/ledger-file";
+import { openUsageLedger, type UsageLedgerFile, type UsageLedgerStat } from "../../usage/ledger-file";
 import { usageLedgerLineHash } from "../../usage/ledger-lines";
 import { historyNameWriter } from "./names";
 import { HISTORY_INDEX_DDL, HISTORY_META_KEYS, HISTORY_SCHEMA_VERSION, HISTORY_TABLE_DDL } from "./schema";
@@ -35,7 +35,7 @@ const tailObservations = new WeakMap<Database, {
   endOffset: number | undefined;
 }>();
 
-function tailRevision(stat: BigIntStats): string {
+function tailRevision(stat: UsageLedgerStat): string {
   return [stat.dev, stat.ino, stat.birthtimeNs, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
 }
 
@@ -195,7 +195,7 @@ export function ingestSourceTail(
       entry.status, ref(entry.surface), ref(entry.inboundProtocol), ref(entry.apiKeyId), ref(entry.conversationId),
       ref(profile?.id), ref(profile?.revision), entry.durationMs, numberOrNull(entry.firstOutputMs),
       ref(entry.usageStatus), ref(entry.terminalStatus), ref(entry.closeReason),
-      Array.isArray(entry.attempts) ? entry.attempts.length : 1, facts.sentUpstream ? 1 : 0,
+      usageAttemptCount(entry) ?? 1, facts.sentUpstream ? 1 : 0,
     );
     if (changes === 0) return;
     inserted += 1;
@@ -229,7 +229,7 @@ export function ingestSourceTail(
     const stat = ledger.stat();
     const expected = options.expected;
     if (expected) {
-      if (stat.dev.toString() !== expected.dev || stat.ino.toString() !== expected.ino) {
+      if (stat.dev !== expected.dev || stat.ino !== expected.ino) {
         throw new RequestHistoryIndexStaleError("usage log changed before indexing");
       }
     }
@@ -240,8 +240,9 @@ export function ingestSourceTail(
     // A failed or interrupted attempt must never publish a reusable observation.
     tailObservations.delete(dbHandle);
     const size = options.endOffset === undefined
-      ? Number(stat.size)
-      : Math.min(Number(stat.size), options.endOffset);
+      ? stat.size
+      : Math.min(stat.size, options.endOffset);
+    const storedSize = ledger.storedBytes(0, size);
     const readBuffer = Buffer.allocUnsafe(REQUEST_HISTORY_READ_CHUNK_BYTES);
     let position = fromOffset;
     let nextOffset = fromOffset;
@@ -280,7 +281,7 @@ export function ingestSourceTail(
         oversized = true;
       }
       position += bytesRead;
-      options.onProgress?.(position, size);
+      options.onProgress?.(ledger.storedBytes(0, position), storedSize);
     }
     if (pending.length > 0) commitBatch();
     setMeta(dbHandle, HISTORY_META_KEYS.indexedOffset, nextOffset);

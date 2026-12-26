@@ -211,6 +211,10 @@ araçlarını, araç seçimini, görselleri, akıl yürütme çabasını ve dest
 yanıt formatlarını çevirir; normal Responses yönlendirme işlem hattını
 çalıştırır; ardından sonucu geri çevirir.
 
+Bir istek `api.openai.com` adresindeki OpenAI Responses API'ye gittiğinde, 1 ile 15 arasındaki çıktı sınırı (`max_completion_tokens`, yoksa `max_tokens`),
+bu API'nin kabul ettiği en küçük değer olan 16 olarak gönderilir. Yanıt bu durumda en çok 16 token olabilir.
+Diğer değerler değişmez.
+
 Yapılandırılmış çıktı bu çevirinin bir parçasıdır: `json_object` veya
 `json_schema` içeren `response_format`, yönlendirilen `openai-chat` modellerine
 iletilir. `POST /v1/responses` üzerinde eşdeğer istek alanı `text.format`'tır:
@@ -245,6 +249,10 @@ olarak döndürülür.
 Bu uç noktalar Claude Code ve uyumlu istemciler tarafından kullanılan Anthropic
 Messages lehçesini konuşur. Çoğu istek Responses'a çevrilir, normal şekilde
 yönlendirilir, ardından Anthropic JSON veya Anthropic SSE'ye geri çevrilir.
+
+Çevrilen bir istek `api.openai.com` adresindeki OpenAI Responses API'ye gittiğinde, 1 ile 15 arasındaki `max_tokens` değeri,
+bu API'nin kabul ettiği en küçük değer olan 16 olarak gönderilir. Yanıt bu durumda en çok 16 token olabilir.
+Diğer değerler değişmez.
 
 Yerel Anthropic doğrudan geçişi yalnızca bunların tümü doğru olduğunda uygundur:
 
@@ -303,7 +311,7 @@ erişim kimlik bilgilerini gönderir; yönetici belirteci veya profil yüklemesi
 Girdiler Codex katalog satırları değil, hub'ın verdiği Desktop yapılandırma modelleridir.
 
 Bu biçim `ids=cli` veya herhangi bir `client_version` ile kullanılırsa HTTP 400 döner. Biçim
-seçicisi yoksa yukarıdaki olağan sözleşmeler değişmez. Claude kapalıysa
+seçicisi yoksa yukarıdaki olağan sözleşmeler değişmez. Messages API kapalıysa
 `{ "version": 1, "models": [] }` döner; bağlı Desktop apply bunu kullanılamaz sayar ve yeni
 profil yazmaz. Sürüm 1 yerine olağan katalog döndüren eski hub'lar desteklenmez; yerel üretilmiş
 kimliklere geçilmez.

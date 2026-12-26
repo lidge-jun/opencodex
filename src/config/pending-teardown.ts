@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
+import { retryWindowsFileOperation } from "../lib/windows-atomic-replace";
 import { atomicWriteFile } from "./atomic-write";
 import { getConfigDir } from "./paths";
 import type { ClientStopOwner } from "./process-state";
@@ -206,11 +207,22 @@ export function pendingTeardownPartA(nonce: string | null): PendingTeardownPartA
   return ok ? read.receipt.partA! : null;
 }
 
-export function readPendingTeardown(nonce: string): PendingTeardownRead {
+export interface PendingTeardownReadIo {
+  platform?: NodeJS.Platform;
+  sleep?: (milliseconds: number) => void;
+  readFile?: (path: string) => string;
+}
+
+export function readPendingTeardown(nonce: string, io?: PendingTeardownReadIo): PendingTeardownRead {
   if (!NONCE_RE.test(nonce)) return { state: "missing" };
+  const path = pendingTeardownPathFor(nonce);
+  const readFile = io?.readFile ?? ((filePath: string) => readFileSync(filePath, "utf-8"));
   let raw: string;
   try {
-    raw = readFileSync(pendingTeardownPathFor(nonce), "utf-8");
+    raw = retryWindowsFileOperation(
+      { run: () => readFile(path) },
+      { platform: io?.platform ?? process.platform, sleep: io?.sleep ?? Bun.sleepSync },
+    );
   } catch (error) {
     // Only "there is no file" is absence. A permission error, or a directory sitting where
     // the receipt belongs, means something IS there and cannot be read; calling that
@@ -322,6 +334,12 @@ export function listQuarantinedTeardowns(): string[] {
   }
 }
 
+export interface PendingTeardownClearIo {
+  platform?: NodeJS.Platform;
+  sleep?: (milliseconds: number) => void;
+  unlink?: (path: string) => void;
+}
+
 /**
  * Remove exactly one obligation.
  *
@@ -330,13 +348,80 @@ export function listQuarantinedTeardowns(): string[] {
  * Returns whether the obligation is gone — a failed unlink is reported rather than
  * swallowed, since a receipt that survives its discharge re-triggers recovery forever.
  */
-export function clearPendingTeardown(nonce: string): boolean {
+export function clearPendingTeardown(nonce: string, io?: PendingTeardownClearIo): boolean {
+  const path = pendingTeardownPathFor(nonce);
+  const unlink = io?.unlink ?? unlinkSync;
   try {
-    unlinkSync(pendingTeardownPathFor(nonce));
+    retryWindowsFileOperation(
+      { run: () => unlink(path) },
+      { platform: io?.platform ?? process.platform, sleep: io?.sleep ?? Bun.sleepSync },
+    );
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT";
   }
+}
+
+function isPlainExactPendingTeardown(receipt: PendingTeardownReceipt): boolean {
+  return receipt.endpointSource === "exact"
+    && receipt.handover === undefined
+    && receipt.ownerStartTime === undefined
+    && receipt.inheritedTeardownDigest === undefined;
+}
+
+export interface RedundantPendingTeardownSelection {
+  keeperByEndpoint: Map<string, string>;
+  redundant: { nonce: string; keeperNonce: string }[];
+}
+
+/**
+ * Select older abandoned exact receipts superseded by one surviving exact receipt for the
+ * same proven-dead endpoint (#9674). Never selects invalid, unscannable, guessed, handover,
+ * Link-fenced (`ownerStartTime`), Link-digest (`inheritedTeardownDigest`), or unrecovered
+ * receipts, and never lets a non-plain/guessed keeper supersede an exact receipt.
+ */
+export function selectRedundantPendingTeardowns(
+  reads: readonly OutstandingTeardown[],
+  recoveredNonces: readonly string[],
+  keeper?: PendingTeardownReceipt | null,
+): RedundantPendingTeardownSelection {
+  const recovered = new Set(recoveredNonces);
+  const eligibleByEndpoint = new Map<string, PendingTeardownReceipt[]>();
+  for (const read of reads) {
+    if (read.state !== "valid" || !recovered.has(read.receipt.nonce)) continue;
+    if (!isPlainExactPendingTeardown(read.receipt)) continue;
+    const key = JSON.stringify([read.receipt.endpoint.hostname, read.receipt.endpoint.port]);
+    const group = eligibleByEndpoint.get(key);
+    if (group) group.push(read.receipt);
+    else eligibleByEndpoint.set(key, [read.receipt]);
+  }
+  const keeperByEndpoint = new Map<string, string>();
+  const redundant: { nonce: string; keeperNonce: string }[] = [];
+  const keeperKey = keeper && isPlainExactPendingTeardown(keeper)
+    ? JSON.stringify([keeper.endpoint.hostname, keeper.endpoint.port])
+    : null;
+  for (const [key, group] of eligibleByEndpoint) {
+    if (keeper && keeperKey === key) {
+      keeperByEndpoint.set(key, keeper.nonce);
+      for (const entry of group) {
+        if (entry.nonce !== keeper.nonce) redundant.push({ nonce: entry.nonce, keeperNonce: keeper.nonce });
+      }
+      continue;
+    }
+    if (group.length < 2) {
+      keeperByEndpoint.set(key, group[0]!.nonce);
+      continue;
+    }
+    const sorted = [...group].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt) || b.nonce.localeCompare(a.nonce),
+    );
+    const survivor = sorted[0]!;
+    keeperByEndpoint.set(key, survivor.nonce);
+    for (const entry of sorted.slice(1)) {
+      redundant.push({ nonce: entry.nonce, keeperNonce: survivor.nonce });
+    }
+  }
+  return { keeperByEndpoint, redundant };
 }
 
 /**

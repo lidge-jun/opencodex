@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkCodexUpdateLeftovers } from "../../src/cli/doctor-codex-update";
+import { checkCodexUpdateJobList, checkCodexUpdateLeftovers } from "../../src/cli/doctor-codex-update";
 import { codexCliUpdateRecoveryBlocksAdmission } from "../../src/codex/cli-update-recovery";
 import { resolveTrustedWindowsPowerShellExe } from "../../src/lib/windows-elevation";
 
@@ -141,6 +141,68 @@ describe("ocx doctor after an unfinished Codex update", () => {
     expect(version([null], true)).toEqual(["codex --version"]);
     mkdirSync(s.lock);
     expect(version([other, s.command], true)).toEqual([plain(s.command)]);
+  });
+
+  test("too many finished records are no open update, and nothing is to be removed by hand", () => {
+    const s = setup(); mkdirSync(s.records, { recursive: true });
+    const put = (index: number, body: object) => { const token = TOKEN.slice(0, -4) + String(index).padStart(4, "0");
+      writeFileSync(join(s.records, token + ".json"), JSON.stringify({ version: 1, token, parentPid: 4242, pgid: null, ...body })); };
+    for (let index = 0; index < 257; index++) put(index, { phase: "terminal" });
+    const report = checkCodexUpdateLeftovers(s.config, [s.command], probes())!;
+    expect(report).toMatchObject({ failed: true, open: false, lines: [expect.stringContaining("257 records of finished Codex updates"), expect.stringContaining("'ocx start'")] });
+    expect(report.lines.some(line => REMOVE.test(line) || line.includes("may still be running"))).toBe(false);
+    mkdirSync(s.lock);
+    const locked = checkCodexUpdateLeftovers(s.config, [s.command], probes())!;
+    expect(locked.lines.filter(line => REMOVE.test(line)).map(line => line.includes(".lock'"))).toEqual([true]);
+    // The lock can belong to an update that is still preparing, so only the records may be called closed.
+    expect(locked.open).toBe(true); expect(locked.lines.join("\n")).toContain("It is not recorded whether that update is still running."); expect(locked.lines.join("\n")).not.toContain("No update is open");
+    put(3, { phase: "armed" });
+    expect(checkCodexUpdateLeftovers(s.config, [s.command], probes())!.lines.join("\n")).toContain("has an open record");
+    put(3, { phase: "terminal" });
+    // The name of a file proves nothing: unreadable ends, another owner and a proof without its record stay unclear.
+    for (const [suffix, body] of [[".terminal", "{"], [".terminal", JSON.stringify({ version: 1, token: TOKEN, parentPid: 4242, pgid: null, phase: "armed" })],
+      [".json", JSON.stringify({ version: 1, token: "other", parentPid: 4242, pgid: null, phase: "terminal" })], [".proof", "{}"]] as const) {
+      s.record(body, suffix);
+      const unclear = checkCodexUpdateLeftovers(s.config, [s.command], probes())!;
+      expect(unclear.open, suffix).toBe(true); expect(unclear.lines.join("\n")).not.toContain("None of these records is open");
+      rmSync(join(s.records, TOKEN + suffix));
+    }
+    expect(checkCodexUpdateLeftovers(s.config, [s.command], probes())!.lines[0]).toContain("None of these records is open");
+  });
+
+  test("only records that refuse keep old jobs from making room, a leftover lock does not", async () => {
+    const asked: unknown[] = [], ask = async (s: ReturnType<typeof setup>, blocks: boolean | null) => {
+      const leftovers = checkCodexUpdateLeftovers(s.config, [s.command], probes({ blocks }));
+      expect(leftovers).not.toBeNull();
+      await checkCodexUpdateJobList("unused", leftovers, async (_home, blocked) => { asked.push(blocked); return null; });
+    };
+    const lock = setup(); mkdirSync(lock.lock);
+    await ask(lock, false); await ask(lock, null);
+    const record = setup(); record.record({ phase: "armed" });
+    await ask(record, true);
+    expect(asked).toEqual([false, false, true]);
+  });
+
+  test("a full list of update jobs is named with what helps, and never with a removal", async () => {
+    const lines = async (full: Awaited<ReturnType<NonNullable<Parameters<typeof checkCodexUpdateJobList>[2]>>>, leftovers: Parameters<typeof checkCodexUpdateJobList>[1] = null) => (await checkCodexUpdateJobList("unused", leftovers, async () => full))?.lines.join("\n");
+    expect(await lines(null)).toBeUndefined();
+    expect(await checkCodexUpdateJobList("unused", null, async () => { throw new Error("unsafe_store"); })).toBeNull();
+    const waiting = false, freeAt = "2026-12-24T10:00:00.000Z", soon = (await lines({ finished: 60, unclear: 4, freeAt, waiting }))!, never = (await lines({ finished: 0, unclear: 64, freeAt: null, waiting }))!;
+    for (const text of ["full (64)", "60 finished, 4 still running", new Date(freeAt).toLocaleString()]) expect(soon).toContain(text);
+    expect(never).toContain("None of them makes room by itself");
+    for (const text of [soon, never]) { expect(text).toContain("run 'ocx system codex-cli-update plan'"); expect(text).not.toContain("npm install"); expect(text).toContain("Codex settings still work"); expect(text).not.toMatch(REMOVE); }
+    // An update may still be open, so nothing here may go around it.
+    for (const text of [(await lines({ finished: 60, unclear: 4, freeAt, waiting }, { lines: [], failed: true, open: true }))!, (await lines({ finished: 0, unclear: 64, freeAt: null, waiting }, { lines: [], failed: true, open: true }))!]) {
+      expect(text).toContain("Follow the steps above first"); expect(text).not.toMatch(/npm install|codex-cli-update plan/); expect(text).not.toContain("settings still work");
+    }
+    // Too many finished records: no update is open, but settings are refused until OpenCodex has started again.
+    const both = (await lines({ finished: 60, unclear: 4, freeAt, waiting }, { lines: [], failed: true, open: false }))!;
+    expect(both).toContain("codex-cli-update plan"); expect(both).not.toMatch(/settings still work|may still be open/);
+    // Old jobs could make room, but only when nothing blocks the next update any more.
+    for (const open of [true, false]) {
+      const blocked = (await lines({ finished: 64, unclear: 0, freeAt, waiting: true }, { lines: [], failed: true, open }))!;
+      expect(blocked).toContain("make room for the next update once the steps above are done"); expect(blocked).not.toMatch(/codex-cli-update plan|settings still work|The first one/);
+    }
   });
 
   test("a running starter is named, and lock and record are both listed", () => {

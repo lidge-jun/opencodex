@@ -32,6 +32,7 @@ import { NATIVE_GPT62_ASTRA_MODEL, NATIVE_GPT62_SOL_MODEL, NATIVE_GPT63_ASTRA_MO
 import { buildResponsesTransport } from "./transport";
 import { isOfficialFlexModel } from "../../providers/openai-flex";
 import { isOfficialOpenAiResponsesDestination } from "../../providers/openai-tiers-destination";
+import { openAiMessagesOutputBudget } from "./messages-output-floor";
 export { FORWARD_HEADERS } from "./transport";
 import { normalizeResponsesCodeMode } from "../responses-code-mode";
 import { injectXaiResponsesXSearch, normalizeXaiResponsesWebSearch } from "../xai-web-search";
@@ -300,6 +301,10 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
           hostedToolSubstitutions,
         );
         outBody = normalizeImageGenClientTools(outBody);
+      }
+      if ((parsed._anthropicInbound === true || parsed._chatInbound === true) && isPlainObject(outBody)) {
+        const outputBudget = openAiMessagesOutputBudget(provider, outBody.max_output_tokens);
+        if (outputBudget !== outBody.max_output_tokens) outBody = { ...outBody, max_output_tokens: outputBudget };
       }
       if (forward || parsed._previousResponseInputExpanded === true) {
         outBody = repairOversizedReplayCallIds(outBody);

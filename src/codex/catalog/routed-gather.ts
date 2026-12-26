@@ -36,7 +36,7 @@ import {
 } from "../../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
+import { CODEX_REASONING_LEVELS, codexEffortRank, configuredPersistentReasoning, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
 import {
@@ -961,6 +961,16 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
       metadataConfigDir,
     );
     const displayName = configuredModelDisplayName(configured, id);
+    // Trusted reconstruction replaces the whole row, so the operator's own reasoning
+    // ladder must be re-applied here or it is silently lost (#10235): a configured
+    // ladder (including the Persistent opt-in) wins over the registry seed, exactly
+    // as applyProviderConfigHints does for live-discovered rows.
+    const userLadderConfigured = modelRecordValue(configured.modelReasoningEfforts, id) !== undefined
+      || configured.reasoningEfforts !== undefined
+      || modelInList(configured.noReasoningModels, id);
+    const reasoningEfforts = userLadderConfigured
+      ? configuredReasoningEfforts(configured, id)
+      : policy.modelReasoningEfforts?.[id];
     return {
       provider: OPENAI_API_PROVIDER_ID,
       id,
@@ -972,7 +982,8 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
       ...(autoCompactTokenLimit !== undefined ? { autoCompactTokenLimit } : {}),
       ...(search ? { webSearchToolType: search } : {}),
       ...(policy.modelInputModalities?.[id] ? { inputModalities: [...policy.modelInputModalities[id]!] } : {}),
-      ...(policy.modelReasoningEfforts?.[id] ? { reasoningEfforts: [...policy.modelReasoningEfforts[id]!] } : {}),
+      ...(reasoningEfforts ? { reasoningEfforts: [...reasoningEfforts] } : {}),
+      ...(configuredPersistentReasoning(configured, id) ? { configuredPersistentReasoning: true } : {}),
     };
   });
 

@@ -481,7 +481,8 @@ export async function handleCodexAuthAPI(
     if (!accountId) return jsonResponse({ error: "accountId required" }, 400);
 
     try {
-      return await inspectResetCredits(config, accountId, req.signal, url.searchParams.get("confirmAccount") === "1");
+      return await inspectResetCredits(config, accountId, req.signal, url.searchParams.get("confirmAccount") === "1",
+        hasHumanDashboardSession({ principal, guiSessionIssuance }));
     } catch (e) {
       return jsonResponse({ error: e instanceof Error ? e.message : "Reset credit lookup failed" }, 500);
     }

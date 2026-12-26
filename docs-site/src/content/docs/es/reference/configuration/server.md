@@ -38,6 +38,7 @@ La configuración del servidor controla la forma en que el proxy local escucha, 
 | `apiKeys?` | `OcxApiKey[]` | `[]` | Credenciales generadas `ocx_…` para admitir tráfico de datos fuera de loopback. Se administran desde el panel y no autorizan las API de administración; estas utilizan la credencial independiente indicada en la [referencia de administración](/es/reference/management-api/). |
 | `storageCleanupPolicy?` | `StorageCleanupPolicy` | desactivada | Política de limpieza de sesiones archivadas que requiere activación explícita. Nunca se habilita implícitamente. |
 | `usageLedgerMaxBytes?` | `number` | Sin configurar | Techo opt-in en bytes para `usage.jsonl`. Ausente significa que el historial de solicitudes crece sin límite, lo que se mantiene como predeterminado. Véase [tamaño del historial de uso](#usage-history-size). |
+| `usageLedgerCompression?` | `boolean` | `false` | Comprime en segundo plano la parte antigua del historial de solicitudes. Requiere reiniciar. Véase [comprimir el historial de uso](#compress-the-usage-history). |
 | `appOwnedMemoryBudgetMb?` | `number` | `256` | Límite en MiB para registros, cachés, blobs y cargas de continuación propios de la aplicación que se pueden desalojar. Rango 64–4096; no limita el RSS del proceso. |
 | `metricsExport.enabled?` | `boolean` | `false` | Habilite las métricas de solicitud agregada local de proceso en `GET /api/metrics` autenticado. Se requiere reiniciar; el modo desactivado devuelve 404 y no inicia ninguna actividad de exportador. |
 | `serviceHealthRecovery.enabled?` | `boolean` | `false` | Recuperación opt-in para el servicio en segundo plano: un pequeño proceso centinela sondea `/healthz` y, cuando el proxy permanece vivo pero no responde nada durante aproximadamente un minuto de sondas consecutivas, lo termina para que el administrador del servicio (Task Scheduler, launchd, systemd, WinSW) lo reinicie. Solo el hijo de servicio administrado inicia uno; las solicitudes del proceso bloqueado no se reproducen. Como máximo tres recuperaciones por hora. Reiniciar requerido. La recuperación automática requiere una dirección de enlace numérica (o la asignación localhost/wildcard predeterminada); Los nombres de enlace DNS no se supervisan. Una dirección grabada o puerto modificados detiene la supervisión. |
@@ -99,7 +100,7 @@ OpenCodex limita cuánto puede expandirse una tarea. Cada tarea incluye la conve
 | --- | --- | --- | --- |
 | `maxConcurrentChildren` | `8` | 2–64 | Turnos simultáneos de una tarea. Siempre se reserva un espacio para la conversación raíz, por lo que los subagentes disponen de uno menos. |
 | `maxPhysicalSends` | `256` | 1–10000 | Admisiones de envíos al proveedor, incluidos reintentos, por ventana de diez minutos. Cada admisión comprueba y reserva una plaza atómicamente; solicitudes y reintentos comparten techo. Un permiso no usado no gasta plaza; un inicio físico confirmado sigue contando aunque falle. |
-| `maxDistinctChildren` | `64` | 1–1024 | Hilos de subagentes distintos que una tarea puede iniciar durante esa misma ventana. |
+| `maxDistinctChildren` | `64` | 1–1024 | Hilos de subagentes distintos que una tarea puede iniciar durante esa misma ventana. Una solicitud rechazada con HTTP 503 antes de empezar no cuenta. |
 
 Los valores predeterminados sirven para la mayoría de las instalaciones. Súbelos si un flujo que necesita muchos subagentes alcanza los límites repetidamente; bájalos para frenar antes una expansión descontrolada:
 
@@ -438,6 +439,38 @@ Configurar a un techo de bytes y el proxy recorta el archivo después de un apé
 Las filas se copian byte por byte y nunca se reescriben, por lo que cada campo sobrevive a un ajuste, incluidos los campos de una compilación más reciente que escribió que uno más antiguo no entiende. El reemplazo se rechaza directamente si algo se agrega al libro mayor mientras se ejecuta, por lo que una solicitud registrada durante un ajuste nunca se pierde; el siguiente agregado se vuelve a intentar. Recortar también actualiza lo que muestra el panel de control, por lo que `/api/logs` deja de servir filas que el libro mayor ya no tiene.
 
 No hay control de tablero para esto todavía; configúrelo en `config.json` o con `ocx config set usageLedgerMaxBytes <bytes>`.
+
+<a id="compress-the-usage-history"></a>
+
+## Comprimir el historial de uso
+
+```bash
+ocx config set usageLedgerCompression true
+ocx restart
+```
+
+Está desactivado por defecto. Cuando se activa, OpenCodex mueve la parte antigua de `usage.jsonl` a archivos comprimidos en `usage-segments/`, junto a `usage.jsonl` (`~/.opencodex/`, o la carpeta que indica `OPENCODEX_HOME`). Las filas más recientes, hasta unos 256 MB, permanecen en `usage.jsonl`. Los registros, los totales de uso y el historial de solicitudes muestran las mismas filas que antes. Después de un fallo pueden faltar allí unas pocas filas hasta que el siguiente trabajo en segundo plano las devuelva. El comando de estado muestra cuántos bytes esperan.
+
+El trabajo se hace en segundo plano y a baja velocidad. Un archivo sin comprimir solo se borra después de escribir su copia comprimida en el disco, volver a leerla y compararla, y nunca antes de que pase una hora. Hasta entonces ambas copias ocupan espacio. Si una comprobación falla, el archivo sin comprimir se conserva.
+
+```bash
+ocx storage ledger status    # size, saved space, and why nothing is saved if a check fails
+ocx storage ledger print     # every row as plain JSON lines, for scripts
+ocx storage ledger restore   # shows what a restore would do and changes nothing
+```
+
+Los tres comandos muestran, por orden, el tamaño y el ahorro (o el motivo de un fallo), todas las filas como líneas JSON, y lo que haría una restauración, sin cambiar nada. Para devolver el historial a un único `usage.jsonl`, ejecute `ocx stop` y después `ocx storage ledger restore --yes`.
+
+- **Antes de volver a una versión anterior**, desactive la opción, ejecute `ocx stop` y después `ocx storage ledger restore --yes`. Una versión anterior solo lee `usage.jsonl`, así que mostraría solo las filas más recientes. No se borra nada, y una versión más nueva vuelve a mostrarlo todo. El comando de restauración también se detiene mientras haya un `ocx batch` en marcha, porque aún podría escribir en el historial. Añada `--ignore-running` si ese comando usa otra carpeta.
+- **Dos instalaciones en la misma carpeta**: la compresión espera mientras una instalación que no puede leer los archivos comprimidos haya usado esta carpeta en los últimos 30 días. El comando de estado la nombra.
+- **Otros programas que escriben en `usage.jsonl`** pueden perder filas. OpenCodex abre el archivo para cada fila y lo vuelve a cerrar. Un programa que mantiene `usage.jsonl` abierto para escritura puede seguir escribiendo en el archivo antiguo cuando OpenCodex lo borra, tanto al comprimir como durante el comando de restauración. No active la compresión mientras use un programa así. Si ya está activa, detenga el programa, desactívela con `ocx config set usageLedgerCompression false`, ejecute `ocx stop` y después `ocx storage ledger restore --yes`. Sin la restauración, OpenCodex todavía termina un archivo que ya espera a ser comprimido.
+- **Un programa que se detiene a mitad de escribir una fila** puede perder esa única fila. Si OpenCodex mueve en ese momento filas tardías de un archivo antiguo a `usage.jsonl`, la fila ya no se puede leer, y no hay ningún mensaje. OpenCodex escribe cada fila en un solo paso, así que esto requiere un disco lleno, un programa detenido justo en ese punto u otra herramienta que escriba una fila por partes.
+- **Con el disco lleno**, hay dos casos poco frecuentes en los que otro programa puede perder una fila mientras OpenCodex mueve filas tardías, sin ningún mensaje. Un salto de línea de OpenCodex puede caer dentro de una fila que el otro programa todavía está escribiendo, y esa fila ya no se puede leer. Y si una escritura guarda una parte y después informa de un error, OpenCodex puede eliminar los primeros caracteres de la fila del otro programa. El segundo caso solo lo hemos visto en una simulación, y no sabemos si ocurre en un disco real.
+- **Los discos sin enlaces duros**, por ejemplo exFAT, no permiten una restauración segura, así que la compresión no empieza en ellos. El comando de estado lo indica.
+- **En Windows**, un programa que abre `usage.jsonl` y no permite que otros le cambien el nombre impide que la compresión empiece. OpenCodex lo intenta de nuevo cada minuto durante diez minutos, y después una vez al día o tras un reinicio. No se pierde nada, pero `usage.jsonl` sigue creciendo. El comando de estado dice por qué. Cierre ese programa y ejecute `ocx restart`.
+- **Las copias de seguridad** necesitan `usage.jsonl` y `usage-segments/` del mismo momento. Un trabajo entre las dos copias pasa filas de uno a otro, y entonces pueden faltar en la copia de seguridad. Ejecute antes `ocx stop` y termine todo `ocx batch`, o use una instantánea de todo el disco.
+- **Los scripts** que leen `usage.jsonl` directamente solo ven las filas más recientes. Use `ocx storage ledger print`, o `zstd -dc` para un solo archivo. Si un fallo dejó filas en un archivo antiguo, `print` termina con un error hasta que OpenCodex las haya devuelto.
+- **Con `usageLedgerMaxBytes`**, el límite sigue contando el tamaño sin comprimir. Se eliminan archivos antiguos completos, por lo que puede quedar algo más de historial del que pide el límite. Esto continúa si desactiva la compresión, hasta que ejecute el comando de restauración. Mientras la compresión falla, por ejemplo con el disco lleno, la parte más reciente del historial no se puede eliminar y crece muy por encima del límite. El comando de estado dice por qué. Corríjalo o restaure el historial.
 
 <a id="catalog-auto-refresh-catalogautorefresh"></a>
 

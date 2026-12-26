@@ -132,6 +132,23 @@ describe("Cursor native grep globs", () => {
     expect(await matchedFiles(root, "**/*.ts")).toEqual(["main.ts"]);
   });
 
+  test.each(["files_with_matches", "content", "count"])("reports a search that stopped at a limit in %s output", async outputMode => {
+    const truncated = async (root: string) => {
+      const response = await grep(root, "*.ts", outputMode);
+      if (response.case !== "success") throw new Error("Expected successful native grep");
+      const result = Object.values(response.value.workspaceResults)[0]!.result;
+      if (result.case === undefined) throw new Error("Expected a native grep result");
+      return result.value.clientTruncated;
+    };
+    const files = (count: number, content: string) =>
+      Object.fromEntries(Array.from({ length: count }, (_, index) => [`file-${index}.ts`, content]));
+    // 200 files with matches and 500 candidate files are the last sizes that still cover everything.
+    expect(await truncated(fixture(files(200, "needle")))).toBe(false);
+    expect(await truncated(fixture(files(201, "needle")))).toBe(true);
+    expect(await truncated(fixture(files(500, "hay")))).toBe(false);
+    expect(await truncated(fixture(files(501, "hay")))).toBe(true);
+  });
+
   test.each(["content", "count"])("applies globs to %s output", async outputMode => {
     const root = fixture({ "src/main.ts": "needle\nneedle", "src/no.txt": "needle" });
     const response = await grep(root, "src/**/*.ts", outputMode);

@@ -291,8 +291,8 @@ or workflow observers, unverifiable reservations and unshareable prepaid receipt
 
 ## Durable spend reservations
 
-Azure's opt-in `minMaxOutputTokens` is resolved by `effectiveAzureOutputBudget` in
-`src/adapters/azure.ts` for both serialization and spend admission. Final Responses route
+Azure's opt-in `minMaxOutputTokens` and the minimum of 16 for translated Messages and Chat Completions on the official OpenAI API
+are resolved by `src/adapters/output-budget.ts` for both serialization and spend admission. Final Responses route
 normalization reserves the effective explicit output cap; Combo prepayment computes it for
 each concrete target before booking. Neither path changes the caller-owned cap or carries
 one target's floor to the next. `tests/responses/responses-spend-anchor.test.ts` checks
