@@ -346,6 +346,7 @@
   "cli-logs-request-id.test.ts": "cli",
   "cli-management-auth.test.ts": "cli",
   "cli-message-mcp-resume.test.ts": "cli",
+  "cli-media-mcp.test.ts": "cli",
   "cli-message-mcp.test.ts": "cli",
   "cli-models-custom-runtime.test.ts": "cli",
   "cli-models-display-name.test.ts": "cli",

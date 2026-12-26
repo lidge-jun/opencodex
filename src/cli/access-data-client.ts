@@ -15,11 +15,12 @@ export interface DataClientDeps extends RuntimeApiDeps {
   assertClientConnectionUnchanged?: typeof assertClientConnectionUnchanged;
 }
 
-async function selectTarget(deps: DataClientDeps, signal: AbortSignal): Promise<SelectedDataTarget> {
+export async function selectTarget(deps: DataClientDeps, signal: AbortSignal, localOnly = false): Promise<SelectedDataTarget> {
   signal.throwIfAborted();
   const readState = deps.readClientConnectionState ?? readClientConnectionState;
   const state = readState();
   if (state.kind === "connected") {
+    if (localOnly) throw new Error("A local proxy is required.");
     const expected = structuredClone(state.value);
     const origin = normalizeHubOrigin(expected.serverUrl);
     const check = deps.assertClientConnectionUnchanged ?? assertClientConnectionUnchanged;

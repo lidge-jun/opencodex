@@ -257,6 +257,12 @@ local credential error, and it does not apply when the caller selected an explic
 provider, because a configured pool owns its own authentication failure rather than hiding it behind
 separately billed generation.
 
+An opt-in `x-opencodex-strict-image-model: 1` request header binds `/v1/images` generation to the
+explicitly requested model ID: missing models and any xAI bridge or CCA fallback whose effective
+model differs from `body.model` are rejected with HTTP 400 before credential resolution or any
+upstream call, and matching 2xx responses confirm the effective model in `x-opencodex-image-model`.
+Clients that omit the header keep existing routing and response headers unchanged.
+
 On non-loopback binds, data-plane authentication and origin policy cover both Images routes. An
 explicit keyed Images provider accepts the proxy admission secret as either an OpenAI-style bearer
 or `x-opencodex-api-key` because the provider key replaces caller authorization before fetch. The
