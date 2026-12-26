@@ -593,5 +593,7 @@ client route toggles in `src/server/management/integration-routes.ts` (`reconcil
 wrapped so optional MCP failures degrade via `advisorMcp` without interrupting committed Routing
 mutations or Home route-intent recording). `gui/src/pages/Advisor.tsx`,
 `gui/src/pages/advisor/AdvisorClientMcpPanel.tsx`, and `gui/src/pages/integrations/FileIntegrationPage.tsx`
-surface draft-derived auto selection, `runnable`-gated mount notices, partial MCP sync errors with
-retry, mounted config paths, and client-specific trust steps.
+show draft-based auto selection, `runnable`-gated mount notices, retryable partial MCP sync errors, mounted config paths and client-specific trust steps.
+For adaptive consultations the MCP server asks the worker to reuse one distinct `taskId` per task. If the worker supplies only `sessionId`, consultations share the session allowance across tasks. Polls use the returned consultation ID.
+Native Codex is an explicitly selected MCP client. `src/advisor/codex-mcp-config.ts` uses the shared Codex home resolver and honors explicit overrides. The helper launches from the canonical Codex home across projects. Publication preserves a file symlink and leaves the file under operator ownership. Reconciliation upgrades a verified block that predates `cwd`.
+For Codex, `advisor-mcp-entries.json` records the canonical file path and managed TOML block digest after a confirmed rename, even if verification and status reads fail. OpenCodex reports the write and the verification error. Deselection queues the recorded location and checks the unprotected current home for a verified block missing from the ledger. A queued digest for the same path takes precedence. Cleanup verifies the path, owner and digest under the config lock and retries failures. Operator entries and root inline tables are preserved. The client controls tool approval. Native Responses retains its existing transport.

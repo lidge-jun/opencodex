@@ -67,9 +67,9 @@ identity: missing or zero inode values return `unsafe_path`. File size and times
 measurements, not identity evidence. These path observations do not attest SQLite's opened handle
 or continuous file identity between the observations.
 
-Observed catalog/cache rows and restore output follow the [retired-native policy](catalog.md#shared-catalog).
-Restore filters retired bare and trusted account-qualified native rows from its output with or
-without a backup. The original backup, historical user-selected settings and session records remain intact.
+Observed catalog/cache rows and restore output follow the [retired-native policy](catalog.md#shared-catalog). With or without a backup, restore filters retired bare and trusted account-qualified native rows from its output and preserves the original backup, historical user-selected settings and session records.
+
+Routing inserts root keys above a managed Advisor table's opening comment. Provider cleanup keeps that comment with the table. When routing or a native feature transition changes only the line endings inside a complete Advisor block, the writer preserves the block's original bytes. A substantive change made by the native client or operator is preserved for Advisor's next ownership check.
 
 For synchronous atomic replacements under `src/codex/config-write-lock.ts`, the writer flushes each config, profile or journal temporary file before rename. A flush failure leaves that destination intact. The files commit separately.
 Journal restoration compares config and profile independently against their saved originals and
