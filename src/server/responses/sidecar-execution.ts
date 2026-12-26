@@ -1,4 +1,4 @@
-import { carryProxyError } from "../../lib/client-error-body";
+import { carryProxyError, isProxyError } from "../../lib/client-error-body";
 import { expandInferenceSearchSendBudget } from "../inference/context";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { createAnthropicThinkingRecovery } from "./anthropic-thinking-recovery";
@@ -852,7 +852,8 @@ export async function executeResponsesSidecars(
         status: imgResponse.status,
         headers: imgResponse.headers,
       });
-      // The wrapper is a new object; a verified plan refusal keeps its provenance across it.
+      // The wrapper is a new object; local refusal and verified plan refusal keep provenance across it.
+      carryProxyError(imgResponse, tracked);
       if (isVerifiedModelNotInPlanResponse(imgResponse)) markVerifiedModelNotInPlanResponse(tracked);
       return tracked;
     }
@@ -974,7 +975,7 @@ export async function executeResponsesSidecars(
     // A routed Anthropic model whose last pool account refused on spent quota fails the loop's
     // first iteration with a generic 429 before any search runs. Answer the usage limit instead,
     // as the main path does (#6991), so Codex stops rather than retrying the whole turn.
-    const poolUsageLimit = loopResponse.status === 429 && anthropicInstance && route.provider.authMode === "oauth"
+    const poolUsageLimit = loopResponse.status === 429 && !isProxyError(loopResponse) && anthropicInstance && route.provider.authMode === "oauth"
       && !options.comboAttempt
       ? anthropicRoutingFor(anthropicInstance).anthropicPoolUsageLimitAfterRefusal(Date.now(), transportState.anthropicRouteDecision, route.modelId)
       : null;
@@ -995,8 +996,8 @@ export async function executeResponsesSidecars(
         status: wsResponse.status,
         headers: wsResponse.headers,
       });
-      // The local usage-limit refusal keeps its identity and its Messages limit headers.
-      if (poolUsageLimit) carryProxyError(wsResponse, tracked);
+      // Local refusals (usage limit, pause, sign-in, cooldown) keep their identity and Messages limit headers.
+      carryProxyError(wsResponse, tracked);
       if (bufferedResponses) {
         const signal = options.abortSignal
           ? AbortSignal.any([options.abortSignal, requestContext.req.signal]) : requestContext.req.signal;

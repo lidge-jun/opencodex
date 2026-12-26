@@ -35,7 +35,7 @@ import { trackStreamLifetime } from "../lifecycle";
 import { recordAdapterReasoning, recordAdapterTier, sealRequestAttemptIdentity, recordAttemptCredentialSource } from "../request-log";
 import { recordSessionInspectorAdapterRequest } from "../../session-inspector/request-log-hook";
 import { credentialRecoveryStatus } from "../request-log-attempt-recovery";
-import { anthropicPoolCooldownResponse, clientCancelledResponse, readDisplaySafeErrorText } from "./core-errors";
+import { anthropicPoolCooldownResponse, clientCancelledResponse, localOAuthPoolRefusalResponse, readDisplaySafeErrorText } from "./core-errors";
 import { isTranslatorBudgetExceededError } from "../../lib/translator-budget";
 import { redactSecretString } from "../../lib/redact";
 import { rewriteUpstreamPolicyRefusal } from "./policy-refusal";
@@ -583,16 +583,9 @@ export async function prepareAdapterExchange(
       releaseCodexAuthContextProbeLease(admissionState.authCtx);
       return codexRefusal;
     }
-    // A pause committed during pacing is local admission policy, not a failed upstream.
-    if (refusal instanceof OAuthAccountPausedError) {
-      return markProxyError(formatErrorResponse(403, "permission_error", publicOAuthAuthenticationErrorMessage(refusal)), publicOAuthErrorPresentation(refusal));
-    }
-    if (refusal instanceof OAuthLoginRequiredError) {
-      return markProxyError(formatErrorResponse(401, "authentication_error", publicOAuthAuthenticationErrorMessage(refusal)), publicOAuthErrorPresentation(refusal));
-    }
-    if (refusal instanceof AnthropicAccountCooldownError) {
-      return anthropicPoolCooldownResponse(refusal, { comboAttempt: options.comboAttempt, logCtx });
-    }
+    // A pause, sign-in or cooldown committed during pacing is local admission policy, not a failed upstream.
+    const oauthRefusal = localOAuthPoolRefusalResponse(refusal, { comboAttempt: options.comboAttempt, logCtx });
+    if (oauthRefusal) return oauthRefusal;
     // A budget refusal is a decision this process made, not an upstream fault. Reporting it as
     // 502 does more than mislabel it: the Codex client retries 5xx and does not retry a 429, so
     // blaming the provider makes the caller send the whole turn again -- the amplification this
@@ -880,15 +873,8 @@ export async function prepareAdapterExchange(
           return { failed: clientCancelledResponse() };
         }
         const refusal = err instanceof UpstreamRetryEvidenceError ? err.cause : err;
-        if (refusal instanceof OAuthAccountPausedError) {
-          return { failed: markProxyError(formatErrorResponse(403, "permission_error", publicOAuthAuthenticationErrorMessage(refusal)), publicOAuthErrorPresentation(refusal)) };
-        }
-        if (refusal instanceof OAuthLoginRequiredError) {
-          return { failed: markProxyError(formatErrorResponse(401, "authentication_error", publicOAuthAuthenticationErrorMessage(refusal)), publicOAuthErrorPresentation(refusal)) };
-        }
-        if (refusal instanceof AnthropicAccountCooldownError) {
-          return { failed: anthropicPoolCooldownResponse(refusal, { comboAttempt: options.comboAttempt, logCtx }) };
-        }
+        const oauthRefusal = localOAuthPoolRefusalResponse(refusal, { comboAttempt: options.comboAttempt, logCtx });
+        if (oauthRefusal) return { failed: oauthRefusal };
         // Same rule on the recovery leg: the ladder refused to send again, so the answer names
         // this proxy rather than the provider it never reached.
         if (err instanceof SendBudgetExhaustedError) {
