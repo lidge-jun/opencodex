@@ -208,6 +208,7 @@
   "native-remote-local-fallback.test.ts": "server",
   "outbound-body-guard.test.ts": "server",
   "owned-service-home.test.ts": "server",
+  "omo-restore-points.test.ts": "server",
   "passive-route-linker.test.ts": "server",
   "persistent-dashboard-admission.test.ts": "server",
   "persistent-dashboard-consent.test.ts": "server",

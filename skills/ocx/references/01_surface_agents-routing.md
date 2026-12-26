@@ -49,9 +49,9 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx agent roles`
 
-Usage: `ocx agent roles [status] [--json]; ocx agent roles set <role> <model> [--effort <level>] [--json]; ocx agent roles suggest [--model <id>] [--apply] [--json]`
+Usage: `ocx agent roles [status] [--json]; ocx agent roles set <role> <model> [--effort <level>] [--json]; ocx agent roles suggest [--model <id>] [--apply] [--json]; ocx agent roles history [restore <batch> [--yes [--confirm-drift]]|remove <batch> --yes] [--json]`
 
-omo (Codex / LazyCodex): show each Codex agent role's model pin, set one role's model in its TOML and in omo.jsonc, or suggest a model for every role.
+omo (Codex / LazyCodex): show each Codex agent role's model pin, set one role's model in its TOML and in omo.jsonc, suggest a model for every role, or restore an earlier point.
 
 State-changing: yes. JSON mode: `payload`.
 
@@ -60,18 +60,25 @@ State-changing: yes. JSON mode: `payload`.
 | GET | `/api/codex-agent-roles` |
 | PUT | `/api/codex-agent-roles/{role}` |
 | POST | `/api/codex-agent-roles/auto-assign` |
+| GET | `/api/codex-agent-roles/history` |
+| DELETE | `/api/codex-agent-roles/history` |
+| POST | `/api/codex-agent-roles/history/restore/preview` |
+| POST | `/api/codex-agent-roles/history/restore` |
 
 | Flag | Value | Meaning |
 |---|---|---|
-| `--json` | boolean | Emit the role list, the write result or the proposals as JSON. |
+| `--json` | boolean | Emit the role list, the write result, the proposals, the restore points or the restore plan as JSON. |
 | `--effort` | string | set: also write the role's reasoning effort. |
 | `--model` | string | suggest: size the roles with this model instead of the Codex default model. |
 | `--apply` | boolean | suggest: write every proposal through the role model write. |
+| `--yes` | boolean | history restore: write the previewed restore; history remove: required. |
+| `--confirm-drift` | boolean | history restore: also replace values changed outside opencodex. |
 
 - A bare invocation reads and never writes.
 - Requires Codex-based omo (LazyCodex): the omo@sisyphuslabs Codex plugin enabled in config.toml and installed; otherwise status lists no roles, and set and suggest are refused.
 - set rewrites only the root model value of $CODEX_HOME/agents/<role>.toml, plus model_reasoning_effort with --effort; omo.jsonc gets the same model and, when LazyCodex has that level, the effort as reasoning; it is skipped when absent or when it contains comments.
 - suggest sizes every role with one model call and prints proposals without writing; --apply writes each proposed model and effort.
+- history lists restore points; history restore previews without --yes, and with it puts every role changed since that point back in its TOML and omo.jsonc, all files or none. The newest point cannot be removed.
 
 ### `ocx agent injection`
 

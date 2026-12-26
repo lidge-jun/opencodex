@@ -98,11 +98,10 @@ export function setTomlRootReasoningEffort(content: string, effort: string): str
   return setTomlRootString(content, locateTomlReasoningEffortKey(content), "model_reasoning_effort", effort);
 }
 
-export function removeTomlRootReasoningEffort(content: string): string {
-  const location = locateTomlReasoningEffortKey(content);
+function removeTomlRootString(content: string, location: TomlModelKeyLocation | null, key: string): string {
   if (!location?.inRootTable) return content;
   if (!location.span) {
-    throw new AgentRoleModelError("unsupported_model_value", "the existing model_reasoning_effort value is not a one-line string");
+    throw new AgentRoleModelError("unsupported_model_value", `the existing ${key} value is not a one-line string`);
   }
   const lines = content.split("\n");
   // A terminated line goes with its own newline. An unterminated last line is emptied instead,
@@ -111,6 +110,10 @@ export function removeTomlRootReasoningEffort(content: string): string {
   else lines[location.line] = "";
   const bom = location.line === 0 && content.startsWith("\ufeff") ? "\ufeff" : "";
   return bom + lines.join("\n");
+}
+
+export function removeTomlRootReasoningEffort(content: string): string {
+  return removeTomlRootString(content, locateTomlReasoningEffortKey(content), "model_reasoning_effort");
 }
 
 export function readCodexAgentRoleEffort(role: string, codexHome: string): string | null {
@@ -122,7 +125,7 @@ export function readCodexAgentRoleEffort(role: string, codexHome: string): strin
   }
 }
 
-function roleFile(role: string, codexHome: string): string {
+export function roleFile(role: string, codexHome: string): string {
   return join(codexHome, "agents", `${role}.toml`);
 }
 
@@ -162,12 +165,22 @@ function assertValidRoleToml(role: string, text: string, stage: "before" | "afte
   }
 }
 
-export function writeCodexAgentRoleModel(
+export interface FileEdit {
+  readonly path: string;
+  readonly before: string;
+  readonly after: string;
+}
+
+/**
+ * The edit a role write makes, checked and not yet written. Undefined leaves a key as it is and null
+ * removes it. Only a restore passes a null `model`, to put back a role that had no pin; a save never does.
+ */
+export function planCodexAgentRoleModel(
   role: string,
-  model: string | undefined,
+  model: string | null | undefined,
   codexHome: string,
   effort?: string | null,
-): { status: "written" | "unchanged" } {
+): FileEdit {
   requireKnownRole(role, codexHome);
   const path = roleFile(role, codexHome);
   if (!lstatSync(path).isFile()) {
@@ -175,14 +188,28 @@ export function writeCodexAgentRoleModel(
   }
   const before = readFileSync(path, "utf8");
   assertValidRoleToml(role, before, "before");
-  const withModel = model === undefined ? before : setTomlRootModel(before, validateAgentRoleModel(model));
+  const withModel = model === undefined
+    ? before
+    : model === null
+      ? removeTomlRootString(before, locateTomlModelKey(before), "model")
+      : setTomlRootModel(before, validateAgentRoleModel(model));
   const after = effort === undefined
     ? withModel
     : effort === null
       ? removeTomlRootReasoningEffort(withModel)
       : setTomlRootReasoningEffort(withModel, validateAgentRoleEffort(effort));
+  if (after !== before) assertValidRoleToml(role, after, "after");
+  return { path, before, after };
+}
+
+export function writeCodexAgentRoleModel(
+  role: string,
+  model: string | undefined,
+  codexHome: string,
+  effort?: string | null,
+): { status: "written" | "unchanged" } {
+  const { path, before, after } = planCodexAgentRoleModel(role, model, codexHome, effort);
   if (after === before) return { status: "unchanged" };
-  assertValidRoleToml(role, after, "after");
   assertIntegrationWriteOwnership(path);
   atomicWriteFileNoFollowUnclaimed(path, after);
   return { status: "written" };

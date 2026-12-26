@@ -547,73 +547,170 @@ test("picking a model after a failed effort-only mirror sends both, and only the
   expect(current("librarian")).toBe("xai/grok-4.5 · low");
 });
 
-test("lists the role change history as one entry per batch and restores a batch's earlier values together", async () => {
-  rolesBody = {
-    ...(rolesBody as Record<string, unknown>),
-    history: [
-      { at: "2026-10-22T00:09:35.000Z", batch: "apply-all", role: "librarian", before: { model: null, effort: "medium" }, after: { model: "xai/grok-4.5", effort: "low" } },
-      { at: "2026-10-22T00:09:34.000Z", batch: "apply-all", role: "explorer", before: { model: "gpt-5.5", effort: null }, after: { model: "xai/grok-4.5", effort: "low" } },
-    ],
-  };
-  await mount();
-  const entries = container.querySelectorAll(".lazycodex-role-history > ul > li");
-  expect(entries.length).toBe(1);
-  expect(entries[0]!.textContent).toContain("explorer: gpt-5.5 → xai/grok-4.5 · low");
-  const restore = entries[0]!.querySelector("button") as HTMLButtonElement;
-  await act(async () => { restore.click(); });
-  await settle();
-  expect(puts.map(put => ({ role: put.url.slice(put.url.lastIndexOf("/") + 1), body: put.body }))).toEqual([
-    { role: "librarian", body: { effort: "medium", restores: "apply-all" } },
-    { role: "explorer", body: { model: "gpt-5.5", effort: null, batch: "server-1", restores: "apply-all" } },
+async function mountHistory(options: { unavailable?: boolean; stale?: boolean; partial?: boolean; combined?: boolean; gap?: boolean; routeDrift?: boolean } = {}) {
+  const [{ createRoot }, { LanguageProvider }, { default: OmoHistory }] = await Promise.all([
+    import("react-dom/client"), import("../src/i18n/provider"), import("../src/pages/integrations/OmoHistory"),
   ]);
-  expect(container.textContent).toContain("Restored 2 role(s)");
-});
-
-test("keeps the role table editable and says why Restore is gone when the history cannot be read", async () => {
-  rolesBody = { ...(rolesBody as Record<string, unknown>), history: [], historyUnavailable: true };
-  await mount();
-  expect(container.textContent).toContain("The change history could not be read");
-  expect(container.querySelector(".lazycodex-role-history")).toBeNull();
-  expect(saveButton("explorer")).not.toBeNull();
-});
-
-test("stops a Restore at the first failed role and warns that the batch is only partly back", async () => {
-  rolesBody = {
-    ...(rolesBody as Record<string, unknown>),
-    history: [
-      { at: "2026-10-22T00:09:35.000Z", batch: "apply-all", role: "librarian", before: { model: null, effort: "medium" }, after: { model: "xai/grok-4.5", effort: "low" } },
-      { at: "2026-10-22T00:09:34.000Z", batch: "apply-all", role: "explorer", before: { model: "gpt-5.5", effort: null }, after: { model: "xai/grok-4.5", effort: "low" } },
-    ],
+  const current = { model: "gpt-5.5", effort: "high" };
+  const target = { model: null, effort: "low" };
+  const changes = ["plan", "explorer", "plan"].map(role => ({ role, path: `agents/${role}.toml`, before: target, after: current }));
+  let points = [
+    { at: "2026-10-22T03:00:00Z", batch: "new", changes, mirrorChanged: true, deletable: false },
+    { at: "2026-10-22T01:00:00Z", batch: "old", changes: changes.slice(0, 1), incomplete: true, deletable: true },
+  ];
+  const plan = {
+    batch: "new", fingerprint: "initial", canApply: true, drift: false,
+    roles: [{ role: "plan", path: "plan.toml", current, target, status: "change",
+      omo: { current: { model: "mirror-old", reasoning: "high" }, target: { model: "mirror-new", reasoning: "low" } } }],
+    omoJsonc: { path: "omo.jsonc", status: "change" },
   };
-  await mount();
-  putFailure = { status: 500, body: { error: "write failed" } };
-  const restore = container.querySelector(".lazycodex-role-history > ul > li button") as HTMLButtonElement;
-  await act(async () => { restore.click(); });
+  const requests: string[] = [];
+  const writes: unknown[] = [];
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    requests.push(url);
+    if (url.endsWith("/client-integrations/restore/preview")) return json({
+      version: 1, operation: "restore", clientId: "omo", state: "current", foreignEdit: "none",
+      changes: [{ kind: "replace", path: "providers.opencodex" }, { kind: "snapshot", path: "$snapshot" }],
+      fingerprint: `p1:${(options.routeDrift && writes.length ? "5" : "4").repeat(32)}`, canApply: true, willChange: true,
+    });
+    if (url.endsWith("/client-integrations/restore")) {
+      writes.push(JSON.parse(String(init?.body)));
+      if (options.routeDrift && writes.length === 1) return json({
+        code: "integration_preview_stale", error: "changed", plan: {
+          version: 1, operation: "restore", clientId: "omo", state: "current", foreignEdit: "drift",
+          changes: [], canApply: false, willChange: false, refusalReason: "drift_requires_confirm", fingerprint: `p1:${"6".repeat(32)}`,
+        },
+      }, 409);
+      return json({ ok: true, opId: "undo-route" });
+    }
+    if (init?.method === "DELETE") {
+      points = points.filter(p => p.batch !== "old");
+      return json({ ok: true, batch: "old" });
+    }
+    if (url.endsWith("/history/restore/preview")) return json(plan);
+    if (url.endsWith("/history/restore")) {
+      writes.push(JSON.parse(String(init?.body)));
+      if (options.stale && writes.length === 1) return json({ code: "role_restore_stale", plan: { ...plan, fingerprint: "fresh" } }, 409);
+      if (options.partial) return json({ code: "write_failed", rolledBack: false }, 500);
+      return json({ ok: true, restores: "new" });
+    }
+    return json({ points, retiredAt: options.gap ? ["2026-10-22T02:30:00Z"] : [], historyUnavailable: options.unavailable });
+  }) as typeof fetch;
+  Object.defineProperty(globalThis, "fetch", { configurable: true, value: mockFetch });
+  function renderHistory() {
+    root!.render(<LanguageProvider><OmoHistory apiBase={apiBase} active loading={false} failed={false}
+      rows={[{ opId: "route", clientId: "omo", at: options.gap ? "2026-10-22T02:00:00Z" : options.combined ? "2026-10-22T04:00:00Z" : "2026-10-22T00:00:00Z", configPath: "models.json",
+        kind: "apply", snapshot: "stored", undoable: true, deletable: false,
+        omoChanges: { fields: ["models"], beforeCount: 1, afterCount: 3 } },
+        ...(writes.length && options.combined ? [{ opId: "undo-route", clientId: "omo" as const, at: "2026-10-22T05:00:00Z",
+          configPath: "models.json", kind: "restore" as const, snapshot: "stored" as const, undoable: true, deletable: false }] : [])]}
+      onDelete={() => {}} refresh={renderHistory} /></LanguageProvider>);
+  }
+  await act(async () => {
+    root = createRoot(container);
+    renderHistory();
+  });
   await settle();
-  expect(puts).toHaveLength(1);
-  expect(container.textContent).toContain("Restore stopped at librarian: 0 of 2 role(s) went back");
-  expect(container.textContent).not.toContain("Restored 0 role(s)");
+  return { requests, writes };
+}
+
+async function press(selector: string) {
+  await act(async () => { container.querySelector<HTMLButtonElement>(selector)!.click(); });
+  await settle();
+}
+
+test("one rollback list interleaves role batches and route snapshots, keeping the newest point protected", async () => {
+  const { requests } = await mountHistory();
+  const rows = [...container.querySelectorAll(".integration-history-row")];
+  expect(rows).toHaveLength(3);
+  expect(container.querySelectorAll(".integration-history > ul > li")).toHaveLength(2);
+  expect(container.querySelectorAll(".integration-history-older li")).toHaveLength(1);
+  expect(rows[0]!.closest("details")).toBeNull();
+  expect(rows[1]!.closest("details")).toBeNull();
+  const summaries = rows.map(row => row.querySelector("summary")!.textContent);
+  expect(summaries[0]).toContain("Role settings changed (2)");
+  expect(summaries[0]).toContain("agents/*.toml, omo.jsonc");
+  expect(summaries[0]).not.toContain("plan");
+  expect(summaries[1]).toContain("models.json");
+  expect(summaries[2]).toContain("plan.toml");
+  for (const row of rows) {
+    expect(row.querySelectorAll("button")).toHaveLength(2);
+    const details = row.querySelector("details")!;
+    expect(details.open).toBe(false);
+    details.querySelector("summary")!.click();
+    expect(details.open).toBe(true);
+  }
+  expect(rows[0]!.textContent).toContain("agents/explorer.toml");
+  expect(rows[1]!.textContent).toContain("providers.opencodex.models (1 → 3)");
+  expect(rows[2]!.querySelector("button")!.disabled).toBe(true);
+  expect(rows[2]!.closest("details")?.open).toBe(false);
+  expect(container.querySelectorAll("button[aria-label^='Delete']:disabled")).toHaveLength(2);
+  await press("button[aria-label^='Delete']:not(:disabled)");
+  expect(requests.some(path => path.includes("?batch="))).toBe(false);
+  await press("dialog .btn-primary");
+  expect(requests).toContain(apiBase + "/api/codex-agent-roles/history?batch=old");
+  expect(container.querySelectorAll(".integration-history-row")).toHaveLength(2);
 });
 
-for (const availability of ["absent", "throws"] as const) {
-  test(`Restore writes the batch back and frees its button when randomUUID is ${availability}`, async () => {
-    Object.defineProperty(globalThis, "crypto", { configurable: true, value: availability === "absent" ? {}
-      : { randomUUID: () => { throw new Error("insecure context"); } } });
-    rolesBody = {
-      ...(rolesBody as Record<string, unknown>),
-      history: [
-        { at: "2026-10-22T00:09:35.000Z", batch: "apply-all", role: "librarian", before: { model: null, effort: "medium" }, after: { model: "xai/grok-4.5", effort: "low" } },
-        { at: "2026-10-22T00:09:34.000Z", batch: "apply-all", role: "explorer", before: { model: "gpt-5.5", effort: null }, after: { model: "xai/grok-4.5", effort: "low" } },
-      ],
-    };
-    await mount();
-    const restore = () => container.querySelector(".lazycodex-role-history > ul > li button") as HTMLButtonElement;
-    await act(async () => { restore().click(); });
-    await settle();
-    expect(puts).toHaveLength(2);
-    expect(puts.map(put => (put.body as { batch?: string }).batch)).toEqual([undefined, "server-1"]);
-    expect(container.textContent).toContain("Restored 2 role(s)");
-    expect(restore().disabled).toBe(false);
-    expect(restore().textContent).toBe("Restore");
-  });
-}
+test("preview shows inheritance and requires another confirmation after drift", async () => {
+  const { writes } = await mountHistory({ stale: true });
+  await press(".integration-history-row button");
+  expect(container.querySelector("dialog")!.textContent).toContain("No model pin");
+  expect(writes).toHaveLength(0);
+  await press("dialog .btn-primary");
+  expect(container.textContent).toContain("Review the updated plan");
+  await press("dialog .btn-primary");
+  expect(writes).toEqual([{ batch: "new", planFingerprint: "initial" }, { batch: "new", planFingerprint: "fresh" }]);
+  expect(container.querySelector("dialog")).toBeNull();
+});
+
+test("a role point previews both files, binds both writes and reports a partial restore", async () => {
+  const { writes } = await mountHistory({ combined: true, partial: true });
+  await press(".integration-history > ul > li:nth-child(2) button");
+  expect(container.querySelector("dialog")!.textContent).toContain("plan.toml");
+  expect(container.querySelector("dialog")!.textContent).toContain("mirror-old (high) → mirror-new (low)");
+  expect(container.querySelector("dialog")!.textContent).toContain("History for models.json starts later");
+  expect(writes).toHaveLength(0);
+  await press("dialog .btn-primary");
+  expect(writes).toEqual([
+    { opId: "route", operation: "restore", planFingerprint: `p1:${"4".repeat(32)}`, confirmDrift: false },
+    { batch: "new", planFingerprint: "initial" },
+  ]);
+  expect(container.textContent).toContain("models.json was restored");
+  expect(container.textContent).toContain("Undo models.json");
+  expect(container.textContent).toContain("Some role files could not be rolled back");
+});
+
+test("a route cannot skip a deleted role boundary and substitute a newer role", async () => {
+  await mountHistory({ gap: true });
+  const buttons = container.querySelectorAll<HTMLButtonElement>(".integration-history > ul > li .omo-actions button:first-child");
+  expect(buttons[0]!.disabled).toBe(false);
+  expect(buttons[1]!.disabled).toBe(true);
+});
+
+test("drift discovered on submit needs a fresh preview and confirmation before either write", async () => {
+  const { writes } = await mountHistory({ combined: true, routeDrift: true });
+  await press(".integration-history > ul > li:nth-child(2) button");
+  await press("dialog .btn-primary");
+  expect(writes).toHaveLength(1);
+  expect(container.textContent).toContain("Review the updated plan");
+  await press("dialog .btn-primary");
+  expect(writes[1]).toMatchObject({ confirmDrift: true, planFingerprint: `p1:${"5".repeat(32)}` });
+  expect(writes[2]).toMatchObject({ batch: "new" });
+});
+
+test("failed restores never report success", async () => {
+  await mountHistory({ partial: true });
+  await press(".integration-history-row button");
+  await press("dialog .btn-primary");
+  expect(container.textContent).toContain("Some role files could not be rolled back");
+});
+
+test("a broken role journal leaves route history visible with a retry", async () => {
+  await mountHistory({ unavailable: true });
+  expect(container.textContent).toContain("The change history could not be read");
+  expect(container.textContent).toContain("models.json");
+  expect(container.querySelectorAll(".integration-history > ul > li")).toHaveLength(1);
+  expect(container.querySelector(".integration-history-older")).toBeNull();
+});
