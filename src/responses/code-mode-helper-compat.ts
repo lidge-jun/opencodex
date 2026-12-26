@@ -3,7 +3,7 @@ import {
   normalizeApplyPatchDelimiters,
   unwrapFreeformToolInput,
 } from "./apply-patch-envelope";
-import { declaresCodeModeExec, isCodeModeMcpDirectName } from "../types/tools";
+import { codeModeGoalHelperBase, declaresCodeModeExec, isCodeModeMcpDirectName } from "../types/tools";
 import { parseCodeModeShellInput } from "./code-mode-shell-input";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -95,8 +95,11 @@ export function compileCodeModeHelperInput(
     }
     return `const result = await tools.view_image(${JSON.stringify(viewArgs)});\nif (result && result.image_url) { image(result.image_url); } else { text(result); }`;
   }
-  if (helperName === "create_goal" || helperName === "get_goal" || helperName === "update_goal") {
-    return `const result = await tools.${helperName}(${JSON.stringify(args)});\ntext(result);`;
+  const goalHelper = codeModeGoalHelperBase(helperName);
+  if (goalHelper) {
+    // Codex 0.179 registers these under the goals namespace (goals__get_goal).
+    // Codex 0.173 still exposes the bare name. Call whichever this host installed.
+    return `const __ocxGoal = tools.goals__${goalHelper} ?? tools.${goalHelper};\nconst result = await __ocxGoal(${JSON.stringify(args)});\ntext(result);`;
   }
   if (isCodeModeMcpDirectName(helperName)) {
     // Direct `mcp__<server>__<tool>` call under a code-mode catalog: the emitted name IS the
