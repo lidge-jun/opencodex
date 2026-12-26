@@ -118,3 +118,23 @@ test("a changed expiry is measured against a fresh clock, not the last tick", as
     } finally { await act(async () => { root.unmount(); }); }
   } finally { setSystemTime(); }
 });
+
+test("a changed expiry keeps counting when the clock reads the same millisecond", async () => {
+  const start = Date.now();
+  try {
+    setSystemTime(new Date(start));
+    const { container, root } = await renderCredit(new Date(start - 60_000).toISOString());
+    try {
+      const renewed = new Date(start + 10_000).toISOString();
+      await act(async () => {
+        root.render(<CodexCreditItem index={0} grantedAt="2026-01-01T00:00:00Z" expiresAt={renewed} isNext={false} locale="en" t={t} />);
+      });
+      // The re-read returns the stored sample's millisecond; the next tick must still be scheduled.
+      setSystemTime(new Date(start));
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+      setSystemTime(new Date(start + 5_000));
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 1_100)); });
+      expect(container.textContent).toMatch(/\([45] sec left\)/);
+    } finally { await act(async () => { root.unmount(); }); }
+  } finally { setSystemTime(); }
+});

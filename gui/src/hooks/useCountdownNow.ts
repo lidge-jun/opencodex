@@ -16,18 +16,19 @@ export function countdownTickDelay(remaining: number): number | null {
  * The current time for a countdown to `targetMs`, re-read as often as `countdownTickDelay` asks.
  * A changed target re-reads the clock on the next task, so a new expiry is not left measured
  * against a sample taken while an earlier one had stopped ticking. Without a future target it does not tick.
+ * Each read is a new sample object, so a read within the same millisecond still schedules the next tick.
  */
 export function useCountdownNow(targetMs: number | null): number {
-  const [now, setNow] = useState(() => Date.now());
+  const [sample, setSample] = useState(() => ({ now: Date.now() }));
   const sampledFor = useRef(targetMs);
-  const delay = targetMs === null ? null : countdownTickDelay(targetMs - now);
+  const delay = targetMs === null ? null : countdownTickDelay(targetMs - sample.now);
   useEffect(() => {
     const retargeted = sampledFor.current !== targetMs;
     sampledFor.current = targetMs;
     const wait = retargeted ? 0 : delay;
     if (wait === null) return;
-    const id = window.setTimeout(() => setNow(Date.now()), wait);
+    const id = window.setTimeout(() => setSample({ now: Date.now() }), wait);
     return () => window.clearTimeout(id);
-  }, [now, delay, targetMs]);
-  return now;
+  }, [sample, delay, targetMs]);
+  return sample.now;
 }
