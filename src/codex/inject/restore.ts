@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readFileSync, rmdirSync, statSync, unlinkSync } from "node:fs";
-import { atomicWriteFileNoFollowUnclaimed } from "../../config/atomic-write";
+import { atomicWriteFileNoFollowUnclaimed, resolveWriteTarget } from "../../config/atomic-write";
+import { catalogReadOnlyRepairFor } from "../../lib/codex-catalog-read-only";
 import { restoreApprovedCodexProviders } from "../provider-routing";
 import { beginCodexWriteSection, cleanExternalProviderJournal, publishCodexArtifact } from "./config-write-section";
 import { assertCodexHomeOwner, codexHomeIsAbsent, codexHomeOwnerBlocksCompensation, CodexHomeOwnerRefusal, type CodexHomeOwnerRefusalReason } from "../codex-home-owner";
@@ -58,6 +59,7 @@ import {
   hasUnboundCodexCatalog,
   readCodexCatalogBinding,
   sameCodexCatalogPath,
+  samePath,
   tomlString,
 } from "../paths";
 import {
@@ -453,30 +455,37 @@ interface PendingCatalogRestore {
 }
 
 /** Compared under catalog serialization so another Hub publication cannot replace the file mid-restore. */
-function catalogVersion(path: string, requireRegular = false): string | undefined {
+function catalogVersion(path: string, mode: "marker" | "retry" | "repair" = "marker"): string | undefined {
   const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  if (requireRegular && file && !file.isFile()) throw new Error("Cannot verify the catalog retry target.");
-  return file?.isFile() ? [file.dev, file.ino, file.birthtimeNs, file.ctimeNs, file.mtimeNs, file.size].join("/") : undefined;
+  if (mode !== "marker" && file && !file.isFile()) throw new Error("Cannot verify the catalog retry target.");
+  if (!file?.isFile()) return;
+  // Clearing the Windows read-only attribute advances ctime before the second rename.
+  // For this one repair path, compare the exact bytes as well as identity, size and mtime.
+  const revision = mode === "repair" ? Bun.SHA256.hash(readFileSync(path), "hex") : file.ctimeNs;
+  return [file.dev, file.ino, file.birthtimeNs, revision, file.mtimeNs, file.size].join("/");
 }
 
 /** A field-level restore retains its unbound journal. Only the same post-restore state can retry. */
 function captureCatalogRetryGuard(path: string): ((held: LockHandle) => void) | undefined {
   const stamp = (file: string) => {
-    const version = catalogVersion(file, true);
+    const version = catalogVersion(file, "retry");
     return version && version + "/" + configDigest(readFileSync(file, "utf8"));
   };
   try {
     const home = getCodexHome();
     const configPath = activeCodexConfigPath();
-    const config = stamp(configPath);
+    const configTarget = resolveWriteTarget(configPath);
+    const config = stamp(configTarget);
     const journal = stamp(JOURNAL_PATH);
-    const catalog = catalogVersion(path, true);
+    const repair = catalogReadOnlyRepairFor(path);
+    const mode = repair?.platform === "win32" && repair.isReadOnly(path) ? "repair" : "retry";
+    const catalog = catalogVersion(path, mode);
     return held => {
-      assertConfigWriteDestination(CODEX_CONFIG_PATH, held);
+      const currentTarget = assertConfigWriteDestination(CODEX_CONFIG_PATH, held);
       assertCodexHomeOwner(home);
       if (getCodexHome() !== home || activeCodexConfigPath() !== configPath ||
-          catalogVersion(path, true) !== catalog || stamp(JOURNAL_PATH) !== journal ||
-          currentExternalCodexModelProvider() || stamp(configPath) !== config) {
+          !samePath(currentTarget, configTarget) || catalogVersion(path, mode) !== catalog ||
+          stamp(JOURNAL_PATH) !== journal || currentExternalCodexModelProvider() || stamp(currentTarget) !== config) {
         throw new Error("Codex routing or catalog changed while waiting. Catalog restoration was stopped.");
       }
     };
@@ -1018,7 +1027,11 @@ async function restoreNativeCodexAsyncImpl(
     // Reacquire in config -> catalog order. Do not hold either lock over a delay.
     const retry = withConfigWriteLockHeld(CODEX_CONFIG_PATH, undefined, held =>
       restoreCatalog(() => validateRetry(held)));
-    if (!retry.ok) break;
+    if (!retry.ok) {
+      if (retry.error === "locked") continue;
+      catalog = { ...catalog, retryable: false, message: configWriteLockFailureMessage(retry) };
+      break;
+    }
     catalog = retry.value;
   }
   if (catalog.state === "failed") return failedCatalogRestoreEnvelope(config, catalog);
