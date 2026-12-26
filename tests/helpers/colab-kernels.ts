@@ -105,7 +105,7 @@ export class FakeKernel {
         });
       } else for (const text of held) client.send(text);
       return {
-        message: text => { 
+        message: text => {
           const message = JSON.parse(text) as Message;
           if (own.client && this.onMessage(message.header.msg_type)) this.#take(message);
         },
