@@ -523,7 +523,7 @@ describe("files", () => {
     expect(proxy.requests.slice(3).map(request => request.continuation)).toEqual([undefined, "download-0", `download-${16 * MIB}`]);
     expect(JSON.stringify(down.fields)).not.toContain("download-0");
     expect(leftovers(join(proxy.project, "out"))).toEqual([]);
-    expect(proxy.accessChecks).toBe(2); // One per operation, independent of the number of parts.
+    expect(proxy.accessChecks).toBe(3); // Prepare each transfer and publish the download, independent of part count.
   }, SPAWN_BUDGET_MS);
 
   test("an existing file is kept unless overwrite is set, and an empty file is one empty part", async () => {
@@ -540,6 +540,31 @@ describe("files", () => {
     expect(readFileSync(join(proxy.project, "kept.txt"), "utf8")).toBe("mine");
     expect((await call("colab_download", { remote_path: "empty.txt", path: "kept.txt", runtime: "ocx-one", overwrite: true })).fields.status).toBe("done");
     expect(readFileSync(join(proxy.project, "kept.txt"), "utf8")).toBe("");
+  });
+
+  test.each(["direct", "verified", "missing decision", "proxy refusal"])("download rechecks access at publication (%s)", async mode => {
+    const verify = mode === "verified";
+    const path = "publish-" + mode.replaceAll(" ", "-") + ".txt";
+    const destination = join(proxy.project, path);
+    const overwrite = mode !== "direct";
+    if (overwrite) writeFileSync(destination, "mine");
+    proxy.answer = request => {
+      if (verify && request.query.verification !== "check") {
+        return new Response("new", { status: 202, headers: { "x-colab-file-size": "3", "x-ocx-colab-verify": "only-proof" } });
+      }
+      proxy.access = () => mode === "proxy refusal"
+        ? Response.json({ code: "agent_access_off", error: "Paused" }, { status: 403 })
+        : Response.json(mode === "missing decision" ? {} : { agentAccess: false });
+      return verify ? new Response(" true", { headers: { "x-ocx-colab-verified": "v1" } })
+        : new Response("new", { headers: { "x-colab-file-size": "3" } });
+    };
+    const result = await call("colab_download", { remote_path: "file", path, runtime: "ocx-one", overwrite });
+    expect(result).toMatchObject({ isError: true, fields: { code: mode === "missing decision" ? "access_unverified" : "agent_access_off" } });
+    expect(proxy.accessChecks).toBe(2);
+    expect(proxy.requests).toHaveLength(verify ? 2 : 1);
+    if (overwrite) expect(readFileSync(destination, "utf8")).toBe("mine");
+    else expect(existsSync(destination)).toBe(false);
+    expect(leftovers(proxy.project)).toEqual([]);
   });
 
   test("a pending download needs a complete positive verification before replacing a file", async () => {

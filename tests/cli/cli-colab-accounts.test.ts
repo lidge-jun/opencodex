@@ -238,6 +238,20 @@ describe("the account commands", () => {
     expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
   });
 
+  test.each([true, false])("inactive removal by number limits the receipt only for agents (agent %s)", async agent => {
+    const { deps, requests } = proxy();
+    const result = await account(["remove", ID, "2", "--yes", "--json"], { ...deps, agentDriven: () => agent });
+    expect(result.code).toBe(0);
+    const receipt = JSON.parse(result.out);
+    expect(receipt).toMatchObject({ ok: true, provider: ID, removedActive: false, promotedActiveId: ids[0] });
+    if (agent) {
+      expect(receipt).not.toHaveProperty("id");
+      expect(result.out + result.err).not.toContain(ids[1]!);
+    } else expect(receipt.id).toBe(ids[1]);
+    expect(requests.filter(request => request.startsWith("DELETE "))).toHaveLength(1);
+    expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
+  });
+
   test("an agent can rename an inactive Colab account by number without learning its ID", async () => {
     const { deps, requests } = proxy();
     const agent = { ...deps, agentDriven: () => true };
@@ -343,7 +357,7 @@ describe("signing out", () => {
     expect(listAccounts(ID)).toHaveLength(0);
   });
 
-  test.each(["local", "proxy", "live", "remove", "remove without read-back", "plain"])("%s: unconfirmed cleanup reports a committed removal exactly once", async mode => {
+  test.each(["local", "proxy", "live", "remove", "remove without read-back", "remove as agent", "remove as agent without read-back", "plain"])("%s: unconfirmed cleanup reports a committed removal exactly once", async mode => {
     const def = OAUTH_PROVIDERS[ID]!;
     if (!def.loginOnly || !def.endSignIn) throw new Error("missing Colab cleanup");
     const original = def.endSignIn;
@@ -356,7 +370,9 @@ describe("signing out", () => {
     try {
       const { requests, deps } = proxy();
       const remove = mode.startsWith("remove");
-      if (mode === "remove without read-back") {
+      const asAgent = mode.startsWith("remove as agent");
+      if (asAgent) deps.agentDriven = () => true;
+      if (mode.endsWith("without read-back")) {
         const fetch = deps.fetchImpl;
         deps.fetchImpl = (async (url: string, init?: RequestInit) => calls.length
           ? Response.json({ error: "read-back unavailable" }, { status: 500 })
@@ -372,9 +388,13 @@ describe("signing out", () => {
       } else {
         expect(JSON.parse(result.out)).toMatchObject({
           removed: true, cleanupIncomplete: true, warning,
-          ...(mode === "remove without read-back" ? { verificationFailed: true } : {}),
+          ...(mode.endsWith("without read-back") ? { verificationFailed: true } : {}),
         });
       }
+      if (asAgent) {
+        expect(JSON.parse(result.out)).not.toHaveProperty("id");
+        expect(result.out + result.err).not.toContain(ids[1]!);
+      } else if (remove) expect(JSON.parse(result.out).id).toBe(ids[1]);
       expect(calls).toEqual([ids[remove ? 1 : 0]!]);
       expect(requests.filter(request => /^(POST|DELETE) /.test(request))).toHaveLength(mode === "local" ? 0 : 1);
       expect(listAccounts(ID).map(row => row.id)).toEqual([ids[remove ? 0 : 1]!]);

@@ -40,6 +40,19 @@ export const MAY_RUN = "What was started may be running: look in colab_status be
 /** Requests without a wait of their own. The status asks Google and can take a while. */
 export const SHORT_REQUEST_MS = 50_000;
 
+/** Check with the local proxy. A transfer can outlive both a tool call and an earlier grant. */
+export async function checkFileAccess(send: SendToColab, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  const response = await send("/api/colab?accessOnly=1", { method: "GET", signal, timeoutMs: SHORT_REQUEST_MS });
+  // Older proxies return a complete status here. Never assume a missing decision means yes.
+  const status = await response.json().catch(() => null) as { agentAccess?: boolean; signIn?: { state?: string } } | null;
+  if (status?.agentAccess === false) throw new ColabToolError("agent_access_off", "The user has turned off Google Colab for agents.");
+  if (status?.agentAccess !== true || (status.signIn !== undefined && status.signIn?.state !== "signed_in")) {
+    throw new ColabToolError("access_unverified", "OpenCodex could not confirm file access. Check colab_status before trying again.");
+  }
+  signal.throwIfAborted();
+}
+
 async function refusalOf(response: Response): Promise<ColabToolError> {
   const body = await response.json().catch(() => null) as { error?: unknown; code?: unknown; enableUrl?: unknown } | null;
   if (typeof body?.code === "string" && typeof body.error === "string") {

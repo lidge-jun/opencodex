@@ -371,6 +371,48 @@ describe("a transfer that takes longer than one call", () => {
     expect(await messageOf(new ColabToolError("transfer_failed", "The runtime refused the last part."))).toBe("The runtime refused the last part.");
   });
 
+  test("fallback to an exclusive copy needs a fresh grant before creating the name", async () => {
+    const transfers = new Transfers();
+    const link = spyOn(fs, "link").mockRejectedValueOnce(Object.assign(new Error("unsupported"), { code: "ENOTSUP" }));
+    let checks = 0;
+    const send: SendToColab = async path => {
+      if (path === "/api/colab?accessOnly=1") return Response.json({ agentAccess: ++checks === 1 });
+      return new Response("ok", { headers: { "x-colab-file-size": "2" } });
+    };
+    try {
+      const id = await startDownload(transfers, send,
+        { remotePath: "result", path: "copy.txt", runtime: "ocx-one", client: "a", overwrite: false }, allowed);
+      expect(await codeOf(transfers.wait(id, 5_000))).toBe("agent_access_off");
+      expect(link).toHaveBeenCalledTimes(1);
+      expect(checks).toBe(2);
+      expect(existsSync(join(project, "copy.txt"))).toBe(false);
+      expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
+    } finally { link.mockRestore(); }
+  });
+
+  test("a later poll reports the final access error without replacing the file or resending the part", async () => {
+    const transfers = new Transfers();
+    const reply = Promise.withResolvers<void>();
+    let reads = 0;
+    const send: SendToColab = async (path, request) => {
+      if (path === "/api/colab?accessOnly=1") {
+        expect(request.continuation).toBeUndefined();
+        await reply.promise;
+        throw new ColabToolError("proxy_unreachable", "Offline");
+      }
+      reads++;
+      return new Response("ok", { headers: { "x-colab-file-size": "2" } });
+    };
+    const id = await startDownload(transfers, send,
+      { remotePath: "result", path: "code.py", runtime: "ocx-one", client: "a", overwrite: true }, allowed);
+    try { expect((await transfers.wait(id, 20)).status).toBe("in_progress"); }
+    finally { reply.resolve(); }
+    expect(await codeOf(transfers.wait(id, 5_000))).toBe("proxy_unreachable");
+    expect(reads).toBe(1);
+    expect(readFileSync(join(project, "code.py"), "utf8")).toBe("print(1)");
+    expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
+  });
+
   test("cancelling a pending source check discards the stage even if a positive answer arrives", async () => {
     const transfers = new Transfers();
     const sent = Promise.withResolvers<void>();
@@ -434,8 +476,10 @@ describe("a transfer that takes longer than one call", () => {
   test.each(["", "123456", "1234567"])("a missing size header keeps the first total (tail %j)", async tail => {
     const transfers = new Transfers();
     let calls = 0;
-    const send: SendToColab = async () => ++calls === 1
-      ? new Response("abcd", { headers: { "x-colab-file-size": "10" } }) : new Response(tail);
+    const send: SendToColab = async path => {
+      if (path === "/api/colab?accessOnly=1") return Response.json({ agentAccess: true });
+      return ++calls === 1 ? new Response("abcd", { headers: { "x-colab-file-size": "10" } }) : new Response(tail);
+    };
     const request = { remotePath: "a", path: "code.py", overwrite: true, runtime: "ocx-one", client: "a" };
     const id = await startDownload(transfers, send, request, allowed);
     const done = transfers.wait(id, 5_000);

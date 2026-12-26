@@ -108,8 +108,10 @@ notebooks appear only as a count. You can still stop a runtime in another saved 
 To pause access without signing out, turn off **Let agents use Colab** or run `ocx colab agents off`.
 Agents can still cancel jobs and stop runtimes in the selected account. OpenCodex withholds job
 output while access is off. Agents can check the progress of file transfers they already started.
-Before opening a local code file, reading an upload or preparing a download, the MCP server
-checks access with the local proxy. While paused it leaves those files and folders untouched.
+The MCP server checks access before opening a local code file, reading an upload or preparing a
+download. It checks again before saving a download under its final name. If it cannot confirm
+access, it leaves the destination file alone. Pausing cannot undo a file operation that has
+already started or remove a folder created during preparation.
 
 ### Recover your settings
 

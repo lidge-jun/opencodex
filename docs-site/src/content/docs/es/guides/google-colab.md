@@ -116,9 +116,10 @@ Para pausar el acceso sin cerrar sesión, desactiva **Permitir que los agentes u
 `ocx colab agents off`. Los agentes aún pueden cancelar trabajos y detener entornos de la cuenta
 seleccionada. Mientras el acceso está desactivado, no reciben los resultados de los trabajos, pero
 pueden consultar el progreso de las transferencias que ya iniciaron.
-Antes de abrir un archivo de código, leer un archivo para subirlo o preparar una descarga,
-el servidor MCP consulta el permiso en el proxy local. Mientras el acceso está en pausa, deja
-intactos esos archivos y carpetas.
+El servidor MCP comprueba el permiso antes de abrir un archivo de código, leer un archivo para
+subirlo o preparar una descarga. Vuelve a comprobarlo antes de guardar la descarga con su nombre
+definitivo. Si no puede confirmar el permiso, no modifica el archivo de destino. Pausar el acceso
+no deshace una operación de archivo ya iniciada ni elimina una carpeta creada durante la preparación.
 
 ### Recuperar la configuración
 

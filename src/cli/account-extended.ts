@@ -485,6 +485,7 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   if (!baseUrl) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
   let id = requestedId;
   let preventSwitch = false;
+  let hideAccountId = false;
   if (classified.type === "codex") {
     const target = await resolveCodexAccountTarget(deps, baseUrl, requestedId);
     if ("networkDown" in target) {
@@ -502,6 +503,7 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
     if ("error" in found) return fail(found.error);
     id = found.id;
     preventSwitch = (deps.agentDriven ?? isAgentDriven)();
+    hideAccountId = preventSwitch && !found.inUse;
     const refusal = agentRemovalRefusal(id, `ocx account remove ${name} ${found.number} --yes`, () => preventSwitch);
     if (refusal) return fail(refusal);
   }
@@ -520,7 +522,7 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   const receipt = {
     ok: true,
     provider: name,
-    id,
+    ...(hideAccountId || (preventSwitch && before.activeId !== id) ? {} : { id }),
     removedActive: before.activeId === id,
     ...(partial ? { removed: true, cleanupIncomplete: true } : {}),
     ...(typeof response.json.warning === "string" ? { warning: response.json.warning } : {}),

@@ -238,7 +238,9 @@ function buildMcpEntry(spec: ClientSpec, configDir: string, options?: AdvisorMcp
 }
 
 /** The client, Advisor and Colab can all edit this file. Do not publish a stale snapshot. */
-function publishClientJson(configDir: string, path: string, before: string | null, text: string, expected: JsonObj): void {
+function publishClientJson(
+  configDir: string, path: string, before: string | null, text: string, expected: JsonObj, routingClientId?: string,
+): string | undefined {
   if (!isDeepStrictEqual(JSON.parse(text), expected)) throw new Error("Unexpected change to another client setting");
   const unchanged = (): void => {
     let current: Buffer | null = null;
@@ -253,9 +255,19 @@ function publishClientJson(configDir: string, path: string, before: string | nul
     }
   };
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
-  withConfigMutationLockSync(() => {
-    atomicWriteFile(path, text, undefined, { syncBeforeRename: true, validateBeforeRename: unchanged });
-  }, configDir);
+  let published = false;
+  try {
+    withConfigMutationLockSync(() => {
+      atomicWriteFile(path, text, undefined, {
+        syncBeforeRename: true, validateBeforeRename: unchanged, afterRename: () => { published = true; },
+      });
+      if (routingClientId) syncOwnershipFingerprintIfClean(configDir, routingClientId, path, before, text);
+    }, configDir);
+  } catch (error) {
+    if (!published) throw error;
+    // A rollback cannot undo a rename. The caller still needs to record or retire ownership.
+    return `Advisor changed the client file but could not finish updating its records: ${error instanceof Error ? error.message : String(error)}`;
+  }
 }
 
 function validHookContainer(doc: JsonObj): boolean {
@@ -687,9 +699,10 @@ function reconcilePendingCleanup(
       backupOnceBeforeEdit(configDir, clientId, item.configPath, read.text);
       delete container[ADVISOR_MCP_SERVER_NAME];
       const nextText = removeJsonMember(read.text!, [item.container], ADVISOR_MCP_SERVER_NAME);
-      publishClientJson(configDir, item.configPath, read.text, nextText, { ...read.doc, [item.container]: container });
-      if (item.routingShared) syncOwnershipFingerprintIfClean(configDir, clientId, item.configPath, read.text, nextText);
+      const error = publishClientJson(configDir, item.configPath, read.text, nextText,
+        { ...read.doc, [item.container]: container }, item.routingShared ? clientId : undefined);
       changed = true;
+      if (error) errors.push({ clientId, message: error });
       return;
     }
     if (item.kind === "hook") {
@@ -722,9 +735,10 @@ function reconcilePendingCleanup(
           ? removeJsonMember(read.text!, [], "hooks")
           : removeJsonMember(read.text!, ["hooks"], "UserPromptSubmit");
       backupOnceBeforeEdit(configDir, clientId, item.hookConfigPath, read.text);
-      publishClientJson(configDir, item.hookConfigPath, read.text, nextText, nextDoc);
-      if (item.routingShared) syncOwnershipFingerprintIfClean(configDir, clientId, item.hookConfigPath, read.text, nextText);
+      const error = publishClientJson(configDir, item.hookConfigPath, read.text, nextText, nextDoc,
+        item.routingShared ? clientId : undefined);
       changed = true;
+      if (error) errors.push({ clientId, message: error });
       return;
     }
     const target = canonicalClientPath(item.path);
@@ -847,12 +861,14 @@ function mountHooksAndSkill(
         next.hooks = hooks;
         backupOnceBeforeEdit(configDir, spec.id, paths.hookConfigPath, read.text);
         mkdirSync(dirname(paths.hookConfigPath), { recursive: true, mode: 0o700 });
-        publishClientJson(configDir, paths.hookConfigPath, read.text, nextText, next);
+        const error = publishClientJson(configDir, paths.hookConfigPath, read.text, nextText, next,
+          paths.sharedWithRouting && paths.hookConfigPath === paths.mcpConfigPath ? spec.id : undefined);
         changed = true;
         record.hookConfigPath = resolve(paths.hookConfigPath);
         record.command = command;
-        if (paths.sharedWithRouting && paths.hookConfigPath === paths.mcpConfigPath) {
-          syncOwnershipFingerprintIfClean(configDir, spec.id, paths.hookConfigPath, read.text, nextText);
+        if (error) {
+          writeOwnedArtifacts(configDir, { ...artifacts, [spec.id]: record });
+          return { changed, error };
         }
       } else if (exact.length === 1 && other === 0 && recordedHere) {
         record.hookConfigPath = resolve(paths.hookConfigPath);
@@ -1112,6 +1128,7 @@ export function mountAdvisorMcpForClient(
   // queued for cleanup before its records are replaced, so moving the directory never orphans it.
   queueRecordedArtifacts(spec, paths, configDir, true);
 
+  let publicationError: string | undefined;
   if (currentText !== desiredText) {
     backupOnceBeforeEdit(configDir, spec.id, paths.mcpConfigPath, read.text);
     container[ADVISOR_MCP_SERVER_NAME] = desired;
@@ -1121,12 +1138,10 @@ export function mountAdvisorMcpForClient(
       : setJsonMember(source, [spec.mcpContainer], ADVISOR_MCP_SERVER_NAME, desired);
     mkdirSync(dirname(paths.mcpConfigPath), { recursive: true, mode: 0o700 });
     try {
-      publishClientJson(configDir, paths.mcpConfigPath, read.text, nextText, { ...read.doc, [spec.mcpContainer]: container });
+      publicationError = publishClientJson(configDir, paths.mcpConfigPath, read.text, nextText,
+        { ...read.doc, [spec.mcpContainer]: container }, paths.sharedWithRouting ? clientId : undefined);
     } catch (error) {
       return { ok: false, changed: false, error: error instanceof Error ? error.message : String(error) };
-    }
-    if (paths.sharedWithRouting) {
-      syncOwnershipFingerprintIfClean(configDir, clientId, paths.mcpConfigPath, read.text, nextText);
     }
     changed = true;
   }
@@ -1144,6 +1159,7 @@ export function mountAdvisorMcpForClient(
     if (JSON.stringify(nextOwned) !== JSON.stringify(readOwnedAdvisorEntries(configDir))) writeOwnedAdvisorEntries(configDir, nextOwned);
   }
 
+  if (publicationError) return { ok: false, changed, error: publicationError };
   const hookSkillRes = mountHooksAndSkill(spec, paths, configDir, options);
   if (hookSkillRes.error !== undefined) {
     return { ok: false, changed: changed || hookSkillRes.changed, error: hookSkillRes.error };

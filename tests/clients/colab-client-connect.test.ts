@@ -1,5 +1,6 @@
 /** Connecting coding clients to Google Colab, only ever in temporary client homes. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,6 +12,7 @@ import {
 import { withConfigWriteLock } from "../../src/codex/config-write-lock";
 import * as atomic from "../../src/config/atomic-write";
 import * as mcpConfig from "../../src/integrations/mcp-client-config";
+import { fingerprint, integrationsDir, readRecords, writeRecord } from "../../src/integrations/ownership";
 import { setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -174,6 +176,63 @@ for (const conflict of ["after-script", "before-hook-rename"] as const) {
     expect(unmountAdvisorMcpForClient(id, options).ok).toBe(true);
     expect(existsSync(script)).toBe(false);
     expect(parse(id)).toMatchObject({ userEdit: true, hooks: { UserPromptSubmit: {} } });
+  });
+}
+
+test("Qoder publishes Advisor and Colab settings and their Routing fingerprints under the same lock", () => {
+  const id = "qoder";
+  const configDir = join(home, ".opencodex");
+  const dir = integrationsDir(configDir);
+  write(id, '{"env":{"keep":"unchanged"}}');
+  writeRecord({
+    clientId: id, configPath: fileOf(id), fileFingerprint: fingerprint(read(id)), blockFingerprint: fingerprint("unchanged"),
+    fragmentPaths: [["env", "keep"]], appliedAt: new Date().toISOString(), opId: "synthetic",
+  }, dir);
+  const lockStates: string[] = [];
+  const sync = mcpConfig.syncOwnershipFingerprintIfClean;
+  const spy = spyOn(mcpConfig, "syncOwnershipFingerprintIfClean").mockImplementation((...args) => {
+    const db = new Database(join(configDir, "config-mutation.sqlite"), { readwrite: true });
+    try {
+      db.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE; ROLLBACK");
+      lockStates.push("unlocked");
+    } catch (error) {
+      lockStates.push((error as { code: string }).code);
+    } finally { db.close(); }
+    sync(...args);
+  });
+  const current = () => expect(readRecords(dir)[id]?.fileFingerprint).toBe(fingerprint(read(id)));
+  try {
+    expect(mountAdvisorMcpForClient(id, options).ok).toBe(true);
+    current();
+    expect(connectColabClient(id, options).changed).toBe(true);
+    current();
+    expect(unmountAdvisorMcpForClient(id, options).ok).toBe(true);
+    current();
+    expect(entryOf(id)).toBeDefined();
+    expect(disconnectColabClient(id, options).changed).toBe(true);
+    current();
+  } finally { spy.mockRestore(); }
+  expect(lockStates).toEqual(Array(6).fill("SQLITE_BUSY"));
+});
+
+for (const failAt of [1, 2]) {
+  test(`Advisor records a published Qoder change if fingerprint write ${failAt} fails`, () => {
+    const id = "qoder";
+    write(id, '{"keep":1}');
+    let count = 0;
+    const spy = spyOn(mcpConfig, "syncOwnershipFingerprintIfClean").mockImplementation(() => {
+      if (++count === failAt) throw new Error("routing failed");
+    });
+    try {
+      expect(mountAdvisorMcpForClient(id, options)).toMatchObject({ ok: false, changed: true, error: expect.stringContaining("routing failed") });
+    } finally { spy.mockRestore(); }
+    expect(count).toBe(failAt);
+    expect(parse(id).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeDefined();
+    expect(unmountAdvisorMcpForClient(id, options)).toMatchObject({ ok: true, changed: true });
+    expect(parse(id).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeUndefined();
+    expect(parse(id).hooks).toBeUndefined();
+    expect(parse(id).keep).toBe(1);
+    expect(existsSync(join(dirname(fileOf(id)), "hooks", "opencodex-advisor-notice.sh"))).toBe(false);
   });
 }
 

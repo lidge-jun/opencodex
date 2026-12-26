@@ -12,7 +12,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { LocalFileError, MAX_CODE_CHARS, readCodeFile, resolveAllowedFolders, type AllowedFolders } from "./local-files";
-import { ColabToolError, MAY_RUN, openColabProxy, SHORT_REQUEST_MS, type ColabProxyDeps, type SendToColab } from "./mcp-proxy";
+import { checkFileAccess, ColabToolError, MAY_RUN, openColabProxy, SHORT_REQUEST_MS, type ColabProxyDeps, type SendToColab } from "./mcp-proxy";
 import { failureFields, jobFields, statusFields, type SentJob, type ToolFields } from "./mcp-results";
 import { startDownload, startUpload, Transfers } from "./mcp-transfers";
 import type { ColabStatus } from "./status";
@@ -107,15 +107,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     const { getConfigDir } = await import("../config/config-dir");
     const roots = options.roots ?? [];
     const offered = roots.length > 0 ? [] : await clientRoots(signal);
-    signal.throwIfAborted();
-    const response = await send("/api/colab?accessOnly=1", { method: "GET", signal, timeoutMs: SHORT_REQUEST_MS });
-    // Older proxies return a complete status here. Never assume a missing decision means yes.
-    const status = await response.json().catch(() => null) as { agentAccess?: boolean; signIn?: { state?: string } } | null;
-    if (status?.agentAccess === false) throw new ColabToolError("agent_access_off", "The user has turned off Google Colab for agents.");
-    if (status?.agentAccess !== true || (status.signIn !== undefined && status.signIn?.state !== "signed_in")) {
-      throw new ColabToolError("access_unverified", "OpenCodex could not confirm file access. Check colab_status before trying again.");
-    }
-    signal.throwIfAborted();
+    await checkFileAccess(send, signal);
     return resolveAllowedFolders({ roots, clientRoots: offered, cwd: process.cwd(), openCodexHome: getConfigDir() });
   }
 
