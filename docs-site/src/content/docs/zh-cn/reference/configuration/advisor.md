@@ -45,14 +45,16 @@ ocx advisor set --context-mode question-only
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | `false` | 总开关。关闭时请求路径上没有任何 advisor 行为。 |
 | `model?` | `string` | — | 专家模型。任何路由权威接受的模型字符串：裸原生模型（`gpt-6-astra`）、显式 `provider/model`（`anthropic/claude-sonnet-4-6`、`xai/grok-...`）或账户限定的原生模型。完整支持跨 provider：Worker 与 Advisor 无需同属一个 provider。 |
-| `effort?` | `string` | `"max"` | Advisor 调用的推理强度（`low` 至 `ultra`）。 |
-| `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | 何时咨询顾问。 |
+| `effort?` | `string` | `"max"` （`goal` 未设置时为 `"low"`） | Advisor 调用的推理强度（`low` 至 `ultra`）。 |
+| `policy?` | `"manual" \| "preflight" \| "adaptive" \| "goal"` | `"manual"` | 何时咨询顾问。 |
 | `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | 上下文共享方式。`question-only` 要求主模型主动提问，并暂停自动咨询。 |
 | `maxConsultationsPerTask?` | `integer` | `3` | 自适应任务咨询上限（1–3 次尝试），包含手动调用。 |
 | `timeoutMs?` | `number` | `600000` | 回环咨询超时。 |
 | `contextSharingConsent?` | `"v1"` | 缺省 | 操作者同意把任务上下文发给所配置的顾问 provider。只有 `"v1"` 是当前版本。缺省、过期或其他值都表示不发送任务内容。`enabled: true` 本身不是同意。 |
 
-通过仪表盘的 **Advisor** 页面或 `ocx advisor status|on|off|set --model <model> --effort <effort> --policy <manual|preflight|adaptive>` 管理。
+通过仪表盘的 **Advisor** 页面或 `ocx advisor status|on|off|set --model <model> --effort <effort> --policy <manual|preflight|adaptive|goal>` 管理。
+
+`goal` 通过 CLI 配置，仅在受支持的 Codex 自动目标续作轮次评估进度和完成候选。最终验证和目标状态更新由主模型负责。 [English reference](/reference/configuration/advisor/#goal-review).
 
 `ocx advisor on` 在没有当前同意时不会开启跨 provider 发送：它会打印披露并停止。`ocx advisor on --ack-context-sharing` 与 `ocx advisor consent` 记录 `v1`。`ocx advisor consent --revoke` 会移除同意。尚未发出的咨询会被阻断，但已经发出的咨询无法取消，已经离开代理的上下文也无法收回。`ocx advisor set` 不授予同意。仪表盘上的同意复选框默认不勾选。
 

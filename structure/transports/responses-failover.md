@@ -303,7 +303,7 @@ Malformed, absent, and ordinary-turn metadata leave the request unchanged. WebSo
 only per-frame metadata; handshake headers can describe an earlier request.
 
 `compactionRouting.sourceModels` optionally restricts the override to exact incoming model or `provider/*` selectors, matched against
-the routed base id so a synthetic `--fast` or effort suffix cannot escape the list; omission keeps all-model routing and malformed or empty lists disable the override.
+the routed base id so a synthetic `--fast` or effort suffix cannot escape the list. A fresh combo recalled for the same lane and bare response model also matches `combo/<id>` or `combo/*`. Omission keeps all-model routing and malformed or empty lists disable the override.
 
 `compactionRouting.triggers` names the `compaction.trigger` values the override covers, drawn
 from Codex's own `manual` and `auto`. Omission means `["manual"]`, so a block that does not

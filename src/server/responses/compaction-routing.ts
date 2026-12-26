@@ -58,15 +58,6 @@ export function applyCompactionRoutingOverride(
     && (typeof override.reasoningEffort !== "string" || !isDeclaredReasoningEffort(override.reasoningEffort))) return null;
   const triggers = configuredTriggers(override.triggers);
   if (!triggers) return null;
-  if (override.sourceModels !== undefined) {
-    if (!validCompactionSourceModels(override.sourceModels)) return null;
-    // Match the selector the conversation actually routed on: a synthetic `--fast` or
-    // effort suffix is ingress decoration, so `cheap--fast` is still the allowlisted `cheap`.
-    const source = sourceSelectorOf(config, raw.model);
-    if (!override.sourceModels.some(selector => selector.endsWith("/*")
-      ? source.startsWith(selector.slice(0, -1)) && source.length > selector.length - 1
-      : source === selector)) return null;
-  }
   const remoteTrigger = Array.isArray(raw.input) && raw.input.some(item => record(item)?.type === "compaction_trigger");
   const localCheckpoint = options.endpoint !== "compact" && !remoteTrigger
     && config.codexClientCompaction === true && isLocalCompactionCheckpoint(raw.input);
@@ -98,8 +89,17 @@ export function applyCompactionRoutingOverride(
   }
   if (trigger === undefined) return null;
 
+  const source = sourceSelectorOf(config, raw.model);
+  const sourceCombo = recallComboForLane(config, sessionLaneIdFromRequest(headers), source);
+  if (override.sourceModels !== undefined) {
+    if (!validCompactionSourceModels(override.sourceModels)) return null;
+    const candidates = sourceCombo ? [source, `combo/${sourceCombo}`] : [source];
+    if (!override.sourceModels.some(selector => candidates.some(candidate => selector.endsWith("/*")
+      ? candidate.startsWith(selector.slice(0, -1)) && candidate.length > selector.length - 1
+      : candidate === selector))) return null;
+  }
+
   const sourceModel = raw.model;
-  const sourceCombo = recallComboForLane(config, sessionLaneIdFromRequest(headers), sourceSelectorOf(config, sourceModel));
   const targetCombo = resolveComboId(config, override.model.trim()) ?? undefined;
   raw.model = override.model.trim();
   if (override.reasoningEffort !== undefined) {

@@ -1,6 +1,6 @@
 ---
 title: Advisor
-description: Independent expert consultation with manual, preflight and evidence-based adaptive policies.
+description: Independent expert consultation with manual, preflight, adaptive and Codex goal-review policies.
 ---
 
 The advisor is an independent expert model that reviews the worker's task and returns advice.
@@ -55,8 +55,8 @@ On the dashboard **Advisor** page (under the **Subagents** sidebar row), choose 
 | `enabled?` | `boolean` | `false` | Master switch. Disabled means zero advisor behavior on the request path. Enabling does not record consent. |
 | `model?` | `string` | — | The expert model. Any model string the router accepts: a bare native model (`gpt-6-astra`), an explicit `provider/model` (`anthropic/claude-sonnet-4-6`, `xai/grok-...`), or an account-qualified native model. Cross-provider is fully supported: the worker and the advisor do not need to share a provider. |
 | `fallbackModel?` | `string` | — | Secondary expert model, in the same format as `model`. Used only when `model` names the routed worker model. See [Same-model workers](#same-model-workers). |
-| `effort?` | `string` | `"max"` | Reasoning effort for the advisor call (`low` through `ultra`). |
-| `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | When the advisor is consulted. |
+| `effort?` | `string` | `"max"` (`"low"` when `policy` is `"goal"` and effort is unset) | Reasoning effort for the advisor call (`low` through `ultra`). |
+| `policy?` | `"manual" \| "preflight" \| "adaptive" \| "goal"` | `"manual"` | When the advisor is consulted. `goal` opts into automatic evaluation for eligible Codex automatic goal turns on supported routed paths. |
 | `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | Context sharing. `question-only` requires an explicit worker question and pauses automatic consultations. |
 | `maxConsultationsPerTask?` | `integer` | `3` | Adaptive task allowance (1–3 attempts), including manual calls. |
 | `timeoutMs?` | `number` | `600000` | Loopback consultation timeout. |
@@ -65,7 +65,7 @@ On the dashboard **Advisor** page (under the **Subagents** sidebar row), choose 
 Manage it from the dashboard **Advisor** page (the context-sharing checkbox starts unchecked) or
 with `ocx advisor status`, `ocx advisor on --ack-context-sharing`, `ocx advisor consent`,
 `ocx advisor consent --revoke`, `ocx advisor off`, and
-`ocx advisor set --model <model> --effort <effort> --policy <manual|preflight|adaptive>`.
+`ocx advisor set --model <model> --effort <effort> --policy <manual|preflight|adaptive|goal>`.
 `ocx advisor on` without `--ack-context-sharing` does not enable cross-provider sharing when
 consent is missing: it prints this disclosure and stops. `ocx advisor set` does not grant consent.
 
@@ -97,6 +97,34 @@ is configured, so the worker can consult it. A fallback failure pauses that effe
 it does not prevent another worker from consulting the primary model.
 
 ## Policies
+
+### Goal review
+
+`goal` is an opt-in policy for Codex automatic goal turns only. An eligible turn has the canonical
+`turn_trigger=goal` and a current objective. The first user-started turn remains on the existing
+native goal workflow. Eligible native Codex passthrough continuations may
+receive automatic assessments, while unsupported paths retain the native workflow. This policy does
+not change native goal state. Native passthrough still sends the worker request after the assessment.
+Advice adds input to that request, and reduced worker calls or total token usage have not been established.
+
+The evaluator uses limited evidence and returns advisory statuses. Automatic assessment is skipped
+when no usable tool result is available, and the native goal workflow continues. The worker remains responsible
+for the final confirmation and should perform one or two recommended checks. It makes one inexpensive
+automatic evaluation per continuation. After evidence changes, the worker may make at most one
+optional fresh candidate tool assessment. Advisor provider usage is separate from the native goal
+budget. Successful automatic assessments with unchanged evidence and model settings can be reused
+within the same conversation for five minutes. The bounded cache is held in memory and is cleared
+when the proxy restarts. Assessment text is retained during that time. On native passthrough, an
+assessment included in a completed response can also be saved to disk in the local continuation cache
+for its 24-hour retention period. Native control, compaction, non-persistable requests and unexpanded previous
+responses skip native assessment.
+
+Goal review uses the existing `enabled`, `model`, `effort`, and context-sharing consent settings.
+Set it with `ocx advisor set --model <lightweight-model> --effort low --policy goal --context-mode context`, then enable Advisor with the existing context-sharing consent flow.
+If `effort` is unset while `policy` is `goal`, it resolves to `low`. An explicit effort is preserved.
+The goal assessment uses up to 12,000 evidence characters and requests 768 completion tokens.
+The canonical ChatGPT Codex backend strips the requested output cap, so 768 is not an enforced maximum on that route.
+`question-only` mode skips this policy. The default policy remains `manual`. The dashboard policy picker does not yet configure goal review.
 
 - **`manual`** — only an explicit worker call to the synthetic `advisor` tool consults. The call
   is intercepted by the proxy, never shown to the client, and never executed as a local tool.
@@ -299,9 +327,9 @@ tool result without sending context.
 
 ## Limitations
 
-- Native OpenAI passthrough turns (ChatGPT-pool workers) do not get the synthetic tool; advisor
-  support covers routed (translated) providers. Preflight consultation applies to run-turn
-  adapters; the tool does not.
+- Native OpenAI passthrough turns do not get the synthetic tool. Eligible Codex goal continuations
+  can receive a goal preflight assessment. Preflight consultation applies to run-turn adapters; the
+  tool does not.
 - Translated `/v1/messages` requests can receive the synthetic tool when `tool_choice` permits it
   and run preflight under the configured policy. An explicit hosted Advisor selection follows
   the rules in [Authority](#authority) and skips both. Context-sharing consent applies to proxy

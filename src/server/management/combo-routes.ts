@@ -380,6 +380,9 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       ...(!Object.hasOwn(requestedCombo, "cooldownMs") && previous?.cooldownMs !== undefined
         ? { cooldownMs: previous.cooldownMs }
         : {}),
+      autoCompactTokenLimit: Object.hasOwn(requestedCombo, "autoCompactTokenLimit")
+        ? requestedCombo.autoCompactTokenLimit ?? undefined
+        : previous?.autoCompactTokenLimit,
       ...(!Object.hasOwn(requestedCombo, "waitForCooldownMs") && previous?.waitForCooldownMs !== undefined
         ? { waitForCooldownMs: previous.waitForCooldownMs }
         : {}),

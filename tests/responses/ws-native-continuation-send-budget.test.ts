@@ -141,7 +141,7 @@ test("native injection control frames do not consume the next continuation slot"
 test("native token-ceiling refusal preserves its workflow identity after earlier sends", async () => {
   const root = "native-token-refusal";
   prepareInjectionSpendHome(); bindWorkflowBudgetConfig(null);
-  configureSharedSpendLedger(spendPolicyFromConfig({ root: { maxTokens: 4096 } }));
+  configureSharedSpendLedger(spendPolicyFromConfig({ root: { maxTokens: 260000 } }));
   const x = await beginInjection({ max_output_tokens: 1024 }, injectionConfig(), "test",
     { requestHeaders: { "x-codex-parent-thread-id": root, "thread-id": root } });
   let id = x.id, refused = false;
@@ -158,7 +158,7 @@ test("native token-ceiling refusal preserves its workflow identity after earlier
       refused = true;
       expect(error.status).toBe(429);
       expect(error.headers?.[WORKFLOW_LOCAL_REFUSAL_HEADER]).toBe("workflow_spend_exhausted");
-      expect(error.error.message.replaceAll(",", "")).toContain("4096");
+      expect(error.error.message.replaceAll(",", "")).toContain("260000");
       expect(x.socket.frames).toHaveLength(count);
       expect(workflowBudgetSnapshot(root)?.sends).toBe(count);
       break;
@@ -169,7 +169,7 @@ test("native token-ceiling refusal preserves its workflow identity after earlier
   expect(refused).toBe(true);
   const denials = listWorkflowBudgetEvents().filter(event => event.rootId === root && event.kind === "refused");
   expect(denials).toHaveLength(1);
-  expect(denials[0]).toMatchObject({ reason: "workflow-spend-exhausted", spendScope: "root", spendLimit: 4096 });
+  expect(denials[0]).toMatchObject({ reason: "workflow-spend-exhausted", spendScope: "root", spendLimit: 260000 });
   await waitForInjection(() => !x.ws.data.nativeControl);
   expect(workflowBudgetSnapshot(root)?.active).toBe(0);
   expect(fallbackCalls).toBe(0);
@@ -324,7 +324,7 @@ function passthroughExecutorOptions(source: string): Set<string>[] {
 test("a continuation is priced on the reconstructed frame, not the opening estimate", async () => {
   const root = "native-successor-estimate";
   prepareInjectionSpendHome(); bindWorkflowBudgetConfig(null);
-  configureSharedSpendLedger(spendPolicyFromConfig({ root: { maxTokens: 2000 } }));
+  configureSharedSpendLedger(spendPolicyFromConfig({ root: { maxTokens: 386000 } }));
   const x = await beginInjection({}, injectionConfig(), "test",
     { requestHeaders: { "x-codex-parent-thread-id": root, "thread-id": root } });
   // A small saved result still fits: exact pricing is not an across-the-board refusal.
@@ -341,8 +341,8 @@ test("a continuation is priced on the reconstructed frame, not the opening estim
   const big = advertiseInjection(x.socket, "big");
   completeInjection(x.socket, { output: [big] }, successor);
   await waitForInjection(() => x.sent.some(frame => frame.type === "response.completed" && frame.response.id === successor));
-  // A ~20 KB stored tool result prices the successor near 5k tokens: past the 2000 root
-  // ceiling, where the opening request's ~100-token reservation would have admitted it.
+  // The model's output ceiling is reserved for every leg. The larger saved result pushes
+  // the third leg's input estimate past the remaining root capacity.
   const before2 = x.socket.frames.length;
   x.send(continuationFrame({ type: "response.create", previous_response_id: successor,
     input: [savedResult("big", "x".repeat(20000))] }));

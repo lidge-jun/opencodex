@@ -211,7 +211,7 @@ export function deriveComboCatalogModel(
   const maxOutputTokens = knownMaxOutputTokens.length === members.length
     ? Math.min(...knownMaxOutputTokens)
     : undefined;
-  const autoCompactTokenLimit = useMaxContextWindow
+  const derivedAutoCompactTokenLimit = useMaxContextWindow
     ? Math.min(
       maxInputTokens,
       Math.max(...limitingMembers.map(member => clampAutoCompactTokenLimit(
@@ -228,6 +228,8 @@ export function deriveComboCatalogModel(
         member.autoCompactTokenLimit,
       )),
     );
+  const autoCompactTokenLimit = Math.min(derivedAutoCompactTokenLimit,
+    clampAutoCompactTokenLimit(contextWindow, maxInputTokens, combo.autoCompactTokenLimit));
   const defaultReasoningEffort = effectiveComboDefault(
     combo.defaultEffort,
     reasoningEfforts,

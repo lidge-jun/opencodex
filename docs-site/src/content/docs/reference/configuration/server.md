@@ -48,7 +48,7 @@ passthrough, including native WebSocket output, retain their existing stop behav
 | `appOwnedMemoryBudgetMb?` | `number` | `256` | Cap in MiB for evictable app-owned logs, caches, blobs, and continuation payloads. Range 64–4096; not an RSS cap. |
 | `metricsExport.enabled?` | `boolean` | `false` | Enable process-local aggregate request metrics at authenticated `GET /api/metrics`. Restart required; disabled mode returns 404 and starts no exporter activity. |
 | `serviceHealthRecovery.enabled?` | `boolean` | `false` | Opt-in recovery for the background service: a small sentinel process probes `/healthz` and, when the proxy stays alive but answers nothing for about a minute of back-to-back probes, terminates it so the service manager (Task Scheduler, launchd, systemd, WinSW) restarts it. Only the managed service child starts one; requests the stuck process held are not replayed. At most three recoveries per hour. Restart required. Automatic recovery requires a numeric bind address (or the default localhost/wildcard mapping); DNS bind names are not monitored. A changed recorded address or port stops monitoring. |
-| `spend?` | `{ root?: { maxTokens?: number }; identity?: { maxTokens?: number }; pool?: { maxTokens?: number }; retentionDays?: number }` | unset | Durable token ceilings, off unless you write one. Each scope bounds settled spend plus in-flight reservations plus unresolved spend: `root` is one task including its whole fan-out, `identity` is one account across every task it serves, and `pool` is one provider pool. They intersect, so a request is admitted only when all three have room — which is what holds a ceiling against a client that mints a new task id per request. A reservation is the request's whole input plus its enforceable output ceiling, counted as if every cached prefix misses. Observe-only mode still journals, so every server owns the state directory's single-writer lease; an explicit sibling must use a separate `OPENCODEX_HOME`. Spend survives an ordinary process restart when its writes reached the filesystem, but the journal does not promise survival across host power loss because each append is not fsynced. Raising or removing a ceiling changes the allowance for requests started afterward; requests already running keep their starting policy. `maxTokens` must be a positive integer (0 would refuse everything), `retentionDays` is 1–365 and defaults to 7, and an unknown key in this section is rejected rather than ignored. A refusal is a local HTTP 429 carrying `x-opencodex-local-refusal: workflow_spend_exhausted`, and its message names the scope and the ceiling; no provider is contacted. With an applicable ceiling, dispatch is also refused if its token reservation cannot be booked, including full tracking capacity. Requests without an applicable ceiling remain observe-only. |
+| `spend?` | `{ root?: { maxTokens?: number }; identity?: { maxTokens?: number }; pool?: { maxTokens?: number }; retentionDays?: number }` | unset | Durable token ceilings, off unless you write one. Each scope bounds settled spend plus in-flight reservations plus unresolved spend: `root` is one task including its whole fan-out, `identity` is one account across every task it serves, and `pool` is one provider pool. They intersect, so a request is admitted only when all three have room — which is what holds a ceiling against a client that mints a new task id per request. Reservations use an input estimate and an output allowance when available, counting cached prefixes as misses. Canonical ChatGPT forwarding reserves a known model's catalog output maximum because it strips caller output caps. Input estimates, unknown model limits, provider-side input and catalog changes mean these admission ceilings do not guarantee a strict token or billing maximum. Observe-only mode still journals, so every server owns the state directory's single-writer lease; an explicit sibling must use a separate `OPENCODEX_HOME`. Spend survives an ordinary process restart when its writes reached the filesystem, but the journal does not promise survival across host power loss because each append is not fsynced. Raising or removing a ceiling changes the allowance for requests started afterward; requests already running keep their starting policy. `maxTokens` must be a positive integer (0 would refuse everything), `retentionDays` is 1–365 and defaults to 7, and an unknown key in this section is rejected rather than ignored. A refusal is a local HTTP 429 carrying `x-opencodex-local-refusal: workflow_spend_exhausted`, and its message names the scope and the ceiling; no provider is contacted. With an applicable ceiling, dispatch is also refused if its token reservation cannot be booked, including full tracking capacity. Requests without an applicable ceiling remain observe-only. |
 | `codexAutoStart?` | `boolean` | `true` | Let the Codex shim run `ocx ensure` before launching Codex. False makes ensure a no-op. |
 | `codexShimAutoRestore?` | `boolean` | `true` | Restore an installed shim after a completed external Codex update replaces it. Environment opt-out: `OPENCODEX_CODEX_SHIM_AUTO_RESTORE=0`. |
 | `codexDesktopAuthless?` | `boolean` | `false` | Opt-in authless Codex Desktop routing on a loopback bind: inject the dedicated `opencodex` provider with `requires_openai_auth = false` so Desktop opens without a ChatGPT login. Ignored on non-loopback binds. `ocx system settings --desktop-authless on`. See [Codex integration](/guides/codex-integration/#authless-codex-desktop-opt-in). |
@@ -993,10 +993,10 @@ existing all-model behavior; empty, duplicate, or malformed lists are invalid. T
 source-scope picker can edit the allowlist and preserves saved selectors absent from the current
 catalog. The model checklist shows at most 300 matching entries; use its search field to narrow
 large catalogs without removing saved selections. You can also edit it through `config.json` or `PUT /api/settings`.
-This checks the incoming compaction model, not an inferred conversation model. If Codex sends a
-bare native compaction model for a routed thread, it does not match those provider patterns and
-keeps its existing route. This conservative behavior protects GPT but can leave some automatic
-compactions on the native path. Ordinary non-compaction turns are never changed.
+Matching uses the incoming model and, for a bare native model, a fresh combo remembered for the
+same session lane and response model. An explicit `combo/<id>` or `combo/*` selector can match
+that remembered combo. If recall is missing, expired, or mismatched, only the incoming model
+matches. Provider patterns do not match a bare model. Ordinary non-compaction turns are unchanged.
 
 `reasoningEffort` is optional; omit it to preserve the incoming effort. Supported declarations
 are `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, and `ultra`.
@@ -1015,8 +1015,35 @@ turn, and OpenCodex reserves that for an enabled canonical `openai` provider whe
 exists, so the compaction fails with a quota error before the routed turn begins even though
 the thread itself runs elsewhere. Naming `"auto"` here points the compaction at a
 provider-qualified model with its own credentials and quota only when `sourceModels` is omitted
-or matches the incoming model. A list containing only `provider/*` entries does not cover a bare
-native compaction model.
+or matches the incoming model or its recalled combo. A list containing only provider patterns
+other than `combo/*` does not cover a bare native compaction model.
+
+For an opt-in long-running Terra session, this example advertises an earlier compaction threshold
+for the selected combo and routes its automatic compactions through Luna.
+
+```json
+{
+  "combos": {
+    "goal-terra": {
+      "targets": [{ "provider": "openai", "model": "gpt-6.1-terra" }],
+      "autoCompactTokenLimit": 64000
+    }
+  },
+  "compactionRouting": {
+    "model": "gpt-5.6-luna",
+    "reasoningEffort": "low",
+    "triggers": ["auto"],
+    "sourceModels": ["combo/goal-terra"]
+  }
+}
+```
+
+Select `combo/goal-terra` for the session. The threshold applies to all turns in that session,
+including non-Goal turns. The 64,000-token value is an example to measure. Compaction consumes
+tokens and can lose details. Earlier or more frequent compaction can increase cost or reduce
+cache reuse, so measure total usage and task quality. A separately enabled Goal advisor makes
+additional calls. Combo recall is process-local and expires, so an automatic compaction without
+a matching fresh lane follows its existing route.
 
 When `model` names a combo, a compaction whose targets are all cooling fails fast with
 `combo_unavailable`, and the message names the earliest recovery, for example `(retry in ~2m)`.

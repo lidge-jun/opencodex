@@ -255,6 +255,8 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
    * is reserved up front and settlement corrects it.
    */
   spendOutputCeilingTokens?: number;
+  /** Native backend model ceiling when caller output limits are removed from the wire. */
+  spendNativeOutputCeilingTokens?: number;
   /** Pre-send input estimate reserved for spend only; unlike usageLogInputTokens it never enters usage. */
   spendInputEstimateTokens?: number;
   /** Canonical provider-pool spend identity; independent of mutable, account-specific log labels. */
