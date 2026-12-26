@@ -4,6 +4,7 @@ import { NODE_LAUNCH_PROOF_PREFIX } from "../cli/launcher-context";
 import { parseStopApproval } from "../cli/stop-approval";
 import { readProcessCommandLine, type ClientStopOwner } from "../config/process-state";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
+import { isBunExecutableBasename } from "../lib/bun-executable-name";
 import { windowsProcessNative, windowsProcessPlatform } from "../service/windows-process-native";
 import { readDarwinStopArgv, readDarwinStopCwd, readDarwinStopEnvironment, readDarwinStopStart } from "./stop-darwin-process";
 
@@ -57,7 +58,7 @@ export function isLegacyWindowsStartCommandLine(commandLine: string): boolean {
 
 function ocxCommandIndex(argv: readonly string[]): number | undefined {
   let next = 1;
-  if (/^bun(?:\.exe)?$/.test(basename(argv[0] ?? ""))) {
+  if (isBunExecutableBasename(basename(argv[0] ?? ""))) {
     if (argv[next] === "run") next++;
     const script = argv[next++]?.replace(/\\/g, "/");
     if (!script || !/(?:^|\/)src\/cli(?:\/index)?\.ts$/i.test(script)) return;
@@ -135,7 +136,7 @@ const creationIdentity: Partial<Record<NodeJS.Platform, RegExp>> = {
   win32: /^win32:([1-9]\d{0,18})$/,
 };
 
-function validCreationIdentity(value: unknown): boolean {
+export function validCreationIdentity(value: unknown): boolean {
   if (typeof value !== "string" || value.length > 80) return false;
   const platform = windowsProcessPlatform();
   const ticks = creationIdentity[platform]?.exec(value)?.[1];

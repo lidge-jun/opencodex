@@ -17,10 +17,20 @@ import sys
 import tempfile
 from unittest.mock import patch
 
-from aiohttp import ClientSession, TCPConnector, web
-from aiohttp.test_utils import TestClient, TestServer
-from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack, RTCRtpSender
-from PIL import Image
+try:
+    from aiohttp import ClientSession, TCPConnector, web
+    from aiohttp.test_utils import TestClient, TestServer
+    from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack, RTCRtpSender
+    from PIL import Image
+except ModuleNotFoundError as error:
+    # An empty test run would hide a broken worker installation.
+    if error.name not in {"aiohttp", "aiortc", "PIL"}:
+        raise
+    raise ImportError(
+        "Skydive tests require the worker environment. In native/skydive, run "
+        "python3 -m venv .venv and .venv/bin/python -m pip install -r requirements.txt, "
+        "then .venv/bin/python -m unittest -v."
+    ) from error
 
 import desktop
 import engine

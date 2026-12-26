@@ -132,13 +132,16 @@ export function buildQuotaRows(quota: AccountQuota | null, plan: string | null |
   }
   // Display-only limits (not in effect upstream) follow the routed rows they sit beside.
   for (const w of displayQuota.displayWindows ?? []) {
+    const session = w.label === "5h";
+    // A measured 5h reading from response headers supersedes the display-only one.
+    if (session && typeof displayQuota.fiveHourPercent === "number") continue;
     ranked.push({
-      rank: rawCustomWindowRank(w.label),
+      rank: session ? 0 : rawCustomWindowRank(w.label),
       row: {
         id: JSON.stringify(["display", w.label, w.resetAt ?? null]),
         customLabel: w.label,
-        label: w.label,
-        limitLabel: w.label,
+        label: session ? t("codexAuth.fiveHour") : w.label,
+        limitLabel: session ? t("quota.fiveHourLimit") : w.label,
         percent: w.percent,
         resetAt: w.resetAt,
         ...(w.weeklyAllowancePercent !== undefined ? { weeklyAllowancePercent: w.weeklyAllowancePercent } : {}),
@@ -315,15 +318,20 @@ export default function QuotaBars({
   const { locale } = useI18n();
   const rows = buildQuotaRows(quota, plan, t);
   const unknownWindows = quota?.unknownBudgetWindows ?? [];
-  const unknownRows = unknownWindows.map((window, index) => (
-    <div className="quota-stacked-row" key={`unknown-${window.label}-${index}`}>
-      <div className="quota-stacked-head">
-        <span className="quota-stacked-limit">{window.label}</span>
-        <span className="quota-stacked-reset muted">{formatResetFuture(window.resetAt, t, locale)}</span>
+  const labelCounts = new Map<string, number>();
+  const unknownRows = unknownWindows.map(window => {
+    const occurrence = labelCounts.get(window.label) ?? 0;
+    labelCounts.set(window.label, occurrence + 1);
+    return (
+      <div className="quota-stacked-row" key={`unknown-${window.label}-${occurrence}`}>
+        <div className="quota-stacked-head">
+          <span className="quota-stacked-limit">{window.label}</span>
+          <span className="quota-stacked-reset muted">{formatResetFuture(window.resetAt, t, locale)}</span>
+        </div>
+        <span className="muted">{t("cws.quota.unknown")}</span>
       </div>
-      <span className="muted">{t("cws.quota.unknown")}</span>
-    </div>
-  ));
+    );
+  });
   // Rendered above the bars in both layouts. Null age (under a minute, or no observation)
   // renders nothing rather than "just now", which would be one more thing to read.
   const observedAge = observedAt === undefined ? null : formatObservedAge(observedAt, t);

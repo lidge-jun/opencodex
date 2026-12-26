@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 18.
+Declared capabilities: 23.
 
 ### `ocx codex-provider`
 
@@ -113,7 +113,7 @@ State-changing: yes. JSON mode: `payload`.
 
 - The Aside refresh uses the live server; other catalog synchronization also performs local work.
 - An update in flight or an unavailable update/sync mutex refuses without changes: update-in-flight, exit 7. Another sync reports sync-in-progress, exit 1.
-- A current Home catalog fans out to linked Children; --child <linkId> (repeatable) limits it to those links. Fan-out requests no Codex restart on a Child unless --restart-children[=app-server|codex] is given (codex also needs --yes); the Home then skips the restart, never the sync, for a Child with a model request in flight (restart-skipped:link-active), on Windows Children, and on ocx-child, and exits 6. Applying changed Home settings may restart the Child's own OpenCodex client runtime.
+- A current Home catalog fans out to linked Children; --child <linkId> (repeatable) limits it to those links. Fan-out requests no Codex restart on a Child unless --restart-children[=app-server|codex] is given (codex also needs --yes); the Home then skips the restart, never the sync, for a Child with a model request in flight (restart-skipped:link-active), on Windows Children, and on ocx-child, and exits 6. A Child whose only route problems are optional clients (any client except Codex) is reported synced with reason optional-client-warnings and also exits 6. Applying changed Home settings may restart the Child's own OpenCodex client runtime.
 - After a successful Home sync, a connected Child skipped during fan-out, a failed or timed-out Child, a synced Child whose requested restart did not certainly happen (restart-skipped:*, restart-unsupported:ocx-child, restart-not-run, restart-result-unknown), or an unreadable link store yields partial exit 6. Skipped connected Children and withheld restarts include an actionable hint; update an outdated ocx through its owning installer, with the Desktop tray as an option for Desktop installs. Intentional skips, including client-initiated links, --local-only, not-selected (outside --child) and child-busy (a Child operation holds the Child), keep their existing exit behavior.
 - --expect-link/--expect-hub-key are checked under the lock that selects the sync path. A mismatch writes nothing, never falls back to local providers, exits 5, and ends stderr with {"phase":"child_link_mismatch"|"hub_client_mismatch","reason":...}; reasons are disconnected, invalid_state, disconnect_pending, pending_operation, hub_client, link_client, other_link and other_key. Usage errors exit 2.
 
@@ -301,3 +301,89 @@ Drives no management route.
 
 - Local OS service manager: macOS launchd, Linux systemd, Windows Task Scheduler or WinSW. No management API or JSON mode.
 - remove is an alias for uninstall.
+
+### `ocx tray install`
+
+Usage: `ocx tray install [--no-start] [--json]`
+
+Windows tray install.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--no-start` | boolean | Install without starting the tray. |
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- Lifecycle writes require Windows.
+
+### `ocx tray start`
+
+Usage: `ocx tray start [--json]`
+
+Windows tray start.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- Lifecycle writes require Windows.
+
+### `ocx tray stop`
+
+Usage: `ocx tray stop [--json]`
+
+Windows tray stop.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- Lifecycle writes require Windows.
+
+### `ocx tray status`
+
+Usage: `ocx tray status [--json]`
+
+Windows tray status.
+
+State-changing: no. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- Lifecycle writes require Windows.
+
+### `ocx tray uninstall`
+
+Usage: `ocx tray uninstall [--json]`
+
+Windows tray uninstall.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the result as JSON. |
+
+- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
+- remove aliases uninstall.

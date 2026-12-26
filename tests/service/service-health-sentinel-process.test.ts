@@ -86,11 +86,12 @@ describe("service health sentinel process (#6671)", () => {
     else expect(proxy.signalCode).toBe("SIGKILL");
     // The sentinel settles its entry before it leaves, so read the history only after it is gone.
     expect(await waitFor(() => !alive(sentinel), 10_000)).toBe(true);
-    const entries = readRecoveryEntries(root.path("service-health-recovery.json"));
-    expect(entries).toHaveLength(1);
-    expect(entries![0]!.pid).toBe(proxy.pid);
+    // On a busy machine the evidence can go stale before the sentinel acts. It then records a skipped attempt and observes again.
+    const entries = readRecoveryEntries(root.path("service-health-recovery.json")) ?? [];
+    expect(entries.filter(entry => entry.pid !== proxy.pid)).toEqual([]);
+    expect(entries.slice(0, -1).filter(entry => entry.state !== "skipped")).toEqual([]);
     // Windows may end the sentinel together with the proxy before it settles the entry.
-    expect(process.platform === "win32" ? ["intent", "terminated"] : ["terminated"]).toContain(entries![0]!.state);
+    expect(process.platform === "win32" ? ["intent", "terminated"] : ["terminated"]).toContain(entries.at(-1)?.state as string);
     const log = readFileSync(root.path("service-health-sentinel.log"), "utf8");
     expect(log).toContain(`recovering pid ${proxy.pid}`);
     if (process.platform === "linux") {

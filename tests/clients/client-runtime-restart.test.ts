@@ -717,3 +717,17 @@ describe("supervisor markers never reach a process their supervisor did not laun
   });
 });
 
+
+test("client runtime publication includes its creation identity", async () => {
+  const { readClientStopProcessStart } = await import("../../src/client/stop-teardown-owner");
+  const expected = readClientStopProcessStart(process.pid);
+  expect(expected).toBeDefined();
+  expect(clientRuntimeRecord(process.pid, 10100).startTime).toBe(expected);
+});
+
+test("a client runtime record built for another pid never borrows this process's creation identity", () => {
+  // A borrowed identity would make a live runtime's record look reused, and a stale-fence
+  // verdict could then treat the live runtime as gone.
+  const record = clientRuntimeRecord(process.pid + 100_000, 10100);
+  expect("startTime" in record).toBe(false);
+});

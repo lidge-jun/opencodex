@@ -24,6 +24,7 @@ import { fetchKiroWithRetry, KIRO_FETCH_SEND_LIMIT } from "../kiro-retry";
 import { fingerprint, invocationId, osTag } from "../kiro-wire";
 import { hasTrailingDeliveredFinalAnswer } from "./conversation";
 import { buildKiroPayload } from "./payload";
+import { configuredReasoningEfforts } from "../../reasoning-effort";
 import type { KiroStructuredOutputSpec } from "./structured-output";
 import {
   jsonStringSerializedUtf8Bytes,
@@ -51,6 +52,30 @@ import {
 /** The physical-send observer an `AdapterFetchContext` may carry, and the record it receives. */
 type KiroPhysicalSendObserver = NonNullable<AdapterFetchContext["onPhysicalSend"]>;
 type KiroPhysicalSend = Parameters<KiroPhysicalSendObserver>[0];
+
+/**
+ * Snapshot only the request fields Kiro's `build()` consumes for its bounded `text_fallback`
+ * retry. An explicit allowlist keeps request-scoped runtime handles (such as `_acpResumeOwner`'s
+ * live `AbortSignal`, `_advisorGuard`, or `_compactionRetention`) out of `structuredClone` while
+ * leaving the caller's `parsed` object intact.
+ */
+function cloneKiroRetrySnapshot(parsed: OcxParsedRequest): OcxParsedRequest {
+  const kiroContinuation = parsed._providerContinuation?.kiro;
+  return {
+    modelId: parsed.modelId,
+    ...(parsed.previousResponseId !== undefined ? { previousResponseId: parsed.previousResponseId } : {}),
+    context: structuredClone(parsed.context),
+    stream: parsed.stream,
+    options: structuredClone(parsed.options),
+    ...(parsed._kiroAuthContext !== undefined ? { _kiroAuthContext: structuredClone(parsed._kiroAuthContext) } : {}),
+    ...(kiroContinuation !== undefined ? { _providerContinuation: { kiro: structuredClone(kiroContinuation) } } : {}),
+    ...(parsed._anthropicInbound !== undefined ? { _anthropicInbound: parsed._anthropicInbound } : {}),
+    ...(parsed._structuredOutput !== undefined ? { _structuredOutput: parsed._structuredOutput } : {}),
+    ...(parsed._structuredOutputConformance !== undefined
+      ? { _structuredOutputConformance: parsed._structuredOutputConformance }
+      : {}),
+  };
+}
 
 // Adapter
 export function createKiroAdapter(provider: OcxProviderConfig): ProviderAdapter {
@@ -149,7 +174,8 @@ export function createKiroAdapter(provider: OcxProviderConfig): ProviderAdapter 
       "amz-sdk-invocation-id": invocationId(),
     };
     if (profileArn) headers["x-amzn-kiro-profile-arn"] = profileArn;
-    const built = buildKiroPayload(parsed, profileArn, forcedCompletionMode, wireClient);
+    const built = buildKiroPayload(parsed, profileArn, forcedCompletionMode, wireClient,
+      configuredReasoningEfforts(provider, parsed.modelId));
     await normalizeKiroImages(built.payload);
     // Apply what earlier turns of THIS conversation measured. An unseen conversation is
     // unchanged, so a first turn behaves exactly as it would without calibration.
@@ -337,10 +363,9 @@ export function createKiroAdapter(provider: OcxProviderConfig): ProviderAdapter 
       conversationId = built.conversationId;
       completionMode = built.completionMode;
       structuredOutput = built.structuredOutput;
-      // Runtime callbacks belong to the original request, not the retry payload.
-      requestSnapshot = structuredClone(Object.fromEntries(
-        Object.entries(parsed).filter(([, value]) => typeof value !== "function"),
-      )) as OcxParsedRequest;
+      requestSnapshot = built.completionMode === "required"
+        ? cloneKiroRetrySnapshot(parsed)
+        : undefined;
       firstRequestBodyBytes = Buffer.byteLength(built.request.body);
       requestAbortSignal = incoming?.abortSignal;
       return built.request;

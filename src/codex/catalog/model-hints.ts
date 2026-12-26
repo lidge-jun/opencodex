@@ -1,4 +1,6 @@
 import { projectThoughtLevels } from "../../adapters/agy-acp/options";
+import { anthropicModelCapabilities } from "./anthropic-model-capabilities";
+import { configuredPersistentReasoning } from "../../reasoning-effort";
 import { canInferVendorContext, vendorContextInference } from "./vendor-context";
 import { effectiveProviderAlias, effectiveProviderAliasDecision } from "../../providers/default-aliases";
 import { initialModelSelectionPending } from "../../providers/initial-model-selection";
@@ -36,7 +38,9 @@ import {
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
 import { declaredModelCapabilities, REASONING_CAPABILITY_FIELDS } from "../../providers/reasoning-capabilities";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
+import shippedReasoningLists from "../../providers/data/shipped-reasoning-lists.json";
+import { isReasoningEffortLearnedUnsupported } from "../../providers/reasoning-metadata";
+import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordKey, modelRecordValue } from "../../reasoning-effort";
 import { isModelVisionSidecarConsumer } from "../../vision/eligibility";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
 import { azureVendorModelMetadata, enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
@@ -289,9 +293,12 @@ export function withVisionSidecarInput(
     : copyReasoningHintSource(model, { ...model, inputModalities: [...modalities, "image"] });
 }
 
+const capturedHeadroomPolicies = new WeakMap<OcxProviderConfig, boolean>();
+
 const capturedModelPolicies = new WeakMap<OcxProviderConfig, ReturnType<typeof prepareModelPolicy>>();
 
 export function captureCatalogModelPolicy(name: string, provider: OcxProviderConfig): void {
+  capturedHeadroomPolicies.set(provider, registryEntryForProviderDestination(provider)?.reserveReasoningOutputHeadroom === true);
   capturedModelPolicies.set(provider, prepareModelPolicy({
     providerName: name,
     provider,
@@ -300,13 +307,91 @@ export function captureCatalogModelPolicy(name: string, provider: OcxProviderCon
   }));
 }
 
+const userReasoningLists = new WeakMap<OcxProviderConfig, (modelId: string) => boolean>();
+
+/**
+ * Remember, for a captured provider, which models have a list of levels that the user wrote. The
+ * captured provider mixes them with OpenCodex's own lists, and adding a provider from a preset saves
+ * a copy of those. So a list counts as the user's only when no release had it built in for the model,
+ * or when the user declared the lists of this provider authoritative.
+ */
+export function captureUserReasoningLists(provider: OcxProviderConfig, configured: OcxProviderConfig, registryId: string): void {
+  const shipped = Object.hasOwn(shippedReasoningLists, registryId)
+    ? (shippedReasoningLists as Record<string, Record<string, string[]>>)[registryId]! : {};
+  const key = (efforts: readonly string[]) => [...new Set(efforts)].toSorted().join(",");
+  // A mark belongs to the entry that holds the list. A variant that takes its list from the base
+  // model takes the mark with it, and a variant with a list of its own needs its own mark.
+  const marked = (modelId: string) => {
+    const owner = modelRecordKey(configured.modelReasoningEfforts, modelId)?.toLowerCase();
+    return owner !== undefined && configured.userReasoningEffortModels?.some(id => id.toLowerCase() === owner) === true;
+  };
+  userReasoningLists.set(provider, modelId => {
+    const forModel = modelRecordValue(configured.modelReasoningEfforts, modelId);
+    const own = forModel ?? configured.reasoningEfforts;
+    if (own === undefined) return false;
+    if (configured.modelReasoningEffortsAuthoritative === true || marked(modelId)) return true;
+    const builtIn = forModel ? modelRecordValue(shipped, modelId) : shipped["*"];
+    return !builtIn?.some(list => key(list.split(",")) === key(own));
+  });
+}
+
+/**
+ * New levels the provider reports for a model whose list came from OpenCodex or a public catalog.
+ * Those lists can be older than the model. Only names without a rank are added: a known level that
+ * a shipped list leaves out can be missing because the provider refused it.
+ */
+function newlyReportedLevels(prov: OcxProviderConfig, modelId: string, list: readonly string[], reported: readonly string[] | undefined): string[] {
+  const writtenByUser = userReasoningLists.get(prov);
+  if (list.length === 0 || !reported || !writtenByUser || writtenByUser(modelId)) return [];
+  return reported.filter(effort => isNewReasoningLevel(effort) && !list.includes(effort)
+    && !isReasoningEffortLearnedUnsupported(prov, modelId, effort));
+}
+
 const reasoningHintSources = new WeakMap<CatalogModel, Partial<CatalogModel>>();
+
+/** The levels the provider itself reported for a discovered row, before configured lists replaced them. */
+export function reportedReasoningEfforts(model: CatalogModel): readonly string[] | undefined {
+  return (reasoningHintSources.get(model) ?? model).reasoningEfforts;
+}
+
+type ModelLimits = Pick<CatalogModel, "contextWindow" | "maxInputTokens">;
+/** Limits before output headroom was reserved. A symbol key: object spreads copy it, JSON omits it. */
+const HEADROOM_SOURCE = Symbol("headroomSource");
+type HeadroomSourced = CatalogModel & { [HEADROOM_SOURCE]?: { raw: ModelLimits; projected: ModelLimits } };
+
+/** The limits to project from. A row whose limits changed after its projection is new evidence. */
+function observedModelLimits(model: CatalogModel): ModelLimits {
+  const source = (model as HeadroomSourced)[HEADROOM_SOURCE];
+  return source && source.projected.contextWindow === model.contextWindow
+    && source.projected.maxInputTokens === model.maxInputTokens ? source.raw : model;
+}
 
 /** Forward discovery provenance only across transparent clones, never custom reasoning overrides. */
 export function copyReasoningHintSource(source: CatalogModel, clone: CatalogModel): CatalogModel {
   const reasoningSource = reasoningHintSources.get(source);
   if (reasoningSource) reasoningHintSources.set(clone, reasoningSource);
   return clone;
+}
+
+export function catalogModelPolicy(name: string, prov: OcxProviderConfig, modelId: string, effectiveAlias?: string | null) {
+  const modelInput = {
+    modelId,
+    modelCapabilities: prov.modelCapabilities?.[modelId],
+    ...(effectiveAlias !== undefined ? { effectiveAlias } : {}),
+  };
+  return capturedModelPolicies.get(prov)?.(modelInput) ?? resolveModelPolicy({
+    ...modelInput,
+    providerName: name,
+    provider: prov,
+    transportMatchedRegistry: false,
+    ...(prov.authMode ? { effectiveAuth: { authMode: prov.authMode } } : {}),
+  });
+}
+
+export function hostedSearchType(staticPolicy: ReturnType<typeof catalogModelPolicy>) {
+  return staticPolicy.model.responsesWebSearchContentTypes === false
+    && ["openai-responses", "azure", "azure-openai"].includes(staticPolicy.model.adapter)
+    ? "text" as const : undefined;
 }
 
 /** Reapply configured limits and captured wire capabilities without trusting stale discovery hints. */
@@ -320,18 +405,7 @@ export function applyProviderConfigHints(
   metadataConfigDir?: string,
   includeVisionSidecar = true,
 ): CatalogModel {
-  const modelInput = {
-    modelId: model.id,
-    modelCapabilities: prov.modelCapabilities?.[model.id],
-    ...(effectiveAlias !== undefined ? { effectiveAlias } : {}),
-  };
-  const staticPolicy = capturedModelPolicies.get(prov)?.(modelInput) ?? resolveModelPolicy({
-    ...modelInput,
-    providerName: name,
-    provider: prov,
-    transportMatchedRegistry: false,
-    ...(prov.authMode ? { effectiveAuth: { authMode: prov.authMode } } : {}),
-  });
+  const staticPolicy = catalogModelPolicy(name, prov, model.id, effectiveAlias);
   const displayName = configuredModelDisplayName(prov, model.id);
   // The alias decision is resolved once at flight admission (captureProviderGather) and threaded
   // through as `effectiveAlias`. Re-deriving it here would read PROVIDER_REGISTRY after admission,
@@ -364,14 +438,18 @@ export function applyProviderConfigHints(
     reasoningCapabilities.supportsReasoningEffort = false;
     reasoningCapabilities.defaultThinkingEnabled = false;
   }
+  const shippedOrConfigured = configuredReasoningEfforts(prov, model.id);
   const reasoningEfforts = reasoningCapabilities.supportsReasoningEffort === false ? []
-    : configuredReasoningEfforts(prov, model.id) ?? reasoningSource.reasoningEfforts;
+    : shippedOrConfigured
+      ? [...shippedOrConfigured, ...newlyReportedLevels(prov, model.id, shippedOrConfigured, reasoningSource.reasoningEfforts)]
+      : reasoningSource.reasoningEfforts;
   const suppressSyntheticMax = modelRecordValue(prov.modelSuppressSyntheticMax, model.id)
     ?? (model.antigravityEffortWireModelIds !== undefined);
   const defaultReasoningEffort = reasoningCapabilities.supportsReasoningEffort === false ? undefined
     : staticPolicy.model.defaultReasoningEffort ?? reasoningSource.defaultReasoningEffort;
   const supportsReasoningSummaries = staticPolicy.model.supportsReasoningSummaries;
   const supportsVerbosity = staticPolicy.model.supportsVerbosity;
+  const webSearchToolType = hostedSearchType(staticPolicy);
   const fastPolicy = fastPolicyForModel(prov, model.id, name);
   // Frozen gather providers retain the captured Fast authority. That late/captured eligibility
   // owns catalog publication, including an explicit provider-level false.
@@ -392,15 +470,20 @@ export function applyProviderConfigHints(
     supportsReasoningEffort: _staleReasoningEffort,
     defaultThinkingEnabled: _staleDefaultThinking,
     reasoningEfforts: _staleReasoningEfforts,
+    configuredPersistentReasoning: _stalePersistentReasoning,
     defaultReasoningEffort: _staleDefaultEffort,
+    webSearchToolType: _staleWebSearchToolType,
     ...modelWithoutServiceTier
   } = model;
+  // A row can be projected more than once in one gather, also after it was copied. Start from the
+  // raw limits each time, so output headroom is reserved once. The discovery cache stores raw rows.
+  const observedLimits = observedModelLimits(model);
   // 已发现窗口只允许被配置值压低；缺窗口时，已开的 Context cap 就是实际窗口。
   const discoveredWindow = githubCopilotCatalogContextWindow(name, prov, model.id,
-    !model.contextWindowInference && typeof model.contextWindow === "number" && model.contextWindow > 0 ? model.contextWindow : undefined);
+    !model.contextWindowInference && typeof observedLimits.contextWindow === "number" && observedLimits.contextWindow > 0 ? observedLimits.contextWindow : undefined);
   const projectedLimits = clampObservedModelLimits(staticPolicy.model, {
     ...(discoveredWindow !== undefined ? { contextWindow: discoveredWindow } : {}),
-    ...(typeof model.maxInputTokens === "number" && model.maxInputTokens > 0 ? { maxInputTokens: model.maxInputTokens } : {}),
+    ...(typeof observedLimits.maxInputTokens === "number" && observedLimits.maxInputTokens > 0 ? { maxInputTokens: observedLimits.maxInputTokens } : {}),
   });
   const azureWindow = positiveSafeInteger(azureMetadata?.contextWindow);
   const inferredWindow = projectedLimits.contextWindow === undefined && azureWindow === undefined && canInferVendorContext(name, prov)
@@ -409,6 +492,23 @@ export function applyProviderConfigHints(
     ?? azureWindow
     ?? inferredWindow?.contextWindow
     ?? (providerCap !== undefined ? resolveUnknownRoutedContextWindow(providerCap) : undefined);
+  const reasoningModel = reasoningCapabilities.supportsReasoning === true
+    || (reasoningCapabilities.supportsReasoning !== false
+      && ((reasoningEfforts?.length ?? 0) > 0 || model.capabilities?.includes("reasoning") === true));
+  const reserveReasoningOutputHeadroom = (capturedHeadroomPolicies.get(prov) ?? (registryEntryForProviderDestination(prov)?.reserveReasoningOutputHeadroom === true))
+    && reasoningModel
+    && maxOutputTokens !== undefined
+    && maxOutputTokens > 0
+    && hintedWindow !== undefined
+    && maxOutputTokens <= Math.floor(hintedWindow / 2);
+  const effectiveContextWindow = reserveReasoningOutputHeadroom && hintedWindow !== undefined && maxOutputTokens !== undefined
+    ? hintedWindow - maxOutputTokens
+    : hintedWindow;
+  const boundedInput = reserveReasoningOutputHeadroom && effectiveContextWindow !== undefined
+    ? Math.min(effectiveContextWindow, projectedLimits.maxInputTokens ?? configuredMaxInput ?? effectiveContextWindow)
+    : configuredMaxInput !== undefined
+      ? projectedLimits.maxInputTokens ?? configuredMaxInput
+      : undefined;
   const hinted = withVisionSidecarInput({
     ...modelWithoutServiceTier,
     ...(!model.contextWindowInference && previousContextCap !== undefined
@@ -416,15 +516,12 @@ export function applyProviderConfigHints(
     ...(inferredWindow ? { contextWindowInference: inferredWindow } : {}),
     ...(displayName !== undefined ? { displayName } : {}),
     ...(providerAlias !== undefined ? { providerAlias } : {}),
-    ...(hintedWindow !== undefined ? { contextWindow: hintedWindow } : {}),
+    ...(effectiveContextWindow !== undefined ? { contextWindow: effectiveContextWindow } : {}),
     ...(inputModalities ? { inputModalities } : {}),
     ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
+    ...(configuredPersistentReasoning(prov, model.id) ? { configuredPersistentReasoning: true } : {}),
     ...(suppressSyntheticMax ? { suppressSyntheticMax: true } : {}),
-    ...(configuredMaxInput !== undefined
-      ? {
-        maxInputTokens: projectedLimits.maxInputTokens ?? configuredMaxInput,
-      }
-      : {}),
+    ...(boundedInput !== undefined ? { maxInputTokens: boundedInput } : {}),
     ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
     ...reasoningCapabilities,
     ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
@@ -433,6 +530,7 @@ export function applyProviderConfigHints(
       modelRecordValue(prov.modelDefaultReasoningEfforts, model.id)) : {}),
     ...(typeof supportsReasoningSummaries === "boolean" ? { supportsReasoningSummaries } : {}),
     ...(typeof supportsVerbosity === "boolean" ? { supportsVerbosity } : {}),
+    ...(webSearchToolType ? { webSearchToolType } : {}),
     ...(typeof supportsServiceTier === "boolean" ? { supportsServiceTier } : {}),
     supportsUltraFastTier: supportsConfiguredUltraFast(fastPolicy),
     supportsFlexTier: supportsConfiguredFlex(fastPolicy),
@@ -471,6 +569,12 @@ export function applyProviderConfigHints(
       Math.min(...softCandidates),
     ),
   };
+  if (reserveReasoningOutputHeadroom) {
+    (result as HeadroomSourced)[HEADROOM_SOURCE] = {
+      raw: { contextWindow: observedLimits.contextWindow, maxInputTokens: observedLimits.maxInputTokens },
+      projected: { contextWindow: result.contextWindow, maxInputTokens: result.maxInputTokens },
+    };
+  } else delete (result as HeadroomSourced)[HEADROOM_SOURCE];
   reasoningHintSources.set(result, Object.fromEntries([
     ...REASONING_CAPABILITY_FIELDS, "reasoningEfforts", "defaultReasoningEffort",
   ].map(field => [field, reasoningSource[field as keyof CatalogModel]])));
@@ -848,6 +952,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
   ] as const) {
     if (typeof capabilityRecord?.[wire] === "boolean") reasoningCapabilities[field] = capabilityRecord[wire];
   }
+  const anthropic = anthropicModelCapabilities(item);
   const limits = plainRecord(metadata?.limits);
   const capabilityLimits = plainRecord(plainRecord(item.capabilities)?.limits);
   // Go publishes its live limits under a singular limit object.
@@ -899,6 +1004,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
     metadata?.max_output_tokens,
     item.max_output_tokens,
     goLimits?.output,
+    anthropic?.maxOutputTokens,
   );
   // Some OpenAI-compatible catalogs expose the selectable ladder under
   // `reasoning_parameters.efforts` instead of the older `reasoning_efforts` key.
@@ -909,11 +1015,13 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
     ?? plainRecord(capabilityRecord?.reasoning_parameters);
   const rawReasoningEfforts = capabilityRecord?.reasoning_effort
     ?? item.reasoning_efforts
-    ?? reasoningParameters?.efforts;
-  const listedReasoningEfforts = normalizedStringList(rawReasoningEfforts, 8, 24);
+    ?? reasoningParameters?.efforts
+    ?? anthropic?.efforts;
+  // One character more than a level name can have, so that a longer one is dropped and not cut to fit.
+  const listedReasoningEfforts = normalizedStringList(rawReasoningEfforts, 16, 33);
   const reasoningEfforts = reasoningCapabilities.supportsReasoning === false || reasoningCapabilities.supportsReasoningEffort === false ? []
     : listedReasoningEfforts
-    ? sanitizeCodexReasoningEfforts(listedReasoningEfforts)
+    ? keepReasoningLevels(listedReasoningEfforts)
     : typeof rawReasoningEfforts === "boolean"
       ? (rawReasoningEfforts
         ? ((providerName === "neuralwatt" || providerName === "zai") && isGlm53ModelId(item.id)
@@ -924,7 +1032,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
         : [])
       : undefined;
   const capabilities = modelCapabilities(item);
-  const inputModalities = modelInputModalities(item, capabilities);
+  const inputModalities = modelInputModalities(item, capabilities) ?? anthropic?.inputModalities;
   const pricingStatus = discoveredPricingStatus(item, providerName);
   return {
     ...(contextWindow && contextWindow > 0 ? { contextWindow } : {}),

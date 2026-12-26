@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { atomicWriteFile, getConfigDir, loadConfig } from "../config";
 import { readPid, readRuntimePort, verifyPidIdentity } from "../config/process-state";
 import { isProcessAlive } from "../lib/process-control";
+import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { selfLaunchArgv } from "../lib/self-launch-argv";
 import { buildWindowsElevatedArgumentList,
   resolveTrustedWindowsPowerShellExe,
@@ -48,7 +49,7 @@ import type { PnpmGlobalOwner } from "./pnpm-global-install.mjs";
 import { isNewer } from "./notify";
 import { isRealBunBinary } from "../lib/bun-binary-validator.mjs";
 import { planWindowsTrayUpdate } from "./tray-update-plan.mjs";
-import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, readDashboardProxyDown, readDashboardStopReason } from "./update-failure-guidance.mjs";
+import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, GUI_UPDATE_FAILURE_NEXT_STEP, readDashboardProxyDown, readDashboardProxyRestored, readDashboardStopReason } from "./update-failure-guidance.mjs";
 import type { StopServiceReason } from "../cli/stop-report";
 import {
   npmCachePreflightFailureMessage,
@@ -62,18 +63,18 @@ import { spawnWorkerPinnedStart } from "./job-pinned-start";
 import type { UpdateMutationAuthorizer } from "./mutation-guard.mjs";
 import { spawnBindProbe, strictBindProbeScript } from "./bind-probe";
 import { withoutUpdateTeardownHandover, withUpdateTeardownHandover } from "./teardown-handover";
+import { runMutationChild } from "./timed-mutation-child";
 import type { WorkerLaunchContext } from "./worker-launch";
 import { debPackageOwning, debUpdateHint } from "./deb-ownership";
 
-const RELEASE_NOTES_URL = "https://github.com/lidge-jun/opencodex/releases/latest";
+import { isKnownNpmErrorCode, isKnownPosixSyscall, RELEASE_NOTES_URL, sanitizePersistedUpdateJob, withheldSummary } from "./job-text";
 const UPDATE_JOB_FILENAME = "update-job.json";
-const UPDATE_TIMEOUT_MS = 195_000; // 180 s plus the 15 s the Windows pre-update stop gained (#9270)
+export const UPDATE_TIMEOUT_MS = 480_000; // in launcher order: 75 s stop, 180 s install, 10 s tree join, one 150 s repair, 60 s status read (#9273)
 const RESTART_TIMEOUT_MS = 60_000;
 // A Windows `service repair` can spend up to 45s in its own serving probe after
-// Task Scheduler/ACL work. The generic 60s child ceiling can kill that valid repair
-// and launch a competing foreground proxy. Keep this below the update worker's 195s
-// ceiling while covering the measured probe plus bounded Windows setup work.
-const WINDOWS_SERVICE_REPAIR_TIMEOUT_MS = 150_000;
+// Task Scheduler/ACL work. Past this the worker reports the overrun and keeps waiting:
+// killing the repair would leave Task Scheduler state unknown.
+export const WINDOWS_SERVICE_REPAIR_TIMEOUT_MS = 150_000;
 const RESTART_HEALTH_TIMEOUT_MS = 30_000;
 const RESTART_STABILITY_WINDOW_MS = 15_000;
 /** Legacy active records did not persist a worker PID, so age is their only safe recovery signal. */
@@ -229,135 +230,11 @@ function ensureJobDir(): void {
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
 
-/**
- * Describe external text without reproducing it.
- *
- * Use this wherever an `Error.message`, a vendor stream, or any string this module did not
- * compose would otherwise be interpolated into a persisted field. The result names the error's
- * TYPE and size — enough to tell a reader what class of failure occurred — and never its text,
- * which is where the paths and account names live.
- */
-function withheldSummary(error: unknown): string {
-  // `error.name` is writable, so it is external text like the message. A fixed classification
-  // is the only part of an unknown error we can state without repeating something we were
-  // handed: `new Error(...)` with `error.name = "Jane Doe"` was persisting the name verbatim.
-  const name = error instanceof Error ? "Error" : typeof error;
-  // NO MESSAGE TEXT, ever. An earlier version kept messages that carried no path, which sounds
-  // reasonable and is wrong: `spawn denied for Jane Doe` has no path in it and still names a
-  // person. There is no test on message CONTENT that separates a diagnostic from an identity,
-  // so the message does not cross this boundary at all.
-  const code = (error as { code?: unknown } | null)?.code;
-  // Only recognized codes — an arbitrary uppercase `error.code` can be attacker-shaped too.
-  const codeNote = typeof code === "string" && NPM_ERROR_CODES.has(code) ? ` ${code}` : "";
-  const text = error instanceof Error ? error.message : String(error ?? "");
-  // Node's own errors are structured the same way npm's output is: `syscall` and `errno` are
-  // named properties, not prose. Reading those gives a user the actual cause —
-  // `Error EACCES · syscall: mkdir · errno: -13` — without repeating a message that could name
-  // a person or a path. Both are shape-validated: a syscall is a short lowercase identifier and
-  // an errno is an integer, so neither can carry arbitrary text.
-  const parts = [`${name}${codeNote}`];
-  const syscall = (error as { syscall?: unknown } | null)?.syscall;
-  // Same explicit vocabulary as the npm field: a shape check accepts `janedoe`.
-  if (typeof syscall === "string" && POSIX_SYSCALLS.has(syscall)) parts.push(`syscall: ${syscall}`);
-  const errno = (error as { errno?: unknown } | null)?.errno;
-  if (typeof errno === "number" && Number.isInteger(errno)) parts.push(`errno: ${errno}`);
-  parts.push(`${Buffer.byteLength(text, "utf8")} bytes withheld`);
-  return parts.join(" · ");
-}
 
-/**
- * Decide, per field, whether the value is ours to keep.
- *
- * `log` and `error` are composed from this module's own templates; every place that would have
- * interpolated external text now calls `withheldSummary()` first, so the strings arriving here
- * are ours by construction. `releaseNotesUrl` is compared against the module constant rather
- * than pattern-matched, which is what stops a URL-shaped value from smuggling a path.
- * `command` is rendered from validated parts.
- */
-function brandOwnComposedText(key: string, value: unknown): unknown {
-  if (key === "releaseNotesUrl") {
-    return value === RELEASE_NOTES_URL ? value : "";
-  }
-  if (key === "command") {
-    // Render the command shape first, then apply the same path test as every other field. The
-    // renderer only understands space-separated arguments; anything else reaching this field is
-    // not a command we built and must not be trusted because of where it was stored.
-    return typeof value === "string" ? withholdIfPathBearing(renderSafeCommand(value)) : value;
-  }
-  // `log` and `error` are ours by construction, but a caller can still slip external text in by
-  // interpolating it. Withhold any value that carries an absolute path of any form — that is a
-  // narrow, unambiguous test on strings we already control, not the free-text classification
-  // that failed nine times.
-  if (typeof value === "string") return withholdIfPathBearing(value);
-  if (Array.isArray(value)) return value.map(item => (typeof item === "string" ? withholdIfPathBearing(item) : item));
-  return value;
-}
 
-/** Absolute paths cannot appear in text this module composed; if one does, it came from outside. */
-function withholdIfPathBearing(value: string): string {
-  const pathBearing = /[A-Za-z]:[\\/]/.test(value)          // C:\ or C:/
-    || /\\\\/.test(value)                                    // \\server\share
-    || /\\/.test(value)                                      // any backslash
-    || /~[\w.-]*\//.test(value)                              // ~/ or ~user/ anywhere
-    || /[%$][A-Za-z_]/.test(value)                           // %APPDATA%, $HOME
-    || /\/[\w.\-~%]+\//.test(value)                          // any two-segment path run
-    || /\b(?:Users|home|Documents and Settings|AppData|Profiles)\b/i.test(value)
-    || /\r?\n/.test(value);                                  // multi-line vendor output
-  if (!pathBearing) return value;
-  return `<withheld: ${Buffer.byteLength(value, "utf8")} bytes, may contain local paths>`;
-}
 
-/**
- * Keep a command readable without persisting the launcher path it contains.
- *
- * The real npm worker command is `node /Users/<name>/.../bin/ocx.mjs update --tag latest`, so
- * the account name is inside it by construction. Absolute path arguments are replaced with a
- * placeholder and everything else — the binary name, the flags, the tag — is kept, which is the
- * part a reader actually needs.
- */
-function renderSafeCommand(value: string): string {
-  if (!value) return value;
-  // Rebuild from a recognized shape rather than filtering the string we were handed. Content
-  // cannot distinguish `npm install Mary-Jane` — an account name — from a legitimate package
-  // argument, so anything that is not this exact shape is withheld by the caller's path test.
-  const parts = value.trim().split(/\s+/);
-  const tool = parts[0] === "$" ? parts[1] : parts[0];
-  if (tool !== undefined && /^(?:npm|bun|pnpm|yarn|node)$/.test(tool)) {
-    const rendered = parts.map(part =>
-      /^(?:[A-Za-z]:[\\/]|[\\/]|~|\\\\)/.test(part) ? "<path>" : part);
-    // Only fixed flags, our own package spec, and placeholders survive; a bare word that is not
-    // one of those is treated as unknown input and the whole value is withheld.
-    const allowed = rendered.every(part =>
-      part === "$" || part === "<path>"
-      || /^(?:npm|bun|pnpm|yarn|node)$/.test(part)
-      || /^-{1,2}[\w-]+$/.test(part)
-      || /^(?:install|add|update|i)$/.test(part)
-      || /^opencodex(?:@[\w.\-]+)?$/.test(part)
-      || /^(?:latest|preview|next|beta)$/.test(part)
-      || /^\d[\w.\-]*$/.test(part));
-    if (allowed) return rendered.join(" ");
-  }
-  return `<withheld: ${Buffer.byteLength(value, "utf8")} bytes, unrecognized command shape>`;
-}
 
-/**
- * Fields that can carry free-form text and therefore need checking at the write boundary.
- *
- * The rest of the record is a closed vocabulary — statuses, channels, installers, versions, an
- * id, timestamps — so checking it only risks mangling values that were never a disclosure
- * route. Naming the risky fields keeps the boundary narrow and auditable.
- */
-const FREE_TEXT_JOB_FIELDS = new Set(["command", "error", "log", "releaseNotesUrl"]);
 
-/** Apply the per-field rule at the single point where a job reaches disk. */
-function sanitizePersistedUpdateJob(job: UpdateJobState): UpdateJobState {
-  return Object.fromEntries(
-    Object.entries(job).map(([key, item]) => [
-      key,
-      FREE_TEXT_JOB_FIELDS.has(key) ? brandOwnComposedText(key, item) : item,
-    ]),
-  ) as UpdateJobState;
-}
 
 function writeJob(job: UpdateJobState, authorizeMutation: UpdateMutationAuthorizer = () => false,
   kind: "publish" | "package-publish" = "publish"): void {
@@ -582,11 +459,10 @@ export function spawnGuiUpdateWorker(
 
   // Single -ArgumentList string with CommandLineToArgvW quoting so paths with
   // spaces survive Start-Process's space-join (array elements lose outer quotes).
-  const psQuote = (value: string): string => `'${value.replace(/'/g, "''")}'`;
   const argumentList = buildWindowsElevatedArgumentList(args);
   const ps = [
     `$env:OCX_SERVICE = '1'`,
-    `$p = Start-Process -FilePath ${psQuote(process.execPath)} -ArgumentList ${psQuote(argumentList)} -WindowStyle Hidden -PassThru`,
+    `$p = Start-Process -FilePath ${quotePowerShell(process.execPath)} -ArgumentList ${quotePowerShell(argumentList)} -WindowStyle Hidden -PassThru`,
     `if (-not $p) { exit 1 }`,
     `Write-Output $p.Id`,
   ].join("; ");
@@ -684,72 +560,55 @@ export function startUpdateJob(
   child.unref();
   return startedJob;
 }
-
 /**
  * Run an update step and record WHAT HAPPENED, not what the tool printed.
  *
- * Raw installer output used to be persisted verbatim, which put local paths and account names
- * into a stored file. Six rounds of trying to sanitize it after the fact each produced a new
- * leak — a wrap inside the keyword, a wrap inside the account name, an indented continuation,
- * three consecutive wraps, an empty continuation line. Every fix was an attempt to reconstruct
- * arbitrary multi-line text well enough to match it, and that is not a problem a redactor can
- * win: the leak surface is whatever npm decides to print.
- *
- * So the raw stream is no longer persisted at all. The job keeps the command, its exit status,
- * and a bounded, structured summary — enough to tell a user which step failed and how, with no
- * free-form vendor text passing through the boundary. Detailed output stays ephemeral.
+ * Raw installer output can carry local paths and account names in any shape npm decides to print,
+ * and redacting it after the fact leaked six times. The job keeps the command, its exit status and
+ * a bounded, structured summary; the raw stream is never persisted.
  */
 function runLoggedCommand(
   job: UpdateJobState,
   bin: string,
   args: string[],
   timeout: number,
-  env?: NodeJS.ProcessEnv,
-  authorizeMutation: UpdateMutationAuthorizer = () => false,
-  kind: Parameters<UpdateMutationAuthorizer>[0] = "runtime",
-  io?: Pick<GuiUpdateWorkerIo, "platform" | "spawnUpdateFn">,
-): { status: number | null; signal: NodeJS.Signals | null; timedOut: boolean; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null } {
+  authorizeMutation: UpdateMutationAuthorizer,
+  kind: Parameters<UpdateMutationAuthorizer>[0],
+): { status: number | null; signal: NodeJS.Signals | null } {
   job = updateJob(job, {}, `$ ${formatCommand(bin, args)}`);
-  if (!authorizeMutation(kind)) return { status: 1, signal: null, timedOut: false };
+  if (!authorizeMutation(kind)) return { status: 1, signal: null };
+  const result = guardedSpawnSync(authorizeMutation, kind, bin, args, { encoding: "utf8", timeout, windowsHide: true });
+  const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+  const summary = summarizeCommandOutput(text(result.stdout), text(result.stderr), result.status, result.signal);
+  if (summary) updateJob(job, {}, summary);
+  return { status: result.status, signal: result.signal };
+}
+
+/** The package and service steps: same record, but past `timeout` the child is reported, never killed (#9273). */
+async function runLoggedMutationCommand(
+  job: UpdateJobState,
+  bin: string,
+  args: string[],
+  timeout: number,
+  env: NodeJS.ProcessEnv | undefined,
+  authorizeMutation: UpdateMutationAuthorizer,
+  kind: "package" | "service",
+  io?: Pick<GuiUpdateWorkerIo, "platform" | "spawnMutationFn" | "mutationTimerFn" | "mutationClearTimerFn">,
+): Promise<{ status: number | null; signal: NodeJS.Signals | null; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null; proxyRestored?: "service" | null }> {
+  job = updateJob(job, {}, `$ ${formatCommand(bin, args)}`);
+  if (!authorizeMutation(kind)) return { status: 1, signal: null };
   const captureStop = kind === "package" && (io?.platform ?? process.platform) === "win32"
     && usesNodeLauncher(job.installer) && args.at(-1) === "--update-worker-result" && !args.includes("--update-package-only");
   const token = captureStop ? crypto.randomUUID().replaceAll("-", "") : null;
   const spawnArgs = token ? [...args, DASHBOARD_STOP_ARG + token] : args;
-  const result = guardedSpawnSync(authorizeMutation, kind, bin, spawnArgs, {
-    encoding: "utf8",
-    timeout,
-    windowsHide: true,
-    ...(env ? { env } : {}),
-  }, io?.spawnUpdateFn);
-  const stdout = typeof result.stdout === "string" ? result.stdout.trim() : "";
-  const stderr = typeof result.stderr === "string" ? result.stderr.trim() : "";
-  const summary = summarizeCommandOutput(stdout, stderr, result.status, result.signal);
+  const result = await runMutationChild(authorizeMutation, kind, bin, spawnArgs, { timeoutMs: timeout, ...(env ? { env } : {}) }, {
+    spawnFn: io?.spawnMutationFn, setTimer: io?.mutationTimerFn, clearTimer: io?.mutationClearTimerFn,
+    onOverrun: () => { job = updateJob(job, {}, `${kind === "service" ? "Service repair" : "Update step"} is taking longer than expected and is still running. It must not be interrupted or started a second time.`); },
+  });
+  const summary = summarizeCommandOutput(result.stdout.trim(), result.stderr.trim(), result.status, result.signal);
   if (summary) updateJob(job, {}, summary);
-  return {
-    status: result.status,
-    signal: result.signal,
-    timedOut: (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT",
-    stopReason: readDashboardStopReason(token, result), proxyDown: readDashboardProxyDown(token, result),
-  };
+  return { status: result.status, signal: result.signal, stopReason: readDashboardStopReason(token, result), proxyDown: readDashboardProxyDown(token, result), proxyRestored: readDashboardProxyRestored(token, result) };
 }
-
-/**
- * Recognized npm/libc error codes, as an explicit set.
- *
- * A shape pattern like `E[A-Z]{3,}` is NOT a vocabulary: `C:\Users\ERROR\.npm` matches it, and
- * the summary then re-emits the username the withheld output was protecting. Only codes on this
- * list are surfaced, and only when they appear in npm's canonical `code <CODE>` position.
- */
-const NPM_ERROR_CODES = new Set([
-  "EACCES", "EPERM", "ENOENT", "EEXIST", "ENOTDIR", "EISDIR", "EMFILE", "ENFILE",
-  "ENOSPC", "EROFS", "EXDEV", "ELOOP", "ENAMETOOLONG", "ENOTEMPTY", "EBUSY",
-  "EAGAIN", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN",
-  "EPROTO", "ECONNABORTED", "EHOSTUNREACH", "ENETUNREACH", "EPIPE",
-  "E401", "E403", "E404", "E409", "E429", "E500", "E503",
-  "EINTEGRITY", "ERESOLVE", "ETARGET", "EPUBLISHCONFLICT", "ENEEDAUTH",
-  "EUSAGE", "EJSONPARSE", "EOTP", "EINVALIDTYPE", "ELIFECYCLE",
-  "ERR_SOCKET_TIMEOUT", "ERR_INVALID_ARG_TYPE", "ERR_MODULE_NOT_FOUND",
-]);
 
 /** npm prints `npm ERR! code EACCES`; anchor on that position rather than scanning free text. */
 const NPM_CODE_RECORD = /^\s*npm\s+ERR!\s+code\s+([A-Z][A-Z0-9_]{2,})\s*$/gm;
@@ -772,20 +631,6 @@ const NPM_CODE_RECORD = /^\s*npm\s+ERR!\s+code\s+([A-Z][A-Z0-9_]{2,})\s*$/gm;
  */
 const NPM_FIELD_LINE = /^\s*npm\s+(?:error|ERR!)\s+([a-z0-9]+)\s+(.*)$/gim;
 
-/**
- * POSIX syscall names npm actually reports. An explicit vocabulary, not a shape.
- *
- * `^[a-z][a-z0-9_]{1,20}$` accepts `janedoe`, which is the whole problem: allowlisting the
- * FIELD NAME while leaving its VALUE free-form just moves the leak one level in.
- */
-const POSIX_SYSCALLS = new Set([
-  "open", "openat", "close", "read", "write", "stat", "lstat", "fstat", "mkdir", "rmdir",
-  "unlink", "rename", "symlink", "readlink", "link", "chmod", "chown", "utimes", "access",
-  "scandir", "readdir", "copyfile", "realpath", "futime", "ftruncate", "fchmod", "fchown",
-  "connect", "getaddrinfo", "getnameinfo", "socket", "bind", "listen", "accept", "send",
-  "recv", "shutdown", "spawn", "spawnSync", "kill", "watch", "lchown", "lutimes", "mkdtemp",
-]);
-
 /** Per-field value contracts. A field is only kept when its value satisfies its own rule. */
 const KNOWN_REGISTRY_HOSTS = new Set([
   "registry.npmjs.org",
@@ -796,9 +641,9 @@ const KNOWN_REGISTRY_HOSTS = new Set([
 
 const NPM_FIELD_VALIDATORS: Record<string, (value: string) => string | null> = {
   // A recognized code, nothing else.
-  code: value => (NPM_ERROR_CODES.has(value) ? value : null),
+  code: value => (isKnownNpmErrorCode(value) ? value : null),
   // A known syscall name, nothing else.
-  syscall: value => (POSIX_SYSCALLS.has(value) ? value : null),
+  syscall: value => (isKnownPosixSyscall(value) ? value : null),
   // An integer, rendered from the parsed number so the original string never passes through.
   errno: value => (/^-?\d{1,10}$/.test(value) ? String(Number(value)) : null),
   // Version resolution: the FACT only.
@@ -996,13 +841,13 @@ export interface RestartIo {
   now?: () => number;
   /** Test seam — defaults to process.platform so the Windows-only branch is reachable off Windows. */
   platform?: NodeJS.Platform;
-  /** Service-mode install/reinstall command (defaults to spawnSync via runLoggedCommand). */
+  /** Service-mode install/reinstall command (defaults to the async mutation runner). */
   runService?: (
     job: UpdateJobState,
     bin: string,
     args: string[],
     timeoutMs: number,
-  ) => { status: number | null; signal?: NodeJS.Signals | null; timedOut?: boolean };
+  ) => { status: number | null; signal?: NodeJS.Signals | null } | Promise<{ status: number | null; signal?: NodeJS.Signals | null }>;
   /** Override the explicit restart path (used by finishGuiUpdateRestart tests). */
   restartAfterUpdateFn?: (
     job: UpdateJobState,
@@ -1165,34 +1010,20 @@ async function restartAfterUpdate(
       }
     }
     if (!skipServiceInstall) {
-      // `service repair` re-activates a manager whose `ocx start` child cannot join
-      // this lease; holding it through the serving wait kills that child at the deadline (#5760).
+      // `service repair` re-activates a manager whose `ocx start` child cannot join this lease (#5760).
       io.releaseForServiceManagerFn?.();
       if (!homePolicy.authorizeMutation("runtime")) return false;
       const prevBake = process.env.OCX_BAKE_PORT;
       process.env.OCX_BAKE_PORT = String(Math.trunc(port));
       let serviceOk = false;
       try {
-        const repairTimeoutMs = (io.platform ?? process.platform) === "win32"
-          ? WINDOWS_SERVICE_REPAIR_TIMEOUT_MS
-          : RESTART_TIMEOUT_MS;
-        const run = io.runService ?? ((j, bin, args, timeoutMs) => runLoggedCommand(j, bin, args, timeoutMs, undefined, homePolicy.authorizeMutation, "service"));
-        const result = homePolicy.authorizeMutation("service") ? run(job, cmd.bin, cmd.args, repairTimeoutMs) : { status: 0, timedOut: false };
+        const repairTimeoutMs = (io.platform ?? process.platform) === "win32" ? WINDOWS_SERVICE_REPAIR_TIMEOUT_MS : RESTART_TIMEOUT_MS;
+        const run = io.runService ?? ((j, bin, args, timeoutMs) => runLoggedMutationCommand(j, bin, args, timeoutMs, undefined, homePolicy.authorizeMutation, "service", io));
+        const result = homePolicy.authorizeMutation("service") ? await run(job, cmd.bin, cmd.args, repairTimeoutMs) : { status: 0 };
         serviceOk = homePolicy.serviceAllowed && result.status === 0;
         if (!serviceOk && homePolicy.serviceAllowed) {
-          if (result.timedOut) {
-            // UAC and scheduler mutation can outlive a fixed child deadline. Once the
-            // worker kills that child, ownership is ambiguous: launching a foreground
-            // proxy here can race a registration that completes moments later.
-            updateJob(job, {}, "Service repair timed out with Task Scheduler state unknown; refusing a competing direct start.");
-            throw new Error(
-              "Service repair timed out with Task Scheduler state unknown; refusing a competing direct start. "
-              + "Run 'ocx service status', then 'ocx service repair' by hand.",
-            );
-          }
-          // The refresh that just failed was `ocx service repair`. Advising `install`
-          // here would send the user to re-registration (UAC, possible WinSW backend
-          // switch) for a service that is already registered; name the failed command.
+          // Name the command that failed: advising `install` would re-register (UAC, possible
+          // WinSW backend switch) a service that is already registered.
           updateJob(
             job,
             {},
@@ -1764,7 +1595,6 @@ async function confirmPackageManagerExplicitRestart(
  * observable: a failed pre-flight must leave `runCommand` untouched.
  */
 export interface GuiUpdateWorkerIo {
-  spawnUpdateFn?: typeof import("node:child_process").spawnSync;
   cachePreflightFn?: () => { ok: boolean; reason: string };
   /** Force the resolved update target. A source checkout otherwise aborts before the update branch. */
   checkForUpdateFn?: (channel: Channel) => ReturnType<typeof checkForUpdate>;
@@ -1784,13 +1614,17 @@ export interface GuiUpdateWorkerIo {
   trayHandoffFn?: (capturePlan?: Parameters<typeof defaultWorkerTrayHandoff>[0], authorizeMutation?: UpdateMutationAuthorizer) => ReturnType<typeof planWindowsTrayUpdate> | Promise<ReturnType<typeof planWindowsTrayUpdate>>;
   /** Isolated tray command runner for focused worker tests (default: runLoggedCommand). */
   trayCommandFn?: GuiUpdateWorkerIo["runCommandFn"];
+  /** Async child seam for the package and service mutation runner. */
+  spawnMutationFn?: typeof import("node:child_process").spawn;
+  mutationTimerFn?: (callback: () => void, timeoutMs: number) => unknown;
+  mutationClearTimerFn?: (timer: unknown) => void;
   runCommandFn?: (
     job: UpdateJobState,
     bin: string,
     args: string[],
     timeout: number,
     env?: NodeJS.ProcessEnv,
-  ) => { status: number | null; signal: NodeJS.Signals | null; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null };
+  ) => { status: number | null; signal: NodeJS.Signals | null; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null; proxyRestored?: "service" | null };
 }
 export async function runGuiUpdateWorker(
   jobId: string,
@@ -1825,7 +1659,7 @@ export async function runGuiUpdateWorker(
   const trayRun = (args: string[], timeout: number) => {
     if (!workerAuthorizeMutation(args[1] === "start" ? "own-tray" : "tray")) return { status: 1, signal: null };
     return io.trayCommandFn ? io.trayCommandFn(job!, process.execPath, [activeLauncher, ...args], timeout)
-      : runLoggedCommand(job!, process.execPath, [activeLauncher, ...args], timeout, undefined, workerAuthorizeMutation, args[1] === "start" ? "own-tray" : "tray");
+      : runLoggedCommand(job!, process.execPath, [activeLauncher, ...args], timeout, workerAuthorizeMutation, args[1] === "start" ? "own-tray" : "tray");
   };
   if (!job) {
     job = {
@@ -1924,7 +1758,9 @@ export async function runGuiUpdateWorker(
     const updateEnv = restart ? withUpdateTeardownHandover(process.env) : withoutUpdateTeardownHandover(process.env);
     // Raw package-manager lanes cannot carry the baseline argv; the parent rechecks it at the boundary.
     if (!homePolicy.authorizeMutation("package")) { refuseWorkerHome(); return; }
-    const result = (io.runCommandFn ?? runLoggedCommand)(job, cmd.bin, cmd.args, UPDATE_TIMEOUT_MS, updateEnv, homePolicy.authorizeMutation, "package", io);
+    const result = io.runCommandFn
+      ? await io.runCommandFn(job, cmd.bin, cmd.args, UPDATE_TIMEOUT_MS, updateEnv)
+      : await runLoggedMutationCommand(job, cmd.bin, cmd.args, UPDATE_TIMEOUT_MS, updateEnv, homePolicy.authorizeMutation, "package", io);
     if (packageOnlyUpdateSucceeded(cmd, result.status, homePolicy.packageOnly)) {
       homePolicy.check({ kind: "unknown" });
       if (!homePolicy.authorizeMutation("package-publish")) { refuseWorkerHome(); return; }
@@ -1944,7 +1780,7 @@ export async function runGuiUpdateWorker(
         status: "failed",
         exitCode: result.status,
         signal: result.signal,
-        error: dashboardStopFailureMessage(result.stopReason, result.proxyDown)
+        error: dashboardStopFailureMessage(result.stopReason, result.proxyDown, result.proxyRestored)
           || `update command failed (${result.status ?? "?"}). ${GUI_UPDATE_FAILURE_NEXT_STEP}`,
       });
       return;

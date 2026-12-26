@@ -12,7 +12,7 @@
  *    With a task registered or a stray sweep running, the Schedule host PID is read (2 s).
  *    Admission runs here, after the probe and before anything changes.
  * 2. Bind (src/service/windows-stop-binding.ts) and open an exit watch per wrapper.
- * 3. Ask the manager: verified Task Scheduler instances (normally 2 s; installs can use deadline slack);
+ * 3. Ask the manager: verified Task Scheduler instances (normally 2 s; installs and restarts can use deadline slack);
  *    WinSW a non-waiting stop (2 s) and an SCM poll
  *    capped at <stoptimeout> + 2 s. Denied is denied; an overrun is unknown; neither goes on.
  * 4. Terminate the bound survivors through the checked primitive, deepest first.
@@ -96,7 +96,9 @@ export interface WindowsStopAdmission {
   budget: Omit<WindowsStopBudgetInput, "managers" | "enumerationReused">;
   /** Share the Scheduler install's deadline between its cold evidence readers. */
   schedulerInstall?: boolean;
-  /** A package update may lend deadline slack to its first Scheduler process-list read. */
+  /** A restart re-reads the registration after proof and before terminating each wrapper. */
+  schedulerRestart?: boolean;
+  /** A package update may lend deadline slack to its first Scheduler process-list read and to ending the task. */
   preUpdate?: boolean;
 }
 
@@ -271,6 +273,8 @@ export async function stopWindowsServiceChecked(
 
     // Admission: everything still to come must fit before anything changes.
     let bindDeadline: number | undefined;
+    let restartProofDeadline: number | undefined;
+    let restartWrapperDeadline: number | undefined;
     if (options.admission) {
       const budget = windowsStopWorstCase({
         ...options.admission.budget,
@@ -283,7 +287,16 @@ export async function stopWindowsServiceChecked(
       if (remainingMs < budget.totalMs) {
         return finish("unverified-budget", "unverified-budget", "the remaining time cannot hold the worst case of the stop");
       }
-      if (taskRegistered && (options.admission.schedulerInstall || options.admission.preUpdate) && options.bindSnapshot === undefined) {
+      if (taskRegistered && options.admission.schedulerRestart) {
+        // Count the bind only when it was in the budget. Reserve all steps after task end.
+        const bindMs = options.bindSnapshot === undefined ? C.enumeration : 0;
+        restartProofDeadline = options.admission.deadlineAt - budget.totalMs + bindMs + C.taskEnd;
+        // WinSW may run between the two steps. Recompute room from the original deadline,
+        // reserving the closing manager checks and every budget row after Part A.
+        const afterPartA = budget.rows.reduce((ms, row) => row.step === "part-a" ? ms : ms + row.ms, 0);
+        restartWrapperDeadline = options.admission.deadlineAt - afterPartA - C.managerState * (winswStarted ? 2 : 1);
+      }
+      if (taskRegistered && (options.admission.schedulerInstall || options.admission.preUpdate || options.admission.schedulerRestart) && options.bindSnapshot === undefined) {
         // The original budget already includes one enumeration. Reserve everything after it.
         bindDeadline = options.admission.deadlineAt - (budget.totalMs - C.enumeration);
       }
@@ -302,9 +315,14 @@ export async function stopWindowsServiceChecked(
         // fits before the time reserved for every later step. The stop binds to that second read
         // alone; a second failure of any kind refuses as before, with nothing changed.
         const unreadable = (!snapshot.ok && !snapshot.timedOut && !snapshot.denied) || (snapshot.ok && snapshot.value === null);
-        if (unreadable && options.admission?.preUpdate && bindDeadline !== undefined && bindCap() >= C.enumeration) {
-          bindMs = bindCap();
-          snapshot = await runCapped(clock, bindMs, deps.enumerate);
+        if (unreadable && options.admission?.preUpdate && bindDeadline !== undefined) {
+          // Sample once: the same remaining budget must both admit a whole enumeration cap and
+          // dispatch it, so a clock tick between the guard and the call cannot shorten the reread.
+          const rereadMs = bindCap();
+          if (rereadMs >= C.enumeration) {
+            bindMs = rereadMs;
+            snapshot = await runCapped(clock, bindMs, deps.enumerate);
+          }
         }
         if (!snapshot.ok || snapshot.value === null) {
           if (!snapshot.ok && snapshot.denied) return finish("denied", "access-denied", "Windows denied access to the process list");
@@ -354,9 +372,19 @@ export async function stopWindowsServiceChecked(
       let mutationKnown = false;
       // With no bound targets the terminate-and-wait loop cannot run. Charge all elapsed
       // binding, watch and authorization time before reassigning that unused window.
-      const taskEndMs = options.admission?.schedulerInstall && bindDeadline !== undefined
+      let taskEndMs = options.admission?.schedulerInstall && bindDeadline !== undefined
         ? Math.min(C.coldEvidenceCeiling, Math.floor(bindDeadline - clock.now()) + C.taskEnd + (targets.length === 0 ? C.terminateAndWait : 0))
         : C.taskEnd;
+      if (restartProofDeadline !== undefined) {
+        taskEndMs = Math.min(C.coldEvidenceCeiling, Math.floor(restartProofDeadline - clock.now()));
+        if (taskEndMs < C.taskEnd) {
+          return finish("unverified-budget", "unverified-budget", "the registration recheck left too little time for the stop");
+        }
+      } else if (options.admission?.preUpdate && !options.admission.schedulerInstall && bindDeadline !== undefined) {
+        // #10165: starting PowerShell alone can take longer than the usual cap. Lend it what binding
+        // left before the time reserved for every later step, and never less than that cap.
+        taskEndMs = Math.max(C.taskEnd, Math.min(C.coldEvidenceCeiling, Math.floor(bindDeadline - clock.now()) + C.taskEnd));
+      }
       const ended = await runCapped(clock, taskEndMs,
         timeoutMs => deps.endTask(timeoutMs, options.authorize ? authorize : undefined, (attempted, pending = false) => {
           mutationKnown = true;
@@ -399,14 +427,23 @@ export async function stopWindowsServiceChecked(
     }
 
     // Steps 4 and 5: terminate the bound survivors, then wait on the bind-time watches.
-    const windowEnd = clock.now() + C.terminateAndWait;
+    let windowEnd = Math.min(clock.now() + C.terminateAndWait, restartWrapperDeadline ?? Infinity);
     const exited = new Map<number, boolean>();
     for (const wrapper of targets) {
       if (watches.get(wrapper.pid)?.exited() === true) {
         exited.set(wrapper.pid, true);
         continue;
       }
+      const beforeCheck = clock.now();
       await authorize();
+      // Only the recheck can use the remaining slack. Termination and waiting still share one window.
+      if (restartWrapperDeadline !== undefined) {
+        const afterCheck = clock.now();
+        windowEnd = Math.min(restartWrapperDeadline, windowEnd + (afterCheck - beforeCheck));
+        if (windowEnd - afterCheck < 1) {
+          return finish("unknown", "evidence-unreadable", "the wrapper recheck exhausted the remaining stop time");
+        }
+      }
       result.changed = true;
       publish();
       const outcome = await runCapped(clock, windowEnd - clock.now(),

@@ -13,17 +13,9 @@ import { CODEX_HOME, CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, resolveCodexCatalogP
 import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
 import { transformManagedSubagentDefaults, type WrittenSubagentDefaults } from "./subagent-defaults";
 import { appendInjectedRootHistory, captureJournalConfigFields, ownedJournalCatalogBinding, parseInjectedRootHistory, restoreJournalConfigFields, snapshotDisconnectRecovery, type InjectedRootHistory, type InjectedRootKey, type JournalConfigFields } from "./journal-config-restore";
+import { JOURNAL_PATH, removeJournal } from "./journal-file";
 
-/**
- * Exported so that anything reasoning ABOUT the journal points at the journal.
- *
- * The Codex admission snapshot re-derived this path by hand and got it wrong in
- * both halves — wrong directory and wrong filename — so its "journal identity"
- * watched a file nothing writes. The fixture re-derived it the same wrong way,
- * agreed with the producer, and the pair stayed green. One exported constant
- * removes the opportunity.
- */
-export const JOURNAL_PATH = join(CODEX_HOME, CODEX_HOME_JOURNAL_FILE);
+export { JOURNAL_PATH, removeJournal };
 
 export type JournalOwner =
   /** `startTime` and `ownerScope`: the owner's identity (src/lib/process-holder.mjs); absent in older journals. */
@@ -483,13 +475,6 @@ function parseInjectedSubagentDefaults(recorded: unknown): WrittenSubagentDefaul
   return Object.keys(written).length > 0 ? written : null;
 }
 
-export function removeJournal(hooks: AtomicWriteHooks = {}): void {
-  assertCodexHomeOwner(CODEX_HOME);
-  hooks.validateBeforeRename?.(JOURNAL_PATH);
-  try { unlinkSync(JOURNAL_PATH); } catch { return; }
-  hooks.afterRename?.(JOURNAL_PATH);
-}
-
 /** Successful field-level native restore releases ownership while retaining recovery evidence. */
 export function releaseJournalHomeBinding(hooks: AtomicWriteHooks = {}): void {
   assertCodexHomeOwner(CODEX_HOME);
@@ -524,7 +509,7 @@ export function journalOwner(options: { readOnly?: boolean } = {}): JournalOwner
 }
 
 export function restoreJournalState(
-  options: { heldConfigWriteLock?: LockHandle; preserveConfigEdits?: boolean; recoverConfigForClient?: string; beforeWrite?: () => void } = {},
+  options: { heldConfigWriteLock?: LockHandle; preserveConfigEdits?: boolean; recoverConfigForClient?: string; deferRemoval?: boolean; beforeWrite?: () => void } = {},
 ): RestoreJournalResult {
   if (codexHomeIsAbsent(CODEX_HOME)) return {
     configRestored: false, profileRestored: false, configRewritten: false, profileRewritten: false,
@@ -631,7 +616,7 @@ export function restoreJournalState(
     }
   }
   let complete = configRestored && profileRestored;
-  if (complete) {
+  if (complete && !options.deferRemoval) {
     try { publishCodexArtifact(JOURNAL_PATH, held, (_path, hooks) => removeJournal(hooks)); }
     catch { complete = false; }
   }

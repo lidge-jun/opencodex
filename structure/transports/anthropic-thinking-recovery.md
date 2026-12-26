@@ -32,8 +32,10 @@ Only a delivery-validated completed response with actual text/tool output and an
 successful terminal can memoize the rejection. Errors, incomplete/empty responses, missing
 terminals, cancellation and changed principal or serving identity cannot memoize it. The key in
 `src/responses/reasoning-replay-cache.ts` includes the principal, thread and durable serving identity;
-keyless callers have a separate namespace. The five-minute TTL and 256-payload digest cap remain;
-merged sets that cannot fit fall back to the existing blanket policy. `src/server/responses/core-replay.ts`
+keyless callers have a separate namespace. Anthropic records a successful recovery with a five-minute
+TTL and a 256-payload digest cap. A merged set that cannot fit uses the existing blanket policy.
+The shared cache keeps [xAI veto evidence](../providers/xai-grok.md#reasoning-ciphertext-refusal) selective.
+`src/server/responses/core-replay.ts`
 binds a memo only for the current serving scope; a serving-identity change retains its independent
 blanket strip. No prefix hashes or local prefix validator participate in replay admission.
 
@@ -71,6 +73,19 @@ when the bounded probe or delivery body identifies a recognized code. A probe's 
 a failed delivery-body read. A failed repair is terminal, including a replacement 429, and ends the
 credential/rate-limit ladder. The actual-adapter hosted-search contract lives in
 `tests/responses/responses-web-search-thinking-signature-recovery.test.ts`.
+
+## Replayed hosted searches across requests
+
+A Responses `web_search_call` preserves only a search card from the original Anthropic turn.
+Even a cached result cannot reconstruct every block that preceded later thinking. On first-party
+adaptive requests to models with preserved thinking, `src/adapters/anthropic.ts` pairs the
+[thinking binding beta](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)
+with `prefix_mismatch_behavior: "drop_block"` when signed or redacted thinking follows a reconstructed
+search result on the wire. Anthropic decides which blocks still match. This adds no retries,
+changes no stored history and leaves the existing replay refusal and send budgets intact.
+The check in `src/adapters/anthropic-wire.ts` matches parser-assigned search IDs as the serializer
+pairs each tool result with its call, including when the wire allocator rewrites the ID.
+A fresh search, a caller tool named `web_search` or thinking only before the result does not opt in.
 
 ## Lossless in-memory search continuations
 

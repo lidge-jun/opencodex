@@ -8,7 +8,7 @@ import { Button } from "@/components/ui-v2/button";
 import { cn } from "@/lib/utils";
 import { Banner, IconButton, PageHeader, Panel } from "../components/v2-startup/primitives";
 import { confirmAction } from "../action-dialogs";
-import { remoteWorkspacePairingCommands } from "../remote-workspace-command";
+import { isRemoteWorkspacePairingCode, remoteWorkspacePairingCommands } from "../remote-workspace-command";
 import { RemoteWorkspaceChats } from "../components/remote-workspace/RemoteWorkspaceChats";
 import { PROFILES, PROFILE_LABEL, type RuntimeProfile, type RemoteAccessMode, type RemoteSession, type RemoteWorkspaceState, type RemoteDevice, type PairingGrant } from "../components/remote-workspace/types";
 
@@ -99,6 +99,7 @@ export default function RemoteWorkspace({ apiBase, hubOrigin }: { apiBase: strin
     setNotice(null);
     try {
       const grant = await mutate<PairingGrant>("/api/remote-workspace/pairing", { method: "POST" }, t("remote.requestFailed"));
+      if (!isRemoteWorkspacePairingCode(grant.code)) throw new Error(t("remote.requestFailed"));
       setPairing(grant);
       setCopiedCommand(null);
     } catch (error) {

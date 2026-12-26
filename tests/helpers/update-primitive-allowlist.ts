@@ -7,9 +7,14 @@ import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
 import { signedSupplyReview } from "./update-review-signed-supply";
 
 const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
+  ["src/update/update-failure-guidance.mjs:knownPackageSpec:PACKAGE_SPEC.exec", "read-only: RegExp.exec on a constant pattern splits a package name from its version; it starts no process"],
   ["src/update/config-preflight.ts:<module>:import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from \"node:fs\";", "read-only config preflight: open with O_RDONLY | O_NONBLOCK, inspect and read the fd, then close it"],
   ["src/update/config-preflight.ts:runConfigPreflight:openSync", "read-only config preflight default opener; called with O_RDONLY | O_NONBLOCK"],
   ["src/update/config-preflight.ts:runConfigPreflight:closeSync", "read-only config preflight default descriptor closer"],
+  ["src/update/install-dir-access.mjs:<module>:import { closeSync, constants, openSync, unlinkSync } from \"node:fs\";", "pre-mutation install-dir write probe: exclusive probe temp file create, close and immediate unlink"],
+  ["src/update/install-dir-access.mjs:probeInstallDirectoryWritable:openSync", "pre-mutation install-dir write probe default exclusive opener"],
+  ["src/update/install-dir-access.mjs:probeInstallDirectoryWritable:closeSync", "pre-mutation install-dir write probe default descriptor closer"],
+  ["src/update/install-dir-access.mjs:probeInstallDirectoryWritable:unlinkSync", "pre-mutation install-dir write probe default cleanup of its own exclusive temp file"],
   ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeSpawnSync(bun.path, [\"--no-env-file\", join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), \"__update-orchestrated-identity\"], { encoding: \"utf8\", timeout: 8000, maxBuffer: 8192, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"ignore\"], env: { ...updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }), OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: manager, OCX_IDENTITY_TARGET: child.version }, })","read-only: verify child identity before mutation"],
   ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [\"--no-env-file\", join(here, \"../src/update/orchestrated-identity-probe-entry.ts\"), process.argv[2]], { stdio: \"inherit\", timeout: 8000, windowsHide: true, env: { ...process.env, OCX_IDENTITY_CLI_ROOT: resolve(here, \"..\"), OCX_IDENTITY_INSTALLER: \"\", OCX_IDENTITY_TARGET: \"\" }, })","read-only: identity probe before launcher mutation"],
   ["bin/ocx.mjs:<module>:probeSpawnSync(bun.path, [\"--no-env-file\", cliPath, \"update\", \"--plan\", \"--json\", ...(version ? [\"--version\", version] : tag ? [\"--tag\", tag] : []), ...(allowDowngrade ? [\"--allow-downgrade\"] : [])], { encoding: \"utf8\", maxBuffer: 65536, timeout: 60000, windowsHide: true, stdio: [\"ignore\", \"pipe\", 2], env: process.env })","read-only: orchestrated plan probe"],
@@ -84,11 +89,15 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:readServiceInstalledFromStatus:probeSpawnSync(process.execPath, [launcherPath, \"status\", \"--json\"], { encoding: \"utf8\", timeout: 20_000, windowsHide: true, })",
+    "bin/ocx.mjs:readServiceInstalledFromStatus:probeSpawnSync(process.execPath, [launcherPath, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [
-    "bin/ocx.mjs:refreshBackgroundServiceOrStartDirect:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", timeout: 20_000, windowsHide: true, })",
+    "bin/ocx.mjs:refreshBackgroundServiceOrStartDirect:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "bounded probe or ordinary launcher; no update control"
+  ],
+  [
+    "bin/ocx.mjs:restoreCertifiedStoppedService:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
     "bounded probe or ordinary launcher; no update control"
   ],
   [

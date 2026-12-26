@@ -20,7 +20,7 @@ function page(overrides: Record<string, unknown> = {}): Record<string, unknown> 
     ],
     hasMore: true,
     nextCursor: "cursor-2",
-    index: { indexedRows: 9, schemaVersion: 1 },
+    index: { indexedRows: 9, schemaVersion: 1, indexedOffset: 1024, sourceSize: 1040 },
     ...overrides,
   };
 }
@@ -51,6 +51,21 @@ async function run(
 }
 
 describe("ocx logs history", () => {
+  test("labels only explicit alpha searches in text and keeps the machine-readable field", async () => {
+    const row = { provider: "openai", model: "gpt-test", status: 200 };
+    const search = { ...row, requestKind: "alpha_search" };
+    const history = page({ entries: [search, row, { ...row, requestKind: "alpha_search\nprivate" }] });
+    const text = await run(["logs", "history"], history);
+    expect(text.code).toBe(0);
+    expect(text.out.match(/kind=alpha_search/g)).toHaveLength(1);
+    expect(text.out).not.toContain("private");
+    const detail = await run(["logs", "get", "search"], search);
+    expect(detail.out).toContain("openai/gpt-test");
+    expect(detail.out).toContain("kind=alpha_search");
+    const jsonl = await run(["logs", "history", "--jsonl"], page({ entries: [search] }));
+    expect(JSON.parse(jsonl.out)).toEqual(search);
+  });
+
   test("forwards filters, default limit, and prints cost plus a resumable cursor", async () => {
     const result = await run([
       "logs", "history",
@@ -98,6 +113,7 @@ describe("ocx logs history", () => {
     const parsed = JSON.parse(json.out) as { nextCursor: string; entries: unknown[] };
     expect(parsed.nextCursor).toBe("cursor-2");
     expect(parsed.entries).toHaveLength(1);
+    expect(parsed).toMatchObject({ index: page().index });
 
     const jsonl = await run(["logs", "history", "--jsonl"], page());
     expect(jsonl.code).toBe(0);

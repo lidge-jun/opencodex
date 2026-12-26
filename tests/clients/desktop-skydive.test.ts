@@ -103,6 +103,21 @@ describe("OpenCodex Skydive listener", () => {
     expect(calls).toBe(1);
   });
 
+  test("the pipe relay accepts the 10 MiB boundary and never sees an oversized offer", async () => {
+    const sizes: number[] = [];
+    const handle = skydiveHandler(token, async body => {
+      sizes.push(body.byteLength);
+      return Response.json({});
+    });
+    const send = (body: string) => handle(new Request("https://localhost/realtime/sd", {
+      method: "POST", body, headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    }));
+    const boundary = " ".repeat(10 * 1024 * 1024 - 2) + "{}";
+    expect((await send(boundary)).status).toBe(200);
+    expect((await send(boundary + " ")).status).toBe(413);
+    expect(sizes).toEqual([10 * 1024 * 1024]);
+  });
+
   test("the preference payload requires a complete private owner and DACL receipt", () => {
     const acl = "U|S-1-5-21-7|S-1-5-21-7|False\nE|0|S-1-5-21-7|4100|1\nA|0|0|0|2032127|S-1-5-21-7|False\nEND\n";
     const plain = '{"model":"demo/eyes"}';
@@ -239,6 +254,25 @@ describe("OpenCodex Skydive listener", () => {
     }
   }, 10000);
 
+  test("cancels a streamed offer as soon as it exceeds 10 MiB", async () => {
+    let cancelled = false;
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (++pulls === 1) controller.enqueue(new Uint8Array(10 * 1024 * 1024));
+        else if (pulls === 2) controller.enqueue(new Uint8Array(1));
+        else controller.close();
+      },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 });
+    const result = await skydiveHandler(token, "unused")(new Request("https://localhost/v1/connect", {
+      method: "POST", body, headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    }));
+    expect(result.status).toBe(413);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBe(2);
+  });
+
   test.skipIf(process.platform === "win32")("confines offers to the private socket and strips ambient headers", async () => {
     const dir = mkdtempSync("/tmp/ocx-sd-test-");
     const socket = join(dir, "media.sock");
@@ -260,6 +294,12 @@ describe("OpenCodex Skydive listener", () => {
         expect(await result.json()).toEqual({ session: { id: "test" } });
         expect(seen.splice(0)).toEqual(["/v1/connect", "{}"]);
       }
+      const boundary = " ".repeat(10 * 1024 * 1024 - 2) + "{}";
+      const accepted = await handle(new Request("https://localhost/v1/connect", {
+        method: "POST", body: boundary, headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      }));
+      expect(accepted.status).toBe(200);
+      expect(seen[1] === boundary).toBe(true);
     } finally {
       await media.stop(true);
       rmSync(dir, { recursive: true, force: true });

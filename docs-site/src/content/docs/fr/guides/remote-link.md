@@ -70,7 +70,7 @@ Si Home ne peut pas joindre Child pour exécuter la déconnexion, choisissez **R
 ocx disconnect
 ```
 
-Pour déconnecter une liaison initiée par Child, exécutez `ocx disconnect` sur Child. La commande déconnecte le tunnel client et révoque la liaison sur Home via SSH. Si cette révocation échoue, elle affiche : `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+Pour déconnecter une liaison initiée par Child, exécutez `ocx disconnect` sur Child. La commande déconnecte le tunnel client et révoque la liaison sur Home via SSH. Si cette révocation échoue, elle affiche : `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` La révocation a besoin du fichier `client-link.json` de ce Child : s'il manque ou nomme une autre liaison, aucune révocation n'a lieu et rien n'est affiché à ce sujet ; exécutez alors `ocx link revoke --link-id <linkId>` sur Home avant de vous reconnecter.
 
 ## Sécurité
 
@@ -141,7 +141,7 @@ La politique est stockée dans `<configDir>/link/child-policy.json` sur le Home,
 | `updates` | `auto-when-idle` | `off`, `notify`, `auto-when-idle` |
 | `idleAfterMs` | `600000` (10 minutes) | 1 à 60 minutes |
 
-Par défaut, `updates` maintient automatiquement les enfants inactifs à la version du Home. Les mises à jour automatiques ne sont pas actives dans cette version ; le réglage est déjà enregistré, si bien qu’un refus avec `ocx link policy --updates notify` ou `--updates off` restera valable quand elles arriveront. `idleAfterMs` est la durée sans requête de modèle relayée après laquelle un enfant est considéré inactif ; il détermine aussi `activity.idle` dans `ocx link status`.
+Par défaut, `updates` maintient automatiquement les enfants inactifs à la version du Home. Un enfant Windows n’est jamais mis à jour automatiquement : `auto-when-idle` y vaut une mise à jour manuelle, et sa ligne dans `ocx link status --json` indique `update.mode: "manual"`. Ce champ est absent tant que le Home ne connaît pas la plateforme, par exemple pour un lien créé depuis l’enfant. Les mises à jour automatiques ne sont pas actives dans cette version ; le réglage est déjà enregistré, si bien qu’un refus avec `ocx link policy --updates notify` ou `--updates off` restera valable quand elles arriveront. `idleAfterMs` est la durée sans requête de modèle relayée après laquelle un enfant est considéré inactif ; il détermine aussi `activity.idle` dans `ocx link status`.
 
 ```text
 ocx link policy                                    # lire la politique

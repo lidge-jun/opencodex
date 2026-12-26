@@ -86,3 +86,7 @@ A first model-scoped refusal replacement and an expired transient-detour replace
 Preview retains the same expired serving detour when uploaded-file scope prevents refusal-driven movement. Native-main previews reconcile the physical identity under the same read fence as final authentication before consulting refusal evidence.
 
 Exact-refusal routing applies failure-threshold filtering in the shared eligible-candidate builder, covering both bound detours and unbound requests across every pool strategy. Roster-only hints keep their existing eligibility behavior.
+
+The eligible-candidate builder never restores an automatically excluded exact-refusal account
+when filtering empties the set. Explicit pins and account selectors retain their authority.
+Request-local visited accounts also remain excluded from caller-owned-main fallback during rotation.

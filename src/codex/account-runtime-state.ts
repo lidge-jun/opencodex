@@ -3,6 +3,8 @@ import { captureConfigGeneration, type GenerationContext } from "../lib/state-st
 import { isCodexAccountGenerationLive } from "./account-store";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { invalidateRetainedNativeMainLogin } from "./native-main-credentials";
+import type { CodexAccountCredentialRecord } from "../types";
+import { generationAlreadyReconciled, generationWriterIsStale } from "../lib/generation-fence";
 
 /**
  * Accounts quarantined for reauthentication, each remembering WHICH credential produced the
@@ -49,7 +51,7 @@ export function markAccountNeedsReauth(
   writerGeneration = captureConfigGeneration(),
   credentialGeneration?: number,
 ): void {
-  if (writerGeneration < lastReconciledGeneration && !liveAccountIds.has(id)) return;
+  if (generationWriterIsStale(writerGeneration, lastReconciledGeneration, () => liveAccountIds.has(id))) return;
   if (id === MAIN_CODEX_ACCOUNT_ID) invalidateRetainedNativeMainLogin("revocation");
   setDecisionAccountUsable(id === "__main__" ? "codex-main" : "codex", id, false, credentialGeneration);
   // An account-wide mark supersedes a generation-scoped one: it is the stronger claim.
@@ -63,7 +65,7 @@ export function markAccountNeedsReauth(
 }
 
 export function reconcileCodexReauthState(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(context.generation, lastReconciledGeneration)) return 0;
   let removed = 0;
   for (const id of [...reauthAccounts.keys()]) {
     if (context.codexAccountIds.has(id)) continue;
@@ -86,6 +88,21 @@ export function isAccountNeedsReauth(id: string): boolean {
     return false;
   }
   return true;
+}
+
+/**
+ * Non-mutating reauthentication check over a caller's captured credential record. Account-wide
+ * quarantine remains applicable without a record; generation-scoped evidence applies only to a
+ * live captured record at that generation, without reloading or publishing the credential store.
+ */
+export function isAccountNeedsReauthForRecord(
+  id: string,
+  record: Pick<CodexAccountCredentialRecord, "credential" | "deletedAt" | "generation"> | null | undefined,
+): boolean {
+  if (!reauthAccounts.has(id)) return false;
+  const credentialGeneration = reauthAccounts.get(id);
+  if (credentialGeneration === undefined) return true;
+  return !!record?.credential && record.deletedAt == null && record.generation === credentialGeneration;
 }
 
 /** Lift a reauth quarantine only when the proof matches the quarantined credential generation, and restore the advisory decision-quota row's usability. */

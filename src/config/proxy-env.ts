@@ -2,6 +2,7 @@ import { configureSocks5Fetch, socks5ProxyFromEnv } from "../lib/proxy-env";
 import { redactUrlForLog } from "../lib/redact";
 import { join } from "node:path";
 import { DEFAULT_SUBAGENT_MODELS, SUBAGENT_MODELS_VERSION } from "./subagent-models";
+import { HELPER_MODEL_DEFAULTS_VERSION, PROVIDER_DEFAULT_MODELS_VERSION } from "./default-model-versions";
 import { MULTI_AGENT_SURFACE_ADVISORY_VERSION } from "./multi-agent-surface";
 import { DEFAULT_APP_OWNED_MEMORY_BUDGET_BYTES } from "../lib/app-owned-memory";
 import { describeProxyForLog, readWindowsSystemProxy, type WindowsProxyRegistryReader } from "../lib/windows-system-proxy";
@@ -58,6 +59,8 @@ export function getDefaultConfig(): OcxConfig {
     defaultProvider: "openai",
     subagentModels: [...DEFAULT_SUBAGENT_MODELS],
     subagentModelsVersion: SUBAGENT_MODELS_VERSION,
+    providerDefaultModelsVersion: PROVIDER_DEFAULT_MODELS_VERSION,
+    helperModelDefaultsVersion: HELPER_MODEL_DEFAULTS_VERSION,
     // v1 is the shipped surface while a v2 native-to-routed task is undeliverable
     // ciphertext. Written explicitly rather than left absent, because an absent key
     // means base everywhere else. A fresh install starts already acknowledged: there is

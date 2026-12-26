@@ -1,5 +1,8 @@
+import { withDerivedCatalogInstructions } from "./native-instructions";
 import { projectAntigravitySelectedModels } from "../../providers/antigravity-effort-families";
 import { configuredUltraFastSlugs, retainedFlexPolicyBySlug } from "./configured-tiers";
+import { rankPickerUsage } from "./picker-order-policy";
+import { persistMostUsedPickerSnapshot, refreshMostUsedPickerSnapshot, type RefreshedPickerSnapshot } from "./picker-order-policy-runtime";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { initializeConfigOwnership } from "../../lib/config-ownership";
@@ -19,6 +22,7 @@ import { codexAccountNamespaceEntries, isMainCodexAccountTarget } from "../accou
 import { MAIN_CODEX_ACCOUNT_ID } from "../main-account";
 import { applyNativeRosterMetadata } from "./access-programs";
 import { advanceNativeInheritanceTemplate, captureNativeInheritanceTemplate } from "./native-template";
+import { applyAutoSpeed } from "./auto-speed";
 import { omitDisabledNativeCatalogEntries } from "./native-omission";
 import {
   availableAccountGatedNativeModels,
@@ -33,6 +37,7 @@ import {
   activeCodexModelsCachePath,
   catalogBackupPathFor,
   catalogHasRoutedEntries,
+  catalogModelSlug,
   findNativeTemplate,
   isDefaultCatalogPath,
   legacyCatalogBackupPath,
@@ -93,6 +98,7 @@ import { finishUpstreamNativeEntry } from "./derive-entry";
 import { finalizeAutoReviewModelOverride } from "./auto-review";
 import { gatedNativeAccountLabel, gatedNativeReauthSuppressionReason, warnGatedNativeSuppressedOnce } from "./gated-native-warn";
 import { reserveCatalogSuppressionReason, warnReserveSuppressedOnce } from "./reserve-warn";
+import { observedUltraFastModelsBySelector } from "./native-ultrafast";
 
 interface RetainedCatalogSyncRead {
   readonly catalogPath: string;
@@ -141,6 +147,7 @@ export interface CodexCatalogSyncOptions {
 
 interface RetainedCatalogSyncWrite {
   readonly config: OcxConfig;
+  readonly modelPickerOrderOverride?: readonly string[];
   readonly goModels: CatalogModel[];
   readonly providerModelOutcomes: readonly CatalogGatherProviderModelOutcome[];
   readonly comboOmissions: ComboCatalogOmission[];
@@ -169,7 +176,7 @@ function loadCatalogForRetainedSync(path: string): RawCatalog | null {
   if (active && (!isDefaultCatalogPath(path) || findNativeTemplate(active))) return active;
   return readCatalog(catalogBackupPathFor(path))
     ?? (isDefaultCatalogPath(path) ? readCatalog(legacyCatalogBackupPath()) : null)
-    ?? readCatalog(activeCodexModelsCachePath())
+    ?? withDerivedCatalogInstructions(readCatalog(activeCodexModelsCachePath()))
     ?? active;
 }
 
@@ -288,6 +295,7 @@ function catalogModelsForMergeWithNativeRecovery(
 /** Merge retained rows, project confirmed account metadata, and publish only changed catalog bytes. */
 function writeRetainedCatalogSync({
   config,
+  modelPickerOrderOverride,
   goModels,
   providerModelOutcomes,
   comboOmissions,
@@ -335,7 +343,7 @@ function writeRetainedCatalogSync({
     orderedGoModels,
     catalogModelsForMerge,
   );
-  const modelPickerOrder = config.modelPickerOrder ?? [];
+  const modelPickerOrder = modelPickerOrderOverride ?? config.modelPickerOrder ?? [];
   const multiAgentMode: MultiAgentMode = resolveMultiAgentMode(config);
   const exactComboSlugs = exactComboCatalogSlugs(config);
   const bareEligibleAccountIds = providerCodexAccountMode(
@@ -523,9 +531,11 @@ function writeRetainedCatalogSync({
     : [];
   catalog.models = mergeCatalogEntriesFromObservedState({
     ultraFastTier: ultraFastTierEnabled(config),
+    observedUltraFastModelsBySelector: observedUltraFastModelsBySelector(config),
     configuredUltraFastSlugs: configuredUltraFastSlugs(orderedGoModels),
     retainedFlexPolicyBySlug: retainedFlexPolicyBySlug(config.providers ?? {}, catalogModelsForMerge, orderedGoModels),
     modelPickerOrder,
+    modelPickerOrderMode: config.modelPickerOrderMode,
     accountSelectors,
     catalogModels: catalogModelsForMerge,
     baselineCatalogModels: baselineCatalog?.models ?? [],
@@ -564,6 +574,7 @@ function writeRetainedCatalogSync({
   clampCatalogModelsToCodexSupport(catalog.models, bundledCatalogObservationSnapshot());
   finalizeAutoReviewModelOverride(catalog.models, catalogModelsForMerge, config);
   advanceNativeInheritanceTemplate(catalog, catalog.models, shouldUpgradeToUpstreamEntry);
+  applyAutoSpeed(catalog.models, config);
   // Last mutation before serialization; see `enforceCatalogSlugUniqueness` for why the ordering
   // against the effort clamp is load-bearing rather than cosmetic.
   catalog.models = enforceCatalogSlugUniqueness(omitDisabledNativeCatalogEntries(catalog.models, config), true);
@@ -680,6 +691,9 @@ export async function syncCatalogModels(
     }),
     resolveAdmittedCodexModelEntitlements(config),
   ]);
+  const pickerSnapshot = providerModelOutcomes.some(outcome => outcome.state === "degraded")
+    ? null : await refreshMostUsedPickerSnapshot(config, filterCatalogVisibleModels(goModels, config));
+  let snapshotToPersist: RefreshedPickerSnapshot | null = null;
   const committed = withCatalogWriteSerialization(owningCodexHome, permit => {
     // Desired state can flip OFF during the provider await above. The catalog
     // evidence revalidation below cannot see that — intent lives in our config,
@@ -705,8 +719,16 @@ export async function syncCatalogModels(
     if (!finalizeModelDiscovery(config, discoveryBaseline, goModels,
       providerModelOutcomes.filter(outcome => outcome.state === "authoritative").map(outcome => outcome.provider),
       providerContentRevisions)) return null;
+    if (pickerSnapshot && config.modelPickerOrderMode === "most-used"
+      && JSON.stringify(config.modelPickerOrder ?? []) === JSON.stringify(pickerSnapshot.baseline)) {
+      const identities = filterCatalogVisibleModels(goModels, config).map(model => ({
+        provider: model.provider, id: model.id, namespaced: catalogModelSlug(model),
+      })).filter(row => row.namespaced.includes("/"));
+      snapshotToPersist = { ...pickerSnapshot, order: rankPickerUsage(identities.map(row => row.namespaced), pickerSnapshot.usage, identities) };
+    }
     return writeRetainedCatalogSync({
       config,
+      ...(snapshotToPersist ? { modelPickerOrderOverride: snapshotToPersist.order } : {}),
       goModels,
       providerModelOutcomes,
       comboOmissions,
@@ -717,6 +739,7 @@ export async function syncCatalogModels(
     });
   }, { intent: "refresh", writer: "retained-sync" });
   if (committed.kind === "completed" && committed.value !== null) {
+    if (!committed.value.skippedReason && snapshotToPersist) persistMostUsedPickerSnapshot(config, snapshotToPersist);
     return {
       ...committed.value,
       refreshOutcome: committed.value.skippedReason ? "refused" : "committed",

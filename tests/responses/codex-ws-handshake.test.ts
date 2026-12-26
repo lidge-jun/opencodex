@@ -1,9 +1,10 @@
+import { CodexWsMetadata } from "../../src/server/responses/codex-ws-metadata";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { IncrementalPlan } from "../../src/server/responses/codex-ws-incremental";
 import { readCodexWsAdvertisedMessageLimit } from "../../src/server/responses/codex-ws-metadata";
 import { codexWsUpstreamFetch } from "../../src/server/responses/ws-upstream";
 import type { NativeResponseControl } from "../../src/server/responses/native-response-control";
-import { NativeSteeringError } from "../../src/server/responses/native-steering";
+import { NativeSteeringChannel, NativeSteeringError } from "../../src/server/responses/native-steering";
 import { NativeInjectionChannel } from "../../src/server/responses/native-injection";
 import { codexWsExchange } from "../../src/server/responses/codex-ws-exchange";
 import { CodexWsSession } from "../../src/server/responses/codex-ws-session";
@@ -233,7 +234,7 @@ describe("advertisement parsing", () => {
     expect(readCodexWsAdvertisedMessageLimit(handshake([[HEADER, "000064"]]))).toBe(64);
     expect(readCodexWsAdvertisedMessageLimit(handshake([[HEADER, "00000000000000000000"]]))).toBe(0);
     expect(readCodexWsAdvertisedMessageLimit(handshake([[HEADER, "0000000000000000000000064"]]))).toBe(64);
-    // Larger than any frame this process can build: it limits nothing.
+    // An unsafe integer cannot replace the fallback.
     expect(readCodexWsAdvertisedMessageLimit(handshake([[HEADER, "99999999999999999999"]]))).toBeUndefined();
   });
 
@@ -266,6 +267,7 @@ async function withAdvertisingServer(
       return new Response(null, { status: 400 });
     },
     websocket: {
+      maxPayloadLength: 20 * 1024 * 1024,
       message(ws, message) {
         frames.push(String(message));
         for (const waiter of waiters.splice(0)) {
@@ -396,6 +398,24 @@ describe("fresh and retained connections", () => {
 });
 
 describe("stateful paths", () => {
+  test("a delta cache miss can recover at an advertised ceiling above 16 MiB", async () => {
+    const input = [{ role: "user", content: "x".repeat(17 * 1024 * 1024) }];
+    const full = sizedRequest(input).prepared.frameText;
+    const delta = sizedRequest([{ role: "user", content: "d" }]).prepared.frameText;
+    await withAdvertisingServer(String(bytes(full)), index => index === 0 ? "cache-miss" : "complete", async ({ session, frames }) => {
+      const counters = fresh();
+      const plan: IncrementalPlan = {
+        session, caller: "fixture-caller", frameText: delta, fullFrameText: full, fullBytes: bytes(full),
+        sentBytes: bytes(delta), delta: true, envelope: "fixture-envelope", items: [], retainable: false,
+      };
+      const { response } = await exchange(session, input, counters, { incrementalPlan: plan });
+      expect(await response.text()).toContain("response.completed");
+      expect(frames.map(bytes)).toEqual([bytes(delta), bytes(full)]);
+      expect(counters.fallbacks).toBe(0);
+      expect(counters.physical).toBe(2);
+    });
+  });
+
   test("a fitting delta whose full recovery exceeds the limit falls back once without a second frame", async () => {
     const full = sizedRequest([{ role: "user", content: "x".repeat(400) }]).prepared.frameText;
     const delta = sizedRequest([{ role: "user", content: "d" }]).prepared.frameText;
@@ -436,6 +456,41 @@ describe("stateful paths", () => {
       await received(2);
       expect(frames).toHaveLength(2);
       expect(JSON.parse(frames[1]!).input[0].output).toBe("ok");
+    });
+  });
+
+  test("steering sizes the rebuilt continuation before journaling and accepts an exact-fit retry", async () => {
+    const parent = "response-1";
+    const result = { type: "function_call_output", call_id: "c", output: "saved ✓" };
+    const wire = { type: "response.create", model: "fixture-model", previous_response_id: parent, input: [result] };
+    const limit = bytes(JSON.stringify(wire));
+    await withAdvertisingServer(String(limit), () => "created", async ({ session, frames, received }) => {
+      const channel = new NativeSteeringChannel({ model: wire.model });
+      const journal: unknown[] = [];
+      channel.replayFactory = () => ({
+        submitted(frame) { journal.push(frame.type); return () => {}; },
+        observe() {}, dispose() {},
+      });
+      const { response } = await exchange(session, [], fresh(), { nativeControl: channel });
+      expect(response.status).toBe(200);
+      expect(JSON.parse(frames[0]!)).not.toHaveProperty("stream");
+      channel.steer({ type: "response.steer", previous_response_id: parent, input: "keep going" });
+      await received(2);
+      channel.observe({ type: "response.steer.accepted", steer: { id: "s", previous_response_id: parent } });
+      channel.observe({ type: "response.completed", response: { id: parent, output: [
+        { type: "function_call", call_id: "c", name: "fixture", arguments: "{}" },
+      ] } });
+      // The client can omit the pinned model, but the upstream frame still includes it.
+      const over = { type: wire.type, previous_response_id: parent, input: [{ ...result, output: result.output + "!" }] };
+      expect(bytes(JSON.stringify(over))).toBeLessThan(limit);
+      expect(() => channel.continue(over)).toThrow(NativeSteeringError);
+      expect(journal).toEqual(["response.steer"]);
+      // WebSocket streaming is implicit. The extra client field never goes on the wire.
+      expect(channel.continue({ ...wire, stream: true })).toBe(true);
+      await received(3);
+      expect(journal).toEqual(["response.steer", "response.create"]);
+      expect(bytes(frames[2]!)).toBe(limit);
+      expect(JSON.parse(frames[2]!)).toEqual(wire);
     });
   });
 
@@ -572,3 +627,11 @@ test("the public upstream entry checks dispatch once before dialing and sends no
   }
 });
 
+
+test("native rate-limit metadata preserves known plan labels only", () => {
+  for (const plan of ["prolite", "promax", "team", "unknown"]) {
+    const frame = JSON.parse(new CodexWsMetadata().consume({ type: "codex.rate_limits", plan_type: plan }, 100)!);
+    if (plan === "unknown") expect(frame).not.toHaveProperty("plan_type");
+    else expect(frame.plan_type).toBe(plan);
+  }
+});

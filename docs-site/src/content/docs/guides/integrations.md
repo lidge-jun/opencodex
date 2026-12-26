@@ -32,6 +32,9 @@ file, and removes it again. Each client below has its own switch:
 | Command Code | `~/.commandcode/providers.json` (on Windows with the default home: use `HOME ?? USERPROFILE` only if nonblank and Windows-absolute, otherwise `homedir()`; a separately supplied home is preserved; append `.commandcode\providers.json`) | JSON | next launch of Command Code | none — keyless loopback (`apiKey: false`); the desktop app needs its own sign-in and opencodex never writes `auth.json` |
 | Factory Droid | `~/.factory/settings.json` (`%USERPROFILE%\.factory\settings.json` on Windows) | JSON | immediately via file watching | none — keyless loopback |
 | T3 Code | `$T3CODE_HOME/userdata/settings.json` (default `~/.t3/userdata/settings.json`) | JSON | immediately — T3 Code watches the file | non-secret loopback marker |
+| GitHub Copilot Desktop App | `~/.copilot/data.db` | SQLite | reopen the desktop app if its picker has not refreshed | none — keyless loopback |
+
+See the [GitHub Copilot Desktop App setup guide](/guides/github-copilot-app/) for database requirements and session protection.
 
 From the CLI, `ocx integration client enable|disable --client <id>` changes this machine only, like the dashboard toggle. On a Remote Link Home that uses route intent, the change is recorded as the Home's own decision, so `ocx sync` keeps it, and linked Children keep their defaults. To change what Children inherit, use `ocx route to <client> on|off`. On a Remote Link Child a plain toggle is refused and prints the Home command for that device; use `ocx route to <client> off --local` there to opt that Child out. See [Remote Link](/guides/remote-link/#route-clients-per-device).
 
@@ -514,6 +517,9 @@ Back up the client configuration yourself, then remove unneeded entries or reduc
 exported model list before retrying. **Replace** does not bypass the limit. If the
 configuration must stay larger, manage it manually instead of using the Connect switch.
 
+For GitHub Copilot Desktop App, the 4 MiB limit applies to the serialized managed provider
+and model rows, not to the size of `data.db`. Do not reduce the database to meet this limit.
+
 **Formatting is generally not preserved.** Applying parses a config and writes it back
 out, so JSON and JSON5 may be reformatted and comments in JSON5 are lost.
 OMP, DSH, Hermes and Kimi Code are the exceptions: OMP and Hermes patch only `providers.opencodex`.
@@ -523,7 +529,9 @@ Their YAML writers preserve unrelated provider comments and formatting byte-for-
 source range cannot be identified safely, the operation refuses instead. Kimi Code's writer replaces
 only its own `[providers.opencodex]` and `[models."opencodex/…"]` tables in `config.toml`, keeping
 comments and `[[hooks]]` tables, and refuses when those tables are written another way. For other clients, use
-Restore when you need the previous file bytes: the snapshot is a verbatim copy.
+Restore when you need the previous file bytes: the snapshot is a verbatim copy, except for
+GitHub Copilot Desktop App. Its Undo restores only the managed provider and model rows;
+make a separate SQLite backup if you need full database recovery.
 
 If Refresh or Disable would remove a comment in a managed Kimi table, the file stays unchanged.
 This includes comments after a multiline string's closing quotes. Move the note outside the
@@ -910,39 +918,11 @@ supported by this generated integration; it requires unauthenticated loopback ac
 
 ## GitHub Copilot App
 
-The GitHub Copilot desktop app can use opencodex as an OpenAI-compatible model provider. This is a
-manual client setup with no switch on **Connect**, and it is separate from the upstream
-`github-copilot` provider, which uses a Copilot subscription as a backend for opencodex.
-
-1. Start opencodex and confirm it answers:
-
-   ```bash
-   curl http://127.0.0.1:10100/healthz
-   curl http://127.0.0.1:10100/v1/models
-   ```
-
-2. In the Copilot app, open **Settings → Model providers → Add provider** and enter:
-
-   | Field | Value |
-   |---|---|
-   | Name | any label, for example `OpenCodex` |
-   | Base URL | `http://127.0.0.1:10100/v1` (adjust the port to your bind) |
-   | API key | leave blank on loopback |
-
-3. Sync models from the endpoint, or add one by its `provider/model` id, and select it.
-
-The app uses `GET /v1/models` for discovery and `POST /v1/chat/completions` for turns. Those turns
-go through opencodex's normal model routing, so provider credentials, OAuth accounts and combos apply
-as they do for any other client. The accepted request fields are listed in the
-[proxy formats reference](/reference/proxy-formats/).
-
-If the app reports no models, check that the base URL ends in `/v1` rather than
-`/v1/chat/completions` and that `/v1/models` returns a non-empty `data` array. When opencodex
-listens on a non-loopback address, put a data-admission key (the token described under
-[remote access](/reference/configuration/server/#remote-access), or a dashboard-generated `ocx_…`
-key) in the app's API key field. The app sends it as `Authorization: Bearer`, which
-`/v1/chat/completions` accepts as proxy admission and never forwards upstream; see the
-[authentication matrix](/reference/proxy-formats/#authentication-matrix).
+Use the dashboard toggle or `ocx integration client enable --client github-copilot-app` to
+configure the desktop app to use OpenCodex's local Responses endpoint. See the
+[GitHub Copilot Desktop App guide](/guides/github-copilot-app/) for setup, catalog refresh,
+and how the integration protects session associations. This is separate from the upstream
+`github-copilot` provider, which uses a Copilot subscription as a backend for OpenCodex.
 
 ## omo (Codex / LazyCodex) role models
 
@@ -1019,9 +999,15 @@ then picks the cheapest model from your picker list that reaches the tier:
   [Artificial Analysis](https://artificialanalysis.ai) when you add your own API key
   (below). Artificial Analysis no longer publishes a Coding or Agentic Index, so every domain is scored by
   its Intelligence Index. The response's `capability` block names the source it used.
+- Without such scores, a model whose name carries a known family class gets that class's tier, with or without a
+  price: Haiku, Luna and Flash-Lite are fast; Sonnet, Terra, Sol and Flash are standard; Opus, Fable, Astra and
+  Gemini Pro are frontier. The version does not matter, except that an older major version sits one tier lower
+  while a newer one is in your list, and an older version is skipped when a newer one costs no more.
+  If no model reaches the requested tier, the role stays unassigned.
 - Other models with a known price are ranked by price and split evenly across the three tiers. With only
   one or two priced models, the dearest is frontier and the other, if any, is standard.
-- When tiering falls back to price, models with no price and no listed tier are not proposed. List them to include them.
+- In the same tier, a listed, scored or family-known model is preferred over one placed by price alone.
+- When tiering falls back to price, models with no price, no known family and no listed tier are not proposed. List them to include them.
 
 To use Artificial Analysis, create a free API key at [artificialanalysis.ai](https://artificialanalysis.ai/data-api/docs)
 and set it as a literal, an `${ENV}` reference or a keychain reference:
@@ -1038,7 +1024,7 @@ opencodex reads the free language model list (`/api/v2/language/models/free`) on
 per page, which stays inside the free tier's daily request limit. Its terms allow
 using the data for your own decisions and forbid passing it on, so auto-assign keeps the scores
 internal: the response carries the tier each model got and the attribution, without the scores. If the
-key is absent or the read fails, auto-assign uses configured tiers and prices; `capability.error` reports
+key is absent or the read fails, auto-assign uses configured tiers, families and prices; `capability.error` reports
 why and the source attribution fields are null. A retired `huggingFace` setting is ignored.
 
 Artificial Analysis refuses HTTP redirects, reads at most ten pages and 16 MiB in total, and gives each

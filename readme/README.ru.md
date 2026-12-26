@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">Один локальный шлюз для ваших инструментов программирования с ИИ и моделей.</h3>
-<p align="center"><b>Используйте выбранные модели с Codex, Claude Code, Claude Desktop и Grok Build,<br>а OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code и другие подключайте через управляемые конфигурации.</b><br>
+<p align="center"><b>Используйте выбранные модели с Codex, Claude Code, Claude Desktop и Grok Build,<br>а OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App и другие подключайте через управляемые конфигурации.</b><br>
 <a href="https://opencodex.me/ru/reference/client-support/">Все поддерживаемые инструменты →</a></p>
 <p align="center">Часть GOAT: запускайте агентов для кода на любой модели и на любой машине → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
@@ -165,6 +165,10 @@ ocx start                         # прокси + панель управлен
 <tr>
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>Спасибо <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> за поддержку проекта! RunAPI — единый шлюз к API ИИ: один API-ключ открывает каталог из более чем 200 моделей OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot и других. В зависимости от модели поддерживаются форматы OpenAI Chat Completions и Responses, Anthropic Messages и нативный API Gemini. Умная маршрутизация обеспечивает быстрый и стабильный доступ с автоматическим переключением при сбоях. Оплата идёт по факту использования, а цены начинаются всего от 10% официальных тарифов API. Выберите <code>RunAPI</code> в селекторе Add provider или выполните <code>ocx provider add runapi</code>.</td>
+</tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>Спасибо <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> за поддержку проекта! CometAPI — совместимый с OpenAI мультимодельный шлюз API, который даёт разработчикам доступ к более чем 480 моделям ИИ, включая GPT, Grok, Gemini и DeepSeek, через одну конечную точку и один API-ключ. Переключайте модели в рабочих процессах разработки, не жонглируя отдельными ключами и настройками оплаты для каждого провайдера. Оплата прозрачная, по факту использования. Выберите <code>CometAPI</code> в селекторе Add provider или выполните <code>ocx provider add cometapi</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -376,7 +380,7 @@ Combo JEV может вместо этого обращаться к самос�
 <!-- sponsors:main-first-mention -->
 OpenAI (вход ChatGPT или API-ключ), Anthropic, Google Gemini, xAI, Kimi, Azure OpenAI, Ollama
 (локально + Cloud), Cursor (экспериментально) и любой OpenAI-совместимый endpoint — плюс DeepSeek,
-Groq, OpenRouter, [OpenDesign Go](https://go.open-design.ai/), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
+Groq, OpenRouter, [OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (партнёрская ссылка), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
 Qwen Cloud, Qoder Global и CN (официальный PAT + CLI), SiliconFlow и другие. Полный список: `ocx init` или
 [документация по провайдерам](https://opencodex.me/ru/guides/providers/).
 

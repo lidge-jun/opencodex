@@ -1,5 +1,7 @@
 {
   "audio-live-sessions.test.ts": "server",
+  "session-inspector-reconciliation.test.ts": "server",
+  "claude-auto-mode-review.test.ts": "claude-integration",
   "video-openai-client.test.ts": "videos",
   "video-openai-wire-bridge.test.ts": "videos",
   "server-videos.test.ts": "server",
@@ -19,6 +21,9 @@
   "local-control-socket.test.ts": "server",
   "local-control-socket-windows.test.ts": "server",
   "config-concurrent-inbound-body.test.ts": "config",
+  "inbound-json-container-limit.test.ts": "server",
+  "management-body-limit.test.ts": "server",
+  "inbound-container-budget.test.ts": "server",
   "inbound-body-admission.test.ts": "server",
   "inbound-body-budget.test.ts": "server",
   "claude-bridge-pool-session.test.ts": "claude-integration",
@@ -63,5 +68,7 @@
   "messages-sse-continuation.test.ts": "claude-integration",
   "claude-native-passthrough-parity.test.ts": "claude-integration",
   "sse-payload-rewrite-continuation.test.ts": "responses",
-  "concurrent-limit-dispatch.test.ts": "server"
+  "concurrent-limit-dispatch.test.ts": "server",
+  "hub-upstream-account.test.ts": "server",
+  "embeddings-route.test.ts": "server"
 }

@@ -1,4 +1,5 @@
 import { readCodexWsStage } from "./codex-ws-wire";
+import { adoptAttemptWire } from "./attempt-wire-marks";
 import type { RequestLogContext } from "../request-log";
 
 /**
@@ -11,6 +12,7 @@ import type { RequestLogContext } from "../request-log";
 export function adoptCodexWsStage(response: Response, logCtx: RequestLogContext): void {
   const stage = readCodexWsStage(response);
   if (stage && logCtx.activeAttempt) logCtx.activeAttempt.codexWsStage = stage;
+  adoptAttemptWire(response, logCtx);
 }
 
 import type { CodexAuthContext } from "../../codex/auth-context";

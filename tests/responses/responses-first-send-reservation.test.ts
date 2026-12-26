@@ -10,7 +10,7 @@ import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/c
 import { closeRequestHistoryIndex } from "../../src/routing/history/indexer";
 import { clearResponseStateForTests, flushResponseState } from "../../src/responses/state";
 import { clearKeyCooldowns } from "../../src/providers/key-failover";
-import { resetProviderRequestPacingForTest } from "../../src/providers/request-pacing";
+import { resetProviderRequestPacingForTest, setProviderRequestPacingLimitsForTest } from "../../src/providers/request-pacing";
 import { getActiveTurnCount } from "../../src/server/lifecycle";
 import { createRequestExecutionBudget, deriveRequestExecutionBudget, type RequestSendObserver } from "../../src/lib/request-execution-budget";
 import { createResponsesSendBudget, transientSendCapFor } from "../../src/server/responses/request-send-budget";
@@ -161,30 +161,42 @@ test("later translated Combo target retains configured recovery total", async ()
   expect(sent).toBe(2); expect(f.budget.used).toBe(3); expect(f.charges).toBe(3);
 });
 
-for (const attempts of [1, 2]) for (const refused of [false, true]) test(`native Chat receipt owns pending booking (attempts=${attempts}, refused=${refused})`, async () => {
+for (const auto of [false, true]) for (const attempts of [1, 2]) for (const refusal of ["none", "egress", "queue"])
+test(`native Chat receipt owns pending booking (auto=${auto}, attempts=${attempts}, refusal=${refusal})`, async () => {
   const f = fixture("failover", 200, attempts);
+  const refused = refusal !== "none";
   let sends = 0;
   f.config.providers.a = Object.assign({ ...f.config.providers.a!, adapter: "openai-chat",
-    ...(refused ? { proxy: "direct" as const } : {}) }, {
+    ...(refusal === "egress" ? { proxy: "direct" as const } : {}) }, {
     fetch: (async () => {
       sends++;
       return attempts === 2 && sends === 1 ? Response.json({ error: { message: "fixture transient" } }, { status: 503 })
         : chatSuccess("fixture native", "m");
     }) as unknown as typeof fetch });
   f.config.protocols = { rollout: { nativeChatCombos: true } };
+  if (auto) f.config.autoSpeed = { enabled: true };
+  if (refusal === "queue") {
+    f.config.providers.a.requestPacing = { enabled: true, maxConcurrentRequests: 1 };
+    setProviderRequestPacingLimitsForTest({ maxQueueDepth: 0 });
+  }
   const other = f.budget.reserveDispatch({ sendClass: "initial", targetKey: "unrelated", countedExternally: true });
   if (!other.allowed) throw new Error("fixture refused");
   const translatorBudget = createTranslatorBudget();
-  const body = { model: "combo/auto", messages: [{ role: "user", content: "fixture" }], stream: false };
+  const tier = auto ? { service_tier: "auto" } : {};
+  const body = { model: "combo/auto", ...tier, messages: [{ role: "user", content: "fixture" }], stream: false };
   const req = new Request("http://localhost/v1/responses", { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: "combo/auto", input: "fixture", stream: false }) });
+    body: JSON.stringify({ model: "combo/auto", ...tier, input: "fixture", stream: false }) });
   const protocolSource = createNativeChatComboSource({ req, config: f.config,
     envelope: createProtocolEnvelope({ inbound: "chat", body, translatorBudget }),
     requestedModel: "combo/auto", requestedStream: false, translatorBudget });
   try {
-    const response = await handleResponses(req, f.config, { model: "", provider: "" }, {
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = await handleResponses(req, f.config, log, {
       sendBudget: f.budget, translatorBudget, protocolSource });
     expect(response.ok).toBe(!refused); await response.text(); expect(sends).toBe(refused ? 0 : attempts);
+    if (refusal === "queue") expect(response.status).toBe(429);
+    expect(log.attempts?.length).toBeGreaterThan(0);
+    expect(log.attempts?.at(-1)?.tierOutcome?.jevQuotaPacing?.sentTier).toBe(auto && !refused ? "standard" : undefined);
     expect(f.budget.used).toBe(refused ? 1 : attempts + 1); expect(f.charges).toBe(refused ? 2 : attempts + 1);
     expect(f.refunds).toBe(refused ? 1 : 0);
     other.permit.release(); expect(f.budget.used).toBe(refused ? 0 : attempts); expect(f.refunds).toBe(refused ? 2 : 1);

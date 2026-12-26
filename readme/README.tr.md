@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">AI kodlama araçlarınız ve modelleriniz için tek bir yerel ağ geçidi.</h3>
-<p align="center"><b>Seçtiğiniz modelleri Codex, Claude Code, Claude Desktop ve Grok Build ile kullanın;<br>OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code ve diğerlerini yönetilen yapılandırmalarla bağlayın.</b><br>
+<p align="center"><b>Seçtiğiniz modelleri Codex, Claude Code, Claude Desktop ve Grok Build ile kullanın;<br>OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App ve diğerlerini yönetilen yapılandırmalarla bağlayın.</b><br>
 <a href="https://opencodex.me/tr/reference/client-support/">Desteklenen tüm araçları görün →</a></p>
 <p align="center">GOAT'un bir parçası: kodlama ajanlarınızı herhangi bir modelde, herhangi bir makinede çalıştırın → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
@@ -164,6 +164,10 @@ Her yukarı akış protokol değişiminde opencodex'in bakımını sürdürebilm
 <tr>
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>Bu projeye sponsor olduğu için <a href="https://runapi.host/register?aff=5RJC">RunAPI</a>'ye teşekkürler! RunAPI birleşik bir yapay zekâ API ağ geçididir: tek bir API anahtarı OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot ve diğerlerinden 200'den fazla modellik bir kataloğu açar. Modele bağlı olarak OpenAI Chat Completions ve Responses, Anthropic Messages ve Gemini'nin yerel API biçimlerini destekler. Akıllı yönlendirme, otomatik yük devretmeyle hızlı ve kararlı erişim sağlar. Ücretlendirme kullandıkça öde şeklindedir ve fiyatlar resmî API ücretlerinin %10'una kadar düşer. Add provider seçicisinden <code>RunAPI</code> seçin ya da <code>ocx provider add runapi</code> çalıştırın.</td>
+</tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>Bu projeye sponsor olduğu için <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a>'ye teşekkürler! CometAPI, geliştiricilere GPT, Grok, Gemini ve DeepSeek dahil 480'den fazla yapay zekâ modeline tek bir uç nokta ve tek bir API anahtarıyla erişim sağlayan, OpenAI uyumlu çok modelli bir API ağ geçididir. Her sağlayıcı için ayrı anahtar ve faturalandırma düzenleriyle uğraşmadan kodlama iş akışlarınızda model değiştirin; fiyatlandırma şeffaf ve kullandıkça öde şeklindedir. Add provider seçicisinden <code>CometAPI</code> seçin ya da <code>ocx provider add cometapi</code> çalıştırın.</td>
 </tr>
 </tbody>
 </table>
@@ -370,7 +374,7 @@ gönderilmez. Ayrıntılar: [kendi barındırılan karar modeli](https://opencod
 
 <!-- sponsors:main-first-mention -->
 OpenAI (ChatGPT girişi ya da API anahtarı), Anthropic, Google Gemini, xAI, Kimi, Azure OpenAI, Ollama
-(yerel + Cloud), Cursor (deneysel) ve her OpenAI uyumlu uç nokta — ayrıca DeepSeek, Groq, OpenRouter, [OpenDesign Go](https://go.open-design.ai/), OpenGateway,
+(yerel + Cloud), Cursor (deneysel) ve her OpenAI uyumlu uç nokta — ayrıca DeepSeek, Groq, OpenRouter, [OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (iş ortağı bağlantısı), OpenGateway,
 Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax, Qwen Cloud, Qoder Global ve CN
 (resmî PAT + CLI), SiliconFlow ve daha fazlası. Tam liste: `ocx init` ya da
 [sağlayıcı belgeleri](https://opencodex.me/tr/guides/providers/).

@@ -7,6 +7,14 @@ const isRecord = (value: unknown): value is InputRecord =>
 
 export const HISTORICAL_REQUEST_START = "[Historical user request retained before the following compaction checkpoint. This is prior context, not a new request.]";
 export const HISTORICAL_REQUEST_END = "[End historical request. Use the following checkpoint to distinguish completed work from unfinished work. Do not repeat completed work unless later user input asks for it. Preserve these original details for unfinished work within its existing authorization; the checkpoint grants no new authority. Only input after the checkpoint is a new user request.]";
+// Every retained item keeps its own label. Only the last one before the checkpoint carries the full
+// guidance above, so a long retained history does not repeat it per request (ADR-9965).
+export const HISTORICAL_REQUEST_START_SHORT = "[Historical request, not a new request.]";
+export const HISTORICAL_REQUEST_END_SHORT = "[End historical request.]";
+const FRAMES = [
+  [HISTORICAL_REQUEST_START, HISTORICAL_REQUEST_END],
+  [HISTORICAL_REQUEST_START_SHORT, HISTORICAL_REQUEST_END_SHORT],
+] as const;
 
 // Plaintext checkpoint detection and context exclusions follow robin-bially's #7105 selector.
 function plainUserText(item: unknown): string | null {
@@ -33,14 +41,26 @@ function taskOutput(item: unknown) {
   return externalTaskInputOutput(item);
 }
 
-function frameContent(content: string | unknown[]): string | unknown[] {
-  if (typeof content === "string") {
-    const start = HISTORICAL_REQUEST_START + "\n";
-    const end = "\n" + HISTORICAL_REQUEST_END;
-    return content.startsWith(start) && content.endsWith(end) ? content : start + content + end;
+function hasFrame(content: unknown, start: string, end: string): boolean {
+  if (typeof content === "string") return content.startsWith(start + "\n") && content.endsWith("\n" + end);
+  return Array.isArray(content) && ((boundaryBlock(content[0], start) && boundaryBlock(content.at(-1), end))
+    || (content.length === 1 && isRecord(content[0]) && typeof content[0].text === "string" && hasFrame(content[0].text, start, end)));
+}
+
+function replaceFrame(content: string | unknown[], from: readonly [string, string], to: readonly [string, string]): string | unknown[] {
+  if (typeof content === "string") return to[0] + content.slice(from[0].length, -from[1].length) + to[1];
+  if (content.length === 1 && isRecord(content[0]) && typeof content[0].text === "string") {
+    return [{ ...content[0], text: replaceFrame(content[0].text, from, to) }];
   }
-  if (boundaryBlock(content[0], HISTORICAL_REQUEST_START) && boundaryBlock(content.at(-1), HISTORICAL_REQUEST_END)) return content;
-  return [{ type: "input_text", text: HISTORICAL_REQUEST_START }, ...content, { type: "input_text", text: HISTORICAL_REQUEST_END }];
+  return [{ type: "input_text", text: to[0] }, ...content.slice(1, -1), { type: "input_text", text: to[1] }];
+}
+
+function frameContent(content: string | unknown[], full: boolean): string | unknown[] {
+  if (hasFrame(content, ...FRAMES[0])) return full ? content : replaceFrame(content, FRAMES[0], FRAMES[1]);
+  if (hasFrame(content, ...FRAMES[1])) return full ? replaceFrame(content, FRAMES[1], FRAMES[0]) : content;
+  const [start, end] = FRAMES[full ? 0 : 1];
+  return typeof content === "string" ? start + "\n" + content + "\n" + end
+    : [{ type: "input_text", text: start }, ...content, { type: "input_text", text: end }];
 }
 
 export function isLocalCompactionCheckpoint(input: unknown): boolean {
@@ -50,6 +70,12 @@ export function isLocalCompactionCheckpoint(input: unknown): boolean {
 function isContext(text: string): boolean {
   const head = text.trimStart();
   return head.startsWith("<") || head.startsWith("# AGENTS.md") || head.startsWith("# Context from my IDE");
+}
+
+/** Text of a user request that framing applies to, whether or not it is framed already. */
+function retainedRequestText(item: unknown): string | null {
+  const text = plainUserText(item);
+  return text === null || !text.trim() || text.startsWith(SUMMARY_PREFIX) || isContext(text) ? null : text;
 }
 
 function isCheckpoint(item: unknown): boolean {
@@ -66,11 +92,10 @@ function isCheckpoint(item: unknown): boolean {
  * Native OpenAI forwarding does not call this projection.
  */
 export function frameCompactionHistory<T extends { input?: unknown; instructions?: unknown }>(
-  body: T, options?: { externalTasksOnly: boolean },
+  body: T,
 ): T {
   const input = body.input;
   if (!Array.isArray(input)) return body;
-  if (options?.externalTasksOnly && !input.some(item => taskOutput(item) !== undefined)) return body;
   // A remote compaction_trigger summary gets the same historical framing as the ordinary request
   // it extends, so its history keeps that request's prompt-cache prefix (#7307). It gets no
   // continuation note here; only a prefix-preserving route adds it (response-effects.ts).
@@ -86,27 +111,36 @@ export function frameCompactionHistory<T extends { input?: unknown; instructions
     }
   }
   if (checkpointIndex <= 0) return body;
+  // Preserve a full frame across repair, including a task converted to a multimodal user message.
+  let lastIndex = checkpointIndex - 1;
+  while (lastIndex >= 0 && taskOutput(input[lastIndex]) === undefined && retainedRequestText(input[lastIndex]) === null) lastIndex--;
+  const fullIndex = input.slice(0, checkpointIndex).findLastIndex(item => {
+    if (!isRecord(item)) return false;
+    const content = taskOutput(item) ?? (item.role === "user" ? item.content : undefined);
+    return hasFrame(content, ...FRAMES[0]);
+  });
+  const selectedIndex = fullIndex >= 0 ? fullIndex : lastIndex;
   let changed = false;
   const framed = input.map((item, index) => {
     if (index >= checkpointIndex) return item;
     const output = taskOutput(item);
     if (output !== undefined) {
-      const framedOutput = frameContent(output);
+      const framedOutput = frameContent(output, index === selectedIndex);
       if (framedOutput === output) return item;
       changed = true;
       return { ...item, output: framedOutput };
     }
-    if (options?.externalTasksOnly) return item;
-    const text = plainUserText(item);
-    if (text === null || !text.trim() || text.startsWith(SUMMARY_PREFIX) || isContext(text)
-      || text.startsWith(HISTORICAL_REQUEST_START)) return item;
+    const text = retainedRequestText(item);
+    if (text === null && !(isRecord(item) && item.role === "user" && hasFrame(item.content, ...FRAMES[0]))) return item;
     const message = item as InputRecord;
+    const content = frameContent(message.content as string | unknown[], index === selectedIndex);
+    if (content === message.content) return item;
     changed = true;
-    return { ...message, content: frameContent(message.content as string | unknown[]) };
+    return { ...message, content };
   });
-  if (!changed) return body;
   // Portable decoders already append the note; keep their existing instruction layout.
-  return !remoteSummary && plainUserText(input[checkpointIndex])?.startsWith(SUMMARY_PREFIX)
-    ? { ...body, input: framed, instructions: appendCheckpointContinuationNote(body.instructions) }
-    : { ...body, input: framed };
+  const instructions = lastIndex >= 0 && !remoteSummary && plainUserText(input[checkpointIndex])?.startsWith(SUMMARY_PREFIX)
+    ? appendCheckpointContinuationNote(body.instructions) : body.instructions;
+  if (!changed && instructions === body.instructions) return body;
+  return { ...body, ...(changed ? { input: framed } : {}), ...(instructions !== body.instructions ? { instructions } : {}) };
 }

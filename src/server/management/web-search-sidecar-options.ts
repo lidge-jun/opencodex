@@ -14,7 +14,7 @@
  * id outside (candidates ∪ auth slots) can never run and is refused.
  */
 import type { OcxConfig } from "../../types";
-import { AUTH_SLOT_MODELS, resolveSidecarAuth, resolveAnthropicSidecarAuth, resolveAnthropicHelperInstance, AnthropicHelperUnavailableError, type SidecarAuthState } from "../../sidecar/auth";
+import { AUTH_SLOT_MODELS, isCodexAuthSlotModel, resolveSidecarAuth, resolveAnthropicSidecarAuth, resolveAnthropicHelperInstance, AnthropicHelperUnavailableError, type SidecarAuthState } from "../../sidecar/auth";
 import { ANTHROPIC_INSTANCE_IDS, isAnthropicInstanceId, type AnthropicInstanceId } from "../../providers/anthropic-instance-id";
 import { configuredAnthropicInstance } from "../../providers/anthropic-instance";
 import { pickerVisibleSidecarCandidates, type SidecarCandidate } from "../../sidecar/candidates";
@@ -142,7 +142,7 @@ export function webSearchModelIsRejected(
   requested: string,
   candidates: readonly WebSearchCandidateRow[],
 ): boolean {
-  if (requested === AUTH_SLOT_MODELS.codex) return backend !== "openai";
+  if (isCodexAuthSlotModel(requested)) return backend !== "openai";
   if (requested === AUTH_SLOT_MODELS.anthropic) return backend !== "anthropic";
   return !candidates.some(candidate => candidate.backend === backend && candidate.id === requested);
 }

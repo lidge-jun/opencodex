@@ -69,7 +69,7 @@ including when errors, aborts, and cancellation race.
 
 The covered POST endpoints are `/v1/responses`, `/v1/responses/compact`,
 `/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`,
-`/v1/images/generations`, `/v1/images/edits`, and `/v1/alpha/search`.
+`/v1/images/generations`, `/v1/images/edits`, `/v1/embeddings`, and `/v1/alpha/search`.
 Images, search, and token counting keep their existing configurable per-body limits. Edits routed through the xAI bridge also have a fixed 100 MiB request limit. The smaller limit applies.
 Internal direct translation and combo calls do not reserve a second HTTP allowance.
 Management, audio, context-history, and WebSocket limits are unchanged.
@@ -100,6 +100,38 @@ per-request limit further does not fix sustained capacity exhaustion.
 
 A body larger than its per-request limit still follows the existing HTTP **413** handling.
 A declared oversize keeps that path instead of becoming a busy refusal.
+
+## A limit on objects and arrays
+
+One JSON request body may contain at most **1,000,000 objects and arrays**. This limit is fixed and
+separate from `maxInboundBodyBytes`. The proxy counts them before it parses the body. A body above the
+limit is refused with HTTP **413**, and no provider is contacted. `/v1/chat/completions` answers **400**,
+as it does for every body it cannot read. A WebSocket client gets an error frame with status 413.
+Frames on a live voice connection that is already open are handled separately.
+
+Brackets inside strings do not count, so long text and images are not affected. The largest real
+session measured for this limit had about 11,000. If a request reaches it, send fewer or simpler tool
+definitions, or start a shorter conversation.
+
+## Several very large requests at once
+
+Requests with more than **20,000 objects and arrays** also share a fixed limit of **4,000,000** across the
+process. A request counts from the moment its body is read until its response ends. Smaller requests are
+never counted, and a large request that is alone is always accepted.
+
+A large request that does not fit beside the others is refused with HTTP **503** and `Retry-After: 5`. No
+provider is contacted, and the refusal does not count as a provider failure. Repeat the request after the
+given time. The error body follows the API of the client. Most clients get the error code `server_busy`. A
+Gemini client gets `error.code` 503 with `error.status` `UNAVAILABLE`, and an Ollama client gets only a text
+in `error`. A WebSocket client gets an error frame with status 503 and `server_busy`. If the refused frame
+steers or continues a running turn, that turn keeps running.
+
+Large frames that steer or continue the same running turn add up until that turn ends. A later one can
+therefore be refused even when no other request is running. Waiting does not help then, because the space is
+free only after the turn has ended.
+
+`GET /api/system/memory` shows the current total, the highest total and the number of refusals under
+`requestContainers`.
 
 ## What the budget measures
 

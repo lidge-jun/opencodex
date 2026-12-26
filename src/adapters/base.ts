@@ -164,6 +164,8 @@ export interface AdapterRequest {
     hostedToolSubstitutions?: ReadonlyArray<{ name: string; namespace?: string; callType: string }>;
     /** Exact final wire model, captured before serialization for model-scoped transport gates. */
     outboundModelId?: string;
+    /** The tier of this exact serialized body. Omission is Standard, an unverified body returns null. */
+    outboundServiceTier?: (body: BodyInit | null | undefined) => string | undefined | null;
     /** Exact top-level `previous_response_id` emitted on the wire, captured before serialization. */
     outboundPreviousResponseId?: string;
     /** Blue was explicit in the serialized request. This does not attest the upstream outcome. */

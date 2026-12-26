@@ -25,6 +25,8 @@ export type SendClass =
   | "auth-recovery"
   | "repair"
   | "account-failover"
+  /** A proven account-scoped pre-output refusal. Still pays every shared send/spend ceiling. */
+  | "account-rejection"
   | "combo-failover"
   | "auxiliary"
   | "prewarm";
@@ -36,6 +38,8 @@ export type AuxiliaryModelSend = <T>(
 ) => Promise<T>;
 
 export interface RequestExecutionBudgetPolicy {
+  /** Ingress may traverse proven account refusals within the existing total send ceiling. */
+  readonly accountRejectionTraversal?: boolean;
   /** Every model send of one logical request, including the reserve. */
   readonly maxTotalModelSends: number;
   /** Shared by the initial send, same-target transient retries, and refresh/repair legs. */
@@ -262,6 +266,7 @@ export interface RequestExecutionBudget extends TransientSendBudget {
 
 const RESERVE_FUNDED_CLASSES: ReadonlySet<SendClass> = new Set<SendClass>([
   "account-failover",
+  "account-rejection",
   "combo-failover",
   "repair",
   "auth-recovery",
@@ -423,6 +428,12 @@ export type PhysicalSendReporter = ((sends: number) => void) & {
   recover?: (send: Parameters<PhysicalSendRecovery>[0], admission: RetryRecoveryAdmission, inputEstimateTokens?: number) => Promise<boolean>;
 };
 export type PhysicalSendRecovery = (send: (dispatch: () => void) => Promise<void>, inputEstimateTokens?: number) => Promise<boolean>;
+function usageRecorder(
+  owner: ReturnType<NonNullable<RequestSendObserver["beginReporter"]>> | undefined,
+  ordinal: number | undefined,
+): RecordPhysicalSendUsage | undefined {
+  if (ordinal !== undefined && owner) return usage => owner.recordUsage?.(ordinal, usage);
+}
 const activePhysicalReporters = new AsyncLocalStorage<{
   reporter: PhysicalSendReporter;
   recoveryAdmission?: RetryRecoveryAdmission;
@@ -596,11 +607,7 @@ export function createPhysicalSendReporter(
   report.recordUsage = (usage) => {
     if (currentOrdinal !== undefined) producer?.recordUsage?.(currentOrdinal, usage);
   };
-  report.captureUsageRecorder = () => {
-    const ordinal = currentOrdinal;
-    const owner = producer;
-    if (ordinal !== undefined && owner) return usage => owner.recordUsage?.(ordinal, usage);
-  };
+  report.captureUsageRecorder = () => usageRecorder(producer, currentOrdinal);
   report.close = () => {
     if (closed) return;
     try { if (producer) record(started - reported); }
@@ -753,6 +760,9 @@ function createRequestExecutionBudgetWithLedger(
       const countedExternally = !auxiliary && intent.countedExternally === true;
       const changesTarget = !auxiliary && lastTargetKey !== undefined && lastTargetKey !== intent.targetKey;
       const isAlternateTarget = changesTarget || intent.sendClass === "account-failover"
+        // Only the shipped profile opts into bounded rejection traversal. A caller's
+        // custom policy keeps its explicit alternate-account allowance.
+        || (intent.sendClass === "account-rejection" && policy.accountRejectionTraversal !== true)
         || intent.sendClass === "combo-failover";
       const chargesTransition = changesTarget && intent.rebasedTarget !== true;
       const chargesAlternateTarget = isAlternateTarget && intent.rebasedTarget !== true;
@@ -797,7 +807,8 @@ function createRequestExecutionBudgetWithLedger(
       // an earlier seed to turn a request-total exception into a token-ceiling exception.
       const spendTargetKey = recovery
         ? `${recovery.reservationPrefix}:${++recovery.reservationSequence}`
-        : intent.incrementalRecovery ? `fresh-spend:${++logicalRequestSeq}` : intent.targetKey;
+        : (intent.incrementalRecovery || intent.sendClass === "account-rejection")
+          ? `fresh-spend:${++logicalRequestSeq}` : intent.targetKey;
       const spendTarget = { ...intent.spendScopes, targetKey: spendTargetKey,
         ...(auxiliary ? { estimate: intent.spendEstimate, auxiliary: true } : {}) };
       budget.startRequest?.(spendTarget);
@@ -858,6 +869,7 @@ function createRequestExecutionBudgetWithLedger(
           if (executing) throw new Error("Dispatch permit executor already active");
           executing = true;
           const binding: PhysicalSendReporter = () => {};
+          binding.captureUsageRecorder = () => usageRecorder(producer, physicalOrdinal);
           binding.bind = (target: SpendScopes & { targetKey?: string }) => {
             if (physicalOrdinal !== undefined && producer) return producer.rebindTarget(target, physicalOrdinal);
             selectedTarget = target;

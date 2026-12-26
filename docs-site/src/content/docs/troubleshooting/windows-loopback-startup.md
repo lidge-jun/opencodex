@@ -21,6 +21,8 @@ inconclusive bind, or evidence of an existing owner can still prevent startup.
 checks whether a proxy is already running; if absence still cannot be proven,
 the `liveness_unknown` refusal names the unverified endpoint(s) and suggests
 starting the proxy manually with `ocx start`.
+If the bundled CLI does not answer before the Desktop app's startup deadline, the
+failure page says so and suggests choosing Retry or starting the proxy manually the same way.
 
 WSL 2 with mirrored networking (`networkingMode=mirrored`) can time out the
 same way on a free `127.0.0.1` port. There Linux and Windows share one set of

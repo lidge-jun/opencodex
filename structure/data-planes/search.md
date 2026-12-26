@@ -55,6 +55,15 @@ entry. `tests/server/api-key-scope-alpha-search.test.ts` covers the two unrouted
 
 ## Standalone Search and exact account selectors
 
+Search accepts a validated data-plane admission key in `Authorization: Bearer` as well as the
+dedicated admission header. `src/server/search.ts` passes the validated admission to the existing
+OpenAI sidecar resolver, which never forwards the proxy bearer and uses the selected stored Pool
+or exact-account credential instead. Direct forwarding still requires intentional caller-owned
+ChatGPT auth. Missing or unusable credentials fail closed. A main-account hard lock on a proven routed session can use its configured search backend. Loopback admission does not validate a bearer key.
+Key attribution and destination scopes retain the admitted key's identity; requests without a
+validated bearer admission retain the forwarding guard. `tests/server/server-search-admission.test.ts`
+covers HTTP admission, egress credential separation, scopes, attribution and exact selection.
+
 `POST /v1/alpha/search` retains the selected model in its request body. When that value is an
 account-qualified native selector, the server resolves the public namespace, uses only the mapped
 stored Codex credential, and sends the bare native model upstream. That exact path is fail-closed:
@@ -63,6 +72,11 @@ the active Pool account. An account-wide credential failure still quarantines th
 clears stale ordinary Pool affinities so they cannot reappear after reauthentication. Quota and
 transient outcomes from an exact request leave Pool affinities untouched. Ordinary search requests
 keep the normal Direct/Pool sidecar behavior.
+
+Search has its own rate limit. On both paths a 429 cools the account down only when its body names an
+account, organization or project usage limit. Search checks the full response up to its 16 MiB relay
+limit. Larger responses return 502 without cooling down the account. Other search 429s pass through
+and leave the account available for model turns. The 64 KiB limit for reset decisions is unchanged.
 
 Standalone Images and Live requests currently carry neither the account-qualified model selector
 nor a trustworthy thread correlation from the Codex client. They therefore retain normal provider

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { hardenSecretDir, hardenSecretPath } from "../lib/windows-secret-acl";
+import { openWithSecretRepairSync } from "../lib/windows-secret-repair";
 
 const SECRET_BYTES = 32;
 const DOMAIN = "opencodex-codex-installation-id-v1\0";
@@ -18,7 +19,7 @@ export class CodexInstallationIdUnavailableError extends Error {
 
 function readSecret(path: string): Buffer {
   // Refuse links and non-files; never rotate an unreadable or corrupt persisted secret.
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const fd = openWithSecretRepairSync(path, () => openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)));
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size !== SECRET_BYTES) throw new CodexInstallationIdUnavailableError();

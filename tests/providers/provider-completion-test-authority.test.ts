@@ -75,6 +75,17 @@ describe("beforeSend request authority fingerprint", () => {
     }, () => sends++) })).toMatchObject({ error: { code: "credential_changed" } });
     expect(sends).toBe(0);
   });
+  test("anthropic env key revocation during DNS invalidates authority before send", async () => {
+    for (const key of proxyKeys) delete process.env[key];
+    process.env.OCX_COMPLETION_FIXTURE_KEY = "before-key";
+    const f = fixture({ adapter: "anthropic", apiKey: "$OCX_COMPLETION_FIXTURE_KEY" });
+    delete f.row.fetch;
+    let sends = 0;
+    expect(await f.run("test-model", { outboundDependencies: pinned(() => {
+      delete process.env.OCX_COMPLETION_FIXTURE_KEY;
+    }, () => sends++) })).toMatchObject({ wire: "anthropic", error: { code: "credential_changed" }, termination: "failed" });
+    expect(sends).toBe(0);
+  });
   test("unchanged keyless authority sends successfully", async () => {
     for (const key of proxyKeys) delete process.env[key];
     const f = fixture({ authMode: "local", keyOptional: true, apiKey: undefined });
@@ -90,6 +101,16 @@ describe("beforeSend request authority fingerprint", () => {
     expect(await f.run("friendly", { outboundDependencies: pinned(() => {
       f.row.modelAdapters!.native = "openai-chat";
     }, () => sends++) })).toMatchObject({ wire: "openai-responses", error: { code: "credential_changed" } });
+    expect(sends).toBe(0);
+  });
+  test("anthropic auth transport change during DNS invalidates authority before send", async () => {
+    for (const key of proxyKeys) delete process.env[key];
+    const f = fixture({ adapter: "anthropic" });
+    delete f.row.fetch;
+    let sends = 0;
+    expect(await f.run("test-model", { outboundDependencies: pinned(() => {
+      f.row.apiKeyTransport = "bearer";
+    }, () => sends++) })).toMatchObject({ wire: "anthropic", error: { code: "credential_changed" }, termination: "failed" });
     expect(sends).toBe(0);
   });
   test("provider direct and proxy egress use the existing outbound transport owner", async () => {
@@ -132,21 +153,20 @@ describe("completion route concurrency", () => {
     expect(f.calls).toHaveLength(2);
   });
   for (const outcome of ["timeout", "too_large", "stream_error"] as const) test(`${outcome} route releases its occupied slot`, async () => {
-    let entered!: () => void;
-    const entry = new Promise<void>(resolve => { entered = resolve; });
-    const f = fixture({}, async () => { entered(); return new Response(new ReadableStream({
-      start(c) {
-        if (outcome === "too_large") setTimeout(() => c.enqueue(new Uint8Array(65537)), 10);
-        if (outcome === "stream_error") setTimeout(() => c.enqueue(new TextEncoder().encode('data: {"error":{}}\n\n')), 10);
-      },
-    })); });
-    const invoke = async () => {
+    let entered!: (stream: ReadableStreamDefaultController<Uint8Array>) => void;
+    const entry = new Promise<ReadableStreamDefaultController<Uint8Array>>(resolve => { entered = resolve; });
+    const f = fixture({}, async () => new Response(new ReadableStream<Uint8Array>({ start: entered })));
+    const invoke = async (timeoutMs = 3_000) => {
       const req = new Request("http://127.0.0.1/api/providers/test-completion?name=fixture", { method: "POST", body: JSON.stringify({ model: "test-model", confirm: true }) });
-      return handleProviderCompletionTestRoute({ req, url: new URL(req.url), config: f.config }, { timeoutMs: 30 });
+      return handleProviderCompletionTestRoute({ req, url: new URL(req.url), config: f.config }, { timeoutMs });
     };
-    const first = invoke();
-    await entry;
+    // Deliver the body only after observing contention. The other error cases
+    // must not have to beat a competing 30 ms timer on a busy runner.
+    const first = invoke(outcome === "timeout" ? 300 : 3_000);
+    const stream = await entry;
     expect((await invoke()).status).toBe(409);
+    if (outcome === "too_large") stream.enqueue(new Uint8Array(65537));
+    if (outcome === "stream_error") stream.enqueue(new TextEncoder().encode('data: {"error":{}}\n\n'));
     expect(await (await first).json()).toMatchObject({ error: { code: outcome } });
     f.row.fetch = (async () => new Response(chat())) as typeof fetch;
     expect(await (await invoke()).json()).toMatchObject({ ok: true });

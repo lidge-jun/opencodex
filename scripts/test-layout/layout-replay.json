@@ -4,6 +4,7 @@
   "combo-turn-replay-gate.test.ts": "routing",
   "native-remote-local-fallback.test.ts": "server",
   "compaction-portable-history.test.ts": "responses",
+  "compaction-history-frame-overhead.test.ts": "responses",
   "turn-membership.test.ts": "responses",
   "turn-membership-ingress.test.ts": "responses",
   "responses-anthropic-compaction-prefix.test.ts": "responses",

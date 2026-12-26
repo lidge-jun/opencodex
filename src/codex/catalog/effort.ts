@@ -11,7 +11,7 @@ import { buildModelsRequest, resolveModelsAuthToken } from "../../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { exportDefaultReasoningEffort, exportReasoningEfforts } from "../../clients/config-export/reasoning-metadata";
 import { modelInList } from "../../types";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts, type CodexReasoningLevel } from "../../reasoning-effort";
+import { canonicalizeListedReasoningLevels, CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordValue, type CodexReasoningLevel } from "../../reasoning-effort";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider } from "../../generated/model-metadata";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
 import { getProviderRegistryEntry } from "../../providers/registry";
@@ -38,13 +38,15 @@ import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
+import { nativeModelSupportsPersistent, repairPersistentLevel } from "./persistent-reasoning";
 import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
 import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_GPT63_ASTRA_MODEL, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
 import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
 import {
-  compareCodexVersions,
+  codexVersionSupportsCustomEfforts,
+  codexVersionSupportsPersistent,
   formatClampLogLines,
   formatRuntimeLogLine,
   displayCodexRuntimePath,
@@ -58,6 +60,10 @@ import {
 export function nativeEffortClamp(slug: string, effort: string | undefined): string | null {
   if (!effort) return null;
   if (slug.includes("/")) return null; // routed models map efforts in their adapters
+  if (effort === "persistent" || effort === "disabled") {
+    if (nativeModelSupportsPersistent(slug)) return effort === "persistent" ? "disabled" : null;
+    return nativeEffortClamp(slug, "max") ?? "max";
+  }
   // `ultra` is a client-facing catalog choice (max reasoning plus proactive delegation) that
   // codex-rs converts to `max` before any request (core/src/client.rs
   // `reasoning_effort_for_request`). The ChatGPT backend rejects it with HTTP 400 even for a
@@ -70,12 +76,12 @@ export function nativeEffortClamp(slug: string, effort: string | undefined): str
     : [];
   if (levels.length === 0) {
     if (wire !== "max") return null;
-    // Not snapshot-covered. gpt-5.6 natives have a REAL max rung (ensureGpt56ReasoningLevels
-    // restores it even off-snapshot) -> never clamp. Every other bare native (gpt-5.5,
-    // a retired slug a client still asks for, and future old-ladder slugs)
-    // really stops at xhigh — the ChatGPT backend error names exactly none..xhigh — so clamp
-    // the synthetic top tier.
-    if (!isGpt56NativeSlug(slug)) return "xhigh";
+    // No row to read. Discovered and configured natives have one, so this is a model nothing has
+    // described yet, or a retired slug a client still asks for. Every GPT-5.6 or newer row
+    // upstream ships lists a real max rung, so a newer id keeps it: folding it to xhigh would
+    // silently weaken a model released after this build. Older ids (gpt-5.5, gpt-5.4) really
+    // stop at xhigh, where the ChatGPT backend error names exactly none..xhigh.
+    if (!isGpt56NativeSlug(slug) && !isMaxRungGeneration(slug)) return "xhigh";
     return effort === wire ? null : wire;
   }
   const supported = levels.flatMap(l => typeof l.effort === "string" ? [l.effort] : []);
@@ -85,6 +91,14 @@ export function nativeEffortClamp(slug: string, effort: string | undefined): str
   if (requestedRank < 0) return null;
   const available = supported.filter(e => rank.includes(e)).sort((a, b) => rank.indexOf(a) - rank.indexOf(b));
   return available.filter(e => rank.indexOf(e) <= requestedRank).at(-1) ?? available[0] ?? null;
+}
+
+/** `gpt-<major>[.<minor>]` at 5.6 or later. Unversioned and look-alike ids (gpt-4o, gpt-60b) are not. */
+function isMaxRungGeneration(slug: string): boolean {
+  const version = /^gpt-(\d{1,2})(?:\.(\d{1,2}))?(?:-|$)/.exec(slug);
+  if (!version) return false;
+  const major = Number(version[1]);
+  return major > 5 || (major === 5 && Number(version[2] ?? 0) >= 6);
 }
 
 export function shouldApplyNativeEffortClamp(
@@ -281,14 +295,15 @@ function applyClientReasoningCapabilities(entry: RawEntry, model: CatalogModel):
   // independent controls or opt that model out of the existing max/ultra synthesis.
   if (model.supportsThinkingToggle === undefined && model.supportsReasoningEffort !== false
     && model.supportsReasoning !== false) return;
-  const efforts = exportReasoningEfforts(model);
+  // The gate on Codex's version comes later, for all levels at once.
+  const efforts = exportReasoningEfforts(model, canonicalizeListedReasoningLevels);
   if (efforts === undefined && model.supportsReasoningEffort === undefined) {
     // A negative toggle declaration says nothing about an unknown effort capability.
     const legacy = catalogEntryEfforts(entry).filter(effort => effort !== "none");
     applyReasoningLevels(entry, legacy, typeof entry.default_reasoning_level === "string" ? entry.default_reasoning_level : undefined, true);
     return;
   }
-  const declaredDefault = exportDefaultReasoningEffort(model);
+  const declaredDefault = exportDefaultReasoningEffort(model, canonicalizeListedReasoningLevels);
   applyReasoningLevels(entry, efforts ?? [], declaredDefault, true);
   if (model.supportsThinkingToggle === true && declaredDefault === undefined) {
     delete entry.default_reasoning_level;
@@ -302,7 +317,7 @@ export function applyReasoningLevels(
   preserveExact = false,
   suppressSyntheticMax = false,
 ): void {
-  let efforts = sanitizeCodexReasoningEfforts(effortsOverride) ?? ROUTED_REASONING_LEVELS.map(l => l.effort);
+  let efforts = keepReasoningLevels(effortsOverride) ?? ROUTED_REASONING_LEVELS.map(l => l.effort);
   // Mock top tiers (user decision 260709): reasoning-capable routed models advertise `max`
   // even when the provider ladder stops lower, unless the model opts out of that synthesis.
   // Subagent spawns pass `max` DIRECTLY
@@ -315,7 +330,7 @@ export function applyReasoningLevels(
     const additions: string[] = [];
     if (!suppressSyntheticMax && !efforts.includes("max")) additions.push("max");
     if (!efforts.includes("ultra")) additions.push("ultra");
-    if (additions.length > 0) efforts = sanitizeCodexReasoningEfforts([...efforts, ...additions]) ?? efforts;
+    if (additions.length > 0) efforts = keepReasoningLevels([...efforts, ...additions]) ?? efforts;
   }
   const byEffort = new Map(
     (Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [])
@@ -436,8 +451,7 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
     if (typeof model.default_reasoning_level === "string") efforts.add(model.default_reasoning_level);
   }
   if (!efforts.size) return null;
-  // Codex 0.177 supports persistent_turn_budget before its bundle lists GPT-6.3 Astra.
-  if (compareCodexVersions(version, "0.177.0") >= 0) efforts.add("persistent");
+  if (codexVersionSupportsPersistent(version)) efforts.add("persistent");
   return efforts;
 }
 
@@ -463,8 +477,16 @@ function requiresExactReserveEfforts(entry: RawEntry): boolean {
 export function clampEntryToCodexSupportedEfforts(
   entry: RawEntry,
   supported: ReadonlySet<string> | null,
+  version: string | null = null,
 ): void {
-  if (!supported || isCodexControlPlaneModel(entry.slug)) return;
+  if (!supported) return;
+  // Codex's own reviewer row keeps the known levels it came with. A new one, left over from a newer
+  // Codex, would stop an older one from loading the whole file (#10031).
+  const controlPlane = isCodexControlPlaneModel(entry.slug);
+  if (controlPlane && !namesNewLevel(entry)) return;
+  // Codex 0.138.0 and newer read level names they do not know (#10031).
+  const usable = (effort: string): boolean => supported.has(effort) || (controlPlane && EVERY_KNOWN_EFFORT.has(effort))
+    || (isNewReasoningLevel(effort) && codexVersionSupportsCustomEfforts(version));
   const levels = Array.isArray(entry.supported_reasoning_levels)
     ? entry.supported_reasoning_levels as Array<{ effort?: string }>
     : null;
@@ -475,21 +497,8 @@ export function clampEntryToCodexSupportedEfforts(
     // more than it buys. Hub admission is a different question and stays fail-closed in
     // `catalogEffortCompatibility` below.
     const kept = levels.filter(level => typeof level?.effort === "string"
-      && (supported.has(level.effort) || UNCLAMPABLE_REASONING_EFFORTS.has(level.effort)));
-    // A previous sync can leave Astra's budget intact but remove Persistent from the saved row.
-    // Repair only the exact truncated list, preserving operator edits and the current default.
-    if (entry.slug === NATIVE_GPT63_ASTRA_MODEL && supported.has("persistent")
-      && !entry.opencodex_catalog_kind && entry.owned_by !== COMBO_NAMESPACE) {
-      const pin = UPSTREAM_NATIVE_ENTRIES.get(entry.slug);
-      const pinned = pin?.supported_reasoning_levels;
-      const budget = (pin?.model_messages as RawEntry | undefined)?.persistent_turn_budget;
-      if (Array.isArray(pinned) && budget
-        && Bun.deepEquals((entry.model_messages as RawEntry | undefined)?.persistent_turn_budget, budget)
-        && Bun.deepEquals(levels, pinned.filter(level => level.effort !== "persistent"))) {
-        const persistent = pinned.find(level => level.effort === "persistent");
-        if (persistent) kept.push({ ...persistent });
-      }
-    }
+      && (usable(level.effort) || UNCLAMPABLE_REASONING_EFFORTS.has(level.effort)));
+    repairPersistentLevel(entry, supported, kept);
     if (requiresExactReserveEfforts(entry) || entry.opencodex_acp_thought_levels === true) {
       entry.supported_reasoning_levels = kept;
       if (kept.length === 0) {
@@ -518,7 +527,7 @@ export function clampEntryToCodexSupportedEfforts(
   // An exempt default survives only when the surviving ladder actually advertises it;
   // otherwise the row would name a default the client cannot select (review: PR #4257).
   if (typeof currentDefault === "string"
-    && !supported.has(currentDefault)) {
+    && !usable(currentDefault)) {
     const exemptAndAdvertised = UNCLAMPABLE_REASONING_EFFORTS.has(currentDefault)
       && surviving.includes(currentDefault);
     if (!exemptAndAdvertised) {
@@ -547,26 +556,32 @@ const CODEX_PARSER_SENTINEL_EFFORTS = new Set(["none", "minimal"]);
  * changing anything.
  *
  * The clamp above is mutate-and-continue, which is right when this process owns the file it
- * is about to write. It is wrong for a catalog downloaded from a hub: rewriting it locally
- * would make the client disagree with hub truth, and #4207 asks for the opposite — establish
- * compatibility first, and refuse rather than materialise a catalog the local CLI cannot
- * parse. `supported` of null means the runtime ladder could not be observed, which is not
- * evidence of incompatibility, so nothing is reported.
+ * is about to write. A catalog downloaded from a hub is checked first and never changed silently
+ * (#4207). Codex 0.138.0 and newer read any nonempty level name, so only older or unknown versions
+ * are held to the observed ladder. `supported` of null means the runtime ladder could not be
+ * observed, which is not evidence of incompatibility, so nothing is reported.
  */
 export function catalogEffortCompatibility(
   models: readonly RawEntry[],
   supported: ReadonlySet<string> | null,
+  version: string | null = null,
 ): CatalogEffortCompatibility {
   if (!supported) return { compatible: true, unsupportedEfforts: [], affectedModels: [] };
   const unsupported = new Set<string>();
   const affected: string[] = [];
   for (const entry of models) {
-    const accepts = (effort: string): boolean => supported.has(effort)
-      || CODEX_PARSER_SENTINEL_EFFORTS.has(effort);
-    const rejected = catalogEntryEfforts(entry).filter(effort => !accepts(effort));
-    const fallback = typeof entry.default_reasoning_level === "string"
-      && !accepts(entry.default_reasoning_level)
-      ? [entry.default_reasoning_level]
+    // "persistent" is in the observed ladder whenever this runtime can use it. Older versions only
+    // read it as a name, so the custom-level rule does not cover it.
+    const accepts = (effort: string): boolean => effort.length > 0 && (supported.has(effort)
+      || CODEX_PARSER_SENTINEL_EFFORTS.has(effort)
+      || (effort !== "persistent" && codexVersionSupportsCustomEfforts(version)));
+    // Codex cannot read a level without a name either, so it counts as an empty one.
+    const nameOf = (value: unknown): string => typeof value === "string" ? value : "";
+    // The list itself is required: without one, Codex rejects the whole file.
+    const listed = Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels as unknown[] : [null];
+    const rejected = listed.map(level => nameOf((level as { effort?: unknown } | null)?.effort)).filter(effort => !accepts(effort));
+    const fallback = entry.default_reasoning_level != null && !accepts(nameOf(entry.default_reasoning_level))
+      ? [nameOf(entry.default_reasoning_level)]
       : [];
     if (rejected.length === 0 && fallback.length === 0) continue;
     for (const effort of [...rejected, ...fallback]) unsupported.add(effort);
@@ -579,17 +594,31 @@ export function catalogEffortCompatibility(
   };
 }
 
+/** Stands in for the levels of a Codex that could not be asked: only names that are new to OpenCodex are in doubt. */
+export const EVERY_KNOWN_EFFORT: ReadonlySet<string> = new Set([...CODEX_REASONING_LEVELS.map(level => level.effort), "none", "minimal", "persistent"]);
+
+export function namesNewLevel(entry: RawEntry): boolean {
+  const levels: unknown[] = Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [];
+  return isNewReasoningLevel(entry.default_reasoning_level)
+    || levels.some(level => isNewReasoningLevel((level as { effort?: unknown } | null)?.effort));
+}
+
 /** Apply an already-observed runtime ladder without probing, logging, or writing diagnostics. */
 export function clampCatalogModelsToObservedCodexSupport(
   models: RawEntry[],
   supported: ReadonlySet<string> | null,
+  version: string | null = null,
 ): ObservedCatalogEffortClamp {
-  if (!supported) return { removedEfforts: [], affectedModels: [] };
+  // Without an observation only new names are in question: a Codex older than 0.138.0 cannot load a
+  // catalog that has one, so an unknown version gets none (#10031). Everything else stays as it is.
+  if (!supported && (codexVersionSupportsCustomEfforts(version) || !models.some(namesNewLevel))) return { removedEfforts: [], affectedModels: [] };
 
   const removed = new Set<string>();
   const affected: string[] = [];
+  let omittedRow = false;
   for (let index = 0; index < models.length;) {
     const entry = models[index]!;
+    if (!supported && !namesNewLevel(entry)) { index += 1; continue; }
     const hadLadder = Array.isArray(entry.supported_reasoning_levels) && entry.supported_reasoning_levels.length > 0;
     const before = new Set(
       (Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [])
@@ -600,7 +629,7 @@ export function clampCatalogModelsToObservedCodexSupport(
     const beforeDefault = typeof entry.default_reasoning_level === "string"
       ? entry.default_reasoning_level
       : null;
-    clampEntryToCodexSupportedEfforts(entry, supported);
+    clampEntryToCodexSupportedEfforts(entry, supported ?? EVERY_KNOWN_EFFORT, version);
     const after = new Set(
       (Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [])
         .flatMap(level => typeof (level as { effort?: string })?.effort === "string"
@@ -622,13 +651,14 @@ export function clampCatalogModelsToObservedCodexSupport(
       }
       if (typeof entry.slug === "string") affected.push(entry.slug);
     }
+    omittedRow ||= omitted;
     if (omitted) models.splice(index, 1);
     else index += 1;
   }
 
   // Only Reserve rows are currently omitted above; ordinary natives keep a fallback ladder.
   // Also repair a persisted orphan so a removed Reserve can never leave a reviewer behind.
-  if (!hasOrdinaryNativeOpenAiRow(models)) {
+  if ((supported || omittedRow) && !hasOrdinaryNativeOpenAiRow(models)) {
     for (let index = models.length - 1; index >= 0; index -= 1) {
       if (isCodexControlPlaneModel(models[index]!.slug)) models.splice(index, 1);
     }
@@ -641,12 +671,14 @@ export function clampCatalogModelsToObservedCodexSupport(
 }
 
 export function clampCatalogModelsToCodexSupport(models: RawEntry[], deps: BundledCatalogDeps = {}): RawEntry[] {
-  const supported = codexSupportedReasoningEfforts(deps);
+  const observation = deps.observedCatalog !== undefined ? deps : loadBundledCatalogObservation(deps);
+  const supported = codexSupportedReasoningEfforts(observation);
   if (!supported) {
     if (!deps.commandCandidates) persistEffortClamp(null, { configDir: deps.configDir });
+    clampCatalogModelsToObservedCodexSupport(models, null, observation.observedVersion ?? null);
     return models;
   }
-  const clamp = clampCatalogModelsToObservedCodexSupport(models, supported);
+  const clamp = clampCatalogModelsToObservedCodexSupport(models, supported, observation.observedVersion ?? null);
 
   let runtimePath = "codex";
   let runtimeVersion: string | null = null;

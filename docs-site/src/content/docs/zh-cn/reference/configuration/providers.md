@@ -7,7 +7,7 @@ description: 提供者条目、身份验证、端点、模型目录、配额、�
 
 ## Mistral 每次请求的图片数量
 
-Mistral 图片数量限制及 `mistralMaxImages` 设置见[英文规范参考](/reference/configuration/providers/#mistral-images-per-request)。对于到达限制器的 `image_url` 项，缺失、为空或非字符串的图片引用会在出站副本中替换为文本，且不占用图片限额。对于经过转换的 Responses 请求，解析器会丢弃既没有可用 URL 也没有文件 ID 的 `input_image`。在消息或工具输出块中，若存在非空 `file_id` 而没有非空 `image_url`，媒体防护会在发送到 Mistral 前拒绝请求；在防护不检查的重放 `agent_message` 内，解析器会改为输出 `[image: <file id>]` 文本标记，作为普通文本发送且不占用图片限额。限制器仅统计 `image_url` 或 `image_url.url` 中的非空字符串，不验证 URL 语法或可访问性。其他目标的行为保持不变。
+Mistral 图片数量限制及 `mistralMaxImages` 设置见[英文规范参考](/reference/configuration/providers/#mistral-images-per-request)。对于到达限制器的 `image_url` 项，缺失、为空或非字符串的图片引用会在出站副本中替换为文本，且不占用图片限额。对于经过转换的 Responses 请求，解析器会丢弃既没有可用 URL 也没有文件 ID 的 `input_image`。在消息或工具输出块中，若存在非空 `file_id` 而没有非空 `image_url`，媒体防护会在发送到 Mistral 前拒绝请求；在防护不检查的重放 `agent_message` 内，解析器会改为输出 `[image: <file id>]` 文本标记，作为普通文本发送且不占用图片限额。限制器仅统计 `image_url` 或 `image_url.url` 中的非空字符串，不验证 URL 语法或可访问性。其他 Chat 目标会保留所有图片，除非模型声明了 `maxImagesPerRequest`。
 
 ## 自定义渠道的上下文窗口
 
@@ -59,11 +59,11 @@ ocx models provider openrouter on
 | `codexAccountPriorities?` | `Record<string,number>` | — | Codex pool 各账号的选择顺序：账号 ID → `-100` 到 `100` 的整数，**数值越大越先使用**，未设置即为 `0`。这是顺序边界而非资格边界：选择会把已经合格的账号收窄到仍有 quota 余量的最高 tier，再由 `accountPoolStrategy` 在该 tier 内挑选。只有当某个 tier 的所有成员都达到各自非零的有效阈值（账号覆盖值，未设置则使用全局值）、处于 cooldown、被 soft-avoid、已暂停或需要重新认证时，该 tier 才会被跳过；usage 未知不会让 tier 耗尽。顺序不会让不合格的账号变得可选，也不会重新绑定已经绑定账号的 thread。主账号 `__main__` 同样参与排序，因此可以让 Codex Desktop 登录账号最后才被用到。没有任何条目时，行为与以往完全一致。映射格式非法时会打印警告并关闭排序（不会触发 config 修复）。可通过 `ocx account priority` 和 Codex Auth 页面管理。 |
 | `autoSwitchThreshold?` | `number` | `80` | 基于用量的主动切换阈值。`quota` 可在下一次请求中重新评估未绑定任务。已绑定任务默认（`pool.cacheAffinity`）在越过阈值后仍保留账号，直到该账号耗尽或无法继续服务，并且只改绑到确有额度余量且 usage 严格更低的账号。将 `pool.cacheAffinity` 设为 `false` 才会在该阈值重新评估已绑定任务。`fill-first` 仅把它用作未绑定分配的耗尽点；`round-robin` 仅在新建/未绑定任务分配时使用它：只要仍有低于自身有效阈值的合格账号，就跳过达到或超过阈值的账号，且不会因此移动已绑定任务。分数取已知 5 小时、周或 30 天 quota window 的最高值。`0` 只关闭基于用量的主动切换，不关闭未绑定任务分配或故障恢复。 |
 | `codexAccountAutoSwitchThresholds?` | `Record<string,number>` | — | 各账号对 `autoSwitchThreshold` 的覆盖：账号 ID → `0`–`100` 的整数。没有条目时继承全局值；`0` 只关闭从该账号发起的基于用量的切换。支持主账号 `__main__`。可在 Codex Auth 的账号卡片中管理。 启用覆盖时，会将当前全局阈值复制为固定的账号值。覆盖值（包括 `0`）在之后修改全局阈值时仍优先。禁用时发送 `threshold: null`，删除条目，并恢复继承当前全局阈值及其未来的更改。 |
-| `accountPoolStrategy?` | `"quota" \| "round-robin" \| "fill-first" \| "reset-first"` | `"quota"` | 新建/未绑定 Codex 请求的分配策略。没有 live `(parent thread id, quota scope)` affinity 的请求属于未绑定；带会话 ID 的请求（包括常规 Codex CLI 和 App 轮次及子代理），或锚定到直接父任务的无会话请求，其绑定在关闭时最后一次 affinity 保存成功的情况下，代理正常重启后可保留，空闲时间最长为 24 小时。更深层的无会话链和 Codex App 主登录的绑定仅保存在内存中，重启后会重新分配；驱逐、账号删除、重新登录、崩溃或 affinity 重置仍可能使任务变为未绑定。`quota` 在没有活跃账号时选择已知 usage 最低的合格账号；活跃账号合格且低于 `autoSwitchThreshold` 时继续使用；达到阈值后，可把未绑定请求切换到 usage 更低的合格账号。已绑定任务默认会保留到账号耗尽（已知 usage 为 100%）或无法继续服务，改绑时只前往确有额度余量且 usage 严格更低的账号。关闭该标志后，也可在该阈值把已绑定任务的下一次请求改绑到确有额度余量且 usage 严格更低的账号。`round-robin` 在有效 `autoSwitchThreshold` 以下的合格账号间均匀分配未绑定请求，若全部达到或超过阈值则在所有合格账号间分配；`fill-first` 在 cooldown、不可用或耗尽阈值前持续分配给活跃账号。  `reset-first`: 在低于用量阈值的账号中，优先选择下次5小时或周额度重置最早的账号。已绑定任务遵循配置的亲和策略。独立模型额度按用量排序。 此排序不使用月额度重置时间。 |
+| `accountPoolStrategy?` | `"quota" \| "round-robin" \| "fill-first" \| "reset-first" \| "preserve-long-quota"` | `"quota"` | 新建/未绑定 Codex 请求的分配策略。没有 live `(parent thread id, quota scope)` affinity 的请求属于未绑定；带会话 ID 的请求（包括常规 Codex CLI 和 App 轮次及子代理），或锚定到直接父任务的无会话请求，其绑定在关闭时最后一次 affinity 保存成功的情况下，代理正常重启后可保留，空闲时间最长为 24 小时。更深层的无会话链和 Codex App 主登录的绑定仅保存在内存中，重启后会重新分配；驱逐、账号删除、重新登录、崩溃或 affinity 重置仍可能使任务变为未绑定。`quota` 在没有活跃账号时选择已知 usage 最低的合格账号；活跃账号合格且低于 `autoSwitchThreshold` 时继续使用；达到阈值后，可把未绑定请求切换到 usage 更低的合格账号。已绑定任务默认会保留到账号耗尽（已知 usage 为 100%）或无法继续服务，改绑时只前往确有额度余量且 usage 严格更低的账号。关闭该标志后，也可在该阈值把已绑定任务的下一次请求改绑到确有额度余量且 usage 严格更低的账号。`round-robin` 在有效 `autoSwitchThreshold` 以下的合格账号间均匀分配未绑定请求，若全部达到或超过阈值则在所有合格账号间分配；`fill-first` 在 cooldown、不可用或耗尽阈值前持续分配给活跃账号。  `reset-first`: 在低于用量阈值的账号中，优先选择下次5小时或周额度重置最早的账号。已绑定任务遵循配置的亲和策略。独立模型额度按用量排序。 此排序不使用月额度重置时间。`preserve-long-quota` 依次优先选择已证明仅有短期额度的账号、周额度账号、月额度账号，最后才是额度结构未知的账号。同类中先比较最长额度窗口的未来重置时间，越早越优先；若并列账号均报告未来的短期重置时间，再按该时间排序，最后选择用量更低的账号。先筛选低于自身有效阈值或用量尚未读取的账号；若没有，则回退到最低用量选择。现有资格、优先级、阈值和亲和绑定释放规则仍适用；独立模型额度范围按用量排序。 |
 | `pool.cacheAffinity?` | `boolean` | `true` | 已绑定 Codex 线程的 cache-affinity 排序，独立于 `pool.kernel`。默认开启；省略该键或设为 `true` 即为开启，非法值视为开启。live 绑定优先于 quota 余量：`quota` 不会仅因用量越过 `autoSwitchThreshold` 就移动线程。账号暂停、不可用或真正耗尽（已知 usage 为 100%）时仍会离开，且只改绑到确有额度余量且 usage 严格更低的账号。用量未知的账号不会作为已绑定任务的改绑目标。设为 `false` 可恢复按阈值改绑。affinity 是重排而非钉死。 |
 | `accountPoolStickyLimit?` | `number` | `1` | 一次 round-robin 选择在推进前保留的新建/未绑定任务分配数。计数在任务绑定时增加，而不是在上游成功后增加。范围 1–100；仅当 `accountPoolStrategy` 为 `round-robin` 时生效。 |
 | `upstreamFailoverThreshold?` | `number` | `3` | 连续发生多少次瞬态故障后，后续新会话会切换到备用上游。设为 `0` 可禁用。对于常规 Responses 和原生 compact 发送，已证明的连接前 DNS/TCP 不可达故障按 provider-host 粒度记录，不影响账户健康、账户冷却、线程/会话亲和性、活动账户选择或 Pool 路由，也不会计入此阈值。 |
-| `codexFailureWindow?` | `boolean` | `true` | 60 秒滑动失败率，与连续计数一起使用。至少 20 次且失败率 ≥25% 时账号降级，新线程避开它；比率 ≤10% 并持续 30 秒后恢复。已绑定线程不切换。`false` 只使用连续计数。 |
+| `codexFailureWindow?` | `boolean` | `true` | 同时统计最近 60 秒的临时失败率和连续失败次数。样本至少 20 个且失败率达到 25% 时，账号会被标记为降级。样本至少 20 个且失败率连续 30 秒不超过 10%，或样本不足 20 个且窗口内没有失败记录时，清除降级标记。该标记只影响新线程的分配。手动固定策略和其他账号筛选条件仍然生效。设为 `false` 时只看连续失败次数。 |
 | `codexPinnedTransientPolicy?` | `"hold" \| "detour-new-threads"` | `"hold"` | 手动固定的账号降级时，`hold` 继续使用并记录警告；`detour-new-threads` 只把新线程放到其他账号。不会改派进行中的请求，也不会在已发送后重发。 |
 | `codexWsReuseAcrossTurns?` | `boolean` | `false` | 可选：同一账号和线程的 Codex WebSocket 跨回合复用。开启后忙套接字最多等待 750ms，模型或服务层级变化时最多保留 2 个套接字，回合状态头只出现在每条消息上。 |
 | `codexWsIncrementalUpload?` | `boolean` | `false` | 实验性原生 ChatGPT Codex 增量上传，为已通过 API 密钥识别身份的调用者开启跨回合连接复用。无密钥的本地回环请求使用一次性连接并发送完整 create。每个命名提供方路由都有独立的连接复用范围。响应确认完成且历史前缀完全匹配时，只发送新增内容和 `previous_response_id`。客户端仍可用 HTTP/SSE，`websockets` 只控制入站升级。历史、设置、账号、出口改变或连接失效时重新发送完整上下文；不确定执行不自动重放。若后端在任何响应活动之前明确拒绝代理生成的续接 ID（缓存未命中），代理在相同调用者、节流和派发校验下仅重发一次保留的完整请求；客户端提供的 ID 不触发此恢复。空闲连接最多保留 10 分钟，总寿命最多 50 分钟；32 条连接和每条连接 32 次交换上限不变。若该次重发被请求发送预算、工作流发送上限或支出限额拒绝，客户端收到的就是原始 `previous_response_not_found`，下一次完整历史请求按完整 create 发送。开启后，显式出口为 HTTP 代理的提供方会经该代理走 Codex WebSocket，而不是降级为 HTTP/SSE。通过 `ocx config set` 保存的更改会在运行中的代理采用新配置或重启后生效。`/api/sync` 读取独立的配置快照以同步客户端。 |
@@ -118,9 +118,11 @@ selector，而不是分配一个新名称。
 | `chatCompletionsPath?` | `string` | 用于 `openai-chat` 请求的相对资源路径，是 `responsesPath` 的对应项，适用相同的路径规则。当同一上游以不同前缀提供 Chat Completions 和 Responses 时需要此配置：按模型的 wire override 只更换适配器而不改动 `baseUrl`，否则已启用的 Chat 请求会被发送到 Responses base。随附示例为 Z.AI。 |
 | `projectResponsesLiteHostedSearchHistory?` | `boolean` | 默认关闭。仅实际布尔值 `true` 可为此 provider 显式启用有损 hosted-search 历史投影，且只作用于最终目的地精确为标准 ChatGPT Codex `/responses`、明确选择 Responses Lite 的普通请求及原生 v2 `compaction_trigger` 压缩请求。省略或设为 `false` 时保留结构化历史；字符串和数字无效。不会启用 Lite、改变传输，也不影响原生 v1 `/responses/compact`、公开 OpenAI API／其他目的地或既有 portable/routed compaction 投影。详见[Lite 搜索历史](/zh-cn/reference/proxy-formats/#codex-原生普通-lite-请求的搜索历史)。 |
 | `upstreamWebsocket?` | `boolean` | 为 `openai-responses` 请求选择性启用上游 Responses WebSocket 传输（默认 `false`）。仅对第一方 `https://api.openai.com/v1` 上游生效；自定义提供者端点始终使用有界 HTTP/SSE，因为 Bun 无法在分配完整消息之前对入站 WebSocket 消息实施大小限制。对于规范 ChatGPT `openai` 提供商，省略该字段会在符合条件的轮次使用上游 WebSocket，`false` 通过 HTTP/SSE 发送流式轮次，`true` 会被拒绝；设为 `false` 时，原生轮次中操控与注入不可用。该字段独立于客户端侧的 `websockets` 设置，且不改变端点或凭据。普通 HTTP 仍使用 SSE；非 Responses 路径和 `openai-chat` 请求仍使用 HTTP。 |
+| `upstreamWebsocketCooldown?` | `boolean` | 默认关闭。面向规范池化 Codex（`openai` forward 提供者、池模式）WebSocket 通道的进程内可选传输策略。在普通 WebSocket 资格判断之后、获取套接字之前，若滚动 300 秒内出现两次不同的符合条件断连（发送后、任何上游应用事件之前的套接字关闭或错误），则在有界 `x-codex-window-id` 存在时按该对话窗口、否则按最终池账户开启 120 秒的 HTTP/SSE 偏好。规范目标和实际出站路由同样计入键。拨号失败、调用方取消、本地超时、协议拒绝、配额失败和事件后断连不计入；首个上游应用响应（包括 `error`；元数据或配额控制帧不计入）会按成功结算并清除状态，无需等待终端完成，HTTP 结果不提供 WS 证据，偏好到期后只允许一个带代次标记的探测，同时并发轮次仍走 HTTP。仅重定向完整且可重放的 HTTP 请求体；显式 HTTP、仅限 WS 的续传以及活动中的原生操控或注入从不重定向。在 HTTP 偏好期间，普通轮次无法使用原生轮次中操控或注入，因为该传输仅支持 WebSocket。将标志保存为 `false` 可禁用后续冷却；重启只会清除当前进程的历史。状态仅存于内存，最多 512 个键，无定时器且不持久化。在不支持此选项的版本上，之后完整覆盖提供者可能会丢失已保存的值。每个 API 密钥都有自己的状态，没有密钥的本地请求共用一个状态。日志页面会将这些轮次显示为 HTTPS/SSE，原因为“近期断开连接”。只改写 WebSocket 请求的上游插件不会处理这些轮次。 |
 | `supportsServiceTier?` | `boolean` | `service_tier` 能力的三态。`true`：fast 模式可以注入，调用方提供的值也会被保留。`false`：剥离该字段且绝不注入（已明确不支持的上游不会收到它）。未设置：未分类——调用方提供的值原样保留，fast 模式绝不注入。注册表已对官方 OpenAI（`true`）、DeepSeek 和 Volcengine Ark（`false`）分类；仅对真正支持分层的自定义网关显式设置。 |
 | `responseTierAuthoritative?` | `boolean` | 响应等级是否足以确认或否定 Fast。对响应元数据不具权威性的链路显式设为 `false`；未设置时保持原有行为。不会启用 Fast 或修改出站参数。详见[响应服务等级的可信度](#响应服务等级的可信度)。 |
 | `preserveResponsesReasoningContent?` | `boolean` | 在重放的 Responses reasoning 项中保留明文 reasoning 内容，而不是清空（清空是 ChatGPT 后端的规则）。对接受 reasoning 重放的上游（如 DeepSeek）启用。代理生成的 `ocxr1` 信封始终会被剥离。 |
+| `messagePhaseInference?` | `boolean` | 默认关闭。对直通的 Responses 流推断缺失的消息 `commentary`/`final_answer` phase。`omlx` 预设在省略该字段时设为 `true`，显式设为 `false` 可关闭。以其他名称保存的提供方（例如第二台 oMLX 服务器）需要显式设为 `true`。 |
 | `disabled?` | `boolean` | 将提供者保留在磁盘上，但从路由和模型/目录列表中排除。 |
 | `apiKey?` | `string` | API key，或在请求时解析的 `${ENV_VAR}` / `$ENV_VAR` 引用。 |
 | `apiKeyTransport?` | `"x-api-key" \| "bearer"` | Anthropic key 头部样式。默认使用原生 `x-api-key`；仅对 key-auth `anthropic` 提供者有效。 |
@@ -204,17 +206,17 @@ API key 提供者可以持有字面量 key，或环境引用。OAuth 提供者�
 
 ### 保存提供方时会保留什么
 
-用已有提供方的名称调用 `POST /api/providers`，会用根据请求构建的行替换已存储的行。仪表板的添加/编辑表单无法发送所有字段，因此保存时会保留请求省略的部分已存储字段。其中十五个记录的是某个上游的行为：`preserveReasoningContentModels`, `preserveResponsesReasoningContent`, `requiresReasoningPlaceholderModels`, `foldDeveloperRoleToSystem`, `singleLeadingSystemMessage`, `reasoningWireFormat`, `omitReasoningEffortWithToolsModels`, `promoteAdditionalTools`, `retryOn429`, `transientRetryOn5xx`, `retryOnReset`, `unsupportedHostedTools`, `unsupportedHostedToolsWithClientTools`, `forwardAdvisorTool`, `videoApi`。
+用已有提供方的名称调用 `POST /api/providers`，会用根据请求构建的行替换已存储的行。仪表板的添加/编辑表单无法发送所有字段，因此保存时会保留请求省略的部分已存储字段。其中十七个记录的是某个上游的行为：`preserveReasoningContentModels`, `preserveResponsesReasoningContent`, `requiresReasoningPlaceholderModels`, `foldDeveloperRoleToSystem`, `singleLeadingSystemMessage`, `omitImageDetail`, `messagePhaseInference`, `reasoningWireFormat`, `omitReasoningEffortWithToolsModels`, `promoteAdditionalTools`, `retryOn429`, `transientRetryOn5xx`, `retryOnReset`, `unsupportedHostedTools`, `unsupportedHostedToolsWithClientTools`, `forwardAdvisorTool`, `videoApi`, `embeddingModels`。
 
-| 保存 | 十五项设置 | 已存储的 `apiKeyPool` |
+| 保存 | 十七项设置 | 已存储的 `apiKeyPool` |
 | --- | --- | --- |
 | 目的地相同，字段省略 | 保留已存储的值，包括显式的 `[]` 或 `false` | 保留 |
 | 新目的地，字段省略 | 不保留；可能套用新目的地的注册表默认值 | 不保留 |
 | 请求中发送了该字段 | 请求中的值 | 请求中的值 |
 
-目的地指适配器、base URL（协议与主机名比较时不区分大小写，忽略末尾斜杠），以及请求中指定了时的认证模式。把提供方移到其他目的地时，描述旧上游的十五项设置和为旧上游签发的密钥池都不会带过去。保存从不把旧行的其余部分合并进新行。
+目的地指适配器、base URL（协议与主机名比较时不区分大小写，忽略末尾斜杠），以及请求中指定了时的认证模式。把提供方移到其他目的地时，描述旧上游的十六项设置和为旧上游签发的密钥池都不会带过去。保存从不把旧行的其余部分合并进新行。
 
-`PATCH /api/providers?name=<provider>` 只修改它指定的字段，无论目的地如何都保留其他所有已存储字段。它接受全部十五项设置，`null` 表示清除。对于两个推理列表，空数组会作为显式退出选项保存，而不会被删除。
+`PATCH /api/providers?name=<provider>` 只修改它指定的字段，无论目的地如何都保留其他所有已存储字段。它接受全部十六项设置，`null` 表示清除。对于两个推理列表，空数组会作为显式退出选项保存，而不会被删除。
 
 ### 响应服务等级的可信度
 
@@ -278,6 +280,14 @@ routing。未绑定请求没有 live 账号绑定。带会话 ID 的请求（包
 `fill-first` 在 cooldown、重新认证或耗尽阈值前把未绑定请求分配给活跃账号；健康的已绑定任务保持
 affinity。这些策略不能规避 provider enforcement。
 
+### `preserve-long-quota`
+
+新分配先筛选合格且低于自身有效阈值或用量尚未读取的账号，再依次优先选择已证明仅有短期额度的账号、周额度账号、月额度账号，最后才是额度结构未知的账号。同类中先比较最长额度窗口的未来重置时间，越早越优先；若并列账号均报告短期重置时间，再按该时间排序，最后选择用量更低的账号。若没有账号具备额度余量，则回退到最低用量选择。
+
+仅有短期额度的证明要求完整且允许请求的 WHAM 响应：实测的 primary 窗口明确为短期，secondary 和 tertiary 均为 null，且无额外速率限制；部分响应头不足以证明。该证明绑定凭据身份，仅存在于当前进程，六小时后过期，重启后需重新完整观测。矛盾的 WHAM 额度结构或长期/自定义窗口观测会撤销证明；相同身份的令牌刷新会保留证明。
+
+现有资格、优先级、阈值和缓存亲和绑定释放规则仍适用，不会仅因排序而迁移健康的已绑定任务。独立模型额度范围按用量排序。这是一种启发式策略，而非绝对容量优化器。
+
 ### `anthropicAccountPool`（实验性）
 
 这个可选功能会池化已经存储在 `auth.json` 中的多个 Anthropic OAuth 账户。默认关闭，且尚未经过充分实战验证。同一组织内的账户可能共享配额，而自动轮换可能触发提供者限制。
@@ -285,9 +295,9 @@ affinity。这些策略不能规避 provider enforcement。
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `anthropicAccountPool.enabled?` | `boolean` | `false` | 启用粘性会话亲和性与基于用量的新会话选择。**429 故障转移不由此开关控制**：只要存有两个及以上可用账号就会生效，与其他多凭据提供方一致，且无法关闭。 |
-| `anthropicAccountPool.autoSwitchThreshold?` | `number` | `80` | 对于新会话，当活跃账号达到此阈值时，选择配置窗口中已知缓存用量最低的账号，并优先选择低于自身阈值的账号；所选账号本身不必达到阈值。`0` 只禁用基于用量的主动切换；新会话选择和符合条件的 429 后路由恢复仍会使用 `quotaWindow`。 |
-| `anthropicAccountPool.strategy?` | `"quota" \| "round-robin" \| "fill-first"` | `"quota"` | 新会话策略。`quota` 保留活跃账号，直到其 `quotaWindow` 用量达到有效 `autoSwitchThreshold`（默认 80）或无法服务，再转到用量最低的账号，优先选择低于自身阈值的账号；用量未知时保留活跃账号。`round-robin` 不读取用量阈值，轮换新会话。`fill-first` 在 `quotaWindow` 中评估耗尽阈值。 |
-| `anthropicAccountPool.quotaWindow?` | `"five-hour" \| "weekly" \| "max-utilization"` | `"five-hour"` | 基于用量选择账户时使用的、由提供商报告并缓存的用量条。`five-hour` 保持原有行为。`weekly` 使用每周用量条，并在仍有其他可用账户时跳过 5 小时用量已耗尽的账户；若没有其他账户，则回退使用这些账户。`max-utilization` 使用已知值中的最高值，因此每周用量尚不可用时仍可使用 5 小时用量；两者都未知时，账户遵循 unknown 用量排序。已知用量排在 unknown 之前，但如果所有可用账户都未知，仍会按可用顺序选择一个账户。在前述较低 5 小时用量的同分判定之后，完全相同时也保留可用顺序。不会主动重新平衡健康且已建立亲和性的会话。当 `quota` 选择替代账号时（活跃账号达到阈值或无法服务的新会话，或符合条件的 429 后恢复），优先选择低于自身阈值的候选账号并按此窗口排序；`fill-first` 按此窗口的阈值和耗尽规则以稳定顺序前进；`round-robin` 忽略此设置。冷却状态、故障转移上限和重新认证资格仍是独立的本地状态。各账户的每周用量来自用量探测或观察到的响应头。 |
+| `anthropicAccountPool.autoSwitchThreshold?` | `number` | `80` | 在 `quotaWindow` 中生效的用量阈值（可按账号覆盖）。在 `quota` 下，当活跃账号达到阈值时为新会话选择已知缓存用量最低的账号，并优先选择低于自身阈值的账号。在 `round-robin` 下，未绑定新会话先按层级构造候选集——优先保留同时通过 `weekly` 5 小时窗口过滤和模型耗尽过滤的账号，若模型过滤后无候选则回退到窗口可用账号，仅当窗口过滤也无候选时才放宽到全部可用账号——再在该集合中优先选择低于自身有效阈值的账号（未知用量与有效阈值 `0` 均视为有余量），无阈值余量时保留该集合；已绑定会话、无会话键请求、手动选择与 429 故障转移不受此阈值影响。`autoSwitchThreshold: 0` 会对有效阈值为 `0` 的账号禁用基于用量的主动切换和 `round-robin` 阈值过滤（单账号正向覆盖仍生效；在 `weekly` 窗口下有效 `0` 还会跳过 5 小时耗尽排除，但模型耗尽过滤始终生效，`quota` 替代选择和符合条件的 429 后路由恢复仍会使用 `quotaWindow`）。 |
+| `anthropicAccountPool.strategy?` | `"quota" \| "round-robin" \| "fill-first"` | `"quota"` | 新会话策略。`quota` 保留活跃账号，直到其 `quotaWindow` 用量达到有效 `autoSwitchThreshold`（默认 80）或无法服务，再转到用量最低的账号，优先选择低于自身阈值的账号；用量未知时保留活跃账号。`round-robin` 先按层级构造候选集——优先保留同时通过 `weekly` 5 小时窗口过滤和模型耗尽过滤的账号，若模型过滤无候选则回退到窗口可用账号，仅当窗口过滤也无候选时才放宽到全部可用账号——再在该集合中优先于 `quotaWindow` 低于各自有效 `autoSwitchThreshold` 的候选间轮换未绑定新会话（未知用量与有效阈值 `0` 视为有余量），无阈值余量时保留该集合；已绑定会话、无会话键请求、单次手动选择和 429 故障转移替代保持原有行为。`fill-first` 在 `quotaWindow` 中评估耗尽阈值。 |
+| `anthropicAccountPool.quotaWindow?` | `"five-hour" \| "weekly" \| "max-utilization"` | `"five-hour"` | 基于用量选择账户时使用的、由提供商报告并缓存的用量条。`five-hour` 保持原有行为。`weekly` 使用每周用量条，并在仍有其他可用账户时跳过 5 小时用量已耗尽的账户；若没有其他账户，则回退使用这些账户。`max-utilization` 使用已知值中的最高值，因此每周用量尚不可用时仍可使用 5 小时用量；两者都未知时，账户遵循 unknown 用量排序。已知用量排在 unknown 之前，但如果所有可用账户都未知，仍会按可用顺序选择一个账户。在前述较低 5 小时用量的同分判定之后，完全相同时也保留可用顺序。不会主动重新平衡健康且已建立亲和性的会话。当 `quota` 选择替代账号时（活跃账号达到阈值或无法服务的新会话，或符合条件的 429 后恢复），优先选择低于自身阈值的候选账号并按此窗口排序；`fill-first` 按此窗口的阈值和耗尽规则以稳定顺序前进；`round-robin` 在分配未绑定新会话时按此窗口（及 `weekly` 模式的 5 小时耗尽检查）评估各候选账号的有效 `autoSwitchThreshold` 余量，而 429 故障转移替代保持普通环形顺序。冷却状态、故障转移上限和重新认证资格仍是独立的本地状态。各账户的每周用量来自用量探测或观察到的响应头。 |
 | `anthropicAccountPool.stickyLimit?` | `number` | `1` | 在一次轮询选择中保留的成功新会话绑定次数。范围 1–100。 |
 
 只有共享5小时或每周额度明确拒绝的429才会冷却账户并切换。临时速率限制保留亲和性，只暂停该账户的请求准入；每个请求最多一次短暂的同账户重试和一次合格兄弟账户切换。没有依据响应头的429只允许一次同账户短暂重试，不冷却账户，也不生成Retry-After。默认单账户行为不变。Fable专属拒绝不限制Sonnet；手动选择和亲和性均检查请求模型的共享与家族额度。被动家族信息在30分钟或已知重置时到期，由一个服务请求串行重新验证。使用阈值仍是软偏好，全部候选耗尽时保留原有回退，不是用量或账单硬上限。亲和性是进程本地的，并且有大小上限。令牌刷新失败保留原有重新认证规则。明确的订阅或账户计费 403 可在输出前切换账户，并按 `Retry-After` 或默认十分钟冷却；普通权限拒绝不会切换。如果所有合格账户都在冷却，客户端会在已知时收到带 `Retry-After` 的 429，而不是身份验证错误。
@@ -376,13 +386,13 @@ Pool 2 账户只能通过浏览器 OAuth 添加。与 `anthropic` 不同，Pool 
 | `failureBackoffMaxSeconds?` | `number` | `3600` | 退避上限和永久故障延迟。 |
 | `codexWarmupEnabled?` | `boolean` | `false` | 启用合成的 Codex 池账户验证。 |
 | `codexWarmupMaxAgeSeconds?` | `number` | `691200` | 8 天后重新验证账户。 |
-| `codexWarmupModel?` | `string` | `gpt-5.6-luna` | 用于可选预热的原生模型。 |
+| `codexWarmupModel?` | `string` | `gpt-6-luna` | 用于可选预热的原生模型。 |
 
 ## 固定提供者端点
 
 路由会先于适配器解析提供者端点。对于大多数内置项，注册表端点会覆盖所配置的 `baseUrl`。以下四类条目会保留所配置的 URL：
 
-- 启用覆盖的提供者：`ollama`、`vllm`、`lm-studio`、`litellm`、`qwen-cloud` 和 `alibaba-token-plan-intl`；
+- 启用覆盖的提供者：`ollama`、`vllm`、`lm-studio`、`omlx`、`rapid-mlx`、`litellm`、`qwen-cloud` 和 `alibaba-token-plan-intl`；
 - 由用户填写的注册表模板，例如 `azure-openai` 和 `cloudflare-ai-gateway`；
 - 被提升的固定 API key 预设，并保留一个更早、同名的自定义目标；以及
 - 不在注册表中的提供者。

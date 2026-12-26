@@ -120,6 +120,52 @@ for (const instance of INSTANCE_FIXTURE_INSTANCES) {
   });
 }
 
+function inactiveSessionUsage(weekly: number, session = 0): void {
+  const resetsAt = new Date(Date.now() + HOUR).toISOString();
+  globalThis.fetch = (async () => Response.json({
+    five_hour: { utilization: session, resets_at: resetsAt },
+    seven_day: { utilization: weekly, resets_at: resetsAt },
+    limits: [
+      { kind: "session", percent: session, resets_at: resetsAt, is_active: false },
+      { kind: "weekly_all", percent: weekly, resets_at: resetsAt, is_active: true },
+    ],
+  })) as typeof fetch;
+}
+
+test("an explicitly inactive session still explains an aggregate refusal by its spent week", async () => {
+  const routing = f.routing.anthropicRoutingFor("anthropic");
+  const id = f.ids[0];
+  routing.recordAnthropicAccount429(f.config, id, String(30 * 3600), Date.now(), new Headers(AGGREGATE_REJECTED));
+  // The inactive session publishes no five-hour meter, but it cannot be the window that refused.
+  inactiveSessionUsage(100);
+  await freshRead("anthropic", id);
+  expect(routing.getAnthropicAccountHealthSnapshot(id)).toMatchObject({ cooldownSource: "retry-after" });
+  inactiveSessionUsage(0);
+  await freshRead("anthropic", id);
+  expect(routing.getAnthropicAccountHealthSnapshot(id)).toBeNull();
+  expect(routing.getEligibleAnthropicAccounts()).toContain(id);
+});
+
+test("a spent inactive session is judged by its real percent during cooldown recovery", async () => {
+  const routing = f.routing.anthropicRoutingFor("anthropic");
+  const id = f.ids[0];
+  // Aggregate refusal: the spent inactive session, not the open week, explains it and must reopen.
+  routing.recordAnthropicAccount429(f.config, id, String(30 * 3600), Date.now(), new Headers(AGGREGATE_REJECTED));
+  inactiveSessionUsage(40, 100);
+  await freshRead("anthropic", id);
+  inactiveSessionUsage(0, 100);
+  await freshRead("anthropic", id);
+  expect(routing.getAnthropicAccountHealthSnapshot(id)).toMatchObject({ cooldownSource: "retry-after" });
+  inactiveSessionUsage(0, 12);
+  await freshRead("anthropic", id);
+  expect(routing.getAnthropicAccountHealthSnapshot(id)).toBeNull();
+  // A refusal that names the five-hour window stays while that inactive session is still spent.
+  routing.recordAnthropicAccount429(f.config, id, "86400", Date.now(), rejected(["5h"]));
+  inactiveSessionUsage(0, 100);
+  await freshRead("anthropic", id);
+  expect(routing.getAnthropicAccountHealthSnapshot(id)).toMatchObject({ cooldownSource: "retry-after" });
+});
+
 test("an aggregate refusal whose first read finds every window open waits for its deadline", async () => {
   const routing = f.routing.anthropicRoutingFor("anthropic");
   const id = f.ids[0];
@@ -182,7 +228,7 @@ for (const instance of INSTANCE_FIXTURE_INSTANCES) {
     const now = Date.now();
     for (const id of f.ids) routing.recordAnthropicAccount429(f.config, id, "600", now, rejected(["7d"], now + 2 * HOUR));
     const refusal = routing.anthropicPoolCooldownError(now);
-    expect(refusal.usageLimit).toEqual({ resetsAt: Math.floor((now + 2 * HOUR) / 1000) * 1000 });
+    expect(refusal.usageLimit).toEqual({ resetsAt: Math.floor((now + 2 * HOUR) / 1000) * 1000, window: "weekly" });
     expect(refusal.retryAfterSeconds).toBe(600);
     const sibling = f.routing.anthropicRoutingFor(other).anthropicPoolCooldownError(now);
     expect(sibling.usageLimit).toBeNull();

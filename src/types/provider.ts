@@ -251,6 +251,7 @@ export interface FastWire {
 
 /** Durable per-attempt service-tier fact produced at the adapter serialization boundary. */
 export interface AttemptTierOutcome {
+  jevQuotaPacing?: import("../lib/jev-quota-pacing-report").JevQuotaPacingReport;
   canonical?: "priority";
   wireKind?: FastWire["kind"] | null;
   wireValue?: string | null;
@@ -273,6 +274,8 @@ export interface AttemptTierOutcome {
  * This is not persisted; the final adapter turns it into AttemptTierOutcome after serialization.
  */
 export interface TierObservationContext {
+  /** Planning evidence only. The sent tier is added to the outcome at the physical send. */
+  jevQuotaPacing?: Omit<import("../lib/jev-quota-pacing-report").JevQuotaPacingReport, "sentTier">;
   capability: boolean | undefined;
   eligibility:
     | "eligible"
@@ -330,8 +333,16 @@ export interface ModelCapabilities extends ReasoningCapabilities {
   deepseekImageFiles?: boolean;
   /** Images a first-party Mistral Chat request may carry for this model; older ones are pruned. */
   mistralMaxImages?: number;
+  /** Images one Chat request may carry for this model at any destination; outranks `mistralMaxImages`. */
+  maxImagesPerRequest?: number;
+  /** False marks a Chat model served without a tool-call parser: no tools are sent upstream (#9556). */
+  toolCalling?: boolean;
   /** Exact-model Responses custom-tool support; absent inherits the provider contract. */
   responsesCustomTools?: boolean;
+  /** Whether this exact Responses model accepts output.encrypted_content in include. */
+  responsesOutputEncryptedContent?: boolean;
+  /** Whether this exact Responses model accepts search_content_types on hosted web_search. */
+  responsesWebSearchContentTypes?: boolean;
 }
 
 /**
@@ -429,9 +440,10 @@ export interface OcxProviderConfig {
    */
   chatCompletionsPath?: string;
   /**
-   * Command Code protocol version sent as `x-command-code-version` on /alpha/generate requests.
-   * The internal endpoint's schema drifts with the CLI version; operators can pin a known-good
-   * version here instead of waiting for a code change. Absent uses the adapter's current default.
+   * Command Code protocol version sent as `x-command-code-version` on `/v1/generate`
+   * and `/v1/*` quota/billing requests. The internal endpoint's schema and version gate
+   * drift with the CLI version; operators can pin a known-good version here instead of
+   * waiting for a code change. Absent uses the adapter's current default (`1.96.2`).
    */
   commandCodeVersion?: string;
   /** Include bounded repository context in Command Code envelopes. Default omitted/off sends empty memory/taste/skills. */
@@ -541,6 +553,8 @@ export interface OcxProviderConfig {
    * than silently retried without the effort, since the operator asked for it.
    */
   modelReasoningEffortsAuthoritative?: boolean;
+  /** Exact model IDs whose saved reasoning ladders were chosen by the user. */
+  userReasoningEffortModels?: string[];
   /**
    * Drop replayed Responses `reasoning` items from input history before forwarding.
    * Some OpenAI-compatible Responses upstreams accept tool-call replay but reject
@@ -630,6 +644,20 @@ export interface OcxProviderConfig {
    * unavailable.
    */
   upstreamWebsocket?: boolean;
+  /**
+   * Opt-in, default false. Applies only to canonical pooled Codex (`openai` forward provider in
+   * pool mode). After ordinary WebSocket eligibility passes and before a socket is acquired, two
+   * distinct qualifying transport disconnects (after send, before any upstream application event)
+   * within a rolling 300 seconds open a 120-second HTTP/SSE preference for a client conversation
+   * window when x-codex-window-id is present, otherwise for that account, plus canonical
+   * destination and effective egress route. One generation-tagged probe is claimed after
+   * preference expiry; concurrent turns stay on HTTP. Explicit HTTP, complete-body requirements,
+   * WS-only continuations and active steering/injection are never redirected. HTTP preference
+   * turns cannot use mid-turn steering or injection. Persist false to disable future cooldowns;
+   * a restart clears only the current process history. State is
+   * process-local and bounded, with no timers or persistence.
+   */
+  upstreamWebsocketCooldown?: boolean;
   /**
    * Google only. When `false`, the AI Studio (direct) path sends Gemini Flash ids
    * unchanged to the wire instead of applying the `-tiered` suffix (`gemini-3.7-flash`
@@ -723,6 +751,11 @@ export interface OcxProviderConfig {
    * visible. Empty/undefined = no opt-in (default behavior). See #1690.
    */
   retainModels?: string[];
+  /**
+   * Exact native model ids this provider may serve at POST /v1/embeddings.
+   * They are omitted from chat catalogs and cannot be selected for chat or as combo targets.
+   */
+  embeddingModels?: string[];
   /**
    * Override for newly discovered models. Absent/"inherit" uses the install policy. `admit`
    * appends arrivals to a custom `selectedModels` (never a preset-derived one).
@@ -1155,6 +1188,8 @@ export interface OcxProviderConfig {
   foldDeveloperRoleToSystem?: boolean;
   /** Merge text-only Chat instruction messages into one leading system message. LM Studio seeds true. */
   singleLeadingSystemMessage?: boolean;
+  /** Drop `image_url.detail` from outbound Chat images for a destination whose schema refuses the field. */
+  omitImageDetail?: boolean;
   /**
    * Opt-in: forward `prompt_cache_key` to the upstream `/chat/completions` body.
    * OpenAI-specific extension; strict backends (Groq, Cerebras, etc.) reject unknown

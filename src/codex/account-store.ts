@@ -158,7 +158,7 @@ export function peekCodexAccountRecordStore(): Record<string, CodexAccountCreden
   return normalized;
 }
 
-/** Read the Codex account record store from disk with hardened permissions, and hand it to the opt-in decision-quota slot (a no-op unless JEV quota signals are active). */
+/** Read the Codex account record store with hardened permissions and publish it when Auto speed or JEV quota signals are active. */
 function loadCodexAccountRecordStore(): CodexAccountStore {
   const result = loadCodexAccountRecordStoreResult();
   return result.status === "ok" ? result.records : {};
@@ -204,7 +204,7 @@ function persist(store: CodexAccountStore): void {
 
 function persistCredentialMutation(store: CodexAccountStore): void {
   persist(store);
-  advanceCodexCredentialMutationEpoch();
+  advanceCodexCredentialMutationEpoch("pool");
 }
 
 /**

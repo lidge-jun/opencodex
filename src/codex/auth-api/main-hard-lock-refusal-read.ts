@@ -19,7 +19,7 @@ import { codexAccountFetch } from "../account-egress-runtime";
 import { withWorkspaceCreditBalance } from "../workspace-credit-balance";
 import {
   getMainPolicyQuota, getMainPolicyUsageObservedAt, getMainPolicyWindowObservedAt, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence,
-  parseMainPolicyUsageQuota, parseUsageQuota, setAccountQuotaFromParsed, type WhamUsageResponse,
+  parseMainPolicyUsageQuota, parseObservedUsageQuota, setAccountQuotaFromParsed, type WhamUsageResponse,
 } from "../quota";
 import { CODEX_CREDITS_FRESHNESS_MS, hasSpendableCodexCredits } from "../quota-types";
 import { mainCreditsHoldResetAt } from "../request-owned-main-pin";
@@ -327,6 +327,7 @@ async function readCallerMainUsage(
   try {
     if (!admission.response.ok) return false;
     const data = await admission.response.json() as WhamUsageResponse;
+    const observedAt = Date.now();
     if (data === null || typeof data !== "object" || Array.isArray(data)) return false;
     // The main login may have changed while the read was in flight; never publish across it.
     const stillCurrent = () => isMainQuotaDispatchLive(dispatch)
@@ -349,12 +350,13 @@ async function readCallerMainUsage(
       ? { ...data, credits: enriched.credits }
       : data;
     observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(usage), dispatch.writer, writerGeneration);
-    const quota = parseUsageQuota(usage);
-    if (!quota) return false;
+    const quota = parseObservedUsageQuota(usage, observedAt);
     const policyQuota = parseMainPolicyUsageQuota(usage);
     setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, quota, writerGeneration, dispatch.writer, policyQuota,
-      undefined, false, false, isValidWhamHistoryObservation(usage) ? quota : null);
-    publishQuotaDispatch(sequence);
+      undefined, false, false, isValidWhamHistoryObservation(usage) ? quota : null, { data: usage, dispatchSequence: sequence });
+    // Only a measurement supersedes earlier reads; a topology-only answer must not fence them out.
+    if (!quota) return false;
+    if (hasMainUsageObservation(quota)) publishQuotaDispatch(sequence);
     usable = true;
     return hasMainUsageObservation(policyQuota);
   } finally {

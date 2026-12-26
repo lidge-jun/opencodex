@@ -1,3 +1,24 @@
+import { FOREIGN_JOURNAL_WARNING } from "./disconnect";
+import {
+  assertDisconnectExpectation,
+  catalogAfterState,
+  disconnectClient,
+  revokeConnectedClientKey,
+} from "./disconnect";
+export {
+  assertDisconnectExpectation,
+  disconnectClient,
+  revokeConnectedClientKey,
+};
+import {
+  catalogSnapshot,
+  desktopOwner,
+  requireDesktopResult,
+  restoreCatalogSnapshot,
+  sha256,
+  validLocalCatalog,
+  type CatalogSnapshot,
+} from "./connect-catalog";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -41,6 +62,7 @@ import {
 import { ConfigWriteContentChanged } from "../codex/config-write-lock";
 import { readCodexHomeJournal } from "../codex/codex-home-owner";
 import { DEFAULT_CATALOG_PATH, getCodexHome } from "../codex/paths";
+import type { RestoreRuntimeSelection } from "../codex/runtime";
 import {
   readServiceApiTokenState,
   readTokenBackupState,
@@ -86,6 +108,7 @@ import {
   markClientConnectPending, clearClientConnectPending, pendingClientConnectMayOwnToken,
   assertNoClientDisconnectPending, assertClientConnectionUnchanged, sameClientConnectionOwner,
 } from "./state";
+import { catalogAdjustmentNotice, type CatalogAdjustment } from "./catalog-adjustment";
 import { assertClientCatalogCompatible, type CatalogCompatibilityDeps } from "./catalog-compatibility";
 import {
   assertClientSyncExpectation, assertDisconnectLinkExpectation, ClientSyncExpectationError, isClientSyncLockBusy, type ClientSyncExpectation,
@@ -109,7 +132,7 @@ import { hubStateCachePath } from "./hub-state";
 import { ClientLinkStateError, clearClientLinkState, readChildLinkMarker, readClientLinkState } from "./link-state";
 import { isLinkPort } from "../link/ports";
 import { assertRouteIntentPort, clientSyncRuntimeGuard, ClientSyncRuntimeError } from "./sync-runtime";
-import { prepareConnectedRouteIntent, initialConnectRouteIntent, connectedRouteSelectedClients, applyConnectedRouteIntent } from "../integrations/route-intent-connected";
+import { prepareConnectedRouteIntent, initialConnectRouteIntent, connectedRouteSelectedClients, applyConnectedRouteIntent, type PreparedConnectedRouteIntent } from "../integrations/route-intent-connected";
 import { clearRouteIntentReceipt, clearRouteIntentUnappliedProof, readRouteIntentReceiptStrict, writeRouteIntentUnappliedProof } from "../integrations/route-intent-state";
 import type { RouteIntentReceipt } from "../integrations/route-intent-contract";
 import { clearHomeRouteIntentRecord } from "./link-home";
@@ -162,63 +185,19 @@ export interface RotateClientOptions {
   credential: OneTimeConnectCredential;
 }
 
-type CatalogSnapshot =
-  | { kind: "absent" }
-  | { kind: "file"; body: string; fingerprint: string };
-
-function sha256(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-function catalogSnapshot(): CatalogSnapshot {
-  if (!existsSync(DEFAULT_CATALOG_PATH)) return { kind: "absent" };
-  const stat = lstatSync(DEFAULT_CATALOG_PATH);
-  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_REMOTE_CATALOG_BYTES) {
-    throw new Error("existing OpenCodex catalog is not a bounded regular file");
-  }
-  const body = readFileSync(DEFAULT_CATALOG_PATH, "utf8");
-  return { kind: "file", body, fingerprint: sha256(body) };
-}
-
-function restoreCatalogSnapshot(snapshot: CatalogSnapshot, writtenFingerprint: string): boolean {
+// A concurrent publisher may already depend on the new runtime. Undo only while
+// the pre-publication catalog is still in place (or enrollment put it back).
+function restoreCatalogSelection(prior: ReturnType<typeof catalogAfterState>, restore: RestoreRuntimeSelection): void {
   try {
-    if (!existsSync(DEFAULT_CATALOG_PATH)) return snapshot.kind === "absent";
-    const stat = lstatSync(DEFAULT_CATALOG_PATH);
-    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_REMOTE_CATALOG_BYTES) return false;
-    const current = readFileSync(DEFAULT_CATALOG_PATH, "utf8");
-    if (sha256(current) !== writtenFingerprint) return false;
-    if (snapshot.kind === "absent") unlinkSync(DEFAULT_CATALOG_PATH);
-    else atomicWriteFile(DEFAULT_CATALOG_PATH, snapshot.body);
-    return true;
+    const current = catalogAfterState();
+    if (prior.kind === "absent" ? current.kind !== "absent"
+      : current.kind !== "file" || current.fingerprint !== prior.fingerprint) return;
+    restore(); // A newer runtime selection wins its own compare-and-swap.
   } catch {
-    return false;
+    console.warn("Warning: could not restore the previous Codex runtime selection. Check 'ocx doctor' before retrying.");
   }
 }
 
-function validLocalCatalog(): string {
-  const snapshot = catalogSnapshot();
-  if (snapshot.kind !== "file") throw new Error("connected catalog is missing");
-  try {
-    const parsed = JSON.parse(snapshot.body) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid");
-  } catch {
-    throw new Error("connected catalog is malformed");
-  }
-  return snapshot.body;
-}
-
-/**
- * Is the on-disk catalog still the one this connection wrote?
- *
- * Recorded as our own hash rather than the hub's ETag: /v1/catalog emits no validator
- * (Phase 1, D2), so there is no server-supplied tag to keep. This is an ownership check on
- * local bytes, which never needed the hub's participation — the previous spelling only
- * looked like a cache concern because it reused the ETag string.
- */
-function catalogMatchesFingerprint(body: string, fingerprint: string | undefined): boolean {
-  if (!fingerprint) return false;
-  return createHash("sha256").update(body).digest("base64url") === fingerprint;
-}
 
 /**
  * Codex routing for a connected client. A hub client points Codex at the hub with the admission
@@ -227,6 +206,7 @@ function catalogMatchesFingerprint(body: string, fingerprint: string | undefined
  * its own listener relays to the Home and attaches the link key itself, so a GUI-launched Codex
  * that never saw the key's environment variable still works, and joining changes no Codex bytes.
  */
+
 export function routingTarget(
   serverUrl: string,
   localPort?: number,
@@ -324,14 +304,6 @@ export type ClientRotationResult = OcxClientConnectionConfig & {
   rotationOutcome: "committed" | "rolled_back";
 };
 
-function desktopOwner(connection: OcxClientConnectionConfig): DesktopRemoteOwner {
-  return { serverUrl: connection.serverUrl, apiKeyId: connection.apiKeyId, connectedAt: connection.connectedAt };
-}
-
-function requireDesktopResult(result: DesktopStoreResult): Extract<DesktopStoreResult, { ok: true }> {
-  if (!result.ok) throw new Error(`desktop_lifecycle_${result.reason}`);
-  return result;
-}
 
 function assertRotationCandidates(
   connection: OcxClientConnectionConfig,
@@ -672,6 +644,7 @@ async function connectClientUnlocked(
   let pendingConnectFingerprint: string | null = null;
   let priorCatalog: CatalogSnapshot | null = null;
   let writtenCatalogFingerprint: string | null = null;
+  let restoreSelection: RestoreRuntimeSelection | undefined;
   let injectionCommitted = false;
   let restoreNativeIntent = false;
   let committed = false;
@@ -788,12 +761,17 @@ async function connectClientUnlocked(
     // does not mean the selected local Codex runtime can consume what arrived: an older CLI
     // exits on an unknown reasoning level before making a single request, while connect
     // reports success. Refusing here leaves the previous catalog in place untouched, rather
-    // than writing one and restoring it afterwards.
-    assertClientCatalogCompatible(catalog.body, deps.catalogCompatibility);
+    // than writing one and restoring it afterwards. Reasoning levels it cannot use are removed from
+    // the bytes written here, and the user is told (#10018).
+    let adjustment: CatalogAdjustment | undefined;
+    restoreSelection = assertClientCatalogCompatible(catalog.body, deps.catalogCompatibility,
+      (body, change) => { catalog.body = body; adjustment = change; });
     writtenCatalogFingerprint = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
       assertActiveConnectingState(persisted.fingerprint);
       mkdirSync(dirname(DEFAULT_CATALOG_PATH), { recursive: true });
+      const notice = catalogAdjustmentNotice(adjustment);
       atomicWriteFile(DEFAULT_CATALOG_PATH, catalog.body);
+      if (notice) console.warn(notice);
       return sha256(catalog.body);
     }), deps.lifecycleLockDeps);
 
@@ -940,6 +918,7 @@ async function connectClientUnlocked(
     }
     return connection;
   } catch (error) {
+    if (committed) throw error;
     const rollbackFailures: string[] = [];
     if (injectionCommitted) {
       try {
@@ -972,8 +951,9 @@ async function connectClientUnlocked(
             rollbackFailures.push(`Standalone native switches were not restored, so the enrollment token was kept. Repair the config or ${nativeIntentOriginalsPath()}, then run ocx disconnect to finish the rollback.`);
           }
         }
-        if (priorCatalog && writtenCatalogFingerprint && !restoreCatalogSnapshot(priorCatalog, writtenCatalogFingerprint)) {
-          rollbackFailures.push("catalog rollback did not match the written artifact");
+        if (priorCatalog && writtenCatalogFingerprint) {
+          if (restoreCatalogSnapshot(priorCatalog, writtenCatalogFingerprint)) writtenCatalogFingerprint = null;
+          else rollbackFailures.push("catalog rollback did not match the written artifact");
         }
         if (pendingConnectFingerprint && !nativeRestoreFailed) {
           const removed = removeServiceApiTokenFileIfOwned(pendingConnectFingerprint);
@@ -983,6 +963,7 @@ async function connectClientUnlocked(
         }
       }), deps.lifecycleLockDeps);
     } catch { rollbackFailures.push("client cleanup ownership unavailable"); }
+    if (restoreSelection && priorCatalog && !writtenCatalogFingerprint) restoreCatalogSelection(priorCatalog, restoreSelection);
     let remoteCleanup: string | null = null;
     if (issued && cleanupCredential && managementUrl) {
       remoteCleanup = await cleanupIssuedKey(managementUrl, cleanupCredential, issued.id, deps);
@@ -1008,6 +989,8 @@ async function connectClientUnlocked(
 export interface ConnectedSyncResult {
   routeIntent?: RouteIntentReceipt;
   catalogWritten: boolean;
+  /** Present when this Codex cannot use every reasoning level, so the written catalog differs from the Hub's. */
+  catalogAdjustment?: CatalogAdjustment;
   cacheSynced: boolean;
   injected: boolean;
   stale: boolean;
@@ -1101,26 +1084,45 @@ async function syncConnectedClientUnlocked(
   // Same gate as connect (#4207): a sync must never replace a catalog the local CLI can parse
   // with one it cannot. Refusing leaves the connection and the existing catalog exactly as
   // they were, which is the known-good state.
-  if (downloaded) assertClientCatalogCompatible(downloaded.body, deps.catalogCompatibility);
-  const routeIntent = await prepareConnectedRouteIntent(initial.connection, initial.token.token, deps.linkHome, () => {
-    initial.assertRuntimeCurrent(); assertClientConnectionUnchanged(initial.connection);
-  });
-  const next = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
-    initial.assertRuntimeCurrent();
-    assertClientConnectionUnchanged(initial.connection);
-    const token = readServiceApiTokenState();
-    if (token.kind !== "present" || token.fingerprint !== initial.token.fingerprint) throw new Error("client_token_changed");
-    if (!downloaded) validLocalCatalog();
-    else atomicWriteFile(DEFAULT_CATALOG_PATH, downloaded.body);
-    const updated = {
-      ...initial.connection,
-      selectedClients: [...connectedRouteSelectedClients(routeIntent, initial.connection.selectedClients)],
-      ...(downloaded ? { catalogFingerprint: createHash("sha256").update(downloaded.body).digest("base64url"),
-        catalogSyncedAt: (deps.now ?? (() => new Date()))().toISOString() } : {}),
-    };
-    commitClientConnection(updated);
-    return updated;
-  }), deps.lifecycleLockDeps);
+  let adjustment: CatalogAdjustment | undefined;
+  let restoreSelection = downloaded && assertClientCatalogCompatible(downloaded.body, deps.catalogCompatibility,
+    (body, change) => { downloaded!.body = body; adjustment = change; });
+  let prior: ReturnType<typeof catalogAfterState> | undefined;
+  if (restoreSelection) {
+    try { prior = catalogAfterState(); } catch { /* unverified prior catalog cannot authorize undo */ }
+  }
+  let routeIntent: PreparedConnectedRouteIntent | undefined;
+  let next: OcxClientConnectionConfig;
+  try {
+    routeIntent = await prepareConnectedRouteIntent(initial.connection, initial.token.token, deps.linkHome, () => {
+      initial.assertRuntimeCurrent(); assertClientConnectionUnchanged(initial.connection);
+    });
+    next = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
+      initial.assertRuntimeCurrent();
+      assertClientConnectionUnchanged(initial.connection);
+      const token = readServiceApiTokenState();
+      if (token.kind !== "present" || token.fingerprint !== initial.token.fingerprint) throw new Error("client_token_changed");
+      if (!downloaded) validLocalCatalog();
+      else {
+        const notice = catalogAdjustmentNotice(adjustment);
+        atomicWriteFile(DEFAULT_CATALOG_PATH, downloaded.body);
+        if (notice) console.warn(notice);
+        // Sync retains these bytes even if committing the connection later fails.
+        restoreSelection = undefined;
+      }
+      const updated = {
+        ...initial.connection,
+        selectedClients: [...connectedRouteSelectedClients(routeIntent, initial.connection.selectedClients)],
+        ...(downloaded ? { catalogFingerprint: createHash("sha256").update(downloaded.body).digest("base64url"),
+          catalogSyncedAt: (deps.now ?? (() => new Date()))().toISOString() } : {}),
+      };
+      commitClientConnection(updated);
+      return updated;
+    }), deps.lifecycleLockDeps);
+  } catch (error) {
+    if (restoreSelection && prior) restoreCatalogSelection(prior, restoreSelection);
+    throw error;
+  }
   // Read-only: injection invokes this while N/C are held. Acquiring L here would invert C→L.
   const beforeClientWrite = () => {
     initial.assertRuntimeCurrent();
@@ -1207,6 +1209,7 @@ async function syncConnectedClientUnlocked(
   }, deps.lifecycleLockDeps);
   return {
     catalogWritten: downloaded !== undefined, cacheSynced, injected, stale: stale || routeReceipt?.catalogPending === true || routeIntent?.stale === true,
+    ...(adjustment ? { catalogAdjustment: adjustment } : {}),
     ...(homeSettings ? { homeSettings } : {}),
     ...(appliedRecord ? { appliedRecord } : {}),
     ...(applyRecordFailed ? { applyRecordFailed } : {}),
@@ -1214,448 +1217,4 @@ async function syncConnectedClientUnlocked(
     ...(journalHandoverFailed ? { journalHandoverFailed: true as const } : {}),
     connection: next,
   };
-}
-
-/**
- * Put the catalog back the way connect found it.
- *
- * Not a delete. Connect overwrites whatever catalog was already there, so removing the
- * remote one leaves the user with nothing — and disconnect still reports that native Codex
- * state was restored. If the connection recorded a prior catalog, it is rewritten;
- * `priorCatalog: ""` means there genuinely was none and removal is the restoration.
- *
- * Still ownership-checked first: a catalog the user edited or replaced since connect is
- * theirs, and `changed` refuses rather than overwriting it.
- */
-function restorePriorCatalog(connection: OcxClientConnectionConfig): "removed" | "restored" | "absent" | "changed" {
-  if (!existsSync(DEFAULT_CATALOG_PATH)) return "absent";
-  try {
-    const body = validLocalCatalog();
-    if (!catalogMatchesFingerprint(body, connection.catalogFingerprint)) return "changed";
-    if (connection.priorCatalog) {
-      atomicWriteFile(DEFAULT_CATALOG_PATH, Buffer.from(connection.priorCatalog, "base64").toString("utf8"));
-      return "restored";
-    }
-    // Undefined means the connection predates this field: the pre-connect catalog was
-    // never recorded, so removal is the only honest option and matches the old behavior.
-    unlinkSync(DEFAULT_CATALOG_PATH);
-    return "removed";
-  } catch {
-    return "changed";
-  }
-}
-
-const DISCONNECT_PHASES: readonly DesktopDisconnectReceipt["phase"][] = [
-  "prepared", "desktop_restored", "catalog_settled", "removing_token", "token_removed", "clearing_connection", "connection_cleared", "complete",
-];
-
-function disconnectAtLeast(receipt: DesktopDisconnectReceipt, phase: DesktopDisconnectReceipt["phase"]): boolean {
-  return DISCONNECT_PHASES.indexOf(receipt.phase) >= DISCONNECT_PHASES.indexOf(phase);
-}
-
-const FOREIGN_JOURNAL_WARNING = "Warning: the Codex journal belongs to an earlier connection, so the next OpenCodex restart restores native Codex routing. After that restart, run 'ocx sync --restart-codex' to point Codex at this connection again.";
-
-function catalogIsRecordedPrior(connection: OcxClientConnectionConfig, snapshot: CatalogSnapshot): boolean {
-  return snapshot.kind === "file" && !!connection.priorCatalog
-    && snapshot.fingerprint === sha256(Buffer.from(connection.priorCatalog, "base64").toString("utf8"));
-}
-
-function preflightDisconnectCatalog(connection: OcxClientConnectionConfig, keepCatalog: boolean): void {
-  const snapshot = catalogSnapshot();
-  if (!keepCatalog && snapshot.kind === "file"
-    && !catalogMatchesFingerprint(snapshot.body, connection.catalogFingerprint)
-    && !catalogIsRecordedPrior(connection, snapshot)) throw new Error("client_catalog_ownership_changed");
-}
-
-function catalogAfterState(): NonNullable<DesktopDisconnectReceipt["catalogAfter"]> {
-  const snapshot = catalogSnapshot();
-  return snapshot.kind === "absent" ? { kind: "absent" } : { kind: "file", fingerprint: snapshot.fingerprint };
-}
-
-function verifyDisconnectCatalog(receipt: DesktopDisconnectReceipt): void {
-  if (!receipt.catalogAfter || JSON.stringify(catalogAfterState()) !== JSON.stringify(receipt.catalogAfter)) {
-    throw new Error("client_catalog_changed_during_disconnect");
-  }
-}
-
-function restoreConnectedCodex(connection: OcxClientConnectionConfig, receipt: DesktopDisconnectReceipt, recoverConfig = false): string | undefined {
-  const inspection = readCodexHomeJournal(JOURNAL_PATH);
-  const owner = journalOwner({ readOnly: true });
-  const explicitOwner = inspection.kind === "read" ? inspection.journal.owner as Record<string, unknown> | undefined : undefined;
-  const invalidOwner = explicitOwner !== undefined && (!explicitOwner || typeof explicitOwner !== "object" || Array.isArray(explicitOwner)
-    || !(explicitOwner.kind === "client" && typeof explicitOwner.apiKeyId === "string" && explicitOwner.apiKeyId.length > 0
-      || explicitOwner.kind === "process" && typeof explicitOwner.pid === "number" && Number.isSafeInteger(explicitOwner.pid) && explicitOwner.pid > 0));
-  if (inspection.kind === "unknown" || invalidOwner || (inspection.kind === "read" && owner === null)) {
-    throw new Error("disconnect refused: Codex journal ownership is unknown; journal and connection credentials were retained");
-  }
-  // Deselection records desired state, not completed cleanup. A failed off still leaves
-  // this client's journal to drain; an unrelated process journal grants no such authority.
-  if (!connection.selectedClients.includes("codex") && owner?.kind !== "client") {
-    if (inspection.kind === "missing" && isCodexRoutingInjected()) {
-      throw new Error("disconnect refused: Codex routing is injected but no journal records the original state");
-    }
-    return;
-  }
-  if (owner && owner.kind === "client" && owner.apiKeyId !== connection.apiKeyId) {
-    throw new Error("disconnect refused: Codex journal ownership conflicts with the connected key");
-  }
-  if (owner !== null) {
-    const restored = restoreJournalState({ preserveConfigEdits: true,
-      ...(recoverConfig ? { recoverConfigForClient: connection.apiKeyId } : {}),
-      beforeWrite: () => {
-        const state = readClientConnectionState(), currentReceipt = readDesktopDisconnectReceipt();
-        const token = readServiceApiTokenState();
-        if (state.kind !== "connected" || JSON.stringify(state.value) !== JSON.stringify(connection)
-          || currentReceipt.kind !== "valid" || JSON.stringify(currentReceipt.value) !== JSON.stringify(receipt)
-          || token.kind !== "present" || token.fingerprint !== receipt.tokenFingerprint) throw new Error("client_disconnect_owner_changed");
-      },
-    });
-    if (!restored.complete) throw new Error(
-      "disconnect refused: Codex journal restore was partial; journal and connection credentials were retained. "
-      + "Retry 'ocx disconnect --recover-config --yes' to privately back up current Codex config/profile and restore only evidenced OCX-owned fields (retain --keep-catalog if originally requested). "
-      + "Unknown ownership and edited or unverified profiles remain refused.",
-    );
-    return restored.recoveryBackupDir;
-  } else if (isCodexRoutingInjected()) {
-    throw new Error("disconnect refused: Codex routing is injected but no journal records the original state");
-  }
-}
-
-/**
- * Abort a disconnect that failed before its commit point.
- *
- * Until `desktop_restored` the receipt records intent only, so removing it returns the Child to a plain
- * connected state; left in place it made every client start refuse with client_disconnect_pending
- * until someone moved the folder aside by hand. A receipt this attempt wrote is removed outright:
- * D excludes other disconnects and every Desktop writer refuses while it exists. A receipt an
- * earlier run left (including one stuck by an older release) is removed only while the Desktop
- * store shows no restore has started; that run may have stopped inside the Desktop restore before
- * it could record desktop_restored, and then the receipt is the gate a retry needs.
- *
- * On a link Child the route-intent drain runs before the Codex restore, so by then the file
- * integrations the link routed may already be off. That is not undone here: the connection stays,
- * and the runtime's next route-intent apply turns them back on, as it does after any Home change.
- */
-function abortPreparedDisconnect(
-  prepared: { receipt: DesktopDisconnectReceipt; created: boolean; connection: OcxClientConnectionConfig | null },
-  error: unknown,
-  deps: Pick<ClientConnectDeps, "lifecycleLockDeps">,
-): Error {
-  const base = error instanceof Error ? error.message : String(error);
-  let outcome: "removed" | "desktop_started";
-  try {
-    outcome = withClientLifecycleSync(held => withConfigMutationLockSync(() => {
-      if (!prepared.created && !UNTOUCHED_DESKTOP.has(inspectRemoteDesktopStore(prepared.receipt.owner).kind)) return "desktop_started" as const;
-      removeDesktopDisconnectReceipt(held, prepared.receipt);
-      return "removed" as const;
-    }), deps.lifecycleLockDeps);
-  } catch {
-    return new Error(`${base}. The disconnect receipt could not be rolled back; run ocx disconnect again to finish it or roll it back.`, { cause: error });
-  }
-  const drained = prepared.connection?.transport === "link"
-    ? " File integrations this link routed may already be off; the runtime's next route-intent apply turns them back on." : "";
-  return new Error(outcome === "removed"
-    ? `${base}. The disconnect was rolled back: this Child is still connected and its runtime can start.${drained}`
-    : `${base}. A Claude Desktop restore had already started under this disconnect, so its receipt was kept; once the cause above is fixed, run ocx disconnect again to finish it.`, { cause: error });
-}
-
-/** Desktop store states an interrupted disconnect cannot have produced: no restore has begun. */
-const UNTOUCHED_DESKTOP: ReadonlySet<string> = new Set(["absent", "active", "legacy_current_connection"]);
-
-/**
- * `ocx disconnect --expect-link <id>`: refuse unless this machine is connected to that link (the same
- * check `ocx sync --expect-link` makes), read-only under the client lifecycle and config locks. A Home's
- * delayed revoke of an old link then cannot disconnect a newer one. Throws ClientSyncExpectationError.
- */
-export function assertDisconnectExpectation(linkId: string, deps: Pick<ClientConnectDeps, "lifecycleLockDeps"> = {}): void {
-  withClientLifecycleSync(() => withConfigMutationLockSync(() => assertHomeInitiatedDisconnect(linkId)), deps.lifecycleLockDeps);
-}
-
-/**
- * The link expectation, then the Home-initiated check: a Home sends --expect-link only for Home-initiated links, and
- * a client-initiated one needs the client-link teardown that path skips. Its sidecar, or the marker that survives a
- * lost sidecar, naming this link refuses it (client_initiated_link); an unreadable sidecar or marker refuses too.
- * When this link's own unfinished disconnect is on record (the expectation let it resume), the refusal says
- * disconnect_pending instead: an earlier attempt may have cleaned part of the Child, and the Home must count the
- * cleanup as attempted. Read-only; the caller holds the client lifecycle and config mutation locks.
- */
-function assertHomeInitiatedDisconnect(linkId: string): void {
-  assertDisconnectLinkExpectation(linkId);
-  let reason: "client_initiated_link" | "invalid_state" | null;
-  // An unreadable sidecar or marker refuses as invalid_state: it proves nothing about who joined.
-  try {
-    const marker = readChildLinkMarker();
-    reason = marker.kind === "unreadable" ? "invalid_state"
-      : readClientLinkState()?.linkId === linkId || (marker.kind === "link" && marker.linkId === linkId) ? "client_initiated_link" : null;
-  } catch { reason = "invalid_state"; }
-  if (!reason) return;
-  const receipt = readDesktopDisconnectReceipt();
-  throw new ClientSyncExpectationError({ kind: "link", linkId }, receipt.kind === "valid" && receipt.value.phase !== "complete" ? "disconnect_pending" : reason);
-}
-
-/**
- * A disconnected machine with no unfinished disconnect can still hold the standalone native
- * switches an interrupted or failed enrollment displaced, and the token that enrollment kept
- * because it could not restore them. Plain `ocx disconnect` restores the switches, then removes
- * that token only while the pending-connect marker proves it is the enrollment's own.
- * `ocx disconnect --orphaned-token` never touches the record.
- */
-function drainLoneNativeIntentOriginals(lifecycleLockDeps?: ClientLifecycleLockDeps): {
-  restored: true; tokenRemoved: boolean; catalogRemoved: false; catalogRestored: false; apiKeyId: string; restartRequired: false; nativeIntentOnly: true;
-} | null {
-  const refused = (error: unknown) => new Error(`disconnect refused: the standalone native switches recorded in ${nativeIntentOriginalsPath()} were not restored (${error instanceof Error ? error.message : String(error)}). Repair the config or that record (remove it only after setting the switches by hand), then rerun ocx disconnect.`);
-  return withClientLifecycleSync(() => withConfigMutationLockSync(() => {
-    const read = readDesktopDisconnectReceipt();
-    if (read.kind === "unsafe" || (read.kind === "valid" && read.value.phase !== "complete")) return null;
-    if (readClientConnectionState().kind !== "disconnected") return null;
-    let present: boolean;
-    try { present = readNativeIntentOriginals() !== null; } catch (error) { throw refused(error); }
-    if (!present) return null;
-    try {
-      restoreNativeIntentOriginals(() => {
-        assertNoClientDisconnectPending();
-        if (readClientConnectionState().kind !== "disconnected") throw new Error("client_connection_changed");
-      });
-    } catch (error) { throw refused(error); }
-    const token = readServiceApiTokenState();
-    let tokenRemoved = false;
-    if (token.kind === "present" && pendingClientConnectMayOwnToken(token.fingerprint)) {
-      const removed = removeServiceApiTokenFileIfOwned(token.fingerprint);
-      if (removed === "changed") throw new Error("client_token_changed");
-      tokenRemoved = removed === "removed";
-      clearClientConnectPending(token.fingerprint);
-    }
-    return { restored: true, tokenRemoved, catalogRemoved: false, catalogRestored: false, apiKeyId: "", restartRequired: false, nativeIntentOnly: true };
-  }), lifecycleLockDeps);
-}
-
-export async function disconnectClient(
-  options: Parameters<typeof disconnectClientAttempt>[0] = {},
-  deps: Pick<ClientConnectDeps, "lifecycleLockDeps" | "fetchImpl"> = {},
-): ReturnType<typeof disconnectClientAttempt> {
-  // The attempt lock is a file under the config directory: wait for parent ACL admission first,
-  // as every other phase does, so nothing is created under a directory still being hardened.
-  await withConfigDirHardeningSettled(getConfigDir(), () => undefined);
-  return withClientDisconnectAttempt(() => disconnectClientAttempt(options, deps), deps.lifecycleLockDeps);
-}
-
-async function disconnectClientAttempt(
-  options: { keepCatalog?: boolean; expectedOwner?: DesktopRemoteOwner; expectLink?: string; recoverConfig?: boolean } = {},
-  deps: Pick<ClientConnectDeps, "lifecycleLockDeps" | "fetchImpl"> = {},
-): Promise<{
-  restored: boolean; tokenRemoved: boolean; catalogRemoved: boolean; catalogRestored: boolean; apiKeyId: string;
-  desktopRestoration?: "owned_projection" | "standard_fallback" | "selection_preserved";
-  restartRequired: boolean;
-  recoveryBackupDir?: string;
-  /** Only standalone native switches an interrupted enrollment displaced were restored. */
-  nativeIntentOnly?: true;
-}> {
-  if (siblingOfLivePort() !== null) throw new Error(siblingSkipMessage());
-  // A link-bound disconnect changes nothing on a machine that is not connected to that link, so it never drains here.
-  if (!options.expectedOwner && options.expectLink === undefined) {
-    // It restores config-root switches under the lifecycle lock, so it admits after overlapping
-    // config-root ACL work like both phases below (#7815).
-    const drained = await withConfigDirHardeningSettled(getConfigDir(), () => drainLoneNativeIntentOriginals(deps.lifecycleLockDeps));
-    if (drained) return drained;
-  }
-  const keepCatalog = options.keepCatalog === true;
-  // Both phases write the disconnect receipt and the remote Desktop store under the config root
-  // with required ACLs, so each admits after overlapping config-root ACL work (#7815). A timeout
-  // before phase 1 writes nothing; one before phase 2 leaves the prepared receipt it resumes from.
-  const prepared = await withConfigDirHardeningSettled(getConfigDir(), () => withClientLifecycleSync(held => withConfigMutationLockSync(() => {
-    // Checked first, under the same locks, before anything is read for writing or written.
-    if (options.expectLink !== undefined) assertHomeInitiatedDisconnect(options.expectLink);
-    const read = readDesktopDisconnectReceipt();
-    if (read.kind === "unsafe") throw new Error("client_disconnect_receipt_unsafe");
-    const state = readClientConnectionState();
-    const previous = read.kind === "valid" ? read.value : null;
-    const observedOwner = state.kind === "connected" ? desktopOwner(state.value) : previous?.owner;
-    if (options.expectedOwner && (!observedOwner || !sameClientConnectionOwner(observedOwner, options.expectedOwner))) {
-      throw new Error("client_disconnect_expected_owner_changed");
-    }
-    let receipt = previous;
-    let created = false;
-    let connection: OcxClientConnectionConfig | null = null;
-    if (state.kind === "connected") {
-      connection = state.value;
-      if (connection.pendingOperation) throw new Error("client_rotation_recovery_required");
-      if (receipt?.phase === "complete" && !sameClientConnectionOwner(receipt.owner, connection)) receipt = null;
-      if (receipt && !sameClientConnectionOwner(receipt.owner, connection)) throw new Error("client_disconnect_owner_changed");
-      if (receipt?.phase === "complete") throw new Error("client_disconnect_completed_owner_reappeared");
-      const token = readServiceApiTokenState();
-      const expectedFingerprint = receipt?.tokenFingerprint ?? connection.tokenFingerprint;
-      if (connection.tokenFingerprint !== expectedFingerprint
-        || (token.kind === "present" ? token.fingerprint !== expectedFingerprint
-          : token.kind !== "absent" || !receipt || !disconnectAtLeast(receipt, "removing_token"))) {
-        throw new Error("client_token_changed");
-      }
-      if (!receipt) {
-        const desktop = inspectRemoteDesktopStore(desktopOwner(connection));
-        if (desktop.kind === "unsafe" || desktop.kind === "conflict") throw new Error(desktopLifecycleRefusal(desktop));
-        preflightDisconnectCatalog(connection, keepCatalog);
-        receipt = { version: 1, owner: desktopOwner(connection), tokenFingerprint: connection.tokenFingerprint, keepCatalog, phase: "prepared" };
-        writeDesktopDisconnectReceipt(held, previous, receipt);
-        created = true;
-      }
-    } else if (state.kind !== "disconnected" || !receipt || !disconnectAtLeast(receipt, "clearing_connection")) {
-      throw new Error("disconnect refused: no recoverable connected state; if this is not a Hub and no admission secret or installed service uses the token, inspect it and use ocx disconnect --orphaned-token --yes");
-    }
-    if (!receipt || receipt.keepCatalog !== keepCatalog) throw new Error("client_disconnect_options_changed");
-    return { receipt, connection, created };
-  }), deps.lifecycleLockDeps));
-
-  // This sibling step owns only file integrations; failures retain the prepared receipt/token.
-  if (prepared.connection?.transport === "link" && !disconnectAtLeast(prepared.receipt, "desktop_restored")) {
-    // It writes the route receipt and file integrations under the config root, so it admits after
-    // overlapping config-root ACL work like both disconnect phases (#7815).
-    const connection = prepared.connection;
-    await withConfigDirHardeningSettled(getConfigDir(), () => cleanupConnectedRouteIntent(connection, prepared.receipt, deps.lifecycleLockDeps, options.recoverConfig === true));
-  }
-  // The prepared receipt blocks even a sync queued for its actual N/C injection commit.
-  // Codex-only restore MUST stay outside L; it never invokes Desktop cleanup.
-  let recoveryBackupDir: string | undefined;
-  if (prepared.connection && !disconnectAtLeast(prepared.receipt, "desktop_restored")) {
-    try { recoveryBackupDir = restoreConnectedCodex(prepared.connection, prepared.receipt, options.recoverConfig === true); }
-    catch (error) { throw abortPreparedDisconnect(prepared, error, deps); }
-  }
-
-  let revokeRelay: (() => Promise<void>) | undefined;
-  const result = await withConfigDirHardeningSettled(getConfigDir(), () => withClientLifecycleSync(held => withConfigMutationLockSync(() => {
-    const read = readDesktopDisconnectReceipt();
-    if (read.kind !== "valid" || JSON.stringify(read.value) !== JSON.stringify(prepared.receipt)) {
-      throw new Error("client_disconnect_receipt_changed");
-    }
-    let receipt = read.value;
-    const state = readClientConnectionState();
-    let connection: OcxClientConnectionConfig | null = null;
-    if (state.kind === "connected") {
-      if (!sameClientConnectionOwner(state.value, receipt.owner) || state.value.pendingOperation
-        || state.value.tokenFingerprint !== receipt.tokenFingerprint) throw new Error("client_disconnect_owner_changed");
-      connection = state.value;
-    } else if (state.kind !== "disconnected" || !disconnectAtLeast(receipt, "clearing_connection")) {
-      throw new Error("client_disconnect_owner_changed");
-    }
-    const token = readServiceApiTokenState();
-    if (token.kind === "present" ? token.fingerprint !== receipt.tokenFingerprint
-      : token.kind !== "absent" || !disconnectAtLeast(receipt, "removing_token")) throw new Error("client_token_changed");
-    const advance = (phase: DesktopDisconnectReceipt["phase"], fields: Partial<DesktopDisconnectReceipt> = {}) => {
-      const next = { ...receipt, ...fields, phase };
-      writeDesktopDisconnectReceipt(held, receipt, next);
-      receipt = next;
-    };
-    let desktop: Extract<DesktopStoreResult, { ok: true }>;
-    if (!disconnectAtLeast(receipt, "desktop_restored")) {
-      desktop = requireDesktopResult(restoreRemoteDesktopStore(held, {
-        owner: receipt.owner, knownTokenFingerprints: [receipt.tokenFingerprint],
-      }));
-      advance("desktop_restored", desktop.fingerprint ? { desktopAfterFingerprint: desktop.fingerprint } : {});
-    } else {
-      // A retry after token/config removal must verify the completed projection,
-      // not invoke a mutator that needs the now-removed connection credential.
-      const inspected = inspectRemoteDesktopStore(receipt.owner);
-      if (inspected.kind !== "restored" && !(inspected.kind === "absent"
-        && (!receipt.desktopAfterFingerprint || receipt.phase === "complete"))) {
-        throw new Error("desktop_disconnect_after_state_changed");
-      }
-      desktop = { ok: true, changed: false, status: inspected.kind === "absent" ? "absent" : "restored",
-        restartRequired: receipt.desktopAfterFingerprint !== undefined };
-    }
-    if (!disconnectAtLeast(receipt, "catalog_settled")) {
-      if (!connection) throw new Error("client_disconnect_catalog_context_missing");
-      preflightDisconnectCatalog(connection, keepCatalog);
-      const snapshot = catalogSnapshot();
-      if (!keepCatalog && snapshot.kind !== "absent" && !catalogIsRecordedPrior(connection, snapshot)) {
-        if (restorePriorCatalog(connection) === "changed") throw new Error("client_catalog_ownership_changed");
-      }
-      advance("catalog_settled", { catalogAfter: catalogAfterState() });
-    } else verifyDisconnectCatalog(receipt);
-    if (connection?.transport === "link" && !disconnectAtLeast(receipt, "removing_token")) {
-      if (connection.link) clearInitialRouteIntent(connection.link.linkId);
-      clearHomeRouteIntentRecord();
-      // Its clients were restored by the route cleanup above, which phase gating never reruns.
-      clearFileIntentOriginals();
-      if (readRouteIntentReceiptStrict()?.linkId === connection.link?.linkId) clearRouteIntentReceipt();
-      clearRouteIntentUnappliedProof();
-    }
-    // Standalone native switches come back before the token that displaced them is removed.
-    // The record is machine-scoped, so any transport drains one a crashed enrollment left.
-    // The locks and the receipt checked above already fence this; a retry is idempotent.
-    if (!disconnectAtLeast(receipt, "removing_token")) restoreNativeIntentOriginals(() => {});
-    if (!disconnectAtLeast(receipt, "removing_token")) advance("removing_token");
-    if (connection && !isLinkConnection(connection) && token.kind === "present") {
-      const stored = readHubCredential(connection);
-      if (stored.kind === "present") {
-        const { managementUrl, apiKeyId } = connection;
-        revokeRelay = () => revokeHubRelayLease(managementUrl, apiKeyId, token.token, stored.credential, deps.fetchImpl);
-      }
-    }
-    const tokenRemoval = removeServiceApiTokenFileIfOwned(receipt.tokenFingerprint);
-    if (tokenRemoval === "changed") throw new Error("client_token_changed");
-    if (!disconnectAtLeast(receipt, "token_removed")) advance("token_removed");
-    if (!disconnectAtLeast(receipt, "clearing_connection")) advance("clearing_connection");
-    if (clearClientConnection(receipt.owner) === "conflict") throw new Error("client_disconnect_owner_changed");
-    if (!disconnectAtLeast(receipt, "connection_cleared")) advance("connection_cleared");
-    removeHubCredential();
-    if (connection?.transport === "link" && connection.link) {
-      // A corrupt sidecar is left in place: the connection is already cleared, the client runtime
-      // will not start a tunnel for a disconnected client, and the next join overwrites the file.
-      let sidecarLinkId: string | null = null;
-      try {
-        sidecarLinkId = readClientLinkState()?.linkId ?? null;
-      } catch (error) {
-        if (!(error instanceof ClientLinkStateError)) throw error;
-      }
-      if (sidecarLinkId === connection.link.linkId) clearClientLinkState(connection.link.linkId);
-      try { clearHomeCodexSettingsRecord(); } catch { /* derived data; never fails a disconnect */ }
-    }
-    removeHubStateCache();
-    requireDesktopResult(finishRemoteDesktopCleanup(held, receipt.owner));
-    if (receipt.phase !== "complete") advance("complete");
-    return {
-      ...(recoveryBackupDir ? { recoveryBackupDir } : {}),
-      restored: true, tokenRemoved: tokenRemoval === "removed",
-      catalogRemoved: !keepCatalog, catalogRestored: !keepCatalog && receipt.catalogAfter?.kind === "file",
-      apiKeyId: receipt.owner.apiKeyId, restartRequired: desktop.restartRequired,
-      ...(desktop.restoration ? { desktopRestoration: desktop.restoration } : {}),
-    };
-  }), deps.lifecycleLockDeps));
-  if (revokeRelay) {
-    try { await revokeRelay(); }
-    catch { console.warn("Warning: Hub relay revocation was not confirmed. Its credential expires after the Hub's idle timeout."); }
-  }
-  return result;
-}
-
-/**
- * Drop the cached hub-state document (#4236).
- *
- * It is derived data from a connection that no longer exists, and it is owner-stamped, so a
- * reader would reject it anyway — but leaving it behind means `<OPENCODEX_HOME>/hub-state.json`
- * keeps naming the previous hub's providers and logins on a machine that is no longer connected
- * to anything, which is exactly the wrong artifact to leave where someone might read it.
- *
- * Best effort and unconditional on the phase: the disconnect has already succeeded by this point,
- * and a cache file that cannot be removed must not fail it or block a retry.
- */
-function removeHubStateCache(): void {
-  try {
-    unlinkSync(hubStateCachePath());
-  } catch { /* absent, or not ours to remove */ }
-}
-
-export async function revokeConnectedClientKey(
-  credential: { kind: "admin"; value: Uint8Array },
-  deps: ClientConnectDeps = {},
-): Promise<{ apiKeyId: string }> {
-  try {
-    return await withClientLifecycle(async () => {
-      assertNoClientDisconnectPending();
-      const state = readClientConnectionState();
-      if (state.kind !== "connected" || state.value.pendingOperation) throw new Error("connect revoke requires a settled connection");
-      if (isLinkConnection(state.value)) throw new Error("connect revoke is unavailable in link mode");
-      await revokeClientKey(state.value.managementUrl, credential, state.value.apiKeyId, { fetchImpl: deps.fetchImpl });
-      assertClientConnectionUnchanged(state.value);
-      return { apiKeyId: state.value.apiKeyId };
-    }, deps.lifecycleLockDeps);
-  } finally { credential.value.fill(0); }
 }

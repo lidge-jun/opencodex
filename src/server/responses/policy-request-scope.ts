@@ -3,6 +3,7 @@ import { markProxyError } from "../../lib/client-error-body";
 import type { RouteResult } from "../../router";
 import type { RouteDecisionTraceV1 } from "../../routing/trace";
 import { resolveOpenAiVirtualModel } from "../../providers/openai-virtual-models";
+import { forcedToolChoiceRefusalMessage } from "../../protocols/forced-tool-choice";
 import type { AdapterEvent } from "../../types";
 
 /** Request-owned authorization, separate from the diagnostic trace and each physical attempt. */
@@ -30,7 +31,8 @@ export class PolicyCandidateUnavailableError extends Error {
 }
 
 export class MandatoryToolChoiceUnavailableError extends PolicyCandidateUnavailableError {
-  constructor() {
+  /** `claudeModel` names a Claude model that rejects the forced choice; absent for a Chat destination. */
+  constructor(readonly claudeModel?: string) {
     super();
     this.name = "MandatoryToolChoiceUnavailableError";
   }
@@ -38,18 +40,20 @@ export class MandatoryToolChoiceUnavailableError extends PolicyCandidateUnavaila
 
 export class ComboVisionDescriptionUnavailableError extends PolicyCandidateUnavailableError {}
 
-export function mandatoryToolChoiceUnavailableResponse(): Response {
-  return markProxyError(formatErrorResponse(400, "invalid_request_error",
-    "This mandatory tool_choice cannot be preserved for a translated Chat destination."));
+export function mandatoryToolChoiceUnavailableResponse(claudeModel?: string): Response {
+  return markProxyError(formatErrorResponse(400, "invalid_request_error", claudeModel === undefined
+    ? "This mandatory tool_choice cannot be preserved for a translated Chat destination."
+    : forcedToolChoiceRefusalMessage(claudeModel)));
 }
 
-const localRefusals = new WeakSet<Response>();
-const mandatoryToolRefusals = new WeakSet<Response>();
+type CandidateRefusal = "candidate" | "pool-placement";
+const localRefusals = new WeakMap<Response, CandidateRefusal>();
+const mandatoryToolRefusals = new WeakMap<Response, { claudeModel?: string }>();
 const visionDescriptionRefusals = new WeakSet<Response>();
 
 /** Attach candidate-local provenance without changing the HTTP envelope. */
-export function markPolicyCandidateRefusal(response: Response): Response {
-  localRefusals.add(response);
+export function markPolicyCandidateRefusal(response: Response, kind: CandidateRefusal = "candidate"): Response {
+  localRefusals.set(response, kind);
   return response;
 }
 
@@ -75,7 +79,7 @@ export class HostedAdvisorSpendRefusal extends Error {
 export function policyCandidateRefusalResponse(error: unknown): Response | undefined {
   if (!(error instanceof PolicyCandidateUnavailableError)) return undefined;
   const response = formatErrorResponse(409, "policy_candidate_unavailable", error.message);
-  if (error instanceof MandatoryToolChoiceUnavailableError) mandatoryToolRefusals.add(response);
+  if (error instanceof MandatoryToolChoiceUnavailableError) mandatoryToolRefusals.set(response, { claudeModel: error.claudeModel });
   if (error instanceof ComboVisionDescriptionUnavailableError) visionDescriptionRefusals.add(response);
   return markPolicyCandidateRefusal(response);
 }
@@ -85,8 +89,17 @@ export function isPolicyCandidateRefusal(response: Response): boolean {
   return localRefusals.has(response);
 }
 
+export function isPoolPlacementRefusal(response: Response): boolean {
+  return localRefusals.get(response) === "pool-placement";
+}
+
 export function isMandatoryToolChoiceRefusal(response: Response): boolean {
   return mandatoryToolRefusals.has(response);
+}
+
+/** The Claude model a mandatory-choice refusal named, if it was one. */
+export function forcedToolChoiceRefusalModel(response: Response): string | undefined {
+  return mandatoryToolRefusals.get(response)?.claudeModel;
 }
 
 export function isComboVisionDescriptionRefusal(response: Response): boolean {
@@ -95,8 +108,10 @@ export function isComboVisionDescriptionRefusal(response: Response): boolean {
 
 /** Preserve local refusal authority when response lifetime owners wrap the body. */
 export function carryPolicyCandidateRefusal(source: Response, target: Response): Response {
-  if (localRefusals.has(source)) localRefusals.add(target);
-  if (mandatoryToolRefusals.has(source)) mandatoryToolRefusals.add(target);
+  const kind = localRefusals.get(source);
+  if (kind) localRefusals.set(target, kind);
+  const mandatory = mandatoryToolRefusals.get(source);
+  if (mandatory) mandatoryToolRefusals.set(target, mandatory);
   if (visionDescriptionRefusals.has(source)) visionDescriptionRefusals.add(target);
   return target;
 }

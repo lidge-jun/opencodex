@@ -1,5 +1,6 @@
 import type { OcxConfig } from "../types";
-import { routedSlug, slugEquals } from "./slug-codec";
+import { extendPolicyChoices } from "./model-policy-choices";
+import { hasRoutedSlug, routedSlug, slugEquals } from "./slug-codec";
 import {
   antigravityEffortFamilyIds, antigravityFamilyDisabled,
   type AntigravityEffortFamilyRow,
@@ -7,6 +8,11 @@ import {
 
 export const MODEL_REMOVAL_GRACE_FETCHES = 3;
 export const MAX_KNOWN_MODELS_PER_PROVIDER = 2_000;
+/**
+ * Removed history has its own bound, so accumulated history can never stop a live roster from being
+ * tracked. `removed` is kept in removal order and the oldest ids are dropped first.
+ */
+export const MAX_REMOVED_MODELS_PER_PROVIDER = 2_000;
 export const MAX_RECENT_ARRIVALS_PER_PROVIDER = 50;
 
 export type KnownModelBaseline = NonNullable<NonNullable<OcxConfig["modelDiscovery"]>["knownModels"]>[string];
@@ -49,6 +55,8 @@ export interface NewModelPolicyResult {
  */
 function baselineDiffers(prior: KnownModelBaseline | undefined, next: KnownModelBaseline): boolean {
   if (!prior) return true;
+  // Settle an oversized older baseline now: left unmarked, it would absorb the next real arrival too.
+  if (next.separateLimits === true && frozenByCombinedLimit(prior, next.ids)) return true;
   const sameList = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((value, index) => value === b[index]);
   if (!sameList(prior.ids, next.ids) || !sameList(prior.removed, next.removed)) return true;
@@ -57,6 +65,48 @@ function baselineDiffers(prior: KnownModelBaseline | undefined, next: KnownModel
   const keys = new Set([...Object.keys(priorMissing), ...Object.keys(nextMissing)]);
   for (const key of keys) if (priorMissing[key] !== nextMissing[key]) return true;
   return false;
+}
+
+/**
+ * Older builds stopped saving a provider once its active and removed ids passed one shared limit.
+ * Models that arrived after that have been visible ever since and may be in use, so the first refresh
+ * takes the current roster as known: nothing is hidden, announced or added to a selection. The size
+ * alone cannot tell, because a baseline saved with separate limits may legitimately be this large.
+ */
+function frozenByCombinedLimit(prior: KnownModelBaseline, discovered: readonly string[]): boolean {
+  if (prior.separateLimits === true) return false;
+  return new Set([...prior.ids, ...discovered]).size + new Set(prior.removed).size > MAX_KNOWN_MODELS_PER_PROVIDER;
+}
+
+/** The low to xhigh tiers of one effort family share this key; any other id is its own family. */
+const effortFamilyKey = (id: string): string => id.replace(/-(?:low|medium|high|xhigh)$/, "");
+
+/**
+ * Drop the oldest ids first, and ids the user disabled only when nothing else is left to drop.
+ * The tiers of an effort family are kept or dropped together: if only a disabled tier survived,
+ * the whole family would read as disabled when it returns (#10027).
+ */
+function boundedHistory(removed: string[], provider: string, disabledModels: readonly string[] = []): string[] {
+  let excess = removed.length - MAX_REMOVED_MODELS_PER_PROVIDER;
+  if (excess <= 0) return removed;
+  const disabled = new Set(disabledModels);
+  const families = new Map<string, { size: number; disabled: boolean }>();
+  for (const id of removed) {
+    const family = families.get(effortFamilyKey(id)) ?? { size: 0, disabled: false };
+    family.size += 1;
+    family.disabled ||= hasRoutedSlug(disabled, provider, id);
+    families.set(effortFamilyKey(id), family);
+  }
+  const dropped = new Set<string>();
+  for (const droppingDisabled of [false, true]) {
+    for (const [key, family] of families) {
+      if (excess <= 0) break;
+      if (family.disabled !== droppingDisabled) continue;
+      dropped.add(key);
+      excess -= family.size;
+    }
+  }
+  return removed.filter(id => !dropped.has(effortFamilyKey(id)));
 }
 
 /** Pure successful-discovery transition. An absent baseline bootstraps without hiding anything. */
@@ -68,24 +118,41 @@ export function applyNewModelPolicy(options: {
   hasSelectedModels?: boolean;
   /** A non-empty selection that is not preset-derived; the only kind `admit` widens. */
   customSelection?: boolean;
+  /**
+   * The user's current disables. An unknown id already listed here (its removed history was dropped,
+   * or it was disabled by hand) is absorbed silently: it is neither announced nor admitted.
+   */
+  disabledModels?: readonly string[];
   now: string;
   /** See {@link NewModelPolicyMode}; defaults to `converge`. */
   mode?: NewModelPolicyMode;
 }): NewModelPolicyResult {
   const discovered = [...new Set(options.discoveredIds)].sort();
   const prior = options.baseline;
+  // An oversized roster is never saved, so every poll lands here again: answer before any per-id work.
+  if (discovered.length > MAX_KNOWN_MODELS_PER_PROVIDER) {
+    return {
+      newIds: [],
+      nextBaseline: prior ?? { ids: discovered, removed: [], updatedAt: options.now, separateLimits: true },
+      slugsToDisable: [], idsToAdmit: [], arrivals: [], overflow: true,
+    };
+  }
   if (!prior) {
     return {
       newIds: [],
-      nextBaseline: { ids: discovered, removed: [], updatedAt: options.now },
-      slugsToDisable: [], idsToAdmit: [], arrivals: [],
-      overflow: discovered.length > MAX_KNOWN_MODELS_PER_PROVIDER,
+      nextBaseline: { ids: discovered, removed: [], updatedAt: options.now, separateLimits: true },
+      slugsToDisable: [], idsToAdmit: [], arrivals: [], overflow: false,
     };
   }
   const active = new Set(prior.ids);
   const removed = new Set(prior.removed);
   const seen = new Set(discovered);
-  const newIds = discovered.filter(id => !active.has(id) && !removed.has(id));
+  const candidates = frozenByCombinedLimit(prior, discovered)
+    ? [] : discovered.filter(id => !active.has(id) && !removed.has(id));
+  const disabled = candidates.length && options.disabledModels?.length ? new Set(options.disabledModels) : undefined;
+  const newIds = disabled ? candidates.filter(id => !hasRoutedSlug(disabled, options.provider, id)) : candidates;
+  // Active membership wins over stale history, including overlaps loaded from disk.
+  for (const id of active) removed.delete(id);
   const missing: Record<string, number> = {};
   // Read-side discovery must not advance the removal grace: a per-poll increment would retire a
   // transiently absent id after three polls. Absence keeps its recorded count (and a reappearance
@@ -104,23 +171,30 @@ export function applyNewModelPolicy(options: {
       removed.add(id);
     } else missing[id] = count;
   }
-  for (const id of discovered) active.add(id);
-  const unionSize = active.size + removed.size;
-  const overflow = unionSize > MAX_KNOWN_MODELS_PER_PROVIDER;
+  for (const id of discovered) { active.add(id); removed.delete(id); }
+  // Reads never retire an absent id, so changing rosters could grow the saved list without end.
+  // Past the limit, absent ids move to history, longest-missing first. They return without an arrival.
+  if (active.size > MAX_KNOWN_MODELS_PER_PROVIDER) {
+    const absent = [...active].filter(id => !seen.has(id)).sort((a, b) => (missing[b] ?? 0) - (missing[a] ?? 0));
+    for (const id of absent.slice(0, active.size - MAX_KNOWN_MODELS_PER_PROVIDER)) {
+      active.delete(id); removed.add(id); delete missing[id];
+    }
+  }
+  const retainedRemoved = boundedHistory([...removed], options.provider, options.disabledModels);
   const arrivals = newIds.map(id => ({ id, at: options.now }));
   return {
     newIds,
     nextBaseline: {
-      ids: [...active].sort(), removed: [...removed].sort(), updatedAt: options.now,
+      ids: [...active].sort(), removed: retainedRemoved, updatedAt: options.now, separateLimits: true,
       ...(Object.keys(missing).length ? { missing } : {}),
     },
     // A non-empty preset/custom allowlist already excludes arrivals. This explicit no-op is
     // deliberate: preset mode owns which matching flagships arrive on.
-    slugsToDisable: !overflow && options.policy === "off" && !options.hasSelectedModels
+    slugsToDisable: options.policy === "off" && !options.hasSelectedModels
       ? newIds.map(id => routedSlug(options.provider, id)) : [],
-    idsToAdmit: !overflow && options.policy === "admit" && options.customSelection === true ? newIds : [],
+    idsToAdmit: options.policy === "admit" && options.customSelection === true ? newIds : [],
     arrivals,
-    overflow,
+    overflow: false,
   };
 }
 
@@ -155,7 +229,7 @@ function normalizeEffortFamilies(config: OcxConfig, provider: string, rows: Anti
       // A family cannot disappear sooner than its least-missing known tier.
       missing[key] = Math.min(missing[key] ?? count, count);
     }
-    baseline = { ...prior, ids: normalizeIds(prior.ids), removed: normalizeIds(prior.removed),
+    baseline = { ...prior, ids: normalizeIds(prior.ids), removed: [...new Set(prior.removed.map(normalize))],
       ...(Object.keys(missing).length ? { missing } : {}) };
   }
   return { discoveredIds: normalizeIds(rows.map(row => row.id)), baseline, inheritedDisables };
@@ -187,6 +261,7 @@ export function reconcileSuccessfulModelDiscoveries(options: {
     const known = discovery.knownModels ??= {};
     const result = applyNewModelPolicy({
       provider, discoveredIds, baseline,
+      disabledModels: options.config.disabledModels,
       policy: effectiveNewModelPolicy(options.config, provider),
       hasSelectedModels: (configured.selectedModels?.length ?? 0) > 0,
       customSelection: (configured.selectedModels?.length ?? 0) > 0 && configured.modelPreset?.mode !== "preset",
@@ -200,18 +275,20 @@ export function reconcileSuccessfulModelDiscoveries(options: {
     // Keep the previous timestamp when nothing else moved, so a steady-state roster does not
     // make the baseline look dirty on the next comparison either.
     if (!baselineChanged && priorBaseline) known[provider] = priorBaseline;
-    const slugsToDisable = [...result.slugsToDisable, ...inheritedDisables];
-    if (slugsToDisable.length) {
-      const disabled = options.config.disabledModels ??= [];
-      for (const slug of slugsToDisable) {
-        if (disabled.includes(slug)) continue;
-        disabled.push(slug);
-        changed = true;
-      }
+    const choices = known[provider]!;
+    if (baselineChanged && priorBaseline?.automaticChoices) {
+      choices.automaticChoices = { ...priorBaseline.automaticChoices };
     }
-    if (result.idsToAdmit.length) {
-      const selected = configured.selectedModels ??= [];
-      for (const id of result.idsToAdmit) if (!selected.includes(id)) selected.push(id);
+    const disabled = extendPolicyChoices(provider, "disabled", options.config.disabledModels ?? [],
+      [...result.slugsToDisable, ...inheritedDisables], choices, byProvider.get(provider) ?? []);
+    if (disabled) {
+      options.config.disabledModels = disabled;
+      changed = true;
+    }
+    const selected = extendPolicyChoices(provider, "selected", configured.selectedModels ?? [],
+      result.idsToAdmit, choices, byProvider.get(provider) ?? []);
+    if (selected) {
+      configured.selectedModels = selected;
       changed = true;
     }
     if (result.arrivals.length) {

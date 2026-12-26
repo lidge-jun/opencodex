@@ -108,6 +108,18 @@ describe("provider context inference management", () => {
     expect(h.events).toEqual(["save", "catalog", "save", "catalog", "save", "catalog"]);
   });
 
+  test("PATCH trims and clears a note without changing an existing provider option", async () => {
+    const h = harness(false);
+    expect((await h.request("PATCH", { note: "  配置备注  " })).status).toBe(200);
+    expect(h.config.providers.relay!.note).toBe("配置备注");
+    expect(loadConfig().providers.relay!.note).toBe("配置备注");
+
+    expect((await h.request("PATCH", { note: "   " })).status).toBe(200);
+    expect(h.config.providers.relay).not.toHaveProperty("note");
+    expect(loadConfig().providers.relay).not.toHaveProperty("note");
+    expect(loadConfig().providers.relay!.inferContextWindow).toBe(false);
+  });
+
   test("PATCH rejects non-booleans without applying a valid sibling field", async () => {
     const h = harness(true);
     const before = readFileSync(h.path, "utf8");

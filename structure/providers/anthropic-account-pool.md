@@ -58,9 +58,9 @@ identities are omitted from both labels in masked mode.
 `gui/src/pages/providers-page-utils.ts` also strips
 Claude email metadata from the catalog/Add Provider account-status projection without mutating
 the source OAuth status; generic/custom account-status labels remain intact. The current quota section keeps
-that label even if usage is unavailable. Pro, Max 5x and Team retain measured five-hour and
-weekly windows regardless of which is binding. An explicitly null five-hour bucket permits
-a session meter only when its finite measurement is explicitly active.
+that label even if usage is unavailable. Pro, Max 5x and Team retain the measured weekly window regardless
+of which is binding; an explicitly inactive session publishes its five-hour reading for display only. An explicitly null
+five-hour bucket permits a session meter only when its finite measurement is explicitly active.
 
 `src/oauth/google-antigravity.ts` persists `loadCodeAssist`'s `paidTier.id`, falling back
 to `currentTier.id` (paid accounts report `free-tier` there), alongside the discovered project
@@ -100,7 +100,7 @@ Pool 2 selector leaves `anthropic2` only through an operator blocked-model redir
 
 `anthropicRoutingFor(instance)` in `src/oauth/anthropic-routing.ts` binds account
 selection, affinity, quorum, manual preference, cooldown and rotation to one
-instance. Legacy named exports mean the primary pool. Model routes widen only
+instance. Rate-limit parsing and scoring live in `src/oauth/anthropic-routing-score.ts`. Legacy named exports mean the primary pool. Model routes widen only
 within that instance's roster. Pure protocol/model transformations remain shared.
 Responses dispatch, continuation, sidecar and native Messages share the [finite funded-roster
 and physical-send intersection](../transports/responses-spend.md#credential-hop-reservations).
@@ -200,7 +200,7 @@ preserves, `null` deletes and an instance sets; an unset choice is never written
 and the raw advisory projection in `src/providers/quota/anthropic-decision-windows.ts`. Recognized `limits`
 rows (`session`, `weekly_all`, and model-scoped `weekly_scoped`) supersede legacy counterparts before selection.
 Duplicates, malformed shared measurements, unknown kinds or families, and non-boolean active flags make family
-enumeration incomplete. Finite shared readings inform routing and cooldown recovery even when inactive.
+enumeration incomplete. A finite `weekly_all` reading informs routing and cooldown recovery even when inactive. An explicitly inactive `session` publishes no five-hour percent (no routing, exhaustion or legacy fallback), only a display row; with a non-null legacy `five_hour` its real percent stays on the probe quota for cooldown recovery only.
 With explicit legacy `five_hour: null`, a five-hour meter requires a finite session marked active.
 
 Usage-based seats such as Enterprise can report an undated monthly fallback from enabled `extra_usage`.
@@ -456,10 +456,10 @@ a 403 entry is an entitlement refusal, an admission pause is a transient throttl
 exclusion is spent quota unless its revalidation send is in flight. Ties go to the transient hold.
 The refusal carries `usageLimit` only when no route candidate is eligible and every held account is
 on spent quota. Its `resetsAt` is computed apart from admission order: an account reopens when the
-last of its quota holds' upstream windows resets (`quotaResetAt`, recorded only when every rejected
+last of its quota holds' upstream windows resets (`quotaReset`, recorded only when every rejected
 window carried a reset, even when Retry-After set the deadline; or the family window reset), and the
-pool reports the earliest such account. It is null when any held account's reset is unknown.
-Retry-After remains the admission deadline.
+pool reports the earliest such account. It is null when any held account's reset is unknown. Its optional `window` names what that reset reopens; a refusal that marked no window rejected takes it from the upstream representative claim.
+Retry-After remains the admission deadline. A known reset and window also reach Messages clients as unified status, reset and representative-claim headers, without which Claude Code reads the 429 as a server throttle and never arms its automatic continue. Responses clients and combo children get none.
 
 `anthropicPoolCooldownResponse` in `src/server/responses/core-errors.ts` answers a usage limit with
 `formatUsageLimitReachedResponse` (`src/bridge/errors.ts`): 429, `usage_limit_reached` type and

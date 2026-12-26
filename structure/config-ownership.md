@@ -4,6 +4,22 @@
 manifest (`.opencodex-uninstall.json`) that bound what `ocx uninstall` may remove from the
 OpenCodex state root. The removal rules themselves are in [Config Surface](config.md).
 
+Ownership can be claimed only while the root is empty, so a writer calls
+`initializeConfigOwnership` before it creates anything there, its own lock files included. Saving
+the Codex runtime (`src/codex/runtime.ts`) does this before it takes the lock beside
+`codex-runtime.json`; otherwise a new home stays unowned and `ocx uninstall` refuses it
+(`tests/codex-integration/codex-catalog-writer.test.ts`).
+
+`ocx start`, `ocx ensure` and `ocx sync` claim an absent or empty home before they take their first
+lock in it: `src/service/home-mutation-lease.ts` before the service-state lease, and
+`acquireSyncGuard` in `src/update/sync-update-mutex.mjs` before the sync mutex. The npm launcher
+takes that mutex under Node, so creation lives in `src/lib/config-ownership-create.mjs`.
+
+A home that already holds anything is never claimed. Homes OpenCodex 2.100.30 and earlier left
+unowned look the same as a directory that held someone's files first, so uninstall refuses both, and
+`src/lib/config-ownership-refusal.ts` explains the cause and prints a command that moves it aside
+(`tests/config/config-ownership-first-command.test.ts`).
+
 ## One lock for every manifest update
 
 Every manifest read-modify-write holds one cross-process lock, `.opencodex-uninstall.lock` in the
@@ -171,3 +187,71 @@ file, the busy lock, a home without metadata, and log rotation.
 `tests/config/config-ownership-removal.test.ts` and `tests/config/config-ownership-uninstall.test.ts`
 cover linked and dangling parents, unreadable entries, a directory replaced after it is listed,
 final-component links, aliased roots, and the elevated refusal.
+
+## Windows permission steps
+
+`src/lib/windows-secret-acl.ts` sets the permissions of private files and folders. Asynchronous steps
+of one process run in order (`src/lib/windows-secret-acl-order.ts`): a file step waits for earlier steps
+on its folders, a folder step for earlier steps on or below it. Each step only waits for steps
+registered before it, so no circle can form, and the wait counts against its own deadline. A command
+that never exits holds later steps back for five seconds at most. Synchronous steps cannot wait.
+
+Every sequence is read back before it counts (`src/lib/windows-secret-acl-verify.ts`): inheritance off,
+full control for the user that no deny entry takes back, no inherited entry, no broad group, and the
+read entries of elevated staging when they were asked for. Another entry somebody set explicitly is
+accepted, and so is a deny entry for a group other than those, because membership is not known here;
+it grants nothing, and an open it blocks fails by itself. A wrong result repeats the sequence once, then fails with `EACLVERIFY`.
+`src/lib/windows-file-permissions.ts` reads the list without a child process on x64; elsewhere one
+`icacls /save` supplies it with account identifiers, because printed names depend on the console code
+page. A file or folder that already grants only the user, and is unchanged since before the read,
+needs no command.
+
+`src/lib/windows-secret-repair.ts` restores a private file that lost the entry of its user. It accepts a
+regular file with one name that belongs to the user and whose list is empty, or is cut off from its
+folder and holds only explicit entries of SYSTEM, Administrators and a logon session that may read,
+which Windows puts on a new file when its folder passes nothing on. The longer list also needs an
+owner that can be read. All of this and the file's identity are checked again right before the first
+command. The repair never changes owner or content and never elevates. A list with any other entry is left alone, even if none gives access. The native main claim, the owner lock, the installation secret, the service token and the
+Windows service lock use it when an open is refused, then open once more. For the service token that is the
+service install only. readServiceApiTokenState never changes permissions and reports the file as unusable. A caller that hardens before
+it opens needs no repair. `src/cli/doctor-private-files.ts` applies it in `ocx doctor` to the files the
+ownership manifest lists, a fixed list for homes without one, and the two lock files in CODEX_HOME.
+It judges a file by what the list gives the user's own account, because an elevated process can open
+files the user cannot open later. Trying to open the file only adds a refusal the list does not show. If the list cannot be read, a successful
+open counts only in a process without administrator rights. Otherwise doctor says that the file was not checked.
+An entry for Administrators counts for the user only if the account has those rights in every process, which
+`isAlwaysElevatedWindowsUser` reads from the process token.
+Only that command may also try a file owned by the Administrators group, which succeeds in an elevated
+terminal. Codex's own `auth.json` is never touched, also when both homes are one folder.
+
+`tests/windows/windows-secret-acl-order.test.ts`, `tests/windows/windows-secret-acl-verify.test.ts` and
+`tests/windows/windows-secret-repair.test.ts` cover these rules;
+`tests/windows/windows-secret-repair-native.test.ts` repairs real files on Windows.
+
+### Checks that read in the process first
+
+On Windows x64 every check in `src/lib/windows-owner-acl.ts` first reads owner and list in the process
+itself, through `src/lib/windows-held-permissions.ts`, and applies the same policies. Only a batch in which
+every entry clearly passes ends there. The whole batch goes to one PowerShell read, which decides as before, for:
+
+- an unknown entry type, a failed read or a refusal
+- an owner whose rights depend on group membership
+- a drive that is not a local fixed one, also when its type is unknown
+- a link in the path, a network path, a short name, a device name or another name the two readers could resolve differently
+- an object of another kind than expected, or a closing backslash after the name of a file
+
+The folders on the way are checked from the drive down before the object is opened. An
+asynchronous check pauses after every 64 entries and then checks the folders again. The
+object is opened once, for its attributes and permissions only, and without the backup privilege. Kind, final path, owner and list all come from that
+handle, and the final path has to be the one that was asked for. The check of the folders does not guarantee that a
+link is never followed: a program that may change such a folder can put one there between the check and the open.
+What the link leads to is never used, because its final path is another one. Known limit: a folder that is replaced
+during a check by another real folder with the same name is not noticed. The PowerShell read has the same gap, because
+it looks up one path after the other.
+
+Both reads share one limit, the caller's or five seconds, whichever is shorter. It includes the setup of the reader and is
+checked before every object. Reading
+that takes longer is a failed check and counts as one that ran out of time. A read in the process cannot be interrupted,
+and nothing else runs on that thread until it is over. That is why only local fixed drives are read there.
+`tests/windows/windows-held-permissions.test.ts` covers the order of these steps and
+`tests/windows/windows-owner-acl-readers-native.test.ts` compares both readers on real files.

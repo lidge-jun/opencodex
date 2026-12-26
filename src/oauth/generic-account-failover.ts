@@ -283,9 +283,13 @@ function accountListsModel(providerName: string, accountId: string, model: strin
  * never returned, so a field of only such accounts answers EMPTY rather than falling back to them.
  * Callers treat empty as "no account to move to", and the transport refuses the request through
  * {@link routeAntigravityModel}. Kiro listings remain a preference only.
+ *
+ * `admittedId` names an account whose own lease the request being judged already holds. That
+ * lease is discounted from the account's load, so a cap of N does not make the account that was
+ * just admitted look full to the very request holding the slot.
  */
 export function preferKiroModelSupport(
-  providerName: string, ids: string[], model?: string | null, config?: OcxConfig,
+  providerName: string, ids: string[], model?: string | null, config?: OcxConfig, admittedId?: string,
 ): string[] {
   if (!model) return ids;
   if (providerName === "google-antigravity") {
@@ -297,7 +301,7 @@ export function preferKiroModelSupport(
   if (providerName !== "kiro") return ids;
   const cap = config?.providers?.kiro?.oauthAccountFailover?.maxConcurrentPerAccount;
   const withRoom = typeof cap === "number" && Number.isInteger(cap) && cap >= 1 && cap <= 100
-    ? ids.filter(id => accountInFlight("kiro", id) < cap) : ids;
+    ? ids.filter(id => accountInFlight("kiro", id) - (id === admittedId ? 1 : 0) < cap) : ids;
   const positive = withRoom.filter(id => kiroAccountSupportsModel(id, model) === true);
   return positive.length ? positive : ids;
 }
@@ -671,7 +675,9 @@ export function noteGenericPoolSelection(
   const family = classifyModelFamilyForQuota(providerName, requestedModelId);
   const poolKey = genericPoolKey(providerName, family);
   const limit = genericStickyLimit(config, providerName);
-  const picked = pickRoundRobinAccount(poolKey, roundRobinCandidates(config, providerName, family, requestedModelId, Date.now()), limit);
+  // The Kiro lease for `accountId` is already held here; judge room as the proposal saw it.
+  const eligible = roundRobinCandidates(config, providerName, family, requestedModelId, Date.now(), accountId);
+  const picked = pickRoundRobinAccount(poolKey, eligible, limit);
   // The resolver may have admitted a different account than the ring proposed: a removal, a
   // reauth verdict or a manual selection can land during credential resolution. Realign the
   // cursor onto what actually served rather than leaving it on a road not taken.
@@ -685,10 +691,10 @@ export function noteGenericPoolSelection(
  */
 function roundRobinCandidates(
   config: OcxConfig, providerName: string, family: QuotaModelFamily | undefined,
-  requestedModelId: string | null | undefined, now: number,
+  requestedModelId: string | null | undefined, now: number, admittedId?: string,
 ): string[] {
   const modelReady = preferKiroModelSupport(providerName,
-    eligibleFailoverAccounts(providerName, now, family), requestedModelId, config);
+    eligibleFailoverAccounts(providerName, now, family), requestedModelId, config, admittedId);
   const live = withoutSpentAccounts(providerName, modelReady, requestedModelId, now);
   return live.length ? live : modelReady;
 }

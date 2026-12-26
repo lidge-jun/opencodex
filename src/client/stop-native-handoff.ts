@@ -7,7 +7,8 @@ import { getConfigDir } from "../config/paths";
 import { isLikelyOcxProcess, type ClientStopOwner, type RuntimePortState } from "../config/process-state";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { isProcessAlive } from "../lib/process-control";
-import { readSyncRuntime } from "./sync-runtime";
+import { retryWindowsFileOperation } from "../lib/windows-atomic-replace";
+import { readSyncRuntime } from "./sync-runtime-record";
 import { observeClientStopOwner, readClientStopProcessStart, type ClientStopOwnerStatus } from "./stop-teardown-owner";
 
 export type LinkStopRuntime = Required<Pick<RuntimePortState, "pid" | "port" | "attestationSecret">>;
@@ -33,7 +34,7 @@ export function readLinkNativeTeardownEvidence(): NativeTeardownEvidence[] {
     if (!nonce) return { state: "quarantined" };
     try {
       const path = join(getConfigDir(), name);
-      const bytes = readBoundedRegularFileSync(path, 4 * 1024);
+      const bytes = retryWindowsFileOperation({ run: () => readBoundedRegularFileSync(path, 4 * 1024) });
       const receipt: unknown = JSON.parse(bytes.toString("utf8"));
       return isValidPendingTeardownReceipt(receipt, nonce) ? { state: "valid", path, bytes, receipt } : { state: "invalid", nonce, detail: "malformed receipt" };
     } catch { return { state: "invalid", nonce, detail: "receipt is not bounded regular JSON" }; }

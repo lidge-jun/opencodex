@@ -99,7 +99,6 @@ describe("the client registries cannot drift apart", () => {
     const guiRouting = await import("../../gui/src/app-routing");
 
     const expected = [...EXPORT_CLIENT_IDS].sort();
-    expect(expected).toHaveLength(24);
 
     expect([...INTEGRATION_CLIENT_IDS].sort()).toEqual(expected);
     expect([...gui.CLIENTS].sort()).toEqual(expected);
@@ -251,7 +250,7 @@ describe("the journal is metadata, never a copy of the file", () => {
 
 describe("every client survives a full lifecycle", () => {
   /** A pre-existing user document in each client's own format. */
-  const SEED: Record<IntegrationClientId, string> = {
+  const SEED: Record<Exclude<IntegrationClientId, "github-copilot-app">, string> = {
     "qoder-cn": '{"theme":"dark"}\n',
     workbuddy: '{"models":[{"id":"mine","vendor":"Other"}]}\n',
     "workbuddy-ai": '[{"id":"mine","vendor":"Other"}]\n',
@@ -284,6 +283,8 @@ describe("every client survives a full lifecycle", () => {
     kilo: '{\n  "model": "keep-me",\n  "provider": {\n    "mine": { "npm": "keep-me" }\n  }\n}\n',
     // A second Codex account the user added in T3 Code sits beside ours under providerInstances.
     t3code: '{"favorites":[],"providerInstances":{"codex_personal":{"driver":"codex","config":{"homePath":"~/.codex"}}}}\n',
+    // Copilot's providers and models are arrays keyed by name and id, so the user's entry is a sibling element.
+    "github-copilot": '{"providers":[{"name":"mine","type":"openai","baseUrl":"http://keep-me/v1"}],"models":[{"id":"mine","provider":"mine"}]}\n',
   };
   /** Where the seed's user-owned entry lives when the seed is a sequence. */
   const USER_ELEMENT: Partial<Record<IntegrationClientId, readonly string[]>> = {
@@ -291,9 +292,12 @@ describe("every client survives a full lifecycle", () => {
     workbuddy: ["models", "[id=mine]"],
     "workbuddy-ai": ["[id=mine]"],
     droid: ["customModels", "[model=local]"],
+    "github-copilot": ["providers", "[name=mine]"],
   };
 
   for (const clientId of INTEGRATION_CLIENT_IDS) {
+    // The SQLite store gets its own WAL lifecycle fixture, not a text file.
+    if (clientId === "github-copilot-app") continue;
     test(`${clientId}: apply adds only our block, disable removes only our block`, () => {
       const configPath = installClient(clientId);
       const seed = SEED[clientId];

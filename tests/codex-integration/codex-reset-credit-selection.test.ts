@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { handleAccountAuthCommand } from "../../src/cli/account-auth";
 import { clearAccountQuota, clearMainAccountInfoCache } from "../../src/codex/auth-api";
 import { handleCodexAuthAPI } from "../../src/codex/auth-api/routes";
+import { codexUpstreamAccountKey } from "../../src/codex/auth-api/account-identity";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { openManualResetCreditOperation, settleManualResetCreditOperation } from "../../src/codex/reset-credit-operation-ledger";
 import { openManualResetCreditOperation as openLegacyOperation } from "../fixtures/reset-credit-ledger-origin-dev";
@@ -23,6 +25,7 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 const ICACLS_OK = { success: true, exitCode: 0, timedOut: false, stdout: "" };
 const CONSUME = "http://localhost/api/codex-auth/reset-credits/consume";
 const CONSUME_SELECTED = "http://localhost/api/codex-auth/reset-credits/consume-selected";
+const CONSUME_CONFIRMED = "http://localhost/api/codex-auth/reset-credits/consume-confirmed";
 const OP_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_OP_ID = "22222222-2222-4222-9222-222222222222";
 const THIRD_OP_ID = "33333333-3333-4333-a333-333333333333";
@@ -48,13 +51,22 @@ function seedPoolAccount(config: OcxConfig, id: string, chatgptAccountId = `acct
   });
 }
 
+function signIn(workspace: string, user: string | undefined, generation: number) {
+  const payload = Buffer.from(JSON.stringify({ generation, "https://api.openai.com/auth": {
+    chatgpt_account_id: workspace, chatgpt_user_id: user,
+  } })).toString("base64url");
+  writeFileSync(join(testDir, "codex", "auth.json"), JSON.stringify({
+    tokens: { access_token: `header.${payload}.fixture`, refresh_token: "fixture-refresh", account_id: workspace },
+  }));
+}
+
 async function post(url: string, body: unknown, config: OcxConfig): Promise<Response> {
   const req = new Request(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  return (await handleCodexAuthAPI(req, new URL(req.url), config))!;
+  return (await handleCodexAuthAPI(req, new URL(req.url), config, undefined, "gui-session"))!;
 }
 
 /** Records every upstream consume body so dispatches and their target are countable. */
@@ -136,6 +148,7 @@ describe("GET /api/codex-auth/reset-credits credit id", () => {
 
     expect(resp.status).toBe(200);
     expect(await resp.json()).toEqual({
+      sessionCanSpend: false,
       credits: [
         { id: CREDIT_A, granted_at: "2026-01-01T00:00:00Z", expires_at: "2026-02-01T00:00:00Z", status: "available" },
         { granted_at: "2026-01-02T00:00:00Z", expires_at: null },
@@ -151,6 +164,84 @@ describe("GET /api/codex-auth/reset-credits credit id", () => {
 });
 
 describe("POST reset-credit consume routes", () => {
+  test("CLI inspection works with an admin token, but every consume mode directs the operator to the dashboard", async () => {
+    const config = makeConfig();
+    writeFileSync(join(testDir, "admin-api-token"), "ocx_admin_" + "x".repeat(43));
+    signIn("fixture-workspace", "fixture-member", 1);
+    const upstream = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ credits: [{ id: CREDIT_A }], available_count: 1 }));
+    const stdout = spyOn(console, "log").mockImplementation(() => {});
+    const stderr = spyOn(console, "error").mockImplementation(() => {});
+    const calls: string[] = [];
+    const deps = { baseUrl: "http://localhost", fetchImpl: (async (input, init) => {
+      const req = new Request(input, init);
+      calls.push(req.url);
+      return (await handleCodexAuthAPI(req, new URL(req.url), config, undefined, "admin-token"))!;
+    }) as typeof fetch };
+    try {
+      expect(await handleAccountAuthCommand("reset-credits", ["main", "--confirm-account", "--json"], deps)).toBe(0);
+      const inventory = JSON.parse(stdout.mock.calls[0]![0]);
+      expect(inventory.available_count).toBe(1);
+      expect(inventory.accountReceipt).toMatch(/^uai1_[0-9a-f]{64}$/);
+      const selected = ["--credit-id", CREDIT_A, "--operation-id", OP_ID];
+      const confirmed = ["--account-receipt", inventory.accountReceipt];
+      for (const flags of [[], selected, confirmed, [...confirmed, ...selected]]) {
+        stderr.mockClear();
+        expect(await handleAccountAuthCommand("reset-credits", ["main", "--consume", "--yes", ...flags], deps)).toBe(1);
+        expect(stderr).toHaveBeenCalledWith(expect.stringContaining("Open Reset Credits for this account in the OCX dashboard"));
+      }
+      expect(calls).toEqual(["http://localhost/api/codex-auth/reset-credits?accountId=__main__&confirmAccount=1",
+        CONSUME, CONSUME_SELECTED, CONSUME_CONFIRMED, CONSUME_CONFIRMED]);
+      expect(upstream).toHaveBeenCalledTimes(1);
+      expect(stdout).toHaveBeenCalledTimes(1);
+    } finally { stdout.mockRestore(); stderr.mockRestore(); upstream.mockRestore(); }
+  });
+
+  test("confirmed count-only and selected spends follow the inspected native member across a token refresh", async () => {
+    const config = makeConfig();
+    const adminToken = "ocx_admin_" + "x".repeat(43);
+    writeFileSync(join(testDir, "admin-api-token"), adminToken);
+    const accountId = "__main__";
+    const workspace = "fixture-workspace";
+    const spent: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/backend-api/wham/rate-limit-reset-credits") return Response.json({ credits: [] });
+      if (path !== "/backend-api/wham/rate-limit-reset-credits/consume") throw new Error("unexpected fixture fetch");
+      spent.push(JSON.parse(String(init?.body)));
+      return Response.json({ code: "no_credit" });
+    }) as typeof fetch;
+    async function inspect() {
+      const req = new Request("http://localhost/api/codex-auth/reset-credits?accountId=__main__&confirmAccount=1");
+      const response = await handleCodexAuthAPI(req, new URL(req.url), config, undefined, "admin-token");
+      expect(response?.status).toBe(200);
+      return response!.json() as Promise<{ accountReceipt?: string }>;
+    }
+    signIn(workspace, undefined, 1);
+    expect(await inspect()).not.toHaveProperty("accountReceipt");
+    signIn(workspace, "fixture-member-A", 2);
+    const { accountReceipt } = await inspect();
+    expect(accountReceipt).toBe(codexUpstreamAccountKey(adminToken, workspace, "fixture-member-A"));
+    expect(accountReceipt).toMatch(/^uai1_[0-9a-f]{64}$/);
+    const generic = { accountId, accountReceipt };
+    const selected = { ...generic, creditId: CREDIT_A, operationId: OP_ID };
+    signIn(workspace, "fixture-member-B", 3);
+    for (const body of [generic, selected]) {
+      const refused = await post(CONSUME_CONFIRMED, body, config);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ code: "account_changed" });
+    }
+    for (const body of [{ accountId }, { ...selected, accountReceipt: "" }, { ...generic, creditId: null }]) {
+      expect((await post(CONSUME_CONFIRMED, body, config)).status).toBe(400);
+    }
+    expect(spent).toEqual([]);
+    signIn(workspace, "fixture-member-A", 4);
+    for (const body of [generic, selected]) expect((await post(CONSUME_CONFIRMED, body, config)).status).toBe(200);
+    expect(spent).toEqual([
+      { redeem_request_id: expect.any(String) },
+      { redeem_request_id: OP_ID, credit_id: CREDIT_A },
+    ]);
+  });
+
   test("generic /consume refuses a selector instead of spending a credit upstream chose", async () => {
     const config = makeConfig();
     seedPoolAccount(config, "generic-selector");

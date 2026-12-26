@@ -110,10 +110,13 @@ describe("paginated openai compatibility (#5321)", () => {
 
   test("the refusal code is defined once and read from that definition", () => {
     // The pair drifted once already between apply and restore. A literal in a second file is
-    // how it drifts again, so the only occurrences allowed are the constant and its consumers.
-    const provider = readFileSync(repoPath("src", "codex", "history-provider.ts"), "utf8");
-    const occurrences = provider.split(HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE).length - 1;
+    // how it drifts again, so the string is defined once in the rollout-file module and every
+    // other file imports the constant.
+    const rollout = readFileSync(repoPath("src", "codex", "history-rollout-file.ts"), "utf8");
+    const occurrences = rollout.split(HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE).length - 1;
     expect(occurrences).toBe(1);
+    expect(readFileSync(repoPath("src", "codex", "history-provider.ts"), "utf8"))
+      .not.toContain(`"${HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE}"`);
     expect(readFileSync(repoPath("src", "codex", "inject", "paginated-openai-compat.ts"), "utf8"))
       .not.toContain(`"${HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE}"`);
   });

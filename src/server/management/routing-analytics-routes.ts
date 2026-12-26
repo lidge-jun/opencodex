@@ -11,6 +11,7 @@ import {
   computeRoutingAnalytics,
 } from "../../routing/analytics";
 import { jsonResponse } from "../auth-cors";
+import { historyResponse } from "./history-response";
 import type { ManagementContext } from "./context";
 
 function parseQueryInt(raw: string | null): number | undefined | "invalid" {
@@ -62,13 +63,15 @@ export async function handleRoutingAnalyticsRoutes(ctx: ManagementContext): Prom
     );
   }
 
-  const result = await computeRoutingAnalytics({
+  return historyResponse(async ready => {
+    await ready();
+    return jsonResponse(await computeRoutingAnalytics({
     provider: url.searchParams.get("provider")?.trim() || undefined,
     model: url.searchParams.get("model")?.trim() || undefined,
     profileId: url.searchParams.get("profileId")?.trim() || undefined,
     surface: url.searchParams.get("surface")?.trim() || undefined,
     from,
     to,
-  }, { maxRows });
-  return jsonResponse(result, 200, req, config);
+  }, { maxRows }), 200, req, config);
+  }, req, config);
 }

@@ -71,7 +71,7 @@ describe("Google wire compiler", () => {
       stream: false,
       options: {},
       context: {
-        messages: [{ role: "user", content: "Use the tool" }],
+        messages: [{ role: "user", content: "Use the tool", timestamp: 1 }],
         tools: [{ name: originalName, description: "Test", parameters: { type: "object" } }],
       },
     } as OcxParsedRequest);
@@ -88,6 +88,32 @@ describe("Google wire compiler", () => {
       type: "tool_call_start",
       name: originalName,
     });
+  });
+
+  test("maps developer text and keeps a named tool choice aligned with its compiled declaration", async () => {
+    const name = "Display title";
+    const adapter = createGoogleAdapter({
+      adapter: "google",
+      baseUrl: "https://generativelanguage.googleapis.com",
+      apiKey: "test-key",
+    });
+    const request = await adapter.buildRequest({
+      modelId: "gemini-3.5-flash",
+      stream: false,
+      options: { toolChoice: { name } },
+      context: {
+        messages: [
+          { role: "developer", content: "Use the title formatter.", timestamp: 1 },
+          { role: "user", content: "Write a title.", timestamp: 2 },
+        ],
+        tools: [{ name, description: "Title formatter", parameters: { type: "object" } }],
+      },
+    } as OcxParsedRequest);
+    const body = JSON.parse(request.body);
+    const wireName = body.tools[0].functionDeclarations[0].name as string;
+    expect(wireName).not.toBe(name);
+    expect(body.contents[0]).toEqual({ role: "user", parts: [{ text: "Use the title formatter." }] });
+    expect(body.toolConfig.functionCallingConfig).toEqual({ mode: "ANY", allowedFunctionNames: [wireName] });
   });
 
   test("repairs only the tool schema named by a Claude-on-Antigravity 400", () => {

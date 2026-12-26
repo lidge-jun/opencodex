@@ -17,7 +17,7 @@ sticky session affinity 與依用量的新工作階段選擇。它**不**控制 
 會在合格帳號之間選擇：`quota`（預設）保留現用帳號，直到 `anthropicAccountPool.quotaWindow` 所設定視窗的用量
 （`five-hour` 為預設，亦可選 `weekly` 或 `max-utilization`）達到 `autoSwitchThreshold`
 （預設 80），然後轉到用量最低的帳號，並優先選擇低於自身閾值的帳號；
-`round-robin` 平均分散（`stickyLimit`，預設 `1`）；`fill-first` 一直使用作用中帳號直到冷卻、重新認證
+`round-robin` 會將未綁定的新工作階段平均分配至在 `quotaWindow` 中仍低於各自有效 `autoSwitchThreshold` 的候選帳號（未知用量與有效門檻 `0` 也視為有餘量；候選篩選依序優先保留同時通過 `weekly` 5 小時視窗與模型耗盡檢查的帳號，若模型過濾不留任何候選則退回視窗可用帳號，僅在視窗過濾也不留候選時才放寬至全部合格帳號，再對該集合套用門檻餘量偏好；`stickyLimit`，預設 `1`）；`fill-first` 一直使用作用中帳號直到冷卻、重新認證
 或達到閾值，然後前進。它**預設關閉**，仍屬實驗性功能。
 
 儀表板會列出帳號池的適用條件：你本人擁有或獲授權使用的訂閱、官方 Claude Code 用戶端，以及有人看顧的工作階段。
@@ -34,7 +34,7 @@ Anthropic 未認可自動帳號池；同一組織的帳號可能共用配額（�
 - Token 更新失敗保留既有 `needsReauth` 規則。明確的訂閱或帳號計費 403 可在輸出前切換帳號，冷卻遵循 `Retry-After` 或預設十分鐘；一般權限拒絕不切換。詳見[帳號復原](/guides/claude-code/)。
 - 如果每個合格帳號都在冷卻，proxy 會回傳 **429**（不是 401），並在已知時附上 `Retry-After`。
 - 復原（包括 429 容錯移轉）會使用 `quotaWindow` 為合格的替代帳號排序，且不改變現有的冷卻或
-  容錯移轉上限；`round-robin` 會忽略 `quotaWindow`。
+  容錯移轉上限；`round-robin` 在 429 容錯移轉替代帳號維持一般環狀順序，而在配置未綁定新工作階段時會依 `quotaWindow` 評估各候選帳號的有效 `autoSwitchThreshold` 餘量。
 
 請見 [Configuration](/zh-tw/reference/configuration/providers/#anthropicaccountpool實驗性)。
 
@@ -54,7 +54,7 @@ ocx claude
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | 自動上下文壓縮閾值（預設 `829800`）；僅在啟用自動上下文時注入 |
 | `ANTHROPIC_MODEL` | `claudeCode.model`（可選） |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claudeCode.tierModels.haiku ?? claudeCode.smallFastModel`（可選，也包括舊版 `ANTHROPIC_SMALL_FAST_MODEL`） |
-| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`。使用訂閱在本機啟動時，若已啟用 `nativePassthrough`，且情境視窗的計算模式為 1M（預設），符合自動標記條件的未設定欄位會填入原生 `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]`。Fable 在 Claude Code 2.1.290 或更新版本中使用 `claude-fable-5-2[1m]`，版本較舊或未知時使用 `claude-fable-5-1[1m]`。將 `claudeCode.contextAccounting` 設為 `200k` 會停用自動加上 `[1m]` 標記，未設定的欄位會維持空白。 儀表板的手動啟動指令只會在已設定 Fable 欄位時匯出該變數。欄位空白時，由貼上指令的終端機中執行的 Claude Code 選擇 Fable 模型。 |
+| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`。使用訂閱在本機啟動時，若已啟用 `nativePassthrough`，且情境視窗的計算模式為 1M（預設），符合自動標記條件的未設定欄位會填入原生模型：Claude Code 2.1.354 或更新版本使用 `claude-opus-5-6[1m]` / `claude-sonnet-5-6[1m]`，版本較舊或未知時使用 `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]`。Fable 在 Claude Code 2.1.290 或更新版本中使用 `claude-fable-5-2[1m]`，版本較舊或未知時使用 `claude-fable-5-1[1m]`。將 `claudeCode.contextAccounting` 設為 `200k` 會停用自動加上 `[1m]` 標記，未設定的欄位會維持空白。 儀表板的手動啟動指令只會在已設定 Fable 欄位時匯出該變數。欄位空白時，由貼上指令的終端機中執行的 Claude Code 選擇 Fable 模型。 |
 | `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE,HAIKU}_MODEL_NAME` | OpenCodex 將層級槽位設為路由別名時對應的 `/model` 標籤（例如 `ocx-claude-native--gpt-6.1-sol` → `gpt-6.1-sol (native)`）。launchd 系統環境與 shell 掛鉤中也成對寫入。模型 ID 仍為別名。您自行設定的槽位或標籤不會被修改 |
 | `CLAUDE_CODE_ALWAYS_ENABLE_EFFORT` | 啟用 `alwaysEnableEffort` 時設為 `1`（條件注入） |
 | `ENABLE_TOOL_SEARCH` | 設定 `claudeCode.toolSearch` 時注入（條件注入；預設不注入，沿用 Claude Code 自身的預設值） |
@@ -221,6 +221,10 @@ shell 不受影響，必須重新開啟。
 source hook，以自動載入該檔案，但僅限 `PATH` 中存在可執行的 Claude Code CLI。Claude Code
 不存在或系統環境整合未啟用時，啟動程序和 `ocx ensure` 會移除 OpenCodex 自己寫入的 hook。
 Claude Desktop 使用獨立 profile，不會觸發 shell hook 安裝。
+
+未設定 Opus 和 Sonnet 欄位時，共用值會依循代理找到的 Claude Code 版本。如果新 shell 自己的 `claude` 早於 2.1.354，`claude-env.sh` 會把該 shell 切換為 `claude-opus-5-5[1m]` 和 `claude-sonnet-5-5[1m]`。它依據載入該檔案時的 `PATH`，從已安裝的檔案讀取版本，不會啟動 Claude Code。如果無法確定版本，則保留共用值。只從 `launchctl` 取得環境的應用程式一律使用共用值。如果這類應用程式執行較舊的 Claude Code，請在 OpenCodex 中設定這兩個欄位。您在 shell 中匯出的值，或在 opencodex 注入該鍵之前用 `launchctl` 設定的值，仍然優先，因此請先修改或刪除它。
+
+每個欄位會個別處理。只有當欄位未在 OpenCodex 中設定、且其值與自動值完全一致時，`claude-env.sh` 才會切換它。您自己匯出的值會保留，除非它與自動值相同。
 
 可以在設定中設定 `claudeCode.systemEnv: false`，或使用 GUI 開關來停用。此功能僅適用於
 macOS；在其他平臺上，請使用 `ocx claude`。

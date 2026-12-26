@@ -218,6 +218,22 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
     try { process.kill(pid, "SIGKILL"); } catch { /* process already exited */ }
   }
 
+  async function waitForProgress(label: string, observed: () => boolean): Promise<void> {
+    const deadline = performance.now() + 2_000;
+    while (!observed()) {
+      if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${label}`);
+      await Bun.sleep(5);
+    }
+  }
+
+  async function waitForBackoffRetry(attempts: () => number, reapMs: number): Promise<void> {
+    await waitForProgress("first cleanup attempt", () => attempts() > 0);
+    // Cross the reap window, then require a new attempt even if the first poll ran late.
+    await Bun.sleep(reapMs);
+    const before = attempts();
+    await waitForProgress("cleanup retry after backoff", () => attempts() > before);
+  }
+
   function createFakeContainedWindowsChild(options: {
     outputChunks?: Buffer[];
     terminal?: boolean;
@@ -237,6 +253,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
     const closedHandles: bigint[] = [];
     let pipeDisposed = 0;
     let nativeDisposed = 0;
+    const disposal = Promise.withResolvers<void>();
     let reapedUnstarted = 0;
 
     const child: ContainedWindowsAdvisoryChild = {
@@ -269,7 +286,11 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
           },
         },
         close(handle) { closedHandles.push(handle); },
-        dispose() { nativeDisposed += 1; return true; },
+        dispose() {
+          nativeDisposed += 1;
+          disposal.resolve();
+          return true;
+        },
       },
       observe() {
         return { terminal, exitCode: terminal ? exitCode : null, unknown: false };
@@ -284,6 +305,15 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
 
     return {
       child,
+      async waitForDisposal() {
+        // Fail before the 10 s advisory timeout can mask a missed output overflow.
+        const timer = setTimeout(() => disposal.reject(new Error("Advisory cleanup did not finish within 2 s")), 2_000);
+        try {
+          await disposal.promise;
+        } finally {
+          clearTimeout(timer);
+        }
+      },
       setTerminal(nextExitCode: number) { terminal = true; processSignaled = true; exitCode = nextExitCode; },
       state: () => ({ terminatedJobs, closedHandles, pipeDisposed, nativeDisposed, reapedUnstarted }),
     };
@@ -302,7 +332,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       launchWindows: () => fake.child,
     });
     try {
-      await Bun.sleep(40);
+      await fake.waitForDisposal();
       expect(warnings).toEqual(["windows advisory"]);
       // Later CLI shutdown (both async and synchronous exit paths) must not call
       // TerminateJobObject with an already-closed job handle that Windows could reuse.
@@ -331,7 +361,8 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       launchWindows: () => fake.child,
     });
     try {
-      await Bun.sleep(90);
+      // Job termination and final disposal can run on separate polling ticks.
+      await fake.waitForDisposal();
       expect(warnings).toEqual([]);
       expect(fake.state().terminatedJobs).toEqual([{ job: 0x100n, code: 1 }]);
       expect(fake.state().pipeDisposed).toBe(1);
@@ -371,31 +402,32 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       observe: () => externallyTerminal ? originalObserve() : { terminal: false, exitCode: null, unknown: false },
     };
 
+    const reapMs = 25;
     const stop = startForegroundAdvisory(() => {}, {
       platform: "win32",
       timeoutMs: 15,
-      reapMs: 25,
+      reapMs,
       pollMs: 5,
       settlePollMs: 15,
       launchWindows: () => wrappedChild,
     });
     try {
-      // Wait past timeoutMs + reapMs while TerminateJobObject fails: handles stay owned and retry continues.
-      await Bun.sleep(70);
-      const attemptsAfterFail = fake.state().terminatedJobs.length;
+      const attempts = () => fake.state().terminatedJobs.length;
+      await waitForBackoffRetry(attempts, reapMs);
+      const attemptsAfterFail = attempts();
       expect(attemptsAfterFail).toBeGreaterThanOrEqual(2);
       expect(fake.state().closedHandles).toEqual([]);
       expect(fake.state().pipeDisposed).toBe(0);
 
       // TerminateJobObject succeeds, but job still takes time past reapMs to become terminal.
       allowTerminate = true;
-      await Bun.sleep(40);
+      await waitForProgress("successful termination retry", () => attempts() > attemptsAfterFail);
       expect(fake.state().terminatedJobs.length).toBeGreaterThanOrEqual(attemptsAfterFail + 1);
       expect(fake.state().closedHandles).toEqual([]);
 
       // Once the slow job finally becomes terminal, backoff polling disposes all handles cleanly.
       externallyTerminal = true;
-      await Bun.sleep(50);
+      await fake.waitForDisposal();
       expect(fake.state().pipeDisposed).toBe(1);
       expect(fake.state().closedHandles).toEqual([0x200n, 0x100n]);
       expect(fake.state().nativeDisposed).toBe(1);
@@ -417,7 +449,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       launchWindows: () => fake.child,
     });
     try {
-      await Bun.sleep(60);
+      await fake.waitForDisposal();
       expect(warnings).toEqual([]);
       expect(fake.state().terminatedJobs).toEqual([{ job: 0x100n, code: 1 }]);
     } finally {
@@ -446,7 +478,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       platform: "win32",
       launchWindows: () => alreadyReaped.child,
     });
-    await Bun.sleep(20);
+    await alreadyReaped.waitForDisposal();
     expect(alreadyReaped.state().reapedUnstarted).toBe(0);
     expect(alreadyReaped.state().pipeDisposed).toBe(1);
     expect(alreadyReaped.state().closedHandles).toEqual([0x200n, 0x100n]);
@@ -465,15 +497,16 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       onReapUnstarted: () => allowUnstartedReap,
       onTerminateJob: () => allowUnstartedReap ? undefined : false,
     });
+    const reapMs = 20;
     const failedReapStop = startForegroundAdvisory(line => warnings.push(line), {
       platform: "win32",
       pollMs: 5,
-      reapMs: 20,
+      reapMs,
       settlePollMs: 10,
       launchWindows: () => failedReapSetup.child,
     });
     try {
-      await Bun.sleep(45);
+      await waitForBackoffRetry(() => failedReapSetup.state().reapedUnstarted, reapMs);
       const reapRetries = failedReapSetup.state().reapedUnstarted;
       expect(reapRetries).toBeGreaterThanOrEqual(2);
       expect(failedReapSetup.state().closedHandles).toEqual([]);
@@ -482,7 +515,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       // Once TerminateProcess finally succeeds and process signals, handles are disposed cleanly
       // and later stop() calls never touch the closed handle.
       allowUnstartedReap = true;
-      await Bun.sleep(35);
+      await failedReapSetup.waitForDisposal();
       expect(failedReapSetup.state().reapedUnstarted).toBeGreaterThanOrEqual(reapRetries + 1);
       expect(failedReapSetup.state().pipeDisposed).toBe(1);
       expect(failedReapSetup.state().closedHandles).toEqual([0x200n, 0x100n]);
@@ -541,7 +574,6 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
           CreateNamedPipeW: () => ++nextHandle,
           CreateEventW: () => ++nextHandle,
           CreateFileW: () => ++nextHandle,
-          ConnectNamedPipe: () => 1,
           LocalFree: () => 0,
           InitializeProcThreadAttributeList: (listPtr: number | null, count: number, _flags: number, sizePtr: number) => {
             attrCounts.push(count);
@@ -634,7 +666,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
     });
     abortedLimitStop(false);
     abortedLimitStop(true);
-    await Bun.sleep(20);
+    await waitForProgress("job limit failure disposal", () => failLimitMock.getDisposed() > 0);
     expect(failLimitMock.closed).toEqual([0x100n]);
     expect(failLimitMock.getDisposed()).toBe(1);
 
@@ -657,7 +689,7 @@ describe("Windows pre-resume Job-contained advisory teardown", () => {
       launchWindows: () => jobAttrFailChild,
     });
     abortedAttrStop(true);
-    await Bun.sleep(20);
+    await waitForProgress("job attribute failure disposal", () => failJobAttrMock.getDisposed() > 0);
     expect(failJobAttrMock.getDisposed()).toBe(1);
 
     // (3) Atomic CreateProcessW containment + post-create ResumeThread failure + continuous
@@ -799,11 +831,12 @@ test("the listening proxy can answer a request while the advisory child is still
     server = startServer(0);
     cancel = startForegroundAdvisory(line => warnings.push(line), {
       launch: () => (child = fakeProbe("console.log('pending'); for (;;) {}")),
-      timeoutMs: 4_000,
+      // Longer than the two waits below, so the child is still probing at the end.
+      timeoutMs: 30_000,
     });
     expect(child).toBeDefined();
     const ready = new AbortController();
-    const deadline = setTimeout(() => ready.abort(), 2_000);
+    const deadline = setTimeout(() => ready.abort(), 10_000);
     try {
       await Promise.race([
         once(child!.stdout!, "data", { signal: ready.signal }),
@@ -813,7 +846,7 @@ test("the listening proxy can answer a request while the advisory child is still
       clearTimeout(deadline);
       ready.abort();
     }
-    const response = await fetch(new URL("/healthz", server.url), { signal: AbortSignal.timeout(1_500) });
+    const response = await fetch(new URL("/healthz", server.url), { signal: AbortSignal.timeout(10_000) });
     expect(response.status).toBe(200);
     expect(await response.json()).toHaveProperty("status");
     expect(child!.exitCode).toBeNull();

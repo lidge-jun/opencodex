@@ -59,6 +59,19 @@ test("a malformed identity field is unknown, and an older marker keeps its probe
   expect(inspectUpdateMarker(home(mutating({})), { signal: fails("ESRCH") })).toBe("free");
 });
 
+test("a failed Windows marker that names its installer by host scope alone is judged on that installer (#9704)", () => {
+  // The reported shape: terminal phase, host-only scope, installer PID without a creation identity.
+  const WINDOWS_HOST = { host: "w".repeat(32) };
+  const marker = { pid: WORKER, phase: "failed", startedAt: 1_000, ownerScope: WINDOWS_HOST, installerPid: INSTALLER, fenceUntil: 2_000, terminationUnconfirmed: true };
+  const inspect = (kill: ProcessHolderIo["kill"], fields: Record<string, unknown> = {}, now = 3_000) =>
+    inspectUpdateMarker(home({ ...marker, ...fields }), { now: () => now, platform: "win32", holder: { platform: "win32", ownScope: WINDOWS_HOST, kill } });
+  expect(inspect(fails("ESRCH"), {}, 1_500)).toBe("active");
+  expect(inspect(fails("ESRCH"))).toBe("free");
+  expect(inspect(fails("EPERM"))).toBe("active");
+  expect(inspect(() => true)).toBe("active");
+  expect(inspect(fails("ESRCH"), { ownerScope: { host: "x".repeat(32) } })).toBe("unknown");
+});
+
 test("the session writes the worker's identity into every marker phase", async () => {
   const root = home();
   const session = createOrchestratedChildSession({ home: root, verifyIdentity: async () => true, holder: io(() => true) });

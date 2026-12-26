@@ -38,7 +38,7 @@ const MAX_CAPABILITY = 256;
 export const PENDING_TTL_MS = 10 * 60 * 1000;
 export const SCOPE_PARTS = ["cohort", "provider", "destination", "adapter", "model", "credential", "authMode"] as const;
 // api.anthropic.com only. Fable 5.1 stays off until its wire id is checked against the Mythos rule.
-const IN_SCOPE_MODEL = /^(claude-)?(mythos-5-1|opus-5-5|opus-5|sonnet-5-5|haiku-5-5)$/;
+const IN_SCOPE_MODEL = /^(claude-)?(mythos-5-1|opus-5-6|opus-5-5|opus-5|sonnet-5-6|sonnet-5-5|haiku-5-5)$/;
 const ENDPOINT = "api.anthropic.com";
 // Effort names the serializer can emit (anthropic.ts adaptiveEffort / reasoningBudget).
 const EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);

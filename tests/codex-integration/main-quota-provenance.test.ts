@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAIN_CODEX_ACCOUNT_ID as MAIN } from "../../src/codex/account-id";
+import { dueCodexQuotaAutoRefreshWindows } from "../../src/codex/quota-auto-refresh";
 import { isCodexAccountHeldForCredits } from "../../src/codex/account-credit-use";
 import { hasSpendableCodexCredits } from "../../src/codex/quota-types";
 import { getMainAccountHardLockStatus } from "../../src/codex/main-account-hard-lock";
@@ -46,6 +47,7 @@ import type { NativeProfileContext } from "../../src/codex/native-profile-store"
 import { repoPath, repoRoot } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { INTERNAL_DEADLINE_MS, SPAWN_BUDGET_MS } from "../helpers/test-budget";
+import { setPlatformForTests } from "../../src/lib/windows-secret-acl";
 
 const QUOTA_PROVENANCE_IMPORT_PROLOGUE = `
         import { getAccountQuota, getMainPolicyQuota } from ${JSON.stringify(repoPath("src/codex/quota.ts"))};
@@ -320,6 +322,28 @@ describe("main policy quota writes", () => {
   });
 });
 
+test("a weekly-only Main observation pauses a saved short activation until the credential changes", () => {
+  const now = Date.now();
+  const cfg = { defaultProvider: "openai", providers: {}, codexQuotaAutoRefresh: {
+    [MAIN]: { fiveHour: true, nextFiveHourResetAt: now },
+  } };
+  const data: WhamUsageResponse = { rate_limit: {
+    allowed: true, primary_window: { used_percent: 35, limit_window_seconds: 604_800 }, secondary_window: null,
+  } };
+  const writer = writerFor();
+  // A parsed display flag alone cannot suspend an activation. Only the
+  // original WHAM result binds the absence to this credential generation.
+  setAccountQuotaFromParsed(MAIN, parseUsageQuota(data), undefined, writer, parseMainPolicyUsageQuota(data));
+  expect(dueCodexQuotaAutoRefreshWindows(cfg, MAIN, getAccountQuota(MAIN), now)).toEqual({ fiveHour: now });
+  setAccountQuotaFromParsed(MAIN, parseUsageQuota(data), undefined, writer, parseMainPolicyUsageQuota(data),
+    undefined, false, true, null, { data });
+  const sample = getAccountQuota(MAIN);
+  expect(sample?.shortWindowAbsent).toBe(true);
+  expect(dueCodexQuotaAutoRefreshWindows(cfg, MAIN, sample, now)).toBeNull();
+  observeMainQuotaIdentity("fixture-main-b");
+  expect(dueCodexQuotaAutoRefreshWindows(cfg, MAIN, sample, now)).toEqual({ fiveHour: now });
+});
+
 test("window replacement persists without carrying its proof into later partial updates", async () => {
   const cfg = { codexMainAccountHardLock: true };
   const writer = writerFor();
@@ -335,14 +359,17 @@ test("window replacement persists without carrying its proof into later partial 
   } });
   // Execute quota's actual debounced serializer through the existing deterministic clock.
   const persisted = await flushPersistence();
-  expect(JSON.parse(persisted).mainPolicyQuota.quota.weeklyPercent).toBe(35);
-  expect(persisted).not.toContain("shortWindowAbsent");
+  const snapshot = JSON.parse(persisted);
+  expect(snapshot.mainPolicyQuota.quota.weeklyPercent).toBe(35);
+  expect(snapshot.mainPolicyQuota.quota).not.toHaveProperty("shortWindowAbsent");
+  expect(snapshot.quotas[MAIN].shortWindowAbsent).toBe(true);
   clearAccountQuota();
   writeFileSync(join(testDir, "codex-quota-cache.json"), persisted);
   expect(getMainAccountHardLockStatus(cfg).state).toBe("ready");
   expect(getMainPolicyQuota()?.shortPercent).toBeUndefined();
   expect(getAccountQuota(MAIN)?.shortPercent).toBeUndefined();
   publish({ rate_limit: { primary_window: { used_percent: 99, limit_window_seconds: 18_000 } } });
+  expect(getAccountQuota(MAIN)).not.toHaveProperty("shortWindowAbsent");
   publish({ rate_limit: { primary_window: { used_percent: 0 } } });
   expect(getMainAccountHardLockStatus(cfg).state).toBe("blocked");
 });
@@ -565,8 +592,10 @@ describe("main policy quota durability and lifecycle", () => {
     } finally { observer.restore(); Database.prototype.query = query; }
   });
 
-  test("claim observation leaves stateful error-code mapping unchanged", async () => {
+  // The Windows branch looks at the code of a refused open as well. Linux CI has to see that too.
+  test.each([null, "win32"] as const)("claim observation leaves stateful error-code mapping unchanged (forced platform: %s)", async platform => {
     const context = { codexHome: testDir } as NativeProfileContext;
+    setPlatformForTests(platform);
     async function run(observed: boolean) {
       let reads = 0;
       const error = Object.defineProperty(new Error("private-marker-code"), "code", {
@@ -579,10 +608,12 @@ describe("main policy quota durability and lifecycle", () => {
         return { code: mapped.code, reads, diagnostics: observer?.snapshot() };
       } finally { observer?.restore(); baseline?.mockRestore(); }
     }
-    const baseline = await run(false);
-    const observed = await run(true);
-    expect(baseline).toMatchObject({ code: "NATIVE_MAIN_CLAIM_BUSY", reads: 1 });
-    expect(observed).toMatchObject({ code: baseline.code, reads: baseline.reads, diagnostics: { failure: { phase: "open" } } });
+    try {
+      const baseline = await run(false);
+      const observed = await run(true);
+      expect(baseline).toMatchObject({ code: "NATIVE_MAIN_CLAIM_BUSY", reads: 1 });
+      expect(observed).toMatchObject({ code: baseline.code, reads: baseline.reads, diagnostics: { failure: { phase: "open" } } });
+    } finally { setPlatformForTests(null); }
   });
 
   test("claim diagnostics never execute an ACL accessor that tampers with allowlists", async () => {

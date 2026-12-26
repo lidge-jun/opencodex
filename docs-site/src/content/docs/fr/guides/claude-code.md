@@ -18,7 +18,7 @@ sessions uniquement, `anthropicAccountPool.strategy` sélectionne un compte éli
 conserve le compte actif jusqu'à ce que son utilisation dans la fenêtre définie par
 `anthropicAccountPool.quotaWindow` (`five-hour` par défaut, `weekly` ou `max-utilization`) atteigne
 `autoSwitchThreshold` (80 par défaut), puis passe au compte le moins utilisé, en privilégiant les comptes encore sous leur propre seuil ; `round-robin`
-répartit les sessions uniformément (`stickyLimit`, `1` par défaut) ; `fill-first` utilise le compte actif jusqu'à
+répartit uniformément les nouvelles sessions non liées entre les candidats encore sous leur `autoSwitchThreshold` effectif dans `quotaWindow` (une utilisation inconnue et un seuil effectif de `0` comptent comme ayant de la marge ; le filtrage privilégie d'abord les comptes qui passent les filtres de fenêtre 5 heures en `weekly` et d'épuisement de modèle, retombe sur les comptes disponibles par fenêtre si le filtre de modèle n'en laisse aucun, puis sur tous les comptes éligibles uniquement si le filtre de fenêtre n'en laisse aucun, avant d'appliquer la préférence de seuil à cet ensemble ; `stickyLimit`, `1` par défaut) ; `fill-first` utilise le compte actif jusqu'à
 un délai de récupération, une réauthentification ou le seuil, puis passe au suivant. Cette fonction est
 **désactivée par défaut** et reste expérimentale.
 
@@ -42,7 +42,8 @@ Comportement lorsque cette option est activée :
   lorsqu'il est connu.
 - La récupération, y compris le basculement 429, utilise `quotaWindow` pour classer les comptes de
   remplacement admissibles, sans modifier les limites existantes de temporisation ou de basculement ;
-  `round-robin` ignore `quotaWindow`.
+  `round-robin` conserve l'ordre d'anneau simple pour les basculements 429, tandis que le placement de
+  nouvelles sessions non liées évalue le `autoSwitchThreshold` effectif de chaque candidat dans `quotaWindow`.
 
 Voir [Configuration](/fr/reference/configuration/providers/#anthropicaccountpool-expérimental).
 
@@ -62,7 +63,7 @@ ocx claude
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | Seuil de compactage du contexte automatique (par défaut `829800`) ; injecté uniquement lorsque le contexte automatique est activé |
 | `ANTHROPIC_MODEL` | `claudeCode.model` (facultatif) |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claudeCode.tierModels.haiku ?? claudeCode.smallFastModel` (facultatif ; ancien `ANTHROPIC_SMALL_FAST_MODEL` également) |
-| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. Lors d’un lancement local par abonnement, avec `nativePassthrough` activé et le mode de comptabilisation du contexte à 1M (par défaut), chaque emplacement non configuré éligible au marquage automatique reçoit son modèle natif : `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]`. Fable utilise `claude-fable-5-2[1m]` avec Claude Code 2.1.290 ou ultérieur, et `claude-fable-5-1[1m]` si la version est antérieure ou inconnue. Régler `claudeCode.contextAccounting` sur `200k` désactive le marquage automatique `[1m]` et laisse vides les emplacements non configurés. Le bloc d’environnement manuel du tableau de bord exporte Fable uniquement si son emplacement est configuré. Sinon, le modèle Fable est choisi par Claude Code dans le terminal où le bloc est collé. |
+| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. Lors d’un lancement local par abonnement, avec `nativePassthrough` activé et le mode de comptabilisation du contexte à 1M (par défaut), chaque emplacement non configuré éligible au marquage automatique reçoit son modèle natif : `claude-opus-5-6[1m]` / `claude-sonnet-5-6[1m]` avec Claude Code 2.1.354 ou ultérieur, et `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]` si la version est antérieure ou inconnue. Fable utilise `claude-fable-5-2[1m]` avec Claude Code 2.1.290 ou ultérieur, et `claude-fable-5-1[1m]` si la version est antérieure ou inconnue. Régler `claudeCode.contextAccounting` sur `200k` désactive le marquage automatique `[1m]` et laisse vides les emplacements non configurés. Le bloc d’environnement manuel du tableau de bord exporte Fable uniquement si son emplacement est configuré. Sinon, le modèle Fable est choisi par Claude Code dans le terminal où le bloc est collé. |
 | `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE,HAIKU}_MODEL_NAME` | Libellé `/model` d'un emplacement de niveau qu'OpenCodex règle sur un alias routé (par exemple `ocx-claude-native--gpt-6.1-sol` → `gpt-6.1-sol (native)`). La même paire est écrite dans l'environnement système launchd et dans le hook shell. L'identifiant du modèle reste l'alias. Un emplacement ou un libellé que vous définissez vous-même n'est pas modifié |
 | `CLAUDE_CODE_ALWAYS_ENABLE_EFFORT` | `1` lorsque `alwaysEnableEffort` est activé (conditionnel) |
 | `ENABLE_TOOL_SEARCH` | `claudeCode.toolSearch` lorsqu'il est défini (conditionnel ; non injecté par défaut, la valeur par défaut de Claude Code s’applique) |
@@ -310,6 +311,10 @@ seules les clés injectées par opencodex sont supprimées). Le proxy écrit ég
 présent dans le `PATH`. Au démarrage et avec `ocx ensure`, le hook appartenant à OpenCodex est supprimé
 si aucun exécutable du CLI Claude Code n’est trouvé dans le `PATH` ou si l’intégration de l’environnement
 système est inactive. Claude Desktop utilise son propre profil et ne déclenche pas l’installation du hook shell.
+
+Tant que les emplacements Opus et Sonnet ne sont pas définis, les valeurs partagées suivent la version de Claude Code trouvée par le proxy. Si le `claude` d'un nouveau shell est antérieur à 2.1.354, `claude-env.sh` fait passer ce shell à `claude-opus-5-5[1m]` et `claude-sonnet-5-5[1m]`. Il lit la version dans les fichiers installés sans lancer Claude Code, avec le `PATH` en vigueur au chargement du fichier. S'il ne peut pas déterminer la version, les valeurs partagées restent en place. Les applications qui reçoivent leur environnement uniquement de `launchctl` utilisent toujours les valeurs partagées. Si l'une d'elles exécute un Claude Code plus ancien, définissez les deux emplacements dans OpenCodex. Une valeur que vous avez exportée dans votre shell, ou définie avec `launchctl` avant qu'opencodex n'injecte cette clé, reste prioritaire : modifiez-la ou supprimez-la d'abord.
+
+Chaque emplacement est traité séparément. `claude-env.sh` ne le modifie que s'il n'est pas défini dans OpenCodex et contient exactement la valeur automatique. Une valeur que vous exportez vous-même est conservée, sauf si elle est identique à la valeur automatique.
 
 Désactivez cette intégration avec `claudeCode.systemEnv: false` dans la configuration ou avec le commutateur de l'interface.
 La fonctionnalité est réservée à macOS ; sur les autres plateformes, utilisez `ocx claude`.

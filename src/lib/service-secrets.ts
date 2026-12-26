@@ -3,6 +3,7 @@ import { closeSync, constants, existsSync, fchmodSync, fstatSync, fsyncSync, lst
 import { join } from "node:path";
 import { getConfigDir } from "../config";
 import { atomicWriteFile, atomicWriteFileNoFollow } from "../config/atomic-write";
+import { openWithSecretRepairSync } from "./windows-secret-repair";
 
 const MAX_SERVICE_API_TOKEN_BYTES = 4096;
 
@@ -86,7 +87,7 @@ export function hardenReusedServiceApiToken(
     : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
   let fd: number | undefined;
   try {
-    fd = openSync(path, flags);
+    fd = openWithSecretRepairSync(path, () => openSync(path, flags));
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return { kind: "absent" };

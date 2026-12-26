@@ -44,6 +44,7 @@ One row per line. The fields worth branching on:
 | `conversationId` | groups a conversation; also printed as `conv=<id>` in human output |
 | `accountLogLabel` | which account served it (`main`, `p<hex6>`, `o<hex6>`); also printed as `acct=<label>` in human output |
 | `provider` / `model` | what actually served it |
+| `inferenceProvider` | the backend a gateway such as OpenRouter chose, as it names itself in its response (for example `ModelRun`). Recorded only for requests served through the OpenAI Chat adapter behind `/v1/responses` (Codex), so it is absent on native `/v1/chat/completions` and `/v1/messages` rows and when the upstream names none. Also printed as `via=<provider>` in human output |
 | `requestedModel` / `requestedAlias` | what the client asked for |
 | `status` / `durationMs` | outcome |
 | `usageStatus` | `reported`, `estimated`, `unreported`, or `unsupported` |
@@ -407,6 +408,7 @@ On a Home, each `ocx link status` row can carry `child`:
 `{homeVersion, runningVersion, installedVersion, installKind, versionSkew, update:{route, reason, observedAt},
 catalog:{state, pulledAt, homeChangedAt}, codex, activity:{idle, inFlight, lastDataEndAt}, activeJob, lastOperation}`.
 `installedVersion`, `installKind` and `update` come from the last `ocx link check` and are null until one ran;
+`update.mode: "manual"` is present only on a Windows Child while the policy says `auto-when-idle`: it is never updated automatically;
 `runningVersion` is the version the Child sent over the link. `versionSkew` is `same`, `behind`, `ahead` or
 `unknown` (always `unknown` for an `ocx-child`). `catalog.state` is `current` when the Child's last pulled or
 synced catalog has the Home's current etag, `behind` when not and `unknown` without a pull; a pull proves a fetch,

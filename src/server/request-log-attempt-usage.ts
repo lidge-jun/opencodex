@@ -1,11 +1,39 @@
 import { usageTotalTokens, type PersistedUsageAttempt, type UsageStatus } from "../usage/log";
 import { sumCreditReadings } from "../usage/credit-billing";
+import { sumProviderCosts, withoutProviderCost } from "../usage/provider-cost";
 import type { OcxUsage } from "../types";
 
 interface FinalizedUsageResult {
   usage?: OcxUsage;
   status: UsageStatus;
   totalTokens?: number;
+}
+
+// Adapter parsers supply one usage snapshot per response. An attempt can dispatch another
+// send without reaching a parser, so the snapshots alone cannot establish a complete charge.
+const parsedReadings = new WeakMap<PersistedUsageAttempt, { ordinal: number; count: number }>();
+const attemptsMissingCharge = new WeakMap<PersistedUsageAttempt, number>();
+
+export function noteMissingAttemptCharge(attempt: PersistedUsageAttempt): void {
+  attemptsMissingCharge.set(attempt, attempt.ordinal);
+  if (attempt.usage?.providerCost !== undefined) attempt.usage = withoutProviderCost(attempt.usage);
+}
+
+export function noteParsedAttemptUsage(attempt: PersistedUsageAttempt): void {
+  const previous = parsedReadings.get(attempt);
+  const count = previous?.ordinal === attempt.ordinal ? previous.count + 1 : 1;
+  parsedReadings.set(attempt, { ordinal: attempt.ordinal, count });
+}
+
+export function completeParsedAttemptCharge(
+  attempt: PersistedUsageAttempt | undefined,
+  usage: OcxUsage | undefined,
+): OcxUsage | undefined {
+  if (!attempt || usage?.providerCost === undefined) return usage;
+  const parsed = parsedReadings.get(attempt);
+  const missing = attemptsMissingCharge.get(attempt) === attempt.ordinal
+    || (parsed?.ordinal === attempt.ordinal && parsed.count < attempt.sendCount);
+  return missing ? withoutProviderCost(usage) : usage;
 }
 
 export function aggregateAttemptUsage(
@@ -48,7 +76,9 @@ export function aggregateAttemptUsage(
   const cacheCreationInputTokens = sumOptional("cacheCreationInputTokens");
   const cacheCreation1hInputTokens = sumOptional("cacheCreation1hInputTokens");
   const reasoningOutputTokens = sumOptional("reasoningOutputTokens");
-  const providerCredits = sumCreditReadings(attempts.filter(dispatched).map(attempt => attempt.usage?.providerCredits));
+  const sent = attempts.filter(dispatched);
+  const providerCredits = sumCreditReadings(sent.map(attempt => attempt.usage?.providerCredits));
+  const providerCost = sumProviderCosts(sent.map(attempt => attempt.usage?.providerCost));
   const totalTokens = usages.reduce(
     (sum, usage) => sum + (usageTotalTokens(usage) ?? 0),
     0,
@@ -63,6 +93,7 @@ export function aggregateAttemptUsage(
     ...(cacheCreation1hInputTokens !== undefined ? { cacheCreation1hInputTokens } : {}),
     ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
     ...(providerCredits !== undefined ? { providerCredits } : {}),
+    ...(providerCost ? { providerCost } : {}),
     ...(status === "estimated" ? { estimated: true } : {}),
     ...(usages.every(usage => usage.upstreamReported) ? { upstreamReported: true as const } : {}),
   };

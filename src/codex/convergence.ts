@@ -3,9 +3,11 @@ import { configuredUltraFastSlugs, retainedFlexPolicyBySlug } from "./catalog/co
 import { join } from "node:path";
 import { compareCatalogHealPaths } from "./catalog/heal-observation";
 
-import { getConfigDir, saveConfigPreservingClaudeCode, ultraFastTierEnabled, websocketsEnabled, withExpectedConfigGenerationSync } from "../config";
+import { getConfigDir, ultraFastTierEnabled, websocketsEnabled, withExpectedConfigGenerationSync } from "../config";
 import { resolveMultiAgentMode, resolveMultiAgentModeByModel } from "../config/multi-agent-surface";
 import { reconcileSuccessfulModelDiscoveries } from "../providers/new-model-policy";
+import { persistCatalogDiscovery } from "../providers/new-model-policy-runtime";
+import { capturePolicySelections } from "../providers/model-policy-choices";
 import { pendingModelSelectionProviders } from "../providers/initial-model-selection";
 import { COMBO_NAMESPACE } from "../combos";
 import { getAuthStorePath } from "../oauth/store";
@@ -80,6 +82,7 @@ import { codexAccountNamespaceEntries, isMainCodexAccountTarget } from "./accoun
 import { MAIN_CODEX_ACCOUNT_ID } from "./main-account";
 import { applyNativeRosterMetadata } from "./catalog/access-programs";
 import { advanceNativeInheritanceTemplate, captureNativeInheritanceTemplate } from "./catalog/native-template";
+import { applyAutoSpeed } from "./catalog/auto-speed";
 import { omitDisabledNativeCatalogEntries } from "./catalog/native-omission";
 import {
   availableAccountGatedNativeModels,
@@ -101,6 +104,7 @@ import { providerCodexAccountMode } from "../providers/registry";
 import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
 import { resolveRoutedCatalogDefaults } from "../config/schema/routed-catalog-defaults";
 import { observeModelCacheRevision } from "./model-cache";
+import { persistMostUsedPickerSnapshot, refreshMostUsedPickerSnapshot, type RefreshedPickerSnapshot } from "./catalog/picker-order-policy-runtime";
 import { withCatalogWriteSerialization } from "./catalog-write-serialization";
 import {
   auditRefusedCatalogReplacement,
@@ -121,6 +125,7 @@ import type {
   CatalogSourceRole,
   ConvergeRequest,
 } from "./convergence-types";
+import { observedUltraFastModelsBySelector } from "./catalog/native-ultrafast";
 
 export interface CatalogWriteReceipt {
   readonly keyedBackup: "written" | "preserved" | "not-requested";
@@ -164,7 +169,10 @@ interface CandidateState {
   readonly legacyBackup?: PreparedCatalogFileWrite;
   readonly notices: readonly CatalogNotice[];
   readonly modelEntitlements: CodexModelEntitlementSnapshot;
-  readonly discoveryConfig?: OcxConfig;
+  readonly discovery?: Pick<OcxConfig, "disabledModels" | "modelDiscovery"> & {
+    selectedModels: Record<string, string[] | undefined>;
+  };
+  readonly pickerSnapshot?: RefreshedPickerSnapshot;
   readonly providerContentRevisions: ReadonlyMap<string, string>;
   /** Routed namespaces this candidate empties only because the driving config lacks them. */
   readonly routedRemoval: UnconfiguredRoutedRemoval | null;
@@ -386,9 +394,11 @@ function prepareCatalog(
   );
   const mergedModels = mergeCatalogEntriesFromObservedState({
     ultraFastTier: ultraFastTierEnabled(config),
+    observedUltraFastModelsBySelector: observedUltraFastModelsBySelector(config),
     configuredUltraFastSlugs: configuredUltraFastSlugs(ordered),
     retainedFlexPolicyBySlug: retainedFlexPolicyBySlug(config.providers ?? {}, catalogModels, ordered),
     modelPickerOrder,
+    modelPickerOrderMode: config.modelPickerOrderMode,
     accountSelectors,
     catalogModels,
     baselineCatalogModels,
@@ -429,9 +439,11 @@ function prepareCatalog(
     source.runtimeSupport.kind === "available"
       ? supportedCodexReasoningEffortsFromObservedCatalog(source.runtimeSupport.catalog, source.runtimeSupport.version)
       : null,
+    source.runtimeSupport.kind === "available" ? source.runtimeSupport.version : null,
   );
   finalizeAutoReviewModelOverride(mergedModels, catalogModels, config);
   advanceNativeInheritanceTemplate(catalog, mergedModels, shouldUpgradeToUpstreamEntry);
+  applyAutoSpeed(mergedModels, config);
   // The second writer of this file. A dashboard model toggle, a combo edit, or a Codex account
   // login reaches `convergeCodexCatalog` and commits through `fixedCommit`, never through
   // `writeRetainedCatalogSync`, so the #4730 uniqueness guard has to stand here too or the same
@@ -507,14 +519,27 @@ export async function gatherCodexCatalogCandidate(
           : !hasRoutedEntries(source.catalog) ? source.catalog : null)
         : null);
     const discoveryConfig = structuredClone(snapshot.config) as OcxConfig;
-    const discoveryChanged = reconcileSuccessfulModelDiscoveries({
-      config: discoveryConfig,
-      models: routedModels,
-      authoritativeProviders: providerModelOutcomes
-        .filter(outcome => outcome.state === "authoritative")
-        .map(outcome => outcome.provider),
-      now: new Date().toISOString(),
-    });
+    const { changed: discoveryChanged, selectedModels } = capturePolicySelections(discoveryConfig, () =>
+      reconcileSuccessfulModelDiscoveries({
+        config: discoveryConfig,
+        models: routedModels,
+        authoritativeProviders: providerModelOutcomes
+          .filter(outcome => outcome.state === "authoritative")
+          .map(outcome => outcome.provider),
+        now: new Date().toISOString(),
+      }));
+    // Do not replace a usage snapshot from a partial provider inventory.
+    const pickerSnapshot = providerModelOutcomes.some(outcome => outcome.state === "degraded")
+      ? null
+      : await refreshMostUsedPickerSnapshot(discoveryConfig, filterCatalogVisibleModels(routedModels, discoveryConfig));
+    if (pickerSnapshot) discoveryConfig.modelPickerOrder = pickerSnapshot.order;
+    const afterPicker = captureCatalogAdmissionSnapshot(snapshot.config);
+    if (!same(afterPicker.configIdentity, snapshot.configIdentity)
+      || !same(afterPicker.targets, snapshot.targets)
+      || !same(afterPicker.sourceEvidence.homeSelection, snapshot.sourceEvidence.homeSelection)
+      || !same(afterPicker.sourceEvidence.required, snapshot.sourceEvidence.required)) {
+      return { kind: "disposition", disposition: { status: "skipped", reason: "stale", retryable: true } };
+    }
     const preparedCatalog = prepareCatalog(
       discoveryConfig,
       source,
@@ -580,7 +605,10 @@ export async function gatherCodexCatalogCandidate(
       notices: Object.freeze([...notices]),
       modelEntitlements,
       providerContentRevisions,
-      ...(discoveryChanged ? { discoveryConfig } : {}),
+      ...(discoveryChanged ? { discovery: {
+        modelDiscovery: discoveryConfig.modelDiscovery, disabledModels: discoveryConfig.disabledModels, selectedModels,
+      } } : {}),
+      ...(pickerSnapshot ? { pickerSnapshot } : {}),
       routedRemoval: unconfiguredRoutedRemoval(active, preparedCatalog, snapshot.config),
     });
     return { kind: "candidate", candidate };
@@ -758,11 +786,22 @@ export async function convergeCodexCatalog(
   const state = candidateStates.get(gathered.candidate as object)!;
   lifecycle.onCommitBegin?.();
   const committed = await commitCodexCatalogCandidate(gathered.candidate, request.deadlineMs, lifecycle);
-  if (committed.kind === "committed" && state.discoveryConfig) {
-    const mutable = snapshot.config as OcxConfig;
-    mutable.modelDiscovery = state.discoveryConfig.modelDiscovery;
-    mutable.disabledModels = state.discoveryConfig.disabledModels;
-    saveConfigPreservingClaudeCode(mutable);
+  if (committed.kind === "committed" && state.discovery) {
+    // The catalog write has finished. Only publish choices to the running
+    // process after the config transaction revalidates the candidate.
+    const saved = persistCatalogDiscovery(snapshot.config as OcxConfig, state.discovery, state.generation);
+    if (saved !== "committed") {
+      const stale = saved === "stale";
+      return {
+        changed: committed.changed,
+        catalogRefresh: { status: "failed", reason: stale ? "admission" : "disk", phase: "commit", retryable: stale,
+          partialWrite: saved === "published" || committed.changed || committed.writes.keyedBackup === "written"
+            || committed.writes.legacyBackup === "written" },
+      };
+    }
+  }
+  if (committed.kind === "committed" && state.pickerSnapshot) {
+    persistMostUsedPickerSnapshot(snapshot.config as OcxConfig, state.pickerSnapshot);
   }
   return {
     changed: committed.kind === "committed" ? committed.changed : false,

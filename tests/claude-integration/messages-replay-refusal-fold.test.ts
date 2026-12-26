@@ -1,3 +1,4 @@
+import { AGY_FORCED_TOOL_CHOICE_MESSAGE } from "../../src/adapters/agy-acp/messages";
 import { expect, test } from "bun:test";
 import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, CLIENT_ERROR_CONTRACTS } from "../../src/lib/client-error-body";
 import { isAutomaticReplayBlocked, isNonReplayableResponse, isReplayRefusalResponse, replayRefusalEvent, replayRefusedStatus, setReplayRefusalRetryable } from "../../src/lib/upstream-retry";
@@ -126,7 +127,7 @@ for (const direct of [false, true]) for (const retryable of [undefined, true, fa
       type: "response.failed", response: { status: "failed", error, ...retry },
     })}\n\n`).body!, "fixture", options);
     const response = await collectAnthropicMessageResponse(stream, "fixture", budget, sink);
-    expect(response.status).toBe(retryable === false ? 400 : 502);
+    expect(response.status).toBe(400);
     expect(response.headers.get("x-should-retry")).toBe("false");
     expect(response.headers.has("retry-after")).toBe(false);
     expect(isAutomaticReplayBlocked(response)).toBe(true);
@@ -165,4 +166,23 @@ test("a collector mismatch cannot borrow the previous delivered refusal verdict"
   expect(response.status).toBe(502);
   expect(response.headers.get("x-should-retry")).toBeNull();
   await response.body?.cancel();
+});
+
+// #10028: the direct fold answers a declared client refusal like the translated path does.
+test("the agy-acp forced tool choice refusal keeps its 400 and its text on the direct fold", async () => {
+  const response = await foldAnthropicMessage((async function* () {
+    yield { type: "error", status: 400, errorType: "invalid_request_error", code: "agy_acp_tool_catalog", message: AGY_FORCED_TOOL_CHOICE_MESSAGE } as const;
+  })(), { model: "fixture", translatorBudget: createTestTranslatorBudget(), proxyErrorContext: {} });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ type: "error", error: { type: "invalid_request_error", message: AGY_FORCED_TOOL_CHOICE_MESSAGE } });
+});
+
+test.each([
+  ["invalid_request_error", 400, 400], ["authentication_error", 401, 401], ["permission_error", 403, 403],
+  ["not_found_error", 404, 404], ["rate_limit_error", 429, 502], ["api_error", 500, 502], ["overloaded_error", 529, 502],
+] as const)("the direct fold answers %s (%d) with %d", async (errorType, status, expected) => {
+  const response = await foldAnthropicMessage((async function* () {
+    yield { type: "error", status, errorType, message: "fixture failure" } as const;
+  })(), { model: "fixture", translatorBudget: createTestTranslatorBudget() });
+  expect(response.status).toBe(expected);
 });

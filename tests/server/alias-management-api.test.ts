@@ -84,6 +84,15 @@ test("provider alias routes treat inherited object keys as unknown providers", a
   }
 });
 
+test("provider alias routes answer 400 when the provider name is not valid percent-encoding", async () => {
+  const c = config();
+  for (const [route, body] of [["alias", { alias: "a" }], ["alias-template", { template: "{modelBasename}-x" }], ["model-aliases", { set: { m1: "one" } }]] as const) {
+    const response = await request(c, "/api/providers/alpha%ZZ/" + route, body);
+    expect(response?.status).toBe(400);
+    expect(await response?.json()).toEqual({ error: "invalid provider encoding" });
+  }
+});
+
 test("#7705: provider-wide writes cannot store a template the alias-template route would refuse", async () => {
   const { validateConfigCandidate } = await import("../../src/config");
   const bad = config();

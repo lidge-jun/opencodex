@@ -258,18 +258,19 @@ non-Claude CCA models, AI Studio, Vertex Gemini 2.x and non-Gemini Vertex models
 `tests/adapters/google/google-tool-result-adjacency.test.ts` checks the final compiled request
 for three parallel calls, reversed results, distinct images and route isolation.
 For Vertex Gemini 3 and later (`/^gemini-(?:[3-9]|\d{2,})(?:[.-]|$)/i`, including `gemini-3.8-flash`, `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon` and future live-discovered models), matched results carry representable data-URL images inside
-`functionResponse.parts`, preserving each image's call ownership. Sibling images on that route can
+`functionResponse.parts`, preserving each image's call ownership. Non-`functionResponse` sibling parts (text or images) on that route can
 produce a misleading "Requests ending with a model turn are not supported" error even when the
-last turn is `user`. When an adjacent orphan batch contains representable images on that route,
-the entire marked orphan batch follows the complete function-response batch in a separate user
-turn, preserving orphan result order and image bytes without assigning an orphan image to another call. Text-only
-orphans, standalone orphans and other routes retain their existing representation.
+last turn is `user`. Any non-empty adjacent orphan batch (text-only or image-bearing) on that route
+follows the complete function-response batch in a separate user turn, preserving orphan result
+order, text, and image bytes without assigning an orphan result to another call. Standalone
+orphans and other routes retain their existing representation.
 `tests/adapters/google/google-vertex-thought-signature.test.ts` covers the scoped wire format.
 
 > Decision record: [ADR-0058](../decisions/ADR-0058-google-tool-result-adjacency-repair.md)
 > Decision record: [ADR-7279](../decisions/ADR-7279-vertex-argon-tool-images.md)
 > Decision record: [ADR-7280](../decisions/ADR-7280-vertex-argon-orphan-images.md)
 > Decision record: [ADR-8969](../decisions/ADR-8969-vertex-gemini3plus-tool-images.md)
+> Decision record: [ADR-9735](../decisions/ADR-9735-vertex-gemini3plus-text-only-orphans.md)
 
 ## Google opening functionCall repair
 
@@ -336,6 +337,9 @@ no schema, which would otherwise downgrade to bare JSON mode. An image-capable m
 with no structured-output request keeps its existing `responseModalities` behavior.
 
 ## Google tool-schema loss reporting
+
+A `$ref` is inlined when it is a local pointer into the declared parameters: `$defs`, `definitions`, or any
+other path such as `#/properties/from`. Recursive, remote and unresolvable references are widened.
 
 `src/adapters/google-tool-schema.ts` compiles tool declarations against an explicit `ai-studio`,
 `vertex`, or `cloud-code-assist` endpoint profile. All three profiles currently use the same
@@ -500,7 +504,7 @@ Codex does not retry and a combo does not fail over. It names only the reason en
 
 ## Google request media, tool errors and Vertex hosts
 
-`messagesToGeminiFormat` in `src/adapters/google.ts` sends WAV and MP3 audio parts as `inline_data` (`audio/wav`,
+`messagesToGeminiFormat` in `src/adapters/google-messages.ts` sends WAV and MP3 audio parts as `inline_data` (`audio/wav`,
 `audio/mp3`) on every Google mode except Claude models on Cloud Code Assist, which Antigravity translates into an
 Anthropic message with no audio block; those keep the part's text marker. `geminiToolResultParts` writes an
 `isError` tool result as `functionResponse.response.error` (Google's documented key for a failed call, and CPA's

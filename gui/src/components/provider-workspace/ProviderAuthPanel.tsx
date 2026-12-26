@@ -15,6 +15,8 @@ import { oauthAccountDisplayLabel, providerAuthSurface } from "../../provider-wo
 import { oauthCredentialSlot } from "../../../../src/oauth/credential-siblings";
 import { oauthLabel } from "../../pages/providers-shared";
 import AccountAutoSwitchControl from "../AccountAutoSwitchControl";
+import AccountPriorityControl from "../AccountPriorityControl";
+import { normalizeAccountPriority } from "../../account-priority";
 import {
   formatOAuthHealthSummary,
   oauthHealthIsCooldown,
@@ -321,6 +323,9 @@ export default function ProviderAuthPanel({
               accounts={codexController.accounts.map(account => ({
                 id: account.id, label: account.alias ?? (account.email || t("codexAuth.mainAccount")), plan: account.plan ?? null,
                 active: account.id === codexController.activeId, paused: account.paused, needsReauth: account.needsReauth, health: account.health,
+                isCodex: true,
+                creditsAfterLimit: account.creditsAfterLimit,
+                credits: account.credits,
                 quota: account.quota && {
                   ...account.quota,
                   fiveHourPercent: account.quota.fiveHourPercent ?? account.quota.shortPercent,
@@ -704,7 +709,7 @@ export default function ProviderAuthPanel({
                       aria-label={`${row.account.label}${organizationName ? ` — ${organizationName}` : ""}${row.plan ? ` — ${row.plan}` : ""}${account.active ? ` — ${t("pws.accountCurrent")}` : ""}`}
                       title={account.paused && account.pauseDetails ? formatAccountPauseTooltip(t, locale, account.pauseDetails) : undefined}
                       disabled={Boolean(account.paused || showReauth || inCooldown || controlsLocked)}>
-                      <span className={`pwi-auth-dot ${showReauth ? "pwi-auth-dot--warn" : account.active && !account.paused ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
+                      <span className={`pwi-auth-dot ${showReauth || row.flag === "quotaExhausted" || row.flag === "quotaFull" || row.flag === "quotaLimited" || row.flag === "rateLimited" ? "pwi-auth-dot--warn" : account.active && !account.paused ? "pwi-auth-dot--ok" : "pwi-auth-dot--off"}`} aria-hidden="true" />
                       <span className="aqt-account-copy">
                         <span className="aqt-account-label">{row.account.label}</span>
                         {account.maskedLabel && account.maskedLabel !== row.account.label &&
@@ -768,6 +773,9 @@ export default function ProviderAuthPanel({
                   const probeEntry = probeEnabled ? accountProbe.entries[account.id] : undefined;
                   const threshold = isAnthropicPool && account.autoSwitchThresholdOverride !== undefined
                     && account.autoSwitchThreshold !== undefined && authHandlers.onAccountThreshold;
+                  // The same selection-order control the Codex cards use; it needs a second account to order against.
+                  const priority = isAnthropicPool && account.priority !== undefined && accounts.length > 1
+                    && authHandlers.onAccountPriority;
                   const parts = [
                     healthSummary && <p key="health">{healthSummary}</p>,
                     inCooldown && <p key="cooldown">{t("pws.healthCooldownHint")}</p>,
@@ -778,6 +786,15 @@ export default function ProviderAuthPanel({
                       </a>
                     ),
                     probeEntry && <AccountProbeResultLine key="probe" entry={probeEntry} />,
+                    priority && (
+                      <AccountPriorityControl key="priority"
+                        value={account.priority!} selectId={`anthropic-priority-${account.id}`}
+                        disabled={busy || controlsLocked}
+                        onChange={value => {
+                          if (value !== normalizeAccountPriority(account.priority)) void authHandlers.onAccountPriority!(item.name, account, value);
+                        }}
+                      />
+                    ),
                     threshold && (
                       <AccountAutoSwitchControl key="threshold"
                         accountLabel={row.account.label} inputId={`anthropic-threshold-${account.id}`}

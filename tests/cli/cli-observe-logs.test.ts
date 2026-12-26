@@ -80,6 +80,31 @@ describe("ocx logs --account", () => {
     // A provider with a single account stamps no label; the column is absent rather than blank.
     expect(captured.lines[1]).not.toContain("acct=");
   });
+
+  test("human output names the inference provider a gateway reported, and nothing for rows without one", async () => {
+    const rows = [
+      { id: 1, timestamp: "2026-01-01T00:00:00.000Z", provider: "openrouter", model: "deepseek/deepseek-v4.1-flash-1214", status: 200, durationMs: 1136, inferenceProvider: "ModelRun" },
+      { id: 2, timestamp: "2026-01-01T00:00:01.000Z", provider: "openrouter", model: "deepseek/deepseek-v4.1-flash-1214", status: 200, durationMs: 9 },
+      { id: 3, timestamp: "2026-01-01T00:00:02.000Z", provider: "openrouter", model: "m", status: 200, durationMs: 9, inferenceProvider: "Model\nRun" },
+    ];
+    const captured = capture();
+    try {
+      await handleObserveCommand(["logs"], {
+        baseUrl: "http://cli.test",
+        fetchImpl: async () => new Response(JSON.stringify({ logs: rows }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      });
+    } finally {
+      captured.restore();
+    }
+    expect(captured.lines).toHaveLength(3);
+    expect(captured.lines[0]).toContain("1136ms  via=ModelRun");
+    expect(captured.lines[1]).not.toContain("via=");
+    // A value that could forge a second record in a line-oriented viewer is never printed.
+    expect(captured.lines[2]).not.toContain("via=");
+  });
 });
 
 test("logs round-trips its printed provider/model through the server filter", async () => {

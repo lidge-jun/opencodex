@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  describeAutoReviewModels,
   finalizeAutoReviewModelOverride,
   resolveAutoReviewOverrideSelector,
 } from "../../src/codex/catalog/auto-review";
@@ -119,5 +120,83 @@ describe("finalizeAutoReviewModelOverride with the global override", () => {
     ));
     const routed = models.find(row => row.slug === "9router/ocg-deepseek-v4.1-flash");
     expect(routed?.auto_review_model_override).toBe("gpt-5.6-sol");
+  });
+});
+
+describe("describeAutoReviewModels (#9489)", () => {
+  const providers = (fields: Record<string, unknown>) => ({
+    "9router": { adapter: "openai-responses", baseUrl: "https://router.example.test/v1", ...fields },
+  }) as unknown as OcxConfig["providers"];
+  const bySlug = (described: ReturnType<typeof describeAutoReviewModels>) => new Map(described.map(row => [row.slug, row]));
+
+  test("reports the writer's target and source for every precedence level", () => {
+    home = codexHomeWith(ROOT);
+    process.env.CODEX_HOME = home;
+    const target = configWith({ enabled: true, model: OVERRIDE }, providers({
+      autoReviewModel: "gpt-5.6-sol",
+      autoReviewModelOverrides: { "ocg-deepseek-v4.1-flash": OVERRIDE },
+    }));
+    const described = bySlug(describeAutoReviewModels(rows(), target));
+    expect(described.get(ROOT)).toEqual({ slug: ROOT, provider: "9router", modelKey: "ocg-deepseek-v4.1-flash", target: OVERRIDE, source: "model" });
+    expect(described.get(OVERRIDE)).toMatchObject({ provider: "9router", target: "gpt-5.6-sol", source: "provider" });
+    expect(described.get("gpt-5.6-sol")).toEqual({ slug: "gpt-5.6-sol", target: OVERRIDE, source: "global" });
+    // Same answer the catalog writer stamps.
+    const stamped = rows();
+    finalizeAutoReviewModelOverride(stamped, [], target);
+    for (const row of stamped) expect(described.get(row.slug as string)?.target).toBe(row.auto_review_model_override as string);
+  });
+
+  test("Codex's root selector is the source when the global block is off", () => {
+    home = codexHomeWith(ROOT);
+    process.env.CODEX_HOME = home;
+    const described = bySlug(describeAutoReviewModels(rows(), configWith({ enabled: false, model: OVERRIDE })));
+    expect(described.get("gpt-5.6-sol")).toEqual({ slug: "gpt-5.6-sol", target: ROOT, source: "codex_config" });
+  });
+
+  test("invalid and unresolved selectors fall through instead of being shown", () => {
+    const described = bySlug(describeAutoReviewModels(rows(), configWith({ enabled: true, model: "missing/reviewer" }, providers({
+      autoReviewModel: "has space/invalid",
+      autoReviewModelOverrides: { "ocg-deepseek-v4.1-flash": "9router/not-in-catalog" },
+    })), () => null));
+    expect(described.get(ROOT)).toMatchObject({ target: null, source: "none" });
+    expect(described.get("gpt-5.6-sol")).toMatchObject({ target: null, source: "none" });
+  });
+
+  test("an override keyed by the model alias applies to the row", () => {
+    const described = bySlug(describeAutoReviewModels(rows(), configWith({}, providers({
+      modelAliases: { "ocg-deepseek-v4.1-flash": "flash" },
+      autoReviewModelOverrides: { flash: OVERRIDE },
+    })), () => null));
+    expect(described.get(ROOT)).toMatchObject({ target: OVERRIDE, source: "model" });
+  });
+
+  test("a leftover stamp on a routed row is never reported as native", () => {
+    const stamped = rows();
+    finalizeAutoReviewModelOverride(stamped, [], configWith({}, providers({ autoReviewModel: "gpt-5.6-sol" })));
+    expect(stamped.find(row => row.slug === ROOT)?.auto_review_model_override).toBe("gpt-5.6-sol");
+    const described = bySlug(describeAutoReviewModels(stamped, configWith({}), () => null));
+    expect(described.get(ROOT)).toMatchObject({ target: null, source: "none" });
+  });
+
+  test("a native row keeps its own upstream reviewer when nothing applies", () => {
+    const models = [{ slug: "gpt-5.6-sol", auto_review_model_override: "gpt-5.6-luna" }, { slug: "gpt-5.6-luna" }] as unknown as RawEntry[];
+    const described = bySlug(describeAutoReviewModels(models, configWith({}), () => null));
+    expect(described.get("gpt-5.6-sol")).toEqual({ slug: "gpt-5.6-sol", target: "gpt-5.6-luna", source: "native" });
+    expect(described.get("gpt-5.6-luna")).toEqual({ slug: "gpt-5.6-luna", target: null, source: "none" });
+  });
+
+  test("describing is silent and leaves the rows untouched", () => {
+    const models = rows();
+    const before = JSON.stringify(models);
+    const warn = console.warn;
+    const warnings: unknown[] = [];
+    console.warn = (...args: unknown[]) => { warnings.push(args); };
+    try {
+      describeAutoReviewModels(models, configWith({}, providers({ autoReviewModel: "9router/missing" })), () => null);
+    } finally {
+      console.warn = warn;
+    }
+    expect(warnings).toEqual([]);
+    expect(JSON.stringify(models)).toBe(before);
   });
 });

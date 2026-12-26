@@ -408,3 +408,50 @@ for (const scenario of ["post-refusal-running", "post-refusal-stopped", "post-re
     expect(log).toContain("Automatic update restart refused");
   } finally { box.remove(); }
 });
+
+// #9270: the updated launcher's `ocx status --json` is the full diagnostic. A slow Windows host
+// measured it at 19,575 ms idle, and a just-repaired proxy is still starting when it runs. Both
+// probes run as written in bin/ocx.mjs against a spawn whose child takes `ms` and is killed at the
+// probe's own timeout, as Node's spawnSync does.
+describe("post-update status reads on a slow host (#9270)", () => {
+  const MEASURED_IDLE_MS = 19_575;
+  const constant = /^const UPDATED_STATUS_PROBE_MS = ([\d_]+);$/m.exec(source)?.[1];
+  const UPDATED_STATUS_PROBE_MS = constant ? Number(constant.replaceAll("_", "")) : undefined;
+  function slowStatus(ms: number, status: Record<string, unknown>) {
+    const timeouts: number[] = [];
+    const probeSpawnSync = (_file: string, args: string[], options: { timeout?: number }) => {
+      expect(args.slice(-2)).toEqual(["status", "--json"]);
+      timeouts.push(options.timeout ?? Infinity);
+      if (options.timeout !== undefined && ms > options.timeout) {
+        return { status: null, signal: "SIGTERM", stdout: "", error: Object.assign(new Error("spawnSync ETIMEDOUT"), { code: "ETIMEDOUT" }) };
+      }
+      return { status: 0, signal: null, stdout: JSON.stringify(status) };
+    };
+    return { probeSpawnSync, timeouts };
+  }
+  // The source-body harness routes probeSpawnSync to its spawnSync seam.
+  const deps = (spawn: ReturnType<typeof slowStatus>) => ({ spawnSync: spawn.probeSpawnSync, process: { execPath: "node" }, postUpdateLauncher: "/fixture/ocx.mjs", UPDATED_STATUS_PROBE_MS });
+  function refreshVerdict(spawn: ReturnType<typeof slowStatus>): string | null {
+    const start = 'fallbackReason = "status after service refresh could not be verified";';
+    const end = "} catch { /* Continue recovery with an unverified status. */ }";
+    const from = source.indexOf(start), to = source.indexOf(end, from);
+    expect(from).toBeGreaterThan(0); expect(to).toBeGreaterThan(from);
+    return updateSourceFunction("deps", `with (deps) { let fallbackReason; ${source.slice(from, to + end.length)}; return fallbackReason; }`)(deps(spawn)) as string | null;
+  }
+  const installedRead = (spawn: ReturnType<typeof slowStatus>) =>
+    extract("function readServiceInstalledFromStatus(", "\n  function readCurrentRuntimeTarget", "readServiceInstalledFromStatus")(deps(spawn))("/fixture/ocx.mjs");
+
+  test("a repaired, serving service is verified although the status read takes twice the measured idle time", () => {
+    const spawn = slowStatus(2 * MEASURED_IDLE_MS, { proxy: { running: true, health: { ok: true } }, startup: { serviceViable: true } });
+    expect(refreshVerdict(spawn)).toBeNull();
+    expect(installedRead(slowStatus(2 * MEASURED_IDLE_MS, { startup: { serviceInstalled: false } }))).toBe(false);
+  });
+
+  test("a status read that never finishes still ends at a bounded deadline and stays unverified", () => {
+    const spawn = slowStatus(Infinity, {});
+    expect(refreshVerdict(spawn)).toBe("status after service refresh could not be verified");
+    expect(installedRead(spawn)).toBeNull();
+    expect(spawn.timeouts.length).toBe(2);
+    for (const timeout of spawn.timeouts) expect(timeout).toBeLessThanOrEqual(120_000);
+  });
+});

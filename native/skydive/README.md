@@ -156,6 +156,12 @@ cancel outstanding work. The listener admits one peer, at most 128 new text even
 
 ## Verification
 
+The tests import `aiohttp`, `aiortc` and Pillow from the worker environment.
+On a clean checkout, run the virtual environment and requirements commands above
+before test discovery. Run `.venv/bin/python -m unittest -v` from this directory
+with Bun on PATH to include the CLI tests. A missing Python dependency is a
+setup failure. A skipped CLI test provides no evidence for the listener.
+
 `test_engine.py` uses two real local aiortc peers, generated H.264 frames and a mock
 Responses server. On Windows, macOS or Linux with Bun on PATH, the CLI test also starts the source
 command in a temporary home, verifies TLS with an ephemeral local certificate, sends a
