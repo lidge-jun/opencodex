@@ -6,13 +6,15 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
-import { clearAnthropicAccountPoolState, forgetAnthropicFailoverQuorum, resetAnthropicRoutingForManualSelection, resolveAnthropicAccountForSession } from "../../../src/oauth/anthropic-routing";
+import { clearAnthropicAccountPoolState, forgetAnthropicFailoverQuorum, resetAnthropicRoutingForManualSelection, resolveAnthropicAccountForSession, takeAnthropicRotationTurn } from "../../../src/oauth/anthropic-routing";
+import { clearAnthropicRatePauses, pauseAnthropicRateAdmission } from "../../../src/oauth/anthropic-rate-limit-policy";
+import { anthropicModelExhausted } from "../../../src/oauth/anthropic-model-quota";
 import { clearGenericFailoverHealth } from "../../../src/oauth/generic-account-failover";
 import {
   captureOAuthAccountSelection, commitOAuthAccountSelection, getAccountSet, sameAutomaticSelectionLine, saveCredential,
   setAccountPaused, setActiveAccount, setAnthropicAccountPriorityForInstance,
 } from "../../../src/oauth/store";
-import { clearAccountQuotaCache, resetProviderQuotaReconcileStateForTests } from "../../../src/providers/quota";
+import { clearAccountQuotaCache, resetProviderQuotaReconcileStateForTests, setCachedProviderAccountQuotaForTests } from "../../../src/providers/quota";
 import { clearResponseStateForTests } from "../../../src/responses/state";
 import { handleResponses } from "../../../src/server/responses";
 import { nativeOAuthBindingIsCurrent, resolveNativeOAuthBinding } from "../../../src/server/messages-native-oauth";
@@ -223,6 +225,32 @@ test("conversations that start in the same instant are spread over the pool", as
   sent.length = 0;
   expect(tally(await Promise.all(Array.from({ length: 5 }, () => start("one-conversation"))))).toEqual({ 200: 5 });
   expect(new Set(sent.map(row => row.authorization)).size).toBe(1);
+});
+
+test("a placement is shared only while its account can serve the requested model", async () => {
+  await seed(4);
+  const config = pooled(() => answer(false));
+  await useUpManualChoice(config);
+  const options = { config, sessionKey: "placed", model: "claude-opus-4-6" };
+  const place = () => takeAnthropicRotationTurn(resolveAnthropicAccountForSession("placed", config, Date.now(), null, options.model), options);
+  const first = place();
+  expect(place()).toMatchObject({ accountId: first.accountId, reason: "affinity" });
+  setCachedProviderAccountQuotaForTests("anthropic", first.accountId!, { customWindows: [{ label: "Opus", scope: "model", percent: 100 }] });
+  expect(anthropicModelExhausted(first.accountId!, options.model)).toBe(true);
+  expect(place().accountId).not.toBe(first.accountId);
+});
+
+test("a placement made while the chosen account was throttled does not replace the manual choice", async () => {
+  const ids = await seed(3);
+  const config = pooled(() => answer(false));
+  const options = { config, sessionKey: "placed", model: "claude-sonnet-4-5" };
+  const place = () => takeAnthropicRotationTurn(resolveAnthropicAccountForSession("placed", config, Date.now(), null, options.model), options);
+  await setActiveAccount("anthropic", ids[1]!);
+  resetAnthropicRoutingForManualSelection(ids[1]!);
+  pauseAnthropicRateAdmission(ids[1]!, Date.now() + 60_000);
+  expect(place().accountId).not.toBe(ids[1]!);
+  clearAnthropicRatePauses();
+  expect(place()).toMatchObject({ accountId: ids[1]!, reason: "manual" });
 });
 
 test("native Messages spreads conversations that start in the same instant too", async () => {

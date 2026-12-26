@@ -1300,7 +1300,8 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
    * Settle a pool selection in the same synchronous step that made it, and move the rotation on. The
    * commit waits for the credential and the store, and conversations that start in that time must not
    * all get this account. Simultaneous requests of one new conversation share its first placement.
-   * That placement lives in memory only and ends with any operator change: it is not an affinity yet.
+   * That placement lives in memory only, ends with any operator change and never replaces a pending
+   * manual choice: it is not an affinity yet.
    */
   function takeAnthropicRotationTurn(selection: AnthropicAccountSelection, options: AnthropicSelectionRoutingOptions): AnthropicAccountSelection {
     if (!selection.accountId || selection.reason === "affinity" || !isAnthropicAccountPoolEnabled(options.config)) return selection;
@@ -1308,8 +1309,9 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     const current = captureOAuthAccountSelection(PROVIDER);
     const now = Date.now();
     const placed = key ? placements.get(key) : undefined;
-    if (placed && current && now - placed.at <= PLACEMENT_TTL_MS && sameAutomaticSelectionLine(PROVIDER, placed.selection, current)
-      && routeCandidates(getEligibleAnthropicAccounts(now, options.model), options.routeDecision ?? null).includes(placed.accountId)) {
+    if (placed && selection.reason !== "manual" && current && now - placed.at <= PLACEMENT_TTL_MS && sameAutomaticSelectionLine(PROVIDER, placed.selection, current)
+      && routeCandidates(getEligibleAnthropicAccounts(now, options.model), options.routeDecision ?? null).includes(placed.accountId)
+      && !(options.model && anthropicModelExhausted(placed.accountId, options.model))) {
       return { ...selection, accountId: placed.accountId, reason: "affinity" };
     }
     advanceRotation(selection.accountId, { ...options, reason: selection.reason });
