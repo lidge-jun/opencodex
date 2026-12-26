@@ -15,6 +15,11 @@ import { XAI_DEFAULT_IMAGE_MODEL } from "./xai-client";
 /** Absolute ceiling for `images.timeoutMs` (matches /v1/images relay budget). */
 export const MAX_IMAGE_TIMEOUT_MS = 300_000;
 
+/** Opt-in request header instructing `/v1/images` to refuse model substitution before dispatch. */
+export const STRICT_IMAGE_MODEL_HEADER = "x-opencodex-strict-image-model";
+/** Response header echoing the effective model when strict image model enforcement is active. */
+export const STRICT_IMAGE_MODEL_RESPONSE_HEADER = "x-opencodex-image-model";
+
 function clampImageTimeoutMs(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
   return Math.max(1, Math.min(MAX_IMAGE_TIMEOUT_MS, Math.floor(value)));
@@ -33,6 +38,20 @@ export function findXaiProvider(config: OcxConfig): { name: string; provider: Oc
     } catch { /* invalid baseUrl */ }
   }
   return undefined;
+}
+
+/**
+ * Standalone `/v1/images` xAI bridge destination when `images.bridgeEnabled` is on and no explicit
+ * `images.provider` owns the route. Shared with `src/cli/media-mcp.ts` so both sides agree on
+ * when the relay would substitute `images.bridgeModel`.
+ */
+export function resolveStandaloneXaiImageBridgeTarget(
+  config: OcxConfig,
+): { provider: NonNullable<ReturnType<typeof findXaiProvider>>; model: string } | undefined {
+  if (config.images?.provider !== undefined || config.images?.bridgeEnabled !== true) return undefined;
+  const provider = findXaiProvider(config);
+  if (!provider) return undefined;
+  return { provider, model: config.images?.bridgeModel ?? XAI_DEFAULT_IMAGE_MODEL };
 }
 
 /**

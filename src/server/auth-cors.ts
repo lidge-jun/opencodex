@@ -1245,6 +1245,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   requestPacing: "editor",
   connectTimeoutMs: "editor",
   stallTimeoutSec: "editor",
+  turnTimeoutMs: "editor",
   mcpMaxTools: "editor",
   mcpMaxSchemaBytes: "editor",
   mcpMaxResultBytes: "editor",

@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 79.
+Declared capabilities: 80.
 
 ### `ocx agent subagents force`
 
@@ -150,6 +150,22 @@ State-changing: no. JSON mode: `payload`.
 | `--json` | boolean | Emit the discovery payload. |
 
 - Read-only: nothing is probed and no provider row is created.
+
+### `ocx media mcp`
+
+Usage: `ocx media mcp --model <id> [--model <id> ...]`
+
+Serve list_media_models and generate_image over stdio on the local proxy.
+
+State-changing: yes. JSON mode: `none`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--model` | string | Allowed image model ID. Repeat to allow additional models. |
+
+- Generation uses the existing image route and can incur charges. Returns inline images only. No automatic retries.
 
 ### `ocx message sessions`
 
