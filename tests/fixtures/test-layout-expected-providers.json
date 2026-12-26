@@ -54,6 +54,7 @@
   "codebuddy-tool-bridge-turn.test.ts": "providers",
   "codebuddy-tool-bridge.test.ts": "providers",
   "coding-agent-json-lines-scaling.test.ts": "providers",
+  "coding-agent-turn-timeout.test.ts": "providers",
   "command-code-buffer-budget.test.ts": "providers",
   "command-code-credit-failover.test.ts": "providers",
   "command-code-credit-rotation.test.ts": "providers",
