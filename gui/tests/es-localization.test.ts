@@ -42,7 +42,7 @@ const identicalValues = new Set([
   "Pool", "Direct", "Home", "Child", "Hub", "Proxy", "Backend", "Combos", "Combo", "Round-robin", "Suite", "Fallback",
   "Anthropic", "Anthropic · Pool 2", "OpenAI", "Claude", "Codex", "GitHub", "Google", "Gemini", "Antigravity", "Argon", "Grok", "Grok Build",
   "Claude Code", "Claude Desktop", "Kiro CLI", "Builder ID", "Cursor", "OpenCode", "Pi", "OMP", "Hermes", "OpenClaw",
-  "gjc", "DSH", "DeepSeek Harness (DSH)", "ZCode", "Aside", "Raycast", "omo", "Qoder", "Cline CLI", "Kilo",
+  "gjc", "DSH", "DeepSeek Harness (DSH)", "ZCode", "Aside", "Raycast", "omo", "omo (LazyCodex)", "Qoder", "Cline CLI", "Kilo",
   "Factory Droid", "GentleShell", "Kimi CLI", "MCode", "Prime CLI", "Codex CLI", "TypeSafe",
   "Gentle Shell", "Kimi Code", "MiniMax Code", "Command Code", "Prime Agent", "Command Code - Auth",
   "OrcaRouter - API", "OrcaRouter - Auth", "Volcengine Ark", "Volcengine Ark Coding Plan", "Volcengine Ark Agent Plan",

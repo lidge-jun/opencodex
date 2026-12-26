@@ -271,6 +271,8 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   // Inventing a synonym would also break the pair with the extract row, whose French label is
   // "Extraction".
   "memoryModels.consolidation",
+  // omo and LazyCodex are product names, identical in every locale.
+  "integrations.lazycodexRoles.title",
 ]);
 
 function placeholders(value: string): string[] {
