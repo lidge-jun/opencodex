@@ -143,11 +143,11 @@ let lastSnapshotTarget: string | null = null;
  * only runs when the size already agrees. Any read failure answers "no" and the
  * caller rewrites — the safe direction.
  */
-async function snapshotOnDiskMatches(path: string, payload: string, payloadBytes: number): Promise<boolean> {
+async function snapshotOnDiskMatches(path: string, payload: Buffer): Promise<boolean> {
   try {
     const file = Bun.file(path);
-    if (file.size !== payloadBytes) return false;
-    if (await file.text() !== payload) return false;
+    if (file.size !== payload.byteLength) return false;
+    if (!payload.equals(await file.bytes())) return false;
     // Content matching is not the whole invariant. This file holds persisted request
     // and response bodies, and `atomicWriteFileAsync` writes it owner-only; the
     // unconditional rewrite used to restore that on every mutation. Skipping without
@@ -713,7 +713,7 @@ async function writeBoundedSnapshot(path: string, attemptLimit: number): Promise
     for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
       const revision = durableRevision;
       const payload = snapshotPayload(selectSnapshotEntries(states, snapshotTotalBytes(), SNAPSHOT_ENTRY_MAX_BYTES));
-      const payloadBytes = Buffer.byteLength(payload, "utf8");
+      const payloadBytes = payload.byteLength;
       const payloadDigest = Bun.hash(payload).toString(36);
       // A mutation does not always change what gets persisted: entries past the
       // per-entry or total byte bound are dropped from the selection, and spill
@@ -735,7 +735,7 @@ async function writeBoundedSnapshot(path: string, attemptLimit: number): Promise
         && payloadBytes === lastSnapshotBytes
         && lastSnapshotTarget === resolveWriteTarget(path)
         && existsSync(path)
-        && await snapshotOnDiskMatches(path, payload, payloadBytes);
+        && await snapshotOnDiskMatches(path, payload);
       if (!unchanged) {
         mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
         try { chmodIfDrifted(dirname(path), 0o700); } catch { /* best-effort (e.g. Windows) */ }

@@ -11,16 +11,16 @@ import type { StoredResponseState } from "../state";
  * most recent chains survive both legacy snapshot caps.
  *
  * Each entry has to be stringified once anyway to measure it, so the kept
- * strings are returned instead of the entries: serializing the whole selection
+ * UTF-8 bytes are returned instead of the entries: serializing the whole selection
  * again would walk up to the full snapshot budget a second time per write.
  */
 export function selectSnapshotEntries(
   states: ReadonlyMap<string, StoredResponseState>,
   totalMaxBytes: number,
   residentEntryMaxBytes: number,
-): string[] {
+): Buffer[] {
   const ordered = [...states].reverse();
-  const persisted = new Map<string, string>();
+  const persisted = new Map<string, Buffer>();
   let total = 0;
   // UTF-8 bytes, not UTF-16 code units: multibyte items otherwise slip past
   // both snapshot caps at up to 2x the intended size.
@@ -31,7 +31,7 @@ export function selectSnapshotEntries(
     const size = Buffer.byteLength(entry, "utf8");
     if (total + size > totalMaxBytes) continue;
     total += size;
-    persisted.set(id, entry);
+    persisted.set(id, Buffer.from(entry, "utf8"));
   }
   for (const [id, state] of ordered) {
     if (state.kind !== "resident") continue;
@@ -43,10 +43,10 @@ export function selectSnapshotEntries(
     if (size > residentEntryMaxBytes) continue;
     if (total + size > totalMaxBytes) break;
     total += size;
-    persisted.set(id, entry);
+    persisted.set(id, Buffer.from(entry, "utf8"));
   }
   // Emit in map order so reload and count eviction keep the same relative order as `states`.
-  const entries: string[] = [];
+  const entries: Buffer[] = [];
   for (const [id] of states) {
     const kept = persisted.get(id);
     if (kept) entries.push(kept);
@@ -59,6 +59,15 @@ export function selectSnapshotEntries(
  * `JSON.stringify({ version: 2, states: entries.map(e => JSON.parse(e)) })`: compact
  * JSON.stringify renders an array element exactly as it renders that value alone.
  */
-export function snapshotPayload(serializedEntries: readonly string[]): string {
-  return '{"version":2,"states":[' + serializedEntries.join(",") + "]}";
+export function snapshotPayload(serializedEntries: readonly Buffer[]): Buffer {
+  // Joining as text can widen the entire snapshot for a single non-Latin-1
+  // character, then require another full-size conversion for hashing and I/O.
+  const parts: Buffer[] = [Buffer.from('{"version":2,"states":[')];
+  const comma = Buffer.from(",");
+  for (const entry of serializedEntries) {
+    if (parts.length > 1) parts.push(comma);
+    parts.push(entry);
+  }
+  parts.push(Buffer.from("]}"));
+  return Buffer.concat(parts);
 }
