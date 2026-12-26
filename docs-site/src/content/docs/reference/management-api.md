@@ -337,11 +337,13 @@ enqueued text counters, upstream generation counters and timestamps; no message 
 `requestId` filters both the completed rows and the active snapshots; queries narrowed by another
 row selector (`provider`, `model`, `account`, `conversation`, `status` or `protocolMode`) omit
 `active` entries rather than widening past their filter. Without a cursor it returns the full
-filtered window. A valid unchanged prefix returns only appended rows; `reset: true` replaces
-the client window after edits, eviction, query changes or restart. Invalid cursors return HTTP 400 with
+filtered window. With a valid cursor it returns only the rows logged since. Append them and keep the
+newest `limit` rows, because new rows can push older ones out of the window. `reset: true` replaces
+the client window after edits, memory eviction, price changes, query changes, a restart, or new rows that
+replaced the whole window. Without `limit`, any row leaving the window resets it. Invalid cursors return HTTP 400 with
 `error.code: "invalid_cursor"`. Authentication is unchanged. The dashboard falls back to full snapshots
-for older servers. This reduces response bytes for stable windows; server projection remains bounded
-by the current window size. Logs and request-history responses omit `usage.providerCredits` on
+for older servers. Each poll still fingerprints every row of the current window, so server work stays
+bounded by its size. Logs and request-history responses omit `usage.providerCredits` on
 requests and attempts with an invalid or incomplete credit reading. A measured zero is returned as `0`.
 
 A successful `/api/logs` (and request-history) `displayMetrics.cost.estimate` may carry an optional
