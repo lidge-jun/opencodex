@@ -121,7 +121,7 @@ State-changing: yes. JSON mode: `payload`.
 
 Usage: `ocx chatgpt skydive (--model <id> | --follow-model) --cert <pem> --key <pem> --token-file <path> [--port <port>] [--worker-dir <absolute-path>] [--control]`
 
-Serve an experimental loopback Skydive engine for a compatible client on macOS or Linux.
+Serve an experimental loopback Skydive engine for a compatible client on macOS, Linux or Windows.
 
 State-changing: yes. JSON mode: `none`.
 
@@ -173,7 +173,7 @@ Drives no management route.
 | Flag | Value | Meaning |
 |---|---|---|
 | `--image` | string | Send one saved image. |
-| `--screen` | boolean | Send one primary screen capture on macOS. |
+| `--screen` | boolean | Send one primary screen capture on macOS or Windows. |
 | `--model` | string | Override the saved choice for this request only. |
 | `--worker-dir` | string | Absolute path to a trusted native/skydive worker. |
 

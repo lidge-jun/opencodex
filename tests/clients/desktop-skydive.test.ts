@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pythonForWorker, workerEnv } from "../../src/chatgpt/skydive-worker";
+import { startPipeWorker } from "../../src/chatgpt/skydive-pipe";
+import { tmpdir } from "node:os";
 import { parseSkydiveArgs, skydiveHandler, SKYDIVE_USAGE } from "../../src/chatgpt/skydive";
-import { visionIds } from "../../src/chatgpt/skydive-model";
+import { saveModel, visionIds } from "../../src/chatgpt/skydive-model";
+import { verifiedPreference, windowsPreference } from "../../src/chatgpt/skydive-windows";
+import { atomicWriteFileNoFollow } from "../../src/config/atomic-write";
 import { ASK_USAGE, parseAsk } from "../../src/chatgpt/skydive-ask";
 import { skipsCodexShimAutoRestore } from "../../src/cli/preflight-exemptions";
 import { CAPABILITIES } from "../../src/cli/capabilities";
@@ -21,7 +26,10 @@ describe("OpenCodex Skydive listener", () => {
       expect(parseSkydiveArgs(invalid)).toBeNull();
     }
     expect(await handleChatgptCommand(["skydive"], "darwin")).toBe(64);
-    expect(await handleChatgptCommand(["skydive", ...args], "win32")).toBe(1);
+    expect(await handleChatgptCommand(["skydive"], "win32")).toBe(64);
+    expect(await handleChatgptCommand(["skydive", "ask"], "win32")).toBe(64);
+    expect(await handleChatgptCommand(["skydive", "set"], "win32")).toBe(64);
+    expect(await handleChatgptCommand(["skydive", ...args], "freebsd")).toBe(1);
   });
 
   test("selection follows the public vision capabilities and never a client hint", () => {
@@ -63,6 +71,188 @@ describe("OpenCodex Skydive listener", () => {
     }
     expect((await handle(new Request(url, { method: "POST", headers: { ...headers, "content-encoding": "gzip" } }))).status).toBe(415);
   });
+
+  test("Windows Python is project-local and receives no ambient credentials", () => {
+    expect(pythonForWorker("worker root", "win32")).toBe(join("worker root", ".venv", "Scripts", "python.exe"));
+    expect(pythonForWorker("worker root", "linux")).toBe(join("worker root", ".venv", "bin", "python"));
+    const env = workerEnv(tmpdir());
+    expect(Object.keys(env).every(k => ["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME"].includes(k))).toBe(true);
+    if (process.platform === "win32") {
+      expect(env.PATH).toBe(join(process.env.SystemRoot!, "System32"));
+      expect(env.TEMP).toBe(tmpdir());
+    }
+  });
+
+  test("pipe relay receives only the authenticated body and no headers, query or cookies", async () => {
+    let calls = 0;
+    const handle = skydiveHandler(token, async (body, signal) => {
+      calls++;
+      expect(signal.aborted).toBe(false);
+      expect(new TextDecoder().decode(body)).toBe('{"test":1}');
+      return Response.json({ session: { id: "ok" } }, { headers: { "set-cookie": "private" } });
+    });
+    const url = "https://localhost/realtime/sd?dropped";
+    const post = { method: "POST", body: '{"test":1}' };
+    const headers = { authorization: "Bearer " + token, "content-type": "application/json", cookie: "private" };
+    expect((await handle(new Request(url, post))).status).toBe(401);
+    expect((await handle(new Request(url, { ...post, headers: { ...headers, origin: "http://localhost" } }))).status).toBe(401);
+    expect(calls).toBe(0);
+    const answer = await handle(new Request(url, { ...post, headers }));
+    expect(answer.status).toBe(200);
+    expect(answer.headers.has("set-cookie")).toBe(false);
+    expect(calls).toBe(1);
+  });
+
+  test("the pipe relay accepts the 10 MiB boundary and never sees an oversized offer", async () => {
+    const sizes: number[] = [];
+    const handle = skydiveHandler(token, async body => {
+      sizes.push(body.byteLength);
+      return Response.json({});
+    });
+    const send = (body: string) => handle(new Request("https://localhost/realtime/sd", {
+      method: "POST", body, headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    }));
+    const boundary = " ".repeat(10 * 1024 * 1024 - 2) + "{}";
+    expect((await send(boundary)).status).toBe(200);
+    expect((await send(boundary + " ")).status).toBe(413);
+    expect(sizes).toEqual([10 * 1024 * 1024]);
+  });
+
+  test("the preference payload requires a complete private owner and DACL receipt", () => {
+    const acl = "U|S-1-5-21-7|S-1-5-21-7|False\nE|0|S-1-5-21-7|4100|1\nA|0|0|0|2032127|S-1-5-21-7|False\nEND\n";
+    const plain = '{"model":"demo/eyes"}';
+    const body = Buffer.from(plain).toString("base64") + "\n";
+    const read = (msg: string) => verifiedPreference(msg, "preference");
+    expect(read((acl + body).replaceAll("\n", "\r\n"))).toBe(plain);
+    expect(read(acl.replace("4100", "4") + body)).toBeUndefined();
+    expect(read(acl.replace("E|0|S-1-5-21-7", "E|0|S-1-5-21-8") + body)).toBeUndefined();
+    expect(read(acl + body + body)).toBeUndefined();
+    expect(read(acl + "!!!\n")).toBeUndefined();
+    expect(read(acl + Buffer.alloc(4097).toString("base64") + "\n")).toBeUndefined();
+  });
+
+  test.skipIf(process.platform !== "win32")("only a private, single-link Windows preference is usable", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ocx-sd-preference-"));
+    try {
+      const file = join(dir, "model.json");
+      const plain = '{"model":"demo/vision"}';
+      writeFileSync(file, plain);
+      expect(await windowsPreference(file)).toBeUndefined();
+      atomicWriteFileNoFollow(file, plain);
+      expect(await windowsPreference(file)).toBe(plain);
+      linkSync(file, join(dir, "alias.json"));
+      expect(await windowsPreference(file)).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  }, 25000);
+
+  test("a failed preference check leaves the previous model published", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ocx-sd-switch-"));
+    const file = join(dir, "model.json");
+    const current = () => JSON.parse(readFileSync(file, "utf8")).model;
+    try {
+      saveModel(file, "old");
+      const drafts: string[] = [];
+      expect(() => saveModel(file, "new", temp => {
+        drafts.push(current(), JSON.parse(readFileSync(temp, "utf8")).model);
+        return undefined;
+      })).toThrow("Cannot verify");
+      expect(drafts).toEqual(["old", "new"]);
+      expect(current()).toBe("old");
+      expect(readdirSync(dir)).toEqual(["model.json"]);
+      saveModel(file, "new");
+      expect(current()).toBe("new");
+      if (process.platform === "win32") expect(await windowsPreference(file)).toBe('{"model":"new"}\n');
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  }, 30000);
+
+  test("a correction cancels its superseded selection without replying with the old model", async () => {
+    const checks: AbortSignal[] = [];
+    const worker = startPipeWorker(process.execPath, ["--no-env-file", "-e", `
+      console.log("ready");
+      for await (const line of console) {
+        const msg = JSON.parse(line);
+        if (msg.offer) {
+          console.log(JSON.stringify({select:1}));
+          console.log(JSON.stringify({select:2}));
+        } else {
+          console.log(JSON.stringify({status:msg.selection === 2 && msg.model === "new" ? 400 : 409}));
+        }
+      }
+    `, "--", "--follow-parent"], tmpdir(), tmpdir(), async signal => {
+      checks.push(signal!);
+      if (checks.length > 1) return "new";
+      return await new Promise<string>(resolve => {
+        signal!.addEventListener("abort", () => resolve("old"), { once: true });
+      });
+    });
+    try {
+      expect(await worker.startup).toBe(true);
+      const reply = await worker.relay(new ArrayBuffer(1), AbortSignal.timeout(5000));
+      expect(reply.status).toBe(400);
+      expect(checks.map(check => check.aborted)).toEqual([true, false]);
+    } finally {
+      await worker.close();
+    }
+  }, 15000);
+
+  test("a pending preference lookup allows signaling and is aborted during shutdown", async () => {
+    let started!: () => void;
+    const lookup = new Promise<void>(resolve => { started = resolve; });
+    let aborted = false;
+    const worker = startPipeWorker(process.execPath, ["--no-env-file", "-e",
+      'console.log("ready");console.log(JSON.stringify({select:1}));process.stdin.on("data",()=>console.log(JSON.stringify({status:400})))',
+      "--", "--follow-parent"], tmpdir(), tmpdir(), signal => new Promise(resolve => {
+        signal!.addEventListener("abort", () => { aborted = true; resolve(undefined); }, { once: true });
+        started();
+      }));
+    try {
+      expect(await worker.startup).toBe(true);
+      await lookup;
+      expect((await worker.relay(new ArrayBuffer(1), new AbortController().signal)).status).toBe(400);
+      expect(aborted).toBe(false);
+    } finally {
+      await worker.close();
+    }
+    expect(aborted).toBe(true);
+  }, 10000);
+
+  test("private worker rejects bad readiness and shuts down by EOF", async () => {
+    const worker = startPipeWorker(process.execPath, ["--no-env-file", "-e",
+      'console.log("invalid"); process.stdin.resume()'], tmpdir(), tmpdir());
+    try {
+      expect(await worker.startup).toBe(false);
+      expect(worker.isAlive()).toBe(false);
+    } finally {
+      await worker.close();
+    }
+  }, 10000);
+
+  test("a disconnected client drains its reply without stopping the listener", async () => {
+    const worker = startPipeWorker(process.execPath, ["--no-env-file", "-e",
+      'let n=0;console.log("ready");process.stdin.on("data",()=>console.log(JSON.stringify({status:n++ ? 400 : 409})))'], tmpdir(), tmpdir());
+    try {
+      expect(await worker.startup).toBe(true);
+      const stop = new AbortController();
+      const first = worker.relay(new ArrayBuffer(2), stop.signal);
+      expect((await worker.relay(new ArrayBuffer(1), stop.signal)).status).toBe(409);
+      stop.abort();
+      expect((await first).status).toBe(502);
+      expect(worker.isAlive()).toBe(true);
+      const deadline = Date.now() + 2500;
+      let status = 409;
+      while (status === 409 && Date.now() < deadline) {
+        await Bun.sleep(10);
+        status = (await worker.relay(new ArrayBuffer(1), new AbortController().signal)).status;
+      }
+      expect(status).toBe(400);
+    } finally {
+      await worker.close();
+    }
+  }, 10000);
 
   test("cancels a streamed offer as soon as it exceeds 10 MiB", async () => {
     let cancelled = false;

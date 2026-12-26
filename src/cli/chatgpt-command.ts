@@ -14,7 +14,7 @@ import { darwinDefaultExec, darwinDesktopAppAdapter } from "../codex/desktop-app
 import type { DesktopAppInstall } from "../codex/desktop-app/types";
 
 const USAGE = `Usage (experimental, shim commands require macOS):
-  ocx chatgpt skydive  List, select or use a vision model on macOS or Linux (see ocx chatgpt skydive --help)
+  ocx chatgpt skydive  List, select or use a vision model on macOS, Linux or Windows (see ocx chatgpt skydive --help)
   ocx chatgpt launch   Relaunch ChatGPT with the experimental app-server shim (requires appServerShim: true)
   ocx chatgpt restore  Relaunch ChatGPT without the experimental shim and remove its launcher
   ocx chatgpt status   Inspect experimental flag, launcher and running app environment`;
@@ -105,8 +105,8 @@ export async function handleChatgptCommand(args: string[], platform: NodeJS.Plat
     return sub ? 0 : 64;
   }
   if (sub === "skydive") {
-    if (platform !== "darwin" && platform !== "linux") {
-      console.error("Experimental Skydive routing requires macOS or Linux.");
+    if (platform !== "darwin" && platform !== "linux" && platform !== "win32") {
+      console.error("Experimental Skydive routing requires macOS, Linux or Windows.");
       return 1;
     }
     const { runSkydive } = await import("../chatgpt/skydive");
