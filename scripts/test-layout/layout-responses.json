@@ -1,4 +1,7 @@
 {
+  "compaction-history-budget.test.ts": "responses",
+  "compaction-loop-guard.test.ts": "responses",
+  "compaction-protection.test.ts": "responses",
   "advisor-web-search.test.ts": "advisor",
   "canonical-forward-sampling.test.ts": "responses",
   "chat-inbound-tool-strict-defaults.test.ts": "responses",
