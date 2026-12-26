@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
+import { WINDOWS_CMD_SHIM_INVOCATION_ENV } from "./shim-templates";
 import { sameFingerprintAfterRename, sameStableShimPathProbe, shimPathFingerprint, stableShimPathProbe, type StableShimPathProbe } from "./shim-fingerprint";
 import {
   assertLegacyShimMutationAllowed,
@@ -209,6 +210,48 @@ export function refreshObsoleteWindowsShim(
     release(stage);
     release(moved);
   }
+}
+
+/**
+ * True when this process was invoked from a Windows `codex.cmd` shim (#10128).
+ *
+ * New templates set `OCX_CODEX_CMD_SHIM=1` strictly around `ocx ensure`. Pre-existing old
+ * `codex.cmd` wrappers (including pre-revision-1 and standalone wrappers) do not set that
+ * marker, but always export `OCX_REAL_CODEX` alongside `OCX_BUN`, `OCX_CLI`, or
+ * `OCX_API_TOKEN_FILE` — variables neither `codex.ps1` nor the Unix wrapper sets.
+ */
+export function isInvokedFromWindowsCmdShim(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  if (env[WINDOWS_CMD_SHIM_INVOCATION_ENV] === "1") return true;
+  if (!env.OCX_REAL_CODEX?.trim()) return false;
+  return Boolean(env.OCX_BUN?.trim() || env.OCX_CLI?.trim() || env.OCX_API_TOKEN_FILE?.trim());
+}
+
+/** True for Windows batch wrappers (`codex.cmd` / `codex.bat`) whose file `cmd.exe` re-reads by byte offset. */
+export function isWindowsBatchShimPath(path: string): boolean {
+  const ext = extname(path).toLowerCase();
+  return ext === ".cmd" || ext === ".bat";
+}
+
+/**
+ * Exclude batch wrappers (`codex.cmd`/`codex.bat`) from an automatic refresh when this process
+ * was launched by `codex.cmd` itself, while keeping non-batch siblings (such as `codex.ps1`)
+ * eligible for safe refresh.
+ */
+export function partitionObsoleteWindowsShimsForRefresh(
+  obsolete: ReadonlyMap<string, StableShimPathProbe>,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): {
+  refreshable: Map<string, StableShimPathProbe>;
+  deferredBatch: Map<string, StableShimPathProbe>;
+} {
+  const refreshable = new Map<string, StableShimPathProbe>();
+  const deferredBatch = new Map<string, StableShimPathProbe>();
+  const fromCmdShim = isInvokedFromWindowsCmdShim(env);
+  for (const [path, probe] of obsolete) {
+    if (fromCmdShim && isWindowsBatchShimPath(path)) deferredBatch.set(path, probe);
+    else refreshable.set(path, probe);
+  }
+  return { refreshable, deferredBatch };
 }
 
 /**

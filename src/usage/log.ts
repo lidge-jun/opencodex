@@ -24,6 +24,7 @@ import {
 } from "./ledger-file";
 export { currentUsageLogRevision, type UsageLogRevision } from "./ledger-file";
 import { usageLedgerLine } from "./ledger-row";
+import { capturePriceReferenceSnapshot } from "./cost";
 import {
   usageLogPath,
   normalizeUsageEntry,
@@ -134,7 +135,20 @@ export function setUsageLedgerAppendHook(hook: (() => void) | null): void {
 }
 
 export function appendUsageEntry(entry: PersistedUsageEntry): void {
-  const normalized = normalizeUsageEntry(entry);
+  const stampedAttempts = entry.attempts?.map(attempt => {
+    if (attempt.priceReferenceSnapshot !== undefined) return attempt;
+    const snap = capturePriceReferenceSnapshot(attempt.provider, attempt.model);
+    return snap ? { ...attempt, priceReferenceSnapshot: snap } : attempt;
+  });
+  const topSnap = entry.priceReferenceSnapshot !== undefined
+    ? entry.priceReferenceSnapshot
+    : capturePriceReferenceSnapshot(entry.provider, entry.model);
+  const stampedEntry: PersistedUsageEntry = {
+    ...entry,
+    ...(topSnap ? { priceReferenceSnapshot: topSnap } : {}),
+    ...(stampedAttempts ? { attempts: stampedAttempts } : {}),
+  };
+  const normalized = normalizeUsageEntry(stampedEntry);
   // Once invalid attempts are removed, persist their loss so future reads can still report it.
   const line = usageLedgerLine(normalized.attemptNormalizationDropped === true
     ? { ...normalized, attemptNormalizationDropped: true }

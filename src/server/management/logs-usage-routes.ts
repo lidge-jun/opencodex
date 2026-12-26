@@ -56,6 +56,7 @@ import {
   usageLogIdentityKey,
   usageLogRevisionKey,
 } from "../../usage/log";
+import { readUsageLedgerStatus } from "../../usage/ledger-status";
 import { getUsageDebugLogEntries } from "../../usage/debug";
 import { parseUsageTimeWindow, type UsageTimeWindow } from "../../usage/time-range";
 import { USAGE_RANGES, USAGE_SUMMARY_SHAPE_VERSION, USAGE_SURFACES, parseRange, parseUsageSurface, rangeWindow, type UsageRange, type UsageSummary, type UsageSurface } from "../../usage/summary";
@@ -527,6 +528,14 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
       // transport status aligned with the JEV projection above so every dashboard consumer can
       // retain its last valid snapshot instead of caching fabricated zero totals.
       return jsonResponse({ error: "read_failed" }, 500);
+    }
+  }
+
+  if (url.pathname === "/api/storage/ledger" && req.method === "GET") {
+    try {
+      return jsonResponse(readUsageLedgerStatus({ compression: config.usageLedgerCompression === true }));
+    } catch {
+      return jsonResponse({ error: "ledger_status_failed" }, 500);
     }
   }
 

@@ -49,7 +49,7 @@ A row that was cut off, for example by a crash or a full disk, joins a row appen
 
 The move is one more program that appends to `usage.jsonl`, and two programs can split each other's rows, as in any plain ledger. If another program is stopped in the middle of writing a row, and late rows are moved to `usage.jsonl` at that moment, that one row can no longer be read. There is no message. OpenCodex writes a row with one call, so this takes a full disk, a program stopped between two writes, or another tool. The same happens, much more rarely, without a moved row: an earlier run was ended, the next one fails with room for only a line feed, and the other program has written no more than the beginning that its row shares with the next late one.
 
-Between a crash and the next run, rows appended to the old file after the switch are in that file only, and readers do not see them. `ocx storage ledger status` shows how many bytes wait, and `print` refuses until they are back.
+Between a crash and the next run, rows appended to the old file after the switch are in that file only, and readers do not see them. `ocx storage ledger status` and `GET /api/storage/ledger` share `readUsageLedgerStatus` (`src/usage/ledger-status.ts`, covered by `tests/storage/api-storage-ledger.test.ts`) to report compression state, history and disk bytes, waiting files, waiting late-row bytes, stranded rows and compaction failures, rendered on the dashboard Storage page by `UsageLedgerCompressionCard` (`gui/src/components/storage-workspace/UsageLedgerCompressionCard.tsx`, `gui/tests/storage-ledger-compression.test.tsx`); `print` refuses while rows wait.
 
 ## When it runs
 

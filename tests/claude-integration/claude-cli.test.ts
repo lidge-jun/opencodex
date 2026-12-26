@@ -565,6 +565,54 @@ describe("ocx claude native fallback", () => {
     }
   });
 
+  test("readConnectedClaudeContextWindows reads omittedContextWindows from an adjusted catalog (#10035)", async () => {
+    const { adjustCatalogForCodex } = await import("../../src/client/catalog-adjustment");
+    const { desktop3pAlias } = await import("../../src/claude/desktop-3p");
+    const dir = mkdtempSync(join(tmpdir(), "ocx-claude-omitted-ctx-"));
+    try {
+      const hubCatalog = JSON.stringify({
+        models: [
+          { slug: "vendor/keep", supported_reasoning_levels: [{ effort: "low", description: "low" }], context_window: 128_000 },
+          { slug: "vendor/new", supported_reasoning_levels: [{ effort: "future", description: "future" }], context_window: 1_000_000 },
+          { slug: "openrouter/org/nested", supported_reasoning_levels: [{ effort: "future", description: "future" }], context_window: 500_000 },
+          { slug: "gpt-future-native", supported_reasoning_levels: [{ effort: "future", description: "future" }], context_window: 400_000 },
+        ],
+      });
+      const adjusted = adjustCatalogForCodex(hubCatalog, new Set(["low", "medium", "high", "xhigh"]), "0.137.0");
+      expect(adjusted).toBeDefined();
+      const parsed = JSON.parse(adjusted!.body);
+      // Add an invalid window and a conflicting entry for a present model to verify precedence & validation.
+      parsed.opencodex_adjusted.omittedContextWindows["vendor/keep"] = 999_999;
+      parsed.opencodex_adjusted.omittedContextWindows["vendor/bad"] = -1;
+      const path = join(dir, "catalog.json");
+      writeFileSync(path, JSON.stringify(parsed));
+
+      const windows = readConnectedClaudeContextWindows(path);
+      // Present model wins over any omittedContextWindows entry.
+      expect(windows["vendor/keep"]).toBe(128_000);
+      expect(windows["ocx-claude-vendor--keep"]).toBe(128_000);
+      // Omitted routed model gets slug + current/legacy route aliases + desktop3p alias.
+      expect(windows["vendor/new"]).toBe(1_000_000);
+      expect(windows["ocx-claude-vendor--new"]).toBe(1_000_000);
+      expect(windows["claude-ocx-vendor--new"]).toBe(1_000_000);
+      expect(windows[desktop3pAlias("vendor", "new")]).toBe(1_000_000);
+      // Omitted routed model with slash in model id gets v2 escaped aliases + desktop3p alias.
+      expect(windows["openrouter/org/nested"]).toBe(500_000);
+      expect(windows["ocx-claude2-openrouter--org~snested"]).toBe(500_000);
+      expect(windows["claude-ocx2-openrouter--org~snested"]).toBe(500_000);
+      expect(windows[desktop3pAlias("openrouter", "org/nested")]).toBe(500_000);
+      // Omitted native model gets slug + current/legacy native aliases + desktop3p alias.
+      expect(windows["gpt-future-native"]).toBe(400_000);
+      expect(windows["ocx-claude-native--gpt-future-native"]).toBe(400_000);
+      expect(windows["claude-ocx-native--gpt-future-native"]).toBe(400_000);
+      expect(windows[desktop3pAlias("native", "gpt-future-native")]).toBe(400_000);
+      // Invalid window is ignored.
+      expect(windows["vendor/bad"]).toBeUndefined();
+    } finally {
+      removeTreeWithRetry(dir);
+    }
+  });
+
   test("a saved current ocx-claude selector also falls back to the configured native model", () => {
     expect(nativeModelOverride("ocx-claude-mock--model", "opus", [], ["mock"]))
       .toMatchObject({ flag: ["--model", "opus"] });

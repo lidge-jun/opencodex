@@ -62,6 +62,7 @@ import {
   codexAccountAutoSwitchThresholdsSchema,
   priceMultiplierConfigError,
   providerModelCostsConfigError,
+  providerModelPriceReferencesConfigError,
   credentialGroupsSchema,
   hubConfigSchema,
   quotaResetNotifySchema,
@@ -544,6 +545,29 @@ export function sanitizeModelCostsForLoad(parsed: unknown, warn: (message: strin
     if (priceMultiplierConfigError(p.priceMultiplier) !== null) {
       delete p.priceMultiplier;
       warn(`⚠️  config.json providers.${safeProviderName}.priceMultiplier is invalid — ignoring the multiplier`);
+    }
+    const refs = p.modelPriceReferences;
+    if (refs !== undefined) {
+      if (!refs || typeof refs !== "object" || Array.isArray(refs)) {
+        delete p.modelPriceReferences;
+        warn(`⚠️  config.json providers.${safeProviderName}.modelPriceReferences (${typeof refs}) is invalid — ignoring references`);
+      } else {
+        const refsRecord = refs as Record<string, unknown>;
+        const hadRefEntries = Object.keys(refsRecord).length > 0;
+        let keptRefs = 0;
+        for (const [modelId, entry] of Object.entries(refsRecord)) {
+          if (providerModelPriceReferencesConfigError({ [modelId]: entry }) === null) {
+            keptRefs++;
+            continue;
+          }
+          delete refsRecord[modelId];
+          warn(`⚠️  config.json providers.${safeProviderName}.modelPriceReferences.${JSON.stringify(redactSecretString(modelId))} is invalid — ignoring the row`);
+        }
+        if (hadRefEntries && keptRefs === 0) {
+          delete p.modelPriceReferences;
+          warn(`⚠️  config.json providers.${safeProviderName}.modelPriceReferences has no valid rows left — removing references`);
+        }
+      }
     }
     const costs = p.modelCosts;
     if (costs === undefined) continue;

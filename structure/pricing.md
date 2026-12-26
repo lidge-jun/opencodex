@@ -165,14 +165,15 @@ Renamed Anthropic API-key providers inherit Fast opt-in for the official HTTPS o
 ## Automatic prices and sources
 
 Price resolution in `src/usage/cost.ts` runs in a fixed order and `MatchedPrice.source` records the
-winner: `user` (`providers.<name>.modelCosts`, shown as manual) > `expected` or `jawcode` (verified
+winner: `user` (`providers.<name>.modelCosts`, shown as manual) > explicit user price reference (`providers.<name>.modelPriceReferences`, evaluated before catalog and model-level fallback; resolves only the named compiled vendor row with `status: "verified-derived"` and leaves invalid/unknown references unpriced) > `expected` or `jawcode` (verified
 official override, bundled jawcode bundle, expected overlay, jawcode model-level vendor price,
 optional provider reference, shown as official) > `models-dev` > `openrouter` > unknown. The online
 tiers run only where the model-level fallback would otherwise return null, and only when the caller leaves
 `allowModelLevelFallback` on. A catalog price has `status: "verified-derived"`, so `estimated` is
 true; `sourceRef` is the feed URL and `verifiedAt` the fetch time. A user price, including explicit
 all-zero rates, is never replaced or scaled. Routing traces can identify an online price source,
-but treat its amount as unknown for cost caps and scoring.
+but treat its amount as unknown for cost caps and scoring. Persisted usage rows capture any active
+`modelPriceReferences` outcome at ingestion (`src/usage/price-reference-snapshot.ts`, `PersistedPriceReferenceSnapshot`) so historical totals keep their original estimate and previously unpriced rows are not retroactively repriced (`tests/usage/model-price-references.test.ts`).
 
 ### Provider pricing registrations
 

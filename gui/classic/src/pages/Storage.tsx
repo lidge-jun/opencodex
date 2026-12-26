@@ -8,6 +8,7 @@ import { clampNumberDraft } from "../clamp-draft";
 import StorageWorkspace, {
   type StorageReport,
 } from "../components/storage-workspace/StorageWorkspace";
+import UsageLedgerCompressionCard from "../components/storage-workspace/UsageLedgerCompressionCard";
 import { readSessionListCache, writeSessionListCache } from "../session-list-cache";
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton, DataSurfaceStatus } from "../components/data-surface";
@@ -1453,6 +1454,13 @@ export default function Storage({ apiBase }: { apiBase: string }) {
       {data && data.error === undefined && reportState.refreshing && !reportState.showSkeleton && (
         <DataSurfaceStatus live={!reportState.showError}>{t("storage.loading")}</DataSurfaceStatus>
       )}
+
+      <UsageLedgerCompressionCard
+        apiBase={apiBase}
+        locale={locale}
+        t={t}
+        reloadToken={trashReloadToken}
+      />
 
       {showBody && (
         <StorageCleanupCard

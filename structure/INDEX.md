@@ -744,9 +744,11 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/usage/ledger-part.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/usage/ledger-retention.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/usage/ledger-row.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
+| `src/usage/ledger-status.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/usage/link-log-fields.ts` | [`remote-link.md`](remote-link.md) |
 | `src/usage/price-catalog-version.ts` | [`pricing.md`](pricing.md) |
 | `src/usage/price-catalog.ts` | [`pricing.md`](pricing.md) |
+| `src/usage/price-reference-snapshot.ts` | [`pricing.md`](pricing.md) |
 | `src/usage/provider-cost.ts` | [`pricing.md`](pricing.md) |
 | `src/usage/provider-pricing.ts` | [`pricing.md`](pricing.md) |
 | `src/usage/source-filter.ts` | [`usage-client-attribution.md`](usage-client-attribution.md) |

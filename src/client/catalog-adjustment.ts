@@ -22,7 +22,8 @@ import { MAX_REMOTE_CATALOG_BYTES } from "../server/catalog-download";
 import { HubClientError } from "./hub-client";
 
 /** Codex reads only `models` from this file and ignores other top-level fields. */
-const RECORD_FIELD = "opencodex_adjusted";
+export const CATALOG_ADJUSTMENT_RECORD_FIELD = "opencodex_adjusted";
+const RECORD_FIELD = CATALOG_ADJUSTMENT_RECORD_FIELD;
 const FALLBACK_CEILING = "medium";
 
 export interface CatalogAdjustment {
@@ -30,6 +31,8 @@ export interface CatalogAdjustment {
   /** `defaultLevel` is present only when the Hub's default was one of the removed levels. */
   changedModels: Array<{ model: string; defaultLevel?: string }>;
   omittedModels: string[];
+  /** Context windows of omitted models so Claude Code still knows their context sizes (#10035). */
+  omittedContextWindows?: Record<string, number>;
   /** Models no Codex can read, because their level list is missing or malformed. Present only when there are any. */
   unreadableModels?: string[];
   /** Present when the levels were removed because the local Codex could not be asked what it supports. */
@@ -74,6 +77,20 @@ export function adjustCatalogForCodex(
     ...(unreadable.length ? { unreadableModels: unreadable } : {}),
     ...(!observed && unsupportedEfforts.length ? { unknownCodex: true as const } : {}),
   };
+  const omittedContextWindows: Record<string, number> = Object.create(null);
+  const recordOmitted = (entry: RawEntry): void => {
+    const model = String(entry.slug);
+    record.omittedModels.push(model);
+    const contextWindow = (entry as Record<string, unknown>).context_window;
+    if (
+      typeof contextWindow === "number"
+      && Number.isFinite(contextWindow)
+      && contextWindow > 0
+      && omittedContextWindows[model] === undefined
+    ) {
+      omittedContextWindows[model] = contextWindow;
+    }
+  };
   let models = readable.flatMap(entry => {
     const levels = catalogEntryEfforts(entry);
     const originalDefault = typeof entry.default_reasoning_level === "string" ? entry.default_reasoning_level : undefined;
@@ -82,7 +99,7 @@ export function adjustCatalogForCodex(
     const remaining = levels.filter(level => !removed.has(level));
     const model = String(entry.slug);
     if (remaining.length === 0) {
-      record.omittedModels.push(model);
+      recordOmitted(entry);
       return [];
     }
     const defaultLevel = defaultRemoved ? replacementDefault(originalDefault, remaining) : undefined;
@@ -98,9 +115,12 @@ export function adjustCatalogForCodex(
   if (hasOrdinaryNativeOpenAiRow(catalog.models) && !hasOrdinaryNativeOpenAiRow(models)) {
     models = models.filter(entry => {
       if (!isCodexControlPlaneModel(entry.slug)) return true;
-      record.omittedModels.push(String(entry.slug));
+      recordOmitted(entry);
       return false;
     });
+  }
+  if (Object.keys(omittedContextWindows).length > 0) {
+    record.omittedContextWindows = { ...omittedContextWindows };
   }
   if (models.length === 0 || !catalogEffortCompatibility(models, supported, version).compatible) return undefined;
   const copy = { ...catalog, models, [RECORD_FIELD]: record };
@@ -128,12 +148,18 @@ export function catalogNames(items: readonly string[], missing = ""): string {
   return summarize(items, name => label(name || missing));
 }
 
+function noticeComparisonView(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const { omittedContextWindows: _omittedContextWindows, ...rest } = value as Record<string, unknown>;
+  return rest;
+}
+
 /** What to tell the user about the copy about to be written, or null when the installed one already says it. */
 export function catalogAdjustmentNotice(next: CatalogAdjustment | undefined, path = DEFAULT_CATALOG_PATH): string | null {
   if (!next) return null;
   try {
     const installed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> | null;
-    if (Bun.deepEquals(installed?.[RECORD_FIELD], next, true)) return null;
+    if (Bun.deepEquals(noticeComparisonView(installed?.[RECORD_FIELD]), noticeComparisonView(next), true)) return null;
   } catch { /* No readable catalog, so nothing was shown yet. */ }
   const { removedLevels, changedModels, omittedModels, unreadableModels = [], unknownCodex } = next;
   const defaults = changedModels.filter(row => row.defaultLevel);

@@ -1,6 +1,6 @@
 import { extname, win32 } from "node:path";
 import { readBoundedProjectConfig } from "../codex/project-config-warnings";
-import { buildWindowsCodexShim, SHIM_MARKER } from "../codex/shim-templates";
+import { buildWindowsCodexShim, SHIM_MARKER, WINDOWS_CMD_SHIM_INVOCATION_ENV } from "../codex/shim-templates";
 import type { BunRuntimeSource } from "../lib/bun-runtime";
 
 export const CODEX_UNVERIFIED_SHIM = "opencodex: cannot verify Codex shim bypass; launch refused. Run 'ocx codex-shim install' to refresh an obsolete shim, or select the native Codex executable.";
@@ -26,7 +26,12 @@ export function codexCommandCanBypass(selected: string, env: Record<string, stri
     });
     return invalid ? null : normalized;
   };
-  const expected = buildWindowsCodexShim("C:\\ocx\\codex.cmd", "C:\\ocx\\bun.exe", "C:\\ocx\\cli.ts", source);
+  const expected = buildWindowsCodexShim("C:\\ocx\\codex.cmd", "C:\\ocx\\bun.exe", "C:\\ocx\\cli.ts", source, "C:\\ocx\\service-api-token");
+  // Accept both the current parenthesized-ensure rev-1 template and the pre-#10128 rev-1 template
+  // (which shares identical bypass-before-token control flow) so existing rev-1 shims keep launching.
+  const expectedPriorRev1 = expected
+    .replace(`:ensure_ocx\r\n(\r\nsetlocal\r\nset "${WINDOWS_CMD_SHIM_INVOCATION_ENV}=1"\r\n`, ":ensure_ocx\r\nsetlocal\r\n")
+    .replace('endlocal\r\n"%OCX_REAL_CODEX%" %*\r\nexit /b\r\n)\r\n:run_codex', "endlocal\r\n:run_codex");
   const actual = normalize(content);
-  return actual !== null && actual === normalize(expected);
+  return actual !== null && (actual === normalize(expected) || actual === normalize(expectedPriorRev1));
 }

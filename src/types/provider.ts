@@ -202,6 +202,11 @@ export type PromptLengthPricing =
   };
 
 /** Complete base rates for one model, with automatic pricing when policy is absent. */
+export interface ProviderModelPriceReference {
+  provider: string;
+  modelId: string;
+}
+
 export interface ProviderCostOverlay {
   input: number;
   output: number;
@@ -844,6 +849,14 @@ export interface OcxProviderConfig {
    * all-zero entry means "not billable here" and falls through to the catalogs.
    */
   modelCosts?: Record<string, ProviderCostOverlay>;
+  /**
+   * Per-model display pricing references keyed by exact model id:
+   * `{ "cursor/composer-2.5": { "provider": "cursor", "modelId": "composer-2.5" } }`.
+   * Evaluated after manual `modelCosts` and before model-level/online fallback.
+   * Unknown or invalid references stay unpriced. Display-time estimation only;
+   * never changes routing, credentials, or billing.
+   */
+  modelPriceReferences?: Record<string, ProviderModelPriceReference>;
   /**
    * Opt-in relay multiplier (finite, > 0, <= 1000) applied to every automatic price
    * (official, models.dev, OpenRouter) for this provider in the `~$` estimate, for a relay that

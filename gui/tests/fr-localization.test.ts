@@ -273,6 +273,8 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "memoryModels.consolidation",
   // omo and LazyCodex are product names, identical in every locale.
   "integrations.lazycodexRoles.title",
+  // "Compression" is the exact ordinary French noun for usage-history compression.
+  "storage.ledger.compression",
 ]);
 
 function placeholders(value: string): string[] {

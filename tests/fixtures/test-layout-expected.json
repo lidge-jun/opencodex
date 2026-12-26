@@ -53,6 +53,7 @@
   "anthropic2-native-routing.test.ts": "claude-integration",
   "anthropic2-usage-attribution.test.ts": "usage",
   "api-storage-cleanup.test.ts": "storage",
+  "api-storage-ledger.test.ts": "storage",
   "api-storage-policy-already-running.test.ts": "storage",
   "api-storage-policy-mutation-busy.test.ts": "storage",
   "api-storage-policy-put-race.test.ts": "storage",
@@ -1415,5 +1416,6 @@
   "jev-model-profile-routing.test.ts": "routing",
   "provider-header-env-refs.test.ts": "providers",
   "generation-fence.test.ts": "lib",
-  "usage-claude-5-6-pricing.test.ts": "usage"
+  "usage-claude-5-6-pricing.test.ts": "usage",
+  "model-price-references.test.ts": "usage"
 }
