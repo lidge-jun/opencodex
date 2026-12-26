@@ -103,6 +103,7 @@
   "nodecode-provider.test.ts": "providers",
   "cometapi-provider.test.ts": "providers",
   "nodehelix-provider.test.ts": "providers",
+  "droprouter-provider.test.ts": "providers",
   "atlara-provider.test.ts": "providers",
   "notholy-provider.test.ts": "providers",
   "free-directory-llmtr.test.ts": "providers",
