@@ -586,8 +586,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    */
   subagentModelFallbackByModel?: Record<string, string[]>;
   /**
-   * Capability tier of named models for Codex role auto-assign, overriding its price-rank
-   * classification. Models no list names and no price covers are never proposed.
+   * Capability tier of named models for Codex role auto-assign and delegation Suggest, overriding
+   * score, family and price. A model none of the four can place is never proposed.
    */
   codexRoleTiers?: { fast?: string[]; standard?: string[]; frontier?: string[] };
   /**

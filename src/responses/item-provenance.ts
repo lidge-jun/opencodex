@@ -77,3 +77,58 @@ export function computeReplayPrefixLength(input: unknown[], fallback = 0): numbe
   const firstLiveIndex = input.findIndex(item => !isHistoricalItem(item));
   return firstLiveIndex === -1 ? input.length : firstLiveIndex;
 }
+
+// A client can send the exact wire shape of a lowered agent message. Only the proxy
+// can mark it, and only the continuation cache serializes the mark.
+const loweredAgentMessages = new WeakSet<object>();
+const unknownOrigins = new WeakSet<object>();
+
+export function hasUnknownAgentOrigin(item: object): boolean {
+  return unknownOrigins.has(item);
+}
+
+export function markLoweredAgentMessage(item: object): void {
+  loweredAgentMessages.add(item);
+}
+
+export function isLoweredAgentMessage(item: unknown): boolean {
+  return isPlainObject(item) && loweredAgentMessages.has(item);
+}
+
+export function copyLoweredAgentMarks(original: unknown[], input: unknown[], prefixLength: number): void {
+  for (let i = 0; i < prefixLength; i++) {
+    const item = input[i];
+    const source = original[i];
+    if (!isPlainObject(source) || !isPlainObject(item)) continue;
+    if (unknownOrigins.has(source)) unknownOrigins.add(item);
+    else if (isLoweredAgentMessage(source)) markLoweredAgentMessage(item);
+  }
+}
+
+export function loweredAgentIndices(items: unknown[]): number[] | undefined {
+  const indices: number[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!isPlainObject(item)) continue;
+    // Never upgrade an unknown chain to a known empty list on the next save.
+    if (unknownOrigins.has(item)) return undefined;
+    if (loweredAgentMessages.has(item)) indices.push(i);
+  }
+  return indices;
+}
+
+export function restoreLoweredAgentMessages(items: unknown[], indices: unknown): boolean {
+  if (indices === undefined) {
+    // Older caches can replay the history but cannot attest its origin to JEV.
+    for (const item of items) if (isPlainObject(item)) unknownOrigins.add(item);
+    return true;
+  }
+  if (!Array.isArray(indices) || indices.length > items.length) return false;
+  for (const index of indices) {
+    if (!Number.isSafeInteger(index) || index < 0 || index >= items.length) return false;
+    const item = items[index];
+    if (!isPlainObject(item) || item.type !== "message" || item.role !== "user") return false;
+    markLoweredAgentMessage(item);
+  }
+  return true;
+}

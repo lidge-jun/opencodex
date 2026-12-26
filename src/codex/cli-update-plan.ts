@@ -154,14 +154,14 @@ const REGISTRY_TIMEOUT_MS = 12_000;
 
 /** The install argv this plan quotes for the operator to read, in argv form. */
 export function codexCliUpdateCommand(version: string): readonly string[] {
-  // The displayed command must reproduce the artifact the plan bound: without the
-  // pinned registry the operator's npmrc could silently substitute another origin
-  // for the same package@version string.
+  // npm resolves scoped packages using the scope's registry before the default.
+  // Keep both explicit in the displayed command, including the latest fallback.
   return Object.freeze([
     "npm",
     "install",
     "-g",
     "--registry=" + CODEX_CLI_REGISTRY,
+    "--@openai:registry=" + CODEX_CLI_REGISTRY,
     `${CODEX_CLI_PACKAGE}@${version}`,
   ]);
 }

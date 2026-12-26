@@ -129,6 +129,8 @@ export function runVerify(options: VerifyOptions): VerifyReport {
     writeFileSync(tmpConfig, JSON.stringify({ extends: baseConfig, include }, null, 2));
     try {
       const tsc = Bun.spawnSync(["bun", "x", "tsc", "--noEmit", "-p", tmpConfig], { cwd: root, stdout: "pipe", stderr: "pipe" });
+      // An interrupted compiler cannot tell us whether the moved imports resolve.
+      if (tsc.exitCode === null) throw new Error("verify: typecheck ended without an exit code");
       typecheckExit = tsc.exitCode;
       const output = tsc.stdout.toString() + tsc.stderr.toString();
       resolutionErrors = output.split("\n").filter(line => /error TS(2307|2306|6053|5097)\b/.test(line));
@@ -145,6 +147,7 @@ export function runVerify(options: VerifyOptions): VerifyReport {
   let testExit = 0;
   if (!options.skipTests && domains.length > 0) {
     const proc = Bun.spawnSync([getTestRunnerBun(), "test", "--isolate", ...domains.map(d => `tests/${d}`)], { cwd: root, stdout: "inherit", stderr: "inherit" });
+    if (proc.exitCode === null) throw new Error("verify: domain tests ended without an exit code");
     testExit = proc.exitCode;
     log(`bun test exit ${testExit}`);
   }

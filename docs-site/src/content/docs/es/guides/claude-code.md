@@ -48,7 +48,7 @@ desvían y aplica sus condiciones habituales de enrutamiento y facturación.
 
 El passthrough nativo de suscripciones Anthropic conserva las observaciones reconocidas y válidas de `anthropic-ratelimit-*`, con valores normalizados, en las respuestas en streaming, JSON y de error del proveedor. Omite los nombres desconocidos y los valores inválidos, y no inventa observaciones ausentes. Las pruebas verifican el contrato de encabezados que consumen los statusLine de Claude Code, incluidas las fracciones de uso y las horas de restablecimiento. La selección de cuenta y los reintentos no cambian.
 
-Las lecturas de uso admiten Ultra (antes Max 20x). Pro, Max 5x y Team conservan su indicador semanal medido, independientemente de qué límite se aplique en ese momento. Cuando Anthropic marca el límite de sesión como inactivo, no se muestra el indicador de cinco horas y esa sesión no influye en el enrutamiento ni en el agotamiento; la lectura heredada de cinco horas no puede restaurarlo, aunque la recuperación del enfriamiento sigue usando el porcentaje real de la sesión cuando esa lectura heredada existe. Un límite de cinco horas null en Ultra no crea ese indicador, salvo que Anthropic marque como activo un límite finito de sesión. Los contadores actuales de `limits` prevalecen sobre los duplicados heredados; el límite semanal compartido influye en el enrutamiento aunque esté inactivo, mientras que los límites semanales de una familia de modelos solo afectan a esa familia cuando están activos.
+Las lecturas de uso admiten Ultra (antes Max 20x). Pro, Max 5x y Team conservan su indicador semanal medido, independientemente de qué límite se aplique en ese momento. Cuando Anthropic marca el límite de sesión como inactivo, el indicador de cinco horas se marca como **No está en vigor ahora** y esa sesión no influye en el enrutamiento ni en el agotamiento; la lectura heredada de cinco horas no puede restaurarlo, aunque la recuperación del enfriamiento sigue usando el porcentaje real de la sesión cuando esa lectura heredada existe. Un límite de cinco horas null en Ultra no crea ese indicador, salvo que Anthropic marque como activo un límite finito de sesión. Los contadores actuales de `limits` prevalecen sobre los duplicados heredados; el límite semanal compartido influye en el enrutamiento aunque esté inactivo, mientras que los límites semanales de una familia de modelos solo afectan a esa familia cuando están activos.
 
 El dashboard muestra Pro, Max 5x o Ultra junto a las cuotas de las cuentas Claude, según los metadatos de suscripción del perfil autenticado. Tanto `ultra` como `claude_max_20x` se muestran como Ultra; se conservan los alias de nivel `ultra` y `max_20x`. Los niveles validados desconocidos conservan su nombre original sin hacer fallar la lectura de uso. Las filas de cuentas Claude usan etiquetas ordinales y omiten los identificadores de cuenta y los correos electrónicos.
 
@@ -216,6 +216,13 @@ El escritorio en sí no está reconfigurado: permanece conectado a claude.ai, y 
   }
 }
 ```
+
+El ejemplo usa el puerto público `10100` y el puerto CONNECT predeterminado `10200`.
+OpenCodex suma 100 al puerto público. Si usas un puerto público entre `65436` y
+`65535`, configura `claudeCode.intercept.port` con un puerto TCP disponible en
+este equipo para usar el modo first-party. De lo contrario, la interceptación y el
+selector permanecen desactivados y `ocx doctor` omite la comprobación de conexión.
+El proxy principal sigue funcionando.
 
 `NO_PROXY` mantiene el tráfico de bucle, como un servidor local HTTP MCP en `127.0.0.1`, `localhost`, un nombre `*.localhost`, `::1` o `0.0.0.0`, fuera del proxy, que solo tuneliza HTTPS a hosts remotos. Un servidor en otra dirección `127.x` necesita que esa dirección se agregue a `NO_PROXY` usted mismo. Si ya ha establecido `NO_PROXY`, OpenCodex agrega solo las entradas de bucle invertido que faltan y registra su cambio en `opencodex-no-proxy.json` junto a `settings.json`. Desactivar first-party devuelve su valor original cuando OpenCodex podría registrarlo y no lo ha cambiado desde entonces; de lo contrario, se mantiene el valor actual, incluidas las entradas agregadas.
 

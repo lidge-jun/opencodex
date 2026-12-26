@@ -206,8 +206,8 @@ export class Model {
     if (behindOurs && active && this.cutRun === this.run) this.joinsWholeRow(fd);
     if (writer.written === 0) {
       writer.begin = Number(stat.size);
-      // Only a run that is still at it, or was ended, may leave a started row behind.
-      writer.behindOurs = !behindOurs ? null : this.cutRun === this.run && (active !== null || this.killedRuns.has(this.run)) ? "allowed" : "wrong";
+      // Only a run that is still at it, was ended, or hit a throwing partial write whose repair line feed was refused may leave a started row behind.
+      writer.behindOurs = !behindOurs ? null : this.cutRun === this.run && (active !== null || this.killedRuns.has(this.run) || this.refusedRepairRuns.has(this.run)) ? "allowed" : "wrong";
     }
     this.record(key, Number(stat.size), text.length, writer);
     real.writeSync(fd, text);
@@ -270,6 +270,8 @@ export class Model {
   }
   private cutRun = -1;
   private readonly killedRuns = new Set<number>();
+  private readonly unreportedCutRuns = new Set<number>();
+  private readonly refusedRepairRuns = new Set<number>();
 
   private act(): void {
     if (this.inOthers) return;
@@ -317,11 +319,15 @@ export class Model {
       }
     } else if (name === "writeSync" && this.nothing > 0) {
       this.nothing -= 1;
+      if (this.unreportedCutRuns.has(this.run) && bytesOf(args).equals(Buffer.from("\n"))) this.refusedRepairRuns.add(this.run);
       return 0;
     }
     if (name === "writeSync" && this.room !== null) {
       const bytes = bytesOf(args);
-      if (bytes.length > this.room) throw failure(name, "ENOSPC");
+      if (bytes.length > this.room) {
+        if (this.unreportedCutRuns.has(this.run) && bytes.equals(Buffer.from("\n"))) this.refusedRepairRuns.add(this.run);
+        throw failure(name, "ENOSPC");
+      }
       this.room -= bytes.length;
     }
     if (this.extraLineFeed && name === "unlinkSync" && String(args[0]).endsWith(".retired")) {
@@ -402,7 +408,10 @@ export class Model {
     this.oursWrote(args[0] as number, bytes, count, position);
     this.cutRun = this.run;
     if (mode === "full" || mode === "almost full") this.room = mode === "full" ? 0 : 1;
-    if (mode === "short and error") throw failure("writeSync", "ENOSPC");
+    if (mode === "short and error") {
+      this.unreportedCutRuns.add(this.run);
+      throw failure("writeSync", "ENOSPC");
+    }
     return count;
   }
 
