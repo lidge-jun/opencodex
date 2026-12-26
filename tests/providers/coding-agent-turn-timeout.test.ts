@@ -181,6 +181,7 @@ for (const mode of ["one-shot", "persistent"] as const) {
         await flush();
         run.close();
         await run.turn;
+        expect(run.signals).toEqual(["SIGTERM"]);
         expect(run.events).toEqual([expect.objectContaining({ type: "error", message: "Claude Code turn was aborted." })]);
       } finally { await run.cleanup(); }
     });
