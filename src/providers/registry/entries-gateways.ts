@@ -882,6 +882,39 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     modelInputModalities: NODEHELIX_MODEL_INPUT_MODALITIES,
     note: "Pay-as-you-go AI inference gateway operated by PT Trifidia Cipta Korpora with prepaid IDR billing (QRIS and Virtual Account). Create an API key at nodehelix.io/dashboard/ai. Seeds the 12 DeepSeek, GLM, and Seed chat models with deepseek-v4.1-flash as the default; live discovery is off and key validation reports unknown because GET /api/v1/models is public and also lists image and video models. Sends every client through Chat Completions.",
   },
+  {
+    // Checked 2026-12-26 against https://droprouter.com/docs and the public model list. GET /v1/models
+    // answers 200 without a key and with an invalid one, so key validation reports unknown. Discovery
+    // keeps the chat rows whose `capabilities.agents.codex` is true, which leaves out image, video and
+    // embedding models. Every kept row lists tools and streaming on both Chat Completions and Responses.
+    id: "droprouter",
+    label: "DropRouter",
+    adapter: "openai-chat",
+    baseUrl: "https://droprouter.com/v1",
+    authKind: "key",
+    dashboardUrl: "https://droprouter.com/#api-keys",
+    liveModels: true,
+    apiKeyValidation: "unknown",
+    preserveCustomDestination: true,
+    defaultModel: "deepseek-v4.1-flash",
+    models: [
+      "deepseek-v4.1-flash", "glm-5.4", "kimi-k3.2-flash", "claude-haiku-5-5", "claude-sonnet-5-6",
+      "claude-opus-5-6", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra",
+    ],
+    modelWireDefaults: Object.fromEntries(
+      ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"].map(id => [id, "openai-responses"]),
+    ),
+    modelDiscovery: {
+      path: "models",
+      filter: {
+        allOf: [
+          { path: ["type"], equalsAny: ["chat"] },
+          { path: ["capabilities", "agents", "codex"], equalsAny: [true] },
+        ],
+      },
+    },
+    note: "Prepaid API with one key for Claude, GPT, Gemini, DeepSeek, GLM, Kimi and other models. Each request goes to a third-party supplier that runs the model. Create an API key at droprouter.com/#api-keys. Live discovery lists the chat models that support Codex; the public model list answers without a key, so key validation reports unknown. deepseek-v4.1-flash is the default. The seeded GPT models use Responses; every other model uses Chat Completions.",
+  },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
   // Saved defaults are not rewritten; V2.5 stays listed until it stops answering.
