@@ -511,9 +511,20 @@ describe("enforce gate reads the hygiene head binding", () => {
     expect(graphqlCalls.some(query => query.includes("markPullRequestReadyForReview"))).toBe(false);
   });
 
-  test("no approval label means no history read", async () => {
-    const result = await gate({ labels: [], record: recordLine(HARNESS_HEAD, 0) });
-    expect(result.calls.some(c => c.method === "issues.listEvents")).toBe(false);
+  test("no approval label means no hygiene history read", async () => {
+    const withoutApproval = await gate({ labels: [], record: recordLine(HARNESS_HEAD, 0) });
+    const withApproval = await gate({ labels: [APPROVAL], record: recordLine(HARNESS_HEAD, 0) });
+    const listEventsBeforeCommits = (result: Awaited<ReturnType<typeof runEnforcePrTarget>>) => {
+      const commitsIndex = result.calls.findIndex(c => c.method === "pulls.listCommits");
+      expect(commitsIndex).toBeGreaterThan(-1);
+      return result.calls.slice(0, commitsIndex).filter(c => c.method === "issues.listEvents");
+    };
+    // The CI base-freshness check reads issues.listEvents after pulls.listCommits;
+    // the hygiene head-binding check before it must still skip history without an approval label.
+    expect(listEventsBeforeCommits(withoutApproval)).toHaveLength(0);
+    expect(listEventsBeforeCommits(withApproval)).toHaveLength(1);
+    expect(withoutApproval.calls.filter(c => c.method === "issues.listEvents")).toHaveLength(1);
+    expect(withApproval.calls.filter(c => c.method === "issues.listEvents")).toHaveLength(2);
   });
 });
 
