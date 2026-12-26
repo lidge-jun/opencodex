@@ -69,6 +69,7 @@ function statusLines(status: FullStatus): string[] {
     ...(runtimes.length > 0 ? [`Runtimes:      ${runtimes.map(runtimeLabel).join(", ")}`] : []),
     ...savedAccountRuntimes.map(runtime => `Other account: ${runtimeLabel(runtime)} in ${runtime.account}`),
     ...(runtimes.length + savedAccountRuntimes.length > 0 ? ["               Stop them with: ocx colab stop [<runtime>]"] : []),
+    ...(status.cleanupIncomplete ? ["Warning:       A runtime from a removed account may still use Colab units. Check Manage sessions in Colab with that account."] : []),
     ...(problem ? [`Problem:       ${problem.message}`] : []),
     ...(problem?.enableUrl ? [`               ${problem.enableUrl}`] : []),
     ...(next ? [next] : []),

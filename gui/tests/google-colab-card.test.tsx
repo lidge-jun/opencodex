@@ -30,6 +30,7 @@ let proxy: {
   holdAccounts?: Promise<void>;
   holdPaste?: Promise<void>;
   stopFailure?: boolean;
+  cleanupIncomplete?: true;
   client: "none" | "imported";
   accounts: Account[];
   flow: { status: string; error?: string; errorCode?: string };
@@ -93,6 +94,7 @@ function answer(method: string, path: string, query: URLSearchParams, body: Reco
         { variant: "GPU", accelerator: "H100", highMemory: true, eligible: false }, { variant: "TPU", accelerator: "V6E1", highMemory: false, eligible: true },
       ] : null,
       runtimes: proxy.runtimes, savedAccountRuntimes: proxy.savedAccountRuntimes, jobs: proxy.jobs, otherRuntimes: 0, problem: proxy.problem,
+      cleanupIncomplete: proxy.cleanupIncomplete,
     });
   }
   if (path === "/api/colab/client") {
@@ -392,13 +394,27 @@ test("the plan, the runtimes and the jobs are shown, and one click stops a runti
   expect(page()).not.toContain("ocx-222222222222");
 });
 
+test("an unresolved stop survives a switch without naming the removed account", async () => {
+  proxy.accounts = [{ ...FIRST }];
+  proxy.cleanupIncomplete = true;
+  await openSavedCard();
+  await shows("Manage sessions");
+  expect(page()).toContain("may still use");
+  expect(changes()).toEqual([]);
+  delete proxy.cleanupIncomplete;
+  await click("Refresh", host.querySelector(".colab-card")!);
+  await until("cleanup acknowledged", () => !page().includes("Manage sessions"));
+});
+
 test("a signed-out runtime stays visible when the proxy cannot confirm its stop", async () => {
+  proxy.cleanupIncomplete = true;
   proxy.runtimes = [runtime("ocx-111111111111")];
   proxy.stopFailure = true;
   await openPage();
   const row = (await accountRows()).find(candidate => candidate.textContent?.includes("Google Colab"))!;
   await click("Log in", row);
   await shows("ocx-111111111111");
+  expect(page()).toContain("Manage sessions");
   await click("Stop — ocx-111111111111");
   await shows("Could not confirm that the runtime stopped.");
   expect(page()).not.toContain("The runtime is stopped.");

@@ -274,17 +274,24 @@ export class ColabRuntimes {
     };
   }
 
+  /** Read each store once for all user-facing account views. Never expose which missing account owns a row. */
+  statusSnapshot() {
+    const { account: selected, saved } = colabRegistrations();
+    const rows = this.#rows();
+    const views = (account: string | null = selected): RuntimeView[] =>
+      rows.filter(row => account === null || row.account === account).map(row => {
+        const own = this.#own.get(row.id);
+        if (!own || own.account !== row.account || own.createdAt !== row.createdAt) return this.#view(row);
+        if (saved.get(own.account) === own.registrationId) return this.#view(row, own);
+        // Preserve cleanup status, but never show old sessions to a replacement registration.
+        return { ...this.#view(row), state: own.state === "stopping" ? "stopping" : "unknown" };
+      });
+    return { views, cleanupIncomplete: rows.some(row => !saved.has(row.account)) };
+  }
+
   /** The runtimes of the account in use. While signed out, every one that Google did not confirm to be gone. */
   views(account?: string | null): RuntimeView[] {
-    const { account: selected, saved } = colabRegistrations();
-    const filter = account === undefined ? selected : account;
-    return this.#rows().filter(row => filter === null || row.account === filter).map(row => {
-      const own = this.#own.get(row.id);
-      if (!own || own.account !== row.account || own.createdAt !== row.createdAt) return this.#view(row);
-      if (saved.get(own.account) === own.registrationId) return this.#view(row, own);
-      // Preserve cleanup status, but never show old sessions to a replacement registration.
-      return { ...this.#view(row), state: own.state === "stopping" ? "stopping" : "unknown" };
-    });
+    return this.statusSnapshot().views(account);
   }
 
   /** Null once the runtime is gone. */

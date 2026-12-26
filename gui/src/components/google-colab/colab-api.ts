@@ -39,6 +39,7 @@ export interface ColabStatus {
   runtimes: ColabRuntime[];
   /** Of saved accounts that are not in use. A proxy from before this field leaves it out. */
   savedAccountRuntimes?: (ColabRuntime & { account: string })[];
+  cleanupIncomplete?: true;
   jobs: ColabJob[];
   otherRuntimes: number | null;
   problem: ColabProblem | null;

@@ -118,8 +118,10 @@ seleccionada. Mientras el acceso está desactivado, no reciben los resultados de
 pueden consultar el progreso de las transferencias que ya iniciaron.
 El servidor MCP comprueba el permiso antes de leer archivos locales o preparar una descarga.
 Antes de crear o sustituir el archivo de destino, confirma que el acceso sigue activo y que la
-sesión de la cuenta original sigue abierta. Puedes cambiar de cuenta. Si cierras la sesión
-original, la descarga pendiente no se guarda, aunque vuelvas a añadir la cuenta. Una operación
+sesión de la cuenta original sigue abierta. Si cambias de cuenta justo antes de guardar,
+OpenCodex vuelve a comprobar la sesión original una vez sin descargar de nuevo el archivo.
+Un segundo cambio durante la comprobación o un cambio en los permisos puede cancelar el guardado.
+Si cierras la sesión original, la descarga pendiente no se guarda, aunque vuelvas a añadir la cuenta. Una operación
 ya enviada al sistema, incluida una copia, puede terminar. Se conservan las carpetas creadas
 durante la preparación. Si el proxy no admite estas comprobaciones, actualiza OpenCodex y
 reinicia el proxy y el cliente MCP.
@@ -202,6 +204,12 @@ Si `ocx logout google-colab` termina con el código 6 (`cleanupIncomplete`), la 
 entorno podría seguir gastando unidades de computación. Revisa **Gestionar sesiones** en Colab.
 No repitas el comando. Podrías cerrar la sesión de otra cuenta. Para quitar varias cuentas,
 selecciona cada una en el panel.
+
+Si OpenCodex se cierra antes de que veas el aviso, consulta la tarjeta de Google Colab o ejecuta
+`ocx colab status`. Mientras haya un registro de un entorno de una cuenta eliminada, el aviso
+volverá a aparecer incluso si reinicias OpenCodex o cambias de cuenta. Revisa **Gestionar sesiones**
+en Colab con la cuenta original. La caducidad del registro local no confirma que se haya detenido el entorno.
+
 `ocx uninstall` también quita las herramientas de los clientes.
 
 Para retirar el permiso en Google, quita la aplicación en

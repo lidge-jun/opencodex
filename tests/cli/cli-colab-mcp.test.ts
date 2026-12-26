@@ -98,6 +98,7 @@ describe("colab_status", () => {
       const job = (jobId: string, by: string | null) => ({ ...jobView({ jobId, status: "in_progress" }), client: by });
       return Response.json(statusView({
         jobs: [job("mine", client), job("other", "somebody-else"), job("unknown", null)],
+        cleanupIncomplete: true,
         savedAccountRuntimes: [{ ...runtimeView({ id: "ocx-saved" }), account: "person@example.com" }],
       }));
     };
@@ -109,7 +110,8 @@ describe("colab_status", () => {
     const { fields, text } = await call("colab_status");
     expect((fields.jobs as { job_id: string; started_by: string }[]).map(job => [job.job_id, job.started_by === "you"])).toEqual([["mine", true], ["other", false], ["unknown", false]]);
     expect(text).not.toContain(client);
-    expect(text).not.toContain("ocx-saved");
+    expect(text).not.toMatch(/ocx-saved|cleanupIncomplete|Manage sessions/);
+    expect(fields).not.toHaveProperty("cleanupIncomplete");
   });
 
   test("says why it cannot be used and what the user can do", async () => {

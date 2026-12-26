@@ -719,12 +719,13 @@ describe("the end of the sign-in", () => {
     await colab.clock.advance(20 * SECOND);
     expect(await signedOut).toMatchObject({ status: 200, body: { success: true, cleanupIncomplete: true, warning: expect.stringContaining(id) } });
     expect(getCredential("google-colab")).toBeNull();
-    expect(await status()).toMatchObject({ signIn: { state: "signed_out" }, runtimes: [{ id, state: "stopping" }] });
+    expect(await status()).toMatchObject({ signIn: { state: "signed_out" }, cleanupIncomplete: true, runtimes: [{ id, state: "stopping" }] });
     colab.onRest = undefined;
     await ocx.google.signIn();
     await status();
     await colab.clock.advance(20 * SECOND);
     expect([colab.runtimes.size, ocx.ledger.runtimes]).toEqual([0, []]);
+    expect(await status()).not.toHaveProperty("cleanupIncomplete");
   });
 
   test("ocx logout gives back the runtimes of a proxy as well", async () => {
@@ -886,10 +887,17 @@ describe("the end of the sign-in", () => {
     const id = await ocx.ready();
     colab.onRest = method => method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
     expect((await ocx.call("POST", "/api/oauth/logout?provider=google-colab")).status).toBe(200);
+    // Discard the removal response. A new process has only the saved logins and ledger.
     colab.onRest = undefined;
+    ocx.restart();
+    ocx.google.calls.length = 0;
+    expect(await status()).toMatchObject({ signIn: { state: "signed_out" }, cleanupIncomplete: true });
+    expect(ocx.google.calls).toHaveLength(0);
     await ocx.google.signInAs("two");
     ocx.google.calls.length = 0;
-    expect((await status()).runtimes).toEqual([]);
+    const other = await status();
+    expect(other).toMatchObject({ cleanupIncomplete: true, runtimes: [], savedAccountRuntimes: [] });
+    expect(JSON.stringify(other)).not.toContain(id);
     await colab.clock.advance(10 * MINUTE);
     expect(ocx.google.calls.filter(call => call.url.includes(id))).toEqual([]);
     // Google would answer "no such runtime", and the row would be gone.
@@ -898,5 +906,6 @@ describe("the end of the sign-in", () => {
     await ocx.ready();
     await colab.clock.advance(MINUTE);
     expect(ocx.ledger.runtimes.map(row => row.id)).not.toContain(id);
+    expect(await status()).not.toHaveProperty("cleanupIncomplete");
   });
 });

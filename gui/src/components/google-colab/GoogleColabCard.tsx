@@ -104,6 +104,12 @@ export default function GoogleColabCard({ apiBase, targetKey, onClose, notify }:
       {status && !current && refreshing && <p className="sr-only" role="status">{t("common.loading")}</p>}
       {!status && loading && <p className="muted" role="status">{t("common.loading")}</p>}
       {!current && !loading && !refreshing && !lastAttemptOk && <p className="pwi-auth-state pwi-auth-state--error" role="alert">{t("colab.loadFailed")}</p>}
+      {current?.cleanupIncomplete && (
+        <div className="pws-auth-summary--warn colab-problem" role="alert">
+          <IconAlert width={16} height={16} aria-hidden="true" />
+          <span>{t("colab.runtimes.cleanupIncomplete")}</span>
+        </div>
+      )}
       {problem && (
         <div className="pws-auth-summary--warn colab-problem" role="alert">
           <IconAlert width={16} height={16} aria-hidden="true" />

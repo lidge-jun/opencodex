@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { setColabServiceForTests } from "../../src/colab/service";
 import { statusFields } from "../../src/colab/mcp-results";
+import { prepareFilePublication } from "../../src/colab/mcp-proxy";
 import type { ColabStatus } from "../../src/colab/status";
 import { getAccountSet, getCredential, listAccounts, removeAccount, saveAccountCredential, setAccountAlias } from "../../src/oauth/store";
 import { MARKER } from "../helpers/google-colab-fixture";
@@ -242,6 +243,34 @@ describe("a runtime of an account that is not in use", () => {
     await ocx.google.signInAs("one");
     expect(inUse()).toBe(second);
     expect((await check(live)).status).toBe(404);
+  });
+
+  test.each(["switch", "remove and add"])("a pending grant after %s rechecks the original receipt", async action => {
+    const id = await ocx.ready();
+    colab.runtimes.get(id)!.files.set("/content/a", Buffer.from("ok"));
+    const file = await ocx.raw("GET", `/api/colab/runtimes/${id}/files?path=a&offset=0&length=4&client=a&verification=defer`);
+    const receipt = file.headers.get("x-ocx-colab-publish")!;
+    expect(await file.text()).toBe("ok");
+    expect(receipt).toBeTruthy();
+    let checks = 0, writes = 0;
+    const authorize = await prepareFilePublication(async (path, req) => {
+      expect(req.publication).toBe(receipt);
+      const answer = await ocx.raw("GET", path, { publication: req.publication });
+      if (++checks === 1) {
+        expect((await use(second)).status).toBe(200);
+        if (action === "remove and add") {
+          expect((await remove(first)).status).toBe(200);
+          await ocx.google.signInAs("one");
+        }
+      }
+      return answer;
+    }, new AbortController().signal, { client: "a", receipt });
+    const issue = async () => ++writes;
+    expect((await authorize())(issue)).toBe("refresh");
+    expect(writes).toBe(0);
+    if (action === "switch") expect(await (await authorize())(issue)).toBe(1);
+    else await expect(authorize()).rejects.toMatchObject({ code: "access_unverified" });
+    expect([checks, writes, inUse()]).toEqual([2, action === "switch" ? 1 : 0, second]);
   });
 
   test("a range alone grants no cross-account read and a continuation can be spent only once", async () => {
@@ -656,6 +685,12 @@ describe("removing an account", () => {
     expect(listAccounts(ID).map(account => account.id)).toEqual([second]);
     expect(inUse()).toBe(second);
     expect(colab.runtimes.has(id)).toBe(true);
+    ocx.restart();
+    ocx.google.calls.length = 0;
+    const current = await status();
+    expect(current).toMatchObject({ cleanupIncomplete: true, runtimes: [], savedAccountRuntimes: [] });
+    expect(JSON.stringify(current)).not.toContain(id);
+    expect(ocx.google.calls.some(call => call.url.includes(id))).toBe(false);
   });
 
   test("gives back only its runtimes, with its own token, and leaves the account in use", async () => {
@@ -666,6 +701,7 @@ describe("removing an account", () => {
     expect((await remove(first)).status).toBe(200);
     expect(ocx.google.calls.filter(call => call.method === "DELETE").map(call => [call.authorization, call.url.endsWith(one)])).toEqual([["Bearer FAKE-ACCESS-one-MARKER", true]]);
     expect([...colab.runtimes.keys()]).toEqual([two]);
+    expect(await status()).not.toHaveProperty("cleanupIncomplete");
     expect(listAccounts(ID).map(account => account.id)).toEqual([second]);
     expect(inUse()).toBe(second);
     expect((await remove(first)).status).toBe(404);

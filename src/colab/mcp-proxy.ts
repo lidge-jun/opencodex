@@ -4,7 +4,7 @@
  * passes on names an address, a port or a path.
  */
 import type { RuntimeApiDeps } from "../cli/runtime-api";
-import type { FileSubmission } from "./local-files";
+import type { FileGrant } from "./local-files";
 import { agentEnableUrl } from "./mcp-results";
 
 /** Text for the agent, and through it for the user. */
@@ -65,30 +65,42 @@ export async function checkFileAccess(send: SendToColab, signal: AbortSignal, pu
   return status.revision;
 }
 
-/** Serialize the actual syscall submission with changes to the proxy's settings. */
-export async function authorizeFilePublication(send: SendToColab, signal: AbortSignal, origin: DownloadOrigin): Promise<FileSubmission> {
-  const revision = await checkFileAccess(send, signal, origin);
-  const unconfirmed = () => new ColabToolError("access_unverified", "OpenCodex could not confirm permission to save this download. Check colab_status.");
-  if (!revision) throw unconfirmed();
+/** Pin settings across every attempt to save one staged file. Only the proxy checks the original sign-in. */
+export async function prepareFilePublication(send: SendToColab, signal: AbortSignal, origin: DownloadOrigin): Promise<() => Promise<FileGrant>> {
   const { withConfigMutationLockSync } = await import("../config/mutation-lock");
   const { withCredentialPublicationFence } = await import("../local-credentials/publication-fence");
-  const { colabPolicyRevision } = await import("./file-policy");
+  const { colabPolicySnapshot } = await import("./file-policy");
   const { getConfigDir } = await import("../config/config-dir");
   const dir = getConfigDir();
-  return <T>(issue: () => Promise<T>): Promise<T> => {
-    let submitted: Promise<T> | undefined;
-    try {
-      // Match the login writer's order and never wait for another credential writer.
-      withConfigMutationLockSync(() => withCredentialPublicationFence(dir, () => {
-        if (signal.aborted || colabPolicyRevision(dir) !== revision) return;
-        // No await under either lock. Do not repeat a submission if a lock release fails.
-        submitted = issue();
-      }, 0), dir);
-    } catch {
-      if (!submitted) throw unconfirmed();
-    }
-    if (!submitted) throw unconfirmed();
-    return submitted;
+  const settings = colabPolicySnapshot(dir)?.settings;
+  let refreshed = false;
+  const unconfirmed = () => new ColabToolError("access_unverified", "OpenCodex could not confirm permission to save this download. Check colab_status.");
+  return async () => {
+    const revision = await checkFileAccess(send, signal, origin);
+    if (!settings || !revision) throw unconfirmed();
+    return <T>(issue: () => Promise<T>): Promise<T> | "refresh" => {
+      let submitted: Promise<T> | undefined;
+      let credentialsChanged = false;
+      try {
+        // Match the login writer's lock order. Release both locks before awaiting the operation.
+        withConfigMutationLockSync(() => withCredentialPublicationFence(dir, () => {
+          const current = colabPolicySnapshot(dir);
+          if (signal.aborted || current?.settings !== settings) return;
+          if (current.revision !== revision) { credentialsChanged = true; return; }
+          submitted = issue();
+        }, 0), dir);
+      } catch {
+        if (!submitted) throw unconfirmed();
+      }
+      // A change of selection also replaces auth.json. Recheck the same receipt once, only
+      // before submission. A pause followed by a resume has changed the pinned settings.
+      if (submitted) return submitted;
+      if (credentialsChanged && !refreshed) {
+        refreshed = true;
+        return "refresh";
+      }
+      throw unconfirmed();
+    };
   };
 }
 

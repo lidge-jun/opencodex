@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { idleDeadline } from "./clock";
 import { createLocalFile, FILE_PART_BYTES, FILE_PART_TIMEOUT_MS, LocalFileError, openLocalFile, type AllowedFolders, type LocalTarget } from "./local-files";
-import { authorizeFilePublication, ColabToolError, type SendToColab } from "./mcp-proxy";
+import { prepareFilePublication, ColabToolError, type SendToColab } from "./mcp-proxy";
 import { unfinishedFields, type ToolFields } from "./mcp-results";
 
 const MAX_FINISHED = 32;
@@ -249,7 +249,7 @@ export async function startDownload(transfers: Transfers, send: SendToColab, { r
     signal.throwIfAborted();
     if (!receipt) throw unverifiable();
     const origin = { receipt, client };
-    await target.commit(signal, () => authorizeFilePublication(send, signal, origin));
+    await target.commit(signal, await prepareFilePublication(send, signal, origin));
     return { path: target.path, bytes: progress.doneBytes };
   }, () => target.discard());
 }

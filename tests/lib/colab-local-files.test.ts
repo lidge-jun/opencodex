@@ -12,7 +12,7 @@ import {
 } from "../../src/colab/local-files";
 import { colabPolicyRevision } from "../../src/colab/file-policy";
 import { updateColabSettings } from "../../src/colab/state";
-import { authorizeFilePublication, ColabToolError, type SendToColab } from "../../src/colab/mcp-proxy";
+import { prepareFilePublication, ColabToolError, type SendToColab } from "../../src/colab/mcp-proxy";
 import * as mutation from "../../src/config/mutation-lock";
 import { startDownload, startUpload, Transfers } from "../../src/colab/mcp-transfers";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -425,12 +425,82 @@ describe("a transfer that takes longer than one call", () => {
     expect(colabPolicyRevision(openCodexHome)).toBeUndefined();
   });
 
+  function changeSelection(serial: number) {
+    const update = join(openCodexHome, "auth.next");
+    writeFileSync(update, JSON.stringify({ selected: serial }));
+    renameSync(update, join(openCodexHome, "auth.json"));
+  }
+
+  test.each(["new", "overwrite"])("an account switch refreshes only the grant for a staged %s", async mode => {
+    const transfers = new Transfers();
+    const path = mode === "new" ? "new.txt" : "code.py";
+    let reads = 0, checks = 0;
+    const link = spyOn(fs, "link");
+    const replace = spyOn(fs, "rename");
+    const send: SendToColab = async (url, request) => {
+      if (!url.includes("accessOnly=1")) { reads++; return complete(); }
+      expect(request.publication).toBe(origin.receipt);
+      expect(new URL(url, "http://localhost").searchParams.get("client")).toBe(origin.client);
+      const decision = grant();
+      if (++checks === 1) changeSelection(1);
+      return decision;
+    };
+    try {
+      const id = await startDownload(transfers, send,
+        { remotePath: "result", path, runtime: "ocx-one", client: origin.client, overwrite: mode === "overwrite" }, allowed);
+      expect(await transfers.wait(id, 5_000)).toMatchObject({ status: "done", bytes: 2 });
+      expect([reads, checks]).toEqual([1, 2]);
+      expect(link.mock.calls.length + replace.mock.calls.length).toBe(1);
+      expect(readFileSync(join(project, path), "utf8")).toBe("ok");
+      expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
+    } finally { link.mockRestore(); replace.mockRestore(); }
+  });
+
+  test.each(["second change", "pause", "new stage", "cancel"])("a grant refresh still refuses %s", async reason => {
+    const transfers = new Transfers();
+    let checks = 0, reads = 0;
+    const send: SendToColab = async (url, req) => {
+      if (!url.includes("accessOnly=1")) { reads++; return complete(); }
+      expect(req.publication).toBe(origin.receipt);
+      if (++checks === 1) {
+        const decision = grant();
+        changeSelection(1);
+        return decision;
+      }
+      if (reason === "pause") {
+        updateColabSettings({ agentAccess: false });
+        updateColabSettings({ agentAccess: true });
+      }
+      if (reason === "new stage") {
+        const part = join(project, readdirSync(project).find(name => name.endsWith(".part"))!);
+        renameSync(part, join(project, "moved"));
+        writeFileSync(part, "unrelated");
+      }
+      if (reason === "cancel") transfers.cancel(id);
+      const decision = grant();
+      if (reason === "second change") changeSelection(2);
+      return decision;
+    };
+    const id = await startDownload(transfers, send,
+      { remotePath: "result", path: "code.py", runtime: "ocx-one", client: origin.client, overwrite: true }, allowed);
+    const outcome = transfers.wait(id, 5_000);
+    if (reason === "cancel") expect(await outcome).toMatchObject({ status: "cancelled" });
+    else expect(await codeOf(outcome)).toBe(reason === "new stage" ? "file_changed" : "access_unverified");
+    expect([reads, checks]).toEqual([1, 2]);
+    expect(readFileSync(join(project, "code.py"), "utf8")).toBe("print(1)");
+    const remaining = readdirSync(project).filter(name => name.endsWith(".part"));
+    if (reason === "new stage") expect(readFileSync(join(project, remaining[0]!), "utf8")).toBe("unrelated");
+    else expect(remaining).toEqual([]);
+  });
+
   test("a sign-out after the proxy grant blocks the save even if other accounts remain", async () => {
     const transfers = new Transfers();
+    let checks = 0;
     const send: SendToColab = async (url, request) => {
       if (!url.includes("accessOnly=1")) return complete();
       expect(request.publication).toBe(origin.receipt);
       expect(url).not.toContain(origin.receipt);
+      if (++checks > 1) return Response.json({ agentAccess: true, signIn: { state: "signed_out" } });
       const decision = grant();
       const update = join(openCodexHome, "auth.next");
       writeFileSync(update, "{}");
@@ -440,12 +510,14 @@ describe("a transfer that takes longer than one call", () => {
     const id = await startDownload(transfers, send,
       { remotePath: "result", path: "code.py", runtime: "ocx-one", client: origin.client, overwrite: true }, allowed);
     expect(await codeOf(transfers.wait(id, 5_000))).toBe("access_unverified");
+    expect(checks).toBe(2);
     expect(readFileSync(join(project, "code.py"), "utf8")).toBe("print(1)");
     expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
   });
 
   test("a credential writer blocks a grant without submitting the filesystem operation", async () => {
-    const submit = await authorizeFilePublication(async () => grant(), new AbortController().signal, origin);
+    const authorize = await prepareFilePublication(async () => grant(), new AbortController().signal, origin);
+    const submit = await authorize();
     const db = new Database(join(openCodexHome, CREDENTIAL_FENCE_FILENAME), { create: true });
     const issued: number[] = [];
     try {
@@ -463,7 +535,8 @@ describe("a transfer that takes longer than one call", () => {
     });
     let count = 0;
     try {
-      const submit = await authorizeFilePublication(async () => grant(), new AbortController().signal, origin);
+      const authorize = await prepareFilePublication(async () => grant(), new AbortController().signal, origin);
+      const submit = await authorize();
       const outcome = submit(() => {
         mutation.readConfigGenerationInCurrentMutationTransaction();
         count++;
@@ -473,6 +546,29 @@ describe("a transfer that takes longer than one call", () => {
       expect(spy).toHaveBeenCalledTimes(1);
       expect(count).toBe(1);
     } finally { spy.mockRestore(); }
+  });
+
+  test("a pause and resume while falling back to a copy invalidates the first settings snapshot", async () => {
+    const transfers = new Transfers();
+    const link = spyOn(fs, "link").mockImplementationOnce(async () => {
+      updateColabSettings({ agentAccess: false });
+      updateColabSettings({ agentAccess: true });
+      throw Object.assign(new Error("unsupported"), { code: "ENOTSUP" });
+    });
+    let checks = 0;
+    const send: SendToColab = async url => {
+      if (!url.includes("accessOnly=1")) return complete();
+      checks++;
+      return grant();
+    };
+    try {
+      const id = await startDownload(transfers, send,
+        { remotePath: "result", path: "copy.txt", runtime: "ocx-one", client: origin.client, overwrite: false }, allowed);
+      expect(await codeOf(transfers.wait(id, 5_000))).toBe("access_unverified");
+      expect([checks, link.mock.calls.length]).toEqual([2, 1]);
+      expect(existsSync(join(project, "copy.txt"))).toBe(false);
+      expect(readdirSync(project).some(name => name.endsWith(".part"))).toBe(false);
+    } finally { link.mockRestore(); }
   });
 
   test("fallback to an exclusive copy needs a fresh grant before creating the name", async () => {

@@ -110,8 +110,10 @@ Agents can still cancel jobs and stop runtimes in the selected account. OpenCode
 output while access is off. Agents can check the progress of file transfers they already started.
 The MCP server checks access before reading local files or preparing a download. Before creating
 or replacing the destination, it confirms that access is still on and the original account is
-still signed in. Switching accounts is fine. Removing the original sign-in invalidates a pending
-save, even if you add the account again. A file operation already submitted to the operating
+still signed in. If you switch saved accounts just before a save, OpenCodex checks the original
+sign-in again once, without downloading the file again. A second change during that check or
+a change to the access settings can cancel the save. Removing the original sign-in invalidates
+a pending save, even if you add the account again. A file operation already submitted to the operating
 system, including a copy, can finish. Folders created during preparation remain. If the proxy
 does not support these checks, update OpenCodex and restart the proxy and MCP client.
 
@@ -185,6 +187,12 @@ new sign-in and reports a conflict. Check the selected account before signing ou
 If `ocx logout google-colab` exits with code 6 (`cleanupIncomplete`), the account was removed but some
 runtimes might still use compute units. Check **Manage sessions** in Colab. Do not repeat the
 command. It could sign out another account. To remove multiple accounts, select each in the dashboard.
+
+If OpenCodex closes before you see the warning, check the Google Colab card or run
+`ocx colab status`. While a runtime record remains for a removed account, the warning also
+appears after a restart or a switch to another account. Check **Manage sessions** in Colab
+with the original account. An expired local record cannot confirm that a runtime stopped.
+
 `ocx uninstall` takes the tools out of the clients as well.
 
 To take back the permission at Google, remove the app under

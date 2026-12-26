@@ -189,7 +189,7 @@ describe("ocx colab status", () => {
       agentAccess: true as boolean | null, limits: {}, plan: "pro", runtimeSpecs: null, problem: null,
       runtimes: [{ id: "ocx-active", variant: "CPU", runningJobs: 1 }],
       jobs: [{ jobId: "job-active", client: "private-client", status: "in_progress" }],
-      savedAccountRuntimes: [{ id: "ocx-saved", account: "private-alias" }], otherRuntimes: 0,
+      savedAccountRuntimes: [{ id: "ocx-saved", account: "private-alias" }], otherRuntimes: 0, cleanupIncomplete: true,
     };
     const deps = {
       baseUrl: "http://127.0.0.1:1",
@@ -199,7 +199,7 @@ describe("ocx colab status", () => {
     const read = async (...args: string[]) => {
       const result = await run([], () => handleColabCommand(args, deps));
       expect(result).toMatchObject({ code: 0, err: "" });
-      expect(result.out).not.toMatch(/private-|example\.com|ocx-saved|savedAccountRuntimes|Other account/);
+      expect(result.out).not.toMatch(/private-|example\.com|ocx-saved|savedAccountRuntimes|Other account|cleanupIncomplete|Manage sessions/);
       return result.out;
     };
     expect(await read()).toContain("ocx-active");
@@ -215,6 +215,9 @@ describe("ocx colab status", () => {
     expect(JSON.parse(await read("--json"))).toMatchObject({ runtimes: [], jobs: [] });
     const person = await run([], () => handleColabCommand(["status", "--json"], { ...deps, agentDriven: () => false }));
     expect(JSON.parse(person.out)).toEqual(status);
+    const human = await run([], () => handleColabCommand(["status"], { ...deps, agentDriven: () => false }));
+    expect(human.out).toContain("Manage sessions");
+    expect(human.out).toContain("may still use");
   });
 
   test("local status also withholds the address after agent access is turned off", async () => {

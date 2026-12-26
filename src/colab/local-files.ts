@@ -8,7 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
-import fs, { lstat, mkdir, open, readdir, realpath, rename, rm, stat, type FileHandle } from "node:fs/promises";
+import fs, { lstat, mkdir, open, readdir, realpath, rm, stat, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -226,7 +226,7 @@ export interface LocalTarget {
    * Give the finished file its name. Until then nothing stands at `path`. It takes one step, except
    * for a new file on a volume without hard links, where the content is copied under the name.
    */
-  commit(signal?: AbortSignal, authorize?: () => Promise<FileSubmission>): Promise<void>;
+  commit(signal?: AbortSignal, authorize?: () => Promise<FileGrant>): Promise<void>;
   /** Forget an unfinished file. Harmless after `commit`. */
   discard(): Promise<void>;
 }
@@ -240,7 +240,9 @@ function alreadyThere(path: string): LocalFileError {
 const taken = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === "EEXIST";
 
 /** Issue the file operation synchronously. Its completion is awaited outside the policy lock. */
-export type FileSubmission = <T>(issue: () => Promise<T>) => Promise<T>;
+type FileSubmission = <T>(issue: () => Promise<T>) => Promise<T>;
+/** Only a stale, unused grant can request a new decision and a fresh path check. */
+export type FileGrant = <T>(issue: () => Promise<T>) => Promise<T> | "refresh";
 /** Keep a policy refusal distinct from a filesystem error. */
 class AccessCheckFailed extends Error {}
 
@@ -310,7 +312,7 @@ async function copyToNew(temporary: string, target: string, path: string, publis
 /** Replace what stands at the name. On Windows a virus scanner can hold the old file for a moment. */
 async function publishOver(temporary: string, target: string, publish: FileSubmission): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
-    try { return await publish(() => rename(temporary, target)); }
+    try { return await publish(() => fs.rename(temporary, target)); }
     catch (error) {
       if (attempt === 5 || !transientWindowsReplaceCode(process.platform, error)) throw error;
       await Bun.sleep(50 * attempt);
@@ -385,21 +387,25 @@ export async function createLocalFile(path: string, fallbackName: string, overwr
           await handle.close();
           state = "closed";
           const publish: FileSubmission = async issue => {
-            signal?.throwIfAborted();
-            let permission: FileSubmission | undefined;
-            try { permission = await authorize?.(); }
-            catch (cause) { throw new AccessCheckFailed("Could not confirm file access", { cause }); }
-            // Check the path after the proxy answers, including on a retry or copy fallback.
-            if (await realpath(parent) !== parent || !await stillAt(opened, temporary)) {
-              throw new LocalFileError("file_changed", `The folder or staged file of ${path} changed during the download. Try again.`);
+            for (let attempt = 0; attempt < 2; attempt++) {
+              signal?.throwIfAborted();
+              let permission: FileGrant | undefined;
+              try { permission = await authorize?.(); }
+              catch (cause) { throw new AccessCheckFailed("Could not confirm file access", { cause }); }
+              // Check the path after the proxy answers, including on a retry or copy fallback.
+              if (await realpath(parent) !== parent || !await stillAt(opened, temporary)) {
+                throw new LocalFileError("file_changed", `The folder or staged file of ${path} changed during the download. Try again.`);
+              }
+              signal?.throwIfAborted();
+              if (!authorize) return issue();
+              try {
+                if (!permission) throw new Error("Missing file permission");
+                const submitted = permission(issue);
+                if (submitted !== "refresh") return submitted;
+              }
+              catch (cause) { throw new AccessCheckFailed("Could not confirm file access", { cause }); }
             }
-            signal?.throwIfAborted();
-            if (!authorize) return issue();
-            try {
-              if (!permission) throw new Error("Missing file permission");
-              return permission(issue);
-            }
-            catch (cause) { throw new AccessCheckFailed("Could not confirm file access", { cause }); }
+            throw new LocalFileError("file_not_saved", "The download permission kept changing. No file was submitted.");
           };
           if (overwrite) await publishOver(temporary, target, publish);
           else await publishNew(temporary, target, path, publish, signal);
