@@ -8,7 +8,7 @@ import type { CodexAuthContext, CodexAuthPolicyConfig } from "../../codex/auth-c
 import type { CodexUpstreamOutcome } from "../../codex/routing";
 import type { CodexUpstreamOutcomeMeta } from "../../codex/routing/cooldown-math";
 import { isRequestOwnedAffinityKey } from "../../codex/request-owned-affinity-key";
-import { codexQuotaScopeForModel, isHealthAccountAdmissible } from "../../codex/routing/health-store";
+import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot, isHealthAccountAdmissible } from "../../codex/routing/health-store";
 import {
   bindThreadAffinity,
   getThreadAffinity,
@@ -40,7 +40,7 @@ import {
 } from "../../codex/upstream-host-health";
 import { safeOriginLabel, fetchWithHeaderTimeout, providerFetch } from "./fetch-helpers";
 import type { AdapterRequest } from "../../adapters/base";
-import { classifyPoolRecoveryDispatch } from "../../routing/probe-lease";
+import { acquirePoolAccountMoveBurstSlot, classifyPoolRecoveryDispatch, type BurstMoveLease } from "../../routing/probe-lease";
 import { transientRetryPolicyFor } from "../../providers/key-failover";
 import { formatErrorResponse } from "../../bridge";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
@@ -1105,20 +1105,50 @@ export async function retryCodexPoolOnAlternateAccount(
   }
   let upstreamResponse = firstResponse;
   const claimAtPhysicalDispatch = daybreak && isCanonicalOpenAiForwardProvider(retryProvider);
+  // Confirmed quota moves whose first account is already cooled get a separate per-destination
+  // allowance of 3 unanswered moves (later requests wait for that answer). Model 400s, deferred
+  // combo cooldowns, and transient 5xx storms stay on the shared recovery ratio window (#4701).
+  const quotaBurstMoveEligible = (outcomeStatus === 429 || outcomeStatus === 402)
+    && !deferFirstOutcome
+    && movedAccount;
   try {
     while (true) {
+      let burstLease: BurstMoveLease | undefined;
       // Only an account move can draw the final-recovery reserve and the pool-wide recovery window.
       if (accountMovePermit) {
-        // The pool-wide recovery window is consulted BEFORE the request-local permit is used.
-        // `reserveDispatch` charges at reservation time and `release()` is the only way back, so
-        // using the permit first and refusing afterwards would spend a send the request never
-        // made. An account move is recovery traffic like any other: one request's own budget
-        // cannot see that a thousand other requests are moving at the same moment, which is
-        // precisely the amplification this window exists to bound (#4701).
-        //
-        // A refusal here is not a new failure mode: "no alternate was available" is already the
-        // outcome when the pool has nowhere to move this request to, and it is handled.
-        if (!classifyPoolRecoveryDispatch("retry").admitted) {
+        // The pool-wide recovery window (or per-destination quota burst allowance) is consulted
+        // BEFORE the request-local permit is used. `reserveDispatch` charges at reservation time
+        // and `release()` is the only way back, so using the permit first and refusing afterwards
+        // would spend a send the request never made.
+        if (quotaBurstMoveEligible) {
+          const destinationKey = retryAuthCtx.accountId ?? "__caller_main__";
+          const burst = await acquirePoolAccountMoveBurstSlot(destinationKey, {
+            signal: upstream.signal,
+            deadlineAt: traversal?.deadline,
+          });
+          if (!burst.admitted) {
+            accountMovePermit.release();
+            accountMovePermit = undefined;
+            releaseCodexAuthContextProbeLease(retryAuthCtx);
+            recordUnmovedTransientOutcome();
+            return { kind: "no-alternate" };
+          }
+          burstLease = burst.lease;
+          const destinationCooledWhileWaiting = (retryAuthCtx.kind === "pool" || retryAuthCtx.kind === "main-pool")
+            && !retryAuthCtx.probeLeaseId
+            && getCodexQuotaHealthSnapshot(retryAuthCtx.accountId, retryAuthCtx.quotaScope, Date.now())?.cooldownUntil !== undefined;
+          if (upstream.signal.aborted
+            || (traversal && Date.now() >= traversal.deadline)
+            || destinationCooledWhileWaiting) {
+            burstLease.settle("neutral");
+            burstLease = undefined;
+            accountMovePermit.release();
+            accountMovePermit = undefined;
+            releaseCodexAuthContextProbeLease(retryAuthCtx);
+            recordUnmovedTransientOutcome();
+            return { kind: "no-alternate" };
+          }
+        } else if (!classifyPoolRecoveryDispatch("retry").admitted) {
           accountMovePermit.release();
           accountMovePermit = undefined;
           // The alternate context was resolved and will not send. Hand back whatever recovery
@@ -1134,6 +1164,7 @@ export async function retryCodexPoolOnAlternateAccount(
           freshRetrySpend: true,
         }) : undefined;
       if (rung && !rung.allowed) {
+        burstLease?.settle("neutral");
         if (retrySendCount > 0) break;
         releaseCodexAuthContextProbeLease(retryAuthCtx);
         return { kind: "no-alternate" };
@@ -1224,18 +1255,22 @@ export async function retryCodexPoolOnAlternateAccount(
           throw error;
         });
         if (!response) {
+          burstLease?.settle("neutral");
           if (retrySendCount > 0) break;
           releaseCodexAuthContextProbeLease(retryAuthCtx);
           recordUnmovedTransientOutcome();
           return { kind: "no-alternate", upstreamResponse };
         }
+        burstLease?.settle(response.ok ? "healthy" : "failed");
         upstreamResponse = response;
       } catch (error) {
+        burstLease?.settle(upstream.signal.aborted ? "neutral" : "failed");
         // Only the forward send is a transport boundary. Entitlement resolver throws below are
         // deliberately outside this catch so programming errors retain their original path.
         if (claimAtPhysicalDispatch) await upstreamResponse.body?.cancel().catch(() => undefined);
         return { kind: "transport", error, authCtx: retryAuthCtx };
       } finally {
+        burstLease?.settle("neutral");
         permit?.release();
       }
       retrySendCount += 1;

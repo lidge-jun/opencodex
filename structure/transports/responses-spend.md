@@ -177,8 +177,8 @@ without dispatching a replacement. A thrown error is rethrown unchanged; cancell
 inline throttle wait makes rotation return `null`, so the sidecar releases the hop and returns `null`.
 
 Generic OAuth and Anthropic OAuth snapshot the eligible roster before dispatch. Their rotation ceiling
-is `max(3, min(eligibleCount, 6) - 1)`; live selection still removes accounts in cooldown, so the snapshot
-sets the number of possible moves without making a cooled account selectable. Only the ingress-owned
+is `max(3, min(eligibleCount, 6) - 1)` (Anthropic explicit 5h/7d `rejected` windows may pass six up to
+18 within the shared 18-send ceiling); live selection still removes accounts in cooldown. Only the ingress-owned
 default execution budget expands when at least two accounts are eligible: its base and total ceilings
 cover up to `TRANSIENT_RETRY_MAX_ATTEMPTS` sends per eligible account (currently three), for at most
 `GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST` (six) accounts, so the default ingress ceiling is 18 sends

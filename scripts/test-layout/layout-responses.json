@@ -67,5 +67,6 @@
   "ws-rejection-diagnostics.test.ts": "responses",
   "ws-upstream-cooldown.test.ts": "responses",
   "responses-video-understanding.test.ts": "responses",
-  "codex-stream-usage-limit-and-rescue-binding.test.ts": "responses"
+  "codex-stream-usage-limit-and-rescue-binding.test.ts": "responses",
+  "codex-burst-account-moves.test.ts": "responses"
 }
