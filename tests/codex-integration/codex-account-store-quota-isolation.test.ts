@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { activateJevQuotaEvidence, deactivateJevQuotaEvidence } from "../helpers/jev-quota-activation";
+import * as fs from "node:fs";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import * as snapshot from "../../src/providers/quota-decision-snapshot";
-import { getCodexAccountCredential, loadCodexAccountRecordSnapshot, saveCodexAccountCredential } from "../../src/codex/account-store";
+import { getCodexAccountCredential, loadCodexAccountRecordSnapshot, removeCodexAccountCredential, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { getMainAccountCredentialPresence, observeMainQuotaCredential, observeMainQuotaIdentity, setMainAccountCredentialPresence } from "../../src/codex/main-account-cache";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
 
@@ -49,4 +50,22 @@ test("a throwing quota publication does not break main-credential presence trans
   expect(() => setMainAccountCredentialPresence(false)).not.toThrow();
   expect(getMainAccountCredentialPresence()).toBe(false);
   expect(snapshot.readLoadedDecisionQuotaPool("codex-main")).toBeUndefined();
+});
+
+test("a Codex store that cannot be read is not replaced by a save or a removal", () => {
+  saveCodexAccountCredential("kept", credential);
+  const path = join(home.configDir, "codex-accounts.json");
+  const before = readFileSync(path, "utf-8");
+  const realRead = fs.readFileSync;
+  const read = spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof fs.readFileSync>) => {
+    if (args[0] === path) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    return realRead(...args);
+  }) as typeof fs.readFileSync);
+  try {
+    expect(() => saveCodexAccountCredential("new", credential)).toThrow("EBUSY");
+    expect(() => removeCodexAccountCredential("kept")).toThrow("EBUSY");
+  } finally {
+    read.mockRestore();
+  }
+  expect(readFileSync(path, "utf-8")).toBe(before);
 });
