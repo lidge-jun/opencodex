@@ -1,7 +1,7 @@
 import { copyLoweredAgentMarks, loweredAgentIndices, restoreLoweredAgentMessages } from "./item-provenance";
-import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, rmSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { atomicWriteFileAsync, chmodIfDrifted, getConfigDir, resolveWriteTarget } from "../config";
+import { getConfigDir, resolveWriteTarget } from "../config";
 import { appOwnedBytesSnapshot, enforceAppOwnedMemoryBudget, type RetainedStoreSnapshot } from "../lib/app-owned-memory";
 import { windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import type { OcxProviderContinuationState } from "../types";
@@ -22,7 +22,9 @@ import {
   writeResponseSpillDurably,
 } from "./spill-store";
 import { collectReferencedSpillFileNames, snapshotReferencedSpillFileNames } from "./state/spill-inspect";
-import { selectSnapshotEntries, snapshotPayload } from "./state/snapshot-select";
+import { ResponseStatePersistWriter } from "./state/persist-writer";
+import { unlinkDeltaJournal } from "./state/delta-journal";
+export { setResponseStateDeltaCompactionThresholdsForTests, type DeltaCompactionThresholds } from "./state/delta-journal";
 import { expandStoredResponseInput } from "./state/replay-input";
 import { normalizedClientThreadId, replayScopeMatches, validReplayOwnerKey } from "./state/replay-owner";
 import { bindConnectionScopeStore, connectionReplayScopeAcceptsEntry, connectionScopeEntryExpired, forgetConnectionScopeEntry, isConnectionOwnedResponseState, noteConnectionScopeEntry, oldestConnectionScopeResident, planConnectionScopeEvictions, type ConnectionReplayScope } from "./state/connection-scope";
@@ -38,7 +40,7 @@ export type { ResponseSpillWriteFailureCode, ResponseSpillWriteStatus, ResponseS
 import type { ResponseSpillWriteFailureCode, ResponseSpillWriteStatus, ResponseSpillWriteFailureOrigin } from "./state/spill-failure";
 export { responseAdmissionCountersForTests } from "./state/spill-failure";
 import { admissionCounters, noteSpillWriteFailure, noteSpillWriteSuccess, resetSpillCountersForTests, spillCounters, spillWriteHealth } from "./state/spill-failure";
-import { loadSnapshotEntries, snapshotFileFingerprint, snapshotOnDiskMatches, stageSnapshotEntries, type SnapshotLoadStore } from "./state/snapshot-codec";
+import { loadSnapshotEntries, snapshotFileFingerprint, stageSnapshotEntries, type SnapshotLoadStore } from "./state/snapshot-codec";
 import { isResponseStateMemoryOnly } from "./state/persistence-mode";
 export { configureResponseStatePersistence, isResponseStateMemoryOnly, resolveResponseStatePersistence, responseStatePersistenceMode, type ResponseStatePersistenceMode } from "./state/persistence-mode";
 import { isBodyNonPersistable } from "./state/body-policy";
@@ -128,14 +130,7 @@ let budgetCandidate: [string, ResidentResponseState] | undefined;
 let byteCapOverride: number | null = null;
 let snapshotTotalCapOverride: number | null = null;
 let durableRevision = 0;
-/** Byte length and digest of the last snapshot actually written, for the
- *  identical-payload skip and the size-scaled debounce. The payload itself is not
- *  retained: at the 24 MiB bound that would double the snapshot's memory cost. */
-let lastSnapshotBytes = 0;
-let lastSnapshotDigest: string | null = null;
-// The resolved file the digest above describes. Keeping it means a config-dir
-// change or a retargeted symlink is a miss rather than a false "unchanged".
-let lastSnapshotTarget: string | null = null;
+const persistWriter = new ResponseStatePersistWriter();
 let replayScopeMismatchDrops = 0;
 
 // Superseded spill generations awaiting a durable snapshot before unlink
@@ -300,7 +295,13 @@ function replaceMapEntry(id: string, next: StoredResponseState, expected?: Store
   states.set(id, next);
   if (budgetCandidate?.[0] === id) recomputeOldestResident();
   else considerBudgetCandidate(id, next);
-  if (!isConnectionOwnedResponseState(next) || (existing && !isConnectionOwnedResponseState(existing))) noteDurableMutation();
+  if (!isConnectionOwnedResponseState(next)) {
+    persistWriter.notePut(id);
+    noteDurableMutation();
+  } else if (existing && !isConnectionOwnedResponseState(existing)) {
+    persistWriter.noteDelete(id);
+    noteDurableMutation();
+  }
   return true;
 }
 
@@ -332,7 +333,10 @@ function deleteEntry(id: string, options: { deleteSpill?: boolean } = {}): void 
   if (residentResponseBytes < 0) residentResponseBytes = 0;
   states.delete(id);
   if (budgetCandidate?.[0] === id) recomputeOldestResident();
-  if (!scoped) noteDurableMutation();
+  if (!scoped) {
+    persistWriter.noteDelete(id);
+    noteDurableMutation();
+  }
   if (options.deleteSpill !== false && !isResponseStateMemoryOnly()) {
     deleteOwnedSpills(existing);
     if (supersededSpill) deleteResponseSpill(supersededSpill);
@@ -470,6 +474,7 @@ function setResidentEntry(id: string, entry: ResidentInput): void {
     if (staged) {
       recoverSnapshotTemps(staged.path);
       for (const [rowId, row] of staged.entries) replaceMapEntry(rowId, row);
+      persistWriter.noteLoaded(staged, staged.entries.keys(), now());
       finishSnapshotLoad(staged.oversized);
     }
     for (const evictedId of evictions) deleteEntry(evictedId);
@@ -648,6 +653,7 @@ function recoverSnapshotTemps(path: string): void {
 
 const snapshotLoadStore: SnapshotLoadStore = {
   replaceMapEntry,
+  deleteEntry: id => deleteEntry(id, { deleteSpill: false }),
   stubSize,
   tombstone,
   measureResidentEntry,
@@ -677,6 +683,11 @@ function ensureLoaded(): boolean {
   const result = loadSnapshotEntries(path, SNAPSHOT_FILE_MAX_BYTES, snapshotLoadStore);
   if (result.failed) return false;
   recoverSnapshotTemps(path);
+  persistWriter.noteLoaded(
+    result,
+    [...states].filter(([, entry]) => !isConnectionOwnedResponseState(entry)).map(([id]) => id),
+    now(),
+  );
   finishSnapshotLoad(result.oversized);
   pruneResponses();
   return true;
@@ -699,59 +710,26 @@ export function sweepOrphanedResponseSpills(): number {
   }
 }
 
-type SnapshotWriteOutcome = "stable" | "unstable" | "failed";
-
-async function writeBoundedSnapshot(path: string, attemptLimit: number): Promise<SnapshotWriteOutcome> {
-  try {
-    for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
-      const revision = durableRevision;
-      const payload = snapshotPayload(selectSnapshotEntries(states, snapshotTotalBytes(), SNAPSHOT_ENTRY_MAX_BYTES));
-      const payloadBytes = payload.byteLength;
-      const payloadDigest = Bun.hash(payload).toString(36);
-      // A mutation does not always change what gets persisted: entries past the
-      // per-entry or total byte bound are dropped from the selection, and spill
-      // demotion moves bytes out of it. Re-writing a byte-identical 24 MiB file
-      // buys nothing, so compare first — but the cached digest describes what THIS
-      // process last wrote, which is not the same claim as "that is what is on disk
-      // now". A second proxy sharing the home, or anything that rewrites the file
-      // in place, leaves the digest describing bytes that are gone. Before every
-      // release-of-a-write, the previous behaviour rewrote unconditionally and so
-      // repaired that silently; skipping without checking would turn a repaired
-      // snapshot into a lost one at the next restart.
-      //
-      // Verify against the file itself, keyed to the resolved target so a retargeted
-      // symlink is also a miss. Reading back a matching-size file costs far less
-      // than the atomic replace it avoids, and only happens when the digest already
-      // matched — the amplification this fixes is the repeated WRITE, not the read.
-      const unchanged = lastSnapshotDigest !== null
-        && payloadDigest === lastSnapshotDigest
-        && payloadBytes === lastSnapshotBytes
-        && lastSnapshotTarget === resolveWriteTarget(path)
-        && existsSync(path)
-        && await snapshotOnDiskMatches(path, payload);
-      if (!unchanged) {
-        mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-        try { chmodIfDrifted(dirname(path), 0o700); } catch { /* best-effort (e.g. Windows) */ }
-        await atomicWriteFileAsync(path, payload);
-        lastSnapshotDigest = payloadDigest;
-        lastSnapshotBytes = payloadBytes;
-        lastSnapshotTarget = resolveWriteTarget(path);
-      }
-      persistAttemptHookForTests?.();
-      if (revision === durableRevision) {
-        // Cancel only the timer whose mutation this stable revision includes,
-        // before an awaiting caller's microtask can record a newer revision.
-        if (persistTimer) clearTimeout(persistTimer);
-        persistTimer = null;
-        pendingPersistPath = null;
-        drainPendingSpillUnlinks();
-        return "stable";
-      }
-    }
-    return "unstable";
-  } catch {
-    return "failed";
-  }
+function writeBoundedSnapshot(path: string, attemptLimit: number, forceCompact: boolean) {
+  return persistWriter.write({
+    path,
+    attemptLimit,
+    forceCompact,
+    states,
+    snapshotTotalBytes: snapshotTotalBytes(),
+    residentEntryMaxBytes: SNAPSHOT_ENTRY_MAX_BYTES,
+    nowMs: now,
+    readRevision: () => durableRevision,
+    onAttempt: () => { persistAttemptHookForTests?.(); },
+    onStable: () => {
+      // Cancel only the timer whose mutation this stable revision includes,
+      // before an awaiting caller's microtask can record a newer revision.
+      if (persistTimer) clearTimeout(persistTimer);
+      persistTimer = null;
+      pendingPersistPath = null;
+      drainPendingSpillUnlinks();
+    },
+  });
 }
 
 function drainPendingSpillUnlinks(): void {
@@ -761,19 +739,8 @@ function drainPendingSpillUnlinks(): void {
   }
 }
 
-/**
- * Debounce scaled by the size of the last snapshot written.
- *
- * The whole snapshot is re-serialized and atomically replaced on every flush, so at
- * the 24 MiB bound a fixed 2 s debounce is up to ~12 MB/s of write amplification for
- * state nothing reads until the next start (#2460). Small snapshots keep the base
- * cadence; the stretch is linear in size and clamped, so the write rate is roughly
- * flat instead of growing with the file.
- */
 function snapshotDebounceMs(): number {
-  if (lastSnapshotBytes <= SNAPSHOT_DEBOUNCE_SCALE_FROM_BYTES) return SNAPSHOT_DEBOUNCE_MS;
-  const scaled = Math.round(SNAPSHOT_DEBOUNCE_MS * (lastSnapshotBytes / SNAPSHOT_DEBOUNCE_SCALE_FROM_BYTES));
-  return Math.min(scaled, SNAPSHOT_DEBOUNCE_MAX_MS);
+  return persistWriter.debounceMs(SNAPSHOT_DEBOUNCE_MS, SNAPSHOT_DEBOUNCE_SCALE_FROM_BYTES, SNAPSHOT_DEBOUNCE_MAX_MS);
 }
 
 function schedulePersistAt(path: string, replace = false): void {
@@ -798,12 +765,12 @@ async function persistNow(path: string, awaitFollowUp = false): Promise<void> {
     }
     pendingPersistPath = null;
     const attemptLimit = awaitFollowUp ? MAX_SNAPSHOT_REWRITE_ATTEMPTS : 1;
-    let outcome = await writeBoundedSnapshot(path, attemptLimit);
+    let outcome = await writeBoundedSnapshot(path, attemptLimit, awaitFollowUp);
     if (outcome === "unstable" && awaitFollowUp) {
       if (persistTimer) clearTimeout(persistTimer);
       persistTimer = null;
       pendingPersistPath = null;
-      outcome = await writeBoundedSnapshot(path, attemptLimit);
+      outcome = await writeBoundedSnapshot(path, attemptLimit, true);
     }
     if (outcome === "unstable" && !awaitFollowUp) schedulePersistAt(path, true);
   } finally {
@@ -823,7 +790,7 @@ function noteDurableMutation(): void {
 async function flushResponseSnapshot(): Promise<void> {
   // The gate includes the background pass's timer decision, not just its write.
   await persistGate;
-  if (persistTimer) await persistNow(pendingPersistPath ?? snapshotPath(), true);
+  if (persistTimer || persistWriter.hasActiveJournal()) await persistNow(pendingPersistPath ?? snapshotPath(), true);
 }
 
 /** Flush publications and snapshot state; report drain failure only after persistence completes. */
@@ -1316,6 +1283,11 @@ export function responseStatePersistPendingForTests(): boolean {
   return persistTimer !== null;
 }
 
+/** Test-only: inspect incremental persistence and delta-journal state. */
+export function responseStatePersistMetricsForTests() {
+  return persistWriter.metricsForTests();
+}
+
 /** Memory-only reset (simulates a process restart: the snapshot file survives). */
 export function clearResponseStateMemoryForTests(): void {
   if (persistTimer) {
@@ -1341,9 +1313,7 @@ export function clearResponseStateMemoryForTests(): void {
   replayScopeMismatchDrops = 0;
   replayOverlapSkips = 0;
   persistAttemptHookForTests = null;
-  lastSnapshotBytes = 0;
-  lastSnapshotDigest = null;
-  lastSnapshotTarget = null;
+  persistWriter.reset();
   loaded = false;
   coldSnapshotAdmission = undefined;
 }
@@ -1351,8 +1321,10 @@ export function clearResponseStateMemoryForTests(): void {
 export function clearResponseStateForTests(): void {
   for (const entry of states.values()) deleteOwnedSpills(entry);
   clearResponseStateMemoryForTests();
+  const path = snapshotPath();
+  unlinkDeltaJournal(path);
   try {
-    unlinkSync(snapshotPath());
+    unlinkSync(path);
   } catch {
     /* no snapshot on disk */
   }

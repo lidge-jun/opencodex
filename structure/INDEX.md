@@ -541,7 +541,12 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/responses/hosted-tool-policy.ts` | [`providers/hosted-tool-denials.md`](providers/hosted-tool-denials.md) |
 | `src/responses/reasoning-replay-cache.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |
 | `src/responses/state.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/delta-journal.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/persist-writer.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
 | `src/responses/state/persistence-mode.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/snapshot-codec.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/snapshot-select.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
+| `src/responses/state/spill-inspect.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
 | `src/responses/state/spill-queue.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
 | `src/responses/state/temp-recovery.ts` | [`transports/responses-state-persistence.md`](transports/responses-state-persistence.md) |
 | `src/responses/turn-membership.ts` | [`transports/response-turn-membership.md`](transports/response-turn-membership.md) |

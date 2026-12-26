@@ -1,5 +1,5 @@
 import { restoreLoweredAgentMessages } from "../item-provenance";
-import { readFileSync, statSync, type Stats } from "node:fs";
+import { lstatSync, readFileSync, statSync, type Stats } from "node:fs";
 import { validReplayOwnerKey } from "./replay-owner";
 import type {
   ResidentInput,
@@ -10,19 +10,30 @@ import type {
 } from "../state";
 import type { ResponseSpillRef } from "../spill-store";
 import type { OcxProviderContinuationState } from "../../types";
+import {
+  captureSnapshotDiskIdentity,
+  deltaJournalPathForSnapshot,
+  replayMatchingDeltaJournal,
+  snapshotBytesDigest,
+  type SnapshotDiskIdentity,
+} from "./delta-journal";
 
 export interface SnapshotLoadStore {
   replaceMapEntry(id: string, next: StoredResponseState): void;
+  deleteEntry?(id: string): void;
   stubSize(id: string, entry: Omit<SpilledResponseState, "sizeBytes">): number;
   tombstone(id: string, createdAt: number): SpillFailedResponseState;
   measureResidentEntry(id: string, entry: ResidentInput): ResidentResponseState | null;
   admitResident(id: string, candidate: ResidentResponseState): void;
 }
 
-interface SnapshotLoadResult {
+export interface SnapshotLoadResult {
   oversized: boolean;
   failed: boolean;
   fingerprint?: string;
+  baseIdentity?: SnapshotDiskIdentity;
+  journalBytes: number;
+  journalRecords: number;
 }
 
 function fileFingerprint(stat: Stats | undefined): string | undefined {
@@ -35,10 +46,16 @@ function missingFile(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-/** A content-free stamp; an unreadable or non-regular file cannot validate cached admission. */
+/** A content-free stamp covering both base snapshot and any sibling delta journal. */
 export function snapshotFileFingerprint(path: string): string | undefined {
-  try { return fileFingerprint(statSync(path, { throwIfNoEntry: false })); }
-  catch (error) { return missingFile(error) ? "absent" : undefined; }
+  let base: string | undefined;
+  try { base = fileFingerprint(statSync(path, { throwIfNoEntry: false })); }
+  catch (error) { base = missingFile(error) ? "absent" : undefined; }
+  if (base === undefined) return undefined;
+  let delta: string | undefined;
+  try { delta = fileFingerprint(lstatSync(deltaJournalPathForSnapshot(path), { throwIfNoEntry: false })); }
+  catch (error) { delta = missingFile(error) ? "absent" : undefined; }
+  return delta === undefined ? undefined : `${base}|${delta}`;
 }
 
 /** Verify the snapshot on disk is still byte-identical and owner-only (0600 on POSIX). */
@@ -57,30 +74,50 @@ export async function snapshotOnDiskMatches(path: string, payload: Buffer): Prom
 /** Read failures are distinct from confirmed absence: neither callers nor cleanup may finalize them. */
 export function loadSnapshotEntries(path: string, maxBytes: number, store: SnapshotLoadStore, cutoff = -Infinity): SnapshotLoadResult {
   let fingerprint: string | undefined;
-  let text: string;
+  let rawBytes: Buffer;
   try {
     // stat and read both follow symlinks. A FIFO or device could block or supply unbounded input.
     const stat = statSync(path, { throwIfNoEntry: false });
-    fingerprint = fileFingerprint(stat);
+    fingerprint = snapshotFileFingerprint(path);
     // Confirmed absent/non-regular targets retain the existing empty-snapshot behavior.
     // A failed stat/read is different: the catch below leaves a later load possible.
-    if (!stat?.isFile()) return { oversized: false, failed: false, fingerprint };
-    if (stat.size > maxBytes) return { oversized: true, failed: false, fingerprint };
-    text = readFileSync(path, "utf-8");
+    if (!stat?.isFile()) return { oversized: false, failed: false, fingerprint, journalBytes: 0, journalRecords: 0 };
+    if (stat.size > maxBytes) return { oversized: true, failed: false, fingerprint, journalBytes: 0, journalRecords: 0 };
+    rawBytes = readFileSync(path);
   } catch (error) {
-    return missingFile(error) ? { oversized: false, failed: false, fingerprint: "absent" }
-      : { oversized: false, failed: true };
+    return missingFile(error) ? { oversized: false, failed: false, fingerprint: "absent|absent", journalBytes: 0, journalRecords: 0 }
+      : { oversized: false, failed: true, journalBytes: 0, journalRecords: 0 };
   }
   let raw: { version?: unknown; states?: unknown };
-  try { raw = JSON.parse(text); }
-  catch { return { oversized: false, failed: false, fingerprint }; }
+  try { raw = JSON.parse(rawBytes.toString("utf-8")); }
+  catch { return { oversized: false, failed: false, fingerprint, journalBytes: 0, journalRecords: 0 }; }
+  let journalBytes = 0;
+  let journalRecords = 0;
+  let baseIdentity: SnapshotDiskIdentity | undefined;
   if (raw && (raw.version === 1 || raw.version === 2) && Array.isArray(raw.states)) {
     for (const entry of raw.states) {
       if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string") continue;
       loadSnapshotEntry(entry[0], entry[1], store, cutoff);
     }
+    if (raw.version === 2) {
+      baseIdentity = captureSnapshotDiskIdentity(path, rawBytes) ?? undefined;
+    }
+    if (store.deleteEntry) {
+      const digest = baseIdentity?.digest ?? snapshotBytesDigest(rawBytes);
+      const replayed = replayMatchingDeltaJournal(
+        path,
+        digest,
+        rawBytes.byteLength,
+        { ...store, deleteEntry: store.deleteEntry },
+        cutoff,
+      );
+      if (replayed.applied) {
+        journalBytes = replayed.bytes;
+        journalRecords = replayed.records;
+      }
+    }
   }
-  return { oversized: false, failed: false, fingerprint };
+  return { oversized: false, failed: false, fingerprint, baseIdentity, journalBytes, journalRecords };
 }
 
 /** Decode and account live cold rows without running admission or disk maintenance. */
@@ -92,7 +129,13 @@ export function stageSnapshotEntries(path: string, maxBytes: number, store: Snap
     entries.delete(id);
     entries.set(id, entry);
   };
-  const result = loadSnapshotEntries(path, maxBytes, { ...store, replaceMapEntry: stage, admitResident: stage }, cutoff);
+  const stageDelete = (id: string): void => {
+    const existing = entries.get(id);
+    if (!existing) return;
+    bytes = Math.max(0, bytes - existing.sizeBytes);
+    entries.delete(id);
+  };
+  const result = loadSnapshotEntries(path, maxBytes, { ...store, replaceMapEntry: stage, admitResident: stage, deleteEntry: stageDelete }, cutoff);
   let oldestCreatedAt = Infinity;
   for (const entry of entries.values()) oldestCreatedAt = Math.min(oldestCreatedAt, entry.createdAt);
   return { path, entries, bytes, oldestCreatedAt, ...result };
@@ -122,7 +165,7 @@ function isSpillRef(value: unknown): value is ResponseSpillRef {
     && ref.payloadBytes >= 0;
 }
 
-function loadSnapshotEntry(id: string, value: unknown, store: SnapshotLoadStore, cutoff: number): void {
+export function loadSnapshotEntry(id: string, value: unknown, store: SnapshotLoadStore, cutoff: number): void {
   if (!value || typeof value !== "object" || Array.isArray(value)) return;
   const rec = value as LegacySnapshotState & { kind?: unknown; spill?: unknown };
   if (typeof rec.createdAt !== "number" || !Number.isFinite(rec.createdAt) || rec.createdAt < cutoff) return;
