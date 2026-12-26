@@ -27,6 +27,7 @@ interface LogPollEnvelope {
   generatedAt: number;
   timeZone: string;
   total: number;
+  classifierStage?: "all" | "stage1" | "stage2";
 }
 
 async function readLogPoll(query = "", cursor?: string): Promise<LogPollEnvelope> {
@@ -92,6 +93,59 @@ function baseEntry(overrides: Partial<RequestLogEntry>): RequestLogEntry {
 }
 
 describe("GET /api/logs display metrics", () => {
+  test("classifier selectors compose before live pagination and distinguish marked from all traffic", async () => {
+    addRequestLog(baseEntry({ requestId: "one", timestamp: 1000, classifierStage: "stage1" }));
+    for (let index = 0; index < 130; index += 1) addRequestLog(baseEntry({ requestId: `ordinary-${index}`, timestamp: 1000 }));
+    addRequestLog(baseEntry({ requestId: "two", timestamp: 1000, classifierStage: "stage2" }));
+    addRequestLog(baseEntry({ requestId: "one-new", timestamp: 1000, classifierStage: "stage1" }));
+    addRequestLog(baseEntry({ requestId: "other-provider", timestamp: 1000, provider: "openai", classifierStage: "stage1" }));
+    for (const [query, expected, total] of [
+      ["classifierStage=all&provider=anthropic&limit=1", ["one-new"], 3],
+      ["classifierStage=all&provider=anthropic&limit=1&offset=1", ["two"], 3],
+      ["classifierStage=all&provider=anthropic&limit=1&offset=2", ["one"], 3],
+      ["classifierStage=stage1&provider=anthropic&tail=1", ["one-new"], 1],
+      ["classifierStage=stage2&model=claude-3-haiku-20240307", ["two"], 1],
+      ["classifierStage=stage2&status=500", [], 0],
+      ["classifierStage=all&provider=missing", [], 0],
+      ["limit=1", ["other-provider"], 134],
+    ] as const) {
+      const body = await readLogPoll(query);
+      expect(body.logs.map(row => row.requestId)).toEqual([...expected]);
+      expect(body.total).toBe(total);
+      const selector = new URLSearchParams(query).get("classifierStage");
+      if (selector === null) expect(body).not.toHaveProperty("classifierStage");
+      else expect(body.classifierStage).toBe(selector);
+    }
+    const first = await readLogPoll("classifierStage=stage1");
+    const switched = await readLogPoll("classifierStage=stage2", first.cursor);
+    expect(switched.reset).toBe(true);
+    expect(switched.logs.map(row => row.requestId)).toEqual(["two"]);
+    for (const selector of ["all", "stage1", "stage2"] as const) {
+      const query = `classifierStage=${selector}`;
+      const snapshot = await readLogPoll(query);
+      expect(snapshot.classifierStage).toBe(selector);
+      const empty = await readLogPoll(query, snapshot.cursor);
+      expect(empty.logs).toEqual([]);
+      expect(empty.classifierStage).toBe(selector);
+      addRequestLog(baseEntry({ requestId: `follow-${selector}`, classifierStage: selector === "all" ? "stage1" : selector }));
+      const appended = await readLogPoll(query, empty.cursor);
+      expect(appended.logs.map(row => row.requestId)).toEqual([`follow-${selector}`]);
+      expect(appended.classifierStage).toBe(selector);
+    }
+    const unfiltered = await readLogPoll();
+    expect(unfiltered).not.toHaveProperty("classifierStage");
+    expect(await readLogPoll("", unfiltered.cursor)).not.toHaveProperty("classifierStage");
+  });
+
+  test("live API rejects invalid or repeated classifier selectors instead of silently widening", async () => {
+    for (const selector of ["", "unknown", "STAGE1", "stage1&classifierStage=stage2", "all&classifierStage=all"]) {
+      const url = new URL(`http://localhost/api/logs?classifierStage=${selector}`);
+      const response = await handleManagementAPI(new Request(url), url, config);
+      expect(response?.status).toBe(400);
+      expect(await response!.json()).toMatchObject({ error: { code: "invalid_classifier_stage" } });
+    }
+  });
+
   test("native Gemini OAuth replay reports only the subtotal of priced attempts", async () => {
     const provider = "google-antigravity", model = "gemini-4-neon-medium";
     const usage = { inputTokens: 100, outputTokens: 10 };

@@ -18,14 +18,20 @@ export interface UsageSummaryTotals {
   throughputSamples?: number;
   requests: number;
   measuredRequests?: number;
+  breakdownRequests?: number;
   reportedRequests?: number;
   unreportedRequests?: number;
   unsupportedRequests?: number;
   estimatedRequests?: number;
   inputTokens: number;
+  nonReadInputTokens?: number;
+  nonReadInputRequests?: number;
+  durationMs?: number;
+  durationSamples?: number;
   outputTokens: number;
   cachedInputTokens: number;
   cacheReadInputTokens?: number;
+  cacheObservedRequests?: number;
   cacheCreationInputTokens?: number;
   reasoningOutputTokens: number;
   totalTokens: number;
@@ -126,6 +132,7 @@ export interface UsageApp {
 }
 
 export interface UsageResponse extends UsageReadMetadata {
+  filter?: { classifierStage?: "all" | "stage1" | "stage2" };
   sourceFilter?: SourceFilter;
   legacyUnclassifiedRequests?: number;
   range: Range;
@@ -153,6 +160,7 @@ export interface UsageResponse extends UsageReadMetadata {
 }
 
 export function tokenTotalOrUnknown(row: { requests: number; totalTokens: number; attemptCount?: number; measuredRequests?: number; reportedRequests?: number; measuredAttempts?: number; measuredTotalTokens?: number; coverageRatio?: number }): number | undefined {
+  if (row.requests > 0 && row.totalTokens === 0 && row.measuredRequests === 0) return undefined;
   if (row.requests > 0 && row.totalTokens === 0 && row.measuredRequests === undefined && row.reportedRequests === undefined && row.measuredAttempts === undefined && row.measuredTotalTokens === undefined && row.coverageRatio === undefined) return undefined;
   return row.totalTokens;
 }

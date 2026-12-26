@@ -7,6 +7,10 @@
  * tests pin the cost down where a user can see it.
  */
 import { describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 import { handleObserveCommand } from "../../src/cli/observe";
 import { formatUsageReport } from "../../src/cli/usage-report";
@@ -50,6 +54,139 @@ async function run(argv: string[], body: unknown): Promise<{ code: number; out: 
     console.log = originalLog;
   }
 }
+
+test("connected usage refuses classifier stage before token read or transport", async () => {
+  const previous = process.env.OPENCODEX_HOME;
+  const home = mkdtempSync(join(tmpdir(), "ocx-stage-client-"));
+  process.env.OPENCODEX_HOME = home;
+  writeFileSync(join(home, "config.json"), JSON.stringify({ providers: {}, defaultProvider: "openai", runtimeRole: "client", client: {
+    serverUrl: "https://hub.example.test", managementUrl: "https://manage.example.test", managementTransport: "direct",
+    selectedClients: ["claude"], tokenEnv: "OPENCODEX_API_AUTH_TOKEN", apiKeyId: "own", tokenFingerprint: "a".repeat(64),
+    protocolVersion: 1, connectedAt: "2026-09-01T00:00:00.000Z",
+  } }));
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  let calls = 0;
+  try {
+    for (const stage of ["all", "stage1", "stage2"]) {
+      expect(await handleObserveCommand(["usage", "--classifier-stage", stage], { fetchImpl: (async () => { calls++; return Response.json({}); }) as typeof fetch })).toBe(2);
+    }
+    expect(calls).toBe(0);
+    expect(errors.mock.calls.flat().join(" ")).toContain("run on the hub");
+  } finally {
+    errors.mockRestore();
+    if (previous === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previous;
+    removeTreeWithRetry(home);
+  }
+});
+
+test("usage forwards and confirms the classifier stage", async () => {
+  const body = payload({ filter: { classifierStage: "stage1", provider: null, model: null, matched: true, comboOverlap: false } });
+  const result = await run(["usage", "--classifier-stage", "stage1", "--range", "7d"], body);
+  expect(result.code).toBe(0);
+  expect(new URL(result.urls[0]!).searchParams.get("classifierStage")).toBe("stage1");
+  expect(result.out).toContain("classifier-stage=stage1");
+  expect((await run(["usage", "--classifier-stage", "all"], payload())).code).not.toBe(0);
+});
+
+test("usage rejects malformed or repeated classifier selectors before requesting", async () => {
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const flags of [["--classifier-stage=bad"], ["--classifier-stage=stage1", "--classifier-stage=stage2"], ["--classifier-stage"]]) {
+      const result = await run(["usage", ...flags], payload());
+      expect(result.code).toBe(2);
+      expect(result.urls).toEqual([]);
+    }
+    for (const stage of ["all", "stage1", "stage2"]) {
+      const body = payload({ filter: { classifierStage: stage, provider: null, model: null, matched: true, comboOverlap: false } });
+      const result = await run(["usage", `--classifier-stage=${stage}`, "--json"], body);
+      expect(result.code).toBe(0);
+      expect(JSON.parse(result.out)).toEqual(body);
+      expect(new URL(result.urls[0]!).searchParams.get("classifierStage")).toBe(stage);
+    }
+  } finally { errors.mockRestore(); }
+});
+
+test("stage report shows measured coverage without inventing latency", () => {
+  const body = payload({ filter: { classifierStage: "all", provider: null, model: null, matched: true, comboOverlap: false }, summary: {
+    requests: 2, inputTokens: 1000, cachedInputTokens: 800, outputTokens: 20,
+    nonReadInputTokens: 200, nonReadInputRequests: 1, durationMs: 0, durationSamples: 0,
+  } });
+  const text = formatUsageReport(body as never).join("\n");
+  expect(text).toMatch(/Non-read input\s+200 \(partial, 1\/2/);
+  expect(text).toContain("1/2");
+  expect(text).toContain("0/2");
+  expect(text).not.toContain("0.00 ms");
+});
+
+test("classifier report distinguishes unknown measurements and shows resolved models", () => {
+  const body = payload({ filter: { classifierStage: "stage2", provider: null, model: null, matched: true, comboOverlap: false },
+    summary: { requests: 2, measuredRequests: 0, inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheObservedRequests: 0, nonReadInputTokens: 0, nonReadInputRequests: 0, durationMs: 0, durationSamples: 0 },
+    models: [{ provider: "xai", model: "alias", resolvedModel: "real-model", requests: 2, totalTokens: 0 }] });
+  const text = formatUsageReport(body as never).join("\n");
+  expect(text).toContain("real-model");
+  expect(text).toMatch(/Non-read input\s+—/);
+  expect(text).toMatch(/Cache reads\s+—/);
+  expect(text).toMatch(/Input\s+—/);
+  expect(text).toMatch(/Output\s+—/);
+});
+
+test("stage non-read tokens show observed partial totals without inventing unknowns", () => {
+  const render = (samples: number) => formatUsageReport(payload({
+    filter: { classifierStage: "all", provider: null, model: null, matched: true, comboOverlap: false },
+    summary: { requests: 3, nonReadInputRequests: samples, nonReadInputTokens: samples ? 250 : 0,
+      cacheObservedRequests: samples, cacheReadInputTokens: 600 },
+  }) as never).join("\n");
+  expect(render(2)).toMatch(/Non-read input\s+250 \(partial, 2\/3/);
+  expect(render(2)).toMatch(/Cache reads\s+— \(2\/3/);
+  expect(render(0)).toMatch(/Non-read input\s+— \(0\/3/);
+});
+
+test("stage token breakdown requires full coverage while total retains measured coverage", () => {
+  const render = (summary: Record<string, number>) => formatUsageReport(payload({
+    filter: { classifierStage: "stage1", provider: null, model: null, matched: true, comboOverlap: false }, summary,
+  }) as never).join("\n");
+  const totalOnly = render({ requests: 1, measuredRequests: 1, breakdownRequests: 0, totalTokens: 10, inputTokens: 0, outputTokens: 0 });
+  expect(totalOnly).toMatch(/Total\s+10 \(1\/1/);
+  expect(totalOnly).toMatch(/Input\s+— \(0\/1/);
+  expect(totalOnly).toMatch(/Output\s+— \(0\/1/);
+  const mixed = render({ requests: 2, measuredRequests: 2, breakdownRequests: 1, totalTokens: 30, inputTokens: 10, outputTokens: 5 });
+  expect(mixed).toMatch(/Total\s+30 \(2\/2/);
+  expect(mixed).toMatch(/Input\s+— \(1\/2/);
+  expect(mixed).toMatch(/Output\s+— \(1\/2/);
+  const zero = render({ requests: 1, measuredRequests: 1, breakdownRequests: 1, totalTokens: 0, inputTokens: 0, outputTokens: 0 });
+  expect(zero).toMatch(/Input\s+0 \(1\/1/);
+  expect(zero).toMatch(/Output\s+0 \(1\/1/);
+  const normal = render({ requests: 1, measuredRequests: 1, breakdownRequests: 1, totalTokens: 15, inputTokens: 10, outputTokens: 5 });
+  expect(normal).toMatch(/Input\s+10 \(1\/1/);
+  expect(normal).toMatch(/Output\s+5 \(1\/1/);
+});
+
+test("stage model and provider totals distinguish missing from measured zero", () => {
+  const body = payload({ filter: { classifierStage: "stage1", provider: null, model: null, matched: true, comboOverlap: false },
+    summary: { requests: 2, cacheObservedRequests: 2, nonReadInputRequests: 1, cacheReadInputTokens: 10 },
+    providers: [{ provider: "missing-p", requests: 1, measuredRequests: 0, totalTokens: 0 }, { provider: "zero-p", requests: 1, measuredRequests: 1, totalTokens: 0 }],
+    models: [{ provider: "p", model: "missing-m", requests: 1, measuredRequests: 0, totalTokens: 0 }, { provider: "p", model: "zero-m", requests: 1, measuredRequests: 1, totalTokens: 0 }] });
+  const text = formatUsageReport(body as never).join("\n");
+  expect(text).toMatch(/missing-p\s+1\s+—/);
+  expect(text).toMatch(/zero-p\s+1\s+0/);
+  expect(text).toMatch(/missing-m\s+p\s+1\s+—/);
+  expect(text).toMatch(/zero-m\s+p\s+1\s+0/);
+  expect(text).toMatch(/Cache reads\s+—/);
+});
+
+test("stage account totals distinguish absent coverage from measured zero", () => {
+  const accounts = [
+    { accountLogLabel: "unknown", requests: 1, totalTokens: 0 },
+    { accountLogLabel: "unreported", requests: 1, measuredAttempts: 0, totalTokens: 0 },
+    { accountLogLabel: "measured", requests: 1, measuredAttempts: 1, totalTokens: 0 },
+  ];
+  const stage = formatUsageReport(payload({ filter: { classifierStage: "all", provider: null, model: null, matched: true, comboOverlap: false }, accounts }) as never).join("\n");
+  expect(stage).toMatch(/unknown\s+1\s+—/);
+  expect(stage).toMatch(/unreported\s+1\s+—/);
+  expect(stage).toMatch(/measured\s+1\s+0/);
+  const legacy = formatUsageReport(payload({ accounts }) as never).join("\n");
+  expect(legacy).toMatch(/unknown\s+1\s+0/);
+});
 
 describe("formatUsageReport", () => {
   test("keeps malformed token counts and every human line inert", () => {

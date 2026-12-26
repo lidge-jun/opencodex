@@ -1,5 +1,6 @@
 /** GUI-equivalent selection within one bounded, observed request-log window. */
 import { parseProtocolTraceV1 } from "../protocols/dto";
+import { matchesClassifierStage, parseClassifierStageFilter } from "../usage/classifier-stage";
 import { decodeRequestLogCursor } from "../server/request-log-cursor";
 import { matchesLogConversationId, normalizeLogConversationId, LOG_CONVERSATION_ID_INPUT_MAX } from "../server/request-log-conversation";
 import { CliUsageError, printData, runCliAction, takeFlag, takeOptionWithSyntax } from "./runtime-api";
@@ -30,6 +31,10 @@ function numberOption(args: string[], flag: string, integer = false): number | u
 function parseOptions(argv: string[]) {
   const args = [...argv];
   const json = takeFlag(args, "--json"), jsonl = takeFlag(args, "--jsonl");
+  const rawStage = takeOptionWithSyntax(args, "--classifier-stage")?.value;
+  let classifierStage;
+  try { classifierStage = parseClassifierStageFilter(rawStage === undefined ? [] : [rawStage]); }
+  catch { throw new CliUsageError("--classifier-stage must be all, stage1 or stage2"); }
   const surface = enumOption(args, "--surface", ["all", "codex", "claude", "grok"], "all");
   const model = (takeOptionWithSyntax(args, "--model")?.value ?? "").trim().toLowerCase();
   const provider = (takeOptionWithSyntax(args, "--provider")?.value ?? "").trim().toLowerCase();
@@ -55,7 +60,7 @@ function parseOptions(argv: string[]) {
     throw new CliUsageError("--min-tok-per-sec must be less than --max-tok-per-sec");
   }
   return { json, jsonl, scanLimit, limit, filters: {
-    surface, model, provider, status, timeWindow, protocolMode, minTokPerSec, maxTokPerSec,
+    surface, model, provider, status, timeWindow, protocolMode, minTokPerSec, maxTokPerSec, classifierStage,
     interceptedOnly, conversationId: rawConversation?.trim() ?? "",
   } };
 }
@@ -92,6 +97,7 @@ function normalized(value: unknown): string | undefined {
 
 function matches(row: LogRow, filters: ReturnType<typeof parseOptions>["filters"], now: number): boolean {
   const { surface, status, protocolMode, model, provider, conversationId } = filters;
+  if (!matchesClassifierStage(row.classifierStage, filters.classifierStage)) return false;
   if (surface === "codex" && row.surface !== undefined) return false;
   if (surface === "claude" && row.surface !== "claude" && row.surface !== "claude-desktop") return false;
   if (surface === "grok" && row.surface !== "grok") return false;

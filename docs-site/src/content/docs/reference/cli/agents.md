@@ -487,8 +487,8 @@ Inspect proxy requests, usage, storage, memory, and debug data. The direct alias
 
 | Alias | Equivalent resource |
 | --- | --- |
-| `ocx logs [filters] [--follow] [--json\|--jsonl\|--events]` | `ocx observe logs` |
-| `ocx usage [--range <today\|1d\|7d\|30d\|all>] [--since <timestamp> --until <timestamp>] [--surface <all\|codex\|claude\|grok>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--search <text>] [--top <1-1000>] [--json]` | `ocx observe usage` |
+| `ocx logs [filters] [--classifier-stage <all\|stage1\|stage2>] [--follow] [--json\|--jsonl\|--events]` | `ocx observe logs` |
+| `ocx usage [--range <today\|1d\|7d\|30d\|all>] [--since <timestamp> --until <timestamp>] [--surface <all\|codex\|claude\|grok>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--classifier-stage <all\|stage1\|stage2>] [--search <text>] [--top <1-1000>] [--json]` | `ocx observe usage` |
 | `ocx usage compare [--range <today\|1d\|7d\|30d>] [--json]` | `ocx observe usage compare` |
 | `ocx storage [--json]` | `ocx observe storage` |
 | `ocx memory [--json]` | `ocx observe memory` |
@@ -507,7 +507,22 @@ still apply. These commands query the running proxy; they do not provide offline
 `--range today` (alias `1d`) reports the current local day. `--provider` and
 `--model` narrow the report to one upstream target — distinct from
 `--surface`, which selects the calling client (Codex, Claude Code, Grok)
-rather than the provider serving the request.
+rather than the provider serving the request. `--classifier-stage all|stage1|stage2`
+limits the aggregate to marked Claude classifier requests: `all` means both marked
+stages, while `stage1` and `stage2` select one. Omit the option for all traffic,
+including legacy or unrecognized rows without a stage marker; the proxy does not
+infer a stage for those rows. This seven-day usage example is an aggregate over
+persisted usage, not a sum of the current Logs page or live snapshot:
+
+```bash
+ocx usage --range 7d --classifier-stage all
+```
+
+The report includes request and token totals with coverage. Input includes cache
+reads. Non-read input is reported only for rows with an observed cache measurement;
+it is not calculated by subtracting known cache reads from the total across all rows,
+and may include cache writes. Average latency is based only on requests with a latency metric.
+These are usage measurements, not money spent or a billing statement. The `--classifier-stage` selector is available only against the local proxy or directly on the hub; a connected client cannot apply it to hub usage.
 
 The default view prints request, token and estimated-cost totals plus
 per-provider and per-model breakdowns. Costs are API list-price equivalents,

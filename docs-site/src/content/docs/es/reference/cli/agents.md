@@ -303,8 +303,8 @@ Inspeccione las solicitudes de proxy, el uso, el almacenamiento, la memoria y lo
 
 | Alias | Recursos equivalentes |
 | --- | --- |
-| `ocx logs [filters] [--follow] [--json\|--jsonl\|--events]` | `ocx observe logs` |
-| `ocx usage [--range <today\|1d\|7d\|30d\|all>] [--since <timestamp> --until <timestamp>] [--surface <all\|codex\|claude\|grok>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--search <text>] [--top <1-1000>] [--json]` | `ocx observe usage` |
+| `ocx logs [filters] [--classifier-stage <all\|stage1\|stage2>] [--follow] [--json\|--jsonl\|--events]` | `ocx observe logs` |
+| `ocx usage [--range <today\|1d\|7d\|30d\|all>] [--since <timestamp> --until <timestamp>] [--surface <all\|codex\|claude\|grok>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--classifier-stage <all\|stage1\|stage2>] [--search <text>] [--top <1-1000>] [--json]` | `ocx observe usage` |
 | `ocx usage compare [--range <today\|1d\|7d\|30d>] [--json]` | `ocx observe usage compare` |
 | `ocx storage [--json]` | `ocx observe storage` |
 | `ocx memory [--json]` | `ocx observe memory` |
@@ -316,7 +316,13 @@ ocx usage --since 2026-09-01T09:00:00Z --until 2026-09-01T10:59:59.999Z --json
 
 `--since` y `--until` deben suministrarse juntos. Aceptan milisegundos de época enteros o fechas ISO completas con una zona horaria explícita, incluyen ambos puntos finales y anulan `--range`. Los límites no válidos o invertidos fallan antes de la solicitud. La salida humana imprime el intervalo solicitado; `--json` incluye `customWindow`, `since` y `until`. Todavía se aplican los filtros de superficie/proveedor/modelo existentes. Estos comandos consultan el proxy en ejecución; no proporcionan informes sin conexión.
 
-`--range today` (alias `1d` ) informa el día local actual. `--provider` y `--model` reducen el informe a un objetivo ascendente, distinto del `--surface`, que selecciona el cliente llamante (Codex, Claude Code, Grok) en lugar del proveedor que atiende la solicitud.
+`--range today` (alias `1d` ) informa el día local actual. `--provider` y `--model` reducen el informe a un objetivo ascendente, distinto del `--surface`, que selecciona el cliente llamante (Codex, Claude Code, Grok) en lugar del proveedor que atiende la solicitud. `--classifier-stage all|stage1|stage2` limita el agregado a solicitudes de Claude con etapa marcada: `all` incluye solo las etapas marcadas stage1 y stage2; `stage1` y `stage2` seleccionan una. Si se omite, se incluye todo el tráfico, también las filas antiguas o no reconocidas sin marcador; el proxy no adivina la etapa. Ejemplo de agregado persistido de siete días, no de la página Logs ni de una instantánea en vivo:
+
+```bash
+ocx usage --range 7d --classifier-stage all
+```
+
+La entrada incluye cache reads. Non-read input solo se informa en filas con medición de caché observada; no se calcula restando los cache reads conocidos del total de todas las filas, y puede incluir cache writes. El informe muestra cobertura y la latencia media se calcula solo con solicitudes que tengan esa métrica. Son medidas de uso, no dinero gastado ni una factura. El filtro `--classifier-stage` de Usage solo está disponible contra el proxy local o directamente en el hub; un cliente conectado no puede aplicarlo al uso del hub.
 
 La vista predeterminada imprime la solicitud, el token y los totales de costos estimados, además de los desgloses por proveedor y por modelo. Los costos son equivalentes al precio de lista de API, no un recibo de facturación: los planes de suscripción y los créditos del proveedor se facturan por separado, y las solicitudes sin fila de precios coincidentes se cuentan como `unpriced` / `unmetered` en lugar de doblar como cero.
 

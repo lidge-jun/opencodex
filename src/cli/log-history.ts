@@ -5,6 +5,7 @@
  */
 import { REQUEST_HISTORY_DEFAULT_PAGE_SIZE, REQUEST_HISTORY_MAX_PAGE_SIZE } from "../routing/history/indexer";
 import { parseUsageTimeWindow } from "../usage/time-range";
+import { parseClassifierStageFilter } from "../usage/classifier-stage";
 import {
   CliUsageError,
   printData,
@@ -13,6 +14,7 @@ import {
   takeFlag,
   takeIntegerOption,
   takeOption,
+  takeOptionWithSyntax,
   type RuntimeApiDeps,
 } from "./runtime-api";
 
@@ -21,7 +23,7 @@ type LogRow = Record<string, unknown>;
 export const LOG_HISTORY_USAGE = `Usage:
   ocx logs history [--provider <name>] [--model <id>] [--requested-model <id>]
       [--status <code>] [--conversation <id>] [--surface <name>] [--protocol <responses|chat|messages>]
-      [--api-key-id <id>] [--profile <id>] [--fallback <true|false>]
+      [--api-key-id <id>] [--profile <id>] [--fallback <true|false>] [--classifier-stage <all|stage1|stage2>]
       [--from <epoch-ms|ISO-datetime>] [--to <epoch-ms|ISO-datetime>]
       [--cursor <token>] [--limit <1-${REQUEST_HISTORY_MAX_PAGE_SIZE}>] [--json|--jsonl]
   ocx logs get <request-id> [--json]`;
@@ -92,6 +94,10 @@ export async function handleLogHistoryCommand(
   const args = [...argv];
   const wantsJson = takeFlag(args, "--json");
   const wantsJsonl = takeFlag(args, "--jsonl");
+  const rawStage = takeOptionWithSyntax(args, "--classifier-stage")?.value;
+  let classifierStage;
+  try { classifierStage = parseClassifierStageFilter(rawStage === undefined ? [] : [rawStage]); }
+  catch { throw new CliUsageError("--classifier-stage must be all, stage1 or stage2"); }
   const provider = takeOption(args, "--provider");
   const model = takeOption(args, "--model");
   const requestedModel = takeOption(args, "--requested-model");
@@ -126,9 +132,12 @@ export async function handleLogHistoryCommand(
     throw new CliUsageError("--from must not be after --to", LOG_HISTORY_USAGE);
   }
   const data = await runtimeRequest(`/api/request-history${query({
-    provider, model, requestedModel, status, conversationId, surface,
+    provider, model, requestedModel, status, conversationId, surface, classifierStage,
     inboundProtocol: protocol, apiKeyId, profileId, fallback, from, to, cursor, limit,
   })}`, {}, deps);
+  if (classifierStage !== undefined && (!record(data) || data.classifierStage !== classifierStage)) {
+    throw new Error("The server did not confirm the requested classifier stage. Upgrade and restart the proxy, then retry.");
+  }
   const page = historyPage(data);
   if (wantsJson) {
     printData(data, true);

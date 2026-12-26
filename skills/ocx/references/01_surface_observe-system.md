@@ -57,7 +57,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx usage`
 
-Usage: `ocx usage [--range <today|1d|7d|30d|all>] [--surface <all|codex|claude|grok>] [--since <epoch-ms|ISO-datetime>] [--until <epoch-ms|ISO-datetime>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--search <text>] [--json]`
+Usage: `ocx usage [--range <today|1d|7d|30d|all>] [--surface <all|codex|claude|grok>] [--since <epoch-ms|ISO-datetime>] [--until <epoch-ms|ISO-datetime>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--classifier-stage <all|stage1|stage2>] [--search <text>] [--json]`
 
 Token and estimated-cost report over a time range.
 
@@ -77,6 +77,7 @@ State-changing: no. JSON mode: `payload`.
 | `--model` | string | Filter model. |
 | `--json` | boolean | Emit the result as JSON. |
 | `--api-key-id` | string | Exact nonblank management key scope; connected clients refuse this before reading their enrolled key. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. Connected clients must run on the hub or omit this filter. |
 | `--search` | string | Model-row substring view over model/provider/resolvedModel; top100 by tokens. Whole-report totals stay unchanged. |
 
 - Alias of observe usage. Connected clients read only their enrolled-key Hub report through /v1/usage; caller --api-key-id is refused before key read/transport and never grants management authority.
@@ -86,7 +87,7 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx logs`
 
-Usage: `ocx logs [--provider <name>] [--model <id>] [--status <code>] [--conversation <id>] [--account <label>] [--limit <n>] [--follow] [--json|--jsonl]; ocx logs --follow --events [--limit <1-2000>]`
+Usage: `ocx logs [--provider <name>] [--model <id>] [--status <code>] [--conversation <id>] [--account <label>] [--classifier-stage <all|stage1|stage2>] [--limit <n>] [--follow] [--json|--jsonl]; ocx logs --follow --events [--limit <1-2000>]`
 
 Recent request log rows, filterable by provider, model, conversation, account, and status.
 
@@ -104,6 +105,7 @@ State-changing: no. JSON mode: `payload`.
 | `--conversation` | string | Filter conversation ID. |
 | `--conversationId` | string | Alias of --conversation. |
 | `--account` | string | Filter stable account log label. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--limit` | number | Positive row limit; default 200. |
 | `--follow` | boolean | Poll for new rows; add --jsonl to emit JSONL. |
 | `-f` | boolean | Alias of --follow. |
@@ -507,7 +509,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx logs filter`
 
-Usage: `ocx logs filter [--surface <all|codex|claude|grok>] [--model <id>] [--provider <name>] [--status <all|success|errors>] [--time-window <all|15m|1h|24h>] [--min-tok-per-sec <n>] [--max-tok-per-sec <n>] [--intercepted-only] [--protocol-mode <all|native|translated|legacy-bridge|blocked|none>] [--conversation <id>] [--scan-limit <1-2000>] [--limit <1-2000>] [--json|--jsonl]`
+Usage: `ocx logs filter [--surface <all|codex|claude|grok>] [--model <id>] [--provider <name>] [--status <all|success|errors>] [--time-window <all|15m|1h|24h>] [--min-tok-per-sec <n>] [--max-tok-per-sec <n>] [--intercepted-only] [--protocol-mode <all|native|translated|legacy-bridge|blocked|none>] [--conversation <id>] [--classifier-stage <all|stage1|stage2>] [--scan-limit <1-2000>] [--limit <1-2000>] [--json|--jsonl]`
 
 Select a bounded log snapshot with dashboard filters.
 
@@ -530,6 +532,7 @@ State-changing: no. JSON mode: `envelope`.
 | `--protocol-mode` | string | all \| native \| translated \| legacy-bridge \| blocked \| none. |
 | `--conversation` | string | Conversation ID or stored hash. |
 | `--conversationId` | string | Alias of --conversation. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--scan-limit` | number | 1-2000 raw rows inspected; default 2000. |
 | `--limit` | number | 1-2000 matching rows returned; default 200. |
 | `--json` | boolean | Versioned view with filters, cursor and observed-window counts. |
@@ -541,7 +544,7 @@ State-changing: no. JSON mode: `envelope`.
 
 ### `ocx observe logs filter`
 
-Usage: `ocx observe logs filter [--surface <all|codex|claude|grok>] [--model <id>] [--provider <name>] [--status <all|success|errors>] [--time-window <all|15m|1h|24h>] [--min-tok-per-sec <n>] [--max-tok-per-sec <n>] [--intercepted-only] [--protocol-mode <all|native|translated|legacy-bridge|blocked|none>] [--conversation <id>] [--scan-limit <1-2000>] [--limit <1-2000>] [--json|--jsonl]`
+Usage: `ocx observe logs filter [--surface <all|codex|claude|grok>] [--model <id>] [--provider <name>] [--status <all|success|errors>] [--time-window <all|15m|1h|24h>] [--min-tok-per-sec <n>] [--max-tok-per-sec <n>] [--intercepted-only] [--protocol-mode <all|native|translated|legacy-bridge|blocked|none>] [--conversation <id>] [--classifier-stage <all|stage1|stage2>] [--scan-limit <1-2000>] [--limit <1-2000>] [--json|--jsonl]`
 
 Select a bounded log snapshot with dashboard filters.
 
@@ -564,6 +567,7 @@ State-changing: no. JSON mode: `envelope`.
 | `--protocol-mode` | string | all \| native \| translated \| legacy-bridge \| blocked \| none. |
 | `--conversation` | string | Conversation ID or stored hash. |
 | `--conversationId` | string | Alias of --conversation. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--scan-limit` | number | 1-2000 raw rows inspected; default 2000. |
 | `--limit` | number | 1-2000 matching rows returned; default 200. |
 | `--json` | boolean | Versioned view with filters, cursor and observed-window counts. |
@@ -596,7 +600,7 @@ State-changing: no. JSON mode: `envelope`.
 
 ### `ocx observe logs`
 
-Usage: `ocx observe logs [--provider <name>] [--model <id>] [--status <code>] [--conversation <id>] [--account <label>] [--limit <n>] [--follow] [--json|--jsonl]; ocx observe logs --follow --events [--limit <1-2000>]`
+Usage: `ocx observe logs [--provider <name>] [--model <id>] [--status <code>] [--conversation <id>] [--account <label>] [--classifier-stage <all|stage1|stage2>] [--limit <n>] [--follow] [--json|--jsonl]; ocx observe logs --follow --events [--limit <1-2000>]`
 
 Read or follow request logs.
 
@@ -614,6 +618,7 @@ State-changing: no. JSON mode: `payload`.
 | `--conversation` | string | Filter conversation ID. |
 | `--conversationId` | string | Alias of --conversation. |
 | `--account` | string | Filter stable account log label. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--limit` | number | Positive row limit; default 200. |
 | `--follow` | boolean | Poll once per second; use --jsonl for streaming. |
 | `-f` | boolean | Alias of --follow. |
@@ -627,7 +632,7 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx logs history`
 
-Usage: `ocx logs history [--provider <name>] [--model <id>] [--requested-model <id>] [--status <code>] [--conversation <id>] [--surface <name>] [--protocol <responses|chat|messages>] [--api-key-id <id>] [--profile <id>] [--fallback <true|false>] [--from <epoch-ms|ISO-datetime>] [--to <epoch-ms|ISO-datetime>] [--cursor <token>] [--limit <1-100>] [--json|--jsonl]`
+Usage: `ocx logs history [--provider <name>] [--model <id>] [--requested-model <id>] [--status <code>] [--conversation <id>] [--surface <name>] [--protocol <responses|chat|messages>] [--api-key-id <id>] [--profile <id>] [--fallback <true|false>] [--classifier-stage <all|stage1|stage2>] [--from <epoch-ms|ISO-datetime>] [--to <epoch-ms|ISO-datetime>] [--cursor <token>] [--limit <1-100>] [--json|--jsonl]`
 
 Page the indexed request-history ledger with filters and a resumable cursor.
 
@@ -650,6 +655,7 @@ State-changing: no. JSON mode: `payload`.
 | `--api-key-id` | string | Exact management key id recorded on the row. |
 | `--profile` | string | Routing profile id. |
 | `--fallback` | string | true selects rows that failed over; false selects rows that did not. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. |
 | `--from` | string | Inclusive start as epoch milliseconds or ISO datetime with timezone. |
 | `--to` | string | Inclusive end as epoch milliseconds or ISO datetime with timezone. |
 | `--cursor` | string | Opaque nextCursor from a previous page. |
@@ -733,7 +739,7 @@ Drives no management route.
 
 ### `ocx observe usage`
 
-Usage: `ocx observe usage [--range <today|1d|7d|30d|all>] [--surface <all|codex|claude|grok>] [--since <epoch-ms|ISO-datetime>] [--until <epoch-ms|ISO-datetime>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--search <text>] [--top <1-1000>] [--json]`
+Usage: `ocx observe usage [--range <today|1d|7d|30d|all>] [--surface <all|codex|claude|grok>] [--since <epoch-ms|ISO-datetime>] [--until <epoch-ms|ISO-datetime>] [--provider <name>] [--model <id>] [--api-key-id <id>] [--classifier-stage <all|stage1|stage2>] [--search <text>] [--top <1-1000>] [--json]`
 
 Read token and estimated-cost usage.
 
@@ -754,6 +760,7 @@ State-changing: no. JSON mode: `payload`.
 | `--json` | boolean | Emit the result as JSON. |
 | `--api-key-id` | string | Exact nonblank management key scope; connected clients refuse this before reading their enrolled key. |
 | `--top` | number | 1-1000 human model rows; default 10, or 100 with --search. Applied after search; ignored with --json. Totals unchanged. |
+| `--classifier-stage` | string | all selects both marked stages; stage1 or stage2 selects one. Omit for all traffic. Connected clients must run on the hub or omit this filter. |
 | `--search` | string | Model-row substring view over model/provider/resolvedModel; default top100 by tokens. Whole-report totals stay unchanged. |
 
 - Also available as ocx usage. Connected clients read only their enrolled-key Hub report through /v1/usage; caller --api-key-id is refused before key read/transport and never grants management authority.
