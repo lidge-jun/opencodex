@@ -530,8 +530,9 @@ describe("Codex catalog restore", () => {
         options?.writer === "codex-restore" && ++permits === 1
           ? { kind: "unavailable", reason: "busy" } : original(home, write, options));
       const realRename = rename.renameAtomicFile;
+      const canonicalTarget = ${JSON.stringify(realpathSync.native(target))};
       spyOn(rename, "renameAtomicFile").mockImplementation((source, dest, ...rest) => {
-        if (dest === target && ++attempts === 1) throw Object.assign(new Error("read only"), { code: "EPERM" });
+        if (dest === canonicalTarget && ++attempts === 1) throw Object.assign(new Error("read only"), { code: "EPERM" });
         return realRename(source, dest, ...rest);
       });
       const repair = defaultCatalogReadOnlyRepair("win32");
