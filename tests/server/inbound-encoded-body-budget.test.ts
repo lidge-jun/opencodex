@@ -1,15 +1,20 @@
 import { describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { zstdCompressSync } from "node:zlib";
 import { withRaisedInboundBodyAdmission } from "../../src/server/inbound-body-admission";
-import { createInboundBodyBudget } from "../../src/server/inbound-body-budget";
-import { compressedBodyDecodeLimit, MAX_DECOMPRESSED_BODY_BYTES, readBoundedJsonRequestBody } from "../../src/server/request-decompress";
+import { createInboundBodyBudget, DEFAULT_CONCURRENT_INBOUND_BODY_BYTES } from "../../src/server/inbound-body-budget";
+import { RequestContainerCapacityError } from "../../src/server/request-container-budget";
+import {
+  compressedBodyDecodeLimit, compressedBodyReservation, CompressionRatioExceededError, MAX_DECOMPRESSED_BODY_BYTES,
+  readBoundedJsonRequestBody, readBoundedRequestBodyBytes,
+} from "../../src/server/request-decompress";
 
 const plain = new TextEncoder().encode(JSON.stringify({ input: "an agent re-sends its whole conversation ".repeat(2000) }));
 const wire = zstdCompressSync(plain);
 
-function encodedRequest(signal?: AbortSignal): Request {
-  return new Request("http://127.0.0.1/v1/responses", { method: "POST", body: wire, signal,
-    headers: { "content-type": "application/json", "content-encoding": "zstd", "content-length": String(wire.byteLength) } });
+function encodedRequest(signal?: AbortSignal, body: Uint8Array = wire): Request {
+  return new Request("http://127.0.0.1/v1/responses", { method: "POST", body: body as unknown as BodyInit, signal,
+    headers: { "content-type": "application/json", "content-encoding": "zstd", "content-length": String(body.byteLength) } });
 }
 
 function gate<T = void>() {
@@ -19,14 +24,14 @@ function gate<T = void>() {
 }
 
 describe("encoded request bodies join the shared inbound budget at the default limit (#3023)", () => {
-  test("an encoded body reserves its decode bound before reading, shrinks to its measured size, and releases when the response ends", async () => {
+  test("an encoded body reserves its expected size before reading, shrinks to its measured size, and releases when the response ends", async () => {
     const budget = createInboundBodyBudget(64 * 1024 * 1024);
     const during: number[] = [];
     const response = await withRaisedInboundBodyAdmission(encodedRequest(), "/v1/responses", undefined, async () => {
       during.push(budget.snapshot().reservedBytes);
       return Response.json({ ok: true });
     }, undefined, { budget });
-    expect(during).toEqual([compressedBodyDecodeLimit(wire.byteLength, MAX_DECOMPRESSED_BODY_BYTES)]);
+    expect(during).toEqual([compressedBodyReservation(wire.byteLength, MAX_DECOMPRESSED_BODY_BYTES)]);
     await response.text();
     expect(budget.snapshot()).toEqual({ reservedBytes: 0, activeLeases: 0, queuedRequests: 0 });
 
@@ -38,11 +43,11 @@ describe("encoded request bodies join the shared inbound budget at the default l
       return Response.json({ ok: true });
     }, undefined, { budget })).text();
     expect(measured[0]).toBeGreaterThanOrEqual(plain.byteLength);
-    expect(measured[0]).toBeLessThan(compressedBodyDecodeLimit(wire.byteLength, MAX_DECOMPRESSED_BODY_BYTES));
+    expect(measured[0]).toBeLessThan(compressedBodyReservation(wire.byteLength, MAX_DECOMPRESSED_BODY_BYTES));
   });
 
   test("when decoded bodies in flight fill the budget, the next encoded body is refused before it is read; identity bodies are not gated", async () => {
-    const reservation = compressedBodyDecodeLimit(wire.byteLength, MAX_DECOMPRESSED_BODY_BYTES);
+    const reservation = compressedBodyReservation(wire.byteLength, MAX_DECOMPRESSED_BODY_BYTES);
     const budget = createInboundBodyBudget(reservation, 0);
     const holding = gate(), entered = gate();
     const first = withRaisedInboundBodyAdmission(encodedRequest(), "/v1/responses", undefined, async () => {
@@ -61,5 +66,113 @@ describe("encoded request bodies join the shared inbound budget at the default l
     holding.resolve();
     await (await first).text();
     expect(budget.snapshot().reservedBytes).toBe(0);
+  });
+});
+
+describe("an encoded body reserves what it is expected to decode to, not what a bomb could", () => {
+  const MiB = 1024 * 1024;
+  const json = (text: string) => new TextEncoder().encode(JSON.stringify({ input: text }));
+  /** Random text behaves like a real session: about 1.3 times its wire size. */
+  const session = zstdCompressSync(json(randomBytes(1_300_000).toString("base64")));
+  /** Repeated text decodes to far more than four times its wire size, and past the 8 MiB floor. */
+  const repetitive = json(randomBytes(256 * 1024).toString("base64") + "a repeated line ".repeat(MiB));
+  const dense = zstdCompressSync(repetitive);
+  const bound = compressedBodyDecodeLimit(dense.byteLength, MAX_DECOMPRESSED_BODY_BYTES);
+  const empty = { reservedBytes: 0, activeLeases: 0, queuedRequests: 0 };
+  const admit = (body: Uint8Array, budget: ReturnType<typeof createInboundBodyBudget>, work: (req: Request) => Promise<Response>, signal?: AbortSignal) => {
+    const req = encodedRequest(signal, body);
+    return withRaisedInboundBodyAdmission(req, "/v1/responses", undefined, () => work(req), undefined, { budget, maxWaitMs: 0 });
+  };
+
+  test("the reservation follows the wire size between the floor and the decode bound", () => {
+    const max = MAX_DECOMPRESSED_BODY_BYTES;
+    expect(compressedBodyReservation(0, max)).toBe(8 * MiB);
+    expect(compressedBodyReservation(2 * MiB, max)).toBe(8 * MiB);
+    expect(compressedBodyReservation(10 * MiB, max)).toBe(40 * MiB);
+    expect(compressedBodyReservation(100 * MiB, max)).toBe(max);
+    expect(compressedBodyReservation(10 * MiB, 4 * MiB)).toBe(4 * MiB);
+  });
+
+  test("forty uploads of an ordinary session are admitted together on the default budget", async () => {
+    expect(compressedBodyDecodeLimit(session.byteLength, MAX_DECOMPRESSED_BODY_BYTES)).toBeGreaterThan(200 * MiB);
+    const budget = createInboundBodyBudget(DEFAULT_CONCURRENT_INBOUND_BODY_BYTES);
+    const holding = gate();
+    const uploads = Array.from({ length: 40 }, () => admit(session, budget, async () => { await holding.promise; return Response.json({}); }));
+    await Bun.sleep(0);
+    expect(budget.snapshot()).toEqual({ reservedBytes: 40 * 8 * MiB, activeLeases: 40, queuedRequests: 0 });
+    holding.resolve();
+    for (const response of await Promise.all(uploads)) { expect(response.status).toBe(200); await response.text(); }
+    expect(budget.snapshot()).toEqual(empty);
+  });
+
+  for (const [reader, read] of [
+    ["JSON", (req: Request) => readBoundedJsonRequestBody(req, MAX_DECOMPRESSED_BODY_BYTES)],
+    ["bytes", (req: Request) => readBoundedRequestBodyBytes(req, MAX_DECOMPRESSED_BODY_BYTES)],
+  ] as const) {
+    test(`the ${reader} reader grows a body that decodes past its reservation, then charges its measured size`, async () => {
+      const budget = createInboundBodyBudget(bound);
+      const response = await admit(dense, budget, async req => {
+        expect(budget.snapshot().reservedBytes).toBe(8 * MiB);
+        const body = await read(req);
+        expect(body instanceof Uint8Array ? body.byteLength : json((body as { input: string }).input).byteLength).toBe(repetitive.byteLength);
+        expect(budget.snapshot().reservedBytes).toBe(repetitive.byteLength);
+        return Response.json({});
+      });
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(budget.snapshot()).toEqual(empty);
+    });
+  }
+
+  test("a body that needs more waits for room and is not decoded past its reservation meanwhile", async () => {
+    const budget = createInboundBodyBudget(bound);
+    const other = await budget.acquire(8 * MiB, new AbortController().signal);
+    let read = false;
+    const pending = admit(dense, budget, async req => {
+      await readBoundedJsonRequestBody(req, MAX_DECOMPRESSED_BODY_BYTES);
+      read = true;
+      return Response.json({});
+    });
+    for (let i = 0; i < 200 && !budget.snapshot().queuedRequests; i++) await Bun.sleep(5);
+    expect(budget.snapshot()).toEqual({ reservedBytes: 16 * MiB, activeLeases: 2, queuedRequests: 1 });
+    expect(read).toBe(false);
+    other!.release();
+    await (await pending).text();
+    expect(read).toBe(true);
+    expect(budget.snapshot()).toEqual(empty);
+  });
+
+  test("a client that leaves while its body waits for room gives everything back", async () => {
+    const budget = createInboundBodyBudget(bound);
+    const other = await budget.acquire(8 * MiB, new AbortController().signal);
+    const abort = new AbortController();
+    const reason = new Error("fixture client left");
+    const pending = admit(dense, budget, async req => { await readBoundedJsonRequestBody(req, MAX_DECOMPRESSED_BODY_BYTES); return Response.json({}); }, abort.signal).catch(error => error);
+    for (let i = 0; i < 200 && !budget.snapshot().queuedRequests; i++) await Bun.sleep(5);
+    abort.abort(reason);
+    expect(await pending).toBe(reason);
+    expect(budget.snapshot()).toEqual({ reservedBytes: 8 * MiB, activeLeases: 1, queuedRequests: 0 });
+    other!.release();
+  });
+
+  test("no room before the wait ends is a busy refusal, not a body that is too large", async () => {
+    const budget = createInboundBodyBudget(bound);
+    const other = await budget.acquire(8 * MiB, new AbortController().signal);
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => realSetTimeout(fn, ms === 120_000 ? 20 : ms)) as typeof setTimeout;
+    try {
+      const refused = await admit(dense, budget, async req => { await readBoundedJsonRequestBody(req, MAX_DECOMPRESSED_BODY_BYTES); return Response.json({}); }).catch(error => error);
+      expect(refused).toBeInstanceOf(RequestContainerCapacityError);
+    } finally { globalThis.setTimeout = realSetTimeout; }
+    expect(budget.snapshot()).toEqual({ reservedBytes: 8 * MiB, activeLeases: 1, queuedRequests: 0 });
+    other!.release();
+  });
+
+  test("a bomb still stops at its ratio bound and leaves nothing charged", async () => {
+    const bomb = zstdCompressSync(new Uint8Array(64 * MiB));
+    const budget = createInboundBodyBudget(DEFAULT_CONCURRENT_INBOUND_BODY_BYTES);
+    const refused = await admit(bomb, budget, async req => { await readBoundedJsonRequestBody(req, MAX_DECOMPRESSED_BODY_BYTES); return Response.json({}); }).catch(error => error);
+    expect(refused).toBeInstanceOf(CompressionRatioExceededError);
+    expect(budget.snapshot()).toEqual(empty);
   });
 });
