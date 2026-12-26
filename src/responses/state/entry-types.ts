@@ -17,6 +17,7 @@ export interface ResidentResponseState {
   providerOutputStart?: number;
   providers?: OcxProviderContinuationState;
   unforcedStoreFalse?: boolean;
+  serializedBytes: number;
   sizeBytes: number;
 }
 
@@ -42,7 +43,7 @@ export interface SpillFailedResponseState {
 }
 
 export type StoredResponseState = ResidentResponseState | SpilledResponseState | SpillFailedResponseState;
-export type ResidentInput = Omit<ResidentResponseState, "kind" | "sizeBytes">;
+export type ResidentInput = Omit<ResidentResponseState, "kind" | "sizeBytes" | "serializedBytes">;
 
 export type PreviousResponseReplayFailure = {
   code: "previous_response_not_found";

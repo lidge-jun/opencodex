@@ -304,7 +304,7 @@ function writePrivateTempFileWith(
 
 async function writePrivateTempFileAsync(
   path: string,
-  content: string,
+  content: string | Uint8Array,
   timeoutMemoKey: string,
   onCreated: (descriptor: number) => void,
 ): Promise<void> {
@@ -522,8 +522,9 @@ export function atomicWriteFileNoFollowUnclaimed(path: string, content: string):
   atomicWriteFileToTarget(path, content, join(resolveWriteTarget(dirname(path)), basename(path)), undefined, {}, false);
 }
 
-export interface AtomicWriteAsyncIO {
-  write: (path: string, content: string) => void | Promise<void>;
+export interface AtomicWriteAsyncIO<T extends string | Uint8Array = string> {
+  // Cleanup may scrub a failed temporary file with an empty string even for binary writes.
+  write: (path: string, content: T | "") => void | Promise<void>;
   harden: (path: string) => void | Promise<void>;
   rename: (source: string, destination: string) => void | Promise<void>;
   truncate: (path: string) => void | Promise<void>;
@@ -534,15 +535,15 @@ export interface AtomicWriteAsyncTestSeam {
   afterTempWrite?: (tempPath: string) => void | Promise<void>;
 }
 
-export async function atomicWriteFileAsync(
+export async function atomicWriteFileAsync<T extends string | Uint8Array = string>(
   path: string,
-  content: string,
-  io?: AtomicWriteAsyncIO,
+  content: T,
+  io?: AtomicWriteAsyncIO<T>,
   testSeam?: AtomicWriteAsyncTestSeam,
 ): Promise<void> {
   let ownsTemp = false;
   let cleanupHarden = false;
-  const effective: AtomicWriteAsyncIO = io ?? {
+  const effective: AtomicWriteAsyncIO<T> = io ?? {
     write: (tempPath, value) => writePrivateTempFileAsync(tempPath, value, path, () => { ownsTemp = true; }),
     harden: async tempPath => {
       // Same reasoning as the synchronous writer above.

@@ -253,6 +253,8 @@ export interface UsageFilterIndexTestHooks {
   afterRefresh?: (info: { dbPath: string }) => void;
   /** Runs inside the health inspection, after it read the meta and before it checks the rows. */
   afterHealthMetaRead?: (info: { dbPath: string; generation: string }) => void;
+  /** Runs after a drifted-device boundary digest check passed, before post-read live identity revalidation. */
+  afterDriftedBoundaryRead?: (info: { path: string }) => void;
   /** Runs when a read met another writer's lock, before its back-off and retry. */
   beforeBusyRetry?: (info: { dbPath: string; attempt: number }) => void;
   /**

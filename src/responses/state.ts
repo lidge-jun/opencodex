@@ -28,7 +28,7 @@ import { normalizedClientThreadId, replayScopeMatches, validReplayOwnerKey } fro
 import { bindConnectionScopeStore, connectionReplayScopeAcceptsEntry, connectionScopeEntryExpired, forgetConnectionScopeEntry, isConnectionOwnedResponseState, noteConnectionScopeEntry, oldestConnectionScopeResident, planConnectionScopeEvictions, type ConnectionReplayScope } from "./state/connection-scope";
 export { mintConnectionReplayScope, connectionReplayScopeLive, connectionReplayScopeForThread, connectionReplayScopeOwnerKey, releaseConnectionReplayScope, type ConnectionReplayScope } from "./state/connection-scope";
 import { hasPendingClientToolCall } from "./state/unforced-store-false";
-import { computeResponseStateMetrics, type ResponseStateMetrics } from "./state/metrics";
+import { computeResponseStateMetrics, residentEntryBytes, type ResponseStateMetrics } from "./state/metrics";
 export type { ResponseStateMetrics } from "./state/metrics";
 export type { ResponseStateTempRecoveryResult, ResponseStateTempRecoveryOptions } from "./state/temp-recovery";
 export type { ResponseSpillDirInspection } from "./spill-store";
@@ -143,11 +143,11 @@ let lastSnapshotTarget: string | null = null;
  * only runs when the size already agrees. Any read failure answers "no" and the
  * caller rewrites — the safe direction.
  */
-async function snapshotOnDiskMatches(path: string, payload: string, payloadBytes: number): Promise<boolean> {
+async function snapshotOnDiskMatches(path: string, payload: Buffer): Promise<boolean> {
   try {
     const file = Bun.file(path);
-    if (file.size !== payloadBytes) return false;
-    if (await file.text() !== payload) return false;
+    if (file.size !== payload.byteLength) return false;
+    if (!payload.equals(await file.bytes())) return false;
     // Content matching is not the whole invariant. This file holds persisted request
     // and response bodies, and `atomicWriteFileAsync` writes it owner-only; the
     // unconditional rewrite used to restore that on every mutation. Skipping without
@@ -282,7 +282,7 @@ function serializedBytes(value: unknown): number | null {
 
 function measureResidentEntry(id: string, entry: ResidentInput): ResidentResponseState | null {
   const indices = loweredAgentIndices(entry.items);
-  const sizeBytes = serializedBytes({
+  const sizes = residentEntryBytes({
     responseId: id,
     createdAt: entry.createdAt,
     ...(entry.clientThreadId ? { clientThreadId: entry.clientThreadId } : {}),
@@ -293,7 +293,7 @@ function measureResidentEntry(id: string, entry: ResidentInput): ResidentRespons
     ...(entry.providers ? { providers: entry.providers } : {}),
     ...(entry.unforcedStoreFalse ? { unforcedStoreFalse: entry.unforcedStoreFalse } : {}),
   });
-  return sizeBytes === null ? null : { kind: "resident", ...entry, loweredAgentIndices: indices, sizeBytes };
+  return sizes === null ? null : { kind: "resident", ...entry, loweredAgentIndices: indices, ...sizes };
 }
 
 function considerBudgetCandidate(id: string, entry: StoredResponseState): void {
@@ -546,7 +546,7 @@ function admitOversizedCandidate(
   // The resident measurement includes snapshot-only indices. Only reject a definite
   // overflow here; the publisher checks the exact encoded spill size below.
   const snapshotBytes = serializedBytes({ loweredAgentIndices: candidate.loweredAgentIndices }) ?? 0;
-  if (candidate.sizeBytes - snapshotBytes > responseSpillPayloadCap()) {
+  if (candidate.serializedBytes - snapshotBytes > responseSpillPayloadCap()) {
     admissionCounters.oversizedDrops += 1;
     replaceWithSpillFailure(id, expected, { deferSpillUnlink: true });
     return;
@@ -713,7 +713,7 @@ async function writeBoundedSnapshot(path: string, attemptLimit: number): Promise
     for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
       const revision = durableRevision;
       const payload = snapshotPayload(selectSnapshotEntries(states, snapshotTotalBytes(), SNAPSHOT_ENTRY_MAX_BYTES));
-      const payloadBytes = Buffer.byteLength(payload, "utf8");
+      const payloadBytes = payload.byteLength;
       const payloadDigest = Bun.hash(payload).toString(36);
       // A mutation does not always change what gets persisted: entries past the
       // per-entry or total byte bound are dropped from the selection, and spill
@@ -735,7 +735,7 @@ async function writeBoundedSnapshot(path: string, attemptLimit: number): Promise
         && payloadBytes === lastSnapshotBytes
         && lastSnapshotTarget === resolveWriteTarget(path)
         && existsSync(path)
-        && await snapshotOnDiskMatches(path, payload, payloadBytes);
+        && await snapshotOnDiskMatches(path, payload);
       if (!unchanged) {
         mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
         try { chmodIfDrifted(dirname(path), 0o700); } catch { /* best-effort (e.g. Windows) */ }

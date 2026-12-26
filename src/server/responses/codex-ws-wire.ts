@@ -177,7 +177,7 @@ function hasNoOutputFields(record: Record<string, unknown>): boolean {
 }
 
 /** Check the wire event and its optional response snapshot before withholding either from the client. */
-function codexWsFrameHasNoOutput(payload: Record<string, unknown>): boolean {
+export function codexWsFrameHasNoOutput(payload: Record<string, unknown>): boolean {
   if (!hasNoOutputFields(payload) || Object.hasOwn(payload, "text")) return false;
   const { response } = payload;
   if (response === undefined) return true;

@@ -16,8 +16,15 @@ import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { removeOwnedConfigState } from "../../src/lib/config-ownership";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
 import { appendToIndexFile, retiredFilePath } from "../../src/routing/history/build-file";
-import { recordSourceMeta, REQUEST_HISTORY_INSERT_BATCH, RequestHistoryIndexStaleError, resetAndCreateSchema } from "../../src/routing/history/ingest";
-import { flushHistoryFileDeletionsForTests, setHistoryFreeBytesForTests, withSoleAccess } from "../../src/routing/history/index-files";
+import { ingestSourceTail, recordSourceMeta, REQUEST_HISTORY_INSERT_BATCH, RequestHistoryIndexStaleError, resetAndCreateSchema } from "../../src/routing/history/ingest";
+import {
+  flushHistoryFileDeletionsForTests,
+  ledgerCoversIndex,
+  setHistoryBeforeRemovalOpenHookForTests,
+  setHistoryFreeBytesForTests,
+  setHistoryRemovalBoundaryHookForTests,
+  withSoleAccess,
+} from "../../src/routing/history/index-files";
 import {
   closeRequestHistoryIndex,
   maintainRequestHistoryIndex,
@@ -38,7 +45,7 @@ import { ROW_LOCATION_COLUMNS, type HistoryRowLocation } from "../../src/routing
 import { handleManagementAPI } from "../../src/server/management-api";
 import { historyResponse, setHistoryBuildWaitMsForTests } from "../../src/server/management/history-response";
 import { createRequestHistoryMaintenance } from "../../src/server/request-history-maintenance";
-import { appendUsageEntry, currentUsageLogRevision, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageEntry } from "../../src/usage/log";
+import { appendUsageEntry, currentUsageLogRevision, resetUsageReadCacheForTests, setPersistedLedgerIdentityPlatformForTests, usageLogPath, type PersistedUsageEntry } from "../../src/usage/log";
 import type { OcxConfig } from "../../src/types";
 import { ManagementRequest } from "../helpers/management-auth";
 import { repoPath } from "../helpers/repo-root";
@@ -74,6 +81,9 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setPersistedLedgerIdentityPlatformForTests(undefined);
+  setHistoryBeforeRemovalOpenHookForTests(undefined);
+  setHistoryRemovalBoundaryHookForTests(undefined);
   logSpy.mockRestore();
   closeRequestHistoryIndex();
   setRequestHistoryInlineTailMaxBytesForTests(undefined);
@@ -499,5 +509,370 @@ describe("indexing does not block the proxy", () => {
         progress: { percent: 25, bytesRead: 2_150_000_000, bytesTotal: 8_600_000_000 },
       } });
     }
+  });
+
+  test("old-format retirement tolerates macOS/APFS device drift while staying strict on non-darwin", async () => {
+    seed(3);
+    const live = currentUsageLogRevision()!;
+    const drifted = { ...live, dev: String(BigInt(live.dev) + 3n) };
+
+    expect(ledgerCoversIndex({
+      schemaVersion: "3",
+      source: { path: drifted.path, dev: drifted.dev, ino: drifted.ino, birthtimeMs: drifted.birthtimeMs },
+      indexedOffset: live.size,
+      lastUsedDay: 0,
+    }, live, "darwin")).toBe(true);
+    expect(ledgerCoversIndex({
+      schemaVersion: "3",
+      source: { path: drifted.path, dev: drifted.dev, ino: drifted.ino, birthtimeMs: drifted.birthtimeMs },
+      indexedOffset: live.size,
+      lastUsedDay: 0,
+    }, live, "linux")).toBe(false);
+
+    const writeDriftedFormat3 = () => {
+      writeFormat3Index(indexPath());
+      const db = new Database(indexPath());
+      try {
+        db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(drifted.dev);
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } finally {
+        db.close();
+      }
+    };
+
+    // On darwin, an old v3 index whose source_dev drifted is still covered and gets removed on upgrade.
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    writeDriftedFormat3();
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-2", "req-1", "req-0"]);
+    expect(existsSync(keptPath())).toBe(false);
+    closeRequestHistoryIndex();
+
+    // On linux, a different source_dev is not treated as covered and the old v3 file is preserved.
+    setPersistedLedgerIdentityPlatformForTests("linux");
+    rmSync(indexPath(), { force: true });
+    rmSync(`${indexPath()}-wal`, { force: true });
+    rmSync(`${indexPath()}-shm`, { force: true });
+    writeDriftedFormat3();
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-2", "req-1", "req-0"]);
+    expect(existsSync(keptPath())).toBe(true);
+  });
+
+  test("drifted macOS retirement preserves the index on in-place content mismatch", async () => {
+    seed(3);
+    const live = currentUsageLogRevision()!;
+    const driftedDev = String(BigInt(live.dev) + 7n);
+
+    // Format 3: same-length in-place rewrite after device drift must keep routing-history-v3.sqlite.
+    writeFormat3Index(indexPath());
+    let db = new Database(indexPath());
+    try {
+      db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(driftedDev);
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+    const rewritten = readFileSync(usageLogPath(), "utf8").replace('"provider":"a"', '"provider":"z"');
+    const fd = openSync(usageLogPath(), "r+");
+    try { writeSync(fd, rewritten, 0); } finally { closeSync(fd); }
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    expect(maintainRequestHistoryIndex()).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-2", "req-1", "req-0"]);
+    expect(existsSync(keptPath())).toBe(true);
+    closeRequestHistoryIndex();
+
+    // Format 4 unused 30 days: unchanged drifted index is removed; rewritten drifted index is kept.
+    rmSync(keptPath(), { force: true });
+    await openRequestHistoryIndex();
+    closeRequestHistoryIndex();
+    db = new Database(indexPath());
+    try {
+      db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(String(BigInt(currentUsageLogRevision()!.dev) + 9n));
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+    const rewrittenV4 = readFileSync(usageLogPath(), "utf8").replace('"provider":"z"', '"provider":"y"');
+    const fd2 = openSync(usageLogPath(), "r+");
+    try { writeSync(fd2, rewrittenV4, 0); } finally { closeSync(fd2); }
+    expect(maintainRequestHistoryIndex(Date.now() + 30 * DAY_MS)).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+
+    // Once rebuilt against current bytes, an unchanged drifted v4 unused 30 days is removed.
+    await openRequestHistoryIndex();
+    closeRequestHistoryIndex();
+    db = new Database(indexPath());
+    try {
+      db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(String(BigInt(currentUsageLogRevision()!.dev) + 11n));
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+    expect(maintainRequestHistoryIndex(Date.now() + 30 * DAY_MS)).toBe("removed");
+    await flushHistoryFileDeletionsForTests();
+    expect(existsSync(indexPath())).toBe(false);
+  });
+
+  test("retirement aborts deletion and preserves the index if ledger coverage is lost at the removal boundary", async () => {
+    seed(4);
+    const live = currentUsageLogRevision()!;
+    const driftedDev = String(BigInt(live.dev) + 13n);
+    const writeDriftedFormat3 = () => {
+      writeFormat3Index(indexPath());
+      const db = new Database(indexPath());
+      try {
+        db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(driftedDev);
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } finally {
+        db.close();
+      }
+    };
+
+    const simulateRetention = () => {
+      // Simulate retention trimming older rows and atomically replacing usage.jsonl (new inode).
+      const keptLines = readFileSync(usageLogPath(), "utf8").split("\n").slice(2).join("\n");
+      writeFileSync(`${usageLogPath()}.next`, keptLines);
+      renameSync(`${usageLogPath()}.next`, usageLogPath());
+    };
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+
+    // 1. Unattended maintenance aborts deletion and keeps the old file intact.
+    writeDriftedFormat3();
+    setHistoryRemovalBoundaryHookForTests(() => {
+      setHistoryRemovalBoundaryHookForTests(undefined);
+      simulateRetention();
+    });
+    expect(maintainRequestHistoryIndex()).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+    const preserved = new Database(indexPath(), { readonly: true });
+    try { expect(preserved.query("SELECT count(*) AS n FROM requests").get()).toEqual({ n: 4 }); } finally { preserved.close(); }
+
+    // 2. Upgrade retirement aborts deletion and falls back to setting the old file aside.
+    rmSync(indexPath(), { force: true });
+    rmSync(`${indexPath()}-wal`, { force: true });
+    rmSync(`${indexPath()}-shm`, { force: true });
+    seed(2, 4);
+    writeDriftedFormat3();
+    setHistoryRemovalBoundaryHookForTests(() => {
+      setHistoryRemovalBoundaryHookForTests(undefined);
+      simulateRetention();
+    });
+    await queryRequestHistory({}, undefined, 10);
+    expect(existsSync(keptPath())).toBe(true);
+    const setAside = new Database(keptPath(), { readonly: true });
+    try { expect(setAside.query("SELECT count(*) AS n FROM requests").get()).toEqual({ n: 4 }); } finally { setAside.close(); }
+  });
+
+  test("drifted unknown schema version with recognized table layout is preserved as unverifiable", async () => {
+    seed(3);
+    await openRequestHistoryIndex();
+    closeRequestHistoryIndex();
+    const live = currentUsageLogRevision()!;
+    const db = new Database(indexPath());
+    try {
+      db.query("UPDATE schema_meta SET value = '5' WHERE key = 'schema_version'").run();
+      db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(String(BigInt(live.dev) + 17n));
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    // Unattended maintenance must keep the unknown format v5 even though it has a `history_rows` table.
+    expect(maintainRequestHistoryIndex()).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+
+    // Upgrade retirement must set it aside as routing-history-v5.sqlite rather than deleting it.
+    const keptV5 = join(home, "routing-history-v5.sqlite");
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-2", "req-1", "req-0"]);
+    expect(existsSync(keptV5)).toBe(true);
+  });
+
+  test("drifted format-3 boundary scan crosses past 2 MiB of leading and trailing invalid lines", async () => {
+    const firstRow = JSON.stringify(entry("req-first", 1000));
+    const lastRow = JSON.stringify(entry("req-last", 1001));
+    const invalidLine = `${"x".repeat(200)}\n`;
+    const pad = invalidLine.repeat(Math.ceil((2.2 * 1024 * 1024) / invalidLine.length));
+    const ledgerText = `${pad}${firstRow}\n${lastRow}\n${pad}`;
+    writeFileSync(usageLogPath(), ledgerText);
+    resetUsageReadCacheForTests();
+    const live = currentUsageLogRevision()!;
+    const driftedDev = String(BigInt(live.dev) + 19n);
+
+    const writeFormat3Rows = () => {
+      const db = new Database(indexPath(), { create: true });
+      try {
+        db.exec("PRAGMA journal_mode = WAL");
+        db.exec(FORMAT_3_DDL);
+        const insert = db.prepare("INSERT INTO requests (request_id, timestamp, provider, model, status, duration_ms, row_json) VALUES (?, ?, ?, ?, ?, ?, ?)");
+        for (const raw of [firstRow, lastRow]) {
+          const row = JSON.parse(raw) as PersistedUsageEntry;
+          insert.run(row.requestId, row.timestamp, row.provider, row.model, row.status, row.durationMs, raw);
+        }
+        insert.finalize();
+        const meta = db.prepare("INSERT INTO schema_meta (key, value) VALUES (?, ?)");
+        for (const [key, value] of Object.entries({
+          schema_version: 3, source_path: live.path, source_dev: driftedDev, source_ino: live.ino,
+          source_birthtime_ms: live.birthtimeMs, source_size: live.size, source_mtime_ms: live.mtimeMs,
+          indexed_offset: live.size, indexed_rows: 2, built_at_ms: Date.now(), last_error: "",
+        })) meta.run(key, String(value));
+        meta.finalize();
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } finally {
+        db.close();
+      }
+    };
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    writeFormat3Rows();
+    expect(maintainRequestHistoryIndex()).toBe("removed");
+    await flushHistoryFileDeletionsForTests();
+    expect(existsSync(indexPath())).toBe(false);
+
+    // Same layout, but modifying `req-last` in place beyond the 2 MiB window must preserve the index.
+    writeFormat3Rows();
+    const lastOffset = Buffer.byteLength(`${pad}${firstRow}\n`);
+    const mutatedLast = lastRow.replace('"provider":"a"', '"provider":"z"');
+    const fd = openSync(usageLogPath(), "r+");
+    try { writeSync(fd, mutatedLast, lastOffset); } finally { closeSync(fd); }
+    expect(maintainRequestHistoryIndex()).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+  });
+
+  const buildFreshSuccessorAt = (
+    targetPath: string,
+    live: NonNullable<ReturnType<typeof currentUsageLogRevision>>,
+    lastReadDay: number,
+    reuseMarker?: string,
+  ) => {
+    const tmp = `${targetPath}.successor`;
+    rmSync(tmp, { force: true });
+    rmSync(`${tmp}-wal`, { force: true });
+    rmSync(`${tmp}-shm`, { force: true });
+    const db = new Database(tmp, { create: true });
+    try {
+      db.exec("PRAGMA journal_mode = WAL");
+      resetAndCreateSchema(db);
+      const count = ingestSourceTail(db, live.path, 0);
+      recordSourceMeta(db, live, live.size, count);
+      db.query("INSERT INTO schema_meta (key, value) VALUES ('last_read_day', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(lastReadDay));
+      if (reuseMarker !== undefined) {
+        db.query("INSERT INTO schema_meta (key, value) VALUES ('reuse_marker', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(reuseMarker);
+      }
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+    rmSync(`${tmp}-wal`, { force: true });
+    rmSync(`${tmp}-shm`, { force: true });
+    renameSync(tmp, targetPath);
+  };
+
+  const prepareUnusedDriftedV4 = async (driftedDev: string) => {
+    closeRequestHistoryIndex();
+    rmSync(indexPath(), { force: true });
+    rmSync(`${indexPath()}-wal`, { force: true });
+    rmSync(`${indexPath()}-shm`, { force: true });
+    await openRequestHistoryIndex();
+    closeRequestHistoryIndex();
+    const db = new Database(indexPath());
+    try {
+      db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(driftedDev);
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+  };
+
+  test("maintenance and retirement re-check locked index identity and eligibility before removal", async () => {
+    seed(4);
+    const live = currentUsageLogRevision()!;
+    const driftedDev = String(BigInt(live.dev) + 23n);
+    const futureNow = Date.now() + 30 * DAY_MS;
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+
+    // 1. Freshly rebuilt successor replaces the file BEFORE sole access opens it: must be kept.
+    await prepareUnusedDriftedV4(driftedDev);
+    setHistoryBeforeRemovalOpenHookForTests(() => {
+      setHistoryBeforeRemovalOpenHookForTests(undefined);
+      buildFreshSuccessorAt(indexPath(), live, Math.floor(futureNow / DAY_MS));
+    });
+    expect(maintainRequestHistoryIndex(futureNow)).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+    const check = new Database(indexPath());
+    try {
+      expect((check.query("SELECT value FROM schema_meta WHERE key = 'source_dev'").get() as { value: string }).value).toBe(live.dev);
+    } finally { check.close(); }
+
+    // 3. Same inode gets read (`last_read_day` bumped) or advances `indexed_offset` before lock: must be kept.
+    await prepareUnusedDriftedV4(driftedDev);
+    setHistoryBeforeRemovalOpenHookForTests(() => {
+      setHistoryBeforeRemovalOpenHookForTests(undefined);
+      const db = new Database(indexPath());
+      try {
+        db.query("INSERT INTO schema_meta (key, value) VALUES ('last_read_day', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+          .run(String(Math.floor(futureNow / DAY_MS)));
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } finally { db.close(); }
+    });
+    expect(maintainRequestHistoryIndex(futureNow)).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+
+    // 4. Same inode advances `indexed_offset` beyond live ledger size before lock: must be kept.
+    await prepareUnusedDriftedV4(driftedDev);
+    setHistoryBeforeRemovalOpenHookForTests(() => {
+      setHistoryBeforeRemovalOpenHookForTests(undefined);
+      const db = new Database(indexPath());
+      try {
+        db.query("UPDATE schema_meta SET value = ? WHERE key = 'indexed_offset'").run(String(live.size + 128));
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } finally { db.close(); }
+    });
+    expect(maintainRequestHistoryIndex(futureNow)).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+
+    // 5. Concurrent upgrade to v4 during `retireOldFormat` reuses the new v4 file in place without recreating it or creating -v3.
+    closeRequestHistoryIndex();
+    rmSync(indexPath(), { force: true });
+    rmSync(`${indexPath()}-wal`, { force: true });
+    rmSync(`${indexPath()}-shm`, { force: true });
+    rmSync(keptPath(), { force: true });
+    writeFormat3Index(indexPath());
+    const v3Db = new Database(indexPath());
+    try {
+      v3Db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(driftedDev);
+      v3Db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally { v3Db.close(); }
+    setHistoryBeforeRemovalOpenHookForTests(() => {
+      setHistoryBeforeRemovalOpenHookForTests(undefined);
+      buildFreshSuccessorAt(indexPath(), live, Math.floor(Date.now() / DAY_MS), "preserved");
+    });
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-3", "req-2", "req-1", "req-0"]);
+    expect(existsSync(keptPath())).toBe(false);
+    expect(requestHistoryDb().query("SELECT value FROM schema_meta WHERE key = 'reuse_marker'").get()).toEqual({ value: "preserved" });
+  });
+
+  // POSIX-only: on win32, renaming over an open SQLite handle returns a sharing violation before the boundary check.
+  test.skipIf(process.platform === "win32")("removal-boundary replacement after sole access keeps the fresh successor", async () => {
+    seed(4);
+    const live = currentUsageLogRevision()!;
+    const driftedDev = String(BigInt(live.dev) + 23n);
+    const futureNow = Date.now() + 30 * DAY_MS;
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    await prepareUnusedDriftedV4(driftedDev);
+    setHistoryRemovalBoundaryHookForTests(() => {
+      setHistoryRemovalBoundaryHookForTests(undefined);
+      buildFreshSuccessorAt(indexPath(), live, Math.floor(futureNow / DAY_MS));
+    });
+    expect(maintainRequestHistoryIndex(futureNow)).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+    const check = new Database(indexPath());
+    try {
+      expect((check.query("SELECT value FROM schema_meta WHERE key = 'source_dev'").get() as { value: string }).value).toBe(live.dev);
+    } finally { check.close(); }
   });
 });

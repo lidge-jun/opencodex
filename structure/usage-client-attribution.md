@@ -149,7 +149,15 @@ At an unchanged size a moved revision is always a rebuild, because the file cann
 trailing digest is only the append contract for a file that grew, and a rewrite earlier than that
 window accompanied by growth remains the base aggregate's documented limit. An empty selection still
 performs this validation, so a query with no candidates cannot skip it, and a retained projection
-that reports "unchanged" validates the ledger the same way before returning.
+that reports "unchanged" validates the ledger the same way before returning. On macOS/APFS, where
+volume `st_dev` can change across reboots while `path`, `st_ino`, and `birthtimeMs` persist
+(#7041), persisted projection checks (`refreshOnce`, `readUsageFilterCandidatesPassive`, and
+`inspectUsageFilterIndexHealth` via `persistedUsageLogIdentityMatches` and
+`reconcilePersistedUsageLogRevision`) tolerate a drifted `source_dev` on `darwin` only after
+verifying the persisted 64 KiB `boundary_digest` (`usageLedgerBoundaryMatchesSync`); active
+refreshes update `source_dev` to the live device number so same-boot scanner and cache checks keep
+strict `dev + ino` equality, while Linux and Windows keep strict persisted `dev` matching
+(`tests/usage/usage-filter-index-home-maintenance.test.ts`).
 
 Growth is measured against the physical file size the snapshot recorded, not the processed byte
 boundary. A torn final row leaves the file larger than the boundary without being new content, so a
