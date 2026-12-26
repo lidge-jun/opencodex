@@ -15,6 +15,7 @@ import { readBoundedResponseBytes } from "../lib/bounded-body";
 import { sidecarEnter } from "../lib/sidecar-tracker";
 import { redactSecretString } from "../lib/redact";
 import { MAX_SIDECAR_RESPONSE_BYTES, type WebSearchSource } from "./parse";
+import { safePrefix } from "./format-result";
 import type { SidecarOutcome, SidecarSettings } from "./executor";
 
 const EXA_SEARCH_URL = "https://api.exa.ai/search";
@@ -111,7 +112,7 @@ export function mapExaSearchResponse(payload: unknown): SidecarOutcome {
     seen.add(result.url);
     const title = typeof result.title === "string" && result.title.length > 0 ? result.title : result.url;
     sources.push({ url: result.url, ...(title !== result.url ? { title } : {}) });
-    const snippet = typeof result.text === "string" ? result.text.trim().slice(0, EXA_SNIPPET_CHARS) : "";
+    const snippet = typeof result.text === "string" ? safePrefix(result.text.trim(), EXA_SNIPPET_CHARS) : "";
     const dated = typeof result.publishedDate === "string" ? ` (${result.publishedDate.slice(0, 10)})` : "";
     lines.push(`- ${title}${dated}: ${snippet || "(no excerpt)"} [${result.url}]`);
   }
