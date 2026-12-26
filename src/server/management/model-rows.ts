@@ -84,6 +84,10 @@ export async function refreshProviderDiscovery(config: OcxConfig, name: string) 
     return getProviderDiscoveryStatus(name);
   }
   return withProviderDiscoveryInFlight(name, async () => {
+    if (name === "kiro" && provider.adapter === "kiro" && provider.liveModels === true) {
+      const { refreshKiroRoster } = await import("../../providers/kiro-model-catalog");
+      await refreshKiroRoster(provider, true);
+    }
     const baseline = captureModelDiscoveryBaseline(config);
     const initial = initialModelSelectionPending(provider) ? captureInitialSelectionBaseline(config) : null;
     const outcomes: NonNullable<GatherRoutedModelsOptions["providerModelOutcomes"]> = [];

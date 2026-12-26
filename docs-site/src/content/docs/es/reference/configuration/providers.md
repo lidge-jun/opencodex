@@ -1096,6 +1096,8 @@ Zed no proporciona ni respalda esta integración, y puede estar fuera de los té
 
 OpenRouter puede servir a un modelo a través de varios proveedores de inferencias. `openRouterRouting` mantiene las solicitudes de los proveedores preferidos; `modelOpenRouterRouting` lo reemplaza por ID de modelo exacto. Esto es útil para la afinidad de caché rápida porque el soporte de caché, la retención, las tasas de éxito y los precios varían según el proveedor de inferencias.
 
+El preajuste de OpenRouter reenvía `prompt_cache_key` del cliente al punto final canónico de Chat Completions de forma predeterminada para que OpenRouter pueda usarlo en [enrutamiento fijo](https://openrouter.ai/docs/guides/best-practices/prompt-caching#provider-sticky-routing) entre turnos. Establece `providers.openrouter.promptCacheKey` en `false` para desactivarlo.
+
 Los nombres de los proveedores son OpenRouter identificadores. `allowFallbacks: false` falla cerrado; `true` permite a otro proveedor elegible después de la lista ordenada. `only` es siempre una lista de permisos.
 
 ```json
