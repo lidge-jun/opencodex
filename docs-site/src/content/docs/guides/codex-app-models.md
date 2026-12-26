@@ -584,7 +584,7 @@ visibility, priority, or metadata changes, so the next Codex model refresh reads
 
 After a catalog or model-cache write, OpenCodex invalidates its cached app-server observation so the next request checks process freshness again. A configuration sync also invalidates the observation when catalog contents are unchanged. This refresh does not restart Codex processes.
 
-## Experimental Skydive routing on macOS and Linux
+## Experimental Skydive routing on Windows, macOS and Linux
 
 The Codex model picker and `ocx sync` do not change the Skydive engine.
 **A client must support an external engine URL and a dedicated bearer.** Compatibility
@@ -598,29 +598,98 @@ requests. From this version's checkout root, prepare the worker, list models and
 replace the sample ID with an ID that advertises image input. The selected provider
 receives the prompt and image and may charge for them.
 
+On Windows, use PowerShell with Python 3.14.
+
+```powershell
+bun install --frozen-lockfile
+py -3.14 -m venv native/skydive/.venv
+.\native\skydive\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r native/skydive/requirements.txt
+```
+
+On macOS and Linux, use the following commands.
+
 ```sh
 bun install --frozen-lockfile
 python3 -m venv native/skydive/.venv
 native/skydive/.venv/bin/python -m pip install -r native/skydive/requirements.txt
+```
+
+Then run these commands on any of the three platforms.
+
+```sh
 bun src/cli/index.ts chatgpt skydive list
 bun src/cli/index.ts chatgpt skydive set 'provider/vision-model'
 bun src/cli/index.ts chatgpt skydive ask --image ./example.png 'Describe the toolbar'
 ```
 
 The saved choice belongs to this OpenCodex home. To override it just once, pass
-`--model <id>` before the question. On macOS, `--screen` in place of `--image <file>`
-captures your entire primary display and requires Screen Recording permission.
-Close sensitive windows first. Neither operation requires an external engine setting.
+`--model <id>` before the question. On Windows and macOS, replacing `--image <file>`
+with `--screen` sends one screenshot of your entire primary display to the selected
+provider. Close sensitive windows first. macOS requires Screen Recording permission.
+You can use `ask` without configuring an external engine.
+
+`ask` prints up to 8192 characters and marks longer answers as shortened. Add `--json` before
+the question for a script. The `status` is `answered`, `not_sent` (failure before dispatch)
+or `unconfirmed` (for example, a lost reply or an invalid worker report). In the last case the
+provider may already have the image. Check before sending it again to avoid a second charge.
+
+### Let a Codex agent ask about an image
+
+Register one tool named `skydive_ask` with Codex. Finish the steps above first, including
+`set`. Give the absolute path of a folder that holds only images the agent may send.
+
+```sh
+codex mcp add skydive -- bun /absolute/path/to/checkout/src/cli/index.ts chatgpt skydive mcp --root /absolute/path/to/screenshots
+```
+
+Then add these lines to the new `[mcp_servers.skydive]` table in Codex's `config.toml`. On
+Windows, write the path in single quotes.
+
+```toml
+cwd = "/absolute/path/to/checkout"
+required = true
+```
+
+- **Always set `cwd` to a folder that you trust.** Otherwise the tool starts in the project
+  that Codex has open, and Bun applies the `bunfig.toml` and `.env` files it finds there.
+- Without `required`, Codex may send its first request before the tool is ready. With it,
+  Codex starts no session while the tool cannot start, for example after you delete the
+  `--root` folder. Run `codex mcp remove skydive` to recover.
+- An installed `ocx` can replace `bun` and the source path. Add `--worker-dir` with the
+  absolute path of the matching version's `native/skydive` folder. Keep `cwd`.
+- With a custom `OPENCODEX_HOME`, put `--env OPENCODEX_HOME=/absolute/path` before `--`.
+  Codex does not pass that variable on by itself.
+- Repeat `--root` to allow more folders. Use dedicated local folders on Windows x64, macOS or
+  Linux. A drive or filesystem root is refused. The tool resolves folder aliases at startup.
+  Restart the tool if you replace a folder.
+
+Codex starts and stops this process with the session. It opens no port and also works when
+the sandbox denies network access to shell commands. The agent passes an absolute image path
+and a question. It cannot choose the model, capture the screen, move the pointer or read
+files outside those folders. The tool refuses symbolic links and junctions within the folder,
+files with multiple hard links and files larger than 20 MiB. If it cannot verify the path,
+it stops before sending. The worker places transparent images on a white background and
+removes file metadata before sending the image and question to the provider.
+
+Codex normally asks before each call, because the image leaves your machine. `codex exec`
+cannot ask, so it cancels the call. To allow every call, add
+`default_tools_approval_mode = "approve"` to the same table. **A session with full access and
+approvals turned off never asks**, even if that mode is `prompt`. Without a prompt, the agent
+can send any image from those folders, and the provider may charge for each one.
+
+An answer describes one saved image. It is not a click target. If the agent also controls
+an app, let it capture the window again before it acts. If the agent's own model accepts
+images, Codex can open the file without this tool.
 
 ### Switch models on a connected peer
 
 For this optional listener, provide a trusted localhost certificate, its private key
 and a separate random engine token file. Never reuse account or provider credentials.
 
+Replace the paths below with your own files outside the checkout.
+
 ```sh
-bun src/cli/index.ts chatgpt skydive --follow-model \
-  --cert /path/to/localhost.pem --key /path/to/localhost.key \
-  --token-file /path/to/engine.token
+bun src/cli/index.ts chatgpt skydive --follow-model --cert /path/to/localhost.pem --key /path/to/localhost.key --token-file /path/to/engine.token
 ```
 
 The source command above corresponds to `ocx chatgpt skydive` in a build with this feature.
@@ -634,7 +703,8 @@ An active request keeps its original model. Replace `--follow-model` with
 `--model <id>` at startup to pin one model for the listener's lifetime. Ctrl-C
 stops the listener. These choices leave regular Codex conversations unchanged.
 
-The default response is a short label. Optional `--control` allows one move or left click per
-request without a terminal prompt. Use it only with a client that reviews actions before execution.
+The default response is a short label. With `--control`, the listener can send the peer one
+move or left-click command per request without a terminal prompt. The listener never moves
+your local pointer. Use a client that reviews commands before executing them.
 Voice input and continuous automation are unavailable. Setup and offline tests are documented
 in the checkout's `native/skydive/README.md`.

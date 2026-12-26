@@ -60,6 +60,7 @@
   "desktop-app-server-exec-boundary.test.ts": "clients",
   "desktop-bundle-trust-async.test.ts": "clients",
   "desktop-chatgpt-config.test.ts": "clients",
+  "desktop-skydive-mcp.test.ts": "clients",
   "desktop-skydive.test.ts": "clients",
   "desktop-supervised-restart.test.ts": "clients",
   "link-home-settings.test.ts": "clients",

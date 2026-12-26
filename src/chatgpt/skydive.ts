@@ -1,5 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { startPipeWorker, type OfferRelay } from "./skydive-pipe";
+import { pythonForWorker, workerEnv } from "./skydive-worker";
 import { isAbsolute, join } from "node:path";
 import { chooseModel, localProxy, modelFile, savedModel, validSelector } from "./skydive-model";
 import { askSkydive } from "./skydive-ask";
@@ -36,7 +39,7 @@ export function parseSkydiveArgs(args: string[]) {
 
 // Only the JSON offer crosses into the private media worker. In particular no
 // client auth, cookies, routing headers or query parameters reach the proxy.
-export function skydiveHandler(token: string, socket: string) {
+export function skydiveHandler(token: string, socket: string | OfferRelay) {
   if (!/^[a-zA-Z0-9]{32,256}$/.test(token)) throw new Error("Invalid engine token");
   const expected = Buffer.from("Bearer " + token);
   return async (req: Request): Promise<Response> => {
@@ -54,9 +57,10 @@ export function skydiveHandler(token: string, socket: string) {
       const { readBodyCapped } = await import("../server/live");
       const body = await readBodyCapped(req.body, MAX_OFFER, () => "Skydive offer too large", req.signal);
       if (body instanceof Response) return new Response(null, { status: 413 });
-      const answer = await fetch("http://localhost/v1/connect", {
+      const signal = AbortSignal.any([req.signal, AbortSignal.timeout(18_000)]);
+      const answer = typeof socket === "function" ? await socket(body, signal) : await fetch("http://localhost/v1/connect", {
         unix: socket, method: "POST", redirect: "error", headers: { "content-type": "application/json" },
-        body, signal: AbortSignal.any([req.signal, AbortSignal.timeout(18_000)]),
+        body, signal,
       } as RequestInit);
       if (answer.status !== 200) {
         await answer.body?.cancel();
@@ -74,18 +78,20 @@ type Options = NonNullable<ReturnType<typeof parseSkydiveArgs>>;
 export async function serveSkydive(options: Options, proxy: { port: number; pid: number }, stop: AbortSignal,
   ready: (port: number) => void) {
   const { model, workerDir, port, control } = options;
-  if (options.follow && !savedModel()) {
+  if (options.follow && !(await savedModel(stop))) {
     console.error("First run ocx chatgpt skydive set <id>.");
     return 1;
   }
-  const python = join(workerDir, ".venv/bin/python");
+  const windows = process.platform === "win32";
+  const python = pythonForWorker(workerDir);
   const script = join(workerDir, "engine.py");
   if (!existsSync(python) || !existsSync(script) || !existsSync(join(workerDir, "protocol.py"))) {
     console.error("Skydive media worker missing. Install native/skydive/requirements.txt in its .venv or specify --worker-dir.");
     return 1;
   }
   // Keep the Unix path short enough for Darwin even with a long user TMPDIR.
-  const dir = mkdtempSync("/tmp/ocx-sd-");
+  const dir = mkdtempSync(windows ? join(tmpdir(), "ocx-sd-") : "/tmp/ocx-sd-");
+  let pipe: ReturnType<typeof startPipeWorker> | undefined;
   const socket = join(dir, "media.sock");
   let child: Bun.Subprocess | undefined;
   let server: ReturnType<typeof Bun.serve> | undefined;
@@ -93,47 +99,69 @@ export async function serveSkydive(options: Options, proxy: { port: number; pid:
   const stopped = new Promise<void>(resolve => { notify = resolve; });
   stop.addEventListener("abort", notify, { once: true });
   try {
-    const handler = skydiveHandler(readFileSync(options.tokenFile, "utf8").trim(), socket);
+    const token = readFileSync(options.tokenFile, "utf8").trim();
+    if (!/^[a-zA-Z0-9]{32,256}$/.test(token)) throw new Error("Invalid engine token");
     const tls = { cert: readFileSync(options.cert), key: readFileSync(options.key) };
     if (stop.aborted) return 0;
-    child = Bun.spawn([python, "-B", "-E", "-s", script, "--socket", socket,
-      ...(options.follow ? ["--model-file", modelFile()] : ["--model", model!]), "--proxy-port", String(proxy.port), "--proxy-pid", String(proxy.pid),
-      ...(control ? ["--control"] : [])], {
-      cwd: workerDir, stdin: "pipe", stdout: "ignore", stderr: "ignore",
-      env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir },
-    });
-    const deadline = Date.now() + 30_000;
-    while (!existsSync(socket)) {
+    const args = ["-B", "-E", "-s", "-X", "utf8", script,
+      ...(options.follow ? (windows ? ["--follow-parent"] : ["--model-file", modelFile()]) : ["--model", model!]),
+      "--proxy-port", String(proxy.port), "--proxy-pid", String(proxy.pid), ...(control ? ["--control"] : [])];
+    let exited: Promise<unknown>;
+    if (windows) {
+      pipe = startPipeWorker(python, [...args, "--stdio"], workerDir, dir);
+      await Promise.race([pipe.startup, stopped]);
       if (stop.aborted) return 0;
-      if (child.exitCode !== null || child.signalCode !== null || Date.now() > deadline) {
+      if (!pipe.isAlive()) {
         console.error("Skydive media worker did not start. Check its Python environment.");
         return 1;
       }
-      await Bun.sleep(50);
+      exited = pipe.ended;
+    } else {
+      child = Bun.spawn([python, ...args, "--socket", socket], {
+        cwd: workerDir, stdin: "pipe", stdout: "ignore", stderr: "ignore", env: workerEnv(dir),
+      });
+      const deadline = Date.now() + 30_000;
+      while (!existsSync(socket)) {
+        if (stop.aborted) return 0;
+        if (child.exitCode !== null || child.signalCode !== null || Date.now() > deadline) {
+          console.error("Skydive media worker did not start. Check its Python environment.");
+          return 1;
+        }
+        await Bun.sleep(50);
+      }
+      exited = child.exited;
     }
+    if (stop.aborted) return 0;
+    const handler = skydiveHandler(token, pipe?.relay ?? socket);
     server = Bun.serve({ hostname: "127.0.0.1", port, tls, maxRequestBodySize: MAX_OFFER,
       idleTimeout: 25, fetch: handler, error: () => new Response(null, { status: 502 }) });
     ready(server.port!);
-    await Promise.race([stopped, child.exited]);
+    await Promise.race([stopped, exited]);
     if (stop.aborted) return 0;
     console.error("Skydive media worker exited. Listener stopped.");
     return 1;
   } finally {
     stop.removeEventListener("abort", notify);
-    await server?.stop(true);
-    if (child) {
-      child.kill("SIGTERM");
-      await Promise.race([child.exited, Bun.sleep(2000)]);
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      await child.exited;
+    try {
+      await server?.stop(true);
+    } finally {
+      if (pipe) await pipe.close();
+      if (child) {
+        child.kill("SIGTERM");
+        await Promise.race([child.exited, Bun.sleep(2000)]);
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        await child.exited;
+      }
+      rmSync(dir, { recursive: true, force: true });
     }
-    rmSync(dir, { recursive: true, force: true });
   }
 }
 
 export async function runSkydive(args: string[], platform: NodeJS.Platform = process.platform): Promise<number> {
   try {
     if (args[0] === "ask") return await askSkydive(args.slice(1), platform);
+    // Loaded on demand. The listener and one-shot commands need no MCP runtime.
+    if (args[0] === "mcp") return await (await import("./skydive-mcp")).runSkydiveMcp(args.slice(1));
     if (args[0] === "list" || args[0] === "set") {
       if (args[0] === "list" ? args.length !== 1 : args.length !== 2 || !validSelector(args[1])) {
         console.error("Usage: ocx chatgpt skydive list | set <id>");

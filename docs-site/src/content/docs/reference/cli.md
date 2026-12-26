@@ -122,7 +122,7 @@ Additional command families:
 
 | Family | Syntax and reference |
 | --- | --- |
-| `ocx chatgpt` | `ocx chatgpt <launch\|restore\|status>` manages the [macOS shim](/guides/chatgpt-desktop/). `ocx chatgpt skydive` supports `list`, `set <id>`, `ask` and the [WebRTC listener](/guides/codex-app-models/#experimental-skydive-routing-on-macos-and-linux). |
+| `ocx chatgpt` | `ocx chatgpt <launch\|restore\|status>` manages the [macOS shim](/guides/chatgpt-desktop/). On Windows, macOS and Linux, `ocx chatgpt skydive` supports `list`, `set <id>`, `ask --image`, the [`mcp` tool for coding agents](/guides/codex-app-models/#let-a-codex-agent-ask-about-an-image) and the [WebRTC listener](/guides/codex-app-models/#experimental-skydive-routing-on-windows-macos-and-linux). Windows and macOS also support `ask --screen`. |
 | `ocx hub` | `ocx hub invite [--json] [--data-url <origin>] [--management-url <origin>] [--clients codex,claude]` — mint a secret single-use pairing code on a running hub. See [Remote Hub](/guides/remote-hub/); invite requires explicit authorization and its code must not enter an agent transcript. |
 | `ocx inspect` | `ocx inspect <subcommand>` — read effective config, catalog, routing analytics, pacing, key-provider inventory, Codex prompt, client config, star status or Windows tray state. Run `ocx help inspect` for topic links. |
 | `ocx mcode` | `ocx mcode [mcode args...]` — launch MiniMax Code after its managed file integration is enabled. See [MiniMax clients](/guides/minimax/). |

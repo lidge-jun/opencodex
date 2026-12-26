@@ -4,7 +4,7 @@ export const INTEGRATION_CAPABILITIES: readonly Capability[] = [
   {
     command: ["chatgpt", "skydive"],
     usage: "ocx chatgpt skydive (--model <id> | --follow-model) --cert <pem> --key <pem> --token-file <path> [--port <port>] [--worker-dir <absolute-path>] [--control]",
-    summary: "Serve an experimental loopback Skydive engine for a compatible client on macOS or Linux.",
+    summary: "Serve an experimental loopback Skydive engine for a compatible client on macOS, Linux or Windows.",
     flags: [
       { name: "--model", value: "string", summary: "Pin a vision model instead of following the saved selection." },
       { name: "--follow-model", value: "boolean", summary: "Read the saved Skydive model for each new request." },
@@ -30,16 +30,28 @@ export const INTEGRATION_CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["chatgpt", "skydive", "ask"],
-    usage: "ocx chatgpt skydive ask (--image <file> | --screen) [--model <id>] [--worker-dir <absolute-path>] <prompt>",
+    usage: "ocx chatgpt skydive ask (--image <file> | --screen) [--model <id>] [--worker-dir <absolute-path>] [--json] <prompt>",
     summary: "Send one image and prompt through OpenCodex without a WebRTC client.",
-    routes: [], mutates: true, json: "none",
+    routes: [], mutates: true, json: "envelope",
     flags: [
       { name: "--image", value: "string", summary: "Send one saved image." },
-      { name: "--screen", value: "boolean", summary: "Send one primary screen capture on macOS." },
+      { name: "--screen", value: "boolean", summary: "Send one primary screen capture on macOS or Windows." },
       { name: "--model", value: "string", summary: "Override the saved choice for this request only." },
       { name: "--worker-dir", value: "string", summary: "Absolute path to a trusted native/skydive worker." },
+      { name: "--json", value: "boolean", summary: "Emit status, model and the answer or failure reason as JSON." },
     ],
-    details: ["The selected provider receives the image and prompt and may charge for them."],
+    details: ["The selected provider receives the image and prompt and may charge for them. After an unconfirmed result, never resend automatically."],
+  },
+  {
+    command: ["chatgpt", "skydive", "mcp"],
+    usage: "ocx chatgpt skydive mcp --root <absolute-path> [--root <absolute-path>...] [--worker-dir <absolute-path>]",
+    summary: "Serve one stdio MCP tool that asks the saved Skydive model about an image file in an allowed folder.",
+    routes: [], mutates: true, json: "none",
+    flags: [
+      { name: "--root", value: "string", required: true, summary: "Existing folder whose images the agent may send. Repeatable." },
+      { name: "--worker-dir", value: "string", summary: "Absolute path to a trusted native/skydive worker." },
+    ],
+    details: ["Registered explicitly by the operator in a coding agent. The agent cannot choose the model, capture the screen or send input."],
   },
   {
     command: ["grok", "status"],
