@@ -673,6 +673,13 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    */
   multiAgentGuidanceEnabled?: boolean;
   /**
+   * "Any model": send the parent agent the id of every visible catalog model with the rules for
+   * matching a name the user gives, on v1 and v2. Independent of multiAgentGuidanceEnabled.
+   * Which model runs when nobody names one stays with injectionModel and
+   * syncCodexSubagentDefaults, or the parent's model. Unset = off.
+   */
+  subagentAnyModel?: boolean;
+  /**
    * Global hard ceiling for the reasoning effort of EVERY proxied turn (main agent AND
    * sub-agents). Ladder value "low".."max"; incoming efforts ranking above it are rewritten
    * in both request shapes before any adapter or clamp. Unset = no cap. codex-rs converts

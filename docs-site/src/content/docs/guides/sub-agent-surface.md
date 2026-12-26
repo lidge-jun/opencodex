@@ -147,6 +147,43 @@ guidance. When a long roster does not fit the guidance budget, the first models 
 rest are counted. Codex reads the catalog when a session starts, so a roster change applies to new
 sessions.
 
+## Any model
+
+Codex runs a sub-agent on any catalog model named by its exact id, but it shows its agent at most
+16 of them. When you ask for a model outside that list, or use a short name such as "Astra 6.3",
+the agent can answer that the model is unavailable, or run the work on another one.
+
+**Any model**, the last setting of the Codex delegation panel on the **Subagents** page, sends the
+agent the id of every enabled model with these rules:
+
+- When you name a model, the agent passes the matching id. Word order, spacing and a missing
+  provider prefix do not matter.
+- When several ids match, it takes the one with the provider prefix of the current session, then
+  the one without a prefix, then the first in catalog order, and tells you which id it used.
+- When none matches, it says so and does not pick another model.
+- When you name no model, the default runs.
+
+**When no model is named** chooses that default: the parent session's model, or one you pick.
+A pick is saved as the Codex default, as described under
+[Delegation model and effort](#delegation-model-and-effort), so it applies to new Codex tasks after
+the next sync or restart. While **Any model** is on, this menu replaces **Model to call first** and
+**Also save as a Codex default**.
+
+The setting is off by default and works on v1 and v2:
+
+```bash
+ocx agent injection set --any-model on
+```
+
+- Only enabled models are listed. Codex checks each id against its own catalog, and opencodex cannot
+  bypass that check. If a model you just enabled is refused, restart Codex so it loads the current
+  catalog.
+- The list is added to every session that can start sub-agents, about 1,000 tokens for 30 models.
+  It stops at 4,000 characters of ids, starting with your Featured models, and says how many it
+  left out.
+- It is separate from **Tell Codex how to split work**, and it does not make Codex delegate.
+- The provider that serves the parent session receives the list of model ids.
+
 ## Delegation model and effort
 
 The dashboard's **Sub-agent delegation** controls three related settings:

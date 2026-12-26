@@ -206,6 +206,7 @@ export async function injectionModelView(config: OcxConfig, routed: readonly Cat
   return {
     multiAgentGuidanceEnabled: multiAgentGuidanceEnabled(config),
     syncCodexSubagentDefaults: subagentDefaultSyncEffective(config),
+    subagentAnyModel: config.subagentAnyModel === true,
     model: config.injectionModel ?? null,
     effort: config.injectionEffort ?? null,
     prompt: config.injectionPrompt ?? null,
@@ -340,6 +341,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
     const body = parsedBody as {
       multiAgentGuidanceEnabled?: unknown;
       syncCodexSubagentDefaults?: unknown;
+      subagentAnyModel?: unknown;
       model?: unknown;
       effort?: unknown;
       prompt?: unknown;
@@ -363,6 +365,9 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         return jsonResponse({ error: "syncCodexSubagentDefaults must be a boolean" }, 400);
       }
       nextSyncCodexSubagentDefaults = body.syncCodexSubagentDefaults;
+    }
+    if ("subagentAnyModel" in body && typeof body.subagentAnyModel !== "boolean") {
+      return jsonResponse({ error: "subagentAnyModel must be a boolean" }, 400);
     }
     if ("model" in body) {
       if (body.model === null || body.model === "") nextModel = undefined;
@@ -408,6 +413,8 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       config.multiAgentGuidanceEnabled = nextEnabled;
       if (nextSyncCodexSubagentDefaults) config.syncCodexSubagentDefaults = true;
       else deleteConfigTopLevelKey(config, "syncCodexSubagentDefaults");
+      if (body.subagentAnyModel === true) config.subagentAnyModel = true;
+      else if (body.subagentAnyModel === false) deleteConfigTopLevelKey(config, "subagentAnyModel");
       if (nextModel) config.injectionModel = nextModel;
       else deleteConfigTopLevelKey(config, "injectionModel");
       if (nextEffort) config.injectionEffort = nextEffort;
@@ -423,6 +430,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       ok: true,
       multiAgentGuidanceEnabled: multiAgentGuidanceEnabled(config),
       syncCodexSubagentDefaults: subagentDefaultSyncEffective(config),
+      subagentAnyModel: config.subagentAnyModel === true,
       model: config.injectionModel ?? null,
       effort: config.injectionEffort ?? null,
       prompt: config.injectionPrompt ?? null,

@@ -106,6 +106,32 @@ En v2, Codex excluye las filas con valor fijo `"disabled"` antes de elegir las 1
 
 <a id="delegation-model-and-effort"></a>
 
+<a id="any-model"></a>
+
+## Cualquier modelo
+
+Codex ejecuta un subagente en cualquier modelo del catálogo si se indica su identificador exacto, pero muestra a su agente 16 como máximo. Si pides un modelo que está fuera de esa lista o usas un nombre corto como "Astra 6.3", el agente puede responder que no está disponible o encargar el trabajo a otro.
+
+**Cualquier modelo**, el último ajuste del panel de delegación de Codex en la página **Subagentes**, envía al agente el identificador de todos los modelos activados con estas reglas:
+
+- Si nombras un modelo, el agente usa el identificador que corresponde. El orden de las palabras, los espacios y la falta del prefijo de proveedor no importan.
+- Si corresponden varios, elige el que tiene el prefijo de proveedor de la sesión actual, después el que no tiene prefijo y después el primero según el orden del catálogo, y te dice cuál usó.
+- Si no corresponde ninguno, lo dice y no elige otro modelo.
+- Si no nombras ningún modelo, se usa el predeterminado.
+
+**Si no se indica un modelo** elige ese valor predeterminado: el modelo de la sesión principal o uno que selecciones. La selección se guarda como valor predeterminado de Codex, según se describe en [Modelo de delegación y esfuerzo](#modelo-de-delegación-y-esfuerzo), y se aplica a las tareas nuevas de Codex tras la próxima sincronización o reinicio. Mientras **Cualquier modelo** está activado, este menú sustituye al modelo que Codex llama primero y a la opción de guardarlo como valor predeterminado.
+
+El ajuste está desactivado de forma predeterminada y funciona en v1 y v2:
+
+```bash
+ocx agent injection set --any-model on
+```
+
+- Solo se incluyen los modelos activados. Codex comprueba cada identificador en su propio catálogo y opencodex no puede saltarse esa comprobación. Si rechaza un modelo que acabas de activar, reinicia Codex para que cargue el catálogo actual.
+- La lista se añade a cada sesión que puede iniciar subagentes, unos 1000 tokens para 30 modelos. Se detiene a los 4000 caracteres de identificadores, empezando por tus modelos destacados, e indica cuántos quedaron fuera.
+- Es independiente de la nota sobre cómo dividir el trabajo y no hace que Codex delegue.
+- El proveedor que atiende la sesión principal recibe la lista de identificadores de modelos.
+
 ## Modelo de delegación y esfuerzo
 
 El **Delegación de subagentes** del panel de control controla tres configuraciones relacionadas:

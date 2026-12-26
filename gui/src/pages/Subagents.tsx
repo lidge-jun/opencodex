@@ -436,6 +436,7 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
           available: delegation.available,
           guidanceEnabled: delegation.guidanceEnabled,
           syncCodexDefaults: delegation.syncCodexDefaults,
+          anyModel: delegation.anyModel,
           saving: delegation.saving,
           onSave: patch => { void delegation.save(patch); },
           ultraMode,

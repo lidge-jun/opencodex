@@ -59,6 +59,7 @@ export interface SubagentsWorkspaceProps {
     available: DelegationModelOption[];
     guidanceEnabled: boolean;
     syncCodexDefaults: boolean;
+    anyModel?: boolean;
     saving: boolean;
     onSave: (patch: DelegationPatch) => void;
     ultraMode: UltraModeState;
@@ -253,6 +254,7 @@ export default function SubagentsWorkspace({
             available={delegation.available}
             guidanceEnabled={delegation.guidanceEnabled}
             syncCodexDefaults={delegation.syncCodexDefaults}
+            anyModel={delegation.anyModel}
             saving={delegation.saving}
             onSave={delegation.onSave}
             ultraMode={delegation.ultraMode}
