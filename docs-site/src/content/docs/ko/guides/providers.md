@@ -135,6 +135,19 @@ ocx logout <provider>
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | 설치 및 로그인된 DeepSeek Harness (DSH) Desktop 계정을 재사용하는 실험적 자격 임포트 우선 계정 프로바이더입니다. 명시적 임포트 시 `~/.dsh/.credentials.yaml`에서 엄격히 읽기 전용으로 자격을 읽습니다. DeepSeek API 키 요금 청구와 완전히 독립적입니다. |
 | `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | 실험적. GitHub 디바이스 플로우 + `copilot_internal` 교환(VS Code OAuth 클라이언트). 활성 Copilot 구독 필요; 공식 서드파티 API가 아닙니다. |
 
+
+### 데이터 레지던시 GitHub Enterprise Cloud의 GitHub Copilot
+
+기본 `github.com` 로그인 흐름은 그대로입니다. `octocorp.ghe.com` 같은 데이터 레지던시 테넌트는 로그인 전에 `github-copilot` 제공자에 스킴 없는 호스트 이름을 설정하세요.
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+허용되는 값은 `github.com`, 생략, 또는 단일 라벨 `<tenant>.ghe.com`뿐입니다. GitHub Enterprise Server와 임의 호스트는 거부됩니다. 로그인과 토큰 갱신은 `https://<tenant>.ghe.com`, 계정과 토큰 교환은 `https://api.<tenant>.ghe.com`, 모델 검색과 추론은 해당 테넌트의 `copilot-api.<tenant>.ghe.com` 또는 `copilot-proxy.<tenant>.ghe.com`만 사용합니다. 테넌트 밖의 엔드포인트는 공개 Copilot 호스트로 대체되지 않고 거부되며, 저장된 각 자격 증명은 발급 당시의 호스트를 유지합니다. `--github-copilot-host -`로 설정을 지울 수 있습니다.
+
 Google Antigravity 계정·제공자 할당량 확인은 모델 목록 폴백을 포함해 고정된 Google 회계 엔드포인트를 사용합니다. 해당 목적지의 투명 Fake-IP DNS를 지원하며 TLS 검증, 리다이렉트 거부, 사설 주소 검사는 유지합니다. 사용자 지정 base URL은 모델 요청에만 적용되며 할당량 목적지는 바꾸지 않습니다. `NO_PROXY`는 기존 직접 연결 정책을 유지합니다.
 
 Vertex AI의 Gemini 3 이상 모델(`gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon` 등)은 스크린샷 같은 도구 결과 이미지를

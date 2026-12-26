@@ -1477,7 +1477,10 @@ not exempt the target. Scheme-specific HTTP(S) proxy variables retain their sepa
 `ALL_PROXY` is not a native HTTP fetch route.
 
 **GitHub Copilot** is an OAuth provider (`ocx login github-copilot`) that exchanges a GitHub
-device-flow login for a short-lived Copilot API token — not a pasted API key. **GitLab Duo** remains
+device-flow login for a short-lived Copilot API token — not a pasted API key. For a GitHub
+Enterprise Cloud data-residency account, set `providers.github-copilot.githubCopilotHost` to its
+`<tenant>.ghe.com` hostname before logging in; sign-in, account lookup, model discovery and
+inference stay on that tenant. **GitLab Duo** remains
 a key/subscription-token gateway on its OpenAI-compatible endpoint. **Cloudflare AI
 Gateway** needs your account + gateway ids filled into the URL.
 

@@ -123,6 +123,7 @@ function merged(fresh: OAuthCredentials, previous: OAuthCredentials): OAuthCrede
       : previous.source === "local-cli" ? "oauth" : fresh.source ?? previous.source ?? "oauth",
     ...(fresh.projectId === undefined && previous.projectId ? { projectId: previous.projectId } : {}),
     ...(fresh.apiBaseUrl === undefined && previous.apiBaseUrl ? { apiBaseUrl: previous.apiBaseUrl } : {}),
+    ...(fresh.githubCopilotHost === undefined && previous.githubCopilotHost ? { githubCopilotHost: previous.githubCopilotHost } : {}),
     ...(fresh.email === undefined && previous.email ? { email: previous.email } : {}),
     ...(fresh.accountId === undefined && previous.accountId ? { accountId: previous.accountId } : {}),
     ...(fresh.kiro === undefined && previous.kiro ? { kiro: previous.kiro } : {}),

@@ -99,8 +99,8 @@ Gestión de proveedores no interactivos. Las entradas del registro se siembran p
 | Subcomando | Banderas soportadas | Medidas adoptadas |
 | --- | --- | --- |
 | `list` | `--json`, `--jsonl` | Listar los proveedores configurados y las entradas de registro restantes; `--jsonl` emite un objeto de proveedor configurado por línea. |
-| `add <name>` | `--adapter <adapter>`, `--base-url <url>`, `--api-key <key>`, `--responses-path <path>`, `--auth-mode <key\|forward\|oauth\|local>`, `--default-model <model>`, `--set-default`, `--force`, `--json`, `--sync`, `--live` | Guardar localmente de forma predeterminada; `--sync` intenta la sincronización del cliente en cualquier modo de salida. `--live` escribe a través del proxy en ejecución y no puede combinar con `--sync`. `--force` permite la sobreescritura. |
-| `edit <name>` | banderas de campo de proveedor, `--headers <json>`, `--model-context-tier <model=default\|long_context>`, `--upstream-http-version <http1.1\|->`, `--fast <on\|off>`, `--context-window <N\|->`, `--json` | Edite los campos de proveedores activos validados sin reemplazar los grupos de claves. Repita `--model-context-tier` para varios modelos de Copiloto. `--headers` fusiona encabezados de solicitud personalizados; pase `{}` o `-` para borrarlos. |
+| `add <name>` | `--adapter <adapter>`, `--base-url <url>`, `--api-key <key>`, `--responses-path <path>`, `--auth-mode <key\|forward\|oauth\|local>`, `--default-model <model>`, `--github-copilot-host <hostname>`, `--set-default`, `--force`, `--json`, `--sync`, `--live` | Guardar localmente de forma predeterminada; `--sync` intenta la sincronización del cliente en cualquier modo de salida. `--live` escribe a través del proxy en ejecución y no puede combinar con `--sync`. `--force` permite la sobreescritura. |
+| `edit <name>` | banderas de campo de proveedor, `--headers <json>`, `--model-context-tier <model=default\|long_context>`, `--github-copilot-host <hostname\|->`, `--upstream-http-version <http1.1\|->`, `--fast <on\|off>`, `--context-window <N\|->`, `--json` | Edite los campos de proveedores activos validados sin reemplazar los grupos de claves. Repita `--model-context-tier` para varios modelos de Copiloto. `--headers` fusiona encabezados de solicitud personalizados; pase `{}` o `-` para borrarlos. `--github-copilot-host` selecciona `github.com` o un host `<tenant>.ghe.com` para `github-copilot`; `-` lo borra. |
 | `test <name>` | `--model <id>`, `--yes`, `--json` | Verifique el descubrimiento; con `--model`, solicite una prueba de finalización confirmada. |
 | `show <name>` | `--json` | Mostrar la configuración con las claves API enmascaradas. |
 | `remove <name>` | `--json`, `--live`, `--yes` | La eliminación local rechaza el proveedor predeterminado y el último. La eliminación en vivo requiere `--yes` y utiliza comprobaciones de dependencia del servidor, reasignación predeterminada y limpieza de cuenta / modelo personalizado. |
@@ -123,6 +123,7 @@ ocx provider add anthropic --set-default --sync
 ocx provider add local-dev --adapter openai-chat --base-url http://localhost:11434/v1
 ocx provider show anthropic --json
 ocx provider edit github-copilot --model-context-tier gpt-5.6-luna=long_context
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
 ocx models --provider anthropic --json
 ocx models live --provider ark --json
 ```

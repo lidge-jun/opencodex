@@ -1,7 +1,10 @@
 import type { OcxProviderConfig } from "../types";
 import {
   GITHUB_COPILOT_DEFAULT_API_BASE,
+  GITHUB_COPILOT_DEFAULT_HOST,
   GITHUB_COPILOT_EDITOR_HEADERS,
+  githubCopilotEndpoints,
+  normalizeGithubCopilotHost,
   validateCopilotApiBaseUrl,
 } from "../oauth/github-copilot";
 
@@ -42,13 +45,24 @@ export function resolveGithubCopilotTransport(
     ...stableDefaults,
     ...(provider.headers ?? {}),
   };
-  // Fail closed: the OAuth bearer only ever goes to an allowlisted *.githubcopilot.com
-  // host. A legacy/crafted credential without endpoints.api, or a user-edited baseUrl,
-  // must not redirect the token — fall back to the canonical default instead.
+  // Fail closed: the OAuth bearer only ever goes to an allowlisted GitHub Copilot origin
+  // (public *.githubcopilot.com or the configured tenant's Copilot API). A legacy or crafted
+  // credential without endpoints.api, or a user-edited baseUrl, must not redirect the token;
+  // enterprise configuration falls back to its own tenant, never the public host.
+  const configuredHost = provider.githubCopilotHost === undefined
+    ? GITHUB_COPILOT_DEFAULT_HOST
+    : normalizeGithubCopilotHost(provider.githubCopilotHost);
+  if (provider.authMode === "oauth" && !configuredHost) {
+    throw new Error("Invalid GitHub Copilot host configuration");
+  }
+  const effectiveHost = configuredHost ?? GITHUB_COPILOT_DEFAULT_HOST;
+  const defaultBaseUrl = effectiveHost === GITHUB_COPILOT_DEFAULT_HOST
+    ? GITHUB_COPILOT_DEFAULT_API_BASE
+    : githubCopilotEndpoints(effectiveHost).defaultApiBase;
   const baseUrl = provider.authMode === "oauth"
     ? validateCopilotApiBaseUrl(apiBaseUrl)
-      ?? validateCopilotApiBaseUrl(provider.baseUrl)
-      ?? GITHUB_COPILOT_DEFAULT_API_BASE
+      ?? validateCopilotApiBaseUrl(provider.baseUrl, effectiveHost)
+      ?? defaultBaseUrl
     : apiBaseUrl?.trim() || provider.baseUrl || GITHUB_COPILOT_DEFAULT_API_BASE;
   return {
     ...provider,

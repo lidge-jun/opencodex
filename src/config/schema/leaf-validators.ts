@@ -43,6 +43,7 @@ import {
 } from "../../types";
 import { fastWireDeclarationError } from "../../providers/fastwire";
 import { getProviderRegistryEntry, providerMatchesRegistryTransport, providerModelWireDefault } from "../../providers/registry";
+import { githubCopilotHostConfigError, normalizeGithubCopilotHost } from "../../oauth/github-copilot-host";
 import { resolveOpenAiVirtualModel } from "../../providers/openai-virtual-models";
 import { COST4_RATE_KEYS, isValidCost4Rate, isValidPriceMultiplier, isValidPromptLengthPricing, copyPromptLengthPricing } from "../../usage/user-cost-overlays";
 import { MAX_COST4_RATE } from "../../usage/expected-prices";
@@ -377,6 +378,10 @@ export const providerConfigSchema = z.object({
     const error = contextTierRecordConfigError(value);
     if (error) ctx.addIssue({ code: "custom", message: error });
   }).optional().transform(value => value as OcxProviderConfig["modelContextTiers"]),
+  githubCopilotHost: z.unknown().superRefine((value, ctx) => {
+    const error = githubCopilotHostConfigError(value);
+    if (error) ctx.addIssue({ code: "custom", message: error });
+  }).optional().transform(value => value === undefined ? undefined : normalizeGithubCopilotHost(value)),
   pinnedReasoningEffort: pinnedReasoningEffortSchema.optional(),
   modelPinnedReasoningEfforts: modelPinnedEffortsSchema.optional(),
   // Validated rather than left to passthrough: an unrecognized strategy would otherwise

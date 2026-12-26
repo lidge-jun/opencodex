@@ -566,6 +566,7 @@ export async function prepareResponsesTransport(
     requireAnthropicAdmission();
     if (snapshot.provider !== route.providerName) return null;
     if (route.provider.googleMode === "cloud-code-assist" && !snapshot.projectId) return null;
+    if (route.providerName === "github-copilot" && !snapshot.apiBaseUrl) return null;
     const signal = options.abortSignal ?? req.signal;
     let speculative = kiroLoadEnabled && options.accountLoad?.lease?.accountId !== snapshot.accountId
       ? await acquireAccountLease("kiro", snapshot.accountId, { maxConcurrentPerAccount: kiroCap, signal }) : null;

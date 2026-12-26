@@ -133,6 +133,19 @@ ocx logout <provider>
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | Fournisseur de compte expérimental à importation prioritaire réutilisant un compte DeepSeek Harness (DSH) Desktop installé et connecté. Lit les identifiants en lecture seule stricte depuis `~/.dsh/.credentials.yaml` lors de l'importation explicite. Indépendant de la facturation par clé d'API DeepSeek. |
 | `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | Expérimental. Flux d'appareil GitHub et échange `copilot_internal` (client OAuth de VS Code). Nécessite un abonnement Copilot actif ; il ne s'agit pas d'une API tierce officielle. |
 
+
+### GitHub Copilot sur GitHub Enterprise Cloud avec résidence des données
+
+La connexion `github.com` par défaut reste inchangée. Pour un locataire GitHub Enterprise Cloud avec résidence des données comme `octocorp.ghe.com`, configurez son nom d’hôte nu sur le fournisseur `github-copilot` avant de vous connecter :
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+Les valeurs acceptées sont `github.com`, l’absence de valeur ou un seul `<locataire>.ghe.com` ; GitHub Enterprise Server et les hôtes arbitraires sont refusés. La connexion et le rafraîchissement des jetons utilisent `https://<locataire>.ghe.com`, le compte et l’échange de jetons utilisent `https://api.<locataire>.ghe.com`, et la découverte et l’inférence utilisent uniquement `copilot-api.<locataire>.ghe.com` (ou `copilot-proxy.<locataire>.ghe.com`). Un point de terminaison hors du locataire est refusé au lieu de retomber sur l’hôte public Copilot, et chaque identifiant stocké conserve son hôte. `--github-copilot-host -` efface le réglage.
+
 Les vérifications de quota Google Antigravity utilisent des points de terminaison Google fixes, y compris le repli vers la liste des modèles. Elles prennent en charge le DNS Fake-IP transparent pour ces destinations en conservant la vérification TLS, le refus des redirections et les contrôles des adresses privées. Une URL de base personnalisée ne modifie que les requêtes de modèles ; `NO_PROXY` conserve la politique de connexion directe.
 
 ### Diagnostic de perte du schéma d’outil Google

@@ -797,6 +797,12 @@ export interface OcxProviderConfig {
   inferContextWindow?: boolean;
   /** Per-model Copilot upstream tier; only the github-copilot route sends it. */
   modelContextTiers?: Record<string, "default" | "long_context">;
+  /**
+   * GitHub Copilot OAuth account host: github.com (default) or a GitHub Enterprise Cloud
+   * data-residency tenant hostname such as `octocorp.ghe.com`. Applies to new logins only;
+   * each stored credential keeps its own recorded host.
+   */
+  githubCopilotHost?: string;
   /** Model-specific Codex catalog input modalities, e.g. ["text"] or ["text", "image"]. */
   modelInputModalities?: Record<string, string[]>;
   /**

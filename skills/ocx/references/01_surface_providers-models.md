@@ -237,7 +237,7 @@ Drives no management route.
 
 ### `ocx provider add`
 
-Usage: `ocx provider add <name> [--adapter <id>] [--base-url <url>] [--responses-path <path>] [--auth-mode <key|forward|oauth|local>] [--api-key <key>] [--api-key-transport <x-api-key|bearer>] [--default-model <id>] [--model <id> --text-only] [--google-tool-schema-policy <compatible|reject-lossy>] [--allow-private-network] [--set-default] [--force] [--sync | --live] [--json]`
+Usage: `ocx provider add <name> [--adapter <id>] [--base-url <url>] [--responses-path <path>] [--auth-mode <key|forward|oauth|local>] [--api-key <key>] [--api-key-transport <x-api-key|bearer>] [--default-model <id>] [--model <id> --text-only] [--google-tool-schema-policy <compatible|reject-lossy>] [--github-copilot-host <hostname>] [--allow-private-network] [--set-default] [--force] [--sync | --live] [--json]`
 
 Add a provider locally or explicitly to the running proxy.
 
@@ -259,6 +259,7 @@ State-changing: yes. JSON mode: `envelope`.
 | `--model` | string | Model for --text-only; requires that flag. |
 | `--text-only` | boolean | Declare text-only input for --model or the default model. |
 | `--google-tool-schema-policy` | string | Google adapter: compatible or reject-lossy. |
+| `--github-copilot-host` | string | github-copilot only: github.com or a <tenant>.ghe.com host. |
 | `--allow-private-network` | boolean | Permit a private upstream network. |
 | `--set-default` | boolean | Also select this provider as default. |
 | `--force` | boolean | Replace an existing provider. |
@@ -332,7 +333,7 @@ State-changing: yes. JSON mode: `envelope`.
 
 ### `ocx provider edit`
 
-Usage: `ocx provider edit <name> [--adapter <id>] [--base-url <url>] [--default-model <id|->] [--auth-mode <key|forward|oauth|local|->] [--note <text|->] [--api-key-transport <x-api-key|bearer|->] [--headers <json|->] [--enabled <on|off>] [--live-models <on|off>] [--retain-models <id,id|->] [--model <id> --text-only] [--xai-chat <on|off>] [--allow-private-network <on|off>] [--model-context-tier <model=default|long_context>] [--upstream-http-version <http1.1|->] [--fast <on|off>] [--context-window <tokens|->] [--json]`
+Usage: `ocx provider edit <name> [--adapter <id>] [--base-url <url>] [--default-model <id|->] [--auth-mode <key|forward|oauth|local|->] [--note <text|->] [--api-key-transport <x-api-key|bearer|->] [--headers <json|->] [--enabled <on|off>] [--live-models <on|off>] [--retain-models <id,id|->] [--model <id> --text-only] [--xai-chat <on|off>] [--allow-private-network <on|off>] [--model-context-tier <model=default|long_context>] [--github-copilot-host <hostname|->] [--upstream-http-version <http1.1|->] [--fast <on|off>] [--context-window <tokens|->] [--json]`
 
 Patch an existing provider through the running proxy.
 
@@ -359,6 +360,7 @@ State-changing: yes. JSON mode: `payload`.
 | `--xai-chat` | string | xai only: on uses Chat, off opts into Responses. |
 | `--allow-private-network` | string | on or off. |
 | `--model-context-tier` | string | Repeatable github-copilot model=default or model=long_context. |
+| `--github-copilot-host` | string | github-copilot only: github.com or a <tenant>.ghe.com host; - clears. |
 | `--json` | boolean | Emit the management receipt. |
 | `--upstream-http-version` | string | http1.1 pins HTTP/1.1; - clears the override. |
 | `--fast` | string | on or off; false is an explicit edit. |

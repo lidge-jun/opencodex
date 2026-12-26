@@ -66,7 +66,7 @@ import { ChatGptTokenRequestError, ChatGptTokenError, type ChatGPTLoginFlow } fr
 import { AntigravityProjectDiscoveryError } from "./antigravity-discovery-diagnostics";
 import { assertDevinCliAdoptionOwnership } from "./devin";
 import { validateDevinApiBaseUrl } from "./devin/api-base";
-import { validateCopilotApiBaseUrl } from "./github-copilot";
+import { resolveCopilotCredentialApiBaseUrl } from "./github-copilot";
 import { M365BrowserUnavailableError } from "./m365-copilot-browser";
 import { WORKBUDDY_CONFIG_URL, workBuddyHeaders } from "../providers/workbuddy";
 import { DshProfileUnavailableError, publicDshLoginErrorMessage } from "./dsh";
@@ -265,9 +265,10 @@ export function getOAuthCredentialProjectId(provider: string): string | undefine
   return getCredential(provider)?.projectId;
 }
 
-/** Allowlisted Copilot API origin from the active credential, if still valid. */
+/** Allowlisted Copilot API origin resolved from the active credential's host. */
 export function getOAuthCredentialApiBaseUrl(provider: string): string | undefined {
-  return validateCopilotApiBaseUrl(getCredential(provider)?.apiBaseUrl);
+  const credential = getCredential(provider);
+  return credential ? resolveCopilotCredentialApiBaseUrl(credential) : undefined;
 }
 
 /** Provider ids that support real OAuth login (drives the GUI's "Log in with …" buttons). */
@@ -336,7 +337,7 @@ function accessSnapshot(provider: string, accountId: string, cred: OAuthCredenti
   // The host rides on the OAuth definition the snapshot was resolved through, not the routed
   // slot name: a custom provider reusing the Devin definition keeps its stored tenant URL.
   const accountApiBaseUrl = oauthProvider === "github-copilot"
-    ? validateCopilotApiBaseUrl(cred.apiBaseUrl)
+    ? resolveCopilotCredentialApiBaseUrl(cred)
     : oauthProvider === "devin" || oauthProvider === "devin-cli"
       ? validateDevinApiBaseUrl(cred.apiBaseUrl)
       : undefined;
@@ -389,7 +390,7 @@ export function observeActiveOAuthAccessToken(
   if (account.credential.expires <= now + REFRESH_SKEW_MS) return { kind: "near-expiry" };
 
   const apiBaseUrl = provider === "github-copilot"
-    ? validateCopilotApiBaseUrl(account.credential.apiBaseUrl)
+    ? resolveCopilotCredentialApiBaseUrl(account.credential)
     : undefined;
   return {
     kind: "available",

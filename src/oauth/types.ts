@@ -98,10 +98,13 @@ export type OAuthCredentials = {
   /** Google Antigravity (Cloud Code Assist) discovered project id; injected into the CCA envelope. */
   projectId?: string;
   /**
-   * GitHub Copilot allowlisted API origin from token `endpoints.api` (HTTPS `*.githubcopilot.com` only).
-   * Never reuse for Antigravity projectId; validated on write and again at request time.
+   * GitHub Copilot allowlisted API origin from token `endpoints.api` (HTTPS public or
+   * tenant-specific Copilot host). Never reuse for Antigravity projectId; validated on write
+   * and again at request time.
    */
   apiBaseUrl?: string;
+  /** GitHub Copilot sign-in/account host: github.com (default) or a `<tenant>.ghe.com` tenant. */
+  githubCopilotHost?: string;
   /** Never returned by management APIs; persisted only inside the protected auth-store boundary. */
   kiro?: KiroOAuthMetadata;
   /** Never returned by management APIs; persisted only inside the protected auth-store boundary. */
