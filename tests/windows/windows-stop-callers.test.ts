@@ -11,15 +11,15 @@ import { runGuardedManagerStep, type GuardedStopSnapshot } from "../../src/cli/s
 import { ROUTE_PART_A_CAP_MS, ROUTE_STRAY_SWEEP_CAP_MS, routeServiceStop } from "../../src/server/stop-service-route";
 import { completeWindowsServiceStopReceipt, windowsServiceRemovalStop as removalStop, windowsServiceStopBeforeRestore as stopBeforeRestore } from "../../src/service/cli-windows-stop";
 import { inspectGuardedManagerTarget, type GuardedManagerTarget } from "../../src/service/guarded-manager-target";
-import type { WindowsCheckedStopDeps } from "../../src/service/windows-checked-stop";
+import { stopWindowsServiceChecked, type WindowsCheckedStopDeps } from "../../src/service/windows-checked-stop";
 import type { WindowsProcessWatch } from "../../src/service/windows-process-native";
 
 const fixtureTarget = { pid: 4321, endpoint: { hostname: "127.0.0.1", port: 10100 } };
 const windowsServiceStopBeforeRestore: typeof stopBeforeRestore = io => stopBeforeRestore({ resolveTarget: async () => fixtureTarget, ...io });
 const windowsServiceRemovalStop: typeof removalStop = io => removalStop({ resolveTarget: async () => fixtureTarget, ...io });
 import type { WindowsStopProcessEntry } from "../../src/service/windows-process-evidence";
-import { runWindowsServiceStopPartA, serviceStopOutcomeFromWindows, setStopDeadlineMs, setWindowsServiceStopHooksForTests } from "../../src/service/windows-service-stop";
-import { CMD, PATHS, SCHEDULE_PID, VBS, entry, launcher, loop, proxy, scheduleHost } from "../helpers/windows-checked-stop-fixtures";
+import { resolveStopDeadlineMs, runWindowsServiceStopPartA, serviceStopOutcomeFromWindows, setStopDeadlineMs, setWindowsServiceStopHooksForTests } from "../../src/service/windows-service-stop";
+import { CMD, PATHS, SCHEDULE_PID, VBS, entry, launcher, loop, proxy, scheduleHost, supervisedTree, virtualClock } from "../helpers/windows-checked-stop-fixtures";
 import { ALL_PART_A_FAILURES, partAResult, partBResult } from "../helpers/windows-stop-caller-fixtures";
 
 afterEach(() => {
@@ -106,6 +106,67 @@ describe("ocx service stop on Windows", () => {
       await stopServiceForOcxStop(io);
       await stopServiceForUninstall();
       expect(policies).toEqual([false, true, false]);
+    } finally {
+      if (saved === undefined) delete process.env.OCX_WINDOWS_UPDATE_STOP;
+      else process.env.OCX_WINDOWS_UPDATE_STOP = saved;
+    }
+  });
+
+  test("the update marker reaches the longer limit for ending the task", async () => {
+    resetOcxWindowsStopForTests("win32");
+    const saved = process.env.OCX_WINDOWS_UPDATE_STOP;
+    const useMarker = (marker: boolean): void => {
+      if (marker) process.env.OCX_WINDOWS_UPDATE_STOP = "1";
+      else delete process.env.OCX_WINDOWS_UPDATE_STOP;
+    };
+    const preUpdateFromMarker = async (marker: boolean): Promise<boolean> => {
+      let seen = false;
+      setWindowsServiceStopHooksForTests({ partA: async request => {
+        seen = request.admission?.preUpdate === true;
+        return partAResult("absent");
+      } });
+      setStopDeadlineMs(null);
+      useMarker(marker);
+      await stopServiceForOcxStop({ receiptNonce: () => undefined, inheritedReceipts: 0 });
+      return seen;
+    };
+    const taskEndCap = async (preUpdate: boolean): Promise<number> => {
+      useMarker(preUpdate);
+      const clock = virtualClock(1_000);
+      const caps: number[] = [];
+      const dead = new Set<number>();
+      const result = await stopWindowsServiceChecked({
+        clock: clock.clock,
+        canonicalPaths: PATHS,
+        childPid: 42,
+        selfPid: 1,
+        probeScheduler: () => ({ status: "present" }),
+        probeWinsw: () => "nonexistent",
+        enumerate: () => { clock.advance(5_000); return supervisedTree(); },
+        scheduleServicePid: () => SCHEDULE_PID,
+        endTask: timeoutMs => { caps.push(timeoutMs); clock.advance(7_250); return "ended"; },
+        taskState: () => "not-running",
+        winswStop: () => "sent",
+        winswState: () => "stopped",
+        proxyAlive: () => false,
+        openWatch: (pid): WindowsProcessWatch => ({ status: "open", exited: () => dead.has(pid), close() {} }),
+        terminate: pid => { dead.add(pid); return { status: "terminated", exited: true }; },
+      }, {
+        admission: {
+          deadlineAt: clock.now + resolveStopDeadlineMs(null),
+          budget: { orphanDiscovery: false },
+          preUpdate,
+        },
+      });
+      expect(caps).toHaveLength(1);
+      expect(result.outcome).toBe(preUpdate ? "stopped" : "unknown");
+      return caps[0] ?? -1;
+    };
+    try {
+      expect(await preUpdateFromMarker(false)).toBe(false);
+      expect(await preUpdateFromMarker(true)).toBe(true);
+      expect(await taskEndCap(true)).toBe(10_000);
+      expect(await taskEndCap(false)).toBe(2_000);
     } finally {
       if (saved === undefined) delete process.env.OCX_WINDOWS_UPDATE_STOP;
       else process.env.OCX_WINDOWS_UPDATE_STOP = saved;
