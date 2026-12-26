@@ -9,6 +9,7 @@
 
 import { hasNonEmptyOverageAfterLimit, isTerminalShortWindow, resetAtToMs, type CodexSpendableCredits } from "../../../src/codex/quota-types";
 import { isThirtyDayOnlyPlan } from "../codex-quota-utils";
+import { formatRemainingTime } from "../intl-formatters";
 
 export type PoolWindow = "fiveHour" | "weekly";
 export type PoolKey = "gemini" | "claudeGpt" | "argon" | "subscription";
@@ -313,14 +314,7 @@ export function buildQuotaTable(accounts: readonly QuotaTableAccount[], now = Da
   return { pools, rows };
 }
 
-/** "45m", "3h 12m", "2d 5h"; under a minute reads "<1m". */
-export function formatCountdown(resetAt: number, now = Date.now()): string {
-  const minutes = Math.floor((resetAt - now) / 60_000);
-  if (minutes < 1) return "<1m";
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  const mins = minutes % 60;
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${mins}m`;
-  return `${mins}m`;
+/** Compact, locale-aware countdown: "45m", "3h 12m", "2d 5h" in English; null once past. */
+export function formatCountdown(resetAt: number, now = Date.now(), locale = "en"): string | null {
+  return formatRemainingTime(resetAt, locale, now, "narrow");
 }

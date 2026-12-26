@@ -725,6 +725,11 @@ los créditos sin vencimiento al final, y preselecciona el primero apto. Si el i
 Un token de administrador permite consultar los créditos con `ocx account reset-credits main --json`, pero no autoriza ninguna de las tres operaciones POST de canje.
 Conserva el mismo UUIDv4 y el mismo ID de crédito al reintentar un resultado incierto.
 
+Los créditos de reinicio de Codex, las concesiones de reinicio de Claude y los cupones de reinicio de Grok
+muestran su vencimiento de la misma forma en el panel. Una cuenta atrás en vivo indica el tiempo restante
+con un máximo de dos unidades y cuenta los segundos en el último minuto. Una vez vencido, la línea
+muestra la fecha en la que caducó.
+
 Después de un manual confirmado `reset`, OpenCodex comprueba el uso nuevo para esa misma cuenta y puede conciliar su tiempo de reutilización derivado del reinicio compartido preexistente elegible de inmediato. Las cuentas en pausa, las cuentas que requieren reautenticación y los tiempos de reutilización que ya son propiedad de una sonda en vuelo permanecen excluidas de esta recuperación; se conservan sus tiempos de reutilización. El uso comenzó antes del restablecimiento, el uso incompleto o agotado, una cuenta cambiada y un fallo de cuota más reciente no califican. Las respuestas de uso de cuenta principal más antiguas no pueden reemplazar una observación publicada más reciente. Si el uso necesita actualización de credenciales, la recuperación requiere el linaje confirmado de esa actualización; una credencial reemplazada externamente no califica simplemente porque pertenece a la misma cuenta. Se conservan `Retry-After` explícitos, los tiempos de reutilización de reserva, los ajustes de pausa, los pines y la cuenta seleccionada. `already_redeemed` y la repetición duradera no prueban un nuevo restablecimiento y no obtienen este comportamiento de recuperación.
 
 Una actualización de uso fallido o ocupado después de un `reset` o `already_redeemed` confirmado no convierte el consumo completado en un error: la respuesta sigue siendo HTTP 200 con su consumo `code`, omitiendo `remaining` cuando no se obtuvo un recuento fresco. Esta respuesta confirma el resultado de consumo, no que la cuenta ahora esté enrutable. Actualizar el uso para comprobar la disponibilidad; no consuma otro crédito para reintentar una actualización de uso fallido.
