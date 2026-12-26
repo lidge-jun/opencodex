@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 126 built-in presets: 102 key-based, 18 OAuth, five local, and one default
+opencodex ships 127 built-in presets: 103 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -146,6 +146,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | CometAPI | `https://api.cometapi.com/v1` |
 | NodeHelix | `https://nodehelix.io/api/v1` |
 | NotHoly | `https://api.notholy.com/v1` |
+| Hopscotch | `https://api.hopscotchlabs.ai/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -426,6 +427,23 @@ answers without a key and cannot validate one, so live discovery is off. `nothol
 as `low`, `high` or `max`; the API runs any standard level at the nearest one the model lists
 ([Reasoning](https://docs.notholy.com/en/guides/reasoning)). NotHoly's
 [terms](https://notholy.com/en/terms) apply to requests sent to this service.
+
+**Hopscotch** is an OpenAI-compatible LLM router with 500+ models at provider rate-card prices.
+Create an [API key](https://platform.hopscotchlabs.ai/keys), then select **Hopscotch** in `ocx init`
+or the dashboard's **Add provider** picker, or run `ocx provider add hopscotch`, and give it the key
+directly or as the reference `${HOPSCOTCH_API_KEY}`. The preset sends every client through Chat
+Completions at `https://api.hopscotchlabs.ai/v1`. Model ids are pinned as `provider/model` (a bare
+id is rejected), so a routed model reads `hopscotch/z-ai/glm-5.3`; `z-ai/glm-5.3` is the default.
+Live discovery reads the key-gated `GET /v1/models`, which answers 401 without a valid key, so it
+also validates the key. Discovery keeps the rows whose `uniblock.endpoint_families` include
+`chat_completions`, so embedding, image, speech and video models stay out of the picker. To use
+Hopscotch embeddings through [`POST /v1/embeddings`](/reference/proxy-formats/), list the embedding
+ids in the provider's `embeddingModels`, for example
+`"embeddingModels": ["cohere/embed-english-v3.0", "deepinfra/bge-m3"]` (both 1024 dimensions), and
+request `hopscotch/cohere/embed-english-v3.0`. `cohere/embed-english-v3.0` takes up to 96 inputs per
+request.
+`z-ai/glm-5.3` takes `reasoning_effort` `low`, `high` or `max`, and `anthropic/claude-sonnet-5-5`
+is sent without `temperature`. See the [Hopscotch docs](https://docs.hopscotchlabs.ai/integrations/overview).
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values

@@ -7,6 +7,7 @@
   "nodehelix-provider.test.ts": "providers",
   "atlara-provider.test.ts": "providers",
   "notholy-provider.test.ts": "providers",
+  "hopscotch-provider.test.ts": "providers",
   "aimlapi-provider.test.ts": "providers",
   "aistupidlevel-provider.test.ts": "providers",
   "alibaba-region-backup.test.ts": "providers",

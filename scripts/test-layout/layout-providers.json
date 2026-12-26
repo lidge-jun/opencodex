@@ -105,6 +105,7 @@
   "nodehelix-provider.test.ts": "providers",
   "atlara-provider.test.ts": "providers",
   "notholy-provider.test.ts": "providers",
+  "hopscotch-provider.test.ts": "providers",
   "free-directory-llmtr.test.ts": "providers",
   "free-directory-runcrate.test.ts": "providers",
   "jembatanai-provider.test.ts": "providers",
