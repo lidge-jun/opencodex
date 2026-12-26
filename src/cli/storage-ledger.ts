@@ -5,9 +5,8 @@
  * needs the lease the proxy holds, so it refuses while one is running.
  */
 import { execFileSync } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { CliUsageError, printData, rejectArgs, takeFlag } from "./runtime-api";
+import type { UsageLedgerStatus } from "../usage/ledger-status";
 
 export const STORAGE_LEDGER_USAGE = `Usage:
   ocx storage ledger [status] [--json]
@@ -21,64 +20,12 @@ Another program that keeps usage.jsonl open for writing can lose rows. Stop it f
 
 const megabytes = (bytes: number): string => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${(bytes / 1e6).toFixed(1)} MB`;
 
-interface LedgerStatus {
-  compression: boolean;
-  /** Bytes of history rows, as they would be in one plain file. */
-  historyBytes: number;
-  /** What the files take on the disk. */
-  storedBytes: number;
-  compressedParts: number;
-  /** Renamed plain files that are still there. They go once their compressed copies are proven. */
-  waitingFiles: number;
-  /** Bytes of late rows that readers do not see until a run that was cut off has been finished. */
-  waitingRowBytes: number;
-  /** Set when those rows only come back by hand. */
-  strandedRows?: string;
-  problem?: { since: string; reason: string };
+async function readStatus(): Promise<UsageLedgerStatus> {
+  const { readUsageLedgerStatus } = await import("../usage/ledger-status");
+  return readUsageLedgerStatus();
 }
 
-async function readStatus(): Promise<LedgerStatus> {
-  const [{ loadConfig }, { usageLogPath }, layoutModule, { readCompactionFailure, strandedRows, waitingRowBytes }] = await Promise.all([
-    import("../config"), import("../usage/log"), import("../usage/ledger-layout"), import("../usage/ledger-compaction"),
-  ]);
-  const path = usageLogPath();
-  const measure = (): LedgerStatus | null => {
-    const layout = layoutModule.readLedgerLayout(path, { allowOverflow: true });
-    const plain = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
-    const status: LedgerStatus = {
-      compression: loadConfig().usageLedgerCompression === true, historyBytes: plain, storedBytes: plain, compressedParts: 0, waitingFiles: 0, waitingRowBytes: waitingRowBytes(path),
-    };
-    for (const piece of layout?.pieces ?? []) {
-      if (piece.kind === "pending") {
-        status.historyBytes += statSync(piece.path).size;
-        status.waitingFiles += 1;
-        continue;
-      }
-      const part = layoutModule.openLedgerPiece(piece, layout!.original);
-      status.historyBytes += part.end - part.start;
-      status.compressedParts += 1;
-      part.close();
-    }
-    // Every file counts, also a compressed copy whose original is still there.
-    if (layout) for (const name of readdirSync(layoutModule.usageSegmentsDir(path))) status.storedBytes += statSync(join(layoutModule.usageSegmentsDir(path), name)).size;
-    return layoutModule.readLedgerLayout(path, { allowOverflow: true })?.names === layout?.names ? status : null;
-  };
-  // The proxy can rename or delete a file meanwhile. Then its rows would count twice or not at all.
-  let status: LedgerStatus | null = null;
-  for (let attempt = 1; status === null; attempt += 1) {
-    try {
-      status = measure();
-      if (status === null && attempt === MEASURE_ATTEMPTS) throw new Error("the request history kept changing while it was measured; try again");
-    } catch (error) {
-      if (attempt === MEASURE_ATTEMPTS || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-  }
-  const stranded = strandedRows(path);
-  const problem = readCompactionFailure(path);
-  return { ...status, ...(stranded ? { strandedRows: stranded } : {}), ...(problem ? { problem } : {}) };
-}
-
-function statusLines(status: LedgerStatus): string[] {
+function statusLines(status: UsageLedgerStatus): string[] {
   const saved = status.historyBytes - status.storedBytes;
   return [
     `Compression: ${status.compression ? "on" : "off (turn it on with: ocx config set usageLedgerCompression true)"}`,
@@ -91,7 +38,6 @@ function statusLines(status: LedgerStatus): string[] {
 }
 
 const PRINT_CHUNK_BYTES = 1024 * 1024;
-const MEASURE_ATTEMPTS = 5;
 const LATE_ROW_ATTEMPTS = 30;
 const FINISH_HINT = "The proxy adds them on its own when it is idle. Without it, run `ocx storage ledger restore --yes`.";
 

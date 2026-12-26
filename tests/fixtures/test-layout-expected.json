@@ -53,6 +53,7 @@
   "anthropic2-native-routing.test.ts": "claude-integration",
   "anthropic2-usage-attribution.test.ts": "usage",
   "api-storage-cleanup.test.ts": "storage",
+  "api-storage-ledger.test.ts": "storage",
   "api-storage-policy-already-running.test.ts": "storage",
   "api-storage-policy-mutation-busy.test.ts": "storage",
   "api-storage-policy-put-race.test.ts": "storage",

@@ -35,6 +35,16 @@ const DEFAULT_POLICY = {
 
 /** Side-panel APIs resolve immediately so race tests only gate the storage report. */
 function storageSideResponse(url: string): Response | null {
+  if (url.includes("/api/storage/ledger")) {
+    return Response.json({
+      compression: false,
+      historyBytes: 0,
+      storedBytes: 0,
+      compressedParts: 0,
+      waitingFiles: 0,
+      waitingRowBytes: 0,
+    });
+  }
   if (url.includes("/api/storage/cleanup-policy")) return Response.json(DEFAULT_POLICY);
   if (url.includes("/api/storage/trash")) return Response.json({ entries: [] });
   if (url.includes("/api/storage/cleanup")) return Response.json({ ok: true });
