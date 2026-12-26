@@ -1,22 +1,21 @@
 # Codex CLI Update
 
-`src/codex/cli-update-plan.ts` constructs the read-only update plan;
-`src/codex/app-server-processes.ts` supplies its process observation.
-Installation inspection follows the [runtime inspection contract](runtime.md#lifecycle),
-and explicit Windows observation follows its [separate read-only contract](runtime.md#explicit-codex-cli-installation-observation).
+`src/codex/cli-update-plan.ts` builds a read-only plan using process observations from
+`src/codex/app-server-processes.ts` and the [runtime inspection contract](runtime.md#lifecycle).
+[Explicit Windows observation](runtime.md#explicit-codex-cli-installation-observation) neither
+discovers a Codex home nor reads or writes its state.
 
-Explicit Codex CLI installation observation does not discover a Codex home or read/write its state. See the [read-only observation contract](runtime.md#explicit-codex-cli-installation-observation).
-
-The read-only CLI update plan binds npm executable selection to the inspected launcher PATH.
-`bin/ocx.mjs` captures proxy variables (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY,
-in any case) and NODE_EXTRA_CA_CERTS before Bun loads project dotenv. The proof-bound
-snapshot preserves each key's spelling and value, including aliases and empty strings;
-`src/cli/launcher-context.ts` validates and freezes that allowlisted transport map.
-`src/cli/codex-cli-update.ts` forwards it with the inspected PATH/PATHEXT to the plan's
-npm resolver. The resolver replaces all ambient aliases with the captured entries:
-project dotenv cannot supply missing settings or change the captured precedence.
-An older snapshot without a transport map conveys no transport settings, with no
-ambient fallback. Snapshot values are internal inputs, never report or diagnostic fields.
+The plan finds npm on the inspected launcher PATH. [Windows](#windows-read-only-plan-predicate) first
+checks the selected prefix for its own `node.exe` and npm, even off PATH. Only a confirmed missing
+`node.exe` permits PATH fallback. For exact versions and the manual fallback, the displayed command
+sets both `--registry` and `--@openai:registry` to the official npm registry.
+Managed apply separately verifies its bound archives before installation.
+Before Bun loads project dotenv, `bin/ocx.mjs` captures HTTP_PROXY, HTTPS_PROXY, ALL_PROXY,
+NO_PROXY (any case) and NODE_EXTRA_CA_CERTS, preserving spelling, aliases and empty values.
+`src/cli/launcher-context.ts` validates and freezes this proof-bound allowlist. With PATH/PATHEXT,
+`src/cli/codex-cli-update.ts` passes it to the npm resolver, which replaces all ambient aliases.
+Project dotenv cannot fill gaps or change precedence. Older snapshots without a map supply no
+transport settings. Reports and diagnostics never include the captured values.
 For orchestrated OpenCodex updates the launcher intercepts plan/apply before desktop
 handoff and boot restoration, resolves Bun without installation, and delegates npm/pnpm
 apply to the Node driver. The [update transaction contract](ops/service-and-sidecars.md#bun-updater-ownership-transaction) owns admission and verification.
@@ -217,12 +216,7 @@ archives and captured shim bytes, with no npm installation or native executable 
 
 ## Explicit Windows x64 apply
 
-`src/codex/cli-update-windows-apply.ts` implements the Windows transaction behind the existing
-confirmed CLI/HTTP admission and planId contract. `src/codex/cli-update-windows-observation.ts`
-admits bounded shared global prefixes. The two Codex package trees and three shims are targets;
-all other prefix entries, including `node_modules/.package-lock.json`, are preservation obligations.
-Observation is capped at 4,096 entries, 512 MiB total and 384 MiB per file, including unrelated
-packages. Oversized namespaces, unsupported ACL ancestry and ARM64 refuse without repair.
+`src/codex/cli-update-windows-apply.ts` implements the Windows transaction behind the existing confirmed CLI/HTTP admission and planId contract. `src/codex/cli-update-windows-observation.ts` admits bounded shared global prefixes: the two Codex package trees and three shims are targets, and other prefix entries (including `node_modules/.package-lock.json`) are preservation obligations. Unrelated sibling packages under `node_modules/` (outside `@openai/codex` and `@openai/codex-win32-x64`) are checked at their package boundary (no-symlink, write-private ACL, directory identity, direct `package.json` when present) without recursing into internal trees, so `@bitkyc08/opencodex` does not exhaust the 4,096-entry, 512 MiB total / 384 MiB per-file budget. Exceeding that limit refuses with `installation_readback_limit`; other unsupported layouts, links, ACLs and ARM64 refuse without repair (`tests/codex-integration/codex-cli-update-windows-shared-prefix.test.ts`).
 Actual ACL evidence decides profile-path support; an unsafe AppData ancestor on one host does
 not establish that every profile is unsafe. No existing ancestor is rehardened.
 The job-store native primitives provide a separate `.ocx-codex-cli-apply.lock` lease. Prefix,

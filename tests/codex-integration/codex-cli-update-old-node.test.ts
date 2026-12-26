@@ -30,7 +30,10 @@ function fakeNpm(body = 'console.log("npm ran");'): string {
 }
 const resolveWith = (spawn: CodexCliUpdateSpawn, npmCli = fakeNpm()) =>
   resolveCodexCliUpdateArtifactTarget("latest", spawn, undefined, "win32", "x64", { node, npmCli });
-const manual = ["npm", "install", "-g", "--registry=https://registry.npmjs.org", "@openai/codex@latest"];
+const manual = [
+  "npm", "install", "-g", "--registry=https://registry.npmjs.org",
+  "--@openai:registry=https://registry.npmjs.org", "@openai/codex@latest",
+];
 
 test("a Node without the hook says so and never starts npm", () => {
   const run = spawnSync(node, asOldNode(windowsNpmExecutionArgs(fakeNpm(), [])), { encoding: "utf8" });
@@ -99,6 +102,7 @@ for (const [name, target, refusal, command, help] of [
   const text = await print(plan);
   expect(text).toContain(help);
   expect(text.includes("npm install -g")).toBe(command !== null);
+  if (command) expect(text.split("\n")).toContain(`command: ${command.join(" ")}`);
   expect(text).not.toMatch(/indicative|ocx doctor/);
   // An earlier update may still be open: nothing leads around it.
   const open = await print(withoutCommandWhileUpdateIsOpen(plan, true));

@@ -2876,7 +2876,7 @@ describe("codex-auth API", () => {
     expect(resp?.status).toBe(200);
     expect(await resp?.json()).toEqual({
       credits: [{ granted_at: "2026-01-01T00:00:00Z", expires_at: "2026-02-01T00:00:00Z" }],
-      available_count: 1,
+      available_count: 1, sessionCanSpend: false,
     });
   });
 

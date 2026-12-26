@@ -36,6 +36,20 @@ test("intent matrix routes only identified, desired clients", () => {
   }
 });
 
+test("removing a port override keeps live routing until the operator disables interception", () => {
+  const config = {
+    port: 65475, providers: {}, defaultProvider: "openai",
+    clientIntegrations: { "claude-desktop": true },
+    claudeCode: { desktopMode: "first-party", cliFirstParty: true, intercept: { port: 17421 } },
+  } as OcxConfig;
+  const desired = buildInterceptDesiredClients(config);
+  expect(desired()).toEqual({ desktop: true, cli: true });
+  config.claudeCode!.intercept = {};
+  expect(desired()).toEqual({ desktop: true, cli: true });
+  config.claudeCode!.intercept.enabled = false;
+  expect(desired()).toEqual({ desktop: false, cli: false });
+});
+
 test("disabled live Claude config relays Desktop and CLI on Messages and other paths", async () => {
   const config = {
     port: 10100, providers: {}, defaultProvider: "openai",
