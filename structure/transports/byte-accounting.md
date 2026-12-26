@@ -509,6 +509,7 @@ before bounded decompression, then validates the original response ID and payloa
 For each string containing a code unit above U+00FF, resident accounting adds the excess, if any, of two bytes per UTF-16 unit over its UTF-8 size. ASCII siblings keep their original charge.
 Snapshot and spill payload caps measure serialized bytes. Windows ACL publication also requires room for the decoded history in pinned memory. Even an empty queue refuses an oversized history before publication with `ECAPACITY` and a failure tombstone.
 Connection-owned WebSocket histories are memory-only. Higher charges can cause earlier refusal or eviction under the shared resident cap even while a socket stays open. No spill or snapshot can restore these entries.
+A history that exceeds the resident cap only through this charge takes the existing oversized path. On Windows it stays resident until ACL publication ends, so pruning can drop connection-owned histories, and its disk reservation can reclaim older spills.
 Response completion does not guarantee replay. On `previous_response_not_found`, resend the full history.
 Records have no parent-file dependencies. Existing files are unchanged. Keep the envelope reader on rollback until these records expire.
 Older binaries without that reader report `spill_corrupt` for envelopes and return `previous_response_not_found` for affected continuations. Plain records stay readable both ways.
