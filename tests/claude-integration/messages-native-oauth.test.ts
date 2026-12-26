@@ -910,6 +910,12 @@ test("a pool whose every account refuses on spent quota answers the usage limit 
   });
   expect(text.length).toBeGreaterThan(0); expect(text).not.toContain(new Date(resetSeconds * 1000).toISOString().replace(".000Z", "Z"));
   expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(7_000);
+  // Claude Code arms its automatic continue only when the claim names the spent window.
+  expect(Object.fromEntries([...response.headers].filter(([name]) => name.startsWith("anthropic-ratelimit-")))).toEqual({
+    "anthropic-ratelimit-unified-status": "rejected",
+    "anthropic-ratelimit-unified-reset": String(resetSeconds),
+    "anthropic-ratelimit-unified-representative-claim": "seven_day",
+  });
   expect(response.headers.get("request-id")).toBeNull();
   expect(row.protocolTrace?.mode).toBe("native");
 });

@@ -67,6 +67,11 @@ export function usesAdaptiveThinking(modelId: string): boolean {
   return meetsFamilyMinimum(modelId, ADAPTIVE_THINKING_FAMILY_MINIMUMS);
 }
 
+/** Models with conversation-bound thinking (platform.claude.com/docs/en/build-with-claude/preserved-thinking). */
+export function supportsPreservedThinking(modelId: string): boolean {
+  return meetsFamilyMinimum(modelId, { opus: [5, 5], sonnet: [5, 5], haiku: [5, 5], fable: [5, 1], mythos: [5, 1] });
+}
+
 /**
  * Sonnet 5.5 only: `thinking.type` accepts only `adaptive` and `between_tools`. An explicit
  * `disabled` 400s ("\"thinking.type.disabled\" is not supported for this model. Use

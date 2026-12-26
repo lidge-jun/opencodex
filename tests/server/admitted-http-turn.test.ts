@@ -6,7 +6,8 @@ import { MAX_CONFIGURABLE_INBOUND_BODY_BYTES } from "../../src/server/request-de
 import { inboundBodyBudget, configureInboundBodyBudget, MAX_QUEUED_INBOUND_BODIES } from "../../src/server/inbound-body-budget";
 import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
 import { getActiveTurnCount, MAX_ACTIVE_TURNS, tryAdmitTurn } from "../../src/server/lifecycle";
-import { admitWorkflowTurn, resetWorkflowBudgetsForTest } from "../../src/lib/workflow-budget";
+import { admitWorkflowTurn, DEFAULT_WORKFLOW_BUDGET_POLICY, resetWorkflowBudgetsForTest, workflowBudgetSnapshot } from "../../src/lib/workflow-budget";
+import { chargeRequestContainers, MAX_ACTIVE_REQUEST_CONTAINERS, requestContainerBudget } from "../../src/server/request-container-budget";
 
 const limit = MAX_CONFIGURABLE_INBOUND_BODY_BYTES;
 const policy = getDefaultConfig();
@@ -117,6 +118,79 @@ test("body refusal maps after its row, preserves retry advice and recovers", asy
   }
   assert.equal(await (await run(request(), policy, async () => new Response("recovered"))).text(), "recovered");
   configureInboundBodyBudget();
+});
+
+const childRequest = (child: string, signal?: AbortSignal) => new Request("http://localhost/v1/responses", {
+  method: "POST", body: "{}", signal, headers: { "x-codex-parent-thread-id": "child-root", "thread-id": child },
+});
+const countedChildren = () => workflowBudgetSnapshot("child-root")?.children;
+
+test("children refused by the shared limit for very large requests do not use up the child limit", async () => {
+  resetWorkflowBudgetsForTest();
+  const run = createAdmittedHttpTurn(() => undefined, busy);
+  const large = (child: string) => {
+    const req = childRequest(child);
+    return run(req, policy, async () => {
+      chargeRequestContainers(req, MAX_ACTIVE_REQUEST_CONTAINERS);
+      return new Response("work");
+    });
+  };
+  const holder = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS);
+  try {
+    for (let index = 0; index <= DEFAULT_WORKFLOW_BUDGET_POLICY.maxDistinctChildren; index += 1) {
+      assert.equal((await large(`refused-${index}`)).status, 503);
+    }
+    assert.equal(countedChildren(), 0);
+  } finally { holder?.release(); }
+  try {
+    assert.equal((await large("accepted")).status, 200);
+    assert.equal(countedChildren(), 1);
+  } finally { resetWorkflowBudgetsForTest(); }
+});
+
+test("a child refused by a full body queue, or cancelled in it, is not counted", async () => {
+  resetWorkflowBudgetsForTest();
+  inboundBodyBudget.setCapacity(limit);
+  const holder = await inboundBodyBudget.acquire(limit, new AbortController().signal);
+  const run = createAdmittedHttpTurn(() => limit, busy);
+  const work = async () => new Response("work");
+  const abort = new AbortController();
+  try {
+    const cancelled = new AbortController();
+    const queued = run(childRequest("cancelled", cancelled.signal), policy, work, undefined, {
+      onAdmissionError: () => new Response("cancelled", { status: 499 }),
+    });
+    // It holds its place while it waits, so a burst of children stays bounded.
+    assert.equal(countedChildren(), 1);
+    cancelled.abort(new Error("client cancelled"));
+    assert.equal((await queued).status, 499);
+    assert.equal(countedChildren(), 0);
+
+    const waiters = Array.from({ length: MAX_QUEUED_INBOUND_BODIES }, () => inboundBodyBudget.acquire(limit, abort.signal).catch(() => null));
+    assert.equal((await run(childRequest("refused"), policy, work)).status, 503);
+    assert.equal(countedChildren(), 0);
+    abort.abort();
+    await Promise.all(waiters);
+  } finally {
+    abort.abort();
+    holder?.release();
+  }
+  try {
+    assert.equal(await (await run(childRequest("accepted"), policy, work)).text(), "work");
+    assert.equal(countedChildren(), 1);
+  } finally {
+    resetWorkflowBudgetsForTest();
+    configureInboundBodyBudget();
+  }
+});
+
+test("a child whose work started stays counted when the work fails", async () => {
+  resetWorkflowBudgetsForTest();
+  const run = createAdmittedHttpTurn(() => undefined, busy);
+  try {
+    await assert.rejects(run(childRequest("failed"), policy, async () => { throw new Error("provider failed"); }), /provider failed/);
+    assert.equal(countedChildren(), 1);
+  } finally { resetWorkflowBudgetsForTest(); }
 });
 
 test("queued cancellation logs once, releases the turn, and unrelated admission errors propagate", async () => {

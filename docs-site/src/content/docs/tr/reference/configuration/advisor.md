@@ -103,6 +103,10 @@ Her danışma gerçek bir ek model çağrısıdır. Worker'ın token sayıların
 
 Hız sınırı, erişim reddi veya model reddi doğrulandığında OpenCodex aynı görev ve ayarlar için otomatik danışmayı ve sentetik Advisor araç çağrılarını en az bir saat duraklatır. `Retry-After` daha uzun bir süre belirtiyorsa bu süreyi bekler. Çalışan model yinelenen otomatik hata bildirimleri olmadan görevine devam eder. Önceden istenmiş araç çağrısına kısa bir sonuç döner. Kararlı bir görev kimliği yoksa duraklama yalnızca o istek için geçerlidir. Ayarlar değiştiğinde yeniden denenebilir. CLI veya MCP üzerinden açık danışma istekleri kullanılabilir. Zaman aşımı gibi diğer hatalarda mevcut kullanılamama bildirimi korunur. İptal, devre dışı bırakma, model eksikliği veya geçerli onayın bulunmaması otomatik bildirim oluşturmaz. Onay olmadan yapılan elle çağrı, bağlam göndermeden onay gerektiğini bildirir. Oturumun ana modeli değişmez.
 
+Harici bir danışma başarısız olur ve yeniden denemeden önce bir bekleme süresi belirlenirse API, `backoffStartedAt` (milisaniye cinsinden Unix zamanı) ve `backoffMs` (milisaniye cinsinden süre) değerlerini döndürür. MCP iletisi, otomatik yeniden denemelerden hangi saate kadar kaçınılması gerektiğini UTC olarak gösterir. Tarih desteklenen aralığın dışındaysa bekleme süresini belirtir. Aynı kimlikle sonucu sorgulamak bu süreyi uzatmaz ve ek deneme hakkı harcamaz. Uyarlanabilir ilkede yeni bir danışma ayrı bir deneme sayılır.
+
+Danışma tamamlandıktan sonra 30 dakika boyunca aynı proxy üzerinden sonucu sorgulayabilirsiniz. Proxy, sonraki bir danışmayı veya sonuç sorgusunu işlerken süresi dolmuş kayıtları siler. Kimliğin süresi dolduğunda veya proxy yeniden başlatıldığında sonuç sorgusu `404` döndürür ve soruyu yeniden göndermez.
+
 ## PR1 sınırlamaları
 
 - Yerel OpenAI passthrough turları (ChatGPT havuzu worker'ları) sentetik aracı almaz; danışman desteği yönlendirilen (çevrilen) sağlayıcıları kapsar. Preflight danışması run-turn bağdaştırıcılarına uygulanır; araç uygulanmaz.

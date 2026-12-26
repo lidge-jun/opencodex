@@ -39,10 +39,14 @@ export function parsePassiveQuotaRows(value: unknown): PassiveQuotaRow[] {
       || typeof item.model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(item.model) || !Array.isArray(item.windows)) continue;
     const windows: PassiveQuotaWindow[] = [];
     const kinds = new Set<string>();
+    let observed = false;
     for (const raw of item.windows) {
       if (!record(raw) || typeof raw.dimension !== "string" || !Object.hasOwn(passiveDimensionKeys, raw.dimension)
         || (raw.window !== undefined && raw.window !== "minute" && raw.window !== "day" && raw.window !== "month")
         || !timestamp(raw.observedAt) || typeof raw.stale !== "boolean") continue;
+      observed = true;
+      // A response may record a dimension even when it supplied no usable counts.
+      if (!count(raw.remaining) && !count(raw.limit)) continue;
       const kind = `${raw.dimension}:${raw.window ?? ""}`;
       if (kinds.has(kind)) continue;
       kinds.add(kind);
@@ -52,13 +56,15 @@ export function parsePassiveQuotaRows(value: unknown): PassiveQuotaRow[] {
         ...(count(raw.limit) ? { limit: raw.limit } : {}),
         ...(timestamp(raw.resetAt) ? { resetAt: raw.resetAt } : {}) });
     }
+    // Keep observed key numbers stable even if a key has no counts to display.
+    if (!observed) continue;
+    let providerAccounts = accounts.get(item.provider);
+    if (!providerAccounts) { providerAccounts = new Map(); accounts.set(item.provider, providerAccounts); }
+    if (!providerAccounts.has(item.keyId)) providerAccounts.set(item.keyId, providerAccounts.size + 1);
     if (!windows.length) continue;
     const identity = JSON.stringify([item.provider, item.keyId, item.model]);
     if (seen.has(identity)) continue;
     seen.add(identity);
-    let providerAccounts = accounts.get(item.provider);
-    if (!providerAccounts) { providerAccounts = new Map(); accounts.set(item.provider, providerAccounts); }
-    if (!providerAccounts.has(item.keyId)) providerAccounts.set(item.keyId, providerAccounts.size + 1);
     rows.push({ provider: item.provider, keyId: item.keyId, account: providerAccounts.get(item.keyId)!, model: item.model, windows });
   }
   return rows;

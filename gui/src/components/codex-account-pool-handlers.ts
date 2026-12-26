@@ -59,6 +59,17 @@ function accountChanged(t: TFn): ResetCreditResult {
   return { ok: false, close: true, attempt: "rejected", accountChanged: true, toast: t("codexAuth.resetCreditAccountUnverified") };
 }
 
+/** The consume gate answers this before it reads the body, so nothing was sent to OpenAI. */
+function isSessionRequired(resp: Response, body: { error?: unknown } | null): boolean {
+  const error = body?.error;
+  return resp.status === 403 && typeof error === "object" && error !== null
+    && (error as { code?: unknown }).code === "session_required";
+}
+
+function sessionRequired(t: TFn): ResetCreditResult {
+  return { ok: false, attempt: "rejected", toast: t("resetSession.required") };
+}
+
 /**
  * Both choices use the confirmed route. Older proxies would ignore a receipt on their
  * consume routes, so neither choice can fall back to one of those routes.
@@ -81,6 +92,7 @@ export async function redeemResetCredit(
       body: JSON.stringify({ accountId, accountReceipt }),
     });
     if (resp.status === 409 && (await readAnyJson(resp))?.code === "account_changed") return accountChanged(t);
+    if (resp.status === 403 && isSessionRequired(resp, await readAnyJson(resp))) return sessionRequired(t);
     const result = await readJsonIfOk<{ code: string; remaining?: number }>(resp);
     if (!result) return { ok: false, toast: t("codexAuth.resetError") };
     return settledResult(result, t, load);
@@ -143,6 +155,7 @@ async function redeemSelectedResetCredit(
     return { ok: false, attempt: "settled", toast: t("codexAuth.resetCreditConflict") };
   }
   if (resp.status === 409 && code === "account_changed") return accountChanged(t);
+  if (isSessionRequired(resp, body)) return sessionRequired(t);
   const targetRefused = (resp.status === 409 && body?.error === "target_changed")
     || isLocalTargetCheckFailure(resp);
   const localValidation = resp.status === 400 && typeof body?.error === "string" && LOCAL_VALIDATION_ERRORS.has(body.error);
