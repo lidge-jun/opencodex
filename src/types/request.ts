@@ -266,6 +266,8 @@ export interface OcxParsedRequest {
    * (see src/responses/compaction.ts).
    */
   _compactionRequest?: boolean;
+  /** Final-route, config-owned outbound history budget. Never read from client input or stored in replay. */
+  _compactionHistoryMaxTokens?: number;
   /**
    * This summary still carries images that `omitEarlierCompactionImages` would replace with notes, kept
    * for the prompt cache. A size refusal replaces them and sends the summary once more.

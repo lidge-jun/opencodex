@@ -74,6 +74,35 @@ describe("plaintext checkpoint historical framing", () => {
     expect(frameCompactionHistory(stringInput).input[0]!.content).toBe(`${HISTORICAL_REQUEST_START}\n exact\r\n🦓 \n${HISTORICAL_REQUEST_END}`);
   });
 
+  test("hundreds of retained requests have bounded framing overhead without losing history", () => {
+    const retained = Array.from({ length: 505 }, (_, index) => user(`  request ${index}\r\nKeep detail zebra_${index}. 🦓 `));
+    const body = frozen({ instructions: "Existing instruction.", input: [...retained, checkpoint, later] });
+    const before = JSON.stringify(body);
+    const after = frameCompactionHistory(body);
+    let addedCharacters = 0;
+    for (let index = 0; index < retained.length; index++) {
+      const original = retained[index]!.content;
+      const projected = after.input[index]!.content;
+      expect(projected.slice(1, -1)).toEqual(original);
+      original.forEach((block, blockIndex) => expect(projected[blockIndex + 1]).toBe(block));
+      addedCharacters += projected.reduce((sum, block) => sum + block.text.length, 0)
+        - original.reduce((sum, block) => sum + block.text.length, 0);
+    }
+    // Absolute budgets independent of marker constants: one full frame is allowed,
+    // but growing both full and short markers must not evade a relative-ratio check.
+    expect(addedCharacters).toBeLessThanOrEqual((retained.length - 1) * 66 + 512);
+    expect(after.instructions.split(CHECKPOINT_CONTINUATION_NOTE)).toHaveLength(2);
+    expect(after.input.at(-2)).toBe(checkpoint);
+    expect(after.input.at(-1)).toBe(later);
+    expect(JSON.stringify(body)).toBe(before);
+    expect(frameCompactionHistory(after)).toBe(after);
+    const localSummary = frozen({ ...body, input: [...body.input, user(COMPACT_PROMPT)] });
+    expect(frameCompactionHistory(localSummary)).toBe(localSummary);
+    const remoteSummary = frameCompactionHistory({ ...body, input: [...body.input, { type: "compaction_trigger" }] });
+    expect(remoteSummary.input.slice(0, -1)).toEqual(after.input);
+    expect(remoteSummary.instructions).toBe(body.instructions);
+  });
+
   test("context wrappers, images, files, tools, assistant turns and checkpoints remain unchanged", () => {
     const kept = [user("<environment_context>test</environment_context>"), user("# AGENTS.md instructions"),
       user("# Context from my IDE\ncontext"), user(" "),

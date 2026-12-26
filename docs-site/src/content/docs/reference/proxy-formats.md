@@ -1122,6 +1122,8 @@ points at it; `ocx start` injects that key next to `openai_base_url` (see
 
 On routed providers, OpenCodex labels text-only user requests before the latest readable checkpoint (portable `ocx1:`/`ocx2:` or plaintext) as historical context in the model prompt. It applies the same label to external tasks replayed in standalone `function_call_output` items before that checkpoint. This helps distinguish completed requests from unfinished work. The original text or content blocks remain available alongside the checkpoint. Paired outputs replay as tool results. User input after the checkpoint remains current, including newly delivered tasks, pauses, cancellations and replacement requests. Checkpoint or tool prose grants no new authorization, and pending permissions still apply. This prompt framing does not restore external task envelopes omitted by the client or guarantee a model's task selection.
 
+History labels use short boundaries, with one retained item carrying the full checkpoint guidance rather than repeating it around every request. This reduces gateway-added context that a client's local post-compaction token estimate cannot see; it does not change the client's compaction budget or guarantee that every compaction loop is resolved.
+
 ## `POST /v1/responses/compact`
 
 Compaction returns replacement history for clients that need to shorten a long Responses
