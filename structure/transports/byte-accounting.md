@@ -506,12 +506,13 @@ the original JSON; other payloads stay plain version-1 JSON.
 References, digests, prospective reservations and disk totals measure the physical
 envelope. The reader accepts both formats and enforces the decoded-record ceiling
 before bounded decompression, then validates the original response ID and payload.
-The resident-memory cap remains based on decoded content. Records have no parent-file
-dependencies, and existing files are not rewritten. Rolling back the writer must keep
-the envelope reader until these records expire. Downgrade: an older binary without the
-reader fails such a record as `spill_corrupt`, so a continuation that needed it answers
-`previous_response_not_found` and the client must resend its full history once; plain
-records stay readable both ways.
+For each string value containing a code unit above U+00FF, resident accounting adds the excess, if any, of two bytes per UTF-16 unit over its UTF-8 size. Property names and ASCII siblings keep their original charge.
+Snapshot and spill payload caps measure serialized bytes. Windows ACL publication also requires room for the decoded history in pinned memory. Even an empty queue refuses an oversized history before publication with `ECAPACITY` and a failure tombstone.
+Connection-owned WebSocket histories are memory-only. Higher charges can cause earlier refusal or eviction under the shared resident cap even while a socket stays open. No spill or snapshot can restore these entries.
+A history that exceeds the resident cap only through this charge takes the existing oversized path. On Windows, a candidate accepted into the ACL publication queue stays resident until publication ends, so pruning can drop connection-owned histories while it waits. Its disk reservation can reclaim older spills before acceptance, even when the candidate is then refused with a tombstone.
+Response completion does not guarantee replay. On `previous_response_not_found`, resend the full history.
+Records have no parent-file dependencies. Existing files are unchanged. Keep the envelope reader on rollback until these records expire.
+Older binaries without that reader report `spill_corrupt` for envelopes and return `previous_response_not_found` for affected continuations. Plain records stay readable both ways.
 `tests/responses/responses-spill-compression.test.ts` covers size savings, bounded
 decoding, legacy records, a payload carrying its own `version`, snapshot reload and
 thread-isolated replay.

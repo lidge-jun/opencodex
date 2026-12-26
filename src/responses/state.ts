@@ -28,7 +28,7 @@ import { normalizedClientThreadId, replayScopeMatches, validReplayOwnerKey } fro
 import { bindConnectionScopeStore, connectionReplayScopeAcceptsEntry, connectionScopeEntryExpired, forgetConnectionScopeEntry, isConnectionOwnedResponseState, noteConnectionScopeEntry, oldestConnectionScopeResident, planConnectionScopeEvictions, type ConnectionReplayScope } from "./state/connection-scope";
 export { mintConnectionReplayScope, connectionReplayScopeLive, connectionReplayScopeForThread, connectionReplayScopeOwnerKey, releaseConnectionReplayScope, type ConnectionReplayScope } from "./state/connection-scope";
 import { hasPendingClientToolCall } from "./state/unforced-store-false";
-import { computeResponseStateMetrics, type ResponseStateMetrics } from "./state/metrics";
+import { computeResponseStateMetrics, residentEntryBytes, type ResponseStateMetrics } from "./state/metrics";
 export type { ResponseStateMetrics } from "./state/metrics";
 export type { ResponseStateTempRecoveryResult, ResponseStateTempRecoveryOptions } from "./state/temp-recovery";
 export type { ResponseSpillDirInspection } from "./spill-store";
@@ -282,7 +282,7 @@ function serializedBytes(value: unknown): number | null {
 
 function measureResidentEntry(id: string, entry: ResidentInput): ResidentResponseState | null {
   const indices = loweredAgentIndices(entry.items);
-  const sizeBytes = serializedBytes({
+  const sizes = residentEntryBytes({
     responseId: id,
     createdAt: entry.createdAt,
     ...(entry.clientThreadId ? { clientThreadId: entry.clientThreadId } : {}),
@@ -293,7 +293,7 @@ function measureResidentEntry(id: string, entry: ResidentInput): ResidentRespons
     ...(entry.providers ? { providers: entry.providers } : {}),
     ...(entry.unforcedStoreFalse ? { unforcedStoreFalse: entry.unforcedStoreFalse } : {}),
   });
-  return sizeBytes === null ? null : { kind: "resident", ...entry, loweredAgentIndices: indices, sizeBytes };
+  return sizes === null ? null : { kind: "resident", ...entry, loweredAgentIndices: indices, ...sizes };
 }
 
 function considerBudgetCandidate(id: string, entry: StoredResponseState): void {
@@ -546,7 +546,7 @@ function admitOversizedCandidate(
   // The resident measurement includes snapshot-only indices. Only reject a definite
   // overflow here; the publisher checks the exact encoded spill size below.
   const snapshotBytes = serializedBytes({ loweredAgentIndices: candidate.loweredAgentIndices }) ?? 0;
-  if (candidate.sizeBytes - snapshotBytes > responseSpillPayloadCap()) {
+  if (candidate.serializedBytes - snapshotBytes > responseSpillPayloadCap()) {
     admissionCounters.oversizedDrops += 1;
     replaceWithSpillFailure(id, expected, { deferSpillUnlink: true });
     return;

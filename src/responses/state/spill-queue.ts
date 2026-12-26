@@ -65,6 +65,12 @@ function requireStore(): SpillQueueStore {
  * icacls outage cannot turn the serialized queue into an unbounded resident backlog.
  */
 const MAX_PENDING_RESPONSE_SPILL_BYTES = MAX_RESPONSE_SPILL_PAYLOAD_BYTES;
+let pendingByteCap = MAX_PENDING_RESPONSE_SPILL_BYTES;
+
+/** Exercise pinned-memory refusal without allocating a production-sized string. */
+export function setPendingSpillByteCapForTests(bytes: number): void {
+  pendingByteCap = Math.min(bytes, MAX_PENDING_RESPONSE_SPILL_BYTES);
+}
 
 interface PendingResponseSpill {
   id: string;
@@ -278,7 +284,7 @@ export function queuePendingResponseSpill(
     return;
   }
   const inheritedSpill = cancelPendingResponseSpill(id) ?? options.supersededSpill;
-  if (pendingResponseSpillBytes + candidate.sizeBytes > MAX_PENDING_RESPONSE_SPILL_BYTES) {
+  if (pendingResponseSpillBytes + candidate.sizeBytes > pendingByteCap) {
     noteSpillWriteFailure(null, "ECAPACITY");
     requireStore().replaceWithSpillFailure(id, candidate);
     requireStore().deferSupersededSpill(inheritedSpill);
@@ -694,6 +700,7 @@ export function spillQueueReferencedSpillFileNames(): Set<string> {
 
 /** Test-only: release queued jobs and zero the queue-owned byte accounting. */
 export function resetSpillQueueForTests(): void {
+  pendingByteCap = MAX_PENDING_RESPONSE_SPILL_BYTES;
   for (const id of [...pendingResponseSpillById.keys()]) cancelPendingResponseSpill(id);
   pendingResponseSpillById.clear();
   reservedResponseSpillBytes = 0;
