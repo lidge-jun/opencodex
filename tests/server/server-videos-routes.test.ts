@@ -4,9 +4,11 @@
  * a local fake upstream, and one usage.jsonl row per call. No paid API, no real credential.
  */
 import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { zstdCompressSync } from "node:zlib";
 import { getDefaultConfig, saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
 import { VIDEO_HANDLE_KEY_FILE } from "../../src/server/video-handle";
@@ -211,6 +213,39 @@ test("a trickling create upload through the real server is refused at the deadli
     expect(seen).toEqual([]);
   } finally {
     clearInterval(tick);
+    setVideoCreateBodyTimeoutForTests(undefined);
+    await server.stop(true);
+  }
+});
+
+test("a complete create upload that waits for the shared budget is not refused as a slow upload", async () => {
+  saveConfig(localVideoConfig());
+  setVideoCreateBodyTimeoutForTests(200);
+  const server = startServer(0);
+  const signal = new AbortController().signal;
+  const other = (await inboundBodyBudget.acquire(1, signal))!;
+  try {
+    // Repeated text decodes past the 8 MiB reservation; random text raises the bound above it.
+    const prompt = randomBytes(256 * 1024).toString("base64") + "a repeated line ".repeat(1024 * 1024);
+    const body = zstdCompressSync(new TextEncoder().encode(JSON.stringify({ model: "aistudio/m", prompt })));
+    const pending = fetch(new URL("/v1/videos", server.url), {
+      method: "POST", headers: { "content-type": "application/json", "content-encoding": "zstd" }, body,
+    });
+    const capacity = inboundBodyBudget.capacity();
+    await other.grow(capacity, signal);
+    let waited = false;
+    for (let i = 0; i < 100 && !waited; i++) { waited = inboundBodyBudget.snapshot().queuedRequests === 1; if (!waited) await Bun.sleep(10); }
+    expect(waited).toBe(true);
+    await Bun.sleep(400);
+    expect(inboundBodyBudget.snapshot().queuedRequests).toBe(1);
+    other.release();
+    const response = await pending;
+    expect(response.status).not.toBe(408);
+    await response.text();
+    for (let i = 0; i < 100 && inboundBodyBudget.snapshot().activeLeases !== 0; i++) await Bun.sleep(10);
+    expect(inboundBodyBudget.snapshot()).toMatchObject({ activeLeases: 0, reservedBytes: 0 });
+  } finally {
+    other.release();
     setVideoCreateBodyTimeoutForTests(undefined);
     await server.stop(true);
   }
