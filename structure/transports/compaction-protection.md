@@ -17,6 +17,12 @@ clears any inherited private budget and sets the request-local budget only for
 selected non-OpenAI-operated Responses destinations. Other adapters and native
 OpenAI-operated destinations do not acquire this policy. No new persistent
 conversation state, credential or timer is introduced.
+The history budget does not require lane identity. The rapid guard additionally
+requires `affinityLaneFromRequest`: thread/session/parent identity, then
+`x-opencode-session`, then a usable non-Hermes conversation fallback. A parent
+qualifies a specific child thread/session when both exist. Authenticated
+admission without a principal cannot bind. Without a lane, budget eligibility
+remains but no rapid-compaction refusal occurs.
 
 ## Outbound history projection
 
@@ -32,6 +38,10 @@ grants no authority. This is not a hard total-context cap.
 `src/adapters/openai-responses/passthrough.ts` applies the projection after all
 replay-index consumers and before portable checkpoint lowering, for generation
 and summarization. Unresolved previous-response references are not projected.
+Candidate provenance is captured on cloned original items before repair, with
+non-serialized symbols that survive spreads. A repaired tool result cannot
+become a candidate or displace the newest original request. If a later rewrite
+loses provenance, that item is protected from removal.
 Canonical raw input, item identity, replay prefix lengths and session files are
 unchanged. The [checkpoint continuation contract](responses.md#decoded-checkpoint-continuation)
 and all existing permission and cancellation gates remain authoritative.
@@ -53,6 +63,9 @@ chain. Manual compaction does not consume an automatic allowance. Every supplied
 authoritative manual metadata copy must agree; WebSocket handshake metadata
 cannot exempt a request. Accepted receipts are single-use and cannot advance a
 replaced task's entry.
+Task identity includes multimodal user messages and recognized external-task
+envelopes independently of text-only removal eligibility. The first explicit
+turn ID resets a chain previously lacking turn metadata; omitted IDs do not.
 
 `src/server/responses/core-pipeline.ts` records accepted ordinary requests only on
 an OK HTTP response. The refusal uses `src/lib/client-error-body.ts`'s closed

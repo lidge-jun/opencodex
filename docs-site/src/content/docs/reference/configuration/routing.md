@@ -33,6 +33,13 @@ and stops repeated rapid automatic compactions for the same task:
 `historyMaxTokens` is an integer from 256 through 100000; `maxRapidCompactions`
 is an integer from 1 through 10, default 3. Malformed hand edits disable only this
 block with a warning; configuration writes reject them. Other routes stay unchanged.
+History-budget eligibility is independent of lane identity. Rapid-compaction
+refusal additionally requires an affinity lane: `thread-id`, `session_id` /
+`session-id`, or `x-codex-parent-thread-id` (parent qualifies a child when both
+exist), then `x-opencode-session`, then a usable conversation-id fallback.
+Log-only Hermes fallback digests do not establish a lane. Authenticated requests
+must also have an admitted principal. Without a usable lane, the history budget
+still applies but rapid compactions are not refused by this guard.
 
 The history budget keeps whole older text-only user requests newest-first before
 the latest readable checkpoint. It always preserves the latest original request
@@ -40,6 +47,8 @@ before that checkpoint, the checkpoint itself, later input, rules/context wrappe
 attachments and tool items. Omitted text is replaced by a notice. This is a
 heuristic **history budget, not a total context cap**: protected input may exceed it.
 The original session and canonical continuation replay are not edited or deleted.
+Eligibility comes from original user items before tool-output repair; repaired
+tool results cannot become removable requests or displace the protected task.
 
 With the default rapid limit, a fourth automatic compaction is refused locally
 when the same task compacts less than ten minutes apart with fewer than eight
@@ -50,6 +59,9 @@ the budget, then send a new instruction in the same conversation or run one manu
 `/compact`. A new task, explicit new turn, manual compaction, eight accepted ordinary
 requests, or the ten-minute gap resets the chain. Guard state is process-local,
 bounded to 1024 lanes with a 30-minute TTL, and clears on restart.
+Task identity includes multimodal user messages and recognized external-task
+envelopes; it is not restricted to text-only history eligible for removal. The
+first explicit turn ID also starts a new chain after requests without turn IDs.
 
 ### Model alias discovery
 

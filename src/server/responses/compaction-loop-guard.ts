@@ -14,7 +14,7 @@ export class CompactionLoopGuard {
     const { lane, task, turn, compact, manual, limit, now } = input;
     for (const [key, entry] of this.lanes) if (now - entry.updated >= TTL_MS) this.lanes.delete(key);
     let entry = this.lanes.get(lane);
-    if (!entry || entry.task !== task || (turn !== undefined && entry.turn !== undefined && entry.turn !== turn) || manual) {
+    if (!entry || entry.task !== task || (turn !== undefined && entry.turn !== turn) || manual) {
       entry = { task, ...(turn ? { turn } : {}), updated: now, lastCompact: 0, rapid: 0, accepted: 0 };
     }
     if (turn !== undefined) entry.turn = turn;

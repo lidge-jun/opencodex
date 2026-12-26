@@ -83,6 +83,28 @@ describe("compaction protection config and request policy", () => {
       expect(parsed._compactionHistoryMaxTokens).toBe(variant === "no-lane" ? 2000 : undefined);
     }
   });
+
+  test("multimodal instructions and external task envelopes reset an exhausted task without turn metadata", () => {
+    const image = { type: "input_image", image_url: "https://example.invalid/synthetic.png" };
+    for (const task of [
+      { type: "message", role: "user", content: [{ type: "input_text", text: "Inspect the new synthetic image." }, image] },
+      { type: "message", role: "user", content: [image] },
+      { type: "function_call_output", id: "task_synthetic", namespace: "functions", name: "task", output: "A new authorized external task." },
+      { type: "function_call_output", id: "task_synthetic", namespace: "functions", name: "task", output: [{ type: "input_text", text: "Inspect this task image." }, image] },
+    ]) {
+      const lane = randomUUID();
+      const check = (items: unknown[]) => {
+        const parsed = parseRequest({ model: "m", input: [...input(), ...items, { type: "compaction_trigger" }] });
+        parsed._compactionRequest = true;
+        return prepareCompactionProtection({ req: new Request("http://localhost/v1/responses", { headers: { "thread-id": lane } }),
+          config: config(), logCtx: { model: "", provider: "" }, options: {}, parsed, provider: gateway, providerName: "gw", adapterName: "openai-responses" });
+      };
+      for (let index = 0; index < 3; index++) expect(check([]).refusal).toBeUndefined();
+      expect(check([]).refusal?.status).toBe(400);
+      for (let index = 0; index < 3; index++) expect(check([task]).refusal).toBeUndefined();
+      expect(check([task]).refusal?.status).toBe(400);
+    }
+  });
 });
 
 describe("real handler outbound policy", () => {

@@ -105,4 +105,22 @@ describe("outbound retained-history budget", () => {
     expect(wire(native, input, 256).sent).toEqual(wire(native, input).sent);
     expect(JSON.stringify(wire(native, input, 256).sent)).toContain("old_0 " );
   });
+
+  test("orphan output repair cannot become the protected request or a removable history candidate", () => {
+    const task = user("Preserve the original pending task zebra_pending. ".repeat(100));
+    for (const type of ["function_call_output", "custom_tool_call_output", "shell_call_output", "local_shell_call_output"]) {
+      const orphan = { type, call_id: "missing_call", output: "Synthetic orphan output zebra_output. ".repeat(100) };
+      for (const capability of [{ statelessResponses: true }, { requiresPairedResponsesToolResults: true }]) {
+        for (const suffix of [[], [{ type: "compaction_trigger" }], [user(COMPACT_PROMPT)]]) {
+          const input = [...old().slice(0, 3), task, orphan, checkpoint, current, ...suffix];
+          const compact = suffix.some(item => "type" in item && item.type === "compaction_trigger");
+          const result = wire({ ...gateway, ...capability }, input, 256, compact);
+          expect(JSON.stringify(result.sent)).toContain("zebra_pending");
+          expect(JSON.stringify(result.sent)).toContain("zebra_output");
+          expect(JSON.stringify(result.sent)).not.toContain("old_0 ");
+          expect(result.body.input).toEqual(input);
+        }
+      }
+    }
+  });
 });

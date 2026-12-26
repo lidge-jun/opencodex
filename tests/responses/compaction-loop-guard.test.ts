@@ -40,6 +40,18 @@ describe("rapid compaction circuit breaker", () => {
     expect(guard.check({ ...base, task: "new" }).blocked).toBe(true);
   });
 
+  test("the first explicit turn resets an exhausted chain, while omitted turns do not", () => {
+    const guard = new CompactionLoopGuard();
+    const base = { lane: "a", task: "t", compact: true, limit: 3, now: 1000 };
+    for (let index = 0; index < 3; index++) expect(guard.check(base).blocked).toBe(false);
+    expect(guard.check(base).blocked).toBe(true);
+    expect(guard.check({ ...base, turn: "first_turn" }).blocked).toBe(false);
+    expect(guard.check(base).blocked).toBe(false);
+    expect(guard.check({ ...base, turn: "first_turn" }).blocked).toBe(false);
+    expect(guard.check(base).blocked).toBe(true);
+    expect(guard.check({ ...base, turn: "first_turn" }).blocked).toBe(true);
+  });
+
   test("manual compaction resets without consuming the automatic allowance", () => {
     const guard = new CompactionLoopGuard();
     const base = { lane: "a", task: "t", compact: true, limit: 3, now: 1000 };
