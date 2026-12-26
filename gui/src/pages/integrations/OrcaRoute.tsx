@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
+import { invalidateClientResource, setClientResourceData } from "../../client-resource";
 import ClientMark from "../../components/ClientMark";
 import { INTEGRATION_MARKS } from "../../components/integration-marks";
+import { useDataSurface } from "../../data-surface";
 import { useT } from "../../i18n/shared";
 import { Switch } from "../../ui";
 
@@ -16,26 +18,21 @@ type Message = "running" | "started" | "failed" | "changed";
 // counts and bulk actions. Older servers retain the read-only shared route.
 export default function OrcaRoute({ apiBase, active, onOpen }: Props) {
   const t = useT();
-  const [enabled, setEnabled] = useState<boolean | null>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
-  const [revision, setRevision] = useState(0);
   const routeUrl = apiBase + "/api/orca/route";
-
-  useEffect(() => {
-    if (!active) return;
-    const abort = new AbortController();
-    void (async () => {
-      let mode: boolean | null = null;
-      try {
-        const response = await fetch(routeUrl, { signal: abort.signal, cache: "no-store" });
-        const value = response.ok && await response.json();
-        if (value?.supported === true && typeof value.enabled === "boolean") mode = value.enabled;
-      } catch { /* The shared route remains usable when the launcher is unavailable. */ }
-      if (!abort.signal.aborted) setEnabled(mode);
-    })();
-    return () => abort.abort();
-  }, [active, routeUrl, revision]);
+  // A save can finish after the user has moved between the overview and the
+  // tab. Publish to their shared resource and supersede any older read.
+  const key = `integration-orca:${apiBase}`;
+  const read = useCallback(async (signal: AbortSignal): Promise<boolean | null> => {
+    const response = await fetch(routeUrl, { signal, cache: "no-store" });
+    const value = response.ok && await response.json();
+    return value?.supported === true && typeof value.enabled === "boolean" ? value.enabled : null;
+  }, [routeUrl]);
+  const route = useDataSurface(key, [apiBase], read, {
+    enabled: active, isEmpty: value => value === null, staleAfterMs: 0,
+  });
+  const enabled = route.state.showError ? null : route.state.data ?? null;
 
   async function act(launch: boolean) {
     if (enabled === null || pending) return;
@@ -53,12 +50,12 @@ export default function OrcaRoute({ apiBase, active, onOpen }: Props) {
         if (result?.error === "running") setMessage("running");
         else if (result?.error === "changed") setMessage("changed");
         else setMessage("failed");
-        setRevision(n => n + 1);
+        invalidateClientResource(key);
       } else if (launch) setMessage("started");
-      else setEnabled(next);
+      else setClientResourceData(key, next);
     } catch {
       setMessage("failed");
-      setRevision(n => n + 1);
+      invalidateClientResource(key);
     } finally {
       setPending(false);
     }

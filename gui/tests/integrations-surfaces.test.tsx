@@ -60,6 +60,7 @@ let journalRows: JournalRow[];
 let putResponse: (request: RecordedRequest) => Response;
 let codexRoutingResponse: () => Response;
 let orcaMode: boolean | undefined;
+let orcaSaveDelay: Promise<void> | undefined;
 let codexDesiredEnabled = true;
 let deleteResponse: () => Response;
 let previewResponse: (body: Record<string, unknown>, signal?: AbortSignal | null) => Response | Promise<Response>;
@@ -146,6 +147,7 @@ beforeEach(() => {
   };
   failExtraSources = false;
   orcaMode = undefined;
+  orcaSaveDelay = undefined;
   lazycodexRoles = { lazycodex: { detected: false }, omoJsonc: null, roles: [] };
 
   const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -158,7 +160,10 @@ beforeEach(() => {
     };
     requests.push(request);
     if (url.endsWith("/api/orca/route")) {
-      if (method === "PUT") orcaMode = request.body.enabled;
+      if (method === "PUT") {
+        await orcaSaveDelay;
+        orcaMode = request.body.enabled;
+      }
       return json({ supported: orcaMode !== undefined, enabled: orcaMode });
     }
     if (url.endsWith("/api/orca/launch")) return json({ error: "running" }, 409);
@@ -1911,6 +1916,32 @@ test("Orca saves a launch preference independently, requires a separate click an
   expect(panel.textContent).toContain("connect directly");
   expect(panel.textContent).not.toContain("Select the local computer");
   expect(orcaMode).toBe(false);
+});
+
+test("the Orca tab receives a save that finishes after leaving the overview", async () => {
+  testWindow.location.hash = "#integrations";
+  orcaMode = false;
+  let finish!: () => void;
+  orcaSaveDelay = new Promise<void>(resolve => { finish = resolve; });
+  const [{ createRoot }, { LanguageProvider }, { default: Integrations }] = await Promise.all([
+    import("react-dom/client"), import("../src/i18n/provider"), import("../src/pages/Integrations"),
+  ]);
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<LanguageProvider><Integrations apiBase={apiBase} /></LanguageProvider>);
+  });
+  const card = container.querySelector('.integration-card[data-client="orca"]')!;
+  await act(async () => { card.querySelector<HTMLButtonElement>('[role="switch"]')!.click(); });
+  await act(async () => {
+    card.querySelector<HTMLButtonElement>(".integration-card-link")!.click();
+    await testWindow.happyDOM.waitUntilComplete();
+  });
+  const panel = container.querySelector<HTMLElement>("#integrations-panel-orca")!;
+  expect(panel.hidden).toBe(false);
+  await act(async () => { finish(); });
+  expect(orcaMode).toBe(true);
+  expect(panel.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+  expect(requests.filter(r => r.method !== "GET")).toHaveLength(1);
 });
 
 test("the LazyCodex role section sits on the omo tab and only when LazyCodex is detected", async () => {
