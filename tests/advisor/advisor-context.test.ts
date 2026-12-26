@@ -115,6 +115,20 @@ describe("advisorTranscript", () => {
     expect(transcript.length).toBeLessThan(10_000);
     expect(transcript).toContain("[truncated");
   });
+
+  test("cuts never leave half of an emoji for the advisor's provider to reject", () => {
+    const input = [
+      { role: "user", content: "x".repeat(3_999) + "😀" + "y".repeat(50) },
+      ...Array.from({ length: 30 }, () => ({ role: "assistant", content: [{ type: "output_text", text: "😀".repeat(1_900) }] })),
+    ];
+    for (let shift = 0; shift < 2; shift += 1) {
+      const parsed = parseRequest({ model: "deepseek/deepseek-v4", stream: false, input: [{ role: "user", content: "s".repeat(shift) || "-" }, ...input] });
+      const transcript = advisorTranscript(parsed);
+      expect(transcript).toContain("middle of the conversation omitted");
+      expect(transcript).toContain("x".repeat(3_999) + "… [truncated 52 chars]");
+      expect(transcript.isWellFormed()).toBe(true);
+    }
+  });
 });
 
 describe("buildAdvisorUserPrompt", () => {
