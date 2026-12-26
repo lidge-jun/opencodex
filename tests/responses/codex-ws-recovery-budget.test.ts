@@ -844,7 +844,12 @@ for (const enforced of [false, true]) {
     const input = [...initial, answer, message('b'.repeat(8 * 1024 * 1024))];
     globalThis.fetch = Object.assign(async (_url: unknown, init?: RequestInit) => {
       httpSends++;
-      const body = JSON.parse(new TextDecoder().decode(init!.body as Uint8Array));
+      const encoding = new Headers(init?.headers).get('content-encoding');
+      const raw = init!.body as Uint8Array;
+      const decoded = encoding === 'zstd' ? Bun.zstdDecompressSync(raw)
+        : encoding === 'gzip' ? Bun.gunzipSync(raw)
+        : raw;
+      const body = JSON.parse(new TextDecoder().decode(decoded));
       expect(body.input).toEqual(input);
       expect(body.previous_response_id).toBeUndefined();
       return new Response('full HTTP recovery', { headers: { 'content-type': 'text/event-stream' } });
