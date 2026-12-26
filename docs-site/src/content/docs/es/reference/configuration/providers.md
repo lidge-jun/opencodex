@@ -726,6 +726,10 @@ Los proveedores de claves API pueden tener una clave literal o una referencia de
 
 OrcaRouter expone ambos formularios explícitamente: `orcarouter` es el proveedor de claves API manual y `orcarouter-oauth` ejecuta el consentimiento del navegador con S256 PKCE, luego almacena la clave API duradera devuelta como una credencial de cuenta. El público por defecto divide intencionalmente la autenticación (`https://www.orcarouter.ai`) de la inferencia (`https://api.orcarouter.ai/v1`). Establecer `ORCAROUTER_BASE_URL` antes del inicio de sesión de la primera cuenta para una implementación autohospedada de un origen, o usar `ORCAROUTER_AUTH_BASE_URL` y `ORCAROUTER_API_BASE_URL` para orígenes separados. Para un punto final autoalojado privado/loopback, **antes del primer inicio de sesión**, cree o actualice `providers["orcarouter-oauth"]` con `adapter: "openai-chat"`, el previsto `baseUrl`, `authMode: "oauth"` y un `allowPrivateNetwork: true` explícito. El inicio de sesión conserva esa configuración del operador y nunca la otorga una anulación de URL. Sin ella, la validación de destino rechaza el punto final local para la inferencia y el descubrimiento de modelos. El oyente de devolución de llamada del navegador OAuth en sí no requiere esta opción de proveedor. Ver el [Ejemplo de configuración de OrcaRouter](/es/guides/api-key-catalog/).
 
+### Open Design Cloud
+
+`opendesign` — credenciales de dos planos y ventanas de cuota por espacio de trabajo: [Open Design](/es/reference/configuration/opendesign/).
+
 <a id="provider-diagnostic-outbound-safety"></a>
 
 ## Seguridad de salida de diagnóstico del proveedor

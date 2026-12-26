@@ -1038,6 +1038,8 @@ setting and never grants it from a URL override. Without it, destination validat
 local endpoint for inference and model discovery. The OAuth browser callback listener itself
 does not require this provider opt-in. See the [OrcaRouter setup example](/guides/api-key-catalog/).
 
+### Open Design Cloud — see [Open Design](/reference/configuration/opendesign/).
+
 ## Provider diagnostic outbound safety
 
 Dashboard connection tests and live model discovery use a bounded GET-only transport. Without an

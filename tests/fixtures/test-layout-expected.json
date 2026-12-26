@@ -837,6 +837,7 @@
   "ocx-run.test.ts": "cli",
   "omlx-phase-policy.test.ts": "config",
   "opaque-proxy-tunnel-protocol.test.ts": "lib",
+  "opendesign-device.test.ts": "oauth",
   "opaque-proxy-tunnel.test.ts": "lib",
   "optional-desktop-upstream.test.ts": "lib",
   "optional-shutdown-hooks.test.ts": "lib",
