@@ -9,14 +9,13 @@ ayarını açıklar. Varsayılan 256 MiB olarak kalır; yapılandırılan değer
 ile 512 MiB arasında sınırlandırılır. Sınırı değiştirdikten sonra dinleyici ve
 okuyucuların aynı sınırı kullanması için proxy'yi yeniden başlatın.
 
-Önceki 512 MiB paylaşılan bütçe varsayılanını korumak, aşağıda açıklanan kuyruk ve
+Paylaşılan bütçe varsayılan olarak 1 GiB'dır. Bütçeyi artırmak, aşağıda açıklanan kuyruk ve
 yanıtın yaşam döngüsü boyunca rezervasyonun tutulmasına ilişkin ödünleşimleri ortadan kaldırmaz.
 
 ## Paylaşılan bütçeyi açıkça seçin
 
 `maxConcurrentInboundBodyBytes`, `config.json` içinde bayt cinsinden isteğe bağlı bir
-**üst düzey** ayardır. Varsayılanı önceki gibi **512 MiB (`536870912`)**
-olarak kalır. Ayar atlanırsa, `0` veya geçersiz bir değer verilirse bu varsayılan kullanılır.
+**üst düzey** ayardır. Varsayılanı **1 GiB (`1073741824`)** değeridir. Ayar atlanırsa, `0` veya geçersiz bir değer verilirse bu varsayılan kullanılır.
 Geçerli bir pozitif tam sayı, kullanıldığı anda **512 MiB–2 GiB (`536870912`–`2147483648`)**
 aralığına sınırlandırılır. Değişiklikten sonra proxy'yi yeniden başlatın. Aynı süreçteki tüm
 dinleyiciler tek bütçeyi paylaşır; bu bütçe `appOwnedMemoryBudgetMb` ayarından ayrıdır.
@@ -39,7 +38,7 @@ RAM'i otomatik algılamaz veya bütçeyi buna göre seçmez.
 Etkin sınır 256 MiB'ı aştığında kapsanan her HTTP isteği, **gövdeden herhangi
 bir veri okunmadan önce** istek başına etkin payın tamamını ayırmalıdır. Bu rezervasyonlar
 süreç genelindeki `maxConcurrentInboundBodyBytes` bütçesini paylaşır; varsayılan
-**512 MiB** olarak kalır.
+**1 GiB** değeridir.
 
 Boyut denetimli JSON ayrıştırması tamamlanmadan önce küçük bir `Content-Length`
 veya küçük bir sıkıştırılmış aktarım gövdesi rezervasyonu azaltmaz. Kabul
@@ -55,11 +54,10 @@ boyutunun yerine geçmez. Rezervasyon yalnızca azalır ve başlangıçta ayrıl
 istek başına payı aşmaz; daha büyük bir normalleştirilmiş JSON ölçümü bile
 rezervasyonu artırmaz.
 
-**Varsayılan 512 MiB paylaşılan bütçe** ve **istek başına 512 MiB sınırı** ile,
-henüz ayrıştırılmamış **yalnızca bir yükleme** tam payını ayırabilir. Ayrıştırma rezervasyonu
-**bir bayta** indirse bile kalan kapasite 512 MiB'dan azdır. Sonraki tam pay, yeterli kapasite
-serbest bırakılana kadar bekler. Dolayısıyla varsayılan, istek başına 512 MiB sınırındaki
-ilk eşzamanlılık sorununu **çözmez**.
+**Varsayılan 1 GiB paylaşılan bütçe** ve **istek başına 512 MiB sınırı** ile, henüz
+ayrıştırılmamış **iki yükleme** tam payını ayırabilir. Önceki istekler **bir bayt** bile olsa
+rezervasyon tuttuğu sürece 1 GiB'dan az yer kalır; bu yüzden aynı anda yalnızca bir tam pay daha
+sığar. Dolayısıyla istek başına 512 MiB sınırında varsayılan yine eşzamanlılığı sınırlar.
 
 `maxConcurrentInboundBodyBytes` değerini açıkça `2147483648` yapmak **2 GiB** seçer ve
 ayrıştırma ile ölçüme dayalı azaltmalardan önce **her biri tam 512 MiB ayıran en fazla
@@ -81,11 +79,27 @@ Görseller, arama ve belirteç sayımı mevcut yapılandırılabilir gövde baş
 sınırlarını korur. xAI köprüsünden geçen görsel düzenleme istekleri için ayrıca 100 MiB sabit sınır vardır. İki sınırdan küçük olanı uygulanır. İç doğrudan çeviri ve kombo çağrıları ikinci bir HTTP alanı
 ayırmaz. Yönetim, ses, bağlam geçmişi ve WebSocket sınırları değişmez.
 
-Bu ek eşzamanlılık kapısı yalnızca etkin `maxInboundBodyBytes` 256 MiB'ı aştığında uygulanır.
-İstek başına ayarı atlamak veya `0` yapmak, 256 MiB varsayılanını korur ve kapıyı kapalı tutar.
-`maxConcurrentInboundBodyBytes` ayarını atlamak veya sıfırlamak ise 512 MiB paylaşılan
-varsayılanını seçer; zaten etkin olan kapıyı devre dışı bırakmaz. Mevcut istek sayısı ve
-diğer kaynak sınırları yine uygulanır.
+Sıkıştırılmamış gövdelerde bu ek eşzamanlılık kapısı yalnızca etkin `maxInboundBodyBytes`
+256 MiB'ı aştığında uygulanır. İstek başına ayarı atlamak veya `0` yapmak, 256 MiB varsayılanını
+korur ve kapıyı kapalı tutar. `maxConcurrentInboundBodyBytes` ayarını atlamak veya sıfırlamak ise
+1 GiB paylaşılan varsayılanını seçer; zaten etkin olan kapıyı devre dışı bırakmaz. Mevcut istek
+sayısı ve diğer kaynak sınırları yine uygulanır.
+
+## Sıkıştırılmış gövdeler
+
+zstd gibi bir `Content-Encoding` taşıyan gövde, küçük bir yükleme büyük bir gövdeye açılabildiği
+için istek başına sınır ne olursa olsun **her zaman** paylaşılan bütçeyi kullanır. Codex ve Remote
+Link bu tür gövdeler gönderir. Sınır en fazla 256 MiB olduğunda istek, gövde okunmadan önce
+**`Content-Length` değerinin dört katını**, en az 8 MiB olmak ve istek başına sınırı aşmamak üzere ayırır. `Content-Length` yoksa
+istek başına sınırın tamamını ayırır. Ayrıştırmadan sonra rezervasyon, yukarıda açıklandığı gibi
+ölçülen boyuta iner.
+
+Ayrılandan daha büyük açılan bir gövde, önce açılabileceği boyutun tamamını ayırmalıdır. Paylaşılan
+bütçeyi aynı anda yalnızca bir böyle gövde aşabilir. Sonraki gövde, kuyruktaki yüklemelerin önünde en
+fazla 120 saniye bekler ve ardından HTTP **503** ile `Retry-After: 5` alarak reddedilir. Bir gövde en
+fazla sıkıştırılmış boyutunun 200 katı ile 8 MiB'dan büyük olanına kadar açılabilir ve istek başına
+sınırı hiçbir zaman aşamaz. Daha büyük bir gövde HTTP **413** ile, `/v1/chat/completions` üzerinde ise
+**400** ile reddedilir.
 
 ## Geçici ret ile büyük gövde arasındaki fark
 
@@ -135,11 +149,11 @@ bu bütçe **süreç RSS'sinin veya ayrıştırılmış nesne yığınının sı
 Çözümleme, dizeler, nesne grafikleri, istek kopyaları ve diğer uygulama durumu ek bellek
 kullandığından gerçek bellek kullanımı bütçeyi aşabilir.
 
-512 MiB paylaşılan varsayılanı yerine 2 GiB seçmek toplam rezervasyon payını dört katına
-çıkarır. İstek başına 512 MiB sınırında bu açık tercih, ayrıştırma öncesinde bir yerine
+1 GiB paylaşılan varsayılanı yerine 2 GiB seçmek toplam rezervasyon payını iki katına
+çıkarır. İstek başına 512 MiB sınırında bu açık tercih, ayrıştırma öncesinde iki yerine
 en fazla dört tam yüklemeyi kabul eder ve olası en yüksek bellek kullanımını artırır.
 Bütçeyi kurulumunuzun bellek payına göre seçin. İstek başına sınır 256 MiB veya altındaysa
-paylaşılan bütçe ayarı ne olursa olsun bu ek kapı kapalı kalır.
+paylaşılan bütçe ayarı ne olursa olsun bu ek kapı sıkıştırılmamış gövdeler için kapalı kalır.
 
 Mümkünse istek başına varsayılan sınırı koruyun. Büyük geçmiş gerektiren bir
 iş akışı için artırırken olası bellek tepe değerinin büyümesini ve sınırlı

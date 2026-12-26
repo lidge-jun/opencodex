@@ -5,13 +5,13 @@ description: "Cómo los límites elevados del cuerpo afectan a la concurrencia H
 
 La [referencia de configuración de proveedores](/es/reference/configuration/providers/) describe `maxInboundBodyBytes`, el tamaño máximo decodificado de un cuerpo JSON entrante. Su valor predeterminado sigue siendo 256 MiB y el intervalo configurable va de 1 MiB a 512 MiB. Reinicia el proxy después de cambiarlo para que el servidor HTTP y los lectores apliquen el mismo límite.
 
-Conservar el presupuesto compartido predeterminado de 512 MiB no elimina los compromisos de espera y duración de las respuestas descritos más abajo.
+El presupuesto compartido predeterminado es de 1 GiB. Aumentarlo no elimina los compromisos de espera y duración de las respuestas descritos más abajo.
 
 <a id="choose-the-shared-budget-explicitly"></a>
 
 ## Elegir explícitamente el presupuesto compartido
 
-`maxConcurrentInboundBodyBytes` es una opción de nivel superior de `config.json`, en bytes. Su valor predeterminado es **512 MiB (`536870912`)**, igual al presupuesto anterior. Omitirla, usar `0` o un valor inválido conserva ese valor. Los enteros positivos válidos se limitan al intervalo **512 MiB–2 GiB (`536870912`–`2147483648`)** al utilizarlos. Reinicia el proxy después de cambiarla. Todos los listeners de un proceso comparten el presupuesto; es independiente de `appOwnedMemoryBudgetMb`.
+`maxConcurrentInboundBodyBytes` es una opción de nivel superior de `config.json`, en bytes. Su valor predeterminado es **1 GiB (`1073741824`)**. Omitirla, usar `0` o un valor inválido conserva ese valor. Los enteros positivos válidos se limitan al intervalo **512 MiB–2 GiB (`536870912`–`2147483648`)** al utilizarlos. Reinicia el proxy después de cambiarla. Todos los listeners de un proceso comparten el presupuesto; es independiente de `appOwnedMemoryBudgetMb`.
 
 Para elegir un límite de 512 MiB por solicitud y activar explícitamente un presupuesto compartido de 2 GiB, incorpora estos campos al nivel superior de `config.json` y reinicia:
 
@@ -28,13 +28,13 @@ Esta decisión del operador aumenta el pico potencial de memoria. El proxy no de
 
 ## Aumentar el límite cambia la concurrencia
 
-Cuando el límite efectivo supera 256 MiB, cada solicitud HTTP cubierta debe reservar toda su capacidad por solicitud **antes de leer el cuerpo**. Las reservas comparten el presupuesto del proceso `maxConcurrentInboundBodyBytes`, cuyo valor predeterminado sigue siendo **512 MiB**.
+Cuando el límite efectivo supera 256 MiB, cada solicitud HTTP cubierta debe reservar toda su capacidad por solicitud **antes de leer el cuerpo**. Las reservas comparten el presupuesto del proceso `maxConcurrentInboundBodyBytes`, cuyo valor predeterminado es **1 GiB**.
 
 Antes de terminar el análisis JSON acotado, un `Content-Length` pequeño o un cuerpo comprimido pequeño no reduce la reserva: ninguno demuestra el tamaño del JSON decodificado o normalizado.
 
 Tras un análisis JSON acotado correcto, la reserva se reduce al mayor tamaño observado entre bytes de transporte, bytes decodificados y la medición existente de JSON normalizado cuando el traductor aporta un presupuesto para ella. La reserva solo disminuye, hasta la capacidad original; una medición normalizada mayor nunca la aumenta. La cantidad de bytes de entrada no sustituye al tamaño normalizado potencialmente mayor; se mantienen las comprobaciones de UTF-8 y JSON vuelto a serializar.
 
-Con **512 MiB compartidos** y **512 MiB por solicitud**, solo **una carga sin analizar** puede reservar toda su capacidad. Aunque el análisis reduzca la reserva a **un byte**, queda menos de 512 MiB, por lo que la siguiente solicitud debe esperar. El valor predeterminado **no** resuelve el problema original de concurrencia con 512 MiB por solicitud.
+Con **1 GiB compartido** y **512 MiB por solicitud**, **dos cargas sin analizar** pueden reservar toda su capacidad. Mientras una solicitud anterior conserve una reserva, aunque sea de **un byte**, queda menos de 1 GiB, por lo que solo cabe una capacidad completa más a la vez. Por eso, el valor predeterminado sigue limitando la concurrencia con 512 MiB por solicitud.
 
 Establecer explícitamente `maxConcurrentInboundBodyBytes` en `2147483648` elige **2 GiB** y admite hasta **cuatro cargas completas de 512 MiB** antes del análisis y las reducciones medidas. Después del análisis no es un límite fijo de cuatro solicitudes: por ejemplo, **ocho solicitudes pequeñas pueden transmitir simultáneamente** si sus reservas reducidas dejan espacio para nuevas admisiones, dentro del presupuesto y los demás límites.
 
@@ -42,7 +42,13 @@ La reserva reducida se mantiene durante el trabajo asíncrono y la espera del pr
 
 Los destinos POST cubiertos son `/v1/responses`, `/v1/responses/compact`, `/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`, `/v1/images/generations`, `/v1/images/edits`, `/v1/embeddings` y `/v1/alpha/search`. Las imágenes, la búsqueda y el recuento de tokens conservan sus límites configurables por cuerpo. Las ediciones enviadas mediante el puente de xAI también tienen un límite fijo de 100 MiB por solicitud. Se aplica el menor de los dos límites. Las llamadas internas de traducción directa y de Combos no reservan una segunda capacidad HTTP. No cambian los límites de administración, audio, historial de contexto ni WebSocket.
 
-Este control adicional solo se activa cuando `maxInboundBodyBytes` efectivo supera 256 MiB. Omitir esa opción o usar `0` conserva los 256 MiB predeterminados y deja el control inactivo. Omitir o poner a cero `maxConcurrentInboundBodyBytes` elige los 512 MiB compartidos predeterminados; no desactiva un control que ya esté activo. Se mantienen los demás límites de solicitudes y recursos.
+Para los cuerpos sin comprimir, este control adicional solo se activa cuando `maxInboundBodyBytes` efectivo supera 256 MiB. Omitir esa opción o usar `0` conserva los 256 MiB predeterminados y deja el control inactivo. Omitir o poner a cero `maxConcurrentInboundBodyBytes` elige el presupuesto compartido predeterminado de 1 GiB; no desactiva un control que ya esté activo. Se mantienen los demás límites de solicitudes y recursos.
+
+## Cuerpos comprimidos
+
+Un cuerpo con `Content-Encoding`, por ejemplo zstd, comparte el presupuesto con **cualquier** límite por solicitud, porque una carga pequeña puede descomprimirse en un cuerpo grande. Codex y Remote Link envían estos cuerpos. Con un límite de hasta 256 MiB, la solicitud reserva **cuatro veces su `Content-Length`**, como mínimo 8 MiB y nunca más que el límite por solicitud, antes de leer el cuerpo. Sin `Content-Length` reserva todo el límite por solicitud. Tras el análisis, la reserva se reduce al tamaño medido, como se describe arriba.
+
+Un cuerpo que se descomprime a más de lo reservado debe reservar primero todo el tamaño al que puede llegar. Solo uno de estos cuerpos a la vez puede superar el presupuesto compartido. El siguiente espera hasta 120 segundos, por delante de las cargas en cola, y después se rechaza con HTTP **503** y `Retry-After: 5`. Un cuerpo puede descomprimirse como máximo hasta el mayor de estos dos valores: 200 veces su tamaño comprimido u 8 MiB, y nunca por encima del límite por solicitud. Uno mayor se rechaza con HTTP **413**, o **400** en `/v1/chat/completions`.
 
 <a id="temporary-refusal-versus-an-oversized-body"></a>
 
@@ -78,6 +84,6 @@ Los mensajes grandes que dirigen o continúan el mismo turno se suman hasta que 
 
 El presupuesto contabiliza unidades de admisión: capacidades completas antes del análisis y reservas medidas después. **No preasigna 2 GiB** ni la cantidad configurada y **no limita la memoria RSS ni el heap de objetos analizados**. La decodificación, las cadenas, los objetos, las copias y otros estados consumen memoria adicional; el uso real puede superar el presupuesto.
 
-Elegir 2 GiB en vez de 512 MiB permite cuatro veces la reserva total. Con 512 MiB por solicitud, admite hasta cuatro cargas completas antes del análisis en lugar de una y aumenta el pico potencial de memoria. Elige según el margen de memoria del despliegue. Un límite por solicitud de 256 MiB o menos deja inactivo este control adicional, independientemente del presupuesto compartido.
+Elegir 2 GiB en vez de 1 GiB permite el doble de reserva total. Con 512 MiB por solicitud, admite hasta cuatro cargas completas antes del análisis en lugar de dos y aumenta el pico potencial de memoria. Elige según el margen de memoria del despliegue. Un límite por solicitud de 256 MiB o menos deja inactivo este control adicional para los cuerpos sin comprimir, independientemente del presupuesto compartido.
 
 Conserva el límite por solicitud predeterminado siempre que sea posible. Auméntalo deliberadamente para flujos con mucho historial, considerando el mayor pico de memoria y la espera acotada.
