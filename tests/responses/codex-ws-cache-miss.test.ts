@@ -182,6 +182,8 @@ test.each([
   { status: 400, status_code: 400 },
   { error: { ...unsupported.error, param: 'input' } },
   { error: { ...unsupported.error, type: 'server_error' } },
+  { code: 'server_is_overloaded' },
+  { output: [{ type: 'message', role: 'assistant' }] },
 ])('a different error envelope cannot authorize persisted-context recovery (%j)', async change => {
   await seed();
   respond = socket => socket.emit({ ...unsupported, ...change });

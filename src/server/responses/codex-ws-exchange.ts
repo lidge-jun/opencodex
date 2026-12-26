@@ -25,7 +25,7 @@ import { UPGRADE_DEADLINE_MS, CODEX_WS_LIVENESS_PING_INTERVAL_MS, CODEX_WS_RESPO
   markCodexWsSocketDeath, codexWsWrapperStatus, isCodexWsTerminalEvent, type CodexWsFailureStage, type CodexWsStageRecord,
   type CodexWsTerminalEvent, codexWsPreOutputRefusalStatus, isEmptyCodexWsLifecycleEvent, isCodexWsMetadataNotice,
   codexWsFrameResponseIds,
-  codexWsFrameHasValidStreamId, codexWsValidRefusalLaneId,
+  codexWsFrameHasNoOutput, codexWsFrameHasValidStreamId, codexWsValidRefusalLaneId,
   markCodexWsPreOutputRefusal, responsesFrameIsReplayUnsafe, type CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
 import { wireElapsedMs, type AttemptWsFallback, type AttemptWsFrame } from "../../usage/attempt-wire";
 import { markAttemptWire } from "./attempt-wire-marks";
@@ -875,7 +875,9 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
           && ((!Object.hasOwn(normalized.payload, "status") && !Object.hasOwn(normalized.payload, "status_code"))
             || (wrapperStatus !== undefined && wrapperStatus >= 400 && wrapperStatus < 500));
         const unsupportedPersistedContext = wrapperStatus === 400 && error?.type === "invalid_request_error"
-          && error.code === "unsupported_persisted_item_context" && error.param === "previous_response_id";
+          && error.code === "unsupported_persisted_item_context" && error.param === "previous_response_id"
+          && (normalized.payload.code === undefined || normalized.payload.code === error.code)
+          && codexWsFrameHasNoOutput(normalized.payload);
         const continuationRefused = incrementalPlan?.delta && sent && !responseCommitted && !deferredCommit && relayedEvents === 0
           && type === "error" && normalized.payload.stream_id === undefined
           && normalized.payload.response_id === undefined
