@@ -141,6 +141,8 @@ export interface CodexRestoreCatalogResult {
   kept: number;
   path: string | null;
   message: string;
+  /** Stop may retry contention only before the catalog callback starts. */
+  retryable?: boolean;
 }
 
 export interface CodexRestoreHistoryResult {
@@ -430,6 +432,8 @@ export function resolveRestoreHistoryDisposition(
 export interface RestoreConfigOptions {
   /** A stop restores local routing while preserving the catalog served to remote hub clients. */
   stopping?: boolean;
+  /** Async stop shares one delay budget between config and catalog lock contention. */
+  waitForCatalogRetry?: () => Promise<boolean>;
   /** Strip `[model_providers.opencodex]` too, accepting that tagged threads stop opening. */
   removeProviderTable?: boolean;
   /** Synchronous caller policy and exclusion, repeated at every async restore write boundary. */
@@ -687,9 +691,13 @@ function restoreCodexCatalogArtifact(
   markerOnly = false,
 ): CodexRestoreCatalogResult {
   const owningCodexHome = getCodexHome();
+  const failurePath = options.stopping ? journaledCatalogPath ?? DEFAULT_CATALOG_PATH : DEFAULT_CATALOG_PATH;
+  let cleanupStarted = false;
   let progress = { changed: (additional?.removed ?? 0) > 0, removed: additional?.removed ?? 0, kept: additional?.kept ?? 0 };
   try {
     const restored = withCatalogWriteSerialization(owningCodexHome, permit => guardedRestoreWrite(options, () => {
+      // SQLite can report busy at COMMIT, after the file changes have taken effect.
+      cleanupStarted = true;
       // A retained model_catalog_json still feeds native Codex after routing is removed.
       // Preserve only the unbound hub catalog that /v1/catalog needs across restarts.
       const defaultPath = defaultCodexCatalogPathForConfig(activeCodexConfigPath());
@@ -742,7 +750,8 @@ function restoreCodexCatalogArtifact(
     }), { intent: "restore", writer: "codex-restore" });
     if (restored.kind === "unavailable") {
       return {
-        state: "failed", ...progress, path: DEFAULT_CATALOG_PATH,
+        state: "failed", ...progress, path: failurePath,
+        ...(options.stopping && restored.reason === "busy" ? { retryable: !cleanupStarted } : {}),
         message: `Codex catalog could not be restored: ${restored.reason}.`,
       };
     }
@@ -766,7 +775,7 @@ function restoreCodexCatalogArtifact(
   } catch (error) {
     if (error instanceof CodexHomeOwnerRefusal || error instanceof StopRestoreOwnershipError) throw error;
     return {
-      state: "failed", ...progress, path: DEFAULT_CATALOG_PATH,
+      state: "failed", ...progress, path: failurePath,
       message: error instanceof Error ? error.message : String(error),
     };
   }
@@ -963,7 +972,17 @@ async function restoreNativeCodexAsyncImpl(
 
   if (config.state === "failed") return failedConfigRestoreEnvelope(config);
   guardedRestoreWrite(options, () => notifyCatalogPublication({ kind: "native-released", path: journaledCatalogPath }));
-  const catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath, config.restoredJournalCatalog, options);
+  // Retry only an unavailable permit. The config and journal are already restored.
+  const restoreHome = getCodexHome();
+  let catalog: CodexRestoreCatalogResult;
+  for (;;) {
+    catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath,
+      config.restoredJournalCatalog, options);
+    if (!catalog.retryable || !options.stopping || !await options.waitForCatalogRetry?.()) break;
+    if (getCodexHome() !== restoreHome || codexHomeIsAbsent(restoreHome) || siblingRestoreSkip()) break;
+    guardedRestoreWrite(options, () => assertCodexHomeOwner(restoreHome));
+    if (currentExternalCodexModelProvider() || existsSync(JOURNAL_PATH)) break;
+  }
   if (catalog.state === "failed") return failedCatalogRestoreEnvelope(config, catalog);
   // Catalog failures are artifact results; a caller-policy refusal must also stop later work.
   guardedRestoreWrite(options, () => {});

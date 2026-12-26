@@ -372,6 +372,103 @@ describe("Codex catalog restore", () => {
     expect(codexPaths.hasUnboundCodexCatalog(codexHome)).toBe(false);
   });
 
+  test.each(["released", "new-journal", "invalid-journal", "exhausted"])("stop keeps the busy catalog target (%s)", scenario => {
+    const custom = join(codexHome, "custom.json");
+    const fallback = join(codexHome, "opencodex-catalog.json");
+    const original = JSON.stringify({ models: [{ slug: "mock/first" }, { slug: "gpt-5" }] });
+    writeFileSync(custom, original);
+    writeFileSync(fallback, original);
+    writeFileSync(join(codexHome, "config.toml"), 'model = "gpt-5"\n');
+    const stopped = runScript(codexHome, opencodexHome, `
+      import { Database } from "bun:sqlite";
+      import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+      import { loadConfig, saveConfig } from "./src/config";
+      import { injectCodexConfig, restoreNativeCodexAsync } from "./src/codex/inject";
+      import { JOURNAL_PATH, journaledInjectedCatalogPath } from "./src/codex/journal";
+      import { readCodexCatalogPath } from "./src/codex/paths";
+      import { restoreSharedClientStateAfterStop } from "./src/cli/stop-restore";
+      const config = { ...loadConfig(), runtimeRole: "standalone" };
+      saveConfig(config);
+      const injected = await injectCodexConfig(config.port, config, { catalogPath: ${JSON.stringify(custom)} });
+      if (!injected.success || !journaledInjectedCatalogPath()?.endsWith("custom.json")) throw Error(injected.message);
+      const dbPath = ${JSON.stringify(catalogDatabasePath)};
+      const db = new Database(dbPath, { create: true });
+      if (process.platform !== "win32") chmodSync(dbPath, 0o600);
+      db.exec("BEGIN IMMEDIATE");
+      const scenario = ${JSON.stringify(scenario)};
+      const incoming = scenario === "new-journal" ? readFileSync(JOURNAL_PATH, "utf8") + "\\n"
+        : scenario === "invalid-journal" ? "unreadable" : null;
+      const waits = [];
+      let calls = 0, last;
+      try {
+        const result = await restoreSharedClientStateAfterStop(() => {}, {
+          readConnection: () => ({ kind: "disconnected" }), hasLinkEvidence: async () => false,
+          createGuard: () => ({ boundary: () => "restore", run: fn => fn() }),
+          restoreCodex: async options => { calls++; return last = await restoreNativeCodexAsync(options); },
+          stripGrok: () => ({ ok: true, changed: false, message: "No Grok block." }),
+          sleep: async ms => {
+            if (existsSync(JOURNAL_PATH) || !readCodexCatalogPath().endsWith("opencodex-catalog.json")) throw Error("config still routed");
+            waits.push(ms);
+            if (incoming !== null) writeFileSync(JOURNAL_PATH, incoming, { flag: "wx" });
+            if (scenario !== "exhausted") db.exec("ROLLBACK");
+          },
+        });
+        const failed = scenario !== "released";
+        if (result.other !== failed || calls !== 1 || waits.join() !== (scenario === "exhausted" ? "150,350" : "150")) {
+          throw Error(JSON.stringify({ result, calls, waits }));
+        }
+        if (failed && last.artifacts.history.state !== "skipped") throw Error("advanced history after a refusal");
+        if (scenario === "invalid-journal") {
+          if (!last.ownershipRefusal || last.artifacts.catalog.state !== "skipped") throw Error("expected ownership refusal");
+        } else if (failed && last.artifacts.catalog.path !== ${JSON.stringify(custom)}) {
+          throw Error("lost the original catalog");
+        }
+        if (incoming !== null && readFileSync(JOURNAL_PATH, "utf8") !== incoming) throw Error("changed new journal");
+      } finally { db.close(); }
+    `);
+    expect(stopped.status, stopped.stderr).toBe(0);
+    if (scenario === "released") expect(JSON.parse(readFileSync(custom, "utf8")).models).toEqual([{ slug: "gpt-5" }]);
+    else expect(readFileSync(custom, "utf8")).toBe(original);
+    expect(readFileSync(fallback, "utf8")).toBe(original);
+  });
+
+  test.each(["busy", "io"])("stop reports the custom target without replaying cleanup after a late %s error", reason => {
+    const custom = join(codexHome, "custom.json");
+    writeFileSync(custom, JSON.stringify({ models: [{ slug: "mock/first" }, { slug: "gpt-5" }] }));
+    writeFileSync(join(codexHome, "config.toml"), 'model = "gpt-5"\n');
+    const check = runScript(codexHome, opencodexHome, `
+      import { spyOn } from "bun:test";
+      import * as locks from "./src/codex/catalog-write-serialization";
+      import { loadConfig, saveConfig } from "./src/config";
+      import { injectCodexConfig, restoreNativeCodexAsync } from "./src/codex/inject";
+      const config = { ...loadConfig(), runtimeRole: "standalone" };
+      saveConfig(config);
+      const target = ${JSON.stringify(custom)};
+      const injected = await injectCodexConfig(config.port, config, { catalogPath: target });
+      if (!injected.success) throw Error(injected.message);
+      const serialize = locks.withCatalogWriteSerialization;
+      let entries = 0, waits = 0;
+      const busy = ${JSON.stringify(reason)} === "busy";
+      const mock = spyOn(locks, "withCatalogWriteSerialization").mockImplementation((home, write, options) =>
+        serialize(home, permit => {
+          const value = write(permit);
+          if (options?.writer !== "codex-restore") return value;
+          entries++;
+          throw Object.assign(new Error("late failure"), { code: busy ? "SQLITE_BUSY" : "EIO" });
+        }, options));
+      try {
+        const result = await restoreNativeCodexAsync({ stopping: true, waitForCatalogRetry: async () => ++waits === 1 });
+        const { catalog, history } = result.artifacts;
+        if (entries !== 1 || waits !== 0 || result.success || history.state !== "skipped"
+          || catalog.path !== target || catalog.removed !== 1 || !catalog.changed || catalog.retryable) {
+          throw Error(JSON.stringify({ entries, waits, catalog }));
+        }
+      } finally { mock.mockRestore(); }
+    `);
+    expect(check.status, check.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(custom, "utf8")).models).toEqual([{ slug: "gpt-5" }]);
+  });
+
   test("hub stop restores a custom catalog still bound to local Codex after journal restore", () => {
     const path = join(codexHome, "custom.json");
     const configPath = join(codexHome, "config.toml");
