@@ -32,7 +32,7 @@ import { GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST } from "../oauth/generic-account
  */
 import { resolveAnthropicModelRouteForInstance } from "../oauth/anthropic-model-routes";
 import { anthropicRefusalCredentialChanged, bindAnthropicRefusalCredentialForSend, rotateAnthropicAccountOnResponseForInstance } from "../oauth/anthropic-account-refusal";
-import { classifyAnthropic429 } from "../oauth/anthropic-rate-limit-policy";
+import { anthropicProvenWindowFailoverLimit, classifyAnthropic429, hasExplicitAnthropicWindowRejection } from "../oauth/anthropic-rate-limit-policy";
 import { captureAnthropicPhysicalSendOwnership, anthropicPhysicalSendOwnershipIsCurrent,
   type AnthropicPhysicalSendOwnership } from "../oauth/anthropic-send-ownership";
 import { anthropicModelQuotaFor } from "../oauth/anthropic-model-quota";
@@ -713,11 +713,13 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
   const spendTracker = options.sendBudget ? undefined : attachRequestSpendTracker(req, logCtx);
   const physicalBudget = options.sendBudget ?? createInferenceSendBudget(req, logCtx);
   // Freeze funding before any refusal cools an account; selection still checks live eligibility.
-  const fundedAccounts = oauthBinding ? Math.min(new Set([
+  const anthropicRosterSize = oauthBinding ? new Set([
     oauthBinding.snapshot.accountId,
     ...anthropicRoutingFor(oauthBinding.instance).getEligibleAnthropicAccounts(Date.now(), route.modelId),
-  ]).size, GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST) : 0;
+  ]).size : 0;
+  const fundedAccounts = Math.min(anthropicRosterSize, GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST);
   const oauthFailoverLimit = Math.max(ANTHROPIC_POOL_MAX_FAILOVERS_PER_REQUEST, fundedAccounts - 1);
+  const oauthProvenWindowFailoverLimit = anthropicProvenWindowFailoverLimit(anthropicRosterSize, oauthFailoverLimit);
   if (oauthBinding) expandInferenceOAuthSendBudget(physicalBudget, fundedAccounts);
   // Observe-only spend is already booked by the tracker; count billing sends without booking again.
   const priorSends = Math.max(0, physicalBudget.used - (options.comboDispatchPermit ? 1 : 0));
@@ -1143,7 +1145,13 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
           return resolved.decision;
         },
         signal: upstream.signal, requestKey: oauthRetryKey,
-        canRetry: transientSendAvailable() && oauthFailovers < oauthFailoverLimit && oauthPhysicalSendAvailable(),
+        canRetry: transientSendAvailable()
+          && oauthFailovers < (
+            response.status === 429 && hasExplicitAnthropicWindowRejection(response.headers)
+              ? oauthProvenWindowFailoverLimit
+              : oauthFailoverLimit
+          )
+          && oauthPhysicalSendAvailable(),
       });
       if (!nextAccountId) break;
       const recovery = response.status === 401 ? "oauth-401" : response.status === 403 ? "oauth-account-403" : "rate-limit-429";

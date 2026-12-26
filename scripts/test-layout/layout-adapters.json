@@ -88,5 +88,6 @@
   "openai-chat-inference-provider.test.ts": "adapters/openai",
   "openai-chat-tool-calling.test.ts": "adapters/openai",
   "anthropic-sidecar-local-refusals.test.ts": "adapters/anthropic",
-  "anthropic-headerless-429-detour.test.ts": "adapters/anthropic"
+  "anthropic-headerless-429-detour.test.ts": "adapters/anthropic",
+  "anthropic-proven-window-pass-six.test.ts": "adapters/anthropic"
 }

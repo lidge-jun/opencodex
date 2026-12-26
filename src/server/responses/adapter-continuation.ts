@@ -8,7 +8,7 @@ import { deferPhysicalSendReporter } from "./deferred-send-reporter";
 import { responsesSpendTarget } from "./request-spend-target";
 import { adapterResponseSpendObserver, bindAdapterResponseSpend } from "./request-spend";
 import { anthropicRefusalCredentialChanged, rotateAnthropicAccountOnResponseForInstance } from "../../oauth/anthropic-account-refusal";
-import { classifyAnthropic429 } from "../../oauth/anthropic-rate-limit-policy";
+import { classifyAnthropic429, hasExplicitAnthropicWindowRejection } from "../../oauth/anthropic-rate-limit-policy";
 import { responsesTimeoutProvider, type ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
 import type { ResponsesTransport } from "./request-transport";
@@ -104,7 +104,7 @@ export function createAdapterContinuations(
     | "commitResolvedOAuthSelection"
     | "genericFailoverAccountId"
     | "genericFailovers"
-    | "genericFailoverLimit" | "anthropicFailoverLimit"
+    | "genericFailoverLimit" | "anthropicFailoverLimit" | "anthropicProvenWindowFailoverLimit"
     | "applyFailoverSnapshot"
     | "replayOAuthCredentialSnapshot"
     | "commitAdapterAttemptSend" | "createCredentialReplayAttempt" | "isCurrentInferenceResponse" | "noteAttemptMissingCharge"
@@ -542,7 +542,11 @@ export function createAdapterContinuations(
             config, accountId: transportState.anthropicPoolAccountId, sessionKey: anthropicSessionKey,
             model: route.modelId, requestKey: transportState, decision: transportState.anthropicRouteDecision, currentDecision: currentAnthropicRouteDecision, signal: upstream.signal,
             excludedAccountIds: transportState.triedAnthropicAccountIds,
-            canRetry: hop.allowed && transportState.anthropicPoolFailovers < transportState.anthropicFailoverLimit,
+            canRetry: hop.allowed && transportState.anthropicPoolFailovers < (
+              response.status === 429 && hasExplicitAnthropicWindowRejection(response.headers)
+                ? transportState.anthropicProvenWindowFailoverLimit
+                : transportState.anthropicFailoverLimit
+            ),
             allowAccountRefusal, allow429Recovery: allowAccountRefusal,
           });
         } catch (error) { hop.permit?.release(); throw error; }

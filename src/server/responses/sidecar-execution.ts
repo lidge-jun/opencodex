@@ -3,7 +3,7 @@ import { expandInferenceSearchSendBudget } from "../inference/context";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { createAnthropicThinkingRecovery } from "./anthropic-thinking-recovery";
 import { anthropicRefusalCredentialChanged, rotateAnthropicAccountOnResponseForInstance } from "../../oauth/anthropic-account-refusal";
-import { classifyAnthropic429 } from "../../oauth/anthropic-rate-limit-policy";
+import { classifyAnthropic429, hasExplicitAnthropicWindowRejection } from "../../oauth/anthropic-rate-limit-policy";
 import type { ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
 import type { ResponsesTransport } from "./request-transport";
@@ -110,7 +110,7 @@ export async function executeResponsesSidecars(
     | "adapter"
     | "genericFailoverAccountId"
     | "genericFailovers"
-    | "genericFailoverLimit" | "anthropicFailoverLimit"
+    | "genericFailoverLimit" | "anthropicFailoverLimit" | "anthropicProvenWindowFailoverLimit"
     | "replayOAuthCredentialSnapshot"
     | "applyFailoverSnapshot"
     | "anthropicInstance"
@@ -560,7 +560,11 @@ export async function executeResponsesSidecars(
             model: route.modelId, requestKey: transportState, decision: transportState.anthropicRouteDecision, currentDecision: currentAnthropicRouteDecision, signal: options.abortSignal,
             excludedAccountIds: transportState.triedAnthropicAccountIds,
             allow429Recovery: !sidecarHasCommittedOutput(), allowAccountRefusal: !sidecarHasCommittedOutput(),
-            canRetry: hop.allowed && transportState.anthropicPoolFailovers < transportState.anthropicFailoverLimit,
+            canRetry: hop.allowed && transportState.anthropicPoolFailovers < (
+              refusalResponse.status === 429 && hasExplicitAnthropicWindowRejection(refusalResponse.headers)
+                ? transportState.anthropicProvenWindowFailoverLimit
+                : transportState.anthropicFailoverLimit
+            ),
           });
       } catch (error) { hop.permit?.release(); throw error; }
       if (!nextAccountId) {

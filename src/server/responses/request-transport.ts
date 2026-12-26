@@ -45,6 +45,7 @@ import {
   AnthropicAccountCooldownError,
   formatAnthropicProviderForLog,
 } from "../../oauth/anthropic-routing";
+import { anthropicProvenWindowFailoverLimit as computeAnthropicProvenWindowFailoverLimit } from "../../oauth/anthropic-rate-limit-policy";
 import {
   OAuthAccountPausedError,
   OAuthTokenRefreshBusyError,
@@ -1794,6 +1795,7 @@ export async function prepareResponsesTransport(
   ]).size : 0;
   const anthropicFundedAccounts = Math.min(anthropicRosterSize, GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST);
   const anthropicFailoverLimit = Math.max(ANTHROPIC_POOL_MAX_FAILOVERS_PER_REQUEST, anthropicFundedAccounts - 1);
+  const anthropicProvenWindowFailoverLimit = computeAnthropicProvenWindowFailoverLimit(anthropicRosterSize, anthropicFailoverLimit);
   if (fundingAccountId || anthropicPoolAccountId) {
     expandInferenceOAuthSendBudget(options.sendBudget, Math.max(fundedAccounts, anthropicFundedAccounts));
   } else if (isPassthrough && !options.comboAttempt && isCanonicalOpenAiForwardProvider(route.provider)) {
@@ -1803,7 +1805,7 @@ export async function prepareResponsesTransport(
 
   const triedAnthropicAccountIds = new Set<string>();
   return {
-    genericFailoverLimit, anthropicFailoverLimit,
+    genericFailoverLimit, anthropicFailoverLimit, anthropicProvenWindowFailoverLimit,
     get triedKeyPoolKeys() { return triedKeyPoolKeys; },
     get triedAnthropicAccountIds() { return triedAnthropicAccountIds; },
     isOAuth401ReplayProvider,

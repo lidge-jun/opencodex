@@ -81,6 +81,7 @@
   "anthropic-pool-concurrent-rotation.test.ts": "adapters/anthropic",
   "anthropic-pool-toggle-copy.test.ts": "adapters/anthropic",
   "anthropic-pool-usage-limit.test.ts": "adapters/anthropic",
+  "anthropic-proven-window-pass-six.test.ts": "adapters/anthropic",
   "anthropic-progress-updates.test.ts": "adapters/anthropic",
   "anthropic-quota-cooldown-recovery.test.ts": "adapters/anthropic",
   "anthropic-quota-dispatch.test.ts": "adapters/anthropic",

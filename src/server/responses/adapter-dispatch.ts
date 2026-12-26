@@ -15,7 +15,7 @@ import { hostedAdvisorCredentials } from "../../adapters/anthropic/advisor-tool"
 import { deferPhysicalSendReporter } from "./deferred-send-reporter";
 import { usesApiKeyAccount } from "../../providers/label";
 import { spendLedgerStorageErrorResponse } from "./spend-storage-error";
-import { classifyAnthropic429 } from "../../oauth/anthropic-rate-limit-policy";
+import { classifyAnthropic429, hasExplicitAnthropicWindowRejection } from "../../oauth/anthropic-rate-limit-policy";
 import { anthropicRefusalCredentialChanged, rotateAnthropicAccountOnResponseForInstance } from "../../oauth/anthropic-account-refusal";
 import { authorizeResendForRecovery } from "../../lib/request-resend-gate";
 import { ambiguousResendAllowanceFor, selfContainedResponsesBody } from "./reset-replay";
@@ -175,7 +175,7 @@ export async function prepareAdapterExchange(
     | "commitResolvedOAuthSelection"
     | "genericFailoverAccountId"
     | "genericFailovers"
-    | "genericFailoverLimit" | "anthropicFailoverLimit"
+    | "genericFailoverLimit" | "anthropicFailoverLimit" | "anthropicProvenWindowFailoverLimit"
     | "applyFailoverSnapshot"
     | "noteRoutedAttemptSend" | "attemptSendDeferred" | "deferPhysicalAttribution" | "commitAdapterAttemptSend"
     | "createCredentialReplayAttempt" | "credentialReplayHandoff"
@@ -1365,7 +1365,11 @@ export async function prepareAdapterExchange(
             excludedAccountIds: transportState.triedAnthropicAccountIds,
             // A denied reservation must not rotate on base headroom its bounds cannot see.
             canRetry: hop.allowed && (hop.permit !== undefined || !sendBudgetExhausted())
-              && transportState.anthropicPoolFailovers < transportState.anthropicFailoverLimit,
+              && transportState.anthropicPoolFailovers < (
+                upstreamResponse.status === 429 && hasExplicitAnthropicWindowRejection(upstreamResponse.headers)
+                  ? transportState.anthropicProvenWindowFailoverLimit
+                  : transportState.anthropicFailoverLimit
+              ),
           });
         } catch (rotationError) {
           hop.permit?.release();
