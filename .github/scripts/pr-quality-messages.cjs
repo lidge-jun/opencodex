@@ -278,6 +278,26 @@ function buildFailureSections(failures, { pr, allowedBases, defaultBase }) {
     );
   }
 
+  if (failures.some(failure => failure.code === "stale_ci_base")) {
+    sections.push(
+      "CI still describes the previous target branch",
+      "",
+      "The target branch changed after the newest CI run for this commit was created. That run tested the merge with the old target, and changing only the target does not start a new one.",
+      "",
+      `@${pr.user.login} Push a commit to start CI against ${inlineCode(pr.base.ref)}.`
+    );
+  }
+
+  if (failures.some(failure => failure.code === "ci_freshness_unverified")) {
+    sections.push(
+      "Could not verify CI freshness against the target branch",
+      "",
+      "A GitHub API error prevented comparing this pull request's CI run with its base-branch timeline.",
+      "",
+      `@${pr.user.login} Re-run this check once GitHub responds; push a commit if the target branch changed after the latest CI run.`
+    );
+  }
+
   const badDescription = failures.find(
     failure => failure.code === "bad_description"
   );
@@ -311,6 +331,12 @@ function failureSummary(failures, { pr }) {
     .map(failure => {
       if (failure.code === "wrong_base") {
         return `wrong base (${pr.base.ref})`;
+      }
+      if (failure.code === "stale_ci_base") {
+        return "CI predates the target branch";
+      }
+      if (failure.code === "ci_freshness_unverified") {
+        return "could not verify CI against the target branch";
       }
       if (failure.code === "bad_description") {
         return `bad description (${failure.reason})`;
