@@ -13,7 +13,8 @@
 // and repeated strings are stored once in `history_names`. The tables have new names, so an older
 // binary that runs its own DDL on this file before checking the version creates empty tables
 // instead of indexing these rows on its serving thread.
-export const HISTORY_SCHEMA_VERSION = 4;
+// Version 5 projects classifier stages for filtering before cursor pagination.
+export const HISTORY_SCHEMA_VERSION = 5;
 export const HISTORY_DB_FILENAME = "routing-history.sqlite";
 
 export const HISTORY_META_KEYS = {
@@ -59,6 +60,7 @@ CREATE TABLE IF NOT EXISTS history_rows (
   model_ref            INTEGER NOT NULL,
   requested_model_ref  INTEGER,
   status               INTEGER NOT NULL,
+  classifier_stage     TEXT,
   surface_ref          INTEGER,
   inbound_protocol_ref INTEGER,
   api_key_ref          INTEGER,
@@ -98,6 +100,7 @@ CREATE INDEX IF NOT EXISTS idx_history_target ON history_rows(provider_ref, mode
 CREATE INDEX IF NOT EXISTS idx_history_model ON history_rows(model_ref, timestamp);
 CREATE INDEX IF NOT EXISTS idx_history_requested_model ON history_rows(requested_model_ref, timestamp);
 CREATE INDEX IF NOT EXISTS idx_history_status ON history_rows(status, timestamp);
+CREATE INDEX IF NOT EXISTS idx_history_classifier_stage ON history_rows(classifier_stage, timestamp) WHERE classifier_stage IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_history_conversation ON history_rows(conversation_ref, timestamp) WHERE conversation_ref IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_history_api_key ON history_rows(api_key_ref, timestamp) WHERE api_key_ref IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_history_profile ON history_rows(profile_ref, timestamp) WHERE profile_ref IS NOT NULL;

@@ -14,10 +14,10 @@ import { matchesFacetWindow, matchesSource, noStore, sourceQuery, SOURCE_CLIENTS
 
 type OpenVikingClient = (typeof OPENVIKING_USAGE_CLIENTS)[number];
 /** App counts an older proxy may omit; each shows "—" there instead of failing the whole facet read. */
-type OptionalAppCount = "hermes" | "t3code" | "goat" | OpenVikingClient;
-const optionalAppCounts: ReadonlySet<SourceClient> = new Set<OptionalAppCount>(["hermes", "t3code", "goat", ...OPENVIKING_USAGE_CLIENTS]);
+type OptionalAppCount = "orca" | "hermes" | "t3code" | "goat" | OpenVikingClient;
+const optionalAppCounts: ReadonlySet<SourceClient> = new Set<OptionalAppCount>(["orca", "hermes", "t3code", "goat", ...OPENVIKING_USAGE_CLIENTS]);
 /** A proxy that omits these counts predates the label and refuses it as a filter, so the option stays disabled there. */
-const rosterDependentApps: ReadonlySet<SourceClient> = new Set<SourceClient>(["t3code", "goat"]);
+const rosterDependentApps: ReadonlySet<SourceClient> = new Set<SourceClient>(["orca", "t3code", "goat"]);
 type Facets = { sourceFilter: unknown; window: { since: number; until: number; timeZone: string }; apps: Record<Exclude<SourceClient, OptionalAppCount>, number> & Partial<Record<OptionalAppCount, number>>;
   devices: { device: SourceDevice; requests: number }[]; legacyUnclassifiedRequests: number; usageIncomplete: boolean; unavailableConfiguredKeys?: number };
 /**
@@ -25,7 +25,7 @@ type Facets = { sourceFilter: unknown; window: { since: number; until: number; t
  * marks the keys the facets route can select. Older servers send neither and list only links.
  */
 type Inventory = { apiKeyId: string; alias: string | null; linked?: boolean; configured?: boolean }[];
-const clientNames: Record<SourceClient, string> = { all: "", codex: "Codex", claude_code: "Claude Code", claude_desktop: "Claude Desktop", grok: "Grok", opencode: "OpenCode", hermes: "Hermes Agent", aside: "Aside", antigravity: "Antigravity", agy: "Antigravity CLI (agy)", t3code: "T3 Code", goat: "GOAT", "openviking-vlm": "openviking-vlm", "openviking-planner": "openviking-planner", vikingbot: "VikingBot", other: "", unknown: "" };
+const clientNames: Record<SourceClient, string> = { all: "", codex: "Codex", orca: "Orca", claude_code: "Claude Code", claude_desktop: "Claude Desktop", grok: "Grok", opencode: "OpenCode", hermes: "Hermes Agent", aside: "Aside", antigravity: "Antigravity", agy: "Antigravity CLI (agy)", t3code: "T3 Code", goat: "GOAT", "openviking-vlm": "openviking-vlm", "openviking-planner": "openviking-planner", vikingbot: "VikingBot", other: "", unknown: "" };
 const sameDevice = (a: SourceDevice, b: SourceDevice) => a.kind === b.kind && (a.kind !== "key" || (b.kind === "key" && a.id === b.id));
 const validCount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 /**
@@ -37,7 +37,7 @@ function servedLocally(): boolean {
   return isDesktopShell() || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 }
 const defaultDevices: SourceDevice[] = [{ kind: "all" }, { kind: "no-key" }, { kind: "unconfigured" }];
-const clientMarks: Partial<Record<SourceClient, string>> = { codex: "openai.svg", claude_code: "claude-color.svg", claude_desktop: "claude-color.svg", grok: "grok.svg", opencode: "opencode.svg", hermes: "hermes-agent.svg", aside: "aside.svg", antigravity: "antigravity-color.svg", agy: "antigravity-color.svg", t3code: "t3code.svg", goat: "goat.svg" };
+const clientMarks: Partial<Record<SourceClient, string>> = { codex: "openai.svg", orca: "orca.svg", claude_code: "claude-color.svg", claude_desktop: "claude-color.svg", grok: "grok.svg", opencode: "opencode.svg", hermes: "hermes-agent.svg", aside: "aside.svg", antigravity: "antigravity-color.svg", agy: "antigravity-color.svg", t3code: "t3code.svg", goat: "goat.svg" };
 function appMark(client: SourceClient) {
   const mark = clientMarks[client];
   return mark ? <img className={clientIconClass(mark)} src={`/provider-icons/${mark}`} alt="" /> : <IconGlobe width={16} height={16} aria-hidden="true" />;
@@ -80,7 +80,7 @@ function validFacets(value: Facets, filter: SourceFilter): boolean {
 
 type FacetResult = { key: string; facets?: Facets; inventory?: Inventory; failed?: boolean };
 type InventoryState = { identity: string; items: Inventory };
-type RosterState = { identity: string; devices: SourceDevice[] };
+type RosterState = { identity: string; devices: SourceDevice[]; unsupportedApps?: ReadonlySet<SourceClient> };
 
 // Keep the refresh lifecycle together: every request, timer, and event listener
 // belongs to this one subscription and is cancelled when it is disposed.
@@ -147,7 +147,9 @@ function subscribeToFacets({ apiBase, requested, generation, identity, resultKey
         return;
       }
       if (current()) {
-        setRoster({ identity, devices: facets.devices.map(row => row.device) });
+        // Capabilities survive a count refresh or failure for this proxy and session.
+        const unsupportedApps = new Set([...rosterDependentApps].filter(client => facets.apps[client] === undefined));
+        setRoster({ identity, devices: facets.devices.map(row => row.device), unsupportedApps });
         setResult({ key: resultKey, facets, inventory: selectableInventory });
       }
     } catch {
@@ -173,7 +175,7 @@ export function UsageSourcePicker({ apiBase, filter, onClient, onDevice, deviceL
   const [search, setSearch] = useState("");
   const [result, setResult] = useState<{ key: string; facets?: Facets; inventory?: Inventory; failed?: boolean }>({ key: "" });
   const [knownInventory, setKnownInventory] = useState<{ identity: string; items: Inventory }>({ identity: "", items: [] });
-  const [roster, setRoster] = useState<{ identity: string; devices: SourceDevice[] }>({ identity: "", devices: [] });
+  const [roster, setRoster] = useState<RosterState>({ identity: "", devices: [] });
   const identity = JSON.stringify([apiBase, session.generation]);
   const input = useRef<HTMLInputElement>(null);
   const filterKey = JSON.stringify(filter);
@@ -241,7 +243,7 @@ export function UsageSourcePicker({ apiBase, filter, onClient, onDevice, deviceL
         <div className="flex justify-between px-2 text-fg-muted"><span>{t("usageV2.apps")}</span><span>{t("usageV2.last30")}</span></div>
         {visibleClients.map(client => {
           const selected = filter?.client === client;
-          const unsupported = !selected && rosterDependentApps.has(client) && !!data.facets && data.facets.apps[client] === undefined;
+          const unsupported = !selected && roster.identity === identity && roster.unsupportedApps?.has(client);
           return <button key={client} type="button" role="radio" aria-checked={selected} tabIndex={selected || (!selectedClientVisible && visibleClients[0] === client) ? 0 : -1} onClick={() => onClient(client)} disabled={unsupported} className={cn("flex w-full items-center gap-3 rounded-control px-2 py-1.5 text-left hover:bg-surface focus-visible:outline-2 focus-visible:outline-highlight disabled:cursor-not-allowed disabled:opacity-50", selected && "bg-surface")}>
             <span className="shrink-0 text-fg-muted">{appMark(client)}</span><span className="min-w-0 flex-1"><span className="block">{clientLabel(client)}</span>{appDetail(client) && <span className="block text-xs text-fg-muted">{appDetail(client)}</span>}</span>
             <span className="text-fg-muted tabular-nums">{count(data.facets?.apps[client])}</span>{selected && <IconCheck width={16} height={16} aria-hidden="true" />}

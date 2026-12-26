@@ -12,6 +12,7 @@ let root: Root | null = null;
 let mountCount = 0;
 let apiBase = "";
 let reloadFails = false;
+let rolesHold: Promise<void> | null = null;
 let mirrorStatus = "written";
 let roleRows: Array<{ role: string; model: string | null; effort: string | null; omoJsoncModel: string | null }>;
 let requests: Array<{ method: string; url: string; body: unknown }> = [];
@@ -21,7 +22,7 @@ const PROPOSALS = {
   sizingError: null,
   proposals: [
     { role: "explorer", model: "gpt-5.5", effort: "high", status: "proposed", tier: "fast", effortIntent: "glance", rationale: "Read-only search.", moveUpIf: "It edits.", moveDownIf: "Never.", proposedModel: "a/small", proposedEffort: "low", reason: null },
-    { role: "worker", model: null, effort: null, status: "proposed", tier: "standard", effortIntent: "measured", rationale: "Writes code.", moveUpIf: "Cross-module.", moveDownIf: "Renames only.", proposedModel: "a/mid", proposedEffort: null, reason: null },
+    { role: "worker", model: null, effort: "high", status: "proposed", tier: "standard", effortIntent: "measured", rationale: "Writes code.", moveUpIf: "Cross-module.", moveDownIf: "Renames only.", proposedModel: "a/mid", proposedEffort: null, reason: null },
     { role: "vague", model: null, effort: null, status: "unsized", reason: "the sizing model did not answer with JSON" },
   ],
   candidates: [],
@@ -47,6 +48,7 @@ beforeEach(() => {
   apiBase = `http://ocx-lazycodex-auto-${mountCount}.invalid`;
   requests = [];
   reloadFails = false;
+  rolesHold = null;
   mirrorStatus = "written";
   roleRows = [
     { role: "explorer", model: "gpt-5.5", effort: "high", omoJsoncModel: null },
@@ -68,10 +70,12 @@ beforeEach(() => {
     if (url.endsWith("/api/subagent-models")) return json({ available: ["gpt-5.5", "a/small", "a/mid"] });
     if (url.endsWith("/api/injection-model")) return json({ efforts: ["low", "medium", "high"] });
     if (reloadFails) return json({ error: "unavailable" }, 503);
+    const snapshot = roleRows;
+    if (rolesHold) await rolesHold;
     return json({
       lazycodex: { detected: true, pluginEnabled: true, pluginInstalled: true },
       omoJsonc: { state: "present" },
-      roles: roleRows,
+      roles: snapshot,
     });
   }) as typeof fetch;
   Object.defineProperty(globalThis, "fetch", { configurable: true, value: mockFetch });
@@ -129,6 +133,7 @@ test("auto-assign shows proposals for review and writes nothing until a row is a
   expect(requests).toEqual([{ method: "POST", url: `${apiBase}/api/codex-agent-roles/auto-assign`, body: {} }]);
   expect(container.textContent).toContain("Sized with gpt-5.5");
   expect(proposal("explorer").textContent).toContain("a/small · low");
+  expect(proposal("worker").textContent).toContain("a/mid · high");
   expect(proposal("explorer").textContent).toContain("Fast tier, glance effort");
   expect(proposal("explorer").textContent).toContain("Move up if: It edits.");
   expect(proposal("vague").textContent).toContain("Not sized: the sizing model did not answer with JSON");
@@ -153,7 +158,100 @@ test("apply all writes each remaining proposal once and skips unsized roles", as
   expect(button("Apply all").disabled).toBe(true);
 });
 
+test("a newer sizing read wins over role data cached before the request", async () => {
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, model: "a/small", effort: "low" } : row);
+  await mount();
+  await click(button("Auto-assign"));
+  expect(proposal("explorer").textContent).toContain("gpt-5.5 · high");
+  expect(proposal("explorer").textContent).not.toContain("Already set");
+  await click(button("Apply all"));
+  expect(requests[1]?.url).toBe(`${apiBase}/api/codex-agent-roles/explorer`);
+});
+
+test("a model-only save uses the refreshed effort when deciding whether to apply", async () => {
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, effort: "low" } : row);
+  await mount();
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, effort: "high" } : row);
+  await click(button("Auto-assign"));
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="Model for explorer"]')!);
+  const small = [...testWindow.document.querySelectorAll('[role="option"]')].find(node => node.textContent === "a/small")!;
+  await act(async () => { small.click(); });
+  await click(roleRow("explorer").querySelector<HTMLButtonElement>("button.btn-primary")!);
+  expect(requests[1]?.body).toEqual({ model: "a/small" });
+  expect(proposal("explorer").textContent).toContain("a/small · high");
+  await click(button("Apply all"));
+  expect(requests[2]?.body).toEqual({ model: "a/small", effort: "low" });
+});
+
+test("a delayed reload after a model-only save keeps affected proposal actions disabled instead of showing Already set", async () => {
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, effort: "low" } : row);
+  await mount();
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, effort: "high" } : row);
+  await click(button("Auto-assign"));
+  let release = () => {};
+  rolesHold = new Promise<void>(resolve => { release = resolve; });
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="Model for explorer"]')!);
+  const small = [...testWindow.document.querySelectorAll('[role="option"]')].find(node => node.textContent === "a/small")!;
+  await act(async () => { small.click(); });
+  await click(roleRow("explorer").querySelector<HTMLButtonElement>("button.btn-primary")!);
+  expect(requests[1]?.body).toEqual({ model: "a/small" });
+  expect(proposal("explorer").textContent).not.toContain("Already set");
+  expect(button("Apply", proposal("explorer")).disabled).toBe(true);
+  expect(button("Apply all").disabled).toBe(true);
+
+  rolesHold = null;
+  await act(async () => { release(); });
+  await settle();
+  expect(proposal("explorer").textContent).toContain("a/small · high");
+  expect(button("Apply", proposal("explorer")).disabled).toBe(false);
+  expect(button("Apply all").disabled).toBe(false);
+  await click(button("Apply all"));
+  expect(requests[2]?.body).toEqual({ model: "a/small", effort: "low" });
+});
+
+test("a failed reload after a model-only save shows retry instead of treating cached effort as confirmed", async () => {
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, effort: "low" } : row);
+  await mount();
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, effort: "high" } : row);
+  await click(button("Auto-assign"));
+  reloadFails = true;
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="Model for explorer"]')!);
+  const small = [...testWindow.document.querySelectorAll('[role="option"]')].find(node => node.textContent === "a/small")!;
+  await act(async () => { small.click(); });
+  await click(roleRow("explorer").querySelector<HTMLButtonElement>("button.btn-primary")!);
+  expect(requests[1]?.body).toEqual({ model: "a/small" });
+  expect(proposal("explorer").textContent).not.toContain("Already set");
+  expect(button("Apply", proposal("explorer")).disabled).toBe(true);
+  expect(button("Apply all").disabled).toBe(true);
+  const panel = container.querySelector(".lazycodex-auto-assign-panel")!;
+  expect(panel.textContent).toContain("Could not load Codex agent roles.");
+  const retry = button("Retry", panel);
+
+  reloadFails = false;
+  await click(retry);
+  expect(panel.textContent).not.toContain("Could not load Codex agent roles.");
+  expect(proposal("explorer").textContent).toContain("a/small · high");
+  expect(button("Apply", proposal("explorer")).disabled).toBe(false);
+  expect(button("Apply all").disabled).toBe(false);
+  await click(button("Apply all"));
+  expect(requests[2]?.body).toEqual({ model: "a/small", effort: "low" });
+});
+
+test("a proposal without an effort keeps a local save confirmed after sizing started", async () => {
+  await mount();
+  await click(button("Auto-assign"));
+  const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Reasoning effort (worker)"]')!;
+  await click(trigger);
+  const medium = [...testWindow.document.querySelectorAll('[role="option"]')].find(node => node.textContent === "medium")!;
+  await act(async () => { medium.click(); });
+  await click(roleRow("worker").querySelector<HTMLButtonElement>("button.btn-primary")!);
+  expect(proposal("worker").textContent).toContain("a/mid · medium");
+  await click(button("Apply", proposal("worker")));
+  expect(roleRow("worker").querySelectorAll("td")[1]!.textContent).toBe("a/mid · medium");
+});
+
 test("a proposal that matches the role's current model and effort is shown as already set", async () => {
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, model: "a/small", effort: "low" } : row);
   PROPOSALS.proposals[0] = { ...PROPOSALS.proposals[0]!, model: "a/small", effort: "low" };
   try {
     await mount();

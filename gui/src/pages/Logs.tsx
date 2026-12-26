@@ -181,6 +181,7 @@ interface LogAttempt extends LogFailureAttribution {
 }
 
 export interface LogEntry extends LogFailureAttribution {
+  classifierStage?: "stage1" | "stage2";
   requestId?: string;
   timestamp: number;
   model: string;
@@ -472,6 +473,8 @@ function summarizeFilteredLogs(entries: LogEntry[]): {
 }
 
 /** The Logs / Debug tab buttons: a raised plate on the selected one. */
+class ClassifierStageUnavailableError extends Error {}
+
 function tabClass(selected: boolean): string {
   return cn(
     "ui-v2 inline-flex h-7 cursor-pointer items-center rounded-[8px] px-3 text-[13px] font-medium transition-colors duration-200",
@@ -482,7 +485,8 @@ function tabClass(selected: boolean): string {
 
 export default function Logs({ apiBase }: { apiBase: string }) {
   const { t, locale } = useI18n();
-  const resourceKey = logsCacheKey(apiBase);
+  const [filters, setFilters] = useState<LogFilterState>(DEFAULT_LOG_FILTER_STATE);
+  const resourceKey = filters.classifierStage ? JSON.stringify([logsCacheKey(apiBase), filters.classifierStage]) : logsCacheKey(apiBase);
   const cachedLogs = validCachedLogs(readSessionListCache<LogEntry[]>(resourceKey));
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [failureStreak, setFailureStreak] = useState<{ error: unknown; count: number }>(
@@ -491,7 +495,6 @@ export default function Logs({ apiBase }: { apiBase: string }) {
   const [detail, setDetail] = useState<LogEntry | null>(null);
   const [activeRequests, setActiveRequests] = useState<ClientDeliveryLiveSnapshot[]>([]);
   const [liveDetail, setLiveDetail] = useState<ClientDeliveryLiveSnapshot | null>(null);
-  const [filters, setFilters] = useState<LogFilterState>(DEFAULT_LOG_FILTER_STATE);
   const [filterClockNow, setFilterClockNow] = useState(() => Date.now());
   const filterClockRef = useRef<{
     key: string; anchor?: LogsClockAnchor; active: boolean; request: number;
@@ -582,11 +585,13 @@ export default function Logs({ apiBase }: { apiBase: string }) {
     if (retry.failures > 0 && Date.now() < retry.nextAttemptAt) throw retry.error;
     const poll = logPollRef.current;
     const cursor = poll.key === resourceKey ? poll.cursor : null;
-    const url = `${apiBase}/api/logs?limit=2000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const url = `${apiBase}/api/logs?limit=2000${filters.classifierStage ? `&classifierStage=${filters.classifierStage}` : ""}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
     try {
       const res = await fetch(url, { signal });
       if (!res.ok) throw new Error(`${res.status} ${res.statusText}`.trim());
       const body: unknown = await res.json();
+      if (filters.classifierStage && (!body || typeof body !== "object" || Array.isArray(body)
+        || (body as Record<string, unknown>).classifierStage !== filters.classifierStage)) throw new ClassifierStageUnavailableError();
       const receivedAt = performance.now();
       const parsed = parseLogPollResponse<LogEntry>(body);
       const incoming = parsed.rows.map(sanitizeLogEntryRouteDecision);
@@ -633,7 +638,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
       logRetryRef.current = { key: resourceKey, failures, nextAttemptAt: Date.now() + backoffMs, error: normalized };
       throw normalized;
     }
-  }, [apiBase, resourceKey]);
+  }, [apiBase, resourceKey, filters.classifierStage]);
 
   // The resource layer owns the request and the 2s base poll. loadLogs backs off actual network
   // attempts after failures while preserving those shared scheduler ticks and held rows.
@@ -673,7 +678,8 @@ export default function Logs({ apiBase }: { apiBase: string }) {
   }
   // Auto-refresh off: one settled failure is enough — there is no next poll to recover quietly.
   const pollFailing =
-    failureStreak.count >= STALE_POLL_FAILURE_LIMIT
+    logsState.error instanceof ClassifierStageUnavailableError && settledFailure
+    || failureStreak.count >= STALE_POLL_FAILURE_LIMIT
     || (!autoRefresh && settledFailure);
 
   const detailInfo = detail ? statusCodeInfo(detail.status, locale) : null;
@@ -887,7 +893,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
           */}
           {logsState.kind === "failed-cold" && (
             <Notice tone="err">
-              {logsState.error instanceof Error ? `${t("logs.loadError")} ${logsState.error.message}` : t("logs.loadError")}{" "}
+              {logsState.error instanceof ClassifierStageUnavailableError ? t("logs.classifierUnavailable") : logsState.error instanceof Error ? `${t("logs.loadError")} ${logsState.error.message}` : t("logs.loadError")}{" "}
               <button type="button" className="btn btn-ghost btn-sm" onClick={retryLogs} disabled={logsState.refreshing}>
                 {t("common.retry")}
               </button>
@@ -895,9 +901,9 @@ export default function Logs({ apiBase }: { apiBase: string }) {
           )}
           {/* Stale rows after a sustained poll outage, or any settled failure while auto-refresh is
               off (no next tick will recover). Cleared by the first successful fetch. */}
-          {pollFailing && (logs.length > 0 || activeRequests.length > 0) && (
+          {pollFailing && logsState.kind !== "failed-cold" && (logs.length > 0 || activeRequests.length > 0 || logsState.error instanceof ClassifierStageUnavailableError) && (
             <Notice tone="err">
-              {t("logs.loadError")}{" "}
+              {logsState.error instanceof ClassifierStageUnavailableError ? t("logs.classifierUnavailable") : t("logs.loadError")}{" "}
               <button type="button" className="btn btn-ghost btn-sm" onClick={retryLogs} disabled={logsResource.refreshing}>
                 {t("common.retry")}
               </button>
@@ -1007,6 +1013,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
                            {t("logs.badge.interceptedHelper", { model: log.shadowCallRewrittenFrom })}
                          </span>
                        )}
+                       {(log.classifierStage === "stage1" || log.classifierStage === "stage2") && <span className="badge badge-muted">{t(`logs.filter.classifier.${log.classifierStage}`)}</span>}
                        {speed && <span className="badge badge-amber">{speed}</span>}
                        <ProtocolBadge trace={log.protocolTrace} t={t} />
                      </span>

@@ -17,6 +17,8 @@ export {
   usageFromResponsesPayload,
 };
 import { randomBytes } from "node:crypto";
+import type { ClaudeClassifierStage } from "../claude/classifier-routing";
+import { isKnownClassifierStage } from "../usage/log-normalize";
 import { finalizeSessionInspectorLog } from "../session-inspector/request-log-hook";
 import { clientNameField, normalizeRecordedClient, type UsageClient } from "../usage/client";
 import { daybreakProgramFields, observeDaybreakProgram, type DaybreakProgramFields } from "../usage/daybreak-program";
@@ -153,6 +155,7 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   model: string;
   provider: string;
   requestKind?: PersistedUsageEntry["requestKind"];
+  classifierStage?: ClaudeClassifierStage;
   client?: UsageClient;
   /** Bounded product name of an unrecognized client (`usageClientName`); never a raw header. */
   clientName?: string;
@@ -367,6 +370,7 @@ export function rebindCacheDiagnosticBody(
 export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyEntryField, InferenceProviderFields, ClientDeliveryEntryField {
   requestId: string;
   requestKind?: PersistedUsageEntry["requestKind"];
+  classifierStage?: ClaudeClassifierStage;
   client?: UsageClient;
   clientName?: string;
   /** The logical request this row belongs to (#4546); absent on rows written without a budget. */
@@ -562,6 +566,7 @@ export function requestLogEntryFromPersistedUsage(entry: PersistedUsageEntry): R
   return projectErrorDetail({
     requestId: entry.requestId,
     ...requestKindField(entry.requestKind),
+    ...(isKnownClassifierStage(entry.classifierStage) ? { classifierStage: entry.classifierStage } : {}),
     ...(isLogicalRequestId(entry.logicalRequestId) ? { logicalRequestId: entry.logicalRequestId } : {}),
     timestamp: entry.timestamp,
     model: entry.model,
@@ -723,6 +728,9 @@ export function addRequestLog(entry: RequestLogEntry) {
     entry = { ...entry, ...errorDetailFor(entry), client, ...(attemptNormalizationDropped ? { attemptNormalizationDropped: true } : {}) };
   }
   entry = projectErrorDetail(entry);
+  if (Object.hasOwn(entry, "classifierStage") && !isKnownClassifierStage(entry.classifierStage)) {
+    const { classifierStage: _dropped, ...rest } = entry; entry = rest;
+  }
   // Same rule as the disk projection below, so /api/logs cannot keep a name usage.jsonl drops.
   const clientName = clientNameField(entry.clientName).clientName;
   if (entry.clientName !== clientName) { const { clientName: _dropped, ...rest } = entry; entry = clientName ? { ...rest, clientName } : rest; }
@@ -784,6 +792,7 @@ export function addRequestLog(entry: RequestLogEntry) {
     appendUsageEntry({
       requestId: entry.requestId,
       ...kind,
+      ...(isKnownClassifierStage(entry.classifierStage) ? { classifierStage: entry.classifierStage } : {}),
       ...(isLogicalRequestId(entry.logicalRequestId) ? { logicalRequestId: entry.logicalRequestId } : {}),
       timestamp: entry.timestamp,
       provider: entry.provider,
@@ -1534,6 +1543,7 @@ function writeFinalRequestLog(
     ...requestKindField(logCtx.requestKind),
     ...(isLogicalRequestId(logicalRequestId) ? { logicalRequestId } : {}),
     timestamp: start,
+    ...(isKnownClassifierStage(logCtx.classifierStage) ? { classifierStage: logCtx.classifierStage } : {}),
     model: isCombo ? logCtx.requestedModel! : logCtx.model,
     provider: isCombo ? "combo" : logCtx.provider,
     client: normalizeRecordedClient(logCtx.client) ?? "unknown", ...clientNameField(logCtx.clientName),

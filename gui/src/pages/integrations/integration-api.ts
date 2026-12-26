@@ -134,6 +134,7 @@ export interface IntegrationStateListEnvelope {
 }
 
 export interface IntegrationJournalRow {
+  omoChanges?: { fields: string[]; beforeCount: number; afterCount: number };
   opId: string;
   clientId: IntegrationClientId;
   kind: "apply" | "disable" | "refresh" | "restore" | "overwrite";

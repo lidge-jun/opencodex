@@ -379,12 +379,30 @@ describe("filtered usage candidate index", () => {
     // an unknown label to "unknown", so a roster change must bump the schema: a mismatch rebuilds
     // the projection in both directions, after an upgrade and after a downgrade.
     expect({ schemaVersion: filterIndexModule.USAGE_FILTER_INDEX_SCHEMA_VERSION, clients: [...USAGE_CLIENTS] }).toEqual({
-      schemaVersion: 6,
+      schemaVersion: 7,
       clients: [
-        "codex_cli", "codex_desktop", "codex_ide", "claude_code", "claude_desktop", "grok", "opencode", "hermes", "aside",
+        "codex_cli", "codex_desktop", "codex_ide", "orca", "claude_code", "claude_desktop", "grok", "opencode", "hermes", "aside",
         "antigravity", "agy", "t3code", "goat", "openviking-vlm", "openviking-planner", "vikingbot", "other", "unknown",
       ],
     });
+  });
+
+  test("a schema 6 projection rebuilds Orca rows from the ledger", async () => {
+    writeRows([
+      { ...syntheticRow(0), requestId: "orca-row", client: "orca" },
+      { ...syntheticRow(1), requestId: "unknown-row", client: "unknown" },
+    ]);
+    await getFilteredUsageAggregate({ provider: "openai" });
+    const db = new Database(usageFilterIndexPath(testDir));
+    db.query("UPDATE usage_rows SET client = 'unknown' WHERE client = 'orca'").run();
+    db.query("UPDATE usage_filter_index_meta SET value = '6' WHERE key = 'schema_version'").run();
+    db.close();
+    resetUsageAggregateCacheForTests();
+
+    for (const client of ["orca", "unknown"] as const) {
+      const result = await expectMatchesFullScan({ sourceFilter: { client, device: { kind: "all" } } });
+      expect(summary(result).summary.requests).toBe(1);
+    }
   });
 
   test("a projection written before goat and t3code existed is rebuilt before it answers their filters", async () => {

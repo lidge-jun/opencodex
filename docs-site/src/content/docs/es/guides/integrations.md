@@ -222,6 +222,19 @@ opencodex lee esto desde su propio entorno. Si su puerta de enlace se ejecuta co
 
 <a id="the-other-five-surfaces-are-not-switches"></a>
 
+## Orca
+
+En Windows x64, si ejecutas OpenCodex desde npm o el código fuente, abre **Ruta → Orca** o la tarjeta **Orca** junto a Codex. Termina el trabajo pendiente y cierra Orca por completo. Elige el ajuste del proxy y pulsa **Abrir Orca**. El cambio se aplica la próxima vez que uses este botón. Las sesiones activas se mantienen.
+
+Al pulsar **Abrir Orca**, OpenCodex usa su propio Bun para crear un ejecutable privado en `<OPENCODEX_HOME>/orca-launcher/`. Reserva unos 350 MB de espacio libre durante la sustitución. La versión de OpenCodex distribuida como ejecutable independiente comparte la ruta de Codex.
+
+Elige el equipo local en el menú de uso. Los equipos remotos muestran su propio uso.
+
+- **Activado** dirige los chats de Codex integrados en Orca a través de OpenCodex. El panel de la cuenta predeterminada muestra el uso de GPT ponderado por capacidad para los intervalos de cinco horas y semanales con datos recientes. No hay una hora de reinicio común. Si faltan datos recientes, se conserva el valor de la cuenta. El plan, los créditos de reinicio y las restricciones siguen siendo los de la cuenta.
+- **Desactivado** conecta directamente con ChatGPT y muestra el uso de la cuenta predeterminada aunque la ruta de Codex esté activada.
+
+Se requiere el panel local en modo independiente, las instalaciones estándar de Orca y Codex de npm por usuario y el proveedor predeterminado de ChatGPT. Al abrir Orca de otra forma, se usa el [directorio de Codex](/es/guides/codex-integration/) que elige Orca. **Comparte con Codex** indica que el lanzador no está disponible. No se modifican archivos de Orca, accesos directos ni ajustes globales. Este modo no cubre hosts remotos, WSL ni proveedores personalizados. Las solicitudes identificadas como procedentes de Orca figuran en **Uso** y **Registros**.
+
 ## Las otras cinco superficies no son interruptores
 
 **Claves API** administra las credenciales propias de opencodex y no es un cliente en absoluto. **Codex CLI** lo conecta el propio servicio proxy: iniciar opencodex lo aplica y detenerlo restaura el enrutamiento nativo, así que no hay nada que activar por archivo. **Claude** mantiene su propio indicador de habilitación y el flujo Guardar/Aplicar del Escritorio, y **Grok Build** mantiene su modelo de seleccionar y luego aplicar. Esas semánticas son anteriores a esta característica y no cambian. **Cursor** no escribe nada en absoluto: su pestaña muestra la detección, los valores de la puerta de enlace y la última solicitud vista, y el resto ocurre dentro de Cursor Private Inference.
@@ -621,24 +634,9 @@ ocx agent roles suggest --model xai/grok-4.5 --apply
 
 La CLI admite con `--apply` hasta 50 roles modificados en un único lote de historial. Si la operación es mayor, la rechaza antes de actualizar ningún rol: revisa la propuesta y aplica decisiones individuales con `ocx agent roles set`. Si se interrumpe, informa de las escrituras confirmadas y de la solicitud sin confirmar, y conserva las escrituras anteriores. Consulta el [contrato de aplicación y recuperación de la CLI](/es/reference/cli/agents/) antes de reintentar.
 
-Debajo de la tabla, **Historial de cambios** muestra los cambios más recientes escritos al guardar,
-aplicar una asignación automática o ejecutar `ocx agent roles set`, del más nuevo al más antiguo,
-en lotes completos y hasta un máximo de 50. Así, una operación Aplicar todo aparece con todos los
-roles que escribió o no aparece: se muestran el modelo y el esfuerzo de cada rol antes y después.
-Cada Aplicar todo cuenta como una entrada. **Restaurar** recupera los valores anteriores mediante
-el mismo guardado, de modo que la restauración también queda registrada. Guardar nunca elimina
-un modelo fijado: un rol que antes no tenía uno conserva su modelo actual y solo recupera el esfuerzo.
-El historial se guarda en `integrations/codex-agent-roles.jsonl`, dentro del directorio de configuración
-de opencodex, con un límite de 256 KiB y 1000 filas; se eliminan los lotes completos más antiguos.
-La compactación busca reducirlo a 128 KiB y conserva una restauración junto con su lote de origen
-completo si ambos caben en los dos límites, descartando otros lotes anteriores para hacer espacio.
-El historial puede caducar con escrituras posteriores. Antes de añadir entradas, el escritor captura
-el historial acotado para que una restauración no expulse su propio origen al alcanzar el límite.
-El centro de restauración de la tarjeta omo descrito antes solo sigue `~/.omo/agent/models.json`.
-Cada cambio registra el directorio de Codex donde se hizo; solo se muestran y restauran los cambios
-del directorio actual. Al cambiar `CODEX_HOME`, la lista empieza vacía y se rechaza restaurar desde
-el historial de otro directorio. Si no se puede leer el archivo, la sección lo indica en lugar de
-mostrar la lista, y la tabla de roles sigue funcionando.
+El **Centro de restauración** reúne las operaciones de `models.json` y los cambios de roles del `CODEX_HOME` actual. Despliega una entrada para ver sus archivos. La ruta muestra los campos modificados cuando se puede verificar el resultado. Cada lote indica los modelos y esfuerzos de todos los roles y los cambios registrados en `omo.jsonc`. La entrada más reciente de cada historial está protegida. Eliminar una entrada anterior no modifica la configuración.
+
+Revisa la vista previa. Cada historial usa la primera operación conservada a partir del momento seleccionado. Si no hay ninguna, los archivos correspondientes quedan intactos. Si un rol no tenía un modelo fijado, se elimina la fijación. Primero se restaura la ruta y después los roles. Si falla el segundo paso, comprueba los archivos de roles y usa **Deshacer models.json** si está disponible. Si no aparece, busca la restauración de la ruta correspondiente y comprueba la vista previa antes de deshacerla. La entrada más reciente puede ser de otra operación. Si la restauración conjunta necesita un punto de roles eliminado, se bloquea. El registro `integrations/codex-agent-roles.jsonl` conserva hasta 256 KiB y 1000 filas. No se pueden restaurar puntos incompletos.
 
 ## Kilo
 

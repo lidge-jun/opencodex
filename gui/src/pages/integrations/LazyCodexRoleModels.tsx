@@ -1,11 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { setClientResourceData } from "../../client-resource";
+import { invalidateClientResource, setClientResourceData } from "../../client-resource";
 import { useDataSurface } from "../../data-surface";
 import { readJsonOrThrow } from "../../fetch-json";
 import { useT, type TKey } from "../../i18n/shared";
 import { Notice, Select, type SelectOption } from "../../ui";
-import LazyCodexRoleAutoAssign from "./LazyCodexRoleAutoAssign";
-import LazyCodexRoleHistory, { type RoleChange, type SavedRole } from "./LazyCodexRoleHistory";
+import LazyCodexRoleAutoAssign, { type SavedRole } from "./LazyCodexRoleAutoAssign";
 
 interface RoleRow {
   role: string;
@@ -20,11 +19,10 @@ type OmoWriteStatus = "written" | "unchanged" | "absent" | "skipped_comments" | 
 interface RoleModels {
   detected: boolean;
   roles: RoleRow[];
-  history: RoleChange[];
-  historyUnavailable: boolean;
   omoJsonc: { state: OmoFileState } | null;
   available: string[];
   efforts: string[];
+  reconcileSeq?: number;
 }
 
 const OMO_WRITE_NOTICE: Partial<Record<OmoWriteStatus, TKey>> = {
@@ -40,14 +38,18 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
   const [effortDrafts, setEffortDrafts] = useState<Record<string, string>>({});
   const [mirrorRetries, setMirrorRetries] = useState<Record<string, { sent: string | null | undefined }>>({});
   const [pending, setPending] = useState<string | null>(null);
+  const saveSeqRef = useRef(0);
+  const [saveCounts, setSaveCounts] = useState<Record<string, number>>({});
+  const [pendingReconcile, setPendingReconcile] = useState<Record<string, number>>({});
   const [result, setResult] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
 
   const load = useCallback(async (signal: AbortSignal): Promise<RoleModels> => {
-    const roles = await readJsonOrThrow<{ lazycodex?: { detected?: boolean }; roles?: RoleRow[]; history?: RoleChange[]; historyUnavailable?: boolean; omoJsonc?: { state: OmoFileState } | null }>(
+    const reconcileSeq = saveSeqRef.current;
+    const roles = await readJsonOrThrow<{ lazycodex?: { detected?: boolean }; roles?: RoleRow[]; omoJsonc?: { state: OmoFileState } | null }>(
       await fetch(`${apiBase}/api/codex-agent-roles`, { signal }),
       t("integrations.lazycodexRoles.loadFailed"),
     );
-    if (roles?.lazycodex?.detected !== true) return { detected: false, roles: [], history: [], historyUnavailable: false, omoJsonc: null, available: [], efforts: [] };
+    if (roles?.lazycodex?.detected !== true) return { detected: false, roles: [], omoJsonc: null, available: [], efforts: [], reconcileSeq };
     // The effort list is the one the Subagents page offers for its delegation model. It only adds
     // choices, so a failed lookup leaves each row with its pinned effort instead of failing the table.
     const [models, delegation] = await Promise.all([
@@ -60,11 +62,10 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
     return {
       detected: true,
       roles: roles.roles ?? [],
-      history: roles.history ?? [],
-      historyUnavailable: roles.historyUnavailable === true,
       omoJsonc: roles.omoJsonc ?? null,
       available: models?.available ?? [],
       efforts: delegation?.efforts ?? [],
+      reconcileSeq,
     };
   }, [apiBase, t]);
 
@@ -86,7 +87,6 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
     effort: string | null | undefined = undefined,
     displayedEffort?: string,
     batch?: string,
-    restores?: string,
   ): Promise<SavedRole | null> => {
     if (pending !== null) return null;
     // An omitted effort still carries a pending omo.jsonc retry's effort, so a later save from any
@@ -103,7 +103,6 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
           ...(model !== undefined ? { model } : {}),
           ...(sent !== undefined ? { effort: sent } : {}),
           ...(batch !== undefined ? { batch } : {}),
-          ...(restores !== undefined ? { restores } : {}),
         }),
       });
       const payload = await readJsonOrThrow<{ omoJsonc?: { status?: OmoWriteStatus }; batch?: string }>(
@@ -118,6 +117,16 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
         : sent;
       const shownEffort = confirmedEffort ?? "";
       const confirmedModel = model ?? confirmedRow?.model ?? null;
+      const saveSeq = saveSeqRef.current + 1;
+      saveSeqRef.current = saveSeq;
+      const partialSave = model === undefined || sent === undefined;
+      setSaveCounts(previous => ({ ...previous, [role]: saveSeq }));
+      setPendingReconcile(previous => {
+        if (partialSave) return { ...previous, [role]: saveSeq };
+        if (!(role in previous)) return previous;
+        const { [role]: _cleared, ...rest } = previous;
+        return rest;
+      });
       if (confirmed) {
         const next = {
           ...confirmed,
@@ -145,7 +154,8 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
       setDrafts(current => keepOnFailure(current, model ?? ""));
       setEffortDrafts(current => keepOnFailure(current, shownEffort));
       setMirrorRetries(current => keepOnFailure(current, { sent }));
-      await resource.refresh();
+      invalidateClientResource(`omo-history:${apiBase}`);
+      resource.refresh();
       return { batch: payload?.batch };
     } catch {
       setResult({ tone: "err", text: t("integrations.lazycodexRoles.saveFailed", { role }) });
@@ -175,10 +185,15 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
   }
   if (!data?.detected) return null;
 
+  const settledSeq = data.reconcileSeq ?? 0;
+  const reconciling: Record<string, "pending" | "failed"> = {};
+  for (const [role, targetSeq] of Object.entries(pendingReconcile)) {
+    if (settledSeq < targetSeq) reconciling[role] = resource.refreshing ? "pending" : "failed";
+  }
+
   return (
     <section id="lazycodex-role-models" className="lazycodex-role-models" aria-labelledby="lazycodex-role-models-title">
       <h4 id="lazycodex-role-models-title">{t("integrations.lazycodexRoles.title")}</h4>
-      <p className="page-sub">{t("integrations.lazycodexRoles.hint")}</p>
       {data.omoJsonc?.state === "comments" && <Notice tone="warn">{t("integrations.lazycodexRoles.omoCommentsState")}</Notice>}
       {result && <Notice tone={result.tone}>{result.text}</Notice>}
       {data.roles.length === 0 ? (
@@ -187,6 +202,10 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
         <>
         <LazyCodexRoleAutoAssign
           apiBase={apiBase}
+          saveCounts={saveCounts}
+          reconciling={reconciling}
+          retryRefresh={() => resource.refresh()}
+          roles={data.roles}
           busy={pending !== null}
           apply={(role, model, effort, batch) => save(role, model, effort, undefined, batch)}
         />
@@ -226,6 +245,7 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
                           value={draft}
                           options={optionsFor(row, draft)}
                           label={t("integrations.lazycodexRoles.modelFor", { role: row.role })}
+                          title={draft || undefined}
                           disabled={pending !== null}
                           onChange={value => setDrafts(current => ({ ...current, [row.role]: value }))}
                         />
@@ -257,12 +277,6 @@ export default function LazyCodexRoleModels({ apiBase, active }: { apiBase: stri
             </tbody>
           </table>
         </div>
-        <LazyCodexRoleHistory
-          history={data.history}
-          unavailable={data.historyUnavailable}
-          busy={pending !== null}
-          restore={(role, model, effort, batch, restores) => save(role, model, effort, undefined, batch, restores)}
-        />
         </>
       )}
     </section>

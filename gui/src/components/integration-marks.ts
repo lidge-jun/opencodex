@@ -43,8 +43,10 @@ const NATIVE_MARKS: Record<Exclude<OverviewClientId, ExportClientId>, string> = 
  * vendor publishes nothing usable, and `ClientMark` renders a monogram for it.
  * Gentle Shell uses that fallback, which `integration-marks.test.ts` pins.
  */
-export const INTEGRATION_MARKS: Record<OverviewClientId | "antigravity", string | null> = {
+export const INTEGRATION_MARKS: Record<OverviewClientId | "antigravity" | "orca", string | null> = {
   ...NATIVE_MARKS,
+  // Orca uses the Codex route and has no separate file toggle.
+  orca: "/provider-icons/orca.svg",
   opencode: CLIENT_MARKS.opencode ?? null,
   pi: CLIENT_MARKS.pi ?? null,
   // No verified square Gentle Shell asset: use its own monogram, not Pi's mark.
@@ -107,7 +109,7 @@ export const INTEGRATION_MARKS: Record<OverviewClientId | "antigravity", string 
  * in the abstract -- it is that #10A37F IS the brand. Repainting it loses
  * information a reader uses to identify the mark. #000000 carries none.
  */
-const MASKED_NATIVE_MARKS: readonly string[] = [NATIVE_MARKS.grok];
+const MASKED_NATIVE_MARKS: readonly string[] = [NATIVE_MARKS.grok, "/provider-icons/orca.svg"];
 
 export const MASKED_MARKS: ReadonlySet<string> = new Set([
   ...[...MONOCHROME_CLIENT_MARKS].map(clientId => CLIENT_MARKS[clientId]).filter((src): src is string => src !== undefined),

@@ -24,6 +24,22 @@ export type OmoRoleModelsState =
 
 export type OmoRoleModelWriteStatus = "written" | "unchanged" | "absent" | "skipped_comments" | "invalid";
 
+/** What a role's entry holds; null for a key that is absent or not a string. */
+export interface OmoRoleEntry {
+  readonly model: string | null;
+  readonly reasoning: string | null;
+}
+
+/** An edit of a role's entry: undefined leaves a key as it is, null removes it. */
+export interface OmoRoleEdit {
+  readonly model?: string | null | undefined;
+  readonly reasoning?: string | null | undefined;
+}
+
+export type OmoRolesPlan =
+  | { readonly status: Exclude<OmoRoleModelWriteStatus, "written"> }
+  | { readonly status: "change"; readonly path: string; readonly before: string; readonly after: string };
+
 /** omo resolves its home from HOME, then USERPROFILE, then the OS home; this follows it. */
 export function omoJsoncPath(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
   const base = env.HOME?.trim() || env.USERPROFILE?.trim() || home;
@@ -118,36 +134,68 @@ function serialize(text: string, doc: JsonObject): string {
 }
 
 /**
+ * The one rewrite of omo.jsonc that every role edit goes through, checked and not yet written.
+ * `edit` sees what a role's entry holds now and says what to change in it. An entry a removed model
+ * leaves empty goes away, since only a write that added the model can have created it.
+ */
+export function planOmoRoles(
+  roles: readonly string[],
+  edit: (role: string, held: OmoRoleEntry) => OmoRoleEdit,
+  path: string = omoJsoncPath(),
+): OmoRolesPlan {
+  const loaded = load(path);
+  if (loaded.kind !== "document") return { status: loaded.kind === "comments" ? "skipped_comments" : loaded.kind };
+  const { doc, text } = loaded;
+  // Only an absent key is created; an explicit null is a value the reader calls invalid.
+  const codex = doc[CODEX_SECTION] === undefined ? {} : doc[CODEX_SECTION];
+  if (!isObject(codex)) return { status: "invalid" };
+  const agents = codex.agents === undefined ? {} : codex.agents;
+  if (!isObject(agents)) return { status: "invalid" };
+  let changed = false;
+  for (const role of roles) {
+    const entry = agents[role] === undefined ? {} : agents[role];
+    if (!isObject(entry)) return { status: "invalid" };
+    const { model, reasoning } = edit(role, {
+      model: typeof entry.model === "string" ? entry.model : null,
+      reasoning: typeof entry.reasoning === "string" ? entry.reasoning : null,
+    });
+    const next: JsonObject = { ...entry };
+    if (model === null) delete next.model;
+    else if (model !== undefined) next.model = model;
+    if (reasoning === null) delete next.reasoning;
+    else if (reasoning !== undefined) next.reasoning = reasoning;
+    if (entry.model === next.model && entry.reasoning === next.reasoning) continue;
+    changed = true;
+    if (model === null && Object.keys(next).length === 0) delete agents[role];
+    else agents[role] = next;
+  }
+  if (!changed) return { status: "unchanged" };
+  codex.agents = agents;
+  doc[CODEX_SECTION] = codex;
+  return { status: "change", path, before: text, after: serialize(text, doc) };
+}
+
+/**
  * `reasoning` left undefined keeps the entry's level; null removes it, so a level LazyCodex cannot
  * express does not leave a stale one behind for its next install to apply.
  * `model` left undefined keeps the entry's model, so an effort-only save of a role that inherits
  * its model never adds a pin here. LazyCodex declares both keys optional, so an entry may carry
  * `reasoning` alone; an absent entry is created only when there is a value to put in it.
+ * `onReplace` receives the entry as it was, before anything is written, so the history can put it back.
  */
 export function writeOmoRoleModel(
   role: string,
   model: string | undefined,
   path: string = omoJsoncPath(),
   reasoning?: string | null,
+  onReplace?: (held: OmoRoleEntry) => void,
 ): OmoRoleModelWriteStatus {
-  const loaded = load(path);
-  if (loaded.kind !== "document") return loaded.kind === "comments" ? "skipped_comments" : loaded.kind;
-  const { doc, text } = loaded;
-  // Only an absent key is created; an explicit null is a value the reader calls invalid.
-  const codex = doc[CODEX_SECTION] === undefined ? {} : doc[CODEX_SECTION];
-  if (!isObject(codex)) return "invalid";
-  const agents = codex.agents === undefined ? {} : codex.agents;
-  if (!isObject(agents)) return "invalid";
-  const entry = agents[role] === undefined ? {} : agents[role];
-  if (!isObject(entry)) return "invalid";
-  const next: JsonObject = model === undefined ? { ...entry } : { ...entry, model };
-  if (reasoning === null) delete next.reasoning;
-  else if (reasoning !== undefined) next.reasoning = reasoning;
-  if (entry.model === next.model && entry.reasoning === next.reasoning) return "unchanged";
-  agents[role] = next;
-  codex.agents = agents;
-  doc[CODEX_SECTION] = codex;
+  const plan = planOmoRoles([role], (_role, held) => {
+    onReplace?.(held);
+    return { model, reasoning };
+  }, path);
+  if (plan.status !== "change") return plan.status;
   assertIntegrationWriteOwnership(path);
-  atomicWriteFileNoFollowUnclaimed(path, serialize(text, doc));
+  atomicWriteFileNoFollowUnclaimed(path, plan.after);
   return "written";
 }

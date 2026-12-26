@@ -32,6 +32,7 @@ const USAGE = `Usage:
   ocx agent subagents force <model|-> [--json]
   ocx agent fallback <status|set|clear> [model,model...] [--poll-ms <5000-600000>] [--json]
   ocx agent roles [status|set <role> <model> [--effort <level>]|suggest [--model <id>] [--apply]] [--json]
+  ocx agent roles history [restore <batch> [--yes [--confirm-drift]]|remove <batch> --yes] [--json]
   ocx agent sidecar <status|web|vision> [--list] [--model <id|->]
       [--backend web:<openai|anthropic|xai|gemini|exa|-> vision:<openai|anthropic|routed|->]
       [--reasoning <level>] [--max-descriptions <n> (vision)] [--enabled <on|off>]
@@ -429,6 +430,11 @@ async function roles(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   }
   if (action === "suggest") {
     await suggestRoles(args, wantsJson, deps);
+    return;
+  }
+  if (action === "history") {
+    const { roleHistory } = await import("./agent-role-history");
+    await roleHistory(args, wantsJson, deps);
     return;
   }
   if (action !== "set") throw new CliUsageError(`unknown roles action ${action}`, USAGE);

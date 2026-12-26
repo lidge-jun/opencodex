@@ -22,6 +22,13 @@ Hermes exports set `extra_headers.originator` to `hermes` in the managed provide
 The classifier also accepts the native versioned `HermesAgent/` user agent. The dashboard shows
 the bounded `hermes` value as **Hermes Agent** in Usage and Logs.
 
+Orca [initializes the Codex app server](https://github.com/stablyai/orca/blob/3321bbd02283b7a0c4f4bc6a950cce7b7edb9329/src/main/codex/app-server/codex-app-server-handshake.ts#L10)
+with the name `orca_desktop`. That exact originator or a versioned `orca_desktop/` user agent
+identifies `orca` in Logs, Usage and the app filter. Conflicting recognized signatures stay
+`unknown`. Orca has its own app counter, separate from the three native Codex clients.
+Historical `clientName` hints alone cannot establish the original pair of headers and never
+reclassify an old row.
+
 T3 Code, and GOAT releases before `goat2`, launch Codex with `CODEX_INTERNAL_ORIGINATOR_OVERRIDE` set
 to `T3 Code`, so their requests carry originator `T3 Code` and a `T3 Code/<version>` user agent.
 Either one is `t3code`. Codex appends the
@@ -286,6 +293,18 @@ filtered HEAD reads, whose empty body cannot confirm the scope. Requests without
 newly scoped by that rule. `src/server/hub-usage.ts` binds a client-filtered data-plane read to its authenticated
 key and emits a safe scope echo; `src/remote/hub-usage.ts` projects it without key IDs, and
 `src/client/hub-client.ts` rejects a missing or mismatched echo.
+
+## Classifier stage attribution
+
+The Messages ingress copies `classifierDecision.stage` into the optional `classifierStage` request-log field before dispatch. The only persisted stage labels are `stage1` and `stage2`; an absent or invalid label is unattributed, not evidence of ordinary traffic. This carries the existing detector decision without recording classifier content or inferring a stage from a model. The same attribution survives request-log normalization and ledger hydration.
+
+The Usage stage selector is available on local and direct Hub management connections, not on the Hub relay or Remote Link. The dashboard omits the selector and query parameter on relay connections. Connected CLI usage stays key-scoped and does not accept a stage selector.
+
+`src/server/management/logs-usage-routes.ts` keeps the legacy passive Usage response compatible by omitting the five new duration, breakdown and non-read input totals at serialization. Direct management and source-filtered reads bound to the admitted Link key retain those fields. The projection leaves shared cached totals intact (`tests/server/link-management-relay.test.ts`).
+
+The shared stage selector accepts `all`, `stage1` and `stage2`: omitted means all traffic, while explicit `all` means both marked stages only. Invalid or repeated API selectors return 400. Successful `/api/logs` and `/api/request-history` list responses echo an explicitly supplied selector as top-level `classifierStage`, and omit it when no selector was supplied; CLI consumers can verify that the server applied the requested filter. Stage filtering composes with existing filters without widening authorization.
+
+The usage accumulator applies the stage predicate to every candidate across all pages before attempt projection, including the streaming fallback. The existing usage filter index remains a superset and needs no stage-column migration. Retained aggregate and in-flight cache identities include the stage selector, so different stage scopes cannot share totals.
 
 ## Credential recovery attempts
 

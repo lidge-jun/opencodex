@@ -78,6 +78,21 @@ opencodex는 자체 환경에서 이 값을 읽습니다. 게이트웨이가 프
 
 CLI의 `ocx integration client enable|disable --client <id>`는 대시보드 토글처럼 이 컴퓨터만 바꿉니다. route 의도를 쓰는 Remote Link Home에서는 이 변경을 Home 자신의 결정으로 기록하므로 `ocx sync`가 유지하고, 연결된 Child는 기본값을 그대로 따릅니다. Child가 상속하는 값을 바꾸려면 `ocx route to <client> on|off`를 사용하세요. Remote Link Child에서는 일반 토글을 거부하고 그 기기용 Home 명령을 출력합니다. 해당 Child만 제외하려면 그곳에서 `ocx route to <client> off --local`을 사용하세요. [Remote Link](/ko/guides/remote-link/)를 참고하세요.
 
+## Orca
+
+Orca의 **사용량 → 컴퓨터**에서 **로컬** 표시가 붙은 컴퓨터를 선택하세요. 활성 워크스페이스가 원격 컴퓨터라면 로컬 프록시가 켜져 있어도 그 원격 컴퓨터의 사용률이 표시될 수 있습니다.
+
+Windows x64에서 npm이나 소스 코드로 OpenCodex를 실행 중이면 **라우트 → Orca** 또는 개요의 Codex 옆 **Orca** 카드에서 프록시를 켜거나 끌 수 있습니다. 진행 중인 작업을 마치고 Orca를 완전히 종료한 뒤 **Orca 실행**을 누르세요. 설정은 이 버튼으로 다음에 열 때 적용되며 실행 중인 세션은 그대로 유지됩니다.
+
+**Orca 실행**을 누르면 OpenCodex가 내장 Bun으로 `<OPENCODEX_HOME>/orca-launcher/`에 전용 실행기를 만듭니다. 기존 실행기를 교체할 때는 여유 공간이 약 350MB 필요합니다. 단독 실행 파일로 배포된 OpenCodex는 Codex 설정을 공유합니다.
+
+- **켜짐**이면 Orca의 내장 Codex 채팅이 OpenCodex를 거칩니다. 기본 계정 사용량 창에는 라우팅할 수 있는 GPT 계정의 용량을 반영한 통합 사용률이 표시됩니다. 5시간과 주간 사용률은 각 구간에 최신 통합값이 있을 때만 바뀝니다. 통합값이 없거나 오래되면 원래 계정 값을 표시합니다. 통합 사용률에는 공통 초기화 시각이 없습니다. 계정 이름과 초기화 크레딧, 이용 제한은 기존 계정 기준입니다.
+- **꺼짐**이면 일반 Codex의 프록시 설정과 관계없이 기본 ChatGPT 계정으로 직접 연결하고 해당 계정의 사용률을 표시합니다.
+
+로컬 단독 실행 대시보드, 사용자별 기본 경로에 설치한 Orca와 npm Codex, 기본 ChatGPT 프로바이더를 지원합니다. 시작 메뉴 등으로 열면 Orca가 선택한 [Codex 홈](/ko/guides/codex-integration/) 설정을 따릅니다. **Codex 설정 공유**만 표시되면 전용 실행기를 사용할 수 없는 환경입니다. 이 기능은 Orca 파일, 바로 가기, 전역 Codex 설정을 변경하지 않습니다. 원격 호스트, WSL, 사용자 지정 프로바이더는 적용 대상에서 제외됩니다.
+
+Orca의 Codex 채팅에서 메시지를 보낸 뒤 [앱별 사용량](/ko/guides/web-dashboard/#앱별-사용량)에서 **Orca**를 선택하세요. Orca 터미널에서 직접 실행한 일반 Codex CLI는 Codex로 집계될 수 있습니다.
+
 ## 스위치가 아닌 다른 다섯 서피스
 
 **API Keys**는 클라이언트가 아니라 opencodex 자체 자격 증명을 관리합니다. **Codex CLI**는 프록시 서비스가 직접 연결합니다. opencodex를 시작하면 적용되고 멈추면 네이티브 라우팅이 복원되므로 파일별 스위치가 없습니다. **Claude**는 자체 활성화 플래그와 Desktop의 Save/Apply 흐름을 유지하고, **Grok Build**는 모델을 선택한 뒤 적용하는 경계를 유지합니다. 모두 이 기능보다 먼저 있던 동작이며 바뀌지 않았습니다. **Cursor**는 아무 파일도 쓰지 않습니다. 탭에서 탐지 결과, 게이트웨이 값, 마지막 요청을 보여주고 나머지는 Cursor Private Inference 안에서 처리합니다.

@@ -1240,6 +1240,7 @@
   "usage-anthropic-fast-pricing.test.ts": "usage",
   "usage-antigravity-55.test.ts": "usage",
   "usage-attempt-delivery.test.ts": "usage",
+  "usage-classifier-stage.test.ts": "usage",
   "usage-client-attribution.test.ts": "usage",
   "usage-cost-antigravity-gemini4.test.ts": "usage",
   "usage-cost.test.ts": "usage",

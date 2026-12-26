@@ -27,6 +27,16 @@ describe("usage client attribution", () => {
     ["T3 Code", "claude-code/1.0", "unknown"],
     ["goat2", "goat2/0.179.0 (Mac OS 27.2.0; arm64) dumb (GOAT; 0.1.0)", "goat"],
     ["goat2", "", "goat"],
+    ["orca_desktop", "orca_desktop/0.179.0 (Windows 11; x86_64) (orca_desktop; 0.0.0)", "orca"],
+    ["orca_desktop", "", "orca"],
+    ["", "orca_desktop/0.179.0 (Windows 11; x86_64)", "orca"],
+    ["orca_desktop", "codex_cli_rs/0.179.0", "unknown"],
+    ["orca_desktop", "claude-code/1.0", "unknown"],
+    ["Codex Desktop", "orca_desktop/0.179.0", "unknown"],
+    ["orca_desktop_extra", "orca_desktop_extra/0.179.0", "unknown"],
+    ["orca", "orca/1.0", "unknown"],
+    ["", "orca_desktop/", "unknown"],
+    ["", "curl/8 (orca_desktop; 0.0.0)", "unknown"],
     ["", "goat2/0.178.0 (Mac OS 27.0.0; arm64) dumb (GOAT; 0.1.0)", "goat"],
     ["goat2", "claude-code/1.0", "unknown"],
     ["goat2", "codex_cli_rs/0.178.0 dumb (GOAT; 0.1.0)", "unknown"],
@@ -69,7 +79,7 @@ describe("usage client attribution", () => {
     expect(classifyUsageClient(dropped)).toBe("unknown");
   });
 
-  test.each(["goat", "t3code"])("preserves and filters %s attribution", (client) => {
+  test.each(["goat", "t3code", "orca"])("preserves and filters %s attribution", (client) => {
     expect(normalizeRecordedClient(client)).toBe(client);
     expect(usageApp(client)).toBe(client);
     expect(parseUsageSource(new URLSearchParams({ client, device: "all" }))).toEqual({
@@ -77,6 +87,31 @@ describe("usage client attribution", () => {
     });
     const report = { apps: [{ client, requests: 1, measuredRequests: 1, totalTokens: 1, pricedRequests: 0, unpricedRequests: 1, shareRatio: 1 }] } as Parameters<typeof projectUsageApps>[0];
     expect(projectUsageApps(report, "application/json")).not.toHaveProperty("apps");
+  });
+
+  test("Orca stays separate from native Codex and historical unknown requests", () => {
+    const context = usageClientLogContext(new Headers({ originator: "orca_desktop" }));
+    expect(context).toEqual({ client: "orca" });
+    const now = Date.now();
+    const base = { timestamp: now, provider: "openai", model: "gpt-test", status: 200, durationMs: 1,
+      usageStatus: "reported" as const, usage: { inputTokens: 10, outputTokens: 5 } };
+    const filter = { client: "orca", device: { kind: "all" } } as const;
+    const facets = createSourceFacetAccumulator(filter, [], { since: now - 1, until: now });
+    const accumulator = createUsageSummaryAccumulator({ filter: { sourceFilter: filter } });
+    for (const row of [
+      { ...base, requestId: "orca", ...context },
+      { ...base, requestId: "native", client: "codex_desktop" },
+      { ...base, requestId: "old", client: "unknown", clientName: "orca_desktop" },
+    ] as const) {
+      const entry = normalizePersistedUsageRow(row)!;
+      facets.add(entry);
+      accumulator.add(entry);
+    }
+    expect(facets.snapshot().apps).toMatchObject({ all: 3, orca: 1, codex: 1, unknown: 1 });
+    const report = accumulator.summarize("30d", now);
+    expect(report.apps).toMatchObject([{ client: "orca", requests: 1, totalTokens: 15 }]);
+    expect(projectUsageApps(report, "application/json; ocx-apps=orca")).toHaveProperty("apps", report.apps);
+    expect(projectUsageApps(report, "application/json; ocx-apps=goat|t3code")).not.toHaveProperty("apps");
   });
 
   test("report groups accepted usage by bounded app and preserves legacy absence", () => {

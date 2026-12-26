@@ -126,6 +126,7 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "modal.apiKeyTransportBearer",
   "modal.baseUrlPlaceholder",
   "integrations.tab.codex",
+  "integrations.tab.orca",
   "integrations.tab.claude",
   "integrations.tab.grok",
   // Product name for the remote hub; French keeps the same word.
@@ -270,6 +271,8 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   // Inventing a synonym would also break the pair with the extract row, whose French label is
   // "Extraction".
   "memoryModels.consolidation",
+  // omo and LazyCodex are product names, identical in every locale.
+  "integrations.lazycodexRoles.title",
 ]);
 
 function placeholders(value: string): string[] {

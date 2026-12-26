@@ -325,6 +325,14 @@ La guía v2 **incorporada** presenta preferencias orientativas, sin garantizar c
 
 El selector ofrece modelos nativos y enrutados habilitados, además de la escalera de esfuerzo global Codex. El API valida el esfuerzo seleccionado globalmente; Codex todavía valida un esfuerzo de generación contra el objetivo Entrada de catálogo.
 
+<a id="auto-mode-stage-filters-in-logs-and-usage"></a>
+
+## Filtros de etapa de Auto Mode en Logs y Usage
+
+En **Uso y registros → Registros**, cambiar el filtro **Etapa del clasificador** de Auto Mode vuelve a cargar el búfer live limitado del servidor; puede incluir solicitudes recibidas desde la instantánea anterior. No es una búsqueda completa del historial. **Todas las solicitudes** incluye solicitudes sin una etapa reconocida; **Ambas etapas del clasificador** solo incluye solicitudes marcadas como `stage1` o `stage2`, y puedes elegir una etapa individual. El proxy no infiere marcadores ausentes o desconocidos. Tanto `ocx logs list --classifier-stage all` como `ocx logs filter --classifier-stage all` filtran vistas live limitadas; usa `ocx logs history --classifier-stage all` para el índice de archivo. Sustituye `all` por `stage1` o `stage2` para seleccionar una etapa, u omite la opción para todo el tráfico. Los registros representan solicitudes observadas por el proxy y no demuestran que sean visibles todas las comprobaciones que Claude Code realiza dentro del cliente.
+
+**Uso** es distinto de **Registros**: el rango **7d** agrega el uso persistido del período, no la página visible ni el búfer live. **Todas las solicitudes** no restringe el tráfico; **Ambas etapas del clasificador** incluye solo ambas etapas marcadas, o puedes seleccionar una. La entrada incluye lecturas de caché. **Entrada sin lectura de caché** solo se informa en filas con medición de caché observada; no se calcula restando las lecturas de caché conocidas del total de todas las filas, y puede incluir escrituras en caché. Se muestra la cobertura y la latencia media solo usa solicitudes con una métrica de latencia. Son medidas de uso, no dinero gastado ni una factura. El filtro de etapas de Uso en el dashboard está disponible en el proxy local o mediante acceso de administración directo al hub. Hub relay y Remote Link Child no admiten el filtrado de Uso por etapa; abre el dashboard del hub directamente para aplicarlo. Por separado, `ocx usage --classifier-stage stage1` no está disponible en un cliente conectado: ejecútalo localmente o en el hub, u omite la opción.
+
 <a id="codex-auth-and-account-pools"></a>
 
 ## Autenticación de Codex y grupos de cuentas
@@ -457,7 +465,7 @@ Si algún modelo falla, **Deshabilitar modelos fallidos** pide una segunda confi
 
 ### Uso por aplicación
 
-Uso abre con **Todas las aplicaciones**, **Todos los dispositivos** y **30d**, dentro del ámbito de acceso. Los cambios duran mientras se mantiene abierta la página; al reabrir vuelve a esos valores. Con todas las aplicaciones, **Aplicaciones**, después de Modelos y Proveedores, muestra porcentaje y total de tokens, coste estimado a precio de lista, solicitudes y solicitudes medidas. CLI, Desktop e IDE de Codex se agrupan en Codex. El histórico sin atribución es **Sin clasificar**, distinto de **Desconocido** y **Otro**. Elegir una aplicación oculta el desglose; no disponible no equivale a lista vacía.
+Uso abre con **Todas las aplicaciones**, **Todos los dispositivos** y **30d**, dentro del ámbito de acceso. Los cambios duran mientras se mantiene abierta la página; al reabrir vuelve a esos valores. Con todas las aplicaciones, **Aplicaciones**, después de Modelos y Proveedores, muestra porcentaje y total de tokens, coste estimado a precio de lista, solicitudes y solicitudes medidas. CLI, Desktop e IDE de Codex se agrupan en Codex. Las solicitudes identificadas por `orca_desktop` aparecen por separado como **Orca** en el filtro de aplicaciones, la tabla **Aplicaciones** y los registros. Las solicitudes que se registraron como **Desconocido** conservan esa clasificación. El histórico sin atribución es **Sin clasificar**, distinto de **Desconocido** y **Otro**. Elegir una aplicación oculta el desglose; no disponible no equivale a lista vacía.
 
 Los registros reúnen todas las aplicaciones con un icono accesible por solicitud, no pestañas ni filtro de aplicación. No tener atribución no implica Codex ni fallo. Los filtros combinan intercepción, proveedor, modelo exacto, estado, tiempo e identidad; un `metadata.user_id` de Claude remoto omite `tk` para encontrar toda la sesión. Si el proveedor declara `INVALID_ARGUMENT` o `MALFORMED_FUNCTION_CALL`, el detalle muestra ese identificador sin guardar su mensaje original.
 

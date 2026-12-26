@@ -46,7 +46,18 @@ async function run(body: unknown, args: string[] = [], deps: LogViewFilterDeps =
   }, format);
 }
 
+test("classifier stage selects marked rows before the output limit", async () => {
+  const fixture = [{ id: "old" }, { id: "one", classifierStage: "stage1" }, { id: "two", classifierStage: "stage2" }];
+  for (const [selector, expected] of [["all", ["one", "two"]], ["stage1", ["one"]], ["stage2", ["two"]]] as const) {
+    expect(await run(fixture, ["--classifier-stage", selector])).toBe(0);
+    expect(ids()).toEqual(expected);
+  }
+  expect(await run(fixture)).toBe(0);
+  expect(ids()).toEqual(["old", "one", "two"]);
+});
+
 for (const flags of [
+  ["--classifier-stage=bad"], ["--classifier-stage=stage1", "--classifier-stage=stage2"],
   ["--follow"], ["--events"], ["-f"], ["--url=https://example.test"], ["--headers", "private"],
   ["--json"], ["--jsonl"], ["--intercepted-only", "--intercepted-only"], ["--unknown"],
   ["--model"], ["--model=a", "--model", "b"], ["--provider="], ["--surface=desktop"],
