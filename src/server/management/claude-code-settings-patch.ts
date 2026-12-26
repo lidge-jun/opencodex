@@ -5,6 +5,7 @@ import {
   normalizeClassifierStage1Target,
 } from "../../claude/classifier-routing";
 import { isAnthropicInstanceId, type AnthropicInstanceId } from "../../providers/anthropic-instance-id";
+import { parseClientModelVisibility } from "../../config/client-model-visibility";
 import { jsonResponse } from "../auth-cors";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -237,6 +238,17 @@ export function prepareClaudeCodePatch(config: OcxConfig, body: Record<string, u
       }
       if (Object.keys(map).length > 0) next.modelMap = map;
       else delete next.modelMap;
+    }
+  }
+  if (body.cliModelVisibility !== undefined) {
+    if (body.cliModelVisibility === null) {
+      delete next.cliModelVisibility;
+    } else {
+      try {
+        next.cliModelVisibility = parseClientModelVisibility(body.cliModelVisibility, "cliModelVisibility");
+      } catch (error) {
+        return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 400);
+      }
     }
   }
 

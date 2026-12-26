@@ -1,3 +1,4 @@
+import { clientRouteVisible, filterClientVisibleModels, readCliModelVisibility } from "../../config/client-model-visibility";
 import { handleCodexFeatureRoutes, isCodexFeatureRoute } from "./agent-feature-routes";
 import { prepareClaudeCodePatch } from "./claude-code-settings-patch";
 import { beginCodexCliSelectionParentWriteAsync, withCodexCliSelectionParentWriteAsync,
@@ -1205,9 +1206,16 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       nativeContextLimits(config),
       nativeClaudePassthroughFor(config.claudeCode, resolvedAuthMode.markerMode),
     );
+    const cliVisibility = readCliModelVisibility(config.claudeCode);
+    const cliVisibleNativeSlugs = [...visibleNativeSlugs(config)]
+      .filter(slug => clientRouteVisible(cliVisibility, `native/${slug}`));
+    const cliVisibleRouted = filterClientVisibleModels(
+      filterCatalogVisibleModels(models, config),
+      cliVisibility,
+    );
     const launchState = {
       enabled: config.claudeCode?.enabled !== false,
-      forceAvailable: [...visibleNativeSlugs(config), ...filterCatalogVisibleModels(models, config).map(catalogModelSlug)],
+      forceAvailable: [...cliVisibleNativeSlugs, ...cliVisibleRouted.map(catalogModelSlug)],
       contextWindows,
     };
     // The launcher probes its own CLI. Only the dashboard snapshot needs the daemon's version.
@@ -1215,9 +1223,14 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
     const { listCatalogNativeSlugs } = await import("../../codex/catalog");
     const { claudeCodeAlias, claudeCodeNativeAlias } = await import("../../claude/alias");
     const disabled = new Set(config.disabledModels ?? []);
-    const availableRouted = models.filter(m => !hasRoutedSlug(disabled, m.provider, m.id));
+    const availableNative = listCatalogNativeSlugs()
+      .filter(ns => !disabled.has(ns) && clientRouteVisible(cliVisibility, `native/${ns}`));
+    const availableRouted = filterClientVisibleModels(
+      models.filter(m => !hasRoutedSlug(disabled, m.provider, m.id)),
+      cliVisibility,
+    );
     const available = [
-      ...listCatalogNativeSlugs().filter(ns => !disabled.has(ns)),
+      ...availableNative,
       // Claude-facing values stay RAW native selectors (resolved inbound via routeModel,
       // which accepts the raw full-slash form); only the disabled check goes tolerant.
       ...availableRouted.map(m => `${m.provider}/${m.id}`),
@@ -1228,10 +1241,10 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
     const cursorFastIdFor = config.fastMode === true
       ? (await import("../../adapters/cursor/catalog")).cursorFastIdFor
       : undefined;
-    for (const slug of listCatalogNativeSlugs()) {
+    for (const slug of availableNative) {
       // Readable CLI-surface alias with hash fallback (devlog 050 / audit 051 #2) —
       // the same shared helper the /v1/models ?ids=cli path uses.
-      if (!disabled.has(slug)) aliases.push({ id: claudeCodeNativeAlias(slug), display_name: `${slug} (native)` });
+      aliases.push({ id: claudeCodeNativeAlias(slug), display_name: `${slug} (native)` });
     }
     for (const m of availableRouted) {
       const listedId = (m.provider === "cursor" ? cursorFastIdFor?.(m.id) : undefined) ?? m.id;
@@ -1279,6 +1292,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       smallFastModel: config.claudeCode?.smallFastModel ?? "",
       tierModels: config.claudeCode?.tierModels ?? {},
       modelMap: config.claudeCode?.modelMap ?? {},
+      cliModelVisibility: cliVisibility ?? null,
       classifierModel: config.claudeCode?.classifierModel ?? "",
       classifierFallbacks: config.claudeCode?.classifierFallbacks ?? [],
       classifierStage1: config.claudeCode?.classifierStage1 ?? "",

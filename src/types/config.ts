@@ -28,6 +28,7 @@ import type {
   OcxClaudeDesktopFamily,
   OcxClaudeDesktopModelVisibility,
   OcxClaudeDesktopProfile,
+  OcxClientModelVisibility,
 } from "./claude-code-config";
 export type {
   OcxClaudeCodeConfig,
@@ -35,6 +36,7 @@ export type {
   OcxClaudeDesktopFamily,
   OcxClaudeDesktopModelVisibility,
   OcxClaudeDesktopProfile,
+  OcxClientModelVisibility,
 } from "./claude-code-config";
 
 /** Public inference API exposure. Responses and Chat Completions are always served. */
@@ -1126,6 +1128,13 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * selector map remains visible for compatibility with hand-written configurations.
    */
   codexAccountPickerEnabled?: boolean;
+  /**
+   * Per-client routed model visibility for the Codex catalog and picker
+   * (`src/config/client-model-visibility.ts`). Unset lists every globally visible routed
+   * model. Narrowing this hides routes from Codex without hiding them from Claude Code or
+   * other clients; global `disabledModels` and `providers.<name>.selectedModels` apply first.
+   */
+  codexModelVisibility?: OcxClientModelVisibility;
   /**
    * Opt-in auto-redemption of a main-account Codex reset credit shortly before it expires
    * (#822). Default off. `leadTimeMinutes` (1–60, default 10) is how long before

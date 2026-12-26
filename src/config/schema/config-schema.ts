@@ -105,6 +105,7 @@ import { modelAutoCompactTokenLimitsConfigError } from "../../providers/auto-com
 import { hasFastWireCapabilityConflict } from "../../providers/fastwire";
 import { parseDesktopProfile } from "../../claude/desktop-profile";
 import { parseDesktopModelVisibility } from "../../claude/desktop-model-visibility";
+import { clientModelVisibilitySchema, parseClientModelVisibility } from "../client-model-visibility";
 import { isInterceptBindingId, isInterceptBindingRoute } from "../../claude/intercept/model-bindings";
 import { DEFAULT_APP_OWNED_MEMORY_BUDGET_BYTES, MAX_APP_OWNED_MEMORY_BUDGET_MB, MIN_APP_OWNED_MEMORY_BUDGET_MB } from "../../lib/app-owned-memory";
 
@@ -476,6 +477,9 @@ export const configSchema = z.object({
   // A malformed hand edit must degrade to false without discarding providers, accounts,
   // or the exact selector map. Live writes remain strict.
   codexAccountPickerEnabled: z.boolean().optional().catch(false),
+  // Per-client routed model visibility for Codex (#9848). Malformed disk values degrade to
+  // unset so providers survive; candidate writes reject them via codexModelVisibilityConfigError.
+  codexModelVisibility: clientModelVisibilitySchema.optional().catch(undefined),
   resetCreditAutoRedeem: z.object({
     enabled: z.boolean().optional(),
     leadTimeMinutes: z.number().int().min(1).max(60).optional(),
@@ -537,7 +541,7 @@ export const configSchema = z.object({
   if (claudeCode !== undefined && (!claudeCode || typeof claudeCode !== "object" || Array.isArray(claudeCode))) {
     ctx.addIssue({ code: "custom", path: ["claudeCode"], message: "claudeCode must be an object" });
   } else if (claudeCode) {
-    const claude = claudeCode as { desktopProfile?: unknown; desktopModelVisibility?: unknown; desktopMode?: unknown; intercept?: unknown; remoteHosts?: unknown; appendOnlyToolLoadingModels?: unknown; chatToolDispatchModels?: unknown };
+    const claude = claudeCode as { desktopProfile?: unknown; desktopModelVisibility?: unknown; cliModelVisibility?: unknown; desktopMode?: unknown; intercept?: unknown; remoteHosts?: unknown; appendOnlyToolLoadingModels?: unknown; chatToolDispatchModels?: unknown };
     if (claude.appendOnlyToolLoadingModels !== undefined && !isToolLoadingModelSelectors(claude.appendOnlyToolLoadingModels)) {
       ctx.addIssue({ code: "custom", path: ["claudeCode", "appendOnlyToolLoadingModels"], message: "appendOnlyToolLoadingModels must be up to 128 provider/model selectors (max 512 characters each), optionally ending in a single wildcard" });
     }
@@ -628,6 +632,17 @@ export const configSchema = z.object({
         ctx.addIssue({
           code: "custom",
           path: ["claudeCode", "desktopModelVisibility"],
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    if (claude.cliModelVisibility !== undefined) {
+      try {
+        parseClientModelVisibility(claude.cliModelVisibility, "cliModelVisibility");
+      } catch (error) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["claudeCode", "cliModelVisibility"],
           message: error instanceof Error ? error.message : String(error),
         });
       }

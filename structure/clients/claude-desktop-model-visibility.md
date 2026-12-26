@@ -64,5 +64,30 @@ while a newer draft has unsaved edits.
 A malformed hand-edited selection fails config validation at
 `claudeCode.desktopModelVisibility`. Salvage drops that one field, so the rest of the config loads.
 
+## Codex and Claude Code CLI visibility (#9848)
+
+`src/config/client-model-visibility.ts` shares the `{ mode: "include" | "exclude", routes: string[] }`
+contract across three client-scoped listing selectors, all evaluated strictly after global
+`providers.<name>.disabled`, `disabledModels`, and `providers.<name>.selectedModels`:
+
+- **`codexModelVisibility`** (top-level): narrows routed models projected into the Codex catalog
+  and most-used picker snapshot via `filterCodexCatalogVisibleModels` (`src/codex/convergence.ts`,
+  `src/codex/catalog/retained-sync.ts`). Global `filterCatalogVisibleModels`, native Codex OpenAI
+  rows, and Claude Code/Desktop discovery stay unchanged. Malformed candidate writes are rejected
+  by `codexModelVisibilityConfigError` (`src/config/diagnostics.ts`); malformed disk values degrade
+  to unset with a warning (`src/config/load-degrade.ts`).
+- **`claudeCode.cliModelVisibility`**: narrows Claude Code CLI model discovery
+  (`GET /v1/models?ids=cli` or `claude-code/*` User-Agent in
+  `src/server/index/anthropic-model-listing.ts`) and `GET /api/claude-code` (`forceAvailable`,
+  `available`, `aliases` in `src/server/management/agent-settings-routes.ts`, editable through
+  `PUT /api/claude-code` via `src/server/management/claude-code-settings-patch.ts`). Native OpenAI
+  entries match as `native/<slug>` and routed/combo entries match raw or Codex-encoded
+  `provider/model` slugs. `buildDesktop3pRegistry` still installs every globally visible route so
+  active sessions and `modelMap` targets continue routing, and Desktop 3P (`wantsDesktopConfig` /
+  `?ids=desktop`) stays governed exclusively by `claudeCode.desktopModelVisibility`. A malformed
+  hand-edited `claudeCode.cliModelVisibility` fails candidate validation and is salvaged alone on
+  load (`src/config/salvage.ts`).
+
 Tests: `tests/claude-integration/claude-desktop-model-visibility.test.ts`,
+`tests/claude-integration/client-model-visibility.test.ts`,
 `gui/tests/claude-desktop-visibility.test.ts`, and `gui/tests/claude-desktop-visibility-card.test.tsx`.

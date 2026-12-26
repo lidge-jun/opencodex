@@ -32,11 +32,11 @@ import {
   import {
   CatalogGatherBusyError,
   createCatalogGatherAuthorityIdentity,
-  filterCatalogVisibleModels,
   gatherRoutedModelsForCatalogGather,
   type CatalogGatherProviderAuthOutcome,
   type CatalogGatherProviderModelOutcome,
   } from "./catalog/provider-fetch";
+  import { filterCodexCatalogVisibleModels } from "./catalog/model-visibility";
   import {
   catalogBackupPathFor,
   catalogHasRoutedEntries,
@@ -284,7 +284,7 @@ function prepareCatalog(
   const catalog = JSON.parse(JSON.stringify(source.catalog)) as RawCatalog;
   // Strict selector: an unknown bare row must never become the routed template (#2813).
   const template = captureNativeInheritanceTemplate(catalog, config.omitDisabledNativeModels === true);
-  const enabled = filterCatalogVisibleModels(routedModels, config);
+  const enabled = filterCodexCatalogVisibleModels(routedModels, config);
   const featured = config.subagentModels ?? [];
   const ordered = orderForSubagents(enabled, featured);
   const modelPickerOrder = config.modelPickerOrder ?? [];
@@ -531,7 +531,7 @@ export async function gatherCodexCatalogCandidate(
     // Do not replace a usage snapshot from a partial provider inventory.
     const pickerSnapshot = providerModelOutcomes.some(outcome => outcome.state === "degraded")
       ? null
-      : await refreshMostUsedPickerSnapshot(discoveryConfig, filterCatalogVisibleModels(routedModels, discoveryConfig));
+      : await refreshMostUsedPickerSnapshot(discoveryConfig, filterCodexCatalogVisibleModels(routedModels, discoveryConfig));
     if (pickerSnapshot) discoveryConfig.modelPickerOrder = pickerSnapshot.order;
     const afterPicker = captureCatalogAdmissionSnapshot(snapshot.config);
     if (!same(afterPicker.configIdentity, snapshot.configIdentity)
