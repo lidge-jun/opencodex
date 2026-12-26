@@ -1,0 +1,61 @@
+import { isReplyLabelLocale, type ReplyLabelSettings } from "../../combos/reply-label";
+import { mutatePersistedConfig } from "../../config";
+import { jsonResponse } from "../auth-cors";
+import { managementBodyTooLargeResponse, readManagementJsonBody } from "./body";
+import { hasHumanDashboardSession } from "./consent-session";
+import type { ManagementContext } from "./context";
+import { isPlainRecord } from "./shared";
+
+function view(ctx: ManagementContext, status = 200): Response {
+  const { enabled = false, locale = null } = ctx.config.routedReplyLabels ?? {};
+  const response = jsonResponse({ enabled, locale }, status, ctx.req, ctx.config);
+  response.headers.set("cache-control", "no-store");
+  return response;
+}
+
+export async function handleReplyLabelRoutes(ctx: ManagementContext): Promise<Response | null> {
+  const { req, url, config } = ctx;
+  const allowed = hasHumanDashboardSession(ctx);
+  const denied = () => jsonResponse({ error: "dashboard session required" }, 403, req, config);
+  if (url.pathname === "/api/combo-reply-labels" && req.method === "GET") {
+    return allowed ? view(ctx) : denied();
+  }
+  if (url.pathname === "/api/combo-reply-labels" && req.method === "PUT") {
+    return allowed ? await writeSettings(ctx) : denied();
+  }
+  return null;
+}
+
+async function writeSettings(ctx: ManagementContext): Promise<Response> {
+  const { req, config } = ctx;
+  let body: unknown;
+  const invalid = () => jsonResponse({ error: "invalid reply label preference" }, 400, req, config);
+  try {
+    body = await readManagementJsonBody(req);
+  } catch (error) {
+    return managementBodyTooLargeResponse(error, req, config) ?? invalid();
+  }
+  if (!isPlainRecord(body) || !isReplyLabelLocale(body.locale)) return invalid();
+  const { locale, enabled, expectedEnabled } = body;
+  const languageOnly = Object.keys(body).length === 1;
+  if (!languageOnly && (Object.keys(body).length !== 3 || typeof enabled !== "boolean"
+    || typeof expectedEnabled !== "boolean" || enabled === expectedEnabled)) return invalid();
+
+  // A language choice alone can never opt in, including when it races a
+  // toggle from another browser. Only this field is patched under the config lock.
+  const outcome = mutatePersistedConfig<{ settings?: ReplyLabelSettings; conflict: boolean }>(persisted => {
+    const current = persisted.routedReplyLabels;
+    const conflict = !languageOnly && (current?.enabled ?? false) !== expectedEnabled;
+    if (conflict || (languageOnly && (!current?.enabled || current.locale === locale))) {
+      return { changed: false, value: { settings: current, conflict } };
+    }
+    const settings = { enabled: languageOnly || enabled === true, locale };
+    persisted.routedReplyLabels = settings;
+    return { changed: true, value: { settings, conflict: false } };
+  });
+  if (outcome.status === "unavailable") return jsonResponse({ error: "config unavailable" }, 409, req, config);
+  const { settings, conflict } = outcome.value;
+  if (settings) config.routedReplyLabels = settings;
+  else delete config.routedReplyLabels;
+  return view(ctx, conflict ? 409 : 200);
+}

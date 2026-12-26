@@ -3,6 +3,7 @@ import { accountProbeCopy } from "./account-probe-copy";
 import { shellV2Copy } from "./shell-v2-copy";
 import { codexCliUpdateCopy } from "./codex-cli-update-copy";
 import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
+import { replyLabelCopy } from "./reply-label-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
@@ -168,6 +169,7 @@ export const tr: Record<TKey, string> = {
   ...shellV2Copy("tr"),
   ...codexCliUpdateCopy("tr"),
   ...remoteLinkDiagnosticsCopy("tr"),
+  ...replyLabelCopy("tr"),
   ...clientDeliveryCopy("tr"),
   ...remoteLinkChildCopy("tr"),
   ...gatewayClientsCopy("tr"),

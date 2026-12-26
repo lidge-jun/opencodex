@@ -97,6 +97,7 @@ import {
 } from "../request-log";
 import { sessionLaneIdFromRequest } from "../request-log-conversation";
 import { mintConnectionReplayScope, releaseConnectionReplayScope } from "../../responses/state/connection-scope";
+import { captureReplyLabel } from "../responses/reply-labels";
 import { responseWithDeferredRequestLog } from "../relay";
 import { proxyErrorCode } from "../../lib/client-error-body";
 import { createRequestMetricsOwner } from "../request-metrics";
@@ -1142,6 +1143,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           inboundProtocol: "responses",
         };
         if (req.headers.get("x-opencodex-grok") === "1") logCtx.surface = "grok";
+        const label = config.routedReplyLabels?.enabled && admission.kind === "loopback" && !logCtx.surface
+          ? captureReplyLabel(req, requestId, config) : undefined;
         let logged = false;
         const finalizeNativePassthroughLog = (
           status: number,
@@ -1149,7 +1152,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         ) => {
           if (logged) return;
           logged = true;
-          addFinalRequestLog(requestId, start, logCtx, status, meta);
+          addFinalRequestLog(requestId, start, logCtx, status, meta, label?.record);
         };
         const sessionReq = withCallerSessionIdentity(withGrokSessionIdentity(req), admission);
         // Capture at authentication: runAdmittedHttpTurn can wait for body capacity first (#7859).
@@ -1161,6 +1164,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
               turnAdmissionLease,
               admission,
               advisorAdmissionPolicy,
+              onRequestBodyParsed: label?.onRequestBodyParsed,
               onRequestBodyRead: () => disableResponsesRequestTimeout(req, requestServer),
               abortSignal: req.signal,
               comboSelectionKeepalive: {},
@@ -1190,9 +1194,9 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             );
             throw error;
           }
+          const loggedResponse = responseWithDeferredRequestLog(response, requestId, start, logCtx, label?.record);
           return withRequestLogId(
-            withCors(responseWithDeferredRequestLog(response, requestId, start, logCtx), req, policy),
-            requestId, true,
+            withCors(label ? label.decorate(loggedResponse) : loggedResponse, req, policy), requestId, true,
           );
         }, { requestId, start, logCtx });
       }

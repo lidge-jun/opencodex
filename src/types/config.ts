@@ -1,3 +1,4 @@
+import type { ReplyLabelSettings } from "../combos/reply-label";
 import type { OcxProviderConfig } from "./provider";
 import type { CodexAccount, CodexAccountLoginConfig } from "./accounts";
 import type { AnthropicAccountPoolConfig, OcxAccountPoolRotationStrategy } from "./anthropic-account-pool";
@@ -636,6 +637,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * existing combos that name one keep routing to it.
    */
   comboSuggestionExcludedProviders?: string[];
+  /** Explicit opt-in for final Codex HTTP replies. Kept on disable to recognize replayed labels. */
+  routedReplyLabels?: ReplyLabelSettings;
   /**
    * When true, OpenAI-routed requests include `service_tier: "priority"` (fast inference).
    * When false, service_tier is stripped so requests use default speed.

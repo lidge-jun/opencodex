@@ -15,6 +15,27 @@ This is useful when you want either:
 Combos sit in front of normal provider routing. Read [Model Routing](/guides/model-routing/) first
 if `provider/model` selectors are new to you.
 
+## Show which model answered
+
+In **Models → Combos**, turn on **Show the model that answered**. It starts off.
+One switch covers existing and new combos, routing profiles, and model redirects.
+A completed Codex answer can end with `Combo · GPT-6.2 Sol · Routed effort Low`.
+The model comes from the final successful attempt, including after failover.
+A routed effort describes the routing request. A sent value is marked unconfirmed.
+If the effort is unknown, the label says so.
+
+Enabling uses the current dashboard language. Changing it explicitly sets the language
+for new labels across this hub. Opening a different browser leaves that choice in place.
+The switch shows the active language and offers to apply your language if they differ.
+Model names and effort codes stay unchanged.
+
+The label is part of the text, so copies and history keep it. Disabling leaves earlier
+answers alone. Recognized final assistant labels are removed on supported history replay.
+An identical hand-written ending can match too. This works on the local loopback
+Responses HTTP path (streamed or collected). A successful WebSocket connection,
+a fixed model selection, tool calls, structured output, cancellation or an ambiguous
+result gets no label.
+
 ## Fallback when quota runs out
 
 In **Models → Combos**, choose **OpenAI first** or **Claude first** when both subscription and API

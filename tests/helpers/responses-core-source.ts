@@ -75,6 +75,9 @@ export const RESPONSES_CORE_MODULES = [
   // Reached from core-combo.ts: the fallback-policy guard on primary and JEV reselection hops (#9218).
   "combo-hop-check.ts",
   "request-prepare.ts",
+  // Initial and compact requests strip the same reserved assistant ending.
+  "reply-label-history.ts",
+  "reply-label-evidence.ts",
   // Reached from request-prepare.ts: leaving the Antigravity direct lane on a reroute (#9218).
   "request-prepare-direct-lane.ts",
   "input-admission-response.ts",

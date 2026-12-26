@@ -1,4 +1,6 @@
 {
+  "reply-label-routes.test.ts": "server",
+  "reply-labels-e2e.test.ts": "server",
   "audio-live-sessions.test.ts": "server",
   "session-inspector-reconciliation.test.ts": "server",
   "claude-auto-mode-review.test.ts": "claude-integration",

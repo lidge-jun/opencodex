@@ -239,6 +239,9 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "DELETE", path: "/api/combos", module: "server/management/combo-routes", mutates: true },
   { method: "GET", path: "/api/combos", module: "server/management/combo-routes", mutates: false },
   { method: "PUT", path: "/api/combos", module: "server/management/combo-routes", mutates: true },
+  // server/management/reply-label-routes
+  { method: "GET", path: "/api/combo-reply-labels", module: "server/management/reply-label-routes", mutates: false, exempt: { reason: "gui-only", why: "The Combos page displays the effective dashboard reply label preference." } },
+  { method: "PUT", path: "/api/combo-reply-labels", module: "server/management/reply-label-routes", mutates: true, exempt: { reason: "gui-only", why: "Only a dashboard session may opt in or apply its language to reply labels." } },
   // server/management/combo-suggestion-routes
   { method: "GET", path: "/api/combo-suggestions", module: "server/management/combo-suggestion-routes", mutates: false, exempt: { reason: "gui-only", why: "Combo suggestions exist only on the dashboard's Combos page; the CLI has no suggestion view to filter." } },
   { method: "PUT", path: "/api/combo-suggestions", module: "server/management/combo-suggestion-routes", mutates: true, exempt: { reason: "gui-only", why: "Combo suggestions exist only on the dashboard's Combos page; the CLI has no suggestion view to filter." } },

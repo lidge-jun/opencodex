@@ -251,7 +251,7 @@ import { codexPoolAccountEgressRoute, shouldRetryCodexPoolAccountQuota, shouldRe
 import { mapCodexAuthContextErrorToResponse } from "./codex-auth-error";
 import { affinityLaneFromRequest, linkRequestSessionLane, reasoningReplayConversationIdFromResponsesRequest, sessionIdHeaderFromRequest, sessionLaneIdFromRequest } from "../request-log-conversation";
 import { recallComboForLane } from "./combo-session-recall";
-import { redactHostedImageDisplayPaths } from "../responses-hosted-image-display";
+import { cleanClientHistory } from "./reply-label-history";
 import { warnEagerCodexToolCatalog } from "./codex-tool-catalog";
 import { compactHandoffRoute, forgetCompactHandoffRoute, rememberCompactHandoffRoute } from "./compact-handoff-route";
 import { runInTurnReplayIngress } from "../../lib/turn-replay-gate";
@@ -322,7 +322,7 @@ async function handleResponsesCompactInTurn(
   // Compaction body `input` is forwarded history, so only the top-level catalog is counted.
   warnEagerCodexToolCatalog(body, req.headers, { surface: "compact", logicalRequest: logCtx });
   // Compaction forwards client history upstream too; keep local artifact paths out of it.
-  redactHostedImageDisplayPaths(body);
+  cleanClientHistory(body, req.headers, config, admission);
   if (!options.compactionRoutingOverride) {
     options = { ...options, compactionRoutingOverride: applyCompactionRoutingOverride(body, req.headers, config, { endpoint: "compact" }) };
   }
