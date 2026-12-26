@@ -33,12 +33,16 @@ function alreadySet(p: RoleProposal): boolean {
 export default function LazyCodexRoleAutoAssign({
   apiBase,
   saveCounts,
+  reconciling,
+  retryRefresh,
   roles,
   busy,
   apply,
 }: {
   apiBase: string;
   saveCounts: Record<string, number>;
+  reconciling: Record<string, "pending" | "failed">;
+  retryRefresh: () => void;
   roles: readonly Pick<RoleProposal, "role" | "model" | "effort">[];
   busy: boolean;
   apply: (role: string, model: string, effort: string | undefined, batch?: string) => Promise<SavedRole | null>;
@@ -52,6 +56,7 @@ export default function LazyCodexRoleAutoAssign({
   const [summary, setSummary] = useState<string | null>(null);
 
   const run = async () => {
+    const baseline = { ...saveCounts };
     setRunning(true);
     setError(null);
     setSummary(null);
@@ -62,7 +67,7 @@ export default function LazyCodexRoleAutoAssign({
         body: "{}",
       });
       const payload = await readJsonOrThrow<Proposals>(response, t("integrations.lazycodexRoles.auto.failed"));
-      setResult(payload ? { ...payload, baseline: saveCounts } : null);
+      setResult(payload ? { ...payload, baseline } : null);
       setApplied({});
     } catch (caught) {
       setResult(null);
@@ -72,14 +77,22 @@ export default function LazyCodexRoleAutoAssign({
     }
   };
 
-  // Sizing reads the files afresh. Only a local save since the request began can supersede that read.
+  // Sizing reads the files afresh. Only an authoritative local save since the request began can supersede that read.
+  const roleReconcile = (role: string): "pending" | "failed" | undefined => {
+    if (applied[role] || (saveCounts[role] ?? 0) <= (result?.baseline[role] ?? 0)) return undefined;
+    return reconciling[role];
+  };
   const proposals = (result?.proposals ?? []).map(proposal => {
-    if (applied[proposal.role] || saveCounts[proposal.role] === result?.baseline[proposal.role]) return proposal;
+    if (applied[proposal.role] || (saveCounts[proposal.role] ?? 0) <= (result?.baseline[proposal.role] ?? 0) || reconciling[proposal.role]) {
+      return proposal;
+    }
     const row = roles.find(row => row.role === proposal.role);
     return row ? { ...proposal, model: row.model, effort: row.effort } : proposal;
   });
+  const anyReconciling = proposals.some(p => p.status === "proposed" && roleReconcile(p.role) !== undefined);
+  const anyReconcileFailed = proposals.some(p => p.status === "proposed" && roleReconcile(p.role) === "failed");
   const applicable = proposals.filter(p =>
-    p.status === "proposed" && p.proposedModel && !applied[p.role] && !alreadySet(p));
+    p.status === "proposed" && p.proposedModel && !applied[p.role] && !roleReconcile(p.role) && !alreadySet(p));
 
   const applyOne = async (proposal: RoleProposal, batch?: string): Promise<SavedRole | null> => {
     const saved = await apply(proposal.role, proposal.proposedModel!, proposal.proposedEffort ?? undefined, batch);
@@ -127,7 +140,7 @@ export default function LazyCodexRoleAutoAssign({
               <span className="integration-meta">{t("integrations.lazycodexRoles.auto.sizedWith", { model: result.sizingModel })}</span>
             </div>
             <div className="lazycodex-auto-assign-actions">
-              <button type="button" className="btn btn-primary btn-sm" disabled={locked || applicable.length === 0} onClick={() => void applyAll()}>
+              <button type="button" className="btn btn-primary btn-sm" disabled={locked || applicable.length === 0 || anyReconciling} onClick={() => void applyAll()}>
                 {t("integrations.lazycodexRoles.auto.applyAll")}
               </button>
               <button type="button" className="btn btn-ghost btn-sm" disabled={applying} onClick={() => { setResult(null); setSummary(null); }}>
@@ -136,6 +149,14 @@ export default function LazyCodexRoleAutoAssign({
             </div>
           </div>
           {result.sizingError && <Notice tone="warn">{t("integrations.lazycodexRoles.auto.sizingFailed", { error: result.sizingError })}</Notice>}
+          {anyReconcileFailed && (
+            <Notice tone="err">
+              {t("integrations.lazycodexRoles.loadFailed")}{" "}
+              <button type="button" className="btn btn-ghost btn-sm" disabled={locked} onClick={retryRefresh}>
+                {t("common.retry")}
+              </button>
+            </Notice>
+          )}
           {summary && <Notice tone="ok">{summary}</Notice>}
           <ul className="lazycodex-auto-assign-list">
             {proposals.map(proposal => (
@@ -176,7 +197,7 @@ export default function LazyCodexRoleAutoAssign({
                       : alreadySet(proposal)
                         ? <span className="badge badge-muted">{t("integrations.lazycodexRoles.auto.alreadySet")}</span>
                         : (
-                          <button type="button" className="btn btn-sm" disabled={locked} onClick={() => void applyOne(proposal)}>
+                          <button type="button" className="btn btn-sm" disabled={locked || roleReconcile(proposal.role) !== undefined} onClick={() => void applyOne(proposal)}>
                             {t("integrations.lazycodexRoles.auto.apply")}
                           </button>
                         )}
