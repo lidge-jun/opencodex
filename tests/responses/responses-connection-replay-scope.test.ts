@@ -361,6 +361,18 @@ test("scoped admission reclaims shared process headroom from another scope", () 
   }
 });
 
+test("a wide socket history over the resident limit is refused without spilling or evicting another socket", () => {
+  setResponseStateByteCapForTests(6000);
+  const first = mintScope();
+  const second = mintScope();
+  scopedRemember("resp-first", first.scope, first.key, "x".repeat(4000));
+  scopedRemember("resp-wide", second.scope, second.key, "x".repeat(4000) + "🙂");
+  expect(replay("resp-wide", "own-a", second.key).input).toEqual([]);
+  expect(replay("resp-first", "own-a", first.key).input).toEqual(output("x".repeat(4000)));
+  expect(responseStateMetrics()).toMatchObject({ spillWrites: 0, tombstoneCount: 0 });
+  expect(responseStatePersistPendingForTests()).toBe(false);
+});
+
 test("scoped admission applies the socket cap before reclaiming from other scopes", () => {
   const restore = registerResponseBudget();
   try {

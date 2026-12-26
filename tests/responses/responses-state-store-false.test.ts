@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setPlatformForTests } from "../../src/lib/windows-secret-acl";
+import { setPendingSpillByteCapForTests } from "../../src/responses/state/spill-queue";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { buildConversationInput } from "../../src/adapters/coding-agent/protocol";
 import { buildResponseJSON } from "../../src/bridge";
@@ -57,6 +58,18 @@ describe("Responses unforced store:false ephemeral function call state", () => {
     const input = [{ role: "user", content: "🙂" }, { role: "assistant", content: "x".repeat(4000) }];
     rememberResponseState({ store: false, input }, { id: "resp_mixed", output: [] }, undefined, { force: true });
     expect(responseStateMetrics().residentCount).toBe(1);
+  });
+
+  test("Windows refuses a spill that fits on disk but exceeds pinned queue memory", () => {
+    setPlatformForTests("win32");
+    setResponseStateByteCapForTests(6000);
+    setResponseSpillPayloadCapForTests(6000);
+    setPendingSpillByteCapForTests(6000);
+    const input = "x".repeat(4000) + "🙂";
+    rememberResponseState({ store: false, input }, { id: "resp_pinned", output: [] }, undefined, { force: true });
+    expect(responseStateMetrics()).toMatchObject({
+      spillLastWriteFailureCode: "ECAPACITY", tombstoneCount: 1, spillWrites: 0, residentCount: 0,
+    });
   });
 
   test("wide continuation text spills on resident cost but replays under the UTF-8 payload cap", () => {
