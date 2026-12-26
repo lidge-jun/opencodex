@@ -16,7 +16,7 @@ import { usageLedgerLineHash } from "../../usage/ledger-lines";
 import { retiredFilePath } from "./build-file";
 import { metaValue, REQUEST_HISTORY_MAX_RECORD_BYTES } from "./ingest";
 import { ROW_LOCATION_COLUMNS, type HistoryRowLocation } from "./query-sql";
-import { HISTORY_META_KEYS } from "./schema";
+import { HISTORY_META_KEYS, HISTORY_SCHEMA_VERSION } from "./schema";
 
 export const HISTORY_INDEX_UNUSED_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -58,7 +58,7 @@ export type HistoryBoundarySample =
   | { kind: "v3"; firstJson: string; lastJson: string | null }
   | { kind: "unverifiable" };
 
-const BOUNDARY_SCAN_MAX_BYTES = 2 * 1024 * 1024;
+const BOUNDARY_SCAN_CHUNK_BYTES = 256 * 1024;
 
 function hasTable(handle: Database, name: string): boolean {
   return handle.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== null;
@@ -74,9 +74,12 @@ function tableHasColumn(handle: Database, table: string, column: string): boolea
  * can verify ledger content even after the handle is closed.
  */
 export function captureHistoryBoundary(handle: Database): HistoryBoundarySample {
+  if (!hasTable(handle, "schema_meta")) return { kind: "unverifiable" };
+  const schemaVersion = metaValue(handle, HISTORY_META_KEYS.schemaVersion);
   const indexedOffset = Number(metaValue(handle, HISTORY_META_KEYS.indexedOffset)) || 0;
   const indexedRows = Number(metaValue(handle, HISTORY_META_KEYS.indexedRows)) || 0;
-  if (hasTable(handle, "history_rows")) {
+  if (schemaVersion === String(HISTORY_SCHEMA_VERSION)) {
+    if (!hasTable(handle, "history_rows")) return { kind: "unverifiable" };
     const first = handle.query<HistoryRowLocation, []>(
       `SELECT ${ROW_LOCATION_COLUMNS} FROM history_rows ORDER BY byte_offset ASC LIMIT 1`,
     ).get();
@@ -86,7 +89,10 @@ export function captureHistoryBoundary(handle: Database): HistoryBoundarySample 
     if (!first || !last) return { kind: "empty", indexedRows, indexedOffset };
     return { kind: "v4", rows: first.byte_offset === last.byte_offset ? [first] : [first, last] };
   }
-  if (hasTable(handle, "requests") && tableHasColumn(handle, "requests", "row_json")) {
+  if (schemaVersion === "3") {
+    if (!hasTable(handle, "requests") || !tableHasColumn(handle, "requests", "row_json")) {
+      return { kind: "unverifiable" };
+    }
     const first = handle.query<{ row_json: string }, []>(
       "SELECT row_json FROM requests ORDER BY rowid ASC LIMIT 1",
     ).get();
@@ -99,9 +105,6 @@ export function captureHistoryBoundary(handle: Database): HistoryBoundarySample 
       firstJson: first.row_json,
       lastJson: last.row_json === first.row_json ? null : last.row_json,
     };
-  }
-  if (indexedRows === 0 && indexedOffset === 0) {
-    return { kind: "empty", indexedRows, indexedOffset };
   }
   return { kind: "unverifiable" };
 }
@@ -135,33 +138,98 @@ function isValidUsageLine(line: Buffer): boolean {
 }
 
 function firstValidLedgerLine(ledger: UsageLedgerFile, limitBytes: number): Buffer | null {
-  const windowBytes = Math.min(limitBytes, BOUNDARY_SCAN_MAX_BYTES);
-  const buf = readLedgerExact(ledger, 0, windowBytes);
-  if (!buf) return null;
-  let lineStart = 0;
-  for (let index = 0; index < buf.length; index += 1) {
-    if (buf[index] !== 0x0a) continue;
-    const line = buf.subarray(lineStart, index);
-    if (isValidUsageLine(line)) return line;
-    lineStart = index + 1;
+  if (limitBytes <= 0) return null;
+  let fragments: Buffer[] = [];
+  let fragmentBytes = 0;
+  let oversized = false;
+  for (let position = 0; position < limitBytes;) {
+    const chunkBytes = Math.min(BOUNDARY_SCAN_CHUNK_BYTES, limitBytes - position);
+    const buf = readLedgerExact(ledger, position, chunkBytes);
+    if (!buf) return null;
+    let lineStart = 0;
+    for (let index = 0; index < buf.length; index += 1) {
+      if (buf[index] !== 0x0a) continue;
+      const segment = buf.subarray(lineStart, index);
+      if (!oversized && fragmentBytes + segment.length <= REQUEST_HISTORY_MAX_RECORD_BYTES) {
+        const line = fragments.length === 0
+          ? segment
+          : Buffer.concat([...fragments, segment], fragmentBytes + segment.length);
+        if (isValidUsageLine(line)) return Buffer.from(line);
+      }
+      fragments = [];
+      fragmentBytes = 0;
+      oversized = false;
+      lineStart = index + 1;
+    }
+    const remainder = buf.subarray(lineStart);
+    if (remainder.length > 0) {
+      if (!oversized && fragmentBytes + remainder.length <= REQUEST_HISTORY_MAX_RECORD_BYTES) {
+        fragments.push(Buffer.from(remainder));
+        fragmentBytes += remainder.length;
+      } else {
+        fragments = [];
+        fragmentBytes = 0;
+        oversized = true;
+      }
+    }
+    position += chunkBytes;
   }
   return null;
 }
 
 function lastValidLedgerLine(ledger: UsageLedgerFile, indexedOffset: number): Buffer | null {
   if (indexedOffset <= 0) return null;
-  const start = Math.max(0, indexedOffset - BOUNDARY_SCAN_MAX_BYTES);
-  const buf = readLedgerExact(ledger, start, indexedOffset - start);
-  if (!buf || buf[buf.length - 1] !== 0x0a) return null;
-  let lineEnd = buf.length - 1;
-  while (lineEnd > 0) {
-    let lineStart = lineEnd;
-    while (lineStart > 0 && buf[lineStart - 1] !== 0x0a) lineStart -= 1;
-    // If the window started mid-line, we cannot frame the line safely unless start === 0.
-    if (lineStart === 0 && start > 0) return null;
-    const line = buf.subarray(lineStart, lineEnd);
-    if (isValidUsageLine(line)) return line;
-    lineEnd = lineStart - 1;
+  let suffixParts: Buffer[] = [];
+  let suffixBytes = 0;
+  let oversized = false;
+  for (let end = indexedOffset; end > 0;) {
+    const start = Math.max(0, end - BOUNDARY_SCAN_CHUNK_BYTES);
+    const buf = readLedgerExact(ledger, start, end - start);
+    if (!buf) return null;
+    let lineEnd = buf.length;
+    if (end === indexedOffset) {
+      if (buf[buf.length - 1] !== 0x0a) return null;
+      lineEnd = buf.length - 1;
+    }
+    while (lineEnd >= 0) {
+      const nl = lineEnd > 0 ? buf.lastIndexOf(0x0a, lineEnd - 1) : -1;
+      if (nl !== -1) {
+        const prefix = buf.subarray(nl + 1, lineEnd);
+        if (!oversized && prefix.length + suffixBytes <= REQUEST_HISTORY_MAX_RECORD_BYTES) {
+          const line = suffixParts.length === 0
+            ? prefix
+            : Buffer.concat([prefix, ...suffixParts.slice().reverse()], prefix.length + suffixBytes);
+          if (isValidUsageLine(line)) return Buffer.from(line);
+        }
+        suffixParts = [];
+        suffixBytes = 0;
+        oversized = false;
+        lineEnd = nl;
+        continue;
+      }
+      const prefix = buf.subarray(0, lineEnd);
+      // Only evaluate a line starting at offset 0 once the scan reaches start === 0;
+      // otherwise carry the partial suffix into the preceding chunk to preserve framing.
+      if (start === 0) {
+        if (!oversized && prefix.length + suffixBytes <= REQUEST_HISTORY_MAX_RECORD_BYTES) {
+          const line = suffixParts.length === 0
+            ? prefix
+            : Buffer.concat([prefix, ...suffixParts.slice().reverse()], prefix.length + suffixBytes);
+          if (isValidUsageLine(line)) return Buffer.from(line);
+        }
+      } else if (prefix.length > 0) {
+        if (!oversized && prefix.length + suffixBytes <= REQUEST_HISTORY_MAX_RECORD_BYTES) {
+          suffixParts.push(Buffer.from(prefix));
+          suffixBytes += prefix.length;
+        } else {
+          suffixParts = [];
+          suffixBytes = 0;
+          oversized = true;
+        }
+      }
+      break;
+    }
+    end = start;
   }
   return null;
 }
@@ -273,7 +341,13 @@ export function ledgerCoversIndex(
  * gets SQLITE_BUSY on its first statement and cannot attach a WAL to the file on its way out. Windows
  * refuses to rename an open file, which protects such a process but means closing it here first.
  */
+let beforeRemovalOpenHookForTests: (() => void) | undefined;
 let removalBoundaryHookForTests: (() => void) | undefined;
+
+/** Test seam: run right before `withSoleAccessGuarded` stats and opens the index for guarded move/removal. */
+export function setHistoryBeforeRemovalOpenHookForTests(hook: (() => void) | undefined): void {
+  beforeRemovalOpenHookForTests = hook;
+}
 
 /** Test seam: run right after sole access is acquired and before the removal-boundary guard checks. */
 export function setHistoryRemovalBoundaryHookForTests(hook: (() => void) | undefined): void {
@@ -282,13 +356,27 @@ export function setHistoryRemovalBoundaryHookForTests(hook: (() => void) | undef
 
 type SoleAccessResult = "done" | "in-use" | "aborted";
 
+function sameFileIdentity(path: string, expected: { dev: bigint; ino: bigint }): boolean {
+  const current = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return current !== undefined && current.dev === expected.dev && current.ino === expected.ino;
+}
+
 function withSoleAccessGuarded(
   path: string,
-  canMove: (() => boolean) | undefined,
+  canMove: ((handle: Database) => boolean) | undefined,
   move: () => void,
 ): SoleAccessResult {
+  if (canMove) beforeRemovalOpenHookForTests?.();
+  const initialStat = statSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!initialStat) return "aborted";
   const handle = new Database(path, { readwrite: true, create: false });
   let inExclusive = false;
+  let closed = false;
+  const closeHandle = () => {
+    if (closed) return;
+    closed = true;
+    handle.close();
+  };
   try {
     handle.exec("PRAGMA busy_timeout = 0");
     const statement = handle.prepare<{ journal_mode: string }, []>("PRAGMA journal_mode = DELETE");
@@ -297,14 +385,13 @@ function withSoleAccessGuarded(
     } finally {
       statement.finalize();
     }
-    if (process.platform === "win32") handle.close();
-    else {
+    if (process.platform !== "win32") {
       handle.exec("BEGIN EXCLUSIVE");
       inExclusive = true;
     }
     if (canMove) {
       removalBoundaryHookForTests?.();
-      if (!canMove()) {
+      if (!sameFileIdentity(path, initialStat) || !canMove(handle)) {
         if (inExclusive) {
           handle.exec("ROLLBACK");
           inExclusive = false;
@@ -312,6 +399,7 @@ function withSoleAccessGuarded(
         return "aborted";
       }
     }
+    if (process.platform === "win32") closeHandle();
     // Before the rename: afterwards the name may already belong to another process's new index.
     removeSideFiles(path);
     move();
@@ -325,7 +413,7 @@ function withSoleAccessGuarded(
     if (isSharingViolation(error)) return "in-use";
     throw error;
   } finally {
-    handle.close();
+    closeHandle();
   }
 }
 
@@ -360,10 +448,16 @@ export type HistoryFileOutcome = { kind: "done"; bytes: number } | { kind: "in-u
  * Remove the file unless something has it open or `canRemove` rejects at the removal boundary.
  * Deleting 16 GB takes about 0.2 s, so the renamed file is deleted off the serving thread.
  */
-export function removeHistoryFile(path: string, canRemove?: () => boolean): HistoryFileOutcome {
-  const bytes = statSync(path).size;
+export function removeHistoryFile(
+  path: string,
+  canRemove?: (handle: Database) => boolean,
+): HistoryFileOutcome {
   const retired = retiredFilePath(path, process.pid);
-  const outcome = withSoleAccessGuarded(path, canRemove, () => renameSync(path, retired));
+  let bytes = 0;
+  const outcome = withSoleAccessGuarded(path, canRemove, () => {
+    bytes = statSync(path).size;
+    renameSync(path, retired);
+  });
   if (outcome === "in-use") return { kind: "in-use" };
   if (outcome === "aborted") return { kind: "aborted" };
   const deletion = rm(retired, { force: true })
@@ -383,9 +477,18 @@ export function keptHistoryFilePath(path: string, schemaVersion: string | null):
   }
 }
 
-export function setHistoryFileAside(path: string, target: string): HistoryFileOutcome {
-  const bytes = statSync(path).size;
-  if (!withSoleAccess(path, () => renameSync(path, target))) return { kind: "in-use" };
+export function setHistoryFileAside(
+  path: string,
+  target: string,
+  canMove?: (handle: Database) => boolean,
+): HistoryFileOutcome {
+  let bytes = 0;
+  const outcome = withSoleAccessGuarded(path, canMove, () => {
+    bytes = statSync(path).size;
+    renameSync(path, target);
+  });
+  if (outcome === "in-use") return { kind: "in-use" };
+  if (outcome === "aborted") return { kind: "aborted" };
   return { kind: "done", bytes };
 }
 

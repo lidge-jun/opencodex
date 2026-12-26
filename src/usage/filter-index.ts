@@ -903,13 +903,19 @@ function verifyDriftedBoundaryMatches(
     return false;
   }
   try {
-    const opened = ledger.revision();
-    if (usageLogIdentityKey(opened) !== usageLogIdentityKey(meta.revision)) return false;
-    if (opened.size < meta.revision.size) return false;
-    if (options.requireExactRevision && usageLogRevisionKey(opened) !== usageLogRevisionKey(meta.revision)) {
-      return false;
-    }
-    return usageLedgerBoundaryMatchesSync(ledger, meta.indexedOffset, meta.digest);
+    const expectedIdentity = usageLogIdentityKey(meta.revision);
+    const expectedRevision = options.requireExactRevision ? usageLogRevisionKey(meta.revision) : null;
+    const matchesExpected = (candidate: UsageLogRevision | null): boolean => (
+      candidate !== null
+      && candidate.path === meta.revision!.path
+      && usageLogIdentityKey(candidate) === expectedIdentity
+      && candidate.size >= meta.revision!.size
+      && (expectedRevision === null || usageLogRevisionKey(candidate) === expectedRevision)
+    );
+    if (!matchesExpected(ledger.revision())) return false;
+    if (!usageLedgerBoundaryMatchesSync(ledger, meta.indexedOffset, meta.digest)) return false;
+    testHooks?.afterDriftedBoundaryRead?.({ path: meta.revision.path });
+    return matchesExpected(ledger.revision()) && matchesExpected(currentUsageLogRevision());
   } finally {
     ledger.close();
   }
@@ -959,6 +965,14 @@ async function refreshOnce(
     if (reconciledRevision && usageLogRevisionKey(reconciledRevision) === usageLogRevisionKey(revision)) {
       if (devDrifted) {
         if (!verifyDriftedBoundaryMatches(reconciledMeta, { requireExactRevision: true })) {
+          // If the same ledger simply grew during boundary verification, retry so refreshOnce
+          // takes the append path rather than forcing a full rebuild.
+          const latest = currentUsageLogRevision();
+          if (latest
+            && usageLogIdentityKey(latest) === usageLogIdentityKey(reconciledMeta.revision)
+            && latest.size > recordedSize) {
+            return null;
+          }
           return rebuildOrRetry(db, dir, path, meta, signal);
         }
         assertHomeUnchanged(dir);
@@ -1804,9 +1818,30 @@ export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
     if (!persistedUsageLogIdentityMatches(meta.revision, revision)
       || revision.size < meta.indexedOffset
       || revision.size < recordedSize
-      || (revision.size === recordedSize && usageLogRevisionKey(reconciledRevision) !== usageLogRevisionKey(revision))
-      || (devDrifted && !usageLedgerBoundaryMatchesSync(ledger, meta.indexedOffset, meta.digest))) {
+      || (revision.size === recordedSize && usageLogRevisionKey(reconciledRevision) !== usageLogRevisionKey(revision))) {
       return { state: "stale", reason: "ledger_replaced" };
+    }
+    let verifiedSize = revision.size;
+    if (devDrifted) {
+      if (!usageLedgerBoundaryMatchesSync(ledger, meta.indexedOffset, meta.digest)) {
+        return { state: "stale", reason: "ledger_replaced" };
+      }
+      testHooks?.afterDriftedBoundaryRead?.({ path: revision.path });
+      const liveIdentity = usageLogIdentityKey(revision);
+      const afterOpened = ledger.revision();
+      const afterPath = currentUsageLogRevision();
+      const unchangedOrAppended = (candidate: UsageLogRevision | null): boolean => (
+        candidate !== null
+        && candidate.path === revision.path
+        && usageLogIdentityKey(candidate) === liveIdentity
+        && candidate.size >= meta.indexedOffset
+        && candidate.size >= recordedSize
+        && (candidate.size > recordedSize || usageLogRevisionKey(reconciledRevision) === usageLogRevisionKey(candidate))
+      );
+      if (!unchangedOrAppended(afterOpened) || !unchangedOrAppended(afterPath)) {
+        return { state: "stale", reason: "ledger_replaced" };
+      }
+      verifiedSize = afterOpened.size;
     }
     if (meta.tornSuffix === "unknown" && (meta.invalidRows > 0 || meta.oversizedRows > 0)) {
       return { state: "stale", reason: "diagnostics" };
@@ -1815,7 +1850,7 @@ export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
     if (meta.indexedRows > 0 && !hasPublishedRows(db, meta.generation)) {
       return { state: "stale", reason: "rows_missing" };
     }
-    return { state: "current", lagBytes: ledger.storedBytes(meta.indexedOffset, revision.size) };
+    return { state: "current", lagBytes: ledger.storedBytes(meta.indexedOffset, verifiedSize) };
   } catch (error) {
     return isBusyError(error) ? { state: "busy" } : { state: "stale", reason: "unreadable" };
   } finally {

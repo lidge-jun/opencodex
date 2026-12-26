@@ -324,22 +324,46 @@ function sameLiveLedgerIdentity(left: UsageLogRevision, right: UsageLogRevision)
 
 /**
  * Establish coverage for retiring or removing a persisted index file, and build the removal-boundary
- * guard that re-checks coverage inside `withSoleAccess` immediately before rename.
+ * guard that re-reads the locked index's state, eligibility, and boundary inside `withSoleAccess`
+ * immediately before rename.
  */
 function removalGuardForIndex(
   state: HistoryFileState,
   boundary: HistoryBoundarySample,
-): (() => boolean) | null {
+  isEligible: (lockedState: HistoryFileState) => boolean,
+  onRejection?: (reason: "ineligible" | "coverage") => void,
+): ((lockedHandle: Database) => boolean) | null {
   const initial = sourceIdentity();
   if (!initial || !ledgerCoversIndex(state, initial)) return null;
-  const devDrifted = state.source.dev !== initial.dev;
-  if (devDrifted && !verifyHistoryBoundary(boundary, state.indexedOffset, initial)) return null;
-  return () => {
-    const live = sourceIdentity();
-    if (!live || !sameLiveLedgerIdentity(live, initial) || Number(live.size) < state.indexedOffset) {
+  const initialDrifted = state.source.dev !== initial.dev;
+  if (initialDrifted && !verifyHistoryBoundary(boundary, state.indexedOffset, initial)) return null;
+  return (lockedHandle: Database) => {
+    let lockedState: HistoryFileState;
+    let lockedBoundary: HistoryBoundarySample;
+    try {
+      lockedState = readHistoryFileState(lockedHandle);
+      lockedBoundary = captureHistoryBoundary(lockedHandle);
+    } catch {
+      onRejection?.("coverage");
       return false;
     }
-    return !devDrifted || verifyHistoryBoundary(boundary, state.indexedOffset, live);
+    if (!isEligible(lockedState)) {
+      onRejection?.("ineligible");
+      return false;
+    }
+    const live = sourceIdentity();
+    if (!live
+      || !sameLiveLedgerIdentity(live, initial)
+      || !ledgerCoversIndex(lockedState, live)) {
+      onRejection?.("coverage");
+      return false;
+    }
+    const lockedDrifted = lockedState.source.dev !== live.dev;
+    if (lockedDrifted && !verifyHistoryBoundary(lockedBoundary, lockedState.indexedOffset, live)) {
+      onRejection?.("coverage");
+      return false;
+    }
+    return true;
   };
 }
 
@@ -396,7 +420,12 @@ function retireOldFormat(handle: Database, schemaVersion: string | null): void {
   const boundary = captureHistoryBoundary(handle);
   try { handle.close(); } catch { /* already closed */ }
   if (db === handle) db = null;
-  const canRemove = removalGuardForIndex(state, boundary);
+  const isOldFormat = (lockedState: HistoryFileState) =>
+    lockedState.schemaVersion !== String(HISTORY_SCHEMA_VERSION);
+  let rejectionReason: "ineligible" | "coverage" | null = null;
+  const canRemove = removalGuardForIndex(state, boundary, isOldFormat, reason => {
+    rejectionReason = reason;
+  });
   if (canRemove) {
     const removed = removeHistoryFile(dbPath, canRemove);
     if (removed.kind === "in-use") {
@@ -406,16 +435,19 @@ function retireOldFormat(handle: Database, schemaVersion: string | null): void {
       console.log(`[request-history] removed the old index (format ${schemaVersion ?? "unknown"}), freed ${formatBytes(removed.bytes)}`);
       return;
     }
+    // Another process already replaced the path with a current-format index; keep it in place.
+    if (rejectionReason === "ineligible") return;
   }
   const target = keptHistoryFilePath(dbPath, schemaVersion);
-  recordOwnedConfigPath(getConfigDir(), target);
-  const outcome = setHistoryFileAside(dbPath, target);
+  const outcome = setHistoryFileAside(dbPath, target, lockedHandle => storedSchemaVersion(lockedHandle) !== String(HISTORY_SCHEMA_VERSION));
   if (outcome.kind === "in-use") {
     throw new RequestHistoryIndexBusyError("the request-history index of another OpenCodex version is still open in another process");
   }
-  if (outcome.kind !== "done") {
-    throw new RequestHistoryIndexBusyError("the request-history index of another OpenCodex version could not be set aside");
+  if (outcome.kind === "aborted") {
+    // Another process already published a current-format index (or removed the old one).
+    return;
   }
+  recordOwnedConfigPath(getConfigDir(), target);
   console.log(`[request-history] kept the old index (format ${schemaVersion ?? "unknown"}, ${formatBytes(outcome.bytes)}) as ${target}: usage.jsonl no longer holds everything it was built from`);
 }
 
@@ -871,7 +903,16 @@ export function maintainRequestHistoryIndex(nowMs = Date.now()): RequestHistoryM
       console.log(`[request-history] kept the ${what}: usage.jsonl no longer holds everything it was built from`);
     }
   };
-  const canRemove = removalGuardForIndex(state, boundary);
+  const isEligible = (candidate: HistoryFileState): boolean => {
+    const candidateOldFormat = candidate.schemaVersion !== String(HISTORY_SCHEMA_VERSION);
+    const candidateUnusedDays = utcDay(nowMs) - candidate.lastUsedDay;
+    return candidateOldFormat
+      || (candidateUnusedDays >= HISTORY_INDEX_UNUSED_DAYS && candidate.indexedOffset > 0);
+  };
+  let rejectionReason: "ineligible" | "coverage" | null = null;
+  const canRemove = removalGuardForIndex(state, boundary, isEligible, reason => {
+    rejectionReason = reason;
+  });
   if (!canRemove) {
     logKept();
     return "kept";
@@ -883,7 +924,7 @@ export function maintainRequestHistoryIndex(nowMs = Date.now()): RequestHistoryM
   const outcome = removeHistoryFile(path, canRemove);
   if (outcome.kind === "in-use") return "busy";
   if (outcome.kind === "aborted") {
-    logKept();
+    if (rejectionReason === "coverage") logKept();
     return "kept";
   }
   console.log(`[request-history] removed the ${what}, freed ${formatBytes(outcome.bytes)}; it is rebuilt when request history is next used`);

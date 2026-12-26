@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -723,6 +723,69 @@ describe("Home filter index APFS reboot device drift", () => {
     expect(active.scans).toEqual([{ passive: false, start: 0 }]);
     await expectOracle(active.value, { apiKeyId: "k-0" });
     expect(readFilterMeta("generation")).not.toBe(generationBefore);
+    expect(readFilterMeta("source_dev")).toBe(liveDev);
+  });
+
+  test("rejects drifted reconciliation and health when usage.jsonl is replaced during boundary verification", async () => {
+    const replaceLedger = (rows: number, offset = 100) => {
+      const next = `${join(testDir, "usage.jsonl")}.next`;
+      const content = Array.from({ length: rows }, (_, i) => `${JSON.stringify(syntheticRow(offset + i))}\n`).join("");
+      writeFileSync(next, content);
+      renameSync(next, join(testDir, "usage.jsonl"));
+      resetUsageReadCacheForTests();
+    };
+
+    // 1. Health inspection must report stale if usage.jsonl is atomically replaced during boundary read.
+    writeLedger(32);
+    await getFilteredUsageAggregate({ apiKeyId: "k-0" });
+    driftPersistedDev(21n);
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    setUsageFilterIndexTestHooksForTests({
+      afterDriftedBoundaryRead: () => {
+        setUsageFilterIndexTestHooksForTests(null);
+        replaceLedger(20, 200);
+      },
+    });
+    expect(inspectUsageFilterIndexHealth()).toEqual({ state: "stale", reason: "ledger_replaced" });
+
+    // 2. Exact-revision reconciliation in refreshOnce must reject publication and rebuild on replacement.
+    rmSync(indexPath(), { force: true });
+    rmSync(`${indexPath()}-wal`, { force: true });
+    rmSync(`${indexPath()}-shm`, { force: true });
+    writeLedger(32);
+    resetUsageAggregateCacheForTests();
+    resetUsageReadCacheForTests();
+    await getFilteredUsageAggregate({ apiKeyId: "k-0" });
+    const generationBefore = readFilterMeta("generation");
+    driftPersistedDev(23n);
+    setUsageFilterIndexTestHooksForTests({
+      afterDriftedBoundaryRead: () => {
+        setUsageFilterIndexTestHooksForTests(null);
+        replaceLedger(24, 300);
+      },
+    });
+    const rebuilt = await withScanProbe(() => getFilteredUsageAggregate({ apiKeyId: "k-0" }));
+    expect(rebuilt.scans).toEqual([{ passive: false, start: 0 }]);
+    await expectOracle(rebuilt.value, { apiKeyId: "k-0" });
+    expect(readFilterMeta("generation")).not.toBe(generationBefore);
+    expect(readFilterMeta("source_ino")).toBe(currentUsageLogRevision()!.ino);
+
+    // 3. Same-ledger append during drifted boundary read retries onto the append path without rebuilding.
+    const generationBeforeAppend = readFilterMeta("generation");
+    const offsetBeforeAppend = indexedOffset();
+    const liveDev = driftPersistedDev(29n);
+    setUsageFilterIndexTestHooksForTests({
+      afterDriftedBoundaryRead: () => {
+        setUsageFilterIndexTestHooksForTests(null);
+        const extra = Array.from({ length: 4 }, (_, i) => `${JSON.stringify(syntheticRow(400 + i))}\n`).join("");
+        appendFileSync(join(testDir, "usage.jsonl"), extra);
+        resetUsageReadCacheForTests();
+      },
+    });
+    const appended = await withScanProbe(() => getFilteredUsageAggregate({ apiKeyId: "k-0" }));
+    expect(appended.scans).toEqual([{ passive: false, start: offsetBeforeAppend }]);
+    await expectOracle(appended.value, { apiKeyId: "k-0" });
+    expect(readFilterMeta("generation")).toBe(generationBeforeAppend);
     expect(readFilterMeta("source_dev")).toBe(liveDev);
   });
 });
