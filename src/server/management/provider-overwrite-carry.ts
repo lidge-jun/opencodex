@@ -9,7 +9,7 @@ import type { OcxProviderConfig } from "../../types";
 import { providerModelDiscoveryConfigError } from "../../providers/model-discovery-config";
 import { isConcreteCodexDaybreakModelId } from "../../providers/model-discovery-limits";
 
-const TIMEOUT_OVERRIDE_FIELDS = ["connectTimeoutMs", "stallTimeoutSec"] as const;
+const TIMEOUT_OVERRIDE_FIELDS = ["connectTimeoutMs", "stallTimeoutSec", "turnTimeoutMs"] as const;
 
 /**
  * The retry policies. They are the one carried group the PATCH field mask did not know, and they

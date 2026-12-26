@@ -430,26 +430,27 @@ describe("PATCH and POST validate the settings they name", () => {
 
   test("POST retains omitted provider timeout overrides and honors an explicit replacement", async () => {
     const provider = { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "sk-relay" } as const;
-    await withServer({ relay: { ...provider, connectTimeoutMs: 0, stallTimeoutSec: 600 } }, async url => {
+    await withServer({ relay: { ...provider, connectTimeoutMs: 0, stallTimeoutSec: 600, turnTimeoutMs: 0 } }, async url => {
       const save = await send(url, "/api/providers", "POST", {
         name: "relay",
         provider: { ...provider, defaultModel: MODEL },
       });
       expect(save.status).toBe(200);
-      expect(loadConfig().providers.relay).toMatchObject({ defaultModel: MODEL, connectTimeoutMs: 0, stallTimeoutSec: 600 });
+      expect(loadConfig().providers.relay).toMatchObject({ defaultModel: MODEL, connectTimeoutMs: 0, stallTimeoutSec: 600, turnTimeoutMs: 0 });
 
       const replace = await send(url, "/api/providers", "POST", {
         name: "relay",
         provider: { ...provider, connectTimeoutMs: 420_000 },
       });
       expect(replace.status).toBe(200);
-      expect(loadConfig().providers.relay).toMatchObject({ connectTimeoutMs: 420_000, stallTimeoutSec: 600 });
+      expect(loadConfig().providers.relay).toMatchObject({ connectTimeoutMs: 420_000, stallTimeoutSec: 600, turnTimeoutMs: 0 });
     });
   });
 
   for (const [field, positive, max, otherField] of [
     ["connectTimeoutMs", 420_000, 2_147_483_647, "stallTimeoutSec"],
     ["stallTimeoutSec", 600, 2_147_483, "connectTimeoutMs"],
+    ["turnTimeoutMs", 1_800_000, 2_147_483_647, "stallTimeoutSec"],
   ] as const) {
     test(`PATCH sets provider timeout override ${field} independently`, async () => {
       await withServer({ relay: { adapter: "openai-chat", baseUrl: BASE_URL, [otherField]: 123 } }, async url => {
