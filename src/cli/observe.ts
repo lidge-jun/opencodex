@@ -93,7 +93,8 @@ function formatLog(row: LogEntry): string {
   const via = typeof row.inferenceProvider === "string" && row.inferenceProvider.length > 0
     && !/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(row.inferenceProvider)
     ? `via=${row.inferenceProvider}` : "";
-  return [time, String(status), route, duration, via, account, conversation, requestId].filter(Boolean).join("  ");
+  const kind = row.requestKind === "alpha_search" ? "kind=alpha_search" : "";
+  return [time, String(status), route, duration, kind, via, account, conversation, requestId].filter(Boolean).join("  ");
 }
 
 /** Read or follow request logs while preserving raw JSON and JSONL output. */

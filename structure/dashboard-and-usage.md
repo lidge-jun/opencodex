@@ -265,6 +265,7 @@ monitoring or protection against another process changing the path again after t
 An opt-in shadow-call rewrite persists the bounded, redacted original helper model as
 `shadowCallRewrittenFrom`, so helper traffic remains identifiable after restart without storing
 request content or inferring a helper subtype from timing.
+The [standalone search marker](usage-client-attribution.md) also survives restart without changing accounting.
 A failed request persists closed `failureStage` and `failureCause` members on the attempt that ended
 it and on the logical row, derived once at `addFinalRequestLog` from facts that are themselves
 closed; `errorCode` and the context's `upstreamError` are open inputs and are deliberately not read there. The
