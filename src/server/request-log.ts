@@ -59,6 +59,8 @@ import { reportCommittedTerminalCooldown, type CommittedComboLogFields } from ".
 import type { UpstreamCondition } from "../lib/upstream-condition";
 import { boundedServiceTier, errorDetailFor, projectErrorDetail } from "../usage/error-detail";
 import { upstreamErrorIsLocal, type FailureDetail } from "./request-log-failure-detail";
+import { capturePriceReferenceSnapshot } from "../usage/cost";
+import type { PersistedPriceReferenceSnapshot } from "../usage/price-reference-snapshot";
 import {
   appendUsageEntry,
   classifyCacheTelemetryProvenance,
@@ -450,6 +452,8 @@ export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDia
    * explain them. Per-attempt `sendCount` stays the accounting source; this is the total.
    */
   spend?: PersistedRequestSpend;
+  /** Frozen ingestion-time outcome of `providers.<name>.modelPriceReferences`. */
+  priceReferenceSnapshot?: PersistedPriceReferenceSnapshot;
   /** Whether this row's cache detail was observed, synthesized for the wire, or absent. */
   cacheProvenance?: CacheTelemetryProvenance;
   /** Codex pool affinity decision for this request (diagnostics for #186). */
@@ -772,6 +776,21 @@ export function addRequestLog(entry: RequestLogEntry) {
   if (jevDecision) retained.jevDecision = jevDecision;
   else if (retained !== entry) delete retained.jevDecision;
   entry = retained;
+  const stampedAttempts = entry.attempts?.map(attempt => {
+    if (attempt.priceReferenceSnapshot !== undefined) return attempt;
+    const snap = capturePriceReferenceSnapshot(attempt.provider, attempt.model);
+    return snap ? { ...attempt, priceReferenceSnapshot: snap } : attempt;
+  });
+  const topSnap = entry.priceReferenceSnapshot !== undefined
+    ? entry.priceReferenceSnapshot
+    : capturePriceReferenceSnapshot(entry.provider, entry.model);
+  if (topSnap !== entry.priceReferenceSnapshot || (stampedAttempts && stampedAttempts.some((a, i) => a !== entry.attempts![i]))) {
+    entry = {
+      ...entry,
+      ...(topSnap ? { priceReferenceSnapshot: topSnap } : {}),
+      ...(stampedAttempts ? { attempts: stampedAttempts } : {}),
+    };
+  }
   retainRequestLogEntry(entry);
   for (const observer of requestLogObserversForTests) {
     try { observer(entry); } catch { /* test observation must never fail request logging */ }
@@ -844,6 +863,7 @@ export function addRequestLog(entry: RequestLogEntry) {
     ...(entry.attemptNormalizationDropped === true
       ? { attemptNormalizationDropped: true } : {}),
       ...(entry.spend ? { spend: entry.spend } : {}),
+      ...(entry.priceReferenceSnapshot ? { priceReferenceSnapshot: entry.priceReferenceSnapshot } : {}),
       ...(isKnownCacheTelemetryProvenance(entry.cacheProvenance)
         ? { cacheProvenance: entry.cacheProvenance }
         : {}),

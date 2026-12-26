@@ -1415,5 +1415,6 @@
   "jev-model-profile-routing.test.ts": "routing",
   "provider-header-env-refs.test.ts": "providers",
   "generation-fence.test.ts": "lib",
-  "usage-claude-5-6-pricing.test.ts": "usage"
+  "usage-claude-5-6-pricing.test.ts": "usage",
+  "model-price-references.test.ts": "usage"
 }

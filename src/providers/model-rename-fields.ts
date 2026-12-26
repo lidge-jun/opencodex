@@ -86,6 +86,7 @@ export const PROVIDER_MODEL_RENAME_ROLES = {
   minMaxOutputTokens: "none",
   modelMaxOutputTokens: "record",
   modelCosts: "record",
+  modelPriceReferences: "record",
   priceMultiplier: "none",
   creditPriceUsd: "none",
   autoReviewModel: "none",

@@ -9,6 +9,7 @@
  *   set-default <name>  Change the default provider
  */
 import { hasOwnProvider, isValidProviderName, loadConfig, readConfigAdmissionSnapshot, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
+import { sanitizeModelPriceReferencesForDisplay } from "../config/schema/leaf-validators";
 import { readCliConfigForMutation } from "./config-mutation";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
 import { apiKeyTransportConfigError, modelCapabilitiesConfigError, mergeModelCapabilities } from "../config/provider-validation";
@@ -563,6 +564,7 @@ function handleShow(args: string[]): void {
   const display = {
     ...prov,
     ...(prov.modelCosts !== undefined ? { modelCosts: sanitizeModelCostsForDisplay(prov.modelCosts) } : {}),
+    ...(prov.modelPriceReferences !== undefined ? { modelPriceReferences: sanitizeModelPriceReferencesForDisplay(prov.modelPriceReferences) } : {}),
     ...(prov.apiKey ? { apiKey: maskSecret(prov.apiKey) } : {}),
     ...(prov.apiKeyPool ? { apiKeyPool: prov.apiKeyPool.map(e => ({ ...e, key: maskSecret(e.key) })) } : {}),
   };

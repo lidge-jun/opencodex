@@ -44,7 +44,11 @@ export function computeEntryCost(entry: PersistedUsageEntry): EntryCostInfo {
   const tier = serviceTierContext(entry);
   if (entry.attempts?.length) {
     const attemptEstimates = entry.attempts.map(attempt =>
-      estimateAttemptCost({ ...attempt, ...usageModelPriceOptions(entry, attempt) }, undefined, tier)
+      estimateAttemptCost({
+        ...attempt,
+        ...usageModelPriceOptions(entry, attempt),
+        allowUserPriceReferences: false,
+      }, undefined, tier)
     );
     let costTotal = 0;
     let isPriced = false;
@@ -61,6 +65,8 @@ export function computeEntryCost(entry: PersistedUsageEntry): EntryCostInfo {
   }
   const estimate = estimateRequestCost({
     ...usageModelPriceOptions(entry, entry),
+    allowUserPriceReferences: false,
+    ...(entry.priceReferenceSnapshot ? { priceReferenceSnapshot: entry.priceReferenceSnapshot } : {}),
     provider: entry.provider,
     model: entry.model,
     usage: entry.usage,

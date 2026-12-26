@@ -20,6 +20,10 @@ import {
   retryOnResetPolicyConfigError,
   sanitizeModelCostsForDisplay,
 } from "../config";
+import {
+  providerModelPriceReferencesConfigError,
+  sanitizeModelPriceReferencesForDisplay,
+} from "../config/schema/leaf-validators";
 import { priceMultiplierConfigError } from "../config/schema/leaf-validators";
 import {
   apiKeyTransportConfigError,
@@ -962,6 +966,7 @@ export function providerManagementConfigError(
     // modelCosts is a user-owned display overlay, not part of the canonical
     // forward seed; it is validated separately below (providerModelCostsConfigError).
     delete canonicalCandidate.modelCosts;
+    delete canonicalCandidate.modelPriceReferences;
     delete canonicalCandidate.priceMultiplier;
     // requestPacing is a user-owned transport overlay, not part of the canonical seed.
     delete canonicalCandidate.requestPacing;
@@ -1072,6 +1077,10 @@ export function providerManagementConfigError(
     // The provider name is caller-controlled and can be token-shaped; redact and JSON-escape
     // it before it reaches the management API response (same rule as retryOn429 above).
     return `provider ${JSON.stringify(redactSecretString(name))} ${modelCostsError}`;
+  }
+  const modelPriceReferencesError = providerModelPriceReferencesConfigError(raw.modelPriceReferences);
+  if (modelPriceReferencesError) {
+    return `provider ${JSON.stringify(redactSecretString(name))} ${modelPriceReferencesError}`;
   }
   const priceMultiplierError = priceMultiplierConfigError(raw.priceMultiplier);
   if (priceMultiplierError) return `provider ${JSON.stringify(redactSecretString(name))} ${priceMultiplierError}`;
@@ -1317,6 +1326,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   minMaxOutputTokens: "editor",
   modelMaxOutputTokens: "editor",
   modelCosts: "editor",
+  modelPriceReferences: "editor",
   priceMultiplier: "editor",
   creditPriceUsd: "editor",
   headers: "redacted",
@@ -1477,6 +1487,9 @@ function providerEditorProviderDTO(name: string, provider: OcxProviderConfig): P
   const modelCosts = sanitizeModelCostsForDisplay(provider.modelCosts);
   if (modelCosts) dto.modelCosts = modelCosts;
   else delete dto.modelCosts;
+  const modelPriceReferences = sanitizeModelPriceReferencesForDisplay(provider.modelPriceReferences);
+  if (modelPriceReferences) dto.modelPriceReferences = modelPriceReferences;
+  else delete dto.modelPriceReferences;
 
   const registryNote = (providerMatchesRegistryTransport(name, provider)
     ? getProviderRegistryEntry(name)

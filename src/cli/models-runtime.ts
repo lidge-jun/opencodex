@@ -137,9 +137,19 @@ async function priceRequest(write: boolean, argv: string[], deps: RuntimeApiDeps
     }
     // The API map owns manual overrides; bundled defaults remain derived rather
     // than being persisted as overrides that would mask later catalog updates.
+    const rawRefs = priceRecord(result.modelPriceReferences) ? result.modelPriceReferences : undefined;
+    const refEntry = rawRefs && Object.hasOwn(rawRefs, modelId) ? rawRefs[modelId] : undefined;
+    const userRefMap = refEntry && typeof refEntry === "object" && !Array.isArray(refEntry)
+      && typeof (refEntry as Record<string, unknown>).provider === "string"
+      && typeof (refEntry as Record<string, unknown>).modelId === "string"
+      ? new Map([[provider, new Map([[modelId, {
+        provider: ((refEntry as Record<string, unknown>).provider as string).trim(),
+        modelId: ((refEntry as Record<string, unknown>).modelId as string).trim(),
+      }]])]])
+      : undefined;
     const effectiveCost = cost
       ? { input: cost.input, output: cost.output, cacheRead: cost.cacheRead, cacheWrite: cost.cacheWrite }
-      : resolveMatchedPrice(provider, modelId, undefined, [])?.cost4 ?? null;
+      : resolveMatchedPrice(provider, modelId, undefined, [], undefined, userRefMap)?.cost4 ?? null;
     printData({ provider, modelId, cost, effectiveCost }, wantsJson, [
       effectiveCost === null ? `${selector}: automatic pricing (unknown)`
         : `${selector}: ${JSON.stringify(effectiveCost)} USD per 1M tokens${cost === null ? " (automatic estimate)" : ""}`,

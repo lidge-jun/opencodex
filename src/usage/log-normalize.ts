@@ -3,6 +3,7 @@ import { normalizeJevQuotaPacingReport } from "../lib/jev-quota-pacing-report";
 import { clientDeliveryField, type ClientDeliveryFacts } from "./client-delivery";
 import { inferenceProviderField, type InferenceProviderFields } from "./inference-provider";
 import { validProviderCost } from "./provider-cost";
+import { normalizePriceReferenceSnapshot, type PersistedPriceReferenceSnapshot } from "./price-reference-snapshot";
 import { attemptWireField, type AttemptWire } from "./attempt-wire";
 import type { FailureDetail } from "../lib/failure-detail";
 import {
@@ -285,6 +286,8 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
    */
   failureStage?: RequestFailureStage;
   failureCause?: RequestFailureCause;
+  /** Frozen ingestion-time outcome of `providers.<name>.modelPriceReferences` for this attempt. */
+  priceReferenceSnapshot?: PersistedPriceReferenceSnapshot;
 }
 
 /**
@@ -449,6 +452,8 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
   droppedAttempts?: DroppedUsageAttempts[];
   /** Aggregated upstream spend for this logical request; additive, older rows omit it. */
   spend?: PersistedRequestSpend;
+  /** Frozen ingestion-time outcome of `providers.<name>.modelPriceReferences` for this request. */
+  priceReferenceSnapshot?: PersistedPriceReferenceSnapshot;
   /** Provenance of this row's cache detail; absent rows are reconstructed, never assumed observed. */
   cacheProvenance?: CacheTelemetryProvenance;
   // Failure diagnostics (devlog/_plan/260716_claudecode_hardening/030): persisted for
@@ -952,6 +957,9 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
     ...(deliverySummary ? { deliverySummary } : {}),
     ...normalizeRequestFailureAttribution(attempt),
     ...foldedAttemptsField(attempt.merged),
+    ...(normalizePriceReferenceSnapshot(attempt.priceReferenceSnapshot)
+      ? { priceReferenceSnapshot: normalizePriceReferenceSnapshot(attempt.priceReferenceSnapshot)! }
+      : {}),
   };
 }
 
@@ -1168,6 +1176,7 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
     : undefined;
   const jevDecision = normalizePersistedJevDecision(entry.jevDecision);
   const spend = normalizeRequestSpend(entry.spend);
+  const priceReferenceSnapshot = normalizePriceReferenceSnapshot(entry.priceReferenceSnapshot);
   const protocolTrace = parseProtocolTraceV1(entry.protocolTrace);
   const normalized: PersistedUsageEntry = {
     requestId: entry.requestId,
@@ -1255,6 +1264,7 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
       && Object.prototype.propertyIsEnumerable.call(entry, "attemptNormalizationDropped")
       ? { attemptNormalizationDropped: true } : {}),
     ...(spend ? { spend } : {}),
+    ...(priceReferenceSnapshot ? { priceReferenceSnapshot } : {}),
     ...(isKnownCacheTelemetryProvenance(entry.cacheProvenance)
       ? { cacheProvenance: entry.cacheProvenance }
       : {}),

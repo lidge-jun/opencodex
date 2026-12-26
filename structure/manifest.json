@@ -823,7 +823,7 @@
       "tier": 5,
       "title": "Model Price Overrides",
       "scope": "User price policies, prompt-length rate selection, provider pricing registrations, automatic price catalog tiers, relay multiplier, credit-billing bounds and provenance, persistence and estimate cache invalidation.",
-      "documents": ["src/config/live-reconcile.ts", "src/cli/models-runtime.ts", "src/types/provider.ts", "src/config/schema/leaf-validators.ts", "src/server/management/model-routes.ts", "src/usage/cost.ts", "src/usage/credit-billing.ts", "src/usage/user-cost-overlays.ts", "src/usage/user-cost-validation.ts", "src/usage/price-catalog.ts", "src/usage/price-catalog-version.ts", "src/usage/provider-pricing.ts", "src/usage/provider-cost.ts", "src/server/management/model-row-price.ts", "gui/src/components/ModelPriceDialog.tsx"]
+      "documents": ["src/config/live-reconcile.ts", "src/cli/models-runtime.ts", "src/types/provider.ts", "src/config/schema/leaf-validators.ts", "src/server/management/model-routes.ts", "src/usage/cost.ts", "src/usage/credit-billing.ts", "src/usage/user-cost-overlays.ts", "src/usage/user-cost-validation.ts", "src/usage/price-catalog.ts", "src/usage/price-catalog-version.ts", "src/usage/price-reference-snapshot.ts", "src/usage/provider-pricing.ts", "src/usage/provider-cost.ts", "src/server/management/model-row-price.ts", "gui/src/components/ModelPriceDialog.tsx"]
     },
     {
       "path": "clients/export-model-names.md",

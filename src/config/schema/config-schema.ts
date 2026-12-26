@@ -56,6 +56,7 @@ import {
   modelPreferHostedToolsConfigError,
   priceMultiplierConfigError,
   providerModelCostsConfigError,
+  providerModelPriceReferencesConfigError,
   providerRelativeSendPathConfigError,
   isValidCreditPriceUsd,
 } from "./leaf-validators";
@@ -782,6 +783,16 @@ export const configSchema = z.object({
         // before schemaDiagnosticsError serializes the path (ocx config validate/import).
         path: ["providers", redactSecretString(name), "modelCosts"],
         message: modelCostsError,
+      });
+    }
+    const modelPriceReferencesError = providerModelPriceReferencesConfigError(
+      (provider as { modelPriceReferences?: unknown }).modelPriceReferences,
+    );
+    if (modelPriceReferencesError) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["providers", redactSecretString(name), "modelPriceReferences"],
+        message: modelPriceReferencesError,
       });
     }
     const priceMultiplierError = priceMultiplierConfigError((provider as { priceMultiplier?: unknown }).priceMultiplier);

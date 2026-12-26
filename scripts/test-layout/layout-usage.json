@@ -40,5 +40,6 @@
   "inference-provider-log.test.ts": "usage",
   "usage-classifier-stage.test.ts": "usage",
   "usage-claude-5-6-pricing.test.ts": "usage",
-  "usage-ledger-outgoing-gaps.test.ts": "usage"
+  "usage-ledger-outgoing-gaps.test.ts": "usage",
+  "model-price-references.test.ts": "usage"
 }
