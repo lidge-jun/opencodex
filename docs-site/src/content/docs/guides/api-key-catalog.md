@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 126 built-in presets: 102 key-based, 18 OAuth, five local, and one default
+opencodex ships 127 built-in presets: 103 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -143,6 +143,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | Atlara | `https://api.atlara.ai/v1` |
 | ModAPI | `https://modapi.ai/v1` |
 | Nodecode | `https://api.nodecode.ai/v1` |
+| Scenepond | `https://open.scenepond.ai/v1` |
 | CometAPI | `https://api.cometapi.com/v1` |
 | NodeHelix | `https://nodehelix.io/api/v1` |
 | NotHoly | `https://api.notholy.com/v1` |
@@ -243,7 +244,21 @@ policy. Use a valid key with a funded workspace for inference. `gpt-6.2-sol` is 
 default; choose another discovered model if your key does not allow it. The provider and model
 prefixes remain separate: `tokenlab/gpt-5.6-terra` sends `gpt-5.6-terra` upstream.
 TokenLab's [terms](https://tokenlab.sh/tos) and [privacy policy](https://tokenlab.sh/privacy-policy)
-apply to requests sent to this service. The preset pins the row near the top of the Add provider
+apply to requests sent to this service.
+
+**[Scenepond](https://open.scenepond.ai)** is a pay-as-you-go OpenAI-compatible gateway starting
+from a $1 prepaid balance (no monthly subscription). Create an
+[API key](https://open.scenepond.ai/keys), then select **Scenepond** in `ocx init` or the
+dashboard's **Add provider** picker, or run `ocx provider add scenepond` and supply the key
+directly or as `${SCENEPOND_API_KEY}`. Every client routes through Chat Completions at
+`https://open.scenepond.ai/v1` (see the [docs](https://open.scenepond.ai/en/docs) and
+[OpenAPI 3.1 spec](https://open.scenepond.ai/openapi.json)). `GET /v1/models` rejects missing or
+invalid Bearer tokens with `401`, so key validation works during login; live discovery is off
+(`liveModels: false`) because `/v1/models` also lists asynchronous image and video models
+(`scenepond-task`). Seeded chat models are `deepseek-flash` (default), `deepseek-v4-pro`,
+`gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-sol`, and `gpt-6-astra`. See the
+[terms](https://open.scenepond.ai/user-agreement) and
+[privacy policy](https://open.scenepond.ai/privacy-policy). The preset pins the row near the top of the Add provider
 picker and marks it as a sponsor, and nothing else about routing or defaults changes.
 
 **Modelflare** is an OpenAI-compatible relay at `https://modelflare.dev/v1`. Select **Modelflare**

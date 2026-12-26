@@ -882,6 +882,36 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     modelInputModalities: NODEHELIX_MODEL_INPUT_MODALITIES,
     note: "Pay-as-you-go AI inference gateway operated by PT Trifidia Cipta Korpora with prepaid IDR billing (QRIS and Virtual Account). Create an API key at nodehelix.io/dashboard/ai. Seeds the 12 DeepSeek, GLM, and Seed chat models with deepseek-v4.1-flash as the default; live discovery is off and key validation reports unknown because GET /api/v1/models is public and also lists image and video models. Sends every client through Chat Completions.",
   },
+  {
+    // Scenepond (https://open.scenepond.ai/user-agreement and
+    // https://open.scenepond.ai/privacy-policy), checked 2026-12-26 against
+    // https://open.scenepond.ai/en/docs, https://open.scenepond.ai/openapi.json,
+    // and https://open.scenepond.ai/api/pricing. Pay-as-you-go OpenAI-compatible
+    // gateway (starting from $1 prepaid, no monthly fee). GET /v1/models returns
+    // HTTP 401 without a key and HTTP 401 for an invalid Bearer token, so key
+    // validation uses the standard Bearer probe. Live discovery is off
+    // (liveModels: false) because /v1/models also lists async image/video models
+    // (scenepond-task). Routes all clients through Chat Completions.
+    // The env reference derived from the id is ${SCENEPOND_API_KEY}.
+    id: "scenepond",
+    label: "Scenepond",
+    adapter: "openai-chat",
+    baseUrl: "https://open.scenepond.ai/v1",
+    authKind: "key",
+    dashboardUrl: "https://open.scenepond.ai/keys",
+    liveModels: false,
+    preserveCustomDestination: true,
+    defaultModel: "deepseek-flash",
+    models: [
+      "deepseek-flash",
+      "deepseek-v4-pro",
+      "gpt-6-luna",
+      "gpt-6-sol",
+      "gpt-6.1-sol",
+      "gpt-6-astra",
+    ],
+    note: "Pay-as-you-go OpenAI-compatible gateway with one prepaid balance (from $1, no monthly subscription) for DeepSeek and GPT-6 chat models alongside async image/video tasks. Create an API key at open.scenepond.ai/keys. GET /v1/models rejects missing/invalid Bearer keys with 401; live discovery is off because /v1/models also lists scenepond-task media models. Sends every client through Chat Completions.",
+  },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
   // Saved defaults are not rewritten; V2.5 stays listed until it stops answering.
