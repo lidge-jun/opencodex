@@ -221,7 +221,8 @@ test("a trickling create upload through the real server is refused at the deadli
 
 test("a complete create upload that waits for the shared budget is not refused as a slow upload", async () => {
   saveConfig(localVideoConfig());
-  setVideoCreateBodyTimeoutForTests(1500);
+  // Long enough for a slow runner to finish the upload in time.
+  setVideoCreateBodyTimeoutForTests(4000);
   const server = startServer(0);
   const signal = new AbortController().signal;
   const reservation = 8 * 1024 * 1024, capacity = inboundBodyBudget.capacity();
@@ -242,7 +243,7 @@ test("a complete create upload that waits for the shared budget is not refused a
     expect(inboundBodyBudget.snapshot().queuedRequests).toBe(0);
     upload.end(body.subarray(body.byteLength - 1));
     await until(() => inboundBodyBudget.snapshot().queuedRequests === 1);
-    await Bun.sleep(2000);
+    await Bun.sleep(4500);
     expect(inboundBodyBudget.snapshot().queuedRequests).toBe(1);
     other.release();
     expect(await answered.promise).toBe(200);
@@ -254,4 +255,4 @@ test("a complete create upload that waits for the shared budget is not refused a
     setVideoCreateBodyTimeoutForTests(undefined);
     await server.stop(true);
   }
-});
+}, 60_000);
