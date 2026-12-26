@@ -416,6 +416,12 @@ working. OpenCodex only writes these variables into the `env` block of `~/.claud
 }
 ```
 
+The example uses public port `10100` and the default CONNECT port `10200`.
+OpenCodex adds 100 to the public port. For public ports `65436` through `65535`,
+set `claudeCode.intercept.port` to an available TCP port on this machine to use
+first-party mode. Otherwise the intercept and picker stay off and `ocx doctor`
+skips the connection check. The main proxy keeps running.
+
 `NO_PROXY` keeps loopback traffic, such as a local HTTP MCP server on `127.0.0.1`, `localhost`,
 a `*.localhost` name, `::1` or `0.0.0.0`, off the proxy, which only tunnels HTTPS to remote
 hosts. A server on another `127.x` address needs that address added to `NO_PROXY` yourself.
