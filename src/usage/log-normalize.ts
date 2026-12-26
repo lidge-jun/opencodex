@@ -375,6 +375,8 @@ export function normalizeRequestSpend(value: unknown): PersistedRequestSpend | u
 }
 
 export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProgramFields, InferenceProviderFields {
+  /** Explicit ingress only. Older rows and ordinary model requests have no marker. */
+  requestKind?: "alpha_search";
   requestedAlias?: string;
   requestId: string;
   /** Best-effort classified client; absent only for records predating attribution. */
@@ -587,6 +589,11 @@ export function isKnownAdmissionKind(value: unknown): value is NonNullable<Persi
 
 export function isKnownInboundProtocol(value: unknown): value is NonNullable<PersistedUsageEntry["inboundProtocol"]> {
   return typeof value === "string" && KNOWN_INBOUND_PROTOCOLS.has(value as NonNullable<PersistedUsageEntry["inboundProtocol"]>);
+}
+
+/** Never record a raw path, query or caller-supplied label as a request kind. */
+export function requestKindField(value: unknown): Pick<PersistedUsageEntry, "requestKind"> | undefined {
+  return value === "alpha_search" ? { requestKind: value } : undefined;
 }
 
 const KNOWN_TRANSPORT_PHASES: ReadonlySet<string> = new Set(REQUEST_TRANSPORT_PHASES);
@@ -1156,6 +1163,7 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
   const protocolTrace = parseProtocolTraceV1(entry.protocolTrace);
   const normalized: PersistedUsageEntry = {
     requestId: entry.requestId,
+    ...requestKindField(entry.requestKind),
     ...(Object.hasOwn(entry, "client") ? { client: normalizeRecordedClient(entry.client) ?? "unknown" } : {}), ...clientNameField(entry.clientName),
     ...(isLogicalRequestId(entry.logicalRequestId) ? { logicalRequestId: entry.logicalRequestId } : {}),
     timestamp: entry.timestamp,

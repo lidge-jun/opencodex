@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { anthropicRateLimitHeaders } from "../../src/server/anthropic-rate-limit-headers";
+import { anthropicRateLimitHeaders, anthropicUsageLimitHeaders } from "../../src/server/anthropic-rate-limit-headers";
 const sentinel = "zq7Vb2LmN4pX9tR1sK8wD3fH6jY0cA5e";
 const table: [string, string, string][] = [];
 for (const family of ["requests", "tokens", "input-tokens", "output-tokens"]) {
@@ -60,6 +60,23 @@ const cases = [
 for (const [suffix, value, expected] of cases) test(`${suffix}: ${value}`, () => {
   const name = `anthropic-ratelimit-${suffix}`;
   expect(anthropicRateLimitHeaders(new Headers({ [name]: value }))).toEqual(expected === undefined ? {} : { [name]: expected });
+});
+for (const [value, expected] of [
+  ["five_hour", "five_hour"], [" seven_day ", "seven_day"], ["seven_day_opus", "seven_day_opus"], ["seven_day_overage_included", "seven_day_overage_included"],
+  ["", undefined], ["Five_Hour", undefined], ["five_hour_account", undefined], ["seven_day_", undefined], ["seven_day_4f9c", undefined],
+  ["seven_day_a_b_c_d", undefined], [`seven_day_${"a".repeat(17)}`, undefined], [sentinel, undefined],
+] as const) test(`representative-claim: ${value.slice(0, 40)}`, () => {
+  const name = "anthropic-ratelimit-unified-representative-claim";
+  expect(anthropicRateLimitHeaders(new Headers({ [name]: value }))).toEqual(expected === undefined ? {} : { [name]: expected });
+});
+test("a local usage-limit refusal rounds its reset up and stays silent without a reset or a window", () => {
+  expect(anthropicUsageLimitHeaders({ resetsAt: 1790913600001, window: "five-hour" })).toEqual({
+    "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": "1790913601",
+    "anthropic-ratelimit-unified-representative-claim": "five_hour",
+  });
+  for (const limit of [null, { resetsAt: null }, { resetsAt: null, window: "weekly" }, { resetsAt: 1790913600000 }, { resetsAt: Number.NaN, window: "weekly" }] as const) {
+    expect(anthropicUsageLimitHeaders(limit)).toEqual({});
+  }
 });
 test("unknown family members are omitted while raw observations remain unchanged", () => {
   const raw = new Headers({ "anthropic-ratelimit-unified-7d-utilization": "0.62", "anthropic-ratelimit-unified-5h-reset": "1790913600.123456", [`anthropic-ratelimit-${sentinel}`]: sentinel, "anthropic-ratelimit-unified-utilization": "0.5" });

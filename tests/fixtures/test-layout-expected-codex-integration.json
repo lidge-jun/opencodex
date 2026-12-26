@@ -88,6 +88,7 @@
   "codex-catalog-jev-effort.test.ts": "codex-integration",
   "codex-catalog-ladders.test.ts": "codex-integration",
   "codex-catalog-model-picker-order.test.ts": "codex-integration",
+  "codex-catalog-openai-reasoning.test.ts": "codex-integration",
   "codex-catalog-readonly-windows.test.ts": "codex-integration",
   "codex-catalog-refresh-status.test.ts": "codex-integration",
   "codex-catalog-restore.test.ts": "codex-integration",

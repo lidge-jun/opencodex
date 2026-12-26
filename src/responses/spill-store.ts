@@ -1,3 +1,4 @@
+import { restoreLoweredAgentMessages } from "./item-provenance";
 import { validReplayOwnerKey } from "./state/replay-owner";
 import {
   chmodSync,
@@ -63,6 +64,7 @@ export interface ResponseSpillPayload {
   clientThreadId?: string;
   replayOwnerKey?: string;
   items: unknown[];
+  loweredAgentIndices?: number[];
   /**
    * Index in `items` where the provider output begins, used by replay-overlap detection
    * in state.ts. Optional so a payload written before this field still loads (it simply
@@ -555,7 +557,7 @@ function validPayload(value: unknown, responseId: string): value is ResponseSpil
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const payload = value as Record<string, unknown>;
   const keys = Object.keys(payload);
-  if (keys.some(key => !["version", "responseId", "createdAt", "clientThreadId", "replayOwnerKey", "items", "providerOutputStart", "providers", "unforcedStoreFalse"].includes(key))) return false;
+  if (keys.some(key => !["version", "responseId", "createdAt", "clientThreadId", "replayOwnerKey", "items", "loweredAgentIndices", "providerOutputStart", "providers", "unforcedStoreFalse"].includes(key))) return false;
   if (payload.version !== 1 || payload.responseId !== responseId) return false;
   if (typeof payload.createdAt !== "number" || !Number.isFinite(payload.createdAt)) return false;
   if (payload.clientThreadId !== undefined
@@ -581,7 +583,8 @@ function validPayload(value: unknown, responseId: string): value is ResponseSpil
       if (!providerState || typeof providerState !== "object" || Array.isArray(providerState)) return false;
     }
   }
-  return true;
+  // Earlier pilot builds stored indices here. New writes keep them in the snapshot stub.
+  return payload.loweredAgentIndices === undefined || restoreLoweredAgentMessages(payload.items, payload.loweredAgentIndices);
 }
 
 export function writeResponseSpillDurably(

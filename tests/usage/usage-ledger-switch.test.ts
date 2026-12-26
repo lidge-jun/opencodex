@@ -194,6 +194,45 @@ describe("the switch at the end of a restore", () => {
     expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
   });
 
+  test.each(["rewrite", "replace", "append"] as const)("checks the restored rows again before retrying the last plain file (%s)", async change => {
+    const all = rows(0, 1500);
+    writeFileSync(ledger, all);
+    await compact({ now: later });
+    writeFileSync(ledger, row(1500));
+    // The switch copies row 1501 after the manifest checksum has been written.
+    await expect(restore({ onStep(step) {
+      if (step === "restore-marked") appendFileSync(ledger, row(1501));
+      if (step === "restore-committed") throw new Error("stopped");
+    } })).rejects.toThrow("stopped");
+    const old = join(usageSegmentsDir(ledger), oldFiles().find(name => name.startsWith("replaced"))!);
+    const restored = all + rows(1500, 1502);
+    appendFileSync(old, row(1502).slice(0, -1));
+
+    // The incomplete row makes cleanup wait. Finish it once the first attempt has passed the old file.
+    const onStep = at("restore-piece-deleted", () => {
+      appendFileSync(old, "\n");
+      if (change === "rewrite") {
+        // Keep the file number and the first 64 KiB, even where file numbers are never reused.
+        writeFileSync(ledger, restored.replace('"r1400"', '"q1400"'));
+      } else if (change === "replace") {
+        // All bytes covered by the checksum still match, but the late row is different.
+        writeFileSync(join(home, "other"), restored.replace('"r1501"', '"q1501"'));
+        renameSync(join(home, "other"), ledger);
+      } else appendFileSync(ledger, row(1503));
+    });
+    if (change === "append") {
+      await restore({ onStep });
+      expect(ids()).toEqual([...range(1502), 1503, 1502]);
+    } else {
+      await expect(restore({ onStep })).rejects.toThrow("is not the restored file any more");
+      expect(readFileSync(old, "utf8")).toBe(rows(1500, 1503));
+      writeFileSync(ledger, restored);
+      await restore();
+      expect(ids()).toEqual(range(1503));
+    }
+    expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
+  });
+
   test("deletes nothing when another program replaces the restored file while it is compared", async () => {
     writeFileSync(ledger, rows(0, 1000));
     await compact({ now: later });

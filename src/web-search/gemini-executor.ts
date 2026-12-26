@@ -95,7 +95,8 @@ async function runGeminiWebSearchInHelperScope(
       }
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bounded.bytes);
       if (!res.ok) {
-        return { text: "", sources: [], error: `gemini sidecar HTTP ${res.status}: ${redactSecretString(text.slice(0, 200))}` };
+        // Redact before truncating: a token cut at the limit can be too short to be recognized.
+        return { text: "", sources: [], error: `gemini sidecar HTTP ${res.status}: ${redactSecretString(text).slice(0, 200)}` };
       }
       let payload: unknown = null;
       try {

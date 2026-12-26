@@ -20,7 +20,7 @@ import { transferNativeReplayToBody, translationBufferMessage } from "../claude/
 import { MessagesSseFrameContext } from "../lib/messages-sse-error-presentation";
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { normalizeMessagesProxyRefusal, ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, boundedMessagesDisplayCount, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../lib/messages-error-body";
-import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence } from "../lib/client-error-body";
+import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence, messagesLimitHeadersOf } from "../lib/client-error-body";
 import { collectedMessagesErrorStatus, collectedMessagesHeaders, type MessagesFailureVerdictSink } from "../claude/failure-verdict";
 import { clientFacingModelLabel, clientFacingModelText } from "../lib/error-destination";
 import { classifyUpstreamCondition } from "../lib/upstream-condition";
@@ -150,7 +150,7 @@ import { checkRepresentable, unrepresentableMessage } from "../protocols/guard";
 import { requestPathForLane } from "../protocols/path";
 import { resolveApiSurfaceSettings, resolveProtocolSettings } from "../protocols/settings";
 import { addProtocolReason, markProtocolBlocked, markProtocolEntry } from "../protocols/trace";
-import { forcedMessagesToolChoiceHandling, forcedToolChoiceRefusalMessage, forcesClientMessagesTool, withAutoMessagesToolChoice } from "../protocols/forced-tool-choice";
+import { forcedMessagesToolChoiceHandling, forcedToolChoiceRefusalMessage, forcesClientMessagesTool, projectAutoMessagesToolChoice, withAutoMessagesToolChoice } from "../protocols/forced-tool-choice";
 import { recordProtocolShadowPlan } from "../protocols/shadow-plan";
 import { captureAnthropicClientIdentity } from "../adapters/anthropic/client-identity";
 import { nativeMessagesDeclineReason, type NativeMessagesSelector } from "./messages-native-eligibility";
@@ -560,8 +560,18 @@ async function handleClaudeMessagesWithBudget(
         if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
         return anthropicErrorResponse(400, forcedToolChoiceRefusalMessage(anthropicBody.model as string), "invalid_request_error");
       }
+      const projectedChoice = forcedChoice ? projectAutoMessagesToolChoice(anthropicBody) : undefined;
+      // A continuation can inherit unseen tools. A create must preserve every declaration
+      // and inline change so that a later turn can rely on the stored catalog.
+      if (projectedChoice && isRec(anthropicBody.tool_choice) && anthropicBody.tool_choice.type === "tool"
+        && isRec(anthropicBody.thread) && (anthropicBody.thread.type !== "create" || projectedChoice.narrowed)) {
+        logCtx.errorCode = "claude_thread_unsupported";
+        markProtocolBlocked(logCtx, { inbound: "messages", reasonCodes: ["forced-tool-choice"], features: messagesFeatures });
+        if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+        return messageThreadUnsupportedResponse("named-tool");
+      }
       markProtocolEntry(logCtx, { inbound: "messages", lane: "native", features: messagesFeatures });
-      const forwardBody: Rec = forcedChoice ? withAutoMessagesToolChoice(anthropicBody) : anthropicBody;
+      const forwardBody: Rec = projectedChoice?.body ?? anthropicBody;
       if (forcedChoice) addProtocolReason(logCtx, forcedChoice.reason);
       recordProtocolShadowPlan(logCtx, config, { inbound: "messages", model: requestedModel });
       if (classifierEffortOverride) applyClassifierEffortOverride(forwardBody, classifierEffortOverride);
@@ -1242,6 +1252,7 @@ async function handleClaudeMessagesWithBudget(
     const clientRetryAfter = formatClientRetryAfter(retryAfter);
     if (clientRetryAfter) outHeaders.set("Retry-After", clientRetryAfter);
     else if (transient) outHeaders.set("Retry-After", "2");
+    for (const [name, value] of Object.entries(messagesLimitHeadersOf(response))) outHeaders.set(name, value);
     if (replayRefusal || explicitVeto) applyReplayRefusalClientHeaders(outHeaders, refusalCode, explicitVeto);
     const decidedCode = refusalCode ?? (contextError ? "context_length_exceeded" : catalogRefusal ? UNDECLARED_TOOL_CALL_ERROR_CODE : localComboUnavailable ? originalCode : undefined);
     const legacy = anthropicErrorBody(outStatus, message, undefined, decidedCode);

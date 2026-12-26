@@ -110,7 +110,7 @@ import { shouldAttemptImageTierRetry } from "../image-retry";
 import { isTransientConsoleGoUploadRejection } from "../../providers/opencode-zen-rate-limit";
 import { formatAdapterUpstreamFailure, openRouterFreeEndpointUnavailable } from "./adapter-failure-message";
 import { consumeComboFailure, exhaustedAnthropicPoolLimit, readQuotaRefusal, recordGenericAccountRefusal } from "./core-combo-failure";
-import { streamingContextOverflowResponse, jsonContextOverflowResponse, jsonProviderContextOverflowResponse, lateAttributionLimitResponse, providerContextOverflowExit } from "./context-overflow";
+import { streamingContextOverflowResponse, omitRefusedCompactionImages, jsonContextOverflowResponse, jsonProviderContextOverflowResponse, lateAttributionLimitResponse, providerContextOverflowExit } from "./context-overflow";
 import { OllamaLateAttributionBudgetError } from "../../adapters/ollama-native";
 import { isFixedCodexAccount } from "./core-codex-account";
 import { recordSubagentQuotaFailureForThreadSpawn } from "../../codex/subagent-model-fallback";
@@ -1780,20 +1780,20 @@ export async function prepareAdapterExchange(
         upstreamResponse = opaqueBlobRecovery.response;
         continue recovery;
       }
-      if (imageRecovery && upstreamResponse.status === 413) {
+      const summaryNotes = await omitRefusedCompactionImages(parsed, upstreamResponse, upstream.signal);
+      if (!summaryNotes && imageRecovery && upstreamResponse.status === 413) {
         const recovered = await recoverAdapterImageContext(imageRecovery, upstreamResponse, parsed, transportState, upstream.signal, refreshRequestToolAliases);
         if (!recovered) { cleanupUpstreamAbort(); return clientCancelledResponse(); }
         upstreamResponse = recovered;
         break recovery;
       }
-      if (shouldAttemptImageTierRetry({
+      if (summaryNotes || shouldAttemptImageTierRetry({
         status: upstreamResponse.status,
         adapterName: transportState.activeAdapter.name,
         parsed,
         alreadyAttempted: imageRetryAttempted,
       })) {
-        imageRetryAttempted = true;
-        transportState.imageTierBias = 1;
+        if (!summaryNotes) { imageRetryAttempted = true; transportState.imageTierBias = 1; }
         invalidateSameTargetRequest();
         const failedResponse = await retainFailureResponse();
         const result = await rebuildAndRefetch("image-413", undefined, failedResponse);

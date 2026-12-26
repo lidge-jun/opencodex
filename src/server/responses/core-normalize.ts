@@ -249,7 +249,7 @@ export async function applyFinalRouteRequestNormalization(args: {
     ? (parsed._rawBody as { max_output_tokens?: unknown }).max_output_tokens : undefined;
   const outputBudget = effectiveOutputBudget(route.provider,
     route.provider.adapter === "azure" || route.provider.adapter === "azure-openai"
-      ? rawBudget : parsed.options.maxOutputTokens, inboundWire === "anthropic");
+      ? rawBudget : parsed.options.maxOutputTokens, inboundWire === "anthropic" || inboundWire === "chat");
   const nativeOutputCeiling = isCanonicalOpenAiForwardProvider(route.provider)
     ? nativeOpenAiMaxOutputTokens(route.modelId) : undefined;
   if (logCtx.spendNativeOutputCeilingTokens !== undefined) {

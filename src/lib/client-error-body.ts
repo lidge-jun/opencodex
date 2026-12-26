@@ -191,9 +191,18 @@ export function markProxyQuotaExhaustion(response: Response): Response {
   proxyQuotaExhaustions.add(response);
   return markProxyError(response);
 }
+/** Limit headers a local refusal owes a Messages client; the Responses wire has `resets_at` in its body instead. */
+const messagesLimitHeaders = new WeakMap<Response, Readonly<Record<string, string>>>();
+export function messagesLimitHeadersOf(response: Response): Readonly<Record<string, string>> { return messagesLimitHeaders.get(response) ?? {}; }
+export function attachMessagesLimitHeaders(response: Response, headers: Readonly<Record<string, string>>): Response {
+  messagesLimitHeaders.set(response, headers); return response;
+}
 export function carryProxyError<T extends object>(source: object, target: T): T {
-  if (source instanceof Response && target instanceof Response
-    && source.status === target.status && isProxyQuotaExhaustion(source)) markProxyQuotaExhaustion(target);
+  if (source instanceof Response && target instanceof Response && source.status === target.status) {
+    if (isProxyQuotaExhaustion(source)) markProxyQuotaExhaustion(target);
+    const limit = messagesLimitHeaders.get(source);
+    if (limit !== undefined) messagesLimitHeaders.set(target, limit);
+  }
   const code = source instanceof Response && target instanceof Response && source.status !== target.status ? undefined : proxyErrorCode(source);
   return isProxyError(source) ? carryProxyErrorPresentation(source, markProxyError(target, undefined, code)) : target;
 }

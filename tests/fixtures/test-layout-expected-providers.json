@@ -413,6 +413,8 @@
   "provider-quota-observed-marker.test.ts": "providers",
   "provider-quota-ollama-cloud.test.ts": "providers",
   "provider-quota-probe-isolation.test.ts": "providers",
+  "provider-quota-synthetic-aliases.test.ts": "providers",
+  "provider-quota-synthetic-counters.test.ts": "providers",
   "provider-quota-venice.test.ts": "providers",
   "provider-quota.test.ts": "providers",
   "provider-registry-parity.test.ts": "providers",

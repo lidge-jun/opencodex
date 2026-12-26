@@ -578,6 +578,7 @@ export async function prepareResponsesRequest(
       parsed._anthropicInbound = true;
       if (parsed.options.textFormat?.type === "json_schema") parsed._structuredOutputConformance = true;
     }
+    if (options.inboundWire === "chat") parsed._chatInbound = true;
     if (options.advisorInternal || options.internalSidecarCall || options.internalDecisionCall) {
       parsed._proxyOwnedSystemPrompt = true;
     }
@@ -1794,10 +1795,9 @@ export async function prepareResponsesRequest(
   let substituteMainCredential = false;
   let callerAuthHeaders: Headers;
   {
-    // #4778: uploaded files are scoped to the account that issued them, so a conversation
-    // carrying live references must retain its binding across a voluntary quota move. Answered
-    // from the body alone, by the same predicate the refusal guard uses, so the two can never
-    // disagree about which conversations are in scope.
+    const canSkipPool = !previousResponseInputExpanded && !recoveryAttempts?.length
+      && (options.comboAttempt ? !logCtx.comboQuotaOnlyFallback : !!policyScope.eligibility);
+    // #4778: retain the issuing account for uploads using the refusal guard's own predicate.
     const finalAuth = await resolveResponsesCodexAuth(
       req,
       config,
@@ -1808,6 +1808,7 @@ export async function prepareResponsesRequest(
       parsed.options.serviceTier,
       nativeBlue || aliasBlue
         ? blueAccountSelection(nativeBlue ? route.modelId : route.provider.codexDaybreakModel, nativeBlue, logCtx) : undefined,
+      canSkipPool ? parsed._rawBody : undefined,
     );
     if (!finalAuth.ok) return finalAuth.response;
     admissionState.authCtx = finalAuth.authCtx;

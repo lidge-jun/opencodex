@@ -316,6 +316,10 @@ Changing Advisor settings allows a fresh attempt. Without a stable task identity
 applies only to the current request. You can explicitly retry through the CLI or the
 `consult_advisor` MCP tool, subject to the usual consent and consultation limits.
 
+When an external consultation fails with a retry window, the API returns `backoffStartedAt` (Unix time in milliseconds) and `backoffMs` (duration in milliseconds). The MCP message tells you how long to avoid automatic retries. It shows the deadline in UTC, or the delay if the date is out of range. Polling the same ID preserves that window and spends no additional allowance. A new consultation counts as another attempt under the adaptive policy.
+
+You can poll the same proxy for 30 minutes after a consultation finishes. The proxy removes expired entries when it processes a later consultation or poll. Once the ID expires or the proxy restarts, a poll returns `404` without sending another question.
+
 Other failures, such as a timeout, still give the worker a brief unavailability notice.
 A cancelled consultation, a disabled Advisor, a missing model setting, or missing consent
 produces no automatic notice. A manual call without current consent returns a consent-required
