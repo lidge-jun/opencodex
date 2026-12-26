@@ -369,6 +369,8 @@
   "server-xai-oauth-401-replay.test.ts": "server",
   "server-xai-responses-streaming.test.ts": "server",
   "session-affinity.test.ts": "server",
+  "session-inspector-reconciliation.test.ts": "server",
+  "session-inspector-redaction.test.ts": "server",
   "session-inspector.test.ts": "server",
   "session-lane-recall-harness.test.ts": "server",
   "sidebar-routes.test.ts": "server",

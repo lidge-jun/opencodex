@@ -29,7 +29,7 @@ import { saveCredential } from "../../src/oauth/store";
 import { routeModel } from "../../src/router";
 import type { RequestLogContext } from "../../src/server/request-log";
 import { startServer } from "../../src/server";
-import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
+import { clearRequestLogsForTests, getRequestLogEntries, hydrateRequestLogsFromDisk } from "../../src/server/request-log";
 import { handleSearch, SEARCH_RESPONSE_MAX_BYTES } from "../../src/server/search";
 import type { OcxConfig } from "../../src/types";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
@@ -251,6 +251,59 @@ test("POST /v1/alpha/search relays to the ChatGPT forward provider with forwarde
     expect(captured[0].headers.get("authorization")).toBe(`Bearer ${DIRECT_CHATGPT_TOKEN}`);
     expect(captured[0].headers.get("chatgpt-account-id")).toBe("acct-123");
     expect(captured[0].body).toMatchObject({ id: "search-session", model: "gpt-test" });
+
+    const expected = { requestKind: "alpha_search", model: "gpt-test", provider: "openai", status: 200, usageStatus: "unreported" };
+    const live = getRequestLogEntries().at(-1);
+    expect(live).toMatchObject(expected);
+    expect(live?.usage).toBeUndefined();
+    expect(live?.totalTokens).toBeUndefined();
+    expect(JSON.stringify(live)).not.toContain("OpenAI news");
+    clearRequestLogsForTests();
+    expect(hydrateRequestLogsFromDisk()).toBe(1);
+    expect(getRequestLogEntries()[0]).toMatchObject(expected);
+    expect(getRequestLogEntries()[0]?.totalTokens).toBeUndefined();
+  } finally {
+    await server.stop(true);
+    await upstream.stop(true);
+  }
+});
+
+test("a Responses turn with a search tool cannot opt into the standalone search marker", async () => {
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch: () => Response.json({
+      id: "resp_fixture", object: "response", status: "completed", model: "gpt-test",
+      output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }],
+      usage: { input_tokens: 7, output_tokens: 1, total_tokens: 8 },
+    }),
+  });
+  saveConfig({
+    port: 0, defaultProvider: "local",
+    providers: {
+      local: {
+        adapter: "openai-responses", baseUrl: new URL("v1", upstream.url).href, allowPrivateNetwork: true,
+        apiKey: "fixture", models: ["gpt-test"], liveModels: false,
+      },
+    },
+  } as OcxConfig);
+  const server = startServer(0);
+  try {
+    const response = await fetch(new URL("/v1/responses", server.url), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "local/gpt-test", input: "hello", stream: false, tools: [{ type: "web_search" }], requestKind: "alpha_search",
+      }),
+    });
+    await response.text();
+    expect(response.status).toBe(200);
+    const expected = { provider: "local", usageStatus: "reported", totalTokens: 8 };
+    const live = getRequestLogEntries().at(-1);
+    expect(live).toMatchObject(expected);
+    expect(live).not.toHaveProperty("requestKind");
+    clearRequestLogsForTests();
+    expect(hydrateRequestLogsFromDisk()).toBe(1);
+    expect(getRequestLogEntries()[0]).toMatchObject(expected);
+    expect(getRequestLogEntries()[0]).not.toHaveProperty("requestKind");
   } finally {
     await server.stop(true);
     await upstream.stop(true);
@@ -660,6 +713,7 @@ test("returns an honest 400 when no ChatGPT forward provider is configured", asy
     expect(json.error.message).toContain("ChatGPT forward provider");
     expect(json.error.message).toContain("/v1/alpha/search");
     expect(json.error.message).toContain("webSearchSidecar");
+    expect(getRequestLogEntries().at(-1)).toMatchObject({ requestKind: "alpha_search", model: "gpt-test", status: 400 });
   } finally {
     await server.stop(true);
   }

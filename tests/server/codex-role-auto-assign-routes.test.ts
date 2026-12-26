@@ -285,6 +285,57 @@ describe("POST /api/codex-agent-roles/auto-assign", () => {
   });
 });
 
+describe("role auto-assign and delegation Suggest", () => {
+  const family = [routed("claude-haiku-5-5", ["low", "medium", "high"]), routed("claude-sonnet-5-6", ["low", "medium", "high"]), routed("claude-opus-5-6", ["low", "medium", "high", "xhigh"])];
+  const recommend = async (tier: string, effort: string, loadCodexRoleCapability: LoadCapability) => {
+    const size = { ...sized(tier, effort), domain: "coding" };
+    answer = { text: JSON.stringify({ roles: { explorer: size, "delegated-work": size } }) };
+    const post = async (path: string, body: unknown) => {
+      const response = await handleManagementAPI(
+        new Request(`http://localhost${path}`, { method: "POST", body: JSON.stringify(body) }),
+        new URL(`http://localhost${path}`),
+        { ...config, codexRoleTiers: undefined },
+        { ...deps, fetchAllModels: async () => family, loadCodexRoleCapability },
+      );
+      expect(response?.status).toBe(200);
+      return await response!.json() as Record<string, any>;
+    };
+    const roles = await post("/api/codex-agent-roles/auto-assign", {});
+    const delegation = await post("/api/injection-model/suggest", { work: "Read-only search." });
+    const picked = ({ proposedModel, proposedEffort, tierSource }: Record<string, unknown>) => [proposedModel, proposedEffort, tierSource];
+    return {
+      roles: picked(roles.proposals.find((row: { role: string }) => row.role === "explorer")),
+      delegation: picked(delegation.proposal),
+      capability: [roles.capability, delegation.capability],
+    };
+  };
+
+  test("the same work gets the same family pick on both surfaces when nothing is measured", async () => {
+    const unmeasured: LoadCapability = async () => ({ source: null, publishedAt: null, domains: {}, fallbackReason: "no source" });
+    for (const [tier, effort, expected] of [
+      ["fast", "glance", ["stub/claude-haiku-5-5", "low", "family"]],
+      ["standard", "thorough", ["stub/claude-sonnet-5-6", "high", "family"]],
+      ["frontier", "exhaustive", ["stub/claude-opus-5-6", "xhigh", "family"]],
+    ] as const) {
+      const result = await recommend(tier, effort, unmeasured);
+      expect(result.roles).toEqual([...expected]);
+      expect(result.delegation).toEqual([...expected]);
+    }
+  });
+
+  test("measured scores decide on both surfaces and stay out of both responses", async () => {
+    const result = await recommend("frontier", "glance", async () => ({
+      source: ARTIFICIAL_ANALYSIS_SOURCE,
+      publishedAt: null,
+      domains: { coding: new Map([["claude-sonnet-5-6", 91.25], ["claude-opus-5-6", 80.5]]) },
+    }));
+    expect(result.roles).toEqual(["stub/claude-sonnet-5-6", "low", "measured"]);
+    expect(result.delegation).toEqual(result.roles);
+    expect(result.capability[1]).toEqual(result.capability[0]);
+    expect(JSON.stringify(result.capability)).not.toContain("91.25");
+  });
+});
+
 describe("PUT /api/codex-agent-roles/{role} with an effort", () => {
   test("writes model and effort together and rejects an unknown effort", async () => {
     const put = (body: unknown) => call("/api/codex-agent-roles/explorer", { method: "PUT", body: JSON.stringify(body) });

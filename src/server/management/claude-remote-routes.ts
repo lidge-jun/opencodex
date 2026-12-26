@@ -53,7 +53,7 @@ function configuredRemoteHosts(ctx: ManagementContext): OcxClaudeRemoteHostConfi
   return Array.isArray(raw) ? raw : [];
 }
 
-function localInterceptPort(ctx: ManagementContext): number {
+function localInterceptPort(ctx: ManagementContext): number | null {
   return getClaudeInterceptState()?.proxyPort ?? claudeInterceptProxyPort(ctx.config, ctx.config.port ?? 10100);
 }
 
@@ -134,8 +134,10 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
     if (!isValidRemoteSshHost(body.host)) {
       return jsonResponse({ ok: false, error: "host must be a valid SSH host alias without leading '-'." }, 400, ctx.req, ctx.config);
     }
-    const defaultPort = localInterceptPort(ctx);
-    const remotePort = body.remotePort === undefined ? defaultPort : body.remotePort;
+    const remotePort = body.remotePort === undefined ? localInterceptPort(ctx) : body.remotePort;
+    if (body.remotePort === undefined && remotePort === null) {
+      return jsonResponse({ ok: false, error: "No local intercept port is available. Set claudeCode.intercept.port and restart OpenCodex." }, 400, ctx.req, ctx.config);
+    }
     if (typeof remotePort !== "number" || !Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) {
       return jsonResponse({ ok: false, error: "remotePort must be an integer between 1 and 65535." }, 400, ctx.req, ctx.config);
     }

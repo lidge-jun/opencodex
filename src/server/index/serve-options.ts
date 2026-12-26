@@ -1105,6 +1105,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const requestId = nextRequestLogId(start);
         const logCtx: RequestLogContext = {
           model: "web_search",
+          requestKind: "alpha_search",
           provider: "unknown",
           ...requestMetricsLogContext, ...usageClientLogContext(req.headers),
           ...admissionFields(admission),

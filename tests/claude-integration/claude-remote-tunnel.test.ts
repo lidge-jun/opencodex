@@ -431,6 +431,44 @@ test("provision, inspect, foreign-proxy guard, drift detection, and deprovision 
   expect(readFileSync(join(remoteHome, ".claude", "settings.json"), "utf8")).toBe("{broken-json");
 });
 
+test("an unavailable default intercept port stops remote add before provisioning", async () => {
+  const live = { ...loadConfig(), port: 65475 };
+  const url = new URL("http://127.0.0.1:65475/api/claude-remote");
+  let starts = 0;
+  const add = (remotePort?: number) => handleManagementAPI(
+    new Request(url, { method: "POST", headers: { Host: url.host, "Content-Type": "application/json" },
+      body: JSON.stringify({ host: "gpu-box", remotePort }) }),
+    url, live, { ensureClaudeRemoteProxy: async () => { starts++; return null; } },
+    "admin-token", undefined, { trustedLoopback: true },
+  );
+  const missing = await add();
+  expect(missing?.status).toBe(400);
+  expect(await missing!.json()).toMatchObject({ error: expect.stringContaining("claudeCode.intercept.port") });
+  expect(starts).toBe(0);
+  expect(loadConfig().claudeCode?.remoteHosts).toBeUndefined();
+  const listed = await handleManagementAPI(new Request(url, { headers: { Host: url.host } }),
+    url, live, {}, "admin-token", undefined, { trustedLoopback: true });
+  const status = await listed!.json();
+  expect(status).toMatchObject({ interceptPort: null, interceptLive: false, hosts: [] });
+  const logs: string[] = [];
+  const original = console.log;
+  try {
+    console.log = line => { logs.push(String(line)); };
+    expect(await handleClaudeRemoteCommand(["list"], {
+      baseUrl: url.origin, fetchImpl: (async () => Response.json(status)) as typeof fetch,
+    })).toBe(0);
+  } finally {
+    console.log = original;
+  }
+  expect(logs.join("\n")).toContain("port unavailable");
+  expect(logs.join("\n")).toContain("claudeCode.intercept.port");
+  expect((await add(10250))?.status).toBe(503);
+  expect(starts).toBe(1);
+  live.claudeCode!.intercept = { port: 10200 };
+  expect((await add())?.status).toBe(503);
+  expect(starts).toBe(2);
+});
+
 test("management API /api/claude-remote and CLI add/list/status/remove enforce auth and manage lifecycle", async () => {
   const live = loadConfig();
   const managementDeps = { ensureClaudeRemoteProxy: async () => 12001 };

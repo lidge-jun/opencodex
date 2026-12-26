@@ -68,6 +68,7 @@ import {
   isKnownCacheAffinityReason,
   isKnownCacheTelemetryProvenance,
   isKnownInboundProtocol,
+  requestKindField,
   isKnownTerminalSource,
   isKnownTransportPhase,
   isKnownUsageSurface,
@@ -152,6 +153,7 @@ export function cacheDiagnosticsObserving(): boolean {
 export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyLogContext, CommittedComboLogFields, InferenceProviderFields, ClientDeliveryLogContext, RoutedProviderLogField {
   model: string;
   provider: string;
+  requestKind?: PersistedUsageEntry["requestKind"];
   client?: UsageClient;
   /** Bounded product name of an unrecognized client (`usageClientName`); never a raw header. */
   clientName?: string;
@@ -365,6 +367,7 @@ export function rebindCacheDiagnosticBody(
 
 export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyEntryField, InferenceProviderFields, ClientDeliveryEntryField, RoutedProviderLogField {
   requestId: string;
+  requestKind?: PersistedUsageEntry["requestKind"];
   client?: UsageClient;
   clientName?: string;
   /** The logical request this row belongs to (#4546); absent on rows written without a budget. */
@@ -559,6 +562,7 @@ export function requestLogEntryFromPersistedUsage(entry: PersistedUsageEntry): R
     ...(isAnthropicAccountTag(accountTag) ? { accountTag } : {}) })) : entry.attempts;
   return projectErrorDetail({
     requestId: entry.requestId,
+    ...requestKindField(entry.requestKind),
     ...(isLogicalRequestId(entry.logicalRequestId) ? { logicalRequestId: entry.logicalRequestId } : {}),
     timestamp: entry.timestamp,
     model: entry.model,
@@ -723,6 +727,7 @@ export function addRequestLog(entry: RequestLogEntry) {
   // Same rule as the disk projection below, so /api/logs cannot keep a name usage.jsonl drops.
   const clientName = clientNameField(entry.clientName).clientName;
   if (entry.clientName !== clientName) { const { clientName: _dropped, ...rest } = entry; entry = clientName ? { ...rest, clientName } : rest; }
+  const kind = requestKindField(entry.requestKind);
   if (attemptNormalizationDropped && entry.attemptNormalizationDropped !== true) entry = { ...entry, attemptNormalizationDropped: true };
   // Sanitize ONCE, at the ingress, and use that one value for both destinations.
   //
@@ -740,6 +745,7 @@ export function addRequestLog(entry: RequestLogEntry) {
   const attempts = normalizedAttempts(entry.attempts);
   const attemptsDropped = Array.isArray(entry.attempts) && attempts.length < entry.attempts.length;
   const retained: RequestLogEntry = shadowCallRewrittenFrom === entry.shadowCallRewrittenFrom
+    && entry.requestKind === kind?.requestKind
     && servedModel === entry.servedModel && identity.resolvedModel === entry.resolvedModel
     && program.daybreakProgramOutcome === entry.daybreakProgramOutcome
     && program.daybreakProgramReason === entry.daybreakProgramReason
@@ -750,6 +756,7 @@ export function addRequestLog(entry: RequestLogEntry) {
     : { ...entry, ...(entry.attemptNormalizationDropped === true || attemptsDropped ? { attemptNormalizationDropped: true } : {}),
       ...(shadowCallRewrittenFrom ? { shadowCallRewrittenFrom } : {}) };
   if (!shadowCallRewrittenFrom && retained !== entry) delete retained.shadowCallRewrittenFrom;
+  if (!kind && retained !== entry) delete retained.requestKind;
   if (retained !== entry && !program.daybreakProgramOutcome) delete retained.daybreakProgramOutcome;
   if (retained !== entry && !program.daybreakProgramReason) delete retained.daybreakProgramReason;
   if (retained !== entry) { if (!servedModel) delete retained.servedModel; if (!identity.resolvedModel) delete retained.resolvedModel; }
@@ -777,6 +784,7 @@ export function addRequestLog(entry: RequestLogEntry) {
       : {};
     persistUsageRow({
       requestId: entry.requestId,
+      ...kind,
       ...(isLogicalRequestId(entry.logicalRequestId) ? { logicalRequestId: entry.logicalRequestId } : {}),
       timestamp: entry.timestamp,
       provider: entry.provider,
@@ -1524,6 +1532,7 @@ function writeFinalRequestLog(
   reportCommittedTerminalCooldown(logCtx, meta, attempts, effectiveStatus);
   addLog(projectErrorDetail({
     requestId,
+    ...requestKindField(logCtx.requestKind),
     ...(isLogicalRequestId(logicalRequestId) ? { logicalRequestId } : {}),
     timestamp: start,
     model: isCombo ? logCtx.requestedModel! : logCtx.model,

@@ -350,6 +350,8 @@ ocx logs get <request-id> --json
 
 `ocx observe logs history` y `ocx observe logs get` son las formas familiares equivalentes. Estos leen el índice de historial de solicitudes derivado, no el reciente anillo `ocx logs`. `--limit` es 1-100 (por defecto 50). `--from` y `--to` aceptan milisegundos de época o fechas ISO completas con una zona horaria y son inclusivos. `--json` devuelve `{entries,hasMore,nextCursor,index}`. `--jsonl` emite filas solamente; cuando existen más páginas, `nextCursor=…` se imprime en stderr para que un llamante pueda reanudar sin mezclar el token en el flujo de filas. Los partidos vacíos tienen éxito. `get` devuelve una fila canónica por ID de solicitud; `ocx logs explain` sigue siendo la vista de decisión de ruta para ese mismo ID.
 
+En `ocx logs`, `ocx logs history` y `ocx logs get`, la etiqueta `kind=alpha_search` identifica una búsqueda independiente (`POST /v1/alpha/search`), aunque use el mismo modelo que un turno de chat. En JSON y JSONL, el campo `requestKind` tiene el valor `alpha_search`. Los registros anteriores pueden carecer de este campo. Si el proveedor no informa del consumo, este se desconoce.
+
 El filtro acepta el identificador de la conversación, su hash almacenado o un enlace de chat de Codex. Una conversación principal puede incluir solicitudes de sus subagentes. Añade un filtro de modelo o de tiempo para acotar los resultados.
 
 <a id="filter-a-bounded-log-snapshot"></a>
@@ -949,7 +951,11 @@ anteriores. Informan `node_not_trusted`, sin iniciar ese Node.js, cuando otra cu
 carpeta superior, o cuando un enlace lleva a ellos. Usa un Node.js en una carpeta que solo tú y los administradores
 podáis cambiar y vuelve a comprobar. En ambos casos el plan indica cuál es ese Node.js. `target_unresolved` significa que
 no se pudo leer la última versión: inténtalo de nuevo y comprueba la red y el proxy. Con `node_unsupported` y
-`target_unresolved`, el plan también muestra el comando npm para actualizar Codex por tu cuenta. Asegúrate de que no haya ninguna actualización en curso y cierra antes Codex. Ese comando actualiza el Codex del npm de tu terminal; si tienes varios, `npm prefix -g` muestra la carpeta que se actualiza. Mientras una actualización anterior siga abierta o no se pueda leer su registro, ningún plan muestra un comando. En ese caso, `ocx doctor` indica qué hacer. `target_unverified` significa que la entrada del registro no tiene una suma de
+`target_unresolved`, el plan también muestra el comando npm para actualizar Codex por tu cuenta. Asegúrate de que no haya ninguna actualización en curso y cierra antes Codex.
+Ese comando actualiza el Codex del npm de tu terminal. Si tienes varios, `npm prefix -g` muestra la carpeta que se actualiza.
+Solo para esa ejecución, el comando usa `https://registry.npmjs.org` como registro predeterminado y como registro del ámbito `@openai`.
+Si tu organización exige usar un registro interno, consulta con el administrador antes de ejecutar el comando.
+Mientras una actualización anterior siga abierta o no se pueda leer su registro, ningún plan muestra un comando. En ese caso, `ocx doctor` indica qué hacer. `target_unverified` significa que la entrada del registro no tiene una suma de
 comprobación válida o una dirección oficial. No instales esa versión a mano. Un rechazo termina con 0:
 inspecciona `applicable` y `refusal`. Los argumentos de instalación mostrados son orientativos.
 Este comando no instala nada, no cambia el estado de la aplicación ni envía señales a las sesiones.

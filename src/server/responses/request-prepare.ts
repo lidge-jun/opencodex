@@ -578,6 +578,7 @@ export async function prepareResponsesRequest(
       parsed._anthropicInbound = true;
       if (parsed.options.textFormat?.type === "json_schema") parsed._structuredOutputConformance = true;
     }
+    if (options.inboundWire === "chat") parsed._chatInbound = true;
     if (options.advisorInternal || options.internalSidecarCall || options.internalDecisionCall) {
       parsed._proxyOwnedSystemPrompt = true;
     }
