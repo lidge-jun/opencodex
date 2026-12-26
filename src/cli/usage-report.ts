@@ -13,6 +13,7 @@
  */
 
 import type { UsageModelView } from "./usage-model-search";
+import { cellWidth, padCell } from "./table-cells";
 
 interface CostRow {
   provider: string;
@@ -96,8 +97,8 @@ function table(header: string[], rows: string[][]): string[] {
   if (rows.length === 0) return [];
   header = header.map(terminalText);
   rows = rows.map(row => row.map(terminalText));
-  const widths = header.map((h, i) => Math.max(h.length, ...rows.map(r => (r[i] ?? "").length)));
-  const line = (cols: string[]): string => cols.map((c, i) => (c ?? "").padEnd(widths[i]!)).join("  ").trimEnd();
+  const widths = header.map((h, i) => Math.max(h.length, ...rows.map(r => cellWidth(r[i] ?? ""))));
+  const line = (cols: string[]): string => cols.map((c, i) => padCell(c ?? "", widths[i]!)).join("  ").trimEnd();
   return [line(header), ...rows.map(line)];
 }
 

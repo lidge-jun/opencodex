@@ -176,4 +176,22 @@ describe("ocx models add persists reasoning metadata into config.json", () => {
     expect(table).toContain("low,high,max");
     expect(table).toContain("-"); // m2 has no ladder -> dash cell
   });
+
+  test("list-custom keeps columns aligned after a Korean display name", async () => {
+    await handleModels(["add", "deepseek", "m3", "--display-name", "회사 모델 🚀", "--reasoning-efforts", "low,high"]);
+    const lines: string[] = [];
+    const originalLog = console.log;
+    console.log = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
+    try {
+      await handleModels(["list-custom"]);
+    } finally {
+      console.log = originalLog;
+    }
+    const column = (row: string, text: string) => {
+      const line = lines.find(candidate => candidate.includes(row))!;
+      return Bun.stringWidth(line.slice(0, line.indexOf(text)));
+    };
+    expect(column("회사 모델", "low,high")).toBe(column("DISPLAY NAME", "EFFORTS"));
+    expect(column("m1", "low,high,max")).toBe(column("DISPLAY NAME", "EFFORTS"));
+  });
 });

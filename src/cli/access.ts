@@ -12,6 +12,7 @@ import {
 
 import { handleSelectedKeyTest, type SelectedKeyTestDeps } from "./access-data-plane";
 import { handleAccessAudioCommand } from "./access-audio";
+import { cellWidth, padCell } from "./table-cells";
 
 const USAGE = `Usage:
   ocx access key [list] [--json]
@@ -76,8 +77,8 @@ function formatKeyRows(payload: Record<string, unknown>, keys: Array<Record<stri
       !usageAvailable || ambiguous ? "" : (typeof usage.lastUsedAt === "string" ? usage.lastUsedAt : "never"),
     ]);
   }
-  const widths = cells[0]!.map((_, column) => Math.max(...cells.map(row => (row[column] ?? "").length)));
-  const lines = cells.map(row => row.map((cell, i) => (cell ?? "").padEnd(widths[i]!)).join("  ").trimEnd());
+  const widths = cells[0]!.map((_, column) => Math.max(...cells.map(row => cellWidth(row[column] ?? ""))));
+  const lines = cells.map(row => row.map((cell, i) => padCell(cell ?? "", widths[i]!)).join("  ").trimEnd());
   const footer: string[] = [];
   if (attributionSince !== undefined) {
     footer.push(`attribution since ${attributionSince}`);
