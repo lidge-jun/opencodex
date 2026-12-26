@@ -275,6 +275,14 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "integrations.lazycodexRoles.title",
   // "Compression" is the exact ordinary French noun for usage-history compression.
   "storage.ledger.compression",
+  // API key policies: "Tokens", "Budgets", "Budget …" and the feminine "Active" (une clé) are the
+  // ordinary French words, spelled exactly as in English.
+  "apiKeyPolicy.usage.colTokens",
+  "apiKeyPolicy.metric.tokens",
+  "apiKeyPolicy.budgets.title",
+  "apiKeyPolicy.status.active",
+  "apiKeyPolicy.list.budget",
+  "apiKeyPolicy.list.budgetTokens",
 ]);
 
 function placeholders(value: string): string[] {

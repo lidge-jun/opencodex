@@ -123,6 +123,7 @@ import {
 import { managementSessionIssuance } from "../management-auth";
 import { resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
+import { captureChatListenerAdmissionPolicy } from "./chat-listener-admission-policy";
 import {
   disableResponsesRequestTimeout,
   handleResponses,
@@ -219,6 +220,7 @@ import { dispatchOllamaRoute } from "./ollama-routes";
 import { isGeminiNativePath } from "../gemini-native-paths";
 import { geminiError } from "../gemini-inbound";
 import { dispatchGeminiRoute } from "./gemini-routes";
+import { dispatchKeyScopedRead } from "./key-scoped-reads";
 
 import { readyProtocolMetadata } from "../../remote/protocol";
 import { homeInstanceId, stampServedBy } from "../../remote/served-by";
@@ -846,15 +848,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         );
       }
 
-      if (url.pathname === "/v1/usage" && req.method === "GET") {
-        const { handleHubUsage } = await import("../hub-usage");
-        return handleHubUsage(req, config, policy);
-      }
-      if (url.pathname === "/v1/upstream-account" && req.method === "GET") return (await import("../hub-upstream-account")).handleHubUpstreamAccount(req, config, policy);
-      if (url.pathname === "/v1/usage/windows" && req.method === "GET") {
-        const { handleHubUsageWindows } = await import("../hub-usage-windows");
-        return handleHubUsageWindows(req, config, policy);
-      }
+      const keyScopedRead = dispatchKeyScopedRead(req, url, config, policy);
+      if (keyScopedRead) return keyScopedRead;
 
       if (url.pathname === "/v1/hub-state" && (req.method === "GET" || req.method === "HEAD")) {
         // #4236: a connected client had no way to learn which providers this hub can actually
@@ -1285,7 +1280,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         // Only expose an id when the handler or a logged refusal owns its history row.
         let ownsRequestLog = false;
         // Capture at authentication: runAdmittedHttpTurn can wait for body capacity first (#7859).
-        const advisorAdmissionPolicy = captureAdmissionPolicy(config, admission);
+        const advisorAdmissionPolicy = captureChatListenerAdmissionPolicy(req, config, admission);
         const response = await runAdmittedHttpTurn(sessionReq, policy, async turnAdmissionLease => {
           ownsRequestLog = true;
           return withCors(

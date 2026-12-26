@@ -166,3 +166,4 @@ export type {
 } from "./types/accounts";
 
 export type { OcxTelemetryConfig, OcxTelemetryDecision } from "./types/telemetry";
+export type { OcxApiKeyBudget } from "./types/api-key-policy";

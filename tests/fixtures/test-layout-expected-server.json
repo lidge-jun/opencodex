@@ -24,6 +24,8 @@
   "api-debug.test.ts": "server",
   "api-key-attribution.test.ts": "server",
   "api-key-model-scope.test.ts": "server",
+  "api-key-budget-recovery.test.ts": "server",
+  "api-key-policies.test.ts": "server",
   "api-key-scope-alpha-search.test.ts": "server",
   "api-key-scope-audio.test.ts": "server",
   "api-key-scope-images.test.ts": "server",

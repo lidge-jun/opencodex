@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { comboConfigError } from "../../src/combos";
 import { providerContextCap } from "../../src/providers/context-cap";
 import { dropProviderCustomModels, rewriteProviderReferences } from "../../src/providers/provider-id-rewrite";
+import { budgetCoversDestination } from "../../src/server/api-key-budgets/policy";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
 const FROM = "alibaba-token-plan";
@@ -122,6 +123,26 @@ test("re-points customModels[].provider", () => {
   } as unknown as OcxConfig;
   expect(rewriteProviderReferences(config, FROM, TO).changed).toBe(1);
   expect(config.customModels!.map(m => m.provider)).toEqual([TO, "anthropic"]);
+});
+
+test("re-points API-key budgets so a ceiling keeps covering the renamed provider", () => {
+  const budgets = [
+    { id: "provider", metric: "requests", limit: 1, period: "day", provider: FROM },
+    // The runtime compares providers case-insensitively, so this budget covered the old id too.
+    { id: "cased", metric: "requests", limit: 1, period: "day", provider: "Alibaba-Token-Plan" },
+    { id: "qualified", metric: "requests", limit: 1, period: "day", model: `${FROM}/qwen3.7-max` },
+    { id: "foreign", metric: "requests", limit: 1, period: "day", model: `${FROM}-extra/qwen3.7-max` },
+    { id: "bare", metric: "requests", limit: 1, period: "day", model: "qwen3.7-max" },
+  ];
+  const config = { apiKeys: [{ id: "key", key: "k", name: "n", createdAt: "", budgets }] } as unknown as OcxConfig;
+  expect(rewriteProviderReferences(config, FROM, TO)).toEqual({ changed: 3, collisions: [] });
+  const [provider, cased, qualified, foreign, bare] = config.apiKeys![0]!.budgets!;
+  for (const budget of [provider!, cased!, qualified!]) {
+    expect(budgetCoversDestination(budget, TO, "qwen3.7-max")).toBe(true);
+    expect(budgetCoversDestination(budget, FROM, "qwen3.7-max")).toBe(false);
+  }
+  expect(foreign!.model).toBe(`${FROM}-extra/qwen3.7-max`);
+  expect(bare!.model).toBe("qwen3.7-max");
 });
 
 test("rewrites both halves of the Desktop profile", () => {
