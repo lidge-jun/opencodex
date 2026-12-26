@@ -5,6 +5,7 @@ import type { AdvisorPlan } from "./advisor-slot";
 
 export interface AdvisorPlanInput {
   config: OcxConfig;
+  parsed?: OcxParsedRequest;
   workerIdentity: string;
   workerModelId: string;
   /** Route provider name; lets the Advisor recognize a "provider/model" reference to the worker. */

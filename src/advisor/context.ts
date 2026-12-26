@@ -14,6 +14,7 @@ import type { AdvisorContextMode } from "./settings";
 import { clipAdvisorQuestion } from "../server/responses/advisor-question";
 import { removeAdvisorWorkerSystemNotice } from "../server/responses/advisor-slot";
 import { messagesCarryThinkingReplay } from "../responses/reasoning-envelope";
+import { GOAL_WORKER_NOTICE, type GoalTurn } from "./goal-evaluation";
 
 /** Per-message text cap. Tool outputs (shell/test logs) are the usual oversize offenders. */
 const MAX_MESSAGE_CHARS = 4_000;
@@ -50,6 +51,7 @@ export interface AdvisorContextInput {
   /** Optional worker-supplied focus question (synthetic tool argument). */
   question?: string;
   contextMode?: AdvisorContextMode;
+  goal?: GoalTurn;
 }
 
 function clip(value: string, max: number): string {
@@ -676,7 +678,7 @@ export function removeAdvisorWorkerNotice(parsed: OcxParsedRequest): void {
 }
 
 /** Add fixed runtime policy once, independently of the current user/assistant/tool frontier. */
-export function injectAdvisorWorkerNotice(parsed: OcxParsedRequest, toolName?: string): boolean {
+export function injectAdvisorWorkerNotice(parsed: OcxParsedRequest, toolName?: string, goal = false): boolean {
   const resolvedToolName = toolName ?? findExternalAdvisorMcpToolName(parsed) ?? "advisor";
   const codeModeExec = catalogHasCodeModeExec(parsed);
   if (codeModeExec && repeatedExecAdvisorMisroute(parsed, resolvedToolName)) return false;
@@ -687,7 +689,7 @@ export function injectAdvisorWorkerNotice(parsed: OcxParsedRequest, toolName?: s
   if (owned) removeAdvisorWorkerNotice(parsed);
   if (hasAdvisorWorkerNotice(parsed)) return false;
   const systemPrompt = parsed.context.systemPrompt ?? [];
-  const suffix = buildAdvisorWorkerNotice(resolvedToolName, false, codeModeExec);
+  const suffix = goal ? GOAL_WORKER_NOTICE : buildAdvisorWorkerNotice(resolvedToolName, false, codeModeExec);
   parsed.context.proxySystemPrompt = [...(parsed.context.proxySystemPrompt ?? []),
     { blockIndex: systemPrompt.length, suffix, advisorToolName: resolvedToolName }];
   parsed.context.systemPrompt = [...systemPrompt, suffix];
@@ -727,10 +729,10 @@ export function formatAdvisorAdvice(input: {
 }
 
 /** Preserve fixed policy and quoted advisory data as distinct authority channels. */
-export function advisorPreflightMessages(payload: string): OcxMessage[] {
+export function advisorPreflightMessages(payload: string, goal = false): OcxMessage[] {
   const timestamp = Date.now();
   return [
-    { role: "developer", content: ADVISOR_TRANSPORT_INSTRUCTION, timestamp },
+    { role: "developer", content: goal ? ADVISOR_TRANSPORT_INSTRUCTION + "\n\n" + GOAL_WORKER_NOTICE : ADVISOR_TRANSPORT_INSTRUCTION, timestamp },
     { role: "user", content: payload, timestamp },
   ];
 }

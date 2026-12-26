@@ -10,7 +10,7 @@ import { ADVISOR_CONTEXT_SHARING_CONSENT_VERSION } from "./disclosure";
 
 export { ADVISOR_CONTEXT_SHARING_CONSENT_VERSION };
 
-export type AdvisorPolicy = "manual" | "preflight" | "adaptive";
+export type AdvisorPolicy = "manual" | "preflight" | "adaptive" | "goal";
 export type AdvisorContextMode = "context" | "full" | "question-only";
 
 export function isValidAdvisorContextMode(value: unknown): value is AdvisorContextMode {
@@ -20,7 +20,7 @@ export function isValidAdvisorContextMode(value: unknown): value is AdvisorConte
 export const ADVISOR_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
 export type AdvisorEffort = (typeof ADVISOR_EFFORTS)[number];
 
-export const ADVISOR_POLICIES = ["manual", "preflight", "adaptive"] as const;
+export const ADVISOR_POLICIES = ["manual", "preflight", "adaptive", "goal"] as const;
 
 export const ADVISOR_MCP_CLIENT_IDS = [
   "workbuddy",
@@ -143,8 +143,8 @@ export function resolveAdvisorSettings(config: Pick<OcxConfig, "advisor">): Advi
   const fallbackModel = typeof raw.fallbackModel === "string"
     ? raw.fallbackModel.trim()
     : DEFAULT_ADVISOR_SETTINGS.fallbackModel;
-  const effort = isValidAdvisorEffort(raw.effort) ? raw.effort : DEFAULT_ADVISOR_SETTINGS.effort;
   const policy = isValidAdvisorPolicy(raw.policy) ? raw.policy : DEFAULT_ADVISOR_SETTINGS.policy;
+  const effort = isValidAdvisorEffort(raw.effort) ? raw.effort : policy === "goal" ? "low" : DEFAULT_ADVISOR_SETTINGS.effort;
   const timeoutRaw = raw.timeoutMs;
   const timeoutMs = typeof timeoutRaw === "number" && Number.isFinite(timeoutRaw) && timeoutRaw >= 1_000
     ? Math.min(Math.floor(timeoutRaw), 1_800_000)

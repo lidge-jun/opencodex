@@ -71,6 +71,14 @@ describe("resolveAdvisorSettings", () => {
     });
   });
 
+  test("goal policy is opt-in and defaults its effort to low only when effort is unset", () => {
+    expect(resolveAdvisorSettings({ advisor: { policy: "goal" } }).effort).toBe("low");
+    expect(resolveAdvisorSettings({ advisor: { policy: "goal", effort: "high" } }).effort).toBe("high");
+    expect(resolveAdvisorSettings({ advisor: { policy: "preflight" } }).effort).toBe("max");
+    expect(resolveAdvisorSettings({ advisor: {} }).policy).toBe("manual");
+    expect(isValidAdvisorPolicy("goal")).toBe(true);
+  });
+
   test("stale or wrong-typed consent does not become current and is not upgraded", () => {
     for (const contextSharingConsent of ["v0", "V1", true, 1, ""]) {
       const settings = resolveAdvisorSettings({
@@ -271,10 +279,12 @@ test("Advisor CLI exposes activity and adaptive task allowance without granting 
   }) as typeof fetch };
   expect(await handleAdvisorCommand(["activity", "--json"], deps)).toBe(0);
   expect(await handleAdvisorCommand(["set", "--policy", "adaptive", "--context-mode", "question-only", "--max-consultations", "2", "--json"], deps)).toBe(0);
+  expect(await handleAdvisorCommand(["set", "--policy", "goal", "--json"], deps)).toBe(0);
   expect(requests).toEqual([
     { path: "/api/advisor/activity", body: null },
     { path: "/api/advisor/settings", body: { policy: "adaptive", contextMode: "question-only", maxConsultationsPerTask: 2 } },
+    { path: "/api/advisor/settings", body: { policy: "goal" } },
   ]);
   expect(await handleAdvisorCommand(["set", "--max-consultations", "4"], deps)).toBe(2);
-  expect(requests).toHaveLength(2);
+  expect(requests).toHaveLength(3);
 });

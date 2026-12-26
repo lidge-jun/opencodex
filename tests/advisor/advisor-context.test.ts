@@ -2,6 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { parseRequest } from "../../src/responses/parser";
 import { compileGoogleWireBody } from "../../src/adapters/google-wire-compiler";
 import { buildAdvisorTool } from "../../src/advisor/synthetic-tool";
+import {
+  GOAL_EVALUATION_SYSTEM_INSTRUCTION,
+  GOAL_WORKER_NOTICE,
+  buildGoalEvaluationPrompt,
+  formatGoalEvaluation,
+  parseGoalEvaluation,
+  readGoalTurn,
+} from "../../src/advisor/goal-evaluation";
 import { removeAdvisorWorkerSystemNotice } from "../../src/server/responses/advisor-slot";
 import {
   ADVISOR_SYSTEM_INSTRUCTION,
@@ -47,6 +55,89 @@ function parsedWithHistory() {
     ],
   });
 }
+
+function parsedGoal(input: unknown[] = [{
+  type: "function_call_output", id: "fco_goal_fixture", namespace: "agent", name: "goal_objective", output: "Finish the migration",
+}]) {
+  return parseRequest({
+    model: "deepseek/deepseek-v4", stream: false,
+    input: [
+      { type: "message", role: "user", content: [{ type: "input_text", text: "Continue" }] },
+      ...input,
+    ],
+    client_metadata: { "x-codex-turn-metadata": JSON.stringify({
+      turn_trigger: "goal", thread_id: "thread-1", turn_id: "turn-2",
+    }) },
+  });
+}
+
+describe("goal evaluation helpers", () => {
+  test("reads the native agent goal_objective function_call_output", () => {
+    expect(readGoalTurn(parsedGoal())).toEqual({ threadId: "thread-1", turnId: "turn-2", objective: "Finish the migration" });
+    expect(readGoalTurn(parsedGoal([{ type: "function_call_output", namespace: "other", name: "goal_objective", output: "x" }]))).toBeNull();
+  });
+
+  test("rejects ambiguous, malformed, oversized, and visibly truncated objectives", () => {
+    expect(readGoalTurn(parsedGoal([
+      { type: "function_call_output", id: "fco_goal_one", namespace: "agent", name: "goal_objective", output: "one" },
+      { type: "function_call_output", id: "fco_goal_two", namespace: "agent", name: "goal_objective", output: "two" },
+    ]))).toBeNull();
+    expect(readGoalTurn(parsedGoal([{ type: "function_call_output", id: "fco_goal_fixture", namespace: "agent", name: "goal_objective", output: "x".repeat(4_001) }]))).toBeNull();
+    expect(readGoalTurn(parsedGoal([{ type: "function_call_output", namespace: "agent", name: "goal_objective", output: "prefix …120 tokens truncated…" }]))).toBeNull();
+    expect(readGoalTurn(parsedGoal([{ type: "function_call_output", id: "fco_goal_fixture", call_id: "paired", namespace: "agent", name: "goal_objective", output: "complete" }]))).toBeNull();
+    expect(readGoalTurn(parsedGoal([{ type: "function_call_output", id: "fco_goal_fixture", namespace: "agent", name: "goal_objective", output: [
+      { type: "input_text", text: "complete" }, { type: "image", image_url: "ignored" },
+    ] }]))).toBeNull();
+    expect(readGoalTurn(parsedGoal([{ type: "function_call_output", id: "fco_goal_fixture", namespace: "agent", name: "goal_objective", output: [
+      { type: "input_text", text: "complete " }, { type: "text", text: "objective" },
+    ] }]))?.objective).toBe("complete objective");
+    expect(readGoalTurn(parsedGoal([{ type: "function_call_output", id: "fco_goal_fixture", namespace: "agent", name: "goal_objective", output: "…120 tokens truncated…" }]))).toBeNull();
+    const malformed = parsedGoal();
+    (malformed._rawBody as { client_metadata: Record<string, unknown> }).client_metadata["x-codex-turn-metadata"] = "{";
+    expect(readGoalTurn(malformed)).toBeNull();
+    const prewarm = parsedGoal();
+    (prewarm._rawBody as { client_metadata: Record<string, unknown> }).client_metadata["x-codex-turn-metadata"] =
+      JSON.stringify({ turn_trigger: "goal", thread_id: "thread-1", turn_id: "turn-2", request_kind: "prewarm" });
+    expect(readGoalTurn(prewarm)).toBeNull();
+  });
+
+  test("prompt evidence ignores narration and advisor traffic, clips evidence, and flags omission", () => {
+    const parsed = parsedWithHistory();
+    parsed.context.messages.push({ role: "assistant", content: [
+      { type: "text", text: "NARRATION_SENTINEL" },
+      { type: "toolCall", id: "advisor-call", name: "advisor", arguments: { q: "hidden-advisor" } },
+      { type: "toolCall", id: "real-call", name: "shell", arguments: { command: "check" } },
+    ], timestamp: Date.now() });
+    parsed.context.messages.push({ role: "toolResult", toolCallId: "advisor-call", toolName: "advisor", content: "advisor-result", isError: false, timestamp: Date.now() });
+    parsed.context.messages.push({ role: "toolResult", toolCallId: "private-call", toolName: "shell", content: "PRIVATE_OPAQUE_SENTINEL", containsEncryptedContent: true, isError: false, timestamp: Date.now() });
+    parsed.context.messages.push({ role: "toolResult", toolCallId: "real-call", toolName: "shell", content: "evidence".repeat(2_000), isError: false, timestamp: Date.now() });
+    const prompt = buildGoalEvaluationPrompt(parsed, { threadId: "t", turnId: "u", objective: "objective" });
+    expect(prompt).toContain("[tool call shell]");
+    expect(prompt).not.toContain("NARRATION_SENTINEL");
+    expect(prompt).not.toContain("hidden-advisor");
+    expect(prompt).not.toContain("advisor-result");
+    expect(prompt).not.toContain("PRIVATE_OPAQUE_SENTINEL");
+    expect(prompt).toContain("Evidence omitted: yes");
+    expect(prompt.length).toBeLessThan(13_000);
+  });
+
+  test("accepts strict verdict JSON and formats candidates as unverified advisories", () => {
+    const verdict = parseGoalEvaluation('{"progress":"progress","completion":"candidate","evidence":"tests passed","next":"run focused check"}');
+    expect(verdict?.completion).toBe("candidate");
+    expect(parseGoalEvaluation("Here is the result: {}" )).toBeNull();
+    expect(parseGoalEvaluation('{"progress":"maybe","completion":"candidate","evidence":"x","next":"y"}')).toBeNull();
+    expect(parseGoalEvaluation('{"progress":"progress","completion":"candidate","evidence":"  ","next":"verify"}')).toBeNull();
+    const formatted = formatGoalEvaluation(verdict!);
+    expect(formatted).toContain("unverified input");
+    expect(formatted).toContain("native high-performance final check");
+    expect(formatted).toContain("does not verify completion");
+    expect(GOAL_EVALUATION_SYSTEM_INSTRUCTION).toContain("strict JSON");
+    expect(GOAL_WORKER_NOTICE).toContain("if the advisor tool is available");
+    expect(GOAL_WORKER_NOTICE).toContain("cannot verify completion");
+    expect(GOAL_WORKER_NOTICE).toContain("avoid repeating the full audit");
+    expect(GOAL_WORKER_NOTICE).toContain("1–2 targeted final verifications");
+  });
+});
 
 describe("advisorTranscript", () => {
   test.each(["ai-studio", "vertex", "cloud-code-assist"] as const)("question-only tool is lossless under Google's strict policy (%s)", endpointClass => {

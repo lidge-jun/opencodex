@@ -63,6 +63,11 @@ test("Advisor activity is routed through management and isolated by runtime conf
 });
 
 describe("GET /api/advisor/settings", () => {
+  test("accepts the opt-in goal policy and rejects unknown policy values", () => {
+    expect(parseAdvisorSettingsPatch({ policy: "goal" })).toEqual({ ok: true, patch: { policy: "goal" } });
+    expect(parseAdvisorSettingsPatch({ policy: "automatic" })).toMatchObject({ ok: false, code: "invalid_policy" });
+  });
+
   test("context mode is validated, persisted and returned without changing the model", async () => {
     const config = baseConfig();
     config.advisor = { model: "expert/m", policy: "manual" };

@@ -45,14 +45,16 @@ ocx advisor set --context-mode question-only
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | `false` | Главный выключатель. Выключено — ноль поведения консультанта на пути запроса. |
 | `model?` | `string` | — | Экспертная модель. Любая строка модели, которую принимает роутер: «голая» нативная модель (`gpt-6-astra`), явный `provider/model` (`anthropic/claude-sonnet-4-6`, `xai/grok-...`) или модель с квалификацией аккаунта. Полная поддержка межпровайдерных сценариев. |
-| `effort?` | `string` | `"max"` | Интенсивность рассуждений вызова консультанта (`low`–`ultra`). |
-| `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | Когда консультировать. |
+| `effort?` | `string` | `"max"` (`"low"`, если не задано при `goal`) | Интенсивность рассуждений вызова консультанта (`low`–`ultra`). |
+| `policy?` | `"manual" \| "preflight" \| "adaptive" \| "goal"` | `"manual"` | Когда консультировать. |
 | `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | Передача контекста. `question-only` требует явного вопроса исполнителя и приостанавливает автоматические консультации. |
 | `maxConsultationsPerTask?` | `integer` | `3` | Бюджет адаптивной задачи: 1–3 попытки, включая ручные вызовы. |
 | `timeoutMs?` | `number` | `600000` | Тайм-аут loopback-консультации. |
 | `contextSharingConsent?` | `"v1"` | нет | Согласие оператора отправлять контекст задачи настроенному провайдеру консультанта. Текущая версия только `"v1"`. Отсутствие, устаревшее или иное значение означает, что содержимое задачи не отправляется. `enabled: true` само по себе не согласие. |
 
-Управляйте через страницу **Advisor** на дашборде или `ocx advisor status|on|off|set --model <model> --effort <effort> --policy <manual|preflight|adaptive>`.
+Управляйте через страницу **Advisor** на дашборде или `ocx advisor status|on|off|set --model <model> --effort <effort> --policy <manual|preflight|adaptive|goal>`.
+
+`goal` настраивается через CLI и оценивает прогресс и кандидатов на завершение только в поддерживаемых автоматических продолжениях целей Codex. Итоговая проверка и обновление цели остаются за основной моделью. [English reference](/reference/configuration/advisor/#goal-review).
 
 Без текущего согласия `ocx advisor on` не включает межпровайдерную отправку: команда печатает раскрытие и останавливается. `ocx advisor on --ack-context-sharing` и `ocx advisor consent` записывают `v1`. `ocx advisor consent --revoke` снимает согласие. Ещё не отправленные консультации блокируются, но уже отправленную консультацию нельзя отменить, а ушедший из прокси контекст нельзя отозвать. `ocx advisor set` согласие не выдаёт. Флажок на дашборде изначально снят.
 
