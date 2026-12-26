@@ -171,8 +171,8 @@ is visible) and never forces an upstream refresh.
 - Critical prepaid credits (90% or more used) take the headline when the preferred regular window
   is not critical. If that window is also critical, it remains the headline.
 - A chip turns amber at 70% used and red at 90% used.
-- Hover or keyboard-focus a chip to see every reported window with its reset time and the time the
-  reading was taken. The details stay open as the pointer moves from the chip into the popover,
+- Hover or keyboard-focus a chip to see each reported window, its observation time and any
+  reported reset time. The details stay open as the pointer moves from the chip into the popover,
   including across the small visual gap. On a touch screen, the first tap shows those details.
 - Click a chip (or tap it a second time) to open that provider's Accounts tab in Providers, where
   its accounts or API keys are managed. The popover's **Open account management** link opens the
@@ -180,10 +180,10 @@ is visible) and never forces an upstream refresh.
   popover and returns focus to the chip when focus was inside the popover.
 - The bar always stays on one line. When the chips do not fit, scroll it sideways or use the « and
   » buttons at either end.
-- After an eligible proxied API-key response from OpenAI, xAI, Groq, Anthropic, or Mistral, separate
-  key and model chips show the expected request and token dimensions. Missing header fields appear
-  as **Unknown**, including when the response has no rate-limit headers. Prior measured values
-  retain their original observation time and become stale at their reset; the server retains each
+- After an eligible proxied API-key response from OpenAI, xAI, Groq, Anthropic, or Mistral, the bar
+  groups readings by key and model. Each window shows **remaining / limit** or labels the one
+  available count, including zero. Windows without either count are omitted. Prior measured values
+  retain their original observation time and become stale at their reset. The server retains each
   observation for at most 24 hours. A failed dashboard poll can still show the previous snapshot.
   These display-only readings do not trigger probes or affect routing. For a keychain-backed key,
   the reading is tied to the credential already cached by routing and is withheld when that identity
@@ -191,8 +191,8 @@ is visible) and never forces an upstream refresh.
   invalidated; until then routing and the reading still use the cached credential. When that cache
   is cleared, readings are withheld until routing rereads each key. A matching reread can restore
   retained readings; responses received while the key is unverified are discarded.
-- Providers with neither a quota report nor a retained passive key observation are left out. The bar
-  is hidden when neither is available.
+- Providers without a quota report or a measured API-key count are left out. The bar is hidden
+  when neither is available.
 - The right edge shows when the dashboard last read the reports. It turns amber when the latest
   read failed and the previous reading is still shown.
 

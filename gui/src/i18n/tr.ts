@@ -4777,6 +4777,8 @@ export const tr: Record<TKey, string> = {
   "quotaSummary.perDay": "gün başına",
   "quotaSummary.perMonth": "ay başına",
   "quotaSummary.remainingLimit": "Kalan / limit",
+  "quotaSummary.remainingOnly": "Kalan: {count}",
+  "quotaSummary.limitOnly": "Limit: {count}",
   "quotaSummary.openAccounts": "Hesap yönetimini aç",
   "quotaLive.title": "Canlı kota güncellemeleri",
   "quotaLive.hint": "Proxy'nin önbelleğindeki kotaları düzenli aralıklarla yeniden okur. Bir sağlayıcı her güncellemede değil, yalnızca bu önbelleğin süresi dolduktan sonra yeniden sorgulanır.",

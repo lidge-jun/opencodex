@@ -4754,6 +4754,8 @@ export const de: Record<TKey, string> = {
   "quotaSummary.perDay": "pro Tag",
   "quotaSummary.perMonth": "pro Monat",
   "quotaSummary.remainingLimit": "Verbleibend / Limit",
+  "quotaSummary.remainingOnly": "Noch {count}",
+  "quotaSummary.limitOnly": "Limit {count}",
   "quotaSummary.openAccounts": "Kontoverwaltung öffnen",
   "quotaLive.title": "Kontingente live aktualisieren",
   "quotaLive.hint": "Liest regelmäßig die im Proxy zwischengespeicherten Kontingente neu. Ein Anbieter wird erst nach Ablauf dieses Caches erneut abgefragt, nicht bei jeder Aktualisierung.",

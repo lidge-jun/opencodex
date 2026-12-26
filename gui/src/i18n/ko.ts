@@ -4776,6 +4776,8 @@ export const ko: Record<TKey, string> = {
   "quotaSummary.perDay": "일당",
   "quotaSummary.perMonth": "월별",
   "quotaSummary.remainingLimit": "남은 수 / 한도",
+  "quotaSummary.remainingOnly": "{count} 남음",
+  "quotaSummary.limitOnly": "한도 {count}",
   "quotaSummary.openAccounts": "계정 관리 열기",
   "quotaLive.title": "할당량 실시간 업데이트",
   "quotaLive.hint": "프록시에 캐시된 할당량을 주기적으로 다시 읽습니다. 프로바이더에는 캐시가 만료된 뒤에만 다시 조회하며, 업데이트마다 조회하지 않습니다.",

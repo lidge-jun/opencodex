@@ -4775,6 +4775,8 @@ export const zh: Record<TKey, string> = {
   "quotaSummary.perDay": "每天",
   "quotaSummary.perMonth": "每月",
   "quotaSummary.remainingLimit": "剩余 / 限额",
+  "quotaSummary.remainingOnly": "剩余 {count}",
+  "quotaSummary.limitOnly": "限额 {count}",
   "quotaSummary.openAccounts": "打开账号管理",
   "quotaLive.title": "额度实时更新",
   "quotaLive.hint": "定时重新读取代理缓存的额度。仅在缓存过期后才会再次查询提供商，而不是每次更新都查询。",
