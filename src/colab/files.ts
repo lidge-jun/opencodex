@@ -17,6 +17,8 @@ export interface FilePart {
   continuation?: string;
   /** The receiving MCP must check this receipt before publishing the last part. */
   verification?: string;
+  /** An opaque, client-bound receipt for the final local save. */
+  publication?: string;
   /** Size of the whole file when the runtime says it. */
   fileSize: number | null;
 }
@@ -77,6 +79,27 @@ export class ColabFiles {
   // A byte offset or a part number alone cannot establish that a transfer began before
   // an account switch. Keep at most 128 short-lived receipts, never file bytes or credentials.
   readonly #continuations = new Map<string, Continuation>();
+  // A completed download can outlive its runtime. Keep no handles, file bytes or credentials.
+  readonly #publications = new Map<string, { client: string; account: string; registrationId: string; expires: number }>();
+
+  #ready(runtime: OwnRuntime, client: string, receipt: string = randomUUID()): string {
+    if (this.#publications.size >= 128) this.#publications.delete(this.#publications.keys().next().value!);
+    this.#publications.set(receipt, {
+      client, account: runtime.account, registrationId: runtime.registrationId, expires: this.clock.now() + 15 * 60_000,
+    });
+    return receipt;
+  }
+
+  /** Reusable only for policy checks, including a retry of a local rename. Never grants file reads. */
+  assertPublication(receipt: string, client: string | null): void {
+    const origin = this.#publications.get(receipt);
+    if (!origin || this.clock.now() >= origin.expires) {
+      this.#publications.delete(receipt);
+      throw new ColabRequestError("runtime_not_found");
+    }
+    if (origin.client !== client) throw new ColabRequestError("runtime_not_found");
+    this.runtimes.assertRegistered(origin);
+  }
 
   constructor(readonly runtimes: ColabRuntimes, readonly connections: ColabConnections, readonly clock: { now(): number } = Date) {}
 
@@ -179,19 +202,23 @@ export class ColabFiles {
     const version = receipt?.download;
     return this.runtimes.transfer(id, { client, kind: "download", previous: receipt?.runtime }, async runtime => {
       const { bytes, fileSize, etag, eof } = await this.#readPart(runtime, path, offset, length, version, options.caller);
+      const complete = (): FilePart => {
+        if (!options.deferVerification || !client || (offset !== 0 && !version)) return { bytes, fileSize };
+        return { bytes, fileSize, publication: this.#ready(runtime, client) };
+      };
       if (eof) {
         if (version?.digest && options.deferVerification) {
           version.size = fileSize;
           return { bytes, fileSize, verification: this.#issue(runtime, JSON.stringify(["verify", id, path, client]), offset, version) };
         }
         if (version?.digest) await this.#verifyDownload(runtime, path, version.digest, offset, fileSize === offset, options.caller);
-        return { bytes, fileSize };
+        return complete();
       }
       const next = offset + bytes.byteLength;
       if (offset !== 0 && !version) return { bytes, fileSize }; // independent range
       if (fileSize !== null && (next > fileSize || (!bytes.byteLength && next < fileSize))) throw changedFile();
       const more = bytes.byteLength > 0 && (fileSize === null || next < fileSize);
-      if (!more && !version) return { bytes, fileSize };
+      if (!more && !version) return complete();
       const pinned: DownloadVersion = version ?? (etag && /^"[\x21\x23-\x7e]*"$/.test(etag)
         ? { size: fileSize, etag } : { size: fileSize, digest: createHash("sha256") });
       pinned.size = fileSize;
@@ -201,7 +228,7 @@ export class ColabFiles {
         return { bytes, fileSize, verification: this.#issue(runtime, JSON.stringify(["verify", id, path, client]), next, pinned) };
       }
       if (pinned.digest) await this.#verifyDownload(runtime, path, pinned.digest, next, fileSize === next, options.caller);
-      return { bytes, fileSize };
+      return complete();
     });
   }
 
@@ -259,9 +286,14 @@ export class ColabFiles {
     const digest = receipt?.download?.digest;
     if (!receipt || !digest) throw new ColabRequestError("runtime_not_found");
     const knownEnd = receipt.download?.size === size;
-    return (caller: AbortSignal, progress: () => void) => this.runtimes.transfer(id, {
-      client, kind: "download", previous: receipt.runtime,
-    }, runtime => this.#verifyDownload(runtime, path, digest, size, knownEnd, caller, progress));
+    return async (caller: AbortSignal, progress: () => void): Promise<void> => {
+      await this.runtimes.transfer(id, {
+        client, kind: "download", previous: receipt.runtime,
+      }, runtime => this.#verifyDownload(runtime, path, digest, size, knownEnd, caller, progress));
+      caller.throwIfAborted();
+      // Verification consumed the continuation. Only a complete match enables its publication check.
+      if (client && ticket) this.#ready(receipt.runtime, client, ticket);
+    };
   }
 
   /** One streaming pass. Ask for an extra byte to detect growth even without a known size. */

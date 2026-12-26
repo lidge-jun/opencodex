@@ -26,6 +26,8 @@ export interface ColabRequest {
   bytes?: Uint8Array<ArrayBuffer>;
   /** A one-use Colab file continuation. Local management transport only. */
   continuation?: string | null;
+  /** A completed download's origin. Never put it in a URL or tool result. */
+  publication?: string;
   /** The caller stops waiting. What OpenCodex started goes on. */
   signal?: AbortSignal;
   timeoutMs: number;
@@ -41,42 +43,47 @@ export const MAY_RUN = "What was started may be running: look in colab_status be
 /** Requests without a wait of their own. The status asks Google and can take a while. */
 export const SHORT_REQUEST_MS = 50_000;
 
+interface DownloadOrigin { receipt: string; client: string }
+
 /** Check with the local proxy. A transfer can outlive both a tool call and an earlier grant. */
-export async function checkFileAccess(send: SendToColab, signal: AbortSignal, publish = false): Promise<string | undefined> {
+export async function checkFileAccess(send: SendToColab, signal: AbortSignal, publish: boolean | DownloadOrigin = false): Promise<string | undefined> {
   signal.throwIfAborted();
-  const path = publish ? "/api/colab?accessOnly=1&publish=1" : "/api/colab?accessOnly=1";
-  const response = await send(path, { method: "GET", signal, timeoutMs: SHORT_REQUEST_MS });
+  const origin = typeof publish === "object" ? publish : undefined;
+  const path = "/api/colab?accessOnly=1" + (publish ? "&publish=1" : "") + (origin ? `&client=${encodeURIComponent(origin.client)}` : "");
+  const response = await send(path, { method: "GET", signal, timeoutMs: SHORT_REQUEST_MS, publication: origin?.receipt });
   // Older proxies return a complete status here. Never assume a missing decision means yes.
-  const status = await response.json().catch(() => null) as { agentAccess?: boolean; signIn?: { state?: string }; revision?: unknown } | null;
+  const status = await response.json().catch(() => null) as { agentAccess?: boolean; signIn?: { state?: string }; revision?: unknown; bound?: unknown } | null;
   if (status?.agentAccess === false) throw new ColabToolError("agent_access_off", "The user has turned off Google Colab for agents.");
   if (status?.agentAccess !== true || (status.signIn !== undefined && status.signIn?.state !== "signed_in")) {
     throw new ColabToolError("access_unverified", "OpenCodex could not confirm file access. Check colab_status before trying again.");
   }
   signal.throwIfAborted();
   if (!publish) return;
-  if (typeof status.revision !== "string" || !/^[a-f0-9]{64}$/.test(status.revision)) {
+  if (status.bound !== !!origin || typeof status.revision !== "string" || !/^[a-f0-9]{64}$/.test(status.revision)) {
     throw new ColabToolError("access_unverified", "The proxy did not confirm the download settings. The user can update OpenCodex and restart the proxy and MCP client.");
   }
   return status.revision;
 }
 
 /** Serialize the actual syscall submission with changes to the proxy's settings. */
-export async function authorizeFilePublication(send: SendToColab, signal: AbortSignal): Promise<FileSubmission> {
-  const revision = await checkFileAccess(send, signal, true);
+export async function authorizeFilePublication(send: SendToColab, signal: AbortSignal, origin: DownloadOrigin): Promise<FileSubmission> {
+  const revision = await checkFileAccess(send, signal, origin);
   const unconfirmed = () => new ColabToolError("access_unverified", "OpenCodex could not confirm permission to save this download. Check colab_status.");
   if (!revision) throw unconfirmed();
   const { withConfigMutationLockSync } = await import("../config/mutation-lock");
+  const { withCredentialPublicationFence } = await import("../local-credentials/publication-fence");
   const { colabPolicyRevision } = await import("./file-policy");
   const { getConfigDir } = await import("../config/config-dir");
   const dir = getConfigDir();
   return <T>(issue: () => Promise<T>): Promise<T> => {
     let submitted: Promise<T> | undefined;
     try {
-      withConfigMutationLockSync(() => {
+      // Match the login writer's order and never wait for another credential writer.
+      withConfigMutationLockSync(() => withCredentialPublicationFence(dir, () => {
         if (signal.aborted || colabPolicyRevision(dir) !== revision) return;
-        // No await under the lock. Never replay a submitted operation even if COMMIT fails.
+        // No await under either lock. Do not repeat a submission if a lock release fails.
         submitted = issue();
-      }, dir);
+      }, 0), dir);
     } catch {
       if (!submitted) throw unconfirmed();
     }
@@ -111,9 +118,10 @@ export async function openColabProxy(deps: ColabProxyDeps): Promise<SendToColab>
       ? new ColabToolError("proxy_not_running", "OpenCodex is not running on this computer. The user can start it with: ocx start")
       : new ColabToolError("proxy_elsewhere", "This computer uses the OpenCodex of another computer. The Colab tools work only on the computer where OpenCodex itself runs.");
   }
-  return async (path, { method, json, bytes, continuation, signal, timeoutMs, readDeadline }) => {
+  return async (path, { method, json, bytes, continuation, publication, signal, timeoutMs, readDeadline }) => {
     const headers = runningProxyUpdateHeaders();
     if (continuation) headers.set("x-ocx-colab-next", continuation);
+    if (publication) headers.set("x-ocx-colab-publish", publication);
     if (bytes) headers.set("content-type", "application/octet-stream");
     const deadline = readDeadline ?? AbortSignal.timeout(timeoutMs);
     let response: Response;

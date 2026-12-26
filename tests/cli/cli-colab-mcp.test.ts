@@ -33,7 +33,7 @@ afterAll(async () => {
   await agent.client.close();
   await proxy.dispose();
   const output = [...seen, agent.stderr].join("\n");
-  for (const secret of [TOKEN_MARKER, TOKEN_MARKER.replaceAll("-", "_"), "person@example.com", "123456789012", "127.0.0.1"]) expect(output).not.toContain(secret);
+  for (const secret of [TOKEN_MARKER, TOKEN_MARKER.replaceAll("-", "_"), "person@example.com", "123456789012", "127.0.0.1", "synthetic-publish"]) expect(output).not.toContain(secret);
 }, SPAWN_BUDGET_MS);
 
 beforeEach(() => {

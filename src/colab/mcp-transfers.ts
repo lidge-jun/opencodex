@@ -213,6 +213,7 @@ export async function startDownload(transfers: Transfers, send: SendToColab, { r
   const target = await createLocalFile(path, posix.basename(remotePath), overwrite, allowed);
   return transfers.start("download", runtime, async (progress, signal) => {
     let continuation: string | null = null;
+    let receipt: string | null = null;
     for (;;) {
       signal.throwIfAborted();
       const offset = progress.doneBytes;
@@ -240,10 +241,15 @@ export async function startDownload(transfers: Transfers, send: SendToColab, { r
         if (!finished) throw unverifiable();
         await confirmDownload(send, filesPath(runtime, { path: remotePath, offset: end, client, verification: "check" }), ticket, signal, target);
       }
-      if (finished) break;
+      if (finished) {
+        receipt = ticket ?? response.headers.get("x-ocx-colab-publish");
+        break;
+      }
     }
     signal.throwIfAborted();
-    await target.commit(signal, () => authorizeFilePublication(send, signal));
+    if (!receipt) throw unverifiable();
+    const origin = { receipt, client };
+    await target.commit(signal, () => authorizeFilePublication(send, signal, origin));
     return { path: target.path, bytes: progress.doneBytes };
   }, () => target.discard());
 }

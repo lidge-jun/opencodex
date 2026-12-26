@@ -116,12 +116,13 @@ Para pausar el acceso sin cerrar sesión, desactiva **Permitir que los agentes u
 `ocx colab agents off`. Los agentes aún pueden cancelar trabajos y detener entornos de la cuenta
 seleccionada. Mientras el acceso está desactivado, no reciben los resultados de los trabajos, pero
 pueden consultar el progreso de las transferencias que ya iniciaron.
-El servidor MCP comprueba el permiso antes de abrir un archivo de código, leer un archivo para
-subirlo o preparar una descarga. Cuando pide al sistema que cree o sustituya el archivo de destino,
-también verifica que la configuración coincida con la decisión del proxy. Si pausas el acceso antes,
-el destino queda intacto. Una operación ya enviada al sistema, incluida una copia, puede terminar.
-Se conservan las carpetas creadas durante la preparación. Si el proxy no puede confirmar la
-configuración, actualiza OpenCodex y reinicia el proxy y el cliente MCP.
+El servidor MCP comprueba el permiso antes de leer archivos locales o preparar una descarga.
+Antes de crear o sustituir el archivo de destino, confirma que el acceso sigue activo y que la
+sesión de la cuenta original sigue abierta. Puedes cambiar de cuenta. Si cierras la sesión
+original, la descarga pendiente no se guarda, aunque vuelvas a añadir la cuenta. Una operación
+ya enviada al sistema, incluida una copia, puede terminar. Se conservan las carpetas creadas
+durante la preparación. Si el proxy no admite estas comprobaciones, actualiza OpenCodex y
+reinicia el proxy y el cliente MCP.
 
 ### Recuperar la configuración
 
@@ -148,8 +149,10 @@ otro tiempo, y cuando OpenCodex se detiene. Puedes detener uno en cualquier mome
 con `ocx colab stop`.
 
 En **Avanzado** puedes limitar la duración de cada entorno y el número de entornos simultáneos
-por cuenta. El mismo límite se aplica por separado a cada cuenta. Si cambias de cuenta, los
-entornos de la anterior pueden seguir consumiendo sus unidades de computación.
+por cuenta. Solo se cuentan los entornos registrados en este directorio de OpenCodex. Los que
+inicies directamente en Colab o desde otro directorio de OpenCodex también pueden consumir
+unidades de computación. Al cambiar de cuenta, los entornos de la anterior siguen activos y
+el mismo límite se aplica por separado a la nueva cuenta.
 
 ## Privacidad
 
@@ -191,8 +194,9 @@ ocx logout google-colab
 ocx colab setup --remove
 ```
 
-Si vuelves a iniciar sesión mientras OpenCodex detiene los entornos, se conserva la nueva sesión y
-se informa de un conflicto. Comprueba la cuenta seleccionada antes de decidir si quieres cerrar la sesión otra vez.
+Si vuelves a iniciar sesión en la cuenta que estás quitando mientras OpenCodex detiene sus
+entornos, se conserva la nueva sesión y se informa de un conflicto. Comprueba la cuenta
+seleccionada antes de volver a cerrar sesión.
 
 Si `ocx logout google-colab` termina con el código 6 (`cleanupIncomplete`), la cuenta se ha quitado, pero algún
 entorno podría seguir gastando unidades de computación. Revisa **Gestionar sesiones** en Colab.

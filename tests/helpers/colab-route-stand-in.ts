@@ -99,6 +99,7 @@ export class ColabStandIn {
 
   constructor() {
     mkdirSync(this.project);
+    writeFileSync(join(this.openCodexHome, "auth.json"), "{}");
     writeFileSync(join(this.openCodexHome, "colab.json"), JSON.stringify({ version: 1, agentAccess: true, limits: {} }));
   }
 
@@ -118,10 +119,15 @@ export class ColabStandIn {
       const response = this.access();
       if (seen.query.publish !== "1" || !this.provideRevision || !response.ok) return response;
       const body = await response.json() as object;
-      return Response.json({ ...body, revision: colabPolicyRevision(this.openCodexHome) });
+      const receipt = request.headers.get("x-ocx-colab-publish");
+      return Response.json({ ...body, revision: colabPolicyRevision(this.openCodexHome), bound: receipt !== null });
     }
     this.requests.push(seen);
-    return await this.answer(seen) ?? this.#default(seen, bytes);
+    const response = await this.answer(seen) ?? this.#default(seen, bytes);
+    if (seen.query.verification === "defer" && response.status === 200 && !response.headers.has("x-ocx-colab-next")) {
+      response.headers.set("x-ocx-colab-publish", "synthetic-publish");
+    }
+    return response;
   }
 
   #default({ method, path, query, json }: SeenRequest, bytes: Uint8Array): Response {

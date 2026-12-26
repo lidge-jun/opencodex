@@ -214,6 +214,36 @@ describe("a runtime of an account that is not in use", () => {
     expect(colab.runtimes.get(id)!.files.get("/content/a.txt")!.toString()).toBe("part 1. part 2. ");
   });
 
+  test("a publication receipt follows the originating registration across selection but not removal", async () => {
+    const id = await ocx.ready();
+    colab.runtimes.get(id)!.files.set("/content/a", Buffer.from("ok"));
+    const get = async () => {
+      const response = await ocx.raw("GET", `/api/colab/runtimes/${id}/files?path=a&offset=0&length=4&client=a&verification=defer`);
+      expect(await response.text()).toBe("ok");
+      return response.headers.get("x-ocx-colab-publish");
+    };
+    const check = (publication: string | null, client = "a") =>
+      ocx.raw("GET", `/api/colab?accessOnly=1&publish=1&client=${client}`, { publication });
+    const ticket = await get();
+    expect(ticket).toBeTruthy();
+    expect(ticket).not.toContain(first);
+    expect((await check(ticket, "different")).status).toBe(404);
+    const expires = await get();
+    await colab.clock.advance(16 * MINUTE);
+    expect((await check(expires)).status).toBe(404);
+    const live = await get();
+    expect((await use(second)).status).toBe(200);
+    const afterSwitch = await check(live);
+    expect(afterSwitch.status).toBe(200);
+    expect(await afterSwitch.json()).toMatchObject({ agentAccess: true, revision: expect.any(String) });
+    expect((await check(live)).status).toBe(200); // a local rename can need another attempt
+    expect((await remove(first)).status).toBe(200);
+    expect((await check(live)).status).toBe(404);
+    await ocx.google.signInAs("one");
+    expect(inUse()).toBe(second);
+    expect((await check(live)).status).toBe(404);
+  });
+
   test("a range alone grants no cross-account read and a continuation can be spent only once", async () => {
     const id = await ocx.ready();
     colab.runtimes.get(id)!.files.set("/content/a", Buffer.from("0123456789"));

@@ -108,12 +108,12 @@ notebooks appear only as a count. You can still stop a runtime in another saved 
 To pause access without signing out, turn off **Let agents use Colab** or run `ocx colab agents off`.
 Agents can still cancel jobs and stop runtimes in the selected account. OpenCodex withholds job
 output while access is off. Agents can check the progress of file transfers they already started.
-The MCP server checks access before opening a local code file, reading an upload or preparing a
-download. For downloads, it also confirms that the settings still match the proxy's decision when
-it asks the operating system to create or replace the destination. If you pause first, it leaves
-the destination alone. A file operation already submitted, including a copy, can finish. Folders
-created during preparation remain. If the proxy cannot confirm the settings, update OpenCodex and
-restart the proxy and MCP client.
+The MCP server checks access before reading local files or preparing a download. Before creating
+or replacing the destination, it confirms that access is still on and the original account is
+still signed in. Switching accounts is fine. Removing the original sign-in invalidates a pending
+save, even if you add the account again. A file operation already submitted to the operating
+system, including a copy, can finish. Folders created during preparation remain. If the proxy
+does not support these checks, update OpenCodex and restart the proxy and MCP client.
 
 ### Recover your settings
 
@@ -139,8 +139,9 @@ another time, and when OpenCodex stops. You can stop one at any time in the dash
 `ocx colab stop`.
 
 Under **Advanced**, you can limit how long a runtime lasts and how many can run at once per
-account. The same limit applies independently to each account. If you switch accounts, existing
-runtimes can keep using the previous account's compute units.
+account. The count includes only runtimes tracked by this OpenCodex home. Runtimes started in
+Colab itself or through another OpenCodex home can still use compute units. Switching accounts
+leaves the previous account's runtimes running and applies the limit separately to the new one.
 
 ## Privacy
 
@@ -178,8 +179,8 @@ ocx logout google-colab
 ocx colab setup --remove
 ```
 
-If you sign in again while OpenCodex is stopping runtimes, it keeps the new sign-in and reports a
-conflict. Check which account is selected before deciding whether to sign out again.
+If you sign in again to the account being removed while OpenCodex stops its runtimes, it keeps the
+new sign-in and reports a conflict. Check the selected account before signing out again.
 
 If `ocx logout google-colab` exits with code 6 (`cleanupIncomplete`), the account was removed but some
 runtimes might still use compute units. Check **Manage sessions** in Colab. Do not repeat the

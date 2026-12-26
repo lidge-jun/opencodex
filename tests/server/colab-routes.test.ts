@@ -78,7 +78,7 @@ describe("GET /api/colab", () => {
     expect(await access()).toEqual({ status: 200, body: { agentAccess: true } });
     const publication = () => call("GET", "/api/colab?accessOnly=1&publish=1");
     const allowed = await publication();
-    expect(allowed).toEqual({ status: 200, body: { agentAccess: true, revision: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+    expect(allowed).toEqual({ status: 200, body: { agentAccess: true, bound: false, revision: expect.stringMatching(/^[a-f0-9]{64}$/) } });
     expect((await publication()).body).toEqual(allowed.body);
     expect((await call("PUT", "/api/colab/settings", { agentAccess: false })).status).toBe(200);
     expect(await access()).toMatchObject({ status: 403, body: { code: "agent_access_off" } });

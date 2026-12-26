@@ -485,7 +485,7 @@ export class ColabRuntimes {
   }
 
   /** A fresh account registration never inherits access to a cached runtime token. */
-  assertRegistered(runtime: OwnRuntime): void {
+  assertRegistered(runtime: Pick<OwnRuntime, "account" | "registrationId">): void {
     if (colabRegistrations().saved.get(runtime.account) !== runtime.registrationId) throw new ColabRequestError("runtime_not_found");
   }
 

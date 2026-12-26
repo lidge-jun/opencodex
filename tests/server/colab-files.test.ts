@@ -210,6 +210,8 @@ describe("download", () => {
     const ticket = last.headers.get("x-ocx-colab-verify");
     expect(ticket).toBeTruthy();
     expect(next(last)).toBeNull();
+    const publish = () => ocx.raw("GET", "/api/colab?accessOnly=1&publish=1&client=client-a", { publication: ticket });
+    expect((await publish()).status).toBe(404);
     expect((await verify(ticket, 3)).status).toBe(404);
     expect((await verify(ticket, 4, "client-b")).status).toBe(404);
     expect((await part(4, ticket)).status).toBe(404);
@@ -217,6 +219,7 @@ describe("download", () => {
     const proof = await verify(ticket);
     expect(proof.headers.get("x-ocx-colab-verified")).toBe("v1");
     expect(await proof.json()).toBe(true);
+    expect((await publish()).status).toBe(200);
     expect((await verify(ticket)).status).toBe(404);
     expect(colab.fileRequests.map(r => r.range)).toEqual(["bytes=0-1", "bytes=2-3", "bytes=0-4"]);
   });

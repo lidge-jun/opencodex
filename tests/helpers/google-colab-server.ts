@@ -296,7 +296,7 @@ export class ColabHarness {
   }
 
   /** One management request, whose answer must not contain any made-up credential. */
-  async raw(method: string, path: string, init: { json?: unknown; bytes?: Uint8Array; signal?: AbortSignal; continuation?: string | null } = {}): Promise<Response> {
+  async raw(method: string, path: string, init: { json?: unknown; bytes?: Uint8Array; signal?: AbortSignal; continuation?: string | null; publication?: string | null } = {}): Promise<Response> {
     const body = init.json === undefined ? init.bytes as Uint8Array<ArrayBuffer> | undefined : new TextEncoder().encode(JSON.stringify(init.json));
     const request = new ManagementRequest(`http://localhost${path}`, {
       method, signal: init.signal,
@@ -304,6 +304,7 @@ export class ColabHarness {
       headers: {
         ...(body ? { "content-type": init.bytes ? "application/octet-stream" : "application/json", "content-length": String(body.byteLength) } : {}),
         ...(init.continuation ? { "x-ocx-colab-next": init.continuation } : {}),
+        ...(init.publication ? { "x-ocx-colab-publish": init.publication } : {}),
       },
       ...(body ? { body } : {}),
     });

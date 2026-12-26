@@ -244,7 +244,7 @@ async function downloadPart(req: Request, url: URL, id: string): Promise<Respons
   const mode = url.searchParams.get("verification");
   const { files } = colabService();
   if (mode === "check") return verificationResponse(req, files.verification(id, path, offset, client, ticket));
-  const { bytes, fileSize, continuation, verification } = await files.download(
+  const { bytes, fileSize, continuation, verification, publication } = await files.download(
     id, path, offset, queryInteger(url, "length", 1, FILE_PART_MAX_BYTES), client, ticket,
     { deferVerification: mode === "defer", caller: req.signal },
   );
@@ -256,6 +256,7 @@ async function downloadPart(req: Request, url: URL, id: string): Promise<Respons
       ...(fileSize === null ? {} : { "x-colab-file-size": String(fileSize) }),
       ...(continuation ? { "x-ocx-colab-next": continuation } : {}),
       ...(verification ? { "x-ocx-colab-verify": verification } : {}),
+      ...(publication ? { "x-ocx-colab-publish": publication } : {}),
     },
   });
 }
@@ -292,7 +293,12 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
       assertAgentAccess();
       if (currentColabAccount() === null) throw new ColabApiError("not_signed_in");
       if (publish && !revision) throw new ColabSettingsError("settings_unreadable");
-      return jsonResponse({ agentAccess: true, revision });
+      if (!publish) return jsonResponse({ agentAccess: true });
+      const receipt = req.headers.get("x-ocx-colab-publish");
+      if (receipt !== null) colabService().files.assertPublication(receipt, queryClient(url));
+      const response = jsonResponse({ agentAccess: true, revision, bound: receipt !== null });
+      response.headers.set("Cache-Control", "no-store");
+      return response;
     });
     const status = await collectColabStatus({ maskEmails: emailMaskingEnabled(config), signal: req.signal });
     // After a new sign-in this is where runtimes left over from the time before are noticed.

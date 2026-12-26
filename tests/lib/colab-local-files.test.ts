@@ -1,6 +1,8 @@
 /** Local files of the Colab tools: allowed folders, links, atomic downloads, and transfers that outlast one call. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs/promises";
+import { Database } from "bun:sqlite";
+import { CREDENTIAL_FENCE_FILENAME } from "../../src/local-credentials/publication-fence";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
@@ -338,12 +340,15 @@ describe("a transfer that takes longer than one call", () => {
     previous = process.env.OPENCODEX_HOME;
     process.env.OPENCODEX_HOME = openCodexHome;
     writeFileSync(join(openCodexHome, "colab.json"), JSON.stringify({ version: 1, agentAccess: true, limits: {} }));
+    writeFileSync(join(openCodexHome, "auth.json"), "{}");
   });
   afterEach(() => {
     if (previous === undefined) delete process.env.OPENCODEX_HOME;
     else process.env.OPENCODEX_HOME = previous;
   });
-  const grant = () => Response.json({ agentAccess: true, revision: colabPolicyRevision(openCodexHome) });
+  const origin = { client: "a", receipt: "synthetic-receipt" };
+  const complete = () => new Response("ok", { headers: { "x-colab-file-size": "2", "x-ocx-colab-publish": origin.receipt } });
+  const grant = () => Response.json({ agentAccess: true, revision: colabPolicyRevision(openCodexHome), bound: true });
 
   test("answers in_progress, goes on, and gives its result to a later call", async () => {
     const release = Promise.withResolvers<void>();
@@ -390,7 +395,7 @@ describe("a transfer that takes longer than one call", () => {
     const transfers = new Transfers();
     const name = mode === "new" ? "new.txt" : "code.py";
     const send: SendToColab = async url => {
-      if (!url.includes("accessOnly=1")) return new Response("ok", { headers: { "x-colab-file-size": "2" } });
+      if (!url.includes("accessOnly=1")) return complete();
       const decision = grant();
       // The proxy approved the old file. Change the policy before MCP can publish it.
       updateColabSettings({ agentAccess: false });
@@ -403,8 +408,54 @@ describe("a transfer that takes longer than one call", () => {
     expect(readdirSync(project).sort()).toEqual([".ocx", "code.py"]);
   });
 
+  test.skipIf(process.platform === "win32")("the policy revision follows a settings symlink and rejects a missing or non-file target", () => {
+    const nested = join(openCodexHome, "managed");
+    const settings = join(openCodexHome, "colab.json");
+    const target = join(openCodexHome, "target.json");
+    renameSync(settings, target);
+    symlinkSync(target, settings);
+    const first = colabPolicyRevision(openCodexHome);
+    expect(first).toMatch(/^[a-f0-9]{64}$/);
+    writeFileSync(nested, JSON.stringify({ version: 1, limits: {}, agentAccess: false }));
+    renameSync(nested, target);
+    expect(colabPolicyRevision(openCodexHome)).not.toBe(first);
+    renameSync(target, nested);
+    expect(colabPolicyRevision(openCodexHome)).toBeUndefined();
+    mkdirSync(target);
+    expect(colabPolicyRevision(openCodexHome)).toBeUndefined();
+  });
+
+  test("a sign-out after the proxy grant blocks the save even if other accounts remain", async () => {
+    const transfers = new Transfers();
+    const send: SendToColab = async (url, request) => {
+      if (!url.includes("accessOnly=1")) return complete();
+      expect(request.publication).toBe(origin.receipt);
+      expect(url).not.toContain(origin.receipt);
+      const decision = grant();
+      const update = join(openCodexHome, "auth.next");
+      writeFileSync(update, "{}");
+      renameSync(update, join(openCodexHome, "auth.json"));
+      return decision;
+    };
+    const id = await startDownload(transfers, send,
+      { remotePath: "result", path: "code.py", runtime: "ocx-one", client: origin.client, overwrite: true }, allowed);
+    expect(await codeOf(transfers.wait(id, 5_000))).toBe("access_unverified");
+    expect(readFileSync(join(project, "code.py"), "utf8")).toBe("print(1)");
+    expect(readdirSync(project).filter(name => name.endsWith(".part"))).toEqual([]);
+  });
+
+  test("a credential writer blocks a grant without submitting the filesystem operation", async () => {
+    const submit = await authorizeFilePublication(async () => grant(), new AbortController().signal, origin);
+    const db = new Database(join(openCodexHome, CREDENTIAL_FENCE_FILENAME), { create: true });
+    const issued: number[] = [];
+    try {
+      db.exec("BEGIN EXCLUSIVE");
+      expect(() => submit(async () => { issued.push(1); })).toThrow("could not confirm permission");
+      expect(issued).toHaveLength(0);
+    } finally { db.close(); }
+  });
+
   test("a lock-release error cannot mask a submission or start a second operation", async () => {
-    const submit = await authorizeFilePublication(async () => grant(), new AbortController().signal);
     const locked = mutation.withConfigMutationLockSync;
     const spy = spyOn(mutation, "withConfigMutationLockSync").mockImplementation((run, dir) => {
       locked(run, dir);
@@ -412,12 +463,14 @@ describe("a transfer that takes longer than one call", () => {
     });
     let count = 0;
     try {
+      const submit = await authorizeFilePublication(async () => grant(), new AbortController().signal, origin);
       const outcome = submit(() => {
         mutation.readConfigGenerationInCurrentMutationTransaction();
         count++;
         return Promise.resolve("submitted");
       });
       expect(await outcome).toBe("submitted");
+      expect(spy).toHaveBeenCalledTimes(1);
       expect(count).toBe(1);
     } finally { spy.mockRestore(); }
   });
@@ -428,7 +481,7 @@ describe("a transfer that takes longer than one call", () => {
     let checks = 0;
     const send: SendToColab = async path => {
       if (path.includes("accessOnly=1")) return ++checks === 1 ? grant() : Response.json({ agentAccess: false });
-      return new Response("ok", { headers: { "x-colab-file-size": "2" } });
+      return complete();
     };
     try {
       const id = await startDownload(transfers, send,
@@ -452,7 +505,7 @@ describe("a transfer that takes longer than one call", () => {
         throw new ColabToolError("proxy_unreachable", "Offline");
       }
       reads++;
-      return new Response("ok", { headers: { "x-colab-file-size": "2" } });
+      return complete();
     };
     const id = await startDownload(transfers, send,
       { remotePath: "result", path: "code.py", runtime: "ocx-one", client: "a", overwrite: true }, allowed);
@@ -529,7 +582,8 @@ describe("a transfer that takes longer than one call", () => {
     let calls = 0;
     const send: SendToColab = async path => {
       if (path.includes("accessOnly=1")) return grant();
-      return ++calls === 1 ? new Response("abcd", { headers: { "x-colab-file-size": "10" } }) : new Response(tail);
+      return ++calls === 1 ? new Response("abcd", { headers: { "x-colab-file-size": "10" } })
+        : new Response(tail, { headers: { "x-ocx-colab-publish": origin.receipt } });
     };
     const request = { remotePath: "a", path: "code.py", overwrite: true, runtime: "ocx-one", client: "a" };
     const id = await startDownload(transfers, send, request, allowed);
