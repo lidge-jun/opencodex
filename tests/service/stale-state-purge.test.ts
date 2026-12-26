@@ -54,7 +54,10 @@ describe("snapshot-guarded stale-state purge", () => {
 
   test("handleStop snapshots stale state before probing and purges through the guards", () => {
     const cliSource = readFileSync(repoPath("src", "cli", "index.ts"), "utf8");
-    const stopFn = cliSource.slice(cliSource.indexOf("async function handleStop("), cliSource.indexOf("async function handleUninstall()"));
+    const stopUnlocked = readFileSync(repoPath("src", "cli", "stop-unlocked.ts"), "utf8");
+    const wrapper = cliSource.slice(cliSource.indexOf("async function handleStop("), cliSource.indexOf("async function handleRecoverHistory()"));
+    const unlockedAt = stopUnlocked.indexOf("export async function handleStopUnlocked(");
+    const stopFn = wrapper + stopUnlocked.slice(unlockedAt);
 
     const snapshotAt = stopFn.indexOf("const stalePidValue = readPidFileValue()");
     // The orphan probe opts into package-tree fenced identity (#5496); its position is what matters.

@@ -470,9 +470,9 @@ describe("turn lease and listener timeout", () => {
 });
 
 test("the loopback listener hands /v1/videos paths to the same matcher and nothing broader", async () => {
-  const source = await Bun.file(repoPath("src", "server", "index.ts")).text();
+  const source = await Bun.file(repoPath("src", "server", "index", "listener-route-policy.ts")).text();
   const start = source.indexOf("function loopbackRouteAllowed");
-  const gate = source.slice(start, source.indexOf("\n  }", start));
+  const gate = source.slice(start, source.indexOf("\n}", start));
   expect(gate).toContain('if (path === "/v1/videos" || path.startsWith("/v1/videos/")) return matchVideoRoute(req.method, path) !== undefined;');
   // The one gate line names the bare path and its subtree, and delegates both to matchVideoRoute.
   expect(gate.match(/\/v1\/videos/g)?.length).toBe(2);

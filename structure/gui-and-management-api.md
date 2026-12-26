@@ -44,7 +44,7 @@ The shared server request path follows the Responses
 [core module ownership](transports/responses.md#core-module-ownership). This surface retains its existing behavior. The configuration-only [priority failback](providers/openai-accounts.md#ongoing-priority-failback) preference adds no new dashboard control or account-eligibility override.
 
 The Overview Memory routing panel reads and saves optional per-phase `memoryModels` through
-`src/server/management/config-routes.ts`. Settings GET and PUT echo the persisted block; PUT
+`src/server/management/config-routes.ts` and `src/server/management/config-routes.ts`. Settings GET and PUT echo the persisted block; PUT
 rejects malformed targets without dropping unrelated config. An unknown saved model remains
 visible for correction, and disabling a phase removes its effort setting. The route contract is
 defined by [memory phase routing](transports/responses-failover.md#memory-phase-routing). Settings GET/PUT also expose the existing `replayRefusalRetryable` opt-in; its live persistence and failure behavior follow the [replay-refusal contract](transports/responses-failover.md#ambiguous-connection-reset-replay-boundary).
@@ -572,7 +572,7 @@ Pairing-grant source limiting applies only to invalid guesses from an allowed br
 
 ## Durable provider PATCH
 
-Provider editor snapshots and management writes validate provider-wide `inputModalities` through `providerManagementConfigError` in `src/server/auth-cors.ts`, sharing the [config modality contract](config.md#explicit-per-model-capability-declarations). The model catalog describes capability. The [runtime](runtime.md) separately checks the requesting key’s scope against the selected Vision helper. Malformed declarations are refused before persistence or catalog refresh; the field remains editor-owned rather than a credential or derived DTO field. `PUT /api/combos` shares this transaction for combo changes, rename references, disabled selectors and request-only Vision Sidecar enrollment; see `tests/routing/combo-vision-enrollment.test.ts`.
+Provider editor snapshots and management writes validate provider-wide `inputModalities` through `providerManagementConfigError` in `src/server/provider-management-config.ts (re-exported by src/server/auth-cors.ts)`, sharing the [config modality contract](config.md#explicit-per-model-capability-declarations). The model catalog describes capability. The [runtime](runtime.md) separately checks the requesting key’s scope against the selected Vision helper. Malformed declarations are refused before persistence or catalog refresh; the field remains editor-owned rather than a credential or derived DTO field. `PUT /api/combos` shares this transaction for combo changes, rename references, disabled selectors and request-only Vision Sidecar enrollment; see `tests/routing/combo-vision-enrollment.test.ts`.
 
 `src/server/management/provider-routes.ts` commits every provider PATCH variant through
 `src/server/management/provider-patch-transaction.ts`, including standalone default-provider

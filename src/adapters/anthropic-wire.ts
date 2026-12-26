@@ -1,7 +1,6 @@
 import { keepAnthropicReplayBlock } from "./anthropic-rejection-memo";
 import { anthropicDeclaredTools } from "./anthropic-tool-catalog";
 import { anthropicReplayContent } from "./anthropic-replay";
-import type { IncomingMeta } from "./base";
 import { type AdapterTierMetadata } from "../providers/fastwire";
 import { ANTHROPIC_FAST_MODE_BETA } from "../providers/anthropic-fast";
 import { createToolCallIdAllocator } from "./tool-call-id";
@@ -19,7 +18,6 @@ import type {
 } from "../types";
 import { namespacedToolName } from "../types";
 import {
-  ANTHROPIC_OAUTH_BETA,
   applyClaudeToolPrefix,
   stripClaudeToolPrefix,
 } from "../oauth/anthropic";
@@ -27,14 +25,6 @@ import { parseDataUrl } from "./image";
 import { createAnthropicInputSchemaNormalizer } from "./anthropic-input-schema";
 import { identifyRoutedModel } from "./identity";
 import { redactSecretString } from "../lib/redact";
-import {
-  CLAUDE_CODE_HEADERS,
-  claudeCodeSessionId,
-} from "./client-fingerprint";
-import {
-  CLAUDE_CLI_SDK_PACKAGE_VERSION,
-  CLAUDE_CLI_USER_AGENT,
-} from "../providers/claude-cli-identity";
 import { buildNonOpenAIToolCatalogNudgeForTools } from "./tool-catalog-nudge";
 import { isLikelyRealAnthropicThinkingSignature } from "../responses/reasoning-envelope";
 import {
@@ -402,10 +392,6 @@ export function anthropicContentFilterIncomplete(
   };
 }
 
-export function isAnthropicRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 export function anthropicStructuralValueType(value: unknown): string {
   if (value === null) return "null";
   return Array.isArray(value) ? "array" : typeof value;
@@ -463,217 +449,40 @@ export function usesNativeAnthropicEndpoint(provider: OcxProviderConfig): boolea
   }
 }
 
-/** Normalize provider baseUrl paths ending in `/`, `/v1`, or `/v1/messages` to `{origin}/v1/messages`. */
-export function anthropicMessagesUrl(baseUrl: string): string {
-  try {
-    new URL(baseUrl);
-  } catch {
-    throw new Error(`anthropic provider has malformed baseUrl: ${baseUrl}`);
-  }
-  const trimmed = baseUrl.trim().replace(/\/+$/, "");
-  const root = trimmed.replace(/\/v1\/messages\/?$/i, "").replace(/\/v1\/?$/i, "").replace(/\/+$/, "");
-  return `${root}/v1/messages`;
-}
+import { isAnthropicRecord } from "./anthropic-wire-shape";
+export { anthropicMessagesUrl, isAnthropicRecord } from "./anthropic-wire-shape";
+import {
+  serverToolInput,
+  streamedToolArgumentsParse,
+  toolUseArguments,
+  usableToolUseId,
+} from "./anthropic-tool-arguments";
+export {
+  serverToolInput,
+  streamedToolArgumentsParse,
+  toolUseArguments,
+  usableToolUseId,
+};
 
-function synthesizeToolUseId(): string {
-  return `toolu_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
-}
+import {
+  ANTHROPIC_API_VERSION,
+  anthropicApiKeyForRequest,
+  anthropicBaseRequestHeaders,
+  applyAnthropicKeyAuth,
+  applyAnthropicOAuthAuth,
+  resolveAnthropicMessagesUrl,
+  resolveTranslatedAnthropicSessionKey,
+} from "./anthropic-request-auth";
+export {
+  ANTHROPIC_API_VERSION,
+  anthropicApiKeyForRequest,
+  anthropicBaseRequestHeaders,
+  applyAnthropicKeyAuth,
+  applyAnthropicOAuthAuth,
+  resolveAnthropicMessagesUrl,
+  resolveTranslatedAnthropicSessionKey,
+};
 
-/**
- * A tool_use id that a client can actually echo back. `??` only catches a missing
- * field, so an Anthropic-compatible relay that sends `""` or `"   "` produced a
- * call whose id round-trips as blank — the next turn then cannot pair the result
- * with its call. Treat blank as absent and synthesize (#765).
- */
-export function usableToolUseId(id: unknown): string {
-  return typeof id === "string" && id.trim() ? id : synthesizeToolUseId();
-}
-
-/**
- * Bound repair for a malformed tool-arguments string under the compatibility profile (#658):
- * a gateway such as AgentRouter can concatenate JSON objects (`{}{"value":42}`). Find the
- * last parseable JSON object by scanning suffixes from each object-open brace and prefixes
- * ending at each object-close brace. Both scans walk backwards from the end trying at most
- * `maxCandidates` positions, so no offset index is ever materialized: a brace-dense hostile
- * input costs at most 2 × maxCandidates bounded JSON.parse attempts and no extra storage.
- * Inputs above MAX_REPAIRABLE_TOOL_ARGUMENT_BYTES are not repaired at all.
- */
-const MAX_REPAIRABLE_TOOL_ARGUMENT_BYTES = 1024 * 1024;
-
-/**
- * Whether `input` encodes to more than `max` UTF-8 bytes, with an early exit so the check
- * itself never allocates a copy of a hostile string. `string.length` counts UTF-16 code
- * units, which undercounts astral text by 2x against a byte budget.
- */
-function utf8BytesExceed(input: string, max: number): boolean {
-  let bytes = 0;
-  for (let i = 0; i < input.length; i++) {
-    const code = input.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < input.length
-      && input.charCodeAt(i + 1) >= 0xdc00 && input.charCodeAt(i + 1) <= 0xdfff) {
-      // A complete surrogate pair is one 4-byte scalar. Anything else — a high surrogate
-      // followed by another high surrogate or a non-surrogate — encodes as two separate
-      // U+FFFD replacements, so the next unit must NOT be skipped.
-      bytes += 4;
-      i++;
-    } else bytes += 3; // lone surrogates encode as U+FFFD (3 bytes)
-    if (bytes > max) return true;
-  }
-  return false;
-}
-
-function lastValidJsonObject(input: string, maxCandidates: number): string | undefined {
-  const tryParseObject = (candidate: string): string | undefined => {
-    try {
-      const parsed = JSON.parse(candidate) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return candidate;
-    } catch { /* keep scanning */ }
-    return undefined;
-  };
-  let scanFrom = input.length - 1;
-  for (let tried = 0; tried < maxCandidates && scanFrom >= 0; tried++) {
-    const open = input.lastIndexOf("{", scanFrom);
-    if (open === -1) break;
-    const repaired = tryParseObject(input.slice(open));
-    if (repaired !== undefined) return repaired;
-    scanFrom = open - 1;
-  }
-  scanFrom = input.length - 1;
-  for (let tried = 0; tried < maxCandidates && scanFrom >= 0; tried++) {
-    const close = input.lastIndexOf("}", scanFrom);
-    if (close === -1) break;
-    const repaired = tryParseObject(input.slice(0, close + 1));
-    if (repaired !== undefined) return repaired;
-    scanFrom = close - 1;
-  }
-  return undefined;
-}
-
-export function toolUseArguments(input: unknown, lenient = false): string {
-  if (typeof input === "string") {
-    const trimmed = input.trim();
-    if (!trimmed) return "{}";
-    try {
-      JSON.parse(trimmed);
-      return trimmed;
-    } catch {
-      if (lenient && !utf8BytesExceed(trimmed, MAX_REPAIRABLE_TOOL_ARGUMENT_BYTES)) {
-        const repaired = lastValidJsonObject(trimmed, 32);
-        if (repaired !== undefined) return repaired;
-      }
-      // A tool call's arguments must be a JSON object. Re-encoding an unparseable string as a
-      // JSON *string* is the double-encoding #765 reports: the caller then receives
-      // `"get weather"` where an object was required and the tool call is unusable either way.
-      // An empty object at least fails in the tool's own argument validation.
-      return "{}";
-    }
-  }
-  return JSON.stringify(input ?? {});
-}
-
-/**
- * Whether arguments assembled from a stream's `input_json_delta` fragments are usable.
- * A tool block that sent no fragments at all is fine — that is a no-argument call. Anything
- * else has to parse, because unlike the non-stream path the fragments have already been
- * forwarded to the client and cannot be repaired after the fact.
- */
-export function streamedToolArgumentsParse(assembled: string): boolean {
-  const trimmed = assembled.trim();
-  if (!trimmed) return true;
-  try {
-    JSON.parse(trimmed);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** A server tool's complete streamed input; undefined when it cannot be recovered. */
-export function serverToolInput(json: string): Record<string, unknown> | undefined {
-  try {
-    const input = JSON.parse(json) as unknown;
-    return isAnthropicRecord(input) ? input : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function anthropicKeyUsesBearer(provider: OcxProviderConfig): boolean {
-  return provider.apiKeyTransport === "bearer";
-}
-
-/** The `anthropic-version` every Messages request from this proxy pins. */
-export const ANTHROPIC_API_VERSION = "2023-06-01";
-
-/**
- * The fixed headers of every Messages request this proxy builds, before credentials. Shared by
- * the adapter and the managed native lane so both pin the same version and client identity.
- */
-export function anthropicBaseRequestHeaders(stream: boolean | undefined): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    "anthropic-version": ANTHROPIC_API_VERSION,
-    "Accept": stream ? "text/event-stream" : "application/json",
-    "User-Agent": `@anthropic-ai/sdk/${CLAUDE_CLI_SDK_PACKAGE_VERSION}`,
-  };
-}
-
-/** The configured credential used by the non-OAuth Messages serializer. */
-export function anthropicApiKeyForRequest(provider: OcxProviderConfig): string | undefined {
-  return provider.authMode !== "oauth" && typeof provider.apiKey === "string" ? provider.apiKey : undefined;
-}
-
-/** Key-auth credential placement: `x-api-key`, or a bearer when the provider asks for one. */
-export function applyAnthropicKeyAuth(headers: Record<string, string>, provider: OcxProviderConfig): void {
-  const apiKey = anthropicApiKeyForRequest(provider);
-  if (apiKey === undefined) return;
-  if (anthropicKeyUsesBearer(provider)) headers["Authorization"] = `Bearer ${apiKey}`;
-  else headers["x-api-key"] = apiKey;
-}
-
-export function resolveTranslatedAnthropicSessionKey(parsed: OcxParsedRequest, incoming?: IncomingMeta): string | undefined {
-  return parsed._codexOwnThreadId?.trim()
-    || parsed._clientThreadId?.trim()
-    || (parsed.options.promptCacheKey?.trim() || undefined)
-    || incoming?.headers?.get("x-claude-code-session-id")?.trim()
-    || incoming?.headers?.get("session_id")?.trim()
-    || incoming?.headers?.get("session-id")?.trim()
-    || incoming?.headers?.get("thread-id")?.trim()
-    || undefined;
-}
-
-/**
- * OAuth (Claude Pro/Max) credential placement: the bearer, the OAuth beta pair and the Claude
- * Code client fingerprint. Shared by the adapter and the managed native lane.
- */
-export function applyAnthropicOAuthAuth(headers: Record<string, string>, accessToken: string, sessionKey?: string | null): void {
-  headers["Authorization"] = `Bearer ${accessToken}`;
-  headers["anthropic-beta"] = ANTHROPIC_OAUTH_BETA;
-  headers["User-Agent"] = CLAUDE_CLI_USER_AGENT;
-  // Match the real Claude Code CLI request fingerprint: a valid OAuth token with an empty
-  // header set is a non-first-party signature. (cch billing-header signing is intentionally
-  // out of scope — brittle and version-coupled.)
-  Object.assign(headers, CLAUDE_CODE_HEADERS);
-  headers["X-Claude-Code-Session-Id"] = claudeCodeSessionId(accessToken, sessionKey);
-  headers["x-client-request-id"] = crypto.randomUUID();
-}
-
-/** The provider's Messages endpoint, refusing a base URL with an unresolved `{placeholder}`. */
-export function resolveAnthropicMessagesUrl(provider: Pick<OcxProviderConfig, "baseUrl">): string {
-  const url = anthropicMessagesUrl(provider.baseUrl);
-  // indexOf instead of a regex: \{[^}]*\} is quadratic on brace-only input (CodeQL js/polynomial-redos).
-  const openBrace = url.indexOf("{");
-  const closeBrace = openBrace === -1 ? -1 : url.indexOf("}", openBrace);
-  const unresolvedPlaceholder = closeBrace === -1 ? undefined : url.slice(openBrace, closeBrace + 1);
-  if (unresolvedPlaceholder) {
-    throw new Error(`anthropic baseUrl contains unresolved ${unresolvedPlaceholder}`);
-  }
-  return url;
-}
-
-/** Map a Responses reasoning effort to an Anthropic extended-thinking budget (tokens, >= 1024). */
 export function reasoningBudget(effort: string): number {
   switch (effort) {
     case "minimal": return 1024;

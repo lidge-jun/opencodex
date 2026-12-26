@@ -20,6 +20,7 @@ import {
 } from "../../src/server/auth-cors";
 import { buildProviderTableBlock, shouldInjectApiAuthHeader } from "../../src/codex/inject";
 import { effectiveLoopbackListenerPort, loopbackCompanionAllowed } from "../../src/codex/loopback-target";
+import { loopbackRouteAllowed, managementIngressRouteAllowed } from "../../src/server/index/listener-route-policy";
 import { validateConfigCandidate } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 
@@ -93,18 +94,18 @@ describe("loopback listener policy view", () => {
 });
 
 describe("local client inference wires on the loopback listener (#4236)", () => {
-  // src/server/index.ts is a facade now. The allowlist closure stayed in the composition root
-  // while the route branches moved into the serve-options leaf, and the tests below read both:
-  // the allowlist shape from the root, the chat wire's CORS tail from the leaf. Reading only
-  // the facade left indexOf at -1 and sliced an empty branch, so the CORS assertions passed
-  // without checking anything.
+  // The allowlist lives in listener-route-policy.ts. The route branches live in the
+  // serve-options leaf, and the tests below read both: the allowlist shape from the policy
+  // module, the chat wire's CORS tail from the leaf. Reading only the startup facade left
+  // indexOf at -1 and sliced an empty branch, so the CORS assertions passed without checking
+  // anything.
   const source = [
-    readFileSync(new URL("../../src/server/index.ts", import.meta.url), "utf8"),
+    readFileSync(new URL("../../src/server/index/listener-route-policy.ts", import.meta.url), "utf8"),
     readFileSync(new URL("../../src/server/index/serve-options.ts", import.meta.url), "utf8"),
   ].join("\n");
 
   test("the allowlist admits all three wires as POST and nothing else about them", () => {
-    // The allowlist is a closure inside startServer, so this reads the entry itself. The
+    // The allowlist is its own module, so this reads the entry itself. The
     // integration file proves the socket behaviour; this pins the SHAPE, because "admit the
     // path" and "admit the path for any method" are one character apart.
     expect(source).toContain(
@@ -430,5 +431,59 @@ describe("injected Codex provider block", () => {
     expect(block).toContain('base_url = "http://127.0.0.1:10200/v1"');
     expect(block).not.toContain("env_http_headers");
     expect(block).not.toContain("env_key");
+  });
+});
+
+describe("listener route allowlists", () => {
+  const hub = { runtimeRole: "hub" } as const;
+
+  function ask(allow: (url: URL, req: Request) => boolean, method: string, path: string, headers: Record<string, string> = {}): boolean {
+    const url = new URL(`http://127.0.0.1${path}`);
+    return allow(url, new Request(url, { method, headers }));
+  }
+
+  test("the loopback listener admits the direct-spawn wires and refuses management", () => {
+    const allow = (method: string, path: string, headers: Record<string, string> = {}) => ask(loopbackRouteAllowed, method, path, headers);
+    expect(allow("POST", "/v1/responses")).toBe(true);
+    expect(allow("GET", "/v1/responses")).toBe(false);
+    expect(allow("GET", "/v1/responses", { upgrade: "websocket" })).toBe(true);
+    expect(allow("POST", "/v1/embeddings")).toBe(true);
+    expect(allow("POST", "/v1/messages/count_tokens")).toBe(true);
+    expect(allow("POST", "/v1/videos")).toBe(true);
+    expect(allow("GET", "/v1/videos/abc")).toBe(true);
+    expect(allow("POST", "/v1/videos/abc")).toBe(false);
+    expect(allow("GET", "/v1/models")).toBe(true);
+    expect(allow("POST", "/v1/models")).toBe(false);
+    expect(allow("POST", "/v1/models/gemini-2.5-flash:generateContent")).toBe(true);
+    expect(allow("GET", "/v1/models/gemini-2.5-flash:generateContent")).toBe(false);
+    expect(allow("POST", "/v1/realtime")).toBe(false);
+    expect(allow("GET", "/v1/realtime", { upgrade: "websocket" })).toBe(true);
+    expect(allow("POST", "/v1/live")).toBe(true);
+    expect(allow("POST", "/v1/realtime/calls")).toBe(true);
+    expect(allow("GET", "/v1/live/call-1", { upgrade: "websocket" })).toBe(true);
+    expect(allow("GET", "/v1/live/call-1")).toBe(false);
+    expect(allow("POST", "/v1/alpha/notes/v2/read_file")).toBe(true);
+    expect(allow("GET", "/v1/alpha/notes/v2/read_file")).toBe(false);
+    expect(allow("GET", "/api/logs")).toBe(false);
+    expect(allow("GET", "/healthz")).toBe(false);
+  });
+
+  test("hub management admits the dashboard and refuses the data plane", () => {
+    const allow = (method: string, path: string, headers: Record<string, string> = {}) =>
+      ask((url, req) => managementIngressRouteAllowed(hub, url, req), method, path, headers);
+    expect(allow("GET", "/api/logs")).toBe(true);
+    expect(allow("POST", "/api/chat")).toBe(false);
+    expect(allow("GET", "/api/tags")).toBe(false);
+    expect(allow("GET", "/v1beta/models")).toBe(false);
+    expect(allow("GET", "/v1/models")).toBe(false);
+    expect(allow("GET", "/healthz")).toBe(false);
+    expect(allow("GET", "/readyz")).toBe(false);
+    expect(allow("GET", "/")).toBe(true);
+    expect(allow("POST", "/")).toBe(false);
+    expect(allow("GET", "/settings")).toBe(true);
+    expect(allow("GET", "/missing-page.html")).toBe(false);
+    expect(allow("GET", "/%ZZ")).toBe(false);
+    expect(allow("POST", "/opencodex-session")).toBe(true);
+    expect(allow("PUT", "/opencodex-session")).toBe(false);
   });
 });

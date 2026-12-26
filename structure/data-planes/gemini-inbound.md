@@ -15,7 +15,7 @@ may be URL-encoded, and may carry a doubled `models/` prefix. `/v1/` counts only
 `:method`, so OpenCodex's own `GET /v1/models` and every other `/v1/*` route are untouched. A wrong
 HTTP method on a recognised path is a native 405 with `Allow`. `src/server/index/gemini-routes.ts`
 matches in `serve-options.ts` next to the Ollama arm. The routes are data plane only:
-`managementIngressRouteAllowed` in `src/server/index.ts` denies them and all of `/v1beta/`, and the
+`managementIngressRouteAllowed` in `src/server/index/listener-route-policy.ts` denies them and all of `/v1beta/`, and the
 package-tree fence answers them in the Gemini error shape. The unauthenticated data-loopback
 allowlist admits each path with its own HTTP method only (a wrong method is a 404 there, not the
 405), because `ocx connect agy` points the CLI at that socket; admission still comes from the

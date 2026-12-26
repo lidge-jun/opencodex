@@ -575,12 +575,18 @@ describe("a busy preferred port never becomes a second proxy (#5004)", () => {
  */
 describe("a sibling start leaves shared client routing to the live owner", () => {
   const cliSource = readFileSync(repoPath("src/cli/index.ts"), "utf8");
+  const stopSource = readFileSync(repoPath("src/cli/stop-unlocked.ts"), "utf8");
   const slice = (from: string, to: string): string => {
     const at = cliSource.indexOf(from);
     const end = cliSource.indexOf(to, at);
     expect(at).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(at);
     return cliSource.slice(at, end);
+  };
+  const stopSlice = (from: string): string => {
+    const at = stopSource.indexOf(from);
+    expect(at).toBeGreaterThan(-1);
+    return stopSource.slice(at);
   };
 
   test("the exit-teardown matrix", () => {
@@ -638,7 +644,7 @@ describe("a sibling start leaves shared client routing to the live owner", () =>
   });
 
   test("ocx stop of a sibling claims no receipt and restores nothing", () => {
-    const stop = slice("async function handleStopUnlocked(", "async function handleUninstall(");
+    const stop = stopSlice("async function handleStopUnlocked(");
     const readAt = stop.indexOf("const initialRuntime = readRuntimePort();");
     const siblingAt = stop.indexOf("const siblingOfPort = initialRuntime?.siblingOfPort;");
     expect(readAt).toBeGreaterThan(-1);
@@ -685,7 +691,7 @@ describe("a sibling start leaves shared client routing to the live owner", () =>
     expect(siblingStopFoundOwner(undefined, { port: 10100, source: "config" })).toBe(false);
 
     // Wiring: the orphan path asks before it may stop anything it found, and reports success.
-    const stop = slice("async function handleStopUnlocked(", "async function handleUninstall(");
+    const stop = stopSlice("async function handleStopUnlocked(");
     const findAt = stop.indexOf("const live = await findLiveProxy({ acceptPackageTreeFenced: true, ...orphanDiscoveryCap() });");
     const askAt = stop.indexOf("if (siblingStopFoundOwner(siblingOfPort, live)) {");
     const attestAt = stop.indexOf('} else if (live?.pid && (await proveLiveProxyOwnedByHome(live)) !== "proven") {');

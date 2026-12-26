@@ -1073,7 +1073,7 @@ export async function* streamChatEvents(req: CloudChatRequest): AsyncGenerator<C
       const enriched =
         `Cognition denied this request (permission_denied). If tool descriptions ` +
         `are present, a blocklisted phrase may have triggered this — see the ` +
-        `COGNITION_BLOCKLIST_REWRITES table in cloud-direct/chat.ts. A phrase ` +
+        `COGNITION_BLOCKLIST_REWRITES table in cloud-direct/chat-request.ts. A phrase ` +
         `quoted inside history data (message text, thinking, tool-call args) can ` +
         `also trip it; OPENCODEX_DEVIN_SANITIZE_DATA_SURFACES=1 extends the ` +
         `rewrite to those surfaces at the cost of altering quoted content. ` +

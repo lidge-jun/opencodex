@@ -10,6 +10,23 @@ import { codexRuntimeStateEpoch, loadPersistedCodexRuntime } from "./runtime";
  * its publication fences stay in `model-entitlements.ts`.
  */
 
+const CODEX_MODELS_ENDPOINT = "https://chatgpt.com/backend-api/codex/models";
+
+/**
+ * Upstream filters this roster by the client version it is told, and `client_version` is a
+ * required parameter — a measured `0.60.0` returns zero models where `0.142.2` returns five
+ * (devlog/_fin/260817_native_gpt56_1m_context/001_measurement_evidence.md). Asking as
+ * `0.0.0` therefore describes what a prehistoric client may use, and treating that as the
+ * account's entitlement hides models the account genuinely owns (#2886).
+ *
+ * A version must be supplied by the caller. There is deliberately no default: inventing one
+ * either manufactures a confirmed negative (the defect) or advertises models the installed
+ * runtime cannot drive (#2548, from the opposite side).
+ */
+export function codexModelsUrl(clientVersion: string): string {
+  return `${CODEX_MODELS_ENDPOINT}?client_version=${encodeURIComponent(clientVersion)}`;
+}
+
 /** A version string upstream can filter on. Rejects empty and the `0.0.0` placeholder. */
 export function isUsableCodexClientVersion(value: string | null | undefined): value is string {
   if (typeof value !== "string") return false;

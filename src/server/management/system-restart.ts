@@ -64,6 +64,16 @@ import {
 import { spawnReplacementStart } from "../restart-replacement";
 import { retireRestartParentOwnership } from "../restart-parent-ownership";
 
+import {
+  acquireExplicitShutdownIntent,
+  automaticHandoffBlocked,
+  automaticHandoffIsHeld,
+  noteExplicitShutdownRequested,
+  notifyShutdownIntentWaiters,
+  resetExplicitShutdownIntents,
+  waitForAutomaticHandoffClear,
+} from "./system-restart-intent";
+export { acquireExplicitShutdownIntent, noteExplicitShutdownRequested };
 export { MEMORY_DRAIN_RESTART_MS, REPLACEMENT_READY_TIMEOUT_MS } from "../../lib/system-restart-contract";
 export { waitForReplacementReady, type ReplacementReadinessIo } from "../restart-replacement";
 export const DEADLINE_LISTENER_STOP_TIMEOUT_MS = 5_000;
@@ -171,42 +181,14 @@ function waitForBoundedSettlement(
   });
 }
 
-/**
- * Accepted stops and signals permanently veto automatic handoff. Management requests carry
- * separate temporary intents while teardown awaits, so a refusal can release its own intent
- * without clearing another pending stop, an accepted stop, or a signal.
- */
-let explicitShutdownRequested = false;
-const pendingShutdownIntents = new Set<object>();
-const shutdownIntentWaiters = new Set<() => void>();
-function shutdownIntentChanged(): void {
-  const waiters = [...shutdownIntentWaiters];
-  shutdownIntentWaiters.clear();
-  for (const resolve of waiters) resolve();
-}
-function nextShutdownIntentChange(): Promise<void> {
-  return new Promise(resolve => { shutdownIntentWaiters.add(resolve); });
-}
-export function noteExplicitShutdownRequested(): void {
-  explicitShutdownRequested = true;
-  shutdownIntentChanged();
-}
 
-/** Veto automatic handoff while a stop is pending; release only this caller's intent. */
-export function acquireExplicitShutdownIntent(): () => void {
-  const intent = {};
-  pendingShutdownIntents.add(intent);
-  return () => { if (pendingShutdownIntents.delete(intent)) shutdownIntentChanged(); };
-}
 
 /** Test seam — reset between tests. */
 export function setSystemRestartIoForTests(io: SystemRestartIo = {}): void {
   restartIo = io;
   restartAccepted = false;
   acceptedDrainGraceMs = MEMORY_DRAIN_RESTART_MS;
-  explicitShutdownRequested = false;
-  pendingShutdownIntents.clear();
-  shutdownIntentChanged();
+  resetExplicitShutdownIntents();
 }
 
 /** The port this process is listening on, or undefined when that cannot be established. */
@@ -309,7 +291,7 @@ async function completeDeferredParentExitHandoff(
   canHandoff: () => boolean = () => true,
   automatic = false,
 ): Promise<void> {
-  while (automatic && pendingShutdownIntents.size > 0 && !explicitShutdownRequested) await nextShutdownIntentChange();
+  while (automatic && automaticHandoffIsHeld()) await waitForAutomaticHandoffClear();
   if (!canHandoff()) return;
   try {
     await (io.spawnStart ?? spawnDetachedStart)(port, false);
@@ -334,7 +316,7 @@ async function completeDeadlineRestartHandoff(
   canHandoff: () => boolean = () => true,
   automatic = false,
 ): Promise<void> {
-  while (automatic && pendingShutdownIntents.size > 0 && !explicitShutdownRequested) await nextShutdownIntentChange();
+  while (automatic && automaticHandoffIsHeld()) await waitForAutomaticHandoffClear();
   if (!canHandoff()) return;
   if (handOffToDesktop(io, exitProcess)) return;
   const supervised = (io.isSupervisedServiceChild ?? (() => isSupervisedServiceChild(io)))();
@@ -408,7 +390,7 @@ export function acceptSystemRestart(io: SystemRestartIo = restartIo, admission: 
       pending = false;
       vetoed = true;
       releasePending();
-      shutdownIntentChanged();
+      notifyShutdownIntentWaiters();
     });
     const now = io.now ?? Date.now;
     const acceptedAtMs = now();
@@ -435,13 +417,13 @@ export function acceptSystemRestart(io: SystemRestartIo = restartIo, admission: 
     schedule(async () => {
       if (vetoed) return;
       // Keep the one admitted restart queued until every temporary stop intent settles.
-      while (automatic && pendingShutdownIntents.size > 0 && !explicitShutdownRequested && !vetoed) await nextShutdownIntentChange();
+      while (automatic && automaticHandoffIsHeld() && !vetoed) await waitForAutomaticHandoffClear();
       if (vetoed) return;
       pending = false;
       const canHandoff = () => {
         // Only admission-bound (automatic) restarts yield to an explicit stop; manual restart
         // requests keep their existing semantics.
-        if (admission.onAccepted && (explicitShutdownRequested || pendingShutdownIntents.size > 0)) return false;
+        if (admission.onAccepted && automaticHandoffBlocked()) return false;
         try { return admission.beforeScheduledDrain?.() ?? true; }
         catch { return false; } // Unknown ownership is not authority to restart.
       };
@@ -461,7 +443,7 @@ export function acceptSystemRestart(io: SystemRestartIo = restartIo, admission: 
         () => drain(undefined, Math.max(0, drainDeadlineMs - now())),
       );
       let drainOutcome = await waitForRestartDrain(drainPromise, restartDeadlineMs, now, scheduleDeadline);
-      while (automatic && pendingShutdownIntents.size > 0 && !explicitShutdownRequested) await nextShutdownIntentChange();
+      while (automatic && automaticHandoffIsHeld()) await waitForAutomaticHandoffClear();
       if (!canHandoff()) return;
       if (automatic && now() >= restartDeadlineMs) drainOutcome = "deadline";
       const exitProcess = io.exitProcess ?? ((code: number) => { process.exit(code); });
@@ -498,7 +480,7 @@ export function acceptSystemRestart(io: SystemRestartIo = restartIo, admission: 
         return;
       }
       try {
-        while (automatic && pendingShutdownIntents.size > 0 && !explicitShutdownRequested) await nextShutdownIntentChange();
+        while (automatic && automaticHandoffIsHeld()) await waitForAutomaticHandoffClear();
         if (!canHandoff()) return;
         if (automatic && now() >= restartDeadlineMs) {
           await completeDeferredParentExitHandoff(io, exitProcess, restartPort, "deadline", canHandoff, automatic);

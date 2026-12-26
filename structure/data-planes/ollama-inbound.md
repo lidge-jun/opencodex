@@ -9,7 +9,7 @@ matches them in `serve-options.ts` before the management `/api/` catch-all, so e
 path still reaches management authentication. A wrong method gets a native 405 with `Allow`, never
 the management or GUI fallback. OPTIONS on the five paths takes data-plane origin policy and CORS.
 The routes are served only by the authenticated data-plane listener: the unauthenticated loopback
-and hub-link allowlists do not list them, and `managementIngressRouteAllowed` in `src/server/index.ts`
+and hub-link allowlists do not list them, and `managementIngressRouteAllowed` in `src/server/index/listener-route-policy.ts`
 denies them before its `/api/*` admission. The package-tree fence covers them like `/v1/*`.
 
 Admission is reused, not reimplemented. Version, tags and show take the model-discovery admission

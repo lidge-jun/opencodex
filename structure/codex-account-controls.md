@@ -179,8 +179,8 @@ chosen, so it keeps the lock behavior. Coverage: `tests/codex-integration/main-a
 
 The dashboard row mirrors the shadow-call row: the model pick, the effort and the switch each
 save immediately, and the switch writes `enabled: false` — a remembered pause that keeps the
-model — rather than clearing it. Settings projection and writes live beside the hard-lock keys in
-`src/server/management/config-routes.ts`; `null` clears the section. Coverage:
+model — rather than clearing it. Settings projection stays beside the hard-lock keys in
+`src/server/management/config-routes.ts`. Writes live in `src/server/management/config-routes.ts`; `null` clears the section. Coverage:
 `tests/codex-integration/main-account-hard-lock-fallback-routing.test.ts` and the fallback cases in
 `tests/config/settings-main-account-hard-lock.test.ts` plus
 `gui/tests/main-account-hard-lock-setting.test.tsx`. Startup-binding rechecks are covered by

@@ -36,23 +36,6 @@ import {
   resetObservedCodexModelDenialsForTests,
 } from "./observed-model-denials";
 
-const CODEX_MODELS_ENDPOINT = "https://chatgpt.com/backend-api/codex/models";
-
-/**
- * Upstream filters this roster by the client version it is told, and `client_version` is a
- * required parameter — a measured `0.60.0` returns zero models where `0.142.2` returns five
- * (devlog/_fin/260817_native_gpt56_1m_context/001_measurement_evidence.md). Asking as
- * `0.0.0` therefore describes what a prehistoric client may use, and treating that as the
- * account's entitlement hides models the account genuinely owns (#2886).
- *
- * A version must be supplied by the caller. There is deliberately no default: inventing one
- * either manufactures a confirmed negative (the defect) or advertises models the installed
- * runtime cannot drive (#2548, from the opposite side).
- */
-function codexModelsUrl(clientVersion: string): string {
-  return `${CODEX_MODELS_ENDPOINT}?client_version=${encodeURIComponent(clientVersion)}`;
-}
-
 export {
   ACCOUNT_GATED_NATIVE_MODEL_MINIMUM_CLIENT_VERSIONS,
   GATED_MODEL_CLIENT_VERSION_FLOOR,
@@ -65,6 +48,7 @@ export {
   ultraFastEntitlementClientVersion,
 } from "./entitlement-client-version";
 import {
+  codexModelsUrl,
   ACCOUNT_GATED_NATIVE_MODEL_MINIMUM_CLIENT_VERSIONS,
   compareClientVersions,
   isUsableCodexClientVersion,

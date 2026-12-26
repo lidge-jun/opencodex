@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import type { ProviderAccount } from "../oauth/types";
 import type { ProviderQuota } from "./quota-types";
-import { hydrateAccountQuotaCache, persistAccountQuotaCache } from "./quota/account-cache";
 
 export function kiroEvidenceIdentity(account: ProviderAccount): string {
   const cred = account.credential;
@@ -44,5 +43,3 @@ export interface KiroPersistedVerdict {
   identity: string;
 }
 
-export function hydrateKiroAccountState(): void { hydrateAccountQuotaCache(); }
-export function persistKiroAccountState(): void { persistAccountQuotaCache(); }

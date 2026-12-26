@@ -395,7 +395,7 @@ destination receives unchanged whenever a caller sends one itself.
   a future threshold bump. One eager reader, a byte-bounded client queue and a bounded post-cancel
   discard-drain replace the tee without an additional JS rewrite wrapper. Producer teardown removes
   both upstream abort listeners, so a live controller cannot retain its completed native reader.
-  The shared `createSseInspector` factory in `relay.ts` retains the complete inspection side effects,
+  The shared `createSseInspector` factory in `relay-inspector.ts` retains the complete inspection side effects,
   including the #44 late-terminal semantics.
 
 Both client readers retain a bounded, redacted message and the refusal code of the winning bare verdict (the reducer precedence below). EOF synthesis also retains narrowly recognized rate-limit codes (`rate_limit_exceeded`, `rate_limit_error`) overload codes (`server_is_overloaded`, `overloaded_error`), and the client-refusal classes `invalid_request_error`, `authentication_error`, `permission_error`, `not_found_error` (400/401/403/404, the code repeating the class); recognized types apply only without an explicit code.

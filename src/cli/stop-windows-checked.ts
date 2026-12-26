@@ -1,7 +1,7 @@
 /**
  * ocx stop's side of the checked Windows service stop (#7771, 030 "Two parts").
  *
- * handleStopUnlocked in src/cli/index.ts keeps its structure; the Windows-specific
+ * handleStopUnlocked in src/cli/stop-unlocked.ts keeps its structure; the Windows-specific
  * decisions live here so that file does not grow:
  *
  * - snapshotless: Part A runs as the service stop, with admission against the stop

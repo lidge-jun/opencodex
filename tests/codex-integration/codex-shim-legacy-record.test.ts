@@ -513,7 +513,7 @@ describe("on-disk checks (every OS, host filesystem)", () => {
 
 describe("ocx uninstall keeps the config when the shim needs manual restore", () => {
   test("a refused shim step counts as a failure before config removal", () => {
-    const cli = fs.readFileSync(repoPath("src/cli/index.ts"), "utf8");
+    const cli = fs.readFileSync(repoPath("src/cli/uninstall-command.ts"), "utf8");
     const body = cli.slice(cli.indexOf("async function handleUninstall()"));
     const shimStep = body.indexOf("const r = await uninstallCodexShimAsync();");
     const refusal = body.indexOf('if (r.refused) {', shimStep);

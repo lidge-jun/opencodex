@@ -38,9 +38,9 @@ describe("full uninstall command", () => {
     const dispatch = await readText("src/cli/dispatch.ts");
 
     expect(dispatch).toContain("uninstall: async");
-    const cli = await readText("src/cli/index.ts");
+    const cli = await readText("src/cli/uninstall-command.ts");
     expect(cli).toContain("async function handleUninstall()");
-    expect(cli).toContain("uninstallServiceIfInstalled");
+    expect(cli).toContain("uninstallServiceDetailed");
     expect(cli).toContain("uninstallCodexShim");
     expect(cli).toContain("restoreNativeCodex");
     expect(cli).toContain("await removeOwnedConfigAfterDesktopCleanup(observed)");
@@ -49,7 +49,7 @@ describe("full uninstall command", () => {
   });
 
   test("an elevated-run refusal exits before the first teardown step", async () => {
-    const cli = await readText("src/cli/index.ts");
+    const cli = await readText("src/cli/uninstall-command.ts");
     const body = cli.slice(cli.indexOf("async function handleUninstall()"));
     const refusal = body.indexOf("const privilegeRefusal = uninstallPrivilegeRefusal(getConfigDir());");
     const exit = body.indexOf("if (privilegeRefusal) { console.error(`❌ ${privilegeRefusal}`); process.exit(1); }");
@@ -210,8 +210,8 @@ describe("full uninstall command", () => {
   });
 
   test("full uninstall kills the tracked proxy before deleting service assets", async () => {
-    const cli = await readText("src/cli/index.ts");
-    const uninstallBody = cli.slice(cli.indexOf("async function handleUninstall()"), cli.indexOf("type HealthCheck"));
+    const cli = await readText("src/cli/uninstall-command.ts");
+    const uninstallBody = cli.slice(cli.indexOf("async function handleUninstall()"));
 
     expect(uninstallBody).toContain('runStep("service stopped"');
     expect(uninstallBody).toContain('runStep("proxy stopped"');
@@ -227,8 +227,8 @@ describe("full uninstall command", () => {
   });
 
   test("Windows uninstall leaves the port wait to Part B instead of stopProxy's legacy 15 s", async () => {
-    const cli = await readText("src/cli/index.ts");
-    const uninstallBody = cli.slice(cli.indexOf("async function handleUninstall()"), cli.indexOf("type HealthCheck"));
+    const cli = await readText("src/cli/uninstall-command.ts");
+    const uninstallBody = cli.slice(cli.indexOf("async function handleUninstall()"));
     // #7771: after a stopped Part A on Windows the respawn-window step IS Part B, which
     // owns the port wait; running stopProxy's 15 s waitForStoppedPort on top of it spends
     // the stop budget twice. Both tracked and orphan stops pass the port-wait predicate
@@ -344,7 +344,7 @@ describe("uninstall gates shared teardown on a proven service stop", () => {
   });
 
   async function uninstallFn(): Promise<string> {
-    const cli = await readText("src/cli/index.ts");
+    const cli = await readText("src/cli/uninstall-command.ts");
     const at = cli.indexOf("async function handleUninstall(");
     expect(at).toBeGreaterThan(-1);
     return cli.slice(at, at + 9000);
@@ -466,7 +466,7 @@ describe("uninstall gates shared teardown on a proven service stop", () => {
   });
 
   test("the respawn window is verified by evidence, not by a silent poll", async () => {
-    const cli = await readText("src/cli/index.ts");
+    const cli = await readText("src/cli/uninstall-command.ts");
     const at = cli.indexOf("async function handleUninstall(");
     const fn = cli.slice(at, at + 9000);
     // proxyStillLiveAfterStop returns null on a timeout as well as on a genuinely dead

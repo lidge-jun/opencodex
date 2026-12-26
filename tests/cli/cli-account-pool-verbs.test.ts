@@ -408,7 +408,7 @@ describe("ocx account strategy / sticky", () => {
  *
  * The route is genuinely different, and each difference gets an assertion: its own read path,
  * unprefixed response keys, and a MANDATORY `provider` in the write body without which it
- * answers 400 (`oauth-account-routes.ts:344`).
+ * answers 400 (`oauth-account-routes.ts:568`).
  */
 describe("ocx account strategy / sticky on the anthropic pool", () => {
   function anthropicDeps(

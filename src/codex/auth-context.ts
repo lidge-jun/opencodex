@@ -69,8 +69,6 @@ import { getMainReserveAuthorization, isMainReserveAuthorizationLive, type MainR
 import { UpstreamRetryEvidenceError } from "../lib/upstream-retry";
 import { CODEX_MAIN_DUPLICATE_ACTION, codexCollisionIdentityMatchesAny, configuredCodexMainDuplicate, type CodexCollisionIdentity } from "./collision-identity";
 import { AgentAssertionUnsupportedError, authorizationCredential, hasAgentAssertionAuthorization } from "../lib/authorization-scheme";
-import { selectedCodexToken } from "./selected-codex-token";
-import { hasMainUsageObservation } from "./auth-api/main-usage-read-flight";
 import {
   CodexAccountCooldownError,
   CodexAccountValidationPendingError,
@@ -113,6 +111,8 @@ export {
   shouldMarkAccountNeedsReauthForCodexAuthFailure,
 } from "./auth-context-errors";
 export type { CodexModelAvailabilityReason } from "./auth-context-errors";
+import { selectedCodexToken } from "./selected-codex-token";
+import { hasMainUsageObservation } from "./auth-api/main-usage-read-flight";
 
 /**
  * One conversation tree keys as ONE cohort (#4780).

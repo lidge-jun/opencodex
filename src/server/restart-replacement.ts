@@ -73,12 +73,32 @@ export async function waitForReplacementReady(
   const deadline = io.deadlineAt ?? now() + REPLACEMENT_READY_TIMEOUT_MS;
   while (now() < deadline) {
     if (io.cancelled?.()) return false;
+    if (expectedPid !== undefined) {
+      try { process.kill(expectedPid, 0); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+      }
+    }
     try {
-      const live = await findLive({
-        deadlineAt: deadline,
-        nowFn: now,
-        sleepFn: sleep,
-      });
+      const pidGone = expectedPid === undefined ? null : (async () => {
+        while (now() < deadline) {
+          try { process.kill(expectedPid, 0); }
+          catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ESRCH") return "gone" as const;
+          }
+          await sleep(50);
+        }
+        return null;
+      })();
+      const live = await Promise.race([
+        findLive({
+          deadlineAt: deadline,
+          nowFn: now,
+          sleepFn: sleep,
+        }),
+        pidGone,
+      ]);
+      if (live === "gone") return false;
       // A probe that began within budget can still return after it. Never accept
       // delayed health as proof once the shared absolute handoff budget expired.
       if (now() >= deadline) return false;
@@ -339,6 +359,9 @@ function runReplacementAttempt(
     child.once("error", onError);
     child.once("exit", onExit);
     child.once("spawn", onSpawn);
+    // Bun can report an already-exited child before these listeners exist. Without this
+    // check the parent waits out the whole readiness window for a process that is gone.
+    if (child.exitCode !== null || child.signalCode !== null) onExit(child.exitCode, child.signalCode);
   });
 }
 
@@ -387,6 +410,18 @@ export async function spawnReplacementStart(
         continue;
       }
       if (outcome.kind === "not-ready") {
+        let disappeared = false;
+        if (outcome.pid !== undefined) {
+          try { process.kill(outcome.pid, 0); }
+          catch (error) { disappeared = (error as NodeJS.ErrnoException).code === "ESRCH"; }
+        }
+        if (disappeared) {
+          log?.note(`replacement pid ${pid} exited before it answered (code none, signal none)`);
+          const retryDelayMs = io.retryDelayMs ?? REPLACEMENT_RETRY_DELAY_MS;
+          if (attempt >= attempts || now() + retryDelayMs >= deadlineAt) throw handoffError("child_exit");
+          await sleep(retryDelayMs);
+          continue;
+        }
         if (request.notReady === "terminate") {
           const exited = await outcome.terminate();
           log?.note(`replacement pid ${pid} did not answer within the readiness window; ${exited ? "stopped it" : "it did not exit after SIGKILL"}`);

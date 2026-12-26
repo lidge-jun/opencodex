@@ -8,7 +8,7 @@ import { loadConfig } from "../../config";
 import { configuredAnthropicInstance, type AnthropicInstanceId } from "../anthropic-instance";
 import { isAnthropicPoolEnabledFor } from "../../oauth/anthropic-pool-config";
 import { anthropicCredentialEvidenceKey, captureOAuthAccountSelection, getAccountCredential, getAccountSet } from "../../oauth/store";
-import { hydrateKiroAccountState, persistKiroAccountState } from "../kiro-account-state-disk";
+import { hydrateKiroAccountState, persistKiroAccountState } from "../kiro-account-state";
 import { kiroProbeCurrent, kiroProbeIdentity } from "./kiro-account-probe";
 import { fetchMuseKeyQuotaSnapshot } from "../muse-key-quota";
 import { probeAnthropicUsageQuota } from "../claude-cli-usage";

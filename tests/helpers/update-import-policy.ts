@@ -188,6 +188,10 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "src/update/job-windows-restart.ts": [
     "import { guardedStopWindowsChecked } from \"./guarded-runtime-ops\";"
   ],
+  "src/update/job-command-summary.ts": [
+    // Split from job.ts. These two classifiers are pure text checks; the file opens no process, file or network capability.
+    "import { isKnownNpmErrorCode, isKnownPosixSyscall } from \"./job-text\";",
+  ],
   "src/update/job.ts": [
     "import { debPackageOwning, debUpdateHint } from \"./deb-ownership\";",
     "import { guardedRun, guardedSpawnSync, materializeMutationData } from \"./mutation-guard.mjs\";",

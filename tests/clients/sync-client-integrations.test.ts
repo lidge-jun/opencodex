@@ -58,7 +58,7 @@ describe("ocx sync fans out to enabled native clients and owned file integration
   });
 
   test("each client is gated on its own toggle and its failure stays non-fatal", async () => {
-    const src = await Bun.file(new URL("../../src/server/management/config-routes.ts", import.meta.url)).text();
+    const src = await Bun.file(new URL("../../src/server/management/config-client-sync.ts", import.meta.url)).text();
     const start = src.indexOf("async function syncEnabledClientIntegrations");
     expect(start).toBeGreaterThan(-1);
     // The function ends at its own column-0 closing brace, whatever declaration follows it.

@@ -21,7 +21,7 @@
  *   that route.
  *
  * Both nesting orders occur in real code and neither is inferable from the other:
- * `lab-routes.ts:352` narrows method BEFORE eight path literals, while
+ * `lab-routes.ts:196` narrows method BEFORE eight path literals, while
  * `storage-log-guard-routes.ts:112` opens with the path and puts the method guard INSIDE
  * at :113. A scanner that only looked forward and outward resolved none of the lab reads.
  *
@@ -34,7 +34,8 @@
  * cannot resolve those, and pretending otherwise is what made the original figures
  * unreproducible.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
 
@@ -102,38 +103,76 @@ function depthDelta(line: string): number {
 }
 
 /**
- * Does the block opened at `start` do nothing but hand the request to another module?
+ * Does this guard do nothing but hand the request to a handle function?
  *
- * The shape is a dynamic import followed by a return of the imported handler, with no
- * method token anywhere in between. Requiring BOTH the import and the return keeps this
- * from swallowing a real route whose method the scanner simply failed to read: a guard
- * that inspects `req.method`, or that does any work of its own before returning, still
- * comes back unresolved and still fails loudly.
+ * A dispatcher keeps the path literal so the request never enters the child by accident,
+ * then returns that child's handler. The child owns the route. Counting both files
+ * reports the same route twice, and leaving the dispatcher unresolved reports a method
+ * the dispatcher deliberately does not decide.
+ *
+ * A dynamic import followed by the return is the same shape. Any other statement,
+ * including a return that is not a handle call, stays visible. A guard the scanner
+ * cannot read must still fail loudly.
  */
-function isDelegationBlock(lines: readonly string[], start: number): boolean {
-  let sawImport = false;
-  for (let j = start + 1; j <= Math.min(start + 4, lines.length - 1); j++) {
+function importedHandlerFiles(src: string, file: string): Map<string, string> {
+  const found = new Map<string, string>();
+  const pattern = /import\s+\{([^}]*)\}\s+from\s+"([^"]+)"/g;
+  for (const match of src.matchAll(pattern)) {
+    const specifier = match[2]!;
+    if (!specifier.startsWith(".")) continue;
+    const base = resolve(dirname(file), specifier);
+    const resolved = [`${base}.ts`, `${base}/index.ts`].find(existsSync);
+    if (!resolved) continue;
+    const target = readFileSync(resolved, "utf8");
+    for (const raw of match[1]!.split(",")) {
+      const piece = raw.trim();
+      if (!piece || piece.startsWith("type ")) continue;
+      const name = piece.split(/\s+as\s+/).pop()!.trim();
+      if (name) found.set(name, target);
+    }
+  }
+  return found;
+}
+
+function isDelegationBlock(
+  lines: readonly string[],
+  start: number,
+  path: string,
+  imported: ReadonlyMap<string, string>,
+): boolean {
+  const sameLineHandle = /return\s+(?:await\s+)?(handle[A-Za-z0-9_]*)\s*\(/;
+  const returnedHandle = /^return\s+(?:await\s+)?(handle[A-Za-z0-9_]*)\s*\(/;
+  const importCall = /await\s+import\(/;
+  const closeParen = /^\)\s*\{?$/;
+  let sawDynamicImport = false;
+  const ownsPath = (name: string | undefined): boolean => {
+    if (!name) return false;
+    const target = imported.get(name);
+    return target !== undefined && target.includes(String.fromCharCode(34) + path + String.fromCharCode(34));
+  };
+  for (let j = start; j <= Math.min(start + 8, lines.length - 1); j++) {
     const ahead = stripCommentsAndStrings(lines[j] ?? "");
-    if (ahead.trim() === "") continue;
-    if (/await\s+import\(/.test(ahead) && !/\bmethod\b/.test(ahead)) { sawImport = true; continue; }
-    if (/^\s*return\s+\w/.test(ahead) && !/\bmethod\b/.test(ahead)) return sawImport;
-    // Anything else is the block doing work of its own, so the method may well be
-    // knowable here and a missed read must stay loud.
+    const trimmed = ahead.trim();
+    if (trimmed === "") continue;
+    if (j === start) {
+      const marker = trimmed.indexOf("return");
+      const returned = marker < 0 ? "" : trimmed.slice(marker);
+      if (ownsPath(sameLineHandle.exec(returned)?.[1])) return true;
+      continue;
+    }
+    if (trimmed.startsWith("||") || trimmed.startsWith("&&") || trimmed === "{" || closeParen.test(trimmed)) continue;
+    if (importCall.test(trimmed)) { sawDynamicImport = true; continue; }
+    const name = returnedHandle.exec(trimmed)?.[1];
+    if (name && (ownsPath(name) || sawDynamicImport)) return true;
     return false;
   }
   return false;
 }
 
-/**
- * Scan one source file for `(method, path)` route guards.
- *
- * Deliberately text-based rather than AST-based: the assertion this feeds is about
- * catching a route someone ADDS, and a walker small enough to read in one sitting is
- * more trustworthy for that than a parser whose failure mode is silence.
- */
 export function scanRoutes(file: string): ScannedRoute[] {
   const src = readFileSync(file, "utf8");
   const lines = src.split("\n");
+  const imported = importedHandlerFiles(src, file);
   const routes: ScannedRoute[] = [];
   const narrowings: Narrowing[] = [];
   let depth = 0;
@@ -151,6 +190,13 @@ export function scanRoutes(file: string): ScannedRoute[] {
     if (pathMatch) {
       const form = pathMatch[1] === "===" ? "equality" as const : "negated" as const;
       const path = pathMatch[2]!;
+      // A pure hand-off names the path so the wrong request never reaches the child,
+      // and the child repeats the path where the work is. The registry row belongs to
+      // the child. Skipping the hand-off here is what keeps that count at one.
+      if (form === "equality" && isDelegationBlock(lines, i, path, imported)) {
+        depth += depthDelta(line);
+        continue;
+      }
       // A guard can wrap across lines:
       //   if (\n  url.pathname === "/x"\n  && (req.method === "PUT" || req.method === "PATCH")\n) {
       // so the method clause is neither on the path line nor inside the opened block.
@@ -212,7 +258,7 @@ export function scanRoutes(file: string): ScannedRoute[] {
       // while a narrowed guard would fall through to the generic dispatch and 404.
       // Prefix delegations (`pathname.startsWith(...)`) are already invisible for the
       // same reason; this is the equality-guard form of it.
-      if (method === null && form === "equality" && isDelegationBlock(lines, i)) {
+      if (method === null && form === "equality" && isDelegationBlock(lines, i, path, imported)) {
         depth += depthDelta(line);
         continue;
       }
