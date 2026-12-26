@@ -81,7 +81,7 @@ Home에서 Child의 연결 해제 명령을 실행할 수 없으면 **Remove her
 ocx disconnect   # 경량 모듈 Child인 경우 ~/.cache/opencodex/bin/ocx-child detach
 ```
 
-자식 연결을 끊으려면 자식에서 `ocx disconnect`를 실행합니다. 이 명령은 클라이언트 터널을 끊고 SSH를 통해 홈에서 링크를 폐기합니다. 홈에서 폐기하지 못하면 다음 문구를 출력합니다: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+자식 연결을 끊으려면 자식에서 `ocx disconnect`를 실행합니다. 이 명령은 클라이언트 터널을 끊고 SSH를 통해 홈에서 링크를 폐기합니다. 홈에서 폐기하지 못하면 다음 문구를 출력합니다: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` 이 폐기에는 자식의 `client-link.json`이 필요합니다. 이 파일이 없거나 다른 링크를 가리키면 폐기가 실행되지 않고 그에 대한 메시지도 출력되지 않으므로, 다시 연결하기 전에 홈에서 `ocx link revoke --link-id <linkId>`를 실행하십시오.
 
 ## 기기별 Route to
 
@@ -196,7 +196,7 @@ Home이 그 Child를 직접 업데이트할 수 없으면 행에 대신 무엇�
 | `updates` | `auto-when-idle` | `off`, `notify`, `auto-when-idle` |
 | `idleAfterMs` | `600000` (10분) | 1~60분 |
 
-`updates`의 기본값은 유휴 Child를 자동으로 Home 버전에 맞추는 것입니다. 자동 업데이트는 이번 릴리스에서는 아직 동작하지 않습니다. 설정은 지금부터 저장되므로 `ocx link policy --updates notify` 또는 `--updates off`로 꺼 두면 자동 업데이트가 도입될 때도 그 선택이 유지됩니다. `idleAfterMs`는 중계된 모델 요청이 없는 시간이 얼마나 지나야 Child를 유휴로 볼지를 정하며, `ocx link status`의 `activity.idle`도 이 값으로 결정됩니다.
+`updates`의 기본값은 유휴 Child를 자동으로 Home 버전에 맞추는 것입니다. Windows Child는 자동으로 업데이트되지 않습니다. 저장된 `auto-when-idle`은 수동으로 처리되며, `ocx link status --json`의 해당 행에 `update.mode: "manual"`로 표시됩니다. Home이 플랫폼을 알지 못하는 동안에는 이 필드가 표시되지 않습니다. 예를 들어 Child가 시작한 링크가 그렇습니다. 자동 업데이트는 이번 릴리스에서는 아직 동작하지 않습니다. 설정은 지금부터 저장되므로 `ocx link policy --updates notify` 또는 `--updates off`로 꺼 두면 자동 업데이트가 도입될 때도 그 선택이 유지됩니다. `idleAfterMs`는 중계된 모델 요청이 없는 시간이 얼마나 지나야 Child를 유휴로 볼지를 정하며, `ocx link status`의 `activity.idle`도 이 값으로 결정됩니다.
 
 ```text
 ocx link policy                                    # 정책 읽기

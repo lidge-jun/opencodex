@@ -1,9 +1,11 @@
 import type { OcxProviderConfig } from "../types";
-import { isDeclaredReasoningEffort, isReasoningEffortOmitted, modelRecordValue, reasoningEffortMapFor } from "../reasoning-effort";
+import { configuredPersistentReasoning, configuredReasoningEfforts, isPersistentReasoningEffort, resolveEffortAtOrBelow, isListableReasoningLevel, isReasoningEffortOmitted, modelRecordValue, reasoningEffortMapFor } from "../reasoning-effort";
 import { resolveReasoningCapabilities } from "../providers/reasoning-capabilities";
+import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
+import { nativeEffortClamp } from "../codex/catalog/effort";
 
 function mappedClientEffort(provider: OcxProviderConfig, modelId: string, requested: string | undefined): string | undefined {
-  if (requested === undefined || !isDeclaredReasoningEffort(requested)) return undefined;
+  if (requested === undefined || !isListableReasoningLevel(requested)) return undefined;
   const key = requested === "ultra" ? "max" : requested;
   const map = reasoningEffortMapFor(provider, modelId);
   return map && Object.hasOwn(map, key) ? map[key] : requested;
@@ -38,6 +40,14 @@ export function normalizeThinkingOptions(provider: OcxProviderConfig, modelId: s
     delete options.thinkingEnabled;
     delete options.reasoning;
     return;
+  }
+  if (isPersistentReasoningEffort(options.reasoning)) {
+    // The canonical ChatGPT destination follows the native clamp even under another provider name;
+    // routed providers need the per-model opt-in and otherwise take their top standard rung.
+    options.reasoning = isCanonicalOpenAiForwardProvider(provider)
+      ? nativeEffortClamp(modelId, options.reasoning) ?? options.reasoning
+      : configuredPersistentReasoning(provider, modelId)
+        ? "disabled" : resolveEffortAtOrBelow("max", configuredReasoningEfforts(provider, modelId) ?? []) ?? "max";
   }
   const enabled = resolveThinkingEnabled(provider, modelId, options);
   if (enabled !== undefined) options.thinkingEnabled = enabled;

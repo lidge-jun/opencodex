@@ -6,6 +6,7 @@ import { hardenReusedServiceApiToken, serviceApiTokenFilePath } from "../lib/ser
 import { tokenCollidesWithAdmin } from "../lib/admin-secrets";
 import { randomBytes } from "node:crypto";
 import { hardenSecretDir, hardenSecretPath } from "../lib/windows-secret-acl";
+import { openWithSecretRepairSync } from "../lib/windows-secret-repair";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { isTestHomeGuardArmed } from "../lib/test-home-guard";
 import { currentCodexHome, currentOpenCodexHome, resolveServiceState, serviceCodexHomeMatchesInstall, servicePathMatchesInstall } from "./state";
@@ -137,7 +138,7 @@ function persistServiceApiToken(token: string): string {
   recordOwnedConfigPath(dir, path);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (process.platform === "win32") hardenSecretDir(dir, { required: true });
-  writeFileSync(path, `${token}\n`, { encoding: "utf8", mode: 0o600 });
+  openWithSecretRepairSync(path, () => writeFileSync(path, `${token}\n`, { encoding: "utf8", mode: 0o600 }));
   try { chmodSync(path, 0o600); } catch { /* best-effort */ }
   if (process.platform === "win32") hardenSecretPath(path, { required: true });
   return path;

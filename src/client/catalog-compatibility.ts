@@ -12,11 +12,16 @@
  * connect path fails closed on it: an incompatible catalog is refused before it is written, so
  * the previous known-good file survives and no success is reported.
  *
- * What it deliberately does not do: rewrite the hub's catalog into a locally compatible
- * projection (the client would then silently disagree with hub truth) and terminate running
- * Codex processes. Both are ruled out by the issue.
+ * A caller that can write an adjusted copy gets one (catalog-adjustment.ts, #10018), and tells the
+ * user what differs. #4207 asked for exactly that or a refusal, and ruled out a silent rewrite.
+ * Every other incompatible catalog is refused.
  */
-import { catalogEffortCompatibility, codexSupportedReasoningEfforts } from "../codex/catalog/effort";
+import { loadBundledCatalogObservation, type ConfirmCatalogSelection } from "../codex/catalog/bundled";
+import { adjustCatalogForCodex, catalogNames, readableCatalogRow, type CatalogAdjustment } from "./catalog-adjustment";
+import { HubClientError } from "./hub-client";
+import { catalogEffortCompatibility, codexSupportedReasoningEfforts, EVERY_KNOWN_EFFORT } from "../codex/catalog/effort";
+import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
+import type { RestoreRuntimeSelection } from "../codex/runtime";
 import type { RawEntry } from "../codex/catalog/parsing";
 
 export type ClientCatalogCompatibility =
@@ -32,6 +37,11 @@ export type ClientCatalogCompatibility =
 export interface CatalogCompatibilityDeps {
   /** Injected in tests; defaults to observing the selected local Codex runtime. */
   supportedEfforts?: () => ReadonlySet<string> | null;
+  observedVersion?: () => string | null;
+  /** Hub and Link use a separate read-only probe for status. */
+  observeForWrite?: () => ReturnType<typeof loadBundledCatalogObservation>;
+  recoverRuntime?: (accepts: (supported: ReadonlySet<string>, version: string | null) => boolean,
+    onConfirmed?: (restore: RestoreRuntimeSelection) => void) => boolean;
 }
 
 /** State of the materialized client catalog file, as `ocx connect status` already reports it. */
@@ -82,14 +92,23 @@ export function assessClientCatalogCompatibility(
 ): ClientCatalogCompatibility {
   const models = parseModels(body);
   if (!models) return { kind: "unverified", reason: "the downloaded catalog could not be read" };
-  const supported = (deps.supportedEfforts ?? (() => codexSupportedReasoningEfforts()))();
+  const observation = deps.supportedEfforts ? undefined
+    : deps.observeForWrite?.() ?? loadBundledCatalogObservation({ persistSelection: false });
+  const supported = deps.supportedEfforts ? deps.supportedEfforts() : codexSupportedReasoningEfforts(observation);
+  const version = observation ? observation.observedVersion : deps.observedVersion?.() ?? null;
+  const emptyCheck = catalogEffortCompatibility(models, new Set(), "0.138.0");
+  if (emptyCheck.unsupportedEfforts.includes("")) {
+    // Name the levels this Codex cannot use as well, so that one message holds both remedies.
+    const { unsupportedEfforts, affectedModels } = supported ? catalogEffortCompatibility(models, supported, version) : emptyCheck;
+    return { kind: "incompatible", unsupportedEfforts, affectedModels };
+  }
   if (!supported) {
     return {
       kind: "unverified",
       reason: "the selected local Codex runtime did not report the reasoning levels it supports",
     };
   }
-  const result = catalogEffortCompatibility(models, supported);
+  const result = catalogEffortCompatibility(models, supported, version);
   if (result.compatible) return { kind: "compatible" };
   return {
     kind: "incompatible",
@@ -98,26 +117,29 @@ export function assessClientCatalogCompatibility(
   };
 }
 
+const namedEfforts = (efforts: readonly string[]): string => catalogNames(efforts, "(missing or malformed)");
+
 /**
- * Raised instead of writing an incompatible catalog. It names both remedies the issue asks
- * for, because the operator cannot act on "incompatible" alone, and it never suggests editing
- * the hub.
+ * Raised instead of writing an incompatible catalog. It names what the operator can do, because
+ * "incompatible" alone cannot be acted on: a level this Codex does not know needs another Codex, and
+ * a missing or malformed level list, which no Codex can read, needs a correction on the hub.
  */
 export class ClientCatalogIncompatibleError extends Error {
   readonly unsupportedEfforts: readonly string[];
   readonly affectedModels: readonly string[];
 
   constructor(unsupportedEfforts: readonly string[], affectedModels: readonly string[]) {
-    const efforts = unsupportedEfforts.join(", ");
-    const models = affectedModels.length > 3
-      ? `${affectedModels.slice(0, 3).join(", ")} and ${affectedModels.length - 3} more`
-      : affectedModels.join(", ");
+    const models = catalogNames(affectedModels);
     super(
       `catalog_incompatible: the hub catalog uses reasoning ${unsupportedEfforts.length === 1 ? "level" : "levels"} `
-      + `${efforts}, which the selected local Codex CLI rejects${models ? ` (${models})` : ""}. `
-      + "The previous catalog was kept and nothing was changed. Upgrade the Codex CLI to a "
-      + "version that supports those levels, or point CODEX_CLI_PATH at one that does and run "
-      + "`ocx sync`, then retry. `ocx doctor` reports which runtime is selected.",
+      + `${namedEfforts(unsupportedEfforts)}, which the selected local Codex CLI rejects${models ? ` (${models})` : ""}. `
+      + "The previous catalog was kept and nothing was changed."
+      // No Codex version reads a missing or malformed level list, so an upgrade does not help there.
+      + (unsupportedEfforts.includes("") ? " Correct or remove these models on the Hub, then run `ocx sync`, "
+        + "or `ocx connect` if this machine is not connected yet." : "")
+      + (unsupportedEfforts.some(Boolean) ? " Upgrade the Codex CLI to a "
+        + "version that supports those levels, or point CODEX_CLI_PATH at one that does and run "
+        + "`ocx sync`, then retry. `ocx doctor` reports which runtime is selected." : ""),
     );
     this.name = "ClientCatalogIncompatibleError";
     this.unsupportedEfforts = unsupportedEfforts;
@@ -125,31 +147,106 @@ export class ClientCatalogIncompatibleError extends Error {
   }
 }
 
-/** Fail closed: refuse an incompatible catalog before anything is written. */
-export function assertClientCatalogCompatible(body: string, deps: CatalogCompatibilityDeps = {}): void {
-  const assessment = assessClientCatalogCompatibility(body, deps);
-  if (assessment.kind !== "incompatible") return;
+/**
+ * Fail closed: refuse an incompatible catalog before anything is written. With `onAdjusted`, a
+ * catalog with reasoning levels this Codex cannot use is not refused: the callback receives the bytes
+ * to write instead. Another installed Codex that reads every level comes first. A row that no Codex can
+ * read is left out before that question, so it neither blocks the others nor starts a search.
+ */
+export function assertClientCatalogCompatible(
+  body: string,
+  deps: CatalogCompatibilityDeps = {},
+  onAdjusted?: (body: string, adjustment: CatalogAdjustment) => void,
+): RestoreRuntimeSelection | undefined {
+  // Keep the version paired with the rejected ladder. The probe must not replace a pin
+  // before recovery snapshots it, and recovery cannot safely re-probe PATH or a shim.
+  let incumbentVersion: string | null = null;
+  let confirmSelection: ConfirmCatalogSelection | undefined;
+  let judged: ReadonlySet<string> | null = null;
+  const confirmFor = (written: string): RestoreRuntimeSelection | undefined => confirmSelection?.(observation => {
+    const supported = codexSupportedReasoningEfforts(observation);
+    return !!supported && catalogEffortCompatibility(parseModels(written)!, supported, observation.observedVersion).compatible;
+  });
+  const assessment = assessClientCatalogCompatibility(body, {
+    supportedEfforts: () => {
+      if (!deps.observeForWrite && deps.supportedEfforts) {
+        const supported = deps.supportedEfforts();
+        incumbentVersion = deps.observedVersion?.() ?? null;
+        return judged = supported;
+      }
+      const observation = deps.observeForWrite?.() ?? loadBundledCatalogObservation({ persistSelection: "defer" });
+      incumbentVersion = observation.observedVersion;
+      confirmSelection = observation.confirmSelection;
+      return judged = codexSupportedReasoningEfforts(observation);
+    },
+    observedVersion: () => incumbentVersion,
+  });
+  // Other consumers of the shared file may not inherit this invocation's CODEX_CLI_PATH.
+  if (assessment.kind === "compatible") return confirmFor(body);
+  if (assessment.kind !== "incompatible") {
+    // Nothing is known about this Codex. Older ones cannot load a level they do not know, and a missing
+    // level does less harm than a catalog that does not load.
+    const doubtful = onAdjusted && catalogEffortCompatibility(parseModels(body) ?? [], EVERY_KNOWN_EFFORT, incumbentVersion);
+    if (!doubtful || doubtful.compatible) return;
+    const adjusted = adjustCatalogForCodex(body, null, incumbentVersion);
+    if (!adjusted) throw new ClientCatalogIncompatibleError(doubtful.unsupportedEfforts, doubtful.affectedModels);
+    onAdjusted(adjusted.body, adjusted.adjustment);
+    return;
+  }
+  let restore: RestoreRuntimeSelection | undefined;
+  const onConfirmed = (undo: RestoreRuntimeSelection) => { restore = undo; };
+  const recover: CatalogCompatibilityDeps["recoverRuntime"] = deps.recoverRuntime ?? (deps.supportedEfforts ? undefined :
+    (accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, { incumbentVersion, onConfirmed }))));
+  const all = parseModels(body) ?? [];
+  const models = onAdjusted ? all.filter(readableCatalogRow) : all;
+  const readsAll = (supported: ReadonlySet<string> | null, version: string | null) =>
+    catalogEffortCompatibility(models, supported, version).compatible;
+  let recoveredCopy: ReturnType<typeof adjustCatalogForCodex> | null;
+  const recovered = models.length > 0 && !readsAll(judged, incumbentVersion) && recover?.((supported, version) => {
+    if (!readsAll(supported, version)) return false;
+    if (models.length === all.length) return true;
+    // Recovery may persist a new selection. Prepare the copy before consenting to the switch.
+    // All matching runtimes keep every readable row, so repeated probes can reuse these bytes.
+    if (recoveredCopy === undefined) {
+      try {
+        recoveredCopy = adjustCatalogForCodex(body, supported, version) ?? null;
+      } catch (error) {
+        if (!(error instanceof HubClientError) || error.code !== "body_too_large") throw error;
+        // The incumbent can still fit by removing levels that this candidate would keep.
+        recoveredCopy = null;
+      }
+    }
+    return recoveredCopy !== null;
+  }, onConfirmed);
+  if (recovered && models.length === all.length) return restore;
+  const adjusted = recovered ? recoveredCopy : onAdjusted && adjustCatalogForCodex(body, judged, incumbentVersion);
+  if (onAdjusted && adjusted) {
+    onAdjusted(adjusted.body, adjusted.adjustment);
+    return recovered ? restore : judged ? confirmFor(adjusted.body) : undefined;
+  }
   throw new ClientCatalogIncompatibleError(assessment.unsupportedEfforts, assessment.affectedModels);
 }
 
 /**
  * Why an already-installed incompatible catalog does not reuse the refusal message above:
  * nothing was kept back. The unusable bytes are the ones Codex will read on its next launch,
- * so "the previous catalog was kept" would be false. The two remedies are the same, because
+ * so "the previous catalog was kept" would be false. The remedies are the same, because
  * the operator's options do not depend on when the file arrived.
  */
 function installedCatalogRejectionReason(
   unsupportedEfforts: readonly string[],
   affectedModels: readonly string[],
 ): string {
-  const models = affectedModels.length > 3
-    ? `${affectedModels.slice(0, 3).join(", ")} and ${affectedModels.length - 3} more`
-    : affectedModels.join(", ");
+  const models = catalogNames(affectedModels);
   return `the installed catalog uses reasoning ${unsupportedEfforts.length === 1 ? "level" : "levels"} `
-    + `${unsupportedEfforts.join(", ")}, which the selected local Codex CLI rejects`
-    + `${models ? ` (${models})` : ""}. Codex exits before its first request until the CLI is `
-    + "upgraded to a version that supports those levels, or CODEX_CLI_PATH points at one that "
-    + "does and `ocx sync` is run. `ocx doctor` reports which runtime is selected.";
+    + `${namedEfforts(unsupportedEfforts)}, which the selected local Codex CLI rejects`
+    + `${models ? ` (${models})` : ""}. Codex exits before its first request until `
+    + [
+      unsupportedEfforts.includes("") && "these models are corrected or removed on the Hub and `ocx sync` is run",
+      unsupportedEfforts.some(Boolean) && "the CLI is upgraded to a version that supports those levels, or CODEX_CLI_PATH "
+        + "points at one that does and `ocx sync` is run",
+    ].filter(Boolean).join(", and until ")
+    + ". `ocx doctor` reports which runtime is selected.";
 }
 
 /**

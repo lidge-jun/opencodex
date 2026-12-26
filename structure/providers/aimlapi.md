@@ -1,6 +1,6 @@
 # AI/ML API
 
-The `aimlapi` key preset in `src/providers/registry/entries-extended.ts` uses the existing OpenAI Chat adapter at `https://api.aimlapi.com/v1`.
+The `aimlapi` key preset in `src/providers/registry/entries-gateways.ts` uses the existing OpenAI Chat adapter at `https://api.aimlapi.com/v1`.
 Its public `GET /v1/models` mixes chat, image, video, audio, embedding and Anthropic-batch rows,
 and only the row `type` tells them apart, so registry-owned discovery admits rows whose `type` is
 `openai/chat-completions`. The catalog answers 200 for any Bearer value, so key validation is

@@ -146,6 +146,8 @@ export function resumeHeldCursorRun(
   host.resumeCommitted = false;
   // A resume is a send (D3), charged even when the stream turns out to be gone and the request replays.
   host.input.onRunDispatch?.();
+  // Local send admission passed; failures after this point (gone stream, write, later dial) are upstream.
+  host.traceSession?.markUpstreamOpened();
   if (streamGone(host)) throw new HeldCursorRunGoneError();
   const binding: CursorStreamBinding = { state, signal, ...handlers };
   host.currentBinding = binding;

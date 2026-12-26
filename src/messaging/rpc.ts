@@ -19,10 +19,23 @@ interface Pending {
   method: Method;
 }
 
+/** Same directory after resolving links on both sides; any unreadable or relative path fails closed. */
+function sameCanonicalDirectory(left: unknown, right: unknown): boolean {
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  if (![left, right].every(path => isAbsolute(path) && path.length <= 4096 && !/[\x00-\x1f]/.test(path))) return false;
+  try {
+    const [a, b] = [realpathSync.native(left), realpathSync.native(right)];
+    return a === b && statSync(a).isDirectory();
+  } catch { return false; }
+}
+
 /** Default metadata/queue connection; lifecycle access requires a separate explicit factory. */
+export const MAX_LOCAL_RPC_PENDING = 4;
+
 export class LocalMessageRpc implements LocalMetadataClient {
   private nextId = 0;
   private allowResume = false;
+  private allowHandoff = false;
   private serverHome: unknown;
   private readonly pending = new Map<number, Pending>();
   private closed = false;
@@ -90,16 +103,57 @@ export class LocalMessageRpc implements LocalMetadataClient {
 
   /** Grant only resume preflight on an explicitly selected trusted local server. */
   static async connectForResume(url: string, budget: MessageBudget, codexHome: string): Promise<LocalMessageRpc> {
+    const rpc = await LocalMessageRpc.connectSameHome(url, budget, codexHome, "resume");
+    rpc.allowResume = true;
+    return rpc;
+  }
+
+  /** Grant only a workspace-bound handoff to a loaded thread on an explicitly selected trusted local server. */
+  static async connectForHandoff(url: string, budget: MessageBudget, codexHome: string): Promise<LocalMessageRpc> {
+    const rpc = await LocalMessageRpc.connectSameHome(url, budget, codexHome, "handoff");
+    rpc.allowHandoff = true;
+    return rpc;
+  }
+
+  /** Connect to an existing server that reports the configured Codex home; never start or repair one. */
+  private static async connectSameHome(url: string, budget: MessageBudget, codexHome: string, grant: "resume" | "handoff"): Promise<LocalMessageRpc> {
     const rpc = await LocalMessageRpc.connect(url, budget);
     try {
       if (typeof rpc.serverHome !== "string" || !isAbsolute(rpc.serverHome) || !statSync(codexHome).isDirectory() || realpathSync(rpc.serverHome) !== realpathSync(codexHome)) {
-        throw new LocalMessagingError("resume_home_mismatch", "The selected server must report the configured Codex home.");
+        throw new LocalMessagingError(grant + "_home_mismatch", "The selected server must report the configured Codex home.");
       }
-      rpc.allowResume = true;
       return rpc;
     } catch (error) {
       rpc.close();
-      throw error instanceof LocalMessagingError ? error : new LocalMessagingError("resume_home_unverified", "The selected server home could not be verified.");
+      throw error instanceof LocalMessagingError ? error : new LocalMessagingError(grant + "_home_unverified", "The selected server home could not be verified.");
+    }
+  }
+
+  /**
+   * Hand one task to an exact thread that this server already has loaded, in the caller's workspace.
+   * The thread's stored cwd must be the same canonical directory. An unloaded thread is refused with
+   * no turn started: the native resume API cannot enforce an unloaded-only resume (see resumeThread).
+   * The queue itself keeps queueMessage's not_sent / queued / unknown contract; queued is storage only.
+   */
+  async handoffTask(threadId: string, workspace: string, text: string, messageId: string,
+    acknowledge?: (submissionId: string) => void) {
+    try {
+      if (!this.allowHandoff || !isThreadId(threadId) || !isThreadId(messageId)) {
+        throw new LocalMessagingError("handoff_disabled", "An explicit handoff grant, thread UUID and correlation UUID are required.");
+      }
+      const state = await this.request("thread/read", { threadId, includeTurns: false });
+      const target = this.projectThread(state, threadId);
+      if (target.status === "systemError") throw new LocalMessagingError("handoff_target_unhealthy", "The target is unhealthy.");
+      const cwd = (state as { thread: Record<string, unknown> }).thread.cwd;
+      if (!sameCanonicalDirectory(cwd, workspace)) throw new LocalMessagingError("handoff_workspace_mismatch", "The thread does not belong to the given workspace.");
+      if (target.status === "notLoaded") {
+        return { status: "not_resumed" as const, observedStatus: target.status,
+          error: { code: "not_loaded_no_turn_started", message: "The thread is not loaded by this server; no turn started and nothing was queued." } };
+      }
+      return { ...await this.queueMessage(threadId, text, messageId, acknowledge), observedStatus: target.status };
+    } catch (error) {
+      return { status: "not_sent" as const, error: error instanceof LocalMessagingError
+        ? { code: error.code, message: error.message } : { code: "handoff_unavailable", message: "The handoff could not be started." } };
     }
   }
 
@@ -205,7 +259,7 @@ export class LocalMessageRpc implements LocalMetadataClient {
   private request(method: Method, params: Record<string, unknown>, onWritten?: () => void): Promise<unknown> {
     this.budget.throwIfEnded();
     if (this.closed || this.socket.readyState !== 1) throw new LocalMessagingError("daemon_unavailable", "Local Codex connection is closed.");
-    if (this.pending.size >= 4) throw new LocalMessagingError("rpc_limit", "Local Codex metadata concurrency limit exceeded.");
+    if (this.pending.size >= MAX_LOCAL_RPC_PENDING) throw new LocalMessagingError("rpc_limit", "Local Codex metadata concurrency limit exceeded.");
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       const timer = this.budget.stageTimer(this.rpcTimeoutMs,

@@ -35,6 +35,33 @@ El mismo rechazo se devuelve cuando otra cuenta del grupo se probó primero, res
 
 ## Admisión de recuperación de cuentas local
 
+Al elegir una cuenta para una conversación nueva, el Pool vuelve a considerar las cuentas con
+poco tráfico cuando el último fallo sale de la ventana móvil. Siguen vigentes las restricciones
+de cuota, credenciales, política y alcance de la solicitud. Si una ventana activa bloquea las
+últimas cuentas disponibles, Responses puede devolver un error local `503 server_is_overloaded`
+antes de enviar la solicitud al proveedor. La selección explícita y las conversaciones ya
+vinculadas conservan sus reglas habituales.
+
+Una pausa temporal de renovación o enrutamiento también puede producir ese 503. Si al menos una
+cuenta ha agotado su cuota y las demás están agotadas o en espera por cuota, Responses puede
+devolver HTTP 429. Una
+espera por sí sola no demuestra que se haya agotado la cuota ni autoriza una alternativa de pago.
+Si solo hay restricciones de política de cuentas, la respuesta es HTTP 403. Si los motivos son
+mixtos o inciertos, se conservan las reglas anteriores.
+
+El diagnóstico local `pool_selection_empty` indica la etapa `before_dispatch` y recoge, sin
+repeticiones, el primer motivo de exclusión de cada candidato. Por ejemplo, `cooldown` indica
+una espera por cuota y `failure_window` indica fallos transitorios recientes. El diagnóstico
+omite las identidades de las cuentas, el contenido de la solicitud y las credenciales.
+
+El enrutamiento automático de Codex Pool puede probar una tercera cuenta elegible cuando la primera cuenta rechaza
+el modelo solicitado y la segunda informa agotamiento de cuota de cuenta antes de emitir salida. Omite las cuentas
+ya probadas por la solicitud y las cuentas con evidencia actual exacta de rechazo del modelo. El recorrido predeterminado
+admite como máximo cuatro cuentas en 30 segundos, pudiendo detenerse antes por los límites existentes de envíos y gasto.
+Las selecciones explícitas de cuenta, las fijaciones manuales, los archivos subidos, los rechazos de cuota de organización
+o proyecto, la ejecución ambigua y los efectos de salida o herramientas impiden continuar rotando de cuenta. Esta recuperación
+no canjea créditos de reinicio ni habilita el uso de créditos de pago.
+
 Cuando todas las cuentas candidatas están retenidas tras fallos del upstream y no queda ninguna prueba de recuperación disponible,
 OCX rechaza la solicitud antes de enviar la inferencia. El endpoint de Responses informa HTTP 503 con
 `server_is_overloaded` y el retraso `Retry-After` del limitador de recuperación. Es una pérdida temporal de
@@ -86,6 +113,8 @@ intento para distinguirlos. Aumentar `stream_idle_timeout_ms` solo prolonga la e
 
 En el registro de solicitudes del panel, **Transmisión interrumpida** indica que la conexión WebSocket con el proveedor se cerró de forma anómala (1006) después de enviar eventos de respuesta al cliente y antes de que el proxy observara un evento de finalización. El detalle de la solicitud muestra esta distinción. Para consultar la actividad posterior, usa el filtro junto al ID de conversación y quita el filtro de estado, si lo hay. Una conversación puede incluir varios turnos. La hora y el tamaño de las solicitudes por sí solos no permiten confirmar un reintento automático ni que el trabajo se haya recuperado.
 
+Cada intento del detalle de la solicitud indica también el transporte que lo atendió. `WSS` muestra si el socket se reutilizó, si la trama fue un create completo o una trama incremental, su tamaño y el tiempo desde el envío hasta el primer evento de WebSocket. `HTTPS/SSE` muestra el motivo del cambio desde WebSocket cuando el envío probó antes el socket, el tamaño del cuerpo tal como se envió con su codificación y el tiempo desde el envío hasta los encabezados de respuesta. Ambos muestran la espera del ritmo local cuando el proveedor lo limita. Estos intervalos incluyen la red y el tiempo del upstream, y se miden aparte del TTFT, la primera salida visible. Un valor que no se midió aparece como No disponible. `ocx logs get <request-id> --json` muestra los mismos campos en el registro `wire` del intento y en `requestBody.receiveMs` de la solicitud.
+
 ## Por qué la primera fila de reconexión puede estar ausente
 
 La fuente pública Codex `rust-v0.158.0-alpha.2.1` guarda la notificación de reintento de transmisión ordinaria en [`handle_response_stream_error`](https://github.com/openai/codex/blob/rust-v0.158.0-alpha.2.1/codex-rs/core/src/responses_retry.rs):
@@ -126,7 +155,7 @@ Publica solo el alcance de validación y las duraciones y resultados agregados. 
 
 ## Alcance de la prueba de regresión
 
-`tests/server/retry-delay-hardening.test.ts` comprueba que las indicaciones de espera de 120, 900, 1800, 2460 y 3600 segundos conserven sus valores al formatearse; que la indicación más larga aparezca primero si también hay una más corta; y que una desconexión intermedia sin tiempo de espera no haga que un rechazo posterior herede un retraso antiguo. Son pruebas aisladas del analizador y el formateador. No esperan una hora ni ejercitan la condición interna con la que Codex decide emitir una notificación. Tampoco verifican un reinicio de la aplicación ni demuestran la recuperación frente a un fallo real del proveedor.
+`tests/server/retry-delay-hardening.test.ts` comprueba que las indicaciones de espera de 120, 900, 1800, 2460 y 3600 segundos conserven sus valores al formatearse; que la indicación más larga aparezca primero si también hay una más corta; que las indicaciones presentes solo en el mensaje como `Retry-After: 120.` conserven el retraso indicado; y que una desconexión intermedia sin tiempo de espera no haga que un rechazo posterior herede un retraso antiguo. Son pruebas aisladas del analizador y el formateador. No esperan una hora ni ejercitan la condición interna con la que Codex decide emitir una notificación. Tampoco verifican un reinicio de la aplicación ni demuestran la recuperación frente a un fallo real del proveedor.
 
 
 La protección de la cuenta principal usa umbrales independientes para las ventanas corta y larga: ambos son 98% por defecto, enteros de 80 a 100, con `short <= long`. Cada ventana puede bloquear por sí sola. Al pasar su reinicio conocido deja de bloquear y solicita una nueva lectura; sin reinicio conocido, el bloqueo observado continúa hasta obtener datos nuevos. `use-remaining` para `__main__` y los créditos gastables autorizados después del límite evitan el bloqueo. En la tarjeta principal se puede desbloquear temporalmente una ventana para usarla hasta el 100%; también se puede usar `PUT /api/settings` con `codexMainAccountHardLockUnlock` o `codexMainAccountHardLockResume`, o `ocx system settings --main-account-hard-lock-unlock short` / `--main-account-hard-lock-resume short` (valores `short`, `long` o `both`, enviados solos). Los umbrales se editan en la tarjeta o con `--main-account-hard-lock-short N` y `--main-account-hard-lock-long N`. El desbloqueo termina al reiniciarse esa ventana, cambiar el inicio de sesión principal, observar otro reinicio o reiniciar OpenCodex; sin reinicio conocido dura como máximo una ventana. Al 100%, Codex Desktop desactiva Enviar para todos los modelos. Los ajustes inválidos aparecen en los diagnósticos de inicio y en `mainAccountHardLock.configIssues`.

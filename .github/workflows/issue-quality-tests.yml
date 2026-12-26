@@ -16,6 +16,8 @@ on:
       - ".github/scripts/pr-quality-state.test.cjs"
       - ".github/scripts/pr-labeler.cjs"
       - ".github/scripts/pr-labeler.test.cjs"
+      - ".github/scripts/pr-ci-labels.cjs"
+      - ".github/scripts/pr-ci-labels.test.cjs"
       - ".github/scripts/enforce-pr-target.test.cjs"
       - ".github/scripts/pr-hygiene.cjs"
       - ".github/scripts/pr-hygiene.test.cjs"
@@ -32,6 +34,8 @@ on:
       - ".github/workflows/enforce-issue-quality.yml"
       - ".github/workflows/enforce-pr-target.yml"
       - ".github/workflows/pr-labeler.yml"
+      - ".github/workflows/pr-ci-labels.yml"
+      - ".github/workflows/ci.yml"
       - ".github/workflows/issue-triage.yml"
       - ".github/workflows/issue-quality-tests.yml"
       - ".github/workflows/pr-hygiene.yml"
@@ -46,7 +50,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           persist-credentials: false
 
@@ -57,6 +61,7 @@ jobs:
           node --test .github/scripts/pr-quality-messages.test.cjs
           node --test .github/scripts/pr-quality-state.test.cjs
           node --test .github/scripts/pr-labeler.test.cjs
+          node --test .github/scripts/pr-ci-labels.test.cjs
           node --test .github/scripts/enforce-pr-target.test.cjs
           node --test .github/scripts/pr-hygiene.test.cjs
           node --test .github/scripts/pr-sponsored-surface.test.cjs

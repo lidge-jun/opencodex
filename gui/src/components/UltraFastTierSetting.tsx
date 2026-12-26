@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/shared";
 import { startVisibilityPoll } from "../visibility-poll";
+import UltraFastAccounts from "./UltraFastAccounts";
+import type { CodexAccountPoolController } from "../hooks/useCodexAccountPool";
 import { createBoundedFetch } from "../bounded-fetch";
 
 type Feedback = { tone: "ok" | "err"; message: string } | null;
@@ -13,8 +15,11 @@ type Feedback = { tone: "ok" | "err"; message: string } | null;
  * description names the plan requirement because the generated catalog replaces ChatGPT's
  * plan-aware model list: the switch is the operator's statement that their plan is eligible.
  */
-export default function UltraFastTierSetting({ apiBase }: { apiBase: string }) {
+export default function UltraFastTierSetting({ apiBase, controller }: { apiBase: string; controller: CodexAccountPoolController }) {
   const t = useT();
+  const [ids, setIds] = useState<string[] | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const [retryIds, setRetryIds] = useState<{ value: string[] | null } | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -32,9 +37,11 @@ export default function UltraFastTierSetting({ apiBase }: { apiBase: string }) {
     try {
       const res = await fetch(`${apiBase}/api/settings`, { signal: bounded.signal });
       if (!res.ok) throw new Error("load");
-      const payload = await res.json() as { ultraFastTier?: unknown };
+      const payload = await res.json() as { ultraFastTier?: unknown; ultraFastAccountIds?: unknown; ultraFastAccountIdsInvalid?: unknown };
       if (savingRef.current || generation !== loadGenerationRef.current) return;
       setEnabled(payload.ultraFastTier === true);
+      setIds(Array.isArray(payload.ultraFastAccountIds) ? payload.ultraFastAccountIds.filter((id): id is string => typeof id === "string") : null);
+      setInvalid(payload.ultraFastAccountIdsInvalid === true);
       setHydrated(true);
       setLoadError(false);
     } catch {
@@ -57,6 +64,9 @@ export default function UltraFastTierSetting({ apiBase }: { apiBase: string }) {
     if (savingRef.current || !hydrated || loadError) return;
     const requested = !enabled;
     savingRef.current = true;
+    // A read that started before this change must not land after it and show the
+    // server's pre-save value; the next poll after the save is the fresh one.
+    ++loadGenerationRef.current;
     setSaving(true);
     setFeedback(null);
     // Optimistic, then reconciled with what the server actually stored.
@@ -83,6 +93,37 @@ export default function UltraFastTierSetting({ apiBase }: { apiBase: string }) {
       setSaving(false);
     }
   }, [apiBase, enabled, hydrated, loadError, t]);
+
+  const saveIds = useCallback(async (requested: string[] | null) => {
+    if (savingRef.current || !hydrated || loadError) return;
+    const previous = ids;
+    savingRef.current = true;
+    ++loadGenerationRef.current;
+    setSaving(true);
+    setIds(requested);
+    setFeedback(null);
+    setRetryIds(null);
+    const bounded = createBoundedFetch(15_000);
+    try {
+      const res = await fetch(`${apiBase}/api/settings`, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ultraFastAccountIds: requested }), signal: bounded.signal,
+      });
+      if (!res.ok) throw new Error("save");
+      const payload = await res.json() as { ultraFastAccountIds?: unknown; ultraFastAccountIdsInvalid?: unknown };
+      if (payload.ultraFastAccountIds !== null && (!Array.isArray(payload.ultraFastAccountIds) || !payload.ultraFastAccountIds.every(id => typeof id === "string"))) throw new Error("response");
+      setIds(payload.ultraFastAccountIds as string[] | null);
+      setInvalid(payload.ultraFastAccountIdsInvalid === true);
+    } catch {
+      setIds(previous);
+      setRetryIds({ value: requested });
+      setFeedback({ tone: "err", message: t("codexAuth.ultraFastFailed") });
+    } finally {
+      bounded.clear();
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }, [apiBase, hydrated, ids, loadError, t]);
 
   const controlsDisabled = saving || !hydrated || loadError;
 
@@ -116,13 +157,14 @@ export default function UltraFastTierSetting({ apiBase }: { apiBase: string }) {
           <span className="toggle-knob" />
         </button>
       </div>
+      <UltraFastAccounts ids={ids} invalid={invalid} disabled={controlsDisabled} controller={controller} onChange={value => { void saveIds(value); }} />
       {feedback && (
         <div
           className={`codex-ultrafast-feedback${feedback.tone === "err" ? " is-error" : ""}`}
           role={feedback.tone === "err" ? "alert" : "status"}
           aria-atomic="true"
         >
-          {feedback.message}
+          {feedback.message} {retryIds && <button type="button" className="link-btn" onClick={() => { void saveIds(retryIds.value); }}>{t("common.retry")}</button>}
         </div>
       )}
     </div>

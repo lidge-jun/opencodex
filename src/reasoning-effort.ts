@@ -33,6 +33,31 @@ export function isReasoningEffortOmitted(wireEffort: string | undefined): boolea
   return wireEffort === REASONING_EFFORT_OMIT_SENTINEL;
 }
 
+/**
+ * Codex Persistent mode. The catalog and Codex config call it `persistent`; Codex sends it to the
+ * Responses API as `reasoning.effort: "disabled"`, both at the top level and inside
+ * `configuration_update` input items. Neither value is a ladder rung: Persistent has no rank and
+ * never takes part in ladder ordering, defaults, or at-or-below clamping.
+ */
+export const PERSISTENT_REASONING_EFFORT = "persistent";
+export const PERSISTENT_WIRE_EFFORT = "disabled";
+
+/** True for either spelling of Codex Persistent mode (`persistent` or its wire value `disabled`). */
+export function isPersistentReasoningEffort(effort: unknown): effort is "persistent" | "disabled" {
+  return effort === PERSISTENT_REASONING_EFFORT || effort === PERSISTENT_WIRE_EFFORT;
+}
+
+/**
+ * True when the operator lists Persistent in this routed model's own ladder
+ * (`modelReasoningEfforts[modelId]`). This is the only routed opt-in: a provider-wide ladder or a
+ * model name never implies Persistent support (#9689).
+ */
+export function configuredPersistentReasoning(provider: OcxProviderConfig, modelId: string): boolean {
+  if (modelInList(provider.noReasoningModels, modelId)) return false;
+  const ladder = modelRecordValue(provider.modelReasoningEfforts, modelId);
+  return Array.isArray(ladder) && ladder.includes(PERSISTENT_REASONING_EFFORT);
+}
+
 /** True when `effort` is a member of the Codex reasoning ladder (low..ultra). */
 export function isCodexReasoningEffort(effort: string): boolean {
   return CODEX_REASONING_SET.has(effort);
@@ -49,6 +74,20 @@ export function isDeclaredReasoningEffort(effort: string): boolean {
   return effort === "none" || effort === "minimal" || CODEX_REASONING_SET.has(effort);
 }
 
+const LEVEL_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
+/** Words providers list beside levels that switch reasoning instead of grading it. Persistent has its own rules. */
+const NOT_A_LEVEL = new Set(["enabled", "disabled", "on", "off", "true", "false", "auto", "default", PERSISTENT_REASONING_EFFORT]);
+
+/** True for a level name this version has no rank for, as a provider can add at any time (#10031). */
+export function isNewReasoningLevel(effort: unknown): boolean {
+  return typeof effort === "string" && LEVEL_NAME.test(effort) && !NOT_A_LEVEL.has(effort) && !isDeclaredReasoningEffort(effort);
+}
+
+/** A level a person may list for a model: a known one, or one their provider added since. */
+export function isListableReasoningLevel(effort: unknown): boolean {
+  return typeof effort === "string" && (isDeclaredReasoningEffort(effort) || isNewReasoningLevel(effort));
+}
+
 /**
  * Reorder any declared subset (low..ultra, plus the optional `none`/`minimal` sentinels
  * first, in that order) into canonical order and drop duplicates. Catalog
@@ -60,6 +99,11 @@ export function canonicalizeReasoningEfforts(values: readonly string[]): string[
   const ordered = CODEX_REASONING_ORDER.filter(effort => seen.has(effort));
   const sentinels = ["none", "minimal"].filter(effort => seen.has(effort));
   return [...sentinels, ...ordered];
+}
+
+/** The same order for a list that may hold new levels: they follow the known ones, as given. */
+export function canonicalizeListedReasoningLevels(values: readonly string[]): string[] {
+  return [...canonicalizeReasoningEfforts(values), ...new Set(values.filter(isNewReasoningLevel))];
 }
 
 /**
@@ -121,19 +165,22 @@ export function resolveEffortAtOrBelow(
   return atOrBelow.at(-1)?.effort ?? ranked[0]!.effort;
 }
 
-export function modelRecordValue<T>(record: Record<string, T> | undefined, modelId: string): T | undefined {
+/** The key that holds a model's entry: its exact id, then its family (`base` for `base:tag`), then any case. */
+export function modelRecordKey(record: Record<string, unknown> | undefined, modelId: string): string | undefined {
   if (!record) return undefined;
-  if (Object.prototype.hasOwnProperty.call(record, modelId)) return record[modelId];
+  if (Object.prototype.hasOwnProperty.call(record, modelId)) return modelId;
   const colon = modelId.indexOf(":");
   if (colon > 0) {
     const family = modelId.slice(0, colon);
-    if (Object.prototype.hasOwnProperty.call(record, family)) return record[family];
+    if (Object.prototype.hasOwnProperty.call(record, family)) return family;
   }
   const folded = modelId.toLowerCase();
-  for (const [key, value] of Object.entries(record)) {
-    if (key.toLowerCase() === folded) return value;
-  }
-  return undefined;
+  return Object.keys(record).find(key => key.toLowerCase() === folded);
+}
+
+export function modelRecordValue<T>(record: Record<string, T> | undefined, modelId: string): T | undefined {
+  const key = modelRecordKey(record, modelId);
+  return key === undefined ? undefined : record![key];
 }
 
 export function sanitizeCodexReasoningEfforts(efforts: readonly string[] | undefined): string[] | undefined {
@@ -148,6 +195,15 @@ export function sanitizeCodexReasoningEfforts(efforts: readonly string[] | undef
     out.push(effort);
   }
   return out.sort((a, b) => CODEX_REASONING_ORDER.indexOf(a) - CODEX_REASONING_ORDER.indexOf(b));
+}
+
+/**
+ * The same list with new levels kept, after the known ones and in the order given. Their rank is
+ * unknown, so they never come first and never become an implicit default beside a known level.
+ */
+export function keepReasoningLevels(efforts: readonly string[] | undefined): string[] | undefined {
+  if (efforts === undefined) return undefined;
+  return [...sanitizeCodexReasoningEfforts(efforts)!, ...new Set(efforts.filter(isNewReasoningLevel))];
 }
 
 /**
@@ -166,10 +222,10 @@ export function configuredReasoningEfforts(
   // config or models.dev), so a learned refusal is honoured even when the ladder is pinned in
   // code; otherwise a rejected pinned rung would replay-and-fail on every request.
   if (modelEfforts !== undefined) {
-    return dropLearnedUnsupportedReasoningEfforts(provider, modelId, healMappedTiers(provider, modelId, sanitizeCodexReasoningEfforts(modelEfforts) ?? []));
+    return dropLearnedUnsupportedReasoningEfforts(provider, modelId, healMappedTiers(provider, modelId, keepReasoningLevels(modelEfforts) ?? []));
   }
   if (provider.reasoningEfforts !== undefined) {
-    return dropLearnedUnsupportedReasoningEfforts(provider, modelId, healMappedTiers(provider, modelId, sanitizeCodexReasoningEfforts(provider.reasoningEfforts) ?? []));
+    return dropLearnedUnsupportedReasoningEfforts(provider, modelId, healMappedTiers(provider, modelId, keepReasoningLevels(provider.reasoningEfforts) ?? []));
   }
   // models.dev publishes the per-model ladder that routed providers never expose on /models.
   // (OpenCode Zen Go answers ids only). Only consulted when nothing was configured for this
@@ -203,7 +259,7 @@ function healMappedTiers(provider: OcxProviderConfig, modelId: string, efforts: 
   if (!wireMap) return efforts;
   const mappedTiers = Object.values(wireMap).filter(isCodexReasoningEffort);
   if (mappedTiers.length === 0) return efforts;
-  return sanitizeCodexReasoningEfforts([...efforts, ...mappedTiers]) ?? efforts;
+  return keepReasoningLevels([...efforts, ...mappedTiers]) ?? efforts;
 }
 
 function requestToCodexEffort(requested: string): string | undefined {
@@ -212,7 +268,8 @@ function requestToCodexEffort(requested: string): string | undefined {
   return CODEX_REASONING_SET.has(requested) ? requested : undefined;
 }
 
-function clampToSupportedCodexEffort(requested: string, supported: readonly string[]): string | undefined {
+function clampToSupportedCodexEffort(requested: string, listed: readonly string[]): string | undefined {
+  const supported = listed.filter(effort => !isNewReasoningLevel(effort));
   if (supported.length === 0) return undefined;
   const codex = requestToCodexEffort(requested);
   if (!codex) return undefined;
@@ -247,7 +304,15 @@ export function mapReasoningEffort(provider: OcxProviderConfig, modelId: string,
   // Upstream codex-rs converts ultra -> max before ANY provider request (core/src/client.rs
   // `reasoning_effort_for_request`), so "ultra" must never influence the provider wire — not even
   // through a raw alias. Apply the boundary before alias/clamp resolution.
-  const boundary = requested === "ultra" ? "max" : requested;
+  let boundary = requested === "ultra" ? "max" : requested;
+
+  // Codex Persistent is resolved before any alias lookup: an opted-in route always receives Codex's
+  // wire spelling, and any other route receives its top standard rung (including that rung's
+  // alias), never a Persistent spelling an alias map might produce.
+  if (isPersistentReasoningEffort(boundary)) {
+    if (configuredPersistentReasoning(provider, modelId)) return PERSISTENT_WIRE_EFFORT;
+    boundary = "max";
+  }
 
   const wireMap = reasoningEffortMapFor(provider, modelId);
   if (wireMap && Object.prototype.hasOwnProperty.call(wireMap, boundary)) {
@@ -256,6 +321,8 @@ export function mapReasoningEffort(provider: OcxProviderConfig, modelId: string,
   }
 
   const supported = configuredReasoningEfforts(provider, modelId);
+  // A new level has no rank to clamp by: the model lists it, or it is not sent.
+  if (isNewReasoningLevel(boundary)) return supported?.includes(boundary) ? boundary : undefined;
   const codexEffort = supported !== undefined ? clampToSupportedCodexEffort(boundary, supported) : requestToCodexEffort(boundary);
   if (!codexEffort) return undefined;
 

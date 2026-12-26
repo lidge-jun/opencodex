@@ -43,7 +43,7 @@ describe("bounded JEV service exchange", () => {
         post: async () => { sends++; return okPost("", row, "", { body: "" }); },
       });
       expect(await exchangeJevDecision(opts, () => { prepared = true; throw new Error("state must not be read"); }, parse))
-        .toEqual({ gate: "invalid" });
+        .toEqual({ gate: "invalid", kind: "authorization" });
       expect(prepared).toBe(false);
       expect(seen).toEqual([name === "jev" ? "jev/jev-latest" : "decider/tev1:4b"]);
       expect(sends).toBe(0);
@@ -93,7 +93,7 @@ describe("bounded JEV service exchange", () => {
     test(`refuses foreign credential reference ${apiKey} before preparation or POST`, async () => {
       expect(await exchangeJevDecision(options({ config: config("decider", { ...row, apiKey }),
         post: async () => { throw new Error("unexpected send"); },
-      }), () => { throw new Error("unexpected preparation"); }, parse)).toEqual({ gate: "missing_key" });
+      }), () => { throw new Error("unexpected preparation"); }, parse)).toEqual({ gate: "missing_key", kind: "configuration" });
     });
   }
 
@@ -105,7 +105,8 @@ describe("bounded JEV service exchange", () => {
     let bodyReads = 0;
     expect(await exchangeJevDecision(opts, () => ({ get body() { bodyReads++; return boundary; } }), parse)).toEqual({ value: {} });
     expect(bodyReads).toBe(1); // Preparation samples the body once, as before the cancellation fix.
-    expect(await exchangeJevDecision(opts, () => ({ body: `${boundary}x` }), parse)).toEqual({ gate: "invalid" });
+    expect(await exchangeJevDecision(opts, () => ({ body: `${boundary}x` }), parse))
+      .toEqual({ gate: "invalid", kind: "preparation" });
     expect(sends).toBe(1);
   });
 
@@ -116,7 +117,7 @@ describe("bounded JEV service exchange", () => {
       const stream = new ReadableStream<Uint8Array>({ cancel() { canceled = true; } });
       expect(await exchangeJevDecision(options({ post: async () => new Response(stream, {
         status, headers: { location: "https://other.example/" },
-      }) }), prepare, () => { parsed = true; })).toEqual({ gate });
+      }) }), prepare, () => { parsed = true; })).toEqual({ gate, kind: "transport" });
       expect(canceled).toBe(true);
       expect(parsed).toBe(false);
     }
@@ -133,24 +134,73 @@ describe("bounded JEV service exchange", () => {
       cancel() { canceled = true; },
     });
     expect(await exchangeJevDecision(options({ post: async () => new Response(stream) }), prepare, parse))
-      .toEqual({ gate: "malformed" });
+      .toEqual({ gate: "malformed", kind: "answer" });
     expect(canceled).toBe(true);
     for (const body of ["not-json", new Uint8Array([0x22, 0xc3, 0x28, 0x22])]) {
       expect(await exchangeJevDecision(options({ post: async () => new Response(body) }), prepare, parse))
-        .toEqual({ gate: "malformed" });
+        .toEqual({ gate: "malformed", kind: "answer" });
     }
   });
 
   test("local preparation and answer validation retain their existing gates", async () => {
     for (const gate of ["no_choices", "no_state", "invalid"] as const) {
-      expect(await exchangeJevDecision(options(), () => gate, parse)).toEqual({ gate });
+      expect(await exchangeJevDecision(options(), () => gate, parse)).toEqual({ gate, kind: "preparation" });
     }
     expect(await exchangeJevDecision(options(), () => { throw new Error("private preparation detail"); }, parse))
-      .toEqual({ gate: "invalid" });
+      .toEqual({ gate: "invalid", kind: "preparation" });
     expect(await exchangeJevDecision(options({ post: okPost }), prepare, () => { throw new Error("private parser detail"); }))
-      .toEqual({ gate: "invalid" });
+      .toEqual({ gate: "invalid", kind: "answer" });
     expect(await exchangeJevDecision(options({ post: async () => { throw new TypeError("private network detail"); } }), prepare, parse))
-      .toEqual({ gate: "network" });
+      .toEqual({ gate: "network", kind: "transport" });
+  });
+
+  test("failure kinds keep configuration, authorization, preparation, answer and transport distinct", async () => {
+    let preparations = 0;
+    let sends = 0;
+    const post: Post = async () => { sends++; return Response.json({}); };
+    const configurationCases: Array<[string, JevServiceExchangeOptions]> = [
+      ["missing row", options({ config: { port: 0, defaultProvider: "a", providers: {} }, post })],
+      ["disabled row", options({ config: config("decider", { ...row, disabled: true }), post })],
+      ["wrong adapter", options({ config: config("decider", { ...row, adapter: "openai-chat" }), post })],
+      ["invalid endpoint", options({ config: config("decider", { ...row, baseUrl: "http://decider.example/v1/systemone" }), post })],
+      ["missing model", options({ config: config("decider", { ...row, defaultModel: undefined, models: [] }), post })],
+      ["foreign credential", options({ config: config("decider", { ...row, apiKey: "$TYPESAFE_API_KEY" }), post })],
+    ];
+    for (const [label, opts] of configurationCases) {
+      expect([label, await exchangeJevDecision(opts, () => {
+        preparations++;
+        throw new Error("unexpected preparation");
+      }, parse)]).toEqual([label, { gate: "missing_key", kind: "configuration" }]);
+    }
+
+    expect(await exchangeJevDecision(options({ isDestinationAllowed: () => false, post }), () => {
+      preparations++;
+      throw new Error("unexpected preparation");
+    }, parse)).toEqual({ gate: "invalid", kind: "authorization" });
+
+    for (const gate of ["no_choices", "no_state", "invalid"] as const) {
+      expect(await exchangeJevDecision(options({ post }), () => gate, parse))
+        .toEqual({ gate, kind: "preparation" });
+    }
+    expect(await exchangeJevDecision(options({ post }), () => { throw new Error("local shape refusal"); }, parse))
+      .toEqual({ gate: "invalid", kind: "preparation" });
+
+    expect(preparations).toBe(0);
+    expect(sends).toBe(0);
+
+    expect(await exchangeJevDecision(options({ post: async () => { sends++; return Response.json({}); } }), prepare,
+      () => { throw new Error("remote answer refusal"); })).toEqual({ gate: "invalid", kind: "answer" });
+    expect(await exchangeJevDecision(options({ post: async () => { sends++; return new Response("not-json"); } }), prepare, parse))
+      .toEqual({ gate: "malformed", kind: "answer" });
+    expect(await exchangeJevDecision(options({ post: async () => {
+      sends++;
+      return new Response(null, { status: 429 });
+    } }), prepare, parse)).toEqual({ gate: "http", kind: "transport" });
+    expect(await exchangeJevDecision(options({ post: async () => {
+      sends++;
+      throw new TypeError("network");
+    } }), prepare, parse)).toEqual({ gate: "network", kind: "transport" });
+    expect(sends).toBe(4);
   });
 
   test("route parser still refuses malformed probabilities through the shared exchange", async () => {
@@ -158,7 +208,7 @@ describe("bounded JEV service exchange", () => {
       { "a/m1:low": 0.2, "a/m2:low": 0.8 }, { "a/m1:low": -0.1, "a/m2:low": 1.1 }]) {
       const payload = { answers: { route: { choice: "a/m1:low", probabilities } } };
       expect(await exchangeJevDecision(options({ post: async () => Response.json(payload) }), prepare,
-        answer => parseJevDecision(answer, candidates))).toEqual({ gate: "invalid" });
+        answer => parseJevDecision(answer, candidates))).toEqual({ gate: "invalid", kind: "answer" });
     }
   });
 
@@ -265,7 +315,7 @@ describe("bounded JEV service exchange", () => {
     await expect(exchangeJevDecision(options({ signal: caller.signal, isDestinationAllowed() { throw failure; } }), prepare, parse))
       .rejects.toBe(failure);
     expect(await exchangeJevDecision(options({ signal: caller.signal, isDestinationAllowed: () => false }), prepare, parse))
-      .toEqual({ gate: "invalid" });
+      .toEqual({ gate: "invalid", kind: "authorization" });
   });
 
   test("a caller abort inside preparation beats every local refusal and prevents the POST", async () => {
@@ -296,7 +346,7 @@ describe("bounded JEV service exchange", () => {
     }
     const idle = new AbortController();
     expect(await exchangeJevDecision(options({ signal: idle.signal, post: okPost }), prepare, () => { throw new Error("synthetic rejected answer"); }))
-      .toEqual({ gate: "invalid" });
+      .toEqual({ gate: "invalid", kind: "answer" });
     expect(await exchangeJevDecision(options({ signal: idle.signal, post: okPost }), prepare, parse))
       .toEqual({ value: { answers: { test: { choice: "yes" } } } });
   });
@@ -354,8 +404,8 @@ describe("bounded JEV service exchange", () => {
       const result = resolveRoute
         ? await resolveJevDecision({ ...opts, body: { input: "A synthetic task." }, candidates, fallback })
         : await exchangeJevDecision(opts, prepare, payload => { parses++; return payload; });
-      expect(result).toMatchObject({ gate: "http" });
-      if (resolveRoute) expect(result).toMatchObject(fallback);
+      if (resolveRoute) expect(result).toMatchObject({ ...fallback, gate: "http" });
+      else expect(result).toEqual({ gate: "http", kind: "transport" });
       expect(caller.signal.aborted).toBe(false);
       expect(cancels).toBe(1);
       expect(parses).toBe(0);
@@ -363,7 +413,8 @@ describe("bounded JEV service exchange", () => {
     // Even a non-conforming cancel method that throws synchronously is still best effort.
     const response = new Response("synthetic HTTP error", { status: 402 });
     response.body!.cancel = () => { throw new Error("synthetic synchronous cleanup failure"); };
-    expect(await exchangeJevDecision(options({ post: async () => response }), prepare, parse)).toEqual({ gate: "http" });
+    expect(await exchangeJevDecision(options({ post: async () => response }), prepare, parse))
+      .toEqual({ gate: "http", kind: "transport" });
   });
 
   test("caller abort during oversized-response cleanup beats the malformed gate", async () => {
@@ -387,12 +438,12 @@ describe("bounded JEV service exchange", () => {
       const expired = new DOMException("deadline", "TimeoutError");
       const idle = new AbortController();
       expect(await exchangeJevDecision(options({ signal: idle.signal, post: async () => { deadline.abort(expired); throw expired; } }), prepare, parse))
-        .toEqual({ gate: "timeout" });
+        .toEqual({ gate: "timeout", kind: "transport" });
       deadline = new AbortController();
       expect(await exchangeJevDecision(options({ signal: idle.signal, post: okPost }), prepare, () => {
         deadline.abort(expired);
         throw new Error("synthetic rejected answer");
-      })).toEqual({ gate: "invalid" });
+      })).toEqual({ gate: "invalid", kind: "answer" });
       expect(idle.signal.aborted).toBe(false);
       deadline = new AbortController();
       const reason = { caller: "stopped as the deadline expired" };
@@ -451,12 +502,12 @@ describe("bounded JEV service exchange", () => {
       expect(deadlines).toEqual([4_000, 4_000, 1_000, 120_000, 4_000, 4_000]);
       const reason = new DOMException("deadline", "TimeoutError");
       expect(await exchangeJevDecision(options({ post: async () => { deadline.abort(reason); throw reason; } }), prepare, parse))
-        .toEqual({ gate: "timeout" });
+        .toEqual({ gate: "timeout", kind: "transport" });
       deadline = new AbortController();
       let canceled = false;
       expect(await exchangeJevDecision(options({ post: async () => new Response(new ReadableStream<Uint8Array>({
         pull() { deadline.abort(reason); }, cancel() { canceled = true; },
-      }, { highWaterMark: 0 })) }), prepare, parse)).toEqual({ gate: "timeout" });
+      }, { highWaterMark: 0 })) }), prepare, parse)).toEqual({ gate: "timeout", kind: "transport" });
       expect(canceled).toBe(true);
     } finally { Object.defineProperty(AbortSignal, "timeout", descriptor); }
   });
@@ -527,6 +578,56 @@ describe("bounded JEV service exchange", () => {
       }
     });
 
+    test("sends the native OpenAI Decisions request and accepts its choice-array answer", async () => {
+      const url = "https://api.openai.com/v1/decisions";
+      expect(isDecisionsEndpoint(url)).toBeTrue();
+      expect(jevDecisionEndpointUrl(url)).toBe(url);
+      // Built through URL so no credential-shaped literal sits in the source.
+      const withUserinfo = new URL(url);
+      withUserinfo.username = "fixture";
+      withUserinfo.password = "fixture";
+      for (const other of [
+        "https://api.openai.com/v1/responses",
+        "http://api.openai.com/v1/decisions",
+        "https://api.openai.com:8443/v1/decisions",
+        "https://api.openai.com.example.test/v1/decisions",
+        "https://decider.example/v1/decisions",
+        // Only the exact endpoint: no credentials, query, fragment or other path spelling rides along.
+        withUserinfo.href,
+        "https://api.openai.com/v1/decisions?api-version=1",
+        "https://api.openai.com/v1/decisions#route",
+        "https://api.openai.com/v1/decisions/",
+        // Empty forms the URL parser would otherwise drop.
+        "https://api.openai.com/v1/decisions?",
+        "https://api.openai.com/v1/decisions#",
+        "https://" + "@api.openai.com/v1/decisions",
+        "https://api.openai.com/v1/deci\tsions",
+      ]) expect(isDecisionsEndpoint(other)).toBeFalse();
+      const provider: OcxProviderConfig = { ...row, baseUrl: url, defaultModel: "gpt-6-luna" };
+      let calls = 0;
+      const route = await resolveJevDecision({
+        ...options({ config: config("decider", provider), post: async (_name, _provider, destination, init) => {
+          calls++;
+          expect(destination).toBe(url);
+          expect(new Headers(init.headers).get("authorization")).toBe("Bearer fixture-own-key");
+          const body = JSON.parse(String(init.body));
+          expect(body.model).toBe("gpt-6-luna");
+          expect(body.input).toContain("Task: Choose a target.");
+          expect(body).not.toHaveProperty("state");
+          expect(body.questions[0]).toMatchObject({ name: "route", type: "choice" });
+          const choices = body.questions[0].choices as Array<{value: string; description: string}>;
+          expect(choices.some(c => c.value === "a/m2:low")).toBeTrue();
+          expect(choices.every(c => typeof c.description === "string")).toBeTrue();
+          return Response.json({ answers: [{ name: "route", type: "choice", choice: "a/m2:low", confidence: 0.94,
+            probabilities: choices.map(c => ({ value: c.value, probability: c.value === "a/m2:low" ? 1 : 0 })) }],
+            usage: { input_tokens: 140, output_tokens: 0 } });
+        } }), body: { input: "Choose a target." }, candidates, fallback,
+      });
+      expect(calls).toBe(1);
+      expect(route).toMatchObject({ gate: "apply", targetKey: "a/m2", effort: "low", confidence: 0.94,
+        usage: { input_tokens: 140, output_tokens: 0 } });
+    });
+
     test("the request body does not depend on the endpoint path", async () => {
       const bodies = new Set<string>();
       for (const baseUrl of ["https://decider.example/v1/decisions/", "https://decider.example/v1/systemone/"]) {
@@ -547,7 +648,7 @@ describe("bounded JEV service exchange", () => {
     ])("baseUrl %j is refused before any send", async (baseUrl) => {
       const { sent, direct, route } = await sendTo(baseUrl);
       expect(sent).toEqual([]);
-      expect(direct).toEqual({ gate: "missing_key" });
+      expect(direct).toEqual({ gate: "missing_key", kind: "configuration" });
       expect(route.gate).toBe("missing_key");
     });
   });

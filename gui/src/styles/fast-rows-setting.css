@@ -12,3 +12,5 @@
 .fast-rows-feedback.is-ok { color: var(--green); }
 .fast-rows-feedback.is-warn { color: var(--amber); }
 .fast-rows-feedback.is-err { color: var(--red); }
+.auto-speed-options { flex: 1 1 100%; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.auto-speed-options > .row { gap: 8px; }

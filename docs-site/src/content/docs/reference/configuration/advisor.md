@@ -18,6 +18,8 @@ never sees — even a worker that never spawns anything can be advised.
 
 `autoMountMcp` defaults to `false`. Enable it with `ocx advisor set --auto-mount-mcp on` to follow compatible active routes, or choose explicit clients with `--mcp-clients <ids>`; `auto` clears the explicit list and `none` selects no clients. External clients can use the `consult_advisor` MCP tool served by `ocx advisor mcp`, or start a consultation with `ocx advisor consult --question "..."` and poll it with `ocx advisor consult --consultation-id <id>`. Current context-sharing consent is required.
 
+The standalone MCP server resolves a relative `OPENCODEX_HOME` against its launch directory. If Advisor setup times out before sending a new question, the tool reports that no request was sent and you can retry. For an existing consultation, retry the poll with the same consultation ID.
+
 `context` is the default bounded context. `question-only` sends the question alone and pauses automatic consultations. In `full` mode, context limits expand. Local transcript attachment requires `full` mode in both the CLI and the management API. Operators select the matching transcript with `--task-id` in the CLI, or with `sessionId`, `taskId`, or a permitted `transcriptPath` in the API. MCP session and task IDs only scope the adaptive consultation budget. In MCP, include relevant material in `question` for `question-only` mode and in `context` for `context` or `full` mode. If a transcript is found and attached, its text and tool results may be sent to the configured Advisor provider.
 
 `timeoutMs` is an inactivity timeout: response data resets it. A separate hard ceiling is `max(4 × timeoutMs, 600000 ms)`; the default is 600000 ms and the maximum configurable inactivity timeout is 1800000 ms.
@@ -285,6 +287,10 @@ requested the tool receives a short result telling it to continue independently.
 Changing Advisor settings allows a fresh attempt. Without a stable task identity the pause
 applies only to the current request. You can explicitly retry through the CLI or the
 `consult_advisor` MCP tool, subject to the usual consent and consultation limits.
+
+When an external consultation fails with a retry window, the API returns `backoffStartedAt` (Unix time in milliseconds) and `backoffMs` (duration in milliseconds). The MCP message tells you how long to avoid automatic retries. It shows the deadline in UTC, or the delay if the date is out of range. Polling the same ID preserves that window and spends no additional allowance. A new consultation counts as another attempt under the adaptive policy.
+
+You can poll the same proxy for 30 minutes after a consultation finishes. The proxy removes expired entries when it processes a later consultation or poll. Once the ID expires or the proxy restarts, a poll returns `404` without sending another question.
 
 Other failures, such as a timeout, still give the worker a brief unavailability notice.
 A cancelled consultation, a disabled Advisor, a missing model setting, or missing consent

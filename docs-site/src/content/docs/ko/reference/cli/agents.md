@@ -91,6 +91,7 @@ ocx route combo set reliable --targets ark/model-a:2,openai/gpt-5.5
 ```
 
 라우팅 동작과 설정 안내는 [Combos](/guides/combos/)를 보십시오.
+`ocx combo set <id> --decision-trust-model-profiles on|off|-`(JEV 전용)는 내장 프로필이 없을 때 `modelProfile` 노트를 TypeSafe 및 System One의 신뢰할 수 있는 `instructions.model_profiles` 항목으로 사용할지 제어합니다. 내장 프로필이 계속 우선하며, 활성화하면 Decisions가 해석된 프로필을 선택 설명에 사용하고 모델 백엔드가 옵션 설명에 추가합니다. `--targets-file`은 `costTier`(`"low"`, `"medium"`, `"high"` 또는 지우는 `null`)도 받습니다. 자세한 내용은 [JEV 운영자 모델 프로필과 비용 등급](/ko/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev)을 참고하세요.
 
 ## 관측성과 디버그
 
@@ -329,6 +330,8 @@ ocx system codex-cli-update attest --candidate <absolute-path> --npm-prefix <abs
 `ocx logs`의 일반 출력에 `id=<request-id>`가 표시됩니다. 이 값을 `ocx logs explain <request-id>`에 넣어 라우팅 결정을 확인할 수 있습니다. ID가 없거나 ID에 제어 문자가 있으면 조회 키를 바꾸어 표시하지 않고 이 항목을 생략합니다. JSON과 JSONL은 원래 ID와 형식을 유지합니다.
 
 `ocx logs history --conversation 'codex://threads/<thread-id>' --json`으로 채팅에 속한 요청 이력을 조회합니다. 채팅 ID와 저장된 해시도 사용할 수 있습니다. 부모 채팅에 귀속된 하위 작업이 포함될 수 있으므로 모델과 기간으로 범위를 좁힐 수 있습니다.
+
+`ocx logs`, `ocx logs history`, `ocx logs get`에서 단독 검색 요청(`POST /v1/alpha/search`)에는 `kind=alpha_search`가 표시됩니다. 채팅과 모델명이 같아도 검색 요청을 구분할 수 있습니다. JSON과 JSONL에서는 `requestKind` 값이 `alpha_search`입니다. 과거 기록에는 이 필드가 없을 수 있습니다. 사용량이 보고되지 않은 경우에는 사용량을 알 수 없습니다.
 
 ## Routing profile lookup status
 

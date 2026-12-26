@@ -15,6 +15,19 @@ Previously sent input items must match every field of the adapter-prepared input
 positions from acknowledged output use output-to-input normalization for provider-issued
 item IDs, status, selected turn metadata and empty content fields. Ciphertext, call IDs,
 nonempty content and tool arguments remain exact.
+For inline image, audio and video parts in messages and tool results, including
+computer screenshots, the comparison key replaces only base64 payloads larger than
+4 KiB. The shared data URL parser checks the encoding and media type. Bare audio
+requires a supported explicit format and the exact base64 spelling accepted by the
+audio parser. Other strings, the original URL header, format, detail and part order
+stay literal. The replacement starts with `#` outside JSON string quotes, so a
+caller-supplied string cannot impersonate it. It contains the encoded byte length
+and a full HMAC-SHA-256 under a random process-local key. Media equality relies on
+the MAC. A payload change, a different header or a different caller prevents reuse.
+The input size check discounts only the net bytes saved by these replacements.
+Completion charges the actual comparison keys, including acknowledged output,
+against both retention limits. The full frame, dispatch counters and retry data
+keep the original bytes. Disabling incremental uploads clears the key and prefixes.
 Existing stateful lanes, native controls and warmup frames retain their own ownership.
 Unknown, failed or incomplete completions cannot seed a future delta.
 Before any response activity, an unambiguous `previous_response_not_found` refusal of a
@@ -51,20 +64,27 @@ cover retained comparison keys only: each in-flight exchange also holds its full
 for cache-miss recovery until it settles, outside the caps. That text is bounded by the inbound
 body limit, not the WS frame limit, because only the delta has to fit a frame.
 Disabling the feature clears comparison state.
-The oversized-create shortcut is process-wide: while any socket holds a prefix
-(`codexWsIncrementalHasRetainedState()`), an eligible oversized create from any caller or
-thread acquires its socket and is planned first; if it is still oversized, that socket is
-disposed and the request uses HTTP/SSE. A cold process sends it to HTTP/SSE directly. A cold oversized create uses existing HTTP/SSE;
-the WS frame limit applies to the actual delta frame, not its omitted full reference.
-Integration points: `src/server/responses/ws-upstream.ts` builds delta frames, owns the
-oversized-create fallback, and estimates the prepared full create when recovery invokes its
+Even a cold create waits for the selected socket's handshake before the size decision.
+The [connection's message limit](responses-wire-shapes.md) applies to the frame about to
+leave. A fitting delta can omit a much larger full create. A cache miss checks that full
+create separately before dispatch. Ordinary creates that exceed the limit use HTTP/SSE
+without first uploading the oversized frame. Native steering checks a continuation
+after restoring pinned settings and omitting the client-only `stream` field. The
+exchange validates that wire text before the channel reserves replay space and sends
+the same text after pacing. A size refusal leaves the continuation slot available.
+
+Integration points: `src/server/responses/ws-upstream.ts` builds delta frames
+and estimates the prepared full create when recovery invokes its
 admission callback; `src/server/responses/codex-ws-request.ts` carries the request ID;
-`src/server/responses/codex-ws-exchange.ts` records dispatch and seeds completed prefixes;
+`src/server/responses/codex-ws-exchange.ts` checks frame sizes, handles HTTP fallback, records dispatch and seeds completed prefixes;
 `src/server/responses/codex-ws-session.ts` and `src/server/responses/codex-ws-pool.ts` hold
 socket lifetime and retention limits;
 `src/server/responses/fetch-helpers.ts` keeps the explicit-proxy WS path and history slimming;
 `src/server/responses/codex-ws-send-accounting.ts` keeps observe-only combo bookings at the physical
 receipt. The selected WebSocket executor captures recovery admission for a proxy delta.
+Auto observes the model and tier on each accepted create, including continuations and recovery.
+On HTTP fallback the [sent model and tier](../providers/jev-decision.md#loaded-advisory-quota) stay bound
+through turn-state redemption and input slimming only when each replacement matches the outgoing body.
 
 `src/server/management/system-routes.ts` exposes content-free send/reference byte counters.
 They compare WS JSON frames with full JSON, not compressed HTTP or interface billing.
@@ -131,3 +151,66 @@ effect after the server adopts the updated configuration or restarts. The client
 route `/api/sync` uses a detached `loadConfig()` snapshot. Incremental upload implies socket reuse.
 The [incremental transport contract](#incremental-websocket-continuation)
 owns completed-state, retention limits, counters and fallback behavior.
+
+## Codex WebSocket transport cooldown
+
+`src/server/responses/codex-ws-cooldown.ts` owns the default-off
+`providers.openai.upstreamWebsocketCooldown` policy for the canonical pooled Codex
+(`openai` forward provider in pool mode) WebSocket lane. It applies after ordinary
+WebSocket eligibility passes and before a socket is acquired. Explicit HTTP
+(`upstreamWebsocket: false`, `httpOnly`, egress/pacing downgrades and other ordinary
+fallbacks) wins. Only a complete string JSON body, judged once by
+`prepareCodexWsRequest` (`replayableOverHttp`), with root `stream: true` and no
+`previous_response_id`, `stream_id`, `generate` or `background: true` may be redirected;
+WS-only continuations and active native steering or injection are never redirected.
+Ordinary turns served during an HTTP preference cannot use WebSocket-only native
+mid-turn steering or injection. Persisting the flag as `false` disables future cooldowns;
+restarting only clears the current process's history. The state is memory-only, timer-free
+and not persisted.
+
+Two distinct qualifying WS turns within a rolling 300 seconds (a failure exactly 300
+seconds old has aged out) open a 120-second HTTP/SSE preference for a client conversation
+window when the bounded `x-codex-window-id` is present, otherwise for the account partition;
+both include the admitted caller, the canonical destination and the effective egress partition
+(rewritten dial URL plus resolved proxy). The caller is the same key that scopes pooled sockets
+(`codexWsCallerKey`) and stays with the submission across account retries. Local requests without
+an API key have no caller and share one partition. A missing or malformed window id therefore never invents a narrower
+partition. A qualifying failure is a transport close or error after
+the frame was sent and before any upstream application event (responses events; metadata
+or quota control frames do not count). Dial failures, caller aborts, local deadlines,
+protocol refusals (including refusal close codes 1002, 1003, 1007-1010 and wrapped 4xx),
+quota failures and disconnects after an application event are neutral. The first correlated, non-refusal
+application response (a responses event or `error`, including an error event; metadata or
+quota control frames do not count) settles success and clears state without waiting for
+terminal completion, except that a success from a turn started before the preference cannot
+release an active probe lease. A rate limit that arrives as a plain error event inside the stream
+is such an answer: it says nothing about disconnects, and only the wrapped 4xx form is neutral. HTTP success or failure supplies no WS evidence. The process-local map
+is keyed by an HMAC over those identity components, never a display label or raw window id;
+it is capped at
+512 entries, evicts idle expired records first and then idle LRU records, and bypasses new
+keys when saturated by active leases. Each logical submission freezes its decision per
+route so internal retries keep their transport behavior. A neutral pre-send fallback releases
+active ownership without consuming that logical submission's failure budget, so a later
+qualifying retry counts once while duplicate failures from the same submission stay suppressed.
+
+On preference expiry one generation-tagged probe is claimed synchronously while
+concurrent turns use HTTP. Retries recheck probe ownership before dialing. The first accepted
+application response clears failure history while preserving concurrent turns.
+A qualifying failure before that reopens the
+120-second preference, and a neutral completion releases the lease for the next eligible
+turn. Live exchange activity before the first application response (pongs, the physical
+send and inbound frames) renews the probe lease to `CODEX_WS_RESPONSE_PRELUDE_TIMEOUT_MS`
+from the latest activity. There is no timer: an expired lease is reclaimed lazily on the
+next decision or capacity eviction, a matching-generation outcome still settles after its
+deadline unless a replacement generation has been claimed, and stale completions from an
+older generation are ignored. Settlement is recorded once per exchange: the first accepted
+application response settles success, a qualifying post-send disconnect before it settles
+failure, and fallback, cancellation, local deadlines, protocol refusals and other neutral
+outcomes settle neutrally; setup exceptions before ownership release the lease neutrally.
+A turn sent over HTTP this way records the attempt fallback `recent-disconnects`. An upstream plugin
+that rewrites only the WebSocket transport does not see it, as with every other HTTP fallback.
+Emitted diagnostics contain only bounded `transport`, `reason`, `stage` and numeric
+`closeCode` fields.
+`tests/responses/ws-upstream-cooldown.test.ts` covers the deterministic state machine,
+exact boundaries, concurrent probes, stale callbacks, pressure, incremental turns,
+retryOnReset settings and pooled account/egress separation.

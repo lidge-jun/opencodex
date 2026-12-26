@@ -21,7 +21,7 @@ CLI installation inspection reason codes, including Windows deferral, follow the
 
 ## Plaintext V2 agent messages
 
-`src/responses/plaintext-v2-agent-messages.ts` owns the experimental request compiler and response restoration. `src/types/multi-agent.ts` owns the shared surface-mode type used by configuration and re-exported by catalog parsing. The legacy `plaintextV2AgentMessages` field defaults to unset; explicit true, the explicitly selected `v2-plaintext` mode, or a per-model `v2-plaintext` entry in `multiAgentModeByModel` enables it through `isPlaintextV2AgentMessagesEnabled` in `src/config/multi-agent-surface.ts`; `isPlaintextV2AgentMessagesEnabledForModel` decides per request, and a model's own entry overrides the global mode. Selecting or leaving that mode preserves the independent legacy field. Only Responses ingress to the final canonical ChatGPT forward route activates rewriting. Catalog pins affect new sessions, but the compiler predicate is evaluated for every eligible request, including later requests from existing V2 sessions. Disabling this setting does not delete retained history, provider, response-cache or diagnostic copies.
+`src/responses/plaintext-v2-agent-messages.ts` owns the experimental request compiler and response restoration. `src/types/multi-agent.ts` owns the shared surface-mode type used by configuration and re-exported by catalog parsing. The legacy `plaintextV2AgentMessages` field defaults to unset; explicit true, the explicitly selected `v2-plaintext` mode, or a per-model `v2-plaintext` entry in `multiAgentModeByModel` enables it through `isPlaintextV2AgentMessagesEnabled` in `src/config/multi-agent-surface.ts`; `isPlaintextV2AgentMessagesEnabledForModel` decides per request, and a model's own entry overrides the global mode. Selecting or leaving that mode preserves the independent legacy field. By default, only Responses ingress to the final canonical ChatGPT forward route activates rewriting. The experimental process flag described in the [configuration reference](../docs-site/src/content/docs/reference/configuration/agents.md#plaintext-v2-agent-messages) extends that opt-in to the official OpenAI key-auth Responses endpoint. Its namespace is compiled before routed tool flattening, then restored in reverse order. Catalog pins affect new sessions, but the compiler predicate is evaluated for every eligible request, including later requests from existing V2 sessions. Disabling this setting does not delete retained history, provider, response-cache or diagnostic copies.
 A default collaboration catalog is required: top-level `tools`, or, when that field is absent,
 the first input item's developer `additional_tools` catalog used by Responses Lite. Explicit
 top-level catalogs take precedence; user-role and later historical catalogs do not opt in.
@@ -124,8 +124,9 @@ injection; V2 can additionally receive natural-priority guidance when its catalo
 The helper tests pin guidance behavior, not native tool-description equivalence.
 
 A nonblank bare id in `modelPickerOrder` opts into complete-picker display ordering. Exact
-ids take precedence over raw/encoded equivalents; routed-only and empty lists keep the legacy
-ordering behavior. This does not change the separate `opencodex_spawn_priority` contract.
+ids take precedence over raw/encoded equivalents; manual routed-only and empty lists keep the
+legacy ordering behavior. Saved presets order the current visible routed rows, including featured
+rows, while retaining their natural ranks for `opencodex_spawn_priority`.
 Retained rows recompute their natural ranks from the current featured roster and account-selector
 stride before display order is applied, so a discovery outage cannot preserve an obsolete
 featured or picker rank. Canonical `opencode-go` rows retain their configured reasoning ladder
@@ -158,7 +159,7 @@ owns its [recovery attempt telemetry](transports/response-turn-membership.md). C
 Recovery recognises all four codex-rs message types (NEW_TASK, MESSAGE, FOLLOWUP_TASK,
 FINAL_ANSWER); a FINAL_ANSWER envelope may omit the Task name line, in which case the
 structured recipient is not cross-checked because the envelope names no recipient, and
-admission remains the trust boundary.
+admission remains the trust boundary. [Policy candidates](data-planes/policy-task-recovery.md) share one recovery.
 
 `src/server/responses/encrypted-payload.ts` uses bounded concatenation only to recognize otherwise
 unreadable split-token shapes. The sanitizer preserves just those fragment objects and continues
@@ -291,7 +292,7 @@ stays. Version 4 replaces bare `gpt-6-astra` and `gpt-6.1-sol` in place with the
 `subagentModelsVersion: 5` records completion, so later user edits (including an empty list or
 removing Astra) persist. The migration rebases on the latest disk config under the existing
 mutation lock; failed persistence degrades to an in-memory roster for that run without a stale
-whole-config overwrite. Existing disabled-model visibility rules remain unchanged.
+whole-config overwrite, and the next startup step that can save repeats the move on the file. Existing disabled-model visibility rules remain unchanged.
 
 Quota-aware fallback walks a configured chain when the featured model is exhausted, probing
 availability on a bounded interval (default 60 s, `src/codex/subagent-model-fallback.ts`). It rewrites
@@ -361,21 +362,21 @@ the same refusal as the PUT. Applying a proposal is the ordinary
   sizing model never names a model.
 - **Mapping is deterministic code.** `src/codex/role-auto-assign.ts` draws candidates from `subagentSelectableModels` (the
   same list the role picker renders) and tiers them: `codexRoleTiers` in the opencodex config first, then measured score in
-  the role's task domain, then price rank (input plus output per 1M tokens). The sizing answer carries a neutral `domain`
+  the role's task domain, then the class word in the model's family name (`src/codex/model-family.ts`), then price rank (input plus output per 1M tokens). The sizing answer carries a neutral `domain`
   (coding, agentic, reasoning, writing, knowledge, general; missing means general), and `src/codex/role-capability.ts` reads
   that domain's scores from Artificial Analysis once per UTC day when `codexRoleCapability.artificialAnalysis.apiKey`
   resolves, page by page from the free list `/api/v2/language/models/free` until `pagination.has_more` is false (the legacy `/api/v2/data/llms/models` answers 410 Gone after 2026-11-04); every domain takes the Intelligence Index, since the Coding and Agentic Indexes are always null and the free list has no math index. The source refuses redirects, keeps a 30-second timeout per request, and fails the read past ten pages or 16 MiB across them. With no key or on failure it
-  keeps configured tiers and price signals, reports the reason through `capability.error`, and returns null source
+  keeps configured tiers, family and price signals, reports the reason through `capability.error`, and returns null source
   attribution. The `capability` block attributes the source; Artificial Analysis terms forbid redistribution, so its scores
   are dropped from that block. Mapped models keep their mapped tier either way. With two or more measured unmapped
   candidates, those are tiered by distinct score values (equal scores share a tier) without requiring prices, and unmeasured
-  unmapped ones are not proposed; otherwise price rank decides. `capability.error` is set only when no key is configured or
+  unmapped ones are not proposed; otherwise family class decides, and price rank places the names it does not know. The family table maps class words to tiers and holds no version, so a release that keeps its family's word needs no edit; an id with a variant word, an unknown class or no version is left to price. While a newer major version of a family is on offer, the older one sits one tier lower. An unmet tier leaves the task unassigned. `capability.error` is set only when no key is configured or
   the source cannot be read; a source that answered but matched fewer than two candidates leaves it null, and a
-  proposal picked by price rank carries `tierSource: "price"`. Three or more priced models split evenly across the three
+  proposal picked by family carries `tierSource: "family"` and one picked by price rank `tierSource: "price"`. Three or more priced models split evenly across the three
   tiers. Fewer are anchored at the top, the dearest frontier and each cheaper one a tier lower, so one is frontier and two
   are standard and frontier; fast is the tier left empty, which keeps a standard role on the cheaper model. Price tiering
-  excludes unpriced, unmapped models. A role gets the lowest sufficient tier, then the lowest price, then the higher
-  measured score, then the model it already uses when that model is in the tie, then picker order. Effort binds to ladder
+  excludes unpriced models that are neither mapped nor in a known family. A family model is dropped when a newer version of it costs no more. A role then gets the lowest sufficient tier, then a tier backed by a mapping, a score or a family over
+  one ranked by price alone, then the lowest price, then the higher measured score, then the model it already uses when that model is in the tie, then picker order. Effort binds to ladder
   positions of the chosen model (floor, default or middle, the rung above, ceiling), collapsing inside the range; it is
   proposed for every sized role whose chosen model has a non-empty ladder. Apply and `--apply` insert or replace
   `model_reasoning_effort` through the same span-preserving editor as `model`, located by the same TOML-aware scan. An empty
@@ -396,7 +397,7 @@ most 1500 characters, the role excerpt limit); `proposeDelegationModel` in
 `src/server/management/codex-role-auto-assign.ts` sends it as one role named `delegated-work` with the same
 parser and the role rubric followed by a short addendum (`DELEGATED_WORK_SIZING_SYSTEM_PROMPT`) that has the
 sizer size the described one-shot work rather than a standing role; the role rubric's own text is unchanged.
-It maps the answer with the same `buildRoleProposals`. Candidates are the `available` list
+Both routes end in one step, `recommendFor` in that file: it reads measured capability for the sized domains and calls the pure `recommendModels` in `src/codex/role-auto-assign.ts`, so the same sizing over the same candidates gives the same model and effort, and both responses carry the `capability` block. Candidates are the `available` list
 `GET /api/injection-model` offers (one helper builds both), with effort ladders cut to the Codex
 levels `PUT /api/injection-model` accepts. As with roles, a non-empty ladder gives an effort
 proposal even when no effort is set; an empty ladder gives none. The route writes nothing; the page shows tier, effort, rationale and move triggers,
@@ -500,14 +501,13 @@ behaviors.
 
 ### Saved picker presets
 
-The Models page saves routed snapshots in `modelPickerOrder` and records their origin in
-`modelPickerOrderMode` (`alphabetical`, `provider`, `most-used`). Mode is UI provenance, not a
-catalog sorting policy: catalog writers consume the saved array. Routed-only featured/native
-bands and complete-picker natural-rank preservation remain as described above. Public
-`buildCatalogEntries` accepts the order before optional native-source inputs and applies the complete-order
-pass after building. On-disk convergence retains its existing post-merge final pass.
+The Models page saves `modelPickerOrder` and its preset in `modelPickerOrderMode`
+(`alphabetical`, `provider`, `most-used`). Writers apply presets to current routed rows,
+including outage-retained rows; manual orders and native rows keep their existing treatment.
+`buildCatalogEntries` applies the preset to live Codex lists. Most-used refreshes from the cooperative usage aggregate on visible-set changes.
+A successful commit persists it only while picker settings and inventory match; incomplete usage retains the snapshot.
 
-Claude ModelInfo ordering receives optional `{ modelPickerOrder, featured }` after `fastRows`.
+Claude ModelInfo ordering receives optional `{ modelPickerOrder, modelPickerOrderMode, featured }` after `fastRows`.
 It orders routed output groups after alias deduplication, preserving the collision winner and
 base/1M/Fast siblings. Native groups and explicit Desktop profile ownership are unchanged.
 Native Codex advertisements still follow display priority; private guidance ranks do not freeze them.

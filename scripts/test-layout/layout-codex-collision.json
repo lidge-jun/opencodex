@@ -15,13 +15,17 @@
   "codex-role-measured-ties.test.ts": "routing",
   "messaging-remote-port-reservation.test.ts": "codex-integration",
   "messaging-remote-forward-failure.test.ts": "codex-integration",
+  "codex-cli-windows-child-pipe.test.ts": "codex-integration",
   "codex-cli-windows-child.test.ts": "codex-integration",
+  "codex-cli-windows-job-lifetime.test.ts": "codex-integration",
   "codex-cli-update-windows-apply-install.test.ts": "codex-integration",
   "codex-cli-update-windows-apply-outcomes.test.ts": "codex-integration",
   "codex-cli-update-windows-apply-shared.test.ts": "codex-integration",
+  "codex-cli-update-windows-shared-prefix.test.ts": "codex-integration",
   "codex-cli-update-windows-layout.test.ts": "codex-integration",
   "codex-cli-windows-plan.test.ts": "codex-integration",
   "codex-launcher-diagnostics.test.ts": "codex-integration",
+  "codex-launcher-windows-acl.test.ts": "codex-integration",
   "codex-launcher-darwin-acl.test.ts": "codex-integration",
   "codex-launcher-darwin-identity.test.ts": "codex-integration",
   "codex-launcher-admission.test.ts": "codex-integration",
@@ -54,5 +58,7 @@
   "codex-profile-preservation.test.ts": "codex-integration",
   "codex-quota-weekly-rollover.test.ts": "codex-integration",
   "catalog-routed-defaults.test.ts": "codex-integration",
-  "codex-auth-device-only.test.ts": "codex-integration"
+  "codex-auth-device-only.test.ts": "codex-integration",
+  "native-chat-persistent-effort.test.ts": "codex-integration",
+  "catalog-persistent-routed.test.ts": "codex-integration"
 }

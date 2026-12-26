@@ -80,6 +80,31 @@ the other account is returned as before.
 
 ## Local account recovery admission
 
+For a new automatic Pool placement, an expired sliding failure window no longer keeps a
+low-traffic account excluded after its last failure sample ages out. Existing quota, credential,
+policy, and request-scope requirements still apply. An active failure window that blocks the
+remaining eligible accounts can produce a local `503 server_is_overloaded` before any inference
+send. Explicit account selection and existing conversation bindings retain their established rules.
+
+A temporary refresh or routing hold can also produce that 503. Responses can report HTTP 429
+when at least one account has reached a usage limit and every other exclusion is a usage limit
+or quota cooldown. A cooldown alone does not prove exhaustion or authorize a paid fallback.
+Policy-only exclusions can produce HTTP 403. Mixed or inconclusive evidence retains the existing
+fallback rules.
+
+The local `pool_selection_empty` diagnostic uses stage `before_dispatch` and reports the distinct
+first exclusion reasons observed during automatic candidate discovery. For example, `cooldown`
+describes quota cooldown and `failure_window` describes recent transient failure evidence.
+The diagnostic includes no account identities, request contents, or credentials.
+
+Automatic Codex Pool routing can try an eligible third account when the first account refuses
+the requested model and the second reports account quota exhaustion before output. It skips
+accounts already tried by the request and accounts with current exact model-denial evidence.
+The default traversal admits at most four accounts within 30 seconds, with existing send and
+spend limits able to stop it earlier. Explicit account selections, manual pins, uploaded files,
+organization or project quota refusals, ambiguous execution and output or tool effects prevent
+further account rotation. This recovery does not redeem reset credits or enable paid-credit use.
+
 When every candidate account is held after upstream failures and no recovery probe is available,
 OCX refuses the request before sending inference. The Responses endpoint reports HTTP 503 with
 `server_is_overloaded` and the recovery limiter's `Retry-After` delay. This is temporary
@@ -144,6 +169,8 @@ sends no pings. All three keep the client's idle deadline on purpose.
 `stream_idle_timeout_ms` only makes them wait longer.
 
 In the dashboard request log, **Stream interrupted** means the upstream WebSocket closed abnormally (1006) after the proxy relayed response events and before it observed a terminal event. The request details show this distinction. To inspect subsequent activity, use the filter beside the conversation ID and clear any status filter. The resulting rows belong to the same conversation, which can include multiple turns. Their timing and sizes alone cannot establish an automatic retry or successful recovery.
+
+Each attempt in the request details also names the transport that served it. `WSS` shows whether the socket was reused, whether the frame was a full create or an incremental frame, the frame size, and the time from send to the first WebSocket event. `HTTPS/SSE` shows the WebSocket fallback reason when the send tried the socket first, the body size as sent with its coding, and the time from send to response headers. Both show the local pacing wait when the provider is paced. These intervals include network and upstream time, and they are measured apart from TTFT, the first visible output. A value that was not measured reads Unavailable. `ocx logs get <request-id> --json` shows the same fields in the attempt's `wire` record and the request's `requestBody.receiveMs`.
 
 ## Why the first reconnect row can be absent
 
@@ -212,7 +239,8 @@ request/trace identifiers out of public PRs and diagnostic reports.
 
 `tests/server/retry-delay-hardening.test.ts` checks that 120-, 900-, 1,800-,
 2,460- and 3,600-second advice survives formatting unchanged; a longer hint stays
-first when a shorter one also exists; and an intervening untimed disconnect does
-not make a later refusal inherit an old delay. These are pure parser/formatter
+first when a shorter one also exists; message-only hints such as
+`Retry-After: 120.` keep their stated delay; and an intervening untimed
+disconnect does not make a later refusal inherit an old delay. These are pure parser/formatter
 checks. They do not wait for an hour, exercise Codex's notification predicate,
 verify an app restart, or prove recovery from a live provider failure.

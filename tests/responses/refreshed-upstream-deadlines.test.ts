@@ -65,7 +65,7 @@ for (const trigger of ["queued", "key-rotation"] as const) for (const adapter of
       saveConfig(config); held!.release();
     }
     await Promise.race([entered.promise, pending.then(result => { throw new Error(`never dispatched: ${result.status}`); })]);
-    const suffix = adapter === "openai-chat" ? "/chat/completions" : adapter === "command-code" ? "/alpha/generate" : "/responses";
+    const suffix = adapter === "openai-chat" ? "/chat/completions" : adapter === "command-code" ? "/v1/generate" : "/responses";
     expect(sends).toEqual([...(trigger === "key-rotation" ? [`${row.initial}${suffix}`] : []), `${row.final}${suffix}`]);
     expect(callbacks).toHaveLength(row.clocks + (trigger === "key-rotation" && row.initial.startsWith("https:") ? 1 : 0));
     headers.resolve();

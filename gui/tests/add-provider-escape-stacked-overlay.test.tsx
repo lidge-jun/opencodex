@@ -8,7 +8,7 @@ import { UnsavedLeaveDialog } from "../src/components/provider-workspace/Provide
 
 /**
  * #8849: the Add Provider modal listens for Escape on window. Dialogs the providers page opens on top
- * of it (the OAuth risk warning from an Accounts-tab login, the Codex login, the remove and
+ * of it (the OAuth risk warning from an Accounts-tab login, the Codex and Kiro logins, the remove and
  * unsaved-changes confirmations) are owned by the page, so the modal's guard could not see them and
  * one Escape closed both layers. Escape must unwind one layer at a time: the top dialog first, then
  * Add Provider.
@@ -21,7 +21,7 @@ let host: HTMLElement;
 let root: Root | null = null;
 let originalFetch: typeof globalThis.fetch;
 
-type Overlay = "oauthTos" | "codexLogin" | "removeConfirm" | "jsonLeave" | null;
+type Overlay = "oauthTos" | "codexLogin" | "kiroLogin" | "removeConfirm" | "jsonLeave" | null;
 const events: string[] = [];
 
 beforeEach(() => {
@@ -80,6 +80,8 @@ function Page({ initial, saving = false }: { initial: Overlay; saving?: boolean 
         removeConfirmName={overlay === "removeConfirm" ? "existing" : null}
         removeDefaultProvider={null}
         codexLoginOpen={overlay === "codexLogin"}
+        kiroLogin={overlay === "kiroLogin" ? { addAccount: false } : null}
+        kiroLoginTriggerRef={{ current: null }}
         jsonLeaveOpen={overlay === "jsonLeave"}
         jsonSaving={saving}
         oauthTosPending={overlay === "oauthTos" ? { provider: "anthropic", addAccount: false } : null}
@@ -90,6 +92,8 @@ function Page({ initial, saving = false }: { initial: Overlay; saving?: boolean 
         onAccountLogout={() => {}}
         onOpenAdd={() => {}}
         onCloseCodexLogin={close("closeCodexLogin")}
+        onCloseKiroLogin={close("closeKiroLogin")}
+        onKiroCli={() => {}}
         onCodexAdded={() => {}}
         onCancelRemove={close("cancelRemove")}
         onConfirmRemove={() => {}}
@@ -136,6 +140,7 @@ function addProviderOpen(): boolean {
 for (const [overlay, cancel] of [
   ["oauthTos", "cancelOauthTos"],
   ["codexLogin", "closeCodexLogin"],
+  ["kiroLogin", "closeKiroLogin"],
   ["removeConfirm", "cancelRemove"],
   ["jsonLeave", "cancelJsonLeave"],
 ] as const) {
@@ -192,6 +197,8 @@ function Workspace({ warning }: { warning: boolean }) {
         removeConfirmName={null}
         removeDefaultProvider={null}
         codexLoginOpen={false}
+        kiroLogin={null}
+        kiroLoginTriggerRef={{ current: null }}
         oauthTosPending={tos ? { provider: "anthropic", addAccount: false } : null}
         onCloseAdd={() => { events.push("closeAdd"); setAdding(false); }}
         onAdded={() => {}}
@@ -200,6 +207,8 @@ function Workspace({ warning }: { warning: boolean }) {
         onAccountLogout={() => {}}
         onOpenAdd={() => {}}
         onCloseCodexLogin={() => {}}
+        onCloseKiroLogin={() => {}}
+        onKiroCli={() => {}}
         onCodexAdded={() => {}}
         onCancelRemove={() => {}}
         onConfirmRemove={() => {}}

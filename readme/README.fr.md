@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">Une passerelle locale pour vos outils de programmation IA et vos modèles.</h3>
-<p align="center"><b>Utilisez les modèles de votre choix avec Codex, Claude Code, Claude Desktop et Grok Build,<br>et connectez OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code et d’autres outils grâce aux configurations gérées.</b><br>
+<p align="center"><b>Utilisez les modèles de votre choix avec Codex, Claude Code, Claude Desktop et Grok Build,<br>et connectez OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App et d’autres outils grâce aux configurations gérées.</b><br>
 <a href="https://opencodex.me/fr/reference/client-support/">Voir tous les outils pris en charge →</a></p>
 <p align="center">Fait partie de GOAT : faites tourner vos agents de code sur n'importe quel modèle, sur n'importe quelle machine → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
@@ -164,6 +164,10 @@ Voir [SPONSORS.md](../SPONSORS.md).
 <tr>
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>Merci à <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> de sponsoriser ce projet ! RunAPI est une passerelle d'API d'IA unifiée : une seule clé d'API ouvre un catalogue de plus de 200 modèles d'OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot et d'autres. Elle prend en charge les formats OpenAI Chat Completions et Responses, Anthropic Messages et l'API native de Gemini, selon le modèle. Le routage intelligent garantit un accès rapide et stable, avec basculement automatique. La facturation se fait à l'usage, avec des prix descendant jusqu'à 10 % des tarifs officiels de l'API. Choisissez <code>RunAPI</code> dans le sélecteur Add provider ou exécutez <code>ocx provider add runapi</code>.</td>
+</tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>Merci à <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> de sponsoriser ce projet ! CometAPI est une passerelle d'API multimodèle compatible avec OpenAI qui donne aux développeurs accès à plus de 480 modèles d'IA, dont GPT, Grok, Gemini et DeepSeek, via un seul point d'accès et une seule clé d'API. Changez de modèle dans vos flux de développement sans jongler avec des clés ou des facturations distinctes par fournisseur, avec une tarification à l'usage transparente. Choisissez <code>CometAPI</code> dans le sélecteur Add provider ou exécutez <code>ocx provider add cometapi</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -372,7 +376,7 @@ sont jamais envoyés. Détails : [modèle de décision auto-hébergé](https://o
 <!-- sponsors:main-first-mention -->
 OpenAI (connexion ChatGPT ou clé API), Anthropic, Google Gemini, xAI, Kimi, Azure OpenAI, Ollama
 (local + Cloud), Cursor (expérimental) et tous les points de terminaison compatibles OpenAI — ainsi que DeepSeek,
-Groq, OpenRouter, [OpenDesign Go](https://go.open-design.ai/), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
+Groq, OpenRouter, [OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (lien d'affiliation), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
 Qwen Cloud, Qoder Global et CN (PAT officiel + CLI), SiliconFlow, et d'autres. Liste complète : `ocx init` ou la
 [documentation des fournisseurs](https://opencodex.me/fr/guides/providers/).
 

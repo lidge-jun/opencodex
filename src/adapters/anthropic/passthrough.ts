@@ -18,9 +18,11 @@
  * for every destination decides from the full source again.
  */
 import { mergeAnthropicBetaHeader } from "../../providers/anthropic-fast";
+import { applyCommandCodeProviderSessionHeader, claudeMetadataCacheKey } from "../../providers/command-code-session";
 import { applyClaudeToolPrefix, CLAUDE_CODE_SYSTEM_INSTRUCTION } from "../../oauth/anthropic";
 import { credentialDomainFor, opaqueStateForDestination } from "../../protocols/opaque-state";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
+import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
 import {
   anthropicBaseRequestHeaders,
   applyAnthropicKeyAuth,
@@ -93,6 +95,8 @@ export interface AnthropicMessagesPassthroughOptions {
   clientIdentity?: AnthropicClientIdentity;
   /** Optional conversation/session key for deterministic per-conversation X-Claude-Code-Session-Id. */
   sessionKey?: string | null;
+  incomingHeaders?: Headers | null;
+  clientPrincipalId?: string | null;
 }
 
 /** The allowlisted copy of `body` with `model` set to the wire model. Shallow: nothing is cloned. */
@@ -259,7 +263,7 @@ export function anthropicOAuthWireBody(body: Rec, clientIdentity?: AnthropicClie
 /**
  * What the native lane sends for this provider, without a credential: the allowlisted body,
  * opaque state kept only for first-party Anthropic, and the OAuth request shape for an OAuth
- * provider. `count_tokens` counts this; the builder below sends it.
+ * provider. The builder below sends it after beta pairing; `count_tokens` counts the paired body.
  */
 export function anthropicMessagesNativeWireBody(
   provider: Pick<OcxProviderConfig, "baseUrl" | "authMode">,
@@ -272,6 +276,29 @@ export function anthropicMessagesNativeWireBody(
   if (provider.authMode !== "oauth") return { wireBody: opaque.body, strippedOpaqueState: opaque.stripped };
   const oauth = anthropicOAuthWireBody(opaque.body, credentialDomainFor(provider)?.firstPartyAnthropic ? options.clientIdentity : undefined);
   return { wireBody: oauth.body, strippedOpaqueState: opaque.stripped, oauthToolNames: oauth.toolNames };
+}
+
+function callerBetasForWire(
+  wireBody: Rec,
+  firstParty: boolean,
+  options: Pick<AnthropicMessagesPassthroughOptions, "callerAnthropicBeta" | "clientIdentity">,
+) {
+  return allowlistAnthropicBetas(options.callerAnthropicBeta, firstParty ? "first-party" : "compatible",
+    { inlineTools: hasInlineToolChanges(wireBody), observedNativeClient: hasObservedAnthropicClientIdentity(options.clientIdentity) });
+}
+
+/** The native wire body after beta pairing, for `count_tokens`. Needs no credential. */
+export function anthropicMessagesNativeCountBody(
+  provider: Pick<OcxProviderConfig, "baseUrl" | "authMode" | "headers">,
+  modelId: string,
+  body: Readonly<Record<string, unknown>>,
+  options: Pick<AnthropicMessagesPassthroughOptions, "callerAnthropicBeta" | "clientIdentity"> = {},
+): Rec {
+  const { wireBody, oauthToolNames } = anthropicMessagesNativeWireBody(provider, modelId, body, options);
+  const firstParty = credentialDomainFor(provider)?.firstPartyAnthropic === true;
+  const headers = resolveProviderHeaders(provider.headers);
+  mergeAnthropicBetaHeader(headers, callerBetasForWire(wireBody, firstParty, options).betas);
+  return pairAnthropicBetaBody(wireBody, body, headers["anthropic-beta"], firstParty, oauthToolNames);
 }
 
 /**
@@ -311,20 +338,26 @@ export function buildAnthropicMessagesPassthroughRequest(
   if (oauth) applyAnthropicOAuthAuth(headers, provider.apiKey, resolvedSessionKey);
   else applyAnthropicKeyAuth(headers, provider);
   // Operator-configured provider headers apply exactly as the adapter applies them.
-  if (provider.headers) {
-    const configured = new Set(Object.keys(provider.headers).map(name => name.toLowerCase()));
+  const providerHeaders = resolveProviderHeaders(provider.headers);
+  if (Object.keys(providerHeaders).length > 0) {
+    const configured = new Set(Object.keys(providerHeaders).map(name => name.toLowerCase()));
     for (const name of Object.keys(headers)) if (configured.has(name.toLowerCase())) delete headers[name];
-    Object.assign(headers, provider.headers);
+    Object.assign(headers, providerHeaders);
   }
+  applyCommandCodeProviderSessionHeader(headers, url, {
+    incomingHeaders: options.incomingHeaders,
+    metadataSessionKey: claudeMetadataCacheKey(body.metadata),
+    sessionKey: resolvedSessionKey,
+    clientPrincipalId: options.clientPrincipalId,
+  });
   if (oauth) {
     const wireHeaders = new Headers(headers);
     if (wireHeaders.get("authorization") !== `Bearer ${provider.apiKey}` || wireHeaders.has("x-api-key")) {
       throw new Error("native OAuth serving credential was overridden by provider headers");
     }
   }
-  if (domain?.firstPartyAnthropic) applyAnthropicClientIdentity(headers, options.clientIdentity, provider.headers);
-  const betas = allowlistAnthropicBetas(options.callerAnthropicBeta, domain?.firstPartyAnthropic ? "first-party" : "compatible",
-    { inlineTools: hasInlineToolChanges(wireBody), observedNativeClient: hasObservedAnthropicClientIdentity(options.clientIdentity) });
+  if (domain?.firstPartyAnthropic) applyAnthropicClientIdentity(headers, options.clientIdentity, providerHeaders);
+  const betas = callerBetasForWire(wireBody, domain?.firstPartyAnthropic === true, options);
   mergeAnthropicBetaHeader(headers, betas.betas);
   // Header and body travel as a pair: the field goes out only when its beta does.
   const sentBody = pairAnthropicBetaBody(wireBody, body, headers["anthropic-beta"],

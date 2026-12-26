@@ -36,7 +36,7 @@ import {
 } from "../../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
+import { CODEX_REASONING_LEVELS, codexEffortRank, configuredPersistentReasoning, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
 import {
@@ -104,8 +104,9 @@ import type {
   CatalogTrustedOpenAiApiPolicySnapshot,
 } from "../convergence-types";
 import type { CatalogGatherProviderAuthOutcome, CatalogGatherProviderModelOutcome, GatherFlightCapture, ModelsAuthResolverFactory } from "./gather-capture";
-import { applyProviderConfigHints, configuredAutoCompactTokenLimit, configuredMaxInputTokens, configuredModelDisplayName, configuredReasoningSummarySupport, copyReasoningHintSource, modelInputModalities, routedMaxOutputTokens, withVisionSidecarInput } from "./model-hints";
+import { applyProviderConfigHints, catalogModelPolicy, hostedSearchType, configuredAutoCompactTokenLimit, configuredMaxInputTokens, configuredModelDisplayName, configuredReasoningSummarySupport, copyReasoningHintSource, modelInputModalities, routedMaxOutputTokens, withVisionSidecarInput } from "./model-hints";
 import { comboMemberSpeed, resolveComboCatalogMember } from "./combo-member";
+import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { hasConcreteRouteResolver, loadConcreteRouteResolver } from "./concrete-route";
 import { comboHasSpeedPolicy } from "../../combos/speed";
 import { ultraFastTierEnabled } from "../../config/feature-flags";
@@ -113,6 +114,8 @@ import { captureGatherFlight, captureTrustedOpenAiApiPolicy, gatherFlightKey, ke
 import { fetchProviderModelsWithAuth, observedModelsAuthResolver, refreshingModelsAuthResolver } from "./provider-models";
 
 export interface GatherRoutedModelsOptions {
+  /** Do not start a Codex bundled-catalog probe while a non-Codex owner refreshes provider rows. */
+  skipCodexRuntimeProbe?: boolean;
   comboOmissions?: ComboCatalogOmission[];
   providerAuthOutcomes?: CatalogGatherProviderAuthOutcome[];
   /** Flight-local authority of each provider's returned model rows. */
@@ -204,7 +207,7 @@ export async function gatherRoutedModels(
     if (!lease) throw new CatalogGatherBusyError();
     try {
       const capture = captureGatherFlight(config, () => refreshingModelsAuthResolver, options.onlyProvider);
-      return projectGatherResult(await gatherRoutedModelsUncached(config, capture, options.onlyProvider), options);
+      return projectGatherResult(await gatherRoutedModelsUncached(config, capture, options.onlyProvider, options), options);
     } finally {
       lease.release();
     }
@@ -237,10 +240,12 @@ export async function gatherRoutedModelsForCatalogGather(
 
 async function gatherRoutedModelsWithAuth(
   config: OcxConfig,
-  key: string,
+  authKey: string,
   createAuthResolver: ModelsAuthResolverFactory,
   options?: GatherRoutedModelsOptions,
 ): Promise<CatalogModel[]> {
+  // A gather that must not start Codex can have fewer native rows, so it shares no flight with others.
+  const key = options?.skipCodexRuntimeProbe === true ? `${authKey}:skip-codex-runtime` : authKey;
   const capture = captureGatherFlight(config, createAuthResolver);
   const bucket = gatherInflight.get(key) ?? [];
   let entry = bucket.find(candidate => (
@@ -254,7 +259,7 @@ async function gatherRoutedModelsWithAuth(
     // Claim the slot synchronously before any await so same-key callers join this flight.
     // Distinct authorities retain separate entries even when their legacy bucket matches.
     let ownedEntry!: GatherInflightEntry;
-    const flight = gatherRoutedModelsUncached(config, capture).finally(() => {
+    const flight = gatherRoutedModelsUncached(config, capture, undefined, options).finally(() => {
       const current = gatherInflight.get(key);
       const index = current?.indexOf(ownedEntry) ?? -1;
       if (current && index >= 0) current.splice(index, 1);
@@ -338,6 +343,7 @@ async function gatherRoutedModelsUncached(
   config: OcxConfig,
   capture: GatherFlightCapture,
   onlyProvider?: string,
+  options?: GatherRoutedModelsOptions,
 ): Promise<GatherFlightResult> {
   // Combo speed resolves members through the router. A serving process has already loaded it,
   // so this only yields in a process that has not, and before any flight-local state is read.
@@ -385,6 +391,7 @@ async function gatherRoutedModelsUncached(
     lists.flat(),
     config,
     capture.openAiApiPolicy,
+    enrichedByName.get(OPENAI_API_PROVIDER_ID),
     activeProviders.find(provider => provider.name === OPENAI_API_PROVIDER_ID)?.metadataConfigDir,
   );
   const apiProvider = activeProviders.find(provider => provider.name === OPENAI_API_PROVIDER_ID);
@@ -450,10 +457,10 @@ async function gatherRoutedModelsUncached(
     const openaiContextCap = nativeContextLimits(config);
     const requiredNativeComboTargets = new Set(combos.flatMap(({ combo }) =>
       combo.targets.flatMap(target => (
-        target.provider === "openai" ? [target.model] : []
+        resolveComboTargetProvider(config, target).providerName === OPENAI_CODEX_PROVIDER_ID ? [target.model] : []
       ))
     ));
-    for (const slug of nativeOpenAiSlugs()) {
+    for (const slug of nativeOpenAiSlugs({ allowCodexRuntimeProbe: options?.skipCodexRuntimeProbe !== true })) {
       // A bare native disable key hides the native row, not a combo that targets it.
       // Keep synthetic native metadata available to those combos.
       if (disabled.has(slug) && !requiredNativeComboTargets.has(slug)) continue;
@@ -546,16 +553,21 @@ async function gatherRoutedModelsUncached(
       : undefined;
     const hasSpeedPolicy = comboHasSpeedPolicy(combo.targets);
     const members = combo.targets
-      .map(target => resolveComboCatalogMember(
-        target,
-        memberByKey,
-        enrichedByName,
-        providerContextCap(config, target.provider),
-        nativeAliasFallback,
-        metadataModelIdCaseFoldByProvider.get(target.provider),
-        metadataConfigDirByProvider.get(target.provider),
-        visionSidecarEnabled,
-      ))
+      .map(target => {
+        const resolved = resolveComboTargetProvider(config, target);
+        const lookup = resolved.namespaced ? { ...target, provider: resolved.providerName } : target;
+        const member = resolveComboCatalogMember(
+          lookup,
+          memberByKey,
+          enrichedByName,
+          providerContextCap(config, lookup.provider),
+          nativeAliasFallback,
+          metadataModelIdCaseFoldByProvider.get(lookup.provider),
+          metadataConfigDirByProvider.get(lookup.provider),
+          visionSidecarEnabled,
+        );
+        return member && resolved.namespaced ? { ...member, provider: target.provider } : member;
+      })
       .filter((member): member is CatalogModel => member !== undefined)
       .map(member => {
         const speed = comboSpeeds.get(targetKey({ provider: member.provider, model: member.id }));
@@ -761,18 +773,34 @@ async function gatherRoutedModelsUncached(
           cm.reasoningEfforts, cm.defaultReasoningEffort),
       } : {}),
     } : base;
+    const customProviderHints = effectiveProvider
+      && (replaced?.webSearchToolType === undefined
+        || (merged.contextWindow === undefined && canInferVendorContext(cm.provider, effectiveProvider)))
+      ? applyProviderConfigHints(
+        cm.provider,
+        effectiveProvider,
+        { provider: cm.provider, id: cm.modelId },
+        providerContextCap(config, cm.provider),
+        metadataModelIdCaseFoldByProvider.get(cm.provider),
+        undefined,
+        metadataConfigDirByProvider.get(cm.provider),
+        false,
+      )
+      : undefined;
+    const customWebSearchToolType = replaced?.webSearchToolType ?? customProviderHints?.webSearchToolType;
+    const mergedWithSearchType = customWebSearchToolType !== undefined
+      ? { ...merged, webSearchToolType: customWebSearchToolType }
+      : merged;
     // A custom-only model may never appear in /models or the provider's configured roster.
     // Fill only its absent context; a full hint overlay would overwrite custom capabilities.
     const customContextHints = merged.contextWindow === undefined && effectiveProvider && canInferVendorContext(cm.provider, effectiveProvider)
-      ? applyProviderConfigHints(cm.provider, effectiveProvider, { provider: cm.provider, id: cm.modelId },
-        providerContextCap(config, cm.provider), metadataModelIdCaseFoldByProvider.get(cm.provider),
-        undefined, metadataConfigDirByProvider.get(cm.provider), false)
+      ? customProviderHints
       : undefined;
     const contextResolved: CatalogModel = customContextHints?.contextWindow !== undefined
-      ? { ...merged, contextWindow: customContextHints.contextWindow,
+      ? { ...mergedWithSearchType, contextWindow: customContextHints.contextWindow,
         ...(customContextHints.contextWindowInference ? { contextWindowInference: customContextHints.contextWindowInference } : {}),
         ...(customContextHints.contextCap !== undefined ? { contextCap: customContextHints.contextCap, contextCapped: customContextHints.contextCapped } : {}) }
-      : merged;
+      : mergedWithSearchType;
     // Catalog-advertised efforts are bounded whenever the model id is a pinned native
     // slug. Desktop validates that id, so a gateway such as YYLJ/gpt-6-astra still cannot
     // advertise none/minimal. Full native identity stays behind the alias predicate.
@@ -883,6 +911,7 @@ export function augmentRoutedModelsWithRegistryOpenAiApiRows(
     models,
     config,
     captureTrustedOpenAiApiPolicy(OPENAI_API_PROVIDER_ID, true),
+    configured,
   );
 }
 
@@ -890,6 +919,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
   models: CatalogModel[],
   config: OcxConfig,
   policy: CatalogTrustedOpenAiApiPolicySnapshot,
+  capturedProvider: OcxProviderConfig | undefined,
   metadataConfigDir?: string,
 ): CatalogModel[] {
   if (policy.state !== "captured" || !policy.models) return models;
@@ -900,6 +930,7 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
     models.filter(model => model.provider === OPENAI_API_PROVIDER_ID).map(model => [model.id, model]),
   );
   const trustedRows = policy.models.map((id): CatalogModel => {
+    const search = capturedProvider && hostedSearchType(catalogModelPolicy(OPENAI_API_PROVIDER_ID, capturedProvider, id));
     const officialContext = policy.modelContextWindows?.[id];
     const officialMaxInput = policy.modelMaxInputTokens?.[id];
     const userContext = configured.modelContextWindows?.[id] ?? configured.contextWindow;
@@ -930,6 +961,16 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
       metadataConfigDir,
     );
     const displayName = configuredModelDisplayName(configured, id);
+    // Trusted reconstruction replaces the whole row, so the operator's own reasoning
+    // ladder must be re-applied here or it is silently lost (#10235): a configured
+    // ladder (including the Persistent opt-in) wins over the registry seed, exactly
+    // as applyProviderConfigHints does for live-discovered rows.
+    const userLadderConfigured = modelRecordValue(configured.modelReasoningEfforts, id) !== undefined
+      || configured.reasoningEfforts !== undefined
+      || modelInList(configured.noReasoningModels, id);
+    const reasoningEfforts = userLadderConfigured
+      ? configuredReasoningEfforts(configured, id)
+      : policy.modelReasoningEfforts?.[id];
     return {
       provider: OPENAI_API_PROVIDER_ID,
       id,
@@ -939,8 +980,10 @@ function augmentRoutedModelsWithCapturedOpenAiApiRows(
       ...(maxInputTokens ? { maxInputTokens } : {}),
       ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
       ...(autoCompactTokenLimit !== undefined ? { autoCompactTokenLimit } : {}),
+      ...(search ? { webSearchToolType: search } : {}),
       ...(policy.modelInputModalities?.[id] ? { inputModalities: [...policy.modelInputModalities[id]!] } : {}),
-      ...(policy.modelReasoningEfforts?.[id] ? { reasoningEfforts: [...policy.modelReasoningEfforts[id]!] } : {}),
+      ...(reasoningEfforts ? { reasoningEfforts: [...reasoningEfforts] } : {}),
+      ...(configuredPersistentReasoning(configured, id) ? { configuredPersistentReasoning: true } : {}),
     };
   });
 

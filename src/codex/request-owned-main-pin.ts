@@ -9,9 +9,11 @@ import { CODEX_UNKNOWN_USAGE_SCORE, getAccountQuota, getMainPolicyQuota } from "
 import { hasSpendableCodexCredits } from "./quota-types";
 import { isMainAccountHardLocked } from "./main-account-hard-lock";
 import { authorizationCredential } from "../lib/authorization-scheme";
-import { extractAccountId } from "../oauth/chatgpt";
+import { extractAccountId, extractEmail } from "../oauth/chatgpt";
 import { matchesMainQuotaCredential } from "./main-account-cache";
 import { isDirectCallerEntitledToUltraFast } from "./model-entitlements";
+import { extractChatgptPlanType } from "./plan";
+import type { CodexCollisionIdentity } from "./collision-identity";
 
 /**
  * A request-owned bearer cannot inspect the physical main credential for its plan, but cached
@@ -102,6 +104,18 @@ export function callerCodexWorkspaceAccountId(headers: Headers): string | undefi
   if (explicit) return explicit;
   const bearer = authorizationCredential(headers);
   return bearer ? extractAccountId(undefined, bearer) : undefined;
+}
+
+/** Member-plus-workspace collision identity derived from the caller's own headers without store I/O. */
+export function callerCodexCollisionIdentity(headers: Headers): CodexCollisionIdentity | undefined {
+  const accountId = callerCodexWorkspaceAccountId(headers);
+  if (!accountId) return undefined;
+  const bearer = authorizationCredential(headers);
+  return {
+    accountId,
+    email: bearer ? extractEmail(undefined, bearer) : undefined,
+    plan: bearer ? extractChatgptPlanType(undefined, bearer) : undefined,
+  };
 }
 
 /** Cache this request's caller-owned tier check without consulting stored-main credentials. */

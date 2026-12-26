@@ -8,6 +8,7 @@ import {
 import {
   readUsageLedgerRowsAtOffsets,
   scanUsageLedgerCooperatively,
+  validateUsageLedgerBoundary,
   UsageLedgerRebuildRequiredError,
 } from "../../usage/ledger-scanner";
 import {
@@ -21,9 +22,12 @@ import {
   type UsageFilterIndexSnapshot,
   type UsageFilterQueryStats,
 } from "../../usage/filter-index";
-import { isPassiveRead } from "../../lib/passive-read";
+import { isPassiveRead, runPassiveRead } from "../../lib/passive-read";
+import { awaitHomeUsageFilterIndexWork } from "../../usage/filter-index-home-work";
+import { scanUsageLedgerShared } from "../../usage/shared-ledger-scan";
 import {
   createUsageSummaryAccumulator,
+  USAGE_SUMMARY_SHAPE_VERSION,
   type UsageSummaryAccumulator,
   type UsageSummaryFilterInput,
 } from "../../usage/summary";
@@ -52,6 +56,7 @@ interface RetainedUsageAggregate {
   overlayVersion: number;
   timeZone: string;
   retainedAt: number;
+  shapeVersion: number;
 }
 
 interface RetainedJevStatsAggregate {
@@ -111,7 +116,7 @@ const MAX_REBUILD_ATTEMPTS = 2;
 const MAX_FILTER_INDEX_ATTEMPTS = 3;
 // Selected rows are folded in bounded batches, so a filter that matches most of a large ledger
 // costs the same peak memory as the streaming scan it replaces.
-const MAX_RETAINED_FILTERED_AGGREGATES = 4;
+export const MAX_RETAINED_FILTERED_AGGREGATES = 32;
 
 let retainedAggregate: RetainedUsageAggregate | null = null;
 const pinnedAggregates = new Set<RetainedAggregateState>();
@@ -119,9 +124,29 @@ let baseFlight: Promise<UsageAggregateResult> | null = null;
 const filteredFlights = new Map<string, Promise<UsageAggregateResult>>();
 const retainedFilteredAggregates = new Map<string, RetainedFilteredAggregate>();
 const MAX_CONCURRENT_FILTERED_AGGREGATES = 4;
+const MAX_WAITING_FILTERED_AGGREGATES = 32;
+const FILTERED_SLOT_WAIT_MS = 2_000;
+interface FilteredWaiter {
+  key: string;
+  deadline: number;
+  start: () => Promise<UsageAggregateResult>;
+  finish: (flight?: Promise<UsageAggregateResult>) => void;
+}
+const filteredWaiters = new Set<FilteredWaiter>();
+
+// Timers may run after a scan's completion microtask. Equal timeouts keep the
+// set in deadline order, including callers waiting for the same filter.
+function expireFilteredWaiters(): void {
+  const now = performance.now();
+  for (const waiter of filteredWaiters) {
+    if (waiter.deadline > now) break;
+    waiter.finish();
+  }
+}
+
 const retainedJevStatsAggregates = new Map<string, RetainedJevStatsAggregate>();
 const jevStatsFlights = new Map<string, Promise<JevStatsAggregateResult>>();
-const MAX_RETAINED_JEV_STATS_AGGREGATES = 4;
+export const MAX_RETAINED_JEV_STATS_AGGREGATES = 32;
 const MAX_CONCURRENT_JEV_STATS_AGGREGATES = 4;
 
 function currentTimeZone(): string {
@@ -170,6 +195,7 @@ function makeRetainedAggregate(
     overlayVersion,
     timeZone,
     retainedAt: Date.now(),
+    shapeVersion: USAGE_SUMMARY_SHAPE_VERSION,
   };
 }
 
@@ -220,19 +246,28 @@ async function rebuildAggregate(options: UsageAggregateOptions): Promise<UsageAg
   throw lastError ?? new Error("usage aggregate rebuild did not settle");
 }
 
-function requiresRebuild(
+function retainedStateRequiresRebuild(
   state: RetainedUsageAggregate,
   observed: UsageLogRevision | null,
-  overlayVersion: number,
-  timeZone: string,
 ): boolean {
-  if (state.overlayVersion !== overlayVersion || state.timeZone !== timeZone) return true;
+  if (state.shapeVersion !== USAGE_SUMMARY_SHAPE_VERSION) return true;
   if (state.identityKey !== usageLogIdentityKey(observed)) return true;
   if (!state.revision || !observed) return state.revision !== observed;
   if (observed.size < state.revision.size) return true;
   // At the same size, metadata movement cannot be an append. Rebuild so a
   // detectable same-inode replacement/edit never extends stale counters.
   return observed.size === state.revision.size && usageLogRevisionKey(observed) !== state.revisionKey;
+}
+
+function requiresRebuild(
+  state: RetainedUsageAggregate,
+  observed: UsageLogRevision | null,
+  overlayVersion: number,
+  timeZone: string,
+): boolean {
+  return state.overlayVersion !== overlayVersion
+    || state.timeZone !== timeZone
+    || retainedStateRequiresRebuild(state, observed);
 }
 
 async function appendAggregate(
@@ -323,7 +358,13 @@ function normalizeExactFilterValue(value: string | null | undefined): string | n
   return normalized || null;
 }
 
-export async function getFilteredUsageAggregate(filter: UsageSummaryFilterInput, window?: UsageTimeWindow): Promise<UsageAggregateResult> {
+export async function getFilteredUsageAggregate(
+  filter: UsageSummaryFilterInput, window?: UsageTimeWindow, signal?: AbortSignal,
+): Promise<UsageAggregateResult> {
+  // A passive read cannot rebuild the projection, so it waits for Home work already in flight (a
+  // dashboard refresh or the maintenance rebuild) rather than streaming the whole ledger past it.
+  const waitedForHome = isPassiveRead() && await awaitHomeUsageFilterIndexWork();
+  if (waitedForHome) signal?.throwIfAborted();
   const fixedWindow = window ? Object.freeze({ ...window }) : undefined;
   const normalizedFilter = {
     provider: normalizeFilterValue(filter.provider),
@@ -343,16 +384,51 @@ export async function getFilteredUsageAggregate(filter: UsageSummaryFilterInput,
   ]);
   const existing = filteredFlights.get(key);
   if (existing) return existing;
-  if (filteredFlights.size >= MAX_CONCURRENT_FILTERED_AGGREGATES) {
-    throw new Error("too many concurrent filtered usage aggregates");
-  }
+  const start = () => runFilteredFlight(key, normalizedFilter, fixedWindow);
+  if (filteredFlights.size < MAX_CONCURRENT_FILTERED_AGGREGATES) return start();
 
-  const flight = refreshFilteredAggregate(key, normalizedFilter, fixedWindow);
+  // Bound callers, including duplicates. Only attach a caller to a flight once it starts.
+  const busy = () => new Error("too many concurrent filtered usage aggregates");
+  if (!waitedForHome) throw busy();
+  if (filteredWaiters.size >= MAX_WAITING_FILTERED_AGGREGATES) expireFilteredWaiters();
+  if (filteredWaiters.size >= MAX_WAITING_FILTERED_AGGREGATES) throw busy();
+  return new Promise<UsageAggregateResult>((resolve, reject) => {
+    const waiter: FilteredWaiter = { key, start, finish, deadline: performance.now() + FILTERED_SLOT_WAIT_MS };
+    const abort = () => finish();
+    const timer = setTimeout(abort, FILTERED_SLOT_WAIT_MS);
+    function finish(flight?: Promise<UsageAggregateResult>): void {
+      if (!filteredWaiters.delete(waiter)) return;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      if (flight) resolve(flight);
+      else reject(signal?.aborted ? signal.reason : busy());
+    }
+    filteredWaiters.add(waiter);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
+}
+
+async function runFilteredFlight(
+  key: string, filter: NormalizedUsageFilter, window?: UsageTimeWindow,
+): Promise<UsageAggregateResult> {
+  const flight = refreshFilteredAggregate(key, filter, window);
   filteredFlights.set(key, flight);
   try {
     return await flight;
   } finally {
-    if (filteredFlights.get(key) === flight) filteredFlights.delete(key);
+    if (filteredFlights.get(key) === flight) {
+      filteredFlights.delete(key);
+      expireFilteredWaiters();
+      const next = filteredWaiters.values().next().value;
+      if (next) {
+        // The slot may have been released by an active dashboard read.
+        const shared = runPassiveRead(next.start);
+        next.finish(shared);
+        for (const waiter of filteredWaiters) {
+          if (waiter.key === next.key) waiter.finish(waiter.deadline > performance.now() ? shared : undefined);
+        }
+      }
+    }
   }
 }
 
@@ -368,7 +444,13 @@ type NormalizedUsageFilter = {
  * A retained filtered projection plus the index generation its candidates came from.
  * `null` means it was built by the streaming fallback and cannot be extended incrementally.
  */
-type RetainedFilteredAggregate = RetainedUsageAggregate & { indexGeneration: string | null };
+type ProvisionalUsageDiagnostic = "none" | "invalid" | "oversized" | "unknown";
+type RetainedFilteredAggregate = RetainedUsageAggregate & {
+  indexGeneration: string | null;
+  committedInvalidRows: number;
+  committedOversizedRows: number;
+  provisional: ProvisionalUsageDiagnostic;
+};
 
 /** The derived index and the ledger disagree about where a row starts. */
 class UsageFilterIndexCorruptError extends Error {}
@@ -409,12 +491,15 @@ function filteredStateFrom(
   overlayVersion: number,
   timeZone: string,
 ): RetainedFilteredAggregate {
+  const provisional = snapshot.tornSuffix ?? "unknown";
   return {
     accumulator,
     // Diagnostics describe the whole ledger, not the selected candidates: an invalid or
     // oversized row outside the filter still means the report is incomplete.
-    usageIncomplete: snapshot.oversizedRows > 0,
-    usageInvalidRows: snapshot.invalidRows > 0,
+    usageIncomplete: snapshot.oversizedRows > (provisional === "oversized" ? 1 : 0)
+      || provisional === "oversized",
+    usageInvalidRows: snapshot.invalidRows > (provisional === "invalid" ? 1 : 0)
+      || provisional === "invalid",
     revision: snapshot.revision,
     identityKey: snapshot.identityKey,
     revisionKey: usageLogRevisionKey(snapshot.revision),
@@ -423,7 +508,11 @@ function filteredStateFrom(
     overlayVersion,
     timeZone,
     retainedAt: Date.now(),
+    shapeVersion: USAGE_SUMMARY_SHAPE_VERSION,
     indexGeneration: snapshot.generation,
+    committedInvalidRows: Math.max(0, snapshot.invalidRows - (provisional === "invalid" ? 1 : 0)),
+    committedOversizedRows: Math.max(0, snapshot.oversizedRows - (provisional === "oversized" ? 1 : 0)),
+    provisional,
   };
 }
 
@@ -434,6 +523,7 @@ function streamingStateFrom(
   overlayVersion: number,
   timeZone: string,
 ): RetainedFilteredAggregate {
+  const provisional = scan.tornSuffix;
   return {
     accumulator,
     usageIncomplete: scan.oversizedRows > 0,
@@ -446,7 +536,36 @@ function streamingStateFrom(
     overlayVersion,
     timeZone,
     retainedAt: Date.now(),
+    shapeVersion: USAGE_SUMMARY_SHAPE_VERSION,
     indexGeneration: null,
+    committedInvalidRows: Math.max(0, scan.invalidRows - (provisional === "invalid" ? 1 : 0)),
+    committedOversizedRows: Math.max(0, scan.oversizedRows - (provisional === "oversized" ? 1 : 0)),
+    provisional,
+  };
+}
+
+function suffixStateFrom(
+  prefixState: RetainedFilteredAggregate,
+  scan: Awaited<ReturnType<typeof scanUsageLedgerCooperatively>>,
+): RetainedFilteredAggregate {
+  const provisional = scan.tornSuffix;
+  const committedInvalidRows = prefixState.committedInvalidRows
+    + scan.invalidRows - (provisional === "invalid" ? 1 : 0);
+  const committedOversizedRows = prefixState.committedOversizedRows
+    + scan.oversizedRows - (provisional === "oversized" ? 1 : 0);
+  return {
+    ...prefixState,
+    usageIncomplete: committedOversizedRows > 0 || provisional === "oversized",
+    usageInvalidRows: committedInvalidRows > 0 || provisional === "invalid",
+    committedInvalidRows,
+    committedOversizedRows,
+    provisional,
+    revision: scan.revision,
+    identityKey: usageLogIdentityKey(scan.revision),
+    revisionKey: usageLogRevisionKey(scan.revision),
+    processedThroughBytes: scan.processedThroughBytes,
+    processedThroughDigest: scan.processedThroughDigest,
+    retainedAt: Date.now(),
   };
 }
 
@@ -516,6 +635,40 @@ async function accumulateCandidates(
   }
 }
 
+async function foldLedgerSuffix(
+  accumulator: UsageSummaryAccumulator,
+  from: { bytes: number; digest: string; identityKey: string; validateWhenEmpty?: boolean },
+): Promise<Awaited<ReturnType<typeof scanUsageLedgerCooperatively>>> {
+  const boundaryRevision = currentUsageLogRevision();
+  if (from.bytes === (boundaryRevision?.size ?? 0)) {
+    if (from.validateWhenEmpty) {
+      await validateUsageLedgerBoundary({
+        expectedIdentityKey: from.identityKey,
+        expectedRevisionKey: usageLogRevisionKey(boundaryRevision),
+        expectedProcessedThroughBytes: from.bytes,
+        expectedProcessedThroughDigest: from.digest,
+        expectedFileSize: boundaryRevision?.size,
+      });
+    }
+    return {
+      revision: boundaryRevision,
+      parsedRows: 0,
+      invalidRows: 0,
+      oversizedRows: 0,
+      tornSuffix: "none",
+      bytesRead: 0,
+      processedThroughBytes: from.bytes,
+      processedThroughDigest: from.digest,
+    };
+  }
+  // Every keyed read over one projection snapshot folds the same suffix; they share one pass.
+  return scanUsageLedgerShared(entry => accumulator.add(entry), {
+    startAtBytes: from.bytes,
+    expectedIdentityKey: from.identityKey,
+    expectedProcessedThroughDigest: from.digest,
+  });
+}
+
 async function withFilterIndexRetry<T>(run: () => Promise<T>): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt < MAX_FILTER_INDEX_ATTEMPTS; attempt += 1) {
@@ -576,12 +729,19 @@ async function rebuildFilteredAggregate(
     ...(window ? { window } : {}),
   });
   await accumulateCandidates(accumulator, read, filter);
+  const scan = await foldLedgerSuffix(accumulator, {
+    bytes: read.snapshot.indexedOffset,
+    digest: read.snapshot.processedThroughDigest,
+    identityKey: read.snapshot.identityKey,
+    validateWhenEmpty: read.candidateRows === 0 || isPassiveRead(),
+  });
   if (userCostOverlayVersion() !== overlayVersion || currentTimeZone() !== timeZone) {
     throw new UsageAggregationInputsChangedError();
   }
+  const prefixState = filteredStateFrom(accumulator, read.snapshot, overlayVersion, timeZone);
   return publishFilteredAggregate(
     key,
-    filteredStateFrom(accumulator, read.snapshot, overlayVersion, timeZone),
+    suffixStateFrom(prefixState, scan),
     "rebuild",
     read,
   );
@@ -599,7 +759,8 @@ async function rebuildFilteredAggregateStreaming(
     mode: "row-unique",
     ...(window ? { window } : {}),
   });
-  const scan = await scanUsageLedgerCooperatively({ onEntry: entry => accumulator.add(entry) });
+  // Concurrent fallbacks (one per keyed Child while the projection is unusable) share one pass.
+  const scan = await scanUsageLedgerShared(entry => accumulator.add(entry));
   if (userCostOverlayVersion() !== overlayVersion || currentTimeZone() !== timeZone) {
     throw new UsageAggregationInputsChangedError();
   }
@@ -621,14 +782,26 @@ async function appendFilteredAggregate(
 ): Promise<UsageAggregateResult> {
   pinnedAggregates.add(state);
   try {
+    if (retainedStateRequiresRebuild(state, currentUsageLogRevision())) {
+      read.close();
+      if (retainedFilteredAggregates.get(key) === state) retainedFilteredAggregates.delete(key);
+      throw new UsageLedgerRebuildRequiredError("content_changed");
+    }
     const candidate = state.accumulator.clone();
     await accumulateCandidates(candidate, read, filter);
+    const scan = await foldLedgerSuffix(candidate, {
+      bytes: read.snapshot.indexedOffset,
+      digest: read.snapshot.processedThroughDigest,
+      identityKey: read.snapshot.identityKey,
+      validateWhenEmpty: read.candidateRows === 0 || isPassiveRead(),
+    });
     if (userCostOverlayVersion() !== overlayVersion || currentTimeZone() !== timeZone) {
       throw new UsageAggregationInputsChangedError();
     }
+    const prefixState = filteredStateFrom(candidate, read.snapshot, overlayVersion, timeZone);
     return publishFilteredAggregate(
       key,
-      filteredStateFrom(candidate, read.snapshot, overlayVersion, timeZone),
+      suffixStateFrom(prefixState, scan),
       "append",
       read,
     );
@@ -639,6 +812,55 @@ async function appendFilteredAggregate(
     pinnedAggregates.delete(state);
     trimRetainedFilteredAggregates();
   }
+}
+
+async function appendFilteredAggregateStreaming(
+  key: string,
+  state: RetainedFilteredAggregate,
+  filter: NormalizedUsageFilter,
+  window: UsageTimeWindow | undefined,
+  overlayVersion: number,
+  timeZone: string,
+): Promise<UsageAggregateResult> {
+  pinnedAggregates.add(state);
+  let rebuildAfterUnpin = false;
+  try {
+    const observed = currentUsageLogRevision();
+    if (retainedStateRequiresRebuild(state, observed)) {
+      if (retainedFilteredAggregates.get(key) === state) retainedFilteredAggregates.delete(key);
+      rebuildAfterUnpin = true;
+    } else if (usageLogRevisionKey(observed) === state.revisionKey) {
+      state.retainedAt = Date.now();
+      return resultFrom(state, "unchanged");
+    } else {
+      const candidate = state.accumulator.clone();
+      const scan = await foldLedgerSuffix(candidate, {
+        bytes: state.processedThroughBytes,
+        digest: state.processedThroughDigest,
+        identityKey: state.identityKey,
+      });
+      if (userCostOverlayVersion() !== overlayVersion || currentTimeZone() !== timeZone) {
+        if (retainedFilteredAggregates.get(key) === state) retainedFilteredAggregates.delete(key);
+        rebuildAfterUnpin = true;
+      } else {
+        return publishFilteredAggregate(
+          key,
+          suffixStateFrom({ ...state, accumulator: candidate }, scan),
+          "append",
+          null,
+        );
+      }
+    }
+  } catch (error) {
+    if (retainedFilteredAggregates.get(key) === state) retainedFilteredAggregates.delete(key);
+    if (error instanceof UsageLedgerRebuildRequiredError) rebuildAfterUnpin = true;
+    else throw error;
+  } finally {
+    pinnedAggregates.delete(state);
+    trimRetainedFilteredAggregates();
+  }
+  if (rebuildAfterUnpin) return rebuildFilteredAggregateStreaming(key, filter, window, userCostOverlayVersion(), currentTimeZone());
+  throw new Error("filtered usage aggregate append did not settle");
 }
 
 /**
@@ -656,9 +878,10 @@ async function refreshFilteredAggregate(
       const timeZone = currentTimeZone();
       const state = retainedFilteredAggregates.get(key);
       if (!state
+        || state.shapeVersion !== USAGE_SUMMARY_SHAPE_VERSION
         || state.overlayVersion !== overlayVersion
         || state.timeZone !== timeZone
-        || state.indexGeneration === null) {
+        || (state.indexGeneration === null && !isPassiveRead())) {
         return rebuildFilteredAggregate(key, filter, window, overlayVersion, timeZone);
       }
       const read = await readCandidates({
@@ -666,20 +889,17 @@ async function refreshFilteredAggregate(
         afterOffset: state.processedThroughBytes,
       });
       if (!read) {
-        retainedFilteredAggregates.delete(key);
-        return rebuildFilteredAggregate(key, filter, window, overlayVersion, timeZone);
+        return appendFilteredAggregateStreaming(key, state, filter, window, overlayVersion, timeZone);
       }
-      if (state.indexGeneration !== read.snapshot.generation
-        || state.identityKey !== read.snapshot.identityKey
-        || state.processedThroughBytes > read.snapshot.indexedOffset) {
-        // This branch never pages, so it owns closing the reader before the rebuild discards it.
+      if (state.identityKey !== read.snapshot.identityKey) {
         read.close();
         retainedFilteredAggregates.delete(key);
         return rebuildFilteredAggregate(key, filter, window, overlayVersion, timeZone);
       }
-      if (state.processedThroughBytes === read.snapshot.indexedOffset) {
-        // Even an unchanged retained projection validates the ledger against the snapshot, so a
-        // rewrite in the window between the index refresh and this return is not served stale.
+      if (state.indexGeneration === read.snapshot.generation
+        && state.processedThroughBytes === read.snapshot.indexedOffset
+        && state.revisionKey === usageLogRevisionKey(read.snapshot.revision)
+        && usageLogRevisionKey(currentUsageLogRevision()) === usageLogRevisionKey(read.snapshot.revision)) {
         try {
           await readUsageLedgerRowsAtOffsets({
             offsets: [],
@@ -690,17 +910,23 @@ async function refreshFilteredAggregate(
             expectedFileSize: read.snapshot.revision?.size,
           });
         } finally {
-          // This branch never pages, so it owns closing the reader before publishing its stats.
           read.close();
         }
-        state.retainedAt = Date.now();
-        // Whole-ledger diagnostics can move without the boundary moving: a torn oversized or
-        // malformed suffix is observed by every append scan and never advances the offset.
-        state.usageIncomplete = read.snapshot.oversizedRows > 0;
-        state.usageInvalidRows = read.snapshot.invalidRows > 0;
-        state.revision = read.snapshot.revision;
-        state.revisionKey = usageLogRevisionKey(read.snapshot.revision);
-        return publishFilteredAggregate(key, state, "unchanged", read);
+        return publishFilteredAggregate(
+          key,
+          filteredStateFrom(state.accumulator, read.snapshot, overlayVersion, timeZone),
+          "unchanged",
+          read,
+        );
+      }
+      if (read.snapshot.indexedOffset <= state.processedThroughBytes
+        || state.indexGeneration !== read.snapshot.generation) {
+        read.close();
+        if (!isPassiveRead()) {
+          retainedFilteredAggregates.delete(key);
+          return rebuildFilteredAggregate(key, filter, window, overlayVersion, timeZone);
+        }
+        return appendFilteredAggregateStreaming(key, state, filter, window, overlayVersion, timeZone);
       }
       return appendFilteredAggregate(key, state, filter, read, overlayVersion, timeZone);
     });
@@ -938,6 +1164,7 @@ export function resetUsageAggregateCacheForTests(): void {
   pinnedAggregates.clear();
   baseFlight = null;
   filteredFlights.clear();
+  for (const waiter of filteredWaiters) waiter.finish();
   retainedFilteredAggregates.clear();
   jevStatsFlights.clear();
   retainedJevStatsAggregates.clear();

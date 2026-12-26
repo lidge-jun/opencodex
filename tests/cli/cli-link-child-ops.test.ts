@@ -260,3 +260,10 @@ describe("CodeRabbit 4532654426 / 4532654389: messages an operator can act on", 
   });
 });
 
+
+describe("optional client warnings", () => {
+  test("a succeeded sync item with optional client warnings is partial", () => {
+    expect(linkCheckExitCode(validateChildJob(job("sync", "done", [{ state: "succeeded", reason: "optional-client-warnings" }])))).toBe(6);
+  });
+});
+

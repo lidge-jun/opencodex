@@ -62,6 +62,26 @@ alias를 설정해도 정식 `combo/<id>` 형식은 계속 해석됩니다. 정�
 alias는 클라이언트가 요청하는 공개 이름만 바꿉니다. 콤보에 저장된 ID나 그 뒤의 실제 공급자/모델 선택자는 바꾸지 않습니다.
 :::
 
+## Codex 계정 네임스페이스 대상
+
+대상의 `provider`에는 물리 공급자 키 대신 `codexAccountNamespaces`에 설정된 selector를 지정할 수 있습니다. OpenCodex는 직접 `<selector>/<model>` 경로와 같은 계정 해석기를 사용해 canonical `openai` 공급자에서 매핑된 저장 Codex 계정만으로 요청을 보내고, bare native 모델 ID를 upstream에 전달합니다. bare native OpenAI 계열 모델 ID만 허용하며 canonical `openai` 공급자가 설정되고 활성화되어 있어야 합니다.
+
+```json
+{
+  "combos": {
+    "two-accounts": {
+      "strategy": "failover",
+      "targets": [
+        { "provider": "team-a", "model": "gpt-5.6-sol" },
+        { "provider": "team-b", "model": "gpt-5.6-sol" }
+      ]
+    }
+  }
+}
+```
+
+두 selector가 같은 모델을 서로 다른 계정으로 지정할 수 있습니다. 중복 검증은 서로 다른 바인딩을 구분하지만, 일반 `provider/model` 대상의 중복은 계속 중복으로 처리합니다. 매핑된 계정이 없거나 제거되었거나 일시 중지, 할당량 소진, 쿨다운, 재인증 필요 또는 사용 불가 상태이면 해당 대상은 사용 불가로 처리되며 같은 대상 안의 다른 계정이나 기본 계정으로 대체하지 않고 다른 콤보 대상으로만 failover합니다. 선택된 계정은 전달 동안 고정되고, 매핑 변경은 다음 요청부터 적용됩니다. 저장된 설정에서 selector를 제거하면 combo 검증이 실패하고, 설정되지 않은 대상 공급자와 마찬가지로 로더가 해당 combo를 제거합니다. 물리 공급자 대상은 기존 동작을 유지합니다.
+
 ## 콤보를 바꾼 뒤 대화 압축
 
 클라이언트가 콤보를 바꾼 뒤 공급자 접두사 없는 모델 이름으로 압축을 요청하면, opencodex는 같은 대화에서 가장 최근에 응답을 성공적으로 마친 콤보를 기억해 사용할 수 있습니다. 모델 이름이 완료된 응답과 일치하고, 현재 설정에 해당 콤보와 대상이 남아 있어야 합니다. 압축 요청도 일반 콤보 선택과 페일오버를 따릅니다.
@@ -199,6 +219,26 @@ Codex v2 서브에이전트에는 중요한 제한이 하나 있습니다([issue
 4. 호출자를 직접 제어할 수 있다면 작업을 평문 v2 `agent_message` content로 다시 보냅니다.
 
 v1/base/v2 모드와 암호화된 작업의 전체 흐름은 [Sub-agent Surface](/guides/sub-agent-surface/)를 보십시오.
+
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+## JEV 운영자 모델 프로필과 비용 등급
+
+각 JEV 대상은 선택적 `modelProfile` 노트(최대 512자)와 선택적 상대 비용 등급 `costTier`(`"low"`, `"medium"`, `"high"`)를 가질 수 있습니다. 기본적으로 내장 프로필이 없는 대상은 기능 미지정으로 설명됩니다. TypeSafe, System One, 모델 결정은 노트를 `state.operator_notes` 증거로 받고, Decisions 선택 설명은 원본 노트를 덧붙입니다. JEV 콤보에 `decisionTrustModelProfiles: true`를 설정하면 백엔드별 신뢰 프로필 계약을 적용합니다.
+
+- TypeSafe 및 System One: 내장 프로필이 없을 때 정리된 노트가 해당 대상의 `instructions.model_profiles` 항목을 채웁니다. 내장 프로필이 계속 우선하며 운영자 노트는 대체하지 않고 보완합니다.
+- Decisions 엔드포인트: 원본 노트 대신 해석된 프로필(내장 프로필, 없으면 운영자 노트)을 각 선택 설명에 사용합니다.
+- opencodex 모델: 이 스위치가 활성일 때만 각 옵션 설명에 해석된 프로필을 포함합니다. 확장된 모델 페이로드 또는 직렬화된 호출 봉투(선택적 reasoning 필드 포함)가 64 KiB를 넘으면 백엔드가 원래 할당량 포함 행에서 신뢰 프로필 확장 없이 다시 시도합니다. 재구성된 요청은 64 KiB 안에 들어갈 때만 모델에 전달되며, 그렇지 않으면 모델을 호출하지 않고 `invalid` 대체 결과를 반환합니다.
+
+스위치가 없거나 `false`이면 신뢰 프로필 확장이 추가되지 않습니다. 비용 등급도 생략하면 결정 페이로드가 그대로입니다.
+
+`costTier`는 운영자가 지정하는 선택적 상대 리소스 비용 등급(`"low"`, `"medium"`, `"high"`)입니다. 설정 시 구조화 기준에 `cost_tier`를 추가하고 설명 기준, Decisions 선택 설명, 모델 백엔드 옵션 설명에 상대 비용 조항을 추가합니다. 적격성, fallback 순서, effort 허용 목록, 공급자 청구 및 할당량 정책을 변경하지 않습니다. `decisionTrustModelProfiles`가 없거나 `false`이고 `costTier`를 생략하면 결정 페이로드가 그대로이며, `null`은 API 또는 `--targets-file`에서 `costTier`를 지웁니다. 모두 JEV 전용 opt-in입니다.
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
+이 명령은 기존 JEV 콤보에 실행하세요.
 
 ## 콤보 관리
 

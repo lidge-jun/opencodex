@@ -1,10 +1,18 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction, stripOpenAiOnlyWebSearchFields } from "../../src/adapters/openai-responses";
+import { handleResponses as dispatchResponses } from "../../src/server/responses/core";
 import { enrichProviderFromRegistry, providerConfigSeed } from "../../src/providers/derive";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { resolveProviderTransport } from "../../src/providers/xai-transport";
 import { routedProviderConfig } from "../../src/router";
-import type { OcxProviderConfig } from "../../src/types";
+import type { RequestLogContext } from "../../src/server/request-log";
+import type { OcxConfig, OcxProviderConfig } from "../../src/types";
+import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 
 const createResponsesPassthroughAdapter = (...args: Parameters<typeof createResponsesPassthroughAdapterProduction>) =>
@@ -248,5 +256,228 @@ describe("routedProviderConfig web_search capability backfill", () => {
       supportsOpenAiWebSearchToolFields: true,
     });
     expect(routed.supportsOpenAiWebSearchToolFields).toBe(true);
+  });
+});
+
+const BEDROCK_MODEL = "global.amazon.ergo-1.0";
+
+function bedrockConfig(capabilities?: NonNullable<OcxProviderConfig["modelCapabilities"]>[string]): OcxConfig {
+  return {
+    defaultProvider: "headroom",
+    providers: {
+      headroom: {
+        adapter: "openai-responses",
+        baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+        authMode: "key",
+        apiKey: "fixture-bedrock-key",
+        modelReasoningEfforts: {
+          [BEDROCK_MODEL]: ["low", "medium", "high", "xhigh", "max"],
+        },
+        ...(capabilities ? { modelCapabilities: { [BEDROCK_MODEL]: capabilities } } : {}),
+      },
+    },
+  } as OcxConfig;
+}
+
+function bedrockRequest(effort = "max"): Request {
+  return new Request("http://localhost/v1/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      model: "headroom/" + BEDROCK_MODEL,
+      stream: false,
+      store: false,
+      reasoning: { effort },
+      include: ["output.encrypted_content", "reasoning.encrypted_content"],
+      input: "ping",
+      tools: [{
+        type: "web_search",
+        external_web_access: false,
+        search_context_size: "low",
+        search_content_types: ["text", "image"],
+        user_location: { type: "approximate", country: "US" },
+        filters: { allowed_domains: ["aws.amazon.com"] },
+      }],
+    }),
+  });
+}
+
+describe("Bedrock Responses route compatibility", () => {
+  let home = "";
+  let previousHome: string | undefined;
+  let originalFetch: typeof fetch;
+  let releaseSpendHome: (() => void) | undefined;
+
+  beforeEach(() => {
+    previousHome = process.env.OPENCODEX_HOME;
+    home = mkdtempSync(join(tmpdir(), "ocx-bedrock-responses-"));
+    process.env.OPENCODEX_HOME = home;
+    originalFetch = globalThis.fetch;
+    releaseSpendHome = acquireOwnedSpendHome();
+  });
+
+  afterEach(() => {
+    releaseSpendHome?.();
+    releaseSpendHome = undefined;
+    globalThis.fetch = originalFetch;
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousHome;
+    removeTreeWithRetry(home);
+  });
+
+  function installStrictUpstream(reject: (body: Record<string, unknown>) => boolean): Record<string, unknown>[] {
+    const sent: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      sent.push(body);
+      if (reject(body)) {
+        return Response.json(
+          { error: { type: "invalid_request_error", message: "unsupported Bedrock Responses field" } },
+          { status: 400, headers: { "x-should-retry": "false" } },
+        );
+      }
+      return Response.json({
+        id: "resp-bedrock-fixture",
+        object: "response",
+        status: "completed",
+        model: BEDROCK_MODEL,
+        output: [],
+      });
+    }) as typeof fetch;
+    return sent;
+  }
+
+  async function dispatch(request: Request, config: OcxConfig): Promise<Response> {
+    return dispatchResponses(
+      request,
+      withStubbedProviderFetch(config),
+      { model: "", provider: "" } as RequestLogContext,
+    );
+  }
+
+  test("the output encrypted-content restriction independently prevents the original rejection", async () => {
+    const rejectsOutputReplay = (body: Record<string, unknown>) =>
+      Array.isArray(body.include) && body.include.includes("output.encrypted_content");
+    let sent = installStrictUpstream(rejectsOutputReplay);
+    const baseline = await dispatch(bedrockRequest(), bedrockConfig());
+    await baseline.text();
+    expect(baseline.status).toBe(400);
+    expect(sent[0]?.include).toContain("output.encrypted_content");
+
+    sent = installStrictUpstream(rejectsOutputReplay);
+    const candidate = await dispatch(
+      bedrockRequest(),
+      bedrockConfig({ responsesOutputEncryptedContent: false }),
+    );
+    await candidate.text();
+    expect(candidate.status).toBe(200);
+    expect(sent[0]?.include).toEqual(["reasoning.encrypted_content"]);
+    expect(sent[0]?.tools).toMatchObject([{
+      search_content_types: ["text", "image"],
+      external_web_access: false,
+    }]);
+  });
+
+  test("the web-search content restriction independently prevents the original rejection", async () => {
+    const rejectsSearchTypes = (body: Record<string, unknown>) =>
+      Array.isArray(body.tools) && body.tools.some(tool =>
+        Boolean(tool && typeof tool === "object" && "search_content_types" in tool));
+    let sent = installStrictUpstream(rejectsSearchTypes);
+    const baseline = await dispatch(bedrockRequest(), bedrockConfig());
+    await baseline.text();
+    expect(baseline.status).toBe(400);
+    expect(JSON.stringify(sent[0])).toContain("search_content_types");
+
+    sent = installStrictUpstream(rejectsSearchTypes);
+    const candidate = await dispatch(
+      bedrockRequest(),
+      bedrockConfig({ responsesWebSearchContentTypes: false }),
+    );
+    await candidate.text();
+    expect(candidate.status).toBe(200);
+    expect(sent[0]?.include).toContain("output.encrypted_content");
+    expect(JSON.stringify(sent[0])).not.toContain("search_content_types");
+    expect(sent[0]?.tools).toMatchObject([{
+      external_web_access: false,
+      search_context_size: "low",
+      user_location: { type: "approximate", country: "US" },
+      filters: { allowed_domains: ["aws.amazon.com"] },
+    }]);
+  });
+
+  test("both restrictions retain all five Ergo reasoning efforts at outbound serialization", async () => {
+    const rejectsUnsupportedFields = (body: Record<string, unknown>) => {
+      const tools = Array.isArray(body.tools) ? body.tools : [];
+      return (Array.isArray(body.include) && body.include.includes("output.encrypted_content"))
+        || tools.some(tool => Boolean(tool && typeof tool === "object" && "search_content_types" in tool));
+    };
+    const sent = installStrictUpstream(rejectsUnsupportedFields);
+    const config = bedrockConfig({
+      responsesOutputEncryptedContent: false,
+      responsesWebSearchContentTypes: false,
+      supportsReasoningEffort: true,
+    });
+    const efforts = ["low", "medium", "high", "xhigh", "max"];
+
+    for (const effort of efforts) {
+      const response = await dispatch(bedrockRequest(effort), config);
+      await response.text();
+      expect(response.status).toBe(200);
+    }
+
+    expect(sent).toHaveLength(efforts.length);
+    for (const [index, body] of sent.entries()) {
+      expect(body.include).toEqual(["reasoning.encrypted_content"]);
+      expect(JSON.stringify(body)).not.toContain("search_content_types");
+      const reasoning = body.reasoning as { effort?: string } | undefined;
+      expect(reasoning?.effort ?? body.reasoning_effort).toBe(efforts[index]);
+    }
+  });
+
+  test("final normalization covers promoted additional tools and a continuation request", () => {
+    const adapter = createResponsesPassthroughAdapter({
+      adapter: "openai-responses",
+      baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+      authMode: "key",
+      apiKey: "fixture-bedrock-key",
+      promoteAdditionalTools: true,
+      modelCapabilities: {
+        [BEDROCK_MODEL]: {
+          responsesOutputEncryptedContent: false,
+          responsesWebSearchContentTypes: false,
+        },
+      },
+    });
+    const request = adapter.buildRequest({
+      modelId: BEDROCK_MODEL,
+      context: { messages: [] },
+      stream: true,
+      options: {},
+      _rawBody: {
+        model: BEDROCK_MODEL,
+        previous_response_id: "resp-prior",
+        include: ["output.encrypted_content", "reasoning.encrypted_content"],
+        input: [{
+          type: "additional_tools",
+          role: "developer",
+          tools: [{
+            type: "web_search",
+            external_web_access: false,
+            search_context_size: "medium",
+            search_content_types: ["text", "image"],
+          }],
+        }],
+      },
+    } as never, { headers: new Headers() });
+    const body = JSON.parse(request.body) as Record<string, unknown>;
+
+    expect(body.previous_response_id).toBe("resp-prior");
+    expect(body.include).toEqual(["reasoning.encrypted_content"]);
+    expect(JSON.stringify(body)).not.toContain("search_content_types");
+    expect(body.tools).toMatchObject([{
+      type: "web_search",
+      external_web_access: false,
+      search_context_size: "medium",
+    }]);
   });
 });

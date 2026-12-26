@@ -266,6 +266,12 @@ export interface ProviderRegistryEntry {
    * upstream rejects the whole request otherwise (Venice: "images must be at least 64x64").
    */
   minImageEdge?: number;
+  /**
+   * Registry-only: advertised max_output_tokens includes reasoning and shares the model's
+   * context window. For reasoning models whose output cap is at most half the window, subtract
+   * it from the effective input context so Codex compacts with the full reasoning cap free.
+   */
+  reserveReasoningOutputHeadroom?: boolean;
   /** Registry default for native Responses custom-tool support. */
   supportsResponsesCustomTools?: boolean;
   /** Registry default for exact model service-tier capability; explicit config keys win. */
@@ -381,6 +387,11 @@ export interface ProviderRegistryEntry {
   foldDeveloperRoleToSystem?: boolean;
   /** Seed the text-only single-leading-system Chat compatibility policy. A user value wins. */
   singleLeadingSystemMessage?: boolean;
+  /**
+   * Seed Responses passthrough phase inference (see OcxProviderConfig.messagePhaseInference) for a
+   * destination whose models never annotate commentary/final_answer. A user value wins.
+   */
+  messagePhaseInference?: boolean;
   autoToolChoiceOnlyModels?: string[];
   preserveReasoningContentModels?: string[];
   requiresReasoningPlaceholderModels?: string[];
@@ -417,6 +428,6 @@ export type ProviderConfigSeed = Pick<
   | "modelMaxInputTokens" | "defaultMaxOutputTokens" | "modelMaxOutputTokens"
   | "reasoningEfforts" | "modelReasoningEfforts" | "modelDefaultReasoningEfforts" | "reasoningEffortMap" | "modelReasoningEffortMap" | "reasoningWireFormat"
   | "noVisionModels" | "noReasoningModels" | "noTemperatureModels" | "noTopPModels" | "noStopModels" | "noPenaltyModels"
-  | "autoToolChoiceOnlyModels" | "preserveReasoningContentModels" | "requiresReasoningPlaceholderModels" | "reasoningSplitModels" | "inlineThinkTagModels" | "reasoningDetailsModels" | "thinkingToggleModels" | "thinkingBudgetModels" | "escapeBuiltinToolNames" | "openaiChatEofTolerance" | "foldDeveloperRoleToSystem" | "singleLeadingSystemMessage" | "showThinkingSummary"
+  | "autoToolChoiceOnlyModels" | "preserveReasoningContentModels" | "requiresReasoningPlaceholderModels" | "reasoningSplitModels" | "inlineThinkTagModels" | "reasoningDetailsModels" | "thinkingToggleModels" | "thinkingBudgetModels" | "escapeBuiltinToolNames" | "openaiChatEofTolerance" | "foldDeveloperRoleToSystem" | "singleLeadingSystemMessage" | "messagePhaseInference" | "showThinkingSummary"
   | "googleMode" | "project" | "location" | "headers"
 >;

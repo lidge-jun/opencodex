@@ -44,18 +44,50 @@ export type WindowsInstallationFilesResult =
     path: string; identity: WindowsInstallationFileIdentity; bytes: Uint8Array; digest: string;
   }[] }
   | { kind: "refused"; reason: "unsupported-platform" | "invalid-request" | "native-api-unavailable"
-    | "volume-unavailable" | "not-found" | "open-refused" | "reparse-point" | "not-regular-file"
+    | "volume-unavailable" | "not-found" | "open-refused" | "sharing-violation" | "reparse-point" | "not-regular-file"
     | "size-limit" | "read-failed" | "identity-changed" | "inspection-failed" };
 
 type Refusal = Extract<WindowsInstallationFilesResult, { kind: "refused" }>["reason"];
-/** Only these two NTSTATUS values prove that a candidate or its ancestor is absent. */
+/**
+ * Only these two NTSTATUS values prove that a candidate or its ancestor is absent.
+ * STATUS_SHARING_VIOLATION is named apart: another opener holds write or delete access right now
+ * (a writer, or a rename into a shared ancestor), which says nothing about identity or layout.
+ */
 export function ntCreateFileRefusal(status: number): Refusal {
   switch (status >>> 0) {
     case 0xc0000034: // STATUS_OBJECT_NAME_NOT_FOUND
     case 0xc000003a: // STATUS_OBJECT_PATH_NOT_FOUND
       return "not-found";
+    case 0xc0000043: // STATUS_SHARING_VIOLATION
+      return "sharing-violation";
     default:
       return "open-refused";
+  }
+}
+
+/** One observation and whether it reached the caller's finalize callback. */
+export interface WindowsInstallationFilesAttempt {
+  readonly result: WindowsInstallationFilesResult;
+  readonly finalizeStarted: boolean;
+}
+/** Short, bounded waits for a transient conflicting opener; about 0.3 s in total. */
+export const WINDOWS_SHARING_VIOLATION_RETRY_DELAYS_MS: readonly number[] = Object.freeze([25, 75, 200]);
+/**
+ * Repeat a whole observation from scratch while its opens hit a sharing violation (#9365). Only an
+ * attempt that never reached finalize is repeated, so a finalize callback runs at most once and
+ * every retry reopens and revalidates every handle. A conflict that outlasts the waits still refuses.
+ */
+export async function retryWindowsSharingViolations(
+  attempt: () => Promise<WindowsInstallationFilesAttempt>,
+  delays: readonly number[] = WINDOWS_SHARING_VIOLATION_RETRY_DELAYS_MS,
+  sleep: (milliseconds: number) => Promise<void> = milliseconds => Bun.sleep(milliseconds),
+): Promise<WindowsInstallationFilesResult> {
+  for (let index = 0; ; index++) {
+    const { result, finalizeStarted } = await attempt();
+    if (result.kind !== "refused" || result.reason !== "sharing-violation" || finalizeStarted || index >= delays.length) {
+      return result;
+    }
+    await sleep(delays[index]!);
   }
 }
 class InspectionRefusal extends Error {
@@ -148,6 +180,20 @@ async function inspectFiles(
   // Loading FFI is itself opt-in; importing this module performs no Windows inspection.
   let ffi: typeof import("bun:ffi");
   try { ffi = await import("bun:ffi"); } catch { return { kind: "refused", reason: "native-api-unavailable" }; }
+  return retryWindowsSharingViolations(() => inspectOnce(ffi, requests, parsed as NonNullable<(typeof parsed)[number]>[], finalize, boundary));
+}
+
+// OBJECT_ATTRIBUTES holds raw addresses of the name and its UNICODE_STRING, which keep no buffer alive.
+// So every buffer of an open stays in here until the call is over.
+const activeOpenBuffers = new Set<Buffer>();
+async function inspectOnce(
+  ffi: typeof import("bun:ffi"),
+  requests: readonly WindowsInstallationFileRequest[],
+  parsed: readonly { drive: string; names: string[] }[],
+  finalize?: (files: Extract<WindowsInstallationFilesResult, { kind: "observed" }>["files"]) => boolean | Promise<boolean>,
+  boundary?: { path: string; identity: WindowsInstallationFileIdentity },
+): Promise<WindowsInstallationFilesAttempt> {
+  let finalizeStarted = false;
   let kernel: Library<typeof KERNEL_SYMBOLS> | undefined;
   let nt: Library<typeof NT_SYMBOLS> | undefined;
   const handles: bigint[] = [];
@@ -211,22 +257,27 @@ async function inspectFiles(
     const relativeOpen = (parent: bigint, component: string, directory: boolean): bigint => {
       const name = wide(component);
       const unicode = Buffer.alloc(16);
+      const attributes = Buffer.alloc(48);
+      const output = Buffer.alloc(8);
+      const status = Buffer.alloc(16);
+      const borrowed = [name, unicode, attributes, output, status];
       unicode.writeUInt16LE(name.length - 2, 0);
       unicode.writeUInt16LE(name.length, 2);
       unicode.writeBigUInt64LE(BigInt(ffi.ptr(name)), 8);
-      const attributes = Buffer.alloc(48);
       attributes.writeUInt32LE(48, 0);
       attributes.writeBigUInt64LE(parent, 8);
       attributes.writeBigUInt64LE(BigInt(ffi.ptr(unicode)), 16);
       attributes.writeUInt32LE(0x40, 24); // OBJ_CASE_INSENSITIVE; one component only.
-      const output = Buffer.alloc(8);
-      const status = Buffer.alloc(16);
-      // FILE_OPEN; FILE_SYNCHRONOUS_IO_NONALERT; FILE_OPEN_REPARSE_POINT.
-      // Share READ only: while held, writes/reparse edits and delete/rename opens are refused.
-      const result = nt!.symbols.NtCreateFile!(ffi.ptr(output), 0x100081, ffi.ptr(attributes),
-        ffi.ptr(status), null, 0, 1, 1, 0x200020 | (directory ? 1 : 0), null, 0);
-      if (result < 0) throw new InspectionRefusal(ntCreateFileRefusal(result));
-      const handle = keep(output.readBigUInt64LE(0));
+      let handle: bigint;
+      for (const buffer of borrowed) activeOpenBuffers.add(buffer);
+      try {
+        // FILE_OPEN; FILE_SYNCHRONOUS_IO_NONALERT; FILE_OPEN_REPARSE_POINT.
+        // Share READ only: while held, writes/reparse edits and delete/rename opens are refused.
+        const result = nt!.symbols.NtCreateFile!(ffi.ptr(output), 0x100081, ffi.ptr(attributes),
+          ffi.ptr(status), null, 0, 1, 1, 0x200020 | (directory ? 1 : 0), null, 0);
+        if (result < 0) throw new InspectionRefusal(ntCreateFileRefusal(result));
+        handle = keep(output.readBigUInt64LE(0));
+      } finally { for (const buffer of borrowed) activeOpenBuffers.delete(buffer); }
       inspect(handle, directory);
       return handle;
     };
@@ -305,16 +356,19 @@ async function inspectFiles(
       readForTests?.(request.path, offset);
       return { path: request.path, identity, bytes, digest: truncated ? "" : hash.digest("hex") };
     });
-    if (finalize && !await finalize(observed)) throw new InspectionRefusal("identity-changed");
+    if (finalize) {
+      finalizeStarted = true;
+      if (!await finalize(observed)) throw new InspectionRefusal("identity-changed");
+    }
     for (const file of files) {
       if (file.request.requireCanonicalPath) checkCanonicalPath(file.handle, file.request.path);
       if (JSON.stringify(inspect(file.handle, Boolean(file.request.directory))) !== JSON.stringify(file.identity)) {
         throw new InspectionRefusal("identity-changed");
       }
     }
-    return { kind: "observed", files: observed };
+    return { result: { kind: "observed", files: observed }, finalizeStarted };
   } catch (error) {
-    return { kind: "refused", reason: error instanceof InspectionRefusal ? error.reason : "inspection-failed" };
+    return { result: { kind: "refused", reason: error instanceof InspectionRefusal ? error.reason : "inspection-failed" }, finalizeStarted };
   } finally {
     for (const handle of handles.reverse()) kernel?.symbols.CloseHandle?.(handle);
     nt?.close();

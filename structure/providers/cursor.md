@@ -42,15 +42,18 @@ shell, and fetch exec frames. These frames are denied by default because they by
 approval and sandbox path. `nativeLocalExec: "on"` is the explicit config-owner opt-in for trusted
 local experiments; `off` and the backwards-compatible `codex-sandbox` spelling both fail closed.
 MCP, screen recording, and computer-use stay on their separate explicit executor/MCP config paths.
+Native `ls` lists the first 200 entries; its file total and per-extension counts cover every file
+directly in the directory.
 
 For native `grep` directory searches, `src/adapters/cursor/native-exec-fs.ts` compiles the optional
 filter once with `Bun.Glob`. A pattern without `/` matches each basename at every depth; a pattern
 with `/` matches the path relative to the selected search root, using `/` on every platform;
 an optional leading `./` keeps that root-relative scope.
-This supports `**/*.ts`, brace alternatives and character classes; Bun 1.4.4 also supplies extglobs
+This supports `**/*.ts`, brace alternatives and character classes; Bun 1.5.0 also supplies extglobs
 and brace ranges. Empty filters keep the unfiltered search. The existing directory walk skips
 `node_modules`, `.git` and symlink entries, collects at most 500 matching files, reads only files
-at most 1,000,000 bytes, and returns at most 200 files with text matches. Glob matching never
+at most 1,000,000 bytes, and returns at most 200 files with text matches. A search that stops at
+either count with files left reports `clientTruncated: true`. Glob matching never
 expands or changes the search root. Explicit single-file searches retain their existing behavior.
 `tests/providers/cursor/cursor-native-grep-globs.test.ts` exercises the dispatch gate, file selection,
 all three output modes, traversal exclusions and runtime-specific syntax.
@@ -99,7 +102,7 @@ names assumed shell/edit tools. Catalog-less dispatcher fallback uses its advert
 They impose no tool-routing narration restrictions. `src/adapters/cursor.ts` leaves the routing-
 commentary sniffer unarmed for these targets so factual routing prose can precede a tool call;
 tool-envelope echo guards remain active under their existing predicates.
-`src/adapters/cursor/protobuf-request.ts` uses the final request model for system guidance;
+`systemPromptBlobs` in `src/adapters/cursor/protobuf-history.ts` uses the final request model for system guidance;
 `src/adapters/cursor/live-transport.ts` re-derives the redirect and `plainToolWording` exec flag
 on every turn. The flag also covers catalog-less fallback and apply-patch mutation refusals.
 Other targets, including Auto/default whose underlying family is unknown, retain byte-identical
@@ -184,6 +187,14 @@ advertise and send `xhigh`. The 2026-09-23 Cursor roster and probes in
 the bare `grok-4.7-fast` id is rejected. For 4.5 and 4.6, live discovery recognizes Cursor's flattened
 `cursor-grok-{version}-{effort}-fast` variants, plus the older
 `grok-{version}-fast-{effort}` ordering, as availability evidence only.
+
+Claude Opus 5.6 and Sonnet 5.6 are documented Cursor models with 1M context, 128K output, image
+input and flat `low` through `max` effort ids with `medium` as the default. `src/adapters/cursor/catalog.ts`
+models them like the 5.5 regular family: neither has a thinking variant, and only Opus has the
+documented `-fast` dimension. `src/adapters/cursor/effort-map.ts` carries the matching regular
+and `claude-opus-5-6-fast` ladders. Cursor's docs list both models, but the live GetUsableModels
+roster was not observed; the rows therefore remain documented, capability-shaped seeds until a
+live roster observation is available.
 
 ## Cursor live discovery is seed-gated
 
@@ -276,8 +287,8 @@ These are adapter guidance and replay repairs, not a guarantee of identical prov
 
 ## Cursor root replay budgets
 
-`src/adapters/cursor/protobuf-request.ts` bounds the replayed root set at 192 blobs and 512 KiB, and
-caps the serialized arguments named inside one replayed tool-result envelope at 2 KiB. That per-call
+`src/adapters/cursor/protobuf-request.ts` enforces the final replayed root limits of 192 blobs and 512 KiB.
+`src/adapters/cursor/protobuf-history.ts` owns history pruning, the 2 KiB per-call argument cap inside replayed tool-result envelopes, and the later restoration pass. That per-call
 cap is what keeps a 600 KiB argument from consuming the aggregate budget and evicting the output it
 describes, and it still decides admission. Because it is charged while the envelope is being built,
 a small replay would otherwise clip a completed call's arguments with nearly the whole envelope
@@ -545,3 +556,22 @@ When the trailing tool results answer every pending call id with text, the match
 and one `mcpResult` per exec echoing both exec ids. A stream gone before the first result is
 `HeldCursorRunGoneError`, which the retry wrapper replays; every other case closes the held run and
 replays history. Coverage: `tests/providers/cursor/cursor-held-run.test.ts`.
+
+## Single-turn client-tool metadata trace (#8866)
+
+`src/adapters/cursor/client-tool-trace.ts` provides an opt-in, process-local single-turn metadata trace
+exposed strictly through `GET/PUT /api/debug` (`cursorClientToolTrace`). When armed (optionally
+naming one target tool), `src/adapters/cursor/request-builder.ts` snapshots ingress metadata and
+`src/adapters/cursor.ts` binds the logical turn once (`_clientToolTraceIngress`,
+`_clientToolTraceTurn`, `_clientToolTraceDecided`; un-sampled requests report
+`declared: "unobserved"`), `src/adapters/cursor/protobuf-request.ts` records exact filtered
+wire registrations (`wireTools`, preserving `freeform` kind), and `src/adapters/cursor/live-transport.ts`
+plus `src/adapters/cursor.ts` track attempt-level wire/upstream frames (including pre-mapper text,
+clean `END_STREAM` emissions, post-guard text relay, and `local_prepare_error` vs `upstream_error`),
+correlating only trailing `toolResult` continuations matching relayed call IDs, rejecting stale
+completions by capture epoch, and disarming automatically when a step yields no relayed tool call.
+Trace rows are never copied to `/api/debug/logs` or logs and store no prompts, arguments, schemas,
+raw frames, headers, credentials, or session/account identifiers; the view retains at most the eight
+most recent entries. Arming and each completed step that awaits results start a five-minute window.
+Expired steps cannot record an entry or renew that window. Coverage lives in
+`tests/providers/cursor/cursor-tool-continuation.test.ts` and `tests/server/api-debug.test.ts`.

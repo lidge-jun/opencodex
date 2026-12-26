@@ -7,11 +7,21 @@ description: 제공자 설정, 자격 증명, 할당량, 모델 카탈로그 명
 
 ## 급하지 않은 텍스트 작업을 Batch로 맡기기
 
-`ocx batch`는 공식 `openai-apikey` 제공자의 활성 키로 독립적인 텍스트 요청을 OpenAI 비동기 Batch API에 보냅니다. ChatGPT 구독과 별도로 API 프로젝트 크레딧을 사용합니다. Batch는 기본적으로 꺼져 있습니다. 켜려면 `config.json`에 다음을 추가하세요.
+Batch는 기본적으로 꺼져 있습니다. 기존 작업을 조회하는 기기에는 `config.json`에 다음 설정을 사용하세요.
+
+```json
+{ "openaiBatchAccess": "read-only" }
+```
+
+로컬 Batch CLI에서 `list`, `status`, `results`로 조회할 수 있습니다. 검토와 미리보기는 오프라인으로 동작합니다. 두 유료 명령은 키 조회와 업로드 전에 중단됩니다. 이 설정은 같은 키를 가진 다른 프로그램에 적용되지 않으므로 [필요한 읽기 권한만 부여한 프로젝트 키](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)를 사용하세요.
+
+유료 제출을 담당하는 운영자의 별도 환경에는 아래 설정을 사용합니다. 두 형식 중 하나만 선택하세요. `enabled`가 `false`여도 `openaiBatch`와 `openaiBatchAccess`를 함께 지정하면 오류가 납니다. 구버전 CLI는 설정을 내보낼 때 `openaiBatchAccess` 값을 보존하지만 조회 기능을 켜지는 않습니다. 같은 파일을 쓰는 구버전 프록시가 다른 설정을 저장할 때 변경 사항을 덮어쓸 수 있으므로, 모드를 바꾸기 전에 해당 프록시를 업데이트하고 다시 시작하세요.
 
 ```json
 { "openaiBatch": { "enabled": true } }
 ```
+
+운영자가 `ocx batch submit`을 실행하면 공식 `openai-apikey` 제공자의 활성 키로 독립적인 텍스트 요청을 OpenAI 비동기 Batch API에 보냅니다. ChatGPT 구독과 별도로 API 프로젝트 크레딧을 사용합니다.
 
 [Batch 지원 모델](https://platform.openai.com/docs/guides/batch)을 선택하고 먼저 미리보기를 실행하세요. 미리보기는 설정, 키, 네트워크가 필요 없습니다.
 
@@ -19,7 +29,13 @@ description: 제공자 설정, 자격 증명, 할당량, 모델 카탈로그 명
 ocx batch submit --model gpt-4.1-mini --prompt "세 줄로 요약" --file one.txt --file two.txt --dry-run
 ```
 
-미리보기는 전송 없이 파일과 건수를 보여줍니다. 제출은 직접 실행하는 유료 작업입니다. 직접 연 터미널에서 `--dry-run`을 빼고 실행하면 한 번 제출하고 `batch_…` 접수 번호를 돌려줍니다. 코딩 에이전트나 CI가 시작한 제출은 거부하므로, Codex는 미리보기를 준비하고 결과를 읽을 수는 있지만 크레딧을 쓸 수는 없습니다. 파일이 없으면 지시문 하나를 제출합니다. 지정한 UTF-8 텍스트 파일마다 내용과 짧은 파일명, 공통 지시문만 전송합니다. 접수 후 PC를 꺼도 되며, 24시간 처리 기한에 일부만 완료될 수도 있습니다. 대화 기록이나 폴더 전체는 보내지 않으며 대화형 도구 작업은 대상이 아닙니다.
+배치 입력을 그대로 전달하려면 미리보기 명령에 `--output FILE`을 추가하세요. `--output`은 `--dry-run`과 함께만 쓸 수 있습니다. CLI는 지정한 경로에 정확한 UTF-8 JSONL 바이트를 새 비공개 파일로 저장하고 해당 바이트의 SHA-256 해시를 표시합니다. 기존 파일이 있으면 덮어쓰지 않습니다. 내보낸 파일을 별도로 제출할 때는 내용과 해시를 검증하고 사용할 API 프로젝트를 직접 확인하세요. `--json` 미리보기는 `endpoint`, `completion_window`, `metadata.source`가 담긴 `creation` 정보도 표시합니다. 별도로 배치를 만들 때 이 값을 사용하면 해당 프로젝트의 `ocx batch list`에서 배치를 조회할 수 있습니다.
+
+내보내기에는 하드 링크를 지원하는 파일시스템이 필요합니다. 본인과 시스템 관리자만 쓸 수 있는 기존 폴더를 선택하세요. OpenCodex는 임시 파일을 만들기 전에 저장 폴더와 상위 경로의 권한을 확인하고, 저장 직전에 같은 폴더인지와 권한을 다시 확인합니다. 검사에 실패하면 드라이브 루트까지 상위 경로의 권한을 확인하거나 다른 드라이브에서 신뢰할 수 있는 폴더를 선택하세요. Windows에서는 OpenCodex가 확인할 수 있는 경우, 거부된 위치가 해당 폴더인지 상위 폴더인지 오류 메시지에 표시됩니다.
+
+임시 파일은 저장 폴더, 사용자 홈 폴더, 현재 작업 폴더 순으로 확인해 같은 파일시스템에서 권한 검사를 통과하고 쓰기가 가능한 첫 번째 폴더에 만듭니다. 임시 폴더가 바뀌어도 저장 위치는 그대로입니다. 저장 없이 미리보려면 `--dry-run`은 유지하고 `--output FILE`을 빼세요.
+
+미리보기는 전송 없이 파일과 건수를 보여줍니다. 원래 입력으로 유료 배치를 제출하려면 직접 연 터미널에서 `--dry-run`과 `--output FILE`을 빼고 실행하세요. CLI가 한 번 제출하고 `batch_…` 접수 번호를 돌려줍니다. 코딩 에이전트나 CI가 시작한 제출은 거부하므로, Codex는 미리보기를 준비하고 결과를 읽을 수는 있지만 크레딧을 쓸 수는 없습니다. 파일이 없으면 지시문 하나를 제출합니다. 지정한 UTF-8 텍스트 파일마다 내용과 짧은 파일명, 공통 지시문만 전송합니다. 접수 후 PC를 꺼도 되며, 24시간 처리 기한에 일부만 완료될 수도 있습니다. 대화 기록이나 폴더 전체는 보내지 않으며 대화형 도구 작업은 대상이 아닙니다.
 
 지시문 내용이 실제로 `--`로 시작하면 `--prompt=TEXT` 형식을 사용하세요.
 
@@ -27,15 +43,44 @@ ocx batch submit --model gpt-4.1-mini --prompt "세 줄로 요약" --file one.tx
 ocx batch submit --model gpt-4.1-mini --prompt="-- 세 줄로 요약" --file one.txt --dry-run
 ```
 
+`--dry-run`을 빼면 터미널에 모델, 요청 수, 바이트 수와 SHA-256 해시가 표시됩니다. **Yes**를 선택해야 활성 API 키의 프로젝트에 비용이 청구됩니다. 기본값은 **No**입니다. `--json`을 사용해도 표준 입력과 표준 오류는 터미널에 연결돼 있어야 합니다. 표준 출력은 파일로 돌려 JSON 결과를 저장할 수 있습니다. 프로젝트를 직접 지정하려면 `batch review`와 `batch approve`를 사용하세요.
+
 제출 출력을 보관하세요. 접수 번호, 상태, 입력 파일 ID가 함께 나옵니다. `--json > batch-receipt.json`을 붙이면 `job.id`와 `job.input_file_id`가 담긴 JSON 접수증을 파일로 저장할 수 있습니다.
 
-제출한 항목은 OpenCodex 사용 기록에 `openai-apikey`의 `ocx-batch` 요청으로, 사용량 미보고 상태로 남습니다. OpenAI는 작업이 끝나야 토큰 수를 알려주므로 최종 비용은 API 프로젝트의 사용량 페이지에서 확인하세요.
+OpenCodex로 배치를 제출하면 제출한 기기의 사용 기록에 항목마다 `openai-apikey`의 `ocx-batch` 요청이 남습니다. 처음에는 사용량이 미보고로 표시됩니다. 미리보기의 메타데이터로 다른 곳에서 제출한 배치는 `ocx batch list`, `status`, `results`로 조회할 수 있습니다. 이 조회는 로컬 사용 기록을 추가하지 않습니다. 최종 비용은 API 프로젝트의 사용량 페이지에서 확인하세요.
 
-Batch는 `api.openai.com`에 직접 연결합니다. 제공자 프록시, 전역 `proxy`, 또는 `HTTPS_PROXY`/`ALL_PROXY` 변수가 이 호스트에 적용되면 모든 명령이 키를 읽기 전에 거부합니다. 허용하려면 `openai-apikey` 제공자의 `proxy`를 `"direct"`로 설정하거나 `noProxy`에 `api.openai.com`을 넣으세요.
+OpenAI와 통신하는 Batch 명령은 `api.openai.com`에 직접 연결합니다. 제공자 프록시, 전역 `proxy`, 또는 `HTTPS_PROXY`/`ALL_PROXY` 변수가 이 호스트에 적용되면 키를 읽기 전에 거부합니다. 직접 연결을 허용하려면 `openai-apikey` 제공자의 `proxy`를 `"direct"`로 설정하거나 `noProxy`에 `api.openai.com`을 넣으세요.
 
-나중에 같은 API 프로젝트로 `ocx batch status BATCH_ID` 또는 `ocx batch results BATCH_ID --json`을 실행하면 상태와 항목별 성공·실패 결과를 볼 수 있습니다. `ocx batch list`는 해당 프로젝트의 OpenCodex 작업 목록을 보여주며, `--after BATCH_ID`로 다음 페이지를 읽습니다. 작업 파일에는 프로젝트의 보관 정책이 적용됩니다.
+### 기존 JSONL 파일 검토 및 승인
 
-작업 생성 오류가 `input_file_id`를 알려준 경우에는 그 ID를 `ocx batch list`의 입력 파일 ID와 대조한 뒤 재제출 여부를 판단하세요. 성공 접수증을 잃어 접수 번호와 입력 파일 ID를 모두 모른다면 목록만으로 자신의 작업을 식별할 수 없습니다. 후보 접수 번호를 `status`와 `results`로 조회하고 세부 정보와 출력이 원래 작업에 맞는지 확인하세요. 여전히 구분이 어렵다면 같은 작업을 자동으로 다시 제출하지 마세요.
+줄마다 텍스트 전용 Responses 요청 하나가 들어 있는 16 MiB 이하의 일반 UTF-8 JSONL 파일을 사용하세요. BOM 없이 줄바꿈 문자(LF)로 끝나야 하며, 파일당 최대 500건을 담을 수 있습니다.
+
+- 각 줄에는 `custom_id`, `method`(문자열 `"POST"`), `url`(문자열 `"/v1/responses"`), `body`(객체)만 있어야 합니다.
+- `custom_id`는 파일 안에서 고유해야 하며 `/^item-\d{4}(?:-[\p{L}\p{N}._-]{1,20})?$/u`와 일치해야 합니다. `item-` 뒤에 ASCII 숫자 네 자리를 붙입니다. 접미사를 붙이려면 하이픈 뒤에 유니코드 문자·숫자, 마침표, 밑줄, 하이픈을 1~20개 사용하세요.
+- 각 `body`에는 `model`(모든 줄에 공통으로 쓰는 Batch 지원 네이티브 모델), `input`(공백만으로 이루어지지 않은 2 MiB 이하의 UTF-8 문자열), `store`(불리언 `false`)가 필요합니다. 유일한 선택 항목은 64 KiB 이하의 UTF-8 문자열인 `instructions`입니다. JSON 속성 이름이 중복되면 파일을 거부합니다.
+
+`requests.jsonl`의 한 줄 예시는 다음과 같습니다.
+
+```jsonl
+{"custom_id":"item-0001","method":"POST","url":"/v1/responses","body":{"model":"gpt-4.1-mini","input":"Summarize this note: The library will open at noon on Friday.","store":false}}
+```
+
+`PROJECT`를 OpenAI API 프로젝트 ID로 바꾸세요. 오프라인 검토 영수증을 저장하고 모델, 항목 ID, 건수, 프로젝트를 확인하세요. 영수증에는 입력 파일의 정확한 바이트에 대한 SHA-256, `/v1/responses` 엔드포인트, 24시간 처리 기한이 기록됩니다. 아래처럼 출력을 파일로 저장하려면 Bash 또는 PowerShell 7.4 이상을 사용하세요.
+
+```sh
+ocx batch review --input requests.jsonl --project PROJECT --json > review.json
+ocx batch approve --input requests.jsonl --receipt review.json --project PROJECT --dry-run --json
+```
+
+위 두 명령에는 설정, 자격 증명, 네트워크가 필요 없습니다. 다른 도구에서 받은 JSONL에 해당 프로젝트의 영수증이 없다면 `ocx batch review`로 파일을 검토해 영수증을 만드세요.
+
+에이전트가 준비한 작업을 인계받을 때 프로젝트 키는 운영자가 관리하는 별도 OS 계정이나 실행 환경에 보관하세요. 유료 승인을 하려면 Batch를 활성화하고 해당 프로젝트의 키를 로컬 공식 `openai-apikey` 제공자의 활성 키로 설정하세요. 직접 연 터미널에서 영수증과 같은 `--project`를 지정하고 `--dry-run`을 빼고 `approve`를 실행하세요. 표시된 프로젝트와 검토 내용을 확인한 다음 Yes를 선택하면 제출합니다. 기본 선택인 No에서 Enter를 누르면 취소됩니다. 표준 입력과 표준 오류는 터미널에 연결해 두세요. `--json > batch-receipt.json`으로 표준 출력을 저장하면 배치 ID와 입력 파일 ID를 보관할 수 있습니다.
+
+CLI는 확인 후 두 파일을 다시 검사하고, 업로드와 작업 생성 요청의 `OpenAI-Project` 헤더에 프로젝트 ID를 넣습니다. 취소하거나 검토 내용이 일치하지 않으면 요청을 보내지 않습니다.
+
+나중에 같은 API 프로젝트로 `ocx batch status BATCH_ID --project PROJECT` 또는 `ocx batch results BATCH_ID --project PROJECT --json`을 실행하면 상태와 항목 ID별 성공·실패 결과를 볼 수 있습니다. `ocx batch list --project PROJECT`는 해당 프로젝트의 OpenCodex 작업 목록을 보여줍니다. `--after BATCH_ID`를 붙이면 다음 페이지를 읽습니다. 조회 명령에서 프로젝트 지정은 선택 사항입니다. 작업 파일에는 프로젝트의 보관 정책이 적용됩니다.
+
+오프라인 검토 영수증은 다시 명시적으로 확인한 `approve` 명령에서 재사용할 수 있습니다. 확인한 명령마다 작업 생성을 최대 한 번 시도하므로, 재시도 전에 이전 시도로 배치가 생성됐는지 확인하세요. 생성 오류가 `input_file_id`를 알려주면 `ocx batch list --project PROJECT`의 입력 파일 ID와 대조한 뒤 재제출 여부를 판단하세요. 성공 접수증을 잃어 접수 번호와 입력 파일 ID를 모두 모른다면 후보 접수 번호를 `status`와 `results`로 조회해 세부 정보와 출력을 원래 작업과 비교하세요. 일치 여부를 확인할 수 없으면 같은 작업을 다시 제출하지 마세요.
 
 ## 제공자
 
@@ -253,14 +298,14 @@ resume <provider> <id|alias|main>  Return a paused account to automatic selectio
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|reset-first>]  Pool placement strategy; omit the value to read it.
+strategy <provider> [<quota|round-robin|fill-first|reset-first|preserve-long-quota>]  Pool placement strategy; preserve-long-quota is Codex-only; omit the value to read it.
 sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes]  Inspect or consume Codex reset credits.
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
+reset-credits <id|main> [--confirm-account] [--json]  Codex 재설정 크레딧을 조회합니다.
+grok-reset-coupons [<id>] [--json]  Grok 재설정 쿠폰을 조회합니다.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
 main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App login the pool calls 'main'.
@@ -435,29 +480,26 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 `--json`은 `{ ok: true, id: string | null, label?: string }`를 반환하며 키를 절대 포함하지 않습니다.
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-계정의 Codex reset credits를 확인합니다. credit을 소비하는 동작은 파괴적이므로 `--consume`와 `--yes`를 둘 다 요구합니다.
+Codex 재설정 크레딧을 조회합니다. 관리자 토큰으로 조회할 수 있습니다. 호환성을 위해 유지되는 `--consume --yes` 옵션으로는 사용할 수 없습니다.
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-xAI / Grok 계정의 남은 reset coupon을 확인하거나 하나를 교환합니다.
+크레딧을 사용하려면 OCX 대시보드에서 해당 계정의 **Reset Credits**를 여세요.
 
-`--consume` 없이 실행하면 사용 가능한 쿠폰 토큰과 유효 기간을 반환합니다:
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
+
+Grok 재설정 쿠폰을 조회합니다. 관리자 토큰으로 조회할 수 있습니다. 호환성을 위해 유지되는 `--consume --yes` 옵션으로는 사용할 수 없습니다.
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-reset coupon을 교환하면 billing 상태가 변경되고 쿠폰 토큰 하나를 영구적으로 소진합니다. `--consume`에는 `--yes`가 엄격하게 요구됩니다:
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-`--operation-id <uuid>`(유효한 UUIDv4여야 함)를 전달하면 멱등한 정산이 보장됩니다. 네트워크가 끊기거나 명령이 재시도되더라도 동일한 operation id는 쿠폰을 다시 소진하는 대신 저장된 결과를 재생합니다.
+쿠폰을 사용하려면 OCX 대시보드의 **Providers > xAI Grok > Accounts**에서 해당 계정의 티켓 배지를 선택하세요.
 
 ### `ocx account main <subcommand>`
 
@@ -535,6 +577,8 @@ ocx models remove deepseek/deepseek-v4 --yes
 ### 저장된 쿼터 기록
 
 `ocx account history openai <pool-account-id> [--limit 1-200] [--json]`은 제공자에게 요청하지 않고 저장된 관측을 읽습니다. 관측 시각, WHAM·응답 헤더 출처, 한도 종류와 사용률을 구분해 표시합니다. 계정마다 최대 200개를 30일간 보관하며 전체 저장량에도 제한이 있습니다.
+
+`ocx account history openai --pool-windows [--json]`은 `GET /api/codex-auth/quota/pool-windows`를 사용하는 읽기 전용 풀 전체 진단입니다. 현재 자격 증명 세대의 신선한(최대 30분) 공유 5시간 창이 정확히 18,000초이고 주간 여유가 알려진 선택 가능 계정만 포함합니다. 오래됨, 누락, 주간 차단, 주간 미확인, 지원되지 않거나 모호함, 제외된 행을 따로 표시합니다. 비교 가능한 계정의 경우 암시적 창 시작 시각(리셋에서 5시간을 뺀 값)과 순환 단계 간격을 보여 주고, 두 개 이상이면 별도로 가상의 목표 간격 `300 / N`분을 표시합니다. 제공자 활성화 의미는 미검증으로 취급하며 활성화 시각을 제안하지 않고, 갱신·워밍업·예약·실행·쿼터 소비를 하지 않습니다. 읽는 중 계정 구성이나 자격 증명 세대가 바뀌면 서로 다른 세대의 근거를 합치지 않도록 안전하게 거부합니다.
 
 일반 토큰 갱신은 기록을 유지합니다. 재로그인·삭제·계정 교체는 이전 기록과 분리합니다. 네이티브 메인 계정과 로그인 저장 전 조회는 포함하지 않습니다. 기록이 없다는 것은 관측 부족이며 사용량 0을 뜻하지 않습니다. 이 명령은 쿼터를 소비하지 않습니다. 관측을 바탕으로 한 용량 추정에는 아래 한계가 적용됩니다.
 

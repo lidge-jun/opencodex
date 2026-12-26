@@ -5,7 +5,8 @@ import { join } from "node:path";
 import * as configStore from "../../src/config";
 import { getConfigPath, getDefaultConfig, loadConfig, readConfigDiagnostics, saveConfig } from "../../src/config";
 import { DEFAULT_SUBAGENT_MODELS, migrateSubagentModels } from "../../src/config/subagent-models";
-import { migrateStartupSubagentModels } from "../../src/server/subagent-models-startup";
+import { migrateStartupHelperModels, migrateStartupSubagentModels } from "../../src/server/subagent-models-startup";
+import { runModelRenameStartupMigration } from "../../src/providers/model-rename-startup";
 import { runClaudeAuthModeMigration } from "../../src/claude/auth-mode-migration";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -267,5 +268,98 @@ describe("subagent roster defaults and one-time upgrades", () => {
       mutation.mockRestore();
       warn.mockRestore();
     }
+  });
+});
+
+// Every upgraded config records the one-time helper and provider default moves on its first start,
+// so a config that cannot be written must still start the proxy.
+describe("one-time default moves at startup", () => {
+  const upgraded = () => ({
+    ...getDefaultConfig(), helperModelDefaultsVersion: undefined, providerDefaultModelsVersion: undefined,
+    webSearchSidecar: { model: "gpt-5.6-luna" }, port: 23456,
+  });
+
+  test("the helper move is saved once and a later choice of the old model survives the next start", () => {
+    saveConfig(upgraded());
+    expect(migrateStartupHelperModels(loadConfig()).webSearchSidecar?.model).toBe("gpt-6-luna");
+    expect(loadConfig().webSearchSidecar?.model).toBe("gpt-6-luna");
+    expect(loadConfig().port).toBe(23456);
+    saveConfig({ ...loadConfig(), webSearchSidecar: { model: "gpt-5.6-luna" } });
+    expect(migrateStartupHelperModels(loadConfig()).webSearchSidecar?.model).toBe("gpt-5.6-luna");
+  });
+
+  test("a failed write keeps both moves in memory, leaves the file alone and does not log the error", () => {
+    saveConfig(upgraded());
+    const before = readFileSync(getConfigPath(), "utf8");
+    const mutation = spyOn(configStore, "mutatePersistedConfig").mockImplementation(() => {
+      throw new Error("private filesystem path must not be logged");
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const config = migrateStartupHelperModels(runModelRenameStartupMigration(loadConfig()));
+      expect(config.webSearchSidecar?.model).toBe("gpt-6-luna");
+      expect(config.providerDefaultModelsVersion).toBe(1);
+      expect(readFileSync(getConfigPath(), "utf8")).toBe(before);
+      expect(warn.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("private filesystem path");
+    } finally {
+      mutation.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  test("a config removed after loading is not recreated", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      migrateStartupHelperModels(runModelRenameStartupMigration(upgraded()));
+      expect(existsSync(getConfigPath())).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  // #10029: each step rebases on the file, which does not hold a move an earlier step failed to save.
+  test.each([
+    ["the provider repair", 1],
+    ["the provider repair and the roster", 2],
+  ] as const)("a later save keeps and stores %s when the earlier writes failed", (_name, failures) => {
+    saveConfig({
+      ...upgraded(), subagentModelsVersion: undefined, subagentModels: ["one"],
+      providers: { "openai-apikey": {
+        adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5.5", models: ["gpt-5.5", "gpt-6.2-sol"],
+      } },
+    });
+    const loaded = loadConfig();
+    // An edit made after loading must survive too.
+    saveConfig({ ...loaded, port: 34567 });
+    const original = configStore.mutatePersistedConfig;
+    let calls = 0;
+    const mutation = spyOn(configStore, "mutatePersistedConfig").mockImplementation((mutate, ...rest) => {
+      if (++calls <= failures) throw new Error("injected write failure");
+      return original(mutate, ...rest);
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const live = migrateStartupHelperModels(migrateStartupSubagentModels(runModelRenameStartupMigration(loaded)));
+      expect(calls).toBe(3);
+      for (const config of [live, loadConfig()]) {
+        expect(config.providers["openai-apikey"]!.defaultModel).toBe("gpt-6.2-sol");
+        expect(config.providerDefaultModelsVersion).toBe(1);
+        expect(config.subagentModels).toEqual(["gpt-6.3-astra", "one"]);
+        expect(config.webSearchSidecar?.model).toBe("gpt-6-luna");
+        expect(config.port).toBe(34567);
+      }
+    } finally {
+      mutation.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  test("a later save does not repeat a saved move over a newer choice in the file", () => {
+    saveConfig({ ...upgraded(), subagentModelsVersion: undefined, subagentModels: ["one"] });
+    const live = migrateStartupSubagentModels(runModelRenameStartupMigration(loadConfig()));
+    saveConfig({ ...loadConfig(), subagentModels: ["gpt-5.5"] });
+    expect(migrateStartupHelperModels(live).subagentModels).toEqual(["gpt-5.5"]);
+    expect(loadConfig().subagentModels).toEqual(["gpt-5.5"]);
   });
 });

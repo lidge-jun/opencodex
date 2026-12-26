@@ -438,7 +438,7 @@ function makeTree(root: string): { home: string; base: string } {
 }
 
 /** Supply isolated homes and synthetic credentials without inheriting real secrets. */
-function clientEnv(home: string): Record<string, string> {
+export function clientEnv(home: string): Record<string, string> {
   return {
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
     HOME: home,

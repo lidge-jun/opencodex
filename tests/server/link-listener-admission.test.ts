@@ -51,6 +51,8 @@ const ROUTES: readonly Route[] = [
   { method: "POST", path: "/v1/realtime/calls", body: "{}", expectation: "handler-error" },
   { method: "POST", path: "/v1/live", body: "{}", expectation: "handler-error" },
   { method: "POST", path: "/v1/alpha/search", body: "{}", expectation: "handler-error" },
+  { method: "POST", path: "/v1/memories/trace_summarize", body: "{}", expectation: "handler-error" },
+  { method: "POST", path: "/backend-api/codex/memories/trace_summarize", body: "{}", expectation: "handler-error" },
   { method: "POST", path: "/v1/alpha/history/v2/list_windows", body: "{}", expectation: "handler-error" },
   { method: "POST", path: "/v1/alpha/history/v2/list_items", body: "{}", expectation: "handler-error" },
   { method: "POST", path: "/v1/alpha/history/v2/read_item", body: "{}", expectation: "handler-error" },
@@ -220,6 +222,25 @@ describe("hub-link admission", () => {
         expect(body.error.message).not.toContain("opencodex API key required");
         expect(body.error.message).not.toContain("Unknown endpoint");
       }
+    }
+  });
+
+  test("applies the linked key's provider scope to both memory relay paths", async () => {
+    await server!.stop(true);
+    server = null;
+    const scoped = config();
+    scoped.apiKeys!.find(entry => entry.id === LINKED_ID)!.allowedProviders = ["mock"];
+    const { saveConfig } = await import("../../src/config");
+    saveConfig(scoped);
+    const { startServer } = await import("../../src/server");
+    server = startServer(0);
+    const { listenerPort } = await Bun.file(linkStorePath()).json();
+    for (const path of ["/v1/memories/trace_summarize", "/backend-api/codex/memories/trace_summarize"]) {
+      const response = await fetch(`http://127.0.0.1:${listenerPort}${path}`, {
+        method: "POST", headers: headers(LINKED_KEY), body: "{}",
+      });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ error: { type: "model_not_allowed_for_key" } });
     }
   });
 

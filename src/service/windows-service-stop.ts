@@ -49,9 +49,11 @@ export function windowsStopAdmission(input: {
   orphanDiscovery: boolean;
   inheritedReceipts?: number;
   partB?: boolean;
+  /** An absolute deadline on the Part A clock; omitted, the command or stop-phase deadline applies. */
+  deadlineAt?: number;
 }): WindowsStopAdmission {
   return {
-    deadlineAt: windowsStopDeadlineAt(),
+    deadlineAt: input.deadlineAt ?? windowsStopDeadlineAt(),
     budget: {
       orphanDiscovery: input.orphanDiscovery,
       inheritedReceipts: input.inheritedReceipts ?? 0,

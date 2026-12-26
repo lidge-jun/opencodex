@@ -44,7 +44,7 @@ En Vertex AI, los modelos Gemini 3 y posteriores (incluidos `gemini-3.8-flash`, 
 reciben las imágenes que devuelven las herramientas, como capturas de pantalla, dentro de la respuesta
 de función correspondiente. Esto evita el error 400 del servicio "Requests ending with a model turn are
 not supported" reproducido en Argon, Neon y 3.8 Flash tras una llamada a herramienta que produce
-imágenes. Las imágenes de resultados duplicados o sin llamada correspondiente se conservan en un
-mensaje aparte después de las respuestas de herramientas, con una marca que explica que no se pudieron
+imágenes. Los resultados adyacentes duplicados o sin llamada correspondiente (texto o imágenes) se
+conservan en un mensaje aparte después de las respuestas de herramientas, con una marca que explica que no se pudieron
 emparejar. No hace falta cambiar la configuración; este tratamiento aplica a los modelos Gemini 3+ en
 Vertex.

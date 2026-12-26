@@ -45,7 +45,7 @@ import { attachExportAliasSelectors } from "../../clients/config-export/alias-se
 import { attachNestedSelectors } from "../../clients/config-export/nested-selectors";
 import { resolveExportReasoningAxes } from "../../clients/config-export/reasoning-metadata";
 import { providerContextCap } from "../../providers/context-cap";
-import { isVisionReasoningEffort, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
+import { isVisionReasoningEffort, keepReasoningLevels, modelRecordValue } from "../../reasoning-effort";
 import { routedSlug, slugEquals } from "../../providers/slug-codec";
 import type { OcxConfig } from "../../types";
 import { enrichProviderFromRegistry } from "../../providers/derive";
@@ -63,7 +63,8 @@ import { knownEffortRowIds } from "../effort-row";
 import { visionSidecarConsumerClassifier } from "../../vision/eligibility";
 import { hasOwnProvider } from "../../config/provider-name";
 import { preservesPhysicalComboProvider } from "../../combos/identifiers";
-import { knownModelIdsForProvider, routeConcreteModel } from "../../router";
+import { knownModelIdsForProvider, routeConcreteModel, routedCatalogAuthority } from "../../router";
+import { isKimiCodingCatalogProvider } from "../../providers/kimi-catalog-authority";
 import { modelRowPrice, type ModelRowPrice } from "./model-row-price";
 
 /** Admit one manual discovery without joining work started by any caller. */
@@ -71,9 +72,22 @@ export async function refreshProviderDiscovery(config: OcxConfig, name: string) 
   const provider = config.providers[name];
   if (!provider || provider.disabled || provider.adapter === "jev-decision") return undefined;
   if (isProviderDiscoveryInFlight(name)) return "in-progress" as const;
-  const authority = provider.adapter === "agy-acp" ? agyCatalogSelection()?.authority : undefined;
-  if (!expireModelCache(name, authority)) return getProviderDiscoveryStatus(name);
+  const kimiCoding = isKimiCodingCatalogProvider(name, provider.baseUrl);
+  let authority = provider.adapter === "agy-acp" ? agyCatalogSelection()?.authority : undefined;
+  if (authority === undefined && kimiCoding) {
+    // Compare scoped cooldowns against the current Kimi identity, not provider scope.
+    try { authority = routedCatalogAuthority(name, provider); } catch { authority = undefined; }
+  }
+  // An unresolved Kimi identity (expired or reauth-required account) must not match a stored
+  // scoped failure; keep the gather path so it can refresh the credential.
+  if (!expireModelCache(name, authority, kimiCoding && authority === undefined)) {
+    return getProviderDiscoveryStatus(name);
+  }
   return withProviderDiscoveryInFlight(name, async () => {
+    if (name === "kiro" && provider.adapter === "kiro" && provider.liveModels === true) {
+      const { refreshKiroRoster } = await import("../../providers/kiro-model-catalog");
+      await refreshKiroRoster(provider, true);
+    }
     const baseline = captureModelDiscoveryBaseline(config);
     const initial = initialModelSelectionPending(provider) ? captureInitialSelectionBaseline(config) : null;
     const outcomes: NonNullable<GatherRoutedModelsOptions["providerModelOutcomes"]> = [];
@@ -244,7 +258,7 @@ export function effectiveModelReasoningEfforts(config: OcxConfig, providerName: 
     const raw = modelRecordValue(enriched.modelReasoningEfforts, modelId) ?? enriched.reasoningEfforts;
     // Mirrors `configuredReasoningEfforts`, the reader the wire actually uses: a stored array is a
     // declaration even when it sanitizes down to nothing, and only a missing entry inherits.
-    if (Array.isArray(raw)) return sanitizeCodexReasoningEfforts(raw) ?? [];
+    if (Array.isArray(raw)) return keepReasoningLevels(raw) ?? [];
   }
   // A provider reselling a native OpenAI id inherits that model's pinned ladder.
   if (SUPPORTED_NATIVE_OPENAI_SLUGS.has(modelId)) {

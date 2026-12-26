@@ -72,7 +72,7 @@ Host devbox
 ocx disconnect
 ```
 
-要断开由子机发起的链接，请在子机上运行 `ocx disconnect`。该命令会断开客户端隧道，并通过 SSH 在 Home 上撤销链接。如果 Home 撤销失败，命令会输出：`Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+要断开由子机发起的链接，请在子机上运行 `ocx disconnect`。该命令会断开客户端隧道，并通过 SSH 在 Home 上撤销链接。如果 Home 撤销失败，命令会输出：`Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` 该撤销依赖子机上的 `client-link.json`：如果该文件缺失或指向其他链接，则不会执行撤销，也不会输出相关提示，因此请在重新连接之前在 Home 上运行 `ocx link revoke --link-id <linkId>`。
 
 ## 安全
 
@@ -143,7 +143,7 @@ ocx link restart-codex --link-id <id> [--scope app-server|codex] --yes [--no-wai
 | `updates` | `auto-when-idle` | `off`, `notify`, `auto-when-idle` |
 | `idleAfterMs` | `600000` (10 分钟) | 1 到 60 分钟 |
 
-`updates` 默认会自动让空闲的子机保持与 Home 相同的版本。本版本中自动更新尚未生效；该设置现在就会保存，因此用 `ocx link policy --updates notify` 或 `--updates off` 做出的退出选择，在自动更新到来时依然有效。`idleAfterMs` 表示子机在没有被中继的模型请求的情况下持续多久才算空闲；它也决定 `ocx link status` 中的 `activity.idle`。
+`updates` 默认会自动让空闲的子机保持与 Home 相同的版本。Windows 子机从不自动更新：已保存的 `auto-when-idle` 在那里视为手动，`ocx link status --json` 中对应的条目会显示 `update.mode: "manual"`。在 Home 不知道平台时不会显示该字段，例如由子机发起的链接。本版本中自动更新尚未生效；该设置现在就会保存，因此用 `ocx link policy --updates notify` 或 `--updates off` 做出的退出选择，在自动更新到来时依然有效。`idleAfterMs` 表示子机在没有被中继的模型请求的情况下持续多久才算空闲；它也决定 `ocx link status` 中的 `activity.idle`。
 
 ```text
 ocx link policy                                    # 读取策略

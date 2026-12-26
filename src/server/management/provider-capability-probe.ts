@@ -26,11 +26,12 @@ import { jsonResponse } from "../auth-cors";
 import type { ManagementContext } from "./context";
 import { managementBodyTooLargeResponse, readManagementJsonBody } from "./body";
 import {
-  providerCompletionTestApplicability, providerCompletionTestNativeModel, runProviderCompletionTest,
-  type ProviderCompletionTestDependencies, type ProviderCompletionTestResult,
+  providerCompletionTestApplicability, providerCompletionTestEffectiveWire, providerCompletionTestNativeModel,
+  runProviderCompletionTest, type ProviderCompletionTestDependencies, type ProviderCompletionTestResult,
 } from "./provider-completion-test";
 
 export const CAPABILITY_PROBE_MAX_EFFORTS = 6;
+const CAPABILITY_PROBE_WIRES = ["openai-chat", "openai-responses"] as const;
 const DEFAULT_EFFORTS = ["low", "medium", "high"];
 const BODY_KEYS = new Set(["name", "model", "checks", "efforts", "confirmMetered", "apply"]);
 const LOCAL_DESTINATIONS = new Set(["localhost", "loopback", "private"]);
@@ -138,6 +139,10 @@ function writeBack(
   }
   if (applied.reasoningEfforts) {
     next.modelReasoningEfforts = { ...(next.modelReasoningEfforts ?? {}), [model]: [...applied.reasoningEfforts] };
+    if (next.userReasoningEffortModels?.includes(model)) {
+      next.userReasoningEffortModels = next.userReasoningEffortModels.filter(id => id !== model);
+      if (!next.userReasoningEffortModels.length) delete next.userReasoningEffortModels;
+    }
     // Same rule as PUT /api/model-settings: a stored default the new ladder cannot select is cleared.
     const storedDefault = next.modelDefaultReasoningEfforts?.[model];
     if (typeof storedDefault === "string" && !applied.reasoningEfforts.includes(storedDefault)) {
@@ -155,20 +160,22 @@ function writeBack(
   config.providers[name] = next;
 }
 
-/** Where the probe's requests went: the provider's destination and the native model id. */
-type ProbeAuthority = Pick<OcxProviderConfig, "adapter" | "baseUrl" | "authMode"> & { native: string };
+/** Where the probe's requests went: the effective wire, destination and native model id. */
+type ProbeAuthority = Pick<OcxProviderConfig, "adapter" | "baseUrl" | "authMode"> & { native: string; wire: string };
 const SAME_AUTH_MODE = { submitted: new Set<never>(), namesAuthMode: true } as const;
 function probeAuthority(config: OcxConfig, name: string, model: string): ProbeAuthority | null {
   const row = Object.hasOwn(config.providers, name) ? config.providers[name] : undefined;
   if (!row) return null;
   try {
-    return { adapter: row.adapter, baseUrl: row.baseUrl, authMode: row.authMode, native: providerCompletionTestNativeModel(config, name, model) };
+    const wire = providerCompletionTestEffectiveWire(config, name, model, CAPABILITY_PROBE_WIRES);
+    if (!wire) return null;
+    return { adapter: row.adapter, baseUrl: row.baseUrl, authMode: row.authMode, native: providerCompletionTestNativeModel(config, name, model), wire };
   } catch { return null; }
 }
-/** A retargeted provider (new destination, auth mode, or alias target) must not receive these results. */
+/** A retargeted provider (new effective wire, destination, auth mode, or alias target) must not receive these results. */
 function sameProbeAuthority(config: OcxConfig, name: string, model: string, captured: ProbeAuthority): boolean {
   const current = probeAuthority(config, name, model);
-  return current !== null && current.native === captured.native
+  return current !== null && current.native === captured.native && current.wire === captured.wire
     && providerOverwriteKeepsDestination(current, captured, SAME_AUTH_MODE);
 }
 class ProbeAuthorityChangedError extends Error {}
@@ -187,7 +194,8 @@ export async function handleProviderCapabilityProbeRoute(
   if (!parsed) return invalid();
   if (!parsed.known) return jsonResponse({ error: "unknown provider" }, 404);
   const { name, model, checks, apply } = parsed;
-  const blocked = providerCompletionTestApplicability(config, name, model);
+  // Anthropic stays outside the capability probe's image/reasoning variants.
+  const blocked = providerCompletionTestApplicability(config, name, model, CAPABILITY_PROBE_WIRES);
   if (blocked) return jsonResponse({ ...blocked, sent: false, provider: name, model });
   const authority = probeAuthority(config, name, model);
   if (!authority) return jsonResponse({ error: "unknown provider" }, 404);
@@ -210,7 +218,9 @@ export async function handleProviderCapabilityProbeRoute(
         retargeted = stopped = true;
         return { status: "inconclusive" as const, error: { code: "provider_changed" }, stop: true };
       }
-      const outcome = classify(await runProviderCompletionTest({ config, name, model, signal: req.signal, ...(variant ? { variant } : {}) }, probeDeps), check);
+      const outcome = classify(await runProviderCompletionTest({
+        config, name, model, signal: req.signal, allowedWires: CAPABILITY_PROBE_WIRES, ...(variant ? { variant } : {}),
+      }, probeDeps), check);
       stopped = outcome.stop;
       return outcome;
     };

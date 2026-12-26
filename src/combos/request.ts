@@ -1,6 +1,6 @@
 import { errorDestinationText, providerErrorDestinationLabel } from "../lib/error-destination";
 import type { OcxComboDefaultEffort, OcxComboDefaultEffortMode, OcxComboReasoningEffortMode, OcxComboTarget, OcxConfig } from "../types";
-import { isCodexReasoningEffort, isDeclaredReasoningEffort, resolveEffortAtOrBelow } from "../reasoning-effort";
+import { isCodexReasoningEffort, isDeclaredReasoningEffort, isNewReasoningLevel, resolveEffortAtOrBelow } from "../reasoning-effort";
 import { resolveComboId } from "./types";
 
 const warnedUnsupportedDefaults = new Set<string>();
@@ -39,6 +39,27 @@ export function comboRequestHasImageInput(body: unknown): boolean {
 
 export function comboRequestHasAudioInput(body: unknown): boolean {
   return comboRequestHasMediaInput(body, "input_audio");
+}
+
+/**
+ * Audio outside a tool output.
+ *
+ * A Messages wire has no audio block, but it replays a tool result's clip as a short text
+ * marker (anthropic-wire, #10067). The same wire refuses audio the user attached directly,
+ * so the combo gate must tell the two apart by where the part sits, the same positional rule
+ * the input media guard applies: only `function_call_output` / `custom_tool_call_output`
+ * output is describable, every other container keeps its bytes.
+ */
+export function comboRequestHasDirectAudioInput(body: unknown): boolean {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  const { input } = body as { input?: unknown };
+  if (!Array.isArray(input)) return false;
+  return input.some(node => {
+    if (!node || typeof node !== "object" || Array.isArray(node)) return responsesInputNodeHasMedia(node, "input_audio");
+    const record = node as Record<string, unknown>;
+    const toolOutput = record.type === "function_call_output" || record.type === "custom_tool_call_output";
+    return responsesInputNodeHasMedia(toolOutput ? record.content : node, "input_audio");
+  });
 }
 
 function comboRequestHasMediaInput(body: unknown, type: "input_image" | "input_audio"): boolean {
@@ -85,7 +106,9 @@ export function concreteComboRequestBody(
   const hasEffort = reasoningRecord !== undefined
     && Object.prototype.hasOwnProperty.call(reasoningRecord, "effort");
   const callerEffort = reasoningRecord?.effort;
-  const declaredCallerEffort = typeof callerEffort === "string" && isDeclaredReasoningEffort(callerEffort);
+  const declaredCallerEffort = typeof callerEffort === "string" && (isDeclaredReasoningEffort(callerEffort)
+    // A name OpenCodex does not know is a level only when the target lists it (#10031).
+    || (isNewReasoningLevel(callerEffort) && targetReasoningEfforts?.includes(callerEffort) === true));
   const needsDefault = reasoning === undefined || (reasoningRecord !== undefined && !hasEffort);
   // `none` and `minimal` are valid request sentinels even though they are outside the ranked
   // low..ultra Codex ladder. Force mode means the combo policy wins over any valid declared

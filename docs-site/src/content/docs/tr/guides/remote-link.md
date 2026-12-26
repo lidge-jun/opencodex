@@ -70,7 +70,7 @@ Home, bağlantıyı kesme komutunu çalıştırmak için Child'a ulaşamıyorsa 
 ocx disconnect
 ```
 
-Child tarafından başlatılan bağlantıyı kesmek için Child üzerinde `ocx disconnect` komutunu çalıştırın. Komut istemci tünelinin bağlantısını keser ve SSH üzerinden Home üzerindeki bağlantıyı iptal eder. Home üzerindeki iptal başarısız olursa şu mesajı yazdırır: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+Child tarafından başlatılan bağlantıyı kesmek için Child üzerinde `ocx disconnect` komutunu çalıştırın. Komut istemci tünelinin bağlantısını keser ve SSH üzerinden Home üzerindeki bağlantıyı iptal eder. Home üzerindeki iptal başarısız olursa şu mesajı yazdırır: `Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` İptal için Child üzerindeki `client-link.json` gerekir: bu dosya yoksa veya başka bir bağlantıyı gösteriyorsa iptal çalışmaz ve bununla ilgili bir şey yazdırılmaz; yeniden bağlanmadan önce Home üzerinde `ocx link revoke --link-id <linkId>` komutunu çalıştırın.
 
 ## Güvenlik
 
@@ -141,7 +141,7 @@ Politika Home'da `<configDir>/link/child-policy.json` içinde tutulur, asla `con
 | `updates` | `auto-when-idle` | `off`, `notify`, `auto-when-idle` |
 | `idleAfterMs` | `600000` (10 dakika) | 1 ile 60 dakika arası |
 
-`updates` varsayılan olarak boştaki Child'ları otomatik olarak Home'un sürümünde tutar. Otomatik güncellemeler bu sürümde henüz etkin değildir; ayar şimdiden kaydedilir, böylece `ocx link policy --updates notify` veya `--updates off` ile yapılan bir vazgeçme, güncellemeler geldiğinde de geçerli kalır. `idleAfterMs`, bir Child'ın boşta sayılması için aktarılan model isteği olmadan geçmesi gereken süredir; `ocx link status` içindeki `activity.idle` değerini de belirler.
+`updates` varsayılan olarak boştaki Child'ları otomatik olarak Home'un sürümünde tutar. Windows Child hiçbir zaman otomatik güncellenmez: kayıtlı `auto-when-idle` orada elle güncelleme sayılır ve `ocx link status --json` içindeki satırında `update.mode: "manual"` görünür. Home platformu bilmediği sürece bu alan görünmez, örneğin Child'ın başlattığı bir bağlantıda. Otomatik güncellemeler bu sürümde henüz etkin değildir; ayar şimdiden kaydedilir, böylece `ocx link policy --updates notify` veya `--updates off` ile yapılan bir vazgeçme, güncellemeler geldiğinde de geçerli kalır. `idleAfterMs`, bir Child'ın boşta sayılması için aktarılan model isteği olmadan geçmesi gereken süredir; `ocx link status` içindeki `activity.idle` değerini de belirler.
 
 ```text
 ocx link policy                                    # politikayı oku

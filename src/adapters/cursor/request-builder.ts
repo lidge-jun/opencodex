@@ -34,6 +34,10 @@ import {
   type CursorCheckpointSnapshot,
 } from "./checkpoint-store";
 import { extractCursorImageUrls } from "./images";
+import {
+  isCursorClientToolTraceArmed,
+  snapshotCursorClientToolIngress,
+} from "./client-tool-trace";
 
 /** Probe-verified Cursor Connect boundaries, with byte headroom for the enclosing field. */
 export const CURSOR_TOOL_COUNT_LIMIT = 330;
@@ -552,6 +556,11 @@ export function createCursorRequest(
     ...(toolChoice ? { toolChoice } : {}),
     ...(parsed.options.parallelToolCalls !== undefined ? { parallelToolCalls: parsed.options.parallelToolCalls } : {}),
   };
+  if (isCursorClientToolTraceArmed()) {
+    // Snapshot only: the logical turn owner claims the single-turn trace, so building a request
+    // that will not run (for example a post-turn remint) cannot consume a capture.
+    request._clientToolTraceIngress = snapshotCursorClientToolIngress(catalog, originalChoice);
+  }
   const resolved = resolveCursorCheckpoint(parsed, request, options);
   if ("reason" in resolved) {
     request.continuationMode = "full-replay";

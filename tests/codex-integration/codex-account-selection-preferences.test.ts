@@ -570,7 +570,7 @@ describe("automatic pool all-account refusal acceptance", () => {
     expect(resolveCodexAccountForThreadDetailed(thread, config, now, undefined, options, "gpt-6.2-sol").accountId).toBe(expected);
   });
 
-  test.each((["quota", "fill-first", "round-robin", "reset-first", "reset-near-weighted"] as const)
+  test.each((["quota", "fill-first", "round-robin", "reset-first", "reset-near-weighted", "preserve-long-quota"] as const)
     .flatMap(strategy => [false, true].map(failing => ({ strategy, failing }))))(
     "refusal-driven transient detour filters failure health (%j)", ({ strategy, failing }) => {
       const config = makeConfig();
@@ -667,7 +667,7 @@ describe("automatic pool all-account refusal acceptance", () => {
     },
   );
 
-  test.each((["quota", "fill-first", "round-robin", "reset-first", "reset-near-weighted"] as const)
+  test.each((["quota", "fill-first", "round-robin", "reset-first", "reset-near-weighted", "preserve-long-quota"] as const)
     .flatMap(strategy => [false, true].map(failing => ({ strategy, failing }))))(
     "unbound refusal routing filters candidate health (%j)", ({ strategy, failing }) => {
       const config = makeConfig();

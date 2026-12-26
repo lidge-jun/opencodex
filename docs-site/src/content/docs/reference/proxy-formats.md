@@ -223,6 +223,19 @@ buffered JSON returns HTTP 502 with the same code. The refusal runs before the r
 enter continuation state, and it stands down only for `authMode: "forward"` providers or a
 request with no declared catalog.
 
+When the Responses bridge rejects an undeclared tool call on a direct request, both
+`error.type` and `error.code` are `invalid_request_error` in streamed and buffered
+replies. Clients can stop retrying the same request. The message ends with the name the
+model called, for example `(called tool: linear_list_issues)`, when that name is at most 64
+letters, digits, `_`, `.` or `-` and contains nothing that looks like a credential; otherwise
+it is the fixed sentence alone. In a combo, the bridge keeps the upstream error and the
+fixed sentence so the router can try a backup before any output reaches the client.
+
+On translated routes other than `authMode: "forward"`, the proxy checks tool calls
+before the bridge runs if the catalog is explicitly empty (`tools: []`) or the request
+replays history through `previous_response_id`. Calls rejected at this step keep
+`upstream_error` as the type and `undeclared_tool_call` as the code.
+
 The Chat Completions and Messages endpoints honor deferred tool catalogs: those clients may
 declare a partial catalog and discover the rest at runtime through their own tool registry,
 which — not the translated catalog snapshot — owns the full declaration boundary. A call
@@ -256,6 +269,7 @@ to the bare tool name the request declared (`default.Read` → `Read`).
 | --- | --- | --- | --- |
 | OpenAI Responses | `POST /v1/responses` | Responses JSON | Responses SSE, or Responses JSON text frames over WebSocket |
 | OpenAI Chat Completions | `POST /v1/chat/completions` | `chat.completion` JSON | `chat.completion.chunk` SSE ending in `[DONE]` |
+| OpenAI Embeddings | `POST /v1/embeddings` | Embeddings JSON | Not applicable |
 | Anthropic Messages | `POST /v1/messages` | Anthropic `message` JSON | Anthropic Messages SSE |
 | Anthropic token count | `POST /v1/messages/count_tokens` | `{ "input_tokens": number }` | Not applicable |
 | Model discovery | `GET /v1/models` | Catalog or explicit Desktop snapshot | Not applicable |
@@ -459,6 +473,9 @@ The same canonical boundary removes nested client-only `prompt_cache_breakpoint`
 `metadata` is removed on every forward route for compatibility with the canonical ChatGPT backend, which rejects it. `max_output_tokens`
 is removed only on that canonical route, which rejects the field outright; every other forward destination
 receives the caller's output cap unchanged, but the cap bounds the turn only when the destination enforces it.
+The canonical route also removes `presence_penalty` and `frequency_penalty` for every model. Other
+`authMode: forward` destinations preserve these fields; translated, non-forward routes apply per-model
+`noPenaltyModels` opt-outs at the adapter.
 
 Image file IDs are provider-scoped references, not portable image bytes. Responses passthrough
 retains them; translating adapters receive an `[image: file_id]` text marker for file-only image
@@ -612,6 +629,12 @@ reported," not necessarily "the provider performed no such work."
 
 A failed continuation follows the [replay refusal policy](#replay-refusals).
 
+On direct Responses requests translated to Anthropic, a leading `::browser-complete` marker
+after Codex Browser Use is delivered as commentary. An answer following the marker is delivered
+separately. If the provider ends the turn with just the marker, the terminal guard can ask for
+the answer once. This extra request counts toward the send and spend limits. If the provider
+again ends without an answer or a tool call, the client receives `terminal_continuation_failed`.
+
 When the terminal continuation guard re-asks within a turn, a successful completion that reports
 usage shows the final leg's usage for that re-ask. In Chat Completions, this includes
 `prompt_tokens`, which reflects the context sent on the final leg. A hosted-search Chat re-ask
@@ -730,6 +753,9 @@ non-empty `messages` array. It translates system, user, assistant, and tool mess
 Responses items; translates function tools, tool choice, images, reasoning effort, and supported
 response formats; runs the normal Responses routing pipeline; then translates the result back.
 
+When a request goes to the OpenAI Responses API at `api.openai.com`, the output limit from 1 to 15 is sent
+as 16 (`max_completion_tokens`, or `max_tokens` when it is not set), the minimum that API accepts. The answer can then have up to 16 tokens. Other values are not changed.
+
 Image URLs and base64 data URLs use Chat `image_url` content parts. Translation preserves
 supported `detail` values (`auto`, `low`, `high`). On translated routes, OpenCodex also accepts
 image-bearing tool-result arrays as a compatibility extension: Responses routes retain structured
@@ -807,11 +833,24 @@ Because the internal execution path is Responses-based, a provider adapter can i
 feature set. For example, a request feature that cannot be represented by the selected adapter is
 returned as an error instead of silently changing its meaning.
 
+## `POST /v1/embeddings`
+
+`POST /v1/embeddings` serves an OpenAI-compatible embeddings request for one explicit `provider/model`. The provider adapter must be `openai-chat`, and the native id must be an exact entry of `embeddingModels`. A bare model id, a combo id, an unknown provider, or a model that is not listed answers `404` with `model_not_found` and is not sent upstream. Providers whose `authMode` is `oauth` or `forward` are refused. Embedding combos are out of scope, and Link ingress does not expose this route. The unauthenticated loopback socket serves it the same way it serves `POST /v1/chat/completions`.
+
+Admission matches Chat Completions: `Authorization` bearer and `x-opencodex-api-key` are accepted, and `x-api-key` is rejected. A configured key's model scope is applied to the resolved provider and native model id. The JSON body may include `model`, `input`, `dimensions`, `encoding_format` (`float` or `base64`), and `user`. Any other field is rejected. `model` is replaced with the native id before the request is sent, and caller `Authorization`, `x-api-key`, and `x-opencodex-api-key` values are not forwarded. The provider credential is sent as `Authorization`. A destination that is private or metadata is refused unless `allowPrivateNetwork` is set, and nothing is sent. A successful upstream JSON body is returned unchanged. Any other upstream status, including a redirect, becomes one fixed error. The upstream body, status text, and `Location` are not echoed. `prompt_tokens` and `total_tokens` from the upstream `usage` object are stored on the request log as input and total tokens with output tokens of zero. Missing usage is not estimated, and the request is not retried.
+
+Each proxy process reserves up to 32 MiB per embeddings response from a shared 128 MiB allowance. Up to four reservations can be active at once. Each lasts until the proxy finishes streaming the response or the stream is cancelled or fails. The proxy can finish writing to transport buffers before the client finishes reading. When capacity is full, the proxy returns `503` with `Retry-After: 1` before contacting the provider. The provider must return valid UTF-8 JSON.
+
+Once a slot is reserved, the proxy has ten minutes to wait in the provider queue and read the full response, even for local providers. Shorter timeouts still apply. On expiry the proxy releases the slot and returns `502`. This deadline ends before delivery to the client.
+
 ## `POST /v1/messages` and `count_tokens`
 
 These endpoints speak the Anthropic Messages dialect used by Claude Code and compatible clients.
 Most requests are translated to Responses, routed normally, then translated back to Anthropic JSON
 or Anthropic SSE.
+
+When a translated request goes to the OpenAI Responses API at `api.openai.com`, a `max_tokens` from 1 to 15 is sent as 16,
+the minimum that API accepts. The answer can then have up to 16 tokens. Other values are not changed.
 
 Native and caller-forward SSE use error-response normalization only when the first non-comment
 field of a block is exactly `event:error` or `event: error`. Leading comments pass through without
@@ -877,6 +916,11 @@ documented estimate over system content, messages, and tools and return:
 { "input_tokens": 123 }
 ```
 
+For OpenAI Responses routes, the local estimate counts visible thinking text but not opaque
+signatures or redacted reasoning. The same rule applies to the provisional input count in
+`message_start`. If the stream ends with an error before `message_delta`, the client may see
+only that estimate, not a provider-reported token count.
+
 An unresolved date-shaped Desktop ID can also be a genuine native model missing from discovery.
 Messages and count-tokens return HTTP 503 with the fixed `desktop_model_mapping_unavailable` error when the available
 evidence cannot resolve that ID; this does not establish that the model is invalid. Unknown legacy
@@ -904,7 +948,7 @@ with `Cache-Control: no-store`. The connected client sends `Accept: application/
 upload is involved. Entries are the hub-issued Desktop configuration models, not Codex catalog rows.
 
 Combining this format with `ids=cli` or any `client_version` returns HTTP 400. Without the
-format selector, the ordinary contracts above remain unchanged. When Claude is disabled,
+format selector, the ordinary contracts above remain unchanged. When the Messages API is off,
 the snapshot is `{ "version": 1, "models": [] }`; connected Desktop apply treats this as
 unavailable and does not write a replacement profile. Old hubs returning an ordinary catalog
 instead of version 1 are unsupported; the client does not fall back to locally generated IDs.

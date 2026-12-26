@@ -1,13 +1,17 @@
 import type { OAuthController, OAuthCredentials } from "./types";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { readBoundedRequestText } from "../server/index/bounded-request";
 import { isAddrInUse } from "../server/ports";
 import { parseCallbackInput } from "./callback-server";
+import { COMMAND_CODE_WHOAMI_URL, commandCodeClientHeaders } from "../providers/command-code-client";
 
 const COMMAND_CODE_STUDIO_URL = "https://commandcode.ai";
 const COMMAND_CODE_CALLBACK_PORT = 5959;
 const LOGIN_TIMEOUT_MS = 120_000;
 const CALLBACK_PATH = "/callback";
+/** The callback is five short strings. */
+const CALLBACK_BODY_LIMIT = 16 * 1024;
 
 interface CommandCodeCallback {
   apiKey: string;
@@ -44,8 +48,8 @@ async function importLocalCommandCodeAuth(signal?: AbortSignal): Promise<OAuthCr
   if (typeof parsed.apiKey !== "string" || parsed.apiKey.length === 0) return undefined;
   let accountId: string | undefined;
   try {
-    const response = await fetch("https://api.commandcode.ai/alpha/whoami", {
-      headers: { Authorization: `Bearer ${parsed.apiKey}`, Accept: "application/json" },
+    const response = await fetch(COMMAND_CODE_WHOAMI_URL, {
+      headers: { ...commandCodeClientHeaders(), Authorization: `Bearer ${parsed.apiKey}`, Accept: "application/json" },
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
     });
     if (!response.ok) return undefined;
@@ -106,8 +110,12 @@ function createCallbackServer(state: string): {
     if (url.pathname !== CALLBACK_PATH) return Response.json({ success: false, error: "Not found" }, { status: 404, headers });
     if (request.method !== "POST") return Response.json({ success: false, error: "Method not allowed" }, { status: 405, headers });
     try {
-      const body = await request.json();
-      const parsed = parseCommandCodeCallback(body, state);
+      const text = await readBoundedRequestText(request, CALLBACK_BODY_LIMIT);
+      if (text === null) return Response.json({ success: false, error: "Command Code callback is too large" }, { status: 413, headers });
+      // The state is a field of the body, so a body that cannot hold it is refused before it is parsed.
+      // It is base64url, which JSON.stringify writes as it is. Another writer may escape any character.
+      if (!text.includes(state) && !text.includes("\\u")) throw new Error("Command Code OAuth state mismatch");
+      const parsed = parseCommandCodeCallback(JSON.parse(text) as unknown, state);
       queueMicrotask(() => resolve(parsed));
       return Response.json({ success: true }, { headers });
     } catch (error) {
@@ -140,8 +148,8 @@ function createCallbackServer(state: string): {
 /** Validate a raw pasted Command Code API key and return the validated identity. */
 async function validatePastedApiKey(apiKey: string): Promise<{ userId: string; userName: string } | undefined> {
   try {
-    const response = await fetch("https://api.commandcode.ai/alpha/whoami", {
-      headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    const response = await fetch(COMMAND_CODE_WHOAMI_URL, {
+      headers: { ...commandCodeClientHeaders(), Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) return undefined;

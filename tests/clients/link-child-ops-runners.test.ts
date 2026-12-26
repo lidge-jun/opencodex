@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { APPLY_GRACE_MS, APPLY_MUTATION_BOUND_MAX_MS, CLOCK_SKEW_HINT, LAUNCHER_HINT, POST_UPDATE_SYNC_RETRY_MS, postUpdateSyncHint, runObserveItem, syncSkipHint, runRestartCodexItem, runSyncItem, runUpdateItem,
+import { APPLY_GRACE_MS, APPLY_MUTATION_BOUND_MAX_MS, CLOCK_SKEW_HINT, LAUNCHER_HINT, POST_UPDATE_SYNC_RETRY_MS, postUpdateSyncHint, runObserveItem, syncSkipHint, runRestartCodexItem, runSyncItem, runUpdateItem, syncOutcome,
   UNCERTAIN_RECOVERY_WINDOW_MS } from "../../src/link/child-ops-runners";
 import { debChildUpdateHint } from "../../src/update/deb-ownership";
 import type { ChildOpsEnv, ChildRestart, ChildTrigger, ItemRunner } from "../../src/link/child-ops-types";
@@ -225,6 +225,21 @@ describe("restart guard (A2, M8)", () => {
     const outcome = await run(runSyncItem, record(), job("sync", "codex"), makeEnv(ssh, { activity: () => ({ idle: inFlight === 0, inFlight }) }).env);
     expect(outcome).toMatchObject({ state: "succeeded", reason: "restart-skipped:link-active", restart: { requested: "codex", outcome: "skipped" } });
     expect(ssh.kinds()).toEqual(["sync"]);
+  });
+
+  test("a Child whose SSH Codex app-server is not idle withholds the restart and the sync still succeeds", async () => {
+    // The Child's restarting pinned sync exits 0 and names the idle refusal with one exact line (no signal was sent).
+    const withheld: SshRunResult = { ...SYNCED, stderr: "ocx-fanout:selected:2.98.0\nThe SSH Codex app-server could not be confirmed idle. No stop was requested for it.\nocx-fanout:restart-withheld:codex-busy\n" };
+    const auto = fakeSsh({ sync: [SYNCED], restart: [withheld] });
+    expect(await run(runSyncItem, record(), job("sync", "app-server", "auto"), makeEnv(auto).env))
+      .toEqual({ state: "succeeded", reason: "restart-skipped:child-busy", sync: { state: "synced", reason: null }, restart: { requested: "app-server", outcome: "skipped" } });
+    expect(auto.kinds()).toEqual(["sync", "restart"]);
+    const manual = fakeSsh({ sync: [SYNCED], restart: [withheld] });
+    expect(await run(runRestartCodexItem, record(), job("restart-codex", "app-server"), makeEnv(manual).env))
+      .toMatchObject({ state: "busy", reason: "restart-skipped:child-busy", sync: { state: "synced" }, restart: { outcome: "skipped" } });
+    // Only a restarting sync may carry the line; on a plain sync it is noise and the restart still counts as requested.
+    const plainLine = fakeSsh({ sync: [withheld], restart: [SYNCED] });
+    expect(await run(runSyncItem, record(), job("sync", "app-server"), makeEnv(plainLine).env)).toMatchObject({ state: "succeeded", reason: null, restart: { outcome: "requested" } });
   });
 
   test("restart-codex on a busy link sends nothing", async () => {
@@ -490,6 +505,20 @@ describe("update runner", () => {
     expect(writes.some(write => "pendingUpdateRecovery" in write)).toBe(false);
   });
 
+  test("#9981: an automatic update of a recorded Windows Child is refused before any SSH, observe or write", async () => {
+    const ssh = fakeSsh({});
+    const { env, observes, writes } = updateEnv(ssh, observedPlan(plan({ installKind: "npm" }), { platform: "windows" }));
+    expect(await run(runUpdateItem, record({ remotePlatform: "windows" }), job("update", "none", "auto"), env)).toEqual({ state: "refused", reason: "windows-manual-only" });
+    expect({ sent: ssh.kinds(), observes: observes.length, writes }).toEqual({ sent: [], observes: 0, writes: [] });
+  });
+
+  test("#9981: the same automatic update of a POSIX Child still runs", async () => {
+    const ssh = ok();
+    const { env, observes } = updateEnv(ssh, observedPlan(plan()));
+    expect(await run(runUpdateItem, record(), job("update", "none", "auto"), env)).toMatchObject({ state: "succeeded" });
+    expect(observes).toHaveLength(1);
+  });
+
   test("Windows (H4): a recorded Windows Child is observed; orchestrated is refused, desktop-request is not windows-apply", async () => {
     const orchestrated = fakeSsh({ win: [SYNCED] });
     const first = updateEnv(orchestrated, observedPlan(plan({ installKind: "npm" }), { platform: "windows" }));
@@ -586,3 +615,14 @@ describe("automatic restart needs the idle window (050 Revision 6)", () => {
     expect(autoIdle.kinds()).toEqual(["sync", "restart"]);
   });
 });
+
+describe("optional client warnings", () => {
+  test("a synced pinned sync with optional client warnings succeeds with that reason and a bounded hint", () => {
+    const outcome = syncOutcome({ state: "synced", reason: "optional-client-warnings" });
+    expect(outcome).toMatchObject({ state: "succeeded", reason: "optional-client-warnings" });
+    expect(outcome.hint).toContain("ocx route to status");
+    expect(outcome.hint!.length).toBeLessThanOrEqual(256);
+    expect(syncOutcome({ state: "synced", reason: null })).toMatchObject({ state: "succeeded", reason: null });
+  });
+});
+

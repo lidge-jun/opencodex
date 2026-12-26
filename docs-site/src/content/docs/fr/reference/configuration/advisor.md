@@ -121,6 +121,10 @@ utilisation : un appel conseiller est toujours prouvable depuis les journaux.
 
 Après une limitation de débit ou un refus d’accès ou de modèle, OpenCodex suspend les consultations automatiques et l’outil Advisor pour la même tâche et la même configuration pendant au moins une heure. Un délai `Retry-After` plus long est respecté. Le worker poursuit la tâche sans avis automatique répété. Un appel d’outil déjà demandé reçoit un résultat bref. Sans identité stable, la pause se limite à la requête. Une modification des paramètres permet un nouvel essai. Les consultations explicites par CLI ou MCP restent disponibles. Les autres échecs, comme un délai dépassé, conservent leur avis d’indisponibilité. Une annulation, la désactivation, l’absence de modèle ou de consentement valide ne produit aucun avis automatique. Un appel manuel sans consentement le signale sans transmettre de contexte. Le modèle principal reste le même.
 
+Si une consultation externe échoue et qu’un délai est prévu avant une nouvelle tentative, l’API renvoie `backoffStartedAt` (horodatage Unix en millisecondes) et `backoffMs` (durée en millisecondes). Le message MCP indique jusqu’à quelle heure UTC éviter toute nouvelle tentative automatique, ou la durée à attendre si la date est hors limites. Consulter le résultat avec le même identifiant conserve cette échéance et ne consomme aucune tentative supplémentaire. Avec la politique adaptative, une nouvelle consultation compte comme une tentative de plus.
+
+Vous pouvez interroger le même proxy pendant les 30 minutes qui suivent la fin de la consultation. Le proxy efface les entrées expirées lors du traitement d’une consultation ou d’une demande de résultat ultérieure. Après expiration de l’identifiant ou redémarrage du proxy, la demande de résultat renvoie `404` sans envoyer de nouvelle question.
+
 ## Limitations PR1
 
 - Les tours natifs OpenAI en passthrough (workers du pool ChatGPT) ne reçoivent pas l'outil

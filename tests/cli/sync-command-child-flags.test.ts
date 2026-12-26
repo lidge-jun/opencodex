@@ -147,6 +147,13 @@ describe("ocx sync runChild with --child and --restart-children", () => {
     expect(run.commands).toHaveLength(1);
   });
 
+  test("a Child whose SSH Codex app-server is not idle reports a skipped restart, never a failed sync", async () => {
+    const withheld = { ...OK, stderr: OK.stderr + "ocx-fanout:restart-withheld:codex-busy\n" };
+    const run = await fanout(["--restart-children"], { reads: [activity(0)], runs: [OK, withheld] });
+    expect(run).toMatchObject({ code: 6, row: { state: "synced", reason: "restart-skipped:child-busy", exit: 0 } });
+    expect(run.commands[1]).toContain("--restart-app-server-only");
+  });
+
   test("a failed activity re-read withholds the restart", async () => {
     const run = await fanout(["--restart-children"], { reads: [activity(0), new statusApi.LinkStatusError("home-link-status-timeout")], runs: [OK] });
     expect(run).toMatchObject({ code: 6, row: { state: "synced", reason: "restart-skipped:activity-unknown" } });

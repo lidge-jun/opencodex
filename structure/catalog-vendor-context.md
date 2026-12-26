@@ -10,6 +10,7 @@ then Azure metadata, then this estimate, then an enabled context cap as the wind
 128k parser fallback. The provider cap still clamps the chosen window. Native and built-in rows
 retain their existing policies; OpenAI API metadata used for a custom relay is not Codex subscription
 capacity. The lookup changes no configuration, credentials, pricing, or request model identity.
+The hosted search hint uses the captured model policy independently of the context estimate. Trusted rows and complete custom combo members keep their own limits.
 
 `src/codex/catalog/gather-capture.ts` fills registry numeric capability maps on the detached
 provider before enrichment. `applyRegistryCapabilitySeedFill` bounds registry context seeds by
@@ -33,12 +34,15 @@ class accompany every inferred value. These are bundled estimates, not live gate
 `src/codex/catalog/routed-gather.ts` preserves it through custom-row gap filling and cache projection; explicit
 custom windows clear it. Re-hinting recomputes inferred windows and cap annotations rather than
 promoting the old estimate to an observation. Custom-only rows fill only missing context fields,
-leaving explicit modalities and reasoning unchanged. `src/codex/catalog/effort.ts` writes the
-estimate under `inferred_context_window` / `context_window_inference` in capability provenance,
-not `context_window`, so routing requirements still see unknown capacity. Existing asserted
-modality/tool evidence remains usable. Shared client catalogs, Claude context markers and exports
-consume the estimated window; operators must configure a lower window or Context cap when a relay
-serves less. Tests: `tests/codex-integration/vendor-context.test.ts`.
+leaving explicit modalities and reasoning unchanged. Custom replacements also carry the provider-derived
+`webSearchToolType`; when no discovery row exists, the gather resolves that field from the current
+provider policy and projects only the search hint. Context, modalities, reasoning and Vision-sidecar
+input keep their existing projection paths. `src/codex/catalog/effort.ts` writes the estimate under
+`inferred_context_window` / `context_window_inference` in capability provenance, not `context_window`,
+so routing requirements still see unknown capacity. Existing asserted modality/tool evidence remains
+usable. Shared client catalogs, Claude context markers and exports consume the estimated window;
+operators must configure a lower window or Context cap when a relay serves less. Tests:
+`tests/codex-integration/vendor-context.test.ts`.
 
 ## Native maximum windows
 
@@ -59,7 +63,7 @@ the source model's record from Reserve. Native capacity remains defined by the
 [native passthrough contract](catalog.md#native-passthrough). Covered by
 `tests/codex-integration/catalog-native-max-context.test.ts`.
 
-Restoring [Persistent on native Astra](catalog-effort-clamp.md) preserves these context limits
+Restoring [Persistent on native and account-bound rows](catalog-effort-clamp.md) preserves these context limits
 and leaves custom provider reasoning settings untouched.
 
 The first-party DeepSeek catalog retains `deepseek-v4-pro`: its retirement plan was withdrawn, and the official models endpoint still advertises it. `src/codex/catalog/parsing.ts` does not exclude that first-party row; third-party exclusions remain provider-specific. `src/providers/registry/entries-core.ts` restores its text-only capability, context window, reasoning controls and inbound-scoped Responses route while retaining Flash as the default. Evidence: [official service continuation notice](https://api-docs.deepseek.com/updates/), checked 2026-10-23.
@@ -120,3 +124,10 @@ No equivalent 4.5/4.6 boundary probe is recorded here. Effort and Fast/Flex poli
 independent of context parsing; xAI rows retain `supportsFlexTier: false` unless explicitly eligible.
 
 The ACP model selector supplies an exact per-model reasoning ladder and selected level. Provider-wide seeds do not widen it. Model-specific settings and custom rows can narrow it. A retained Codex row keeps its exact ladder across rebuilds.
+
+## NanoGPT reasoning headroom
+
+NanoGPT reasoning models reserve their known output limit from effective context when it is
+positive and at most half the known window. Discovery caches raw evidence so repeated
+projection does not subtract the reservation again. Both NanoGPT hosts and Chat/Responses
+adapters share this policy. Covered by `tests/providers/resolved-model-policy.test.ts`.

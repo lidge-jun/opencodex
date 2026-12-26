@@ -13,7 +13,8 @@ import * as fsPromises from "node:fs/promises";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OcxConfig } from "../../src/types";
-import { isPassiveRead } from "../../src/lib/passive-read";
+import { isPassiveRead, runPassiveReadSync } from "../../src/lib/passive-read";
+import { safeConfigDTO } from "../../src/server/auth-cors";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { linkStorePath } from "../../src/link/paths";
 import { writeLinkStore } from "../../src/link/store";
@@ -147,7 +148,7 @@ function config(): OcxConfig {
     runtimeRole: "hub",
     defaultProvider: "mock",
     providers: {
-      mock: { adapter: "openai-chat", baseUrl: "http://127.0.0.1:9/v1", allowPrivateNetwork: true, apiKey: PROVIDER_SECRET, models: ["test-model"] },
+      mock: { adapter: "openai-chat", baseUrl: "http://127.0.0.1:9/v1", allowPrivateNetwork: true, apiKey: PROVIDER_SECRET, models: ["test-model"], selectedModels: ["test-model"] },
       pending: {
         adapter: "openai-chat", baseUrl: "http://127.0.0.1:9/v1", allowPrivateNetwork: true, liveModels: false, models: PENDING_MODELS,
         initialModelSelection: { version: 1, registrationId: "69596959-6959-4959-8959-695969596959", status: "pending" },
@@ -405,7 +406,15 @@ describe("Remote Link management relay on the Home", () => {
       usage("another-client", LINKED_ID, now - 1_000), usage("this-client", "other-key", now),
     ].map(row => JSON.stringify(row)).join("\n") + "\n");
     const usagePath = "/api/hub-relay/read/api/usage?range=all";
-    const scopedUsage = await (await read(usagePath)).json();
+    const aggregates = await import("../../src/server/management/usage-aggregate-cache");
+    const filtered = spyOn(aggregates, "getFilteredUsageAggregate");
+    let scopedUsage: unknown;
+    try {
+      scopedUsage = await (await read(usagePath)).json();
+      expect(filtered.mock.calls.at(-1)?.[2]).toBeInstanceOf(AbortSignal);
+    } finally {
+      filtered.mockRestore();
+    }
     expect(scopedUsage).toMatchObject({ source: "hub", scope: "client", summary: { requests: 1 } });
     for (const field of ["snapshotWindowStart", "snapshotWindowEnd", "accounts"]) expect(scopedUsage).not.toHaveProperty(field);
     expect((await read(`${usagePath}&apiKeyId=${LINKED_ID}`)).status).toBe(401);
@@ -535,6 +544,47 @@ describe("Remote Link management relay on the Home", () => {
     expect((await handleLinkManagementRequest(new Request(url), url, config(), {}, undefined, undefined)).status).toBe(403);
   });
 
+  test("an enrolled Hub read keeps its own cancellation signal through projection", async () => {
+    const { dispatchPassiveManagementRead } = await import("../../src/server/index/passive-management-read");
+    const aggregates = await import("../../src/server/management/usage-aggregate-cache");
+    const filtered = spyOn(aggregates, "getFilteredUsageAggregate");
+    try {
+      const enrollment = { keyId: "other-key", stillAdmitted: () => true };
+      const first = new AbortController();
+      const second = new AbortController();
+      const read = (signal: AbortSignal) => dispatchPassiveManagementRead(
+        "GET", "/api/usage?range=all", config(), {}, undefined, { enrollment }, null, signal,
+      );
+      const replies = await Promise.all([read(first.signal), read(second.signal)]);
+      expect(replies.map(reply => reply.status)).toEqual([200, 200]);
+      const signals = filtered.mock.calls.map(args => args[2]);
+      expect(signals.map(signal => signal?.aborted)).toEqual([false, false]);
+      first.abort();
+      expect(signals.map(signal => signal?.aborted)).toEqual([true, false]);
+    } finally {
+      filtered.mockRestore();
+    }
+  });
+
+  test("the filtered usage read follows the link request's cancellation signal", async () => {
+    const { handleLinkManagementRequest } = await import("../../src/server/index/link-management");
+    const aggregates = await import("../../src/server/management/usage-aggregate-cache");
+    const filtered = spyOn(aggregates, "getFilteredUsageAggregate");
+    try {
+      const controller = new AbortController();
+      const url = new URL("http://127.0.0.1/v1/link-management/api/usage?client=codex&device=key&apiKeyId=linked-key");
+      const request = new Request(url, { signal: controller.signal });
+      const response = await handleLinkManagementRequest(request, url, config(), {}, undefined, LINKED_ID);
+      expect(response.status).toBe(200);
+      const signal = filtered.mock.calls[0]?.[2];
+      expect(signal?.aborted).toBe(false);
+      controller.abort();
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      filtered.mockRestore();
+    }
+  });
+
   test("admits allowlisted reads only with the link key", async () => {
     const base = await linkBase();
     for (const credential of [undefined, ENV_KEY, OTHER_KEY]) {
@@ -565,6 +615,50 @@ describe("Remote Link management relay on the Home", () => {
     expect(await keys.text()).not.toContain(PROVIDER_SECRET);
   });
 
+  test("serves the Providers and Models page reads without a credential or discovery (#9865)", async () => {
+    const base = await linkBase();
+    upstreamHits = 0;
+    const config = await get(base, "/v1/link-management/api/config", LINKED_KEY);
+    expect(config.status).toBe(200);
+    const configText = await config.text();
+    expect(configText).not.toContain(PROVIDER_SECRET);
+    expect(configText).not.toContain(LINKED_KEY);
+    const body = JSON.parse(configText) as { defaultProvider: string; providers: Record<string, Record<string, unknown>> };
+    expect(body.defaultProvider).toBe("mock");
+    expect(body.providers.mock).toMatchObject({ hasApiKey: true, models: ["test-model"] });
+    expect(body.providers.mock).not.toHaveProperty("apiKey");
+    const selected = await get(base, "/v1/link-management/api/selected-models", LINKED_KEY);
+    expect(selected.status).toBe(200);
+    expect((await selected.json() as { selected: Record<string, string[]> }).selected).toEqual({ mock: ["test-model"] });
+    const models = await get(base, "/v1/link-management/api/models", LINKED_KEY);
+    expect(models.status).toBe(200);
+    const modelsText = await models.text();
+    expect(modelsText).not.toContain(PROVIDER_SECRET);
+    // The configured roster without discovery: the static `models` id, not ids only discovery finds.
+    const rows = JSON.parse(modelsText) as Array<{ provider: string; id: string; namespaced?: string }>;
+    expect(rows.some(row => row.provider === "mock" && row.id === "test-model")).toBe(true);
+    expect(rows.filter(row => row.provider === "live")).toEqual([]);
+    expect(upstreamHits).toBe(0);
+  });
+
+  test("a passive config read strips the web-search bridge URL like a provider URL (#9865)", () => {
+    const home = {
+      port: 0,
+      defaultProvider: "gateway",
+      providers: {
+        gateway: {
+          adapter: "openai-responses", baseUrl: "https://gateway.example/v1", apiKey: PROVIDER_SECRET,
+          webSearchBridge: { enabled: true, backend: "ollama", endpoint: "https://search.example/api/search?token=fixture-query-token#frag" },
+        },
+      },
+    } as unknown as OcxConfig;
+    const bridge = (dto: unknown) => (dto as { providers: Record<string, { webSearchBridge?: { endpoint?: string; backend?: string } }> })
+      .providers.gateway!.webSearchBridge;
+    expect(bridge(safeConfigDTO(home))?.endpoint).toContain("fixture-query-token");
+    const passive = bridge(runPassiveReadSync(() => safeConfigDTO(home)));
+    expect(passive).toEqual({ enabled: true, backend: "ollama", endpoint: "https://search.example/api/search" });
+  });
+
   test("refuses writes, unlisted reads and refresh queries before a handler runs", async () => {
     const base = await linkBase();
     const refused: Array<[string, string]> = [
@@ -572,13 +666,11 @@ describe("Remote Link management relay on the Home", () => {
       ["POST", "/v1/link-management/api/providers"],
       ["DELETE", "/v1/link-management/api/providers"],
       ["GET", "/v1/link-management/api/logs"],
-      ["GET", "/v1/link-management/api/config"],
       ["GET", "/v1/link-management/api/provider-quotas?refresh=1"],
       ["GET", "/v1/link-management/api/codex-auth/accounts?refresh=1"],
       // Reads that make the Home do upstream work or persist discovery are not reads here.
       ["GET", "/v1/link-management/api/oauth/accounts?provider=anthropic&quota=1"],
       ["GET", "/v1/link-management/api/providers/keys?name=mock&quota=1"],
-      ["GET", "/v1/link-management/api/models"],
       ["GET", "/v1/link-management/api/model-presets"],
       ["GET", "/v1/link-management/api/subagent-models"],
       ["GET", "/v1/link-management/api/subagent-model-fallback"],

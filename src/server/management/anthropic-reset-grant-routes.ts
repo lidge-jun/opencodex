@@ -1,3 +1,4 @@
+import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import { hasHumanDashboardSession } from "./consent-session";
 /**
  * Management API for Anthropic OAuth usage-limit reset grants.
@@ -179,17 +180,19 @@ async function handleRead(ctx: ManagementContext, deps: AnthropicResetGrantRoute
   } catch {
     journalAvailable = false;
   }
-  return jsonResponse({ provider: deps.provider, accountId, ...status, pendingOperation, journalAvailable }, 200, ctx.req, ctx.config);
+  return jsonResponse({ provider: deps.provider, accountId, ...status, pendingOperation, journalAvailable,
+    sessionCanSpend: hasHumanDashboardSession(ctx) }, 200, ctx.req, ctx.config);
 }
 
 async function handleConsume(ctx: ManagementContext, injected?: AnthropicResetGrantRouteDeps): Promise<Response> {
   if (!hasHumanDashboardSession(ctx)) return fail(ctx, 403, "session_required");
   let body: Record<string, unknown>;
   try {
-    const parsed = await ctx.req.json() as unknown;
+    const parsed = await readManagementJsonBody(ctx.req) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return fail(ctx, 400, "invalid_json");
     body = parsed as Record<string, unknown>;
-  } catch {
+  } catch (error) {
+    rethrowManagementBodyTooLarge(error);
     return fail(ctx, 400, "invalid_json");
   }
   const deps = selectDeps(ctx, body.provider, injected);

@@ -385,7 +385,7 @@ for (const { releaseFirst, hold } of [{ releaseFirst: false, hold: "catalog" }, 
         expect(await held.exited).toBe(0);
         expect(read("held-sync-result.json")).toMatchObject({ ok: true, catalogWritten: true, injected: true });
         expect(durable().config).toContain("openai_base_url");
-        expect(durable().catalog.models).toEqual([{ slug: "fixture/late-sync" }]);
+        expect(durable().catalog.models).toEqual([{ slug: "fixture/late-sync", supported_reasoning_levels: [] }]);
       }
       release("signal-now");
       if (hold === "lock") {

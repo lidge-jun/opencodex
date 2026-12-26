@@ -1,3 +1,4 @@
+import { useWindowFakeTimers } from "./helpers/window-fake-timers";
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
@@ -85,6 +86,7 @@ function installLayoutStubs(win: Window): void {
 beforeEach(() => {
   previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
   testWindow = new Window({ url: "http://localhost/#logs" });
+  useWindowFakeTimers(testWindow);
   Object.defineProperties(globalThis, {
     document: { configurable: true, value: testWindow.document },
     window: { configurable: true, value: testWindow },
@@ -499,6 +501,88 @@ test("Logs: attempt details render exact reasoning wire values without legacy pl
   await act(async () => { root.unmount(); });
 });
 
+test("Logs: requested-only Codex Persistent survives the table, detail and attempt views", async () => {
+  const persistent = {
+    ...sampleLog, client: "codex_desktop", requestedEffort: "disabled",
+    attempts: [{ ordinal: 1, provider: "openai", model: "gpt-test", adapter: "openai-responses", status: 200,
+      durationMs: 10, sendCount: 1, recoveryKinds: [], usageStatus: "reported", requestedEffort: "disabled" }],
+  };
+  globalThis.fetch = (async input => String(input).includes("/api/logs")
+    ? jsonResponse([persistent]) : new Response(null, { status: 404 })) as typeof fetch;
+  const { root, container } = await mountLogs();
+  try {
+    await flushMicrotasks();
+    const cell = container.querySelector<HTMLElement>(".log-reasoning-cell");
+    expect(cell?.textContent).toBe("Persistent");
+    expect(cell?.title).toContain("requestedEffort=disabled");
+    await act(async () => { container.querySelector<HTMLButtonElement>(".log-detail-btn")!.click(); });
+    const dialog = container.querySelector<HTMLElement>(".log-detail-card")!;
+    expect(dialog.querySelectorAll('[title*="requestedEffort=disabled"]')).toHaveLength(2);
+    expect(dialog.querySelector(".log-detail-attempts tbody tr")?.textContent).toContain("Persistent");
+    expect(dialog.textContent).not.toContain("configuration_update=");
+  } finally { await act(async () => { root.unmount(); }); }
+});
+
+test("Logs: a Codex configuration_update of disabled reads as Persistent and keeps the protocol detail (#9733)", async () => {
+  const persistentLog = {
+    ...sampleLog,
+    client: "codex_desktop",
+    requestedEffort: "xhigh",
+    effectiveEffort: "disabled",
+    reasoningWireField: "configuration_update",
+    reasoningWireValue: "disabled",
+    attempts: [
+      {
+        ordinal: 1, provider: "openai", model: "gpt-test", adapter: "openai-responses", status: 200, durationMs: 10,
+        sendCount: 1, recoveryKinds: [], usageStatus: "reported",
+        requestedEffort: "xhigh", effectiveEffort: "disabled", reasoningWireField: "configuration_update", reasoningWireValue: "disabled",
+      },
+      {
+        ordinal: 2, provider: "openai", model: "gpt-test", adapter: "openai-responses", status: 200, durationMs: 10,
+        sendCount: 1, recoveryKinds: [], usageStatus: "reported",
+        requestedEffort: "disabled", effectiveEffort: "disabled", reasoningWireField: "reasoning.effort", reasoningWireValue: "disabled",
+      },
+      {
+        ordinal: 3, provider: "anthropic", model: "claude-test", adapter: "anthropic", status: 200, durationMs: 10,
+        sendCount: 1, recoveryKinds: [], usageStatus: "reported",
+        requestedEffort: "none", effectiveEffort: "disabled", reasoningWireField: "thinking.type", reasoningWireValue: "disabled",
+      },
+    ],
+  };
+  globalThis.fetch = (async (input) => {
+    if (!String(input).includes("/api/logs")) return new Response(null, { status: 404 });
+    return jsonResponse([persistentLog]);
+  }) as typeof fetch;
+
+  const { root, container } = await mountLogs();
+  await flushMicrotasks();
+  const cell = container.querySelector<HTMLElement>(".log-reasoning-cell");
+  expect(cell?.textContent).toBe("xhigh → Persistent");
+  expect(cell?.getAttribute("title")).toContain("configuration_update=disabled");
+  expect(cell?.getAttribute("title")).toContain("does not confirm how the provider ran the request");
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>(".log-detail-btn")!.click();
+  });
+
+  const dialog = container.querySelector<HTMLElement>(".log-detail-card")!;
+  expect(dialog.textContent).toContain("xhigh → Persistent (configuration_update=disabled)");
+  expect(dialog.textContent).not.toContain("xhigh → disabled");
+  const rows = [...container.querySelectorAll<HTMLTableRowElement>(".log-detail-attempts tbody tr")];
+  expect(rows).toHaveLength(3);
+  expect(rows[0]?.textContent).toContain("xhigh → Persistent (configuration_update=disabled)");
+  // A top-level reasoning.effort of disabled may be an operator mapping: raw value, hint only.
+  expect(rows[1]?.textContent).toContain("disabled (reasoning.effort=disabled)");
+  expect(rows[1]?.textContent).not.toContain("Persistent");
+  expect(rows[1]?.querySelector("[title*='can be Codex Persistent']")).not.toBeNull();
+  // Anthropic thinking really is off; nothing is renamed or hinted.
+  expect(rows[2]?.textContent).toContain("none → disabled (thinking.type=disabled)");
+  expect(rows[2]?.textContent).not.toContain("Persistent");
+  expect(rows[2]?.querySelector("[title*='Persistent']")).toBeNull();
+
+  await act(async () => { root.unmount(); });
+});
+
+
 test("Logs: inside-card clicks keep the detail dialog open; backdrop dismiss closes it", async () => {
   globalThis.fetch = (async (input) => {
     if (!String(input).includes("/api/logs")) return new Response(null, { status: 404 });
@@ -828,6 +912,30 @@ test("Logs: casing-only rollover retains model and provider selection with curre
     expect(container.querySelector(".logs-filter-status")?.textContent).toContain("Showing 1 of 3");
   } finally {
     await act(async () => { root.unmount(); });
+  }
+});
+
+test("Logs: open the matching stored session without forwarding the pasted Codex link", async () => {
+  const thread = "fixture-thread";
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(thread));
+  const id = Array.from(new Uint8Array(digest).slice(0, 16), n => n.toString(16).padStart(2, "0")).join("");
+  serveLogSnapshot(() => [{ ...sampleLog, requestId: "linked", conversationId: id }]);
+  const { root, container } = await mountLogs();
+  const original = window.location.hash;
+  try {
+    await flushMicrotasks();
+    await enterConversation(container, "codex://threads/" + thread + "?hostId=local");
+    await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+    expect(visibleRequestIds(container)).toEqual(["linked"]);
+    const open = () => container.querySelector<HTMLButtonElement>(".logs-conversation-totals button");
+    expect(open()).not.toBeNull();
+    await act(async () => { open()!.click(); });
+    expect(window.location.hash).toBe("#sessions?session=" + id);
+    await enterConversation(container, "no-match");
+    expect(open()).toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    window.location.hash = original;
   }
 });
 
@@ -1442,6 +1550,7 @@ test.each([
   ["claude_code", "Claude Code", "claude-color.svg", false], ["claude_desktop", "Claude Desktop", "claude-color.svg", false],
   ["grok", "Grok", "grok.svg", true], ["opencode", "OpenCode", "opencode.svg", true],
   ["hermes", "Hermes Agent", "hermes-agent.svg", true], ["aside", "Aside", "aside.svg", true],
+  ["t3code", "T3 Code", "t3code.svg", false], ["goat", "GOAT", "goat.svg", true],
   ["other", "Other", null, false], ["unknown", "Unknown", null, false],
 ])("Logs: classified client %s has an icon-only far-left chip", async (client, label, icon, mono) => {
   // Intentionally conflicting legacy surface: it must not supply the chip label.
@@ -1528,13 +1637,18 @@ test.each([
 });
 
 test.each([
-  [undefined, undefined],
-  ["unconfirmed", "The response did not confirm the program."],
-  ["confirmed_blue", "The response confirmed Daybreak Blue."],
-  ["reported_standard", "The response reported the standard program."],
-  ["conflicting", "The stream reported both Daybreak Blue and standard."],
-])("request details distinguish a Daybreak program observation from HTTP success (%s)", async (program, label) => {
-  serveLogSnapshot(() => [{ ...sampleLog, status: 200, ...(program && { daybreakProgramOutcome: program }) }]);
+  [undefined, undefined, undefined],
+  ["unconfirmed", undefined, "The response did not confirm the program."],
+  ["confirmed_blue", "not_requested", "The response confirmed Daybreak Blue."],
+  ["reported_standard", undefined, "The response reported the standard program."],
+  ["conflicting", undefined, "The stream reported both Daybreak Blue and standard."],
+    [undefined, "not_requested", "The incoming request did not specify Daybreak Blue."],
+    [undefined, "standard_requested", "The incoming request specified Standard."],
+  [undefined, "no_eligible_account", "No eligible account was available for Daybreak Blue on the requested model."],
+  [undefined, "not_dispatched", "Daybreak Blue was requested, but the request was not sent upstream."],
+  [undefined, "not_forwarded", "The client requested Daybreak Blue, but the upstream request omitted it."],
+])("request details distinguish Daybreak outcomes and reasons from HTTP success (%s, %s)", async (program, reason, label) => {
+  serveLogSnapshot(() => [{ ...sampleLog, status: 200, daybreakProgramOutcome: program, daybreakProgramReason: reason }]);
   const { root, container } = await mountLogs();
   try {
     await flushMicrotasks();

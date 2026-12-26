@@ -1,5 +1,7 @@
 # Microsoft 365 Copilot
 
+The managed browser may capture a bounded main-chat roster during sign-in. If a later authenticated page confirms the same account but omits picker metadata, this snapshot is degraded catalog data, not an authoritative live refresh. It cannot discover models added after sign-in. Missing or mismatched web-account identity never falls back to the OAuth token identity.
+
 The repository owner has granted a canonical-preset policy exception; the independent maintainer security re-review passed on implementation head `359a57431b` (October 28, 2026). The [public evidence section](../../docs-site/src/content/docs/guides/m365-copilot.md#evidence-and-admission-status) distinguishes Microsoft's documented Graph API from this observed private ChatHub/bootstrap contract.
 
 `src/providers/registry/entries-core.ts` registers the opt-in, non-featured `m365-copilot` OAuth provider in the dashboard's Add Provider catalog. Its live model discovery uses the account, and its offline roster is empty. It is separate from `github-copilot`. `src/providers/m365-copilot-models.ts` keeps old request aliases compatible and accepts Microsoft's native selector IDs so new versions need no alias-table update. A selector is not evidence of an underlying model identity.
@@ -23,7 +25,7 @@ The transport validates and bounds SignalR frames, assembles text per bot messag
 
 `src/adapters/m365-copilot/fenced.ts` and `src/adapters/m365-copilot/tools.ts` retain only the selected MIT tool grammar and baseline/relay/relay-batch framing. Tool names must belong to the declared catalog, custom/namespace identities are restored, and client results continue the same eligible conversation. Request history that is not an extension starts a fresh conversation. Copilot-generated speculative tool output is not treated as a real client result. The client retains execution ownership. The source notice is in `src/adapters/m365-copilot/LICENSE`.
 
-The adapter classifies tool calls after the ChatHub turn completes. Document classification and client delivery share the accepted parse. The display removes recognized calls by their source ranges. A `tool_call` wrapper can contain multiple inline calls and prose; the prose remains in the response.
+The adapter classifies tool calls after the ChatHub turn completes. Document classification and client delivery share the accepted parse. The display removes recognized calls by their source ranges. A `tool_call` wrapper can contain multiple inline calls and prose; the prose remains in the response. A `{"final": "..."}` wrapper is replaced by its text exactly, including `$` characters.
 
 `tests/providers/m365-copilot-security.test.ts` checks retargeted OAuth rows and runtime wire pins, and exercises Bun's real WebSocket constructor against a refusing loopback proxy while asserting that the loopback destination receives no direct connection. Both plain and TLS WebSocket attempts use HTTP CONNECT. Explicit and inherited SOCKS routes fail with a configuration error before dialing; the ChatHub socket supports HTTP(S) proxies only.
 

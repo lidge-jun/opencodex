@@ -1,8 +1,9 @@
+import { AGY_FORCED_TOOL_CHOICE_MESSAGE } from "./messages";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { CODE_MODE_EXEC_TOOL_NAME, declaresCodeModeExec, namespacedToolName, type AdapterEvent, type OcxParsedRequest, type OcxTool } from "../../types";
+import { CODE_MODE_EXEC_TOOL_NAME, declaresCodeModeExec, namespacedToolName, requiresToolCall, type AdapterEvent, type OcxParsedRequest, type OcxTool } from "../../types";
 import { debugProviderDiagnostic } from "../../lib/debug";
 import { jsonUtf8Bytes } from "../../lib/json-byte-size";
 import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../lib/translator-budget";
@@ -22,6 +23,8 @@ export class AgyToolCatalogError extends Error {}
 function tooManyTools(count: number): AgyToolCatalogError {
   return new AgyToolCatalogError(`The client tool catalog has ${count} tools; the Antigravity CLI (ACP) provider can expose at most ${CODEBUDDY_TOOL_LIMITS.maxTools}. Disable unused MCP servers or tools, or use Codex code mode.`);
 }
+
+export { AGY_FORCED_TOOL_CHOICE_MESSAGE };
 
 function boundedDescription(text: string): string {
   if (Buffer.byteLength(text, "utf8") <= MAX_REDUCED_EXEC_DESCRIPTION_BYTES) return text;
@@ -47,9 +50,9 @@ function boundedDescription(text: string): string {
 function boundedCatalog(parsed: OcxParsedRequest): { request: OcxParsedRequest; declared?: number } {
   const tools = parsed.context.tools;
   const choice = parsed.options.toolChoice;
+  if (requiresToolCall(choice)) throw new AgyToolCatalogError(AGY_FORCED_TOOL_CHOICE_MESSAGE);
   if (!Array.isArray(tools) || tools.length <= CODEBUDDY_TOOL_LIMITS.maxTools) return { request: parsed };
   if (choice === "none" || (typeof choice === "object" && choice !== null)) return { request: parsed };
-  if (choice === "required") throw tooManyTools(tools.length);
   if (tools.some(tool => !tool || typeof tool !== "object" || typeof tool.name !== "string")) {
     throw new AgyToolCatalogError("The client tool catalog contains an invalid tool definition.");
   }
@@ -95,18 +98,21 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
   const { request, declared } = boundedCatalog(parsed);
   const bridge = buildCodeBuddyToolBridge(request);
   if (declared !== undefined) debugProviderDiagnostic("agy-acp", "tool-catalog", { declared, exposed: bridge.tools.length });
-  const names = new Map(bridge.tools.map(tool => [
+  // Canonical ordering keeps the staged MCP catalog and system prompt byte-identical across turns even
+  // if the caller iterates tools in a different order, preventing spurious prompt-cache invalidation.
+  const orderedTools = [...bridge.tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const names = new Map(orderedTools.map(tool => [
     `mcp_${CODEBUDDY_MCP_SERVER_NAME}_${tool.name}`,
     { wire: bridge.emittedNameMap.get(CODEBUDDY_MCP_TOOL_PREFIX + tool.name)!, schema: tool.inputSchema },
   ]));
-  const lazyNames = new Map(bridge.tools.map(tool => [
+  const lazyNames = new Map(orderedTools.map(tool => [
     tool.name,
     { wire: bridge.emittedNameMap.get(CODEBUDDY_MCP_TOOL_PREFIX + tool.name)!, schema: tool.inputSchema },
   ]));
   const servers = [];
   if (names.size) {
     const catalog = join(tmp, "client-tools.json");
-    const tools = bridge.tools.map(tool => ({ ...tool, inputSchema: fillMissingArrayItems(tool.inputSchema) }));
+    const tools = orderedTools.map(tool => ({ ...tool, inputSchema: fillMissingArrayItems(tool.inputSchema) }));
     const text = JSON.stringify(tools);
     // Filling missing `items` can grow a schema past the capture helper's limits.
     parseToolCatalog(text);
@@ -136,13 +142,13 @@ export async function stageClientTools(parsed: OcxParsedRequest, tmp: string) {
     jsonUtf8Bytes(args, TRANSLATOR_MAX_CALL_ARGUMENT_BYTES, TOOL_ARGUMENT_SHAPE);
     // Each ACP session may number calls starting at one. Responses ids must be unique across sessions.
     return { id: call.toolCallId, events: [
-      { type: "tool_call_start", id: "call_" + randomUUID(), name: tool.wire },
+      { type: "tool_call_start", id: "call_" + randomUUID().replaceAll("-", ""), name: tool.wire },
       { type: "tool_call_delta", arguments: JSON.stringify(args) },
       { type: "tool_call_end" },
     ] };
   }
   const instruction = names.size ? [
-    'The user is working in the Codex App project. Use the tools of the "opencodex" MCP server for work on that project. Your own temporary directory is separate.',
+    'The user is working in the Codex App project. Always use the tools of the "opencodex" MCP server for all local file, directory, and command work on that project; never call built-in file or command tools (such as read_file, write_file, edit_file, or run_command), because your own temporary directory is separate and built-in local tool permissions are denied.',
     'Call independent client tools together in one step (for example several reads or searches); their results will appear in the conversation history. Continue from actual results; report command output and changes you have verified.',
     'This is a replay of the same App conversation. Apply the latest user request to the preceding proposal. A clear go-ahead authorizes that proposal within its scope; preserve host approvals and sandbox limits.',
     'Tool calls and results are execution records. Use the actual outputs and exit codes. When the requested work and checks are complete, return the result and end the turn. Repeat a check only if something changed or the result left a specific question unanswered.',

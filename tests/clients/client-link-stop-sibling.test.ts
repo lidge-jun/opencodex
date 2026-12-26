@@ -284,11 +284,13 @@ test("native teardown recognizes only supported stop invocations, including an u
     "--expect-compatibility-token", "a".repeat(64)])).toBe(true);
   for (const command of ["/usr/local/bin/ocx stop", '"C:\\Program Files\\ocx.exe" stop --json', "bun src/cli.ts stop",
     "bun run /install/src/cli/index.ts stop --deadline-ms 5000 --json",
+    "/home/me/.local/share/vite-plus/package_manager/bun/1.5.0/bun/bin/bun.native /install/src/cli/index.ts stop --json",
     `bun /npm/node_modules/@bitkyc08/opencodex/src/cli/index.ts --ocx-internal-launch-proof=${"a".repeat(43)} stop --json`]) {
     expect(isClientStopCommandLine(command), command).toBe(true);
   }
   for (const command of ["ocx start", "ocx status", "ocx update", "ocx update --plan", "ocx update --desktop --check", "ocx __gui-update-worker",
     "ocx stop --help", "ocx status stop", "node -e 'ocx stop'", "bun -e 'src/cli.ts stop'", "bun other.ts stop",
+    "bun.native other.ts stop", "bun.native src/cli/index.ts start", "bun.other src/cli/index.ts stop", "notbun.native src/cli/index.ts stop",
     "bun src/cli/index.ts --ocx-internal-launch-proof=invalid stop", "ocx stop --expect-pid 5", "ocx stop --deadline-ms 0"]) {
     expect(isClientStopCommandLine(command), command).toBe(false);
   }

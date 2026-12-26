@@ -11,10 +11,13 @@ import {
   coolComboTarget,
   isConfirmedComboExhaustion,
   isMalformedResponseFormatRequest,
+  isOpenRouterWeightExceedsBudget,
+  isStructuredExhaustionIdentity,
   isOpenRouterOpaque400Envelope,
   isUnofferedToolCallRefusal,
   isProviderModerationRefusal,
   isProviderIntakeRefusalBody,
+  rootCodeStatesVerdict,
   upstreamEnvelopeRootCode,
   type CodexAccountModelRefusal,
 } from "../../combos/failover";
@@ -52,6 +55,7 @@ import { MODEL_NOT_ALLOWED_FOR_KEY } from "../admission-model-scope";
 import { usageFromResponsesPayload } from "../request-log";
 import type { ResponsesTerminalStatus } from "../../bridge";
 import { isXaiLegacyPrivacyError, isXaiPrivacyModeRefusal, xaiPrivacyModeRefusal, XAI_LEGACY_PRIVACY_MESSAGE } from "../../providers/xai-privacy-mode";
+import { isCanonicalOpenRouterTarget } from "../../providers/openrouter-routing";
 import { stampMetaMusePlanRefusal } from "../../providers/meta-muse-plan-refusal";
 import type { RequestFailureCause } from "../../usage/telemetry-contract";
 import { isRewrittenUpstreamError } from "../../adapters/upstream-http-error";
@@ -102,6 +106,7 @@ export function adoptComboFailureLog(
   Object.assign(logCtx, childLog, {
     client: logCtx.client,
     requestedModel: responseModel,
+    requestedAlias: logCtx.requestedAlias,
     model: responseModel,
     provider: "combo",
     comboId,
@@ -277,22 +282,66 @@ export function isAnthropicPoolLocalRefusal(
  * that resolve its model, so it still describes a route that stayed with that provider.
  */
 export function dispatchedComboQuotaBinding(pick: ComboPick, route: RouteResult): string | undefined {
-  return pick.target.provider === route.providerName ? comboPickQuotaBinding(pick) : undefined;
+  return pick.target.provider === route.providerName || pick.target.provider === route.codexAccountNamespace
+    ? comboPickQuotaBinding(pick) : undefined;
 }
 
 export function rememberPinnedComboExhaustion(pick: ComboPick, route: RouteResult, failure: ConsumedComboFailure): void {
   const quotaBinding = dispatchedComboQuotaBinding(pick, route);
   if (!quotaBinding || isProxyQuotaExhaustion(failure.response)) return;
+  // A request-local budget refusal says nothing about the target's quota. Recording it would
+  // cool the target for later smaller requests that this provider could still serve.
+  if (isCanonicalOpenRouterTarget(route.provider.baseUrl) && !budgetIdentityConflicts(failure)
+    && (failure.openRouterWeightExceedsBudget
+      || isOpenRouterWeightExceedsBudget(failure.response.status, budgetEvidenceMessage(failure), failure.upstreamCode ?? failure.upstreamType))) return;
   coolComboTarget(pick.comboId, pick.target, {
     quotaBinding, writerGeneration: pick.writerGeneration, status: failure.response.status,
     code: failure.upstreamCode, message: failure.classificationText, retryAfter: failure.retryAfter, resetAt: failure.resetAt,
   });
 }
 
-export function confirmedComboExhaustion(failure: ConsumedComboFailure): boolean {
-  const { response, upstreamMessage, classificationText, upstreamCode, upstreamType } = failure;
+/**
+ * The message budget classification may read. A parsed JSON body with no recognized message
+ * carries none, even when unrelated fields in the serialized diagnostic match the wording.
+ * Plain-text bodies keep their complete text as the canonical message.
+ */
+function budgetEvidenceMessage(failure: ConsumedComboFailure): string {
+  if (failure.upstreamCompleteMessage === null) return "";
+  return failure.upstreamCompleteMessage ?? failure.upstreamMessage ?? failure.classificationText;
+}
+
+/**
+ * A root or type identity naming billing or account exhaustion keeps the spent verdict. The
+ * normalizer may promote the budget metadata reason to the code, so code alone would hide it.
+ */
+function budgetIdentityConflicts(failure: ConsumedComboFailure): boolean {
+  return isStructuredExhaustionIdentity(failure.upstreamRootCode)
+    || isStructuredExhaustionIdentity(failure.upstreamType)
+    || isStructuredExhaustionIdentity(failure.upstreamCode);
+}
+
+/** The bounded message the former spent classification read, never the complete canonical text. */
+function spentEvidenceMessage(failure: ConsumedComboFailure): string {
+  if (failure.upstreamCompleteMessage === null) return "";
+  return failure.upstreamMessage ?? failure.classificationText;
+}
+
+export function confirmedComboExhaustion(
+  failure: ConsumedComboFailure,
+  options?: { openRouterBudgetAllowed?: boolean },
+): boolean {
+  const { response, upstreamCode, upstreamType } = failure;
+  const budgetAllowed = options?.openRouterBudgetAllowed !== false && !budgetIdentityConflicts(failure);
+  // A root hard stop keeps a 402 envelope terminal. The budget verdict is request-local
+  // evidence from the nested record and must not override that root verdict.
+  const rootStopsBudget = response.status === 402 && failure.upstreamRootCode !== undefined
+    && rootCodeStatesVerdict(failure.upstreamRootCode);
   return !isReplayRefusalResponse(response) && (isProxyQuotaExhaustion(response) || (
-    !isProxyError(response) && isConfirmedComboExhaustion(response.status, upstreamMessage ?? classificationText, upstreamCode, upstreamType)
+    // The whole-body budget verdict counts under the same guards: neither truncated text
+    // field can carry an OpenRouter refusal that sits past the display cut.
+    !isProxyError(response) && !rootStopsBudget && ((budgetAllowed && failure.openRouterWeightExceedsBudget === true)
+      || isConfirmedComboExhaustion(response.status, spentEvidenceMessage(failure), upstreamCode, upstreamType, { allowOpenRouterBudget: budgetAllowed })
+      || (isStructuredExhaustionIdentity(upstreamType) && isConfirmedComboExhaustion(response.status, spentEvidenceMessage(failure), undefined, upstreamType)))
   ));
 }
 
@@ -305,9 +354,19 @@ export function confirmedComboExhaustion(failure: ConsumedComboFailure): boolean
 export function comboAccountExhaustionCanAdvance(
   config: OcxConfig, route: RouteResult, response: Response, servedAccountLabel: string | undefined, now: number,
   auth: CodexAuthContext | undefined,
+  requestLocalBudgetRefusal = false,
 ): boolean {
+  // A request-local budget refusal proves no account or key is spent, so a key pool must not
+  // hold the combo on this target waiting for every key to be marked spent.
+  if (requestLocalBudgetRefusal) return true;
   if (route.codexAccountMode === "pool" && isCanonicalOpenAiForwardProvider(route.provider)) {
-    if (route.codexAccountId || codexQuotaScopeForModel(route.modelId) !== "shared") return false;
+    if (route.codexAccountId) {
+      // An explicit account binding cannot rotate to a sibling inside the target. Once this
+      // account is confirmed spent, a quota-only Combo may advance to its next declared target.
+      return isProxyQuotaExhaustion(response)
+        || getCodexQuotaHealthSnapshot(route.codexAccountId, codexQuotaScopeForModel(route.modelId), now) !== null;
+    }
+    if (codexQuotaScopeForModel(route.modelId) !== "shared") return false;
     const refusedId = !isProxyError(response) && auth?.kind === "pool" && !auth.fixedAccount
       && isCodexAccountGenerationLive(auth.accountId, auth.generation) ? auth.accountId : undefined;
     return codexPoolHasConfirmedUsageLimit(config, now, refusedId);
@@ -350,10 +409,28 @@ export async function readQuotaRefusal(response: Response, signal?: AbortSignal)
   carryReplayRefusal(response, peeked.response);
   carryProxyError(response, peeked.response);
   const refusal = normalizeUpstreamErrorText(peeked.text, "");
+  // The complete message belongs to the request-local budget classification. The pool spent
+  // marker keeps the former bounded evidence, so a longer 429 body cannot newly prove spent.
+  let budgetMessage = refusal.completeMessage ?? refusal.message ?? refusal.safeText;
+  let spentMessage = refusal.message ?? refusal.safeText;
+  if (refusal.completeMessage === undefined && refusal.message === undefined) {
+    try {
+      JSON.parse(peeked.text);
+      // Parsed JSON without a recognized message has no budget prose to judge.
+      budgetMessage = "";
+      spentMessage = "";
+    } catch {
+      // Plain text keeps the bounded diagnostic as its message.
+    }
+  }
+  const rootCode = upstreamEnvelopeRootCode(peeked.text);
+  const budgetRefusal = !isStructuredExhaustionIdentity(rootCode) && !isStructuredExhaustionIdentity(refusal.type)
+    && isOpenRouterWeightExceedsBudget(response.status, budgetMessage, refusal.code ?? refusal.type);
   return {
     response: peeked.response,
     at: peeked.at,
-    quotaExhausted: isConfirmedComboExhaustion(response.status, refusal.message ?? refusal.safeText, refusal.code, refusal.type),
+    quotaExhausted: budgetRefusal || isConfirmedComboExhaustion(response.status, spentMessage, refusal.code, refusal.type)
+      || (isStructuredExhaustionIdentity(refusal.type) && isConfirmedComboExhaustion(response.status, spentMessage, undefined, refusal.type)),
     text: peeked.text,
   };
 }
@@ -410,6 +487,7 @@ export async function consumeComboFailure(
   let openRouterOpaque400: boolean | undefined;
   let unofferedToolCallRefusal: boolean | undefined;
   let providerModerationRefusal: boolean | undefined;
+  let openRouterWeightExceedsBudget: boolean | undefined;
   // A 413 may hop only once its complete body was read and judged; an oversized, unreadable or
   // aborted body leaves the evidence unknown, and unknown evidence keeps dev's terminal 413.
   let providerIntakeRefusal: boolean | undefined = response.status === 413 ? false : undefined;
@@ -417,6 +495,7 @@ export async function consumeComboFailure(
   let upstreamCode: string | undefined;
   let upstreamRootCode: string | undefined;
   let upstreamMessage: string | undefined;
+  let upstreamCompleteMessage: string | null | undefined;
   let upstreamType: string | undefined;
   // Whether the body itself confirms a quota/rate-limit refusal, computed on the SAME read as
   // the classification below. `shouldRetryCodexPoolAccountQuota` cannot be called here without
@@ -506,7 +585,18 @@ export async function consumeComboFailure(
         if (namesModelNotInPlanCode(upstreamCode) && !isModelNotInPlanRefusal(response, upstreamCode)) upstreamCode = undefined;
         verifiedPlanRefusal = isModelNotInPlanRefusal(response, upstreamCode);
         upstreamMessage = normalized.message;
+        upstreamCompleteMessage = normalized.completeMessage ?? null;
         upstreamType = normalized.type;
+        // Judged on the parsed envelope, not the 500-char classification cut: the vendor
+        // wording or metadata reason may sit past that cut in a padded body.
+        // A root hard stop keeps the envelope terminal, and the type carries the same budget
+        // identity the confirmed-exhaustion fallback accepts, so both decisions read one verdict.
+        const rootStatesVerdict = upstreamRootCode !== undefined && rootCodeStatesVerdict(upstreamRootCode);
+        const identityConflict = isStructuredExhaustionIdentity(upstreamRootCode)
+          || isStructuredExhaustionIdentity(normalized.type);
+        openRouterWeightExceedsBudget = (!rootStatesVerdict && !identityConflict && isOpenRouterWeightExceedsBudget(
+          response.status, normalized.completeMessage ?? normalized.message ?? "", normalized.code ?? normalized.type,
+        )) || undefined;
       }
       if (response.status === 403 && proxyErrorPresentation(response) === "scope" && upstreamType === MODEL_NOT_ALLOWED_FOR_KEY) {
         scopeRefusalBody = body.text;
@@ -596,11 +686,13 @@ export async function consumeComboFailure(
     ...(unofferedToolCallRefusal !== undefined ? { unofferedToolCallRefusal } : {}),
     ...(providerModerationRefusal !== undefined ? { providerModerationRefusal } : {}),
     ...(providerIntakeRefusal !== undefined ? { providerIntakeRefusal } : {}),
+    ...(openRouterWeightExceedsBudget !== undefined ? { openRouterWeightExceedsBudget } : {}),
     ...(normalizedUpstreamCode !== undefined ? { upstreamCode: normalizedUpstreamCode } : {}),
     // A rewritten identity (policy, replay refusal) is the whole verdict; the root's own code
     // would only re-open a decision that rewrite already settled.
     ...(!cyberFailure && !replayRefusal && upstreamRootCode !== undefined ? { upstreamRootCode } : {}),
     ...(upstreamMessage !== undefined ? { upstreamMessage } : {}),
+    ...(upstreamCompleteMessage !== undefined ? { upstreamCompleteMessage } : {}),
     ...(upstreamType !== undefined ? { upstreamType } : {}),
     ...(!cyberFailure && cooldownRetryAfter !== undefined ? { retryAfter: cooldownRetryAfter } : {}),
     // The EFFECTIVE classification decides, not the raw status. An upstream that wraps a quota

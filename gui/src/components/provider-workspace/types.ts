@@ -81,6 +81,8 @@ export type OAuthAccountRow = AccountQuotaReading & {
   autoSwitchThresholdOverride?: number | null;
   autoSwitchThreshold?: number;
   effectiveAutoSwitchThreshold?: number;
+  /** Selection order; present only where the pool can be ordered (Anthropic OAuth). */
+  priority?: number;
   plan?: string | null;
   /** Anthropic: display-only name of the organization the grant serves. */
   organizationName?: string;
@@ -120,6 +122,7 @@ export interface ProviderAuthHandlers {
   pendingAffinityResets?: Readonly<Record<string, { accountId: string }>>;
   onRetryAffinityReset?: (provider: string) => void | Promise<void>;
   onAccountThreshold?: (provider: string, account: OAuthAccountRow, threshold: number | null) => Promise<boolean>;
+  onAccountPriority?: (provider: string, account: OAuthAccountRow, priority: number) => Promise<boolean>;
   onAccountPoolThreshold?: (provider: string, threshold: number) => void | Promise<boolean>;
   onRemoveAccount: (provider: string, account: OAuthAccountRow) => void | Promise<void>;
   onRetryAccounts?: (provider: string) => void | Promise<void>;
@@ -137,6 +140,12 @@ export interface ProviderAuthHandlers {
   onRefreshQuota?: (provider: string) => Promise<boolean>;
 }
 
+export type SubscriptionRetryEdit = {
+  attempts?: number | null;
+  holdMaxMs?: number | null;
+  overloadBackoff?: "extended" | null;
+};
+
 export type ProviderUpdatePatch = {
   /** A standalone routing change; the management API rejects combinations with edits. */
   setDefault?: true;
@@ -153,7 +162,7 @@ export type ProviderUpdatePatch = {
   allowPrivateNetwork?: boolean;
   preserveResponsesReasoningContent?: boolean;
   liveModels?: boolean;
-  transientRetryOn5xx?: { enabled?: boolean; attempts?: number; holdMaxMs?: number; overloadBackoff?: "extended" } | null;
+  transientRetryOn5xx?: WorkspaceItem["transientRetryOn5xx"] | { edit: SubscriptionRetryEdit } | null;
   upstreamHttpVersion?: "auto" | "http1.1" | "h1" | "http2" | "h2" | null;
   requestPacing?: WorkspaceItem["requestPacing"] | null;
   /** Dedicated field: the API PATCHes it alone for the canonical `openai` provider. */
@@ -165,6 +174,10 @@ export type ProviderUpdatePatch = {
   openRouterRouting?: OpenRouterProviderRouting | null;
   /** Merged per model: an entry replaces that model's rule, a null entry removes it. */
   modelOpenRouterRouting?: Record<string, OpenRouterProviderRouting | null> | null;
+  /** Provider-wide auto-review reviewer selector; null clears it and keeps the per-model entries. */
+  autoReviewModel?: string | null;
+  /** Merged per model: an entry sets that model's reviewer, a null entry removes only that model. */
+  autoReviewModelOverrides?: Record<string, string | null> | null;
 };
 
 export type ProviderUpdateResult = {

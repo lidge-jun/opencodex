@@ -271,6 +271,13 @@ async function handleConnectionStatusRoutesOnDemand(ctx: ManagementContext): Pro
   return handleConnectionStatusRoutes(ctx);
 }
 
+/** Lazy: opt-in Session Inspector routes stay off unrelated management requests. */
+async function handleSessionInspectorRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/session-inspector")) return null;
+  const { handleSessionInspectorRoutes } = await import("./management/session-inspector-routes");
+  return handleSessionInspectorRoutes(ctx);
+}
+
 /** Lazy: SSH reverse-tunnel management for host-less remote Claude 1P targets. */
 async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/claude-remote")) return null;
@@ -406,6 +413,7 @@ export async function handleManagementAPI(
     ??     (await handleNativeReasoningRetentionRoutes(ctx))
     ??     (await handleStorageLogGuardRoutes(ctx))
     ??     (await handleLogsUsageRoutes(ctx))
+    ??     (await handleSessionInspectorRoutesOnDemand(ctx))
     ??     (await handleRequestHistoryRoutes(ctx))
     ??     (await handleQuotaResetRoutesOnDemand(ctx))
     ??     (await handleLowQuotaRoutesOnDemand(ctx))
@@ -609,9 +617,10 @@ export async function handleManagementAPI(
     const { ConfigMutationLockError } = await import("../config");
     const { CodexCredentialRefreshLockTimeoutError } = await import("../codex/account-store");
     try {
-      // Remembered sessions retain admin-token consent authority for account refresh.
-      return await handleCodexAuthAPI(req, url, config, convergeCodexCatalog, ctx.guiSessionIssuance === "remembered-admin" ? "admin-token" : principal);
+      return await handleCodexAuthAPI(req, url, config, convergeCodexCatalog, principal, ctx.guiSessionIssuance);
     } catch (error) {
+      const tooLarge = managementBodyTooLargeResponse(error, req, config);
+      if (tooLarge) return tooLarge;
       // Credential writers remap ConfigMutationLockError to CodexCredentialRefreshLockTimeoutError;
       // treat both as the same retryable busy response.
       if (error instanceof ConfigMutationLockError || error instanceof CodexCredentialRefreshLockTimeoutError) {

@@ -1,5 +1,7 @@
+import { loadConfig } from "../../config";
+import { catalogProjectionKey, projectHubDiscoveries } from "../catalog-download";
 import { DEFAULT_IDLE_AFTER_MS, isLinkIdle } from "../../link/child-activity";
-import { readChildPolicy, updateChildPolicy, validPolicyPatch } from "../../link/child-policy";
+import { childUpdateMode, readChildPolicy, updateChildPolicy, validPolicyPatch } from "../../link/child-policy";
 import { createCatalogRevisionMonitor, type CatalogRevisionMonitor } from "../../link/child-catalog-freshness";
 import { observeChild, windowsLocalUpdateRoute } from "../../link/child-observe";
 import { patchChildObservation, readChildObservations, updateChildObservations } from "../../link/child-observations";
@@ -24,14 +26,17 @@ const NO_STORE = { "cache-control": "no-store" };
 let revisionMonitor: CatalogRevisionMonitor | undefined;
 
 /**
- * The production Home catalog revision: the exact bytes `/v1/catalog` serves, hashed like its etag, with the
+ * The production Home catalog revision: the same hub projection as `/v1/catalog`, hashed like its etag, with the
  * revision persisted as `homeCatalog` in child-observations.json. Created lazily on the first `?children=1` read.
  */
 export function catalogRevisionForRoutes(): CatalogRevisionMonitor {
   return revisionMonitor ??= createCatalogRevisionMonitor({
     catalogPath: () => readCodexCatalogPath(),
+    projectionKey: () => catalogProjectionKey(loadConfig()),
     read: path => {
-      const catalog = readCatalog(path);
+      const config = loadConfig();
+      const persisted = readCatalog(path);
+      const catalog = config.runtimeRole === "hub" ? projectHubDiscoveries(persisted, config) : persisted;
       return catalog ? JSON.stringify(catalog) : null;
     },
     load: () => readChildObservations().homeCatalog,
@@ -137,14 +142,16 @@ export function attachLinkChildOpsForState(dto: LinkStatusDto, state: LinkRouteS
   const observations = readChildObservations();
   const known = new Set(store.links.map(link => link.id));
   const platforms = new Map(store.links.map(link => [link.id, link.remotePlatform]));
+  const { policy } = readChildPolicy();
+  const platformFor = (linkId: string) => platforms.get(linkId) ?? observations.children[linkId]?.platform;
   return attachLinkChildOps(dto, {
     // The policy threshold governs every idle decision (050 reconciliation item 5).
-    homeVersion: packageVersion("0.0.0"), now, idleAfterMs: readChildPolicy().policy.idleAfterMs, revision,
+    homeVersion: packageVersion("0.0.0"), now, idleAfterMs: policy.idleAfterMs, revision,
     peerVersion: linkId => state.listener.peerObservation?.(linkId).observed?.version ?? null,
     observation: linkId => {
       const cached = known.has(linkId) ? observations.children[linkId] ?? null : null;
       // #9172: an observation recorded before Windows was told to update locally reads the same as a new one.
-      return cached ? { ...cached, ...windowsLocalUpdateRoute(platforms.get(linkId) ?? cached.platform, cached.updateRoute, cached.updateReason) } : null;
+      return cached ? { ...cached, ...windowsLocalUpdateRoute(platformFor(linkId), cached.updateRoute, cached.updateReason) } : null;
     },
     activity: linkId => state.listener.linkActivity?.(linkId, now) ?? null,
     catalogPull: linkId => state.listener.catalogPull?.(linkId) ?? null,
@@ -152,6 +159,7 @@ export function attachLinkChildOpsForState(dto: LinkStatusDto, state: LinkRouteS
     activeJob: linkId => childOpsEngineFor(state).activeJob(linkId),
     // D8: present only on a row whose link WebSocket activity holds keep it in flight.
     holds: linkId => state.listener.linkHolds?.(linkId) ?? null,
+    manualUpdatesOnly: linkId => childUpdateMode(policy.updates, platformFor(linkId)) === "manual",
   });
 }
 

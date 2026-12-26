@@ -17,7 +17,7 @@ let host: HTMLElement;
 let calls: { url: string; init?: RequestInit }[];
 const originalFetch = globalThis.fetch;
 let serial = 0;
-const counts: Record<SourceClient, number> = { all: 90, codex: 30, claude_code: 20, claude_desktop: 10, grok: 3, opencode: 4, hermes: 4, aside: 5, antigravity: 2, agy: 1, "openviking-vlm": 0, "openviking-planner": 0, vikingbot: 0, other: 6, unknown: 12 };
+const counts: Record<SourceClient, number> = { all: 90, codex: 30, claude_code: 20, claude_desktop: 10, grok: 3, opencode: 4, hermes: 4, aside: 5, antigravity: 2, agy: 1, t3code: 7, goat: 8, "openviking-vlm": 0, "openviking-planner": 0, vikingbot: 0, other: 6, unknown: 12 };
 function echo(url: string) {
   const query = new URL(url).searchParams;
   return { client: query.get("client"), device: query.get("device") === "key" ? { kind: "key", id: query.get("apiKeyId") } : { kind: query.get("device") } };
@@ -116,6 +116,51 @@ test("filters usage by Hermes Agent", async () => {
   await click(hermes);
   expect(radio("Hermes Agent").getAttribute("aria-checked")).toBe("true");
   expect(calls.some(call => call.url.includes("/api/usage?") && call.url.includes("client=hermes&device=all"))).toBe(true);
+});
+
+test.each([["GOAT", "goat", "goat.svg", true, "8"], ["T3 Code", "t3code", "t3code.svg", false, "7"]] as const)("filters usage by %s", async (name, client, icon, mono, count) => {
+  await mount();
+  await click(trigger());
+  const row = radio(name);
+  expect(row.textContent).toContain(count);
+  expect(row.querySelector("img")?.getAttribute("src")).toBe(`/provider-icons/${icon}`);
+  expect(row.querySelector("img")?.classList.contains("usage-source-mark--mono")).toBe(mono);
+  await click(row);
+  expect(radio(name).getAttribute("aria-checked")).toBe("true");
+  expect(calls.some(call => call.url.includes("/api/usage?") && call.url.includes(`client=${client}&device=all`))).toBe(true);
+});
+
+test("keeps existing app counts when an older proxy omits the GOAT and T3 Code facets", async () => {
+  const defaultFetch = globalThis.fetch;
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input);
+    if (!url.includes("source-facets")) return defaultFetch(input, init);
+    const { goat: _goat, t3code: _t3code, ...apps } = counts;
+    return response({ ...facets(url), apps });
+  }) as typeof fetch;
+  await mount();
+  await click(trigger());
+  expect(radio("Grok").textContent).toContain("3");
+  expect(radio("GOAT").textContent).toContain("—");
+  expect(radio("T3 Code").textContent).toContain("—");
+  expect(document.body.textContent).not.toContain("Counts unavailable or incomplete");
+  // That proxy refuses the label as a filter, so the option cannot be chosen there.
+  expect(radio("GOAT").disabled).toBe(true);
+  expect(radio("T3 Code").disabled).toBe(true);
+  expect(radio("Grok").disabled).toBe(false);
+  await click(radio("GOAT"));
+  expect(radio("GOAT").getAttribute("aria-checked")).toBe("false");
+  expect(calls.some(call => call.url.includes("client=goat"))).toBe(false);
+  // Arrow keys step over the disabled options instead of stopping on them.
+  const agy = radio("Antigravity CLI (agy)");
+  agy.focus();
+  await act(async () => agy.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+  expect(document.activeElement?.textContent).toContain("openviking-vlm");
+  expect(radio("openviking-vlm").getAttribute("aria-checked")).toBe("true");
+  const vlm = radio("openviking-vlm");
+  await act(async () => vlm.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })));
+  expect(document.activeElement?.textContent).toContain("Antigravity CLI (agy)");
+  expect(calls.some(call => call.url.includes("client=goat") || call.url.includes("client=t3code"))).toBe(false);
 });
 
 test("keeps existing app counts when an older proxy omits the Hermes facet", async () => {

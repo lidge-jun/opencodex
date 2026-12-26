@@ -27,7 +27,7 @@ Either endpoint's terminal denial invalidates earlier readings even if the other
 transient failures leave the quota unavailable and retain only bounded last-good display data.
 `tests/providers/mistral-budget-quota.test.ts` covers both probe and key-selection behavior.
 
-The Mistral registry preset (`src/providers/registry/entries-extended.ts`) declares `modelReasoningEfforts`
+The Mistral registry preset (`src/providers/registry/entries-gateways.ts`) declares `modelReasoningEfforts`
 for `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-4` (`low`, `high`, `max`), `mistral-large-4`,
 `mistral-large-4-0` (`low`, `medium`, `high`), and `deepseek-v4-1-flash-1017` (`low`, `high`, `xhigh`, `max`);
 `zai-glm-5-4` retains native vision support rather than being restricted in `modelInputModalities`.

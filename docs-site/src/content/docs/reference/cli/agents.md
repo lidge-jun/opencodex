@@ -295,13 +295,19 @@ decision deadline (1000–120000, default 4000); `-` clears any of the three.
 
 `ocx combo set <id> --decision-quota-signals on|off|-` controls per-Combo advisory evidence.
 `--decision-quota-tiers '{"limited":80}'` sets partial threshold overrides; `-` clears them.
-Both are JEV-only. Omitted policy survives `--targets-file` or `--targets` replacement and rename. Without
+`--decision-trust-model-profiles on|off|-` controls whether target `modelProfile` notes fill
+trusted `instructions.model_profiles` entries for TypeSafe and System One when no built-in profile
+exists; built-in profiles stay authoritative and `-` clears the switch. When enabled, Decisions uses
+the resolved profile in choice descriptions and the model backend appends it to option descriptions.
+All three are JEV-only. Omitted policy survives
+`--targets-file` or `--targets` replacement and rename. Without
 `--strategy`, replacing the targets of an existing Combo keeps its stored strategy, so a JEV Combo stays JEV with
-its decision method, quota settings and session pin; a new Combo defaults to failover. If the kept JEV
+its decision method, quota settings, model-profile trust and session pin; a new Combo defaults to failover. If the kept JEV
 policy rejects the new targets, the command fails, names that policy, and saves nothing. Off retains thresholds;
 switching away from JEV removes both settings. This adds quota data to the selected decision
 backend, not probes, new account selection or hard exclusions. See
-[quota defaults, freshness and privacy](/guides/combos/#advisory-quota-signals-for-jev).
+[quota defaults, freshness and privacy](/guides/combos/#advisory-quota-signals-for-jev) and
+[operator model profiles and cost tiers](/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev).
 
 `ocx combo set <id> --session-pin <duration|->` (JEV only) keeps each client session on the target
 JEV chose for it while the session stays active, so the provider prompt cache stays warm. The
@@ -326,10 +332,11 @@ A `--targets-file` document is a nonempty ordered array, for example this shape
 with provider/model values replaced by actual configured candidates:
 
 ```json
-[{"provider":"example","model":"raw/model","weight":1,"reasoningEfforts":["high"],"modelProfile":"Reasoning tasks","lastResort":false}]
+[{"provider":"example","model":"raw/model","weight":1,"reasoningEfforts":["high"],"modelProfile":"Reasoning tasks","costTier":"low","lastResort":false}]
 ```
 
-Optional fields are `weight`, `reasoningEfforts`, `modelProfile` and `lastResort`.
+Optional fields are `weight`, `reasoningEfforts`, `modelProfile`, `costTier` and `lastResort`.
+`costTier` is `low`, `medium`, `high`, or `null` to clear a stored tier.
 Efforts are a unique nonempty list of `low`, `medium`, `high`, `xhigh`, `max`, `ultra`;
 empty/none/minimal custom-model semantics do not apply. Files or explicit piped
 `-` have a 4 MiB limit and 30-second read deadline; the serialized management body
@@ -554,6 +561,11 @@ more pages exist, `nextCursor=…` is printed on stderr so a caller can resume
 without mixing the token into the row stream. Empty matches succeed. `get`
 returns one canonical row by request ID; `ocx logs explain` remains the
 route-decision view for that same ID.
+
+Look for `kind=alpha_search` in `ocx logs`, `ocx logs history` and `ocx logs get`
+to identify a standalone `POST /v1/alpha/search` request even when it names the
+same model as a chat turn. JSON and JSONL rows use `requestKind` with the value
+`alpha_search`. Older rows can lack this field. Unreported usage stays unknown.
 
 Use the same conversation ID, stored digest, or copied Codex chat link as in the
 recent Logs filter. Requests attributed to the parent conversation can include
@@ -859,7 +871,7 @@ Inspect and set how requests travel between the client APIs and provider wires. 
 | `ocx api protocols [--provider <name>] [--json]` | `GET /api/protocols` | No |
 | `ocx api explain --model <id> --inbound <responses\|chat\|messages> [--feature <key>]... [--json]` | `POST /api/protocols/plan` | No |
 | `ocx api policy [--json]` | `GET /api/protocols` | No |
-| `ocx api policy [--messages <on\|off>] [--unrepresentable <legacy\|reject>] [--rollout <switch>=<on\|off>]... [--json]` | `PATCH /api/protocols/settings` | Yes |
+| `ocx api policy [--messages <on\|off>] [--unrepresentable <legacy\|reject>] [--forced-tool-choice <default\|refuse\|auto>] [--rollout <switch>=<on\|off>]... [--json]` | `PATCH /api/protocols/settings` | Yes |
 
 - `protocols` prints the contract version, whether each client API is served and why, the
   unrepresentable policy, every rollout switch, and the policy revision. `--provider` adds the
@@ -1295,7 +1307,19 @@ persisted. It refuses downgrades, already-current versions, active Codex session
 process observation. Supported Windows metadata queries use the observed Node/npm under matching
 held handles. Windows x64 can be applicable only for a bounded npm prefix with verified
 write authority; other observed prefixes retain `windows_apply_disabled`. Active/unknown sessions still refuse earlier. Unsupported
-Windows layouts return `windows_inspection_deferred` before registry/process queries.
+Windows layouts return `windows_inspection_deferred` before registry/process queries. When Windows takes too long
+to check the permissions, plan and apply report `permission_check_timeout`: try again when the computer is less busy.
+On Windows the Node.js that npm uses must be 22.15, 23.5 or newer. With an older one, plan and apply report
+`node_unsupported`. The rest of OpenCodex works with older versions. They report `node_not_trusted`, without starting
+that Node.js, when another account may change its files or a folder above them, or when a link leads to them. Use a Node.js in a
+folder that only you and administrators can change, then check again. In both cases the plan names the Node.js.
+`target_unresolved` means that the latest version could not be read: try again, and check network and proxy.
+With `node_unsupported` and `target_unresolved` the plan also shows the npm command to update Codex yourself. Make sure that no update is running, and close Codex first.
+It updates the Codex of the npm in your terminal. If you have several, `npm prefix -g` shows the folder that it updates.
+The command selects `https://registry.npmjs.org` for both the default registry and the `@openai` scope for this invocation.
+If your organization requires a mirror, check with your administrator before running it.
+While an earlier update is open or its record cannot be read, no plan shows a command. `ocx doctor` then says what to do.
+`target_unverified` means that the registry entry has no valid checksum or official address. Do not install that version by hand.
 A refusal exits 0: inspect `applicable` and `refusal`. The printed install argv is indicative; this
 command installs nothing, changes no application state and never signals a session.
 A plan ID alone is not installation authorization: apply requires separate explicit confirmation.
@@ -1316,7 +1340,9 @@ Windows supports shared prefixes with verified ACLs and no reparse paths. Observ
 unrelated packages and shims, capped at 4,096 entries, 512 MiB total and 384 MiB per file. Their
 bytes and identities must be preserved. Larger or unsafe prefixes, ARM64, shim repair, native apps
 and other installation managers remain unsupported. Unknown child lifetime or incomplete handle cleanup retains staging and
-the installation lease; do not retry by deleting its lock. Readback includes auxiliary files,
+the installation lease. Do not delete its lock while a process of that update can still be running: when a later
+update or a Codex setting is refused, `ocx doctor` names what is left and gives the steps to clear it. If the update used an explicit `CODEX_CLI_PATH`, set the
+same value for `ocx doctor`, so that it looks at the same installation. Readback includes auxiliary files,
 new/absent backing roots and npm's hidden lockfile. `not_applied` means scoped installation state
 was observed unchanged, not that npm performed no I/O anywhere.
 Installation directories and staging require trusted POSIX ownership and permissions throughout their
@@ -1347,10 +1373,13 @@ Apply exits 0 only for an `applied` job; `not_applied`, `refused`, `ambiguous` a
 exit 1, including with `--json`. Status reads the
 same private job record without a running proxy or GUI token. Reuse the same optional request ID after
 a lost response: the same key and plan return the original job; a changed plan with that key refuses.
-The private ledger retains up to 64 jobs, including finished jobs, without automatic pruning. At that
-limit, new request IDs are refused with `store_full`; existing matching retries still return their
-original job. Capacity and operator recovery remain a separate follow-up that must preserve this
-deduplication contract. A busy admission ledger reports `job_store_busy` (HTTP 503 with `Retry-After: 1`);
+A repeated request gets its old job back for at least 24 hours. After that it may count as new.
+The private list holds up to 64 jobs. When it is full, the next update removes the oldest jobs that ended more than
+24 hours ago with a clear result, until 32 are left. Jobs that are running, unclear or left something behind stay, and
+all jobs stay while an update has an open recovery record. If another update opens its record at the very same moment, old
+finished jobs can still go. If no job can go, the update is refused with `store_full`.
+`ocx doctor` then says when there is room again and, if no update is open, names the check that shows the npm command for an update by hand.
+The recovery records of finished updates are removed shortly after OpenCodex starts, except for the newest 5. A busy admission ledger reports `job_store_busy` (HTTP 503 with `Retry-After: 1`);
 permanent admission failures have no retry-delay header. Missing or unreadable CLI
 status returns `job_unavailable` and a nonzero exit. Completion persistence failures do not rerun the
 installer or turn an uncertain job into a confirmed success.

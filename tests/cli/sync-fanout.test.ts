@@ -142,3 +142,18 @@ test("connected skipped Children make fan-out partial with actionable hints", as
   }
   expect(fanoutExitCode({ ...result, children: [result.children[0]!, { ...result.children[1]!, state: "synced", reason: null }] })).toBe(6);
 });
+
+describe("optional client warnings from a synced Child", () => {
+  const doc = JSON.stringify({ schema: "ocx.sync.fanout/1", home: { state: "synced", exit: 0 }, fanout: { state: "not-applicable", reason: null }, children: [] });
+  const selected = "ocx-fanout:selected:2.101.0";
+  const run = (code: number, stderr: string, payload = doc) => classifySyncResult({ code, stdout: `ocx-fanout:stdout-begin\n${payload}\n`, stderr });
+  test("only the exact marker line on a synced exit marks the row", () => {
+    expect(run(0, `${selected}\nocx-fanout:optional-client-warnings\n`)).toEqual({ state: "synced", reason: "optional-client-warnings" });
+    expect(run(0, `ocx-fanout:optional-client-warnings\r\n${selected}\r\n`, "Remote Link Home catalog synchronized.")).toEqual({ state: "synced", reason: "optional-client-warnings" });
+    expect(run(0, `${selected}\n ocx-fanout:optional-client-warnings\n`)).toEqual({ state: "synced", reason: null });
+    expect(run(0, `${selected}\nocx-fanout:optional-client-warnings:aside\n`)).toEqual({ state: "synced", reason: null });
+    expect(run(1, `${selected}\nocx-fanout:optional-client-warnings\n`)).toEqual({ state: "failed", reason: "child-sync-failed" });
+    expect(run(0, `${selected}\nocx-fanout:optional-client-warnings\n`, "Home unavailable; retained and applied the last-known-good remote catalog (stale).")).toEqual({ state: "failed", reason: "child-catalog-stale" });
+  });
+});
+

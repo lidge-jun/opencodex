@@ -27,6 +27,10 @@ and rejection safeguards. Keyless callers share a principal namespace and thread
 route changes still compare physical identity and rejection memos remain bound to the durable
 physical identity. Google's durable signature bindings retain their own identity and validation rules.
 
+When a route rejects an individual reasoning item, replay filtering copies that item before removing
+its ciphertext and ID. The stored response and later expansions keep the original fields. The
+request continues sharing unchanged items with the resident entry.
+
 `src/server/responses/request-prepare.ts` snapshots the resolved policy into trusted parsed state. `src/server/responses/core-replay.ts` applies it to the selected concrete route, including each fresh Combo candidate. Retention is eligible only on the canonical ChatGPT Responses forward destination, with an unchanged provider, adapter and durable endpoint. A known model change requires `modelSwitch`; a known credential change requires `accountSwitch`; simultaneous changes require both. It does not widen the serving identity used for reasoning caches or strict plaintext Combo eligibility. Unknown or expired serving provenance retains the existing destination-only behavior rather than inventing a compatibility match.
 
 Account retention is experimental forwarding permission, not evidence that the backend accepts or reuses another caller's reasoning. `src/server/responses/account-change-state.ts` continues removing account-bound continuation references and foreign reasoning item ids; uploaded-file refusal stays independent. Opaque-blob rejection recovery and its rejection memo override retention. When retention actually kept ciphertext across a change, `src/server/responses/passthrough-dispatch.ts` also inspects the zero-output stream prelude, so a refusal ChatGPT sends inside a 200 stream (a Codex WebSocket `error` frame or `response.failed`) takes the same single sanitized rebuild as an HTTP 4xx refusal. Previously stripped ciphertext is never restored in a later recovery leg. Claude-native per-blob replay tags remain authoritative: retention never permits a blob whose durable endpoint or generation-bearing credential fails its tag check.
@@ -47,7 +51,8 @@ When the pinned target is unavailable or fails, normal selection and failover ru
 `src/server/responses/core-opaque-recovery.ts` selects bounded zero-output stream preflight from
 opaque state in the actual outbound body, even without a process-local serving record after restart.
 The flat SSE error projector preserves a caller-validated 400 rejection identity, including its
-dedicated code or exact verification wording. A successful native replay remains untouched.
+dedicated code or exact verification wording (and single bounded relay-suffixed verification
+rejections; see [Responses failover](responses-failover.md)). A successful native replay remains untouched.
 Only the existing explicit rejection identities can
 trigger the existing one-shot sanitized rebuild; generic 502s do not. An identified reasoning-only
 502 follows that contract too. The encrypted-function-output-specific message still requires actual

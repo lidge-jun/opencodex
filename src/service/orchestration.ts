@@ -33,7 +33,7 @@ import { win32 } from "node:path";
 import { launchdGuiDomain } from "./launchd";
 import { LABEL } from "./state";
 import { assertNoDesktopSupervision, createSupervisionLatch, type SupervisionInspector, type SupervisionLatch } from "./desktop-command-guard";
-import type { HeldRestartReceipt } from "./restart-proxy-stop";
+import type { HeldRestartReceipt, RestartWindowsPartA } from "./restart-proxy-stop";
 import { readClientConnectionState } from "../client/state";
 
 type ServiceOps = {
@@ -306,14 +306,17 @@ export async function stopTrackedProxyIfRunning(io: TrackedProxyStopIo = {}): Pr
  */
 export async function stopTrackedProxyForServiceRestart(
   hold: (receipt: HeldRestartReceipt) => void,
-  deps: { linkChild?: () => boolean } = {},
+  deps: { linkChild?: () => boolean; windowsPartA?: RestartWindowsPartA } = {},
 ): Promise<TrackedProxyCleanupResult> {
   const { stopProxyForServiceRestart } = await import("./restart-proxy-stop");
   // Re-decided before every stop, not only before the restart began: a Link connection or a Child
   // that started meanwhile must not be stopped through a deferral that keeps its route.
   assertNotLinkChildForRestart(deps.linkChild);
   return stopTrackedProxyIfRunning({
-    stop: async pid => { assertNotLinkChildForRestart(deps.linkChild); return stopProxyForServiceRestart(pid, hold); },
+    stop: async pid => {
+      assertNotLinkChildForRestart(deps.linkChild);
+      return stopProxyForServiceRestart(pid, hold, deps.windowsPartA ? { windowsPartA: deps.windowsPartA } : {});
+    },
     refuseUnverifiedLive: true,
   });
 }

@@ -173,6 +173,8 @@ Cuando el actualizador de Tauri encuentra una versión más reciente, aparece un
 
 En Desktop, pulsa el botón de actualización del dashboard para abrir la página de actualización de la aplicación. Allí puedes buscar de nuevo, instalar una actualización firmada pendiente o volver al dashboard. La misma instalación está disponible desde la bandeja. Si falla, la actualización sigue disponible para reintentar. La aplicación también recupera el proxy que detuvo para instalarla, de modo que Codex no se quede sin proxy por una actualización fallida. Esta página funciona también en Linux sin icono de bandeja. El dashboard de un navegador normal administra, en cambio, la instalación del paquete de ese proxy.
 
+Si el runtime no se detiene, la bandeja y la página de actualización muestran un motivo fijo en lugar de diagnósticos sin procesar. Los motivos reconocidos son: Windows denegó detener el servicio (ejecuta `ocx stop` desde una terminal con privilegios elevados), el presupuesto de parada segura era demasiado pequeño (reintenta `ocx stop` desde una terminal), un contenedor del servicio iniciado fuera del servicio, un estado del servicio ilegible u otro programa que ocupa el puerto del runtime. Cualquier otro fallo informa «el runtime no se detuvo» sin detalles sin procesar. Una limpieza pendiente del historial de Codex, por ejemplo con Codex abierto, no bloquea la instalación una vez que el runtime ha terminado y su puerto está cerrado. Si un contenedor del servicio se inició fuera del servicio, termínalo primero. Después, en una sesión con icono en la bandeja, elige **Stop proxy** en el menú de la bandeja y selecciona **Install update** de nuevo; un simple reintento puede encontrar el runtime que la aplicación ya volvió a iniciar. Sin icono en la bandeja no hay control para detenerlo: usa el comando de terminal descrito más abajo para terminar la actualización sin la ventana de la aplicación. Si termina con 0, completa cualquier reinicio de Windows que solicite y luego cierra y vuelve a abrir la aplicación de escritorio para cargar la versión actualizada. Si termina con 2, sigue la acción de recuperación que indique y comprueba la versión en ejecución con `ocx status`; cuando la recuperación funcione, cierra y vuelve a abrir la aplicación. Las instalaciones AppImage no tienen la ruta `ocx update --desktop`; usa solo el actualizador de la propia aplicación.
+
 Antes de instalar, las actualizaciones se verifican con la clave pública del actualizador firmado del proyecto. En macOS, las actualizaciones desde la aplicación descargan `OpenCodex-<version>-macos.app.tar.gz`; el DMG se usa para la primera instalación. El manifiesto de publicación solo se genera cuando está configurado el secreto de la clave del actualizador y exige entonces que las cuatro plataformas tengan firma.
 
 También puedes actualizar sin la ventana de la aplicación, por ejemplo por SSH, con el propio `ocx` de la instalación y la cuenta que ejecuta OpenCodex:
@@ -192,7 +194,7 @@ lugar, la página de inicio se detiene en **Attaching**, muestra ambas versiones
 que corrige este equipo. Ejecútalo (los comandos de Windows están escritos para PowerShell) y elige **Retry**:
 
 - **En Windows, el proxy es más antiguo y es un servicio en segundo plano que ejecuta el paquete
-  `opencodex` instalado por separado**: `& "<install folder>\ocx.exe" service install` traslada el servicio
+  `opencodex` instalado por separado**: `& '<install folder>\ocx.exe' service install` traslada el servicio
   al runtime de la propia aplicación (ver más abajo), de modo que las siguientes actualizaciones de la
   aplicación también lo actualizan.
 - **En otros sistemas, o para un servicio nativo (WinSW), el proxy es más antiguo y se ejecuta desde el
@@ -205,8 +207,8 @@ que corrige este equipo. Ejecútalo (los comandos de Windows están escritos par
   Tomar el control del proxy desde la aplicación no lo resuelve de forma duradera en ninguno de los dos
   casos, porque el servicio lo vuelve a iniciar en el siguiente inicio de sesión.
 - **El proxy es más antiguo y es un servicio en segundo plano que ya ejecuta el `ocx` incluido en la
-  aplicación**: `& "<install folder>\ocx.exe" service restart` (en macOS y Linux, la ruta del `ocx` incluido).
-- **El proxy es más antiguo y ningún servicio lo gestiona**: `& "<install folder>\ocx.exe" stop`; después
+  aplicación**: `& '<install folder>\ocx.exe' service restart` (en macOS y Linux, la ruta del `ocx` incluido).
+- **El proxy es más antiguo y ningún servicio lo gestiona**: `& '<install folder>\ocx.exe' stop`; después
   la aplicación inicia su propio proxy.
 - **El proxy es más antiguo y lo inició otra OpenCodex Desktop de esta instalación que sigue abierta**:
   elige **Quit** en el menú de la bandeja de esa aplicación, lo que también detiene su proxy. Detener
@@ -279,3 +281,5 @@ La comprobación de Arranque solo marca completo el inicio automático si verifi
 Antes de desinstalar, quita el comando de terminal. En macOS/Linux un registro Desktop habilitado con ejecutable ausente bloquea launchers npm/pnpm, sin fallback silencioso. `OCX_NO_DESKTOP_HANDOFF=1` permite una invocación explícita del paquete sin reparar registro, shim o PATH.
 
 Para un despliegue sin interfaz, `OCX_TELEMETRY_CHOICE=optout` registra la exclusión para todo el equipo. Consulta arriba cuándo una nueva instalación vuelve a aplicar esa decisión.
+
+Para los permisos de actualización en Windows, la reparación sin supervisión y las advertencias de PATH, consulta [solución de problemas de actualización](/es/troubleshooting/update-failed/).

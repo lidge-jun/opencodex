@@ -1,4 +1,4 @@
-import { changedModelCapabilityProbeAxes, modelCapabilityProbesConfigError, nonBlankStringArrayConfigError, normalizeNonBlankStringArray, pruneModelCapabilityProbes } from "../../config/provider-validation";
+import { changedModelCapabilityProbeAxes, modelCapabilityProbesConfigError, nonBlankStringArrayConfigError, normalizeNonBlankStringArray, pruneModelCapabilityProbes, userReasoningEffortModelsConfigError } from "../../config/provider-validation";
 import {
   retryOn429PolicyConfigError,
   retryOnResetPolicyConfigError,
@@ -60,6 +60,10 @@ export const PROVIDER_COMPAT_CARRY_FIELDS = [
   "requiresReasoningPlaceholderModels",
   "foldDeveloperRoleToSystem",
   "singleLeadingSystemMessage",
+  "omitImageDetail",
+  // Whether this upstream needs Responses phase inference (#7554). The oMLX preset seeds it, so an
+  // unrelated same-destination save must keep an explicit choice rather than take the seed again.
+  "messagePhaseInference",
   "reasoningWireFormat",
   "omitReasoningEffortWithToolsModels",
   // Hosted-tool denials describe the same upstream, and the form sends neither. They travel
@@ -72,6 +76,8 @@ export const PROVIDER_COMPAT_CARRY_FIELDS = [
   "forwardAdvisorTool",
   // The video job wire (#9110) is a fact about the upstream the form cannot send.
   "videoApi",
+  // Exact embedding ids belong to this upstream. A move to another destination must not keep them.
+  "embeddingModels",
   ...RETRY_POLICY_FIELDS,
 ] as const satisfies readonly (keyof OcxProviderConfig)[];
 
@@ -237,6 +243,10 @@ export function providerCompatFieldConfigError(provider: Record<string, unknown>
   if (provider.singleLeadingSystemMessage !== undefined && typeof provider.singleLeadingSystemMessage !== "boolean") {
     return "singleLeadingSystemMessage must be a boolean";
   }
+  if (provider.omitImageDetail !== undefined && typeof provider.omitImageDetail !== "boolean") return "omitImageDetail must be a boolean";
+  if (provider.messagePhaseInference !== undefined && typeof provider.messagePhaseInference !== "boolean") {
+    return "messagePhaseInference must be a boolean";
+  }
   for (const field of PROVIDER_BOOLEAN_DISPLAY_FIELDS) {
     const value = provider[field];
     if (value !== undefined && typeof value !== "boolean") return `${field} must be a boolean`;
@@ -248,6 +258,8 @@ export function providerCompatFieldConfigError(provider: Record<string, unknown>
   if (provider.forwardAdvisorTool !== undefined && typeof provider.forwardAdvisorTool !== "boolean") return "forwardAdvisorTool must be a boolean";
   const probesError = modelCapabilityProbesConfigError(provider.modelCapabilityProbes);
   if (probesError) return probesError;
+  const userReasoningError = userReasoningEffortModelsConfigError(provider.userReasoningEffortModels);
+  if (userReasoningError) return userReasoningError;
   const wire = provider.reasoningWireFormat;
   if (wire !== undefined && !PROVIDER_REASONING_WIRE_FORMATS.includes(wire as never)) {
     return `reasoningWireFormat must be one of: ${PROVIDER_REASONING_WIRE_FORMATS.join(", ")}`;
@@ -299,6 +311,20 @@ export function applyProviderCompatPatchFields(
     if (value === null) delete next.singleLeadingSystemMessage;
     else if (typeof value === "boolean") next.singleLeadingSystemMessage = value;
     else return { error: "singleLeadingSystemMessage must be a boolean" };
+    touched = true;
+  }
+  if (Object.hasOwn(rawBody, "omitImageDetail")) {
+    const value = rawBody.omitImageDetail;
+    if (value === null) delete next.omitImageDetail;
+    else if (typeof value === "boolean") next.omitImageDetail = value;
+    else return { error: "omitImageDetail must be a boolean" };
+    touched = true;
+  }
+  if (Object.hasOwn(rawBody, "messagePhaseInference")) {
+    const value = rawBody.messagePhaseInference;
+    if (value === null) delete next.messagePhaseInference;
+    else if (typeof value === "boolean") next.messagePhaseInference = value;
+    else return { error: "messagePhaseInference must be a boolean" };
     touched = true;
   }
   for (const field of PROVIDER_BOOLEAN_DISPLAY_FIELDS) {

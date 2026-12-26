@@ -119,18 +119,35 @@ export function withdrawDecisionQuotaRoster(provider: string): void {
   rosters.delete(provider);
   for (const key of unusable.keys()) if (key.startsWith(`${provider}\0`)) unusable.delete(key);
 }
-/** Publish windows for a roster account at the matching credential generation; a partial observation retains other windows of the same generation. */
-export function publishDecisionAccountQuota(provider: string, id: string, generation: string | number, windows: readonly DecisionQuotaWindow[], partial = false): void {
+/** Return only newly accepted windows so the pacing recorder observes the same ordering as readers. */
+export function publishDecisionAccountQuota(provider: string, id: string, generation: string | number, windows: readonly DecisionQuotaWindow[], partial = false): readonly DecisionQuotaWindow[] {
   writesForTests++;
   const roster = rosters.get(provider);
-  if (roster?.root !== getConfigDir() || !roster.accounts.some(row => row.id === id && row.generation === generation)) return;
+  if (roster?.root !== getConfigDir() || !roster.accounts.some(row => row.id === id && row.generation === generation)) return [];
   const key = accountKey(provider, id);
   const previous = accounts.get(key);
-  // Anthropic monthly and included-plan windows come from mutually exclusive observations.
-  const monthlyFallback = provider === "anthropic" && windows.some(row => row.window === "monthly");
-  const retained = partial && !monthlyFallback && previous?.generation === generation ? previous.windows.filter(row =>
-    (provider !== "anthropic" || row.window !== "monthly") && !windows.some(next => row.window === next.window)) : [];
-  accounts.set(key, { generation, windows: copyWindows([...retained, ...windows]) });
+  const prior = previous?.generation === generation ? previous.windows : [];
+  let retained: readonly DecisionQuotaWindow[] = [];
+  let accepted = windows;
+  // A full WHAM response can finish after a newer header. It may still supply a different
+  // window, but cannot replace or retire a more recent one. Equal clocks keep arrival order.
+  if ((provider === "codex" || provider === "codex-main") && prior.length && windows.length && windows.length <= MAX_WINDOWS) {
+    const now = Date.now();
+    const batchAt = Math.max(...windows.map(row => row.observedAt));
+    retained = prior.filter(row => {
+      const next = windows.find(candidate => candidate.window === row.window);
+      return (!next && partial) || (row.observedAt <= now && row.observedAt > (next?.observedAt ?? batchAt));
+    });
+    accepted = windows.filter(row => !retained.some(old => old.window === row.window));
+  } else if (partial) {
+    // Anthropic monthly and included-plan windows come from mutually exclusive observations.
+    const monthlyFallback = provider === "anthropic" && windows.some(row => row.window === "monthly");
+    if (!monthlyFallback) retained = prior.filter(row =>
+      (provider !== "anthropic" || row.window !== "monthly") && !windows.some(next => row.window === next.window));
+  }
+  const merged = [...retained, ...accepted];
+  accounts.set(key, { generation, windows: copyWindows(merged) });
+  return merged.length > MAX_WINDOWS ? [] : accepted;
 }
 /** Read a pool's already-loaded roster with generation-matched windows; undefined when nothing is loaded for the current config root. */
 export function readLoadedDecisionQuotaPool(provider: string): readonly { id: string; usable: boolean; windows?: readonly DecisionQuotaWindow[] }[] | undefined {

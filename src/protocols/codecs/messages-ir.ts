@@ -1,3 +1,5 @@
+import { markNativeReplay } from "../../claude/native-replay-budget";
+import { withActiveMessagesTools } from "../../claude/active-tools";
 import { messagesRolePresentation } from "../../lib/messages-error-body";
 import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, markProxyError } from "../../lib/client-error-body";
 /**
@@ -37,6 +39,7 @@ import {
   systemMessageText,
 } from "../../claude/inbound";
 import { toolsToResponses } from "../../claude/inbound-content-options";
+import { claudeCompactGuidanceText } from "../../claude/compact-guidance";
 import { AnthropicRequestError, isRec, type Rec } from "../../claude/inbound-records";
 import { hasRoutedIdentity, nameRoutedIdentity } from "../../adapters/identity";
 import type { TranslatorBudget } from "../../lib/translator-budget";
@@ -299,9 +302,9 @@ export function messagesConversationToIr(
     }
   };
 
-  const userContent = (content: unknown): void => {
+  const userContent = (content: unknown, finalText?: string): void => {
     if (typeof content === "string") {
-      if (content.length > 0) pushUser(content);
+      if (content.length > 0) pushUser(finalText ?? content);
       return;
     }
     if (!Array.isArray(content)) return;
@@ -313,13 +316,15 @@ export function messagesConversationToIr(
       parts = [];
       blocks = 0;
     };
-    for (const block of content) {
+    for (let i = 0; i < content.length; i++) {
+      const block = content[i];
       if (!isRec(block)) continue;
       switch (block.type) {
         case "text":
           if (typeof block.text === "string") {
             blocks++;
-            parts.push({ type: "text", text: maybeElideSkillText(block.text, blockedNames) });
+            const text = i === content.length - 1 ? finalText ?? block.text : block.text;
+            parts.push({ type: "text", text: maybeElideSkillText(text, blockedNames) });
           }
           break;
         case "image": {
@@ -396,6 +401,7 @@ export function messagesConversationToIr(
               // The provider's own blob goes back only to the model that minted it.
               const nat = owned.nat.model === requestedModel ? owned.nat : undefined;
               if (nat) {
+                markNativeReplay(budget);
                 const previous = nativeReasoningReplay.get(nat.enc);
                 nativeReasoningReplay.set(nat.enc, previous === undefined || previous === nat.tag ? nat.tag : "");
                 budget.chargeRetained(2 * nat.enc.length, { kind: "reasoning" });
@@ -430,9 +436,11 @@ export function messagesConversationToIr(
     flush();
   };
 
-  for (const message of raw.messages) {
+  const finalText = claudeCompactGuidanceText(raw.messages, cc);
+  for (let i = 0; i < raw.messages.length; i++) {
+    const message = raw.messages[i];
     if (!isRec(message)) throw markProxyError(new AnthropicRequestError("each message must be an object"));
-    if (message.role === "user") userContent(message.content);
+    if (message.role === "user") userContent(message.content, i === raw.messages.length - 1 ? finalText : undefined);
     else if (message.role === "assistant") assistantContent(message.content);
     else if (message.role === "system") {
       const text = systemMessageText(message.content);
@@ -448,7 +456,7 @@ export function messagesConversationToIr(
   if (system.dynamicNotice !== undefined) pushUser(system.dynamicNotice);
   preservePendingReplay();
 
-  const tools = toolCatalog(raw.tools);
+  const tools = toolCatalog(withActiveMessagesTools(raw).tools);
   const context: OcxContext = {
     ...(system.instructions ? { systemPrompt: [nameDestination(system.instructions, modelId)] } : {}),
     messages,
@@ -486,7 +494,7 @@ export function withDirectMessagesConversation(
  */
 export function messagesRouteEvidence(raw: unknown): PolicyRequestEvidence {
   if (!isRec(raw)) return {};
-  const tools = toolsToResponses(raw.tools) !== undefined;
+  const tools = toolsToResponses(withActiveMessagesTools(raw).tools) !== undefined;
   const image = Array.isArray(raw.messages) && raw.messages.some(message => isRec(message)
     && message.role === "user" && Array.isArray(message.content)
     && message.content.some(block => isRec(block) && block.type === "image" && imageReference(block)));

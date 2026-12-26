@@ -37,6 +37,8 @@ listener, not the management port. Local clients use the configured loopback com
   Advisor model used by managed native Anthropic Messages. Bare model IDs and the hub's configured
   `provider/model` names are accepted. A disallowed or unnamed Advisor destination returns HTTP 403
   before provider dispatch; provider-only and unrestricted keys retain their existing scope.
+- Memory summarization uses the native `openai` provider. The service chooses the model.
+  A key that excludes this provider or specifies a model allowlist receives HTTP 403.
 - GitHub Copilot Auto rechecks the concrete model selected during negotiation and
   renewal. A model outside the client's allowed scope ends the request with
   `model_not_allowed_for_key` (HTTP 403 before streaming, or a terminal error in
@@ -70,6 +72,11 @@ unset pairing_code
 ocx connect status
 ocx sync
 ```
+
+Stopping a hub preserves its server catalog for clients that sync after restart. If local Codex
+still uses that file through `model_catalog_json`, shutdown restores its native rows. Before and after
+an upgrade, compare routed model slugs in authenticated `GET /v1/catalog` responses. A healthy
+`/v1/models` response alone does not verify the catalog clients download.
 
 Human-readable readiness diagnostics show control characters in catalog values as visible hexadecimal escapes, both when you first connect and when `ocx sync` refuses a refreshed hub catalog. Structured JSON status retains the original diagnostic value.
 
@@ -125,6 +132,20 @@ data-key rotation, revocation, and disconnect.
 Codex runtime in selection order. Failed preferred candidates can fall back, but lower-priority
 alternatives are not probed after a valid runtime is selected. This check leaves the saved runtime
 selection unchanged. General `ocx status` still discovers alternatives for runtime diagnostics.
+
+A Codex older than 0.138.0 cannot read a catalog with a reasoning level it does not know. If no other
+installed Codex can read the hub's catalog, `ocx connect` and `ocx sync` remove only the levels it
+cannot use from the copy on this machine. The same applies to the level `persistent` before Codex
+0.177.0. A model without any usable level is left out. Upgrade Codex and run `ocx sync` to get the full
+list back. If OpenCodex cannot find out which Codex is installed, it removes only levels that are new to
+OpenCodex, because an older Codex would not load the catalog. `ocx doctor` shows which Codex was found.
+
+A model whose list of levels is missing or damaged is also left out, because no Codex can read it.
+Correct or remove that model on the hub, then run `ocx sync`. OpenCodex tells you once what changed.
+
+If no model would be left, the hub's catalog is refused, the previous one stays, and the error says what
+to do. If this happens on the first `ocx connect`, the machine is not connected yet, so run
+`ocx connect` again after the correction.
 
 A client stores no provider credentials and no catalog of its own, so its local config and
 credential store are empty by design — and reading them as the truth produces a confident, wrong
@@ -672,7 +693,7 @@ input checks.
 opencodex does not publish an official container image. The repository does maintain a source-build
 [`Dockerfile`](https://github.com/lidge-jun/opencodex/blob/dev/Dockerfile),
 [`compose.yaml`](https://github.com/lidge-jun/opencodex/blob/dev/compose.yaml), and a narrow
-`.dockerignore`. The build pins the multi-platform Bun 1.4.4 image index by digest, runs the proxy as
+`.dockerignore`. The build pins the multi-platform Bun 1.5.0 image index by digest, runs the proxy as
 the non-root `bun` user, keeps the root filesystem read-only, drops Linux capabilities, and publishes
 only the data listener on the host's `127.0.0.1:10100` by default. The foreground process uses
 `OCX_SERVICE=1`, so stopping or recreating the container preserves routed Codex state instead

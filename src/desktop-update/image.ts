@@ -46,6 +46,7 @@ export interface OwnImageOptions {
   join?: (dir: string, name: string) => string;
   deleteAtReboot?: (path: string) => void;
   rename?: (from: string, to: string) => void;
+  copyFile?: (from: string, to: string, mode: number) => void;
   sleep?: (ms: number) => void;
 }
 
@@ -53,10 +54,10 @@ export function ownImageMover(install: WindowsDesktopInstall, options: OwnImageO
   const join = options.join ?? win32.join;
   const scheduleDelete = options.deleteAtReboot ?? deleteAtReboot;
   const sleep = options.sleep ?? Bun.sleepSync;
-  /** A rename that waits out a transient sharing lock; any other error, or a lasting lock, is thrown. */
-  const renameWithRetry = (from: string, to: string) => {
+  /** Retry an operation that hits a transient sharing lock (AV/indexer); any other error, or a lasting lock, is thrown. */
+  const retryTransientLock = (op: () => void) => {
     for (let attempt = 0; ; attempt++) {
-      try { (options.rename ?? renameSync)(from, to); return; }
+      try { op(); return; }
       catch (error) {
         const code = (error as NodeJS.ErrnoException | null)?.code;
         if (attempt >= IMAGE_RENAME_BACKOFF_MS.length || !code || !TRANSIENT_LOCK_CODES.has(code)) throw error;
@@ -64,6 +65,8 @@ export function ownImageMover(install: WindowsDesktopInstall, options: OwnImageO
       }
     }
   };
+  const renameWithRetry = (from: string, to: string) => retryTransientLock(() => (options.rename ?? renameSync)(from, to));
+  const copyWithRetry = (from: string, to: string) => retryTransientLock(() => (options.copyFile ?? copyFileSync)(from, to, constants.COPYFILE_EXCL));
   return {
     moveAsideOwnImage: () => {
       if (!sameWindowsPath(options.execPath ?? process.execPath, install.ocxExe)) return null;
@@ -71,7 +74,7 @@ export function ownImageMover(install: WindowsDesktopInstall, options: OwnImageO
       const moved = join(install.dir, name);
       const copy = join(install.dir, name.replace(/\.update-old$/, ".update-new"));
       // Copy first, then two renames back to back: the installed name is empty only between them.
-      copyFileSync(install.ocxExe, copy, constants.COPYFILE_EXCL);
+      copyWithRetry(install.ocxExe, copy);
       try { renameWithRetry(install.ocxExe, moved); }
       catch (error) { rmSync(copy, { force: true }); throw error; }
       try { renameWithRetry(copy, install.ocxExe); }
@@ -89,7 +92,7 @@ export function ownImageMover(install: WindowsDesktopInstall, options: OwnImageO
     },
     restoreOwnImage: (moved: string) => {
       if (existsSync(install.ocxExe)) return true;
-      try { renameSync(moved, install.ocxExe); return true; } catch { return false; }
+      try { renameWithRetry(moved, install.ocxExe); return true; } catch { return false; }
     },
     retireMovedImages: (current: string | null) => {
       let names: string[] = [];

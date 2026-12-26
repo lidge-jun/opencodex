@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { WindowsSchtasksError, WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER } from "../../src/lib/windows-elevation";
+import { setWindowsElevationProbeForTests, WindowsSchtasksError, WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER } from "../../src/lib/windows-elevation";
 import { rollbackWindowsSchedulerTaskOwnedByAttempt, schtasks, schtasksErrorDetail, startWindowsSchedulerService, windowsSchedulerStartRecovery, type WindowsSchedulerTaskProbe } from "../../src/service/windows-scheduler";
 import { isWindowsSchedulerEndBenign } from "../../src/service/windows-ops";
 import { buildWindowsTaskXml } from "../../src/service/windows-taskxml";
@@ -88,6 +88,20 @@ describe("Task Scheduler failure diagnostics (#7772)", () => {
 
   test("presence-probe diagnostics also suppress raw child stderr", () => {
     expect(schtasksErrorDetail(failure())).toBe("Task Scheduler command failed (exit code 1): schtasks /query");
+  });
+
+  test("a replacing create recognizes the same Korean CP949 denial as a fresh one, whatever the token state (#9253)", () => {
+    const replaceArgs = ["/create", "/tn", task, "/xml", "C:\\stage\\task.xml", "/f"];
+    // The complete CP949 denial the fresh create already recognizes (#9278), CRLF-terminated as schtasks writes it.
+    const koreanDenial = Buffer.from("bfc0b7f93a20bed7bcbcbdbab0a120b0c5baceb5c7befabdc0b4cfb4d92e0d0d0a", "hex");
+    // Unknown token state: the exit status alone proves nothing, so only the diagnostic itself can.
+    setWindowsElevationProbeForTests(() => null);
+    try {
+      expect(failedCommand(replaceArgs, failure(1, koreanDenial)).reason).toBe("access-denied");
+      expect(failedCommand(replaceArgs, failure(1, Buffer.from("ERROR: The task XML is malformed."))).reason).toBe("other");
+    } finally {
+      setWindowsElevationProbeForTests(null);
+    }
   });
 });
 

@@ -202,6 +202,13 @@ cancel outstanding work. The listener admits one peer, at most 128 new text even
 
 ## Verification
 
+The tests import `aiohttp`, `aiortc` and Pillow from the worker environment.
+On a clean checkout, run the virtual environment and requirements commands above
+before test discovery. Run `.venv/bin/python -m unittest -v` from this directory
+(`.\.venv\Scripts\python.exe -m unittest -v` on Windows)
+with Bun on PATH to include the CLI tests. A missing Python dependency is a
+setup failure. A skipped CLI test provides no evidence for the listener.
+
 `test_desktop.py` runs the one-shot worker, `ask --json` and the MCP host against a mock Responses
 server. It checks full answers, each failure stage, the saved model and shutdown.
 
