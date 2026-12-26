@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 126 built-in presets: 102 key-based, 18 OAuth, five local, and one default
+opencodex ships 127 built-in presets: 103 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -145,6 +145,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | Nodecode | `https://api.nodecode.ai/v1` |
 | CometAPI | `https://api.cometapi.com/v1` |
 | NodeHelix | `https://nodehelix.io/api/v1` |
+| MartLLM | `https://api.martllm.com/v1` |
 | NotHoly | `https://api.notholy.com/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
@@ -413,6 +414,18 @@ preset seeds the 12 DeepSeek, GLM, and Seed chat models with `deepseek-v4.1-flas
 and a 32,768-token output limit; `deepseek-v4-pro`, `glm-5.2`, and `deepseek-v4-flash` are text
 only, so images for them go to the vision sidecar when one is enabled and available. NodeHelix's [terms](https://nodehelix.io/terms)
 and [privacy policy](https://nodehelix.io/privacy) apply to requests sent to this service.
+
+**[MartLLM](https://martllm.com/docs/openai-sdk)** is a prepaid API with one key for DeepSeek, GLM,
+Kimi, Gemini, Grok, MiniMax and other chat models; the same key also makes videos, pictures, music
+and speech. Requests are served by third-party providers. Create an [API key](https://martllm.com/dashboard/keys),
+then select **MartLLM** in `ocx init` or the dashboard's **Add provider** picker, or run
+`ocx provider add martllm`, and supply the key directly or as `${MARTLLM_API_KEY}`. Live discovery reads
+`GET /v1/models` and keeps the available chat models that call tools, leaving out models flagged NSFW
+or named uncensored, abliterated or unrestricted. That list answers `200` without a key and `401` for
+an invalid one, so it also validates the key. Ids are `maker/model`, and
+`deepseek/deepseek-v4.1-flash` is the default. Every model uses Chat Completions at
+`https://api.martllm.com/v1`. See the [models and prices](https://martllm.com/models). MartLLM's
+[terms](https://martllm.com/terms) and [privacy policy](https://martllm.com/privacy) apply.
 
 **NotHoly** is a pay-per-token API for abliterated open-weight models, for reverse engineering,
 pentest, bug bounty, red team and malware analysis work, prepaid in USD. Create an API key in the

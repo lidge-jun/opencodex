@@ -5,6 +5,7 @@
   "nodecode-provider.test.ts": "providers",
   "cometapi-provider.test.ts": "providers",
   "nodehelix-provider.test.ts": "providers",
+  "martllm-provider.test.ts": "providers",
   "atlara-provider.test.ts": "providers",
   "notholy-provider.test.ts": "providers",
   "aimlapi-provider.test.ts": "providers",
