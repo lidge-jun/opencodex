@@ -63,9 +63,9 @@ test("cold, cached and refreshed catalog retain discovered family efforts and wi
   expect(first.map(row => row.id)).toEqual([base]);
   expect(first[0]).toMatchObject({ reasoningEfforts: tiers, defaultReasoningEffort: "medium", suppressSyntheticMax: true });
   const entries = buildCatalogEntries(null, [], first);
-  // Ultra is OpenCodex's existing orchestration mode, not another upstream tier.
+  // Ultra and Persistent are client-side modes, not other upstream tiers.
   const levels = entries[0]?.supported_reasoning_levels as Array<{ effort: string }>;
-  expect(levels.map(level => level.effort).filter(effort => effort !== "ultra")).toEqual(tiers);
+  expect(levels.map(level => level.effort).filter(effort => effort !== "ultra" && effort !== "persistent")).toEqual(tiers);
   expect(entries[0]?.default_reasoning_level).toBe("medium");
   expect(await gatherRoutedModels(cfg)).toEqual(first);
   expect(calls).toBe(1);

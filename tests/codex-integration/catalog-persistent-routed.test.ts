@@ -5,6 +5,8 @@ import { upstreamNativeEntry } from "../../src/codex/catalog/metadata";
 import { clampEntryToCodexSupportedEfforts } from "../../src/codex/catalog/effort";
 import { macCodexAppBundles } from "../../src/codex/mac-app-bundle";
 import { handleModelRoutes } from "../../src/server/management/model-routes";
+import { supportsPersistent } from "../../src/server/effort-policy";
+import { mapReasoningEffort } from "../../src/reasoning-effort";
 import type { OcxConfig } from "../../src/types";
 
 function row(id: string, opted: boolean) {
@@ -13,17 +15,31 @@ function row(id: string, opted: boolean) {
   return deriveEntry(upstreamNativeEntry("gpt-6.3-astra"), `example/${id}`, "Example", 1, model);
 }
 
-test("routed Persistent needs explicit opt-in and a pinned native budget", () => {
-  const opted = row("gpt-6.3-astra", true);
+test("routed models borrow the shipped Persistent budget", () => {
+  const nativeAlias = row("gpt-6.3-astra", true);
   const ordinary = row("gpt-6.3-astra", false);
-  const unknown = row("unknown-model", true);
-  expect(opted.supported_reasoning_levels?.map(level => level.effort)).toContain("persistent");
-  expect(Object.keys(opted.model_messages as object).sort()).toEqual(["persistent_instructions", "persistent_turn_budget"]);
-  expect(opted.default_reasoning_level).not.toBe("persistent");
-  expect(opted.supports_reasoning_effort_updates).toBeUndefined();
-  for (const entry of [ordinary, unknown]) expect(entry.supported_reasoning_levels?.map(level => level.effort)).not.toContain("persistent");
-  clampEntryToCodexSupportedEfforts(opted, new Set(["low", "high"]));
-  expect(opted.supported_reasoning_levels?.map(level => level.effort)).not.toContain("persistent");
+  const thirdParty = row("grok-4.7", false);
+  for (const entry of [nativeAlias, ordinary, thirdParty]) {
+    expect(entry.supported_reasoning_levels?.map(level => level.effort)).toContain("persistent");
+    expect(Object.keys(entry.model_messages as object).sort()).toEqual(["persistent_instructions", "persistent_turn_budget"]);
+    expect(entry.default_reasoning_level).not.toBe("persistent");
+    expect(entry.supports_reasoning_effort_updates).toBeUndefined();
+  }
+  clampEntryToCodexSupportedEfforts(thirdParty, new Set(["low", "high"]));
+  expect(thirdParty.supported_reasoning_levels?.map(level => level.effort)).not.toContain("persistent");
+});
+
+test("routed picker budget and provider effort remain distinct", () => {
+  const modelId = "grok-4.7";
+  for (const opted of [false, true]) {
+    const provider = { adapter: "openai-chat" as const, modelReasoningEfforts: opted ? { [modelId]: ["low", "high", "persistent"] } : {} };
+    const entry = row(modelId, opted);
+    expect(entry.supported_reasoning_levels?.map(level => level.effort)).toContain("persistent");
+    expect(supportsPersistent({ provider, modelId })).toBe(opted);
+    for (const requested of ["persistent", "disabled"]) {
+      expect(mapReasoningEffort(provider, modelId, requested)).toBe(opted ? "disabled" : "max");
+    }
+  }
 });
 
 test("macOS bundle candidates include system and user Codex apps in order", () => {

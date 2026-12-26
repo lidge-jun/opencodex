@@ -125,7 +125,7 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
       const rows = await fetchProviderModels(name, prov, 60_000);
       const picker = rows.map(row => deriveEntry(null, name + "/" + row.id, "", 1, row));
       expect(picker.map(row => row.supported_reasoning_levels.map((level: { effort: string }) => level.effort)))
-        .toEqual([["low", "xhigh"], []]);
+        .toEqual([["low", "xhigh", "persistent"], []]);
       expect(picker.map(row => row.default_reasoning_level)).toEqual(["xhigh", undefined]);
       const initial = recordedLaunches().length;
       expect(await list()).toEqual(["gemini-3.8-flash", "gemini-4-argon"]);
