@@ -216,4 +216,21 @@ describe("an encoded body reserves what it is expected to decode to, not what a 
     expect(await pending).toBeInstanceOf(CompressionRatioExceededError);
     expect(budget.snapshot()).toEqual(empty);
   });
+
+  test("a body that is longer once its numbers are normalized is charged at that length", async () => {
+    // Each "1e20," becomes "100000000000000000000,"; random text keeps the bound above the result.
+    const text = `{"input":"${randomBytes(200_000).toString("base64")}","list":[${"1e20,".repeat(MiB)}1]}`;
+    const body = zstdCompressSync(new TextEncoder().encode(text));
+    const normalized = JSON.stringify(JSON.parse(text)).length;
+    expect(text.length).toBeLessThan(8 * MiB);
+    expect(normalized).toBeGreaterThan(20 * MiB);
+    const budget = createInboundBodyBudget(DEFAULT_CONCURRENT_INBOUND_BODY_BYTES);
+    const response = await admit(body, budget, async req => {
+      await readBoundedJsonRequestBody(req, MAX_DECOMPRESSED_BODY_BYTES);
+      expect(budget.snapshot().reservedBytes).toBe(normalized);
+      return Response.json({});
+    });
+    await response.text();
+    expect(budget.snapshot()).toEqual(empty);
+  });
 });

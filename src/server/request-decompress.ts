@@ -424,6 +424,19 @@ async function decodeReservedBody(req: Request, bytes: Uint8Array, encoding: str
 }
 
 /**
+ * Charge a parsed body at its largest measured size, up to what it was allowed to decode to. Number
+ * literals such as 1e20 are longer once normalized, so that size can be above the reservation.
+ */
+async function settleParsedReservation(req: Request, wireBytes: number, measuredBytes: number, maxBytes: number): Promise<void> {
+  const reserved = inboundBodyReservation(req);
+  const target = Math.min(measuredBytes, compressedBodyDecodeLimit(wireBytes, maxBytes));
+  if (reserved !== undefined && target > reserved && !await growInboundBodyReservation(req, target, req.signal)) {
+    throw new RequestContainerCapacityError();
+  }
+  updateInboundBodyReservation(req, measuredBytes);
+}
+
+/**
  * Parse a bounded JSON request body, transparently decoding compressed payloads.
  *
  * `options.signal`, when provided, replaces `req.signal` rather than composing with
@@ -493,7 +506,7 @@ export async function readBoundedJsonRequestBody(
     // measurement walks iteratively, so a deeply nested valid body cannot overflow the stack.
     const parsedBytes = serializedJsonByteLength(parsed);
     budget?.observeAcceptedRequestCopy(parsedBytes);
-    updateInboundBodyReservation(req, Math.max(rawBytes, decodedBytes, parsedBytes));
+    await settleParsedReservation(req, rawBytes, Math.max(rawBytes, decodedBytes, parsedBytes), maxBytes);
     recordRequestBodyReceiveMs(req, readStartedAt, performance.now());
     return parsed;
   } finally {
