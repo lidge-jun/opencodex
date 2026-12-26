@@ -380,6 +380,37 @@ async fn p1_h6_mid_stream_reset_with_buffered_terminal_preserves_usage() {
     server.shutdown().await;
 }
 
+#[test]
+fn startup_checks_combo_target_model_bytes_without_echoing_the_value() {
+    let config = |model: &str| {
+        json!({
+            "providers": {"p1": {"baseUrl": "http://127.0.0.1:9001/v1"}},
+            "combos": {
+                "empty": {"targets": []},
+                "pair": {"strategy": "priority", "targets": [
+                    {"provider": "p1", "model": "first"},
+                    {"provider": "p1", "model": model}
+                ]}
+            }
+        })
+        .to_string()
+    };
+    let exact = "é".repeat(512);
+    let cfg = HostConfig::parse_and_validate(&config(&exact)).unwrap();
+    assert_eq!(
+        cfg.resolve_model("combo/pair").unwrap().targets[1].model,
+        exact
+    );
+    for oversized in [format!("{exact} "), "界".repeat(342)] {
+        let err = HostConfig::parse_and_validate(&config(&oversized)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            err.to_string(),
+            r#"combos["pair"].targets[1].model exceeds 1024 UTF-8 bytes"#
+        );
+    }
+}
+
 #[tokio::test]
 async fn p1_h7_config_validation_and_top_level_allow_private_inheritance() {
     for (raw, needle) in [
@@ -440,6 +471,56 @@ async fn p1_h7_config_validation_and_top_level_allow_private_inheritance() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn model_log_budget_rejects_before_dispatch_and_usage() {
+    let home = TestHome::new("model_limit");
+    let hits = Arc::new(AtomicUsize::new(0));
+    let observed = hits.clone();
+    let provider = start_raw_upstream(move |mut sock, _| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        async move {
+            let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await;
+        }
+    }).await;
+    let server = spawn_host(&home, make_host_config(provider, provider)).await;
+    for model in [
+        "a".repeat(1025),
+        "界".repeat(342),
+        format!("p1/{}", "b".repeat(1022)),
+    ] {
+        let (status, _, data) = send_http(
+            server.port(),
+            Method::POST,
+            "/v1/responses",
+            None,
+            Some(Bytes::from(
+                json!({"model": model, "input":"ok"}).to_string(),
+            )),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!String::from_utf8_lossy(&data).contains(&model));
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        get_admin_json(server.port(), "/api/logs").await["logs"],
+        json!([])
+    );
+    let (status, _, _) = send_http(
+        server.port(),
+        Method::POST,
+        "/v1/responses",
+        None,
+        Some(Bytes::from(
+            json!({"model": "a".repeat(1024), "input":"ok"}).to_string(),
+        )),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
     server.shutdown().await;
 }
 

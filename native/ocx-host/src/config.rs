@@ -8,6 +8,16 @@ use serde::Deserialize;
 
 pub use crate::security::load_or_create_admin_token;
 
+/// Limit the wire identifier before making copies for routing, retries and request logs.
+const MAX_MODEL_BYTES: usize = 1024;
+
+fn check_model_size(model: &str) -> Result<(), String> {
+    if model.len() > MAX_MODEL_BYTES {
+        return Err(format!("model exceeds {MAX_MODEL_BYTES} UTF-8 bytes"));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliArgs {
     pub port: Option<u16>,
@@ -401,11 +411,21 @@ impl HostConfig {
                     format!("unsupported in ocx-host M1: combo '{id}' waitForCooldownMs > 0"),
                 ));
             }
+            // Resolution checks every target before cooldown filtering or dispatch.
+            for (index, target) in c.targets.iter().enumerate() {
+                check_model_size(&target.model).map_err(|err| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("combos[{id:?}].targets[{index}].{err}"),
+                    )
+                })?;
+            }
         }
         Ok(())
     }
 
     pub fn resolve_model(&self, requested_model: &str) -> Result<RoutePlan, String> {
+        check_model_size(requested_model)?;
         let trimmed = requested_model.trim();
         if trimmed.is_empty() {
             return Err("request model must not be empty".to_owned());
@@ -494,6 +514,7 @@ impl HostConfig {
             .ok_or_else(|| format!("unknown combo '{combo_id}'"))?;
         let mut targets = Vec::with_capacity(combo.targets.len());
         for entry in &combo.targets {
+            check_model_size(&entry.model)?;
             let provider = self.providers.get(&entry.provider).ok_or_else(|| {
                 format!(
                     "combo '{combo_id}' references unknown provider '{}'",
@@ -583,5 +604,44 @@ mod tests {
         assert_eq!(cfg.resolve_model("my-fast").unwrap().log_provider, "combo");
         assert_eq!(cfg.resolve_model("p2/m2").unwrap().log_provider, "p2");
         assert_eq!(cfg.resolve_model("m-bare").unwrap().log_provider, "p1");
+    }
+
+    #[test]
+    fn model_log_budget_checks_request_and_combo_target_bytes() {
+        let mut cfg: HostConfig = serde_json::from_str(
+            r#"{
+            "defaultProvider": "p1",
+            "providers": {"p1": {"baseUrl": "http://127.0.0.1:9001/v1"}},
+            "combos": {"pair": {"targets": [{"provider":"p1","model":"valid"}]}}
+        }"#,
+        )
+        .unwrap();
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Case {
+            name: String,
+            prefix: String,
+            unit: String,
+            repeat: usize,
+            #[serde(default)]
+            combo: bool,
+            rust_accepts: bool,
+        }
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../tests/model-id-cases.json")).unwrap();
+        for case in cases {
+            let model = case.prefix + &case.unit.repeat(case.repeat);
+            let input = if case.combo {
+                cfg.combos.get_mut("pair").unwrap().targets[0].model = model.clone();
+                "combo/pair"
+            } else {
+                &model
+            };
+            let route = cfg.resolve_model(input);
+            assert_eq!(route.is_ok(), case.rust_accepts, "{}", case.name);
+            if let Err(err) = route {
+                assert!(!err.contains(&model));
+            }
+        }
     }
 }

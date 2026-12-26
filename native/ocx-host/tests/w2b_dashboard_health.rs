@@ -277,6 +277,168 @@ fn entry(id: &str, at: SystemTime, tokens: u64) -> RequestLogEntry {
     }
 }
 
+#[test]
+fn standalone_records_cannot_be_replaced_by_an_older_snapshot() {
+    let home = TestHome::new("usage_standalone");
+    // An intentionally unavailable sink means the live row exists only in memory.
+    fs::create_dir(home.dir.join("usage.jsonl")).unwrap();
+    let state = ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    state.record_request(entry("standalone", SystemTime::now(), 17));
+    let err = state.acquire_home_lock().unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(state.snapshot_logs().0, 1);
+    assert_eq!(state.summarize_usage().total_tokens, 17);
+    // Rejection must leave the directory available to a fresh server state.
+    let fresh = ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    fresh.acquire_home_lock().unwrap();
+    assert!(fresh.usage_persistence_warning());
+    fresh.release_home_lock();
+}
+
+#[tokio::test]
+async fn failed_bind_rejects_direct_recording_until_the_home_is_reacquired() {
+    let home = TestHome::new("usage_failed_bind");
+    let make_state =
+        || ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    let state = make_state();
+    let other = make_state();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let result = ocx_host::start_server(state.clone(), "127.0.0.1", port).await;
+    assert!(matches!(result, Err(e) if e.kind() == std::io::ErrorKind::AddrInUse));
+
+    other.acquire_home_lock().unwrap();
+    let fresh = make_state();
+    assert!(fresh.acquire_home_lock().is_err());
+    fresh.record_request(entry("unowned", SystemTime::now(), 17));
+    assert_eq!(fresh.snapshot_logs().0, 0);
+    assert_eq!(fresh.usage_write_failures(), 1);
+    state.record_request(entry("retired", SystemTime::now(), 17));
+    assert!(state.acquire_home_lock().is_err());
+    state.record_request(entry("contended", SystemTime::now(), 23));
+    state.flush_usage_log_async().await;
+    assert_eq!(state.usage_write_failures(), 2);
+    assert_eq!(state.snapshot_logs().0, 0);
+    assert_eq!(state.summarize_usage().total_tokens, 0);
+    let path = home.dir.join("usage.jsonl");
+    assert!(!path.try_exists().unwrap());
+
+    other.release_home_lock();
+    state.acquire_home_lock().unwrap();
+    state.record_request(entry("accepted", SystemTime::now(), 31));
+    state.flush_usage_log_async().await;
+    assert_eq!(state.usage_write_failures(), 2);
+    assert_eq!(state.snapshot_logs().0, 1);
+    assert_eq!(state.summarize_usage().total_tokens, 31);
+    let saved: RequestLogEntry = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved.request_id, "accepted");
+    state.release_home_lock();
+}
+
+#[test]
+fn usage_reload_waits_for_ownership_and_preserves_the_last_append() {
+    let home = TestHome::new("usage_handoff");
+    let make_state =
+        || ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    let first = make_state();
+    first.acquire_home_lock().unwrap();
+    let mut log = ocx_host::usage_store::open_usage_log(&home.dir.join("usage.jsonl")).unwrap();
+    log.try_lock().unwrap();
+    let replacement = make_state();
+    assert!(replacement.acquire_home_lock().is_err());
+    serde_json::to_writer(&mut log, &entry("last", SystemTime::now(), 42)).unwrap();
+    first.release_home_lock();
+    // An older writer can still hold the append lock at handoff.
+    assert!(replacement.acquire_home_lock().is_err());
+    drop(log);
+    replacement.acquire_home_lock().unwrap();
+    assert_eq!(replacement.snapshot_logs().0, 1);
+    assert_eq!(replacement.summarize_usage().total_tokens, 42);
+    assert!(!replacement.usage_persistence_warning());
+    replacement.release_home_lock();
+}
+
+#[tokio::test]
+async fn usage_overflow_warning_survives_restart_without_a_phantom_request() {
+    let home = TestHome::new("usage_gap");
+    let state = ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    state.acquire_home_lock().unwrap();
+    let now = SystemTime::now();
+    state.record_request(entry("kept", now, 7));
+    state.flush_usage_log_async().await;
+    for id in ["omitted-a", "omitted-b"] {
+        // Fill the byte budget deterministically without relying on a slow disk.
+        let mut oversized = entry(id, now, 11);
+        oversized.model = "x".repeat(16 * 1024 * 1024);
+        state.record_request(oversized);
+    }
+    state.record_request(entry("after", now, 13));
+    state.flush_usage_log_async().await;
+    assert_eq!(state.summarize_usage().total_tokens, 42);
+    assert_eq!(state.usage_write_failures(), 2);
+    state.release_home_lock();
+
+    let server = spawn_host(&home, HostConfig::default()).await;
+    let logs = get_admin_json(server.port(), "/api/logs").await;
+    let usage = get_admin_json(server.port(), "/api/usage").await;
+    assert_eq!(logs["usagePersistenceWarning"], true);
+    assert_eq!(usage["usagePersistenceWarning"], true);
+    assert_eq!(logs["total"], 2);
+    assert_eq!(usage["summary"]["totalTokens"], 20);
+    let ledger = fs::read_to_string(home.dir.join("usage.jsonl")).unwrap();
+    assert_eq!(ledger.lines().count(), 3);
+    assert!(!ledger.contains("omitted-"));
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn late_settlement_keeps_ownership_until_admitted_turns_and_writes_finish() {
+    let home = TestHome::new("usage_late_settlement");
+    let make_state =
+        || ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    let first = make_state();
+    first.acquire_home_lock().unwrap();
+    let early = first.try_enter_turn().unwrap();
+    let late = first.try_enter_turn().unwrap();
+    first.start_draining();
+    assert!(first.try_enter_turn().is_none());
+    // Simulate the bounded shutdown deadline expiring before both settlements.
+    first.release_home_lock();
+    let next = make_state();
+    drop(early);
+    assert!(next.acquire_home_lock().is_err());
+    first.record_request(entry("late", SystemTime::now(), 17));
+    drop(late);
+    first.flush_usage_log_async().await;
+    assert_eq!(first.usage_write_failures(), 0);
+    next.acquire_home_lock().unwrap();
+    assert_eq!(next.snapshot_logs().0, 1);
+    assert_eq!(next.summarize_usage().total_tokens, 17);
+    next.release_home_lock();
+}
+
+#[cfg(windows)]
+#[test]
+fn inaccessible_usage_file_is_not_treated_as_empty() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let home = TestHome::new("usage_denied");
+    let path = home.dir.join("usage.jsonl");
+    let record = serde_json::to_vec(&entry("prior", SystemTime::now(), 7)).unwrap();
+    fs::write(&path, record).unwrap();
+    let busy = fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let state = ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    let error = state.acquire_home_lock().unwrap_err();
+    assert!(error.to_string().contains("usage.jsonl"));
+    drop(busy);
+    state.acquire_home_lock().unwrap();
+    assert_eq!(state.summarize_usage().total_tokens, 7);
+    state.release_home_lock();
+}
+
 #[tokio::test]
 async fn usage_survives_restart_and_filters_by_utc_day_range() {
     let home = TestHome::new("w2b_usage");
@@ -302,8 +464,17 @@ async fn usage_survives_restart_and_filters_by_utc_day_range() {
     let logs = get_admin_json(server.port(), "/api/logs").await;
     assert_eq!(logs["total"], 3);
     assert_eq!(logs["logs"][2]["requestId"], "today");
+    assert_eq!(logs["usagePersistenceWarning"], true);
     let tokens = |v: &Value| v["summary"]["totalTokens"].as_u64().unwrap();
     let all = get_admin_json(server.port(), "/api/usage?range=all&surface=all").await;
+    assert_eq!(all["usagePersistenceWarning"], true);
+    for snapshot in [&logs, &all] {
+        assert!(
+            snapshot["generatedAt"]
+                .as_i64()
+                .is_some_and(|ms| ms > 1_700_000_000_000)
+        );
+    }
     assert_eq!(
         (all["range"].clone(), tokens(&all), all["since"].clone()),
         (json!("all"), 1101, Value::Null)

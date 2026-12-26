@@ -40,7 +40,7 @@ async fn replacement_host_serves_history_written_after_it_was_constructed() {
     host_a.state.record_request(entry("a1"));
     host_a.state.flush_usage_log_async().await;
 
-    // Host B is constructed (and reads usage.jsonl) while A still owns the home.
+    // Host B is constructed while A still owns the home. It must defer replay.
     let state_b = HostState::new(
         HostConfig::default(),
         home.dir.clone(),
@@ -53,6 +53,7 @@ async fn replacement_host_serves_history_written_after_it_was_constructed() {
             .is_err(),
         "A holds the lock"
     );
+    assert_eq!(state_b.snapshot_logs().0, 0);
 
     // A serves one more request, flushes it on shutdown, and releases the home.
     host_a.state.record_request(entry("a2"));

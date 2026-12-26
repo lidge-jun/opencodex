@@ -1,0 +1,14 @@
+{
+  "ids": ["first", "second", "last"],
+  "ledger": [
+    {"requestId":"first","logicalRequestId":"first","timestamp":"2026-01-01T00:00:00Z","provider":"p1","model":"m1","requestedModel":"m1","status":200,"durationMs":1,"closeReason":"terminal","usageStatus":"reported","usage":{"inputTokens":1,"outputTokens":2,"totalTokens":3},"totalTokens":3,"attempts":[]},
+    {"usagePersistenceWarning":true},
+    {"requestId":"second","logicalRequestId":"second","timestamp":"2026-01-01T00:00:01Z","provider":"p1","model":"m1","requestedModel":"m1","status":200,"durationMs":1,"closeReason":"terminal","usageStatus":"reported","usage":{"inputTokens":1,"outputTokens":2,"totalTokens":3},"totalTokens":3,"attempts":[]},
+    {"requestId":"last","logicalRequestId":"last","timestamp":"2026-01-01T00:00:02Z","provider":"p1","model":"m1","requestedModel":"m1","status":200,"durationMs":1,"closeReason":"terminal","usageStatus":"reported","usage":{"inputTokens":1,"outputTokens":2,"totalTokens":3},"totalTokens":3,"attempts":[]}
+  ],
+  "inputTokens": 1,
+  "outputTokens": 2,
+  "totalTokens": 9,
+  "tsRetained": ["first", "second", "last"],
+  "rustRetainedAtLastRowBudget": ["last"]
+}

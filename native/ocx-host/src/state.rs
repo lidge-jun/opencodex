@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -14,7 +14,10 @@ use crate::combo_cooldown::ComboCooldowns;
 use crate::config::HostConfig;
 use crate::diagnostics;
 use crate::peer_scope::ProxyDeclaration;
-use crate::usage_store::{LoadedHistory, LogStore, UsageRange};
+use crate::usage_store::{
+    GapState, LogStore, MAX_RELOAD_LINE_BYTES, PERSISTENCE_GAP, UsageKind, UsageRange,
+    encode_usage_entry,
+};
 pub use crate::usage_store::{now_iso8601_utc, unix_now_ms};
 
 /// P1-S2: Upper bound on retained in-memory request log rows (FIFO eviction).
@@ -26,6 +29,25 @@ pub const USAGE_READ_FLUSH_TIMEOUT: Duration = Duration::from_millis(150);
 pub const USAGE_SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 const USAGE_DROP_TIMEOUT: Duration = Duration::from_millis(500);
 const USAGE_WRITER_QUEUE_CAP: usize = 4096;
+// The ring counts serialized UTF-8 bytes. The writer charges the capacity of both strings.
+pub(crate) const MAX_RETAINED_LOG_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PENDING_LOG_BYTES: usize = 16 * 1024 * 1024;
+// Leave one maximum serialized row plus its separately owned request ID,
+// and one eighth of the slots, for sends and usage during refusal bursts.
+const ZERO_SEND_PENDING_BYTES: usize = MAX_PENDING_LOG_BYTES - 2 * MAX_RELOAD_LINE_BYTES;
+const ZERO_SEND_PENDING_ROWS: usize = USAGE_WRITER_QUEUE_CAP - USAGE_WRITER_QUEUE_CAP / 8;
+const MAX_USAGE_FILE_BYTES: u64 = 128 * 1024 * 1024;
+const ZERO_SEND_LIMIT: u64 = MAX_USAGE_FILE_BYTES - 16 * 1024 * 1024;
+
+// The file length itself must signal a gap whenever a warning marker plus LF
+// no longer fits below the reserve. Markers never consume accounting space.
+fn needs_size_warning(length: u64, zero_send_limit: u64) -> bool {
+    zero_send_limit.saturating_sub(length) <= PERSISTENCE_GAP.len() as u64
+}
+
+pub(crate) fn usage_near_limit(length: u64) -> bool {
+    needs_size_warning(length, ZERO_SEND_LIMIT)
+}
 /// Held exclusively by the host serving a home directory.
 pub const HOME_LOCK_FILE: &str = "ocx-host.lock";
 /// P1-H2: MSB bit in `turn_state` atomically marks draining alongside active turn count.
@@ -121,13 +143,38 @@ pub struct UsageSummary {
     pub total_tokens: u64,
 }
 
+// Drop the last reference only after the sink returns, even when the host's
+// bounded shutdown flush timed out. No file handle is duplicated per row.
+enum UsageLine {
+    Request(String, String, UsageKind),
+    Gap,
+}
+
 #[derive(Default)]
 struct UsageWriterQueue {
-    lines: VecDeque<(String, String)>,
+    lines: VecDeque<(UsageLine, Option<Arc<fs::File>>)>,
+    gap_admitted: bool,
+    home: Option<Arc<fs::File>>,
+    retired: bool,
+    // Both charges include the in-flight row until its sink returns. A gap
+    // uses only the separate metadata slot, never an accounting reservation.
+    pending_requests: usize,
+    pending_bytes: usize,
     enqueued_seq: u64,
     completed_seq: u64,
     shutdown: bool,
     worker_exited: bool,
+}
+
+impl UsageWriterQueue {
+    fn has_room(&self, kind: UsageKind, bytes: usize) -> bool {
+        let (rows, budget) = match kind {
+            UsageKind::ZeroSend => (ZERO_SEND_PENDING_ROWS, ZERO_SEND_PENDING_BYTES),
+            UsageKind::Accounting => (USAGE_WRITER_QUEUE_CAP, MAX_PENDING_LOG_BYTES),
+            UsageKind::Gap => return false,
+        };
+        self.pending_requests < rows && self.pending_bytes.saturating_add(bytes) <= budget
+    }
 }
 
 struct UsageWriterShared {
@@ -137,18 +184,84 @@ struct UsageWriterShared {
     write_failures: AtomicU64,
 }
 
+impl UsageWriterShared {
+    fn queue(&self) -> std::sync::MutexGuard<'_, UsageWriterQueue> {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 /// CR-R2#7: Bounded background usage.jsonl writer whose enqueue, flush barrier,
 /// and Drop cleanup all enforce strict wall-clock deadlines so a stalled
 /// filesystem can never hang `/api/logs`, `/api/usage`, or server shutdown.
 pub struct UsageLogWriter {
     shared: Arc<UsageWriterShared>,
     worker: Mutex<Option<JoinHandle<()>>>,
+    max_line_bytes: usize,
+}
+
+// A second instance can briefly hold the file lock. Back off only on contention and
+// only on the background writer, without extending the caller's flush deadline.
+fn acquire_usage_lock(
+    mut attempt: impl FnMut() -> Result<(), fs::TryLockError>,
+) -> std::io::Result<()> {
+    let deadline = Instant::now() + Duration::from_millis(32);
+    for delay_ms in [1, 2, 4, 8, 16] {
+        match attempt() {
+            Err(fs::TryLockError::WouldBlock) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(delay_ms).min(remaining));
+            }
+            result => return result.map_err(Into::into),
+        }
+    }
+    attempt().map_err(Into::into)
+}
+
+/// Keep the lock across framing, the size check and append. An older writer may
+/// ignore advisory locks, so never truncate to a previously observed file length.
+fn append_usage_line(
+    file: &mut fs::File,
+    line: &str,
+    kind: UsageKind,
+    zero_send_limit: u64,
+    limit: u64,
+) -> std::io::Result<()> {
+    // The worker opens a fresh handle per write. Closing it releases this lock on all paths.
+    acquire_usage_lock(|| file.try_lock())?;
+    let length = file.metadata()?.len();
+    let limit = match kind {
+        UsageKind::Accounting => limit,
+        // Replay already warns from the file length. Coalesce this gap
+        // without letting repeated restarts consume the reserve.
+        UsageKind::Gap if needs_size_warning(length, zero_send_limit) => return Ok(()),
+        UsageKind::Gap | UsageKind::ZeroSend => zero_send_limit.min(limit),
+    };
+    let full = || match kind {
+        UsageKind::ZeroSend => std::io::Error::other("usage log zero-send byte limit reached"),
+        _ => std::io::Error::other("usage log byte limit reached"),
+    };
+    if length >= limit {
+        return Err(full());
+    }
+    crate::usage_store::terminate_unterminated_tail(file)?;
+    let available = limit.saturating_sub(file.metadata()?.len());
+    if line.len() as u64 >= available {
+        return Err(full());
+    }
+    writeln!(file, "{line}")
 }
 
 impl UsageLogWriter {
     fn spawn(home_dir: PathBuf) -> Self {
+        Self::spawn_with_limits(home_dir, ZERO_SEND_LIMIT, MAX_USAGE_FILE_BYTES)
+    }
+
+    fn spawn_with_limits(home_dir: PathBuf, zero_send_limit: u64, limit: u64) -> Self {
         let mut dir_created = false;
-        Self::spawn_with_sink(move |request_id, line| {
+        Self::spawn_with_typed_sink(move |request_id, line, kind| {
             if !dir_created {
                 fs::create_dir_all(&home_dir).map_err(|err| {
                     format!("failed to create usage.jsonl dir for request_id={request_id}: {err}")
@@ -159,21 +272,31 @@ impl UsageLogWriter {
             let mut file = crate::usage_store::open_usage_log(&path).map_err(|err| {
                 format!("failed to open usage.jsonl for request_id={request_id}: {err}")
             })?;
-            // Frame an unterminated tail before every append, through the handle that
-            // appends: a partial earlier write or a replaced file can leave one at any
-            // time. If framing fails nothing is appended.
-            crate::usage_store::terminate_unterminated_tail(&mut file).map_err(|err| {
-                format!("failed to frame usage.jsonl tail for request_id={request_id}: {err}")
-            })?;
-            writeln!(file, "{line}").map_err(|err| {
+            append_usage_line(&mut file, line, kind, zero_send_limit, limit).map_err(|err| {
                 format!("failed to write usage.jsonl for request_id={request_id}: {err}")
             })
         })
     }
 
+    /// An opaque sink receives only admitted caller records. Inspect failures()
+    /// for drops. Only the native ledger owns the gap-marker format.
     pub fn spawn_with_sink<F>(mut sink: F) -> Self
     where
         F: FnMut(&str, &str) -> Result<(), String> + Send + 'static,
+    {
+        let mut writer = Self::spawn_with_typed_sink(move |id, line, kind| match kind {
+            UsageKind::Gap => Ok(()),
+            _ => sink(id, line),
+        });
+        // Caller-defined records are never replayed by the native reader.
+        // The pending byte budget still charges the line and the request ID.
+        writer.max_line_bytes = MAX_PENDING_LOG_BYTES;
+        writer
+    }
+
+    pub(crate) fn spawn_with_typed_sink<F>(mut sink: F) -> Self
+    where
+        F: FnMut(&str, &str, UsageKind) -> Result<(), String> + Send + 'static,
     {
         let shared = Arc::new(UsageWriterShared {
             queue: Mutex::new(UsageWriterQueue::default()),
@@ -185,12 +308,10 @@ impl UsageLogWriter {
         let handle = match thread::Builder::new()
             .name("ocx-usage-log".to_owned())
             .spawn(move || {
+                let mut gap = GapState::Clean;
                 loop {
                     let item = {
-                        let mut q = worker_shared
-                            .queue
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
+                        let mut q = worker_shared.queue();
                         while q.lines.is_empty() && !q.shutdown {
                             q = worker_shared
                                 .work_cv
@@ -205,14 +326,29 @@ impl UsageLogWriter {
                             return;
                         }
                     };
-                    if let Err(msg) = sink(&item.0, &item.1) {
+                    let (bytes, request) = match &item.0 {
+                        UsageLine::Request(id, line, kind) => (
+                            id.capacity() + line.capacity(),
+                            Some((id.as_str(), line.as_str(), *kind)),
+                        ),
+                        UsageLine::Gap => (0, None),
+                    };
+                    let explicit_gap = request.is_none();
+                    if let Err(msg) = gap.append(&mut sink, request) {
                         worker_shared.write_failures.fetch_add(1, Ordering::Relaxed);
                         diagnostics::emit(msg);
                     }
-                    let mut q = worker_shared
-                        .queue
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
+                    drop(item);
+                    let mut q = worker_shared.queue();
+                    if !explicit_gap {
+                        q.pending_requests -= 1;
+                    }
+                    q.pending_bytes -= bytes;
+                    // Rearm only after the queued marker finishes. An ordinary
+                    // failure must not release a different marker's slot.
+                    if explicit_gap || gap == GapState::Persisted {
+                        q.gap_admitted = gap == GapState::Persisted;
+                    }
                     q.completed_seq = q.completed_seq.saturating_add(1);
                     worker_shared.done_cv.notify_all();
                 }
@@ -220,11 +356,7 @@ impl UsageLogWriter {
             Ok(h) => Some(h),
             Err(err) => {
                 shared.write_failures.fetch_add(1, Ordering::Relaxed);
-                shared
-                    .queue
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .worker_exited = true;
+                shared.queue().worker_exited = true;
                 diagnostics::emit(format!("failed to spawn usage.jsonl writer thread: {err}"));
                 None
             }
@@ -232,24 +364,61 @@ impl UsageLogWriter {
         Self {
             shared,
             worker: Mutex::new(handle),
+            max_line_bytes: MAX_RELOAD_LINE_BYTES,
         }
     }
 
+    fn set_home(&self, file: Option<fs::File>) {
+        let previous = {
+            let mut q = self.shared.queue();
+            q.retired = file.is_none();
+            std::mem::replace(&mut q.home, file.map(Arc::new))
+        };
+        drop(previous);
+    }
+
     pub fn enqueue_line(&self, request_id: String, line: String) {
+        // Opaque lines belong to custom sinks. HostState classifies its typed entries.
+        self.enqueue(UsageLine::Request(request_id, line, UsageKind::Accounting));
+    }
+
+    fn enqueue(&self, item: UsageLine) {
         {
-            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
-            if !(q.shutdown || q.worker_exited || q.lines.len() >= USAGE_WRITER_QUEUE_CAP) {
-                q.lines.push_back((request_id, line));
+            let mut q = self.shared.queue();
+            let active = !q.shutdown && !q.retired && !q.worker_exited;
+            if active
+                && let UsageLine::Request(id, line, kind) = &item
+                && line.len() <= self.max_line_bytes
+                && q.has_room(*kind, id.capacity().saturating_add(line.capacity()))
+            {
+                q.pending_requests += 1;
+                q.pending_bytes += id.capacity() + line.capacity();
+                let home = q.home.clone();
+                q.lines.push_back((item, home));
                 q.enqueued_seq = q.enqueued_seq.saturating_add(1);
                 self.shared.work_cv.notify_one();
                 return;
             }
+            // Reserve one metadata slot beyond the request limit. A gap owns
+            // no strings, but participates in the flush barrier and home lock.
+            if active && !q.gap_admitted {
+                let home = q.home.clone();
+                q.lines.push_back((UsageLine::Gap, home));
+                q.gap_admitted = true;
+                q.enqueued_seq = q.enqueued_seq.saturating_add(1);
+                self.shared.work_cv.notify_one();
+            }
         }
         // The failure is counted first; the diagnostic is queued after the lock is released.
         self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
-        diagnostics::emit(format!(
-            "usage.jsonl writer dropped entry for request_id={request_id}"
-        ));
+        diagnostics::emit(match item {
+            UsageLine::Request(id, _, _) => {
+                format!("usage.jsonl writer dropped entry for request_id={id}")
+            }
+            UsageLine::Gap => {
+                "usage.jsonl entry could not be encoded within the replay limit".into()
+            }
+        });
     }
 
     fn record_failure(&self) {
@@ -262,7 +431,7 @@ impl UsageLogWriter {
 
     pub fn flush_bounded(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
-        let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let mut q = self.shared.queue();
         let target = q.enqueued_seq;
         while q.completed_seq < target && !q.worker_exited {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -290,7 +459,7 @@ impl Drop for UsageLogWriter {
         let deadline = Instant::now() + USAGE_DROP_TIMEOUT;
         let mut timed_out_unconfirmed = 0;
         let exited = {
-            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            let mut q = self.shared.queue();
             q.shutdown = true;
             self.shared.work_cv.notify_all();
             while !q.worker_exited {
@@ -327,32 +496,17 @@ pub struct HostState {
     pub bound_port: AtomicUsize,
     sse_idle_timeout_ms: AtomicU64,
     turn_state: AtomicUsize,
+    release_pending: AtomicBool,
     drain_notify: Notify,
     next_request_seq: AtomicU64,
     logs: Mutex<LogStore>,
     usage_writer: Arc<UsageLogWriter>,
     started_at: Instant,
-    /// Exclusive `ocx-host.lock` in the home directory while this host serves.
-    home_lock: Mutex<Option<fs::File>>,
     /// Generated at construction, published by `publish_attestation_secret` after bind.
     attestation_pending: Mutex<Option<String>>,
     attestation_secret: OnceLock<String>,
     combo_cooldowns: ComboCooldowns,
     proxy_declaration: ProxyDeclaration,
-}
-
-/// Report a `usage.jsonl` read's skipped lines and I/O error, and hand back its store.
-fn report_history_load(loaded: LoadedHistory) -> LogStore {
-    if loaded.skipped > 0 {
-        diagnostics::emit(format!(
-            "usage.jsonl reload skipped {} unreadable lines",
-            loaded.skipped
-        ));
-    }
-    if let Some(err) = &loaded.read_error {
-        diagnostics::emit(format!("usage.jsonl could not be read: {err}"));
-    }
-    loaded.store
 }
 
 fn resolve_sse_idle_timeout_ms() -> u64 {
@@ -364,11 +518,10 @@ fn resolve_sse_idle_timeout_ms() -> u64 {
 }
 
 impl HostState {
+    /// Construction alone does not read shared history. Standalone consumers
+    /// must acquire the home before reading prior totals or recording directly
+    /// against an existing ledger.
     pub fn new(config: HostConfig, home_dir: PathBuf, admin_token: String, port: u16) -> Arc<Self> {
-        // Read history before the writer can append to the same file.
-        let usage_path = home_dir.join("usage.jsonl");
-        // Nothing is known yet, so whatever could be read is the starting history.
-        let logs = report_history_load(LogStore::load_jsonl(&usage_path, unix_now_ms()));
         // Without a stored secret /healthz omits the proof, as TS does for an invalid secret.
         let attestation_pending = match crate::attestation::create_secret() {
             Ok(secret) => Some(secret),
@@ -387,12 +540,12 @@ impl HostState {
             bound_port: AtomicUsize::new(port as usize),
             sse_idle_timeout_ms: AtomicU64::new(resolve_sse_idle_timeout_ms()),
             turn_state: AtomicUsize::new(0),
+            release_pending: AtomicBool::new(false),
             drain_notify: Notify::new(),
             next_request_seq: AtomicU64::new(1),
-            logs: Mutex::new(logs),
+            logs: Mutex::new(LogStore::default()),
             usage_writer,
             started_at: Instant::now(),
-            home_lock: Mutex::new(None),
             attestation_pending: Mutex::new(attestation_pending),
             attestation_secret: OnceLock::new(),
             combo_cooldowns: ComboCooldowns::default(),
@@ -411,7 +564,16 @@ impl HostState {
     /// Take exclusive ownership of the home directory for as long as this host serves.
     /// A second host on the same home, on any port, is refused before it binds or
     /// publishes anything, so it cannot replace a running host's attestation secret.
+    /// Before switching from direct recording, stop producers, confirm a bounded
+    /// flush and check write failures. A fresh state only recovers persisted rows.
     pub fn acquire_home_lock(&self) -> std::io::Result<()> {
+        // End standalone admission even if the first ownership attempt fails.
+        // A duplicate attempt must not retire a host that already owns the home.
+        {
+            let _store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+            let mut q = self.usage_writer.shared.queue();
+            q.retired = q.home.is_none();
+        }
         fs::create_dir_all(&self.home_dir)?;
         let file = OpenOptions::new()
             .create(true)
@@ -427,54 +589,68 @@ impl HostState {
             }
             Err(fs::TryLockError::Error(err)) => return Err(err),
         }
-        *self.home_lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
-        self.reload_usage_history_owned();
+        // A predecessor can still be appending when this state is constructed.
+        // Reload only after ownership transfers, and before accepting requests.
+        // On failure the local file drops, leaving the home free for a retry.
+        let usage_path = self.home_dir.join("usage.jsonl");
+        let (mut logs, skipped) = match LogStore::load_jsonl(&usage_path, unix_now_ms()) {
+            Ok(history) => history,
+            // A directory in place of the ledger has no rows to recover.
+            // Keep the existing degraded-service behavior on this path.
+            Err(_) if usage_path.is_dir() => (LogStore::default(), 1),
+            Err(error) => {
+                return Err(std::io::Error::new(
+                    error.kind(),
+                    format!(
+                        "cannot restore usage.jsonl, check read access and file locks before restarting: {error}"
+                    ),
+                ));
+            }
+        };
+        if skipped > 0 {
+            logs.persistence_warning = true;
+            diagnostics::emit(format!(
+                "usage.jsonl reload skipped {skipped} unreadable lines"
+            ));
+        }
+        // Check under the same mutex used by record_request, including writes
+        // that raced replay. Never overwrite or double count local history.
+        let mut current = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        if current.has_local_records {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "requests already recorded; use a fresh HostState to start serving",
+            ));
+        }
+        *current = logs;
+        self.usage_writer.set_home(Some(file));
         Ok(())
     }
 
-    /// Re-read `usage.jsonl` now that this host owns the home. The load in `new` can
-    /// predate a departing host's last appends (it may still hold the lock and flush its
-    /// final requests), so the serving snapshot is taken only after ownership. This
-    /// host's own pending lines are flushed first so the reload includes them. The
-    /// in-memory store is kept instead when any line this writer was given is not on
-    /// disk (unconfirmed flush, or a dropped or failed write at any point, which the
-    /// writer counts), or when the file cannot be read back.
-    fn reload_usage_history_owned(&self) {
-        if !self
-            .usage_writer
-            .flush_bounded(USAGE_SHUTDOWN_FLUSH_TIMEOUT)
-        {
-            diagnostics::emit(
-                "usage.jsonl reload after home lock skipped: pending lines unconfirmed".to_owned(),
-            );
-            return;
+    /// Do not wait past the shutdown deadline. The last admitted turn can
+    /// still enqueue its settlement, then queued rows keep the lock through I/O.
+    pub fn release_home_lock(&self) {
+        if self.is_draining() {
+            self.release_pending.store(true, Ordering::SeqCst);
+            self.release_if_drained();
+        } else {
+            self.retire_home();
         }
-        let lost = self.usage_writer.failures();
-        if lost > 0 {
-            diagnostics::emit(format!(
-                "usage.jsonl reload after home lock skipped: {lost} lines were not written"
-            ));
-            return;
-        }
-        let loaded = LogStore::load_jsonl(&self.home_dir.join("usage.jsonl"), unix_now_ms());
-        if loaded.read_error.is_some() {
-            report_history_load(loaded);
-            diagnostics::emit("usage.jsonl reload after home lock skipped: history unreadable".to_owned());
-            return;
-        }
-        *self.logs.lock().unwrap_or_else(|e| e.into_inner()) = report_history_load(loaded);
     }
 
-    /// Release the home directory once this host stops serving.
-    pub fn release_home_lock(&self) {
-        let held = self
-            .home_lock
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        if let Some(file) = held {
-            let _ = file.unlock();
+    fn release_if_drained(&self) {
+        // Pair the release request with the last guard's decrement in one
+        // total order. Whichever arrives second retires the writer exactly once.
+        if self.turn_state.load(Ordering::SeqCst) == DRAINING_BIT
+            && self.release_pending.swap(false, Ordering::SeqCst)
+        {
+            self.retire_home();
         }
+    }
+
+    fn retire_home(&self) {
+        let _store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        self.usage_writer.set_home(None);
     }
 
     /// Write the attestation secret for local verifiers once this process owns its
@@ -518,6 +694,15 @@ impl HostState {
 
     pub fn usage_write_failures(&self) -> u64 {
         self.usage_writer.failures()
+    }
+
+    pub fn usage_persistence_warning(&self) -> bool {
+        self.usage_write_failures() != 0
+            || self
+                .logs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .persistence_warning
     }
 
     pub fn port(&self) -> u16 {
@@ -586,24 +771,25 @@ impl HostState {
         format!("req_{}_{}_{}", std::process::id(), millis, seq)
     }
 
-    /// Records one logical request into the bounded in-memory ring buffer and
-    /// enqueues a non-blocking append to `usage.jsonl` on the dedicated writer thread.
+    /// After an ownership attempt, including a failed bind, direct recording
+    /// requires the home lock. Serialize retirement with both accounting and enqueue.
     pub fn record_request(&self, entry: RequestLogEntry) {
-        let req_id = entry.request_id.clone();
-        let json_line = serde_json::to_string(&entry);
-        {
-            let mut store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-            store.record(entry, unix_now_ms());
+        let (bytes, line) = encode_usage_entry(&entry);
+        let mut store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        if self.usage_writer.shared.queue().retired {
+            self.usage_writer.record_failure();
+            diagnostics::emit("usage rejected: acquire the home lock before recording".into());
+            return;
         }
-        match json_line {
-            Ok(line) => self.usage_writer.enqueue_line(req_id, line),
-            Err(err) => {
-                self.usage_writer.record_failure();
-                diagnostics::emit(format!(
-                    "failed to serialize usage.jsonl entry for request_id={req_id}: {err}"
-                ));
+        store.has_local_records = true;
+        let item = match line {
+            Some(line) => {
+                UsageLine::Request(entry.request_id.clone(), line, UsageKind::for_entry(&entry))
             }
-        }
+            None => UsageLine::Gap,
+        };
+        store.record(entry, unix_now_ms(), bytes, MAX_RETAINED_LOG_BYTES);
+        self.usage_writer.enqueue(item);
     }
 
     pub async fn flush_usage_log_bounded(&self, timeout: Duration) -> bool {
@@ -621,7 +807,14 @@ impl HostState {
 
     pub fn snapshot_logs(&self) -> (u64, Vec<RequestLogEntry>) {
         let store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-        (store.total_count, store.entries.iter().cloned().collect())
+        (
+            store.total_count,
+            store
+                .entries
+                .iter()
+                .map(|(entry, _)| entry.clone())
+                .collect(),
+        )
     }
 
     pub fn summarize_usage(&self) -> UsageSummary {
@@ -642,8 +835,11 @@ pub struct ActiveTurnGuard {
 
 impl Drop for ActiveTurnGuard {
     fn drop(&mut self) {
-        let prev = self.state.turn_state.fetch_sub(1, Ordering::AcqRel);
+        let prev = self.state.turn_state.fetch_sub(1, Ordering::SeqCst);
         if (prev & !DRAINING_BIT) == 1 {
+            if prev & DRAINING_BIT != 0 {
+                self.state.release_if_drained();
+            }
             self.state.drain_notify.notify_waiters();
         }
     }
@@ -666,5 +862,116 @@ pub fn compute_spend(attempts: &[AttemptLog]) -> SpendSummary {
         sends,
         settled,
         unresolved,
+    }
+}
+
+#[cfg(test)]
+mod ledger_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(super) fn row(id: &str) -> RequestLogEntry {
+        RequestLogEntry {
+            request_id: id.to_owned(),
+            logical_request_id: id.to_owned(),
+            timestamp: now_iso8601_utc(),
+            provider: "provider".into(),
+            model: "model".into(),
+            requested_model: "model".into(),
+            status: 200,
+            terminal_status: None,
+            close_reason: "terminal".into(),
+            error_code: None,
+            terminal_source: None,
+            usage_status: "reported".into(),
+            usage: Some(UsageTotals::from_counts(1, 2, Some(3))),
+            total_tokens: Some(3),
+            attempts: vec![],
+            spend: None,
+        }
+    }
+
+    #[test]
+    fn byte_eviction_retains_newest_rows_and_all_usage_totals() {
+        let mut store = LogStore::default();
+        for (id, bytes) in [("a", 3), ("b", 4), ("c", 7), ("d", 3), ("oversize", 11)] {
+            store.record(row(id), unix_now_ms(), bytes, 10);
+        }
+        assert_eq!(store.retained_bytes, 10);
+        assert_eq!(store.entries.len(), 2);
+        assert_eq!(store.entries[0].0.request_id, "c");
+        assert_eq!(store.entries[1].0.request_id, "d");
+        assert_eq!(store.total_count, 5);
+        assert_eq!(store.summary.total_tokens, 15);
+    }
+
+    #[test]
+    fn disk_warning_covers_a_refused_row_before_the_file_is_full() {
+        let boundary = ZERO_SEND_LIMIT - PERSISTENCE_GAP.len() as u64;
+        assert!(!usage_near_limit(boundary - 1));
+        assert!(usage_near_limit(boundary));
+        assert!(usage_near_limit(ZERO_SEND_LIMIT));
+        assert!(usage_near_limit(MAX_USAGE_FILE_BYTES));
+    }
+
+    #[test]
+    fn pending_bytes_include_an_in_flight_write_until_it_finishes() {
+        let (started, ready) = std::sync::mpsc::channel();
+        let (release, blocked) = std::sync::mpsc::channel();
+        let writer = UsageLogWriter::spawn_with_sink(move |id, _| {
+            if id == "a" {
+                started.send(()).unwrap();
+                blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            Ok(())
+        });
+        let line = || String::with_capacity(MAX_PENDING_LOG_BYTES / 2 + 1);
+        writer.enqueue_line("a".into(), line());
+        ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        writer.enqueue_line("b".into(), line());
+        assert_eq!(writer.failures(), 1);
+        release.send(()).unwrap();
+        assert!(writer.flush_bounded(Duration::from_secs(2)));
+        writer.enqueue_line("c".into(), line());
+        assert!(writer.flush_bounded(Duration::from_secs(2)));
+        assert_eq!(writer.failures(), 1);
+    }
+
+    #[test]
+    fn writer_retries_only_transient_lock_contention() {
+        let mut calls = 0;
+        acquire_usage_lock(|| {
+            calls += 1;
+            if calls == 1 {
+                Err(fs::TryLockError::WouldBlock)
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+
+        let mut attempts = 0;
+        assert!(
+            acquire_usage_lock(|| {
+                attempts += 1;
+                Err(fs::TryLockError::WouldBlock)
+            })
+            .is_err()
+        );
+        assert!((2..=6).contains(&attempts));
+
+        let mut errors = 0;
+        let err = acquire_usage_lock(|| {
+            errors += 1;
+            Err(fs::TryLockError::Error(
+                std::io::ErrorKind::PermissionDenied.into(),
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(errors, 1);
     }
 }
