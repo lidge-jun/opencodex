@@ -20,7 +20,7 @@ const DOMAINS = [
   { name: "providers-models", roots: ["provider", "models", "alias", "batch"] },
   { name: "accounts", roots: ["account", "auth", "login", "logout"] },
   { name: "agents-routing", roots: ["agent", "agy-task", "combo", "route", "fallback", "v2", "effort", "memory", "message", "advisor"] },
-  { name: "integrations", roots: ["claude", "integration", "commandcode", "grok", "codex-shim"] },
+  { name: "integrations", roots: ["claude", "integration", "commandcode", "grok", "claude-shim", "codex-shim"] },
   { name: "observe-system", roots: ["companion", "usage", "logs", "storage", "inspect", "system", "observe", "debug", "export", "import", "cost", "update", "config", "telemetry"] },
   { name: "access-remote", roots: ["link", "remote-workspace", "hub", "connect", "disconnect", "api", "access"] },
   { name: "lab", roots: ["lab"] },

@@ -1097,3 +1097,31 @@ Antes de detener un PID desconocido, inspecciona su proceso con `ps -p <pid> -o 
 En el Home, `--child` selecciona el agente ligero `ocx-child`; el estado `child` distingue instalación, catálogo y actividad observados. `ocx link check (--link-id <id> | --all) [--no-wait] [--json]` comprueba sin actualizar. `ocx link update` actualiza con confirmación y `ocx link restart-codex` reinicia según el alcance elegido; no equivalen a sincronizar un catálogo. En una actualización local, `ocx update --plan` permite inspeccionar el plan antes de ejecutarlo. Consulta [operaciones de Remote Link](/es/guides/remote-link/#child-install-catalog-and-activity).
 
 Para los permisos de actualización en Windows, la reparación sin supervisión y las advertencias de PATH, consulta [solución de problemas de actualización](/es/troubleshooting/update-failed/).
+
+<a id="claude-code-command-shim-linux-and-macos"></a>
+
+## Shim de comandos de Claude Code (Linux y macOS)
+
+Usa `ocx claude-shim install` para permitir que los programas que buscan `claude` en PATH utilicen
+OpenCodex. Carga el script de activación impreso después de configurar PATH, o configura
+una aplicación para ejecutar la ruta absoluta impresa del shim. La instalación no modifica ni los
+archivos de inicio de tu shell ni el ejecutable del proveedor. `ocx claude-shim status` informa si el
+PATH del proceso actual resuelve al shim. Con el shim inactivo, `ocx claude` y Remote Workspace
+continúan buscando Claude en PATH.
+
+Después de preparar el lanzamiento, el shim transfiere su identificador de proceso y terminal
+directamente a Claude. Si instalaste un shim anterior, desinstálalo y vuelve a instalarlo para usar
+el nuevo traspaso.
+
+Cuando está activo, `claude -p` usa el mismo enrutamiento y la misma autenticación que `ocx claude`.
+Las banderas iniciales de ayuda y versión y los comandos de mantenimiento usan Claude nativo
+directamente. El shim también reconoce la ayuda después de las opciones `--print` o `--model`.
+
+Si `ocx claude-shim status` informa un bloqueo vacío o un registro de propietario ilegible, confirma
+que no haya ninguna operación del shim en ejecución. Aparta el directorio de bloqueo indicado y
+vuelve a intentar el comando.
+
+Ejecuta `ocx claude-shim uninstall` antes de eliminar OpenCodex o bajar a una versión sin soporte
+para el shim. Elimina cualquier línea de activación y actualiza la caché de comandos de tu shell.
+Para las aplicaciones configuradas con la ruta absoluta del shim, selecciona el ejecutable del
+proveedor o reinstala el shim con el lanzador `ocx` actual en PATH.

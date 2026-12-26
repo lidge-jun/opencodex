@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 45.
+Declared capabilities: 48.
 
 ### `ocx claude config`
 
@@ -887,6 +887,42 @@ State-changing: no. JSON mode: `payload`.
 | `--json` | boolean | Emit one validated task result as JSON. |
 
 - May fetch the public update manifest. available:false and nullable reason are valid observations; no installation or trust change is performed.
+
+### `ocx claude-shim install`
+
+Usage: `ocx claude-shim install`
+
+Install the private Claude Code PATH overlay.
+
+State-changing: yes. JSON mode: `none`.
+
+Drives no management route.
+
+- Linux and macOS only. Native Claude and shell startup files are not modified.
+
+### `ocx claude-shim status`
+
+Usage: `ocx claude-shim status`
+
+Inspect Claude Code overlay installation and PATH activation.
+
+State-changing: no. JSON mode: `none`.
+
+Drives no management route.
+
+- Linux and macOS only. Native Claude and shell startup files are not modified.
+
+### `ocx claude-shim uninstall`
+
+Usage: `ocx claude-shim uninstall`
+
+Remove only the managed Claude Code overlay.
+
+State-changing: yes. JSON mode: `none`.
+
+Drives no management route.
+
+- Linux and macOS only. Native Claude and shell startup files are not modified.
 
 ### `ocx codex-shim install`
 

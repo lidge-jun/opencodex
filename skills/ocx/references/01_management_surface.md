@@ -29,7 +29,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 | [providers-models](01_surface_providers-models.md) | 61 |
 | [accounts](01_surface_accounts.md) | 45 |
 | [agents-routing](01_surface_agents-routing.md) | 79 |
-| [integrations](01_surface_integrations.md) | 45 |
+| [integrations](01_surface_integrations.md) | 48 |
 | [observe-system](01_surface_observe-system.md) | 101 |
 | [access-remote](01_surface_access-remote.md) | 57 |
 | [lab](01_surface_lab.md) | 21 |
@@ -1467,6 +1467,18 @@ Original invocation order. These headings preserve links to the previous single-
 
 [State-changing task](01_surface_lifecycle.md#ocx-service-uninstall)
 
+### `ocx claude-shim install`
+
+[State-changing task](01_surface_integrations.md#ocx-claude-shim-install)
+
+### `ocx claude-shim status`
+
+[Read-oriented task](01_surface_integrations.md#ocx-claude-shim-status)
+
+### `ocx claude-shim uninstall`
+
+[State-changing task](01_surface_integrations.md#ocx-claude-shim-uninstall)
+
 ### `ocx codex-shim install`
 
 [State-changing task](01_surface_integrations.md#ocx-codex-shim-install)
@@ -1761,6 +1773,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 428
-- of those, state-changing: 268
+- declared capabilities: 431
+- of those, state-changing: 270
 - head-resolved invocations: 2
