@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
 import { fixturePath, helperPath, repoRoot } from "../helpers/repo-root";
 import { ownRestartFixture } from "../helpers/restart-fixture-processes";
@@ -11,6 +12,7 @@ import { serviceStatePaths } from "../../src/service/state";
 import { retireRestartParentOwnership } from "../../src/server/restart-parent-ownership";
 import { observeProxyLiveness } from "../../src/server/proxy-liveness";
 import { isProcessAlive } from "../../src/lib/process-control";
+import { BUN_RUNTIME_PATH_ENV, BUN_RUNTIME_SOURCE_ENV } from "../../src/lib/bun-runtime";
 
 let home: TempHome | undefined;
 let settleProcesses: (() => Promise<void>) | undefined;
@@ -130,6 +132,10 @@ await import(${JSON.stringify(fixturePath("restart-parent-ownership-runner.ts"))
   const built = await Bun.build({ entrypoints: [entry], target: "bun" });
   if (!built.success) throw new AggregateError(built.logs, "restart fixture bundle failed");
   await Bun.write(entry, built.outputs[0]!);
+  // The bundle still calls require.resolve("bun/package.json") from this temp path.
+  // Resolution starts at the temp entry, not the repo, and Bun then auto-installs into
+  // the isolated HOME. That download burns the whole readiness budget before spawn.
+  symlinkSync(join(repoRoot(), "node_modules"), owned.path("node_modules"), process.platform === "win32" ? "junction" : undefined);
   const processes = await ownRestartFixture(pidsPath, stopPath);
   let cleanup: Promise<void> | undefined;
   // Install cleanup before spawn so even a failed CreateProcess releases the Job.
@@ -145,7 +151,10 @@ await import(${JSON.stringify(fixturePath("restart-parent-ownership-runner.ts"))
   const parent = child = Bun.spawn([process.execPath, entry, "start", "parent"], {
     cwd: repoRoot(), env: { ...process.env, ...processes.env, HOME: owned.root, USERPROFILE: owned.root,
       OPENCODEX_HOME: owned.configDir, CODEX_HOME: owned.codexHome,
-      OCX_OWNER_REGISTRY_DIR: owned.path("registry"), XDG_RUNTIME_DIR: owned.root },
+      OCX_OWNER_REGISTRY_DIR: owned.path("registry"), XDG_RUNTIME_DIR: owned.root,
+      // A raw bun temp entry has no launcher provenance. The restart would otherwise
+      // resolve the bun package from that temp path and auto-install into HOME.
+      [BUN_RUNTIME_SOURCE_ENV]: "process", [BUN_RUNTIME_PATH_ENV]: process.execPath },
     stdout: "pipe", stderr: "pipe",
   });
   output = Promise.all([
