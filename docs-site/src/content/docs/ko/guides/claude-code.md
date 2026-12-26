@@ -760,9 +760,7 @@ Anthropic 백엔드를 명시하면 의도적으로 실패 후 중단해요.
 `ANTHROPIC_API_KEY`는 절대 주입하지 않아요.
 
 **/model 선택기에 모델이 표시되지 않음** — `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`이
-설정되어 있는지 확인하세요(`ocx claude`에서는 자동). `ocx claude`를 실행해
-`~/.claude/cache/gateway-models.json`의 게이트웨이 모델 캐시를 새로 고치세요.
-API 페이지에서 Messages를 켜세요(`apiSurfaces.messages.enabled`). 모델 목록을 제공할지는 이 스위치가 결정합니다. `claudeCode.enabled`는 Messages가 설정되지 않았을 때만 적용됩니다.
+설정되어 있는지 확인하세요(`ocx claude`에서는 자동). 게이트웨이를 사용하려면 먼저 API 페이지에서 Messages를 켜고(`apiSurfaces.messages.enabled`), Claude 라우팅이 활성화되어 있는지 확인하세요(`claudeCode.enabled`가 `false`가 아님). 모델 목록 제공에서는 Messages의 명시적 설정이 우선하며, `claudeCode.enabled`는 라우팅을 독립적으로 제어합니다. 그다음 `ocx claude`를 실행해 `~/.claude/cache/gateway-models.json`의 캐시를 갱신하세요.
 
 **포트 변경 뒤 오래된 환경이 남음** — 프록시 포트가 바뀌었다면 기존 셸의
 `ANTHROPIC_BASE_URL`이 오래된 값일 수 있어요. 새 터미널을 열거나 `ocx claude`를 다시 실행하세요.

@@ -1451,10 +1451,10 @@ in your shell. `ocx claude` deliberately does NOT set `ANTHROPIC_API_KEY`; if yo
 unset it. `ocx claude` injects `ANTHROPIC_BASE_URL`, discovery, auto-context, and configured model slots — but never `ANTHROPIC_API_KEY`.
 
 **Models not showing in /model picker** — Verify `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` is
-set (automatic with `ocx claude`). Run `ocx claude` to refresh the gateway model cache at
-`~/.claude/cache/gateway-models.json`. On the API page, turn Messages on
-(`apiSurfaces.messages.enabled`). That switch decides whether the model list is
-served. `claudeCode.enabled` applies only when Messages is not set.
+set (automatic with `ocx claude`). If you intend to use the gateway, first turn on Messages on the API page
+(`apiSurfaces.messages.enabled`) and make sure Claude routing is enabled (`claudeCode.enabled` is not `false`).
+For model listing, an explicit Messages setting takes precedence; `claudeCode.enabled` independently controls routing.
+Then run `ocx claude` to refresh the gateway model cache at `~/.claude/cache/gateway-models.json`.
 
 **Stale environment after port change** — If the proxy port changed, old shells may have a stale
 `ANTHROPIC_BASE_URL`. Open a new terminal, or re-run `ocx claude`.

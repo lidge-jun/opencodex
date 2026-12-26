@@ -616,9 +616,7 @@ OAuth 活动账户未标记 `needsReauth`。显式选择 Anthropic 却没有可�
 导出，请取消设置。`ocx claude` 会注入 `ANTHROPIC_BASE_URL`、发现相关变量、自动上下文和已配置的模型槽位，但绝不会注入 `ANTHROPIC_API_KEY`。
 
 **模型未显示在 /model 选择器中**——确认已设置
-`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`（使用 `ocx claude` 时会自动设置）。运行
-`ocx claude` 以刷新 `~/.claude/cache/gateway-models.json` 中的网关模型缓存。在 API 页面打开 Messages（`apiSurfaces.messages.enabled`）。是否提供模型列表由这个开关决定。
-`claudeCode.enabled` 只在没有单独设置 Messages 时才生效。
+`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`（使用 `ocx claude` 时会自动设置）。如果需要使用网关，先在 API 页面打开 Messages（`apiSurfaces.messages.enabled`），并确认 Claude 路由已启用（`claudeCode.enabled` 不为 `false`）。对于模型列表，Messages 的显式设置优先；`claudeCode.enabled` 独立控制路由。然后运行 `ocx claude` 以刷新 `~/.claude/cache/gateway-models.json` 中的网关模型缓存。
 
 **端口更改后环境变量过时**——如果代理端口发生变化，旧 shell 中的
 `ANTHROPIC_BASE_URL` 可能已经过时。请打开一个新终端，或重新运行 `ocx claude`。
