@@ -119,8 +119,8 @@ still cover the rule, which is a judgement only review makes.
 - **INV-OPENAI-01** — OpenAI has one `openai` Codex-login provider with Pool(default)/Direct modes
   and a separate `openai-apikey`; see [`openai-tiers.md`](providers/openai-tiers.md).
   Enforced by `tests/adapters/openai/openai-provider-option.test.ts`.
-- **INV-AGENT-01** — Codex `spawn_agent` visibility depends on the first five featured catalog
-  entries.
+- **INV-AGENT-01** — Codex `spawn_agent` visibility depends on the first sixteen featured catalog
+  entries (`MAX_SUBAGENT_MODELS`).
   Enforced by `tests/codex-integration/catalog-full-picker-order.test.ts`.
 - **INV-AUTH-01** — The management plane (`/api/*`) and the data plane (`/v1/*`) never share an
   admission credential.

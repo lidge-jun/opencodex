@@ -501,6 +501,7 @@
   "native-profile-startup.test.ts": "codex-integration",
   "native-profile-store.test.ts": "codex-integration",
   "native-source-priority.test.ts": "codex-integration",
+  "codex-catalog-subagent-window.test.ts": "codex-integration",
   "native-ultrafast-picker.test.ts": "codex-integration",
   "orca-import.test.ts": "codex-integration",
   "parallel-tool-calls-optin.test.ts": "codex-integration",

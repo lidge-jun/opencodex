@@ -5,8 +5,22 @@ import type { RawEntry } from "./parsing";
 import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "./metadata";
 import { trustedAccountBoundNativeCatalogSlug } from "./account-models";
 import { catalogEntryEfforts } from "./effort";
+import { MAX_SUBAGENT_MODELS } from "../../config/subagent-models";
 
-export const MAX_SPAWN_AGENT_MODEL_OVERRIDES = 5;
+export const MAX_SPAWN_AGENT_MODEL_OVERRIDES = MAX_SUBAGENT_MODELS;
+
+const ROUTED_NATURAL_PRIORITY = 5;
+
+/**
+ * Priority of a routed row nobody featured. Featured rows take ranks 0..N-1, so the usual 5 only
+ * stays behind a roster of up to five models; a longer roster moves the band past its last rank.
+ * One fixed step to the cap keeps every roster of five or fewer on its published priorities.
+ */
+export function routedNaturalPriority(featuredCount: number): number {
+  return featuredCount <= ROUTED_NATURAL_PRIORITY
+    ? ROUTED_NATURAL_PRIORITY
+    : Math.max(MAX_SUBAGENT_MODELS, featuredCount);
+}
 
 // Base for config.modelPickerOrder display priorities (#1649). modelPickerOrder is a DISPLAY-ONLY
 // reordering of the Codex model picker: it rewrites a row's Codex-visible `priority` but not

@@ -598,7 +598,7 @@ State-changing: no. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit structured JSON. |
 
-- At most five models; clear sends an empty roster. agent roster is an alias.
+- At most 16 models; clear sends an empty roster. agent roster is an alias.
 
 ### `ocx agent subagents set`
 
@@ -616,7 +616,7 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit structured JSON. |
 
-- At most five models; clear sends an empty roster. agent roster is an alias.
+- At most 16 models; clear sends an empty roster. agent roster is an alias.
 
 ### `ocx agent subagents clear`
 
@@ -634,7 +634,7 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit structured JSON. |
 
-- At most five models; clear sends an empty roster. agent roster is an alias.
+- At most 16 models; clear sends an empty roster. agent roster is an alias.
 
 ### `ocx agent fallback`
 

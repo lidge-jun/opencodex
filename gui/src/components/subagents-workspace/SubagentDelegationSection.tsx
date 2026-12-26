@@ -75,6 +75,9 @@ export default function SubagentDelegationSection({
   const nativeMayUseV2 = ultraMode.enabled || (ultraMode.multiAgentMode !== "v1"
     && !(ultraMode.multiAgentMode === "v2" && ultraMode.keepNativeChatGptOnV1));
   const showV2Compatibility = !ultraLoadFailed && ultraMode.loaded === true && routedPreferred && nativeMayUseV2;
+  // v1 requests carry no preferred model, so only the saved Codex default can apply the pick.
+  const needsCodexDefault = ultraMode.loaded === true && ultraMode.multiAgentMode === "v1"
+    && model !== "" && !syncCodexDefaults;
   const availableModelSet = new Set(availableModels);
   const fallbackSet = new Set(fallback);
   const [pollDraft, setPollDraft] = useState(() => ({ pollMs: fallbackPollMs, text: String(fallbackPollMs) }));
@@ -150,13 +153,15 @@ export default function SubagentDelegationSection({
         <SettingRow
           className="swi-delegation-row swi-delegation-model-row"
           label={t("sub.delegation.model")}
-          hint={t("subagentsV2.delegationShort")}
+          hint={needsCodexDefault
+            ? <span className="text-warning">{t("subagentsV2.v1NeedsSync", { setting: t("dash.syncCodexSubagentDefaults") })}</span>
+            : t("subagentsV2.delegationShort")}
           help={<HelpTip label={t("sub.delegation.model")}>{t("sub.delegation.modelHint")}</HelpTip>}
           control={<>
             <Select
               value={model}
               options={[
-                { value: "", label: t("dash.injectionNone") },
+                { value: "", label: t("subagentsV2.sameAsParent") },
                 ...available.map(m => ({ value: m.namespaced, label: formatNamespacedModelId(`${m.provider}/${m.model}`, t) })),
               ]}
               onChange={v => onSave({ model: v || null, effort: effort || null })}

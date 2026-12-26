@@ -16,7 +16,7 @@ Codex 的 models-manager 按 `priority` 升序排列选择器中可见的目录�
 没有有效账户 selector 的配置。存在 `N` 个 selector 时，配置 rank 为 `i` 的置顶裸原生模型会展开为
 priority 为 `i * N + j` 的 selector 行，其中 `j` 是从 0 开始的 selector 位置。置顶的路由行使用
 `i * N`，精确的账户限定原生 id 使用其 selector 对应的 `i * N + j`。Codex 仍只公布选择器中可见的
-前五行。未选中的路由行会移到这些 selector 分组之外。
+前 16 行。未选中的路由行会移到这些 selector 分组之外。
 
 没有 selector 时的相关 priority 如下：
 
@@ -24,14 +24,14 @@ priority 为 `i * N + j` 的 selector 行，其中 `j` 是从 0 开始的 select
 
 | 目录条目 | Priority | 来源 |
 | --- | ---: | --- |
-| `subagentModels[i]` | `i`（`0` 至 `4`） | `src/codex/catalog/sync.ts` 中的 featured rank map |
-| 其他路由模型 | `5` | `src/codex/catalog/sync.ts` 中创建路由条目的逻辑 |
+| `subagentModels[i]` | `i`（`0` 至 `15`） | `src/codex/catalog/sync.ts` 中的 featured rank map |
+| 其他路由模型 | `5` (`16`: `subagentModels.length > 5`) | `src/codex/catalog/sync.ts` 中创建路由条目的逻辑 |
 | 默认原生 GPT slug | `sourcePriority` | `src/codex/catalog/sync.ts` 中创建原生条目的逻辑 |
 | 存在 featured 列表时未选中的原生模型 | 至少为 `featured.length + 100` | `src/codex/catalog/sync.ts` 中合并原生目录的逻辑 |
 
-管理 API 在 `src/server/management/agent-settings-routes.ts` 中使用 `slice(0, 5)`，把
-`subagentModels` 限制为最多五项。这与 Codex `spawn_agent` 界面只公布前五个模型 override 的行为
-一致。五项之外的模型仍可继续显示在主选择器中，也可通过精确 id 调用。
+管理 API 在 `src/server/management/subagent-model-routes.ts` 中使用 `slice(0, MAX_SUBAGENT_MODELS)`，把
+`subagentModels` 限制为最多 16 项。这与 Codex `spawn_agent` 界面只公布前 16 个模型 override 的行为
+一致。16 项之外的模型仍可继续显示在主选择器中，也可通过精确 id 调用。
 
 ## Priority 相同时如何排序
 
@@ -46,7 +46,7 @@ priority 为 `i * N + j` 的 selector 行，其中 `j` 是从 0 开始的 select
 
 随后，`orderForSubagents()` 使用稳定排序，把 featured 模型按 `subagentModels` 中的顺序移到最前。
 非 featured 模型会保持之前确定的 provider/id 字母相对顺序
-（`src/codex/catalog/sync.ts`）。创建条目时，featured rank 还会转换为 `0` 至 `4` 的
+（`src/codex/catalog/sync.ts`）。创建条目时，featured rank 还会转换为 `0` 至 `15` 的
 priority，因此 Codex 的 priority 排序会保留这个开头序列。
 
 ## 可见性与排序彼此独立
@@ -62,7 +62,7 @@ priority，因此 Codex 的 priority 排序会保留这个开头序列。
 
 没有有效账户 selector 且 featured 列表非空时，最终顺序为：
 
-1. 严格按照配置的 `subagentModels` 顺序排列，priority 为 `0` 至 `4`；
+1. 严格按照配置的 `subagentModels` 顺序排列，priority 为 `0` 至 `15`；
 2. 所有剩余路由模型，先按 provider、再按模型 id 的字母顺序排列，priority 为 `5`；
 3. 在目录合并过程中被移到 featured 区块之后的未选中原生模型。
 
@@ -96,16 +96,16 @@ subagentModels = [
 | 第 7 项起 | 其余路由模型 | `5` | 先按 provider 字母排序，再按模型 id 字母排序 |
 | 路由模型之后 | 其余原生模型 | `featured.length + 100` 或更高 | 未选中的原生模型移到 featured 区块之后 |
 
-前五个条目是向 `spawn_agent` 公布的 override，其余模型继续按普通选择器顺序排列。
+前 16 个条目是向 `spawn_agent` 公布的 override，其余模型继续按普通选择器顺序排列。
 
-存在账户 selector 时，五项限制会在裸原生选择展开为 selector-qualified 分组之后应用。
+存在账户 selector 时，16 项限制会在裸原生选择展开为 selector-qualified 分组之后应用。
 
 ## 更改顺序
 
 自定义开头模型顺序的受支持方式是重新排列 `subagentModels`。仪表盘的 **Sub-agents** 页面可以调整
 裸原生和路由 id 的顺序。配置和 `ocx agent subagents set` 也接受精确的账户限定
 `<selector>/<native-openai-model>` id，仪表盘会保留已保存的 id，即使当前不可用。配置的
-id 请勿超过五个。存在账户 selector 时，一个裸原生选项可能展开为多个 selector-qualified 行，因此
+id 请勿超过 16 个。存在账户 selector 时，一个裸原生选项可能展开为多个 selector-qualified 行，因此
 已配置的选项与公布的行不一定一一对应。
 
 手动设置的 `modelPickerOrder` 只控制选择器的显示顺序。如果列表只有路由 ID `<provider>/<model>`，
@@ -132,14 +132,14 @@ id 请勿超过五个。存在账户 selector 时，一个裸原生选项可能�
 整个选择器的排序，包括置顶行。要保持以前只调整路由行的行为，请移除裸 ID。
 未设置、空列表、只有空白条目的列表以及手动设置且只有路由 ID 的列表都保留原有行为。
 
-`modelPickerOrder` 保留 OpenCodex 按原有优先级计算最多五个首选候选项的规则，供子代理指导使用。
+`modelPickerOrder` 保留 OpenCodex 按原有优先级计算最多 16 个首选候选项的规则，供子代理指导使用。
 每个移动行的原有优先级与原生 `priority` 分开保存；仅改变选择器顺序不得改变这一计算结果。
 它也不会限制通过精确模型名称指定 override 的资格：公布的列表不是允许列表，现有的认证、模型、
 effort 和后端限制仍然适用。
 
-原生 Codex 按原生 `priority` 排序，从符合条件且在选择器中可见的模型中取前五个，公布在
+原生 Codex 按原生 `priority` 排序，从符合条件且在选择器中可见的模型中取前 16 个，公布在
 `spawn_agent` 中。这适用于 V1，以及公开模型 override 的 V2。因此，即使 OpenCodex 的首选候选项
-不变，原生公布的五个模型仍可能随选择器顺序改变。V1 不接收 OpenCodex 注入的首选模型列表。
+不变，原生公布的 16 个模型仍可能随选择器顺序改变。V1 不接收 OpenCodex 注入的首选模型列表。
 V2 在客户端目录状态允许时，可以额外接收基于原有优先级的 OpenCodex 指导；这些指导不会重排
 原生工具公布的列表。
 
@@ -152,4 +152,4 @@ V2 在客户端目录状态允许时，可以额外接收基于原有优先级�
 
 `GET/PUT /api/subagent-models` 的 `chosen`、`available` 保留禁用或缺失的已存 roster；`pickerAvailable` 只包含可选路由 ID。Models 只发送 `pickerOrder`、`pickerOrderMode`，不发送 `models`。只保存 roster 不影响排序，非法输入或保存失败会保留原状态。
 
-预设会排列所有当前可见的路由模型（包括精选模型），原生优先级不变，并应用于 Codex 目录与 Claude 发现列表的路由分组。Claude 原生前缀、明确的 Desktop 配置及 alias 归属不变。OpenCodex 指导排序与 fallback 设置不变，但原生 Codex 工具显示的前五候选及推荐默认模型可能改变。保存不会重启客户端；目录刷新可能尚未完成，旧列表可能需要重新打开客户端。
+预设会排列所有当前可见的路由模型（包括精选模型），原生优先级不变，并应用于 Codex 目录与 Claude 发现列表的路由分组。Claude 原生前缀、明确的 Desktop 配置及 alias 归属不变。OpenCodex 指导排序与 fallback 设置不变，但原生 Codex 工具显示的前 16 候选及推荐默认模型可能改变。保存不会重启客户端；目录刷新可能尚未完成，旧列表可能需要重新打开客户端。

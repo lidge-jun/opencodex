@@ -68,13 +68,13 @@ Para una lista v2, la elegibilidad tiene tres estados: es elegible una entrada m
 
 ## Qué modelos anuncia `spawn_agent`
 
-Codex muestra como máximo cinco modelos en la descripción de `spawn_agent`. Los elige ordenando las filas visibles del catálogo por `priority`, de menor a mayor, y tomando las cinco primeras. La lista de la página **Subagentes** (`subagentModels`) influye en esa selección al asignar a sus modelos las prioridades más bajas, en el orden configurado (`0` a `4` si no hay selectores de cuenta). No limita la selección exclusivamente a esos modelos.
+Codex anuncia como máximo 16 modelos para `spawn_agent` (cinco antes de Codex 0.171). Según la versión de Codex y la sesión, el agente lee esa lista en la descripción de la herramienta, en su contexto o con la herramienta `list_agent_models`. Codex los elige ordenando las filas visibles del catálogo por `priority`, de menor a mayor, y tomando las 16 primeras. La lista de la página **Subagentes** (`subagentModels`) influye en esa selección al asignar a sus modelos las prioridades más bajas, en el orden configurado (`0` a `15` si no hay selectores de cuenta). No limita la selección exclusivamente a esos modelos.
 
-Si destacas entre uno y cuatro modelos, Codex completa los espacios restantes con las siguientes filas por prioridad. Esas filas no las elegiste tú y el dashboard no muestra cuáles son. Dependen del catálogo:
+Si destacas menos de 16 modelos, Codex completa los espacios restantes con las siguientes filas por prioridad. Esas filas no las elegiste tú y el dashboard no muestra cuáles son. Dependen del catálogo:
 
 | Catálogo | Filas que completan los espacios restantes |
 | --- | --- |
-| Sin selectores de cuenta de Codex | Las demás filas enrutadas `provider/model`. Todas tienen prioridad `5`, por lo que se ordenan alfabéticamente por proveedor y después por identificador de modelo. Las filas GPT nativas no destacadas usan `featured.length + 100 + sourcePriority`, conservando su orden de origen detrás de esas filas enrutadas. |
+| Sin selectores de cuenta de Codex | Las demás filas enrutadas `provider/model`. Todas comparten una prioridad (`5`, o `16` detrás de una lista de más de cinco modelos), por lo que se ordenan alfabéticamente por proveedor y después por identificador de modelo. Las filas GPT nativas no destacadas usan `featured.length + 100 + sourcePriority`, conservando su orden de origen detrás de esas filas enrutadas. |
 | Con selectores de cuenta de Codex | Las filas nativas calificadas por cuenta (`<selector>/<native-model>`), inmediatamente después de las destacadas. Las filas enrutadas no destacadas pasan a la prioridad `1005` y quedan detrás. |
 
 Por ejemplo, sin selectores de cuenta y con esta lista:
@@ -90,19 +90,19 @@ Por ejemplo, sin selectores de cuenta y con esta lista:
 | 3 | `deepseek/deepseek-v4-flash` | `5` | Primera fila enrutada restante en orden alfabético |
 | 4 | `google/gemini-3-pro` | `5` | Siguiente fila enrutada |
 | 5 | `moonshot/kimi-k3` | `5` | Siguiente fila enrutada |
-| 6+ | `zai/glm-5.2`, y después las filas GPT nativas | `5`, y después `102 + sourcePriority` | Fuera de las cinco primeras |
+| 6–16 | `zai/glm-5.2`, y después las filas GPT nativas | `5`, y después `102 + sourcePriority` | Filas restantes, hasta 16 |
 
 La prioridad nativa de origen usa primero el descubrimiento actual, después la copia de seguridad intacta, la prioridad de origen conservada para el mismo modelo y la instantánea del proveedor, con `9` como valor de respaldo. Las sincronizaciones repetidas y los cambios entre destacar y dejar de destacar conservan esa prioridad sin el desplazamiento de banda. La lista en vivo, el catálogo publicado y la caché coinciden para las mismas entradas. Consulta [Orden de modelos](/es/guides/model-ordering/) para conocer la validación y las anulaciones del orden del selector.
 
-Con la lista vacía, opencodex no fija ninguna prioridad y se eligen las cinco filas según las prioridades habituales del catálogo.
+Con la lista vacía, opencodex no fija ninguna prioridad y se eligen las filas según las prioridades habituales del catálogo.
 
-Los modelos que completan la lista se anuncian normalmente, así que el agente principal puede elegirlos. La lista tampoco es una lista de permisos: Codex acepta un modelo del catálogo que esté fuera de las cinco primeras filas si el agente principal lo nombra exactamente. Para controlar lo que anuncia Codex:
+Los modelos que completan la lista se anuncian normalmente, así que el agente principal puede elegirlos. La lista tampoco es una lista de permisos: Codex acepta un modelo del catálogo que esté fuera de las 16 primeras filas si el agente principal lo nombra exactamente. Un apodo o un identificador sin el prefijo de su proveedor se rechaza como modelo desconocido. Para controlar lo que anuncia Codex:
 
-- Destaca cinco modelos. Una lista completa no deja espacios por rellenar.
+- Destaca 16 modelos. Una lista completa no deja espacios por rellenar.
 - Desactiva un modelo que no quieras que se ofrezca, o exclúyelo de `selectedModels` de su proveedor. Sale del selector y no puede completar un espacio.
 - `modelPickerOrder` cambia las prioridades usadas para ordenar. Una lista formada solo por modelos enrutados mueve sus filas no destacadas a `1000` o más, de modo que las filas enrutadas que no figuren en ella completan primero los espacios. Si contiene un identificador nativo sin calificar, ordena todo el selector, incluidas las filas destacadas: las filas de la lista ocupan los espacios antes que cualquier fila que no figure en ella. Véase [Orden de modelos](/es/guides/model-ordering/).
 
-En v2, Codex excluye las filas con valor fijo `"disabled"` antes de elegir las cinco; el resto funciona igual. La guía v2 de opencodex (`{{roster}}`) solo nombra los modelos configurados que estén entre esas cinco filas. Por eso los modelos de relleno aparecen en la descripción de la herramienta de Codex, pero no en la guía de opencodex. Codex lee el catálogo al iniciar una sesión, así que los cambios de la lista se aplican a sesiones nuevas.
+En v2, Codex excluye las filas con valor fijo `"disabled"` antes de elegir las 16; el resto funciona igual. La guía v2 de opencodex (`{{roster}}`) solo nombra los modelos configurados que estén entre esas 16 filas. Por eso los modelos de relleno aparecen en la descripción de la herramienta de Codex, pero no en la guía de opencodex. Codex lee el catálogo al iniciar una sesión, así que los cambios de la lista se aplican a sesiones nuevas.
 
 <a id="delegation-model-and-effort"></a>
 
@@ -230,7 +230,7 @@ La gestión API expone los puntos finales coincidentes `GET` y `PUT`:
 | `/api/v2` | Modo de superficie, bandera de función nativa y configuración de subprocesos |
 | `/api/injection-model` | Modelo preferido, esfuerzo, prompt personalizado, orientación y sincronización predeterminada nativa |
 | `/api/effort-caps` | Límites máximos de esfuerzo del agente principal y del subagente |
-| `/api/subagent-models` | Lista de pedidos de hasta cinco modelos |
+| `/api/subagent-models` | Lista de pedidos de hasta 16 modelos |
 | `/api/subagent-model-fallback` | Orden de reserva global e intervalo de encuesta |
 
 Por ejemplo:
@@ -263,13 +263,13 @@ Una bifurcación v2 con el historial completo hereda el modelo del agente princi
 
 ### ¿Por qué falta un modelo configurado en la lista de v2?
 
-Puede estar oculto por el selector, fuera del límite de visualización de cinco modelos, falta en el catálogo o anclado a v1. Un `"v2"`, `null`, o el valor de superficie ausente es elegible; un verdadero `"v1"` pin no lo es.
+Puede estar oculto por el selector, fuera del límite de visualización de 16 modelos, falta en el catálogo o anclado a v1. Un `"v2"`, `null`, o el valor de superficie ausente es elegible; un verdadero `"v1"` pin no lo es.
 
 <a id="why-does-spawn_agent-list-models-i-did-not-feature"></a>
 
 ### ¿Por qué `spawn_agent` muestra modelos que no destaqué?
 
-Codex completa hasta cinco posiciones según la prioridad de las filas del catálogo. Si destacas menos de cinco modelos, las filas siguientes ocupan los espacios restantes. Véase [Qué modelos anuncia `spawn_agent`](#which-models-spawn_agent-advertises).
+Codex completa hasta 16 posiciones según la prioridad de las filas del catálogo. Si destacas menos de 16 modelos, las filas siguientes ocupan los espacios restantes. Véase [Qué modelos anuncia `spawn_agent`](#which-models-spawn_agent-advertises).
 
 <a id="do-mode-changes-affect-running-sessions"></a>
 

@@ -37,7 +37,7 @@ export function InEffectSummary({ chosen, max, firstModel, firstEffort, pin, onJ
         />
         <Tile
           label={t("sub.delegation.model")}
-          value={firstModel || t("dash.injectionNone")}
+          value={firstModel || t("subagentsV2.sameAsParent")}
           mono={!!firstModel}
           muted={!firstModel}
           caption={!firstModel ? t("subagentsV2.firstNoneCaption")

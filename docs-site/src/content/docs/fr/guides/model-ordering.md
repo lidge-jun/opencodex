@@ -20,22 +20,22 @@ catalogue sans sélecteur de compte Codex admissible. Avec `N` sélecteurs admis
 utilisent `N` comme pas : un choix natif non qualifié de rang configuré `i` se décline en lignes de sélecteur aux
 priorités `i * N + j`, où `j` est la position du sélecteur en base zéro ; un choix routé utilise
 `i * N` ; un choix exact qualifié par un sélecteur utilise `i * N + j` pour ce sélecteur. Les lignes routées non sélectionnées
-sont déplacées hors de ces groupes de sélecteurs. Codex continue de n’annoncer que les cinq premières
+sont déplacées hors de ces groupes de sélecteurs. Codex continue de n’annoncer que les 16 premières
 lignes visibles dans le sélecteur.
 
 Sans ordre global du sélecteur, les priorités sans sélecteur pertinentes sont :
 
 | Entrée du catalogue | Priorité | Source |
 | --- | --- : | --- |
-| `subagentModels[i]` | `i` (`0` à `4`) | La carte de classement présentée dans `src/codex/catalog/sync.ts` |
-| Autres modèles acheminés | `5` | Création d'une entrée routé dans `src/codex/catalog/sync.ts` |
+| `subagentModels[i]` | `i` (`0` à `15`) | La carte de classement présentée dans `src/codex/catalog/sync.ts` |
+| Autres modèles acheminés | `5` (`16`: `subagentModels.length > 5`) | Création d'une entrée routé dans `src/codex/catalog/sync.ts` |
 | Modèles routés non mis en avant et présents dans `modelPickerOrder` | `1000 + i` | Rang d’affichage du sélecteur dans `src/codex/catalog/sync.ts` |
 | Slugs GPT natifs par défaut | `sourcePriority` | Création d'entrées natives dans `src/codex/catalog/sync.ts` |
 | Modèles natifs non sélectionnés alors qu'une liste sélectionnée existe | Au moins `featured.length + 100` | Fusion du catalogue natif dans `src/codex/catalog/sync.ts` |
 
-La direction API limite `subagentModels` à cinq entrées avec `slice(0, 5)` en
-`src/server/management/agent-settings-routes.ts`. Cela correspond à la surface Codex `spawn_agent`, qui
-annonce uniquement les cinq premiers remplacements de modèle. Les modèles en dehors de ces cinq peuvent toujours rester visibles
+La direction API limite `subagentModels` à 16 entrées avec `slice(0, MAX_SUBAGENT_MODELS)` en
+`src/server/management/subagent-model-routes.ts`. Cela correspond à la surface Codex `spawn_agent`, qui
+annonce uniquement les 16 premiers remplacements de modèle. Les modèles en dehors de ces 16 peuvent toujours rester visibles
 dans le sélecteur principal et appelables par leur identifiant exact.
 
 ## Départage des priorités identiques
@@ -52,7 +52,7 @@ Cela signifie qu'aucun de ces détails de configuration ne modifie l'ordre final
 `orderForSubagents()` utilise ensuite un tri stable pour placer les choix mis en avant au début de la liste, dans le
 même ordre que `subagentModels`. Les modèles non mis en avant conservent l’ordre relatif alphabétique fournisseur/identifiant
 établi précédemment (`src/codex/catalog/sync.ts`). Le classement présenté est également converti en
-priorités `0` à `4` lorsque les entrées sont construites, donc le tri prioritaire de Codex préserve ce premier
+priorités `0` à `15` lorsque les entrées sont construites, donc le tri prioritaire de Codex préserve ce premier
 séquence.
 
 ## La visibilité est distincte de l’ordre
@@ -68,7 +68,7 @@ change uniquement si un modèle est inclus.
 
 Sans sélecteur de compte éligible et sans liste de sélection non vide, l'ordre résultant est le suivant :
 
-1. Modèles dans l'ordre `subagentModels` configuré exactement, avec des priorités `0` à `4`.
+1. Modèles dans l'ordre `subagentModels` configuré exactement, avec des priorités `0` à `15`.
 2. Tous les modèles acheminés restants, classés par ordre alphabétique par fournisseur, puis par identifiant de modèle, en priorité `5`.
 3. Modèles natifs non sélectionnés, poussés sous le bloc sélectionné lors de la fusion du catalogue.
 
@@ -103,8 +103,8 @@ Le sélecteur commence ainsi :
 | 7 en avant | Modèles acheminés restants | `5` | Fournisseur par ordre alphabétique, puis identifiant du modèle par ordre alphabétique |
 | Après les modèles routés | Modèles natifs restants | `featured.length + 100` ou supérieur | Les modèles natifs non sélectionnés sont déplacés sous le bloc mis en avant |
 
-Les cinq premières entrées sont les substitutions annoncées à `spawn_agent` ; les autres suivent l’ordre
-normal du sélecteur. Avec des sélecteurs de compte, la limite de cinq entrées s’applique après que les choix natifs non qualifiés
+Les 16 premières entrées sont les substitutions annoncées à `spawn_agent` ; les autres suivent l’ordre
+normal du sélecteur. Avec des sélecteurs de compte, la limite de 16 entrées s’applique après que les choix natifs non qualifiés
 ont été déclinés en groupes qualifiés par sélecteur.
 
 ## Modification de l'ordre
@@ -113,7 +113,7 @@ Utilisez `subagentModels` pour choisir et ordonner les premiers modèles que Cod
 `spawn_agent`. La page **Sous-agents** du tableau de bord peut réorganiser les identifiants natifs non
 qualifiés et les identifiants routés. Utilisez `ocx agent subagents set` ou modifiez la configuration
 OpenCodex pour définir des choix exacts de la forme `<selector>/<native-openai-model>` ; le tableau de bord
-conserve ces identifiants déjà enregistrés, même indisponibles. Configurez au maximum cinq identifiants. Avec
+conserve ces identifiants déjà enregistrés, même indisponibles. Configurez au maximum 16 identifiants. Avec
 des sélecteurs de compte, un choix natif non qualifié peut se décliner en plusieurs lignes de catalogue
 qualifiées par sélecteur ; les choix configurés et les lignes annoncées ne correspondent donc pas
 nécessairement un à un.
@@ -160,16 +160,16 @@ y compris les lignes mises en avant. Supprimez ces identifiants pour conserver l
 comportement limité aux lignes routées. Les listes absentes, vides ou uniquement routées et manuelles
 conservent leur comportement ; le calcul des candidats pour les consignes d’OpenCodex selon les priorités naturelles reste inchangé.
 
-`modelPickerOrder` préserve le calcul d’OpenCodex qui retient jusqu’à cinq candidats préférés
+`modelPickerOrder` préserve le calcul d’OpenCodex qui retient jusqu’à 16 candidats préférés
 pour les consignes aux sous-agents, selon leur priorité naturelle. Chaque ligne déplacée conserve
 cette priorité séparément de son `priority` natif ; changer uniquement l’ordre du sélecteur ne doit
 pas modifier ce calcul. Cela ne restreint pas l’admissibilité d’un modèle désigné par son nom exact :
 la liste annoncée n’est pas une liste d’autorisation. Les contraintes d’authentification, de modèle,
 d’effort et de backend restent applicables.
 
-Codex natif utilise le `priority` natif pour annoncer les cinq premiers modèles admissibles et
+Codex natif utilise le `priority` natif pour annoncer les 16 premiers modèles admissibles et
 visibles dans le sélecteur via `spawn_agent`, en V1 et en V2 lorsque les substitutions de modèle
-sont exposées. Ces cinq modèles peuvent donc changer avec l’ordre du sélecteur, même si les
+sont exposées. Ces 16 modèles peuvent donc changer avec l’ordre du sélecteur, même si les
 candidats préférés d’OpenCodex restent identiques. La V1 ne reçoit aucune injection de liste
 préférée d’OpenCodex. La V2 peut recevoir en plus des consignes fondées sur les priorités naturelles
 si l’état du catalogue client le permet ; ces consignes ne réordonnent pas la liste annoncée par
@@ -185,4 +185,4 @@ Dans **Models**, choisissez Par défaut, A–Z par modèle, Par fournisseur ou I
 
 `GET/PUT /api/subagent-models` conserve les choix enregistrés désactivés ou absents dans `chosen` et `available` ; `pickerAvailable` contient les identifiants routés admissibles. Models envoie `pickerOrder` et `pickerOrderMode`, jamais `models`. Une sauvegarde du roster seul conserve l’ordre. Entrée invalide ou échec de sauvegarde préserve l’état précédent.
 
-Les préréglages ordonnent tous les modèles routés visibles, y compris ceux mis en avant ; les priorités natives restent inchangées. Les préréglages affectent le catalogue Codex et les groupes routés de la découverte Claude, sans modifier le préfixe natif Claude ni les profils Desktop explicites ou la propriété des alias. Les rangs de guidage OpenCodex et les réglages de repli sont conservés ; les cinq choix annoncés nativement par Codex et le défaut recommandé peuvent changer. Aucun client n’est redémarré ; une actualisation peut rester en attente et nécessiter de rouvrir le client.
+Les préréglages ordonnent tous les modèles routés visibles, y compris ceux mis en avant ; les priorités natives restent inchangées. Les préréglages affectent le catalogue Codex et les groupes routés de la découverte Claude, sans modifier le préfixe natif Claude ni les profils Desktop explicites ou la propriété des alias. Les rangs de guidage OpenCodex et les réglages de repli sont conservés ; les 16 choix annoncés nativement par Codex et le défaut recommandé peuvent changer. Aucun client n’est redémarré ; une actualisation peut rester en attente et nécessiter de rouvrir le client.

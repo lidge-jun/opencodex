@@ -22,13 +22,13 @@ test("Subagents mounts the denser workspace as the only layout", async () => {
   expect(page.match(/^ {2}return \(/gm)?.length).toBe(1);
 });
 
-test("Subagents keeps the featured-slot contract: 5 slots, reorder, remove, autosave", async () => {
+test("Subagents keeps the featured-slot contract: capped slots, reorder, remove, autosave", async () => {
   const page = await Bun.file(new URL("../src/pages/Subagents.tsx", import.meta.url)).text();
   const workspace = await Bun.file(
     new URL("../src/components/subagents-workspace/SubagentsWorkspace.tsx", import.meta.url),
   ).text();
 
-  // Five-slot cap is a single exported FEATURED_MAX shared by page and workspace.
+  // The slot cap is a single exported FEATURED_MAX shared by page and workspace.
   expect(page).toContain("prev.length >= FEATURED_MAX");
   expect(page).toContain("FEATURED_MAX");
   expect(workspace).toContain("export const FEATURED_MAX");

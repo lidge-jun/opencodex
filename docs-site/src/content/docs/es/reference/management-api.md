@@ -97,7 +97,7 @@ El índice es privado y reconstruible. No se sobrescribe un archivo ajeno que oc
 | `GET, PUT /api/injection-model` | Leer o configurar el modelo de subagente inyectado, los ajustes de esfuerzo, prompt y orientación | 400 modelo, esfuerzo o cuerpo no válidos |
 | `POST /api/injection-model/suggest` | Dimensionar una carga de trabajo delegada descrita y proponer un modelo de delegación y esfuerzo sin escribir | 400 trabajos o modelos no válidos; 409 sin modelo de tamaño |
 | `GET, PUT /api/effort-caps` | Leer o establecer límites globales y de esfuerzo de razonamiento de subagentes | 400 valor de escalera no válido |
-| `GET, PUT /api/subagent-models` | Leer u ordenar los modelos anunciados a los sub-agentes | 400 lista inválida o más de cinco modelos |
+| `GET, PUT /api/subagent-models` | Leer u ordenar los modelos anunciados a los sub-agentes | 400 lista inválida |
 | `GET, PUT /api/subagent-model-fallback` | Leer o establecer la cadena de reserva ordenada y el intervalo de sondeo | 400 lista inválida o intervalo de sondeo |
 | `GET /api/grok` | Leer el estado de configuración administrada Grok y los modelos candidatos | Error de lectura de 400 estados |
 | `PUT /api/grok/selection` | Persisten los modelos Grok excluidos | 400 selección no válida o sobredimensionada |
