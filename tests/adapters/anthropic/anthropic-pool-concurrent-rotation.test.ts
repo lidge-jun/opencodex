@@ -6,7 +6,10 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
-import { clearAnthropicAccountPoolState, forgetAnthropicFailoverQuorum, resetAnthropicRoutingForManualSelection, resolveAnthropicAccountForSession, takeAnthropicRotationTurn } from "../../../src/oauth/anthropic-routing";
+import {
+  clearAnthropicAccountPoolState, clearAnthropicSessionAffinityForAccount, commitAnthropicSelectionRouting, forgetAnthropicFailoverQuorum, resetAnthropicRoutingForManualSelection,
+  resolveAnthropicAccountForSession, takeAnthropicRotationTurn,
+} from "../../../src/oauth/anthropic-routing";
 import { clearAnthropicRatePauses, pauseAnthropicRateAdmission } from "../../../src/oauth/anthropic-rate-limit-policy";
 import { anthropicModelExhausted } from "../../../src/oauth/anthropic-model-quota";
 import { clearGenericFailoverHealth } from "../../../src/oauth/generic-account-failover";
@@ -240,6 +243,28 @@ test("a placement is shared only while its account can serve the requested model
   expect(place().accountId).not.toBe(first.accountId);
 });
 
+test("a placement outlives commits and placements on other accounts", async () => {
+  const ids = await seed(6);
+  const config = pooled(() => answer(false));
+  await useUpManualChoice(config);
+  const place = (accounts?: string[]) => {
+    const routeDecision = accounts ? { position: 1, accounts, fallback: false } : null;
+    const options = { config, sessionKey: "placed", model: "claude-sonnet-4-5", routeDecision };
+    return takeAnthropicRotationTurn(resolveAnthropicAccountForSession("placed", config, Date.now(), routeDecision, options.model), options).accountId!;
+  };
+  // Two models of one new conversation whose routes allow different accounts.
+  const [first, second] = [place(ids.slice(0, 3)), place(ids.slice(3))];
+  expect([place(ids.slice(0, 3)), place(ids.slice(3))]).toEqual([first, second]);
+
+  // A request that chose its account earlier commits after the conversation was placed again.
+  const placed = place(), earlier = ids.find(id => id !== placed)!;
+  const before = captureOAuthAccountSelection("anthropic")!;
+  const committed = (await commitOAuthAccountSelection("anthropic", earlier, { expectedSelection: before, requireUsableAccount: true }))!;
+  expect(commitAnthropicSelectionRouting(earlier, before, committed, { config, sessionKey: "placed", reason: "affinity" })).toBe(true);
+  clearAnthropicSessionAffinityForAccount(earlier);
+  expect(place()).toBe(placed);
+});
+
 test("a placement made while the chosen account was throttled does not replace the manual choice", async () => {
   const ids = await seed(3);
   const config = pooled(() => answer(false));
@@ -268,8 +293,10 @@ async function lateRefusals(config: OcxConfig, key: string): Promise<{ refused: 
   let refusing: string | undefined;
   const reply = (config.providers.anthropic as OcxProviderConfig & { fetch: typeof fetch }).fetch;
   (config.providers.anthropic as OcxProviderConfig & { fetch: typeof fetch }).fetch = (async (input, init) => {
-    const response = await reply(input, init);
+    const answered = reply(input, init);
+    // The fixture records a send before it answers, so this is the number of this very send.
     const mine = sent.length, authorization = sent.at(-1)!.authorization!;
+    const response = await answered;
     if (authorization !== refusing) return response;
     await Bun.sleep(mine * 30);
     return limited();
@@ -293,7 +320,15 @@ test("parallel requests of one conversation follow the first replacement after a
 
 test("with the pool off, late refusals use the account that already took over", async () => {
   const ids = await seed(4);
-  const { retried } = await lateRefusals(configFor(() => answer(false)), "pool-off");
+  // Every account has a known reading, and the one that takes over soon has the highest. A late refusal that
+  // ranked the accounts again would therefore move on to the next one.
+  const used = new Map(ids.map((_, index) => [bearer(index), 0.2 + index / 100]));
+  for (const [index, id] of ids.entries()) setCachedProviderAccountQuotaForTests("anthropic", id, { fiveHourPercent: 20 + index, weeklyPercent: 10 });
+  const { retried } = await lateRefusals(configFor(() => {
+    const account = sent.at(-1)!.authorization!;
+    used.set(account, used.get(account)! + 0.05);
+    return answer(false, used.get(account)!.toFixed(2), "0.10");
+  }), "pool-off");
   expect(new Set(retried).size).toBe(1);
   expect(retried).toEqual(Array(4).fill(bearer(ids.indexOf(captureOAuthAccountSelection("anthropic")!.accountId))));
 }, 30_000);

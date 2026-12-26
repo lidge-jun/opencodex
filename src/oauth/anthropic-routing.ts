@@ -272,7 +272,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
   function admitted(config: OcxConfig): boolean { return configuredAnthropicInstance(config, instance) === instance; }
   const upstreamHealth = new RoutingMap<string, AccountHealth>();
   const sessionAffinity = new AnthropicSessionAffinityStore(instance);
-  /** New conversations between their placement and its commit, by affinity key. */
+  /** New conversations between their placement and its commit. Model routes with other accounts are placed separately. */
   const placements = new RoutingMap<string, { accountId: string; selection: OAuthAccountSelection; at: number }>();
   const affinityKey = (key: string | null | undefined) => anthropicAffinityDigest(instance, normalizeAffinityComponent(key));
   // Undefined means this runtime has not admitted a selection yet; null means consumed.
@@ -1296,6 +1296,11 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     notePoolRotationSuccess(poolKey, accountId, limit);
   }
 
+  function placementKey(options: AnthropicSelectionRoutingOptions): string | null {
+    const key = affinityKey(options.sessionKey);
+    return key && JSON.stringify([key, options.routeDecision?.accounts ?? null]);
+  }
+
   /**
    * Settle a pool selection in the same synchronous step that made it, and move the rotation on. The
    * commit waits for the credential and the store, and conversations that start in that time must not
@@ -1305,7 +1310,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
    */
   function takeAnthropicRotationTurn(selection: AnthropicAccountSelection, options: AnthropicSelectionRoutingOptions): AnthropicAccountSelection {
     if (!selection.accountId || selection.reason === "affinity" || !isAnthropicAccountPoolEnabled(options.config)) return selection;
-    const key = affinityKey(options.sessionKey);
+    const key = placementKey(options);
     const current = captureOAuthAccountSelection(PROVIDER);
     const now = Date.now();
     const placed = key ? placements.get(key) : undefined;
@@ -1339,7 +1344,9 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     if (isAnthropicAccountPoolEnabled(options.config)) {
       if (!options.rotationTurnTaken) advanceRotation(accountId, options);
       const key = affinityKey(options.sessionKey);
-      if (key) placements.delete(key);
+      // A request that chose before a refusal must not end the placement made after it.
+      const placement = placementKey(options);
+      if (placement && placements.get(placement)?.accountId === accountId) placements.delete(placement);
       const bound = key ? sessionAffinity.get(key) : undefined;
       const eligibleAtCommit = options.routeDecision && bound ? getEligibleAnthropicAccounts() : [];
       const preserveExcludedAffinity = options.routeDecision && bound && bound.accountId !== accountId
