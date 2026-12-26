@@ -109,9 +109,11 @@ To pause access without signing out, turn off **Let agents use Colab** or run `o
 Agents can still cancel jobs and stop runtimes in the selected account. OpenCodex withholds job
 output while access is off. Agents can check the progress of file transfers they already started.
 The MCP server checks access before opening a local code file, reading an upload or preparing a
-download. It checks again before saving a download under its final name. If it cannot confirm
-access, it leaves the destination file alone. Pausing cannot undo a file operation that has
-already started or remove a folder created during preparation.
+download. For downloads, it also confirms that the settings still match the proxy's decision when
+it asks the operating system to create or replace the destination. If you pause first, it leaves
+the destination alone. A file operation already submitted, including a copy, can finish. Folders
+created during preparation remain. If the proxy cannot confirm the settings, update OpenCodex and
+restart the proxy and MCP client.
 
 ### Recover your settings
 
@@ -136,8 +138,9 @@ OpenCodex therefore gives a runtime back after 30 minutes without work, unless t
 another time, and when OpenCodex stops. You can stop one at any time in the dashboard or with
 `ocx colab stop`.
 
-There are no further limits unless you want them. **Advanced** in the dashboard sets how many
-runtimes may exist at the same time and how long one may live.
+Under **Advanced**, you can limit how long a runtime lasts and how many can run at once per
+account. The same limit applies independently to each account. If you switch accounts, existing
+runtimes can keep using the previous account's compute units.
 
 ## Privacy
 
@@ -174,6 +177,9 @@ ocx colab disconnect
 ocx logout google-colab
 ocx colab setup --remove
 ```
+
+If you sign in again while OpenCodex is stopping runtimes, it keeps the new sign-in and reports a
+conflict. Check which account is selected before deciding whether to sign out again.
 
 If `ocx logout google-colab` exits with code 6 (`cleanupIncomplete`), the account was removed but some
 runtimes might still use compute units. Check **Manage sessions** in Colab. Do not repeat the

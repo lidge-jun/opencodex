@@ -244,6 +244,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `gui/src/components/google-colab/` | [`colab.md`](colab.md) |
 | `gui/src/components/session-inspector/` | [`session-inspector.md`](session-inspector.md) |
 | `gui/src/hooks/useProviderAccountPools.ts` | [`account-auto-pause.md`](account-auto-pause.md) |
+| `gui/src/i18n/colab-copy.ts` | [`colab.md`](colab.md) |
 | `gui/src/pages/Sessions.tsx` | [`session-inspector.md`](session-inspector.md) |
 | `native/ocx-child/` | [`remote-link.md`](remote-link.md) |
 | `scripts/` | [`overview.md`](overview.md)<br>[`clients/client-support-matrix.md`](clients/client-support-matrix.md)<br>[`ops/docs-and-release.md`](ops/docs-and-release.md)<br>[`ops/windows-code-signing.md`](ops/windows-code-signing.md) |
@@ -624,6 +625,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/management/logs-usage-routes.ts` | [`usage-client-attribution.md`](usage-client-attribution.md) |
 | `src/server/management/model-routes.ts` | [`pricing.md`](pricing.md) |
 | `src/server/management/model-row-price.ts` | [`pricing.md`](pricing.md) |
+| `src/server/management/oauth-account-routes.ts` | [`colab.md`](colab.md) |
 | `src/server/management/provider-credential-release.ts` | [`providers/oauth-credential-siblings.md`](providers/oauth-credential-siblings.md) |
 | `src/server/management/provider-overwrite-carry.ts` | [`providers/hosted-tool-denials.md`](providers/hosted-tool-denials.md) |
 | `src/server/management/quota-pool-routes.ts` | [`quota-pool.md`](quota-pool.md) |

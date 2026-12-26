@@ -1524,6 +1524,13 @@ export async function setAccountPaused(
 
 export class AccountSwitchRefusedError extends Error {}
 
+export class LoginChangedDuringRemovalError extends Error {
+  constructor() {
+    super("The sign-in changed during cleanup. The new sign-in was kept. Check the account before removing it.");
+    this.name = "LoginChangedDuringRemovalError";
+  }
+}
+
 const removalReservationPath = (provider: string, preventSwitch = true) =>
   join(getConfigDir(), `auth.${provider}.${preventSwitch ? "removal" : "logout"}.lock`);
 
@@ -1562,25 +1569,39 @@ export async function reserveLoginOnlyRemoval(provider: string, accountId: strin
   const writer = await createOAuthFileLock({ path: getAuthStoreLockPath(), staleAfterMs: 30_000 }).acquire();
   try {
     const set = getAccountSet(provider);
-    if (!set?.accounts.some(account => account.id === accountId)) return null;
+    const account = set?.accounts.find(row => row.id === accountId);
+    if (!set || !account) return null;
     if (preventSwitch && set.accounts.length > 1 && set.activeAccountId === accountId) throw new AccountSwitchRefusedError();
     // The auth writer serializes both claims. Check the other mode under it, before stopping
     // any runtime. An explicit logout can still promote a survivor when its own commit runs.
     const other = removalReservationPath(provider, !preventSwitch);
     if (lstatSync(other, { throwIfNoEntry: false })) (await claimRemovalReservation(other)).release();
-    return await claimRemovalReservation(removalReservationPath(provider, preventSwitch));
+    // A refresh keeps both identities. A new sign-in in the same slot rotates loginId.
+    const target = { loginId: account.loginId, loginOnlyRegistrationId: account.loginOnlyRegistrationId };
+    const held = await claimRemovalReservation(removalReservationPath(provider, preventSwitch));
+    return { target, release: () => held.release() };
   } finally {
     writer.release();
   }
 }
 
 /** Remove by id. Check consent under the writer lock before promoting a survivor. */
-export async function removeAccount(provider: string, accountId: string, preventSwitch = false): Promise<boolean> {
+export async function removeAccount(
+  provider: string, accountId: string, preventSwitch = false,
+  expected?: Pick<ProviderAccount, "loginId" | "loginOnlyRegistrationId">,
+): Promise<boolean> {
   provider = oauthCredentialSlot(provider);
   const removed = await mutateStore(store => {
     const set = store[provider];
     if (!set) return false;
     const before = set.accounts.length;
+    if (expected) {
+      const current = set.accounts.find(account => account.id === accountId);
+      if (!current) return false;
+      if (current.loginId !== expected.loginId || current.loginOnlyRegistrationId !== expected.loginOnlyRegistrationId) {
+        throw new LoginChangedDuringRemovalError();
+      }
+    }
     if (preventSwitch && before > 1 && set.activeAccountId === accountId) throw new AccountSwitchRefusedError();
     set.accounts = set.accounts.filter(a => a.id !== accountId);
     if (set.accounts.length === before) return false;
@@ -1594,7 +1615,7 @@ export async function removeAccount(provider: string, accountId: string, prevent
       set.activeAccountId = next.id;
     }
     return true;
-  }, [provider, accountId], { scrubLegacyBackup: removed => removed ? [provider] : [] });
+  }, [provider, accountId, expected], { scrubLegacyBackup: removed => removed ? [provider] : [] });
   return removed;
 }
 

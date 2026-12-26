@@ -226,7 +226,7 @@ export interface LocalTarget {
    * Give the finished file its name. Until then nothing stands at `path`. It takes one step, except
    * for a new file on a volume without hard links, where the content is copied under the name.
    */
-  commit(signal?: AbortSignal, authorize?: () => Promise<void>): Promise<void>;
+  commit(signal?: AbortSignal, authorize?: () => Promise<FileSubmission>): Promise<void>;
   /** Forget an unfinished file. Harmless after `commit`. */
   discard(): Promise<void>;
 }
@@ -239,19 +239,24 @@ function alreadyThere(path: string): LocalFileError {
 
 const taken = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === "EEXIST";
 
-type PublicationCheck = () => Promise<void>;
+/** Issue the file operation synchronously. Its completion is awaited outside the policy lock. */
+export type FileSubmission = <T>(issue: () => Promise<T>) => Promise<T>;
 /** Keep a policy refusal distinct from a filesystem error. */
 class AccessCheckFailed extends Error {}
 
 /** Fails when the name is taken, without a moment in which another file could be replaced. */
-async function publishNew(temporary: string, target: string, path: string, check: PublicationCheck, signal?: AbortSignal): Promise<void> {
-  await check();
+async function publishNew(temporary: string, target: string, path: string, publish: FileSubmission, signal?: AbortSignal): Promise<void> {
+  let attempted = false;
   try {
-    await fs.link(temporary, target);
+    await publish(() => {
+      attempted = true;
+      return fs.link(temporary, target);
+    });
   } catch (error) {
+    if (!attempted) throw error;
     if (taken(error)) throw alreadyThere(path);
     // For example FAT32, exFAT or a cloud drive: no hard links.
-    await copyToNew(temporary, target, path, check, signal);
+    await copyToNew(temporary, target, path, publish, signal);
   }
   // The file is saved now. What another program still holds goes with a later download.
   await fs.rm(temporary, { force: true }).catch(() => undefined);
@@ -275,13 +280,12 @@ async function emptyCopy(copy: FileHandle): Promise<void> {
  * Write the content into a file that this call creates itself. A rename onto a reserved name could
  * replace what another writer put there meanwhile; here such a file is never written to or removed.
  */
-async function copyToNew(temporary: string, target: string, path: string, check: PublicationCheck, signal?: AbortSignal): Promise<void> {
+async function copyToNew(temporary: string, target: string, path: string, publish: FileSubmission, signal?: AbortSignal): Promise<void> {
   const from = await fs.open(temporary, "r");
   let to: FileHandle | undefined;
   try {
     try {
-      await check();
-      to = await fs.open(target, "wx").catch((error: unknown) => { throw taken(error) ? alreadyThere(path) : error; });
+      to = await publish(() => fs.open(target, "wx")).catch((error: unknown) => { throw taken(error) ? alreadyThere(path) : error; });
       const buffer = new Uint8Array(1024 * 1024);
       for (;;) {
         signal?.throwIfAborted();
@@ -304,10 +308,9 @@ async function copyToNew(temporary: string, target: string, path: string, check:
 }
 
 /** Replace what stands at the name. On Windows a virus scanner can hold the old file for a moment. */
-async function publishOver(temporary: string, target: string, check: PublicationCheck): Promise<void> {
+async function publishOver(temporary: string, target: string, publish: FileSubmission): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
-    await check();
-    try { return await rename(temporary, target); }
+    try { return await publish(() => rename(temporary, target)); }
     catch (error) {
       if (attempt === 5 || !transientWindowsReplaceCode(process.platform, error)) throw error;
       await Bun.sleep(50 * attempt);
@@ -381,18 +384,25 @@ export async function createLocalFile(path: string, fallbackName: string, overwr
           staged = opened;
           await handle.close();
           state = "closed";
-          const check = async (): Promise<void> => {
+          const publish: FileSubmission = async issue => {
             signal?.throwIfAborted();
-            try { await authorize?.(); }
+            let permission: FileSubmission | undefined;
+            try { permission = await authorize?.(); }
             catch (cause) { throw new AccessCheckFailed("Could not confirm file access", { cause }); }
             // Check the path after the proxy answers, including on a retry or copy fallback.
             if (await realpath(parent) !== parent || !await stillAt(opened, temporary)) {
               throw new LocalFileError("file_changed", `The folder or staged file of ${path} changed during the download. Try again.`);
             }
             signal?.throwIfAborted();
+            if (!authorize) return issue();
+            try {
+              if (!permission) throw new Error("Missing file permission");
+              return permission(issue);
+            }
+            catch (cause) { throw new AccessCheckFailed("Could not confirm file access", { cause }); }
           };
-          if (overwrite) await publishOver(temporary, target, check);
-          else await publishNew(temporary, target, path, check, signal);
+          if (overwrite) await publishOver(temporary, target, publish);
+          else await publishNew(temporary, target, path, publish, signal);
           state = "done";
         } catch (error) {
           await discard();

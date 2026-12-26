@@ -52,6 +52,22 @@ describe("switching", () => {
     expect(await ocx.call("POST", "/api/colab/run", { client: "client-a", code: "1", runtime: one })).toMatchObject({ status: 404, body: { code: "runtime_not_found" } });
   });
 
+  test("one shared limit of one runtime is enforced separately for each account", async () => {
+    expect((await ocx.call("PUT", "/api/colab/settings", { limits: { maxRuntimes: 1 } })).status).toBe(200);
+    const one = await ocx.ready();
+    expect((await use(second)).status).toBe(200);
+    const two = await ocx.ready();
+    expect(two).not.toBe(one);
+    for (const account of [second, first]) {
+      if (account !== inUse()) expect((await use(account)).status).toBe(200);
+      expect(await ocx.call("POST", "/api/colab/runtimes", {})).toMatchObject({
+        status: 409, body: { code: "limit_reached", error: expect.stringContaining("this account") },
+      });
+      expect(inUse()).toBe(account);
+    }
+    expect(colab.runtimes.size).toBe(2);
+  });
+
   test("nothing switches by itself: not at a limit, not without the hardware, not when the sign-in has expired", async () => {
     colab.onCreate = () => Response.json({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: MARKER } }, { status: 429 });
     const limited = await ocx.call<{ jobId: string }>("POST", "/api/colab/runtimes", { waitMs: 0 });
@@ -502,6 +518,41 @@ describe("removing an account", () => {
     expect(ocx.google.calls.filter(call => call.method === "DELETE")).toEqual([]);
     expect(await ocx.job("run", { runtime: id })).toMatchObject({ status: "done" });
   });
+
+  for (const mode of ["guarded", "logout"] as const) {
+    test(`a fresh sign-in during ${mode} cleanup survives the pending removal`, async () => {
+      await ocx.ready();
+      if (mode === "guarded") await use(second);
+      const selected = inUse();
+      const current = () => getAccountSet(ID)!.accounts.find(row => row.id === first);
+      const old = current()!.loginId;
+      const release = Promise.withResolvers<void>();
+      const entered = Promise.withResolvers<void>();
+      const answer = ocx.google.intercept!;
+      ocx.google.intercept = async (url, init) => {
+        if (init.method === "DELETE") { entered.resolve(); await release.promise; }
+        return answer(url, init);
+      };
+      const pending = mode === "guarded" ? guarded(first) : ocx.call("POST", `/api/oauth/logout?provider=${ID}`);
+      let fresh: string | undefined;
+      try {
+        await entered.promise;
+        // Exercise the reauthentication commit independently of the browser's own runtime cleanup.
+        const prior = current()!;
+        expect(await saveAccountCredential(ID, first, { ...prior.credential }, { rotateLoginId: true })).toBe(true);
+        fresh = current()!.loginId;
+        expect(fresh).toBeDefined();
+        expect(fresh).not.toBe(old);
+      } finally { release.resolve(); }
+      const result = await pending;
+      expect(result).toMatchObject({ status: 409, body: { code: "login_changed" } });
+      expect(JSON.stringify(result.body)).not.toContain(fresh!);
+      expect(current()?.loginId).toBe(fresh);
+      expect(inUse()).toBe(selected);
+      expect((await use(first)).status).toBe(200);
+      expect(await ocx.job("run")).toMatchObject({ status: "done" });
+    });
+  }
 
   test("an accepted removal blocks a later selection but permits cleanup and token refresh", async () => {
     const id = await ocx.ready();

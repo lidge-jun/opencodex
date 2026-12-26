@@ -8,7 +8,10 @@ import { pathToFileURL } from "node:url";
 import {
   automaticProjectPaths, createLocalFile, FILE_PART_BYTES, LocalFileError, openLocalFile, readCodeFile, resolveAllowedFolders, type AllowedFolders, type FolderSources,
 } from "../../src/colab/local-files";
-import { ColabToolError, type SendToColab } from "../../src/colab/mcp-proxy";
+import { colabPolicyRevision } from "../../src/colab/file-policy";
+import { updateColabSettings } from "../../src/colab/state";
+import { authorizeFilePublication, ColabToolError, type SendToColab } from "../../src/colab/mcp-proxy";
+import * as mutation from "../../src/config/mutation-lock";
 import { startDownload, startUpload, Transfers } from "../../src/colab/mcp-transfers";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -330,6 +333,18 @@ describe("writing", () => {
 });
 
 describe("a transfer that takes longer than one call", () => {
+  let previous: string | undefined;
+  beforeEach(() => {
+    previous = process.env.OPENCODEX_HOME;
+    process.env.OPENCODEX_HOME = openCodexHome;
+    writeFileSync(join(openCodexHome, "colab.json"), JSON.stringify({ version: 1, agentAccess: true, limits: {} }));
+  });
+  afterEach(() => {
+    if (previous === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previous;
+  });
+  const grant = () => Response.json({ agentAccess: true, revision: colabPolicyRevision(openCodexHome) });
+
   test("answers in_progress, goes on, and gives its result to a later call", async () => {
     const release = Promise.withResolvers<void>();
     const send: SendToColab = async () => { await release.promise; return Response.json({ path: "/content/code.py" }); };
@@ -371,12 +386,48 @@ describe("a transfer that takes longer than one call", () => {
     expect(await messageOf(new ColabToolError("transfer_failed", "The runtime refused the last part."))).toBe("The runtime refused the last part.");
   });
 
+  test.each(["new", "overwrite"])("a pause after the last access reply blocks the pending %s", async mode => {
+    const transfers = new Transfers();
+    const name = mode === "new" ? "new.txt" : "code.py";
+    const send: SendToColab = async url => {
+      if (!url.includes("accessOnly=1")) return new Response("ok", { headers: { "x-colab-file-size": "2" } });
+      const decision = grant();
+      // The proxy approved the old file. Change the policy before MCP can publish it.
+      updateColabSettings({ agentAccess: false });
+      return decision;
+    };
+    const id = await startDownload(transfers, send,
+      { remotePath: "result", path: name, runtime: "ocx-one", client: "a", overwrite: mode === "overwrite" }, allowed);
+    expect(await codeOf(transfers.wait(id, 5_000))).toBe("access_unverified");
+    expect(readFileSync(join(project, "code.py"), "utf8")).toBe("print(1)");
+    expect(readdirSync(project).sort()).toEqual([".ocx", "code.py"]);
+  });
+
+  test("a lock-release error cannot mask a submission or start a second operation", async () => {
+    const submit = await authorizeFilePublication(async () => grant(), new AbortController().signal);
+    const locked = mutation.withConfigMutationLockSync;
+    const spy = spyOn(mutation, "withConfigMutationLockSync").mockImplementation((run, dir) => {
+      locked(run, dir);
+      throw new Error("release failed");
+    });
+    let count = 0;
+    try {
+      const outcome = submit(() => {
+        mutation.readConfigGenerationInCurrentMutationTransaction();
+        count++;
+        return Promise.resolve("submitted");
+      });
+      expect(await outcome).toBe("submitted");
+      expect(count).toBe(1);
+    } finally { spy.mockRestore(); }
+  });
+
   test("fallback to an exclusive copy needs a fresh grant before creating the name", async () => {
     const transfers = new Transfers();
     const link = spyOn(fs, "link").mockRejectedValueOnce(Object.assign(new Error("unsupported"), { code: "ENOTSUP" }));
     let checks = 0;
     const send: SendToColab = async path => {
-      if (path === "/api/colab?accessOnly=1") return Response.json({ agentAccess: ++checks === 1 });
+      if (path.includes("accessOnly=1")) return ++checks === 1 ? grant() : Response.json({ agentAccess: false });
       return new Response("ok", { headers: { "x-colab-file-size": "2" } });
     };
     try {
@@ -395,7 +446,7 @@ describe("a transfer that takes longer than one call", () => {
     const reply = Promise.withResolvers<void>();
     let reads = 0;
     const send: SendToColab = async (path, request) => {
-      if (path === "/api/colab?accessOnly=1") {
+      if (path.includes("accessOnly=1")) {
         expect(request.continuation).toBeUndefined();
         await reply.promise;
         throw new ColabToolError("proxy_unreachable", "Offline");
@@ -477,7 +528,7 @@ describe("a transfer that takes longer than one call", () => {
     const transfers = new Transfers();
     let calls = 0;
     const send: SendToColab = async path => {
-      if (path === "/api/colab?accessOnly=1") return Response.json({ agentAccess: true });
+      if (path.includes("accessOnly=1")) return grant();
       return ++calls === 1 ? new Response("abcd", { headers: { "x-colab-file-size": "10" } }) : new Response(tail);
     };
     const request = { remotePath: "a", path: "code.py", overwrite: true, runtime: "ocx-one", client: "a" };

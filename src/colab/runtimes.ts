@@ -366,7 +366,7 @@ export class ColabRuntimes {
         if (active.account !== account || active.loginId !== loginId || active.registrationId !== registrationId) throw new ColabApiError("account_changed");
         const { maxRuntimes } = readColabState().limits;
         if (maxRuntimes !== undefined && rows.filter(other => other.account === account).length >= maxRuntimes) {
-          throw new ColabRequestError("limit_reached", `The user allows at most ${maxRuntimes} Colab runtime${maxRuntimes === 1 ? "" : "s"} at a time. Use or stop a running one.`);
+          throw new ColabRequestError("limit_reached", `The user allows at most ${maxRuntimes} Colab runtime${maxRuntimes === 1 ? "" : "s"} at a time for this account. Use or stop a running one.`);
         }
         return [...rows, row];
       }));

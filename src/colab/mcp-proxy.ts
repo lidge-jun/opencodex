@@ -4,6 +4,7 @@
  * passes on names an address, a port or a path.
  */
 import type { RuntimeApiDeps } from "../cli/runtime-api";
+import type { FileSubmission } from "./local-files";
 import { agentEnableUrl } from "./mcp-results";
 
 /** Text for the agent, and through it for the user. */
@@ -41,16 +42,47 @@ export const MAY_RUN = "What was started may be running: look in colab_status be
 export const SHORT_REQUEST_MS = 50_000;
 
 /** Check with the local proxy. A transfer can outlive both a tool call and an earlier grant. */
-export async function checkFileAccess(send: SendToColab, signal: AbortSignal): Promise<void> {
+export async function checkFileAccess(send: SendToColab, signal: AbortSignal, publish = false): Promise<string | undefined> {
   signal.throwIfAborted();
-  const response = await send("/api/colab?accessOnly=1", { method: "GET", signal, timeoutMs: SHORT_REQUEST_MS });
+  const path = publish ? "/api/colab?accessOnly=1&publish=1" : "/api/colab?accessOnly=1";
+  const response = await send(path, { method: "GET", signal, timeoutMs: SHORT_REQUEST_MS });
   // Older proxies return a complete status here. Never assume a missing decision means yes.
-  const status = await response.json().catch(() => null) as { agentAccess?: boolean; signIn?: { state?: string } } | null;
+  const status = await response.json().catch(() => null) as { agentAccess?: boolean; signIn?: { state?: string }; revision?: unknown } | null;
   if (status?.agentAccess === false) throw new ColabToolError("agent_access_off", "The user has turned off Google Colab for agents.");
   if (status?.agentAccess !== true || (status.signIn !== undefined && status.signIn?.state !== "signed_in")) {
     throw new ColabToolError("access_unverified", "OpenCodex could not confirm file access. Check colab_status before trying again.");
   }
   signal.throwIfAborted();
+  if (!publish) return;
+  if (typeof status.revision !== "string" || !/^[a-f0-9]{64}$/.test(status.revision)) {
+    throw new ColabToolError("access_unverified", "The proxy did not confirm the download settings. The user can update OpenCodex and restart the proxy and MCP client.");
+  }
+  return status.revision;
+}
+
+/** Serialize the actual syscall submission with changes to the proxy's settings. */
+export async function authorizeFilePublication(send: SendToColab, signal: AbortSignal): Promise<FileSubmission> {
+  const revision = await checkFileAccess(send, signal, true);
+  const unconfirmed = () => new ColabToolError("access_unverified", "OpenCodex could not confirm permission to save this download. Check colab_status.");
+  if (!revision) throw unconfirmed();
+  const { withConfigMutationLockSync } = await import("../config/mutation-lock");
+  const { colabPolicyRevision } = await import("./file-policy");
+  const { getConfigDir } = await import("../config/config-dir");
+  const dir = getConfigDir();
+  return <T>(issue: () => Promise<T>): Promise<T> => {
+    let submitted: Promise<T> | undefined;
+    try {
+      withConfigMutationLockSync(() => {
+        if (signal.aborted || colabPolicyRevision(dir) !== revision) return;
+        // No await under the lock. Never replay a submitted operation even if COMMIT fails.
+        submitted = issue();
+      }, dir);
+    } catch {
+      if (!submitted) throw unconfirmed();
+    }
+    if (!submitted) throw unconfirmed();
+    return submitted;
+  };
 }
 
 async function refusalOf(response: Response): Promise<ColabToolError> {

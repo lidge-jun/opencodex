@@ -253,7 +253,7 @@ export async function removeOAuthAccount(provider: string, accountId: string, pr
     : undefined;
   if (reservation === null) return { removed: false };
   try {
-    const remove = () => removeAccount(provider, accountId, preventSwitch);
+    const remove = () => removeAccount(provider, accountId, preventSwitch, reservation?.target);
     const { value: removed, ...cleanup } = await OAUTH_PROVIDERS[provider]?.endSignIn?.(accountId, remove) ?? { value: await remove() };
     return { removed, ...cleanup };
   } finally {

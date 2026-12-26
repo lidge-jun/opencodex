@@ -7,7 +7,7 @@
  * `src/oauth/google-colab.ts` uses that secret; everything shown goes through `summarizeColabClient`.
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { getColabStatePath } from "./file-policy";
 import { hardenExistingSecret } from "../config";
 import { atomicWriteFile, isMissingPathError } from "../config/atomic-write";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../config/mutation-lock";
@@ -125,9 +125,7 @@ function cachedSignedInClient(path: string): GoogleOAuthClient | null | undefine
   return cached.client;
 }
 
-export function getColabStatePath(): string {
-  return join(getConfigDir(), "colab.json");
-}
+export { getColabStatePath };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);

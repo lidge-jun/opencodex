@@ -76,8 +76,15 @@ describe("GET /api/colab", () => {
     await google.signIn();
     google.calls.length = 0;
     expect(await access()).toEqual({ status: 200, body: { agentAccess: true } });
+    const publication = () => call("GET", "/api/colab?accessOnly=1&publish=1");
+    const allowed = await publication();
+    expect(allowed).toEqual({ status: 200, body: { agentAccess: true, revision: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+    expect((await publication()).body).toEqual(allowed.body);
     expect((await call("PUT", "/api/colab/settings", { agentAccess: false })).status).toBe(200);
     expect(await access()).toMatchObject({ status: 403, body: { code: "agent_access_off" } });
+    expect(await publication()).toMatchObject({ status: 403, body: { code: "agent_access_off" } });
+    expect((await call("PUT", "/api/colab/settings", { agentAccess: true })).status).toBe(200);
+    expect((await publication()).body).not.toEqual(allowed.body);
     writeFileSync(join(google.home, "colab.json"), "{");
     expect((await access()).body).toMatchObject({ code: "settings_damaged" });
     expect(google.calls).toEqual([]);

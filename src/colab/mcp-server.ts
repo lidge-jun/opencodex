@@ -103,11 +103,11 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
 
   /** Resolve projects afresh on every call. Asking the client for roots can take time,
    * so check access afterwards, before touching any project file or directory. */
-  async function allowedFolders(send: SendToColab, signal: AbortSignal): Promise<AllowedFolders> {
+  async function allowedFolders(send: SendToColab, signal: AbortSignal, download = false): Promise<AllowedFolders> {
     const { getConfigDir } = await import("../config/config-dir");
     const roots = options.roots ?? [];
     const offered = roots.length > 0 ? [] : await clientRoots(signal);
-    await checkFileAccess(send, signal);
+    await checkFileAccess(send, signal, download);
     return resolveAllowedFolders({ roots, clientRoots: offered, cwd: process.cwd(), openCodexHome: getConfigDir() });
   }
 
@@ -278,7 +278,7 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     async (input, call) => {
       const send = await openColabProxy(options);
-      const allowed = await allowedFolders(send, call.signal);
+      const allowed = await allowedFolders(send, call.signal, true);
       const id = await startDownload(transfers, send, { remotePath: input.remote_path, path: input.path, runtime: input.runtime, overwrite: input.overwrite === true, client }, allowed);
       return transfers.wait(id, call.waitLeftMs(), call.signal);
     });

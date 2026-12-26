@@ -49,7 +49,7 @@ import {
   supportsDeviceLoginMode,
   waitForLoginSettled,
 } from "../../oauth";
-import { AccountSwitchRefusedError, OAuthMutationBusyError } from "../../oauth/store";
+import { AccountSwitchRefusedError, LoginChangedDuringRemovalError, OAuthMutationBusyError } from "../../oauth/store";
 import { isOAuthCredentialSiblingOf, oauthCredentialSiblingsOf, oauthCredentialSlot } from "../../oauth/credential-siblings";
 import {
   ANTIGRAVITY_RISK_PROVIDER,
@@ -469,6 +469,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       logout = await signOutOfOAuthAccount(provider, undefined, preventSwitch);
     } catch (error) {
       if (error instanceof AccountSwitchRefusedError) return switchRefusal();
+      if (error instanceof LoginChangedDuringRemovalError) return jsonResponse({ error: error.message, code: "login_changed" }, 409);
       throw error;
     }
     const { warning, cleanupIncomplete } = logout;
@@ -1164,6 +1165,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       result = await removeOAuthAccount(provider, id, preventSwitch);
     } catch (error) {
       if (error instanceof AccountSwitchRefusedError) return switchRefusal();
+      if (error instanceof LoginChangedDuringRemovalError) return jsonResponse({ error: error.message, code: "login_changed" }, 409);
       throw error;
     }
     const { removed, warning, cleanupIncomplete } = result;

@@ -10,6 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { pathToFileURL } from "node:url";
+import { colabPolicyRevision } from "../../src/colab/file-policy";
 import type { JobView } from "../../src/colab/jobs";
 import type { RuntimeView } from "../../src/colab/runtimes";
 import { removeTreeWithRetry } from "./remove-tree";
@@ -85,6 +86,7 @@ export class ColabStandIn {
   /** Keep policy reads separate from the requests that actually perform work. */
   accessChecks = 0;
   access = () => Response.json({ agentAccess: true });
+  provideRevision = true;
   /** Files on the pretend runtime, by path. */
   readonly files = new Map<string, Uint8Array[]>();
   /** Answers first; undefined leaves the request to the defaults. */
@@ -97,6 +99,7 @@ export class ColabStandIn {
 
   constructor() {
     mkdirSync(this.project);
+    writeFileSync(join(this.openCodexHome, "colab.json"), JSON.stringify({ version: 1, agentAccess: true, limits: {} }));
   }
 
   async #serve(request: Request): Promise<Response> {
@@ -112,7 +115,10 @@ export class ColabStandIn {
     };
     if (seen.method === "GET" && seen.path === "/api/colab" && seen.query.accessOnly === "1") {
       this.accessChecks++;
-      return this.access();
+      const response = this.access();
+      if (seen.query.publish !== "1" || !this.provideRevision || !response.ok) return response;
+      const body = await response.json() as object;
+      return Response.json({ ...body, revision: colabPolicyRevision(this.openCodexHome) });
     }
     this.requests.push(seen);
     return await this.answer(seen) ?? this.#default(seen, bytes);

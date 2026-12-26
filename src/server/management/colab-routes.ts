@@ -6,6 +6,7 @@
  * holds no Google credential. Every error here carries fixed text and a code.
  */
 import { ColabRequestError, describeColabError } from "../../colab/errors";
+import { colabPolicyRevision } from "../../colab/file-policy";
 import { FILE_PART_MAX_BYTES, remotePath } from "../../colab/files";
 import { ColabApiError, currentColabAccount } from "../../colab/google-api";
 import type { Job, JobView } from "../../colab/jobs";
@@ -285,9 +286,13 @@ export async function handleColabRoutes(ctx: ManagementContext): Promise<Respons
     // A local file operation needs only the current decision. Do not contact Google,
     // collect job output or trigger background runtime cleanup for this check.
     if (url.searchParams.get("accessOnly") === "1") return answered(async () => {
+      const publish = url.searchParams.get("publish") === "1";
+      // Read before the decision. A later settings replacement must invalidate this grant.
+      const revision = publish ? colabPolicyRevision() : undefined;
       assertAgentAccess();
       if (currentColabAccount() === null) throw new ColabApiError("not_signed_in");
-      return jsonResponse({ agentAccess: true });
+      if (publish && !revision) throw new ColabSettingsError("settings_unreadable");
+      return jsonResponse({ agentAccess: true, revision });
     });
     const status = await collectColabStatus({ maskEmails: emailMaskingEnabled(config), signal: req.signal });
     // After a new sign-in this is where runtimes left over from the time before are noticed.

@@ -448,6 +448,7 @@ test("the switch for agents, the clients and the limits save what the user chose
   expect(page()).toContain("Has another opencodex-colab entry");
   expect([...doc().querySelectorAll("button")].filter(candidate => candidate.getAttribute("aria-label")?.endsWith("OpenCode"))).toEqual([]);
 
+  expect(doc().querySelector(".colab-limits")?.textContent).toContain("Concurrent runtimes per account");
   const [runtimes, minutes] = [...doc().querySelectorAll(".colab-limits input")] as HTMLInputElement[];
   expect([runtimes!.value, minutes!.value]).toEqual(["", ""]);
   const type = async (value: string) => {

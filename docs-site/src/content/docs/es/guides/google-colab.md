@@ -117,9 +117,11 @@ Para pausar el acceso sin cerrar sesión, desactiva **Permitir que los agentes u
 seleccionada. Mientras el acceso está desactivado, no reciben los resultados de los trabajos, pero
 pueden consultar el progreso de las transferencias que ya iniciaron.
 El servidor MCP comprueba el permiso antes de abrir un archivo de código, leer un archivo para
-subirlo o preparar una descarga. Vuelve a comprobarlo antes de guardar la descarga con su nombre
-definitivo. Si no puede confirmar el permiso, no modifica el archivo de destino. Pausar el acceso
-no deshace una operación de archivo ya iniciada ni elimina una carpeta creada durante la preparación.
+subirlo o preparar una descarga. Cuando pide al sistema que cree o sustituya el archivo de destino,
+también verifica que la configuración coincida con la decisión del proxy. Si pausas el acceso antes,
+el destino queda intacto. Una operación ya enviada al sistema, incluida una copia, puede terminar.
+Se conservan las carpetas creadas durante la preparación. Si el proxy no puede confirmar la
+configuración, actualiza OpenCodex y reinicia el proxy y el cliente MCP.
 
 ### Recuperar la configuración
 
@@ -145,8 +147,9 @@ Por eso OpenCodex devuelve un entorno tras 30 minutos sin trabajo, salvo que el 
 otro tiempo, y cuando OpenCodex se detiene. Puedes detener uno en cualquier momento en el panel o
 con `ocx colab stop`.
 
-No hay más límites, a menos que los quieras. **Avanzado** en el panel fija cuántos entornos pueden
-existir a la vez y cuánto puede durar cada uno.
+En **Avanzado** puedes limitar la duración de cada entorno y el número de entornos simultáneos
+por cuenta. El mismo límite se aplica por separado a cada cuenta. Si cambias de cuenta, los
+entornos de la anterior pueden seguir consumiendo sus unidades de computación.
 
 ## Privacidad
 
@@ -187,6 +190,9 @@ ocx colab disconnect
 ocx logout google-colab
 ocx colab setup --remove
 ```
+
+Si vuelves a iniciar sesión mientras OpenCodex detiene los entornos, se conserva la nueva sesión y
+se informa de un conflicto. Comprueba la cuenta seleccionada antes de decidir si quieres cerrar la sesión otra vez.
 
 Si `ocx logout google-colab` termina con el código 6 (`cleanupIncomplete`), la cuenta se ha quitado, pero algún
 entorno podría seguir gastando unidades de computación. Revisa **Gestionar sesiones** en Colab.

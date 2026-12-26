@@ -40,6 +40,7 @@ beforeEach(() => {
   proxy.answer = () => undefined;
   proxy.requests.length = 0;
   proxy.accessChecks = 0;
+  proxy.provideRevision = true;
   proxy.access = () => Response.json({ agentAccess: true });
 });
 
@@ -564,6 +565,21 @@ describe("files", () => {
     expect(proxy.requests).toHaveLength(verify ? 2 : 1);
     if (overwrite) expect(readFileSync(destination, "utf8")).toBe("mine");
     else expect(existsSync(destination)).toBe(false);
+    expect(leftovers(proxy.project)).toEqual([]);
+  });
+
+  test.each(["prepare", "publish"])("a missing settings revision blocks download at %s", async phase => {
+    proxy.provideRevision = phase !== "prepare";
+    proxy.answer = () => {
+      proxy.provideRevision = false;
+      return new Response("new", { headers: { "x-colab-file-size": "3" } });
+    };
+    const result = await call("colab_download", { remote_path: "unbound", path: "unbound.txt", runtime: "ocx-one" });
+    expect(result.fields.code).toBe("access_unverified");
+    expect(result.fields.message).toContain("update");
+    expect(proxy.accessChecks).toBe(phase === "prepare" ? 1 : 2);
+    expect(proxy.requests).toHaveLength(phase === "prepare" ? 0 : 1);
+    expect(existsSync(join(proxy.project, "unbound.txt"))).toBe(false);
     expect(leftovers(proxy.project)).toEqual([]);
   });
 
