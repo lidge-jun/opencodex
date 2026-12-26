@@ -6,6 +6,7 @@ import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
+import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
@@ -168,6 +169,7 @@ export const es = {
   ...clientDeliveryCopy("es"),
   ...remoteLinkChildCopy("es"),
   ...gatewayClientsCopy("es"),
+  ...apiKeyPoliciesCopy("es"),
   ...connectionsCopy("es"),
   ...modelsV2Copy("es"),
   ...modelsOverallCopy("es"),
@@ -3749,10 +3751,7 @@ export const es = {
   "api.rotation.failed": "La acción de rotación no se completó. Refrésquese antes de volver a intentarlo.",
   "api.rotation.startFailed": "No se pudo iniciar la rotación de claves.",
   "api.key.copyFailed": "No se pudo copiar la clave. Selecciona y cópielo manualmente antes de descartar este panel.",
-  "api.attribution.title": "Uso atribuido",
   "api.attribution.requests7d": "Solicitudes, últimos 7 días",
-  "api.attribution.totalRequests": "Total de solicitudes atribuidas",
-  "api.attribution.totalRequestsAvailable": "Solicitudes en el historial disponible",
   "api.attribution.sinceAvailable": "Reconocimiento disponible desde",
   "api.attribution.lastUsed": "Ultima vez usado",
   "api.attribution.since": "Atribución desde",

@@ -212,6 +212,8 @@ export interface PersistedUsageAttempt extends InferenceProviderFields {
   /** Absent on historic attempts and routes whose subscription attribution is unknown. */
   credentialSource?: UsageCredentialSource;
   model: string;
+  /** The OpenAI virtual model (a Pro selector) a combo child chose, when `model` is its wire id. */
+  selectedModel?: string;
   adapter: string;
   status: number;
   durationMs: number;
@@ -400,6 +402,9 @@ export interface PersistedUsageEntry extends LinkRequestLogCarrier, DaybreakProg
    *  for every row written before attribution existed. */
   apiKeyId?: string;
   admissionKind?: "configured" | "environment" | "loopback";
+  /** Provider the request was routed to, unlike `provider` only for a Codex account namespace (`openai-<namespace>`
+   *  routed to `openai`). Every configured key's row records it, so budgets charge it; older rows lack it. */
+  routedProvider?: string;
   /** The inbound wire, not the client product — see `surface`. */
   inboundProtocol?: "responses" | "chat" | "messages";
   /** Stable non-PII identity for Codex Pool usage; absent for Direct/non-Codex traffic. */
@@ -900,6 +905,9 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
       ? { credentialSource: attempt.credentialSource }
       : {}),
     model: attempt.model,
+    ...(typeof attempt.selectedModel === "string" && attempt.selectedModel
+      ? { selectedModel: capMetadataString(attempt.selectedModel) }
+      : {}),
     adapter: attempt.adapter,
     status: attempt.status,
     durationMs: attempt.durationMs,
@@ -1187,6 +1195,7 @@ export function normalizeUsageEntry(entry: PersistedUsageEntry): PersistedUsageE
       ? { apiKeyId: entry.apiKeyId }
       : {}),
     ...(isKnownAdmissionKind(entry.admissionKind) ? { admissionKind: entry.admissionKind } : {}),
+    ...(typeof entry.routedProvider === "string" && entry.routedProvider ? { routedProvider: entry.routedProvider } : {}),
     ...(isKnownInboundProtocol(entry.inboundProtocol) ? { inboundProtocol: entry.inboundProtocol } : {}),
     ...linkLogField(entry.link),
     ...(isCodexUsageAccountLogLabel(entry.accountLogLabel)

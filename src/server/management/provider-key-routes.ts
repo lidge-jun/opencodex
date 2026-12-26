@@ -10,6 +10,9 @@ import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import { clearProviderQuotaCache, fetchProviderApiKeyQuotas, providerApiKeyQuotaMode } from "../../providers/quota";
 import type { OcxApiKeyEntry, OcxConfig } from "../../types";
 import { AUTH_MATRIX, jsonResponse } from "../auth-cors";
+import { applyApiKeyPolicyInput, type ApiKeyPolicy } from "../api-key-budgets/policy";
+import { acceptMissingApiKeyBudgetUsage, apiKeyBudgetHistoryState } from "../api-key-budgets/runtime";
+import { apiKeyPolicyView } from "../api-key-budgets/view";
 import { buildApiAccessEndpoints } from "./api-access";
 import {
   abortApiKeyRotation,
@@ -60,7 +63,7 @@ function validateKeyName(
 export type IssuedApiKey = Pick<OcxApiKeyEntry, "id" | "name" | "key" | "createdAt">;
 
 /** Shared one-time data-key issuance used by the dashboard and link transactions. */
-export function issueApiKeyInProcess(config: OcxConfig, name: string, reservedId?: string): IssuedApiKey {
+export function issueApiKeyInProcess(config: OcxConfig, name: string, reservedId?: string, policy: Partial<ApiKeyPolicy> = {}): IssuedApiKey {
   const checked = validateKeyName(name, { required: true });
   if ("error" in checked) throw new Error(checked.error);
   // An operation journal reserves the id before it issues the key, so a crash can be matched to it later.
@@ -74,7 +77,9 @@ export function issueApiKeyInProcess(config: OcxConfig, name: string, reservedId
     createdAt: new Date().toISOString(),
   };
   const previous = config.apiKeys;
-  config.apiKeys = [...(previous ?? []), entry];
+  // The policy is part of the first write, so the key never exists without the limits it was
+  // created with.
+  config.apiKeys = [...(previous ?? []), { ...entry, ...policy }];
   try {
     saveConfigPreservingClaudeCode(config);
     reconcileLiveStateStores();
@@ -267,30 +272,31 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     });
     const { readApiKeyUsageRollup } = await import("./api-key-usage");
     const { rollup, attributionSince, historyTruncated, usageIncomplete, usageIncompleteReason } = await readApiKeyUsageRollup(keys.map(k => k.id), config.managementUsageMaxReadBytes);
+    // 8 random hex past the fixed `ocx_data_` literal: enough to tell two keys
+    // apart in a list, with 128 bits of the tail still unrevealed. Masking only
+    // 8 characters showed `ocx_data...` for every key ever generated.
+    const keyViews = keys.map(k => ({
+      id: k.id,
+      name: k.name,
+      prefix: k.key.slice(0, 17) + "...",
+      createdAt: k.createdAt,
+      ...apiKeyPolicyView(k),
+      ...(k.pendingRotation ? { pendingRotation: {
+        id: k.pendingRotation.id,
+        createdAt: k.pendingRotation.createdAt,
+        expiresAt: k.pendingRotation.expiresAt,
+      } } : {}),
+      usage: rollup.get(k.id) ?? { requests7d: 0, totalRequests: 0 },
+    }));
+    // Read after the views: the first key with budgets is what creates the store this reports on.
+    const budgetHistory = apiKeyBudgetHistoryState();
     return jsonResponse({
-      // 8 random hex past the fixed `ocx_data_` literal: enough to tell two keys
-      // apart in a list, with 128 bits of the tail still unrevealed. Masking only
-      // 8 characters showed `ocx_data...` for every key ever generated.
-      keys: keys.map(k => ({
-        id: k.id,
-        name: k.name,
-        prefix: k.key.slice(0, 17) + "...",
-        createdAt: k.createdAt,
-        // Scope is metadata, not secret: an operator has to be able to read
-        // what a key may reach without minting a replacement to find out.
-        ...(k.allowedProviders ? { allowedProviders: [...k.allowedProviders] } : {}),
-        ...(k.allowedModels ? { allowedModels: [...k.allowedModels] } : {}),
-        ...(k.pendingRotation ? { pendingRotation: {
-          id: k.pendingRotation.id,
-          createdAt: k.pendingRotation.createdAt,
-          expiresAt: k.pendingRotation.expiresAt,
-        } } : {}),
-        usage: rollup.get(k.id) ?? { requests7d: 0, totalRequests: 0 },
-      })),
+      keys: keyViews,
       // Dataset-level and singular: it describes the usage log, not any one key.
       ...(attributionSince ? { attributionSince } : {}),
       ...(historyTruncated ? { historyTruncated: true } : {}),
       ...(usageIncomplete ? { usageIncomplete: true, usageIncompleteReason } : {}),
+      ...(budgetHistory ? { budgetHistory } : {}),
       authMatrix: AUTH_MATRIX,
       ...endpoints,
     }, 200, req, config);
@@ -398,8 +404,15 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     const nameField = validateKeyName(body.name, { required: false });
     if ("error" in nameField) return jsonResponse({ error: nameField.error }, 400, req, config);
     const name = nameField.value || "default";
-    const entry = issueApiKeyInProcess(config, name); // shared helper uses randomBytes(20)
-    return jsonResponse({ id: entry.id, name: entry.name, key: entry.key, createdAt: entry.createdAt }, 201, req, config);
+    const policy: Partial<ApiKeyPolicy> = {};
+    const applied = applyApiKeyPolicyInput(policy as OcxApiKeyEntry, body);
+    if ("error" in applied) return jsonResponse({ error: applied.error }, 400, req, config);
+    const entry = issueApiKeyInProcess(config, name, undefined, policy); // shared helper uses randomBytes(20)
+    const stored = config.apiKeys?.find(key => key.id === entry.id);
+    return jsonResponse({
+      id: entry.id, name: entry.name, key: entry.key, createdAt: entry.createdAt,
+      ...(stored ? apiKeyPolicyView(stored) : {}),
+    }, 201, req, config);
   }
 
   if (url.pathname === "/api/keys" && req.method === "PATCH") {
@@ -409,45 +422,54 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
     const existing = (config.apiKeys ?? []).find(k => k.id === body.id);
     if (!existing) return jsonResponse({ error: "key not found" }, 404, req, config);
     const entry = { ...existing };
-    // Rename and scope are independent edits. A scope-only PATCH must not have
+    // Rename and policy are independent edits. A scope-only PATCH must not have
     // to restate the name, and a rename must not silently widen a scope, so
     // each field is applied only when the caller actually sent it.
     const renaming = body.name !== undefined;
-    const scopingProviders = body.allowedProviders !== undefined;
-    const scopingModels = body.allowedModels !== undefined;
-    if (!renaming && !scopingProviders && !scopingModels) {
-      return jsonResponse({ error: "name, allowedProviders or allowedModels required" }, 400, req, config);
-    }
     if (renaming) {
       const nameField = validateKeyName(body.name, { required: true });
       if ("error" in nameField) return jsonResponse({ error: nameField.error }, 400, req, config);
       entry.name = nameField.value;
     }
-    for (const [field, sent] of [["allowedProviders", scopingProviders], ["allowedModels", scopingModels]] as const) {
-      if (!sent) continue;
-      const value = body[field];
-      // `null` and `[]` both clear the list back to unrestricted; anything else
-      // must be a list of non-empty strings, because a silently ignored malformed
-      // scope would read as "allowed everything" to whoever set it.
-      if (value === null) { delete entry[field]; continue; }
-      if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !item.trim() || item.length > 256)) {
-        return jsonResponse({ error: `${field} must be a list of non-empty names` }, 400, req, config);
-      }
-      const normalized = [...new Set((value as string[]).map(item => item.trim()))];
-      if (normalized.length === 0) delete entry[field];
-      else entry[field] = normalized;
+    const applied = applyApiKeyPolicyInput(entry, body);
+    if ("error" in applied) return jsonResponse({ error: applied.error }, 400, req, config);
+    // Accepting the consumption a restart could not recover changes no config: it lifts the
+    // `unrecovered` state of this key's budgets, after the edits beside it are saved.
+    const acceptingMissing = body.acceptMissingBudgetUsage !== undefined;
+    if (acceptingMissing && body.acceptMissingBudgetUsage !== true) {
+      return jsonResponse({ error: "acceptMissingBudgetUsage must be true" }, 400, req, config);
     }
-    // Publish the validated replacement only after every field is accepted.
-    config.apiKeys = config.apiKeys!.map(key => key === existing ? entry : key);
-    saveConfigPreservingClaudeCode(config);
-    reconcileLiveStateStores();
+    if (!renaming && applied.applied.length === 0 && !acceptingMissing) {
+      return jsonResponse({ error: "name or a policy field required" }, 400, req, config);
+    }
+    // Publish the validated replacement only after every field is accepted. A save refused before
+    // publication rolls it back, as key rotation does, so an enabled key or a lifted budget never
+    // stays live while disk still records the old policy.
+    if (renaming || applied.applied.length > 0) {
+      try {
+        commitProviderPatch(config, () => {
+          config.apiKeys = config.apiKeys!.map(key => key === existing ? entry : key);
+        }, next => saveConfigPreservingClaudeCode(next));
+      } catch {
+        return jsonResponse({ error: "Could not save settings" }, 500, req, config);
+      }
+      reconcileLiveStateStores();
+    }
+    if (acceptingMissing) {
+      try {
+        acceptMissingApiKeyBudgetUsage(entry.id);
+      } catch {
+        return jsonResponse({ error: "Could not save budget state" }, 500, req, config);
+      }
+    }
     // Never echo key material from a rename.
     return jsonResponse({
       id: entry.id,
       name: entry.name,
       createdAt: entry.createdAt,
-      ...(entry.allowedProviders ? { allowedProviders: [...entry.allowedProviders] } : {}),
-      ...(entry.allowedModels ? { allowedModels: [...entry.allowedModels] } : {}),
+      // Reading the budgets here also creates their storage the moment the first one is set, so
+      // its history import starts from this instant rather than from the next request.
+      ...apiKeyPolicyView(entry),
     }, 200, req, config);
   }
 

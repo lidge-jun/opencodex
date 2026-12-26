@@ -100,6 +100,8 @@ export function applyOpenAiVirtualModel(
   logCtx.model = resolution.selectedModelId;
   logCtx.resolvedModel = resolution.wireModelId;
   logCtx.wireModel = resolution.wireModelId;
+  // A combo child's attempt exists already and is about to take the wire id; budgets follow the selector.
+  if (logCtx.activeAttempt) logCtx.activeAttempt.selectedModel = resolution.selectedModelId;
   route.modelId = resolution.wireModelId;
   captureOpenAiVirtualWirePolicy(route, resolution, inboundWire);
   parsed.modelId = resolution.wireModelId;
