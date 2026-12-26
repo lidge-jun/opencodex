@@ -14,6 +14,7 @@ import { createTranslatorBudget, releaseTranslatedEvent, retainTranslatedEvent }
 import { guardCompactionSummary } from "../../src/responses/compaction-summary";
 import { handleResponses } from "../../src/server/responses/core";
 import { COMPACT_PROMPT, decodeCompactionSummary } from "../../src/responses/compaction";
+import { COMPACTION_IMAGE_NOTE } from "../../src/responses/compaction-images";
 import type { AdapterEvent, OcxConfig, OcxParsedRequest } from "../../src/types";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
@@ -415,6 +416,104 @@ describe("Anthropic compaction through Responses delivery", () => {
       key === "cache_control" ? undefined
         : key === "content" && typeof value === "string" ? [{ type: "text", text: value }] : value));
     expect(content(after.messages).slice(0, before.messages.length)).toEqual(content(before.messages));
+  });
+
+  describe("images before the last final answer (#7307)", () => {
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const history = [
+      { type: "message", role: "user", content: [{ type: "input_text", text: "inspect" }, { type: "input_image", image_url: "data:image/png;base64," + png }] },
+      { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "inspected" }] },
+      { type: "message", role: "user", content: "next turn" },
+    ];
+    function imageConfig(provider: Partial<OcxConfig["providers"][string]>): OcxConfig {
+      const cfg = config();
+      cfg.providers.custom = { ...cfg.providers.custom!, ...provider };
+      return cfg;
+    }
+    async function wires(cfg: OcxConfig, options: HandleResponsesOptions = {}) {
+      const seen: Array<{ messages: unknown[] }> = [];
+      globalThis.fetch = (async (_input, init) => {
+        seen.push(JSON.parse(String(init?.body)));
+        return upstream(false);
+      }) as typeof fetch;
+      const ordinary = { ...body(false, false), input: history } as unknown as ReturnType<typeof body>;
+      await (await send(ordinary, cfg)).text();
+      const summary = { ...ordinary, input: [...history, { type: "compaction_trigger" }] } as unknown as ReturnType<typeof body>;
+      expect((await (await send(summary, cfg, options)).json()).output[0].type).toBe("compaction");
+      expect(seen).toHaveLength(2);
+      // Breakpoints move with the tail, and a breakpoint turns string content into one text block.
+      return seen.map(wire => JSON.parse(JSON.stringify(wire.messages, (key, value) =>
+        key === "cache_control" ? undefined
+          : key === "content" && typeof value === "string" ? [{ type: "text", text: value }] : value)) as unknown[]);
+    }
+
+    test("anthropicStableImageHistory: the summary repeats the ordinary turn's messages, images included", async () => {
+      const [before, after] = await wires(imageConfig({ anthropicStableImageHistory: true }));
+      expect(JSON.stringify(before)).toContain(png);
+      expect(after!.slice(0, before!.length)).toEqual(before!);
+      expect(JSON.stringify(after)).not.toContain(COMPACTION_IMAGE_NOTE);
+    });
+
+    test("default: the summary still replaces the image with the reopening note", async () => {
+      const [before, after] = await wires(imageConfig({}));
+      expect(JSON.stringify(before)).toContain(png);
+      expect(JSON.stringify(after)).not.toContain(png);
+      expect(JSON.stringify(after)).toContain(COMPACTION_IMAGE_NOTE);
+    });
+
+    test("anthropicStableImageHistory: an overflow or emergency retry drops the images", async () => {
+      const [, after] = await wires(imageConfig({ anthropicStableImageHistory: true }), { compactionRecoveryAttempted: true });
+      expect(JSON.stringify(after)).not.toContain(png);
+      expect(JSON.stringify(after)).toContain(COMPACTION_IMAGE_NOTE);
+    });
+
+    test("anthropicStableImageHistory: a text-only model never pays vision work for them", async () => {
+      const [, after] = await wires(imageConfig({ anthropicStableImageHistory: true, noVisionModels: ["claude-sonnet-4-6"] }));
+      expect(JSON.stringify(after)).not.toContain(png);
+      expect(JSON.stringify(after)).toContain(COMPACTION_IMAGE_NOTE);
+    });
+
+    const refusals = {
+      overflow: () => Response.json({ type: "error", error: { type: "invalid_request_error", message: "prompt is too long: 201000 tokens > 200000 maximum" } }, { status: 400 }),
+      tooLarge: () => Response.json({ type: "error", error: { type: "request_too_large", message: "Request exceeds the maximum size" } }, { status: 413 }),
+      other: () => Response.json({ type: "error", error: { type: "invalid_request_error", message: "messages: at least one message is required" } }, { status: 400 }),
+    };
+    async function refusedSummary(kind: keyof typeof refusals, input: unknown[], refuse: (wire: string) => boolean, extra: Partial<OcxConfig> = {}) {
+      const sent: string[] = [];
+      globalThis.fetch = (async (_input, init) => {
+        const wire = String(init?.body);
+        sent.push(wire);
+        return refuse(wire) ? refusals[kind]() : upstream(false);
+      }) as typeof fetch;
+      const summary = { ...body(false, false), input: [...input, { type: "compaction_trigger" }] } as unknown as ReturnType<typeof body>;
+      const response = await send(summary, { ...imageConfig({ anthropicStableImageHistory: true }), ...extra });
+      return { sent, json: await response.json() };
+    }
+
+    // The settings of the other recovery steps must not decide whether the notes form is tried.
+    for (const extra of [{}, { compactionOverflowShrink: true }]) {
+      for (const kind of ["overflow", "tooLarge"] as const) {
+        test(`a summary refused for its size is sent once more with notes (${kind}, ${JSON.stringify(extra)})`, async () => {
+          const { sent, json } = await refusedSummary(kind, history, wire => wire.includes(png), extra);
+          expect(sent.map(wire => wire.includes(png))).toEqual([true, false]);
+          expect(sent[1]).toContain(COMPACTION_IMAGE_NOTE.slice(0, 40));
+          expect(json.output.map((item: { type: string }) => item.type)).toEqual(["compaction"]);
+          expect(decodeCompactionSummary(json.output[0].encrypted_content)).toBe("handoff summary");
+        });
+      }
+    }
+
+    test("another refusal, or a history without replaceable images, is not sent again", async () => {
+      const always = () => true;
+      expect((await refusedSummary("other", history, always)).sent).toHaveLength(1);
+      expect((await refusedSummary("overflow", history.slice(0, 1), always)).sent).toHaveLength(1);
+    });
+
+    test("the notes form is tried once: a second overflow ends the summary", async () => {
+      const { sent, json } = await refusedSummary("overflow", history, () => true);
+      expect(sent.map(wire => wire.includes(png))).toEqual([true, false]);
+      expect(json.error.code).toBe("context_length_exceeded");
+    });
   });
 
   test("additional instructions leave the Anthropic wire prefix and mandatory-tool guard unchanged", async () => {

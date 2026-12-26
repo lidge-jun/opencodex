@@ -103,8 +103,8 @@ Tests check the forwarded-header contract used by Claude Code statusLine consume
 fractional utilization and reset times. Account selection and retry behavior are unchanged.
 
 Usage reads support Ultra (formerly Max 20x). Pro, Max 5x and Team keep their measured weekly
-meter whichever limit is currently binding. When Anthropic marks the session limit inactive, no
-five-hour meter is shown and that session does not affect routing or exhaustion; the legacy
+meter whichever limit is currently binding. When Anthropic marks the session limit inactive, the
+five-hour bar is tagged "Not in effect now" and does not affect routing or exhaustion; the legacy
 five-hour reading cannot restore it, although cooldown recovery still uses the session's real
 percent when that legacy reading is present. An Ultra null five-hour limit leaves that meter absent unless Anthropic marks a finite
 session meter active. Current `limits` counters take precedence over legacy duplicates; the

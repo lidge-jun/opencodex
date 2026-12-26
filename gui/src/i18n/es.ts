@@ -3493,7 +3493,7 @@ export const es = {
   "anthropicGrant.unresolvedPrior": "Aún no se confirma un intento anterior de restablecimiento en esta cuenta. Reintenta esa operación antes de iniciar otra.",
   "anthropicGrant.expired": "El primer intento no pudo ser confirmado a tiempo. Vuelva a leer la cuenta antes de usar un restablecimiento.",
   "anthropicGrant.identityMismatch": "Ese restablecimiento pertenece a otra cuenta. Cierre este cuadro de diálogo y vuelva a empezar.",
-  "anthropicGrant.sessionRequired": "Abra el panel de control desde su propio inicio de sesión para usar restablecimientos.",
+  "resetSession.required": "Este inicio de sesión del panel no puede usar restablecimientos. Se necesita una sesión local del panel o un navegador emparejado con ocx gui pair --origin <dirección del panel>; el token de administrador no basta, ni siquiera en un dispositivo recordado. Un proxy independiente vinculado a una dirección que no es de loopback, como 0.0.0.0, no admite ninguna de las dos opciones.",
   "anthropicGrant.journalBusy": "El diario de reinicio está ocupado o no disponible. No se usó nada; inténtalo de nuevo en un momento.",
   "anthropicGrant.failed": "La solicitud de restablecimiento falló. Revisa la cuenta antes de volver a intentarlo.",
   "anthropicGrant.noOperationId": "Este navegador no puede generar un ID de solicitud, por lo que los restablecimientos se desactivan aquí.",

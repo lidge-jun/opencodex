@@ -868,6 +868,9 @@ The decision state is deliberately bounded: up to 500 characters of the current 
 240-character previous-assistant tail, a 520-character latest-tool-output tail, the tool name, and
 boolean image/tool signals may be sent to the selected decision backend. It excludes credentials,
 request headers, raw image bytes, tool arguments, encrypted reasoning, and full conversation history.
+For Codex v2 subagents, JEV samples the latest assignment or follow-up and ignores agent
+replies. It reads a plaintext task slot only when the requested model allows plaintext
+agent messages. An unreadable assignment leaves the task sample empty.
 Use a decision method only for content you are willing to send to that backend. Recognized Codex machine-context
 envelopes and Claude Code `<system-reminder>` blocks are removed from all three text samples before
 clipping, so injected reminders do not displace the actual task. The original model request is

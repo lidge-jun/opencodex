@@ -776,6 +776,7 @@
   "mistral-budget-reset-identity.test.ts": "usage",
   "mistral-vision-sidecar.test.ts": "vision",
   "model-pinned-effort-config.test.ts": "config",
+  "model-recommendation.test.ts": "routing",
   "model-selection-guidance.test.ts": "cli",
   "models-feedback-callback.test.ts": "gui",
   "models-free-filter.test.ts": "gui",
