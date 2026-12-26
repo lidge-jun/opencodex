@@ -497,6 +497,8 @@ Native steering generation overrides, explicit public-API eligibility and the co
 
 ## Durable spill admission
 
+The response snapshot writer encodes selected entries as UTF-8 buffers and joins them with the version-2 JSON envelope; hashing, disk comparison, and atomic write use those bytes directly so a wide character in one entry never forces a snapshot-sized UTF-16 string during a flush, while entry and total budgets still count serialized entry bytes in the same order.
+
 `src/responses/state/spill-codec.ts` encodes compressible 128 KiB–16 MiB spill payloads
 in self-contained JSON envelopes `{ "ocxSpillCodec": "zstd/1", "decodedBytes", "data" }`
 (zstd/base64). The marker is a dedicated key, never `version`: the payload owns `version`
