@@ -90,7 +90,7 @@ sayısı ve diğer kaynak sınırları yine uygulanır.
 zstd gibi bir `Content-Encoding` taşıyan gövde, küçük bir yükleme büyük bir gövdeye açılabildiği
 için istek başına sınır ne olursa olsun **her zaman** paylaşılan bütçeyi kullanır. Codex ve Remote
 Link bu tür gövdeler gönderir. Sınır en fazla 256 MiB olduğunda istek, gövde okunmadan önce
-**`Content-Length` değerinin dört katını**, en az 8 MiB olmak üzere ayırır. `Content-Length` yoksa
+**`Content-Length` değerinin dört katını**, en az 8 MiB olmak ve istek başına sınırı aşmamak üzere ayırır. `Content-Length` yoksa
 istek başına sınırın tamamını ayırır. Ayrıştırmadan sonra rezervasyon, yukarıda açıklandığı gibi
 ölçülen boyuta iner.
 

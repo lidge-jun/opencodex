@@ -406,20 +406,27 @@ export function decodeRequestBody(
   return assertBodySizeWithinLimit(decoded, maxBytes);
 }
 
+/** When this reader started, moved past every wait for the shared budget: that is not reading or decoding time. */
+interface ReadClock { startedAt: number }
+
+async function growReservation(req: Request, bytes: number, clock?: ReadClock): Promise<void> {
+  const waitingSince = performance.now();
+  if (!await growInboundBodyReservation(req, bytes, req.signal)) throw new RequestContainerCapacityError();
+  if (clock) clock.startedAt += performance.now() - waitingSince;
+}
+
 /**
  * Decode inside the request's reservation, so the decoded bodies held at once stay within the shared
  * budget and one more body. A body that needs more first charges everything it may decode to, then decodes again.
  * Only the client leaving ends that wait early: the upload is complete, so a deadline for receiving it is met.
  */
-async function decodeReservedBody(req: Request, bytes: Uint8Array, encoding: string | null, maxBytes: number): Promise<Uint8Array> {
+async function decodeReservedBody(req: Request, bytes: Uint8Array, encoding: string | null, maxBytes: number, clock?: ReadClock): Promise<Uint8Array> {
   try {
     return decodeRequestBody(bytes, encoding, maxBytes, inboundBodyReservation(req));
   } catch (error) {
     if (!(error instanceof DecodeReservationExceededError)) throw error;
   }
-  if (!await growInboundBodyReservation(req, compressedBodyDecodeLimit(bytes.byteLength, maxBytes), req.signal)) {
-    throw new RequestContainerCapacityError();
-  }
+  await growReservation(req, compressedBodyDecodeLimit(bytes.byteLength, maxBytes), clock);
   return decodeRequestBody(bytes, encoding, maxBytes);
 }
 
@@ -427,12 +434,10 @@ async function decodeReservedBody(req: Request, bytes: Uint8Array, encoding: str
  * Charge a parsed body at its largest measured size, up to what it was allowed to decode to. Number
  * literals such as 1e20 are longer once normalized, so that size can be above the reservation.
  */
-async function settleParsedReservation(req: Request, wireBytes: number, measuredBytes: number, maxBytes: number): Promise<void> {
+async function settleParsedReservation(req: Request, wireBytes: number, measuredBytes: number, maxBytes: number, clock: ReadClock): Promise<void> {
   const reserved = inboundBodyReservation(req);
   const target = Math.min(measuredBytes, compressedBodyDecodeLimit(wireBytes, maxBytes));
-  if (reserved !== undefined && target > reserved && !await growInboundBodyReservation(req, target, req.signal)) {
-    throw new RequestContainerCapacityError();
-  }
+  if (reserved !== undefined && target > reserved) await growReservation(req, target, clock);
   updateInboundBodyReservation(req, measuredBytes);
 }
 
@@ -449,7 +454,7 @@ export async function readBoundedJsonRequestBody(
   budget?: TranslatorBudget,
   options?: { emptyBodyFallback?: unknown; signal?: AbortSignal },
 ): Promise<unknown> {
-  const readStartedAt = performance.now();
+  const clock: ReadClock = { startedAt: performance.now() };
   const encoding = req.headers.get("content-encoding");
   const declaredLength = declaredBodyLength(req);
   // Reject an honest oversized declaration before reading. Missing, malformed,
@@ -480,7 +485,7 @@ export async function readBoundedJsonRequestBody(
   let releaseDecoded: (() => void) | undefined;
   let releaseText: (() => void) | undefined;
   try {
-    let decoded: Uint8Array | undefined = await decodeReservedBody(req, rawBox.bytes!, encoding, maxBytes);
+    let decoded: Uint8Array | undefined = await decodeReservedBody(req, rawBox.bytes!, encoding, maxBytes, clock);
     const decodedBytes = decoded.byteLength;
     if (!identity && containers && decodedBytes > countFrom && containers.add(decoded)) {
       throw new TooManyJsonContainersError(containers.limit, decodedBytes, maxBytes);
@@ -506,8 +511,8 @@ export async function readBoundedJsonRequestBody(
     // measurement walks iteratively, so a deeply nested valid body cannot overflow the stack.
     const parsedBytes = serializedJsonByteLength(parsed);
     budget?.observeAcceptedRequestCopy(parsedBytes);
-    await settleParsedReservation(req, rawBytes, Math.max(rawBytes, decodedBytes, parsedBytes), maxBytes);
-    recordRequestBodyReceiveMs(req, readStartedAt, performance.now());
+    await settleParsedReservation(req, rawBytes, Math.max(rawBytes, decodedBytes, parsedBytes), maxBytes, clock);
+    recordRequestBodyReceiveMs(req, clock.startedAt, performance.now());
     return parsed;
   } finally {
     rawBox.bytes = undefined;

@@ -83,8 +83,8 @@ otherwise active gate. Existing request-count and other resource limits still ap
 
 A body with a `Content-Encoding` such as zstd shares the budget at **every** per-request limit,
 because a small upload can decode to a large body. Codex and Remote Link send such bodies. At a
-limit of up to 256 MiB, the request reserves **four times its `Content-Length`**, at least 8 MiB,
-before the body is read. Without a `Content-Length` it reserves the whole per-request limit. After
+limit of up to 256 MiB, the request reserves **four times its `Content-Length`**, at least 8 MiB
+and never more than the per-request limit, before the body is read. Without a `Content-Length` it reserves the whole per-request limit. After
 parsing, the reservation shrinks to the measured size as described above.
 
 A body that decodes to more than it reserved first has to reserve everything it may decode to. One

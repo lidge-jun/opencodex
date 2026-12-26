@@ -90,7 +90,7 @@ les autres ressources continuent de s'appliquer.
 Un corps avec un `Content-Encoding`, par exemple zstd, partage le budget quelle que soit la limite
 par requête, car un petit envoi peut se décompresser en un grand corps. Codex et Remote Link
 envoient de tels corps. Avec une limite de 256 MiB au plus, la requête réserve **quatre fois son
-`Content-Length`**, avec un minimum de 8 MiB, avant la lecture du corps. Sans `Content-Length`, elle
+`Content-Length`**, avec un minimum de 8 MiB et sans dépasser la limite par requête, avant la lecture du corps. Sans `Content-Length`, elle
 réserve toute la limite par requête. Après l'analyse, la réservation diminue jusqu'à la taille
 mesurée, comme décrit plus haut.
 

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { zstdCompressSync } from "node:zlib";
 import { withRaisedInboundBodyAdmission } from "../../src/server/inbound-body-admission";
 import { createInboundBodyBudget, DEFAULT_CONCURRENT_INBOUND_BODY_BYTES } from "../../src/server/inbound-body-budget";
+import { requestBodyFactsHolder } from "../../src/server/request-body-facts";
 import { RequestContainerCapacityError } from "../../src/server/request-container-budget";
 import {
   compressedBodyDecodeLimit, compressedBodyReservation, CompressionRatioExceededError, MAX_DECOMPRESSED_BODY_BYTES,
@@ -134,19 +135,23 @@ describe("an encoded body reserves what it is expected to decode to, not what a 
   test("a body that needs more waits for room and is not decoded past its reservation meanwhile", async () => {
     const budget = createInboundBodyBudget(bound);
     const other = await crowd(budget);
-    let read = false;
+    let read = false, receiveMs: number | undefined;
     const pending = admit(dense, budget, async req => {
       await other.overfill();
       await readBoundedJsonRequestBody(req, MAX_DECOMPRESSED_BODY_BYTES);
+      receiveMs = requestBodyFactsHolder(req).facts?.receiveMs;
       read = true;
       return Response.json({});
     });
     for (let i = 0; i < 200 && !budget.snapshot().queuedRequests; i++) await Bun.sleep(5);
     expect(budget.snapshot()).toEqual({ reservedBytes: other.held + 8 * MiB, activeLeases: 2, queuedRequests: 1 });
     expect(read).toBe(false);
+    await Bun.sleep(1500);
     other.release();
     await (await pending).text();
     expect(read).toBe(true);
+    // The logged read time leaves out the wait for the budget.
+    expect(receiveMs).toBeLessThan(1500);
     expect(budget.snapshot()).toEqual(empty);
   });
 
