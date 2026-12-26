@@ -159,15 +159,15 @@ export function peekCodexAccountRecordStore(): Record<string, CodexAccountCreden
 }
 
 /** Read the Codex account record store with hardened permissions and publish it when Auto speed or JEV quota signals are active. */
-function loadCodexAccountRecordStore(): CodexAccountStore {
-  const result = loadCodexAccountRecordStoreResult();
+function loadCodexAccountRecordStore(forWrite = false): CodexAccountStore {
+  const result = loadCodexAccountRecordStoreResult(forWrite);
   return result.status === "ok" ? result.records : {};
 }
 
-type CodexAccountRecordStoreResult = { status: "ok"; records: CodexAccountStore } | { status: "failed"; readError?: Error };
+type CodexAccountRecordStoreResult = { status: "ok"; records: CodexAccountStore } | { status: "failed" };
 
 /** Retain read/parse failure separately for consumers that must preserve existing evidence. */
-function loadCodexAccountRecordStoreResult(): CodexAccountRecordStoreResult {
+function loadCodexAccountRecordStoreResult(forWrite = false): CodexAccountRecordStoreResult {
   const path = codexAccountsPath();
   hardenConfigDir();
   hardenExistingSecret(path);
@@ -184,22 +184,15 @@ function loadCodexAccountRecordStoreResult(): CodexAccountRecordStoreResult {
       notifyCodexStoreLoaded({});
       return { status: "ok", records: {} };
     }
+    // A system error code means the file was not read, so a writer must not save or publish the empty fallback.
+    if (forWrite && (error as NodeJS.ErrnoException).code) throw error;
     backupInvalidConfig(path);
     notifyCodexStoreLoaded({});
-    // A system error code means the file was not read; bad JSON or shape carries none.
-    return { status: "failed", readError: (error as NodeJS.ErrnoException).code ? error as Error : undefined };
+    return { status: "failed" };
   }
   // Outside the parse try: roster publication is advisory and must never route a loaded store into the invalid-config backup path.
   notifyCodexStoreLoaded(normalized);
   return { status: "ok", records: normalized };
-}
-
-/** For writers that replace a record unconditionally: an unread store must not be saved as an empty one. */
-function loadCodexAccountRecordStoreForWrite(): CodexAccountStore {
-  const result = loadCodexAccountRecordStoreResult();
-  if (result.status === "ok") return result.records;
-  if (result.readError) throw result.readError;
-  return {};
 }
 
 /** Atomically write the Codex account store, then hand it to the opt-in decision-quota slot so active advisory evidence tracks the persisted credentials. */
@@ -261,7 +254,7 @@ export function saveCodexAccountCredential(
   options: { validationPending?: boolean } = {},
 ): number {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStoreForWrite();
+    const store = loadCodexAccountRecordStore(true);
     const current = store[id];
     const refreshGrantFingerprint = current?.credential?.refreshToken === cred.refreshToken
       ? current.refreshGrantFingerprint ?? refreshGrantFingerprintForToken(cred.refreshToken)
@@ -615,7 +608,7 @@ export function commitRefreshedCodexCredentialWithAliases(
 
 export function tombstoneCodexAccount(id: string): number {
   return withCredentialMutationLockSync(() => {
-    const store = loadCodexAccountRecordStoreForWrite();
+    const store = loadCodexAccountRecordStore(true);
     const current = store[id];
     const generation = (current?.generation ?? 0) + 1;
     store[id] = { generation, deletedAt: Date.now() };

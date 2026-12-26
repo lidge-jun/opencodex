@@ -56,6 +56,7 @@ test("a Codex store that cannot be read is not replaced by a save or a removal",
   saveCodexAccountCredential("kept", credential);
   const path = join(home.configDir, "codex-accounts.json");
   const before = readFileSync(path, "utf-8");
+  const files = accountFiles();
   const realRead = fs.readFileSync;
   const read = spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof fs.readFileSync>) => {
     if (args[0] === path) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
@@ -68,4 +69,6 @@ test("a Codex store that cannot be read is not replaced by a save or a removal",
     read.mockRestore();
   }
   expect(readFileSync(path, "utf-8")).toBe(before);
+  expect(accountFiles()).toEqual(files);
+  expect(snapshot.readLoadedDecisionQuotaPool("codex")).toHaveLength(1);
 });
