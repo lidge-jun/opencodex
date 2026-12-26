@@ -20,7 +20,7 @@ import { transferNativeReplayToBody, translationBufferMessage } from "../claude/
 import { MessagesSseFrameContext } from "../lib/messages-sse-error-presentation";
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { normalizeMessagesProxyRefusal, ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, boundedMessagesDisplayCount, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../lib/messages-error-body";
-import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence } from "../lib/client-error-body";
+import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence, messagesLimitHeadersOf } from "../lib/client-error-body";
 import { collectedMessagesErrorStatus, collectedMessagesHeaders, type MessagesFailureVerdictSink } from "../claude/failure-verdict";
 import { clientFacingModelLabel, clientFacingModelText } from "../lib/error-destination";
 import { classifyUpstreamCondition } from "../lib/upstream-condition";
@@ -1252,6 +1252,7 @@ async function handleClaudeMessagesWithBudget(
     const clientRetryAfter = formatClientRetryAfter(retryAfter);
     if (clientRetryAfter) outHeaders.set("Retry-After", clientRetryAfter);
     else if (transient) outHeaders.set("Retry-After", "2");
+    for (const [name, value] of Object.entries(messagesLimitHeadersOf(response))) outHeaders.set(name, value);
     if (replayRefusal || explicitVeto) applyReplayRefusalClientHeaders(outHeaders, refusalCode, explicitVeto);
     const decidedCode = refusalCode ?? (contextError ? "context_length_exceeded" : catalogRefusal ? UNDECLARED_TOOL_CALL_ERROR_CODE : localComboUnavailable ? originalCode : undefined);
     const legacy = anthropicErrorBody(outStatus, message, undefined, decidedCode);

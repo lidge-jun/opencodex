@@ -456,10 +456,10 @@ a 403 entry is an entitlement refusal, an admission pause is a transient throttl
 exclusion is spent quota unless its revalidation send is in flight. Ties go to the transient hold.
 The refusal carries `usageLimit` only when no route candidate is eligible and every held account is
 on spent quota. Its `resetsAt` is computed apart from admission order: an account reopens when the
-last of its quota holds' upstream windows resets (`quotaResetAt`, recorded only when every rejected
+last of its quota holds' upstream windows resets (`quotaReset`, recorded only when every rejected
 window carried a reset, even when Retry-After set the deadline; or the family window reset), and the
-pool reports the earliest such account. It is null when any held account's reset is unknown.
-Retry-After remains the admission deadline.
+pool reports the earliest such account. It is null when any held account's reset is unknown. Its optional `window` names what that reset reopens; a refusal that marked no window rejected takes it from the upstream representative claim.
+Retry-After remains the admission deadline. A known reset and window also reach Messages clients as unified status, reset and representative-claim headers, without which Claude Code reads the 429 as a server throttle and never arms its automatic continue. Responses clients and combo children get none.
 
 `anthropicPoolCooldownResponse` in `src/server/responses/core-errors.ts` answers a usage limit with
 `formatUsageLimitReachedResponse` (`src/bridge/errors.ts`): 429, `usage_limit_reached` type and

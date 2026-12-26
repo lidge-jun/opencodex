@@ -1,4 +1,5 @@
 import { formatErrorResponse } from "../bridge";
+import { codexSidecarPoolErrorResponse } from "./responses/codex-auth-error";
 import {
   CodexAccountCooldownError, CodexAuthContextError, CodexMainProfileDrainingError, CodexDirectAuthenticationError,
   CodexPoolAuthenticationError, CodexThreadAffinityExpiredError, CodexMainSubstitutionUnavailableError,
@@ -92,6 +93,7 @@ async function relay(
     if (err instanceof CodexAccountCooldownError) return cooldownErrorResponse(err);
     if (err instanceof CodexMainProfileDrainingError) return codexMainProfileDrainingResponse();
     if (err instanceof CodexThreadAffinityExpiredError) return formatErrorResponse(409, "invalid_request_error", "Codex thread account affinity expired; start a new session");
+    if (err instanceof CodexPoolAuthenticationError && err.placement === "health") return codexSidecarPoolErrorResponse(err);
     if (err instanceof CodexAuthContextError || err instanceof CodexPoolAuthenticationError || err instanceof CodexDirectAuthenticationError
       || err instanceof CodexMainSubstitutionUnavailableError || err instanceof ForwardAdmissionCredentialError) {
       return formatErrorResponse(401, "authentication_error", "Selected Codex account is unavailable or needs reauthentication");
