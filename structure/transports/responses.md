@@ -52,6 +52,7 @@ the upstream HTTP-version helper, and core-owned admission-deadline metadata. Pr
 The selected Codex WebSocket executor captures incremental cache-miss admission from the calling retry helper. Recovery uses a helper-local slot and a shared physical-send permit. Account refusal observers are injected by the calling transport owner and captured before the physical send; their wrapper forwards replacement pacing admission to the physical dispatch owner. It must not import routing, combos, OAuth, adapters, sidecars, response parsing, logging, or relay
 modules merely because those imports existed in the pre-split `responses.ts` monolith. A support executor may borrow an existing concurrency lease, while the inference executor and attempt boundary retain responsibility for its release. See the [Zed preparation contract](responses-spend.md).
 
+The built-in HTTP executor shares a Bun FetchSession across turns with a 30-second idle limit. Active responses, caller-supplied sessions and custom transports keep their own policies.
 `OCX_FRESH_CONNECTION_HOSTS` accepts comma-separated hostnames whose outbound HTTP sends bypass
 keep-alive reuse with `Connection: close` and `keepalive: false`; exact hosts and their subdomains
 match case-insensitively. `sendWithConnectionPolicy` applies the policy around the fetch that
