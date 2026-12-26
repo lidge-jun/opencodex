@@ -9,6 +9,7 @@ import { isToolLoadingModelSelectors } from "../../claude/inbound-tool-loading";
 import { accountPauseStateSchema } from "./account-auto-pause";
 import { anthropicAccountPoolSchema } from "./anthropic-account-pool";
 import { compactionRecoverySchema } from "./compaction-recovery";
+import { compactionProtectionSchema } from "./compaction-protection";
 import { nativeReasoningRetentionSchema } from "./native-reasoning-retention";
 import { workflowBudgetSchema } from "./workflow-budget";
 import { routedCatalogDefaultsSchema } from "./routed-catalog-defaults";
@@ -297,6 +298,7 @@ export const configSchema = z.object({
   compactionRecovery: compactionRecoverySchema.optional().catch(undefined),
   // Only a literal true enables the same-route overflow shrink; a bad hand edit leaves it off.
   compactionOverflowShrink: z.boolean().optional().catch(undefined),
+  compactionProtection: compactionProtectionSchema.optional().catch(undefined),
   // A bad hand edit disables only this block; writes validate the catch-free leaf first.
   reasoningRetention: reasoningRetentionSchema.optional().catch(undefined),
   nativeReasoningRetention: nativeReasoningRetentionSchema.optional().catch(undefined),
