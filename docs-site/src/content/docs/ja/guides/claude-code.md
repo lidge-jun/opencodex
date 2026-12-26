@@ -660,7 +660,7 @@ Anthropic バックエンドを明示すると意図的に失敗後停止しま�
 `ANTHROPIC_API_KEY` は絶対に注入しません。
 
 **/model ピッカーにモデルが表示されない** — `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` が
-設定されているか確認してください（`ocx claude` では自動）。ゲートウェイを使用する場合、先に API ページで Messages をオンにし（`apiSurfaces.messages.enabled`）、Claude ルーティングが有効であること（`claudeCode.enabled` が `false` ではないこと）を確認してください。モデル一覧の提供については Messages の明示設定が優先され、ルーティングは `claudeCode.enabled` が独立して制御します。その後 `ocx claude` を実行して `~/.claude/cache/gateway-models.json` のモデルキャッシュを更新してください。
+設定されているか確認してください（`ocx claude` では自動）。ゲートウェイを使用する場合、先に API ページで Messages をオンにし（`apiSurfaces.messages.enabled`）、Claude ルーティングが有効であること（`claudeCode.enabled` が `false` ではないこと）を確認してください。モデル一覧の提供については Messages の明示設定が優先されます。未設定の場合は従来の動作に従い、`claudeCode.enabled` が `false` でない限り一覧表示が有効になります。ルーティングは `claudeCode.enabled` が独立して制御します。その後 `ocx claude` を実行して `~/.claude/cache/gateway-models.json` のモデルキャッシュを更新してください。
 
 **ポート変更後に古い環境が残る** — プロキシポートが変わった場合、既存シェルの
 `ANTHROPIC_BASE_URL` が古い値の可能性があります。新規ターミナルを開くか `ocx claude` を再実行してください。

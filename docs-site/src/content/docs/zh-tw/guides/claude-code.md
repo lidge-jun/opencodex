@@ -675,7 +675,7 @@ OAuth 活動帳號未標記 `needsReauth`。顯式選擇 Anthropic 卻沒有可�
 匯出，請取消設定。`ocx claude` 會注入 `ANTHROPIC_BASE_URL`、發現相關變數、自動上下文和已設定的模型槽位，但絕不會注入 `ANTHROPIC_API_KEY`。
 
 **模型未顯示在 /model 選擇器中**——確認已設定
-`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`（使用 `ocx claude` 時會自動設定）。若要使用閘道器，先在 API 頁面開啟 Messages（`apiSurfaces.messages.enabled`），並確認 Claude 路由已啟用（`claudeCode.enabled` 不為 `false`）。對於模型清單，Messages 的明確設定優先；`claudeCode.enabled` 獨立控制路由。然後執行 `ocx claude`，重新整理 `~/.claude/cache/gateway-models.json` 中的閘道器模型快取。
+`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`（使用 `ocx claude` 時會自動設定）。若要使用閘道器，先在 API 頁面開啟 Messages（`apiSurfaces.messages.enabled`），並確認 Claude 路由已啟用（`claudeCode.enabled` 不為 `false`）。對於模型清單，Messages 的明確設定優先。未設定時沿用舊規則：除非 `claudeCode.enabled` 為 `false`，否則啟用清單。`claudeCode.enabled` 獨立控制路由。然後執行 `ocx claude`，重新整理 `~/.claude/cache/gateway-models.json` 中的閘道器模型快取。
 
 **埠更改後環境變數過時**——如果代理埠發生變化，舊 shell 中的
 `ANTHROPIC_BASE_URL` 可能已經過時。請開啟一個新終端，或重新執行 `ocx claude`。

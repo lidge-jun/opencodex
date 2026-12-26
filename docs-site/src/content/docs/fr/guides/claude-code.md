@@ -799,7 +799,7 @@ dans votre shell. `ocx claude` s'abstient délibérément de définir `ANTHROPIC
 supprimez-la de l'environnement. `ocx claude` injecte `ANTHROPIC_BASE_URL`, la découverte, le contexte automatique et les modèles configurés, mais jamais `ANTHROPIC_API_KEY`.
 
 **Les modèles ne s'affichent pas dans le sélecteur de modèles** — Vérifiez que `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` est bien
-défini (automatique avec `ocx claude`). Si vous souhaitez utiliser la passerelle, activez d'abord Messages sur la page API (`apiSurfaces.messages.enabled`) et vérifiez que le routage Claude est activé (`claudeCode.enabled` n'est pas `false`). Pour la liste des modèles, un réglage explicite de Messages est prioritaire ; `claudeCode.enabled` contrôle le routage indépendamment. Exécutez ensuite `ocx claude` pour actualiser le cache dans `~/.claude/cache/gateway-models.json`.
+défini (automatique avec `ocx claude`). Si vous souhaitez utiliser la passerelle, activez d'abord Messages sur la page API (`apiSurfaces.messages.enabled`) et vérifiez que le routage Claude est activé (`claudeCode.enabled` n'est pas `false`). Pour la liste des modèles, un réglage explicite de Messages est prioritaire. S'il est absent, le comportement hérité s'applique : la liste est activée sauf si `claudeCode.enabled` vaut `false`. `claudeCode.enabled` contrôle le routage indépendamment. Exécutez ensuite `ocx claude` pour actualiser le cache dans `~/.claude/cache/gateway-models.json`.
 
 **Environnement obsolète après un changement de port** — Si le port du proxy a changé, les anciens shells peuvent conserver
 une valeur `ANTHROPIC_BASE_URL` obsolète. Ouvrez un nouveau terminal ou réexécutez `ocx claude`.
