@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isCodexDaybreakAlias } from "../../src/server/responses/core";
+import { getDefaultConfig } from "../../src/config";
 import type { BundledCatalogDeps } from "../../src/codex/catalog/bundled";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS } from "../../src/codex/catalog/native-models";
 import { isGpt56NativeSlug } from "../../src/codex/catalog/effort";
@@ -256,6 +257,22 @@ describe("combo catalog capability intersection", () => {
       contextWindow: 700_000,
       maxInputTokens: 700_000,
       autoCompactTokenLimit: 630_000,
+    });
+  });
+
+  test("publishes an earlier Codex threshold only for the selected Terra combo", async () => {
+    const config = getDefaultConfig();
+    const targets = [{ provider: "openai", model: "gpt-6.1-terra" }];
+    config.combos = { "goal-terra": { targets, autoCompactTokenLimit: 64_000 }, ordinary: { targets } };
+    const combos = (await gatherRoutedModels(config, { skipCodexRuntimeProbe: true }))
+      .filter(model => model.provider === "combo");
+    const exact = new Set(["combo/goal-terra", "combo/ordinary"]);
+    const entries = buildCatalogEntries(nativeTemplate(), [], combos, undefined, false, "default", exact);
+    const ordinary = entries.find(row => row.slug === "combo/ordinary")!;
+    expect(ordinary.auto_compact_token_limit).toBeGreaterThan(64_000);
+    expect(entries.find(row => row.slug === "combo/goal-terra")).toMatchObject({
+      context_window: ordinary.context_window,
+      auto_compact_token_limit: 64_000,
     });
   });
 
@@ -3162,15 +3179,17 @@ test.each(["retained", "convergence"] as const)("%s persists and restores native
     const catalog = { models: [{ ...nativeTemplate(), slug: "gpt-5.6-sol", display_name: "Fixture Sol" }] };
     // Reuse the executable-fixture protocol from catalog-full-picker-order.test.ts so
     // admission and a forced runtime refresh observe the same version and bundled rows.
-    const script = join(root, "fixture-codex.js");
-    writeFileSync(script, [
-      'if (process.argv.includes("--version")) console.log("codex-cli 0.145.0");',
-      `else process.stdout.write(${JSON.stringify(JSON.stringify(catalog))});`,
-    ].join("\n"));
     if (process.platform === "win32") {
       process.env.CODEX_CLI_PATH = join(root, "fixture-codex.cmd");
-      writeFileSync(process.env.CODEX_CLI_PATH, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+      // Keep the batch file ASCII even when the user's home is outside the active code page.
+      writeFileSync(join(root, "fixture-models.json"), JSON.stringify(catalog));
+      writeFileSync(process.env.CODEX_CLI_PATH, '@echo off\r\nif "%~1"=="--version" (echo codex-cli 0.145.0) else (type "%~dp0fixture-models.json")\r\n');
     } else {
+      const script = join(root, "fixture-codex.js");
+      writeFileSync(script, [
+        'if (process.argv.includes("--version")) console.log("codex-cli 0.145.0");',
+        `else process.stdout.write(${JSON.stringify(JSON.stringify(catalog))});`,
+      ].join("\n"));
       process.env.CODEX_CLI_PATH = join(root, "fixture-codex");
       const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
       writeFileSync(process.env.CODEX_CLI_PATH, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`);

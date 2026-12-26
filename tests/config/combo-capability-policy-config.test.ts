@@ -56,7 +56,7 @@ const providers: OcxConfig["providers"] = {
 describe("combo capabilityPolicy config", () => {
   test("validates a positive safe integer compaction threshold and omits an unset value", () => {
     expect(comboConfigIssues("u", { targets, autoCompactTokenLimit: 1 }, providers)).toEqual([]);
-    for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN, "100"]) {
+    for (const value of [null, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN, "100"]) {
       expect(comboConfigIssues("u", { targets, autoCompactTokenLimit: value }, providers))
         .toContainEqual(expect.objectContaining({ path: ["autoCompactTokenLimit"] }));
     }
@@ -71,6 +71,10 @@ describe("combo capabilityPolicy config", () => {
     expect(config.combos?.u?.autoCompactTokenLimit).toBe(64000);
     const onDisk = JSON.parse(readFileSync(getConfigPath(), "utf8")) as OcxConfig;
     expect(onDisk.combos?.u?.autoCompactTokenLimit).toBe(64000);
+    const cleared = await comboApi(config, "PUT", { id: "u", combo: { targets, autoCompactTokenLimit: null } });
+    expect(cleared.combo).not.toHaveProperty("autoCompactTokenLimit");
+    expect(config.combos?.u).not.toHaveProperty("autoCompactTokenLimit");
+    expect(JSON.parse(readFileSync(getConfigPath(), "utf8")).combos.u).not.toHaveProperty("autoCompactTokenLimit");
   });
 
   test("validates provider aliases against the resolved provider", () => {
