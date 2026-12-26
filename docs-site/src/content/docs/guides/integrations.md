@@ -74,6 +74,18 @@ This integration retains Pi’s loopback-only export policy and stores no real A
 [omo (Codex / LazyCodex) role models](#omo-codex--lazycodex-role-models). OpenCode-based omo
 (oh-my-opencode) keeps its own config under OpenCode; opencodex does not read or write it.
 
+If the **omo** tab says the CLI is missing, check the agent directory first. It defaults to
+`~/.omo/agent`. If you set `OMO_CODING_AGENT_DIR`, `SENPI_CODING_AGENT_DIR`, or
+`PI_CODING_AGENT_DIR` (in that order of precedence), use the same absolute path in the shell
+and the proxy. Avoid `~` because the clients can resolve it differently. Restart the proxy after
+changing its environment.
+
+Once the paths agree, run `omo --help` as the user who runs opencodex, then refresh the tab.
+The launcher can answer `omo --version` before the engine creates the directory OpenCodex checks.
+Check the resolved path with `ocx integration client status --client omo --json`.
+A result of `installed: true` with `state: "absent"` means the engine directory was found
+and the managed provider block is absent. Enable the route if you want to add it.
+
 The managed Pi-based omo block uses the Chat dialect (`api: "openai-completions"`) by default. Chat
 drops the previous step's reasoning across tool calls, which long omo tool loops notice. To have
 enable and every refresh write the Responses dialect instead, set this config-file-only key in

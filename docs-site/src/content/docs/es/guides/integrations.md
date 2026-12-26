@@ -57,6 +57,18 @@ El modo de enlace o un aliasing de inicio Pi se niega con un remedio de integrac
 
 "omo" nombra tres productos que comparten la carpeta `~/.omo`. La pestaña **omo** administra el omo basado en Pi (el motor senpi) a través de `~/.omo/agent/models.json`, como en la tabla anterior. El omo basado en Codex (LazyCodex) tiene su propia sección en la misma pestaña, mostrada solo cuando se detecta LazyCodex, descrita en [omo ( Codex / LazyCodex) modelos de rol](#omo-codex--lazycodex-role-models). OpenCode-based omo (oh-my-opencode) mantiene su propia configuración bajo OpenCode; opencodex no lo lee ni lo escribe.
 
+Si la pestaña **omo** indica que falta la CLI, revisa primero el directorio del agente. Su valor predeterminado es
+`~/.omo/agent`. Si defines `OMO_CODING_AGENT_DIR`, `SENPI_CODING_AGENT_DIR` o
+`PI_CODING_AGENT_DIR` (en ese orden de prioridad), usa la misma ruta absoluta en la shell
+y en el proxy. Evita `~` porque los clientes pueden resolverlo de forma distinta. Reinicia el proxy después de
+cambiar su entorno.
+
+Cuando las rutas coincidan, ejecuta `omo --help` como el usuario que ejecuta opencodex y luego actualiza la pestaña.
+El lanzador puede responder a `omo --version` antes de que el motor cree el directorio que comprueba OpenCodex.
+Comprueba la ruta resuelta con `ocx integration client status --client omo --json`.
+Un resultado con `installed: true` y `state: "absent"` significa que se encontró el directorio del motor
+y que el bloque de proveedor administrado está ausente. Habilita la ruta si deseas añadirlo.
+
 El bloque administrado de omo basado en Pi usa Chat (`api: "openai-completions"`) de forma predeterminada. Chat descarta el razonamiento del paso anterior entre llamadas a herramientas, algo que se nota en los bucles largos de omo. Para que la habilitación y cada actualización escriban el protocolo Responses, añade esta clave al archivo de configuración de opencodex; no está disponible en el dashboard:
 
 ```json

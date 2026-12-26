@@ -878,6 +878,7 @@ export const ru: Record<TKey, string> = {
   "dash.updateChecking": "Проверка обновлений…",
   "dash.updateInstalled": "Установлена",
   "dash.updateLatest": "Последняя",
+  "dash.updateReleaseNotes": "Описание выпуска",
   "dash.updateAvailable": "Доступно обновление",
   "dash.updateCurrent": "Актуальная версия",
   "dash.updateCommand": "Команда",

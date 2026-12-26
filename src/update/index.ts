@@ -962,8 +962,8 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     }
     if (!homePolicy.authorizeMutation(serviceWasInstalled ? "service" : "runtime")) return 1;
     const stop = guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, [...selfLaunchArgv(["stop"]), "--json"], {
-      // The pre-update marker the npm launcher also sets (#9270): on Windows the checked stop then
-      // lends its first Scheduler snapshot spare time and uses the update stop deadline by default.
+      // The pre-update marker the npm launcher also sets (#9270, #10165): on Windows the checked stop then
+      // lends spare time to its first Scheduler snapshot and to ending the task, and uses the update stop deadline by default.
       env: process.platform === "win32" ? mutation.controlEnvironment({ ...process.env, OCX_WINDOWS_UPDATE_STOP: "1" }) : mutation.controlEnvironment(),
       stdio: stopStdio,
       encoding: "utf8",

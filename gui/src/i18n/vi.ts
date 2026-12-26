@@ -863,6 +863,7 @@ export const vi: Record<TKey, string> = {
   "dash.updateChecking": "Đang kiểm tra cập nhật…",
   "dash.updateInstalled": "Đã cài đặt",
   "dash.updateLatest": "Mới nhất",
+  "dash.updateReleaseNotes": "Ghi chú phát hành",
   "dash.updateAvailable": "Bản cập nhật có sẵn",
   "dash.updateCurrent": "Đã cập nhật mới nhất",
   "dash.updateCommand": "Lệnh",

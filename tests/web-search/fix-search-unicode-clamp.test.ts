@@ -1,5 +1,32 @@
 import { describe, expect, test } from "bun:test";
+import { replayedWebSearchContent } from "../../src/responses/web-search-replay";
+import { mapExaSearchResponse } from "../../src/web-search/exa-executor";
 import { formatWebSearchResult } from "../../src/web-search/format-result";
+import { mapOllamaSearchResponse } from "../../src/web-search/ollama-executor";
+
+describe("search text that reaches the routed model", () => {
+  test("Exa and Ollama excerpts end on a whole character", () => {
+    const excerpt = "a".repeat(999) + "😀tail";
+    for (const { text } of [
+      mapExaSearchResponse({ results: [{ url: "https://example.test/a", text: excerpt }] }),
+      mapOllamaSearchResponse({ results: [{ url: "https://example.test/a", content: excerpt }] }),
+    ]) {
+      expect(text).toContain("a".repeat(999) + " [https://example.test/a]");
+      expect(text.isWellFormed()).toBe(true);
+    }
+  });
+
+  test("replayed search cells cap queries and source titles on a whole character", () => {
+    const long = "q".repeat(2_047) + "😀tail";
+    const replayed = replayedWebSearchContent({
+      action: { type: "search", query: long },
+      sources: [{ title: long, url: "https://example.test/a" }],
+    });
+    expect(replayed.arguments).toEqual({ query: "q".repeat(2_047) + "…" });
+    expect(replayed.result).toContain("- " + "q".repeat(2_047) + "… <https://example.test/a>");
+    expect(replayed.result.isWellFormed()).toBe(true);
+  });
+});
 
 describe("single search result Unicode boundaries", () => {
   test.each([false, true])("never splits query or answer surrogate pairs (structured=%s)", structured => {

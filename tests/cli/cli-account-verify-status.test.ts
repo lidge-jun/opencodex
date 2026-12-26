@@ -231,7 +231,7 @@ describe("ocx account CLI verify status", () => {
   });
 });
 
-function listingHarness(accounts: Record<string, unknown>[] = []) {
+function listingHarness(accounts: Record<string, unknown>[] = [], profiles: Record<string, unknown>[] = []) {
   const methods: string[] = [];
   const deps: AccountDeps = {
     baseUrl: "http://127.0.0.1:10100",
@@ -249,7 +249,7 @@ function listingHarness(accounts: Record<string, unknown>[] = []) {
       const body = path === "/api/codex-auth/active" ? { activeCodexAccountId: accounts[0]?.id ?? null }
         : path === "/api/oauth/providers" ? { providers: ["anthropic"] }
         : path === "/api/providers/keys" ? { keys: [] }
-        : path === "/api/native-main-profiles" ? { effectiveCodexHome: "/sandbox/codex", activeProfileId: null, profiles: [] }
+        : path === "/api/native-main-profiles" ? { effectiveCodexHome: "/sandbox/codex", activeProfileId: null, profiles }
         : { accounts, activeAccountId: accounts[0]?.id ?? null };
       return Response.json(body);
     }) as typeof fetch,
@@ -361,6 +361,18 @@ describe("ocx account listing health and next actions", () => {
     expect(JSON.parse(json.stdout).accounts).toEqual([]);
     expect(JSON.parse(json.stdout).notes).toContain(next);
     expect(h.methods.every(method => method === "GET")).toBe(true);
+  });
+
+  test("native profile rows stay aligned after a Korean label", async () => {
+    const h = listingHarness([], [
+      { id: "p1", label: "회사 계정", identityHint: "account-12345678", state: "active" },
+      { id: "p2", label: "personal", identityHint: "account-87654321", state: "inactive" },
+    ]);
+    const human = await h.run(["main", "list"]);
+    expect(human.code).toBe(0);
+    const [header, ...rows] = human.stdout.split("\n");
+    const column = (line: string, text: string) => Bun.stringWidth(line.slice(0, line.indexOf(text)));
+    expect(rows.map(row => column(row, "account-"))).toEqual([column(header!, "IDENTITY"), column(header!, "IDENTITY")]);
   });
 
   test("empty native profile list names the add flow without assuming an existing native login", async () => {

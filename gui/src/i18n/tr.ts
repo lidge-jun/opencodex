@@ -882,6 +882,7 @@ export const tr: Record<TKey, string> = {
   "dash.updateChecking": "Güncellemeler kontrol ediliyor…",
   "dash.updateInstalled": "Yüklü",
   "dash.updateLatest": "En son",
+  "dash.updateReleaseNotes": "Sürüm notları",
   "dash.updateAvailable": "Güncelleme mevcut",
   "dash.updateCurrent": "Güncel",
   "dash.updateCommand": "Komut",

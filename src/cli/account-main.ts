@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import { redactSecretArgs } from "./secret-args";
+import { cellWidth, padCell } from "./table-cells";
 import { codexExecInvocation } from "../codex/exec-invocation";
 import { validatedCodexExecInvocationAsync, type CodexExecBoundaryAsyncDeps } from "../codex/exec-boundary";
 import { resolveAndPersistCodexRuntime, type ResolveCodexRuntimeDeps } from "../codex/runtime";
@@ -108,8 +109,8 @@ function printProfiles(profiles: PublicProfile[]): void {
   if (profiles.length === 0) { for (const note of EMPTY_PROFILES_NOTES) console.log(note); return; }
   const rows = profiles.map(profile => [profile.state === "active" ? "*" : " ", profile.label, profile.id, profile.identityHint]);
   const header = ["", "LABEL", "PROFILE ID", "IDENTITY"];
-  const widths = header.map((value, index) => Math.max(value.length, ...rows.map(row => row[index]!.length)));
-  const line = (columns: string[]) => columns.map((value, index) => value.padEnd(widths[index]!)).join("  ").trimEnd();
+  const widths = header.map((value, index) => Math.max(value.length, ...rows.map(row => cellWidth(row[index]!))));
+  const line = (columns: string[]) => columns.map((value, index) => padCell(value, widths[index]!)).join("  ").trimEnd();
   console.log([line(header), ...rows.map(line)].join("\n"));
 }
 
