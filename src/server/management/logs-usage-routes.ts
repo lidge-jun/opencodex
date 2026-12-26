@@ -72,7 +72,7 @@ import {
 } from "../../lib/debug-settings";
 import type { OcxClaudeCodeConfig, OcxConfig, OcxCustomModel, OcxProviderConfig } from "../../types";
 import { drainAndShutdown } from "../lifecycle";
-import { getRequestLogEntries, queryRequestLogs, type RequestLogEntry } from "../request-log";
+import { getEvictedRequestLogDigests, getRequestLogEntries, queryRequestLogs, type RequestLogEntry } from "../request-log";
 import { listClientDeliveryLiveSnapshots } from "../client-delivery-live";
 import { decodeRequestLogCursor, selectRequestLogPoll } from "../request-log-cursor";
 import { estimateComboCost, estimateRequestCost, normalizeCostTokens, tokensPerSecond } from "../../usage/cost";
@@ -143,11 +143,16 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
     const all = getRequestLogEntries();
     const queried = queryRequestLogs(all, url.searchParams);
     const total = queried.total;
+    // The display version is read before projecting: a price change during the projection resets the next poll.
+    const poll = selectRequestLogPoll(queried.logs, url.searchParams, cursor, undefined, {
+      earlier: queried.earlier,
+      evicted: getEvictedRequestLogDigests(),
+      displayVersion: userCostOverlayVersion(),
+    });
     // Not point-free: requestLogDto takes an options object second, and Array.map would pass the
     // element INDEX into it. An explicit arrow keeps the default (decode rate included) and is
     // what /api/logs wants; /api/request-history opts out at its own call sites.
-    const logs = queried.logs.map(entry => requestLogDto(entry));
-    const poll = selectRequestLogPoll(logs, url.searchParams, cursor);
+    const logs = poll.logs.map(entry => requestLogDto(entry));
     const generatedAt = Date.now();
     const requestId = url.searchParams.get("requestId")?.trim() || undefined;
     const rowSelector = (["provider", "conversation", "conversationId", "model", "account", "protocolMode", "status", "classifierStage"] as const)
@@ -160,6 +165,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
       active,
       ...(classifierStage !== undefined ? { classifierStage } : {}),
       ...poll,
+      logs,
     });
   }
 

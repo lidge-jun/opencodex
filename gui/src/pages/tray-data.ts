@@ -2,6 +2,7 @@ import { createBoundedFetch } from '../bounded-fetch';
 import type { CompanionSettings } from './usage-companion-utils';
 import type { AccountQuota } from '../codex-quota-utils';
 import { normalizeQuotaForPlan } from '../codex-quota-utils';
+import { formatRemainingTime } from '../intl-formatters';
 
 export type TrayTotals = Partial<Record<'requests' | 'totalTokens' | 'inputTokens' | 'outputTokens' | 'cachedInputTokens' | 'cacheReadInputTokens' | 'estimatedCostUsd' | 'measuredRequests' | 'pricedRequests' | 'coverageRatio', number>>;
 export type TrayModel = TrayTotals & { model: string; provider: string };
@@ -91,11 +92,8 @@ export function maskEmail(email: string): string {
 export function relativeReset(value: unknown, locale: string, now = Date.now()): { text: string; exact?: string } {
   const ms = resetTimestamp(value);
   if (ms === null || ms <= now) return { text: '—' };
-  const minutes = Math.ceil((ms - now) / 60_000);
-  const unit = (n: number, name: 'day' | 'hour' | 'minute') => new Intl.NumberFormat(locale, { style: 'unit', unit: name, unitDisplay: 'narrow' }).format(n);
-  const text = minutes < 60 ? unit(minutes, 'minute')
-    : minutes < 1440 ? `${unit(Math.floor(minutes / 60), 'hour')} ${unit(minutes % 60, 'minute')}`
-    : minutes < 10080 ? `${unit(Math.floor(minutes / 1440), 'day')} ${unit(Math.floor(minutes % 1440 / 60), 'hour')}`
+  const text = ms - now < 7 * 86_400_000
+    ? formatRemainingTime(ms, locale, now, 'narrow') ?? '—'
     : new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(ms);
   return { text, exact: new Date(ms).toLocaleString(locale) };
 }

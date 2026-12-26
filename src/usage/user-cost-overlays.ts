@@ -382,6 +382,14 @@ export function userCostOverlayVersion(): number {
   return version + priceCatalogVersion() + providerPricingVersion();
 }
 
+/**
+ * Everything the last refresh was built from, to compare across processes. It holds raw provider and
+ * model names, so only a digest of it may leave the process.
+ */
+export function userCostOverlaySignature(): string {
+  return activeSignature;
+}
+
 /** Per-provider `priceMultiplier` from the last refresh, keyed by configured provider name. */
 export function activePriceMultipliers(): ReadonlyMap<string, number> {
   return activeMultipliers;

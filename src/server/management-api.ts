@@ -58,33 +58,6 @@ import { inheritTrustedHubManagementRequest, isAllowedManagementOrigin, jsonResp
 import { applySystemEnvToggle } from "./system-env";
 
 import type { ManagementApiDeps } from "./management/context";
-import { handleConfigRoutes } from "./management/config-routes";
-import { handleNativeReasoningRetentionRoutes } from "./management/native-reasoning-retention-routes";
-import { handleLogsUsageRoutes } from "./management/logs-usage-routes";
-import { handleStorageLogGuardRoutes } from "./management/storage-log-guard-routes";
-import { handleRequestHistoryRoutes } from "./management/request-history-routes";
-import { handleRoutingAnalyticsRoutes } from "./management/routing-analytics-routes";
-import { handleMetricsRoutes } from "./management/metrics-routes";
-import { handleProviderRoutes } from "./management/provider-routes";
-import { handleModelRoutes } from "./management/model-routes";
-import { handleClaudeInterceptRoutes } from "./management/claude-intercept-routes";
-import { handleAgentSettingsRoutes } from "./management/agent-settings-routes";
-import { handleOauthAccountRoutes } from "./management/oauth-account-routes";
-import { handleComboRoutes } from "./management/combo-routes";
-import { handleDecisionRoutes } from "./management/decision-routes";
-import { handleSystemRoutes } from "./management/system-routes";
-import { handleSidebarRoutes } from "./management/sidebar-routes";
-import { handleUsageTimelineRoutes } from "./management/usage-timeline-routes";
-import { handleCompanionRoutes } from "./management/companion-routes";
-import { handleCodexPromptRoutes } from "./management/codex-prompt-routes";
-import { handleIntegrationRoutes } from "./management/integration-routes";
-import { handleNativeIntegrationRoutes } from "./management/native-integration-routes";
-import { handleClaudeDesktopPickerRoutes } from "./management/claude-desktop-picker-routes";
-import { handleDesktopCompatibilityRoutes } from "./management/desktop-compatibility-routes";
-import { handleDesktopCompatibilityRuntimeRoutes } from "./management/desktop-compatibility-runtime-routes";
-import { handleDesktopCompatibilitySettingsRoutes } from "./management/desktop-compatibility-settings-routes";
-import { handleCodexCliUpdateRoutes } from "./management/codex-cli-update-routes";
-import { handleCursorIntegrationRoutes } from "./management/cursor-integration-routes";
 import type { ManagementContext } from "./management/context";
 import type { ManagementPrincipal, ManagementSessionControl } from "./management-auth";
 import type { ManagementRequestIngress } from "./management/context";
@@ -404,17 +377,18 @@ export async function handleManagementAPI(
   }
   let routed: Response | null | undefined;
   try {
-    routed = await handleClaudeInterceptRoutes(ctx)
+    const routes = await import("./management/route-handlers");
+    routed = await routes.handleClaudeInterceptRoutes(ctx)
     ??     (await handleClaudeRemoteRoutesOnDemand(ctx))
     ??     handleSessionRoutes(ctx)
     ??     (await handleLinkRoutesOnDemand(ctx))
     ??     (await handleRemoteWorkspaceRoutesOnDemand(ctx))
-    ??     (await handleConfigRoutes(ctx))
-    ??     (await handleNativeReasoningRetentionRoutes(ctx))
-    ??     (await handleStorageLogGuardRoutes(ctx))
-    ??     (await handleLogsUsageRoutes(ctx))
+    ??     (await routes.handleConfigRoutes(ctx))
+    ??     (await routes.handleNativeReasoningRetentionRoutes(ctx))
+    ??     (await routes.handleStorageLogGuardRoutes(ctx))
+    ??     (await routes.handleLogsUsageRoutes(ctx))
     ??     (await handleSessionInspectorRoutesOnDemand(ctx))
-    ??     (await handleRequestHistoryRoutes(ctx))
+    ??     (await routes.handleRequestHistoryRoutes(ctx))
     ??     (await handleQuotaResetRoutesOnDemand(ctx))
     ??     (await handleLowQuotaRoutesOnDemand(ctx))
     ??     (await handleQuotaPoolRoutesOnDemand(ctx))
@@ -426,32 +400,32 @@ export async function handleManagementAPI(
     ??     (await handleProtocolRoutesOnDemand(ctx))
     ??     (await handleGrokCouponRoutesOnDemand(ctx))
     ??     (await handleAnthropicResetGrantRoutesOnDemand(ctx))
-    ??     handleMetricsRoutes(ctx)
-    ??     (await handleRoutingAnalyticsRoutes(ctx))
+    ??     routes.handleMetricsRoutes(ctx)
+    ??     (await routes.handleRoutingAnalyticsRoutes(ctx))
     ??     (await handleRoutingProfileRoutesOnDemand(ctx))
     ??     (await handleAgyAccountRoutesOnDemand(ctx))
-    ??     (await handleProviderRoutes(ctx))
-    ??     (await handleModelRoutes(ctx))
-    ??     (await handleIntegrationRoutes(ctx))
-    ??     (await handleNativeIntegrationRoutes(ctx))
+    ??     (await routes.handleProviderRoutes(ctx))
+    ??     (await routes.handleModelRoutes(ctx))
+    ??     (await routes.handleIntegrationRoutes(ctx))
+    ??     (await routes.handleNativeIntegrationRoutes(ctx))
     ??     (await handleConnectionStatusRoutesOnDemand(ctx))
-    ??     (await handleCursorIntegrationRoutes(ctx))
-    ??     (await handleClaudeDesktopPickerRoutes(ctx))
-    ??     (await handleDesktopCompatibilityRoutes(ctx))
-    ??     (await handleDesktopCompatibilityRuntimeRoutes(ctx))
-    ??     (await handleDesktopCompatibilitySettingsRoutes(ctx))
-    ??     (await handleCodexCliUpdateRoutes(ctx))
-    ??     (await handleAgentSettingsRoutes(ctx))
-    ??     (await handleCodexPromptRoutes(ctx))
-    ??     (await handleOauthAccountRoutes(ctx))
-    ??     (await handleDecisionRoutes(ctx))
-    ??     (await handleComboRoutes(ctx))
-    ??     (await handleSystemRoutes(ctx))
+    ??     (await routes.handleCursorIntegrationRoutes(ctx))
+    ??     (await routes.handleClaudeDesktopPickerRoutes(ctx))
+    ??     (await routes.handleDesktopCompatibilityRoutes(ctx))
+    ??     (await routes.handleDesktopCompatibilityRuntimeRoutes(ctx))
+    ??     (await routes.handleDesktopCompatibilitySettingsRoutes(ctx))
+    ??     (await routes.handleCodexCliUpdateRoutes(ctx))
+    ??     (await routes.handleAgentSettingsRoutes(ctx))
+    ??     (await routes.handleCodexPromptRoutes(ctx))
+    ??     (await routes.handleOauthAccountRoutes(ctx))
+    ??     (await routes.handleDecisionRoutes(ctx))
+    ??     (await routes.handleComboRoutes(ctx))
+    ??     (await routes.handleSystemRoutes(ctx))
     ??     (await handleLabRoutesOnDemand(ctx))
       ?? (await handleTelemetryRoutesOnDemand(ctx))
-      ?? (await handleUsageTimelineRoutes(ctx))
-      ?? (await handleCompanionRoutes(ctx))
-      ?? (await handleSidebarRoutes(ctx));
+      ?? (await routes.handleUsageTimelineRoutes(ctx))
+      ?? (await routes.handleCompanionRoutes(ctx))
+      ?? (await routes.handleSidebarRoutes(ctx));
   } catch (error) {
     const tooLarge = managementBodyTooLargeResponse(error, req, config);
     if (tooLarge) return tooLarge;
