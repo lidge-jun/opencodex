@@ -77,8 +77,8 @@ test("a genuinely exited parent remains an ordinary absent-owner control", async
   expect(readRuntimePort()?.pid).toBe(dead.pid); // Observation never retires records itself.
 });
 
-test("completed drain hands off to a healthy child while the real parent is still alive", () => completedDrain(), 25_000);
-test("cleanup refuses an exited fixture PID reused by a foreign live process", () => completedDrain(true), 25_000);
+test("completed drain hands off to a healthy child while the real parent is still alive", () => completedDrain(), 95_000);
+test("cleanup refuses an exited fixture PID reused by a foreign live process", () => completedDrain(true), 95_000);
 
 test("cleanup joins an admitted detached descendant after its parent exits", async () => {
   const owned = fixture(), pidsPath = owned.path("fixture-pids"), stopPath = owned.path("fixture-stop");
@@ -125,7 +125,8 @@ async function completedDrain(injectReusedPid = false): Promise<void> {
   writeFileSync(entry, `import { enterRestartFixture } from ${JSON.stringify(helperPath("restart-fixture-processes.ts"))};
 await enterRestartFixture(${JSON.stringify(pidsPath)}, ${JSON.stringify(stopPath)});
 console.error("[restart-fixture " + process.pid + "] loading runner");
-await import(${JSON.stringify(fixturePath("restart-parent-ownership-runner.ts"))});\n`);
+await import(${JSON.stringify(fixturePath("restart-parent-ownership-runner.ts"))});
+`);
   // Resolve/transpile this same product graph once. Three cold source imports on Windows
   // otherwise spend the handoff watchdog on fixture loading before exercising ownership.
   // Keep the recognized source-launch path and all real process/discovery/recovery calls.
@@ -160,9 +161,10 @@ await import(${JSON.stringify(fixturePath("restart-parent-ownership-runner.ts"))
   output = Promise.all([
     parent.exited, new Response(parent.stdout).text(), new Response(parent.stderr).text(),
   ]);
+  // The replacement may use the 70s readiness budget. 18s killed a live handoff on a busy machine.
   const watchdog = setTimeout(() => {
     void settleProcesses!().catch(error => console.error("restart fixture cleanup failed", error));
-  }, 18_000);
+  }, 85_000);
   let captured: unknown;
   try {
     const [code, stdout, stderr] = await output;
