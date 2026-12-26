@@ -3,6 +3,7 @@ import { expandInferenceSearchSendBudget } from "../inference/context";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { createAnthropicThinkingRecovery } from "./anthropic-thinking-recovery";
 import { anthropicRefusalCredentialChanged, rotateAnthropicAccountOnResponseForInstance } from "../../oauth/anthropic-account-refusal";
+import { classifyAnthropic429 } from "../../oauth/anthropic-rate-limit-policy";
 import type { ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
 import type { ResponsesTransport } from "./request-transport";
@@ -117,6 +118,7 @@ export async function executeResponsesSidecars(
     | "anthropicRouteDecision"
     | "anthropicPoolAccountId"
     | "anthropicPoolFailovers"
+    | "triedAnthropicAccountIds"
     | "anthropicSessionKey"
     | "commitResolvedOAuthSelection"
     | "resolveSelectionAdapter"
@@ -547,12 +549,16 @@ export async function executeResponsesSidecars(
         "auth-recovery",
         `${route.providerName}|${route.modelId}|sidecar-anthropic-429`,
       );
+      transportState.triedAnthropicAccountIds.add(transportState.anthropicPoolAccountId);
+      const refusalResponse = originalResponse
+        ?? new Response(null, { status: 429, headers: responseHeaders ?? (retryAfter ? { "retry-after": retryAfter } : undefined) });
       let nextAccountId: string | null;
       try {
         nextAccountId = await rotateAnthropicAccountOnResponseForInstance(anthropicInstance,
-          originalResponse ?? new Response(null, { status: 429, headers: responseHeaders ?? (retryAfter ? { "retry-after": retryAfter } : undefined) }), {
+          refusalResponse, {
             config, accountId: transportState.anthropicPoolAccountId, sessionKey: anthropicSessionKey,
             model: route.modelId, requestKey: transportState, decision: transportState.anthropicRouteDecision, currentDecision: currentAnthropicRouteDecision, signal: options.abortSignal,
+            excludedAccountIds: transportState.triedAnthropicAccountIds,
             allow429Recovery: !sidecarHasCommittedOutput(), allowAccountRefusal: !sidecarHasCommittedOutput(),
             canRetry: hop.allowed && transportState.anthropicPoolFailovers < transportState.anthropicFailoverLimit,
           });
@@ -561,13 +567,20 @@ export async function executeResponsesSidecars(
         hop.permit?.release();
         return null;
       }
+      const preserveSessionAffinity = refusalResponse.status === 429
+        && classifyAnthropic429(refusalResponse.headers) === "request-scoped-unknown";
       try {
         // Deliberately NOT applyFailoverSnapshot: that helper exists to pair per-account routing
         // metadata (Copilot origin, Antigravity project, Kiro context) with its bearer. Anthropic
         // carries none, and getAnthropicPoolAccessToken is what enforces its fail-closed
         // local-cli credential rule. Both existing Anthropic rotation sites apply the token the
         // same way.
-        const admitted = await commitResolvedOAuthSelection(await anthropicRoutingFor(anthropicInstance).getAnthropicPoolAccessSnapshot(nextAccountId));
+        const admitted = await commitResolvedOAuthSelection(
+          await anthropicRoutingFor(anthropicInstance).getAnthropicPoolAccessSnapshot(nextAccountId),
+          false,
+          undefined,
+          preserveSessionAffinity,
+        );
         if (!admitted) throw new Error("OAuth selection changed during recovery");
         recoveryKind = originalResponse && !anthropicRefusalCredentialChanged(originalResponse, admitted) ? "rate-limit-429"
           : originalResponse?.status === 401 ? "oauth-401"

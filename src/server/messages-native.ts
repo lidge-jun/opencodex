@@ -32,6 +32,7 @@ import { GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST } from "../oauth/generic-account
  */
 import { resolveAnthropicModelRouteForInstance } from "../oauth/anthropic-model-routes";
 import { anthropicRefusalCredentialChanged, bindAnthropicRefusalCredentialForSend, rotateAnthropicAccountOnResponseForInstance } from "../oauth/anthropic-account-refusal";
+import { classifyAnthropic429 } from "../oauth/anthropic-rate-limit-policy";
 import { captureAnthropicPhysicalSendOwnership, anthropicPhysicalSendOwnershipIsCurrent,
   type AnthropicPhysicalSendOwnership } from "../oauth/anthropic-send-ownership";
 import { anthropicModelQuotaFor } from "../oauth/anthropic-model-quota";
@@ -1146,10 +1147,13 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       });
       if (!nextAccountId) break;
       const recovery = response.status === 401 ? "oauth-401" : response.status === 403 ? "oauth-account-403" : "rate-limit-429";
+      const preserveSessionAffinity = response.status === 429
+        && classifyAnthropic429(response.headers) === "request-scoped-unknown";
       discard(response);
       oauthBinding = await resolveNativeOAuthBindingForInstance(nativeInstance!, config, { routeTarget,
         sessionKey: options.sessionKey, model: route.modelId, candidateAccountId: nextAccountId,
         expectedRecoverySelection, expectedRecoveryRouteDecision: sendingBinding.routeDecision,
+        preserveSessionAffinity,
       });
       const changed = anthropicRefusalCredentialChanged(response, oauthBinding.snapshot);
       if (changed) sealCredentialRefusal(logCtx, response.status, recovery);

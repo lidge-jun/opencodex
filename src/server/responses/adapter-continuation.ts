@@ -8,6 +8,7 @@ import { deferPhysicalSendReporter } from "./deferred-send-reporter";
 import { responsesSpendTarget } from "./request-spend-target";
 import { adapterResponseSpendObserver, bindAdapterResponseSpend } from "./request-spend";
 import { anthropicRefusalCredentialChanged, rotateAnthropicAccountOnResponseForInstance } from "../../oauth/anthropic-account-refusal";
+import { classifyAnthropic429 } from "../../oauth/anthropic-rate-limit-policy";
 import { responsesTimeoutProvider, type ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
 import type { ResponsesTransport } from "./request-transport";
@@ -98,6 +99,7 @@ export function createAdapterContinuations(
     | "anthropicRouteDecision"
     | "anthropicPoolAccountId"
     | "anthropicPoolFailovers"
+    | "triedAnthropicAccountIds"
     | "anthropicSessionKey"
     | "commitResolvedOAuthSelection"
     | "genericFailoverAccountId"
@@ -533,11 +535,13 @@ export function createAdapterContinuations(
         const adapterOwnsDispatch = transportState.activeAdapter.fetchResponse !== undefined;
         const hop = reserveCredentialHop("auth-recovery", `${route.providerName}|${route.modelId}|continuation-anthropic-429`,
           !adapterOwnsDispatch);
+        transportState.triedAnthropicAccountIds.add(transportState.anthropicPoolAccountId);
         let nextAccountId: string | null;
         try {
           nextAccountId = await rotateAnthropicAccountOnResponseForInstance(anthropicInstance, response, {
             config, accountId: transportState.anthropicPoolAccountId, sessionKey: anthropicSessionKey,
             model: route.modelId, requestKey: transportState, decision: transportState.anthropicRouteDecision, currentDecision: currentAnthropicRouteDecision, signal: upstream.signal,
+            excludedAccountIds: transportState.triedAnthropicAccountIds,
             canRetry: hop.allowed && transportState.anthropicPoolFailovers < transportState.anthropicFailoverLimit,
             allowAccountRefusal, allow429Recovery: allowAccountRefusal,
           });
@@ -547,8 +551,15 @@ export function createAdapterContinuations(
           captureRefusalAttribution();
           const recovery = response.status === 401 ? "oauth-401"
             : response.status === 403 ? "oauth-account-403" : "anthropic-oauth-429";
+          const preserveSessionAffinity = response.status === 429
+            && classifyAnthropic429(response.headers) === "request-scoped-unknown";
           try {
-            const admitted = await commitResolvedOAuthSelection(await anthropicRoutingFor(anthropicInstance).getAnthropicPoolAccessSnapshot(nextAccountId));
+            const admitted = await commitResolvedOAuthSelection(
+              await anthropicRoutingFor(anthropicInstance).getAnthropicPoolAccessSnapshot(nextAccountId),
+              false,
+              undefined,
+              preserveSessionAffinity,
+            );
             if (!admitted) throw new Error("OAuth selection changed during recovery");
             const changed = anthropicRefusalCredentialChanged(response, admitted);
             if (changed) sealCredentialRefusal(logCtx, response.status, recovery);

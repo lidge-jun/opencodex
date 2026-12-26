@@ -241,7 +241,7 @@ describe("pre-send Anthropic ownership fences physical response ABA", () => {
       }) as typeof setTimeout);
       const requestKey = {};
       try {
-        for (const next of [id, null]) {
+        for (const next of [id, f.ids[1], null]) {
           const response = new Response(null, { status: 429 });
           refusal.bindAnthropicRefusalCredentialForSend(response, owner);
           expect(await refusal.rotateAnthropicAccountOnResponseForInstance(instance, response, {
@@ -849,6 +849,9 @@ describe("Anthropic quota namespace isolation", () => {
         expect(await refusal.rotateAnthropicAccountOnResponseForInstance(instance, responseFor(instance, 429), {
           config: f.config, accountId: f.ids[0], canRetry: true, requestKey,
         })).toBe(f.ids[0]);
+        expect(await refusal.rotateAnthropicAccountOnResponseForInstance(instance, responseFor(instance, 429), {
+          config: f.config, accountId: f.ids[0], canRetry: true, requestKey,
+        })).toBe(f.ids[1]);
         expect(await refusal.rotateAnthropicAccountOnResponseForInstance(instance, responseFor(instance, 429), {
           config: f.config, accountId: f.ids[0], canRetry: true, requestKey,
         })).toBeNull();

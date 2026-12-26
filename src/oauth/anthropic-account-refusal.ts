@@ -191,7 +191,8 @@ export async function rotateAnthropicAccountOnResponseForInstance(
       // A concurrent committed selection may have moved the same-account proposal.
       if (state.firstAccountId !== sent.accountId) state.detour = true;
       const wait = Math.max(delay, (anthropicRatePauseUntil(sent.accountId) ?? now) - now);
-      if (!state.sameAccount && wait <= ANTHROPIC_MAX_INLINE_THROTTLE_MS && !current.paused) {
+      if (!state.sameAccount && !(kind === "request-scoped-unknown" && state.detour)
+        && wait <= ANTHROPIC_MAX_INLINE_THROTTLE_MS && !current.paused) {
         state.sameAccount = true;
         // Millisecond rounding can wake just before this deadline; later extensions still bind.
         const retryAt = now + wait;
@@ -204,8 +205,9 @@ export async function rotateAnthropicAccountOnResponseForInstance(
         options.currentDecision?.();
         return sent.accountId;
       }
-      if (kind === "transient-rate" && !state.detour) {
+      if ((kind === "transient-rate" || kind === "request-scoped-unknown") && !state.detour) {
         state.detour = true;
+        if (kind === "request-scoped-unknown") state.sameAccount = true;
         return pickAlternateAnthropicAccount(options.config, sent.accountId, Date.now(), (options.currentDecision ? options.currentDecision() : options.decision ?? null), options.model, options.excludedAccountIds);
       }
       return null;

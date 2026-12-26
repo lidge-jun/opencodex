@@ -55,6 +55,7 @@
   "anthropic-haiku-5-5-contract.test.ts": "adapters/anthropic",
   "anthropic-5-6-contract.test.ts": "adapters/anthropic",
   "anthropic-hardening.test.ts": "adapters/anthropic",
+  "anthropic-headerless-429-detour.test.ts": "adapters/anthropic",
   "anthropic-image-guard.test.ts": "adapters/anthropic",
   "anthropic-image-normalize.test.ts": "adapters/anthropic",
   "anthropic-image-prefix-pressure.test.ts": "adapters/anthropic",

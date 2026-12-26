@@ -170,6 +170,7 @@ export async function prepareAdapterExchange(
     | "anthropicRouteDecision"
     | "anthropicPoolAccountId"
     | "anthropicPoolFailovers"
+    | "triedAnthropicAccountIds"
     | "anthropicSessionKey"
     | "commitResolvedOAuthSelection"
     | "genericFailoverAccountId"
@@ -1355,11 +1356,13 @@ export async function prepareAdapterExchange(
           `${route.providerName}|${route.modelId}|anthropic-pool-rotation`,
           !adapterOwnsDispatch && genericRefetchCountsSends(),
         );
+        transportState.triedAnthropicAccountIds.add(transportState.anthropicPoolAccountId);
         let nextAccountId: string | null;
         try {
           nextAccountId = await rotateAnthropicAccountOnResponseForInstance(anthropicInstance, upstreamResponse, {
             config, accountId: transportState.anthropicPoolAccountId, sessionKey: anthropicSessionKey,
             model: route.modelId, requestKey: transportState, decision: transportState.anthropicRouteDecision, currentDecision: currentAnthropicRouteDecision, signal: upstream.signal,
+            excludedAccountIds: transportState.triedAnthropicAccountIds,
             // A denied reservation must not rotate on base headroom its bounds cannot see.
             canRetry: hop.allowed && (hop.permit !== undefined || !sendBudgetExhausted())
               && transportState.anthropicPoolFailovers < transportState.anthropicFailoverLimit,
@@ -1372,8 +1375,15 @@ export async function prepareAdapterExchange(
           hop.permit?.release();
           break;
         }
+        const preserveSessionAffinity = upstreamResponse.status === 429
+          && classifyAnthropic429(upstreamResponse.headers) === "request-scoped-unknown";
         try {
-          const admitted = await commitResolvedOAuthSelection(await anthropicRoutingFor(anthropicInstance).getAnthropicPoolAccessSnapshot(nextAccountId));
+          const admitted = await commitResolvedOAuthSelection(
+            await anthropicRoutingFor(anthropicInstance).getAnthropicPoolAccessSnapshot(nextAccountId),
+            false,
+            undefined,
+            preserveSessionAffinity,
+          );
           if (!admitted) throw new Error("OAuth selection changed during recovery");
           try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
           transportState.anthropicPoolAccountId = admitted.accountId;
