@@ -148,6 +148,19 @@ describe("ocx models add persists reasoning metadata into config.json", () => {
     return JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
   }
 
+  test("missing models add arguments show custom, inherited and empty effort forms", () => {
+    const result = Bun.spawnSync({
+      cmd: [process.execPath, join(import.meta.dir, "../../src/cli/index.ts"), "models", "add"],
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(result.exitCode).toBe(1);
+    const error = result.stderr.toString();
+    expect(error).toContain("Usage: ocx models add");
+    expect(error).toContain("--reasoning-efforts <level[,level...]|-> | --reasoning-efforts=");
+    expect(error).toContain("--default-reasoning-effort <level>");
+  });
+
   test("a ladder with a member default is stored canonicalized", async () => {
     await handleModels(["add", "deepseek", "m1", "--reasoning-efforts", "max,low,high", "--default-reasoning-effort", "high"]);
     const entry = readConfig().customModels!.find(model => model.modelId === "m1")!;
