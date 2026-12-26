@@ -452,6 +452,24 @@ test("show --json, move, default and export use the same persisted profile", asy
   }
 });
 
+test("import accepts a profile saved with a UTF-8 byte-order mark", async () => {
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const source = join(dir, "bom.json");
+    expect(await handleClaudeDesktopCommand(["move", "mock/test-model", "sonnet", "--default"])).toBe(0);
+    expect(await handleClaudeDesktopCommand(["export", source])).toBe(0);
+    expect(await handleClaudeDesktopCommand(["move", "mock/test-model", "haiku", "--default"])).toBe(0);
+    writeFileSync(source, `\uFEFF${readFileSync(source, "utf8")}`);
+    expect(await handleClaudeDesktopCommand(["import", source])).toBe(0);
+    expect(loadConfig().claudeCode?.desktopProfile?.assignments["mock/test-model"]?.family).toBe("sonnet");
+    expect(error).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+    error.mockRestore();
+  }
+});
+
 test("import rejects invalid profiles without replacing saved state", async () => {
   const error = spyOn(console, "error").mockImplementation(() => {});
   try {
