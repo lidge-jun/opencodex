@@ -149,6 +149,8 @@ canonical ChatGPT Codex 路由的上游只接受 SSE，因此僅對上游請求�
 
 此端點接受帶有必填 `model` 與非空 `messages` 陣列的 OpenAI 相容 Chat Completions 請求。它將 system、user、assistant 與 tool 訊息轉譯為內部 Responses 項目；轉譯 function 工具、tool choice、圖片、reasoning effort 與支援的回應格式；執行正常 Responses 路由管線；然後將結果轉譯回來。
 
+請求傳送到 `api.openai.com` 的 OpenAI Responses API 時，1 到 15 的輸出上限（`max_completion_tokens`，未設定時為 `max_tokens`）會以 16 傳送，這是該 API 接受的最小值。因此回應最多可能有 16 個 token。其他值維持不變。
+
 結構化輸出是該轉譯的一部分：帶 `json_object` 或 `json_schema` 的 `response_format` 被轉發到路由的 `openai-chat` 模型。在 `POST /v1/responses` 上，等效請求欄位是 `text.format`：原生 Responses 路由在原始 Responses body 中保留它，並在模型路由到 `openai-chat` 供應商時轉譯為 `response_format`。列在供應商 `noStructuredOutputModels` 中的模型會在該 chat wire 上省略 `response_format`；同儕模型保留轉譯。未分類的後端收到該欄位並回傳自己的錯誤，而非由代理猜測其能力。
 
 非串流輸出有 `object: "chat.completion"`。串流輸出使用帶有

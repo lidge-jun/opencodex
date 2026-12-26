@@ -1136,7 +1136,8 @@ export async function executeComboResponses(
     // already see this target's effective cap rather than a previous target's cap.
     const spendProvider = resolveWireProtocolOverride(targetRoute.providerName, targetRoute.modelId,
       targetRoute.provider, options.inboundWire ?? "responses", targetRoute.staticPolicy);
-    const outputBudget = effectiveOutputBudget(spendProvider, callerBudget, options.inboundWire === "anthropic");
+    const outputBudget = effectiveOutputBudget(spendProvider, callerBudget,
+      options.inboundWire === "anthropic" || options.inboundWire === "chat");
     if (outputBudget !== callerBudget && typeof outputBudget === "number" && outputBudget > 0) {
       logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
     } else if (callerOutputCeilingTokens === undefined) {
