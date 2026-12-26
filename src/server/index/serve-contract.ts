@@ -1,7 +1,7 @@
 import { hasDesktopForwardingHeaders } from "../../lib/desktop-gui-origin";
 import { hasProxyEvidence } from "../../lib/request-peer-scope";
 import { normalizeProxyAddress } from "../../config/dashboard-trusted-proxy";
-import { isLinkPath } from "../management/link-routes";
+import { isLinkPath } from "../management/link-path";
 import { isIPv4 } from "node:net";
 import type { Server } from "bun";
 import type { StartServerDeps } from "./startup-warnings";
