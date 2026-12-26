@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && vite build -c vite.classic.config.ts",
+    "typecheck:classic": "bun tests/classic-typecheck.ts",
+    "build": "tsc -b && bun run typecheck:classic && vite build && vite build -c vite.classic.config.ts",
     "lint": "bun run --bun oxlint .",
     "test": "bun ../scripts/test-with-pinned-bun.ts --isolate tests",
     "lint:i18n": "bun run --bun oxlint src/pages src/components src/App.tsx src/main.tsx src/ui.tsx src/provider-workspace-data.ts",

@@ -5,6 +5,7 @@ import { useT, type TKey } from "../i18n/shared";
 import { useAdvisorModelCatalog } from "../use-advisor-model-catalog";
 import { AdvisorModelSelect } from "../components/AdvisorModelSelect";
 import AdvisorActivity from "./advisor/AdvisorActivity";
+import type { AdvisorMcpClientId, AdvisorMcpClientStatusDto } from "./advisor/AdvisorClientMcpPanel";
 import "./advisor/advisor.css";
 
 /**
@@ -22,12 +23,15 @@ export interface AdvisorSettings {
   maxConsultationsPerTask?: number;
   timeoutMs: number;
   contextSharingConsent: "v1" | null;
+  autoMountMcp?: boolean;
+  mcpClients?: AdvisorMcpClientId[] | null;
 }
 
 export interface AdvisorDto {
   settings: AdvisorSettings;
   runnable: boolean;
   warning?: string;
+  mcpClients?: AdvisorMcpClientStatusDto[];
 }
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"];
