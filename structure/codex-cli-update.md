@@ -216,12 +216,7 @@ archives and captured shim bytes, with no npm installation or native executable 
 
 ## Explicit Windows x64 apply
 
-`src/codex/cli-update-windows-apply.ts` implements the Windows transaction behind the existing
-confirmed CLI/HTTP admission and planId contract. `src/codex/cli-update-windows-observation.ts`
-admits bounded shared global prefixes. The two Codex package trees and three shims are targets;
-all other prefix entries, including `node_modules/.package-lock.json`, are preservation obligations.
-Observation is capped at 4,096 entries, 512 MiB total and 384 MiB per file, including unrelated
-packages. Oversized namespaces, unsupported ACL ancestry and ARM64 refuse without repair.
+`src/codex/cli-update-windows-apply.ts` implements the Windows transaction behind the existing confirmed CLI/HTTP admission and planId contract. `src/codex/cli-update-windows-observation.ts` admits bounded shared global prefixes: the two Codex package trees and three shims are targets, and other prefix entries (including `node_modules/.package-lock.json`) are preservation obligations. Unrelated sibling packages under `node_modules/` (outside `@openai/codex` and `@openai/codex-win32-x64`) are checked at their package boundary (no-symlink, write-private ACL, directory identity, direct `package.json` when present) without recursing into internal trees, so `@bitkyc08/opencodex` does not exhaust the 4,096-entry, 512 MiB total / 384 MiB per-file budget. Exceeding that limit refuses with `installation_readback_limit`; other unsupported layouts, links, ACLs and ARM64 refuse without repair (`tests/codex-integration/codex-cli-update-windows-shared-prefix.test.ts`).
 Actual ACL evidence decides profile-path support; an unsafe AppData ancestor on one host does
 not establish that every profile is unsafe. No existing ancestor is rehardened.
 The job-store native primitives provide a separate `.ocx-codex-cli-apply.lock` lease. Prefix,
