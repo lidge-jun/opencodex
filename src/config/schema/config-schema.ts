@@ -60,6 +60,7 @@ import {
   isValidCreditPriceUsd,
 } from "./leaf-validators";
 import { MAX_CREDIT_PRICE_USD } from "../../usage/credit-billing";
+import { taskDelegationCombosSchema } from "../../task-delegation-combo/config";
 import { isValidProviderName, hasOwnProvider } from "../provider-name";
 import {
   apiKeyTransportConfigError,
@@ -184,6 +185,7 @@ export const configSchema = z.object({
     maxConcurrentTasks: z.number().int().min(1).max(4).optional(),
     executionMode: z.enum(["default", "plan", "accept-edits", "auto"]).optional(),
   }).strict().optional().catch(undefined),
+  taskDelegationCombos: taskDelegationCombosSchema.optional().catch(undefined),
   telemetry: telemetryConfigSchema.optional().catch(undefined),
   // Same contract as metricsExport: a malformed hand edit leaves recovery off; live writes reject it.
   serviceHealthRecovery: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),

@@ -35,6 +35,8 @@ import { wrapSessionInspectorResponse } from "../../session-inspector/request-lo
 import { COMPACT_CONTEXT_UNAVAILABLE_MESSAGE } from "./core-replay";
 import { compactReplayInputSnapshot, routedCompactLacksReadableHistory } from "./compact-readable-guard";
 import { jsonProviderContextOverflowResponse } from "./context-overflow";
+import { autoCompactionAbortResponse, wrapAutoCompactionGpt6LunaErrorResponse } from "./compaction-routing";
+import { tryExecuteDirectSubagentAgyDelegation } from "../../task-delegation-combo/subagent-agy-delegation";
 
 /** Compose request phases while retaining the original admission-finally ownership. */
 export async function handleResponsesInner(
@@ -53,17 +55,31 @@ export async function handleResponsesInner(
   let releasePendingSend = () => {};
   try {
     const requestState = await prepareResponsesRequest(requestContext, admissionState, requestDispatchers);
-    if (requestState instanceof Response) return requestState;
+    if (requestState instanceof Response) {
+      return options.compactionRoutingOverride?.autoCompactionAbort
+        ? autoCompactionAbortResponse(options.compactionRoutingOverride)!
+        : wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, requestState);
+    }
     // #8997: refuse a Command Code decision model before transport preparation (OAuth credential
     // resolution or refresh), sidecar auth or sidecar work. Nothing is sent, so the candidate is not
     // reported as a compaction-recovery source route either.
     const decisionRefusal = commandCodeDecisionRouteRefusal(requestState.route.provider, requestState.parsed.modelId, logCtx);
     if (decisionRefusal) return decisionRefusal;
+    const directSubagentAgy = await tryExecuteDirectSubagentAgyDelegation({
+      req, config, route: requestState.route, parsed: requestState.parsed, logCtx, options,
+    });
+    if (directSubagentAgy) {
+      return wrapSessionInspectorResponse(logCtx, directSubagentAgy, "openai-responses");
+    }
     const routedCompactReplayGuard = options.compactionRecoveryKind === "compaction-v1"
       && requestState.parsed._compactionRequest === true;
     const compactReplayInputBefore = routedCompactReplayGuard ? compactReplayInputSnapshot(requestState.parsed) : undefined;
     const transportState = await prepareResponsesTransport(requestContext, admissionState, requestState);
-    if (transportState instanceof Response) return markProxyError(transportState);
+    if (transportState instanceof Response) {
+      return options.compactionRoutingOverride?.autoCompactionAbort
+        ? autoCompactionAbortResponse(options.compactionRoutingOverride)!
+        : wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, markProxyError(transportState));
+    }
     if (routedCompactReplayGuard && routedCompactLacksReadableHistory({
       parsed: requestState.parsed, provider: transportState.initialAdapterProvider,
       adapterName: transportState.adapter.name, beforeInput: compactReplayInputBefore,
@@ -179,7 +195,10 @@ export async function handleResponsesInner(
       );
     };
     const response = await execute();
-    const delivered = retention ? retention.deliver(response) : response;
+    const safeResponse = options.compactionRoutingOverride?.autoCompactionAbort
+      ? autoCompactionAbortResponse(options.compactionRoutingOverride)!
+      : wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, response);
+    const delivered = retention ? retention.deliver(safeResponse) : safeResponse;
     const wrapped = wrapSessionInspectorResponse(logCtx, delivered, "openai-responses");
     if (wrapped !== delivered && runTurnAdapterSseResponses.has(delivered)) runTurnAdapterSseResponses.add(wrapped);
     return wrapped;

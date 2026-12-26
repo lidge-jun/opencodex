@@ -188,7 +188,7 @@ import {
   codexLogAccountId,
 } from "./core-codex-account";
 import { acquireUpstreamHostAdmission } from "../../codex/upstream-host-health";
-import { applyCompactionRoutingOverride, compactionRoutingKeepsProviderIdentity } from "./compaction-routing";
+import { applyCompactionRoutingOverride, autoCompactionAbortResponse, compactionRoutingKeepsProviderIdentity } from "./compaction-routing";
 import { applyMainHardLockFallbackOverride } from "./main-hard-lock-routing";
 import { rememberSessionInspectorIngress } from "../../session-inspector/request-log-hook";
 import { captureSessionProvenance, recordSessionSelection, requestTurnMetadata } from "./hard-lock-session-provenance";
@@ -265,6 +265,7 @@ export async function prepareResponsesRequest(
       endpoint: "responses",
       transport: options.inboundTransport,
     });
+    if (options.compactionRoutingOverride?.autoCompactionAbort) return autoCompactionAbortResponse(options.compactionRoutingOverride)!;
   }
   // Codex's memory pipeline names a destination per phase. The phase is read from Codex's own turn
   // metadata, never from the model id: Phase 1 shares `gpt-5.6-luna` with the app's title/commit

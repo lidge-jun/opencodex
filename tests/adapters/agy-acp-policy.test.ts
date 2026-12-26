@@ -324,9 +324,11 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
   };
   const stock = run();
 
-  test("set to 1, every admitted Antigravity request passes while Vibe stays local and interactive", () => {
+  test("set to 1, every admitted Antigravity request passes except automatic compaction while Vibe stays local and interactive", () => {
     const enabled = run("1");
-    expect(enabled.runtime).toEqual(Array(stock.runtime.length).fill(null));
+    const expected = Array(stock.runtime.length).fill(null);
+    expected[3] = "agy_acp_interactive_only";
+    expect(enabled.runtime).toEqual(expected);
     expect(stock.vibe).toEqual([null, "vibe_acp_local_only", ...Array(6).fill("vibe_acp_interactive_only")]);
     expect(enabled.vibe).toEqual(stock.vibe);
   });
@@ -354,13 +356,16 @@ describe("OCX_AGY_ACP_DELEGATION startup opt-in", () => {
     expect(agyDisabledTools("1.5.30")).toEqual(["schedule"]);
   });
 
-  test("config selector rules are identical in both modes: combos and automation selectors stay rejected and repaired", () => {
-    expect(stock.issues).toEqual(expect.arrayContaining(["combos.mix.targets.0.provider", "combos.judge.decisionModel",
-      "subagentModelFallback.0", "injectionModel", "compactionRouting.model", "memoryModels.extract.model", "shadowCallIntercept.model"]));
+  test("config selector rules are identical in both modes: decisionModel and unattended selectors stay rejected while AGY combo and subagent targets are allowed", () => {
+    expect(stock.issues).not.toContain("combos.mix.targets.0.provider");
+    expect(stock.issues).not.toContain("subagentModelFallback.0");
+    expect(stock.issues).not.toContain("injectionModel");
+    expect(stock.issues).toEqual(expect.arrayContaining(["combos.judge.decisionModel",
+      "compactionRouting.model", "memoryModels.extract.model", "shadowCallIntercept.model"]));
     expect(stock.writeOk).toBe(false);
-    // A hand-edited combo that names the provider is dropped whole on load; the rest of the config survives.
-    expect(stock.loadedCombos).toEqual(["plain"]);
-    expect(stock.repaired).toMatchObject({ subagentModelFallback: [], syncCodexSubagentDefaults: false, shadowCallIntercept: { enabled: false } });
+    // AGY combo and subagent targets stay allowed (executed via official task delegation, never raw proxy).
+    expect(stock.loadedCombos).toEqual(expect.arrayContaining(["mix", "plain"]));
+    expect(stock.repaired).toMatchObject({ subagentModelFallback: ["antigravity-acp/gemini-3.8-flash"], syncCodexSubagentDefaults: true, shadowCallIntercept: { enabled: false } });
     expect(stock.repaired.memoryModels).toEqual({});
     expect(stock.repaired.compactionRouting).toBeUndefined();
     const on = run("1");

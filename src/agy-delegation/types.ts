@@ -106,6 +106,10 @@ export interface AgyDelegationDiagnostics {
   outputTruncated: boolean;
   cleanupUnconfirmed?: boolean;
   lockReleaseFailed?: boolean;
+  localError?: boolean;
+  retryable?: boolean;
+  doNotRetry?: boolean;
+  retryAfterMs?: number;
   executionMode?: AgyDelegationExecutionMode;
   model?: string;
   cliVersion?: string;
@@ -114,6 +118,10 @@ export interface AgyDelegationDiagnostics {
 export interface AgyDelegationTaskResult {
   status: AgyDelegationStatus;
   summary: string;
+  /** Retained Antigravity delegation session identifier when session reuse is enabled. */
+  sessionId?: string;
+  /** True when this result reused an existing Antigravity delegation session. */
+  sessionReused?: boolean;
   /** Independently observed changed files when determinable (empty if unavailable). */
   changedFiles: string[];
   observed: AgyDelegationObservedEvidence;

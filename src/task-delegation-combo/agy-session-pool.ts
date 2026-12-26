@@ -1,0 +1,1755 @@
+/**
+ * Persistent whole-task `agy acp --sandbox` session pool for follow-up instructions.
+ *
+ * Keeps unmodified Antigravity's own agent loop and built-in tools intact
+ * (`mcpServers: []`, `clientCapabilities: {}`, `restrictLocalBuiltins: false`).
+ * Follow-up turns reuse the live ACP session (or cold-resume via `session/resume`
+ * after idle reclaim) and send ONLY the concise follow-up instruction string —
+ * never replaying host chat history or injecting `systemPrompt.append`.
+ */
+import { randomUUID } from "node:crypto";
+import {
+  MAX_ACP_LINE_BYTES,
+  MAX_ACP_PROMPT_BYTES,
+  MAX_ACP_TOTAL_BYTES,
+  acpTerminal,
+  classifyFrame,
+  initializeFrame,
+  mapAcpUsage,
+  mapAcpUsageUpdate,
+  methodNotFoundFrame,
+  permissionCancelledFrame,
+  sessionCancelFrame,
+  sessionNewFrame,
+  sessionPromptFrame,
+  sessionResumeFrame,
+  setConfigOptionFrame,
+  type JsonRpcId,
+} from "../adapters/agy-acp/acp";
+import {
+  AGY_ACP_MIN_VERSION,
+  AGY_INSTALL_HINT,
+  probeAgyVersion,
+  readAgyExecutable,
+  type AgyVersionProbe,
+} from "../adapters/agy-acp/binary";
+import { agyAcpNetworkEnv, InvalidProviderEgressError } from "../adapters/agy-acp/env";
+import { AcpInvalidArgumentGate } from "../adapters/agy-acp/error-envelope";
+import { isFalseServerRestartNotice } from "../adapters/agy-acp/idle-resume";
+import {
+  currentSelection,
+  effortLabels,
+  findSelector,
+  matchValue,
+  parseConfigOptions,
+  type AcpConfigOption,
+} from "../adapters/agy-acp/options";
+import { AcpTurnOutput } from "../adapters/agy-acp/output-redaction";
+import {
+  AgyAcpCleanupError,
+  agySpawnCreatedNoProcess,
+  createTurnWorkspace,
+  defaultAgyAcpSpawn,
+  reapProcessTree,
+  type AgyAcpChild,
+  type AgyAcpSpawn,
+  type TurnWorkspace,
+} from "../adapters/agy-acp/process";
+import {
+  AGY_ACP_QUOTA_EXHAUSTED_CODE,
+  AGY_ACP_QUOTA_EXHAUSTED_MESSAGE,
+  AcpQuotaBannerGate,
+} from "../adapters/agy-acp/quota-banner";
+import { killTrackedAgyProcesses, trackAgyChild } from "../adapters/agy-acp/shutdown";
+import { createHarnessFailureScanner } from "../adapters/agy-acp/stderr";
+import {
+  DEFAULT_DELEGATION_TIMEOUT_MS,
+  isExecutionModeAllowed,
+  resolveDelegationBinary,
+  type ResolvedAgyDelegationConfig,
+} from "../agy-delegation/config";
+import {
+  captureGitWorkspaceSnapshot,
+  diffGitWorkspaceSnapshots,
+  type GitDiffResult,
+} from "../agy-delegation/git-evidence";
+import {
+  buildDelegationPrompt,
+  classifyAgentReportedOutcome,
+  extractAgentReport,
+  MAX_OUTPUT_CHARS,
+  validateTaskRequest,
+} from "../agy-delegation/prompt";
+import { isAgyOrchestratorModel } from "../agy-delegation/orchestrator-model";
+import { acquireCrossProcessSlot, taintWorkspaceCleanupUnconfirmed } from "../agy-delegation/lock";
+import { runDelegationVersionProbe, type AgyDelegationDeps } from "../agy-delegation/runner";
+import {
+  createSafeEventDispatcher,
+  createSafeProgressDispatcher,
+  extractToolUpdateMeta,
+  type AgyDelegationStreamEvent,
+} from "../agy-delegation/stream-events";
+import type {
+  AgyDelegationEffort,
+  AgyDelegationExecutionMode,
+  AgyDelegationStatus,
+  AgyDelegationTaskRequest,
+  AgyDelegationTaskResult,
+} from "../agy-delegation/types";
+import {
+  isPathWithinRoot,
+  pinWorkspaceBeforeSpawn,
+  validateAuthorizedWorkspace,
+  verifyPinnedWorkspaceAfterSpawn,
+  type PinnedWorkspaceHandle,
+} from "../agy-delegation/workspace";
+import { getConfigDir } from "../config/paths";
+import { registerAsyncOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
+import type { OcxUsage } from "../types/request";
+import {
+  applyRecursiveDelegationMarkerEnv,
+  classifyAgyGuardError,
+  createAgyDelegationGuards,
+  isRecursiveAgyDelegation,
+  type AgyDelegationGuards,
+  type AgyGuardAdmission,
+  type AgyGuardErrorKind,
+} from "./agy-guards";
+import { DEFAULT_SESSION_IDLE_TTL_MS } from "./config";
+
+const AGY_DELEGATION_ARGS = ["acp", "--sandbox"] as const;
+const CANCEL_GRACE_MS = 1_500;
+const KILL_GRACE_MS = 2_000;
+const REAP_TIMEOUT_MS = 5_000;
+const SESSION_DELETE_GRACE_MS = 500;
+const DEFAULT_MAX_SESSIONS = 4;
+const POOL_MAX_CONCURRENT_PROMPTS = 1;
+
+export interface AgySessionTurnRequest extends AgyDelegationTaskRequest {
+  /** Existing delegation session id to continue. Omit to start a fresh session. */
+  sessionId?: string;
+  /** Keep the session alive/resumable after a clean `end_turn` (default true). */
+  keepSession?: boolean;
+}
+
+export interface AgySessionTurnOptions {
+  config: ResolvedAgyDelegationConfig;
+  configDir?: string;
+  hostBinaryPath?: string;
+  extraAllowedWorkspaces?: readonly string[];
+  idleTtlMs?: number;
+  /** Internal remaining deadline budget in ms; separated from public `request.timeoutMs` validation. */
+  budgetMs?: number;
+  signal?: AbortSignal;
+  onProgress?: (info: { phase: string; toolCallsObserved: number }) => void;
+  onEvent?: (event: AgyDelegationStreamEvent) => void;
+}
+
+interface LivePoolChild {
+  child: AgyAcpChild;
+  tempWorkspace: TurnWorkspace;
+  state: AcpConfigOption[];
+  nextId: number;
+  detachIdle: () => void;
+  untrack?: () => void;
+  retainTempOnClose: boolean;
+}
+
+interface PoolSessionEntry {
+  delegationSessionId: string;
+  acpSessionId: string;
+  workspacePath: string;
+  workspaceName: string;
+  executionMode: AgyDelegationExecutionMode;
+  model?: string;
+  reasoningEffort?: AgyDelegationEffort;
+  cliVersion: string;
+  clientVersion: string;
+  idleTtlMs: number;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  live?: LivePoolChild;
+  pendingIdleReap?: Promise<boolean>;
+  inFlight: boolean;
+  reclaimedIdle: boolean;
+  deps: AgyDelegationDeps;
+  platform: NodeJS.Platform;
+  configDir: string;
+  hostBinaryPath?: string;
+}
+
+export interface AgyDelegationSessionPool {
+  hasSession(sessionId: string): boolean;
+  size(): number;
+  checkAdmission(now?: number): AgyGuardAdmission;
+  getExcludedModels(now?: number): ReadonlySet<string>;
+  isModelExcluded(model: string, now?: number): boolean;
+  readonly guards: AgyDelegationGuards;
+  runTurn(
+    request: AgySessionTurnRequest,
+    options: AgySessionTurnOptions,
+    deps?: AgyDelegationDeps,
+  ): Promise<AgyDelegationTaskResult>;
+  reclaimIdle(sessionId: string): Promise<boolean>;
+  closeSession(sessionId: string): Promise<boolean>;
+  closeAll(): Promise<void>;
+}
+
+function emptyGitDiff(): GitDiffResult {
+  return {
+    gitRepo: false,
+    changedFiles: [],
+    changedFilesStatus: "unavailable",
+    headChanged: false,
+    snapshotTruncated: false,
+  };
+}
+
+function failResult(
+  startedAt: number,
+  status: AgyDelegationStatus,
+  code: string,
+  message: string,
+  extra?: {
+    sessionId?: string;
+    sessionReused?: boolean;
+    executionMode?: AgyDelegationExecutionMode;
+    model?: string;
+    cliVersion?: string;
+    gitDiff?: GitDiffResult;
+    toolCallsObserved?: number;
+    permissionRefusals?: number;
+    outputTruncated?: boolean;
+    cleanupUnconfirmed?: boolean;
+    lockReleaseFailed?: boolean;
+    localError?: boolean;
+    retryable?: boolean;
+    doNotRetry?: boolean;
+    retryAfterMs?: number;
+    usage?: OcxUsage;
+  },
+): AgyDelegationTaskResult {
+  const gitDiff = extra?.gitDiff ?? emptyGitDiff();
+  const permissionRefusals = extra?.permissionRefusals ?? 0;
+  return {
+    status,
+    summary: message,
+    ...(extra?.sessionId ? { sessionId: extra.sessionId } : {}),
+    ...(extra?.sessionReused !== undefined ? { sessionReused: extra.sessionReused } : {}),
+    changedFiles: gitDiff.changedFiles,
+    observed: {
+      gitRepo: gitDiff.gitRepo,
+      changedFiles: gitDiff.changedFiles,
+      changedFilesStatus: gitDiff.changedFilesStatus,
+      headChanged: gitDiff.headChanged,
+      snapshotTruncated: gitDiff.snapshotTruncated,
+      attribution: "workspace_delta_not_process_isolated",
+      toolCallsObserved: extra?.toolCallsObserved ?? 0,
+      permissionRefusals,
+      verificationExecutedByOpenCodex: false,
+    },
+    completion: {
+      protocolCompleted: false,
+      agentReportedOutcome: "unknown",
+      permissionRefused: permissionRefusals > 0,
+      partialExecution: status === "partial",
+      independentlyVerified: false,
+    },
+    agentReported: extractAgentReport(""),
+    diagnostics: {
+      code,
+      message,
+      outputTruncated: extra?.outputTruncated ?? false,
+      ...(extra?.cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+      ...(extra?.lockReleaseFailed ? { lockReleaseFailed: true } : {}),
+      ...(extra?.localError !== undefined ? { localError: extra.localError } : {}),
+      ...(extra?.retryable !== undefined ? { retryable: extra.retryable } : {}),
+      ...(extra?.doNotRetry !== undefined ? { doNotRetry: extra.doNotRetry } : {}),
+      ...(extra?.retryAfterMs !== undefined ? { retryAfterMs: extra.retryAfterMs } : {}),
+      ...(extra?.executionMode ? { executionMode: extra.executionMode } : {}),
+      ...(extra?.model ? { model: extra.model } : {}),
+      ...(extra?.cliVersion ? { cliVersion: extra.cliVersion } : {}),
+    },
+    durationMs: Math.max(0, Date.now() - startedAt),
+    ...(extra?.usage ? { usage: extra.usage } : {}),
+  };
+}
+
+function findModeSelector(state: readonly AcpConfigOption[]): AcpConfigOption | undefined {
+  const select = state.filter(option => option.type === "select");
+  const byCategory = select.filter(option => option.category === "mode");
+  if (byCategory.length === 1) return byCategory[0];
+  if (byCategory.length > 1) return undefined;
+  const byId = select.filter(option => option.id === "mode");
+  return byId.length === 1 ? byId[0] : undefined;
+}
+
+function defaultReap(child: AgyAcpChild, immediate: boolean, platform: NodeJS.Platform): Promise<void> {
+  return reapProcessTree(child, {
+    graceMs: immediate ? 0 : KILL_GRACE_MS,
+    reapTimeoutMs: REAP_TIMEOUT_MS,
+    platform,
+  });
+}
+
+async function reapLiveChild(
+  live: LivePoolChild,
+  deps: AgyDelegationDeps,
+  platform: NodeJS.Platform,
+  immediate: boolean,
+): Promise<boolean> {
+  live.detachIdle();
+  let cleanupConfirmed = true;
+  try {
+    try { live.child.stdin?.end(); } catch { /* ignore */ }
+    if (deps.reap) await deps.reap(live.child, immediate);
+    else await defaultReap(live.child, immediate, platform);
+    live.untrack?.();
+    live.untrack = undefined;
+  } catch {
+    cleanupConfirmed = false;
+    live.retainTempOnClose = true;
+  }
+  try { live.child.stdout?.destroy(); } catch { /* ignore */ }
+  try { live.child.stderr?.destroy(); } catch { /* ignore */ }
+  if (cleanupConfirmed && !live.retainTempOnClose) {
+    await live.tempWorkspace.remove().catch(() => { /* best effort */ });
+  }
+  return cleanupConfirmed;
+}
+
+interface PoolTurnOutcome {
+  kind:
+    | "acp_terminal"
+    | "cancelled"
+    | "timed_out"
+    | "failed"
+    | "unavailable"
+    | "invalid_request"
+    | "login_required"
+    | "quota_exhausted";
+  code: string;
+  message: string;
+  stopReason?: string;
+  outputText: string;
+  outputTruncated: boolean;
+  toolCallsObserved: number;
+  permissionRefusals: number;
+  selectedModel?: string;
+  usage?: OcxUsage;
+  acpSessionId?: string;
+  state: AcpConfigOption[];
+  nextId: number;
+  canKeepLive: boolean;
+  guardError?: AgyGuardErrorKind;
+  resetAtMs?: number;
+}
+
+async function drivePoolTurn(params: {
+  child: AgyAcpChild;
+  mode: "new" | "live_followup" | "resume_followup";
+  acpSessionId?: string;
+  initialState: AcpConfigOption[];
+  initialNextId: number;
+  workspacePath: string;
+  workspaceName: string;
+  promptText: string;
+  effectiveMode: AgyDelegationExecutionMode;
+  requestedModel?: string;
+  requestedEffort?: AgyDelegationEffort;
+  cliVersion: string;
+  clientVersion: string;
+  timeoutMs: number;
+  suppressFalseRestartNotice: boolean;
+  signal?: AbortSignal;
+  onProgress?: (info: { phase: string; toolCallsObserved: number }) => void;
+  onEvent?: (event: AgyDelegationStreamEvent) => void;
+  onSpawnNoProcess: () => void;
+}): Promise<PoolTurnOutcome> {
+  const {
+    child,
+    mode,
+    workspacePath,
+    workspaceName,
+    promptText,
+    effectiveMode,
+    requestedModel,
+    requestedEffort,
+    cliVersion,
+    clientVersion,
+    timeoutMs,
+    suppressFalseRestartNotice,
+    signal,
+    onProgress,
+    onEvent,
+  } = params;
+  const emitEvent = createSafeEventDispatcher(onEvent);
+  const emitProgress = createSafeProgressDispatcher(onProgress);
+  const { stdin, stdout, stderr } = child;
+
+  type Pending = "initialize" | "session/new" | "session/resume" | "session/delete" | "set_mode" | "set_model" | "set_thought" | "prompt";
+  const outstanding = new Map<JsonRpcId, Pending>();
+  let nextId = params.initialNextId;
+  let sessionId = params.acpSessionId;
+  let state = params.initialState;
+  let selectedModel = (() => {
+    const sel = findSelector(state, "model");
+    return sel.ok ? currentSelection(sel.selector)?.value : undefined;
+  })();
+  let requestedModelValue: string | undefined;
+  let prompting = false;
+  let deleteSupported = true;
+  let deletePending: { message: string } | undefined;
+  let deleteTimer: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
+  let sawFrame = false;
+  let totalBytes = 0;
+  let lineParts: string[] = [];
+  let lineBytes = 0;
+  let outputText = "";
+  let outputTruncated = false;
+  let toolCallsObserved = 0;
+  let permissionRefusals = 0;
+  let provisionalUsage: OcxUsage | undefined;
+  let promptReplyUsage: OcxUsage | undefined;
+  let harnessFailed = false;
+  let guardError: AgyGuardErrorKind | undefined;
+  let resetAtMs: number | undefined;
+  let cancelPending: { kind: "cancelled" | "timed_out"; code: string; message: string } | undefined;
+  let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+  let turnTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const appendOutput = (text: string): void => {
+    if (!text || outputTruncated) return;
+    if (outputText.length + text.length > MAX_OUTPUT_CHARS) {
+      outputText += text.slice(0, MAX_OUTPUT_CHARS - outputText.length);
+      outputTruncated = true;
+      return;
+    }
+    outputText += text;
+  };
+
+  const output = new AcpTurnOutput((type, text) => {
+    if (type === "text_delta") {
+      appendOutput(text);
+      emitEvent({ type: "text_delta", text });
+    } else if (type === "thinking_delta") {
+      emitEvent({ type: "thought_delta", text });
+    }
+  });
+  const quotaBanner = new AcpQuotaBannerGate(text => output.push("text_delta", text));
+  const invalidEnvelope = new AcpInvalidArgumentGate(text => quotaBanner.pushText(text));
+
+  let resolveTurn!: (outcome: PoolTurnOutcome) => void;
+  const done = new Promise<PoolTurnOutcome>(resolve => { resolveTurn = resolve; });
+
+  const scanStderr = createHarnessFailureScanner(() => {
+    harnessFailed = true;
+    finish("failed", "agy_acp_harness_failed", "The Antigravity CLI harness failed during the task.");
+  });
+
+  const finish = (
+    kind: PoolTurnOutcome["kind"],
+    code: string,
+    message: string,
+    flushGates = false,
+    stopReason?: string,
+  ): void => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(turnTimer);
+    clearTimeout(cancelTimer);
+    clearTimeout(deleteTimer);
+    signal?.removeEventListener("abort", onCallerAbort);
+    child.off("error", onChildError);
+    child.off("close", onChildClose);
+    stdout?.off("data", onStdoutData);
+    stdout?.off("end", onStdoutEnd);
+    stderr?.off("data", scanStderr);
+    if (flushGates) {
+      invalidEnvelope.flush();
+      quotaBanner.flush();
+      output.flush();
+    }
+    const canKeepLive = kind === "acp_terminal"
+      && stopReason === "end_turn"
+      && permissionRefusals === 0
+      && !harnessFailed
+      && Boolean(sessionId)
+      && Boolean(stdin && !stdin.destroyed && !stdin.writableEnded)
+      && Boolean(stdout && !stdout.destroyed && !stdout.readableEnded)
+      && child.exitCode === null
+      && child.signalCode === null;
+    resolveTurn({
+      kind,
+      code,
+      message,
+      ...(stopReason ? { stopReason } : {}),
+      outputText,
+      outputTruncated,
+      toolCallsObserved,
+      permissionRefusals,
+      selectedModel,
+      usage: promptReplyUsage ?? provisionalUsage,
+      acpSessionId: sessionId,
+      state,
+      nextId,
+      canKeepLive,
+      ...(guardError ? { guardError } : {}),
+      ...(resetAtMs !== undefined ? { resetAtMs } : {}),
+    });
+  };
+
+  const send = (frame: Record<string, unknown>): void => {
+    if (stdin && !stdin.destroyed && !stdin.writableEnded) {
+      stdin.write(`${JSON.stringify(frame)}\n`);
+    }
+  };
+
+  const sendRequest = (kind: Pending, build: (id: JsonRpcId) => Record<string, unknown>): void => {
+    const id = nextId++;
+    outstanding.set(id, kind);
+    send(build(id));
+  };
+
+  const beginCancel = (kind: "cancelled" | "timed_out", code: string, message: string): void => {
+    if (settled || cancelPending) return;
+    if (
+      !sessionId
+      || !prompting
+      || !stdin
+      || stdin.destroyed
+      || stdin.writableEnded
+      || child.exitCode !== null
+      || child.signalCode !== null
+    ) {
+      finish(kind, code, message);
+      return;
+    }
+    cancelPending = { kind, code, message };
+    emitEvent({ type: "phase", phase: "cancelling", sessionId, toolCallsObserved });
+    send(sessionCancelFrame(sessionId));
+    cancelTimer = setTimeout(() => finish(kind, code, message), CANCEL_GRACE_MS);
+  };
+
+  const onCallerAbort = (): void => {
+    beginCancel("cancelled", "agy_delegation_cancelled", "The delegated task was cancelled.");
+  };
+
+  const sendPrompt = (): void => {
+    if (settled || cancelPending || signal?.aborted || !sessionId) return;
+    if (Buffer.byteLength(promptText, "utf8") > MAX_ACP_PROMPT_BYTES) {
+      finish("invalid_request", "agy_prompt_too_large", "The delegated task prompt exceeds the ACP prompt byte limit.");
+      return;
+    }
+    const frame = sessionPromptFrame(nextId, sessionId, promptText);
+    if (Buffer.byteLength(`${JSON.stringify(frame)}\n`, "utf8") > MAX_ACP_LINE_BYTES) {
+      finish("invalid_request", "agy_prompt_too_large", "The delegated task prompt exceeds the ACP frame limit.");
+      return;
+    }
+    prompting = true;
+    sendRequest("prompt", id => sessionPromptFrame(id, sessionId!, promptText));
+    emitProgress({ phase: "running", toolCallsObserved });
+    emitEvent({ type: "phase", phase: "running", sessionId, toolCallsObserved });
+  };
+
+  const confirmModeAndSend = (): void => {
+    const modeSelector = findModeSelector(state);
+    if (effectiveMode !== "default") {
+      if (!modeSelector) {
+        finish("failed", "agy_mode_unconfirmed", "Antigravity CLI dropped the authorized execution mode selector before prompting.");
+        return;
+      }
+      const matched = matchValue(modeSelector.values, [effectiveMode]);
+      if (!matched.ok || currentSelection(modeSelector)?.value !== matched.value.value) {
+        finish("failed", "agy_mode_unconfirmed", "Antigravity CLI changed the authorized execution mode before prompting.");
+        return;
+      }
+    } else if (modeSelector) {
+      const matched = matchValue(modeSelector.values, ["default"]);
+      if (matched.ok && currentSelection(modeSelector)?.value !== matched.value.value) {
+        finish("failed", "agy_mode_unconfirmed", "Antigravity CLI changed from default execution mode before prompting.");
+        return;
+      }
+    }
+    const modelSelector = findSelector(state, "model");
+    selectedModel = modelSelector.ok ? currentSelection(modelSelector.selector)?.value : selectedModel;
+    if (requestedModel && requestedModelValue && selectedModel !== requestedModelValue) {
+      finish("failed", "agy_model_unconfirmed", "Antigravity CLI changed or dropped the requested model before prompting.");
+      return;
+    }
+    sendPrompt();
+  };
+
+  const afterModelSelected = (): void => {
+    if (requestedEffort && !isAgyOrchestratorModel(selectedModel ?? requestedModel)) {
+      const labels = effortLabels(requestedEffort);
+      const found = findSelector(state, "thought_level");
+      if (!found.ok || !labels) {
+        finish("invalid_request", "agy_effort_not_offered", "The requested reasoningEffort is not offered by this Antigravity CLI.");
+        return;
+      }
+      const match = matchValue(found.selector.values, labels);
+      if (!match.ok) {
+        finish("invalid_request", "agy_effort_not_offered", "The requested reasoningEffort is not offered by this Antigravity CLI.");
+        return;
+      }
+      if (currentSelection(found.selector)?.value !== match.value.value) {
+        sendRequest("set_thought", id => setConfigOptionFrame(id, sessionId!, found.selector.id, match.value.value));
+        return;
+      }
+    }
+    confirmModeAndSend();
+  };
+
+  const finishWithModelNotOffered = (message: string): void => {
+    if (settled || deletePending) return;
+    if (
+      mode === "new"
+      && sessionId
+      && deleteSupported
+      && stdin
+      && !stdin.destroyed
+      && !stdin.writableEnded
+      && child.exitCode === null
+      && child.signalCode === null
+    ) {
+      deletePending = { message };
+      const id = nextId++;
+      outstanding.set(id, "session/delete");
+      send({ jsonrpc: "2.0", id, method: "session/delete", params: { sessionId } });
+      deleteTimer = setTimeout(() => {
+        finish("invalid_request", "agy_model_not_offered", message);
+      }, SESSION_DELETE_GRACE_MS);
+      return;
+    }
+    finish("invalid_request", "agy_model_not_offered", message);
+  };
+
+  const afterModeSelected = (): void => {
+    const modelSelector = findSelector(state, "model");
+    if (modelSelector.ok) {
+      selectedModel = currentSelection(modelSelector.selector)?.value;
+    }
+    if (requestedModel) {
+      if (!modelSelector.ok) {
+        finishWithModelNotOffered("The Antigravity CLI did not expose a model selector.");
+        return;
+      }
+      const matched = matchValue(modelSelector.selector.values, [requestedModel]);
+      if (!matched.ok) {
+        finishWithModelNotOffered("The requested model is not offered by this Antigravity CLI.");
+        return;
+      }
+      requestedModelValue = matched.value.value;
+      if (currentSelection(modelSelector.selector)?.value !== matched.value.value) {
+        sendRequest("set_model", id => setConfigOptionFrame(id, sessionId!, modelSelector.selector.id, matched.value.value));
+        return;
+      }
+    }
+    afterModelSelected();
+  };
+
+  const applyModeOrProceed = (): void => {
+    const modeSelector = findModeSelector(state);
+    if (effectiveMode !== "default") {
+      if (!modeSelector) {
+        finish("invalid_request", "agy_mode_not_offered", "The Antigravity CLI did not expose a mode selector.");
+        return;
+      }
+      const matched = matchValue(modeSelector.values, [effectiveMode]);
+      if (!matched.ok) {
+        finish("invalid_request", "agy_mode_not_offered", `The requested mode "${effectiveMode}" is not offered by this Antigravity CLI.`);
+        return;
+      }
+      if (currentSelection(modeSelector)?.value !== matched.value.value) {
+        sendRequest("set_mode", id => setConfigOptionFrame(id, sessionId!, modeSelector.id, matched.value.value));
+        return;
+      }
+    } else if (modeSelector) {
+      const matched = matchValue(modeSelector.values, ["default"]);
+      if (matched.ok && currentSelection(modeSelector)?.value !== matched.value.value) {
+        sendRequest("set_mode", id => setConfigOptionFrame(id, sessionId!, modeSelector.id, matched.value.value));
+        return;
+      }
+    }
+    afterModeSelected();
+  };
+
+  const onReply = (
+    kind: Pending,
+    result: unknown,
+    error?: { code?: unknown; signInRequired?: boolean; recovery?: import("../adapters/agy-acp/recovery").AgyRecoveryPlan },
+    rawError?: { code?: unknown; message?: unknown; data?: unknown },
+  ): void => {
+    if (deletePending) {
+      if (kind === "session/delete") {
+        finish("invalid_request", "agy_model_not_offered", deletePending.message);
+      }
+      return;
+    }
+    if (cancelPending) {
+      if (!error && kind === "prompt" && result && typeof result === "object") {
+        promptReplyUsage = mapAcpUsage((result as Record<string, unknown>).usage) ?? promptReplyUsage;
+      }
+      finish(cancelPending.kind, cancelPending.code, cancelPending.message, true);
+      return;
+    }
+    if (error) {
+      const classified = classifyAgyGuardError({
+        code: rawError?.code ?? error.code,
+        message: rawError?.message,
+        data: rawError?.data,
+        signInRequired: error.signInRequired,
+        recovery: error.recovery,
+      });
+      if (classified.kind === "auth_401") {
+        guardError = "auth_401";
+        finish("login_required", "agy_login_required", "Antigravity CLI is not signed in. Run `agy acp --login` (or `agy`) and sign in.");
+        return;
+      }
+      if (classified.kind === "forbidden_403") {
+        guardError = "forbidden_403";
+        finish("unavailable", "agy_access_forbidden", "Antigravity CLI refused access (403/forbidden). Verify account access before retrying.");
+        return;
+      }
+      if (classified.kind === "rate_limit_429") {
+        guardError = "rate_limit_429";
+        resetAtMs = classified.resetAtMs;
+        finish("quota_exhausted", AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE);
+        return;
+      }
+      const codeNum = typeof error.code === "number" && Number.isSafeInteger(error.code) ? error.code : undefined;
+      finish("failed", "agy_acp_protocol", `${kind} failed${codeNum !== undefined ? ` (code ${codeNum})` : ""}.`);
+      return;
+    }
+    const r = result && typeof result === "object" ? result as Record<string, unknown> : {};
+    if (kind === "initialize") {
+      if (r.protocolVersion !== 1) {
+        finish("failed", "agy_acp_protocol", "Antigravity CLI returned an unsupported ACP protocol version.");
+        return;
+      }
+      const caps = r.agentCapabilities as { sessionCapabilities?: { delete?: unknown } } | undefined;
+      if (caps?.sessionCapabilities?.delete === false) deleteSupported = false;
+      if (mode === "resume_followup" && sessionId) {
+        emitEvent({ type: "phase", phase: "resuming", sessionId, toolCallsObserved });
+        sendRequest("session/resume", id => sessionResumeFrame(id, sessionId!, workspacePath, [], cliVersion, false));
+      } else {
+        emitProgress({ phase: "initializing", toolCallsObserved });
+        emitEvent({ type: "phase", phase: "initializing", toolCallsObserved });
+        sendRequest("session/new", id => sessionNewFrame(id, workspacePath, undefined, [], "session", cliVersion, false));
+      }
+      return;
+    }
+    if (kind === "session/new" || kind === "session/resume") {
+      if (kind === "session/new") {
+        if (typeof r.sessionId !== "string" || !r.sessionId) {
+          finish("failed", "agy_acp_protocol", "Antigravity CLI did not return a session identifier.");
+          return;
+        }
+        sessionId = r.sessionId;
+      }
+      const parsedState = parseConfigOptions(r.configOptions);
+      if (parsedState) state = parsedState;
+      applyModeOrProceed();
+      return;
+    }
+    if (kind === "set_mode") {
+      const parsedState = parseConfigOptions(r.configOptions);
+      if (!parsedState) {
+        finish("failed", "agy_acp_protocol", "Antigravity CLI returned invalid config options after setting mode.");
+        return;
+      }
+      state = parsedState;
+      afterModeSelected();
+      return;
+    }
+    if (kind === "set_model") {
+      const parsedState = parseConfigOptions(r.configOptions);
+      if (!parsedState) {
+        finish("failed", "agy_acp_protocol", "Antigravity CLI returned invalid config options after setting model.");
+        return;
+      }
+      state = parsedState;
+      afterModelSelected();
+      return;
+    }
+    if (kind === "set_thought") {
+      const parsedState = parseConfigOptions(r.configOptions);
+      if (!parsedState) {
+        finish("failed", "agy_acp_protocol", "Antigravity CLI returned invalid config options after setting reasoning effort.");
+        return;
+      }
+      state = parsedState;
+      confirmModeAndSend();
+      return;
+    }
+
+    promptReplyUsage = mapAcpUsage(r.usage) ?? promptReplyUsage;
+    const stopReason = typeof r.stopReason === "string" ? r.stopReason : undefined;
+    const terminal = acpTerminal(r.stopReason, signal?.aborted === true);
+    if (terminal.kind === "aborted") {
+      finish("cancelled", "agy_delegation_cancelled", "The delegated task was cancelled.");
+      return;
+    }
+    if (terminal.kind === "refusal") {
+      finish("failed", "agy_acp_refusal", "Antigravity refused the delegated task.", true, stopReason);
+      return;
+    }
+    if (terminal.kind === "error") {
+      finish("failed", terminal.code, "Antigravity failed or cancelled the delegated task.", true, stopReason);
+      return;
+    }
+    if (!terminal.stopReason && invalidEnvelope.finish()) {
+      finish("invalid_request", "agy_upstream_invalid_argument", "Antigravity CLI reported an invalid upstream request.");
+      return;
+    }
+    if (!terminal.stopReason && quotaBanner.finishAsQuotaExhausted()) {
+      finish("quota_exhausted", AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE);
+      return;
+    }
+    if (harnessFailed) {
+      finish("failed", "agy_acp_harness_failed", "The Antigravity CLI harness failed during the task.");
+      return;
+    }
+    emitEvent({ type: "phase", phase: "completed", sessionId, toolCallsObserved });
+    finish("acp_terminal", "acp_end_turn", "Antigravity ACP turn ended.", true, stopReason);
+  };
+
+  const handleFrame = (raw: unknown): void => {
+    const frame = classifyFrame(raw);
+    if (frame.kind === "invalid") {
+      finish("failed", "agy_acp_protocol", "Antigravity CLI emitted a malformed ACP frame.");
+      return;
+    }
+    if (frame.kind === "request") {
+      if (frame.method === "session/request_permission") {
+        permissionRefusals++;
+        send(permissionCancelledFrame(frame.id));
+        return;
+      }
+      send(methodNotFoundFrame(frame.id));
+      return;
+    }
+    if (frame.kind === "response") {
+      const kind = outstanding.get(frame.id);
+      if (!kind) {
+        finish("failed", "agy_acp_protocol", "Antigravity CLI emitted an unexpected JSON-RPC reply.");
+        return;
+      }
+      outstanding.delete(frame.id);
+      const rawObj = raw && typeof raw === "object" ? (raw as { error?: { code?: unknown; message?: unknown; data?: unknown } }).error : undefined;
+      onReply(kind, frame.result, frame.error, rawObj);
+      return;
+    }
+    if (frame.method !== "session/update") return;
+    const fParams = frame.params as { sessionId?: unknown; update?: Record<string, unknown> } | undefined;
+    if (!sessionId || fParams?.sessionId !== sessionId) return;
+    const update = fParams.update;
+    if (!update || typeof update !== "object") return;
+    if (suppressFalseRestartNotice && isFalseServerRestartNotice(update)) return;
+    const kind = update.sessionUpdate;
+    if (kind === "config_option_update") {
+      const parsedState = parseConfigOptions(update.configOptions);
+      if (parsedState) state = parsedState;
+      return;
+    }
+    if (!prompting) return;
+    if (kind === "usage_update") {
+      const nextUsage = mapAcpUsageUpdate(update, provisionalUsage);
+      if (nextUsage) {
+        provisionalUsage = nextUsage;
+        emitEvent({ type: "usage_update", usage: nextUsage });
+      }
+      emitProgress({ phase: "running", toolCallsObserved });
+      return;
+    }
+    if (kind === "tool_call") {
+      toolCallsObserved++;
+      invalidEnvelope.flush();
+      quotaBanner.onNonTextActivity();
+      const meta = extractToolUpdateMeta(update);
+      emitProgress({ phase: "tool_call", toolCallsObserved });
+      emitEvent({ type: "tool_call", ...meta, toolCallsObserved });
+      return;
+    }
+    if (kind === "tool_call_update") {
+      invalidEnvelope.flush();
+      quotaBanner.onNonTextActivity();
+      const meta = extractToolUpdateMeta(update);
+      emitProgress({ phase: "tool_update", toolCallsObserved });
+      emitEvent({ type: "tool_call_update", ...meta, toolCallsObserved });
+      return;
+    }
+    if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
+      const content = update.content;
+      const text = typeof content === "string"
+        ? content
+        : content && typeof content === "object" && typeof (content as { text?: unknown }).text === "string"
+          ? (content as { text: string }).text
+          : "";
+      if (kind === "agent_message_chunk") {
+        if (text) invalidEnvelope.pushText(text);
+      } else {
+        invalidEnvelope.flush();
+        quotaBanner.onNonTextActivity();
+        if (text) output.push("thinking_delta", text);
+      }
+    }
+  };
+
+  const flushLine = (rawLine: string): void => {
+    if (Buffer.byteLength(rawLine, "utf8") > MAX_ACP_LINE_BYTES) {
+      finish("failed", "agy_acp_protocol", "Antigravity CLI output line exceeded the frame limit.");
+      return;
+    }
+    const line = rawLine.trim();
+    if (!line || settled) return;
+    let parsedFrame: unknown;
+    try {
+      parsedFrame = JSON.parse(line);
+    } catch {
+      if (sawFrame || line.startsWith("{")) {
+        finish("failed", "agy_acp_protocol", "Antigravity CLI emitted a malformed ACP frame.");
+      }
+      return;
+    }
+    sawFrame = true;
+    handleFrame(parsedFrame);
+  };
+
+  const onChildError = (error: NodeJS.ErrnoException): void => {
+    if (agySpawnCreatedNoProcess(child, error)) params.onSpawnNoProcess();
+    finish("unavailable", "agy_spawn_failed", AGY_INSTALL_HINT);
+  };
+
+  const onChildClose = (code: number | null): void => {
+    if (settled) return;
+    if (deletePending) {
+      finish("invalid_request", "agy_model_not_offered", deletePending.message);
+      return;
+    }
+    if (cancelPending) {
+      finish(cancelPending.kind, cancelPending.code, cancelPending.message, true);
+      return;
+    }
+    const tail = lineParts.join("");
+    lineParts = [];
+    lineBytes = 0;
+    flushLine(tail);
+    if (settled) return;
+    finish(
+      "failed",
+      "agy_acp_protocol",
+      `Antigravity CLI exited before completing the task${typeof code === "number" ? ` (exit code ${code})` : ""}.`,
+    );
+  };
+
+  const onStdoutData = (chunk: string): void => {
+    if (settled) return;
+    totalBytes += Buffer.byteLength(chunk, "utf8");
+    if (totalBytes > MAX_ACP_TOTAL_BYTES) {
+      finish("failed", "agy_acp_output_limit", "Antigravity CLI stdout exceeded the per-task byte limit.");
+      return;
+    }
+    let start = 0;
+    while (true) {
+      const nl = chunk.indexOf("\n", start);
+      if (nl < 0) break;
+      const segment = chunk.slice(start, nl);
+      const line = lineParts.length ? `${lineParts.join("")}${segment}` : segment;
+      lineParts = [];
+      lineBytes = 0;
+      start = nl + 1;
+      flushLine(line);
+      if (settled) return;
+    }
+    const rem = chunk.slice(start);
+    if (rem.length > 0) {
+      lineBytes += Buffer.byteLength(rem, "utf8");
+      if (lineBytes > MAX_ACP_LINE_BYTES) {
+        finish("failed", "agy_acp_protocol", "Antigravity CLI output line exceeded the frame limit.");
+        return;
+      }
+      lineParts.push(rem);
+    }
+  };
+
+  const onStdoutEnd = (): void => {
+    if (cancelPending) {
+      finish(cancelPending.kind, cancelPending.code, cancelPending.message, true);
+      return;
+    }
+    const tail = lineParts.join("");
+    lineParts = [];
+    lineBytes = 0;
+    flushLine(tail);
+    if (!settled) {
+      finish("failed", "agy_acp_protocol", "Antigravity CLI stdout closed before completing the task.");
+    }
+  };
+
+  turnTimer = setTimeout(() => {
+    beginCancel("timed_out", "agy_delegation_timeout", `The delegated task exceeded the ${timeoutMs} ms timeout.`);
+  }, timeoutMs);
+
+  signal?.addEventListener("abort", onCallerAbort, { once: true });
+  child.on("error", onChildError);
+  child.on("close", onChildClose);
+  stderr?.on("data", scanStderr);
+  stdout?.setEncoding("utf8");
+  stdout?.on("data", onStdoutData);
+  stdout?.on("end", onStdoutEnd);
+
+  if (signal?.aborted) {
+    onCallerAbort();
+  } else if (mode === "live_followup") {
+    applyModeOrProceed();
+  } else {
+    sendRequest("initialize", id => initializeFrame(id, clientVersion));
+  }
+
+  return done;
+}
+
+function attachIdleDrain(
+  entry: PoolSessionEntry,
+  live: LivePoolChild,
+  onUnexpectedClose: (entry: PoolSessionEntry, live: LivePoolChild) => void,
+): void {
+  let buf = "";
+  const onData = (chunk: string): void => {
+    buf += chunk;
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      try {
+        const frame = JSON.parse(line) as {
+          method?: unknown;
+          params?: { sessionId?: unknown; update?: { sessionUpdate?: unknown; configOptions?: unknown } };
+        };
+        if (
+          frame.method === "session/update"
+          && frame.params?.sessionId === entry.acpSessionId
+          && frame.params.update?.sessionUpdate === "config_option_update"
+        ) {
+          const parsed = parseConfigOptions(frame.params.update.configOptions);
+          if (parsed) live.state = parsed;
+        }
+      } catch { /* ignore non-JSON idle lines */ }
+    }
+    if (buf.length > MAX_ACP_LINE_BYTES) buf = "";
+  };
+  const onClose = (): void => {
+    if (entry.live === live) {
+      entry.live = undefined;
+      entry.reclaimedIdle = true;
+      onUnexpectedClose(entry, live);
+    }
+  };
+  live.child.stdout?.on("data", onData);
+  live.child.once("close", onClose);
+  live.detachIdle = () => {
+    live.child.stdout?.off("data", onData);
+    live.child.off("close", onClose);
+  };
+}
+
+/**
+ * Create a bounded session pool for whole-task `agy acp --sandbox` delegation.
+ */
+export function createAgyDelegationSessionPool(poolOptions: {
+  maxSessions?: number;
+  defaultIdleTtlMs?: number;
+  guards?: AgyDelegationGuards;
+  now?: () => number;
+} = {}): AgyDelegationSessionPool {
+  const maxSessions = Math.max(1, poolOptions.maxSessions ?? DEFAULT_MAX_SESSIONS);
+  const defaultIdleTtlMs = poolOptions.defaultIdleTtlMs ?? DEFAULT_SESSION_IDLE_TTL_MS;
+  const guards = poolOptions.guards ?? createAgyDelegationGuards();
+  const now = poolOptions.now ?? Date.now;
+  const sessions = new Map<string, PoolSessionEntry>();
+  const unconfirmedWorkspaces: Array<{ workspacePath: string; platform: NodeJS.Platform }> = [];
+  let activeTurnCount = 0;
+
+  const isWorkspaceUnconfirmed = (workspacePath: string, platform: NodeJS.Platform): boolean =>
+    unconfirmedWorkspaces.some(held =>
+      isPathWithinRoot(workspacePath, held.workspacePath, platform)
+      || isPathWithinRoot(held.workspacePath, workspacePath, platform));
+
+  const recordUnconfirmedWorkspace = (workspacePath: string, platform: NodeJS.Platform): void => {
+    if (!isWorkspaceUnconfirmed(workspacePath, platform)) {
+      unconfirmedWorkspaces.push({ workspacePath, platform });
+    }
+  };
+
+  const taintWorkspaceForEntry = (entry: PoolSessionEntry): void => {
+    recordUnconfirmedWorkspace(entry.workspacePath, entry.platform);
+    if (entry.deps.limiter) {
+      const s = entry.deps.limiter.tryAcquire(POOL_MAX_CONCURRENT_PROMPTS, entry.workspacePath, entry.platform);
+      if (s.ok) {
+        s.markCleanupUnconfirmed?.();
+        s.release();
+      }
+      return;
+    }
+    taintWorkspaceCleanupUnconfirmed(entry.configDir, entry.workspacePath, entry.deps.lockHooks);
+  };
+
+  const handleUnexpectedIdleClose = (entry: PoolSessionEntry, live: LivePoolChild): void => {
+    const reapPromise = reapLiveChild(live, entry.deps, entry.platform, true)
+      .then(confirmed => {
+        if (!confirmed) taintWorkspaceForEntry(entry);
+        return confirmed;
+      })
+      .catch(() => {
+        taintWorkspaceForEntry(entry);
+        return false;
+      })
+      .finally(() => {
+        if (entry.pendingIdleReap === reapPromise) entry.pendingIdleReap = undefined;
+      });
+    entry.pendingIdleReap = reapPromise;
+  };
+
+  const clearIdleTimer = (entry: PoolSessionEntry): void => {
+    if (entry.idleTimer) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = undefined;
+    }
+  };
+
+  const scheduleIdleReclaim = (entry: PoolSessionEntry): void => {
+    clearIdleTimer(entry);
+    entry.idleTimer = setTimeout(() => {
+      void reclaimIdle(entry.delegationSessionId);
+    }, entry.idleTtlMs);
+    entry.idleTimer.unref?.();
+  };
+
+  const evictIfFull = async (): Promise<void> => {
+    while (sessions.size >= maxSessions) {
+      let candidateId: string | undefined;
+      for (const [id, entry] of sessions) {
+        if (!entry.inFlight) {
+          candidateId = id;
+          break;
+        }
+      }
+      if (!candidateId) break;
+      await closeSession(candidateId);
+    }
+  };
+
+  const reclaimIdle = async (sessionId: string): Promise<boolean> => {
+    const entry = sessions.get(sessionId);
+    if (!entry || entry.inFlight || !entry.live) return false;
+    clearIdleTimer(entry);
+    const live = entry.live;
+    entry.live = undefined;
+    entry.reclaimedIdle = true;
+    const confirmed = await reapLiveChild(live, entry.deps, entry.platform, false);
+    if (!confirmed) {
+      taintWorkspaceForEntry(entry);
+    }
+    return true;
+  };
+
+  const closeSession = async (sessionId: string): Promise<boolean> => {
+    const entry = sessions.get(sessionId);
+    if (!entry) return false;
+    clearIdleTimer(entry);
+    sessions.delete(sessionId);
+    if (entry.pendingIdleReap) {
+      const confirmed = await entry.pendingIdleReap;
+      if (!confirmed) taintWorkspaceForEntry(entry);
+    }
+    if (entry.live) {
+      const live = entry.live;
+      entry.live = undefined;
+      const confirmed = await reapLiveChild(live, entry.deps, entry.platform, false);
+      if (!confirmed) {
+        taintWorkspaceForEntry(entry);
+      }
+    }
+    return true;
+  };
+
+  const closeAll = async (): Promise<void> => {
+    const ids = [...sessions.keys()];
+    await Promise.all(ids.map(id => closeSession(id)));
+  };
+
+  registerAsyncOptionalShutdownHook("agy-delegation-session-pool", closeAll, killTrackedAgyProcesses);
+
+  const runTurn = async (
+    rawRequest: AgySessionTurnRequest,
+    options: AgySessionTurnOptions,
+    deps: AgyDelegationDeps = {},
+  ): Promise<AgyDelegationTaskResult> => {
+    const startedAt = now();
+    const platform = deps.platform ?? process.platform;
+    const configDir = options.configDir ?? getConfigDir();
+
+    if (!options.config.enabled) {
+      return failResult(
+        startedAt,
+        "invalid_request",
+        "delegation_disabled",
+        "Antigravity task delegation is disabled. Enable it explicitly with `ocx agy-task enable --workspace <path>`.",
+      );
+    }
+    if (isRecursiveAgyDelegation(deps.env)) {
+      return failResult(
+        startedAt,
+        "invalid_request",
+        "agy_recursive_delegation_blocked",
+        "Recursive Antigravity task delegation is blocked.",
+        { retryable: false, doNotRetry: true },
+      );
+    }
+
+    const validated = validateTaskRequest(rawRequest);
+    if (!validated.ok) {
+      return failResult(startedAt, "invalid_request", "invalid_task_request", validated.message);
+    }
+    const request = validated.request;
+    if (options.budgetMs !== undefined && options.budgetMs <= 0) {
+      return failResult(
+        startedAt,
+        "timed_out",
+        "agy_delegation_timeout",
+        "The delegated task exceeded its timeout budget before starting Antigravity.",
+      );
+    }
+    const effectiveMode = request.mode ?? options.config.executionMode;
+    if (!isExecutionModeAllowed(effectiveMode, options.config.executionMode)) {
+      return failResult(
+        startedAt,
+        "invalid_request",
+        "mode_not_authorized",
+        `Requested mode "${effectiveMode}" exceeds the configured executionMode ceiling ("${options.config.executionMode}").`,
+        { executionMode: effectiveMode },
+      );
+    }
+
+    const mergedAllowed = [...options.config.allowedWorkspaces, ...(options.extraAllowedWorkspaces ?? [])];
+    const ws = await validateAuthorizedWorkspace(request.workspace, mergedAllowed, {
+      configDir,
+      platform,
+      fs: deps.workspaceFs,
+    });
+    if (!ws.ok) {
+      return failResult(startedAt, "invalid_request", ws.code, ws.message, { executionMode: effectiveMode });
+    }
+
+    const existing = rawRequest.sessionId ? sessions.get(rawRequest.sessionId) : undefined;
+    const reusingSession = Boolean(existing);
+    if (existing) {
+      if (existing.workspacePath !== ws.workspacePath) {
+        return failResult(
+          startedAt,
+          "invalid_request",
+          "workspace_mismatch",
+          "Follow-up task workspace does not match the existing Antigravity delegation session.",
+          { sessionId: existing.delegationSessionId, executionMode: effectiveMode },
+        );
+      }
+      if (existing.inFlight) {
+        return failResult(
+          startedAt,
+          "busy",
+          "session_busy",
+          "Another turn is already running on this Antigravity delegation session.",
+          { sessionId: existing.delegationSessionId, executionMode: effectiveMode },
+        );
+      }
+      if (existing.pendingIdleReap) {
+        await existing.pendingIdleReap;
+      }
+    }
+
+    if (isWorkspaceUnconfirmed(ws.workspacePath, platform)) {
+      return failResult(
+        startedAt,
+        "busy",
+        "workspace_busy",
+        "Antigravity child process-tree cleanup was not confirmed for this workspace; overlapping tasks remain blocked until cleared by a human.",
+        { executionMode: effectiveMode, cleanupUnconfirmed: true, retryable: false },
+      );
+    }
+
+    const admission = guards.checkAdmission(now());
+    if (!admission.allowed) {
+      return failResult(
+        startedAt,
+        admission.status,
+        admission.code,
+        admission.message,
+        {
+          executionMode: effectiveMode,
+          retryable: admission.retryable,
+          doNotRetry: admission.doNotRetry,
+          retryAfterMs: admission.retryAfterMs,
+        },
+      );
+    }
+
+    const effectiveModel = existing?.model ?? request.model;
+    if (effectiveModel && guards.isModelExcluded(effectiveModel, now())) {
+      return failResult(
+        startedAt,
+        "invalid_request",
+        "agy_model_temporarily_excluded",
+        `Model "${effectiveModel}" is temporarily excluded after being reported unavailable by Antigravity CLI.`,
+        { executionMode: effectiveMode, model: effectiveModel, retryable: false },
+      );
+    }
+
+    if (activeTurnCount >= POOL_MAX_CONCURRENT_PROMPTS) {
+      return failResult(
+        startedAt,
+        "busy",
+        "delegation_busy",
+        "Antigravity session pool allows at most 1 concurrent prompt at a time.",
+        { executionMode: effectiveMode },
+      );
+    }
+
+    const slot = deps.limiter
+      ? deps.limiter.tryAcquire(POOL_MAX_CONCURRENT_PROMPTS, ws.workspacePath, platform)
+      : acquireCrossProcessSlot(configDir, POOL_MAX_CONCURRENT_PROMPTS, ws.workspacePath, platform, deps.lockHooks);
+    if (!slot.ok) {
+      if (slot.reason === "lock_unavailable") {
+        return failResult(
+          startedAt,
+          "unavailable",
+          "delegation_lock_unavailable",
+          "Could not acquire the shared Antigravity delegation lock; refusing to admit overlapping work.",
+          { executionMode: effectiveMode },
+        );
+      }
+      return failResult(
+        startedAt,
+        "busy",
+        slot.reason === "workspace_busy" ? "workspace_busy" : "delegation_busy",
+        "Antigravity task delegation concurrency limit (1) or workspace lock reached.",
+        { executionMode: effectiveMode },
+      );
+    }
+
+    activeTurnCount++;
+    const delegationSessionId = existing?.delegationSessionId ?? (rawRequest.sessionId?.trim() || `agy-sess-${randomUUID()}`);
+    if (existing) {
+      existing.inFlight = true;
+      clearIdleTimer(existing);
+    }
+
+    let spawnedChild: LivePoolChild | undefined;
+    let spawnFailed = false;
+    let releaseSucceeded = true;
+    let pinnedWorkspaceHandle: PinnedWorkspaceHandle | undefined;
+    let taskResult: AgyDelegationTaskResult;
+    try {
+      if (options.signal?.aborted) {
+        return failResult(startedAt, "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled before starting.", {
+          sessionId: delegationSessionId,
+          sessionReused: reusingSession,
+          executionMode: effectiveMode,
+        });
+      }
+
+      const baseTimeoutMs = request.timeoutMs ?? options.config.defaultTimeoutMs ?? DEFAULT_DELEGATION_TIMEOUT_MS;
+      const timeoutMs = options.budgetMs !== undefined
+        ? Math.min(baseTimeoutMs, Math.max(1, Math.floor(options.budgetMs)))
+        : baseTimeoutMs;
+      const beforeGit = await captureGitWorkspaceSnapshot(ws.workspacePath, deps.runGit, {
+        timeoutMs,
+        platform,
+      });
+
+      const activeDeps = existing?.deps ?? deps;
+      let mode: "new" | "live_followup" | "resume_followup";
+      let acpSessionId: string | undefined;
+      let cliVersion = existing?.cliVersion ?? "";
+      const clientVersion = deps.clientVersion ?? existing?.clientVersion ?? process.env.OPENCODEX_VERSION ?? "0.0.0";
+      let initialState: AcpConfigOption[] = [];
+      let initialNextId = 1;
+      let live: LivePoolChild;
+
+      if (existing?.live && existing.live.child.exitCode === null && existing.live.child.signalCode === null) {
+        const revalidatedLive = await validateAuthorizedWorkspace(request.workspace, mergedAllowed, {
+          configDir,
+          platform,
+          fs: activeDeps.workspaceFs,
+        });
+        if (!revalidatedLive.ok || revalidatedLive.workspacePath !== ws.workspacePath) {
+          return failResult(
+            startedAt,
+            "invalid_request",
+            revalidatedLive.ok ? "invalid_workspace" : revalidatedLive.code,
+            revalidatedLive.ok ? "Workspace target changed during follow-up validation." : revalidatedLive.message,
+            { sessionId: delegationSessionId, sessionReused: reusingSession, executionMode: effectiveMode },
+          );
+        }
+        if (slot.markChildLaunched && !slot.markChildLaunched()) {
+          return failResult(
+            startedAt,
+            "unavailable",
+            "delegation_lock_unavailable",
+            "Could not persist child-launch state in the shared Antigravity delegation lock; refusing to send follow-up prompt.",
+            { sessionId: delegationSessionId, sessionReused: reusingSession, executionMode: effectiveMode },
+          );
+        }
+        live = existing.live;
+        existing.live = undefined;
+        live.detachIdle();
+        mode = "live_followup";
+        acpSessionId = existing.acpSessionId;
+        initialState = live.state;
+        initialNextId = live.nextId;
+      } else {
+        const binary = activeDeps.resolveBinary
+          ? activeDeps.resolveBinary()
+          : resolveDelegationBinary({
+            hostBinaryPath: options.hostBinaryPath ?? existing?.hostBinaryPath,
+            configBinaryPath: options.config.binaryPath,
+            env: activeDeps.env,
+            which: activeDeps.which,
+          });
+        if (!binary) {
+          return failResult(startedAt, "unavailable", "agy_binary_missing", AGY_INSTALL_HINT, { executionMode: effectiveMode });
+        }
+        const execInfo = readAgyExecutable(binary);
+        if (!execInfo) {
+          return failResult(startedAt, "unavailable", "agy_binary_unreadable", AGY_INSTALL_HINT, { executionMode: effectiveMode });
+        }
+        if (!existing) {
+          const makeTempWorkspace = activeDeps.createTempWorkspace ?? (() => createTurnWorkspace(configDir));
+          const spawnChild: AgyAcpSpawn = (bin, args, spawnOpts) =>
+            (activeDeps.spawn ?? defaultAgyAcpSpawn)(bin, args, spawnOpts);
+          const reapChild = async (child: AgyAcpChild, immediate: boolean): Promise<void> => {
+            if (activeDeps.reap) await activeDeps.reap(child, immediate);
+            else await defaultReap(child, immediate, platform);
+          };
+          const probe = activeDeps.probeVersion
+            ? await activeDeps.probeVersion(execInfo.path, options.signal)
+            : await probeAgyVersion(execInfo.path, bin =>
+              runDelegationVersionProbe(bin, makeTempWorkspace, spawnChild, reapChild, platform, options.signal));
+          if (!probe.ok) {
+            const detail = probe.reason === "too_old"
+              ? `Antigravity CLI ${AGY_ACP_MIN_VERSION.join(".")} or newer is required; found ${probe.version}.`
+              : "The Antigravity CLI version could not be verified.";
+            return failResult(startedAt, "unavailable", "agy_version_unsupported", detail, { executionMode: effectiveMode });
+          }
+          cliVersion = probe.version;
+        }
+        const tempWorkspace = await (activeDeps.createTempWorkspace ?? (() => createTurnWorkspace(configDir)))();
+        let childEnv: Record<string, string>;
+        try {
+          childEnv = agyAcpNetworkEnv(tempWorkspace, undefined, activeDeps.env);
+          applyRecursiveDelegationMarkerEnv(childEnv, activeDeps.env);
+        } catch (error) {
+          await tempWorkspace.remove().catch(() => { /* best effort */ });
+          if (error instanceof InvalidProviderEgressError) {
+            return failResult(startedAt, "invalid_request", "agy_invalid_proxy", "The Antigravity proxy configuration is invalid.", {
+              executionMode: effectiveMode,
+            });
+          }
+          throw error;
+        }
+        const revalidated = await validateAuthorizedWorkspace(request.workspace, mergedAllowed, {
+          configDir,
+          platform,
+          fs: activeDeps.workspaceFs,
+        });
+        if (!revalidated.ok || revalidated.workspacePath !== ws.workspacePath) {
+          await tempWorkspace.remove().catch(() => { /* best effort */ });
+          return failResult(
+            startedAt,
+            "invalid_request",
+            revalidated.ok ? "invalid_workspace" : revalidated.code,
+            revalidated.ok ? "Workspace target changed during startup validation." : revalidated.message,
+            { executionMode: effectiveMode },
+          );
+        }
+        if (!activeDeps.workspaceFs && !activeDeps.spawn) {
+          const pin = await pinWorkspaceBeforeSpawn(ws.workspacePath, platform);
+          if (!pin.ok) {
+            await tempWorkspace.remove().catch(() => { /* best effort */ });
+            return failResult(startedAt, "invalid_request", "invalid_workspace", pin.message, {
+              executionMode: effectiveMode,
+            });
+          }
+          pinnedWorkspaceHandle = pin.pinned;
+        }
+        if (slot.markChildLaunched && !slot.markChildLaunched()) {
+          await pinnedWorkspaceHandle?.close().catch(() => { /* ignore */ });
+          pinnedWorkspaceHandle = undefined;
+          await tempWorkspace.remove().catch(() => { /* best effort */ });
+          return failResult(
+            startedAt,
+            "unavailable",
+            "delegation_lock_unavailable",
+            "Could not persist child-launch state in the shared Antigravity delegation lock; refusing to spawn child process.",
+            { executionMode: effectiveMode },
+          );
+        }
+        const child = (activeDeps.spawn ?? defaultAgyAcpSpawn)(execInfo.path, [...AGY_DELEGATION_ARGS], {
+          cwd: ws.workspacePath,
+          env: childEnv,
+        });
+        const untrack = !activeDeps.spawn && child.pid !== undefined ? trackAgyChild(child) : undefined;
+        live = {
+          child,
+          tempWorkspace,
+          state: [],
+          nextId: 1,
+          detachIdle: () => {},
+          untrack,
+          retainTempOnClose: false,
+        };
+        if (pinnedWorkspaceHandle) {
+          const identityMatches = await verifyPinnedWorkspaceAfterSpawn(ws.workspacePath, pinnedWorkspaceHandle.identity);
+          if (!identityMatches) {
+            const confirmed = await reapLiveChild(live, activeDeps, platform, true);
+            if (!confirmed) {
+              slot.markCleanupUnconfirmed?.();
+              recordUnconfirmedWorkspace(ws.workspacePath, platform);
+            }
+            return failResult(
+              startedAt,
+              "invalid_request",
+              "invalid_workspace",
+              "Workspace target changed during child launch.",
+              { executionMode: effectiveMode, ...(confirmed ? {} : { cleanupUnconfirmed: true }) },
+            );
+          }
+        }
+        mode = existing ? "resume_followup" : "new";
+        acpSessionId = existing?.acpSessionId;
+      }
+      spawnedChild = live;
+
+      // Follow-up turns send ONLY the concise new instruction — never host history or systemPrompt.append.
+      const promptText = reusingSession
+        ? request.task.trim()
+        : buildDelegationPrompt(request, ws.workspaceName);
+
+      const outcome = await drivePoolTurn({
+        child: live.child,
+        mode,
+        acpSessionId,
+        initialState,
+        initialNextId,
+        workspacePath: ws.workspacePath,
+        workspaceName: ws.workspaceName,
+        promptText,
+        effectiveMode,
+        requestedModel: existing ? existing.model : request.model,
+        requestedEffort: existing ? existing.reasoningEffort : request.reasoningEffort,
+        cliVersion,
+        clientVersion,
+        timeoutMs,
+        suppressFalseRestartNotice: mode === "resume_followup" && Boolean(existing?.reclaimedIdle),
+        signal: options.signal,
+        onProgress: options.onProgress,
+        onEvent: options.onEvent,
+        onSpawnNoProcess: () => { spawnFailed = true; },
+      });
+
+      const keepSession = rawRequest.keepSession !== false && outcome.canKeepLive && Boolean(outcome.acpSessionId);
+      let cleanupUnconfirmed = false;
+      if (keepSession && outcome.acpSessionId) {
+        live.state = outcome.state;
+        live.nextId = outcome.nextId;
+        if (!existing) await evictIfFull();
+        const entry: PoolSessionEntry = existing ?? {
+          delegationSessionId,
+          acpSessionId: outcome.acpSessionId,
+          workspacePath: ws.workspacePath,
+          workspaceName: ws.workspaceName,
+          executionMode: effectiveMode,
+          model: outcome.selectedModel ?? request.model,
+          ...(isAgyOrchestratorModel(outcome.selectedModel ?? request.model) ? {} : { reasoningEffort: request.reasoningEffort }),
+          cliVersion,
+          clientVersion,
+          idleTtlMs: options.idleTtlMs ?? defaultIdleTtlMs,
+          inFlight: false,
+          reclaimedIdle: false,
+          deps: activeDeps,
+          platform,
+          configDir,
+          hostBinaryPath: options.hostBinaryPath,
+        };
+        entry.acpSessionId = outcome.acpSessionId;
+        entry.model = outcome.selectedModel ?? entry.model;
+        entry.live = live;
+        entry.inFlight = false;
+        entry.reclaimedIdle = false;
+        attachIdleDrain(entry, live, handleUnexpectedIdleClose);
+        sessions.set(delegationSessionId, entry);
+        scheduleIdleReclaim(entry);
+      } else {
+        if (existing) sessions.delete(delegationSessionId);
+        if (!spawnFailed) {
+          const immediate = outcome.kind === "cancelled" || outcome.kind === "timed_out";
+          const confirmed = await reapLiveChild(live, activeDeps, platform, immediate);
+          if (!confirmed) {
+            cleanupUnconfirmed = true;
+            slot.markCleanupUnconfirmed?.();
+            recordUnconfirmedWorkspace(ws.workspacePath, platform);
+          }
+        } else {
+          await live.tempWorkspace.remove().catch(() => { /* best effort */ });
+        }
+      }
+
+      const afterGit = await captureGitWorkspaceSnapshot(ws.workspacePath, activeDeps.runGit, { platform });
+      const gitDiff = await diffGitWorkspaceSnapshots(beforeGit, afterGit, activeDeps.runGit, undefined, { platform });
+      const permissionRefused = outcome.permissionRefusals > 0;
+      const protocolCompleted = outcome.kind === "acp_terminal" && (outcome.stopReason === "end_turn" || outcome.stopReason === "max_tokens");
+      const hasPartialWork = outcome.outputText.trim().length > 0 || gitDiff.changedFiles.length > 0;
+      let status: AgyDelegationStatus = outcome.kind === "acp_terminal"
+        ? (permissionRefused
+          ? (hasPartialWork ? "partial" : "permission_refused")
+          : outcome.stopReason === "max_tokens" ? "partial" : "completed")
+        : (outcome.kind === "failed" && permissionRefused && (outcome.code === "agy_acp_cancelled" || outcome.code === "agy_permission_refused"))
+          ? (hasPartialWork ? "partial" : "permission_refused")
+          : outcome.kind;
+
+      let resultCode = outcome.code;
+      let retryable: boolean | undefined;
+      let doNotRetry: boolean | undefined;
+      let finalMessage = outcome.message;
+
+      if (cleanupUnconfirmed && outcome.kind === "acp_terminal" && outcome.stopReason === "end_turn") {
+        status = "failed";
+        resultCode = "agy_cleanup_unconfirmed";
+        finalMessage = "Antigravity child process-tree cleanup was not confirmed; overlapping tasks remain blocked until cleared by a human.";
+      }
+
+      if (outcome.code === "agy_model_not_offered" && (existing?.model ?? request.model)) {
+        guards.excludeModel((existing?.model ?? request.model)!, now());
+      }
+
+      if (outcome.guardError === "auth_401" || outcome.guardError === "forbidden_403") {
+        guards.recordAuthOrForbidden(outcome.guardError, now());
+        retryable = false;
+        doNotRetry = true;
+      } else if (outcome.kind === "quota_exhausted") {
+        guards.recordRateLimit(now(), outcome.resetAtMs);
+        retryable = true;
+      } else if (permissionRefused) {
+        retryable = false;
+        doNotRetry = true;
+        finalMessage = `${finalMessage} Do not automatically retry this task; human operator authorization (executionMode) is required.`;
+      } else if (status === "completed") {
+        guards.recordSuccess();
+      } else if (
+        (status === "failed" || status === "unavailable" || status === "timed_out")
+        && outcome.code !== "agy_model_not_offered"
+      ) {
+        guards.recordFailure(now());
+      }
+
+      taskResult = {
+        status,
+        summary: outcome.outputText || finalMessage,
+        ...(keepSession ? { sessionId: delegationSessionId } : {}),
+        sessionReused: reusingSession,
+        changedFiles: gitDiff.changedFiles,
+        observed: {
+          gitRepo: gitDiff.gitRepo,
+          changedFiles: gitDiff.changedFiles,
+          changedFilesStatus: gitDiff.changedFilesStatus,
+          headChanged: gitDiff.headChanged,
+          snapshotTruncated: gitDiff.snapshotTruncated,
+          attribution: "workspace_delta_not_process_isolated",
+          toolCallsObserved: outcome.toolCallsObserved,
+          permissionRefusals: outcome.permissionRefusals,
+          verificationExecutedByOpenCodex: false,
+        },
+        completion: {
+          protocolCompleted,
+          ...(outcome.stopReason ? { stopReason: outcome.stopReason } : {}),
+          agentReportedOutcome: classifyAgentReportedOutcome(outcome.outputText),
+          permissionRefused,
+          partialExecution: status === "partial",
+          independentlyVerified: false,
+        },
+        agentReported: extractAgentReport(outcome.outputText),
+        diagnostics: {
+          code: resultCode,
+          message: finalMessage,
+          outputTruncated: outcome.outputTruncated,
+          ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+          ...(retryable !== undefined ? { retryable } : {}),
+          ...(doNotRetry !== undefined ? { doNotRetry } : {}),
+          executionMode: effectiveMode,
+          ...(outcome.selectedModel ? { model: outcome.selectedModel } : {}),
+          cliVersion,
+        },
+        durationMs: Math.max(0, now() - startedAt),
+        ...(outcome.usage ? { usage: outcome.usage } : {}),
+      };
+    } catch (error) {
+      let cleanupUnconfirmed = false;
+      if (spawnedChild && !spawnFailed) {
+        const confirmed = await reapLiveChild(spawnedChild, existing?.deps ?? deps, platform, true).catch(() => false);
+        if (!confirmed) {
+          cleanupUnconfirmed = true;
+          slot.markCleanupUnconfirmed?.();
+          recordUnconfirmedWorkspace(ws.workspacePath, platform);
+        }
+      }
+      if (existing) {
+        existing.inFlight = false;
+        sessions.delete(delegationSessionId);
+      }
+      guards.recordFailure(now());
+      taskResult = failResult(
+        startedAt,
+        "failed",
+        "agy_session_error",
+        error instanceof Error ? error.message : String(error),
+        {
+          sessionReused: reusingSession,
+          executionMode: effectiveMode,
+          ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+        },
+      );
+    } finally {
+      await pinnedWorkspaceHandle?.close().catch(() => { /* ignore */ });
+      activeTurnCount = Math.max(0, activeTurnCount - 1);
+      if (existing && sessions.has(delegationSessionId)) {
+        existing.inFlight = false;
+      }
+      releaseSucceeded = slot.release();
+    }
+    if (!releaseSucceeded && !taskResult.diagnostics.cleanupUnconfirmed) {
+      return {
+        ...taskResult,
+        diagnostics: {
+          ...taskResult.diagnostics,
+          lockReleaseFailed: true,
+        },
+      };
+    }
+    return taskResult;
+  };
+
+  return {
+    hasSession: sessionId => sessions.has(sessionId),
+    size: () => sessions.size,
+    checkAdmission: ts => guards.checkAdmission(ts ?? now()),
+    getExcludedModels: ts => guards.getExcludedModels(ts ?? now()),
+    isModelExcluded: (model, ts) => guards.isModelExcluded(model, ts ?? now()),
+    guards,
+    runTurn,
+    reclaimIdle,
+    closeSession,
+    closeAll,
+  };
+}

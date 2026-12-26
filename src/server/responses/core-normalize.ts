@@ -40,6 +40,7 @@ import {
   canonicalFastTierMarker,
 } from "../../providers/fastwire";
 import { multiAgentGuidanceText, injectDeveloperMessage, collabSurface } from "./collaboration";
+import { agySubagentDelegationGuidance } from "../../agy-delegation/subagent-bridge";
 import { multiAgentGuidanceEnabled } from "../../config";
 import { isInjectionDebugEnabled } from "../../lib/debug-settings";
 import { injectionDebugLog } from "../../lib/injection-debug-log";
@@ -366,6 +367,8 @@ export async function applyFinalRouteRequestNormalization(args: {
     } else if (isInjectionDebugEnabled() && collabSurface(parsed) !== null) {
       injectionDebugLog(`[opencodex] ${route.modelId}: collab surface=${collabSurface(parsed)}, guidance silent (effort=${parsed.options.reasoning ?? "unset"}, injectionModel=${config.injectionModel ?? "unset"})`);
     }
+    const agyGuidance = agySubagentDelegationGuidance(parsed, config);
+    if (agyGuidance) injectDeveloperMessage(parsed, agyGuidance);
   }
 
   {

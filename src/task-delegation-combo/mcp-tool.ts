@@ -1,0 +1,151 @@
+/**
+ * MCP tool registration for `delegate_task_combo` on the `opencodex-agy-task` server.
+ */
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import * as z from "zod/v4";
+import { readConfigDiagnostics } from "../config/diagnostics";
+import { getConfigDir } from "../config/paths";
+import { formatStreamEventProgressMessage } from "../agy-delegation/stream-events";
+import type { AgyDelegationSessionPool } from "./agy-session-pool";
+import { runTaskDelegationCombo, type RunTaskDelegationComboDeps } from "./runner";
+import type { OcxConfig } from "../types";
+
+const TASK_COMBO_INPUT_SCHEMA = {
+  comboId: z.string().min(1).optional().describe("Optional taskDelegationCombos ID (defaults to the first configured combo)."),
+  task: z.string().min(1).describe("Complete engineering task description, or a concise follow-up instruction when sessionId is provided."),
+  workspace: z.string().min(1).describe("Absolute path to an authorized workspace or git worktree directory."),
+  sessionId: z.string().min(1).optional().describe("Optional Antigravity delegation sessionId to continue without re-calling GPT or JEV."),
+  closeSession: z.boolean().optional().describe("If true, closes the specified sessionId after completing (or immediately when closing)."),
+  constraints: z.array(z.string().min(1)).max(32).optional().describe("Optional explicit constraints for the initial task."),
+  acceptanceCriteria: z.array(z.string().min(1)).max(32).optional().describe("Optional explicit acceptance criteria for the initial task."),
+  timeoutMs: z.number().int().min(5_000).max(1_800_000).optional().describe("Optional bounded execution timeout in milliseconds."),
+  mode: z.enum(["default", "plan", "accept-edits", "auto"]).optional().describe("Optional execution mode narrowing override."),
+};
+
+export interface RegisterTaskComboToolOptions {
+  server: McpServer;
+  sessionPool: AgyDelegationSessionPool;
+  controller: AbortController;
+  pending: Set<Promise<unknown>>;
+  configDir?: string;
+  binaryPath?: string;
+  allowedWorkspaces?: readonly string[];
+  readFullConfig?: () => { ok: true; config: OcxConfig } | { ok: false; message: string };
+  comboDeps?: Omit<RunTaskDelegationComboDeps, "sessionPool">;
+}
+
+function defaultReadFullConfig(): { ok: true; config: OcxConfig } | { ok: false; message: string } {
+  const diag = readConfigDiagnostics();
+  if (diag.source === "fallback" || diag.error) {
+    return { ok: false, message: diag.error ?? "Configuration could not be read safely." };
+  }
+  return { ok: true, config: diag.config };
+}
+
+/**
+ * Register the `delegate_task_combo` tool on the existing `opencodex-agy-task` MCP server.
+ */
+export function registerTaskDelegationComboMcpTool(options: RegisterTaskComboToolOptions): void {
+  const { server, sessionPool, controller, pending } = options;
+  const readConfig = options.readFullConfig ?? defaultReadFullConfig;
+
+  server.registerTool(
+    "delegate_task_combo",
+    {
+      description:
+        "Delegate a complete engineering task using a taskDelegationCombos entry: prefers GPT when quota has headroom, otherwise calls JEV once at task entry to pick model and reasoning effort for unmodified Antigravity (`agy acp --sandbox`). Follow-up instructions with `sessionId` continue the existing Antigravity session without re-calling GPT or JEV.",
+      inputSchema: TASK_COMBO_INPUT_SCHEMA,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+    },
+    async (input, extra) => {
+      if (controller.signal.aborted) {
+        return {
+          isError: true,
+          content: [{
+            type: "text" as const,
+            text: JSON.stringify({
+              status: "cancelled",
+              diagnostics: { code: "agy_mcp_closing", message: "Antigravity task delegation MCP server is closing." },
+            }),
+          }],
+        };
+      }
+      const configRead = readConfig();
+      if (!configRead.ok) {
+        return {
+          isError: true,
+          content: [{
+            type: "text" as const,
+            text: JSON.stringify({
+              status: "unavailable",
+              diagnostics: { code: "config_unavailable", message: configRead.message },
+            }),
+          }],
+        };
+      }
+      const combinedSignal = AbortSignal.any([extra.signal, controller.signal]);
+      const progressToken = extra._meta?.progressToken;
+      let progressCount = 0;
+      const sendProgressMessage = (message: string): void => {
+        if (progressToken === undefined) return;
+        progressCount++;
+        void extra.sendNotification({
+          method: "notifications/progress",
+          params: {
+            progressToken,
+            progress: progressCount,
+            message,
+          },
+        }).catch(() => { /* ignore closed transport */ });
+      };
+
+      const taskPromise = (async () => {
+        const result = await runTaskDelegationCombo(
+          {
+            ...(input.comboId ? { comboId: input.comboId } : {}),
+            task: input.task,
+            workspace: input.workspace,
+            ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+            ...(input.constraints ? { constraints: input.constraints } : {}),
+            ...(input.acceptanceCriteria ? { acceptanceCriteria: input.acceptanceCriteria } : {}),
+            ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+            ...(input.mode ? { mode: input.mode } : {}),
+          },
+          {
+            config: configRead.config,
+            configDir: options.configDir ?? getConfigDir(),
+            hostBinaryPath: options.binaryPath,
+            extraAllowedWorkspaces: options.allowedWorkspaces,
+            signal: combinedSignal,
+            onEvent: event => sendProgressMessage(formatStreamEventProgressMessage(event)),
+          },
+          {
+            ...options.comboDeps,
+            sessionPool,
+          },
+        );
+        const sessionToClose = result.sessionId ?? input.sessionId;
+        if (input.closeSession && sessionToClose) {
+          await sessionPool.closeSession(sessionToClose).catch(() => { /* best effort */ });
+        }
+        return result;
+      })();
+
+      pending.add(taskPromise);
+      try {
+        const result = await taskPromise;
+        return {
+          isError: result.status !== "completed" && result.status !== "partial",
+          content: [{ type: "text" as const, text: JSON.stringify(result) }],
+        };
+      } finally {
+        pending.delete(taskPromise);
+      }
+    },
+  );
+}

@@ -14,6 +14,7 @@ import {
 } from "../agy-delegation/config";
 import { MAX_TASK_CHARS } from "../agy-delegation/prompt";
 import { clearUnconfirmedDelegationLocks, runAgyDelegatedTask, type AgyDelegationDeps, type AgyDelegationRunOptions, type ClearDelegationLocksResult } from "../agy-delegation/runner";
+import { runTaskDelegationCombo } from "../task-delegation-combo/runner";
 import type { AgyDelegationEffort, AgyDelegationExecutionMode, AgyDelegationTaskRequest, AgyDelegationTaskResult, OcxAgyDelegationConfig } from "../agy-delegation/types";
 import { isFilesystemRoot, overlapsConfigHome } from "../agy-delegation/workspace";
 import { readConfigDiagnostics } from "../config/diagnostics";
@@ -59,6 +60,8 @@ export type ParsedAgyTaskCommand =
     reasoningEffort?: AgyDelegationEffort;
     timeoutMs?: number;
     mode?: AgyDelegationExecutionMode;
+    comboId?: string;
+    sessionId?: string;
     json: boolean;
   }
   | {
@@ -224,6 +227,8 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
     let reasoningEffort: AgyDelegationEffort | undefined;
     let timeoutMs: number | undefined;
     let mode: AgyDelegationExecutionMode | undefined;
+    let comboId: string | undefined;
+    let sessionId: string | undefined;
     let json = false;
     for (let i = 1; i < argv.length; i++) {
       const flag = argv[i]!;
@@ -264,6 +269,12 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
       } else if (flag === "--mode") {
         if (mode !== undefined || !isExecutionMode(val)) return null;
         mode = val;
+      } else if (flag === "--combo") {
+        if (comboId !== undefined || !val.trim() || hasControlChars(val)) return null;
+        comboId = val.trim();
+      } else if (flag === "--session") {
+        if (sessionId !== undefined || !val.trim() || hasControlChars(val)) return null;
+        sessionId = val.trim();
       } else {
         return null;
       }
@@ -280,6 +291,8 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
       ...(reasoningEffort ? { reasoningEffort } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(mode ? { mode } : {}),
+      ...(comboId ? { comboId } : {}),
+      ...(sessionId ? { sessionId } : {}),
       json,
     };
   }
@@ -580,6 +593,19 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   }
 
   // subcommand === "run"
+  if (parsed.sessionId) {
+    const msg = "`--session` is not supported in one-shot `ocx agy-task run`. Use the persistent MCP server (`ocx agy-task mcp` with `delegate_task_combo`) to continue an existing session.";
+    if (parsed.json) {
+      stdout(JSON.stringify({
+        status: "invalid_request",
+        diagnostics: { code: "session_not_supported_in_cli", message: msg },
+      }));
+    } else {
+      stderr(`Error: ${msg}`);
+    }
+    return 64;
+  }
+
   let taskText = parsed.task;
   if (parsed.taskStdin) {
     try {
@@ -660,7 +686,22 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
   const execute = deps.runTask ?? ((req, opts) => runAgyDelegatedTask(req, opts, deps.runnerDeps));
   let result: AgyDelegationTaskResult;
   try {
-    result = await execute(request, { config: resolved, configDir, signal: controller.signal });
+    result = parsed.comboId
+      ? await runTaskDelegationCombo(
+        {
+          comboId: parsed.comboId,
+          task: taskText,
+          workspace: parsed.workspace,
+          ...(parsed.sessionId ? { sessionId: parsed.sessionId } : {}),
+          ...(parsed.constraints.length ? { constraints: parsed.constraints } : {}),
+          ...(parsed.acceptanceCriteria.length ? { acceptanceCriteria: parsed.acceptanceCriteria } : {}),
+          ...(parsed.timeoutMs !== undefined ? { timeoutMs: parsed.timeoutMs } : {}),
+          ...(parsed.mode ? { mode: parsed.mode } : {}),
+        },
+        { config: diag.config, configDir, signal: controller.signal },
+        { agyRunnerDeps: deps.runnerDeps },
+      )
+      : await execute(request, { config: resolved, configDir, signal: controller.signal });
   } finally {
     process.off("SIGINT", onSigInt);
     process.off("SIGTERM", onSigTerm);

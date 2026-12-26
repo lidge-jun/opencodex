@@ -1,0 +1,541 @@
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ADAPTER_REGISTRY } from "../../src/adapters/registry";
+import { getDefaultConfig } from "../../src/config/proxy-env";
+import { validateConfigCandidate } from "../../src/config/diagnostics";
+import { loadConfig } from "../../src/config";
+import { clearComboRecallForTests } from "../../src/server/responses/combo-session-recall";
+import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
+import { handleResponses } from "../../src/server/responses";
+import { applyCompactionRoutingOverride } from "../../src/server/responses/compaction-routing";
+import {
+  AUTO_COMPACTION_GPT6_LUNA_MODEL,
+  AUTO_COMPACTION_MANUAL_REQUIRED_CODE,
+} from "../../src/server/responses/gpt-compaction-routing";
+import {
+  noteSubagentModelFailure,
+  resetSubagentModelFallbackStateForTests,
+} from "../../src/codex/subagent-model-fallback";
+import {
+  isLaneSwitchedToAgy,
+  resetComboAgySessionRegistryForTests,
+  setComboAgySessionPoolForTests,
+} from "../../src/task-delegation-combo/combo-agy-session-registry";
+import { sessionLaneIdFromRequest } from "../../src/server/request-log-conversation";
+import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import type { AgyDelegationSessionPool, AgySessionTurnRequest } from "../../src/task-delegation-combo/agy-session-pool";
+import type { AgyDelegationTaskResult } from "../../src/agy-delegation/types";
+import type { OcxConfig } from "../../src/types";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  resetComboAgySessionRegistryForTests();
+  clearComboRecallForTests();
+  clearComboSelectionState();
+  clearComboTargetCooldowns();
+  resetSubagentModelFallbackStateForTests();
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+function completedResult(summary: string, sessionId = "sess-sub-1", model = "gemini-3.8-flash"): AgyDelegationTaskResult {
+  return {
+    status: "completed",
+    summary,
+    sessionId,
+    changedFiles: [],
+    observed: {
+      gitRepo: false,
+      changedFiles: [],
+      changedFilesStatus: "unavailable",
+      headChanged: false,
+      snapshotTruncated: false,
+      attribution: "workspace_delta_not_process_isolated",
+      toolCallsObserved: 1,
+      permissionRefusals: 0,
+      verificationExecutedByOpenCodex: false,
+    },
+    completion: {
+      protocolCompleted: true,
+      stopReason: "end_turn",
+      agentReportedOutcome: "claimed_complete",
+      permissionRefused: false,
+      partialExecution: false,
+      independentlyVerified: false,
+    },
+    agentReported: { summary, changedFiles: [], verificationClaims: [] },
+    diagnostics: {
+      code: "ok",
+      message: "ok",
+      outputTruncated: false,
+      model,
+      executionMode: "default",
+      cliVersion: "1.5.30",
+    },
+    durationMs: 10,
+    usage: { inputTokens: 8, outputTokens: 4 },
+  };
+}
+
+function makeFakePool(): { pool: AgyDelegationSessionPool; calls: AgySessionTurnRequest[] } {
+  const calls: AgySessionTurnRequest[] = [];
+  const activeSessions = new Set<string>();
+  const pool: AgyDelegationSessionPool = {
+    hasSession: id => activeSessions.has(id),
+    size: () => activeSessions.size,
+    checkAdmission: () => ({ allowed: true }),
+    getExcludedModels: () => new Set(),
+    isModelExcluded: () => false,
+    guards: {} as AgyDelegationSessionPool["guards"],
+    runTurn: async req => {
+      calls.push(req);
+      const res = completedResult(`sub-agy:${req.task}`, req.sessionId ?? "sess-sub-1", req.model ?? "gemini-3.8-flash");
+      if (res.sessionId) activeSessions.add(res.sessionId);
+      return res;
+    },
+    reclaimIdle: async () => true,
+    closeSession: async id => activeSessions.delete(id),
+    closeAll: async () => { activeSessions.clear(); },
+  };
+  return { pool, calls };
+}
+
+function makeConfig(workspace: string, extra: Partial<OcxConfig> = {}): OcxConfig {
+  const defaults = getDefaultConfig();
+  return {
+    ...defaults,
+    defaultProvider: "openai",
+    agyDelegation: {
+      enabled: true,
+      allowedWorkspaces: [workspace],
+      executionMode: "accept-edits",
+      defaultTimeoutMs: 60_000,
+      maxConcurrentTasks: 1,
+    },
+    providers: {
+      openai: {
+        adapter: "openai-responses",
+        authMode: "forward",
+        baseUrl: "https://chatgpt.com/backend-api/codex",
+        models: ["gpt-6-luna", "gpt-6.1-sol"],
+      },
+      "antigravity-acp": {
+        adapter: "agy-acp",
+        baseUrl: "https://antigravity.google/docs/cli/acp",
+        models: ["gemini-3.8-flash", "gemini-4-neon"],
+      },
+      "mistral-vibe-acp": {
+        adapter: "vibe-acp",
+        baseUrl: "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides",
+        models: ["vibe"],
+      },
+    },
+    ...extra,
+  };
+}
+
+function spawnHeaders(sessionId: string): Headers {
+  return new Headers({
+    "content-type": "application/json",
+    "x-openai-subagent": "collab_spawn",
+    "session-id": sessionId,
+  });
+}
+
+describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegation", () => {
+  test("subagent settings APIs and loadConfig reload preserve antigravity-acp/* and AGY combos while keeping unattended blockers", async () => {
+    const { handleSubagentModelRoutes } = await import("../../src/server/management/subagent-model-routes");
+    const { handleAgentSettingsRoutes } = await import("../../src/server/management/agent-settings-routes");
+
+    const root = makeTempDir("ocx-sub-cfg-");
+    const ws = join(root, "repo");
+    const ocxHome = join(root, "ocx-home");
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(ocxHome, { recursive: true });
+
+    const prevHome = process.env.OPENCODEX_HOME;
+    process.env.OPENCODEX_HOME = ocxHome;
+    try {
+      const cfg = makeConfig(ws, {
+        combos: {
+          "sub-agy": {
+            strategy: "failover",
+            targets: [
+              { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+              { provider: "openai", model: "gpt-6.1-sol" },
+            ],
+          },
+        },
+      });
+      const configPath = join(ocxHome, "config.json");
+      const saveConfig = (next: OcxConfig) => writeFileSync(configPath, JSON.stringify(next, null, 2));
+      const makeCtx = (req: Request) => ({
+        req,
+        url: new URL(req.url),
+        config: cfg,
+        deps: {
+          saveConfigPreservingClaudeCode: saveConfig,
+          fetchAllModels: async () => [],
+        },
+        convergeCodexCatalog: async () => undefined,
+        syncClaudeAgentDefsBestEffort: () => undefined,
+      });
+
+      // PUT /api/subagent-models preserves both antigravity-acp/* and combo/sub-agy
+      const putRoster = await handleSubagentModelRoutes(
+        makeCtx(new Request("http://localhost/api/subagent-models", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ models: ["antigravity-acp/gemini-3.8-flash", "combo/sub-agy"] }),
+        })) as never,
+        async () => undefined,
+      );
+      expect(putRoster?.status).toBe(200);
+
+      // PUT /api/subagent-model-fallback preserves both antigravity-acp/* and combo/sub-agy
+      const putFallback = await handleAgentSettingsRoutes(
+        makeCtx(new Request("http://localhost/api/subagent-model-fallback", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ models: ["antigravity-acp/gemini-3.8-flash", "combo/sub-agy"], pollMs: 30_000 }),
+        })) as never,
+      );
+      expect(putFallback?.status).toBe(200);
+
+      // PUT /api/injection-model with syncCodexSubagentDefaults: true accepts antigravity-acp/*
+      const putInjAgy = await handleAgentSettingsRoutes(
+        makeCtx(new Request("http://localhost/api/injection-model", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: "antigravity-acp/gemini-3.8-flash", syncCodexSubagentDefaults: true }),
+        })) as never,
+      );
+      expect(putInjAgy?.status).toBe(200);
+
+      // PUT /api/injection-model with syncCodexSubagentDefaults: true still rejects mistral-vibe-acp/*
+      const putInjVibe = await handleAgentSettingsRoutes(
+        makeCtx(new Request("http://localhost/api/injection-model", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: "mistral-vibe-acp/vibe", syncCodexSubagentDefaults: true }),
+        })) as never,
+      );
+      expect(putInjVibe?.status).toBe(400);
+
+      // loadConfig() disk reload keeps AGY subagent settings intact
+      const reloaded = loadConfig();
+      expect(reloaded.subagentModels).toEqual(["antigravity-acp/gemini-3.8-flash", "combo/sub-agy"]);
+      expect(reloaded.subagentModelFallback).toEqual(["antigravity-acp/gemini-3.8-flash", "combo/sub-agy"]);
+      expect(reloaded.injectionModel).toBe("antigravity-acp/gemini-3.8-flash");
+      expect(reloaded.syncCodexSubagentDefaults).toBe(true);
+
+      // Unattended memoryModels, shadowCallIntercept, and auto compaction remain rejected
+      expect(validateConfigCandidate(makeConfig(ws, { memoryModels: { extract: { model: "antigravity-acp/gemini-3.8-flash" } } })).ok).toBe(false);
+      expect(validateConfigCandidate(makeConfig(ws, { shadowCallIntercept: { enabled: true, model: "antigravity-acp/gemini-3.8-flash" } })).ok).toBe(false);
+      expect(validateConfigCandidate(makeConfig(ws, { compactionRouting: { model: "antigravity-acp/gemini-3.8-flash", triggers: ["auto"] } })).ok).toBe(false);
+    } finally {
+      if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = prevHome;
+    }
+  });
+
+  test("isThreadSpawnRequest + direct antigravity-acp/<model> runs via ACP session pool, enforces workspace auth, and never invokes raw proxy", async () => {
+    const root = makeTempDir("ocx-sub-direct-");
+    const allowed = join(root, "allowed");
+    const outside = join(root, "outside");
+    const ocxHome = join(root, "ocx-home");
+    mkdirSync(allowed, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    mkdirSync(ocxHome, { recursive: true });
+
+    const prevHome = process.env.OPENCODEX_HOME;
+    const prevCodex = process.env.CODEX_HOME;
+    process.env.OPENCODEX_HOME = ocxHome;
+    process.env.CODEX_HOME = ocxHome;
+    const releaseSpend = acquireOwnedSpendHome();
+
+    const { pool, calls } = makeFakePool();
+    setComboAgySessionPoolForTests(pool);
+    const adapterSpy = spyOn(ADAPTER_REGISTRY["agy-acp"], "create").mockImplementation(() => {
+      throw new Error("raw proxy adapter must never be called for direct subagent delegation");
+    });
+
+    try {
+      const cfg = makeConfig(allowed);
+
+      // SSE success path
+      const sseRes = await handleResponses(
+        new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: spawnHeaders("sub-lane-1"),
+          body: JSON.stringify({
+            model: "antigravity-acp/gemini-3.8-flash",
+            stream: true,
+            metadata: { cwd: allowed },
+            input: [{ role: "user", content: "Inspect parser" }],
+          }),
+        }),
+        cfg,
+        { model: "", provider: "" },
+        { replayPrincipal: { clientPrincipalId: "u1" } },
+      );
+      expect(sseRes.status).toBe(200);
+      const sse = await sseRes.text();
+      expect(sse).toContain("event: response.output_text.delta");
+      expect(sse).toContain("event: response.completed");
+      expect(adapterSpy).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.task).toBe("Inspect parser");
+      expect(isLaneSwitchedToAgy(sessionLaneIdFromRequest(spawnHeaders("sub-lane-1")))).toBe(true);
+
+      // Same-task follow-up reuses bound session without history replay
+      const followRes = await handleResponses(
+        new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: spawnHeaders("sub-lane-1"),
+          body: JSON.stringify({
+            model: "antigravity-acp/gemini-3.8-flash",
+            stream: false,
+            metadata: { cwd: allowed },
+            input: [
+              { role: "user", content: "Inspect parser" },
+              { role: "assistant", content: "Checked." },
+              { role: "user", content: "Add regression test" },
+            ],
+          }),
+        }),
+        cfg,
+        { model: "", provider: "" },
+        { replayPrincipal: { clientPrincipalId: "u1" } },
+      );
+      expect(followRes.status).toBe(200);
+      expect(calls[1]?.sessionId).toBe("sess-sub-1");
+      expect(calls[1]?.task).toBe("Add regression test");
+
+      // Missing cwd -> 403
+      const missingCwd = await handleResponses(
+        new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: spawnHeaders("sub-lane-nocwd"),
+          body: JSON.stringify({
+            model: "antigravity-acp/gemini-3.8-flash",
+            stream: false,
+            input: [{ role: "user", content: "Inspect" }],
+          }),
+        }),
+        cfg,
+        { model: "", provider: "" },
+        { replayPrincipal: { clientPrincipalId: "u1" } },
+      );
+      expect(missingCwd.status).toBe(403);
+
+      // Outside allowedWorkspaces -> 403
+      const outsideRes = await handleResponses(
+        new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: spawnHeaders("sub-lane-outside"),
+          body: JSON.stringify({
+            model: "antigravity-acp/gemini-3.8-flash",
+            stream: false,
+            metadata: { cwd: outside },
+            input: [{ role: "user", content: "Inspect" }],
+          }),
+        }),
+        cfg,
+        { model: "", provider: "" },
+        { replayPrincipal: { clientPrincipalId: "u1" } },
+      );
+      expect(outsideRes.status).toBe(403);
+
+      // Symlink escape -> 403
+      const escapeLink = join(allowed, "escape-sub");
+      let created = false;
+      try {
+        symlinkSync(outside, escapeLink, process.platform === "win32" ? "junction" : "dir");
+        created = true;
+      } catch { /* host may disallow symlinks */ }
+      if (created) {
+        const escapeRes = await handleResponses(
+          new Request("http://localhost/v1/responses", {
+            method: "POST",
+            headers: spawnHeaders("sub-lane-sym"),
+            body: JSON.stringify({
+              model: "antigravity-acp/gemini-3.8-flash",
+              stream: false,
+              metadata: { cwd: escapeLink },
+              input: [{ role: "user", content: "Inspect" }],
+            }),
+          }),
+          cfg,
+          { model: "", provider: "" },
+          { replayPrincipal: { clientPrincipalId: "u1" } },
+        );
+        expect(escapeRes.status).toBe(403);
+      }
+
+      // Opt-out (agyDelegation.enabled: false) -> stock 403 agy_acp_interactive_only
+      adapterSpy.mockRestore();
+      const disabledCfg = makeConfig(allowed, { agyDelegation: { enabled: false, allowedWorkspaces: [allowed] } });
+      const optOutRes = await handleResponses(
+        new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: spawnHeaders("sub-lane-disabled"),
+          body: JSON.stringify({
+            model: "antigravity-acp/gemini-3.8-flash",
+            stream: false,
+            metadata: { cwd: allowed },
+            input: [{ role: "user", content: "Inspect" }],
+          }),
+        }),
+        disabledCfg,
+        { model: "", provider: "" },
+        { replayPrincipal: { clientPrincipalId: "u1" } },
+      );
+      expect(optOutRes.status).toBe(403);
+      expect((await optOutRes.json() as { error?: { code?: string } }).error?.code).toBe("agy_acp_interactive_only");
+      expect(calls).toHaveLength(2);
+    } finally {
+      adapterSpy.mockRestore();
+      releaseSpend();
+      if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = prevHome;
+      if (prevCodex === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = prevCodex;
+    }
+  });
+
+  test("isThreadSpawnRequest + subagentModelFallback and AGY combo execute via ACP session pool with zero raw proxy calls", async () => {
+    const root = makeTempDir("ocx-sub-fb-");
+    const ws = join(root, "repo");
+    const ocxHome = join(root, "ocx-home");
+    mkdirSync(ws, { recursive: true });
+    mkdirSync(ocxHome, { recursive: true });
+
+    const prevHome = process.env.OPENCODEX_HOME;
+    const prevCodex = process.env.CODEX_HOME;
+    process.env.OPENCODEX_HOME = ocxHome;
+    process.env.CODEX_HOME = ocxHome;
+    const releaseSpend = acquireOwnedSpendHome();
+
+    const { pool, calls } = makeFakePool();
+    setComboAgySessionPoolForTests(pool);
+    const adapterSpy = spyOn(ADAPTER_REGISTRY["agy-acp"], "create").mockImplementation(() => {
+      throw new Error("raw proxy adapter must never be called");
+    });
+
+    try {
+      const cfg = makeConfig(ws, {
+        subagentModelFallback: ["antigravity-acp/gemini-3.8-flash"],
+        combos: {
+          "sub-mix": {
+            strategy: "failover",
+            targets: [
+              { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+              { provider: "openai", model: "gpt-6.1-sol" },
+            ],
+          },
+        },
+      });
+      // Mark openai/gpt-6.1-sol unhealthy so subagentModelFallback switches to antigravity-acp.
+      noteSubagentModelFailure("gpt-6.1-sol", "429", cfg);
+      noteSubagentModelFailure("openai/gpt-6.1-sol", "429", cfg);
+
+      const fbRes = await handleResponses(
+        new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: spawnHeaders("sub-fb-lane"),
+          body: JSON.stringify({
+            model: "openai/gpt-6.1-sol",
+            stream: false,
+            metadata: { cwd: ws },
+            input: [{ role: "user", content: "Fallback delegated task" }],
+          }),
+        }),
+        cfg,
+        { model: "", provider: "" },
+        { replayPrincipal: { clientPrincipalId: "u1" } },
+      );
+      expect(fbRes.status).toBe(200);
+      expect(calls[0]?.task).toBe("Fallback delegated task");
+
+      const comboRes = await handleResponses(
+        new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: spawnHeaders("sub-combo-lane"),
+          body: JSON.stringify({
+            model: "combo/sub-mix",
+            stream: false,
+            metadata: { cwd: ws },
+            input: [{ role: "user", content: "Combo delegated task" }],
+          }),
+        }),
+        cfg,
+        { model: "", provider: "" },
+        { replayPrincipal: { clientPrincipalId: "u1" } },
+      );
+      expect(comboRes.status).toBe(200);
+      expect(calls[1]?.task).toBe("Combo delegated task");
+      expect(adapterSpy).not.toHaveBeenCalled();
+    } finally {
+      adapterSpy.mockRestore();
+      releaseSpend();
+      if (prevHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = prevHome;
+      if (prevCodex === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = prevCodex;
+    }
+  });
+
+  test("subagent AGY compact locks auto compaction to openai/gpt-6-luna (aborts when unavailable) and allows manual /compact", () => {
+    const root = makeTempDir("ocx-sub-compact-");
+    const ws = join(root, "repo");
+    mkdirSync(ws, { recursive: true });
+    const cfg = makeConfig(ws, {
+      compactionRouting: { model: "openai/gpt-6.1-sol", triggers: ["auto"] },
+    });
+
+    const autoHeaders = new Headers({
+      "x-openai-subagent": "collab_spawn",
+      "x-codex-turn-metadata": JSON.stringify({
+        request_kind: "compaction",
+        compaction: { trigger: "auto", implementation: "responses" },
+      }),
+    });
+    const autoBody = { model: "antigravity-acp/gemini-3.8-flash", input: [{ type: "compaction_trigger" }] };
+    const autoOverride = applyCompactionRoutingOverride(autoBody, autoHeaders, cfg, { endpoint: "responses" });
+    expect(autoOverride).toMatchObject({ excludeAgyTargets: true, autoGptFallback: true });
+    expect(autoBody.model).toBe(AUTO_COMPACTION_GPT6_LUNA_MODEL);
+
+    const noOpenAi = makeConfig(ws, {
+      providers: {
+        "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] },
+      },
+    });
+    const abortBody = { model: "antigravity-acp/gemini-3.8-flash", input: [{ type: "compaction_trigger" }] };
+    const abortOverride = applyCompactionRoutingOverride(abortBody, autoHeaders, noOpenAi, { endpoint: "responses" });
+    expect(abortOverride?.autoCompactionAbort?.code).toBe(AUTO_COMPACTION_MANUAL_REQUIRED_CODE);
+    expect(abortOverride?.autoCompactionAbort?.message).toContain("/compact");
+
+    const manualHeaders = new Headers({
+      "x-openai-subagent": "collab_spawn",
+      "x-codex-turn-metadata": JSON.stringify({
+        request_kind: "compaction",
+        compaction: { trigger: "manual", implementation: "responses" },
+      }),
+    });
+    const manualBody = { model: "antigravity-acp/gemini-3.8-flash", input: [{ type: "compaction_trigger" }] };
+    const manualOverride = applyCompactionRoutingOverride(manualBody, manualHeaders, noOpenAi, { endpoint: "responses" });
+    expect(manualOverride?.autoCompactionAbort).toBeUndefined();
+    expect(manualOverride?.autoGptFallback).toBeUndefined();
+  });
+});

@@ -488,6 +488,55 @@ export function acquireCrossProcessSlot(
   }
 }
 
+/**
+ * Durably taint a workspace as `unconfirmed_cleanup` outside an active turn slot
+ * (e.g. idle session reclaim, eviction, closeSession, or unexpected idle exit).
+ * Falls back to a local in-process taint record when lock storage cannot be written.
+ */
+export function taintWorkspaceCleanupUnconfirmed(
+  configDir: string,
+  workspacePath: string,
+  lockHooks?: CrossProcessLockHooks,
+): boolean {
+  const id = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}-unconfirmed`;
+  const entryStartedAt = Date.now();
+  let observedEpoch: number | null = null;
+  try {
+    return withLockMutex(configDir, p => {
+      const curState = readLockStateStrict(p);
+      observedEpoch = curState.resetEpoch;
+      const curPlan = prepareLockReconciliation(configDir, curState, { excludeTaintId: id });
+      curPlan.entries.push({
+        id,
+        pid: process.pid,
+        startedAt: entryStartedAt,
+        workspacePath,
+        status: "unconfirmed_cleanup",
+      });
+      lockHooks?.beforeWrite?.("taint");
+      writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curPlan.entries });
+      commitLockReconciliation(configDir, curPlan, curState.resetEpoch);
+      addLocalTaintedSlot(configDir, {
+        id,
+        workspacePath,
+        startedAt: entryStartedAt,
+        resetEpoch: curState.resetEpoch,
+        persisted: true,
+      });
+      return true;
+    });
+  } catch {
+    addLocalTaintedSlot(configDir, {
+      id,
+      workspacePath,
+      startedAt: entryStartedAt,
+      resetEpoch: observedEpoch,
+      persisted: false,
+    });
+    return false;
+  }
+}
+
 /** Clear tainted unconfirmed-cleanup workspace locks after human operator verification/reset. */
 export function clearUnconfirmedDelegationLocks(
   configDir = getConfigDir(),

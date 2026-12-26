@@ -1,5 +1,7 @@
 import { aliasTemplateError } from "../providers/alias-template";
 import { validateAgyDelegationConfigCandidate } from "../agy-delegation/config";
+import { gptCompactionRoutingConfigError } from "./schema/gpt-compaction-config";
+import { taskDelegationCombosConfigError } from "../task-delegation-combo/config";
 import { CLAUDE_CLASSIFIER_EFFORTS, isClaudeClassifierEffort } from "../claude/classifier-routing";
 import { redactSecretString } from "../lib/redact";
 import { parseDashboardTrustedProxy } from "./dashboard-trusted-proxy";
@@ -932,6 +934,8 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
     ?? metricsExportConfigError(value)
     ?? openaiBatchConfigError(value)
     ?? agyDelegationConfigError(value)
+    ?? gptCompactionRoutingConfigError(value)
+    ?? taskDelegationCombosConfigError(value)
     ?? serviceHealthRecoveryConfigError(value)
     ?? telemetryConfigError(value)
     ?? skillsConfigError(value);

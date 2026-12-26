@@ -54,6 +54,7 @@ import {
   type CodexRoutingTarget,
 } from "./routing-target";
 import { applyPaginatedOpenaiCompat, codexLocksResumeProvider } from "./paginated-openai-compat";
+import { transformManagedAgyTaskMcpServer } from "../../agy-delegation/subagent-bridge";
 
 /** Everything the plan needs that is not the config.toml input text. */
 export interface CodexInjectionPlanContext {
@@ -339,6 +340,8 @@ export function deriveCodexInjectionPlan(
     nativeSubagentDefaultsWarning = `Native Codex sub-agent defaults ${action}: ${managedDefaults.error}.`;
     managedDefaultsMessage = `  ⚠️ ${nativeSubagentDefaultsWarning}\n`;
   }
+
+  content = transformManagedAgyTaskMcpServer(content, config?.agyDelegation?.enabled === true);
 
   const profileSource = readCodexProfileSource();
   const profileContent = preserveUnmanagedProfileKeys(

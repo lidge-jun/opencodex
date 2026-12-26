@@ -638,13 +638,17 @@ function isGeneratedDeveloperItem(item: unknown, text: string): boolean {
   return generatedDeveloperText(item) === text;
 }
 
-function generatedGuidanceFamily(text: string): "multi_agent_mode" | "opencodex_subagent_guidance" | undefined {
+function generatedGuidanceFamily(text: string): "multi_agent_mode" | "opencodex_subagent_guidance" | "opencodex_agy_delegation_guidance" | undefined {
   if (text.startsWith("<multi_agent_mode>") && text.endsWith("</multi_agent_mode>")) {
     return "multi_agent_mode";
   }
   if (text.startsWith(OPENCODEX_SUBAGENT_GUIDANCE_OPEN_TAG)
       && text.endsWith(OPENCODEX_SUBAGENT_GUIDANCE_CLOSE_TAG)) {
     return "opencodex_subagent_guidance";
+  }
+  if (text.startsWith("<opencodex_agy_delegation_guidance>")
+      && text.endsWith("</opencodex_agy_delegation_guidance>")) {
+    return "opencodex_agy_delegation_guidance";
   }
   return undefined;
 }

@@ -1,0 +1,216 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import type { AgyAcpChild, AgyAcpSpawn, TurnWorkspace } from "../../src/adapters/agy-acp/process";
+import { createAgyDelegationLimiter } from "../../src/agy-delegation/runner";
+import {
+  AGY_DELEGATION_GUIDANCE_OPEN_TAG,
+  AGY_TASK_MCP_MARKER_LINE,
+  AGY_TASK_MCP_TABLE_HEADER,
+  agySubagentDelegationGuidance,
+  invokeAgySubagentTask,
+  transformManagedAgyTaskMcpServer,
+} from "../../src/agy-delegation/subagent-bridge";
+import type { OcxParsedRequest } from "../../src/types";
+
+class FakeAgyChild extends EventEmitter {
+  stdin = new PassThrough();
+  stdout = new PassThrough();
+  stderr = new PassThrough();
+  pid = 6161;
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
+  kill(): boolean { return true; }
+  emitFrame(frame: Record<string, unknown>): void { this.stdout.write(`${JSON.stringify(frame)}\n`); }
+  finishExit(code = 0): void {
+    this.exitCode = code;
+    this.stdout.end();
+    this.emit("exit", code, null);
+    this.emit("close", code, null);
+  }
+}
+
+const tempRoots: string[] = [];
+
+afterEach(() => {
+  while (tempRoots.length > 0) {
+    rmSync(tempRoots.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe("agy-acp subagent bridge", () => {
+  test("emits guidance only when agyDelegation is enabled on a collab or MCP-declared request", () => {
+    const collabParsed = {
+      modelId: "gpt-6.1-sol",
+      context: {
+        messages: [],
+        tools: [{ name: "spawn_agent", parameters: {} }],
+      },
+      options: {},
+    } as unknown as OcxParsedRequest;
+    const plainParsed = {
+      modelId: "gpt-6.1-sol",
+      context: { messages: [], tools: [] },
+      options: {},
+    } as unknown as OcxParsedRequest;
+    const mcpParsed = {
+      modelId: "gpt-6.1-sol",
+      context: {
+        messages: [],
+        tools: [{ name: "delegate_antigravity_task", parameters: {} }],
+      },
+      options: {},
+    } as unknown as OcxParsedRequest;
+
+    expect(agySubagentDelegationGuidance(collabParsed, { agyDelegation: { enabled: false } })).toBeNull();
+    expect(agySubagentDelegationGuidance(plainParsed, { agyDelegation: { enabled: true } })).toBeNull();
+
+    const collabHint = agySubagentDelegationGuidance(collabParsed, { agyDelegation: { enabled: true } });
+    expect(collabHint).toContain(AGY_DELEGATION_GUIDANCE_OPEN_TAG);
+    expect(collabHint).toContain("delegate_antigravity_task");
+    expect(collabHint).toContain("do not copy full conversation transcripts or chat history");
+
+    const comboHint = agySubagentDelegationGuidance(mcpParsed, {
+      agyDelegation: { enabled: true },
+      taskDelegationCombos: {
+        default: {
+          gptTargets: [{ provider: "openai", model: "gpt-6-luna" }],
+          agyTargets: [{ model: "gemini-3.8-flash" }],
+        },
+      },
+    });
+    expect(comboHint).toContain("delegate_task_combo");
+    expect(comboHint).toContain("sessionId");
+  });
+
+  test("manages marker-owned [mcp_servers.opencodex_agy_task] idempotently without overriding user tables", () => {
+    const baseToml = 'model = "gpt-6.1-sol"\n';
+    expect(transformManagedAgyTaskMcpServer(baseToml, false)).toBe(baseToml);
+
+    const injected = transformManagedAgyTaskMcpServer(baseToml, true);
+    expect(injected).toContain(AGY_TASK_MCP_MARKER_LINE);
+    expect(injected).toContain(AGY_TASK_MCP_TABLE_HEADER);
+    expect(injected).toContain('command = "ocx"');
+    expect(injected).toContain('args = ["agy-task", "mcp"]');
+
+    // Idempotent second pass
+    expect(transformManagedAgyTaskMcpServer(injected, true)).toBe(injected);
+
+    // Clean removal when disabled
+    expect(transformManagedAgyTaskMcpServer(injected, false)).toBe(baseToml);
+
+    // Preserves user-owned table
+    const userOwned = `${baseToml}\n[mcp_servers.opencodex_agy_task]\ncommand = "custom-ocx"\nargs = ["agy-task", "mcp"]\n`;
+    expect(transformManagedAgyTaskMcpServer(userOwned, true)).toBe(userOwned);
+    expect(transformManagedAgyTaskMcpServer(userOwned, false)).toBe(userOwned);
+  });
+
+  test("recognizes TOML header variants and ignores markers/headers inside multiline strings", () => {
+    const baseToml = 'model = "gpt-6.1-sol"\n';
+    const variants = [
+      `${baseToml}\n[ mcp_servers . "opencodex_agy_task" ] # comment\ncommand = "custom"\n`,
+      `${baseToml}\n['mcp_servers'.'opencodex_agy_task']\ncommand = "custom"\n`,
+      `${baseToml}\n[mcp_servers.opencodex_agy_task.env]\nFOO = "1"\n`,
+      `${baseToml}\n[mcp_servers]\nopencodex_agy_task = { command = "custom" }\n`,
+    ];
+    for (const variant of variants) {
+      expect(transformManagedAgyTaskMcpServer(variant, true)).toBe(variant);
+      expect(transformManagedAgyTaskMcpServer(variant, false)).toBe(variant);
+    }
+
+    const withMultiline = [
+      'model = "gpt-6.1-sol"',
+      'note = """',
+      AGY_TASK_MCP_MARKER_LINE,
+      AGY_TASK_MCP_TABLE_HEADER,
+      'command = "not-real"',
+      '"""',
+      '',
+    ].join("\n");
+    expect(transformManagedAgyTaskMcpServer(withMultiline, false)).toBe(withMultiline);
+
+    const enabled = transformManagedAgyTaskMcpServer(withMultiline, true);
+    expect(enabled).toContain(withMultiline.trimEnd());
+    expect(enabled.split(AGY_TASK_MCP_MARKER_LINE)).toHaveLength(3);
+    expect(transformManagedAgyTaskMcpServer(enabled, false)).toBe(withMultiline);
+  });
+
+  test("invokeAgySubagentTask delegates whole task directly to agy acp --sandbox", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-subagent-bridge-"));
+    tempRoots.push(root);
+    const workspace = join(root, "repo");
+    const configDir = join(root, "ocx-home");
+    const tempDir = join(root, "temp-ws");
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+    mkdirSync(join(tempDir, ".tmp"), { recursive: true });
+
+    const child = new FakeAgyChild();
+    let buf = "";
+    child.stdin.setEncoding("utf8");
+    child.stdin.on("data", chunk => {
+      buf += chunk;
+      let idx: number;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line) as { id?: unknown; method?: string };
+        if (msg.method === "initialize") {
+          child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+        } else if (msg.method === "session/new") {
+          child.emitFrame({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              sessionId: "sess-bridge-1",
+              configOptions: [{ id: "mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }] }],
+            },
+          });
+        } else if (msg.method === "session/prompt") {
+          child.emitFrame({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId: "sess-bridge-1", update: { sessionUpdate: "agent_message_chunk", content: { text: "Completed via agy subagent bridge." } } },
+          });
+          child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      }
+    });
+
+    const tempWorkspace: TurnWorkspace = {
+      dir: tempDir,
+      tmp: join(tempDir, ".tmp"),
+      remove: async () => { rmSync(tempDir, { recursive: true, force: true }); },
+    };
+
+    const result = await invokeAgySubagentTask(
+      { task: "Complete task", workspace },
+      {
+        config: {
+          enabled: true,
+          allowedWorkspaces: [workspace],
+          defaultTimeoutMs: 30_000,
+          maxConcurrentTasks: 2,
+          executionMode: "default",
+        },
+        configDir,
+      },
+      {
+        resolveBinary: () => process.execPath,
+        probeVersion: async () => ({ ok: true, version: "1.5.28" }),
+        createTempWorkspace: async () => tempWorkspace,
+        reap: async () => child.finishExit(0),
+        spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn,
+        runGit: async () => null,
+        limiter: createAgyDelegationLimiter(),
+      },
+    );
+
+    expect(result.status).toBe("completed");
+    expect(result.summary).toContain("Completed via agy subagent bridge.");
+  });
+});

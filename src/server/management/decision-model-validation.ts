@@ -48,6 +48,9 @@ export function decisionModelRouteError(config: OcxConfig, comboId: string | und
     if (route.provider.adapter === "jev-decision") {
       return `${subject} must not route to a jev-decision provider`;
     }
+    if (route.provider.adapter === "agy-acp" || route.provider.adapter === "vibe-acp") {
+      return `${subject} must not route to an ${route.provider.adapter} provider`;
+    }
     if (route.combo && (route.combo.comboId === comboId || config.combos?.[route.combo.comboId]?.strategy === "jev")) {
       return `${subject} must not route to JEV combo "${route.combo.comboId}"`;
     }

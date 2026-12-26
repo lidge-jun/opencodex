@@ -1,4 +1,4 @@
-import { realpath, stat } from "node:fs/promises";
+import { lstat, open, realpath, stat, type FileHandle } from "node:fs/promises";
 import { isAbsolute, posix, win32 } from "node:path";
 
 export type WorkspaceValidationResult =
@@ -135,4 +135,63 @@ export async function validateAuthorizedWorkspace(
     code: "workspace_not_authorized",
     message: "The requested workspace is outside the configured allowedWorkspaces list.",
   };
+}
+
+export interface PinnedWorkspaceHandle {
+  identity: { dev: number; ino: number };
+  close: () => Promise<void>;
+}
+
+/**
+ * Pin a validated canonical workspace directory immediately before spawning a child process
+ * so symlink/junction replacement between validation and launch can be detected.
+ */
+export async function pinWorkspaceBeforeSpawn(
+  workspacePath: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<{ ok: true; pinned: PinnedWorkspaceHandle } | { ok: false; message: string }> {
+  let handle: FileHandle | undefined;
+  try {
+    const preStat = await lstat(workspacePath);
+    if (!preStat.isDirectory() || preStat.isSymbolicLink()) {
+      return { ok: false, message: "Workspace target is no longer a real directory." };
+    }
+    if (platform !== "win32") {
+      handle = await open(workspacePath, "r");
+    }
+    const identity = { dev: preStat.dev, ino: preStat.ino };
+    return {
+      ok: true,
+      pinned: {
+        identity,
+        close: async () => {
+          await handle?.close().catch(() => { /* ignore */ });
+          handle = undefined;
+        },
+      },
+    };
+  } catch {
+    await handle?.close().catch(() => { /* ignore */ });
+    return { ok: false, message: "Workspace target could not be pinned before launch." };
+  }
+}
+
+/** Confirm the workspace path still resolves to the same real directory identity after spawn. */
+export async function verifyPinnedWorkspaceAfterSpawn(
+  workspacePath: string,
+  identity: { dev: number; ino: number },
+): Promise<boolean> {
+  try {
+    const [postStat, postReal] = await Promise.all([
+      lstat(workspacePath),
+      realpath(workspacePath),
+    ]);
+    return postStat.isDirectory()
+      && !postStat.isSymbolicLink()
+      && postStat.dev === identity.dev
+      && postStat.ino === identity.ino
+      && postReal === workspacePath;
+  } catch {
+    return false;
+  }
 }

@@ -180,7 +180,9 @@ import { parseFastOnlyRowId } from "../fast-row";
 import { captureOpenAiVirtualWirePolicy, resolveOpenAiCompactModel } from "../../providers/openai-virtual-models";
 import {
   applyCompactionRoutingOverride,
+  autoCompactionAbortResponse,
   compactionRoutingKeepsProviderIdentity,
+  wrapAutoCompactionGpt6LunaErrorResponse,
   type CompactionRoutingOverride,
 } from "./compaction-routing";
 import { hardLockSideRerouteForCompact } from "./hard-lock-side-reroute";
@@ -326,6 +328,8 @@ async function handleResponsesCompactInTurn(
   if (!options.compactionRoutingOverride) {
     options = { ...options, compactionRoutingOverride: applyCompactionRoutingOverride(body, req.headers, config, { endpoint: "compact" }) };
   }
+  const abortResponse = autoCompactionAbortResponse(options.compactionRoutingOverride);
+  if (abortResponse) return abortResponse;
   const sideReroute = await hardLockSideRerouteForCompact(req, config, admission, body, options.compactionRoutingOverride);
   if (sideReroute && "response" in sideReroute) return sideReroute.response;
   if (sideReroute) options = { ...options, compactionRoutingOverride: sideReroute.override };
@@ -1537,7 +1541,10 @@ async function handleResponsesCompactInTurn(
         hasExplicitClientReplayVeto(upstream) || bodyRefusal?.explicitVeto));
     }
     if (buffered.status !== 404 || isAutomaticReplayBlocked(upstream) || configuredSendBudgetExhausted()) {
-      return carryReplayRefusalToClient(upstream, buffered);
+      return wrapAutoCompactionGpt6LunaErrorResponse(
+        options.compactionRoutingOverride,
+        carryReplayRefusalToClient(upstream, buffered),
+      );
     }
     if (preserveConfiguredRefusal) nativeNotFound = buffered;
     } finally {
@@ -1628,7 +1635,7 @@ async function handleResponsesCompactInTurn(
       return nativeNotFound;
     }
     void nativeNotFound?.body?.cancel().catch(() => undefined);
-    if (!response.ok) return response;
+    if (!response.ok) return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, response);
     let json: { output?: unknown[]; status?: unknown; error?: unknown };
     if (hasResponseMediaType(response.headers, "text/event-stream")) {
       if (!response.body) {

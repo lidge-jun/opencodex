@@ -134,7 +134,8 @@ describe("antigravity-acp configuration", () => {
       });
       const candidateError = messages(validateConfigCandidate(raw));
       expect(candidateError.includes(credentialKey)).toBe(false);
-      expect(candidateError).toContain("subagentModelFallbackByModel.[REDACTED].0");
+      expect(candidateError).toContain("memoryModels.extract.model");
+      expect(candidateError).toContain("shadowCallIntercept.model");
       const path = getConfigPath();
       const bytes = JSON.stringify(raw);
       writeFileSync(path, bytes);
@@ -145,29 +146,18 @@ describe("antigravity-acp configuration", () => {
         expect(loaded.providers["antigravity-acp"]?.adapter).toBe("agy-acp");
         expect(loaded.memoryModels).toEqual({ consolidation: raw.memoryModels!.consolidation });
         expect(loaded.shadowCallIntercept?.enabled).toBe(false);
-        expect(loaded.subagentModelFallback).toEqual(["google/gemini-3.8-flash"]);
-        expect(loaded.subagentModelFallbackByModel).toEqual({
-          "model-one": ["google/gemini-3.8-flash"],
-          "model-two": ["google/gemini-4-argon"],
-        });
+        expect(loaded.subagentModelFallback).toEqual(["gemini-3.8-flash", "google/gemini-3.8-flash"]);
+        expect(loaded.subagentModelFallbackByModel).toEqual(raw.subagentModelFallbackByModel);
       }
       expect(diagnostics.source).toBe("file");
       expect(diagnostics.error).toBeNull();
       expect(diagnostics.warnings).toEqual(expect.arrayContaining([
         expect.stringContaining("memoryModels.extract.model"),
         expect.stringContaining("shadowCallIntercept.model"),
-        expect.stringContaining("subagentModelFallback.0"),
-        expect.stringContaining("subagentModelFallbackByModel.model-one.0"),
-        expect.stringContaining("subagentModelFallbackByModel.model-three.0"),
-        expect.stringContaining("subagentModelFallbackByModel.model-three.1"),
-        expect.stringContaining("subagentModelFallbackByModel.[REDACTED].0"),
-        expect.stringContaining("subagentModelFallbackByModel.unsafe\\u000apath\\u001b.0"),
       ]));
       expect(diagnostics.warnings.join("\n").includes(credentialKey)).toBe(false);
       const logged = warn.mock.calls.flat().join("\n");
       expect(logged.includes(credentialKey)).toBe(false);
-      expect(logged).toContain("subagentModelFallbackByModel.[REDACTED].0");
-      expect(logged).toContain("subagentModelFallbackByModel.unsafe\\u000apath\\u001b.0");
       expect(readFileSync(path, "utf8")).toBe(bytes);
     } finally {
       warn.mockRestore();
@@ -182,7 +172,7 @@ describe("antigravity-acp configuration", () => {
     const providers = { "antigravity-acp": { ...acp, alias: "agy", aliasTemplate: "{providerAlias}-{modelBasename}" } };
     const model = "AGY-GEMINI-3.8-FLASH";
     expect(messages(validateConfigCandidate(config({ memoryModels: { extract: { model } } }, providers)))).toContain("cannot run Codex memory");
-    expect(messages(validateConfigCandidate(config({ subagentModelFallback: [model] }, providers)))).toContain("cannot be a subagent fallback");
+    expect(validateConfigCandidate(config({ subagentModelFallback: [model] }, providers)).ok).toBe(true);
     expect(messages(validateConfigCandidate(config({ combos: { judge: {
       strategy: "jev", decisionModel: model, targets: [{ provider: "google", model: "gemini-3.8-flash" }],
     } } }, providers)))).toContain("cannot decide for a combo");
@@ -199,10 +189,10 @@ describe("antigravity-acp configuration", () => {
       });
       expect(validateConfigCandidate(raw).ok).toBe(true);
       raw.subagentModelFallback!.push("antigravity-acp/gemini-3.8-flash");
-      expect(messages(validateConfigCandidate(raw))).toContain("subagentModelFallback.1");
+      expect(validateConfigCandidate(raw).ok).toBe(true);
       writeFileSync(getConfigPath(), JSON.stringify(raw));
-      expect(readConfigDiagnostics().config.subagentModelFallback).toEqual(["gpt-6-sol"]);
-      expect(loadConfig().subagentModelFallback).toEqual(["gpt-6-sol"]);
+      expect(readConfigDiagnostics().config.subagentModelFallback).toEqual(["gpt-6-sol", "antigravity-acp/gemini-3.8-flash"]);
+      expect(loadConfig().subagentModelFallback).toEqual(["gpt-6-sol", "antigravity-acp/gemini-3.8-flash"]);
     } finally {
       if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
       else process.env.OPENCODEX_HOME = previousHome;
@@ -211,25 +201,25 @@ describe("antigravity-acp configuration", () => {
     }
   });
 
-  test("built-in aliases are refused and repaired only when they select an ACP row", async () => {
+  test("built-in aliases are refused and repaired only when they select an ACP row for unattended memory", async () => {
     const home = mkdtempSync(join(tmpdir(), "ocx-agy-acp-builtin-alias-"));
     const previousHome = process.env.OPENCODEX_HOME;
     const codexHome = installIsolatedCodexHome("ocx-agy-acp-alias-codex-");
     process.env.OPENCODEX_HOME = home;
     try {
-      const raw = config({ subagentModelFallback: ["g3f", "google/gemini-4-argon"] }, {
+      const raw = config({ memoryModels: { extract: { model: "g3f" } } }, {
         "custom-agy": { ...acp, defaultAliases: true },
       });
       expect(previewRouteModel(raw, "g3f").providerName).toBe("custom-agy");
-      expect(messages(validateConfigCandidate(raw))).toContain("subagentModelFallback.0");
+      expect(messages(validateConfigCandidate(raw))).toContain("memoryModels.extract.model");
       writeFileSync(getConfigPath(), JSON.stringify(raw));
-      expect(readConfigDiagnostics().config.subagentModelFallback).toEqual(["google/gemini-4-argon"]);
+      expect(readConfigDiagnostics().config.memoryModels?.extract).toBeUndefined();
       raw.providers["custom-agy"]!.defaultAliases = false;
       raw.providers.google!.defaultAliases = true;
       expect(previewRouteModel(raw, "g3f").providerName).toBe("google");
       expect(validateConfigCandidate(raw).ok).toBe(true);
       writeFileSync(getConfigPath(), JSON.stringify(raw));
-      expect(readConfigDiagnostics().config.subagentModelFallback).toEqual(raw.subagentModelFallback);
+      expect(readConfigDiagnostics().config.memoryModels?.extract?.model).toBe("g3f");
     } finally {
       if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
       else process.env.OPENCODEX_HOME = previousHome;
@@ -263,13 +253,12 @@ describe("antigravity-acp configuration", () => {
     expect(messages(validateConfigCandidate(config({}, { "antigravity-acp": { ...acp, adapter: "google", apiKey: "AIza-test" } })))).toContain("uses the CLI's own sign-in");
   });
 
-  test("never a combo target, disabled members included", () => {
+  test("allowed as a combo target (delegated via official agy acp --sandbox, never raw proxy)", () => {
     const result = validateConfigCandidate(config({ combos: { mixed: { targets: [
       { provider: "google", model: "gemini-3.8-flash" },
       { provider: "antigravity-acp", model: "gemini-3.8-flash", disabled: true },
     ] } } }));
-    expect(result.ok).toBe(false);
-    expect(messages(result)).toContain("cannot be a combo target");
+    expect(result.ok).toBe(true);
   });
 
   test("never a combo's decision model: a JEV decision call is combo machinery, not a person", () => {
@@ -295,7 +284,7 @@ describe("antigravity-acp configuration", () => {
     expect(validateConfigCandidate(config({ memoryModels: { extract: { model: "google/gemini-3.8-flash" } }, shadowCallIntercept: { enabled: true, model: "google/gemini-3.8-flash" } })).ok).toBe(true);
   });
 
-  test("never a subagent fallback, through a prefix, a provider alias, a model alias, a combo or the default provider", () => {
+  test("allows ACP in subagent fallback through a prefix, alias, or combo while keeping default-provider resolution intact", () => {
     const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
       [{ subagentModelFallback: ["antigravity-acp/gemini-3.8-flash"] }, {}],
       [{ subagentModelFallback: ["agy/gemini-3.8-flash"] }, { "antigravity-acp": { ...acp, alias: "agy" } }],
@@ -303,17 +292,17 @@ describe("antigravity-acp configuration", () => {
       [{ subagentModelFallback: ["combo/via-acp"], combos: { "via-acp": { targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }] } } }, {}],
     ];
     for (const [extra, providers] of cases) {
-      expect(messages(validateConfigCandidate(config(extra, providers)))).toContain("cannot be a subagent fallback");
+      expect(validateConfigCandidate(config(extra, providers)).ok).toBe(true);
     }
-    // A bare id both providers list could resolve to either: refused, conservatively.
-    expect(agyAcpConfigIssues(config({ subagentModelFallback: ["gemini-3.8-flash"] }) as never)).toHaveLength(1);
+    // Unattended memory stays refused for a bare id both providers list.
+    expect(agyAcpConfigIssues(config({ memoryModels: { extract: { model: "gemini-3.8-flash" } } }) as never)).toHaveLength(1);
     // An unplaceable id falls to the default provider.
     expect([...selectorCandidateProviders(config({ defaultProvider: "antigravity-acp" }) as never, "mystery-model")]).toEqual(["antigravity-acp"]);
   });
 
-  test("refuses active ACP subagent defaults and auto compaction while allowing manual use", () => {
+  test("allows ACP subagent defaults while refusing auto compaction and allowing manual compaction", () => {
     const model = "antigravity-acp/gemini-3.8-flash";
-    expect(messages(validateConfigCandidate(config({ injectionModel: model, syncCodexSubagentDefaults: true })))).toContain("injectionModel");
+    expect(validateConfigCandidate(config({ injectionModel: model, syncCodexSubagentDefaults: true })).ok).toBe(true);
     expect(validateConfigCandidate(config({ injectionModel: model, syncCodexSubagentDefaults: false })).ok).toBe(true);
     expect(validateConfigCandidate(config({ injectionModel: "google/gemini-4-argon", syncCodexSubagentDefaults: true })).ok).toBe(true);
     expect(messages(validateConfigCandidate(config({ compactionRouting: { model, triggers: ["manual", "auto"] } })))).toContain("compactionRouting.model");
@@ -321,7 +310,7 @@ describe("antigravity-acp configuration", () => {
     expect(validateConfigCandidate(config({ compactionRouting: { model: "google/gemini-4-argon", triggers: ["auto"] } })).ok).toBe(true);
   });
 
-  test("load repairs only active ACP subagent defaults and auto compaction triggers", async () => {
+  test("load preserves ACP subagent defaults and repairs auto compaction triggers", async () => {
     const home = mkdtempSync(join(tmpdir(), "ocx-agy-acp-unattended-targets-"));
     const previousHome = process.env.OPENCODEX_HOME;
     const codexHome = installIsolatedCodexHome("ocx-agy-acp-unattended-codex-");
@@ -336,12 +325,11 @@ describe("antigravity-acp configuration", () => {
       const original = JSON.stringify(raw);
       writeFileSync(getConfigPath(), original);
       const loaded = loadConfig();
-      expect(loaded.syncCodexSubagentDefaults).toBe(false);
+      expect(loaded.syncCodexSubagentDefaults).toBe(true);
       expect(loaded.injectionModel).toBe(model);
       expect(loaded.injectionEffort).toBe("high");
       expect(loaded.compactionRouting).toEqual({ model, triggers: ["manual"], reasoningEffort: "medium" });
       expect(JSON.stringify(warn.mock.calls)).toContain("compactionRouting.model");
-      expect(JSON.stringify(warn.mock.calls)).toContain("injectionModel");
       expect(readFileSync(getConfigPath(), "utf8")).toBe(original);
       raw.compactionRouting!.triggers = ["auto"];
       writeFileSync(getConfigPath(), JSON.stringify(raw));
@@ -403,23 +391,23 @@ describe("antigravity-acp configuration", () => {
     expect(previewRouteModel(candidate, "gemini-4-argon").providerName).toBe("google");
     expect(previewRouteModel(candidate, "antigravity-acp/gemini-4-argon").providerName).toBe("antigravity-acp");
     for (const model of ["gemini-4-argon", "antigravity-acp/gemini-4-argon"]) {
-      expect(messages(validateConfigCandidate(config({ subagentModelFallback: [model] }, providers)))).toContain("cannot be a subagent fallback");
+      expect(messages(validateConfigCandidate(config({ memoryModels: { extract: { model } } }, providers)))).toContain("cannot run Codex memory");
     }
   });
 
   test("custom ACP model IDs and case-folded aliases participate in unattended validation", () => {
     const bare = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp" };
-    expect(messages(validateConfigCandidate(config({ subagentModelFallback: ["gemini-9-custom"] }, { "my-agy": { ...bare, defaultModel: "gemini-9-custom" } })))).toContain("cannot be a subagent fallback");
+    expect(messages(validateConfigCandidate(config({ memoryModels: { extract: { model: "gemini-9-custom" } } }, { "my-agy": { ...bare, defaultModel: "gemini-9-custom" } })))).toContain("cannot run Codex memory");
     expect(messages(validateConfigCandidate(config({
-      subagentModelFallback: ["gemini-9-extra"],
+      memoryModels: { extract: { model: "gemini-9-extra" } },
       customModels: [{ provider: "antigravity-acp", modelId: "gemini-9-extra" }],
-    })))).toContain("cannot be a subagent fallback");
+    })))).toContain("cannot run Codex memory");
     expect(messages(validateConfigCandidate(config({ customModels: [{ provider: "antigravity-acp", modelId: "gpt-x" }] })))).toContain("Gemini and Claude models only");
     // Provider and model aliases are matched case-insensitively by the router.
-    expect(messages(validateConfigCandidate(config({ subagentModelFallback: ["AGY/gemini-3.8-flash"] }, { "antigravity-acp": { ...acp, alias: "agy" } })))).toContain("cannot be a subagent fallback");
-    expect(messages(validateConfigCandidate(config({ subagentModelFallback: ["Flash-ACP"] }, { "antigravity-acp": { ...acp, modelAliases: { "gemini-3.8-flash": "flash-acp" } } })))).toContain("cannot be a subagent fallback");
+    expect(messages(validateConfigCandidate(config({ memoryModels: { extract: { model: "AGY/gemini-3.8-flash" } } }, { "antigravity-acp": { ...acp, alias: "agy" } })))).toContain("cannot run Codex memory");
+    expect(messages(validateConfigCandidate(config({ memoryModels: { extract: { model: "Flash-ACP" } } }, { "antigravity-acp": { ...acp, modelAliases: { "gemini-3.8-flash": "flash-acp" } } })))).toContain("cannot run Codex memory");
     // A model only google lists, with the seeded canonical row present, stays allowed.
-    expect(validateConfigCandidate(config({ subagentModelFallback: ["gemini-9-google-only"] }, { google: { ...google, models: ["gemini-9-google-only"] } })).ok).toBe(true);
+    expect(validateConfigCandidate(config({ memoryModels: { extract: { model: "gemini-9-google-only" } } }, { google: { ...google, models: ["gemini-9-google-only"] } })).ok).toBe(true);
   });
 
   test("the provider catalog advertises the runtime ACP CLI minimum", () => {

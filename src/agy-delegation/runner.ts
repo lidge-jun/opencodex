@@ -94,6 +94,17 @@ import {
   type CrossProcessLockHooks,
   type CrossProcessLockStatus,
 } from "./lock";
+import { isAgyOrchestratorModel } from "./orchestrator-model";
+import {
+  applyRecursiveDelegationMarkerEnv,
+  isRecursiveAgyDelegation,
+} from "../task-delegation-combo/agy-guards";
+import {
+  createSafeEventDispatcher,
+  createSafeProgressDispatcher,
+  extractToolUpdateMeta,
+  type AgyDelegationStreamEvent,
+} from "./stream-events";
 import { isPathWithinRoot, validateAuthorizedWorkspace, type WorkspaceFs } from "./workspace";
 
 export {
@@ -162,6 +173,7 @@ export interface AgyDelegationRunOptions {
   providerEgress?: Pick<OcxProviderConfig, "proxy" | "noProxy">;
   signal?: AbortSignal;
   onProgress?: (info: { phase: string; toolCallsObserved: number }) => void;
+  onEvent?: (event: AgyDelegationStreamEvent) => void;
 }
 
 export interface AgyDelegationDeps {
@@ -258,7 +270,7 @@ function findModeSelector(state: readonly AcpConfigOption[]): AcpConfigOption | 
   return byId.length === 1 ? byId[0] : undefined;
 }
 
-async function runDelegationVersionProbe(
+export async function runDelegationVersionProbe(
   binary: string,
   makeTempWorkspace: () => Promise<TurnWorkspace>,
   spawnChild: AgyAcpSpawn,
@@ -364,6 +376,14 @@ export async function runAgyDelegatedTask(
       "invalid_request",
       "delegation_disabled",
       "Antigravity task delegation is disabled. Enable it explicitly with `ocx agy-task enable --workspace <path>`.",
+    );
+  }
+  if (isRecursiveAgyDelegation(deps.env)) {
+    return makeFailureResult(
+      startedAt,
+      "invalid_request",
+      "agy_recursive_delegation_blocked",
+      "Recursive Antigravity task delegation is blocked.",
     );
   }
   if (options.config.invalidBinaryPath && !deps.resolveBinary && options.hostBinaryPath === undefined) {
@@ -545,6 +565,7 @@ export async function runAgyDelegatedTask(
       let childEnv: Record<string, string>;
       try {
         childEnv = agyAcpNetworkEnv(tempWorkspace, options.providerEgress, deps.env);
+        applyRecursiveDelegationMarkerEnv(childEnv, deps.env);
       } catch (error) {
         if (error instanceof InvalidProviderEgressError) {
           return makeFailureResult(startedAt, "invalid_request", "agy_invalid_proxy", "The Antigravity proxy configuration is invalid.", {
@@ -761,6 +782,7 @@ export async function runAgyDelegatedTask(
         timeoutMs: sessionBudgetMs,
         signal: options.signal,
         onProgress: options.onProgress,
+        onEvent: options.onEvent,
         onSpawnNoProcess: () => { spawnFailed = true; },
       });
 
@@ -962,6 +984,7 @@ function classifySessionResult(params: {
       message,
       outputTruncated: outcome.outputTruncated,
       ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
+      ...(permissionRefused ? { retryable: false, doNotRetry: true } : {}),
       executionMode: effectiveMode,
       ...(outcome.selectedModel ? { model: outcome.selectedModel } : {}),
       cliVersion,
@@ -982,9 +1005,12 @@ async function driveDelegationSession(params: {
   timeoutMs: number;
   signal?: AbortSignal;
   onProgress?: (info: { phase: string; toolCallsObserved: number }) => void;
+  onEvent?: (event: AgyDelegationStreamEvent) => void;
   onSpawnNoProcess: () => void;
 }): Promise<SessionOutcome> {
-  const { child, workspacePath, workspaceName, request, effectiveMode, cliVersion, clientVersion, timeoutMs, signal, onProgress } = params;
+  const { child, workspacePath, workspaceName, request, effectiveMode, cliVersion, clientVersion, timeoutMs, signal, onProgress, onEvent } = params;
+  const emitEvent = createSafeEventDispatcher(onEvent);
+  const emitProgress = createSafeProgressDispatcher(onProgress);
   const { stdin, stdout, stderr } = child;
 
   type Pending = "initialize" | "session/new" | "set_mode" | "set_model" | "set_thought" | "prompt";
@@ -1022,7 +1048,12 @@ async function driveDelegationSession(params: {
   };
 
   const output = new AcpTurnOutput((type, text) => {
-    if (type === "text_delta") appendOutput(text);
+    if (type === "text_delta") {
+      appendOutput(text);
+      emitEvent({ type: "text_delta", text });
+    } else if (type === "thinking_delta") {
+      emitEvent({ type: "thought_delta", text });
+    }
   });
   const quotaBanner = new AcpQuotaBannerGate(text => output.push("text_delta", text));
   const invalidEnvelope = new AcpInvalidArgumentGate(text => quotaBanner.pushText(text));
@@ -1080,11 +1111,20 @@ async function driveDelegationSession(params: {
 
   const beginCancel = (kind: "cancelled" | "timed_out", code: string, message: string): void => {
     if (settled || cancelPending) return;
-    if (!sessionId || !prompting) {
+    if (
+      !sessionId
+      || !prompting
+      || !stdin
+      || stdin.destroyed
+      || stdin.writableEnded
+      || child.exitCode !== null
+      || child.signalCode !== null
+    ) {
       finish(kind, code, message);
       return;
     }
     cancelPending = { kind, code, message };
+    emitEvent({ type: "phase", phase: "cancelling", sessionId, toolCallsObserved });
     send(sessionCancelFrame(sessionId));
     cancelTimer = setTimeout(() => finish(kind, code, message), CANCEL_GRACE_MS);
   };
@@ -1128,7 +1168,7 @@ async function driveDelegationSession(params: {
   };
 
   const sendPrompt = (): void => {
-    if (settled || !sessionId) return;
+    if (settled || cancelPending || signal?.aborted || !sessionId) return;
     if (!confirmModeBeforePrompt()) return;
     if (!confirmModelBeforePrompt()) return;
     const prompt = buildDelegationPrompt(request, workspaceName);
@@ -1143,12 +1183,13 @@ async function driveDelegationSession(params: {
       return;
     }
     prompting = true;
-    onProgress?.({ phase: "running", toolCallsObserved });
     sendRequest("prompt", id => sessionPromptFrame(id, sessionId!, prompt));
+    emitProgress({ phase: "running", toolCallsObserved });
+    emitEvent({ type: "phase", phase: "running", sessionId, toolCallsObserved });
   };
 
   const afterModelSelected = (): void => {
-    if (request.reasoningEffort) {
+    if (request.reasoningEffort && !isAgyOrchestratorModel(selectedModel ?? request.model)) {
       const labels = effortLabels(request.reasoningEffort);
       const found = findSelector(state, "thought_level");
       if (!found.ok || !labels) {
@@ -1193,11 +1234,14 @@ async function driveDelegationSession(params: {
   };
 
   const onReply = (kind: Pending, result: unknown, error?: { code?: unknown; signInRequired?: boolean }): void => {
-    if (error) {
-      if (cancelPending) {
-        finish(cancelPending.kind, cancelPending.code, cancelPending.message, true);
-        return;
+    if (cancelPending) {
+      if (!error && kind === "prompt" && result && typeof result === "object") {
+        promptReplyUsage = mapAcpUsage((result as Record<string, unknown>).usage) ?? promptReplyUsage;
       }
+      finish(cancelPending.kind, cancelPending.code, cancelPending.message, true);
+      return;
+    }
+    if (error) {
       if (error.code === ACP_AUTH_REQUIRED || error.signInRequired) {
         finish("login_required", "agy_login_required", "Antigravity CLI is not signed in. Run `agy acp --login` (or `agy`) and sign in.");
         return;
@@ -1212,7 +1256,8 @@ async function driveDelegationSession(params: {
         finish("failed", "agy_acp_protocol", "Antigravity CLI returned an unsupported ACP protocol version.");
         return;
       }
-      onProgress?.({ phase: "initializing", toolCallsObserved });
+      emitProgress({ phase: "initializing", toolCallsObserved });
+      emitEvent({ type: "phase", phase: "initializing", toolCallsObserved });
       sendRequest("session/new", id => sessionNewFrame(id, workspacePath, undefined, [], "session", cliVersion));
       return;
     }
@@ -1306,10 +1351,6 @@ async function driveDelegationSession(params: {
       return;
     }
     // prompt reply
-    if (cancelPending) {
-      finish(cancelPending.kind, cancelPending.code, cancelPending.message, true);
-      return;
-    }
     promptReplyUsage = mapAcpUsage(r.usage) ?? promptReplyUsage;
     const stopReason = typeof r.stopReason === "string" ? r.stopReason : undefined;
     const terminal = acpTerminal(r.stopReason, signal?.aborted === true);
@@ -1351,6 +1392,7 @@ async function driveDelegationSession(params: {
       finish("failed", "agy_acp_harness_failed", "The Antigravity CLI harness failed during the task.");
       return;
     }
+    emitEvent({ type: "phase", phase: "completed", sessionId, toolCallsObserved });
     finish("acp_terminal", "acp_end_turn", "Antigravity ACP turn ended.", true, stopReason);
   };
 
@@ -1393,21 +1435,28 @@ async function driveDelegationSession(params: {
     if (!prompting) return;
     if (kind === "usage_update") {
       const nextUsage = mapAcpUsageUpdate(update, provisionalUsage);
-      if (nextUsage) provisionalUsage = nextUsage;
-      onProgress?.({ phase: "running", toolCallsObserved });
+      if (nextUsage) {
+        provisionalUsage = nextUsage;
+        emitEvent({ type: "usage_update", usage: nextUsage });
+      }
+      emitProgress({ phase: "running", toolCallsObserved });
       return;
     }
     if (kind === "tool_call") {
       toolCallsObserved++;
       invalidEnvelope.flush();
       quotaBanner.onNonTextActivity();
-      onProgress?.({ phase: "tool_call", toolCallsObserved });
+      const meta = extractToolUpdateMeta(update);
+      emitProgress({ phase: "tool_call", toolCallsObserved });
+      emitEvent({ type: "tool_call", ...meta, toolCallsObserved });
       return;
     }
     if (kind === "tool_call_update") {
       invalidEnvelope.flush();
       quotaBanner.onNonTextActivity();
-      onProgress?.({ phase: "tool_update", toolCallsObserved });
+      const meta = extractToolUpdateMeta(update);
+      emitProgress({ phase: "tool_update", toolCallsObserved });
+      emitEvent({ type: "tool_call_update", ...meta, toolCallsObserved });
       return;
     }
     if (kind === "agent_message_chunk") {
@@ -1423,6 +1472,13 @@ async function driveDelegationSession(params: {
     if (kind === "agent_thought_chunk") {
       invalidEnvelope.flush();
       quotaBanner.onNonTextActivity();
+      const content = update.content;
+      const text = typeof content === "string"
+        ? content
+        : content && typeof content === "object" && typeof (content as { text?: unknown }).text === "string"
+          ? (content as { text: string }).text
+          : "";
+      if (text) output.push("thinking_delta", text);
     }
   };
 

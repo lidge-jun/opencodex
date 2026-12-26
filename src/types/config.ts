@@ -10,6 +10,7 @@ import type { OcxRoutingProfileConfig } from "./routing-profile";
 import type { OcxComboSpeedTier } from "./combo-speed-tier";
 import type { OcxWebSearchSidecarConfig } from "./web-search-sidecar";
 import type { OcxAgyDelegationConfig } from "../agy-delegation/types";
+import type { OcxTaskDelegationComboConfig } from "../task-delegation-combo/types";
 export type { AnthropicAccountPoolConfig, AnthropicModelRoute, OcxAccountPoolRotationStrategy, OcxAccountPoolQuotaWindow } from "./anthropic-account-pool";
 export type { OcxFallbackConfig, OcxFallbackDeviceConfig, OcxFallbackKind, OcxFallbackSwitches } from "./fallback";
 export type { OcxClaudeCodeToolLoadingConfig } from "./claude-tool-loading";
@@ -360,6 +361,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   openaiBatchAccess?: "read-only";
   /** Opt-in explicit Antigravity CLI task delegation (`ocx agy-task`); off unless `enabled` is true. */
   agyDelegation?: OcxAgyDelegationConfig;
+  /** Separate task-level delegation combos (GPT-first with 1-shot JEV fallback to `agy-acp`). */
+  taskDelegationCombos?: Record<string, OcxTaskDelegationComboConfig>;
   telemetry?: OcxTelemetryConfig;
   /**
    * Opt-in recovery of a managed service proxy that stays alive but stops answering /healthz:

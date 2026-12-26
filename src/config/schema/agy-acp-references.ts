@@ -192,14 +192,19 @@ export function agyAcpProviderFieldIssues(config: ConfigLike): AgyAcpConfigIssue
 const AGY_LABEL = "Antigravity CLI (ACP)";
 
 /** Combo targets and combo decision models that select a local ACP provider; shared with Mistral Vibe (ACP). */
-export function localAcpComboIssues(config: ConfigLike, acp: ReadonlySet<string>, label: string): AgyAcpConfigIssue[] {
+export function localAcpComboIssues(
+  config: ConfigLike,
+  acp: ReadonlySet<string>,
+  label: string,
+  options?: { allowTargets?: boolean },
+): AgyAcpConfigIssue[] {
   const issues: AgyAcpConfigIssue[] = [];
   for (const [id, combo] of comboEntries(config)) {
     // A JEV decision model runs an automated decision call on every request through the combo.
     if (typeof combo.decisionModel === "string" && [...selectorCandidateProviders(config, combo.decisionModel)].some(name => acp.has(name))) {
       issues.push({ path: ["combos", id, "decisionModel"], message: `The ${label} provider cannot decide for a combo: it serves interactive, user-directed turns only.` });
     }
-    if (!Array.isArray(combo.targets)) continue;
+    if (options?.allowTargets || !Array.isArray(combo.targets)) continue;
     combo.targets.forEach((target, i) => {
       const provider = isRecord(target) && typeof target.provider === "string" ? target.provider.trim() : "";
       if (provider && acp.has(provider)) {
@@ -220,12 +225,12 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
       issues.push({ path: ["customModels", row.index, "modelId"], message: "The Antigravity CLI (ACP) provider serves Gemini and Claude models only." });
     }
   }
-  return issues.concat(localAcpComboIssues(config, acp, AGY_LABEL), agyAcpUnattendedTargetIssues(config));
+  return issues.concat(localAcpComboIssues(config, acp, AGY_LABEL, { allowTargets: true }), agyAcpUnattendedTargetIssues(config));
 }
 
 /** Selectors the adapter refuses for unattended helpers and subagents. */
 export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  return localAcpUnattendedTargetIssues(config, isAgyAcpProvider, AGY_LABEL);
+  return localAcpUnattendedTargetIssues(config, isAgyAcpProvider, AGY_LABEL, { allowSubagentTargets: true });
 }
 
 /**
@@ -233,7 +238,10 @@ export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIs
  * phases, shadow-call target) that could resolve to a local ACP provider; shared with Mistral Vibe (ACP).
  */
 export function localAcpUnattendedTargetIssues(
-  config: ConfigLike, isProvider: (name: string, provider: unknown) => boolean, label: string,
+  config: ConfigLike,
+  isProvider: (name: string, provider: unknown) => boolean,
+  label: string,
+  options?: { allowSubagentTargets?: boolean },
 ): AgyAcpConfigIssue[] {
   const issues: AgyAcpConfigIssue[] = [];
   if (!providerEntries(config).some(([name, provider]) => isProvider(name, provider))) return issues;
@@ -242,19 +250,21 @@ export function localAcpUnattendedTargetIssues(
       const provider = config.providers?.[name];
       return isRecord(provider) && isProvider(name, provider);
     });
-  const fallbackMessage = `The ${label} provider cannot be a subagent fallback: it serves interactive, user-directed turns only.`;
-  const checkList = (list: unknown, path: (string | number)[]): void => {
-    if (!Array.isArray(list)) return;
-    list.forEach((entry, i) => {
-      if (selectsAcp(entry)) issues.push({ path: [...path, i], message: fallbackMessage });
-    });
-  };
-  checkList(config.subagentModelFallback, ["subagentModelFallback"]);
-  if (isRecord(config.subagentModelFallbackByModel)) {
-    for (const [model, list] of Object.entries(config.subagentModelFallbackByModel)) checkList(list, ["subagentModelFallbackByModel", model]);
-  }
-  if (config.syncCodexSubagentDefaults === true && selectsAcp(config.injectionModel)) {
-    issues.push({ path: ["injectionModel"], message: `The ${label} provider cannot be the managed subagent default: it serves interactive, user-directed turns only.` });
+  if (!options?.allowSubagentTargets) {
+    const fallbackMessage = `The ${label} provider cannot be a subagent fallback: it serves interactive, user-directed turns only.`;
+    const checkList = (list: unknown, path: (string | number)[]): void => {
+      if (!Array.isArray(list)) return;
+      list.forEach((entry, i) => {
+        if (selectsAcp(entry)) issues.push({ path: [...path, i], message: fallbackMessage });
+      });
+    };
+    checkList(config.subagentModelFallback, ["subagentModelFallback"]);
+    if (isRecord(config.subagentModelFallbackByModel)) {
+      for (const [model, list] of Object.entries(config.subagentModelFallbackByModel)) checkList(list, ["subagentModelFallbackByModel", model]);
+    }
+    if (config.syncCodexSubagentDefaults === true && selectsAcp(config.injectionModel)) {
+      issues.push({ path: ["injectionModel"], message: `The ${label} provider cannot be the managed subagent default: it serves interactive, user-directed turns only.` });
+    }
   }
   const compaction = config.compactionRouting;
   if (isRecord(compaction) && Array.isArray(compaction.triggers) && compaction.triggers.includes("auto") && selectsAcp(compaction.model)) {

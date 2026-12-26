@@ -1,0 +1,843 @@
+/**
+ * Orchestrator for the separate task-level delegation combo (`config.taskDelegationCombos`).
+ *
+ * Execution flow:
+ * 1. Reject recursive calls (`OCX_AGY_DELEGATION_ACTIVE=1` / `OCX_AGY_DELEGATION_DEPTH>=1`).
+ * 2. Existing `agy-acp` session follow-up -> reuse session directly (NO GPT check, NO JEV call, NO history replay).
+ * 3. New task -> passively load external GPT quota snapshot if needed (standalone MCP), then try ALL
+ *    available `gptTargets` in priority order. Local execution errors, aborts, and timeouts never fall back.
+ * 4. Only after all GPT targets exhaust/fail -> check `agy-acp` guard admission, invoke JEV ONCE at task entry
+ *    (excluding temporarily unavailable models), and delegate the whole task to unmodified `agy acp --sandbox`.
+ */
+import type { OcxConfig } from "../types";
+import type { JevDecision } from "../combos/jev";
+import type { ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
+import type { JevModelInvoke } from "../combos/jev-model-backend";
+import { getConfigDir } from "../config/paths";
+import { isRateLimitOrQuotaFailureMessage } from "../lib/errors";
+import {
+  isExecutionModeAllowed,
+  MAX_DELEGATION_TIMEOUT_MS,
+  MIN_DELEGATION_TIMEOUT_MS,
+  resolveAgyDelegationConfig,
+  type ResolvedAgyDelegationConfig,
+} from "../agy-delegation/config";
+import type { AgyDelegationDeps } from "../agy-delegation/runner";
+import {
+  createSafeEventDispatcher,
+  type AgyDelegationStreamEvent,
+} from "../agy-delegation/stream-events";
+import { extractAgentReport } from "../agy-delegation/prompt";
+import type { AgyDelegationTaskResult } from "../agy-delegation/types";
+import { qualifyProviderModel } from "../server/responses/gpt-compaction-routing";
+import { isRecursiveAgyDelegation } from "./agy-guards";
+import { createAgyDelegationSessionPool, type AgyDelegationSessionPool } from "./agy-session-pool";
+import { resolveTaskDelegationCombosConfig } from "./config";
+import {
+  loadExternalGptQuotaSnapshot,
+  pickAvailableGptTargets,
+  type GptTargetQuotaDeps,
+} from "./gpt-quota";
+import { NoEligibleAgyModelsError, selectAgyTargetWithJev } from "./jev-selector";
+import type {
+  GptTaskExecutor,
+  OcxTaskDelegationComboConfig,
+  OcxTaskDelegationGptTarget,
+  TaskDelegationComboRequest,
+  TaskDelegationComboResult,
+  TaskDelegationFallbackReason,
+  TaskDelegationGptResult,
+} from "./types";
+
+const LOCAL_GPT_ERROR_CODES = new Set([
+  "codex_exec_unavailable",
+  "codex_exec_timeout",
+  "task_timeout",
+  "invalid_workspace",
+  "workspace_not_authorized",
+  "invalid_request",
+  "invalid_task_request",
+  "unsupported_execution_mode",
+  "permission_denied",
+  "local_execution_error",
+]);
+
+const LOCAL_GPT_STDERR_MARKERS = [
+  "enoent",
+  "eacces",
+  "eperm",
+  "command not found",
+  "no such file or directory",
+  "unknown option",
+  "unexpected argument",
+  "invalid argument",
+  "not a git repository",
+  "failed to spawn",
+  "permission denied",
+] as const;
+
+export function isLocalGptExecutionError(
+  result: Extract<TaskDelegationGptResult, { status: "failed" }>,
+): boolean {
+  if (result.localError === true) return true;
+  if (result.code && LOCAL_GPT_ERROR_CODES.has(result.code)) return true;
+  return false;
+}
+
+export interface RunTaskDelegationComboOptions {
+  config: OcxConfig;
+  comboId?: string;
+  configDir?: string;
+  hostBinaryPath?: string;
+  extraAllowedWorkspaces?: readonly string[];
+  signal?: AbortSignal;
+  onProgress?: (info: { phase: string; toolCallsObserved: number }) => void;
+  onEvent?: (event: AgyDelegationStreamEvent) => void;
+}
+
+export interface RunTaskDelegationComboDeps {
+  sessionPool?: AgyDelegationSessionPool;
+  runGptTask?: GptTaskExecutor;
+  resolveJevDecision?: (options: ResolveJevComboDecisionOptions) => Promise<JevDecision>;
+  invokeJevModel?: JevModelInvoke;
+  quotaDeps?: GptTargetQuotaDeps;
+  agyRunnerDeps?: AgyDelegationDeps;
+  now?: () => number;
+}
+
+function resolveComboEntry(
+  config: OcxConfig,
+  requestedId?: string,
+): { comboId: string; combo: OcxTaskDelegationComboConfig } | null {
+  const combos = resolveTaskDelegationCombosConfig(config.taskDelegationCombos);
+  const ids = Object.keys(combos);
+  if (ids.length === 0) return null;
+  if (requestedId) {
+    return Object.hasOwn(combos, requestedId) ? { comboId: requestedId, combo: combos[requestedId]! } : null;
+  }
+  const firstId = ids[0]!;
+  return { comboId: firstId, combo: combos[firstId]! };
+}
+
+function emptyResultBase(
+  startedAt: number,
+  status: AgyDelegationTaskResult["status"],
+  code: string,
+  message: string,
+  extra?: {
+    summary?: string;
+    changedFiles?: string[];
+    durationMs?: number;
+    localError?: boolean;
+    retryable?: boolean;
+    doNotRetry?: boolean;
+    retryAfterMs?: number;
+  },
+): AgyDelegationTaskResult {
+  const changedFiles = extra?.changedFiles ?? [];
+  const summary = extra?.summary ?? message;
+  return {
+    status,
+    summary,
+    changedFiles,
+    observed: {
+      gitRepo: false,
+      changedFiles,
+      changedFilesStatus: changedFiles.length > 0 ? "observed" : "unavailable",
+      headChanged: false,
+      snapshotTruncated: false,
+      attribution: "workspace_delta_not_process_isolated",
+      toolCallsObserved: 0,
+      permissionRefusals: 0,
+      verificationExecutedByOpenCodex: false,
+    },
+    completion: {
+      protocolCompleted: status === "completed",
+      agentReportedOutcome: status === "completed" ? "claimed_complete" : "unknown",
+      permissionRefused: false,
+      partialExecution: false,
+      independentlyVerified: false,
+    },
+    agentReported: extractAgentReport(summary),
+    diagnostics: {
+      code,
+      message,
+      outputTruncated: false,
+      ...(extra?.localError !== undefined ? { localError: extra.localError } : {}),
+      ...(extra?.retryable !== undefined ? { retryable: extra.retryable } : {}),
+      ...(extra?.doNotRetry !== undefined ? { doNotRetry: extra.doNotRetry } : {}),
+      ...(extra?.retryAfterMs !== undefined ? { retryAfterMs: extra.retryAfterMs } : {}),
+    },
+    durationMs: extra?.durationMs ?? Math.max(0, Date.now() - startedAt),
+  };
+}
+
+/** Build the task prompt forwarded to `codex exec`, preserving constraints and acceptance criteria. */
+export function buildCodexTaskPrompt(request: TaskDelegationComboRequest): string {
+  const sections: string[] = [request.task];
+  if (request.constraints?.length) {
+    sections.push("", "## Constraints", ...request.constraints.map(item => `- ${item}`));
+  }
+  if (request.acceptanceCriteria?.length) {
+    sections.push("", "## Acceptance Criteria", ...request.acceptanceCriteria.map(item => `- ${item}`));
+  }
+  return sections.join("\n");
+}
+
+/**
+ * Map a delegation request onto official `codex exec` arguments.
+ * Fails closed before spawn when an unsupported execution mode is requested.
+ */
+export function buildCodexExecArgs(
+  target: OcxTaskDelegationGptTarget,
+  request: TaskDelegationComboRequest,
+): { ok: true; args: string[] } | { ok: false; message: string } {
+  let sandboxMode: "read-only" | "workspace-write";
+  if (request.mode === undefined || request.mode === "default" || request.mode === "plan") {
+    sandboxMode = "read-only";
+  } else if (request.mode === "accept-edits" || request.mode === "auto") {
+    sandboxMode = "workspace-write";
+  } else {
+    return {
+      ok: false,
+      message: `Unsupported execution mode "${String(request.mode)}" for local codex exec GPT target.`,
+    };
+  }
+  const qualifiedModel = qualifyProviderModel(target.provider, target.model);
+  return {
+    ok: true,
+    args: [
+      "exec",
+      "--sandbox",
+      sandboxMode,
+      "--model",
+      qualifiedModel,
+      ...(target.reasoningEffort ? ["-c", `model_reasoning_effort=${target.reasoningEffort}`] : []),
+      buildCodexTaskPrompt(request),
+    ],
+  };
+}
+
+/**
+ * Default local GPT task executor using the official `codex exec` CLI.
+ * Never extracts credentials or alters the Codex runtime.
+ */
+export const runLocalCodexGptTask: GptTaskExecutor = async ({ target, request, timeoutBudgetMs, signal, onEvent }) => {
+  const startedAt = Date.now();
+  const emitEvent = createSafeEventDispatcher(onEvent);
+  const effectiveTimeoutMs = timeoutBudgetMs ?? request.timeoutMs;
+  if (signal?.aborted) {
+    return { status: "cancelled", message: "Cancelled before starting GPT task.", durationMs: 0 };
+  }
+  if (effectiveTimeoutMs !== undefined && effectiveTimeoutMs <= 0) {
+    return {
+      status: "timed_out",
+      code: "codex_exec_timeout",
+      message: "GPT task timed out before starting.",
+      durationMs: 0,
+    };
+  }
+  const built = buildCodexExecArgs(target, request);
+  if (!built.ok) {
+    return {
+      status: "failed",
+      code: "unsupported_execution_mode",
+      localError: true,
+      message: built.message,
+      durationMs: 0,
+    };
+  }
+  emitEvent({ type: "phase", phase: "running", toolCallsObserved: 0 });
+  const args = built.args;
+  let proc: ReturnType<typeof Bun.spawn>;
+  try {
+    proc = Bun.spawn(["codex", ...args], {
+      cwd: request.workspace,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  } catch (error) {
+    return {
+      status: "failed",
+      code: "codex_exec_unavailable",
+      localError: true,
+      message: error instanceof Error ? error.message : String(error),
+      durationMs: Math.max(0, Date.now() - startedAt),
+    };
+  }
+
+  let timedOut = false;
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+  const onAbort = (): void => {
+    try { proc.kill(); } catch { /* ignore */ }
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (effectiveTimeoutMs !== undefined && effectiveTimeoutMs > 0) {
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      try { proc.kill(); } catch { /* ignore */ }
+    }, effectiveTimeoutMs);
+  }
+  try {
+    const [exitCode, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout as ReadableStream).text(),
+      new Response(proc.stderr as ReadableStream).text(),
+    ]);
+    const durationMs = Math.max(0, Date.now() - startedAt);
+    if (signal?.aborted) {
+      return { status: "cancelled", message: "GPT task cancelled.", durationMs };
+    }
+    if (timedOut) {
+      return {
+        status: "timed_out",
+        code: "codex_exec_timeout",
+        message: `GPT task exceeded the ${effectiveTimeoutMs} ms timeout.`,
+        durationMs,
+      };
+    }
+    if (exitCode === 0) {
+      emitEvent({ type: "phase", phase: "completed", toolCallsObserved: 0 });
+      return { status: "completed", summary: stdout.trim() || "GPT task completed.", durationMs };
+    }
+    const combined = `${stderr}\n${stdout}`.trim();
+    if (isRateLimitOrQuotaFailureMessage(combined)) {
+      return {
+        status: "quota_exhausted",
+        code: "gpt_quota_exhausted",
+        message: combined.slice(0, 400) || "GPT quota exhausted.",
+        durationMs,
+      };
+    }
+    const lowerCombined = combined.toLowerCase();
+    const isLocal = LOCAL_GPT_STDERR_MARKERS.some(marker => lowerCombined.includes(marker));
+    return {
+      status: "failed",
+      code: `codex_exec_exit_${exitCode}`,
+      ...(isLocal ? { localError: true } : {}),
+      message: combined.slice(0, 400) || `codex exec failed with exit code ${exitCode}.`,
+      durationMs,
+    };
+  } finally {
+    if (timeoutTimer) clearTimeout(timeoutTimer);
+    signal?.removeEventListener("abort", onAbort);
+  }
+};
+
+function wrapGptSuccess(
+  comboId: string,
+  target: OcxTaskDelegationGptTarget,
+  result: Extract<TaskDelegationGptResult, { status: "completed" }>,
+): TaskDelegationComboResult {
+  return {
+    ...emptyResultBase(0, "completed", "gpt_task_completed", "Task completed by GPT target.", {
+      summary: result.summary,
+      changedFiles: result.changedFiles,
+      durationMs: result.durationMs,
+    }),
+    backend: "gpt",
+    comboId,
+    selectedModel: target.model,
+    selectedProvider: target.provider,
+    ...(target.reasoningEffort ? { selectedEffort: target.reasoningEffort } : {}),
+    jevInvoked: false,
+    sessionReused: false,
+  };
+}
+
+/**
+ * Execute one task through a task-level delegation combo.
+ */
+export async function runTaskDelegationCombo(
+  request: TaskDelegationComboRequest,
+  options: RunTaskDelegationComboOptions,
+  deps: RunTaskDelegationComboDeps = {},
+): Promise<TaskDelegationComboResult> {
+  const now = deps.now ?? Date.now;
+  const startedAt = now();
+  const comboId = request.comboId ?? options.comboId;
+
+  if (isRecursiveAgyDelegation(deps.agyRunnerDeps?.env)) {
+    return {
+      ...emptyResultBase(
+        startedAt,
+        "invalid_request",
+        "agy_recursive_delegation_blocked",
+        "Recursive Antigravity task delegation is blocked.",
+        { retryable: false, doNotRetry: true },
+      ),
+      backend: "agy-acp",
+      comboId: comboId ?? "",
+      selectedModel: "",
+      selectedProvider: "antigravity-acp",
+      jevInvoked: false,
+      sessionReused: false,
+    };
+  }
+
+  const resolvedEntry = resolveComboEntry(options.config, comboId);
+  if (!resolvedEntry) {
+    return {
+      ...emptyResultBase(
+        startedAt,
+        "invalid_request",
+        "task_combo_not_found",
+        comboId
+          ? `Unknown task delegation combo: ${comboId}`
+          : "No taskDelegationCombos entries are configured.",
+      ),
+      backend: "gpt",
+      comboId: comboId ?? "",
+      selectedModel: "",
+      selectedProvider: "",
+      jevInvoked: false,
+      sessionReused: false,
+    };
+  }
+
+  if (
+    request.timeoutMs !== undefined
+    && (
+      typeof request.timeoutMs !== "number"
+      || !Number.isSafeInteger(request.timeoutMs)
+      || request.timeoutMs < MIN_DELEGATION_TIMEOUT_MS
+      || request.timeoutMs > MAX_DELEGATION_TIMEOUT_MS
+    )
+  ) {
+    return {
+      ...emptyResultBase(
+        startedAt,
+        "invalid_request",
+        "invalid_task_request",
+        `timeoutMs must be an integer between ${MIN_DELEGATION_TIMEOUT_MS} and ${MAX_DELEGATION_TIMEOUT_MS}.`,
+        { retryable: false },
+      ),
+      backend: "gpt",
+      comboId: comboId ?? "",
+      selectedModel: "",
+      selectedProvider: "",
+      jevInvoked: false,
+      sessionReused: false,
+    };
+  }
+
+  const { combo } = resolvedEntry;
+  const activeComboId = resolvedEntry.comboId;
+  const agyConfig: ResolvedAgyDelegationConfig = resolveAgyDelegationConfig(options.config.agyDelegation);
+  if (request.mode !== undefined && !isExecutionModeAllowed(request.mode, agyConfig.executionMode)) {
+    return {
+      ...emptyResultBase(
+        startedAt,
+        "invalid_request",
+        "mode_not_authorized",
+        `Requested mode "${request.mode}" exceeds the configured executionMode ceiling ("${agyConfig.executionMode}").`,
+        { retryable: false },
+      ),
+      backend: "gpt",
+      comboId: activeComboId,
+      selectedModel: "",
+      selectedProvider: "",
+      jevInvoked: false,
+      sessionReused: false,
+    };
+  }
+  const ownsPool = !deps.sessionPool;
+  const sessionPool = deps.sessionPool ?? createAgyDelegationSessionPool({
+    defaultIdleTtlMs: combo.sessionIdleTtlMs,
+  });
+  const deadlineMs = request.timeoutMs !== undefined ? startedAt + request.timeoutMs : undefined;
+  const remainingTimeoutMs = (): number | undefined =>
+    deadlineMs !== undefined ? Math.max(0, deadlineMs - now()) : undefined;
+
+  try {
+    // Step 1: Explicit sessionId MUST exist in the pool; never silently start a new GPT/JEV task.
+    if (request.sessionId !== undefined) {
+      const requestedSessionId = request.sessionId.trim();
+      if (!requestedSessionId || !sessionPool.hasSession(requestedSessionId)) {
+        return {
+          ...emptyResultBase(
+            startedAt,
+            "invalid_request",
+            "session_not_found",
+            `Antigravity delegation session not found: ${requestedSessionId || "(empty)"}.`,
+            { retryable: false, doNotRetry: true },
+          ),
+          backend: "agy-acp",
+          comboId: activeComboId,
+          selectedModel: "",
+          selectedProvider: "antigravity-acp",
+          jevInvoked: false,
+          sessionReused: false,
+        };
+      }
+      const followupResult = await sessionPool.runTurn(
+        {
+          task: request.task,
+          workspace: request.workspace,
+          sessionId: requestedSessionId,
+          ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
+          mode: request.mode,
+          keepSession: true,
+        },
+        {
+          config: agyConfig,
+          configDir: options.configDir,
+          hostBinaryPath: options.hostBinaryPath,
+          extraAllowedWorkspaces: options.extraAllowedWorkspaces,
+          idleTtlMs: combo.sessionIdleTtlMs,
+          budgetMs: remainingTimeoutMs(),
+          signal: options.signal,
+          onProgress: options.onProgress,
+          onEvent: options.onEvent,
+        },
+        deps.agyRunnerDeps,
+      );
+      return {
+        ...followupResult,
+        backend: "agy-acp",
+        comboId: activeComboId,
+        selectedModel: followupResult.diagnostics.model ?? "",
+        selectedProvider: "antigravity-acp",
+        jevInvoked: false,
+        sessionReused: true,
+      };
+    }
+
+    // Step 2: Passively load external quota snapshot when running standalone (or when injected).
+    let effectiveQuotaDeps: GptTargetQuotaDeps = deps.quotaDeps ?? {};
+    const shouldLoadExternal = !effectiveQuotaDeps.externalSnapshot
+      && (
+        Boolean(effectiveQuotaDeps.fetchProxyQuotaPool)
+        || Boolean(effectiveQuotaDeps.readDiskFile)
+        || (!effectiveQuotaDeps.readQuotaSignal && !effectiveQuotaDeps.isDestinationQuotaExhausted)
+      );
+    if (shouldLoadExternal) {
+      const externalSnapshot = await loadExternalGptQuotaSnapshot(
+        options.config,
+        {
+          configDir: options.configDir ?? getConfigDir(),
+          now: now(),
+          signal: options.signal,
+        },
+        effectiveQuotaDeps,
+      );
+      if (externalSnapshot) {
+        effectiveQuotaDeps = { ...effectiveQuotaDeps, externalSnapshot };
+      }
+    }
+
+    // Try ALL available GPT targets in priority order before falling back to JEV + agy-acp.
+    const quotaPick = pickAvailableGptTargets(options.config, combo, now(), effectiveQuotaDeps);
+    let fallbackReason: TaskDelegationFallbackReason = "gpt_quota_exhausted";
+
+    if (quotaPick.candidates.length > 0) {
+      const runGpt = deps.runGptTask ?? runLocalCodexGptTask;
+      let sawError = false;
+      for (const gptTarget of quotaPick.candidates) {
+        if (options.signal?.aborted) {
+          return {
+            ...emptyResultBase(startedAt, "cancelled", "task_cancelled", "Cancelled before starting GPT target."),
+            backend: "gpt",
+            comboId: activeComboId,
+            selectedModel: gptTarget.model,
+            selectedProvider: gptTarget.provider,
+            ...(gptTarget.reasoningEffort ? { selectedEffort: gptTarget.reasoningEffort } : {}),
+            jevInvoked: false,
+            sessionReused: false,
+          };
+        }
+        const remaining = remainingTimeoutMs();
+        if (remaining !== undefined && remaining <= 0) {
+          return {
+            ...emptyResultBase(
+              startedAt,
+              "timed_out",
+              "task_timeout",
+              `Task delegation exceeded the ${request.timeoutMs} ms timeout.`,
+            ),
+            backend: "gpt",
+            comboId: activeComboId,
+            selectedModel: gptTarget.model,
+            selectedProvider: gptTarget.provider,
+            ...(gptTarget.reasoningEffort ? { selectedEffort: gptTarget.reasoningEffort } : {}),
+            jevInvoked: false,
+            sessionReused: false,
+          };
+        }
+
+        const gptResult = await runGpt({
+          target: gptTarget,
+          request,
+          timeoutBudgetMs: remaining,
+          signal: options.signal,
+          onEvent: options.onEvent,
+        });
+
+        if (gptResult.status === "completed") {
+          return wrapGptSuccess(activeComboId, gptTarget, gptResult);
+        }
+        if (gptResult.status === "cancelled" || options.signal?.aborted) {
+          return {
+            ...emptyResultBase(startedAt, "cancelled", "task_cancelled", gptResult.message, {
+              durationMs: gptResult.durationMs,
+            }),
+            backend: "gpt",
+            comboId: activeComboId,
+            selectedModel: gptTarget.model,
+            selectedProvider: gptTarget.provider,
+            ...(gptTarget.reasoningEffort ? { selectedEffort: gptTarget.reasoningEffort } : {}),
+            jevInvoked: false,
+            sessionReused: false,
+          };
+        }
+        if (gptResult.status === "timed_out") {
+          return {
+            ...emptyResultBase(startedAt, "timed_out", gptResult.code ?? "codex_exec_timeout", gptResult.message, {
+              durationMs: gptResult.durationMs,
+            }),
+            backend: "gpt",
+            comboId: activeComboId,
+            selectedModel: gptTarget.model,
+            selectedProvider: gptTarget.provider,
+            ...(gptTarget.reasoningEffort ? { selectedEffort: gptTarget.reasoningEffort } : {}),
+            jevInvoked: false,
+            sessionReused: false,
+          };
+        }
+        if (gptResult.status === "failed" && isLocalGptExecutionError(gptResult)) {
+          return {
+            ...emptyResultBase(startedAt, "failed", gptResult.code ?? "local_execution_error", gptResult.message, {
+              durationMs: gptResult.durationMs,
+              localError: true,
+              retryable: false,
+            }),
+            backend: "gpt",
+            comboId: activeComboId,
+            selectedModel: gptTarget.model,
+            selectedProvider: gptTarget.provider,
+            ...(gptTarget.reasoningEffort ? { selectedEffort: gptTarget.reasoningEffort } : {}),
+            jevInvoked: false,
+            sessionReused: false,
+          };
+        }
+        if (gptResult.status === "failed" && combo.fallbackOnGptError === false) {
+          return {
+            ...emptyResultBase(startedAt, "failed", gptResult.code ?? "gpt_task_failed", gptResult.message, {
+              durationMs: gptResult.durationMs,
+            }),
+            backend: "gpt",
+            comboId: activeComboId,
+            selectedModel: gptTarget.model,
+            selectedProvider: gptTarget.provider,
+            ...(gptTarget.reasoningEffort ? { selectedEffort: gptTarget.reasoningEffort } : {}),
+            jevInvoked: false,
+            sessionReused: false,
+          };
+        }
+        if (gptResult.status === "failed") {
+          sawError = true;
+        }
+      }
+      fallbackReason = sawError ? "gpt_error" : "gpt_quota_exhausted";
+    } else {
+      const anyQuota = quotaPick.evaluations.some(
+        ev => ev.reason === "quota_exhausted" || ev.reason === "quota_threshold_reached",
+      );
+      fallbackReason = anyQuota ? "gpt_quota_exhausted" : "no_gpt_target";
+    }
+
+    // Step 3: Check abort, timeout, and agy-acp guard admission before calling JEV.
+    if (options.signal?.aborted) {
+      return {
+        ...emptyResultBase(startedAt, "cancelled", "task_cancelled", "Cancelled before JEV selection."),
+        backend: "agy-acp",
+        comboId: activeComboId,
+        selectedModel: "",
+        selectedProvider: "antigravity-acp",
+        fallbackReason,
+        jevInvoked: false,
+        sessionReused: false,
+      };
+    }
+
+    const remainingBeforeAgy = remainingTimeoutMs();
+    if (remainingBeforeAgy !== undefined && remainingBeforeAgy <= 0) {
+      return {
+        ...emptyResultBase(
+          startedAt,
+          "timed_out",
+          "task_timeout",
+          `Task delegation exceeded the ${request.timeoutMs} ms timeout before Antigravity fallback.`,
+        ),
+        backend: "agy-acp",
+        comboId: activeComboId,
+        selectedModel: "",
+        selectedProvider: "antigravity-acp",
+        fallbackReason,
+        jevInvoked: false,
+        sessionReused: false,
+      };
+    }
+
+    const admission = sessionPool.checkAdmission?.(now());
+    if (admission && !admission.allowed) {
+      return {
+        ...emptyResultBase(startedAt, admission.status, admission.code, admission.message, {
+          retryable: admission.retryable,
+          doNotRetry: admission.doNotRetry,
+          retryAfterMs: admission.retryAfterMs,
+        }),
+        backend: "agy-acp",
+        comboId: activeComboId,
+        selectedModel: "",
+        selectedProvider: "antigravity-acp",
+        fallbackReason,
+        jevInvoked: false,
+        sessionReused: false,
+      };
+    }
+
+    let chosen: Awaited<ReturnType<typeof selectAgyTargetWithJev>>;
+    const jevAbortController = remainingBeforeAgy !== undefined ? new AbortController() : undefined;
+    let jevTimedOut = false;
+    let jevTimer: ReturnType<typeof setTimeout> | undefined;
+    const onParentAbortForJev = (): void => jevAbortController?.abort(options.signal?.reason);
+    if (jevAbortController) {
+      options.signal?.addEventListener("abort", onParentAbortForJev, { once: true });
+      jevTimer = setTimeout(() => {
+        jevTimedOut = true;
+        jevAbortController.abort(new Error("task_timeout"));
+      }, remainingBeforeAgy);
+    }
+    try {
+      chosen = await selectAgyTargetWithJev({
+        config: options.config,
+        combo,
+        request,
+        excludedModels: sessionPool.getExcludedModels?.(now()),
+        ...(remainingBeforeAgy !== undefined ? { timeoutMs: remainingBeforeAgy } : {}),
+        ...(deps.invokeJevModel ? { invokeModel: deps.invokeJevModel } : {}),
+        signal: jevAbortController ? jevAbortController.signal : options.signal,
+        resolveDecision: deps.resolveJevDecision,
+        now,
+      });
+    } catch (error) {
+      if (error instanceof NoEligibleAgyModelsError) {
+        return {
+          ...emptyResultBase(
+            startedAt,
+            "unavailable",
+            "agy_no_eligible_models",
+            error.message,
+            { retryable: false },
+          ),
+          backend: "agy-acp",
+          comboId: activeComboId,
+          selectedModel: "",
+          selectedProvider: "antigravity-acp",
+          fallbackReason,
+          jevInvoked: false,
+          sessionReused: false,
+        };
+      }
+      if (options.signal?.aborted) {
+        return {
+          ...emptyResultBase(startedAt, "cancelled", "task_cancelled", "Cancelled during JEV selection."),
+          backend: "agy-acp",
+          comboId: activeComboId,
+          selectedModel: "",
+          selectedProvider: "antigravity-acp",
+          fallbackReason,
+          jevInvoked: true,
+          sessionReused: false,
+        };
+      }
+      if (jevTimedOut || (remainingTimeoutMs() !== undefined && remainingTimeoutMs()! <= 0)) {
+        return {
+          ...emptyResultBase(
+            startedAt,
+            "timed_out",
+            "task_timeout",
+            `Task delegation exceeded the ${request.timeoutMs} ms timeout during JEV selection.`,
+          ),
+          backend: "agy-acp",
+          comboId: activeComboId,
+          selectedModel: "",
+          selectedProvider: "antigravity-acp",
+          fallbackReason,
+          jevInvoked: true,
+          sessionReused: false,
+        };
+      }
+      throw new Error("Unexpected JEV selection failure.");
+    } finally {
+      if (jevTimer) clearTimeout(jevTimer);
+      options.signal?.removeEventListener("abort", onParentAbortForJev);
+    }
+
+    const remainingAfterJev = remainingTimeoutMs();
+    if (remainingAfterJev !== undefined && remainingAfterJev <= 0) {
+      return {
+        ...emptyResultBase(
+          startedAt,
+          "timed_out",
+          "task_timeout",
+          `Task delegation exceeded the ${request.timeoutMs} ms timeout during JEV selection.`,
+        ),
+        backend: "agy-acp",
+        comboId: activeComboId,
+        selectedModel: chosen.model,
+        selectedProvider: "antigravity-acp",
+        ...(chosen.reasoningEffort ? { selectedEffort: chosen.reasoningEffort } : {}),
+        fallbackReason,
+        jevInvoked: true,
+        jevDecision: chosen.decision,
+        sessionReused: false,
+      };
+    }
+
+    const agyResult = await sessionPool.runTurn(
+      {
+        task: request.task,
+        workspace: request.workspace,
+        ...(request.constraints?.length ? { constraints: request.constraints } : {}),
+        ...(request.acceptanceCriteria?.length ? { acceptanceCriteria: request.acceptanceCriteria } : {}),
+        model: chosen.model,
+        ...(chosen.reasoningEffort ? { reasoningEffort: chosen.reasoningEffort } : {}),
+        ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
+        mode: request.mode,
+        keepSession: !ownsPool,
+      },
+      {
+        config: agyConfig,
+        configDir: options.configDir,
+        hostBinaryPath: options.hostBinaryPath,
+        extraAllowedWorkspaces: options.extraAllowedWorkspaces,
+        idleTtlMs: combo.sessionIdleTtlMs,
+        budgetMs: remainingAfterJev,
+        signal: options.signal,
+        onProgress: options.onProgress,
+        onEvent: options.onEvent,
+      },
+      deps.agyRunnerDeps,
+    );
+
+    return {
+      ...agyResult,
+      backend: "agy-acp",
+      comboId: activeComboId,
+      selectedModel: chosen.model,
+      selectedProvider: "antigravity-acp",
+      ...(chosen.reasoningEffort ? { selectedEffort: chosen.reasoningEffort } : {}),
+      fallbackReason,
+      jevInvoked: true,
+      jevDecision: chosen.decision,
+      sessionReused: false,
+    };
+  } finally {
+    if (ownsPool) {
+      await sessionPool.closeAll().catch(() => { /* best effort */ });
+    }
+  }
+}
