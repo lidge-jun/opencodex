@@ -52,13 +52,14 @@ import type { RequestSpendSettlement } from "./responses/request-spend";
 import type { AdapterTierMetadata } from "../providers/fastwire";
 import { UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../lib/upstream-retry";
 import { redactSecretString, sanitizeLogMetadataString } from "../lib/redact";
+import { persistUsageRow, routedProviderField, type RoutedProviderLogField } from "./request-log-usage-row";
+export { logAccountNamespaceRoute } from "./request-log-usage-row";
 export { registerCommittedTerminalCooldownHandler } from "./request-log-committed-terminal";
 import { reportCommittedTerminalCooldown, type CommittedComboLogFields } from "./request-log-committed-terminal";
 import type { UpstreamCondition } from "../lib/upstream-condition";
 import { boundedServiceTier, errorDetailFor, projectErrorDetail } from "../usage/error-detail";
 import { upstreamErrorIsLocal, type FailureDetail } from "./request-log-failure-detail";
 import {
-  appendUsageEntry,
   classifyCacheTelemetryProvenance,
   isKnownAdmissionKind,
   isKnownAffinityMove,
@@ -149,7 +150,7 @@ export function cacheDiagnosticsObserving(): boolean {
   return cacheDiagnosticHooks()?.enabled() === true;
 }
 
-export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyLogContext, CommittedComboLogFields, InferenceProviderFields, ClientDeliveryLogContext {
+export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyLogContext, CommittedComboLogFields, InferenceProviderFields, ClientDeliveryLogContext, RoutedProviderLogField {
   model: string;
   provider: string;
   requestKind?: PersistedUsageEntry["requestKind"];
@@ -364,7 +365,7 @@ export function rebindCacheDiagnosticBody(
   cacheDiagnosticHooks()?.rebind(body, draft);
 }
 
-export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyEntryField, InferenceProviderFields, ClientDeliveryEntryField {
+export interface RequestLogEntry extends DaybreakProgramFields, UpstreamErrorDiagnostics, LinkRequestLogCarrier, RequestBodyEntryField, InferenceProviderFields, ClientDeliveryEntryField, RoutedProviderLogField {
   requestId: string;
   requestKind?: PersistedUsageEntry["requestKind"];
   client?: UsageClient;
@@ -781,7 +782,7 @@ export function addRequestLog(entry: RequestLogEntry) {
         ...(entry.rateLimitResetAt !== undefined ? { rateLimitResetAt: entry.rateLimitResetAt } : {}),
       }
       : {};
-    appendUsageEntry({
+    persistUsageRow({
       requestId: entry.requestId,
       ...kind,
       ...(isLogicalRequestId(entry.logicalRequestId) ? { logicalRequestId: entry.logicalRequestId } : {}),
@@ -793,7 +794,7 @@ export function addRequestLog(entry: RequestLogEntry) {
       // This function REBUILDS the persisted row field by field rather than
       // spreading it, so a field missing here reaches /api/logs and never
       // reaches usage.jsonl — which is where the per-key rollup reads from.
-      ...(entry.apiKeyId ? { apiKeyId: entry.apiKeyId } : {}), ...(isKnownAdmissionKind(entry.admissionKind) ? { admissionKind: entry.admissionKind } : {}),
+      ...(entry.apiKeyId ? { apiKeyId: entry.apiKeyId } : {}), ...(isKnownAdmissionKind(entry.admissionKind) ? { admissionKind: entry.admissionKind } : {}), ...routedProviderField(entry),
       ...(isKnownInboundProtocol(entry.inboundProtocol) ? { inboundProtocol: entry.inboundProtocol } : {}), ...linkLogField(entry.link), ...requestBodyField(entry.requestBody), ...clientDeliveryField(entry.clientDelivery),
       ...(isCodexUsageAccountLogLabel(entry.accountLogLabel)
         ? { accountLogLabel: entry.accountLogLabel }
@@ -1539,7 +1540,7 @@ function writeFinalRequestLog(
     client: normalizeRecordedClient(logCtx.client) ?? "unknown", ...clientNameField(logCtx.clientName),
     ...(logCtx.surface ? { surface: logCtx.surface } : {}),
     ...(logCtx.apiKeyId ? { apiKeyId: logCtx.apiKeyId } : {}),
-    ...(logCtx.admissionKind ? { admissionKind: logCtx.admissionKind } : {}),
+    ...(logCtx.admissionKind ? { admissionKind: logCtx.admissionKind } : {}), ...(logCtx.routedProvider && !isCombo ? { routedProvider: logCtx.routedProvider } : {}),
     ...(logCtx.inboundProtocol ? { inboundProtocol: logCtx.inboundProtocol } : {}), ...linkLogField(logCtx.link), ...requestBodyLogField(logCtx), ...clientDeliveryField(logCtx.clientDelivery),
     ...(logCtx.localTerminalReason
       ? { localTerminalReason: sanitizeLogMetadataString(logCtx.localTerminalReason) }
@@ -1781,6 +1782,7 @@ export function noteProviderAttemptSend(
     }
     // The response observer owns this live object; the sealed row keeps its snapshot.
     if (attempt.tierOutcome) fresh.tierOutcome = attempt.tierOutcome;
+    if (completed.selectedModel && (!resolved || resolved.model === completed.model)) fresh.selectedModel = completed.selectedModel;
     for (const key of Object.keys(attempt)) delete (attempt as unknown as Record<string, unknown>)[key];
     Object.assign(attempt, fresh);
     delete logCtx.usage;

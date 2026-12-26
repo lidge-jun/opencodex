@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
 import { startServer } from "../../src/server";
+import { resetApiKeyBudgetRuntime } from "../../src/server/api-key-budgets/runtime";
 import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -105,6 +106,36 @@ describe("Ollama-compatible inbound routes", () => {
       expect(await unknown.json()).toEqual({ error: "model not found" });
       expect((await post(base, "/api/show", { model: "fx/m1", modelfile: "x" })).status).toBe(400);
     });
+  });
+
+  test("an exhausted budget keeps its model in tags and show and refuses only its generation", async () => {
+    const fixture = config(true);
+    fixture.providers.fx!.models = ["m1", "m2"];
+    const key = "ocx_data_" + "c".repeat(40);
+    fixture.apiKeys = [{ id: "ollama-budget", name: "Ollama budget", key, createdAt: "2026-01-01T00:00:00.000Z",
+      budgets: [{ id: "b1", metric: "requests", limit: 1, period: "total", model: "fx/m2" }] }];
+    saveConfig(fixture);
+    try {
+      await withServer(async base => {
+        const headers = { authorization: "Bearer " + key };
+        const chat = (model: string) => post(base, "/api/chat", { model, messages: [{ role: "user", content: "hi" }], stream: false }, headers);
+        const spent = await chat("fx/m2");
+        expect(spent.status).toBe(200);
+        await spent.text();
+        const tags = await fetch(new URL("/api/tags", base), { headers });
+        expect((await tags.json() as { models: { name: string }[] }).models.map(model => model.name)).toEqual(["fx/m1", "fx/m2"]);
+        expect((await post(base, "/api/show", { model: "fx/m2" }, headers)).status).toBe(200);
+        const refused = await chat("fx/m2");
+        expect(refused.status).toBe(403);
+        expect(seen.map(call => call.body.model)).toEqual(["m2"]);
+        const other = await chat("fx/m1");
+        expect(other.status).toBe(200);
+        await other.text();
+      });
+    } finally {
+      // The budget store stays open for the process; this home is removed after the file.
+      resetApiKeyBudgetRuntime();
+    }
   });
 
   test("admission reuses the data-plane gates and keeps management routes intact", async () => {
