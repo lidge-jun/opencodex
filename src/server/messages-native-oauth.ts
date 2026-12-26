@@ -148,15 +148,19 @@ export async function resolveNativeOAuthBindingForInstance(
       || JSON.stringify(options.expectedRecoveryRouteDecision) === JSON.stringify(routeDecision);
     const recoveryAccountId = attempt === 0 && options.candidateAccountId && recoverySelectionMatches && recoveryRouteMatches
       ? options.candidateAccountId : undefined;
-    const accountId = recoveryAccountId
+    let accountId = recoveryAccountId
       ?? await routing.resolveAnthropicDispatchAccountId(config, sessionKey, routeDecision, model);
     assertOwner();
     if (!routeIsCurrent(instance, config, model, routeDecision)) continue;
     const proposed = routing.resolveAnthropicAccountForSession(sessionKey, config, Date.now(), routeDecision, model);
     if (!selection) continue;
+    // Other conversations may have taken turns during the await above. Choose and take one at once.
+    if (!recoveryAccountId && proposed.accountId) accountId = proposed.accountId;
     if (!routeCandidates(routing.getEligibleAnthropicAccounts(Date.now(), model), routeDecision).includes(accountId)) {
       throw new NativeOAuthSelectionChangedError();
     }
+    const rotationTurnTaken = accountId === proposed.accountId;
+    if (rotationTurnTaken) routing.takeAnthropicRotationTurn(accountId, { config, sessionKey, model, routeDecision, reason: proposed.reason });
     const candidate = await routing.getAnthropicPoolAccessSnapshot(accountId);
     assertOwner();
     if (candidate.provider !== instance) throw new NativeOAuthSelectionChangedError();
@@ -173,7 +177,8 @@ export async function resolveNativeOAuthBindingForInstance(
         || manualSelectionGeneration !== routing.captureAnthropicManualSelectionGeneration()) continue;
       if (!routing.commitAnthropicSelectionRouting(candidate.accountId, selection, committed, {
         config, sessionKey, model, routeDecision,
-        reason: accountId === proposed.accountId ? proposed.reason : undefined,
+        reason: rotationTurnTaken ? proposed.reason : undefined,
+        rotationTurnTaken,
         expectedCredentialGeneration: candidate.generation,
       })) continue;
       const row = getAccountCredentialWithStatus(instance, candidate.accountId);

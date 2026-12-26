@@ -199,6 +199,8 @@ export interface AnthropicSelectionRoutingOptions {
   expectedCredentialGeneration?: string;
   routeDecision?: AnthropicRouteDecision | null;
   model?: string;
+  /** The rotation already moved on when this account was chosen (`takeAnthropicRotationTurn`). */
+  rotationTurnTaken?: boolean;
 }
 
 /** No health/affinity bucket is allocated by a read or an event for a dormant instance. */
@@ -242,6 +244,7 @@ type RoutingFacadeSymbol =
   | "recordAnthropicAccount429"
   | "recordAnthropicAccountRefusal"
   | "promoteAnthropicActiveAccount"
+  | "takeAnthropicRotationTurn"
   | "commitAnthropicSelectionRouting"
   | "resetAnthropicRoutingForManualSelection"
   | "flushAnthropicManualSelectionReset"
@@ -1270,6 +1273,34 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
   }
 
   /** Main's shared selection owner calls this only after its authoritative commit succeeds. */
+  function advanceRotation(accountId: string, options: AnthropicSelectionRoutingOptions): void {
+    const rotationStrategy = anthropicPoolStrategy(options.config);
+    const weighted = rotationStrategy === "reset-near-weighted";
+    if (options.reason === "affinity" || !(rotationStrategy === "round-robin" || (weighted && options.reason !== "active"))) return;
+    const limit = stickyLimitForPool(options.config);
+    const now = Date.now();
+    const eligible = preferredTier(options.config, routeCandidates(getEligibleAnthropicAccounts(now, options.model), options.routeDecision ?? null), options.routeDecision ?? null, options.model);
+    const candidates = options.reason === "round-robin" || weighted
+      ? roundRobinPlacementCandidates(options.config, eligible, rotationStrategy, options.model)
+      : eligible;
+    const weightOf = weighted ? anthropicResetNearWeightOf(candidates, now) : undefined;
+    const picked = pickRoundRobinAccount(poolKey, candidates, limit, weightOf);
+    if (picked !== accountId) seedPoolRotationAccount(poolKey, accountId);
+    notePoolRotationSuccess(poolKey, accountId, limit);
+  }
+
+  /**
+   * Move the rotation on in the same synchronous step that chose `accountId`. The commit waits for the
+   * credential and the store, and conversations that start in that time must not all get this account.
+   * A new conversation is bound here too, so its own simultaneous requests stay together.
+   */
+  function takeAnthropicRotationTurn(accountId: string, options: AnthropicSelectionRoutingOptions): void {
+    if (!isAnthropicAccountPoolEnabled(options.config)) return;
+    advanceRotation(accountId, options);
+    const key = affinityKey(options.sessionKey);
+    if (key && !sessionAffinity.get(key)) bindAnthropicSessionAffinity(options.sessionKey, accountId);
+  }
+
   function commitAnthropicSelectionRouting(
     accountId: string,
     expectedSelection: OAuthAccountSelection,
@@ -1282,20 +1313,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     const current = captureOAuthAccountSelection(PROVIDER);
     if (!current || !sameAutomaticSelectionLine(PROVIDER, committed, current)) return false;
     if (isAnthropicAccountPoolEnabled(options.config)) {
-      const rotationStrategy = anthropicPoolStrategy(options.config);
-      const weighted = rotationStrategy === "reset-near-weighted";
-      if (options.reason !== "affinity" && (rotationStrategy === "round-robin" || (weighted && options.reason !== "active"))) {
-        const limit = stickyLimitForPool(options.config);
-        const now = Date.now();
-        const eligible = preferredTier(options.config, routeCandidates(getEligibleAnthropicAccounts(now, options.model), options.routeDecision ?? null), options.routeDecision ?? null, options.model);
-        const candidates = options.reason === "round-robin" || weighted
-          ? roundRobinPlacementCandidates(options.config, eligible, rotationStrategy, options.model)
-          : eligible;
-        const weightOf = weighted ? anthropicResetNearWeightOf(candidates, now) : undefined;
-        const picked = pickRoundRobinAccount(poolKey, candidates, limit, weightOf);
-        if (picked !== accountId) seedPoolRotationAccount(poolKey, accountId);
-        notePoolRotationSuccess(poolKey, accountId, limit);
-      }
+      if (!options.rotationTurnTaken) advanceRotation(accountId, options);
       const key = affinityKey(options.sessionKey);
       const bound = key ? sessionAffinity.get(key) : undefined;
       const eligibleAtCommit = options.routeDecision && bound ? getEligibleAnthropicAccounts() : [];
@@ -1470,7 +1488,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     resolveAnthropicAccountForSession, resolveAnthropicDispatchAccountId, bindAnthropicSessionAffinity,
     clearAnthropicSessionAffinityForAccount, rotateAnthropicAccountOn429, rotateAnthropicAccountOnRefusal,
     recordAnthropicAccount429, recordAnthropicAccountRefusal, promoteAnthropicActiveAccount,
-    commitAnthropicSelectionRouting, resetAnthropicRoutingForManualSelection, flushAnthropicManualSelectionReset, resetAnthropicSessionAffinityConfirmed, flushAnthropicAccountPause, getAnthropicPoolAccessToken,
+    takeAnthropicRotationTurn, commitAnthropicSelectionRouting, resetAnthropicRoutingForManualSelection, flushAnthropicManualSelectionReset, resetAnthropicSessionAffinityConfirmed, flushAnthropicAccountPause, getAnthropicPoolAccessToken,
     getAnthropicPoolAccessSnapshot, canRefreshAnthropicPoolAccount,
   });
 }
@@ -1685,6 +1703,10 @@ export function promoteAnthropicActiveAccount(
   options: AnthropicSelectionRoutingOptions,
 ): Promise<OAuthAccountSelection | null> {
   return anthropicRoutingFor("anthropic").promoteAnthropicActiveAccount(accountId, expectedSelection, options);
+}
+
+export function takeAnthropicRotationTurn(accountId: string, options: AnthropicSelectionRoutingOptions): void {
+  return anthropicRoutingFor("anthropic").takeAnthropicRotationTurn(accountId, options);
 }
 
 export function commitAnthropicSelectionRouting(

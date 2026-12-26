@@ -175,6 +175,12 @@ function screenshot(side = 1800): string {
     chunk("IDAT", deflateSync(pixels, { level: 1 })), chunk("IEND", Buffer.alloc(0))]).toString("base64");
 }
 
+/** seed() chooses an account by hand, which the next new conversation uses up. */
+async function useUpManualChoice(config: OcxConfig): Promise<void> {
+  expect(await outcome(await post(config, { prompt_cache_key: "first" }))).toBe("200");
+  sent.length = 0;
+}
+
 /** Conversations that keep taking turns at the same time, each bound to its own account. */
 async function converse(config: OcxConfig, conversations: number, turns: number): Promise<Record<string, number>> {
   const results: string[] = [];
@@ -190,6 +196,7 @@ async function converse(config: OcxConfig, conversations: number, turns: number)
 test("conversations bound to different accounts do not cost each other a turn", async () => {
   await seed(8);
   const config = pooled(async body => { await Bun.sleep(5); return answer(body.stream === true); });
+  await useUpManualChoice(config);
   expect(await converse(config, 12, 4)).toEqual({ 200: 48 });
   expect(sent).toHaveLength(48);
   expect(new Set(sent.map(row => row.authorization)).size).toBe(8);
@@ -202,6 +209,30 @@ test("a 429 moves each of many simultaneous conversations to an account that sti
   expect(await converse(config, 12, 3)).toEqual({ 200: 36 });
   expect(sent.filter(row => !spent.has(row.authorization!))).toHaveLength(36);
 }, 60_000);
+
+test("conversations that start in the same instant are spread over the pool", async () => {
+  await seed(8);
+  const config = pooled(() => answer(false));
+  await useUpManualChoice(config);
+  const start = (key: string) => post(config, { prompt_cache_key: key }).then(outcome);
+  expect(tally(await Promise.all(Array.from({ length: 16 }, (_, n) => start(`new-${n}`))))).toEqual({ 200: 16 });
+  expect(Object.values(tally(sent.map(row => row.authorization!)))).toEqual(Array(8).fill(2));
+
+  // Simultaneous requests of one new conversation stay together.
+  sent.length = 0;
+  expect(tally(await Promise.all(Array.from({ length: 5 }, () => start("one-conversation"))))).toEqual({ 200: 5 });
+  expect(new Set(sent.map(row => row.authorization)).size).toBe(1);
+});
+
+test("native Messages spreads conversations that start in the same instant too", async () => {
+  await seed(8);
+  const config = pooled(() => answer(false));
+  await useUpManualChoice(config);
+  const bindings = await Promise.all(Array.from({ length: 16 }, (_, n) =>
+    resolveNativeOAuthBinding(config, { model: "claude-sonnet-4-5", sessionKey: `native-${n}` })));
+  expect(Object.values(tally(bindings.map(binding => binding.snapshot.accountId)))).toEqual(Array(8).fill(2));
+  expect(bindings.every(nativeOAuthBindingIsCurrent)).toBe(true);
+});
 
 test("only automatic moves keep a selection on the same line", async () => {
   const [first, second, third] = await seed(3) as [string, string, string];

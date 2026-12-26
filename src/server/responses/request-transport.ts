@@ -300,12 +300,17 @@ export async function prepareResponsesTransport(
   }>();
   const adapterBindings = new WeakMap<ProviderAdapter, DispatchBinding>();
   const rawRunTurns = new WeakMap<ProviderAdapter, NonNullable<ProviderAdapter["runTurn"]>>();
+  /** Call in the same synchronous step as the pool selector, before anything is awaited. */
+  const takeAnthropicTurn = (accountId: string, reason: AnthropicAccountSelectionReason): void =>
+    anthropicRouting!.takeAnthropicRotationTurn(accountId, { config, sessionKey: anthropicSessionKey, reason, routeDecision: anthropicRouteDecision, model: route.modelId });
   const commitResolvedOAuthSelection = async (
     candidate: OAuthAccessSnapshot,
     proactive = false,
     anthropicReason?: AnthropicAccountSelectionReason,
   ): Promise<OAuthAccessSnapshot | null> => {
     const maxSelectionAttempts = 3;
+    // A selection with a reason comes from the pool selector, which took its rotation turn at once.
+    let rotationTurnTaken = anthropicReason !== undefined;
     for (let attempt = 0; attempt < maxSelectionAttempts; attempt++) {
       requireAnthropicAdmission();
       if (candidate.provider !== route.providerName) return null;
@@ -347,7 +352,7 @@ export async function prepareResponsesTransport(
         if (anthropicInstance) anthropicRouteDecision = currentAnthropicRouteDecision();
         if (anthropicInstance !== undefined && !anthropicRouting!.commitAnthropicSelectionRouting(
           candidate.accountId, oauthSelection, committed,
-          { config, sessionKey: anthropicSessionKey, reason: anthropicReason, expectedCredentialGeneration: candidate.generation, routeDecision: anthropicRouteDecision, model: route.modelId },
+          { config, sessionKey: anthropicSessionKey, reason: anthropicReason, expectedCredentialGeneration: candidate.generation, routeDecision: anthropicRouteDecision, model: route.modelId, rotationTurnTaken },
         )) return null;
         oauthSelection = committed;
         servingOAuthSnapshot = candidate;
@@ -369,7 +374,11 @@ export async function prepareResponsesTransport(
         ? anthropicRouting!.resolveAnthropicAccountForSession(anthropicSessionKey, config, Date.now(), anthropicRouteDecision, route.modelId) : null;
       const revisedAnthropicId = revisedAnthropic?.accountId;
       if (anthropicInstance !== undefined && !revisedAnthropicId) return null;
-      if (revisedAnthropic) anthropicReason = revisedAnthropic.reason;
+      if (revisedAnthropic?.accountId) {
+        anthropicReason = revisedAnthropic.reason;
+        takeAnthropicTurn(revisedAnthropic.accountId, revisedAnthropic.reason);
+        rotationTurnTaken = true;
+      }
       const genericAccountId = genericAffinityMode && !selectionChanged
         ? (genericSessionAccountEligible(config, route.providerName, candidate.accountId, route.modelId, Date.now(), true)
           ? candidate.accountId : (preferredGenericSessionAccount(config, route.providerName, genericSessionKey, route.modelId)
@@ -1455,6 +1464,7 @@ export async function prepareResponsesTransport(
           }
           return markProxyError(formatErrorResponse(401, "authentication_error", anthropicRouteDecision ? "No eligible Anthropic OAuth account for this model route" : "No eligible Anthropic OAuth account available"));
         }
+        takeAnthropicTurn(selection.accountId, selection.reason);
         const admitted = await commitResolvedOAuthSelection(await anthropicRouting!.getAnthropicPoolAccessSnapshot(selection.accountId), true, selection.reason);
         if (!admitted) return markProxyError(formatErrorResponse(409, "conflict_error", "OAuth account selection changed; retry the request"));
         anthropicPoolAccountId = admitted.accountId;
