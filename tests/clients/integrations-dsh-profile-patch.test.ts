@@ -454,4 +454,31 @@ describe("DSH Desktop profile patch", () => {
     expect(existsSync(`${settingsPath()}.lock`)).toBe(false);
     expect(existsSync(join(dirname(storePath()), "package.json.lock"))).toBe(false);
   });
+
+  test("overwriting a row whose only provider is opencodex disables cleanly", () => {
+    const path = storePath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, [
+      "# Your patch layer for this dsh profile, applied after every bundle layer.",
+      "- id: llm-pi-ai",
+      "  name: '@deepseek-ai/dsh-llm-pi-ai'",
+      "  config:",
+      "    providers:",
+      "      opencodex:",
+      "        displayName: OpenCodex",
+      "        api: openai-completions",
+      "        baseURL: http://127.0.0.1:9999/v1",
+      "",
+    ].join("\n"));
+
+    expect(applyIntegration(input()).ok).toBe(false);
+    expect(overwriteIntegration(input()).ok).toBe(true);
+    expect(disableIntegration(input()).ok).toBe(true);
+
+    expect(Bun.YAML.parse(readStore())).toEqual([{
+      id: "llm-pi-ai",
+      name: "@deepseek-ai/dsh-llm-pi-ai",
+      config: { providers: {} },
+    }]);
+  });
 });

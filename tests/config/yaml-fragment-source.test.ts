@@ -154,6 +154,64 @@ describe("generic source-preserving YAML fragment mutation", () => {
     ].join("\n"));
   });
 
+  test("remove keeps a user-owned empty container when its last child is removed", () => {
+    const source = [
+      "llm-pi-ai:",
+      "  config:",
+      "    providers:",
+      "      opencodex:",
+      "        api: openai-responses",
+      "ui-theme:",
+      "  preference: system",
+      "",
+    ].join("\n");
+    const expected = {
+      "llm-pi-ai": { config: { providers: {} } },
+      "ui-theme": { preference: "system" },
+    };
+    const removed = patchYamlFragmentSource(source, [...DSH_PATH.slice(0, 1), "config", ...DSH_PATH.slice(1)], {
+      kind: "remove",
+      createdContainers: [],
+    }, expected);
+    expect(removed).toBe([
+      "llm-pi-ai:",
+      "  config:",
+      "    providers: {}",
+      "ui-theme:",
+      "  preference: system",
+      "",
+    ].join("\n"));
+  });
+
+  test("remove preserves a comment on a user-owned emptied parent header", () => {
+    const source = [
+      "llm-pi-ai:",
+      "  config:",
+      "    providers: # keep",
+      "      opencodex:",
+      "        api: openai-responses",
+      "ui-theme:",
+      "  preference: system",
+      "",
+    ].join("\n");
+    const expected = {
+      "llm-pi-ai": { config: { providers: {} } },
+      "ui-theme": { preference: "system" },
+    };
+    const removed = patchYamlFragmentSource(source, [...DSH_PATH.slice(0, 1), "config", ...DSH_PATH.slice(1)], {
+      kind: "remove",
+      createdContainers: [],
+    }, expected);
+    expect(removed).toBe([
+      "llm-pi-ai:",
+      "  config:",
+      "    providers: {} # keep",
+      "ui-theme:",
+      "  preference: system",
+      "",
+    ].join("\n"));
+  });
+
   test("never accepts a candidate whose complete parsed document differs from expected", () => {
     const source = "other: keep\n";
     expect(upsert(source, { other: "different", "llm-pi-ai": { providers: { opencodex: VALUE } } })).toBeNull();
