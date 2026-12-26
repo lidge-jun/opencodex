@@ -350,8 +350,8 @@ An oversized row is skipped inside the scanner bound without shortening identiti
 `usage.jsonl` is an append-only runtime ledger. A manual in-place edit earlier than the trailing
 64 KiB checkpoint followed by file growth is intentionally outside the incremental detector's
 contract: validating arbitrary historical rewrites on every refresh would require rereading the
-whole prefix. Replace or truncate the file, or restart the proxy, after manually changing historical
-rows so the next request performs a cold rebuild. The candidate index shares that contract and is stricter about it: any same-size metadata movement rebuilds it.
+whole prefix. A restart does not reread it either, because [the totals are saved](usage-client-attribution.md#saved-totals).
+After manually changing historical rows, replace or truncate the file, or stop the proxy and delete `usage-totals-cache.json`. The candidate index shares that contract and is stricter about it: any same-size metadata movement rebuilds it.
 
 The wire fields `historyTruncated`, `truncatedPrefixBytes`, `entriesTruncated`, and `entriesDropped`
 remain in the response for compatibility with older GUI and CLI clients. A successful whole-ledger
