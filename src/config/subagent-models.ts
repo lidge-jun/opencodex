@@ -12,9 +12,13 @@ import {
 export const SUBAGENT_MODELS_VERSION = 5;
 
 /**
- * Native featured defaults: GPT-6.3 Astra, GPT-6.2 Sol and GPT-6 Luna. Codex advertises at most
- * five picker-visible rows.
+ * Roster cap, matching the `spawn_agent` override window of Codex 0.171 and later
+ * (`MAX_SPAWN_AGENT_MODEL_OVERRIDES`, codex-rs core/src/agent/child_config.rs). Codex up to 0.170
+ * shows the first five rows of a longer roster and still accepts the others by exact id.
  */
+export const MAX_SUBAGENT_MODELS = 16;
+
+/** Native featured defaults: GPT-6.3 Astra, GPT-6.2 Sol and GPT-6 Luna. */
 export const DEFAULT_SUBAGENT_MODELS = [NATIVE_GPT63_ASTRA_MODEL, NATIVE_GPT62_SOL_MODEL, NATIVE_GPT6_LUNA_MODEL];
 
 /** Bare native families the version-2 upgrade removes from a roster. */

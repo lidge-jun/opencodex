@@ -17,6 +17,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MAX_SUBAGENT_MODELS } from "../../src/config/subagent-models";
 import { buildClaudeAgentDefs, injectClaudeAgentDefs } from "../../src/claude/agents-inject";
 import { resolveHubRosterForClaude } from "../../src/cli/claude";
 import { syncClaudeAgentDefsAtProxyStartup } from "../../src/cli/claude-agent-startup-sync";
@@ -102,13 +103,12 @@ describe("a hub-sourced roster drives the generated defs", () => {
     expect(withoutOverride).toEqual(withLocalList);
   });
 
-  test("the picker's five-row cap still applies to a longer hub roster", () => {
+  test("the roster cap still applies to a longer hub roster", () => {
     const dir = tempDir();
-    const defs = buildClaudeAgentDefs(clientConfig(), {}, dir, [
-      "xai/grok-4.6", "a/one", "b/two", "c/three", "d/four", "e/five-should-not-appear",
-    ]);
-    expect(defs).toHaveLength(5);
-    expect(defs.map(def => def.name)).not.toContain("ocx-five-should-not-appear");
+    const kept = Array.from({ length: MAX_SUBAGENT_MODELS }, (_, i) => `xai/model-${i}`);
+    const defs = buildClaudeAgentDefs(clientConfig(), {}, dir, [...kept, "e/should-not-appear"]);
+    expect(defs).toHaveLength(MAX_SUBAGENT_MODELS);
+    expect(defs.map(def => def.name)).not.toContain("ocx-should-not-appear");
   });
 });
 

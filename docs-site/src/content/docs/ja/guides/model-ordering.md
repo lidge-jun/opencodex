@@ -17,7 +17,7 @@ Codex の models-manager はピッカーに表示されるカタログ項目を 
 ある場合、設定 rank `i` の featured bare native は priority `i * N + j` の selector 行へ展開され、
 `j` は 0 から始まる selector の位置です。featured routed 行には `i * N`、exact
 account-qualified native id にはその selector の `i * N + j` が使用されます。Codex が公開するのは
-引き続きピッカーに表示される最初の 5 行だけです。選択されていない routed 行は、これらの selector
+引き続きピッカーに表示される最初の 16 行だけです。選択されていない routed 行は、これらの selector
 グループの外へ移動されます。
 
 selector がない場合の priority は次のとおりです。
@@ -26,14 +26,14 @@ selector がない場合の priority は次のとおりです。
 
 | カタログ項目 | Priority | 根拠 |
  --- | ---: | --- |
-| `subagentModels[i]` | `i`(`0` から `4`) | `src/codex/catalog/sync.ts` の featured rank map |
-| その他のルーティングモデル | `5` | `src/codex/catalog/sync.ts` のルーティング項目生成 |
+| `subagentModels[i]` | `i`(`0` から `15`) | `src/codex/catalog/sync.ts` の featured rank map |
+| その他のルーティングモデル | `5` (`16`: `subagentModels.length > 5`) | `src/codex/catalog/sync.ts` のルーティング項目生成 |
 | デフォルトネイティブ GPT スラッグ | `sourcePriority` | `src/codex/catalog/sync.ts` のネイティブ項目生成 |
 | featured リストがあるとき選択されていないネイティブモデル | 最小 `featured.length + 100` | `src/codex/catalog/sync.ts` のネイティブカタログマージ |
 
-管理 API は `src/server/management/agent-settings-routes.ts` の `slice(0, 5)` で `subagentModels` を最大
-5 つに制限します。これは最初の 5 モデルオーバーライドだけを広告する Codex `spawn_agent` サーフェスと合致します。
-5 つ以降のモデルもメインピッカーに引き続き表示でき、正確な ID で呼び出し可能です。
+管理 API は `src/server/management/subagent-model-routes.ts` の `slice(0, MAX_SUBAGENT_MODELS)` で `subagentModels` を最大
+16 個に制限します。これは最初の 16 モデルオーバーライドだけを広告する Codex `spawn_agent` サーフェスと合致します。
+16 個以降のモデルもメインピッカーに引き続き表示でき、正確な ID で呼び出し可能です。
 
 ## 同じ priority 内の順序
 
@@ -48,7 +48,7 @@ selector がない場合の priority は次のとおりです。
 
 その後 `orderForSubagents()` が stable sort を使い、フィーチャー済みモデルを `subagentModels` に書いた順に
 前に動かします。フィーチャー以外のモデルは前に決定されたプロバイダー/ID アルファベット相対順序を保ちます
-(`src/codex/catalog/sync.ts`)。項目生成時の featured rank も priority `0` から `4` に変換されるため
+(`src/codex/catalog/sync.ts`)。項目生成時の featured rank も priority `0` から `15` に変換されるため
 Codex の priority ソートでもこの先頭順序は保存されます。
 
 ## 公開可否と順序は別物
@@ -64,7 +64,7 @@ Codex の priority ソートでもこの先頭順序は保存されます。
 
 有効な account selector がなく、featured リストが空でない場合の最終順序は次のとおりです。
 
-1. 設定された `subagentModels` 順どおりに、priority `0` から `4` を受けたモデル
+1. 設定された `subagentModels` 順どおりに、priority `0` から `15` を受けたモデル
 2. 残りのすべてのルーティングモデル、プロバイダー順とモデル ID 順アルファベットソート、priority `5`
 3. カタログマージ過程で featured ブロックの下に押し下げられた選択されていないネイティブモデル
 
@@ -99,9 +99,9 @@ subagentModels = [
 | 7 以降 | 残りのルーティングモデル | `5` | プロバイダー アルファベット順、同じプロバイダー内ではモデル ID アルファベット順 |
 | ルーティングモデルの後 | 残りのネイティブモデル | `featured.length + 100` 以上 | 選択されていないネイティブモデルは featured ブロックの下に移動 |
 
-最初の 5 項目は `spawn_agent` に広告されるオーバーライドで、残りは通常のピッカー順序に続きます。
+最初の 16 項目は `spawn_agent` に広告されるオーバーライドで、残りは通常のピッカー順序に続きます。
 
-account selector がある場合、5 項目の制限は bare native の選択が selector-qualified グループへ
+account selector がある場合、16 項目の制限は bare native の選択が selector-qualified グループへ
 展開された後に適用されます。
 
 ## 順序を変える方法
@@ -109,7 +109,7 @@ account selector がある場合、5 項目の制限は bare native の選択が
 先頭モデルの順序を変更するサポート手段は、`subagentModels` を並べ替えることです。
 ダッシュボードの **Sub-agents** ページでは bare native id と routed id を並べ替えられます。
 設定と `ocx agent subagents set` は exact account-qualified
-`<selector>/<native-openai-model>` id も受け付けます。ダッシュボードは保存済みの id を現在利用できなくても保持します。設定する id は最大 5 つにしてください。account selector がある
+`<selector>/<native-openai-model>` id も受け付けます。ダッシュボードは保存済みの id を現在利用できなくても保持します。設定する id は最大 16 個にしてください。account selector がある
 場合は 1 つの bare native が複数の selector-qualified 行に展開されるため、設定した選択肢と公開
 される行は必ずしも一対一ではありません。
 
@@ -140,15 +140,15 @@ account selector がある場合、5 項目の制限は bare native の選択が
 動作を保つには、bare ID を取り除いてください。未設定、空、空白だけ、手動設定のルーティング ID だけの一覧は
 従来どおり動作します。
 
-`modelPickerOrder` は、自然な優先順位から最大 5 件の推奨候補を選ぶ OpenCodex の
+`modelPickerOrder` は、自然な優先順位から最大 16 件の推奨候補を選ぶ OpenCodex の
 サブエージェント向けガイダンス計算を保持します。移動した各行の自然な優先順位はネイティブの
 `priority` とは別に残り、ピッカー順だけを変えてもこの計算結果は変わりません。
 正確なモデル名を指定する override の利用資格を制限するものでもありません。広告リストは許可リストではなく、
 認証、モデル、effort、バックエンドに関する既存の制約は引き続き適用されます。
 
-ネイティブ Codex はネイティブの `priority` に従い、利用可能でピッカーに表示されるモデルの先頭 5 件を
+ネイティブ Codex はネイティブの `priority` に従い、利用可能でピッカーに表示されるモデルの先頭 16 件を
 `spawn_agent` に広告します。これは V1 と、モデル override を公開している V2 に当てはまります。
-そのため、OpenCodex の推奨候補が同じでも、ピッカー順を変えると広告される 5 件は変わる場合があります。
+そのため、OpenCodex の推奨候補が同じでも、ピッカー順を変えると広告される 16 件は変わる場合があります。
 V1 には OpenCodex の推奨候補リストを注入しません。V2 にはクライアントのカタログ状態が許す場合に
 自然な優先順位に基づくガイダンスを追加できますが、ネイティブツールの広告リストは並び替えません。
 

@@ -16,7 +16,7 @@ import { InEffectSummary } from "../components/v2-subagents/InEffectSummary";
 import { formatNamespacedModelId } from "../provider-icons";
 import { sectionAnchorId } from "../section-anchors";
 
-type CachedSubagents = { available: string[]; chosen: string[]; fallback?: string[]; pollMs?: number; fallbackAvailable?: string[] };
+type CachedSubagents = { available: string[]; chosen: string[]; unavailable?: string[]; fallback?: string[]; pollMs?: number; fallbackAvailable?: string[] };
 
 const UNLOADED_ULTRA_MODE: UltraModeState = {
   enabled: false, hintText: null, recommendation: null,
@@ -241,7 +241,7 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
     // Auxiliary fallback discovery must neither reject nor delay the roster resource.
     const rosterReadRevision = rosterRevision.current;
     const rosterRes = await fetch(`${apiBase}/api/subagent-models`, { signal });
-    const response = await readJsonOrThrow<{ available?: string[]; chosen?: string[] }>(rosterRes, t("sub.loadFail"));
+    const response = await readJsonOrThrow<{ available?: string[]; chosen?: string[]; unavailable?: string[] }>(rosterRes, t("sub.loadFail"));
     if (!response) throw new Error(t("sub.loadFail"));
     const available = response.available ?? [];
     const availableSet = new Set(available);
@@ -249,6 +249,7 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
     const next = {
       ...fallbackSnapshot.current,
       available,
+      ...(response.unavailable ? { unavailable: response.unavailable } : {}),
       chosen: rosterCurrent ? (response.chosen ?? []).filter(model => availableSet.has(model)) : committed.current?.chosen ?? [],
     };
     if (signal?.aborted) throw signal.reason;
@@ -351,7 +352,7 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
       setFallback(d.models);
       setFallbackPollMs(d.pollMs);
       fallbackSnapshot.current = { ...fallbackSnapshot.current, fallback: d.models, pollMs: d.pollMs };
-      const next = { available, chosen: committed.current?.chosen ?? [], ...fallbackSnapshot.current };
+      const next = { ...committed.current, available, chosen: committed.current?.chosen ?? [], ...fallbackSnapshot.current };
       committed.current = next;
       writeSessionListCache(cacheKey, next);
       setOk(true);
@@ -413,6 +414,7 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
         available={available}
         fallbackAvailable={fallbackAvailable ?? []}
         chosen={chosen}
+        unavailable={snapshot?.unavailable}
         onToggle={toggle}
         onMove={move}
         fallback={fallback}
@@ -434,6 +436,7 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
           available: delegation.available,
           guidanceEnabled: delegation.guidanceEnabled,
           syncCodexDefaults: delegation.syncCodexDefaults,
+          anyModel: delegation.anyModel,
           saving: delegation.saving,
           onSave: patch => { void delegation.save(patch); },
           ultraMode,

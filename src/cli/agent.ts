@@ -14,6 +14,7 @@ import {
   takeOption,
   type RuntimeApiDeps,
 } from "./runtime-api";
+import { MAX_SUBAGENT_MODELS } from "../config/subagent-models";
 
 interface WebSearchModelOption {
   value: string;
@@ -25,7 +26,7 @@ interface WebSearchModelOption {
 const USAGE = `Usage:
   ocx agent [status] [--json]
   ocx agent injection <status|set> [--model <id|->] [--effort <level|->]
-      [--prompt <text|->] [--guidance <on|off>] [--sync-codex-defaults <on|off>] [--json]
+      [--prompt <text|->] [--guidance <on|off>] [--any-model <on|off>] [--sync-codex-defaults <on|off>] [--json]
   ocx agent injection suggest <work description> [--model <id>] [--apply] [--json]
   ocx agent effort <status|set> [--main <level|->] [--subagent <level|->] [--json]
   ocx agent subagents <status|set|clear> [model,model...] [--json]
@@ -132,12 +133,14 @@ async function injection(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   const effort = clearable(takeOption(args, "--effort"));
   const prompt = clearable(takeOption(args, "--prompt"));
   const guidance = takeBooleanOption(args, "--guidance");
+  const anyModel = takeBooleanOption(args, "--any-model");
   rejectArgs(args, USAGE);
   const body: Record<string, unknown> = {};
   if (model !== undefined) body.model = model;
   if (effort !== undefined) body.effort = effort;
   if (prompt !== undefined) body.prompt = prompt;
   if (guidance !== undefined) body.multiAgentGuidanceEnabled = guidance;
+  if (anyModel !== undefined) body.subagentAnyModel = anyModel;
   if (Object.keys(body).length === 0) throw new CliUsageError("at least one injection option is required", USAGE);
   const result = await runtimeRequest("/api/injection-model", { method: "PUT", body: JSON.stringify(body) }, deps);
   printData(result, wantsJson, ["Agent injection settings updated."]);
@@ -192,7 +195,9 @@ async function subagents(argv: string[], deps: RuntimeApiDeps): Promise<void> {
     models = csv(raw) ?? [];
   } else throw new CliUsageError(`unknown subagents action ${action}`, USAGE);
   rejectArgs(args, USAGE);
-  if (models.length > 5) throw new CliUsageError("at most 5 subagent models are allowed", USAGE);
+  if (models.length > MAX_SUBAGENT_MODELS) {
+    throw new CliUsageError(`at most ${MAX_SUBAGENT_MODELS} subagent models are allowed`, USAGE);
+  }
   const result = await runtimeRequest("/api/subagent-models", { method: "PUT", body: JSON.stringify({ models }) }, deps);
   printData(result, wantsJson, [`Subagent roster: ${models.join(", ") || "cleared"}`]);
 }

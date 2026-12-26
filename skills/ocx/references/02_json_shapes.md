@@ -340,7 +340,7 @@ replace missing evidence with the requested value. Pending or native apply refus
 can also make the saved result nonzero.
 
 Injection default-sync writes return `{ok, multiAgentGuidanceEnabled,
-syncCodexSubagentDefaults, model, effort, prompt}` with actual normalized values.
+subagentAnyModel, syncCodexSubagentDefaults, model, effort, prompt}` with actual normalized values.
 New sidecar-option writes return `{ok, webSearch|vision, codexWebSearch}`; the selected
 section contains validated public fields only. `codexWebSearch` is `{applied:true}`
 or `{applied:false, reason, retryable}`. An unverified new field is marked as such;

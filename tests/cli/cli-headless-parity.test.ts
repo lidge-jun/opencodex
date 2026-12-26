@@ -1134,6 +1134,26 @@ describe("headless GUI parity CLI", () => {
     ]);
   });
 
+  test("agent injection --any-model sends one boolean and refuses anything else", async () => {
+    const runtime = fakeRuntime();
+    expect(await handleAgentCommand(["injection", "set", "--any-model", "on", "--json"], runtime.deps)).toBe(0);
+    expect(await handleAgentCommand(["injection", "set", "--any-model", "off", "--json"], runtime.deps)).toBe(0);
+    expect(await handleAgentCommand(["injection", "set", "--any-model", "maybe", "--json"], runtime.deps)).not.toBe(0);
+    expect(runtime.requests.map(row => [row.path, row.body])).toEqual([
+      ["/api/injection-model", { subagentAnyModel: true }],
+      ["/api/injection-model", { subagentAnyModel: false }],
+    ]);
+  });
+
+  test("agent roster accepts sixteen models and refuses a seventeenth before any request", async () => {
+    const runtime = fakeRuntime();
+    const roster = (count: number) => Array.from({ length: count }, (_, i) => `a/m-${i}`);
+    expect(await handleAgentCommand(["subagents", "set", roster(17).join(","), "--json"], runtime.deps)).not.toBe(0);
+    expect(runtime.requests).toEqual([]);
+    expect(await handleAgentCommand(["subagents", "set", roster(16).join(","), "--json"], runtime.deps)).toBe(0);
+    expect(runtime.requests.map(row => row.body)).toEqual([{ models: roster(16) }]);
+  });
+
   test("agent roles reads and sets through the role-model routes, --json in any position", async () => {
     const runtime = fakeRuntime(req => req.method === "GET" ? { lazycodex: { detected: true }, omoJsonc: { state: "absent" }, roles: [] } : undefined);
     const logSpy = spyOn(console, "log").mockImplementation(() => {});

@@ -1225,6 +1225,20 @@ describe("opencodex config defaults", () => {
     }
   });
 
+  test("subagentAnyModel is off by default and a malformed value only turns it off", () => {
+    const base = {
+      port: 12345,
+      providers: { local: { adapter: "openai-chat", baseUrl: "https://api.example.test/v1", apiKey: "k" } },
+      defaultProvider: "local",
+    };
+    expect(getDefaultConfig().subagentAnyModel).toBeUndefined();
+    writeConfig({ ...base, subagentAnyModel: true });
+    expect(loadConfig().subagentAnyModel).toBe(true);
+    writeConfig({ ...base, subagentAnyModel: "yes" });
+    expect(loadConfig().subagentAnyModel).toBeUndefined();
+    expect(loadConfig().defaultProvider).toBe("local");
+  });
+
   test("agentTaskRecovery is explicit, bounded, and degrades invalid hand edits", () => {
     const base = {
       port: 12345,

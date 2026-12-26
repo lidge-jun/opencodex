@@ -20,15 +20,15 @@ catalog with no eligible Codex account selectors. With `N` eligible selectors, f
 use `N` as a stride: a bare native choice at configured rank `i` expands to selector rows at
 priorities `i * N + j`, where `j` is the selector's zero-based position; a routed choice uses
 `i * N`; and an exact selector-qualified choice uses `i * N + j` for its selector. Unselected routed
-rows are moved outside those selector groups. Codex still advertises only the first five
-picker-visible rows.
+rows are moved outside those selector groups. Codex still advertises only the first 16
+picker-visible rows (the first five before Codex 0.171).
 
 Without complete-picker ordering or a saved preset, the relevant no-selector priorities are:
 
 | Catalog entry | Priority | Source |
 | --- | ---: | --- |
-| `subagentModels[i]` | `i` (`0` through `4`) | The featured rank map in `src/codex/catalog/sync.ts` |
-| Other routed models | `5` | Routed entry creation in `src/codex/catalog/sync.ts` |
+| `subagentModels[i]` | `i` (`0` through `15`) | The featured rank map in `src/codex/catalog/sync.ts` |
+| Other routed models | `5`, or `16` with more than five featured models | `routedNaturalPriority` in `src/codex/catalog/subagent-roster.ts` |
 | Non-featured routed models listed in `modelPickerOrder` | `1000 + i` | Display-only picker rank in `src/codex/catalog/sync.ts` |
 | Native GPT slugs without a featured list | `sourcePriority` (fallback `9`) | Shared native source-priority resolver |
 | Unselected native models while a featured list exists | `featured.length + 100 + sourcePriority` | Shared native source-priority resolver |
@@ -43,14 +43,14 @@ repeated sync or featuring and later unfeaturing a native. The live Codex model 
 catalog and models cache use the same priorities for the same inputs. Account-selector groups
 retain their separate stride policy; complete-picker ordering remains the final override.
 
-The management API limits `subagentModels` to five entries with `slice(0, 5)` in
-`src/server/management/agent-settings-routes.ts`. This matches the Codex `spawn_agent` surface, which
-advertises only the first five model overrides. Models outside those five can still remain visible
+The management API keeps the first 16 `subagentModels` entries (`MAX_SUBAGENT_MODELS` in
+`src/config/subagent-models.ts`). This matches the Codex `spawn_agent` surface, which advertises
+only the first 16 model overrides since Codex 0.171. Models outside those 16 can still remain visible
 in the main picker and callable by their exact id.
 
 ## How ties are ordered
 
-All ordinary routed models have priority `5`, so they need a tie-breaker. Before catalog entries are
+All ordinary routed models share one priority, so they need a tie-breaker. Before catalog entries are
 built, `gatherRoutedModels()` sorts the routed model list by provider name and then by model id, both
 alphabetically (`src/codex/catalog/provider-fetch.ts`).
 
@@ -62,7 +62,7 @@ This means neither of these configuration details changes the final order:
 `orderForSubagents()` then uses a stable sort to move configured featured picks to the front in the
 same order as `subagentModels`. Non-featured models keep the provider/id alphabetical relative order
 established earlier (`src/codex/catalog/sync.ts`). The featured rank is also converted to
-priorities `0` through `4` when entries are built, so Codex's priority sort preserves that leading
+priorities from `0` when entries are built, so Codex's priority sort preserves that leading
 sequence.
 
 ## Visibility is separate from ordering
@@ -78,8 +78,8 @@ only change whether a model is included.
 
 With no eligible account selectors and a non-empty featured list, the resulting order is:
 
-1. Models in the exact configured `subagentModels` order, with priorities `0` through `4`.
-2. All remaining routed models, ordered alphabetically by provider and then model id, at priority `5`.
+1. Models in the exact configured `subagentModels` order, with priorities from `0`.
+2. All remaining routed models, ordered alphabetically by provider and then model id, at priority `5` (`16` with more than five featured models).
 3. Unselected native models, pushed below the featured block during catalog merge.
 
 Without `subagentModels`, routed models remain at priority `5`, native GPT entries use their normal
@@ -113,8 +113,8 @@ The picker begins as follows:
 | 7 onward | Remaining routed models | `5` | Provider alphabetically, then model id alphabetically |
 | After routed models | Remaining native models | `featured.length + 100 + sourcePriority` | Source order is preserved within the native band |
 
-The first five entries are the overrides advertised to `spawn_agent`; the rest continue in the
-normal picker order. With account selectors, the five-entry limit applies after bare native choices
+The first 16 entries are the overrides advertised to `spawn_agent`; the rest continue in the
+normal picker order. With account selectors, the 16-entry limit applies after bare native choices
 have expanded into selector-qualified groups.
 
 ## Changing the order
@@ -122,7 +122,7 @@ have expanded into selector-qualified groups.
 Use `subagentModels` to choose and order the leading models that Codex also advertises to
 `spawn_agent`. The dashboard's **Sub-agents** page can reorder bare native and routed ids. Use
 `ocx agent subagents set` or edit the opencodex configuration for exact
-`<selector>/<native-openai-model>` choices; the dashboard retains those ids once saved, including choices currently unavailable. Use at most five configured ids. With account selectors, one bare native
+`<selector>/<native-openai-model>` choices; the dashboard retains those ids once saved, including choices currently unavailable. Use at most 16 configured ids. With account selectors, one bare native
 choice can expand into multiple selector-qualified catalog rows, so configured choices and
 advertised rows are not necessarily one-to-one.
 
@@ -170,15 +170,15 @@ a bare native id now activates complete-picker ordering, including featured rows
 Remove bare native ids to keep the previous routed-only behavior. Unset, empty and
 manual routed-only lists retain their behavior; OpenCodex's natural-priority guidance candidate calculation is unchanged.
 
-`modelPickerOrder` preserves OpenCodex's natural-priority calculation of up to five preferred
+`modelPickerOrder` preserves OpenCodex's natural-priority calculation of up to 16 preferred
 candidates for subagent guidance. Each moved row retains its natural priority separately from
 its native `priority`; changing picker order alone must not change that OpenCodex calculation.
 It does not restrict eligibility for an exact-name model override: the native advertised list
 is not an allowlist, and existing authentication, model/effort and backend constraints still apply.
 
-Native Codex uses native `priority` to select the first five eligible picker-visible models
+Native Codex uses native `priority` to select the first 16 eligible picker-visible models
 advertised by `spawn_agent` on V1 and on V2 when model overrides are exposed. Those advertised
-five may therefore change with picker order, even when OpenCodex's preferred candidates remain
+models may therefore change with picker order, even when OpenCodex's preferred candidates remain
 unchanged. V1 receives no OpenCodex preferred-roster injection. V2 may additionally receive
 OpenCodex's natural-priority guidance when the client catalog state permits; that guidance does
 not reorder the native tool's advertised list.
@@ -192,9 +192,9 @@ On **Models**, choose **Default**, **A–Z by model**, **Group by provider**, or
 
 An older saved array without a preset is shown as **Custom order**. Apply a preset once to enable automatic updates.
 
-The controls use `GET/PUT /api/subagent-models`: `chosen` and `available` retain saved roster choices, including disabled or missing models; `pickerAvailable` contains only eligible routed catalog ids. The Models page sends `pickerOrder` and `pickerOrderMode`, never `models`. Roster-only saves preserve picker settings. Invalid combined updates and failed persistence leave the previous picker/roster state intact.
+The controls use `GET/PUT /api/subagent-models`: `chosen` and `available` retain saved roster choices, including disabled or missing models, and `unavailable` names those; `pickerAvailable` contains only eligible routed catalog ids. The Models page sends `pickerOrder` and `pickerOrderMode`, never `models`. Roster-only saves preserve picker settings. Invalid combined updates and failed persistence leave the previous picker/roster state intact.
 
-Routed presets order all current routed rows, including featured models; native rows retain their own priorities. They affect the Codex catalog and Claude discovery's routed groups; Claude's native prefix and explicit Desktop profile/alias ownership remain unchanged. OpenCodex guidance ranks and configured fallback settings are preserved, but native Codex's advertised five and recommended default can change with display priority. Saving does not restart clients; a catalog refresh may remain pending, and clients holding an old catalog may need reopening.
+Routed presets order all current routed rows, including featured models; native rows retain their own priorities. They affect the Codex catalog and Claude discovery's routed groups; Claude's native prefix and explicit Desktop profile/alias ownership remain unchanged. OpenCodex guidance ranks and configured fallback settings are preserved, but native Codex's advertised models and recommended default can change with display priority. Saving does not restart clients; a catalog refresh may remain pending, and clients holding an old catalog may need reopening.
 
 
 ### Custom routed order

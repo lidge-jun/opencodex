@@ -50,9 +50,9 @@ yüzeyine ait olduğunu belirtir.
 
 ## `spawn_agent` hangi modelleri sunar?
 
-Codex, `spawn_agent` araç açıklamasında en fazla beş model listeler ve bunları kendisi seçer: seçicide görünen katalog satırlarını `priority` değerine göre küçükten büyüğe sıralar ve ilk beşini alır. **Subagents** sayfasındaki kadro (`subagentModels`) bu listeyi yalnızca kendi modellerine kadro sırasıyla en düşük öncelikleri vererek etkiler (hesap seçicisi yoksa `0` ile `4` arası). Listeyi kadroyla sınırlamaz.
+Codex, `spawn_agent` araç açıklamasında en fazla 16 model (Codex 0.171 öncesinde beş) listeler ve bunları kendisi seçer: seçicide görünen katalog satırlarını `priority` değerine göre küçükten büyüğe sıralar ve ilk 16'sını alır. **Subagents** sayfasındaki kadro (`subagentModels`) bu listeyi yalnızca kendi modellerine kadro sırasıyla en düşük öncelikleri vererek etkiler (hesap seçicisi yoksa `0` ile `15` arası). Listeyi kadroyla sınırlamaz.
 
-Bir ile dört arasında model öne çıkarırsanız Codex kalan yuvaları önceliğe göre sonraki satırlarla doldurur. Bu satırları siz seçmediniz ve pano hangilerinin girdiğini göstermez. Hangi satırların gireceği kataloğa bağlıdır:
+16'dan az model öne çıkarırsanız Codex kalan yuvaları önceliğe göre sonraki satırlarla doldurur. Bu satırları siz seçmediniz ve pano hangilerinin girdiğini göstermez. Hangi satırların gireceği kataloğa bağlıdır:
 
 | Katalog | Kalan yuvaları dolduran satırlar |
 | --- | --- |
@@ -72,17 +72,17 @@ Bir ile dört arasında model öne çıkarırsanız Codex kalan yuvaları öncel
 | 3 | `deepseek/deepseek-v4-flash` | `5` | Alfabetik olarak kalan ilk yönlendirilmiş satır |
 | 4 | `google/gemini-3-pro` | `5` | Sonraki yönlendirilmiş satır |
 | 5 | `moonshot/kimi-k3` | `5` | Sonraki yönlendirilmiş satır |
-| 6+ | `zai/glm-5.2`, ardından yerel GPT satırları | `5`, ardından `102 + sourcePriority` | Beşin dışında |
+| 6–16 | `zai/glm-5.2`, ardından yerel GPT satırları | `5`, ardından `102 + sourcePriority` | Kalan satırlar, toplam 16'ya kadar |
 
-Kadro boşsa opencodex hiçbir satırı sabitlemez ve beş yuva kataloğun normal önceliklerine göre belirlenir.
+Kadro boşsa opencodex hiçbir satırı sabitlemez ve 16 yuva kataloğun normal önceliklerine göre belirlenir.
 
-Doldurulan yuvalar sıradan sunumlardır; ana ajan bu modellerden birini seçebilir. Liste bir izin listesi de değildir: ana ajan tam adını verirse Codex beşin dışındaki bir katalog modelini de kabul eder. Codex'in sunduğu listeyi denetlemek için:
+Doldurulan yuvalar sıradan sunumlardır; ana ajan bu modellerden birini seçebilir. Liste bir izin listesi de değildir: ana ajan tam adını verirse Codex 16'nın dışındaki bir katalog modelini de kabul eder. Codex'in sunduğu listeyi denetlemek için:
 
-- Beş model öne çıkarın. Kadro doluysa doldurulacak yuva kalmaz.
+- 16 model öne çıkarın. Kadro doluysa doldurulacak yuva kalmaz.
 - Hiç sunulmasını istemediğiniz bir modeli devre dışı bırakın ya da sağlayıcısının `selectedModels` listesine eklemeyin. Devre dışı ya da seçilmemiş bir model seçiciden çıkar ve yuva dolduramaz.
 - `modelPickerOrder`, Codex'in sıralamada kullandığı öncelikleri değiştirir. Yalnızca yönlendirilmiş satırlardan oluşan bir liste, listelenen öne çıkarılmamış satırları `1000` ve üzerine taşır; bu yüzden listelenmemiş yönlendirilmiş satırlar yuvaları önce doldurur. Yalın bir yerel kimlik içeren liste, öne çıkarılan satırlar dahil tüm seçiciyi sıralar: listelenen satırlar önce gelir ve listelenmemiş her satırdan önce sunulan yuvaları alır. Bkz. [Model ordering](/guides/model-ordering/).
 
-v2'de Codex beşi almadan önce `"disabled"` olarak sabitlenmiş satırları atlar; geri kalanı aynı şekilde çalışır. opencodex v2 yönlendirmesindeki kadro (`{{roster}}`) yalnızca beşin içindeki yapılandırılmış kadro modellerini adlandırır; dolgu modelleri Codex'in araç açıklamasında görünür, opencodex yönlendirmesinde hiç görünmez. Codex kataloğu oturum başlarken okur; bu yüzden kadro değişikliği yeni oturumlarda geçerli olur.
+v2'de Codex 16'sını almadan önce `"disabled"` olarak sabitlenmiş satırları atlar; geri kalanı aynı şekilde çalışır. opencodex v2 yönlendirmesindeki kadro (`{{roster}}`) yalnızca 16'nın içindeki yapılandırılmış kadro modellerini adlandırır; dolgu modelleri Codex'in araç açıklamasında görünür, opencodex yönlendirmesinde hiç görünmez. Codex kataloğu oturum başlarken okur; bu yüzden kadro değişikliği yeni oturumlarda geçerli olur.
 
 ## Yetkilendirme modeli ve çaba
 
@@ -268,7 +268,7 @@ Yönetim API'si eşleşen `GET` ve `PUT` uç noktalarını sunar:
 | `/api/v2` | Arayüz modu, yerel özellik bayrağı ve iş parçacığı ayarları |
 | `/api/injection-model` | Tercih edilen model, çaba, özel istem, rehberlik ve yerel varsayılan senkronizasyonu |
 | `/api/effort-caps` | Ana ajan ve alt ajan çaba tavanları |
-| `/api/subagent-models` | En fazla beş modelden oluşan sıralı kadro |
+| `/api/subagent-models` | En fazla 16 modelden oluşan sıralı kadro |
 | `/api/subagent-model-fallback` | Küresel geri dönüş sırası ve yoklama aralığı |
 
 Örneğin:
@@ -299,13 +299,13 @@ sayıya ayarlayan bir spawn kullanın.
 
 ### Yapılandırılmış bir model neden v2 kadrosunda eksik?
 
-Seçicide gizlenmiş olabilir, beş modelli görüntüleme sınırının dışında olabilir,
+Seçicide gizlenmiş olabilir, 16 modelli görüntüleme sınırının dışında olabilir,
 katalogda eksik olabilir veya v1'e sabitlenmiş olabilir. Bir `"v2"`, `null` veya
 bulunmayan arayüz değeri uygundur; gerçek bir `"v1"` sabitlemesi uygun değildir.
 
 ### `spawn_agent` neden öne çıkarmadığım modelleri listeliyor?
 
-Codex sunduğu en fazla beş yuvayı katalogdan önceliğe göre doldurur. Beşten az model öne çıkardığınızda kalan yuvaları sonraki satırlar alır; yukarıdaki "`spawn_agent` hangi modelleri sunar?" bölümüne bakın.
+Codex sunduğu en fazla 16 yuvayı katalogdan önceliğe göre doldurur. 16'dan az model öne çıkardığınızda kalan yuvaları sonraki satırlar alır; yukarıdaki "`spawn_agent` hangi modelleri sunar?" bölümüne bakın.
 
 ### Mod değişiklikleri çalışan oturumları etkiler mi?
 

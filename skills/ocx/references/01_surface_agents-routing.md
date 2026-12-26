@@ -82,7 +82,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx agent injection`
 
-Usage: `ocx agent injection status [--json]; ocx agent injection set [--model <id|->] [--effort <level|->] [--prompt <text|->] [--guidance <on|off>] [--sync-codex-defaults <on|off>] [--json]; ocx agent injection suggest <work description> [--model <id>] [--apply] [--json]`
+Usage: `ocx agent injection status [--json]; ocx agent injection set [--model <id|->] [--effort <level|->] [--prompt <text|->] [--guidance <on|off>] [--any-model <on|off>] [--sync-codex-defaults <on|off>] [--json]; ocx agent injection suggest <work description> [--model <id>] [--apply] [--json]`
 
 Show or set the delegation model and effort, or suggest both for a described piece of delegated work.
 
@@ -101,6 +101,7 @@ State-changing: yes. JSON mode: `payload`.
 | `--effort` | string | set: the delegation reasoning effort, - clears it. |
 | `--prompt` | string | set: a custom guidance prompt, - clears it. |
 | `--guidance` | string | set: on or off for OpenCodex delegation guidance. |
+| `--any-model` | string | set: on or off for sending the agent every enabled model id, so it can run a sub-agent on any model the user names. |
 | `--apply` | boolean | suggest: write the proposed model and effort through the delegation settings write. |
 | `--sync-codex-defaults` | string | set only: enable/disable the existing model-dependent default-sync policy. |
 
@@ -605,7 +606,7 @@ State-changing: no. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit structured JSON. |
 
-- At most five models; clear sends an empty roster. agent roster is an alias.
+- At most 16 models; clear sends an empty roster. agent roster is an alias.
 
 ### `ocx agent subagents set`
 
@@ -623,7 +624,7 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit structured JSON. |
 
-- At most five models; clear sends an empty roster. agent roster is an alias.
+- At most 16 models; clear sends an empty roster. agent roster is an alias.
 
 ### `ocx agent subagents clear`
 
@@ -641,7 +642,7 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--json` | boolean | Emit structured JSON. |
 
-- At most five models; clear sends an empty roster. agent roster is an alias.
+- At most 16 models; clear sends an empty roster. agent roster is an alias.
 
 ### `ocx agent fallback`
 

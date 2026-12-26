@@ -249,7 +249,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     flags: [{"name": "--json", "value": "boolean", "summary": "Emit structured JSON."}],
     mutates: false,
     json: "payload",
-    details: ["At most five models; clear sends an empty roster. agent roster is an alias."],
+    details: ["At most 16 models; clear sends an empty roster. agent roster is an alias."],
   },
   {
     command: ["agent", "subagents", "set"],
@@ -259,7 +259,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     flags: [{"name": "--json", "value": "boolean", "summary": "Emit structured JSON."}],
     mutates: true,
     json: "payload",
-    details: ["At most five models; clear sends an empty roster. agent roster is an alias."],
+    details: ["At most 16 models; clear sends an empty roster. agent roster is an alias."],
   },
   {
     command: ["agent", "subagents", "clear"],
@@ -269,7 +269,7 @@ export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
     flags: [{"name": "--json", "value": "boolean", "summary": "Emit structured JSON."}],
     mutates: true,
     json: "payload",
-    details: ["At most five models; clear sends an empty roster. agent roster is an alias."],
+    details: ["At most 16 models; clear sends an empty roster. agent roster is an alias."],
   },
   {
     command: ["agent", "fallback"],

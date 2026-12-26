@@ -11,14 +11,14 @@ El selector de modelos Codex no conserva el orden de las declaraciones del prove
 
 El gestor de modelos de Codex ordena las entradas de catálogo visible por `priority` en orden ascendente. Descarta el orden de la matriz de catálogo, por lo que mover una entrada antes en una matriz JSON generada no la mueve antes en el selector. La implementación registra esta restricción directamente en `src/codex/catalog/sync.ts`.
 
-Por lo tanto, opencodex controla la posición de los modelos destacados asignando prioridades más bajas, no confiando en la posición de la matriz. A menos que se indique lo contrario, las prioridades fijas y el ejemplo trabajado a continuación describen un catálogo sin selectores de cuenta Codex elegibles. Con `N` selectores elegibles, las prioridades presentadas usan `N` como un paso: una elección nativa desnuda en el rango configurado `i` se expande a filas de selectores en las prioridades `i * N + j`, donde `j` es la posición basada en cero del selector; una elección encaminada usa `i * N`; y una elección calificada por selector exacta usa `i * N + j` para su selector. Las filas enrutadas no seleccionadas se mueven fuera de esos grupos selectores. Codex todavía anuncia sólo las primeras cinco filas visibles.
+Por lo tanto, opencodex controla la posición de los modelos destacados asignando prioridades más bajas, no confiando en la posición de la matriz. A menos que se indique lo contrario, las prioridades fijas y el ejemplo trabajado a continuación describen un catálogo sin selectores de cuenta Codex elegibles. Con `N` selectores elegibles, las prioridades presentadas usan `N` como un paso: una elección nativa desnuda en el rango configurado `i` se expande a filas de selectores en las prioridades `i * N + j`, donde `j` es la posición basada en cero del selector; una elección encaminada usa `i * N`; y una elección calificada por selector exacta usa `i * N + j` para su selector. Las filas enrutadas no seleccionadas se mueven fuera de esos grupos selectores. Codex todavía anuncia sólo las primeras 16 filas visibles.
 
 Sin el pedido completo del seleccionador, las prioridades relevantes de no selector son:
 
 | Entrada de catálogo | Prioridad | Fuente |
 | --- | ---: | --- |
-| `subagentModels[i]` | `i` (`0` a través de `4`) | El mapa de rango destacado en `src/codex/catalog/sync.ts` |
-| Otros modelos ruteados | `5` | Creación de la entrada encaminada en `src/codex/catalog/sync.ts` |
+| `subagentModels[i]` | `i` (`0` a través de `15`) | El mapa de rango destacado en `src/codex/catalog/sync.ts` |
+| Otros modelos ruteados | `5`, o `16` con más de cinco modelos destacados | `routedNaturalPriority` en `src/codex/catalog/subagent-roster.ts` |
 | Modelos ruteados no destacados listados en `modelPickerOrder` | `1000 + i` | Rango de selector de solo visualización en `src/codex/catalog/sync.ts` |
 | Identificadores GPT nativos sin una lista destacada | `sourcePriority` (valor de respaldo `9`) | Resolución compartida de la prioridad nativa de origen |
 | Modelos nativos no seleccionados mientras existe una lista destacada | `featured.length + 100 + sourcePriority` | Resolución compartida de la prioridad nativa de origen |
@@ -26,7 +26,7 @@ Sin el pedido completo del seleccionador, las prioridades relevantes de no selec
 La prioridad nativa de origen se obtiene del descriptor descubierto actual; si no contiene un valor válido, se consulta la copia de seguridad intacta del catálogo, el valor de origen conservado para ese mismo modelo y, por último, la instantánea del proveedor. Cada candidato debe ser un entero entre `0` y `1000`; los valores no válidos se omiten y el valor final de respaldo es `9`. Las prioridades de visualización publicadas nunca se reutilizan como prioridades de origen. Con cuatro modelos destacados, las prioridades nativas de origen `3`, `8` y ausente se convierten en `107`, `112` y `113`, respectivamente.
 Así se conserva el orden de origen de los modelos nativos detrás de las filas destacadas y las enrutadas ordinarias, incluso tras sincronizaciones repetidas o después de destacar un modelo nativo y dejar de destacarlo. La lista de modelos en vivo de Codex, el catálogo publicado y la caché de modelos usan las mismas prioridades para las mismas entradas. Los grupos de selectores de cuenta conservan su política de intervalos independiente; el orden del selector completo sigue teniendo la última palabra.
 
-La gestión API limita `subagentModels` a cinco entradas con `slice(0, 5)` en `src/server/management/agent-settings-routes.ts`. Esto coincide con la superficie Codex `spawn_agent`, que anuncia solo los primeros cinco modelos anulados. Los modelos fuera de esos cinco todavía pueden permanecer visibles en el selector principal y llamarse por su id exacto.
+La API de gestión conserva las primeras 16 entradas de `subagentModels` (`MAX_SUBAGENT_MODELS` en `src/config/subagent-models.ts`). Esto coincide con la superficie Codex `spawn_agent`, que anuncia solo los primeros 16 modelos desde Codex 0.171. Los modelos fuera de esos 16 todavía pueden permanecer visibles en el selector principal y llamarse por su id exacto.
 
 <a id="how-ties-are-ordered"></a>
 
@@ -39,7 +39,7 @@ Esto significa que ninguno de estos detalles de configuración cambia el orden f
 - el orden de las claves de declaración en el objeto `providers`;
 - el orden de los id en la matriz `models` de un proveedor.
 
-`orderForSubagents()` luego usa una ordenación estable para mover las selecciones destacadas configuradas al frente en el mismo orden que `subagentModels`. Los modelos no destacados mantienen el orden relativo alfabético proveedor/identificador establecido anteriormente (`src/codex/catalog/sync.ts`). El rango destacado también se convierte en prioridades `0` a `4` cuando se construyen las entradas, por lo que el orden de prioridad de Codex conserva esa secuencia principal.
+`orderForSubagents()` luego usa una ordenación estable para mover las selecciones destacadas configuradas al frente en el mismo orden que `subagentModels`. Los modelos no destacados mantienen el orden relativo alfabético proveedor/identificador establecido anteriormente (`src/codex/catalog/sync.ts`). El rango destacado también se convierte en prioridades `0` a `15` cuando se construyen las entradas, por lo que el orden de prioridad de Codex conserva esa secuencia principal.
 
 <a id="visibility-is-separate-from-ordering"></a>
 
@@ -55,8 +55,8 @@ Como resultado, reordenar `selectedModels` o `disabledModels` no tiene ningún e
 
 Sin selectores de cuenta elegibles y una lista de características no vacía, el pedido resultante es:
 
-1. Modelos en el orden exacto configurado `subagentModels`, con prioridades `0` a `4`.
-2. Todos los modelos enrutados restantes, ordenados alfabéticamente por proveedor y luego por ID de modelo, con prioridad `5`.
+1. Modelos en el orden exacto configurado `subagentModels`, con prioridades desde `0`.
+2. Todos los modelos enrutados restantes, ordenados alfabéticamente por proveedor y luego por ID de modelo, con prioridad `5` (`16` con más de cinco modelos destacados).
 3. Modelos nativos no seleccionados, empujados por debajo del bloque destacado durante la fusión del catálogo.
 
 Sin `subagentModels`, los modelos enrutados permanecen en la prioridad `5`, las entradas GPT nativas usan su prioridad de origen (valor de respaldo `9`) y el grupo enrutado mantiene el orden alfabético por proveedor e identificador.
@@ -90,13 +90,13 @@ El selector comienza de la siguiente manera:
 | 7 en adelante | Los modelos enrutados restantes | `5` | Proveedor alfabéticamente, luego modelar id alfabéticamente |
 | Después de los modelos enrutados | Los modelos nativos restantes | `featured.length + 100 + sourcePriority` | Se conserva el orden de origen dentro de la banda nativa |
 
-Las primeras cinco entradas son las anulaciones anunciadas a `spawn_agent`; el resto continúa en el orden normal del selector. Con los selectores de cuenta, el límite de cinco entradas se aplica después de que las opciones nativas desnudas se hayan expandido a grupos calificados por el selector.
+Las primeras 16 entradas son las anulaciones anunciadas a `spawn_agent`; el resto continúa en el orden normal del selector. Con los selectores de cuenta, el límite de 16 entradas se aplica después de que las opciones nativas desnudas se hayan expandido a grupos calificados por el selector.
 
 <a id="changing-the-order"></a>
 
 ## Cambiar el orden
 
-Utilice `subagentModels` para elegir y ordenar los modelos líderes que Codex también anuncia a `spawn_agent`. La página **Subagentes** del panel de control puede reordenar los ID nativos y enrutados. Utilice `ocx agent subagents set` o edite la configuración opencodex para las opciones exactas `<selector>/<native-openai-model>`; el panel de control conserva esas identificaciones una vez guardadas, incluidas las opciones actualmente no disponibles. Utilice como máximo cinco ID configurados. Con los selectores de cuenta, una opción nativa puede expandirse a múltiples filas de catálogo calificadas por el selector, por lo que las opciones configuradas y las filas anunciadas no son necesariamente individuales.
+Utilice `subagentModels` para elegir y ordenar los modelos líderes que Codex también anuncia a `spawn_agent`. La página **Subagentes** del panel de control puede reordenar los ID nativos y enrutados. Utilice `ocx agent subagents set` o edite la configuración opencodex para las opciones exactas `<selector>/<native-openai-model>`; el panel de control conserva esas identificaciones una vez guardadas, incluidas las opciones actualmente no disponibles. Utilice como máximo 16 ID configurados. Con los selectores de cuenta, una opción nativa puede expandirse a múltiples filas de catálogo calificadas por el selector, por lo que las opciones configuradas y las filas anunciadas no son necesariamente individuales.
 
 Si ninguna cuenta configurada admite un modelo nativo con apertura de cuenta, la solicitud falla como una opción de modelo no válida. Si las cuentas de soporte existen pero están temporalmente agotadas o no están disponibles, falla como un límite de tasa reintentable. Estos estados nunca se informan como una clave API no válida; elija otro modelo disponible o espere a que se vuelva a abrir la ventana de cuota de la cuenta capaz.
 
@@ -130,9 +130,9 @@ Las filas listadas aparecen primero en orden de array, seguidas de las filas no 
 
 Anteriormente, los identificadores nativos en `modelPickerOrder` fueron ignorados. Una lista existente que contiene un id nativo desnudo ahora activa el pedido de un selector completo, incluidas las filas destacadas. Retire los id nativos desnudos para mantener el comportamiento anterior solo enrutado. Las listas sin configurar, vacías y manuales solo enrutadas conservan su comportamiento; El cálculo de los candidatos a orientación de prioridad natural de OpenCodex no ha cambiado.
 
-`modelPickerOrder` conserva el cálculo de prioridad natural de OpenCodex de hasta cinco candidatos preferidos para la orientación de subagentes. Cada fila movida conserva su prioridad natural por separado de su `priority` nativo; el cambio de orden del selector por sí solo no debe cambiar ese cálculo de OpenCodex. No restringe la elegibilidad para una anulación de modelo de nombre exacto: la lista nativa anunciada no es una lista de permisos, y aún se aplican las restricciones de autenticación, modelo/esfuerzo y backend existentes.
+`modelPickerOrder` conserva el cálculo de prioridad natural de OpenCodex de hasta 16 candidatos preferidos para la orientación de subagentes. Cada fila movida conserva su prioridad natural por separado de su `priority` nativo; el cambio de orden del selector por sí solo no debe cambiar ese cálculo de OpenCodex. No restringe la elegibilidad para una anulación de modelo de nombre exacto: la lista nativa anunciada no es una lista de permisos, y aún se aplican las restricciones de autenticación, modelo/esfuerzo y backend existentes.
 
-Native Codex utiliza Native `priority` para seleccionar los primeros cinco modelos elegibles visibles para el selector anunciados por `spawn_agent` en V1 y en V2 cuando se exponen las anulaciones del modelo. Por lo tanto, los cinco anunciados pueden cambiar con la orden del seleccionador, incluso cuando los candidatos preferidos de OpenCodex permanecen sin cambios. V1 no recibe inyección de cartucho preferido OpenCodex. V2 también puede recibir orientación de prioridad natural de OpenCodex cuando el estado del catálogo del cliente lo permita; esa orientación no reordena la lista anunciada de la herramienta nativa.
+Native Codex utiliza Native `priority` para seleccionar los primeros 16 modelos elegibles visibles para el selector anunciados por `spawn_agent` en V1 y en V2 cuando se exponen las anulaciones del modelo. Por lo tanto, los 16 anunciados pueden cambiar con la orden del seleccionador, incluso cuando los candidatos preferidos de OpenCodex permanecen sin cambios. V1 no recibe inyección de cartucho preferido OpenCodex. V2 también puede recibir orientación de prioridad natural de OpenCodex cuando el estado del catálogo del cliente lo permita; esa orientación no reordena la lista anunciada de la herramienta nativa.
 
 `disabledModels` y los `selectedModels` de cada proveedor siguen siendo campos de visibilidad, no controles de pedido. No hay configuración separada de `modelOrder`, `providerOrder` o mapa de prioridad.
 
@@ -144,9 +144,9 @@ En **Modelos**, elija **Predeterminado**, **A–Z por modelo**, **Grupo por prov
 
 Una matriz guardada anteriormente sin ajuste preestablecido se muestra como **Orden personalizado**. Aplique un ajuste una vez para activar las actualizaciones automáticas.
 
-Los controles usan `GET/PUT /api/subagent-models`: `chosen` y `available` retienen las opciones guardadas de la lista, incluidos los modelos desactivados o desaparecidos; `pickerAvailable` contiene solo identificadores de catálogo enrutados elegibles. La página Modelos envía `pickerOrder` y `pickerOrderMode`, nunca `models`. La lista solo guarda la configuración del selector de conservación. Las actualizaciones combinadas no válidas y la persistencia fallida dejan intacto el estado anterior del selector/roster.
+Los controles usan `GET/PUT /api/subagent-models`: `chosen` y `available` retienen las opciones guardadas de la lista, incluidos los modelos desactivados o desaparecidos, y `unavailable` los enumera; `pickerAvailable` contiene solo identificadores de catálogo enrutados elegibles. La página Modelos envía `pickerOrder` y `pickerOrderMode`, nunca `models`. La lista solo guarda la configuración del selector de conservación. Las actualizaciones combinadas no válidas y la persistencia fallida dejan intacto el estado anterior del selector/roster.
 
-Los ajustes ordenan todos los modelos enrutados visibles, incluidos los destacados; las prioridades nativas no cambian. Afectan al catálogo Codex y a los grupos dirigidos del descubrimiento Claude; El prefijo nativo de Claude y la propiedad explícita de perfil/alias de escritorio permanecen sin cambios. Se conservan los rangos de guía OpenCodex y los ajustes de reserva configurados, pero los cinco anuncios de Codex nativos y el valor predeterminado recomendado pueden cambiar con la prioridad de visualización. Guardar no reinicia clientes; puede que una actualización de catálogo permanezca pendiente, y los clientes que tengan un catálogo antiguo pueden necesitar volver a abrir.
+Los ajustes ordenan todos los modelos enrutados visibles, incluidos los destacados; las prioridades nativas no cambian. Afectan al catálogo Codex y a los grupos dirigidos del descubrimiento Claude; El prefijo nativo de Claude y la propiedad explícita de perfil/alias de escritorio permanecen sin cambios. Se conservan los rangos de guía OpenCodex y los ajustes de reserva configurados, pero los 16 anuncios de Codex nativos y el valor predeterminado recomendado pueden cambiar con la prioridad de visualización. Guardar no reinicia clientes; puede que una actualización de catálogo permanezca pendiente, y los clientes que tengan un catálogo antiguo pueden necesitar volver a abrir.
 
 
 <a id="custom-routed-order"></a>

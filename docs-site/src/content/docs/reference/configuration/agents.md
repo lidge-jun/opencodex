@@ -51,10 +51,11 @@ still depends on upstream support for your account.
 | `multiAgentMode?` | `"v1" \| "default" \| "v2" \| "v2-plaintext"` | `"default"` | `v1` stamps every catalog model as v1; `v2` stamps every model as v2. `default` restores upstream pins (Sol/Terra v2, Luna v1) and otherwise follows the native `multi_agent_v2` flag. `v2-plaintext` also enables experimental plaintext task delivery and disables the global override. Catalog pins apply to new sessions; enabled compilation also affects subsequent eligible requests from existing V2 sessions. |
 | `keepNativeChatGptOnV1?` | `boolean` | `false` | When `multiAgentMode` is `"v2"`, disable the global V2 override, stamp ChatGPT-native rows as v1, and keep routed rows on v2. Codex resolves the global override before catalog pins, so both parts are required for a ChatGPT parent to spawn routed children without backend-encrypted tasks ([#92](https://github.com/lidge-jun/opencodex/issues/92)). Ignored in `v1` and `default`. |
 | `multiAgentModeByModel?` | `Record<string, "v1" \| "v2" \| "v2-plaintext">` | `{}` | Gives single catalog models their own surface, keyed by model id (`gpt-6.2-sol`, `provider/model`). A listed model uses its value for new sessions; every other model follows `multiAgentMode`. `v2-plaintext` puts the model on v2 and compiles its native v2 task messages to plaintext, with the same acknowledgement as the mode. A `v1` entry needs the global V2 override off, because Codex resolves that override before catalog pins: an explicit mode turns it off for you, and `default` refuses the entry while it is on. Set entries with `ocx v2 model-mode`. |
-| `subagentModels?` | `string[]` | `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna` | Up to five bare native, account-qualified `<selector>/<native-openai-model>`, or routed `provider/model` ids featured first in the sub-agent picker. The dashboard offers bare native and routed ids as new choices and preserves already-configured exact account-qualified ids when saving, including ids unavailable in the current catalog. To add a new exact account-qualified id, use `ocx agent subagents set` or edit the configuration. After the [one-time Astra upgrade](#astra-roster-upgrade), an explicit empty list is preserved. |
+| `subagentModels?` | `string[]` | `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna` | Up to 16 bare native, account-qualified `<selector>/<native-openai-model>`, or routed `provider/model` ids featured first in the sub-agent picker. The dashboard offers bare native and routed ids as new choices and preserves already-configured exact account-qualified ids when saving, including ids unavailable in the current catalog. To add a new exact account-qualified id, use `ocx agent subagents set` or edit the configuration. After the [one-time Astra upgrade](#astra-roster-upgrade), an explicit empty list is preserved. |
 | `injectionModel?` | `string` | — | Preferred native or routed sub-agent model used in proxy-authored v2 delegation guidance. |
 | `injectionEffort?` | `string` | — | Preferred effort (`low` through `ultra`), meaningful only with `injectionModel`. |
 | `injectionPrompt?` | `string` | — | Replaces the built-in v2 guidance body. Supports `{{model}}`, `{{effort}}`, `{{roster}}`, and `{{fallback}}`. A configured `injectionModel` is sufficient to render the custom prompt. |
+| `subagentAnyModel?` | `boolean` | — (off) | Sends every session that can start sub-agents the id of each enabled catalog model, with rules for matching a name such as "Astra 6.3". Independent of `multiAgentGuidanceEnabled`. See [Any model](/guides/sub-agent-surface/#any-model). |
 | `multiAgentGuidanceEnabled?` | `boolean` | `true` | Controls only opencodex-authored v1/v2 developer guidance; it does not change native agent defaults, tools, routing, rosters, or effort caps. |
 | `syncCodexSubagentDefaults?` | `boolean` | `false` | Opt into writing `injectionModel` and optional `injectionEffort` as Codex's native defaults during sync/restart. Requires `injectionModel`. |
 | `subagentModelFallback?` | `string[]` | `[]` | Priority-ordered global fallback models for spawned child turns. |
@@ -124,7 +125,7 @@ While a Codex CLI update owns the installation, the toggle returns retryable HTT
 
 ## Roster and guidance
 
-The effective v2 roster is the configured, picker-visible, priority-sorted first five models that
+The effective v2 roster is the configured, picker-visible, priority-sorted first 16 models that
 are present in the injected catalog and are not explicitly marked `"disabled"`. An explicit `"v2"`
 pin supports recursive workers; `"v1"`, `null`, and absent pins remain eligible as leaf workers.
 Excluded entries remain in configuration so they can become eligible later.
@@ -135,7 +136,8 @@ Surface detection uses tool shape. A namespaced `spawn_agent` with `send_input`,
 
 V1 guidance is proactive text only at `max` or `ultra`. V2 receives a proxy-authored developer
 message only when a preferred model, eligible roster, or fallback chain exists. Built-in v2 guidance
-has a 700-character budget and drops the roster first if necessary. Guidance is deduplicated across
+has a 700-character budget. A roster that does not fit loses its last models first, and the text
+says how many were left out. Guidance is deduplicated across
 replay prefixes and inserted before a trailing `compaction_trigger`.
 
 Both built-in v2 subagent guidance and custom `injectionPrompt` bodies use
