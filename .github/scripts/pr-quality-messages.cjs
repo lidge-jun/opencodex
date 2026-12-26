@@ -278,6 +278,16 @@ function buildFailureSections(failures, { pr, allowedBases, defaultBase }) {
     );
   }
 
+  if (failures.some(failure => failure.code === "stale_ci_base")) {
+    sections.push(
+      "CI still describes the previous target branch",
+      "",
+      "The target branch changed after the newest CI run for this commit was created. That run tested the merge with the old target, and changing only the target does not start a new one.",
+      "",
+      `@${pr.user.login} Push a commit to start CI against ${inlineCode(pr.base.ref)}.`
+    );
+  }
+
   const badDescription = failures.find(
     failure => failure.code === "bad_description"
   );
@@ -311,6 +321,9 @@ function failureSummary(failures, { pr }) {
     .map(failure => {
       if (failure.code === "wrong_base") {
         return `wrong base (${pr.base.ref})`;
+      }
+      if (failure.code === "stale_ci_base") {
+        return "CI predates the target branch";
       }
       if (failure.code === "bad_description") {
         return `bad description (${failure.reason})`;
