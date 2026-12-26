@@ -1,4 +1,7 @@
 {
+  "compaction-history-budget.test.ts": "responses",
+  "compaction-loop-guard.test.ts": "responses",
+  "compaction-protection.test.ts": "responses",
   "agent-assertion-routes.test.ts": "responses",
   "anthropic2-responses-parity.test.ts": "responses",
   "apply-patch-envelope.test.ts": "responses",

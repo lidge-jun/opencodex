@@ -14,7 +14,7 @@ const openaiCodes = [
   "usage_limit_reached", "slow_down", "misalignment_policy_violation", "invalid_prompt", "bio_policy", "model_not_in_plan",
   "upstream_reset_replay_refused", "upstream_response_refused", "upstream_no_response", "upstream_closed_before_response", "claude_subscription_cooldown",
   "model_not_found", "model_not_allowed_for_key", "undeclared_tool_call", "required_tool_contract_unsatisfied",
-  "structured_output_not_conforming", "structured_output_schema_invalid",
+  "structured_output_not_conforming", "structured_output_schema_invalid", "compaction_loop_detected",
   "translation_buffer_limit", "invalid_refusal", "unsupported_feature", "agent_assertion_unsupported", "upstream_error",
   "upstream_sse_truncated", "upstream_sse_error", "upstream_sse_unterminated", "upstream_sse_invalid", "upstream_stream_incomplete", "upstream_stream_error", "upstream_stall_timeout",
   "upstream_incomplete", "server_busy", "outbound_body_too_large", "codex_no_account", "memory_model_target_unavailable", "intercept_target_unavailable",
@@ -32,6 +32,7 @@ export const ANTHROPIC_ERROR_TYPES = literalMap(["invalid_request_error", "authe
 export const ANTHROPIC_ERROR_CODES = literalMap([...ANTHROPIC_ERROR_TYPES.values(), ...openaiCodes, "desktop_model_mapping_unavailable", "thread_unsupported_request"] as const);
 export const CLAUDE_CONTEXT_OVERFLOW_MESSAGE = "prompt is too long: The request exceeds the model's context window.";
 export const CLIENT_ERROR_CONTRACTS = {
+  compaction_loop_detected: "Automatic compaction stopped after repeated rapid attempts for this task. The original session is unchanged. Review the history budget, then send a new instruction in this conversation or run one manual /compact; retrying this automatic request unchanged will not succeed.",
   context_overflow: "The request exceeds the model's context window.",
   cyber_policy: CYBER_POLICY_FALLBACK_MESSAGE,
   invalid_prompt: "The provider refused this request.",
@@ -84,6 +85,7 @@ export function isPausedTurn(context: object | undefined): boolean {
   return context !== undefined && pausedTurns.has(context);
 }
 const CODE_MESSAGES: ReadonlyMap<string, string> = new Map([
+  ["compaction_loop_detected", CLIENT_ERROR_CONTRACTS.compaction_loop_detected],
   ["context_length_exceeded", CLIENT_ERROR_CONTRACTS.context_overflow],
   ["upstream_incomplete", CLIENT_ERROR_CONTRACTS.stream_incomplete],
   ["upstream_stream_incomplete", CLIENT_ERROR_CONTRACTS.stream_incomplete],

@@ -68,7 +68,8 @@ import { bundledCatalogCacheState, bundledCatalogObservationSnapshot, bundledCod
 import { isMultiAgentV2Enabled } from "../features";
 import { clampCatalogModelsToCodexSupport } from "./effort";
 import { suppressedSyntheticMaxCatalogSlugs } from "./model-hints";
-import { filterCatalogVisibleModels, gatherRoutedModels, type CatalogGatherProviderModelOutcome } from "./provider-fetch";
+import { gatherRoutedModels, type CatalogGatherProviderModelOutcome } from "./provider-fetch";
+import { filterCodexCatalogVisibleModels } from "./model-visibility";
 import { comboCatalogDescriptions, dedupeCatalogEntriesBySlug, enforceCatalogSlugUniqueness, exactComboCatalogSlugs, type ComboCatalogOmission } from "./aggregation";
 import {
   withCatalogWriteSerialization,
@@ -335,7 +336,7 @@ function writeRetainedCatalogSync({
 
   // Hide disabled models from Codex, then feature the chosen subagent models (native OR routed)
   // by giving them the lowest priority — see buildCatalogEntries for why priority, not array order.
-  const enabledGo = filterCatalogVisibleModels(goModels, config);
+  const enabledGo = filterCodexCatalogVisibleModels(goModels, config);
   const featured = config.subagentModels ?? [];
   const orderedGoModels = orderForSubagents(enabledGo, featured); // stable tie-break among equal priorities
   const suppressedSyntheticMaxSlugs = suppressedSyntheticMaxCatalogSlugs(
@@ -692,7 +693,7 @@ export async function syncCatalogModels(
     resolveAdmittedCodexModelEntitlements(config),
   ]);
   const pickerSnapshot = providerModelOutcomes.some(outcome => outcome.state === "degraded")
-    ? null : await refreshMostUsedPickerSnapshot(config, filterCatalogVisibleModels(goModels, config));
+    ? null : await refreshMostUsedPickerSnapshot(config, filterCodexCatalogVisibleModels(goModels, config));
   let snapshotToPersist: RefreshedPickerSnapshot | null = null;
   const committed = withCatalogWriteSerialization(owningCodexHome, permit => {
     // Desired state can flip OFF during the provider await above. The catalog
@@ -721,7 +722,7 @@ export async function syncCatalogModels(
       providerContentRevisions)) return null;
     if (pickerSnapshot && config.modelPickerOrderMode === "most-used"
       && JSON.stringify(config.modelPickerOrder ?? []) === JSON.stringify(pickerSnapshot.baseline)) {
-      const identities = filterCatalogVisibleModels(goModels, config).map(model => ({
+      const identities = filterCodexCatalogVisibleModels(goModels, config).map(model => ({
         provider: model.provider, id: model.id, namespaced: catalogModelSlug(model),
       })).filter(row => row.namespaced.includes("/"));
       snapshotToPersist = { ...pickerSnapshot, order: rankPickerUsage(identities.map(row => row.namespaced), pickerSnapshot.usage, identities) };

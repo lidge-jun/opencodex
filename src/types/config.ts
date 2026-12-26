@@ -28,6 +28,7 @@ import type {
   OcxClaudeDesktopFamily,
   OcxClaudeDesktopModelVisibility,
   OcxClaudeDesktopProfile,
+  OcxClientModelVisibility,
 } from "./claude-code-config";
 export type {
   OcxClaudeCodeConfig,
@@ -35,6 +36,7 @@ export type {
   OcxClaudeDesktopFamily,
   OcxClaudeDesktopModelVisibility,
   OcxClaudeDesktopProfile,
+  OcxClientModelVisibility,
 } from "./claude-code-config";
 
 /** Public inference API exposure. Responses and Chat Completions are always served. */
@@ -713,6 +715,9 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * left out, the remedy codex-rs applies to local compaction. Runs before `compactionRecovery`.
    */
   compactionOverflowShrink?: boolean;
+  /** Opt-in outbound old-user-history budget and rapid-compaction circuit breaker for routed Responses.
+   * OpenAI-operated destinations, checkpoints, current tasks and canonical session history are unchanged. */
+  compactionProtection?: { sourceModels: string[]; historyMaxTokens: number; maxRapidCompactions?: number };
   /** Explicit opt-in (enabled === true), default off, for routed v1/v2 readable reasoning retention.
    * Defaults: 20% of the compacting model's context window and 100,000 tokens (the smaller limit).
    * Unknown windows use maxTokens alone; overflow is archived locally with a path notice.
@@ -1131,6 +1136,13 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * selector map remains visible for compatibility with hand-written configurations.
    */
   codexAccountPickerEnabled?: boolean;
+  /**
+   * Per-client routed model visibility for the Codex catalog and picker
+   * (`src/config/client-model-visibility.ts`). Unset lists every globally visible routed
+   * model. Narrowing this hides routes from Codex without hiding them from Claude Code or
+   * other clients; global `disabledModels` and `providers.<name>.selectedModels` apply first.
+   */
+  codexModelVisibility?: OcxClientModelVisibility;
   /**
    * Opt-in auto-redemption of a main-account Codex reset credit shortly before it expires
    * (#822). Default off. `leadTimeMinutes` (1–60, default 10) is how long before

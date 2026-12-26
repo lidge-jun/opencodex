@@ -5,6 +5,7 @@ import {
   resolvableDesktop3pAlias,
 } from "../../claude/desktop-3p";
 import type { DesktopDiscoveryInputs } from "../../claude/desktop-discovery-inputs";
+import { clientRouteVisible, filterClientVisibleModels, readCliModelVisibility } from "../../config/client-model-visibility";
 import { resolveApiSurfaceSettings } from "../../protocols/settings";
 import type { OcxConfig } from "../../types";
 import { jsonResponse, type RequestPolicyView } from "../auth-cors";
@@ -63,9 +64,18 @@ export async function renderAnthropicModelListing(options: {
     : idsParam === "desktop"
       ? "desktop3p" as const
       : (/^claude-code\//i.test(req.headers.get("user-agent") ?? "") ? "readable" as const : "desktop3p" as const);
+  // #9848: narrow only the emitted Claude Code CLI list; the alias registry above keeps
+  // every globally visible route so active sessions and modelMap aliases continue routing.
+  const cliVisibility = idStyle === "readable" ? readCliModelVisibility(config.claudeCode) : undefined;
+  const listedNativeSlugs = cliVisibility
+    ? desktopInputs.nativeSlugs.filter(slug => clientRouteVisible(cliVisibility, `native/${slug}`))
+    : desktopInputs.nativeSlugs;
+  const listedRoutedModels = cliVisibility
+    ? filterClientVisibleModels(desktopInputs.routedModels, cliVisibility)
+    : desktopInputs.routedModels;
   const data = buildAnthropicModelInfos(
-    desktopInputs.nativeSlugs,
-    desktopInputs.routedModels,
+    listedNativeSlugs,
+    listedRoutedModels,
     resolveAutoContext(config.claudeCode),
     idStyle,
     resolvableDesktop3pAlias,

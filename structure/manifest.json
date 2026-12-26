@@ -46,6 +46,13 @@
   ],
   "docs": [
     {
+      "path": "transports/compaction-protection.md",
+      "tier": 3,
+      "title": "Routed Compaction Protection",
+      "scope": "Opt-in outbound history budgeting and bounded rapid-compaction protection without editing canonical replay.",
+      "documents": ["src/responses/compaction-history-budget.ts", "src/server/responses/compaction-loop-guard.ts", "src/server/responses/compaction-protection.ts", "src/server/responses/core-pipeline.ts", "src/adapters/openai-responses/passthrough.ts", "src/config/schema/compaction-protection.ts", "src/config/schema/config-schema.ts", "src/config/diagnostics.ts", "src/config/load-degrade.ts", "src/lib/client-error-body.ts", "src/types/config.ts", "src/types/request.ts"]
+    },
+    {
       "path": "transports/timeouts.md",
       "tier": 3,
       "title": "Upstream Timeouts",
