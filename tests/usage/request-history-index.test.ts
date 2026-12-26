@@ -19,12 +19,16 @@ import {
   appendUsageEntry,
   currentUsageLogRevision,
   normalizeUsageEntryForTest,
+  persistedUsageLogIdentityMatches,
+  reconcilePersistedUsageLogRevision,
   resetUsageReadCacheForTests,
+  setPersistedLedgerIdentityPlatformForTests,
   usageLogPath,
   type PersistedUsageEntry,
 } from "../../src/usage/log";
 import {
   closeRequestHistoryIndex,
+  persistedSourceIdentityMatches,
   queryRequestHistory,
   rebuildRequestHistoryIndex,
   requestHistoryRowById,
@@ -83,6 +87,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setPersistedLedgerIdentityPlatformForTests(undefined);
   closeRequestHistoryIndex();
   // Management/config reads may still own a Windows ACL child after the query ends.
   await flushConfigDirHardeningForTests();
@@ -645,5 +650,155 @@ describe("request-history index (RI-02)", () => {
     const ids = [...first.rows, ...second.rows].map(row => row.requestId);
     expect(ids).toEqual(["req-5", "req-4", "req-3", "req-2", "req-1", "req-0"]);
     expect(second.hasMore).toBe(false);
+  });
+
+  test("persisted ledger identity tolerates macOS/APFS reboot device drift while staying strict elsewhere", () => {
+    appendUsageEntry(entry("apfs-id", 1234, "a", "m1"));
+    const revision = currentUsageLogRevision()!;
+    const drifted = { ...revision, dev: String(BigInt(revision.dev) + 1n) };
+
+    expect(persistedUsageLogIdentityMatches(drifted, revision, "darwin")).toBe(true);
+    expect(persistedUsageLogIdentityMatches({ ...drifted, dev: "" }, revision, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches({ ...drifted, ino: String(BigInt(revision.ino) + 1n) }, revision, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches({ ...drifted, birthtimeMs: revision.birthtimeMs + 1 }, revision, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches({ ...drifted, path: `${revision.path}.other` }, revision, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches(drifted, revision, "linux")).toBe(false);
+    expect(persistedUsageLogIdentityMatches(drifted, revision, "win32")).toBe(false);
+
+    expect(reconcilePersistedUsageLogRevision(drifted, revision, "darwin")?.dev).toBe(revision.dev);
+    expect(reconcilePersistedUsageLogRevision(drifted, revision, "linux")?.dev).toBe(drifted.dev);
+
+    const db = new Database(":memory:");
+    try {
+      resetAndCreateSchema(db);
+      recordSourceMeta(db, drifted);
+      expect(sourceIdentityMatches(db, revision)).toBe(false);
+      expect(persistedSourceIdentityMatches(db, revision, "darwin")).toBe(true);
+      expect(persistedSourceIdentityMatches(db, revision, "linux")).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("reuses and reconciles routing-history.sqlite across macOS/APFS device drift without rebuilding", async () => {
+    for (const row of seedRows(4, 1000)) appendUsageEntry(row);
+    await queryRequestHistory({}, undefined, 10);
+    closeRequestHistoryIndex();
+
+    const dbFile = join(getConfigDir(), HISTORY_DB_FILENAME);
+    const live = currentUsageLogRevision()!;
+    const driftedDev = String(BigInt(live.dev) + 7n);
+    let db = new Database(dbFile);
+    try {
+      setMeta(db, "source_dev", driftedDev);
+      setMeta(db, "reuse_marker", "preserve-apfs");
+    } finally {
+      db.close();
+    }
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    const page = await queryRequestHistory({}, undefined, 10);
+    expect(page.rows.map(row => row.requestId)).toEqual(["req-3", "req-2", "req-1", "req-0"]);
+    expect((await requestHistoryRowById("req-2"))?.timestamp).toBe(1002);
+    closeRequestHistoryIndex();
+
+    db = new Database(dbFile);
+    try {
+      expect(metaValue(db, "reuse_marker")).toBe("preserve-apfs");
+      expect(metaValue(db, "source_dev")).toBe(live.dev);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("tails new rows after macOS/APFS device drift without rebuilding existing rows", async () => {
+    for (const row of seedRows(3, 1000)) appendUsageEntry(row);
+    await queryRequestHistory({}, undefined, 10);
+    closeRequestHistoryIndex();
+
+    const dbFile = join(getConfigDir(), HISTORY_DB_FILENAME);
+    const live = currentUsageLogRevision()!;
+    let db = new Database(dbFile);
+    try {
+      setMeta(db, "source_dev", String(BigInt(live.dev) + 9n));
+      setMeta(db, "reuse_marker", "preserve-apfs-tail");
+    } finally {
+      db.close();
+    }
+    appendUsageEntry(entry("req-3", 1003));
+    appendUsageEntry(entry("req-4", 1004));
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    const page = await queryRequestHistory({}, undefined, 10);
+    expect(page.rows.map(row => row.requestId)).toEqual(["req-4", "req-3", "req-2", "req-1", "req-0"]);
+    closeRequestHistoryIndex();
+
+    db = new Database(dbFile);
+    try {
+      expect(metaValue(db, "reuse_marker")).toBe("preserve-apfs-tail");
+      expect(metaValue(db, "source_dev")).toBe(live.dev);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("rebuilds when macOS/APFS device drift accompanies modified boundary row content", async () => {
+    for (const row of seedRows(3, 1000)) appendUsageEntry(row);
+    await queryRequestHistory({}, undefined, 10);
+    closeRequestHistoryIndex();
+
+    const dbFile = join(getConfigDir(), HISTORY_DB_FILENAME);
+    const live = currentUsageLogRevision()!;
+    let db = new Database(dbFile);
+    try {
+      setMeta(db, "source_dev", String(BigInt(live.dev) + 11n));
+      setMeta(db, "reuse_marker", "must-rebuild");
+    } finally {
+      db.close();
+    }
+    const rewritten = readFileSync(usageLogPath(), "utf8").replace('"provider":"a"', '"provider":"z"');
+    writeFileSync(usageLogPath(), rewritten);
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    const page = await queryRequestHistory({}, undefined, 10);
+    expect(page.rows.find(row => row.requestId === "req-0")?.provider).toBe("z");
+    closeRequestHistoryIndex();
+
+    db = new Database(dbFile);
+    try {
+      expect(metaValue(db, "reuse_marker")).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+
+  test("still rebuilds on persisted device drift on non-darwin platforms", async () => {
+    for (const row of seedRows(2, 1000)) appendUsageEntry(row);
+    await queryRequestHistory({}, undefined, 10);
+    closeRequestHistoryIndex();
+
+    const dbFile = join(getConfigDir(), HISTORY_DB_FILENAME);
+    const live = currentUsageLogRevision()!;
+    let db = new Database(dbFile);
+    try {
+      setMeta(db, "source_dev", String(BigInt(live.dev) + 5n));
+      setMeta(db, "reuse_marker", "linux-must-rebuild");
+    } finally {
+      db.close();
+    }
+
+    setPersistedLedgerIdentityPlatformForTests("linux");
+    const page = await queryRequestHistory({}, undefined, 10);
+    expect(page.rows.map(row => row.requestId)).toEqual(["req-1", "req-0"]);
+    expect(page.meta.lastError).toBe("rebuilt after identity/schema mismatch");
+    closeRequestHistoryIndex();
+
+    db = new Database(dbFile);
+    try {
+      expect(metaValue(db, "reuse_marker")).toBeNull();
+      expect(metaValue(db, "source_dev")).toBe(live.dev);
+    } finally {
+      db.close();
+    }
   });
 });

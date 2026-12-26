@@ -10,7 +10,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, renameSync, statfsSync, statSync, unlinkSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { UsageLogRevision } from "../../usage/log";
+import { persistedUsageLogIdentityMatches, type UsageLogRevision } from "../../usage/log";
 import { retiredFilePath } from "./build-file";
 import { metaValue } from "./ingest";
 import { HISTORY_META_KEYS } from "./schema";
@@ -64,12 +64,13 @@ export function inspectHistoryFile(path: string): HistoryFileState | null {
 }
 
 /** Whether the ledger still holds every row the index was built from. */
-export function ledgerCoversIndex(state: HistoryFileState, revision: UsageLogRevision | null): boolean {
+export function ledgerCoversIndex(
+  state: HistoryFileState,
+  revision: UsageLogRevision | null,
+  platform?: NodeJS.Platform,
+): boolean {
   return revision !== null
-    && state.source.path === revision.path
-    && state.source.dev === revision.dev
-    && state.source.ino === revision.ino
-    && state.source.birthtimeMs === Number(revision.birthtimeMs)
+    && persistedUsageLogIdentityMatches(state.source, revision, platform)
     && Number(revision.size) >= state.indexedOffset;
 }
 

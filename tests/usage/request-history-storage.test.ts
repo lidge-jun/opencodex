@@ -17,7 +17,7 @@ import { removeOwnedConfigState } from "../../src/lib/config-ownership";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
 import { appendToIndexFile, retiredFilePath } from "../../src/routing/history/build-file";
 import { recordSourceMeta, REQUEST_HISTORY_INSERT_BATCH, RequestHistoryIndexStaleError, resetAndCreateSchema } from "../../src/routing/history/ingest";
-import { flushHistoryFileDeletionsForTests, setHistoryFreeBytesForTests, withSoleAccess } from "../../src/routing/history/index-files";
+import { flushHistoryFileDeletionsForTests, ledgerCoversIndex, setHistoryFreeBytesForTests, withSoleAccess } from "../../src/routing/history/index-files";
 import {
   closeRequestHistoryIndex,
   maintainRequestHistoryIndex,
@@ -38,7 +38,7 @@ import { ROW_LOCATION_COLUMNS, type HistoryRowLocation } from "../../src/routing
 import { handleManagementAPI } from "../../src/server/management-api";
 import { historyResponse, setHistoryBuildWaitMsForTests } from "../../src/server/management/history-response";
 import { createRequestHistoryMaintenance } from "../../src/server/request-history-maintenance";
-import { appendUsageEntry, currentUsageLogRevision, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageEntry } from "../../src/usage/log";
+import { appendUsageEntry, currentUsageLogRevision, resetUsageReadCacheForTests, setPersistedLedgerIdentityPlatformForTests, usageLogPath, type PersistedUsageEntry } from "../../src/usage/log";
 import type { OcxConfig } from "../../src/types";
 import { ManagementRequest } from "../helpers/management-auth";
 import { repoPath } from "../helpers/repo-root";
@@ -74,6 +74,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setPersistedLedgerIdentityPlatformForTests(undefined);
   logSpy.mockRestore();
   closeRequestHistoryIndex();
   setRequestHistoryInlineTailMaxBytesForTests(undefined);
@@ -499,5 +500,51 @@ describe("indexing does not block the proxy", () => {
         progress: { percent: 25, bytesRead: 2_150_000_000, bytesTotal: 8_600_000_000 },
       } });
     }
+  });
+
+  test("old-format retirement tolerates macOS/APFS device drift while staying strict on non-darwin", async () => {
+    seed(3);
+    const live = currentUsageLogRevision()!;
+    const drifted = { ...live, dev: String(BigInt(live.dev) + 3n) };
+
+    expect(ledgerCoversIndex({
+      schemaVersion: "3",
+      source: { path: drifted.path, dev: drifted.dev, ino: drifted.ino, birthtimeMs: drifted.birthtimeMs },
+      indexedOffset: live.size,
+      lastUsedDay: 0,
+    }, live, "darwin")).toBe(true);
+    expect(ledgerCoversIndex({
+      schemaVersion: "3",
+      source: { path: drifted.path, dev: drifted.dev, ino: drifted.ino, birthtimeMs: drifted.birthtimeMs },
+      indexedOffset: live.size,
+      lastUsedDay: 0,
+    }, live, "linux")).toBe(false);
+
+    const writeDriftedFormat3 = () => {
+      writeFormat3Index(indexPath());
+      const db = new Database(indexPath());
+      try {
+        db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(drifted.dev);
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } finally {
+        db.close();
+      }
+    };
+
+    // On darwin, an old v3 index whose source_dev drifted is still covered and gets removed on upgrade.
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    writeDriftedFormat3();
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-2", "req-1", "req-0"]);
+    expect(existsSync(keptPath())).toBe(false);
+    closeRequestHistoryIndex();
+
+    // On linux, a different source_dev is not treated as covered and the old v3 file is preserved.
+    setPersistedLedgerIdentityPlatformForTests("linux");
+    rmSync(indexPath(), { force: true });
+    rmSync(`${indexPath()}-wal`, { force: true });
+    rmSync(`${indexPath()}-shm`, { force: true });
+    writeDriftedFormat3();
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-2", "req-1", "req-0"]);
+    expect(existsSync(keptPath())).toBe(true);
   });
 });

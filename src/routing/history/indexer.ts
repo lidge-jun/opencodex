@@ -27,10 +27,12 @@ import { recordOwnedConfigPath } from "../../lib/config-ownership";
 import {
   currentUsageLogRevision,
   normalizeUsageEntryForTest,
+  persistedUsageLogIdentityMatches,
   usageLogPath,
   type PersistedUsageEntry,
   type UsageLogRevision,
 } from "../../usage/log";
+import { openUsageLedger, type UsageLedgerFile } from "../../usage/ledger-file";
 import { readUsageLedgerLines, usageLedgerLineHash, UsageLedgerSpanError } from "../../usage/ledger-lines";
 import {
   HISTORY_DDL,
@@ -48,6 +50,7 @@ import {
   ingestSourceTail,
   metaValue,
   recordSourceMeta,
+  REQUEST_HISTORY_MAX_RECORD_BYTES,
   RequestHistoryIndexStaleError,
   resetAndCreateSchema,
   setMeta,
@@ -280,6 +283,88 @@ export function sourceIdentityMatches(dbHandle: Database, revision: UsageLogRevi
     && storedBirthtimeMs === Number(revision.birthtimeMs);
 }
 
+/**
+ * Persisted cross-restart identity check. Keeps strict `dev + ino` on Linux/Windows and tolerates
+ * macOS/APFS reboot `st_dev` drift when `path`, `ino`, and `birthtimeMs` match (#7041).
+ */
+export function persistedSourceIdentityMatches(
+  dbHandle: Database,
+  revision: UsageLogRevision | null,
+  platform?: NodeJS.Platform,
+): boolean {
+  const stored = readIndexedMeta(dbHandle);
+  if (revision === null) return stored.sourceSize === 0;
+  const storedPath = readStoredMetaField(dbHandle, HISTORY_META_KEYS.sourcePath);
+  if (!storedPath) return false;
+  return persistedUsageLogIdentityMatches({
+    path: storedPath,
+    dev: readStoredMetaField(dbHandle, HISTORY_META_KEYS.sourceDev),
+    ino: readStoredMetaField(dbHandle, HISTORY_META_KEYS.sourceIno),
+    birthtimeMs: Number(readStoredMetaField(dbHandle, HISTORY_META_KEYS.sourceBirthtimeMs)),
+  }, revision, platform);
+}
+
+/**
+ * Spot-check boundary rows (first and last indexed lines) against the live ledger before accepting
+ * a macOS/APFS reboot `st_dev` change.
+ */
+function verifyDriftedHistoryBoundary(dbHandle: Database, revision: UsageLogRevision): boolean {
+  const stored = readIndexedMeta(dbHandle);
+  if (Number(revision.size) < stored.indexedOffset) return false;
+  const first = dbHandle.query<HistoryRowLocation, []>(
+    `SELECT ${ROW_LOCATION_COLUMNS} FROM history_rows ORDER BY byte_offset ASC LIMIT 1`,
+  ).get();
+  const last = dbHandle.query<HistoryRowLocation, []>(
+    `SELECT ${ROW_LOCATION_COLUMNS} FROM history_rows ORDER BY byte_offset DESC LIMIT 1`,
+  ).get();
+  if (!first || !last) return stored.indexedRows === 0 && stored.indexedOffset === 0;
+  const samples = first.byte_offset === last.byte_offset ? [first] : [first, last];
+  let ledger: UsageLedgerFile;
+  try {
+    ledger = openUsageLedger(revision.path);
+  } catch {
+    return false;
+  }
+  try {
+    const opened = ledger.revision();
+    if (opened.dev !== revision.dev
+      || opened.ino !== revision.ino
+      || opened.birthtimeMs !== revision.birthtimeMs
+      || opened.size < stored.indexedOffset) {
+      return false;
+    }
+    for (const row of samples) {
+      const start = row.byte_offset;
+      const end = start + row.byte_length;
+      if (!Number.isSafeInteger(start) || start < 0
+        || !Number.isSafeInteger(row.byte_length) || row.byte_length <= 0
+        || row.byte_length > REQUEST_HISTORY_MAX_RECORD_BYTES
+        || end + 1 > opened.size) {
+        return false;
+      }
+      const from = Math.max(0, start - 1);
+      const buf = Buffer.allocUnsafe(end + 1 - from);
+      for (let filled = 0; filled < buf.length;) {
+        const read = ledger.read(buf, filled, buf.length - filled, from + filled);
+        if (read <= 0) return false;
+        filled += read;
+      }
+      const lineStart = start - from;
+      if ((start > 0 && buf[lineStart - 1] !== 0x0a) || buf[lineStart + row.byte_length] !== 0x0a) {
+        return false;
+      }
+      const line = buf.subarray(lineStart, lineStart + row.byte_length);
+      if (usageLedgerLineHash(line) !== row.line_hash) return false;
+      let parsed: PersistedUsageEntry | null = null;
+      try { parsed = JSON.parse(line.toString("utf-8")) as PersistedUsageEntry; } catch { return false; }
+      if (parsed?.requestId !== row.request_id) return false;
+    }
+    return true;
+  } finally {
+    ledger.close();
+  }
+}
+
 /** Remove the index file and its WAL side files. */
 function removeIndexFiles(path: string): void {
   // Windows: a partially-opened handle from a failed `new Database` can hold
@@ -395,26 +480,32 @@ function openIndexDb(): Database {
   return handle;
 }
 
-function ensureSchemaAndIdentity(dbHandle: Database): "ready" | "rebuilt" {
+function ensureSchemaAndIdentity(
+  dbHandle: Database,
+): { status: "ready"; verifiedRevision: UsageLogRevision | null } | { status: "rebuilt" } {
   try {
     if (corruptHandle === dbHandle) {
       destroyAndRecreate(dbPath, "integrity check failed; index rebuilt");
-      return "rebuilt";
+      return { status: "rebuilt" };
     }
     const storedVersion = metaValue(dbHandle, HISTORY_META_KEYS.schemaVersion);
     if (storedVersion !== String(HISTORY_SCHEMA_VERSION)) {
       retireOldFormat(dbHandle, storedVersion);
       destroyAndRecreate(dbPath, `schema version ${storedVersion ?? "missing"} -> ${HISTORY_SCHEMA_VERSION}`);
-      return "rebuilt";
+      return { status: "rebuilt" };
     }
     const revision = sourceIdentity();
     if (!sourceIdentityMatches(dbHandle, revision)) {
-      destroyAndRecreate(dbPath, "source identity changed; index rebuilt");
-      return "rebuilt";
+      if (revision === null
+        || !persistedSourceIdentityMatches(dbHandle, revision)
+        || !verifyDriftedHistoryBoundary(dbHandle, revision)) {
+        destroyAndRecreate(dbPath, "source identity changed; index rebuilt");
+        return { status: "rebuilt" };
+      }
     }
     if (movedHandle === dbHandle) {
       destroyAndRecreate(dbPath, "ledger rows moved; index rebuilt");
-      return "rebuilt";
+      return { status: "rebuilt" };
     }
     const check = integrity.inspect(dbHandle, dbPath);
     if (check.state === "pending") throw new IntegrityHandedOff(check.promise);
@@ -424,9 +515,9 @@ function ensureSchemaAndIdentity(dbHandle: Database): "ready" | "rebuilt" {
     if (check.state === "corrupt") {
       corruptHandle = dbHandle;
       destroyAndRecreate(dbPath, "integrity check failed; index rebuilt");
-      return "rebuilt";
+      return { status: "rebuilt" };
     }
-    return "ready";
+    return { status: "ready", verifiedRevision: revision };
   } catch (error) {
     if (!isHistoryIndexCorruption(error)) throw error;
     // A file that opens but is not actually SQLite (or is mid-corruption)
@@ -434,7 +525,7 @@ function ensureSchemaAndIdentity(dbHandle: Database): "ready" | "rebuilt" {
     corruptHandle = dbHandle;
     integrity.markCorrupt(dbHandle);
     destroyAndRecreate(dbPath, "index unreadable; rebuilt");
-    return "rebuilt";
+    return { status: "rebuilt" };
   }
 }
 
@@ -607,11 +698,15 @@ function refreshOnceLockedSync(caller: RefreshCaller): RequestHistoryIndexMeta {
   openIndexDb();
   const state = ensureSchemaAndIdentity(db!);
   const handle = db!;
-  const revision = sourceIdentity();
-  if (state === "rebuilt") {
+  if (state.status === "rebuilt") {
     rebuildFromLedger(handle, "rebuilt after identity/schema mismatch", caller);
     return metaFor(handle);
   }
+  if (state.verifiedRevision !== null
+    && readStoredMetaField(handle, HISTORY_META_KEYS.sourceDev) !== state.verifiedRevision.dev) {
+    setMeta(handle, HISTORY_META_KEYS.sourceDev, state.verifiedRevision.dev);
+  }
+  const revision = sourceIdentity();
   const current = readIndexedMeta(handle);
   if (revision === null) {
     // Source gone: the derived index must not outlive its canonical ledger.

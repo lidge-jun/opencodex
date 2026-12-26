@@ -379,6 +379,59 @@ export function usageLogIdentityKey(revision: UsageLogRevision | null): string {
   return [revision.path, revision.dev, revision.ino, revision.birthtimeMs].join("\0");
 }
 
+let persistedLedgerIdentityPlatformForTests: NodeJS.Platform | undefined;
+
+export function setPersistedLedgerIdentityPlatformForTests(platform: NodeJS.Platform | undefined): void {
+  persistedLedgerIdentityPlatformForTests = platform;
+}
+
+function persistedLedgerIdentityPlatform(platform?: NodeJS.Platform): NodeJS.Platform {
+  return platform ?? persistedLedgerIdentityPlatformForTests ?? process.platform;
+}
+
+/**
+ * Whether a persisted SQLite projection's recorded ledger identity still names `live`.
+ *
+ * On macOS/APFS, volume device numbers (`st_dev`) are assigned dynamically at mount and can change
+ * across reboots while the path, inode (`st_ino`), and creation timestamp (`birthtimeMs`) persist
+ * (same mechanism as #7041). Same-boot live checks (`usageLogIdentityKey`, `usageLogRevisionKey`,
+ * scanner fd-vs-path guards) keep strict `dev` equality.
+ */
+export function persistedUsageLogIdentityMatches(
+  persisted: Pick<UsageLogRevision, "path" | "dev" | "ino" | "birthtimeMs"> | null,
+  live: Pick<UsageLogRevision, "path" | "dev" | "ino" | "birthtimeMs"> | null,
+  platform?: NodeJS.Platform,
+): boolean {
+  if (persisted === null || live === null) return persisted === live;
+  const effectivePlatform = persistedLedgerIdentityPlatform(platform);
+  return persisted.path === live.path
+    && (effectivePlatform === "darwin"
+      ? persisted.dev.length > 0 && live.dev.length > 0
+      : persisted.dev === live.dev)
+    && persisted.ino.length > 0
+    && persisted.ino === live.ino
+    && persisted.birthtimeMs === live.birthtimeMs;
+}
+
+/**
+ * Return `persisted` with its `dev` updated to `live.dev` when persisted identity matches across a
+ * macOS/APFS reboot device-number change, so same-boot callers keep strict `dev + ino` equality.
+ */
+export function reconcilePersistedUsageLogRevision(
+  persisted: UsageLogRevision | null,
+  live: UsageLogRevision | null,
+  platform?: NodeJS.Platform,
+): UsageLogRevision | null {
+  if (!persisted || !live) return persisted;
+  const effectivePlatform = persistedLedgerIdentityPlatform(platform);
+  if (effectivePlatform === "darwin"
+    && persisted.dev !== live.dev
+    && persistedUsageLogIdentityMatches(persisted, live, effectivePlatform)) {
+    return { ...persisted, dev: live.dev };
+  }
+  return persisted;
+}
+
 async function parseUsageTextCooperatively(text: string, signal: AbortSignal): Promise<{
   entries: PersistedUsageEntry[];
   entriesDropped: number;

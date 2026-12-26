@@ -215,6 +215,35 @@ function digestRangeSync(ledger: UsageLedgerFile, from: number, to: number, buff
 }
 
 /**
+ * Verify the LF boundary and 64 KiB trailing SHA-256 digest at `boundary` on an already-open
+ * ledger. Used when reconciling a persisted index across a macOS/APFS `st_dev` change.
+ */
+export function usageLedgerBoundaryMatchesSync(
+  ledger: UsageLedgerFile,
+  boundary: number,
+  expectedDigest: string,
+): boolean {
+  if (!Number.isSafeInteger(boundary) || boundary < 0) return false;
+  const size = ledger.stat().size;
+  if (size < boundary) return false;
+  const buffer = Buffer.allocUnsafe(USAGE_LEDGER_BOUNDARY_DIGEST_BYTES);
+  if (boundary > 0) {
+    if (ledger.read(buffer, 0, 1, boundary - 1) !== 1 || buffer[0] !== 0x0a) return false;
+  }
+  try {
+    const actual = digestRangeSync(
+      ledger,
+      Math.max(0, boundary - USAGE_LEDGER_BOUNDARY_DIGEST_BYTES),
+      boundary,
+      buffer,
+    );
+    return actual === expectedDigest;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Cooperatively scans a full ledger or validated append suffix with bounded memory.
  *
  * The opened EOF is the snapshot boundary: bytes appended after the initial fstat are

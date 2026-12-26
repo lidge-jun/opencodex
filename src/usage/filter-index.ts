@@ -104,6 +104,8 @@ import { isPassiveRead } from "../lib/passive-read";
 import { baseProviderLabel } from "../providers/label";
 import {
   currentUsageLogRevision,
+  persistedUsageLogIdentityMatches,
+  reconcilePersistedUsageLogRevision,
   usageLogIdentityKey,
   usageLogRevisionKey,
   type PersistedUsageEntry,
@@ -113,6 +115,7 @@ import { openUsageLedger, usageLedgerStoredBytes, type UsageLedgerFile } from ".
 import {
   readUsageLedgerRowsAtOffsets,
   scanUsageLedgerCooperatively,
+  usageLedgerBoundaryMatchesSync,
   UsageLedgerRebuildRequiredError,
   type UsageLedgerScanResult,
 } from "./ledger-scanner";
@@ -885,6 +888,27 @@ async function append(
 }
 
 /**
+ * Verify that the live ledger at `meta.revision` still matches the persisted 64 KiB boundary
+ * digest before accepting a macOS/APFS reboot `st_dev` change.
+ */
+function verifyDriftedBoundaryMatches(meta: IndexMeta): boolean {
+  if (!meta.revision) return false;
+  let ledger: UsageLedgerFile;
+  try {
+    ledger = openUsageLedger(meta.revision.path);
+  } catch {
+    return false;
+  }
+  try {
+    const opened = ledger.revision();
+    if (usageLogIdentityKey(opened) !== usageLogIdentityKey(meta.revision)) return false;
+    return usageLedgerBoundaryMatchesSync(ledger, meta.indexedOffset, meta.digest);
+  } finally {
+    ledger.close();
+  }
+}
+
+/**
  * Bring the projection up to the ledger's current EOF, appending only new complete rows.
  *
  * A same-size file whose revision metadata moved is a rewrite or replacement, not an append,
@@ -903,10 +927,16 @@ async function refreshOnce(
   const revision = currentUsageLogRevision();
   if (meta.schemaVersion !== USAGE_FILTER_INDEX_SCHEMA_VERSION
     || !meta.generation
-    || usageLogIdentityKey(meta.revision) !== usageLogIdentityKey(revision)) {
+    || !persistedUsageLogIdentityMatches(meta.revision, revision)) {
     return rebuildOrRetry(db, dir, path, meta, signal);
   }
   if (revision === null) return snapshotFrom(meta, 0, ingestPassesFor(path));
+  const reconciledRevision = reconcilePersistedUsageLogRevision(meta.revision, revision);
+  const devDrifted = meta.revision !== null && reconciledRevision !== null
+    && meta.revision.dev !== reconciledRevision.dev;
+  const reconciledMeta: IndexMeta = devDrifted
+    ? { ...meta, revision: reconciledRevision }
+    : meta;
   // Growth is measured against the physical size the snapshot recorded, not the processed
   // boundary: a torn suffix leaves the file larger than the boundary without being new content,
   // and treating that as growth would let a same-size rewrite masquerade as an append.
@@ -919,13 +949,24 @@ async function refreshOnce(
     return rebuildOrRetry(db, dir, path, meta, signal);
   }
   if (revision.size === recordedSize) {
-    if (meta.revision && usageLogRevisionKey(meta.revision) === usageLogRevisionKey(revision)) {
-      return snapshotFrom(meta, 0, ingestPassesFor(path));
+    if (reconciledRevision && usageLogRevisionKey(reconciledRevision) === usageLogRevisionKey(revision)) {
+      if (devDrifted) {
+        if (!verifyDriftedBoundaryMatches(reconciledMeta)) {
+          return rebuildOrRetry(db, dir, path, meta, signal);
+        }
+        assertHomeUnchanged(dir);
+        signal?.throwIfAborted();
+        if (!publish(db, { generation: meta.generation, indexedOffset: meta.indexedOffset }, reconciledMeta)) {
+          return null;
+        }
+        hardenSidecars(path);
+      }
+      return snapshotFrom(reconciledMeta, 0, ingestPassesFor(path));
     }
     return rebuildOrRetry(db, dir, path, meta, signal);
   }
   try {
-    return await append(db, dir, path, meta, signal);
+    return await append(db, dir, path, reconciledMeta, signal);
   } catch (error) {
     // The append suffix failed the boundary digest: the ledger was rewritten under the
     // projection, so the answer is a full rebuild, not another attempt at the same suffix.
@@ -1611,12 +1652,21 @@ export async function readUsageFilterCandidatesPassive(
         throw new UsageLedgerRebuildRequiredError("content_changed");
       }
       if (!revision
-        || usageLogIdentityKey(meta.revision) !== usageLogIdentityKey(revision)
+        || !persistedUsageLogIdentityMatches(meta.revision, revision)
         || revision.size < meta.indexedOffset
         || (meta.tornSuffix === "unknown" && (meta.invalidRows > 0 || meta.oversizedRows > 0))) {
         throw new UsageLedgerRebuildRequiredError("content_changed");
       }
-      const snapshot = snapshotFrom(meta, 0, 0);
+      const reconciledRevision = reconcilePersistedUsageLogRevision(meta.revision, revision);
+      const devDrifted = meta.revision !== null && reconciledRevision !== null
+        && meta.revision.dev !== reconciledRevision.dev;
+      const effectiveMeta: IndexMeta = devDrifted
+        ? { ...meta, revision: reconciledRevision }
+        : meta;
+      if (devDrifted && !verifyDriftedBoundaryMatches(effectiveMeta)) {
+        throw new UsageLedgerRebuildRequiredError("content_changed");
+      }
+      const snapshot = snapshotFrom(effectiveMeta, 0, 0);
       // The exact revision match above already proves the ledger is the one indexed; the
       // empty read keeps the passive path on the same validation as the active one.
       await readUsageLedgerRowsAtOffsets({
@@ -1740,11 +1790,15 @@ export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
     if (!ledger || !revision) return meta.revision ? { state: "stale", reason: "ledger_replaced" } : { state: "current", lagBytes: 0 };
     // Mirrors refreshOnce: growth is measured against the physical size the snapshot recorded, so a
     // shrink, or a same-size file whose revision moved, is a rewrite and needs a rebuild.
+    const reconciledRevision = reconcilePersistedUsageLogRevision(meta.revision, revision);
+    const devDrifted = meta.revision !== null && reconciledRevision !== null
+      && meta.revision.dev !== reconciledRevision.dev;
     const recordedSize = meta.revision?.size ?? 0;
-    if (usageLogIdentityKey(meta.revision) !== usageLogIdentityKey(revision)
+    if (!persistedUsageLogIdentityMatches(meta.revision, revision)
       || revision.size < meta.indexedOffset
       || revision.size < recordedSize
-      || (revision.size === recordedSize && usageLogRevisionKey(meta.revision) !== usageLogRevisionKey(revision))) {
+      || (revision.size === recordedSize && usageLogRevisionKey(reconciledRevision) !== usageLogRevisionKey(revision))
+      || (devDrifted && !usageLedgerBoundaryMatchesSync(ledger, meta.indexedOffset, meta.digest))) {
       return { state: "stale", reason: "ledger_replaced" };
     }
     if (meta.tornSuffix === "unknown" && (meta.invalidRows > 0 || meta.oversizedRows > 0)) {

@@ -25,7 +25,7 @@ import * as ledgerScannerModule from "../../src/usage/ledger-scanner";
 import { scanUsageLedgerCooperatively } from "../../src/usage/ledger-scanner";
 import { USAGE_FILTER_INDEX_SCHEMA_VERSION, usageFilterIndexPath } from "../../src/usage/filter-index";
 import type { PersistedUsageEntry } from "../../src/usage/log";
-import { resetUsageReadCacheForTests } from "../../src/usage/log";
+import { currentUsageLogRevision, resetUsageReadCacheForTests, setPersistedLedgerIdentityPlatformForTests } from "../../src/usage/log";
 import { createUsageSummaryAccumulator, type UsageSummaryFilterInput } from "../../src/usage/summary";
 import { linkStorePath } from "../../src/link/paths";
 import { writeLinkStore } from "../../src/link/store";
@@ -155,6 +155,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setPersistedLedgerIdentityPlatformForTests(undefined);
   resetUsageAggregateCacheForTests();
   resetUsageReadCacheForTests();
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -592,5 +593,130 @@ describe("Home filter index health inspection (PR review round 2)", () => {
       maintenance.stop();
     }
     expect(inspectUsageFilterIndexHealth()).toEqual({ state: "current", lagBytes: 0 });
+  });
+});
+
+describe("Home filter index APFS reboot device drift", () => {
+  function readFilterMeta(key: string): string | null {
+    const db = new Database(indexPath(), { readonly: true });
+    try {
+      const row = db.query("SELECT value FROM usage_filter_index_meta WHERE key = ?").get(key) as
+        { value: string } | undefined;
+      return row?.value ?? null;
+    } finally {
+      db.close();
+    }
+  }
+
+  function driftPersistedDev(delta = 5n): string {
+    const live = currentUsageLogRevision()!;
+    const drifted = String(BigInt(live.dev) + delta);
+    const db = new Database(indexPath());
+    try {
+      db.query("UPDATE usage_filter_index_meta SET value = ? WHERE key = 'source_dev'").run(drifted);
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+    resetUsageAggregateCacheForTests();
+    resetUsageReadCacheForTests();
+    return live.dev;
+  }
+
+  test("reuses and reconciles usage-filter-index.sqlite across macOS/APFS device drift without rebuilding", async () => {
+    writeLedger(48);
+    await getFilteredUsageAggregate({ apiKeyId: "k-0" });
+    const generationBefore = readFilterMeta("generation");
+    const liveDev = driftPersistedDev();
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    expect(inspectUsageFilterIndexHealth()).toEqual({ state: "current", lagBytes: 0 });
+
+    const maintenance = startUsageIndexMaintenance({ servesKeyedPassiveUsage: () => true });
+    try {
+      expect(await maintenance.firstRun).toBe("skipped");
+    } finally {
+      maintenance.stop();
+    }
+
+    // Passive read reuses the persisted projection without scanning the full ledger.
+    const passive = await withScanProbe(() => runPassiveRead(() => getFilteredUsageAggregate({ apiKeyId: "k-1" })));
+    expect(passive.scans).toEqual([]);
+    await expectOracle(passive.value, { apiKeyId: "k-1" });
+
+    // Active read reuses the same generation without rebuilding and updates source_dev to live.dev.
+    resetUsageAggregateCacheForTests();
+    const active = await withScanProbe(() => getFilteredUsageAggregate({ apiKeyId: "k-2" }));
+    expect(active.scans).toEqual([]);
+    await expectOracle(active.value, { apiKeyId: "k-2" });
+    expect(readFilterMeta("generation")).toBe(generationBefore);
+    expect(readFilterMeta("source_dev")).toBe(liveDev);
+  });
+
+  test("appends only new tail rows after macOS/APFS device drift", async () => {
+    writeLedger(40);
+    await getFilteredUsageAggregate({ apiKeyId: "k-0" });
+    const generationBefore = readFilterMeta("generation");
+    const offsetBefore = indexedOffset();
+    const liveDev = driftPersistedDev(13n);
+
+    const extra = Array.from({ length: 8 }, (_, i) => `${JSON.stringify(syntheticRow(40 + i))}\n`).join("");
+    appendFileSync(join(testDir, "usage.jsonl"), extra);
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    const health = inspectUsageFilterIndexHealth();
+    expect(health).toEqual({ state: "current", lagBytes: Buffer.byteLength(extra) });
+
+    const active = await withScanProbe(() => getFilteredUsageAggregate({ apiKeyId: "k-0" }));
+    expect(active.scans).toEqual([{ passive: false, start: offsetBefore }]);
+    await expectOracle(active.value, { apiKeyId: "k-0" });
+    expect(readFilterMeta("generation")).toBe(generationBefore);
+    expect(readFilterMeta("source_dev")).toBe(liveDev);
+  });
+
+  test("rebuilds on macOS/APFS device drift if the boundary digest does not match", async () => {
+    writeLedger(32);
+    await getFilteredUsageAggregate({ apiKeyId: "k-0" });
+    const generationBefore = readFilterMeta("generation");
+    driftPersistedDev(17n);
+
+    const db = new Database(indexPath());
+    try {
+      db.query("UPDATE usage_filter_index_meta SET value = ? WHERE key = 'boundary_digest'").run("0".repeat(64));
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    expect(inspectUsageFilterIndexHealth()).toEqual({ state: "stale", reason: "ledger_replaced" });
+
+    // Passive read rejects the tampered boundary and falls back to full streaming scan.
+    const passive = await withScanProbe(() => runPassiveRead(() => getFilteredUsageAggregate({ apiKeyId: "k-1" })));
+    expect(passive.scans).toEqual([{ passive: true, start: 0 }]);
+    await expectOracle(passive.value, { apiKeyId: "k-1" });
+
+    // Active read rebuilds from offset 0 into a fresh generation.
+    resetUsageAggregateCacheForTests();
+    const active = await withScanProbe(() => getFilteredUsageAggregate({ apiKeyId: "k-1" }));
+    expect(active.scans).toEqual([{ passive: false, start: 0 }]);
+    await expectOracle(active.value, { apiKeyId: "k-1" });
+    expect(readFilterMeta("generation")).not.toBe(generationBefore);
+  });
+
+  test("still marks persisted device drift stale on non-darwin platforms", async () => {
+    writeLedger(32);
+    await getFilteredUsageAggregate({ apiKeyId: "k-0" });
+    const generationBefore = readFilterMeta("generation");
+    const liveDev = driftPersistedDev(19n);
+
+    setPersistedLedgerIdentityPlatformForTests("linux");
+    expect(inspectUsageFilterIndexHealth()).toEqual({ state: "stale", reason: "ledger_replaced" });
+
+    const active = await withScanProbe(() => getFilteredUsageAggregate({ apiKeyId: "k-0" }));
+    expect(active.scans).toEqual([{ passive: false, start: 0 }]);
+    await expectOracle(active.value, { apiKeyId: "k-0" });
+    expect(readFilterMeta("generation")).not.toBe(generationBefore);
+    expect(readFilterMeta("source_dev")).toBe(liveDev);
   });
 });
