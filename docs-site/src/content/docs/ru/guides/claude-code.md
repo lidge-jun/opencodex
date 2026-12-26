@@ -703,7 +703,7 @@ Responses `web_search_call` в парные блоки Anthropic `server_tool_us
 **Модели не появляются в селекторе /model** — убедитесь, что установлена
 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` (с `ocx claude` — автоматически). Запустите
 `ocx claude`, чтобы обновить кеш моделей шлюза в `~/.claude/cache/gateway-models.json`.
-Проверьте, что `claudeCode.enabled` не равен `false`.
+На странице API включите Messages (`apiSurfaces.messages.enabled`). Именно этот переключатель решает, отдаётся ли список моделей. `claudeCode.enabled` действует только когда Messages не задан.
 
 **Устаревшее окружение после смены порта** — если порт прокси изменился, в старых оболочках
 может остаться устаревший `ANTHROPIC_BASE_URL`. Откройте новый терминал или повторно запустите

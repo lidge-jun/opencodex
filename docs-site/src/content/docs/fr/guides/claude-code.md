@@ -800,7 +800,7 @@ supprimez-la de l'environnement. `ocx claude` injecte `ANTHROPIC_BASE_URL`, la d
 
 **Les modèles ne s'affichent pas dans le sélecteur de modèles** — Vérifiez que `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1` est bien
 défini (automatique avec `ocx claude`). Exécutez `ocx claude` pour actualiser le cache des modèles de la passerelle dans
-`~/.claude/cache/gateway-models.json`. Vérifiez que `claudeCode.enabled` n'est pas `false`.
+`~/.claude/cache/gateway-models.json`. Sur la page API, activez Messages (`apiSurfaces.messages.enabled`). C'est cet interrupteur qui décide si la liste de modèles est servie. `claudeCode.enabled` ne s'applique que lorsque Messages n'est pas défini.
 
 **Environnement obsolète après un changement de port** — Si le port du proxy a changé, les anciens shells peuvent conserver
 une valeur `ANTHROPIC_BASE_URL` obsolète. Ouvrez un nouveau terminal ou réexécutez `ocx claude`.
