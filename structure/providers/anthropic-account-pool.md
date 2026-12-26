@@ -420,7 +420,7 @@ Native Messages, translated Responses, pre-output continuations and fetch search
 bridges may select an eligible sibling within the same instance under existing send
 and failover limits. Model routes and exclusions remain binding. Pool-off reactive
 recovery uses quota ordering. No eligible sibling preserves the original 401.
-Native `src/server/messages-native-oauth.ts` validates captured selection/revision and model route before admitting a proposed recovery sibling; ordinary active admission is retained when those proposal fences no longer match. Credential usability and selection CAS still precede physical dispatch.
+Native `src/server/messages-native-oauth.ts` validates captured selection/revision and model route before admitting a proposed recovery sibling; ordinary active admission is retained when those proposal fences no longer match. Credential usability and selection CAS still precede physical dispatch. In native Messages and Responses, that CAS and the check before a send accept a selection that only automatic rotation moved since the request read it (`sameAutomaticSelectionLine` in `src/oauth/store.ts`): the pool moves the active account for every conversation it places, so another request must not take away an account that is still usable. A manual choice, pause, policy edit, removal or write by another process starts a new line and still revokes the binding. `tests/adapters/anthropic/anthropic-pool-concurrent-rotation.test.ts` runs many conversations at once, with and without 429s.
 Committed output disables this account-refusal branch. A new login clears the flag
 through existing registration. Recovery sends use the existing oauth-401 telemetry.
 

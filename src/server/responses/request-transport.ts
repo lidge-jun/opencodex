@@ -24,7 +24,7 @@ import { responsesTimeoutProvider, type ResponsesRequestContext, type ResponsesA
 import type { PreparedResponsesRequest } from "./request-prepare";
 import type { OAuthAccessSnapshot } from "../../oauth";
 import {
-  captureOAuthAccountSelection,
+  captureOAuthAccountSelection, sameAutomaticSelectionLine,
   commitOAuthAccountSelection,
   getAccountCredentialWithStatus,
   credentialGeneration,
@@ -336,6 +336,7 @@ export async function prepareResponsesTransport(
         ? admitGenericSessionAccount(config, route.providerName, oauthSelection, candidate, route.modelId, genericAffinityMode)
         : await commitOAuthAccountSelection(route.providerName, candidate.accountId, {
         expectedSelection: oauthSelection,
+        allowAutomaticMoves: anthropicInstance !== undefined,
         expectedCredentialGeneration: candidate.generation,
         requireUsableAccount: true,
       });
@@ -755,7 +756,9 @@ export async function prepareResponsesTransport(
     }
     const selected = captureOAuthAccountSelection(route.providerName);
     const row = getAccountCredentialWithStatus(route.providerName, binding.snapshot.accountId);
-    return selected?.accountId === binding.selection.accountId && selected?.revision === binding.selection.revision
+    // Another conversation may move the automatic active pointer without revoking this account.
+    return (selected?.accountId === binding.selection.accountId && selected?.revision === binding.selection.revision
+      || anthropicInstance !== undefined && !!selected && sameAutomaticSelectionLine(route.providerName, binding.selection, selected))
       && !!row && !row.paused && !row.needsReauth && row.credential.expires > Date.now()
       && (anthropicInstance === undefined || !anthropicRouting!.getAnthropicAccountHealthSnapshot(binding.snapshot.accountId) && !anthropicRatePolicy!.anthropicRatePauseUntil(binding.snapshot.accountId) && !anthropicQuota!.anthropicFamilyRejected(binding.snapshot.accountId, route.modelId))
       && (!genericAffinityMode

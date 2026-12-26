@@ -29,6 +29,7 @@ import {
   commitOAuthAccountSelection,
   credentialGeneration,
   getAccountCredentialWithStatus,
+  sameAutomaticSelectionLine,
 } from "../oauth/store";
 import type { TranslatorBudget } from "../lib/translator-budget";
 import type { OcxConfig } from "../types";
@@ -142,8 +143,7 @@ export async function resolveNativeOAuthBindingForInstance(
     // A recovery candidate may replace a terminal active credential, including pool-off.
     // A newer committed selection or route discards the proposal and uses normal admission.
     const recoverySelectionMatches = !!options.expectedRecoverySelection
-      && selection?.accountId === options.expectedRecoverySelection.accountId
-      && selection?.revision === options.expectedRecoverySelection.revision;
+      && !!selection && sameAutomaticSelectionLine(instance, options.expectedRecoverySelection, selection);
     const recoveryRouteMatches = options.expectedRecoveryRouteDecision === undefined
       || JSON.stringify(options.expectedRecoveryRouteDecision) === JSON.stringify(routeDecision);
     const recoveryAccountId = attempt === 0 && options.candidateAccountId && recoverySelectionMatches && recoveryRouteMatches
@@ -163,6 +163,7 @@ export async function resolveNativeOAuthBindingForInstance(
     if (!routeIsCurrent(instance, config, model, routeDecision)) continue;
     const committed = await commitOAuthAccountSelection(instance, candidate.accountId, {
       expectedSelection: selection,
+      allowAutomaticMoves: true,
       expectedCredentialGeneration: candidate.generation,
       requireUsableAccount: true,
     });
@@ -205,7 +206,7 @@ export function nativeOAuthBindingIsCurrent(binding: NativeOAuthBinding): boolea
   // session's affinity. Manual selection clears affinity and precedes it in the selector.
   const selectionCurrent = sessionRoute?.reason === "affinity"
     && sessionRoute.accountId === binding.snapshot.accountId
-    || (selected?.accountId === binding.selection.accountId && selected?.revision === binding.selection.revision);
+    || (!!selected && sameAutomaticSelectionLine(instance, binding.selection, selected));
   return selectionCurrent
     && !!row && !row.paused && !row.needsReauth && row.credential.expires > Date.now()
     && !routing.getAnthropicAccountHealthSnapshot(binding.snapshot.accountId)

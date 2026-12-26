@@ -1,0 +1,247 @@
+/** Many round-robin requests at once: an automatic rotation must not cost another request its turn. */
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { acquireOwnedSpendHome } from "../../helpers/owned-spend-home";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
+import { clearAnthropicAccountPoolState, forgetAnthropicFailoverQuorum, resetAnthropicRoutingForManualSelection } from "../../../src/oauth/anthropic-routing";
+import { clearGenericFailoverHealth } from "../../../src/oauth/generic-account-failover";
+import {
+  captureOAuthAccountSelection, commitOAuthAccountSelection, getAccountSet, sameAutomaticSelectionLine, saveCredential, setAccountPaused, setActiveAccount,
+} from "../../../src/oauth/store";
+import { clearAccountQuotaCache, resetProviderQuotaReconcileStateForTests } from "../../../src/providers/quota";
+import { clearResponseStateForTests } from "../../../src/responses/state";
+import { handleResponses } from "../../../src/server/responses";
+import { nativeOAuthBindingIsCurrent, resolveNativeOAuthBinding } from "../../../src/server/messages-native-oauth";
+import type { RequestLogContext } from "../../../src/server/request-log";
+import type { OcxConfig, OcxProviderConfig } from "../../../src/types";
+import { removeTreeWithRetry } from "../../helpers/remove-tree";
+
+const originalHome = process.env.OPENCODEX_HOME;
+let originalFetch: typeof globalThis.fetch;
+let unexpectedGlobalFetches = 0;
+let home: string;
+let releaseSpendHome: (() => void) | undefined;
+let sent: { authorization: string | null; apiKey: string | null; body: Record<string, unknown> }[];
+
+beforeEach(() => {
+  home = "";
+  originalFetch = globalThis.fetch;
+  unexpectedGlobalFetches = 0;
+  globalThis.fetch = (async () => {
+    unexpectedGlobalFetches += 1;
+    throw new Error("Unexpected global fetch in Anthropic quota dispatch test");
+  }) as typeof fetch;
+  home = mkdtempSync(join(tmpdir(), "ocx-anthropic-quota-dispatch-"));
+  process.env.OPENCODEX_HOME = home;
+  sent = [];
+  clearAnthropicAccountPoolState();
+  forgetAnthropicFailoverQuorum();
+  clearGenericFailoverHealth();
+  clearAccountQuotaCache();
+  resetProviderQuotaReconcileStateForTests();
+  clearResponseStateForTests();
+  // Dispatching without starting a server means taking the spend-journal lease here, and
+  // releasing it before this case's directory is removed.
+  releaseSpendHome = acquireOwnedSpendHome();
+});
+
+afterEach(() => {
+  releaseSpendHome?.();
+  releaseSpendHome = undefined;
+  try {
+    // Provider code may catch the guard's rejection; the attempted network call still fails the test.
+    expect(unexpectedGlobalFetches).toBe(0);
+  } finally {
+    try {
+      // Cancel the debounced persistence before restoring the real home.
+      clearAccountQuotaCache();
+      clearAnthropicAccountPoolState();
+      forgetAnthropicFailoverQuorum();
+      clearGenericFailoverHealth();
+      resetProviderQuotaReconcileStateForTests();
+      clearResponseStateForTests();
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = originalHome;
+      if (home) removeTreeWithRetry(home);
+    }
+  }
+});
+
+function credential(index: number) {
+  return {
+    access: `synthetic-anthropic-access-${index}`,
+    refresh: `synthetic-anthropic-refresh-${index}`,
+    expires: Date.now() + 3_600_000,
+    accountId: `synthetic-account-${index}`,
+  };
+}
+
+async function seed(count = 2): Promise<string[]> {
+  for (let index = 0; index < count; index++) {
+    await saveCredential("anthropic", credential(index));
+  }
+  const ids = getAccountSet("anthropic")!.accounts.map(account => account.id);
+  await setActiveAccount("anthropic", ids[0]!);
+  return ids;
+}
+
+function quotaHeaders(fiveHour: string, weekly: string): Record<string, string> {
+  return {
+    "anthropic-ratelimit-unified-5h-utilization": fiveHour,
+    "anthropic-ratelimit-unified-7d-utilization": weekly,
+  };
+}
+
+function limited(fiveHour = "1", weekly = "0.61"): Response {
+  return Response.json({ type: "error", error: { type: "rate_limit_error", message: "synthetic quota exhausted" } }, {
+    status: 429,
+    headers: { ...quotaHeaders(fiveHour, weekly), "anthropic-ratelimit-unified-5h-status": "rejected", "retry-after": "30" },
+  });
+}
+
+function answer(stream: boolean, fiveHour = "0.23", weekly = "0.47", text = "The answer is complete."): Response {
+  const usage = { input_tokens: 8, output_tokens: 6 };
+  const message = { id: "msg_synthetic", type: "message", role: "assistant", model: "claude-sonnet-4-5", content: [{ type: "text", text }], stop_reason: "end_turn", usage };
+  if (!stream) return Response.json(message, { headers: quotaHeaders(fiveHour, weekly) });
+  const frames = [
+    { type: "message_start", message: { ...message, content: [], stop_reason: null } },
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+    { type: "content_block_stop", index: 0 },
+    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage },
+    { type: "message_stop" },
+  ];
+  return new Response(frames.map(frame => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join(""), {
+    headers: { ...quotaHeaders(fiveHour, weekly), "content-type": "text/event-stream" },
+  });
+}
+
+function configFor(reply: (body: Record<string, unknown>) => Response | Promise<Response>, headers?: Record<string, string>): OcxConfig {
+  const transport = (async (_input, init) => {
+    const wireHeaders = new Headers(init?.headers);
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    sent.push({ authorization: wireHeaders.get("authorization"), apiKey: wireHeaders.get("x-api-key"), body });
+    return reply(body);
+  }) as typeof fetch;
+  const provider: OcxProviderConfig & { fetch: typeof fetch } = {
+    adapter: "anthropic", baseUrl: "https://anthropic-quota.test", authMode: "oauth",
+    models: ["claude-sonnet-4-5"], fetch: transport, ...(headers ? { headers } : {}),
+  };
+  return {
+    port: 0, defaultProvider: "anthropic",
+    anthropicAccountPool: { enabled: false, strategy: "round-robin" },
+    providers: { anthropic: provider },
+  };
+}
+
+function post(config: OcxConfig, body: Record<string, unknown> = {}, log: RequestLogContext = {}) {
+  return handleResponses(new Request("http://localhost/v1/responses", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "anthropic/claude-sonnet-4-5", input: "Answer briefly", stream: false, ...body }),
+  }), config, log);
+}
+
+const pooled = (reply: Parameters<typeof configFor>[0]): OcxConfig => ({
+  ...configFor(reply), anthropicAccountPool: { enabled: true, strategy: "round-robin", stickyLimit: 1 },
+});
+const bearer = (index: number) => `Bearer synthetic-anthropic-access-${index}`;
+
+async function outcome(response: Response): Promise<string> {
+  const text = await response.text();
+  return response.ok ? "200" : `${response.status} ${/"message":"([^"]*)"/.exec(text)?.[1]}`;
+}
+function tally(results: string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const result of results) counts[result] = (counts[result] ?? 0) + 1;
+  return counts;
+}
+
+/** A screenshot large enough that the proxy resizes it off the event loop between account selection and dispatch. */
+function screenshot(side = 1800): string {
+  const chunk = (type: string, data: Uint8Array) => {
+    const body = Buffer.concat([Buffer.from(type), data]), out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc32(body) >>> 0, body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13); header.writeUInt32BE(side, 0); header.writeUInt32BE(side, 4); header.set([8, 0, 0, 0, 0], 8);
+  const pixels = Buffer.alloc((side + 1) * side); randomBytes(256).copy(pixels, side + 2);
+  pixels[side + 1] = 0;
+  return "data:image/png;base64," + Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header),
+    chunk("IDAT", deflateSync(pixels, { level: 1 })), chunk("IEND", Buffer.alloc(0))]).toString("base64");
+}
+
+/** Conversations that keep taking turns at the same time, each bound to its own account. */
+async function converse(config: OcxConfig, conversations: number, turns: number): Promise<Record<string, number>> {
+  const results: string[] = [];
+  await Promise.all(Array.from({ length: conversations }, async (_, conversation) => {
+    for (let turn = 0; turn < turns; turn++) {
+      const content = [{ type: "input_text", text: "What changed?" }, { type: "input_image", image_url: screenshot() }];
+      results.push(await outcome(await post(config, { prompt_cache_key: `conversation-${conversation}`, input: [{ role: "user", content }] })));
+    }
+  }));
+  return tally(results);
+}
+
+test("conversations bound to different accounts do not cost each other a turn", async () => {
+  await seed(8);
+  const config = pooled(async body => { await Bun.sleep(5); return answer(body.stream === true); });
+  expect(await converse(config, 12, 4)).toEqual({ 200: 48 });
+  expect(sent).toHaveLength(48);
+  expect(new Set(sent.map(row => row.authorization)).size).toBe(8);
+}, 60_000);
+
+test("a 429 moves each of many simultaneous conversations to an account that still has quota", async () => {
+  await seed(8);
+  const spent = new Set([0, 1, 2].map(bearer));
+  const config = pooled(body => spent.has(sent.at(-1)!.authorization!) ? limited() : answer(body.stream === true));
+  expect(await converse(config, 12, 3)).toEqual({ 200: 36 });
+  expect(sent.filter(row => !spent.has(row.authorization!))).toHaveLength(36);
+}, 60_000);
+
+test("only automatic moves keep a selection on the same line", async () => {
+  const [first, second, third] = await seed(3) as [string, string, string];
+  const start = captureOAuthAccountSelection("anthropic")!;
+  const move = async (accountId: string) => (await commitOAuthAccountSelection("anthropic", accountId, {
+    expectedSelection: captureOAuthAccountSelection("anthropic")!, requireUsableAccount: true,
+  }))!;
+  await move(second);
+  const moved = await move(third);
+  expect(sameAutomaticSelectionLine("anthropic", start, moved)).toBe(true);
+  // A proposal made before those moves is still accepted, but only when the caller allows it.
+  const proposal = { expectedSelection: start, requireUsableAccount: true };
+  expect(await commitOAuthAccountSelection("anthropic", first, proposal)).toBeNull();
+  expect(await commitOAuthAccountSelection("anthropic", first, { ...proposal, allowAutomaticMoves: true })).toMatchObject({ accountId: first });
+
+  for (const operatorChange of [() => setActiveAccount("anthropic", second), () => setAccountPaused("anthropic", third, true)]) {
+    const before = captureOAuthAccountSelection("anthropic")!;
+    await operatorChange();
+    const after = captureOAuthAccountSelection("anthropic")!;
+    expect(sameAutomaticSelectionLine("anthropic", before, after)).toBe(false);
+    expect(await commitOAuthAccountSelection("anthropic", first, { expectedSelection: before, allowAutomaticMoves: true, requireUsableAccount: true })).toBeNull();
+    expect(captureOAuthAccountSelection("anthropic")).toEqual(after);
+  }
+});
+
+test("a native binding survives another conversation's rotation, but not a manual choice or a pause", async () => {
+  const ids = await seed(3);
+  const config = pooled(() => answer(false));
+  const bind = () => resolveNativeOAuthBinding(config, { model: "claude-sonnet-4-5" });
+  const binding = await bind();
+  const other = ids.find(id => id !== binding.snapshot.accountId)!;
+  await commitOAuthAccountSelection("anthropic", other, { expectedSelection: captureOAuthAccountSelection("anthropic")!, requireUsableAccount: true });
+  expect(captureOAuthAccountSelection("anthropic")!.accountId).toBe(other);
+  expect(nativeOAuthBindingIsCurrent(binding)).toBe(true);
+  await setActiveAccount("anthropic", other);
+  resetAnthropicRoutingForManualSelection(other);
+  expect(nativeOAuthBindingIsCurrent(binding)).toBe(false);
+
+  const next = await bind();
+  expect(nativeOAuthBindingIsCurrent(next)).toBe(true);
+  await setAccountPaused("anthropic", next.snapshot.accountId, true);
+  expect(nativeOAuthBindingIsCurrent(next)).toBe(false);
+});

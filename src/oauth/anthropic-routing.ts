@@ -22,7 +22,7 @@ import { getAnthropicResetNearQuota } from "../providers/quota/account-cache";
  */
 import { clearAllAnthropicRatePauses, anthropicRatePolicyFor, classifyAnthropic429, anthropicRetryAfterMs } from "./anthropic-rate-limit-policy";
 import { REFRESH_SKEW_MS } from "./refresh-policy";
-import { captureOAuthAccountSelection, commitOAuthAccountSelection, credentialGeneration, getAccountSet, getAccountCredential, getAccountCredentialWithStatus } from "./store";
+import { captureOAuthAccountSelection, sameAutomaticSelectionLine, commitOAuthAccountSelection, credentialGeneration, getAccountSet, getAccountCredential, getAccountCredentialWithStatus } from "./store";
 import type { OAuthAccessSnapshot } from "./index";
 import { getCachedProviderAccountQuota } from "../providers/quota";
 import {
@@ -1280,7 +1280,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     if (getAccountCredentialWithStatus(PROVIDER, accountId)?.paused || committed.accountId !== accountId || (options.routeDecision
       && !routeCandidates(getEligibleAnthropicAccounts(Date.now(), options.model), options.routeDecision).includes(accountId))) return false;
     const current = captureOAuthAccountSelection(PROVIDER);
-    if (current?.accountId !== committed.accountId || current.revision !== committed.revision) return false;
+    if (!current || !sameAutomaticSelectionLine(PROVIDER, committed, current)) return false;
     if (isAnthropicAccountPoolEnabled(options.config)) {
       const rotationStrategy = anthropicPoolStrategy(options.config);
       const weighted = rotationStrategy === "reset-near-weighted";
