@@ -219,6 +219,11 @@ be treated as implemented:
 
 ## API ownership
 
+The proxy imports the shared handler group in `src/server/management/route-handlers.ts`
+when a request reaches management dispatch. The dispatcher preserves the ordered
+fallback chain. Namespace-specific handlers such as Link still load separately.
+Ingress checks use the Link path predicate without importing its route implementation.
+
 `PUT /api/codex-auth/accounts/pause` manually pauses or resumes all existing entries whose account
 and workspace identity is confirmed to match, including native main and a pool duplicate. Its
 `affectedAccountIds` response contains only the existing opaque entry handles; emails and physical
