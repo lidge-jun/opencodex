@@ -162,14 +162,14 @@ describe("ocx models add persists reasoning metadata into config.json", () => {
   });
 
   test("a ladder with a member default is stored canonicalized", async () => {
-    await handleModels(["add", "deepseek", "m1", "--reasoning-efforts", "max,low,high", "--default-reasoning-effort", "high"]);
+    await handleModels(["add", "deepseek", "m1", "--reasoning-efforts", "max,low,high", "--default-reasoning-effort", "high"], { findLiveProxy: async () => null });
     const entry = readConfig().customModels!.find(model => model.modelId === "m1")!;
     expect(entry.reasoningEfforts).toEqual(["low", "high", "max"]);
     expect(entry.defaultReasoningEffort).toBe("high");
   });
 
   test('"-" omits the reasoning fields entirely (inherit)', async () => {
-    await handleModels(["add", "deepseek", "m2", "--reasoning-efforts", "-"]);
+    await handleModels(["add", "deepseek", "m2", "--reasoning-efforts", "-"], { findLiveProxy: async () => null });
     const entry = readConfig().customModels!.find(model => model.modelId === "m2")!;
     expect(entry.reasoningEfforts).toBeUndefined();
     expect(entry.defaultReasoningEffort).toBeUndefined();
@@ -203,7 +203,7 @@ describe("ocx models add persists reasoning metadata into config.json", () => {
   });
 
   test("list-custom keeps columns aligned after a Korean display name", async () => {
-    await handleModels(["add", "deepseek", "m3", "--display-name", "회사 모델 🚀", "--reasoning-efforts", "low,high"]);
+    await handleModels(["add", "deepseek", "m3", "--display-name", "회사 모델 🚀", "--reasoning-efforts", "low,high"], { findLiveProxy: async () => null });
     const lines: string[] = [];
     const originalLog = console.log;
     console.log = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
