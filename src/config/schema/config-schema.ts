@@ -226,6 +226,7 @@ export const configSchema = z.object({
     .max(Number.MAX_SAFE_INTEGER)
     .optional()
     .catch(undefined),
+  usageLedgerCompression: z.boolean().optional().catch(undefined),
   // Invalid hand edits disable only this opt-in circuit. Live writes remain strict.
   upstreamHostCircuitThreshold: z.number().int()
     .min(0)
@@ -405,7 +406,7 @@ export const configSchema = z.object({
     z.string(),
     z.array(z.string().trim().min(1)).min(1),
   ).optional().catch(undefined),
-  // Advisory input to role auto-assign only; a malformed block falls back to price ranking.
+  // Advisory input to model recommendation only; a malformed block falls back to the other tier signals.
   codexRoleTiers: z.object({
     fast: z.array(z.string().trim().min(1)).optional(),
     standard: z.array(z.string().trim().min(1)).optional(),

@@ -40,6 +40,9 @@ const USAGE = `Usage:
       [--reduce-to-bytes <bytes> | --remove-oldest-percent <1-100> | --percent <1-100>]
       [--mode <quarantine|permanent>] [--schedule <startup|daily|weekly|manual>] [--json]
   ocx storage policy run [--yes] [--json]
+  ocx storage ledger [status] [--json]
+  ocx storage ledger print
+  ocx storage ledger restore [--yes] [--ignore-running] [--json]
 
 Cleanup and restore MUTATE operator data and require --yes.
 Without --yes, cleanup prints the preview and changes nothing.`;
@@ -306,6 +309,7 @@ export async function handleStorageCommand(argv: string[], deps: RuntimeApiDeps 
     else if (sub === "cleanup") await cleanup(rest, deps);
     else if (sub === "trash") await trash(rest, deps);
     else if (sub === "policy") await policy(rest, deps);
+    else if (sub === "ledger") await (await import("./storage-ledger")).handleStorageLedger(rest);
     else throw new CliUsageError(`unknown storage command ${sub}`, USAGE);
   });
 }

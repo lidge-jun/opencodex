@@ -93,11 +93,13 @@ function installSummary(report: CodexCliInstallReport): string[] {
 }
 
 const REFUSAL_HELP: Partial<Record<CodexCliUpdateRefusal, string>> = {
-  node_unsupported: "this Node.js is too old for the update. Update it to 22.15, 23.5 or newer. Or close Codex first, then run the command below yourself.",
+  node_unsupported: "this Node.js is too old for the update. Update it to 22.15, 23.5 or newer.",
   node_not_trusted: "OpenCodex does not start this Node.js, because it cannot rule out that another account changes its files. Codex was not updated. Use a Node.js in a folder that only you and administrators can change, then check again.",
-  target_unresolved: "the latest version could not be read. Try again. If it stays like this, check your network and proxy. Or close Codex first, then run the command below yourself.",
+  target_unresolved: "the latest version could not be read. Try again. If it stays like this, check your network and proxy.",
   target_unverified: "the registry entry of the latest version could not be verified. Do not install it by hand. If it stays like this, please report it.",
 };
+
+const BY_HAND = "To update by hand, make sure that no update is running, close Codex, then run the command below. It updates the Codex of the npm in your terminal. If you have several, 'npm prefix -g' shows the folder that it updates.";
 
 function planSummary(plan: CodexCliUpdatePlan): string[] {
   const lines = [
@@ -115,7 +117,8 @@ function planSummary(plan: CodexCliUpdatePlan): string[] {
   if (plan.node) lines.push(`node: ${plan.node.version ? plan.node.version + " at " : ""}${plan.node.path}`);
   if (plan.node?.refusedPath) lines.push(`not-accepted: ${plan.node.refusedPath}`);
   const help = plan.refusal ? REFUSAL_HELP[plan.refusal] : undefined;
-  if (help) lines.push(`help: ${help}`);
+  if (help) lines.push(`help: ${help}${plan.command ? " " + BY_HAND : ""}`);
+  if (plan.openUpdate) lines.push("open-update: an earlier update may still be open, or there are too many update records, so no command is shown. Run 'ocx doctor' to see what to do.");
   if (plan.command) lines.push(`command: ${plan.command.join(" ")}${plan.refusal ? "" : " (indicative — apply verifies both packed archives and installs their local files)"}`);
   return lines;
 }
@@ -341,7 +344,12 @@ export async function handleCodexCliUpdateCommand(
       return;
     }
     if (parsed.action === "apply") {
-      const admitted = await admitCodexCliUpdateJob({ requestId: parsed.requestId, planId: parsed.planId, confirmed: true });
+      const admitted = await admitCodexCliUpdateJob({ requestId: parsed.requestId, planId: parsed.planId, confirmed: true })
+        .catch((error: unknown) => {
+          if ((error as Error).message !== "store_full") throw error;
+          throw new Error("store_full: The list of Codex CLI updates is full, so this update was not started. Finished ones make room a day after they ended. "
+            + "Run 'ocx doctor': it shows the details and what to do.");
+        });
       const apply = deps.applyUpdate
         ?? ((planId: string) => runCodexCliUpdateApplyInWorker(planId, { jobId: admitted.job.jobId }));
       let job: Awaited<ReturnType<typeof runCodexCliUpdateJob>>;

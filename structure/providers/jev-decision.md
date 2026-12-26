@@ -74,7 +74,19 @@ supplies a positive safe-integer input-token estimate via `resolveJevEstimatedIn
 `tests/fixtures/jev-typesafe-request-golden.json` stays byte-for-byte unchanged. All three text samples omit recognized Codex protected envelopes
 and Claude Code `<system-reminder>` blocks before clipping, including nested and unclosed blocks.
 Only an envelope-only `codex_internal_context` goal outside a reminder may supply a fallback task;
-reminder-only text supplies no task. Reminder-free inputs keep their existing sampling behavior.
+reminder-only text supplies no task.
+Codex v2 `NEW_TASK` and `FOLLOWUP_TASK` items supersede earlier user context even when their
+payload is empty or opaque. The task sample excludes the routing header. A later user request
+takes precedence. For a model opted into `v2-plaintext`, the server can also supply one
+readable plaintext slot after the header. Mixed and opaque slots are excluded using the
+existing ciphertext classifiers. The proxy marks converted agent messages privately and stores
+their indices in the snapshot, including the stub for a spilled entry. The spill payload stays
+readable by older versions. An empty list identifies known history with no converted messages.
+With no list, the proxy restores the history for inference but excludes it from all JEV samples.
+The chain stays unmarked on save, so another restart cannot promote unknown history to trusted
+user text. JEV can still sample fresh input. Restored slots with known origins require the same
+model opt-in. A known user quotation of a routing header remains user text across replay.
+The input dispatched to the target is unchanged.
 When routing to a Decisions endpoint (`isDecisionsEndpoint`), `formatDecisionsInput` projects this state into
 a formatted plain-text `input` string: `Task:` with user task text, `Signals:` (`has_image`, `tool_history`
 when present), `Recent Assistant:` prior assistant text, and `Recent Tool Call:` / `Tool Output:` from step

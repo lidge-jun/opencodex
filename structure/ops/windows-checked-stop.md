@@ -124,7 +124,7 @@ and task-instance proof. It reserves all later steps and can use deadline slack 
 up to 10 s each. Binding reserves the 2 s task proof; the proof can use the 3 s termination window
 only if no bound target remains. During a Windows npm or pnpm package update, the first fresh
 process snapshot for a registered Scheduler task can use up to 10 s after reserving time for
-all later stop steps. A read that finishes without a usable process list (neither a timeout nor a denial) is read once more, only while a whole 5 s enumeration cap still fits before that reserved time, and the stop binds to the second read alone; a second failure refuses with nothing changed (#9270). The task-end proof keeps its 2 s cap. Reused snapshots,
+all later stop steps. A read that finishes without a usable process list (neither a timeout nor a denial) is read once more, only while a whole 5 s enumeration cap still fits before that reserved time, and the stop binds to the second read alone; a second failure refuses with nothing changed (#9270). The task-end proof of the same update can use what is left before that reserved time, from 2 s up to 10 s, because starting PowerShell alone can take longer than 2 s (#10165). The total deadline stays the same. Reused snapshots,
 ordinary CLI stops and HTTP stops retain their normal budgets.
 Windows access refusal, a helper timeout, and an unreadable process table have separate messages.
 Opening bind-time watches and the other authorization calls have no individual cap. Authorization
@@ -236,7 +236,13 @@ outcomes; a survivor reads endpoint `live` only when Part B identified this inst
 and `unknown` when only a late wrapper was found (`partBSettlementEvidence`). `src/cli/stop-report.ts`
 certifies teardown only when shared restoration completed with no inherited or unremoved receipt and
 no teardown obligation, quarantined receipts included, is left in the home after the stop; it omits
-the field when Windows evidence was not recorded.
+the field when Windows evidence was not recorded. When `sharedTeardown` is `"failed"`, `ocx-stop/1`
+carries the additive privacy-safe `sharedTeardownFailures` array (`step`, `reason`, optional
+`retryable`) and names those closed tags in `message` (#9674); the field is omitted on every other
+outcome. `restoreSharedClientStateAfterStop` (`src/cli/stop-restore.ts`) performs bounded retries on
+transient lock/busy and Windows sharing errors before failing, and `readPendingTeardown`,
+`clearPendingTeardown`, `readLinkNativeTeardownEvidence` and `clearRestoredStopReceipts` retry
+transient Windows sharing or pre-entry `C`-lock busy errors without loosening fail-closed rules.
 The deadline lives in
 `src/service/windows-stop-deadline.ts`, and its origin depends on who is stopping. `ocx stop`
 takes `--deadline-ms <n>`, else `OCX_STOP_DEADLINE_MS` (empty or invalid counts as absent), else
@@ -397,5 +403,7 @@ service commands, the guarded order, `bound-stray`, the orphan-discovery cap and
 evidence snapshot), `tests/windows/windows-guarded-manager.test.ts` (the not-running promotion
 behind its registration proof) and `tests/windows/windows-stop-ocx-stop.test.ts` (plain `ocx stop`
 through the real CLI with the platform simulated).
+`tests/cli/cli-stop-shared-teardown.test.ts` covers transient shared-teardown retries, closed
+`sharedTeardownFailures` reporting, redundant receipt pruning and Windows receipt sharing retries.
 `tests/windows/windows-stop-boundary.test.ts` covers trigger ownership, cap authorization,
 mutation evidence and complete process-table retention across interrupted enrichment.

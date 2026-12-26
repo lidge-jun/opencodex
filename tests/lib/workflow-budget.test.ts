@@ -102,6 +102,87 @@ describe("workflow count caps", () => {
     if (denied && !denied.admitted) expect(denied.reason).toBe("workflow-children-exhausted");
   });
 
+  test("a forgotten child frees its place, unless another request counts it too", () => {
+    const admit = (childId: string, now: number) => {
+      const decision = admitWorkflowTurn("r3b", "interactive", smallPolicy, childId, now);
+      if (!decision?.admitted) throw new Error("expected admission");
+      decision.lease.release();
+      return decision.lease;
+    };
+    const children = (now: number) => workflowBudgetSnapshot("r3b", smallPolicy, now)?.children;
+    const start = 1_000_000;
+
+    admit("a", start).forgetChild();
+    expect(children(start)).toBe(0);
+
+    // Counted before: the refused request must neither drop the child nor extend its time.
+    admit("a", start);
+    admit("a", start + 1_000).forgetChild();
+    expect(children(start + 1_000)).toBe(1);
+    expect(children(start + DEFAULT_WORKFLOW_BUDGET_POLICY.windowMs!)).toBe(0);
+
+    // Counted again in the same millisecond, before the first request is refused.
+    const refused = admit("b", start);
+    admit("b", start);
+    refused.forgetChild();
+    expect(children(start)).toBe(1);
+  });
+
+  test("concurrent withdrawals for the same child clear the count regardless of order and preserve earlier retained admissions", () => {
+    const singleChildPolicy: WorkflowBudgetPolicy = {
+      maxConcurrentChildren: 10,
+      maxPhysicalSends: 100,
+      maxDistinctChildren: 1,
+      interactiveReserve: 0,
+      maxTrackedRoots: 10,
+    };
+    const start = 2_000_000;
+    const windowMs = DEFAULT_WORKFLOW_BUDGET_POLICY.windowMs!;
+
+    // Both withdrawal orders (A then B, and B then A) leave zero children and let a new child in.
+    for (const order of ["fifo", "lifo"] as const) {
+      const root = `r3-race-${order}`;
+      const a = admitWorkflowTurn(root, "interactive", singleChildPolicy, "x", start);
+      const b = admitWorkflowTurn(root, "interactive", singleChildPolicy, "x", start + 100);
+      if (!a?.admitted || !b?.admitted) throw new Error("expected concurrent admissions");
+      if (order === "fifo") {
+        a.lease.forgetChild();
+        b.lease.forgetChild();
+      } else {
+        b.lease.forgetChild();
+        a.lease.forgetChild();
+      }
+      a.lease.release();
+      b.lease.release();
+      expect(workflowBudgetSnapshot(root, singleChildPolicy, start + 100)?.children, order).toBe(0);
+      const next = admitWorkflowTurn(root, "interactive", singleChildPolicy, "y", start + 200);
+      expect(next?.admitted, order).toBe(true);
+      if (next?.admitted) next.lease.release();
+    }
+
+    // Earlier accepted admission remains counted with its original timestamp under both orders.
+    for (const order of ["fifo", "lifo"] as const) {
+      const root = `r3-retained-${order}`;
+      const retained = admitWorkflowTurn(root, "interactive", singleChildPolicy, "x", start);
+      const a = admitWorkflowTurn(root, "interactive", singleChildPolicy, "x", start + 1_000);
+      const b = admitWorkflowTurn(root, "interactive", singleChildPolicy, "x", start + 2_000);
+      if (!retained?.admitted || !a?.admitted || !b?.admitted) throw new Error("expected admissions");
+      retained.lease.release();
+      if (order === "fifo") {
+        a.lease.forgetChild();
+        b.lease.forgetChild();
+      } else {
+        b.lease.forgetChild();
+        a.lease.forgetChild();
+      }
+      a.lease.release();
+      b.lease.release();
+      expect(workflowBudgetSnapshot(root, singleChildPolicy, start + 2_000)?.children, order).toBe(1);
+      // Original timestamp is preserved: expires at start + windowMs, not start + 2_000 + windowMs.
+      expect(workflowBudgetSnapshot(root, singleChildPolicy, start + windowMs)?.children, order).toBe(0);
+    }
+  });
+
   test("a full root table refuses a new root instead of evicting an exhausted one", () => {
     // Fill one root to its send ceiling and let it go idle, then take the only other slot
     // with an active root. maxTrackedRoots is 2, so the table is now full and neither entry

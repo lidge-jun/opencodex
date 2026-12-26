@@ -4,7 +4,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { handleCodexCliUpdateCommand } from "../../src/cli/codex-cli-update";
-import { createCodexCliUpdatePlan, resolveCodexCliUpdateArtifactTarget, spawnCodexCliUpdateMetadata, type CodexCliUpdateSpawn } from "../../src/codex/cli-update-plan";
+import { createCodexCliUpdatePlan, withoutCommandWhileUpdateIsOpen, resolveCodexCliUpdateArtifactTarget, spawnCodexCliUpdateMetadata, type CodexCliUpdateSpawn } from "../../src/codex/cli-update-plan";
 import * as provenance from "../../src/codex/cli-windows-plan-provenance";
 import { startWindowsCliChild } from "../../src/codex/windows-cli-child";
 import { npmNodeUnsupported, windowsNpmExecutionArgs } from "../../src/codex/windows-npm-execution";
@@ -30,7 +30,10 @@ function fakeNpm(body = 'console.log("npm ran");'): string {
 }
 const resolveWith = (spawn: CodexCliUpdateSpawn, npmCli = fakeNpm()) =>
   resolveCodexCliUpdateArtifactTarget("latest", spawn, undefined, "win32", "x64", { node, npmCli });
-const manual = ["npm", "install", "-g", "--registry=https://registry.npmjs.org", "@openai/codex@latest"];
+const manual = [
+  "npm", "install", "-g", "--registry=https://registry.npmjs.org",
+  "--@openai:registry=https://registry.npmjs.org", "@openai/codex@latest",
+];
 
 test("a Node without the hook says so and never starts npm", () => {
   const run = spawnSync(node, asOldNode(windowsNpmExecutionArgs(fakeNpm(), [])), { encoding: "utf8" });
@@ -80,8 +83,8 @@ test("the path of that Node does not show the name of the user", async () => {
 
 const at = { version: "v22.14.0", path: "C:\\Program Files\\nodejs\\node.exe" };
 for (const [name, target, refusal, command, help] of [
-  ["an old Node", { node: at }, "node_unsupported", manual, "close Codex first"],
-  ["no answer of the registry", {}, "target_unresolved", manual, "close Codex first"],
+  ["an old Node", { node: at }, "node_unsupported", manual, "make sure that no update is running, close Codex"],
+  ["no answer of the registry", {}, "target_unresolved", manual, "make sure that no update is running, close Codex"],
   ["an entry without a valid checksum", { unverified: true }, "target_unverified", null, "Do not install it by hand"],
 ] as const) test("a plan with " + name + " says so, with the way to update by hand only where that is safe", async () => {
   const planDeps = { platform: "linux" as const,
@@ -91,12 +94,20 @@ for (const [name, target, refusal, command, help] of [
   const plan = await createCodexCliUpdatePlan(planDeps);
   expect(plan).toMatchObject({ applicable: false, planId: null, refusal, command });
   expect(plan.node).toEqual("node" in target ? at : undefined);
-  const lines: string[] = [], log = spyOn(console, "log").mockImplementation((...args) => { lines.push(args.join(" ")); });
-  try { await handleCodexCliUpdateCommand(["plan"], { createPlan: async () => plan }); } finally { log.mockRestore(); }
-  const text = lines.join("\n");
+  const print = async (shown: typeof plan) => {
+    const lines: string[] = [], log = spyOn(console, "log").mockImplementation((...args) => { lines.push(args.join(" ")); });
+    try { await handleCodexCliUpdateCommand(["plan"], { createPlan: async () => shown }); } finally { log.mockRestore(); }
+    return lines.join("\n");
+  };
+  const text = await print(plan);
   expect(text).toContain(help);
   expect(text.includes("npm install -g")).toBe(command !== null);
-  expect(text).not.toContain("indicative");
+  if (command) expect(text.split("\n")).toContain(`command: ${command.join(" ")}`);
+  expect(text).not.toMatch(/indicative|ocx doctor/);
+  // An earlier update may still be open: nothing leads around it.
+  const open = await print(withoutCommandWhileUpdateIsOpen(plan, true));
+  expect(open).toContain("Run 'ocx doctor'");
+  expect(open).not.toMatch(/npm install|command below/);
 });
 
 test("a plan for a Node that is not started has no command, because it would start the same Node", async () => {

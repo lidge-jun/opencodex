@@ -14,7 +14,10 @@ import {
   isCodexAccountGenerationLive, readCodexAccountRecord,
 } from "./account-store";
 import { isAccountNeedsReauth, markAccountNeedsReauth } from "./account-runtime-state";
-import { codexAccountUnusableReason, codexPoolOnlyExcludesMain, isCodexAccountUsable } from "./account-usability";
+import {
+  codexAccountUnusableReason, codexPoolOnlyExcludesMain, isCodexAccountUsable,
+  storedQuotaCredentialsUsable, type CodexPoolCandidateExclusion,
+} from "./account-usability";
 import { reconcileMainCodexAccountRuntimeState } from "./account-lifecycle";
 import {
   MAIN_CODEX_ACCOUNT_ID,
@@ -484,11 +487,11 @@ export function createCodexAuthDispatchGuard(
 
 function assertMainAccountPolicy(
   config: Pick<OcxConfig, "codexMainAccountHardLock" | "codexMainAccountHardLockThresholds" | "creditCodexAccountIds" | "codexUseRemainingQuotaAccountIds"> | undefined,
-  mode: "dispatch" | "preview" = "dispatch",
+  mode: "dispatch" | "preview" | "refusal" = "dispatch",
 ): void {
   if (config) {
     const status = getMainAccountHardLockStatus(config);
-    if (mode === "dispatch") signalMainHardLockRecheck(status);
+    if (mode !== "preview") signalMainHardLockRecheck(status);
     if (status.state === "blocked") throw new CodexMainAccountHardLockError(status.resetAt, status.thresholds, {
       windows: status.windows.filter(window => window.state === "blocked"),
       mode: providerCodexAccountMode("openai", (config as Partial<OcxConfig>).providers?.openai) === "pool" ? "pool" : "direct", recheck: "not-needed",
@@ -554,6 +557,8 @@ function observeSelectedMainCredential(
 export { MAIN_HARD_LOCK_MIN_POOL_RETRY_MS, mainHardLockRetryAt } from "./main-hard-lock-retry";
 
 export interface ResolveCodexAuthContextOptions {
+  /** Initial automatic Pool selection produced no account. Contains fixed enums only. */
+  onInitialPoolEmpty?: (reasons: readonly CodexPoolCandidateExclusion[]) => void;
   /** Run Pool selection only to establish a policy refusal for fallback-only Search. */
   verifyPoolHardLockOnly?: boolean;
   serviceTier?: string;
@@ -1029,14 +1034,15 @@ async function resolveCodexAuthContextUnannotated(
     );
     const observedDeniedModelAccountIds = cachedDeniedCodexAccountIdsForModel(options.modelId, undefined, { excludeAccountIds, observedOnly: true });
     eligibility.deniedModelAccountIds = deniedModelAccountIds;
-    let excludedForModelRefusal = false;
+    const candidateExclusions = new Set<CodexPoolCandidateExclusion>();
     const callerIdentityAlreadyAttempted = requestScopedMainCredential
       && codexCollisionIdentityMatchesAny(callerCodexCollisionIdentity(headers), options.excludeIdentities);
     const selectionOptions = {
       excludeAccountIds: callerIdentityAlreadyAttempted
         ? new Set([...(options.excludeAccountIds ?? []), MAIN_CODEX_ACCOUNT_ID]) : options.excludeAccountIds,
       excludeIdentities: options.excludeIdentities,
-      onCandidateExcluded: () => { excludedForModelRefusal = true; },
+      onCandidateExcluded: (reason: CodexPoolCandidateExclusion) => { candidateExclusions.add(reason); },
+      quotaEvidenceAccountIds: new Set<string>(),
       // A fixed selector (exact account, Reserve) is outside the pool-only policy (#7410).
       explicitAccountSelector: fixedAccountId !== undefined,
       // Temporary switch drain keeps the candidate until the atomic claim rejects
@@ -1128,9 +1134,15 @@ async function resolveCodexAuthContextUnannotated(
       return context;
     }
     if (!selected) {
+      const reportInitialPoolEmpty = () => {
+        if (fixedAccountId === undefined && !options.excludeAccountId) {
+          options.onInitialPoolEmpty?.([...candidateExclusions].sort());
+        }
+      };
       // After an entitlement-await recovery, current selection evidence outranks the saved
       // probe failure; retain it only while main is still unusable (as for fixed selection).
       if (mainDiscoveryFailure !== undefined && !getMainAccountCredentialStatus().usable) {
+        reportInitialPoolEmpty();
         throw new CodexAuthContextError(MAIN_CODEX_ACCOUNT_ID, mainDiscoveryFailure);
       }
       // A retry that excluded a failed Pool account may still use the validated caller-owned
@@ -1152,7 +1164,7 @@ async function resolveCodexAuthContextUnannotated(
           console.info("[codex] Pool used caller-owned main credential: no selectable stored account.");
           return context;
         } catch (error) {
-          if (!(excludedForModelRefusal && error instanceof CodexMainAccountHardLockError)) throw error;
+          if (!(candidateExclusions.has("observed_model_refusal") && error instanceof CodexMainAccountHardLockError)) throw error;
           // Main cannot serve, and the eligible pool rejected the model. Keep the existing
           // model refusal instead of reporting Main's lock on behalf of the pool.
         }
@@ -1171,7 +1183,14 @@ async function resolveCodexAuthContextUnannotated(
           quarantinedMain: mainReason === "needs_reauth",
         });
       }
-      if (excludedForModelRefusal) {
+      reportInitialPoolEmpty();
+      const unsupported = entitledAccountIds?.size === 0 && !mainModelGrantUnobserved;
+      // An exact refusal excludes that account before its health is checked. A
+      // different eligible account may still serve this model once its hold clears.
+      const healthHold = !options.excludeAccountId && !unsupported
+        && (candidateExclusions.has("failure_window") || candidateExclusions.has("transient_streak")
+          || candidateExclusions.has("soft_avoid") || candidateExclusions.has("refresh_cooldown"));
+      if (!healthHold && candidateExclusions.has("observed_model_refusal")) {
         throw new CodexModelAvailabilityError("unsupported", REPEATED_MODEL_REFUSAL_MESSAGE);
       }
       // Recovery or a turn drain deliberately makes physical main unobservable.
@@ -1186,10 +1205,11 @@ async function resolveCodexAuthContextUnannotated(
       if (!nativeMainReadsForbidden && !poolOnlyApplies && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
         && !policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID)
         && (!modelEligibleAccountIds || modelEligibleAccountIds.has(MAIN_CODEX_ACCOUNT_ID))) {
-        assertMainAccountPolicy(policy);
+        // Still enforce policy and signal passed resets. No account was admitted.
+        assertMainAccountPolicy(policy, "refusal");
       }
+      if (healthHold) throw new CodexPoolAuthenticationError(undefined, { placement: "health" });
       if (modelEligibleAccountIds !== undefined) {
-        const unsupported = entitledAccountIds?.size === 0 && !mainModelGrantUnobserved;
         const unavailableMessage = entitledAccountIds?.size
           ? "Codex accounts that support this model are currently unavailable"
           : "No confirmed model grant is available under the current Codex account selection.";
@@ -1198,11 +1218,26 @@ async function resolveCodexAuthContextUnannotated(
           unsupported ? modelGrantRefusalMessage(entitlementSnapshot, options.modelId) : unavailableMessage,
         );
       }
+      // Do not infer quota from a missing credential or a model restriction. Only
+      // classify an initial refusal when all observed causes support that conclusion.
+      const reasons = [...candidateExclusions];
+      if (!options.excludeAccountId && reasons.length
+        && reasons.every(reason => reason === "paused" || reason === "plan_excluded" || reason === "pool_only")) {
+        throw new CodexPoolAuthenticationError(undefined, { placement: "policy" });
+      }
+      const mainReason = !nativeMainReadsForbidden && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
+        && !policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID)
+        ? codexAccountUnusableReason(config, MAIN_CODEX_ACCOUNT_ID, selectionOptions) : undefined;
+      // A cooldown alone is not proof of exhaustion. Waiting for quota cannot
+      // restore a missing or quarantined credential behind the first guard.
+      if (!options.excludeAccountId && !mainReason && candidateExclusions.has("usage_limit")
+        && reasons.every(reason => reason === "cooldown" || reason === "quota_avoided" || reason === "usage_limit")
+        && storedQuotaCredentialsUsable(config, selectionOptions)) {
+        throw new CodexPoolAuthenticationError(undefined, { placement: "quota" });
+      }
       throw new CodexPoolAuthenticationError(undefined, {
-        quarantinedMain: !nativeMainReadsForbidden
-          && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
-          && !policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID)
-          && codexAccountUnusableReason(config, MAIN_CODEX_ACCOUNT_ID, selectionOptions) === "needs_reauth",
+        placement: options.excludeAccountId ? undefined : "credential",
+        quarantinedMain: mainReason === "needs_reauth",
       });
     }
     accountId = selected;

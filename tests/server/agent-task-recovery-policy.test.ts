@@ -114,11 +114,13 @@ describe("encrypted agent task across policy candidates", () => {
   test("an older task of the history stays readable for the next candidate after the cache dropped it", async () => {
     upstream(["one.invalid"]);
     const config = policy(["one/m", "two/m"], {}, { enabled: true, cacheEntries: 1 });
+    // Both turns use one login. The cache is kept per token, and a new token would differ after a full second.
+    const headers = codexHeaders(ACCOUNT);
     // An earlier turn of the thread recovered the first task.
-    expect((await post(config, "three/m", encryptedInput(), codexHeaders(ACCOUNT))).status).toBe(200);
+    expect((await post(config, "three/m", encryptedInput(), headers)).status).toBe(200);
     sent = [];
     const tail = encryptedInput({ ciphertext: SECOND_FERNET_TASK });
-    expect((await post(config, "policy/daily", [...encryptedInput(), ...tail], codexHeaders(ACCOUNT))).status).toBe(200);
+    expect((await post(config, "policy/daily", [...encryptedInput(), ...tail], headers)).status).toBe(200);
     expect(sent.map(entry => entry.host)).toEqual(["chatgpt.com", "one.invalid", "two.invalid"]);
     // Both tasks are readable for both candidates. An unreadable one would be left out without a word.
     for (const entry of sent.slice(1)) expect(entry.wire.split(TASK)).toHaveLength(3);

@@ -11,6 +11,8 @@ import { runCountOnlySpend } from "./codex-count-only-spend";
 export type ResetCreditOpening = {
   id: number; account: CodexAccountEntry; capture: ApiTargetCapture;
   details?: CodexResetCredit[] | null; detailsError?: string; accountReceipt?: string; availableCount?: number;
+  /** False only when the proxy says this sign-in cannot spend; older proxies omit it. */
+  sessionCanSpend?: boolean;
 };
 export type ResetCreditRefresh = (refresh?: boolean) => Promise<boolean>;
 export type ResetCreditFeedback = (message: string, tone: "ok" | "err") => void;
@@ -69,6 +71,6 @@ export function CodexAccountResetPopup({ popup, apiBase, holdScope, poolCurrent,
 
   return <CodexAccountResetModal resetPopup={account} resetConfirm={confirm} creditDetails={popup.details ?? null}
     creditDetailsLoading={popup.details === undefined} creditDetailsError={popup.detailsError}
-    accountReceipt={popup.accountReceipt} availableCount={popup.availableCount} redeeming={redeeming} holdScope={holdScope} onClose={onClose}
+    accountReceipt={popup.accountReceipt} availableCount={popup.availableCount} sessionCanSpend={popup.sessionCanSpend} redeeming={redeeming} holdScope={holdScope} onClose={onClose}
     onShowConfirm={() => setConfirm(true)} onCancelConfirm={() => setConfirm(false)} onRedeemCredit={redeem} />;
 }

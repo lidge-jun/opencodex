@@ -109,6 +109,13 @@ choice is still tried, and the request is refused only when none can.
 | `refuse` | Refuse for every client, OpenCode 1.x included. |
 | `auto` | Send `auto` instead for every client. A named tool is then the only tool offered, but the model may still answer without calling it. |
 
+When a Messages thread continues, Anthropic may hold earlier tool definitions. Replacing a named choice
+with `auto` requires a full conversation, so OpenCodex returns HTTP 400 with `thread_unsupported_request`
+before forwarding. When a thread starts, the same response is needed only if the conversion would remove
+a tool or an inline tool change that later turns may need.
+Resend the full conversation and tool definitions without `thread` so OpenCodex can offer only the named tool.
+If the client cannot retry a 400, send that full request without `thread` on the first attempt.
+
 OpenCode 1.x forces a tool for structured output and does not retry after a 400, so tools built on it
 keep the earlier behavior. OpenCode 2.x retries by itself. The exception is recognized by a User-Agent
 that starts with `opencode/1`, and that header decides nothing else.
@@ -223,6 +230,9 @@ These paths still use the internal Responses bridge or are not covered:
   on adaptive or enabled thinking. The proxy strips that nested field when the beta is absent or
   the destination does not support it, preserving the rest of the thinking configuration. Cloud
   vendor endpoints and third-party compatible providers do not inherit first-party beta support.
+  An `output_config` on a single message is sent only with `per-turn-control-2026-07-01` or
+  `mid-conversation-output-config-2026-07-01`. When neither is forwarded, the proxy removes that
+  field, so the message uses the request's top-level `output_config`.
   Pairing uses the final header, including operator-configured betas; a beta alone is valid for
   [thinking transformation diagnostics](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking).
   Dropped beta names appear once in the proxy log as `anthropic-beta-dropped=<names>`.
