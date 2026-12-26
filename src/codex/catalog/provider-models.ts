@@ -14,7 +14,7 @@ import { isProviderApiKeyPaused } from "../../providers/api-key-pause";
 import { isDeclaredEmbeddingModel } from "../../providers/embedding-models";
 import { resolveProviderApiKey } from "../../providers/key-store";
 import { captureOAuthAccountSelection, credentialGeneration, getAccountCredentialWithStatus, getAccountSet } from "../../oauth/store";
-import { readKiroAccountModels, kiroObservedContextWindow } from "../../providers/kiro-model-catalog";
+import { readKiroAccountModels, kiroObservedContextWindow, refreshKiroRoster } from "../../providers/kiro-model-catalog";
 import { CODEX_CONFIG_PATH, CODEX_MODELS_CACHE_PATH, DEFAULT_CATALOG_PATH, readRootTomlString, resolveCodexConfigPath } from "../paths";
 import {
   canPublishModelDiscovery,
@@ -336,9 +336,13 @@ async function fetchProviderModelsUncached(
   // Static catalogs never need an OAuth refresh or an upstream model request. Clear any
   // discovery failure left by an older live configuration even when the account is logged out.
   // The local Mistral Vibe ACP adapter has no model listing at all: its URL is identity only.
-  if (prov.liveModels === false || prov.adapter === "vibe-acp") {
-    clearProviderDiscoveryStatus(name);
+  const liveKiro = name === "kiro" && prov.adapter === "kiro" && prov.liveModels === true;
+  if (liveKiro || prov.liveModels === false || prov.adapter === "vibe-acp") {
+    if (!liveKiro) clearProviderDiscoveryStatus(name);
     if (name === "kiro") {
+      // Kiro has no OpenAI GET /models. Never discard shipped IDs on partial account coverage.
+      const probe = liveKiro && resolveAuth.kind === "refreshing";
+      const count = probe ? await refreshKiroRoster(prov) : 0;
       const ids = [...configuredIds];
       // Observed ids are advertised only when they round-trip through catalog encoding (no "/"
       // or other separators the router would have to decode), and the roster adds at most
@@ -353,14 +357,28 @@ async function fetchProviderModelsUncached(
           observedAdded += 1;
         }
       }
-      return observed(ids.map(id => {
+      const projected = ids.map(id => {
         const hints = catalogHintsFromProviderConfig(name, prov, id, contextCap,
           metadataModelIdCaseFold, captured.effectiveAlias, metadataConfigDir, false);
         const observedWindow = kiroObservedContextWindow(id);
         return { id, provider: name, ...hints,
           ...(observedWindow !== undefined
             ? { contextWindow: applyProviderContextCap(observedWindow, contextCap) } : {}) };
-      }), "authoritative");
+      });
+      if (probe) {
+        if (!count) {
+          if (canPublish()) markProviderDiscoveryFailed(name, { reason: "provider" });
+          return observed(projected, "degraded");
+        }
+        // A passive reread must not continually invalidate concurrent catalog gathers.
+        const cached = getFreshCached(name, ttlMs);
+        if (!canPublish()) return supersededSuccess(projected);
+        if ((!cached || JSON.stringify(cached) !== JSON.stringify(projected)) && !publishCache(projected)) {
+          return supersededSuccess(projected);
+        }
+        markProviderDiscoveryOk(name, count);
+      }
+      return observed(projected, "authoritative");
     }
     return observed(configured, "authoritative");
   }
