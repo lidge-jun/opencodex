@@ -57,7 +57,7 @@ describe("provider-specific reasoning effort mapping", () => {
     const neuralwatt = entries.find(e => e.slug === "neuralwatt/glm-5.2");
     const kimi = entries.find(e => e.slug === "moonshot/kimi-k2.7-code");
 
-    expect((neuralwatt?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+    expect((neuralwatt?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
     expect(neuralwatt?.default_reasoning_level).toBe("medium");
     expect(kimi?.supported_reasoning_levels).toEqual([]);
     expect(kimi).not.toHaveProperty("default_reasoning_level");
@@ -618,9 +618,9 @@ describe("provider-specific reasoning effort mapping", () => {
     const empty = entries.find(e => e.slug === "test/model-empty");
 
     const withMaxEfforts = (withMax?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort);
-    expect(withMaxEfforts).toEqual(["low", "high", "max", "ultra", "turbo"]);
+    expect(withMaxEfforts).toEqual(["low", "high", "max", "ultra", "turbo", "persistent"]);
 
-    expect((clean?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+    expect((clean?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 
     expect(empty?.supported_reasoning_levels).toEqual([]);
   });
@@ -913,9 +913,9 @@ describe("ultra reasoning effort (upstream codex-rs parity)", () => {
     const opted = entries.find(e => e.slug === "p/m-ultra");
     const dflt = entries.find(e => e.slug === "p/m-default");
     const levels = opted?.supported_reasoning_levels as { effort: string; description: string }[];
-    expect(levels.map(l => l.effort)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
-    expect(levels[levels.length - 1]?.description).toBe("Maximum reasoning with automatic task delegation");
-    expect((dflt?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+    expect(levels.map(l => l.effort)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
+    expect(levels.find(level => level.effort === "ultra")?.description).toBe("Maximum reasoning with automatic task delegation");
+    expect((dflt?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
   });
 
   test("no-template native GPT-5.6 fallback entries also advertise max and ultra", () => {

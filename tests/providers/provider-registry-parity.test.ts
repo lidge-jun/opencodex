@@ -847,7 +847,7 @@ describe("provider registry parity", () => {
       // for empty ladders. The provider/CatalogModel defaults above remain official max.
       expect(entry?.default_reasoning_level).toBe(modelId === "glm-5-turbo" ? undefined : "max");
       expect((entry?.supported_reasoning_levels as Array<{ effort: string }>).map(row => row.effort))
-        .toEqual([...efforts]);
+        .toEqual(efforts.length === 0 ? [...efforts] : [...efforts, "persistent"]);
     }
     // The reported gap: Flash reaches the exported catalog for this preset, once, under its
     // own slug rather than only as the Turbo alias upstream silently redirects.
@@ -1632,7 +1632,7 @@ describe("provider registry parity", () => {
     expect(entry).toBeTruthy();
     expect(entry?.context_window).toBe(500_000);
     expect((entry?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort))
-      .toEqual(["low", "medium", "high", "max", "ultra"]);
+      .toEqual(["low", "medium", "high", "max", "ultra", "persistent"]);
   });
 
   test("grok-4.6 advertises the documented xhigh rung from the xai registry seed", () => {
@@ -1647,7 +1647,7 @@ describe("provider registry parity", () => {
     expect(entry).toBeTruthy();
     expect(entry?.context_window).toBe(500_000);
     expect((entry?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort))
-      .toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+      .toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
     expect(entry?.default_reasoning_level).toBe("high");
   });
 
@@ -1663,7 +1663,7 @@ describe("provider registry parity", () => {
     const entry = entries.find(e => e.slug === "xai/grok-4.7");
     expect(entry?.context_window).toBe(500_000);
     expect((entry?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort))
-      .toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+      .toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
     expect(entry?.default_reasoning_level).toBe("high");
   });
 
@@ -1760,7 +1760,7 @@ describe("provider registry parity", () => {
     expect(entry?.supported_reasoning_levels).not.toEqual([]);
     // Routed catalogs append the synthetic top rung, as every other routed row above does.
     expect((entry?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort))
-      .toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+      .toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
   });
   /*
    * #1043. Zen publishes no modality metadata, so the classification below is an

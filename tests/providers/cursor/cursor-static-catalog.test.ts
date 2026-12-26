@@ -97,9 +97,9 @@ describe("Cursor static Codex catalog", () => {
     expect(entries.find(item => item.slug === "cursor/glm-5.2")?.context_window).toBe(1_000_000);
     expect(entries.find(item => item.slug === "cursor/composer-2.5-fast")?.context_window).toBe(200_000);
     expect(entries.find(item => item.slug === "cursor/gpt-5.5")?.supported_reasoning_levels)
-      .toMatchObject([{ effort: "low" }, { effort: "medium" }, { effort: "high" }, { effort: "max" }, { effort: "ultra" }]);
+      .toMatchObject([{ effort: "low" }, { effort: "medium" }, { effort: "high" }, { effort: "max" }, { effort: "ultra" }, { effort: "persistent" }]);
     expect(entries.find(item => item.slug === "cursor/gpt-5.6-sol")?.supported_reasoning_levels)
-      .toMatchObject([{ effort: "low" }, { effort: "medium" }, { effort: "high" }, { effort: "xhigh" }, { effort: "max" }, { effort: "ultra" }]);
+      .toMatchObject([{ effort: "low" }, { effort: "medium" }, { effort: "high" }, { effort: "xhigh" }, { effort: "max" }, { effort: "ultra" }, { effort: "persistent" }]);
     expect(entries.find(item => item.slug === "cursor/claude-opus-4-8")?.supported_reasoning_levels)
       .toMatchObject([
         { effort: "low" },
@@ -108,9 +108,10 @@ describe("Cursor static Codex catalog", () => {
         { effort: "xhigh" },
         { effort: "max" },
         { effort: "ultra" },
+        { effort: "persistent" },
       ]);
     expect(entries.find(item => item.slug === "cursor/glm-5.2")?.supported_reasoning_levels)
-      .toMatchObject([{ effort: "high" }, { effort: "max" }, { effort: "ultra" }]);
+      .toMatchObject([{ effort: "high" }, { effort: "max" }, { effort: "ultra" }, { effort: "persistent" }]);
 
     for (const modelId of ["auto", "composer-2.5", "gpt-5.5", "gemini-3-pro"]) {
       expect(

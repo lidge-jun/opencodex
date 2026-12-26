@@ -284,7 +284,7 @@ describe("MiMo V2.6 thinking switch", () => {
       expect(modelCapabilityFields(row).capabilities).toMatchObject({ supports_reasoning: true, supports_thinking_toggle: true, supports_reasoning_effort: false, default_thinking_enabled: true });
       expect(modelCapabilityFields(row).capabilities.reasoning_effort).toBeUndefined();
       const catalog = deriveEntry(null, `${name}/${id}`, "MiMo", 1, row);
-      expect(catalog.supported_reasoning_levels?.map(level => level.effort)).toEqual(["none", "high"]);
+      expect(catalog.supported_reasoning_levels?.map(level => level.effort)).toEqual(["none", "high", "persistent"]);
       expect(catalog.default_reasoning_level).toBe("high");
     }
     expect(provider.modelReasoningEfforts).toBeUndefined();
