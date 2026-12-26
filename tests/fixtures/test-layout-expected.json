@@ -398,6 +398,7 @@
   "cli-status-oauth-health.test.ts": "cli",
   "cli-stop-json.test.ts": "cli",
   "cli-stop-refusal-transport.test.ts": "cli",
+  "cli-stop-shared-teardown.test.ts": "cli",
   "cli-storage-inspect.test.ts": "cli",
   "cli-storage-policy-fields.test.ts": "cli",
   "cli-sync-expect-link.test.ts": "cli",
