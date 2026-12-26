@@ -192,18 +192,21 @@ export function createOrchestratedChildSession({ home, resultPath, resultCapabil
   // another PID than this process's carries the scope only.
   const selfIdentity = selfHolderIdentity(holder);
   const ownIdentity = pid === process.pid ? selfIdentity : { ownerScope: selfIdentity.ownerScope };
-  const marker = (phase, preserveInstaller = false, terminationUnconfirmed = false, retainFence = false, dropWindowsWitness = false) => {
+  const marker = (phase, preserveInstaller = false, terminationUnconfirmed = false, retainFence = false, dropWitness = "none") => {
     let installer = {};
     if (preserveInstaller) {
       const current = JSON.parse(readFileSync(markerPath, "utf8"));
       if (current.pid !== pid || current.startedAt !== startedAt) throw new Error("orchestrated marker changed");
       // A Windows supervisor pid (no POSIX group beside it) only witnesses an unconfirmed installer;
-      // once its exit is confirmed it is dropped so a later run in this session can record its own.
-      if (current.installerPid !== undefined && !(dropWindowsWitness && current.installerPgid === undefined)) {
+      // a POSIX group witness is dropped once runPosixInstallerSync confirms the group exited, so
+      // a finished update leaves no stale installer pid behind.
+      const dropWindows = dropWitness === "windows" && current.installerPgid === undefined;
+      const dropPosix = dropWitness === "posix" && current.installerPgid !== undefined;
+      if (current.installerPid !== undefined && !dropWindows && !dropPosix) {
         installer.installerPid = current.installerPid;
         if (current.installerStartTime !== undefined) installer.installerStartTime = current.installerStartTime;
       }
-      if (current.installerPgid !== undefined) installer.installerPgid = current.installerPgid;
+      if (current.installerPgid !== undefined && !dropPosix) installer.installerPgid = current.installerPgid;
     }
     atomicJson(markerPath, { pid, phase, startedAt, ...ownIdentity, ...installer,
       ...((phase === "mutating" || retainFence) ? { fenceUntil: startedAt + 900000 } : {}),
@@ -270,7 +273,12 @@ export function createOrchestratedChildSession({ home, resultPath, resultCapabil
     },
     confirmInstallerExit() {
       if (state !== "mutating" || !untrackedPending) throw new Error("no untracked installer");
-      marker("mutating", true, false, false, true); untrackedPending = false;
+      marker("mutating", true, false, false, "windows"); untrackedPending = false;
+    },
+    confirmPosixInstallerExit() {
+      if (state !== "mutating") throw new Error("orchestrated session is not mutating");
+      if (retainFence || untrackedPending) return;
+      marker("mutating", true, false, false, "posix");
     },
     retainInstallerFence() {
       if (state !== "mutating") throw new Error("orchestrated session is not mutating");

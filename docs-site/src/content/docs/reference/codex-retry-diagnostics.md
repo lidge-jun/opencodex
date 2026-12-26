@@ -80,6 +80,23 @@ the other account is returned as before.
 
 ## Local account recovery admission
 
+For a new automatic Pool placement, an expired sliding failure window no longer keeps a
+low-traffic account excluded after its last failure sample ages out. Existing quota, credential,
+policy, and request-scope requirements still apply. An active failure window that blocks the
+remaining eligible accounts can produce a local `503 server_is_overloaded` before any inference
+send. Explicit account selection and existing conversation bindings retain their established rules.
+
+A temporary refresh or routing hold can also produce that 503. Responses can report HTTP 429
+when at least one account has reached a usage limit and every other exclusion is a usage limit
+or quota cooldown. A cooldown alone does not prove exhaustion or authorize a paid fallback.
+Policy-only exclusions can produce HTTP 403. Mixed or inconclusive evidence retains the existing
+fallback rules.
+
+The local `pool_selection_empty` diagnostic uses stage `before_dispatch` and reports the distinct
+first exclusion reasons observed during automatic candidate discovery. For example, `cooldown`
+describes quota cooldown and `failure_window` describes recent transient failure evidence.
+The diagnostic includes no account identities, request contents, or credentials.
+
 Automatic Codex Pool routing can try an eligible third account when the first account refuses
 the requested model and the second reports account quota exhaustion before output. It skips
 accounts already tried by the request and accounts with current exact model-denial evidence.

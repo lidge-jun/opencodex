@@ -42,6 +42,7 @@
   "responses-effort-history-state.test.ts": "responses",
   "responses-estimated-usage.test.ts": "responses",
   "responses-forward-client-headers-live.test.ts": "responses",
+  "responses-large-compact-replay.test.ts": "responses",
   "responses-native-compact-ocx-envelope.test.ts": "responses",
   "responses-native-output-identity.test.ts": "responses",
   "responses-native-sse-stall.test.ts": "responses",

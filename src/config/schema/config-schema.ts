@@ -406,7 +406,7 @@ export const configSchema = z.object({
     z.string(),
     z.array(z.string().trim().min(1)).min(1),
   ).optional().catch(undefined),
-  // Advisory input to role auto-assign only; a malformed block falls back to price ranking.
+  // Advisory input to model recommendation only; a malformed block falls back to the other tier signals.
   codexRoleTiers: z.object({
     fast: z.array(z.string().trim().min(1)).optional(),
     standard: z.array(z.string().trim().min(1)).optional(),

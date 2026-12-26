@@ -44,7 +44,7 @@ the browser or password manager's decision.
 
 **Remember this device** is off by default. On a direct HTTPS dashboard (or local loopback), it exchanges the admin token for a server-issued HttpOnly, SameSite=Strict device cookie plus a separate device proof stored in this site's localStorage. HTTPS cookies are Secure and host-only. Neither the cookie nor the proof is the admin token, and neither works alone. Cookies are shared across ports of the same hostname; the origin-scoped proof binds the remembered device to this dashboard origin. Still prefer a dedicated hostname. The admin token is never written to localStorage or sessionStorage. If browser storage is unavailable or cannot save the proof, Remember reports unavailable. On a standalone dashboard behind a TLS-terminating reverse proxy, OpenCodex sees a plain HTTP request, so by default it refuses Remember for that address; the sign-in dialog says so and turns the option off, and signing in without Remember still works. To allow it, name that one proxy with `dashboardTrustedProxy` (see [Remember behind a reverse proxy](#remember-behind-a-reverse-proxy)). A trusted Hub management listener can also remember devices.
 
-The private dashboard-sessions.json stores hashes of the cookie, proof, admin credential and browser identity, the server origin and a fixed 30-day expiry. Relaunching the Safari home-screen app resumes a short-lived GUI session while that device record is valid. Remembered sessions cannot approve consent actions: GitHub stars, reset-credit consumption, prompt-layer edits, Meta Muse sign-in, desktop compatibility changes or quota validation. Use a fresh local or paired session for those actions. Cross-origin/relayed dashboards and remote plaintext HTTP do not support Remember. Expiry, a browser identity change, or rotating the admin token and restarting the server requires sign-in again.
+The private dashboard-sessions.json stores hashes of the cookie, proof, admin credential and browser identity, the server origin and a fixed 30-day expiry. Relaunching the Safari home-screen app resumes a short-lived GUI session while that device record is valid. Remembered sessions cannot approve consent actions: GitHub stars, reset-credit consumption, prompt-layer edits, Meta Muse sign-in, desktop compatibility changes or quota validation. Use a fresh local or paired session for those actions. The reset dialogs disable spending and say so when the current sign-in cannot do it. A standalone proxy bound to a non-loopback address such as `0.0.0.0` issues neither session, so its dashboard can show resets but not spend them. Use the [hub role](/guides/remote-hub/) with HTTPS pairing or Tailscale sign-in there. On a shared host, do not switch to a loopback bind just for this: a loopback bind does not check proxy API keys, so every local user could use the proxy. Cross-origin/relayed dashboards and remote plaintext HTTP do not support Remember. Expiry, a browser identity change, or rotating the admin token and restarting the server requires sign-in again.
 
 Successful **Forget this device** in the sidebar or mobile action bar (and session logout) immediately revokes the record and all sessions resumed from it, and removes the browser proof. Failed logout keeps the proof so you can retry. The server syncs the record contents before publishing the change; directory-entry durability after a crash is best effort. Older remembered bearer-token keys are removed without being read or migrated. Use only on a device you trust. This does not make Safari offer password AutoFill.
 
@@ -171,8 +171,8 @@ is visible) and never forces an upstream refresh.
 - Critical prepaid credits (90% or more used) take the headline when the preferred regular window
   is not critical. If that window is also critical, it remains the headline.
 - A chip turns amber at 70% used and red at 90% used.
-- Hover or keyboard-focus a chip to see every reported window with its reset time and the time the
-  reading was taken. The details stay open as the pointer moves from the chip into the popover,
+- Hover or keyboard-focus a chip to see each reported window, its observation time and any
+  reported reset time. The details stay open as the pointer moves from the chip into the popover,
   including across the small visual gap. On a touch screen, the first tap shows those details.
 - Click a chip (or tap it a second time) to open that provider's Accounts tab in Providers, where
   its accounts or API keys are managed. The popover's **Open account management** link opens the
@@ -180,10 +180,10 @@ is visible) and never forces an upstream refresh.
   popover and returns focus to the chip when focus was inside the popover.
 - The bar always stays on one line. When the chips do not fit, scroll it sideways or use the « and
   » buttons at either end.
-- After an eligible proxied API-key response from OpenAI, xAI, Groq, Anthropic, or Mistral, separate
-  key and model chips show the expected request and token dimensions. Missing header fields appear
-  as **Unknown**, including when the response has no rate-limit headers. Prior measured values
-  retain their original observation time and become stale at their reset; the server retains each
+- After an eligible proxied API-key response from OpenAI, xAI, Groq, Anthropic, or Mistral, the bar
+  groups readings by key and model. Each window shows **remaining / limit** or labels the one
+  available count, including zero. Windows without either count are omitted. Prior measured values
+  retain their original observation time and become stale at their reset. The server retains each
   observation for at most 24 hours. A failed dashboard poll can still show the previous snapshot.
   These display-only readings do not trigger probes or affect routing. For a keychain-backed key,
   the reading is tied to the credential already cached by routing and is withheld when that identity
@@ -191,8 +191,8 @@ is visible) and never forces an upstream refresh.
   invalidated; until then routing and the reading still use the cached credential. When that cache
   is cleared, readings are withheld until routing rereads each key. A matching reread can restore
   retained readings; responses received while the key is unverified are discarded.
-- Providers with neither a quota report nor a retained passive key observation are left out. The bar
-  is hidden when neither is available.
+- Providers without a quota report or a measured API-key count are left out. The bar is hidden
+  when neither is available.
 - The right edge shows when the dashboard last read the reports. It turns amber when the latest
   read failed and the previous reading is still shown.
 
@@ -276,8 +276,32 @@ not establish that a provider missed its cache.
 Captured material may include private messages and tool output. Redaction covers known
 patterns only. Disk persistence stores compressed, unencrypted files under
 `OPENCODEX_HOME/session-inspector/sessions`. Turning off capture stops new recordings.
-If the newest request and its response exceed the disk limit even after compression, they stay
-in memory only.
+If the newest capture exceeds the disk limit after compression, it can stay in memory
+while it fits the memory budget.
+
+The inspector estimates the expanded size of saved diagnostics. It allows up to 16 MiB
+per turn, 64 MiB per session and 128 MiB across sessions. It can discard raw copies and
+older completed turns, omit a response or skip a new capture when active turns fill the
+budget. These limits apply only to the inspector. The client still receives its response.
+If a saved session is too large to load, **Clear all** can still remove it from disk.
+Losing a session from memory can leave a saved copy on disk. To remove one
+such copy, use its session ID if the inspector can verify the file. Reducing
+the session or turn limits also applies to saved copies within the read
+budget. Check the saved files if the inspector cannot read them.
+
+If a single delete returns 409, the inspector could not verify cleanup. Turning off
+disk persistence does not remove earlier files. If a turn moved after you turned it off,
+the inspector keeps the live session when the original is still saved. A previous copy
+may still exist outside the list. Keep the current proxy version while resolving the
+conflict. If the session limit excluded the original, raise the limit so both copies can
+load on restart, then retry. A 501 response means this build cannot safely complete
+the operation. A lower limit that would hide a protected capture can also return 501
+without changing the settings.
+
+Before switching to an older proxy, finish any pending cleanup and check the saved
+captures. Older builds can read a moved session without checking its previous location.
+Deleting it there may leave an earlier copy behind. Use **Clear all** only if you intend
+to remove every capture.
 
 Delete a single session to remove its capture. **Clear all** also removes saved captures
 that the dashboard could not load. It keeps your settings and leaves files outside the
@@ -291,7 +315,8 @@ On Linux, Clear needs read access to the open directory through `/proc/self/fd`.
 access is unavailable, restore it or use a supported environment with the same data folder
 before retrying. Clear will not delete files by an unchecked path.
 
-On Windows ARM64, the native proxy clears memory but cannot remove saved snapshots. Stop the
+On Windows ARM64, **Clear all** on the native proxy clears memory but cannot remove saved
+snapshots. Stop the
 proxy before inspecting `session-inspector/sessions` in the OpenCodex data folder. The Windows
 x64 build can clear ordinary snapshot files there. When native file attributes are available,
 the dashboard excludes reparse points from loading, storage totals and removal. ARM64 may

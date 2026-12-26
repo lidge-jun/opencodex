@@ -31,7 +31,7 @@ if ${held.join(" || ")}; then
     ocx_link=$(\\command -v \\claude 2>/dev/null) || return 1
     case "$ocx_link" in /*) ;; *) return 1 ;; esac
     for ocx_hop in 1 2 3 4; do
-      ocx_next=$(\\command \\readlink "$ocx_link" 2>/dev/null) || return 1
+      ocx_next=$(\\command '/usr/bin/readlink' "$ocx_link" 2>/dev/null) || return 1
       case "$ocx_next" in
         /*) ocx_link=$ocx_next ;;
         ?*) ocx_link=\${ocx_link%/*}/$ocx_next ;;

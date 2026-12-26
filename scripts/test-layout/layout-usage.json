@@ -1,6 +1,7 @@
 {
   "usage-cost-antigravity-gemini4.test.ts": "usage",
   "session-inspector.test.ts": "server",
+  "session-inspector-redaction.test.ts": "server",
   "usage-client-attribution.test.ts": "usage",
   "usage-credit-ledger-regressions.test.ts": "usage",
   "usage-provider-credit-price.test.ts": "usage",
@@ -37,5 +38,6 @@
   "cli-telemetry.test.ts": "cli",
   "docs-telemetry-dashboard.test.ts": "ci-workflows",
   "inference-provider-log.test.ts": "usage",
-  "usage-claude-5-6-pricing.test.ts": "usage"
+  "usage-claude-5-6-pricing.test.ts": "usage",
+  "usage-ledger-outgoing-gaps.test.ts": "usage"
 }

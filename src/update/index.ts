@@ -175,7 +175,7 @@ export function runOwnedPnpm(
   authorizeMutation: (kind: "package") => boolean = () => ["root", "bin", "list", "config", "view", "--version"].includes(args[0] ?? "")
     || (args[0] === "store" && args[1] === "path" && args.length === 3
       && args[2]?.startsWith("--dir=") === true && isAbsolute(args[2].slice("--dir=".length))),
-  session?: Pick<ReturnType<typeof createOrchestratedChildSession>, "retainInstallerFence" | "noteUntrackedInstaller" | "confirmInstallerExit">,
+  session?: Pick<ReturnType<typeof createOrchestratedChildSession>, "retainInstallerFence" | "noteUntrackedInstaller" | "confirmInstallerExit" | "confirmPosixInstallerExit">,
   markerPath = join(getConfigDir(), "update-orchestrated.json"),
 ): { status: number | null; stdout?: string | null; stderr?: string | null; processTreeExited?: boolean } {
   const target = ownerPnpmTarget(owner, args);
@@ -196,6 +196,8 @@ export function runOwnedPnpm(
         session.retainInstallerFence();
         return { ...result, processTreeExited: false };
       }
+      try { session.confirmPosixInstallerExit(); }
+      catch { session.retainInstallerFence(); }
       return { ...result, processTreeExited: true };
     }
     const result = authorizeMutation("package") ? guardedSpawnSync(authorizeMutation, "package", target.bin, target.args, {
@@ -1129,6 +1131,10 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
           authorizeMutation: homePolicy.authorizeMutation, env: mutation.unprivilegedEnvironment() });
         installerUncertain = !Number.isInteger(supervised.status) || Boolean(supervised.signal) || !supervised.groupExited || supervised.groupKilled !== false || supervised.processTreeExited === false;
         if (installerUncertain) session.retainInstallerFence();
+        else {
+          try { session.confirmPosixInstallerExit(); }
+          catch { session.retainInstallerFence(); }
+        }
         r = supervised;
       } catch (error) { session.retainInstallerFence(); throw error; }
     } else r = guardedSpawnSync(homePolicy.authorizeMutation, "package", target.bin, target.args, {

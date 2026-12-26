@@ -18,6 +18,22 @@ import {
 } from "../../src/codex/project-config-warnings";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
+describe("CRLF config files with trailing comments", () => {
+  const crlf = (text: string) => text.replaceAll("\n", "\r\n");
+  const project = 'model_provider = "openai" # default\nprofile = "work" # active\n\n[model_providers.corp] # gateway\nbase_url = "https://corp.example/v1" # url\n\n[profiles.other] # unused\nmodel_provider = "corp"\n\n[profiles.work] # active\nmodel_provider = "openai" # keep\n';
+
+  test("reads the same document as the LF file", () => {
+    expect(parseTomlDocument(crlf(project))).toEqual(parseTomlDocument(project));
+    expect(resolveEffectiveProjectModelProvider(crlf(project))).toEqual({ provider: "openai", profileName: "work", via: "profile" });
+    expect(analyzeProjectCodexConfig(crlf(project), "C:\\proj\\.codex\\config.toml")).toEqual([]);
+  });
+
+  test("keeps commented project trust entries", () => {
+    const config = "[projects.'C:\\work\\app'] # main\ntrust_level = \"trusted\" # yes\n";
+    expect(parseTrustedProjectPathsFromCodexConfig(crlf(config))).toEqual(["C:\\work\\app"]);
+  });
+});
+
 describe("relPath home containment (devlog 260715_cross_platform_audit/030)", () => {
   let savedUserProfile: string | undefined;
   let savedHome: string | undefined;

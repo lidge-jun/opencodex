@@ -85,8 +85,13 @@ function passiveLabel(window: PassiveQuotaWindow, t: TFn): string {
 }
 
 function passiveCounts(window: PassiveQuotaWindow, t: TFn, locale: Locale): string {
-  const number = (value: number | undefined) => value === undefined ? t("pws.completion.unknown") : new Intl.NumberFormat(locale).format(value);
-  return `${number(window.remaining)} / ${number(window.limit)}`;
+  const { format } = new Intl.NumberFormat(locale);
+  if (window.remaining !== undefined && window.limit !== undefined) {
+    return `${format(window.remaining)} / ${format(window.limit)}`;
+  }
+  if (window.remaining !== undefined) return t("quotaSummary.remainingOnly", { count: format(window.remaining) });
+  if (window.limit !== undefined) return t("quotaSummary.limitOnly", { count: format(window.limit) });
+  return "";
 }
 
 function isPassiveStale(window: PassiveQuotaWindow, now: number): boolean {
@@ -285,9 +290,17 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
         {headline.labelKey === "quotaSummary.creditsUnavailable" && (
           <span className="quota-summary-name">{t("quotaSummary.creditsUnavailable")}</span>
         )}
-        {row.passive ? row.passive.windows.map(window => (
-          <span key={`${window.dimension}:${window.window ?? ""}`} className="quota-summary-pct" title={t("quotaSummary.remainingLimit")}>{passiveLabel(window, t)}: {passiveCounts(window, t, locale)}{isPassiveStale(window, currentTime) ? ` · ${t("startup.stale")}` : ""}<span className="sr-only">{t("quotaSummary.remainingLimit")}</span></span>
-        )) : row.showAllWindows ? row.windows.map(window => (
+        {row.passive ? row.passive.windows.map(window => {
+          const paired = window.remaining !== undefined && window.limit !== undefined;
+          const title = paired ? t("quotaSummary.remainingLimit") : undefined;
+          return (
+            <span key={`${window.dimension}:${window.window ?? ""}`} className="quota-summary-pct" title={title}>
+              {passiveLabel(window, t)}: {passiveCounts(window, t, locale)}
+              {isPassiveStale(window, currentTime) ? ` · ${t("startup.stale")}` : ""}
+              {title && <span className="sr-only">{title}</span>}
+            </span>
+          );
+        }) : row.showAllWindows ? row.windows.map(window => (
           <span key={window.id} className={`quota-summary-pct quota-summary-pct--${window.severity}`} title={windowLabel(window, t)}>
             {windowLabel(window, t).split(" (")[0]}: {formatQuotaPercent(window.percent)}
           </span>
@@ -321,9 +334,11 @@ function QuotaSummaryItem({ row, t, locale, now, parentClock }: { row: QuotaSumm
                   <th scope="row">{passiveLabel(window, t)}</th>
                   <td className="quota-summary-row-pct">{passiveCounts(window, t, locale)}</td>
                   <td className="quota-summary-row-reset">
-                    {window.resetAt !== undefined ? t("quota.resetsAt", { when: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(window.resetAt) }) : t("pws.completion.unknown")}
+                    {window.resetAt !== undefined && (
+                      <>{t("quota.resetsAt", { when: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(window.resetAt) })}<br /></>
+                    )}
+                    {formatObservedAge(window.observedAt, t, currentTime) ? t("quota.observedAgo", { age: formatObservedAge(window.observedAt, t, currentTime)! }) : t("quotaSummary.observedAt", { time: formatClock(window.observedAt, locale) })}
                     {isPassiveStale(window, currentTime) ? ` · ${t("startup.stale")}` : ""}
-                    <br />{formatObservedAge(window.observedAt, t, currentTime) ? t("quota.observedAgo", { age: formatObservedAge(window.observedAt, t, currentTime)! }) : t("quotaSummary.observedAt", { time: formatClock(window.observedAt, locale) })}
                   </td>
                 </tr>
               )) : row.windows.map(window => (

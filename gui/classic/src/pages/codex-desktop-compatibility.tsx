@@ -11,7 +11,8 @@ import DesktopCompatibilityAuthorization from "./desktop-compatibility-authoriza
 import { SESSION_CHANGED_EVENT } from "../api";
 
 const label = { prepare: "desktopCompat.prepare", trust: "desktopCompat.trust", "remove-trust": "desktopCompat.remove", renew: "desktopCompat.renew",
-  start: "desktopCompat.start", stop: "desktopCompat.stop", launch: "desktopCompat.launch", observe: "desktopCompat.observe", apply: "desktopCompat.apply" } as const;
+  start: "desktopCompat.start", stop: "desktopCompat.stop", launch: "desktopCompat.launch", observe: "desktopCompat.observe", apply: "desktopCompat.apply",
+  routed: "desktopCompat.routed" } as const;
 const errorLabel = { build_unverified: "desktopCompat.blockedByBuild", egress_proxy_invalid: "desktopCompat.blockedByProxy",
   desktop_authorization_required: "desktopCompat.authorizeHint",
   renewal_required: "desktopCompat.renew",
