@@ -42,8 +42,12 @@ shell, and fetch exec frames. These frames are denied by default because they by
 approval and sandbox path. `nativeLocalExec: "on"` is the explicit config-owner opt-in for trusted
 local experiments; `off` and the backwards-compatible `codex-sandbox` spelling both fail closed.
 MCP, screen recording, and computer-use stay on their separate explicit executor/MCP config paths.
-Native `ls` lists the first 200 entries; its file total and per-extension counts cover every file
-directly in the directory.
+The first configured MCP connection loads the SDK client and its selected transport.
+Reading the CodeBuddy tool catalog for ACP does not start or load the MCP server.
+
+Native `ls` takes the first 200 directory entries before filtering for directories and regular
+files. Symbolic links consume slots but are omitted. The file total and per-extension counts
+include all regular files directly in the directory, even beyond the first 200 entries.
 
 For native `grep` directory searches, `src/adapters/cursor/native-exec-fs.ts` compiles the optional
 filter once with `Bun.Glob`. A pattern without `/` matches each basename at every depth; a pattern

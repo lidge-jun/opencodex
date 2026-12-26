@@ -5,9 +5,25 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { repoRoot } from "../helpers/repo-root";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 import { CODEBUDDY_TOOL_LIMITS } from "../../src/adapters/codebuddy/tool-bridge";
 import { codeBuddyMcpInvocation } from "../../src/adapters/coding-agent/turn";
+
+test("loading proxy adapters leaves the MCP SDK unloaded until first use", () => {
+  // This test file imports the SDK itself, so inspect a fresh module cache.
+  const child = Bun.spawnSync([process.execPath, "-e", `
+    const sdkLoaded = () => Object.keys(require.cache).some(path =>
+      path.replaceAll("\\\\", "/").includes("/@modelcontextprotocol/sdk/"));
+    await import("./src/adapters/cursor/mcp-manager");
+    await import("./src/adapters/codebuddy/mcp-server");
+    const before = sdkLoaded();
+    await import("@modelcontextprotocol/sdk/client/index.js");
+    console.log(JSON.stringify([before, sdkLoaded()]));
+  `], { cwd: repoRoot(), timeout: SPAWN_BUDGET_MS });
+  expect(child.exitCode, child.stderr.toString()).toBe(0);
+  expect(JSON.parse(child.stdout.toString())).toEqual([false, true]);
+}, SPAWN_BUDGET_MS);
 
 const tempDirs: string[] = [];
 const serverPath = join(
