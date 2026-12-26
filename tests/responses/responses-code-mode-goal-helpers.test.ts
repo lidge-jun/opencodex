@@ -11,6 +11,10 @@ describe("code-mode goal helper recovery", () => {
     for (const name of ["create_goal", "get_goal", "update_goal"]) {
       expect(normalizeDeclaredToolName(name, CODE_MODE)).toBe("exec");
       expect(normalizeDeclaredToolName(`default.${name}`, CODE_MODE)).toBe("exec");
+      expect(normalizeDeclaredToolName(`default.${name}`, new Set(["exec", `default__${name}`]))).toBe(`default.${name}`);
+      expect(normalizeDeclaredToolName(`default.goals__${name}`, new Set(["exec", `default__goals__${name}`]))).toBe(`default.goals__${name}`);
+      expect(normalizeDeclaredToolName(`default.goals.${name}`, new Set(["exec", `default__goals.${name}`]))).toBe(`default.goals.${name}`);
+      expect(normalizeDeclaredToolName(`default.default.${name}`, CODE_MODE)).toBe(`default.default.${name}`);
       expect(normalizeDeclaredToolName(`default.${name}`, new Set([name]))).toBe(name);
       expect(normalizeDeclaredToolName(`default.${name}`, new Set())).toBe(`default.${name}`);
       expect(normalizeDeclaredToolName(`goals.${name}`, CODE_MODE)).toBe("exec");

@@ -228,7 +228,7 @@ export function normalizeDeclaredToolName(
       bare.length > 0
       && declared.has(CODE_MODE_EXEC_TOOL_NAME)
       && ((CODE_MODE_HELPER_TOOL_NAMES as readonly string[]).includes(bare)
-        || codeModeGoalHelperBase(bare) !== undefined
+        || (!bare.startsWith("default.") && codeModeGoalHelperBase(bare) !== undefined)
         || (declaredCustom?.has(CODE_MODE_EXEC_TOOL_NAME) && isCodeModeMcpDirectName(bare)))
       && !declared.has("default." + bare)
       && !declared.has("default__" + bare)
@@ -246,7 +246,8 @@ export function normalizeDeclaredToolName(
     return candidate;
   }
   if ((CODE_MODE_HELPER_TOOL_NAMES as readonly string[]).includes(candidate)
-    || (codeModeGoalHelperBase(candidate) !== undefined
+    // The default wrapper may be removed only by the guarded normalization above.
+    || (!candidate.startsWith("default.") && codeModeGoalHelperBase(candidate) !== undefined
       && !declared.has("goals__" + codeModeGoalHelperBase(candidate))
       && !declared.has("goals." + codeModeGoalHelperBase(candidate)))) {
     return CODE_MODE_EXEC_TOOL_NAME;
