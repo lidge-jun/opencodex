@@ -2,14 +2,15 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { acquireOwnedSpendHome } from "../../helpers/owned-spend-home";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
-import { clearAnthropicAccountPoolState, forgetAnthropicFailoverQuorum, resetAnthropicRoutingForManualSelection } from "../../../src/oauth/anthropic-routing";
+import { clearAnthropicAccountPoolState, forgetAnthropicFailoverQuorum, resetAnthropicRoutingForManualSelection, resolveAnthropicAccountForSession } from "../../../src/oauth/anthropic-routing";
 import { clearGenericFailoverHealth } from "../../../src/oauth/generic-account-failover";
 import {
-  captureOAuthAccountSelection, commitOAuthAccountSelection, getAccountSet, sameAutomaticSelectionLine, saveCredential, setAccountPaused, setActiveAccount,
+  captureOAuthAccountSelection, commitOAuthAccountSelection, getAccountSet, sameAutomaticSelectionLine, saveCredential,
+  setAccountPaused, setActiveAccount, setAnthropicAccountPriorityForInstance,
 } from "../../../src/oauth/store";
 import { clearAccountQuotaCache, resetProviderQuotaReconcileStateForTests } from "../../../src/providers/quota";
 import { clearResponseStateForTests } from "../../../src/responses/state";
@@ -233,6 +234,67 @@ test("native Messages spreads conversations that start in the same instant too",
   expect(Object.values(tally(bindings.map(binding => binding.snapshot.accountId)))).toEqual(Array(8).fill(2));
   expect(bindings.every(nativeOAuthBindingIsCurrent)).toBe(true);
 });
+
+/** Four requests in flight on one account that then answers 429 to each of them, one after the other. */
+async function lateRefusals(config: OcxConfig, key: string): Promise<{ refused: string[]; retried: string[] }> {
+  let refusing: string | undefined;
+  const reply = (config.providers.anthropic as OcxProviderConfig & { fetch: typeof fetch }).fetch;
+  (config.providers.anthropic as OcxProviderConfig & { fetch: typeof fetch }).fetch = (async (input, init) => {
+    const response = await reply(input, init);
+    const mine = sent.length, authorization = sent.at(-1)!.authorization!;
+    if (authorization !== refusing) return response;
+    await Bun.sleep(mine * 30);
+    return limited();
+  }) as typeof fetch;
+  await useUpManualChoice(config);
+  expect(await outcome(await post(config, { prompt_cache_key: key }))).toBe("200");
+  refusing = sent[0]!.authorization!;
+  sent.length = 0;
+  expect(tally(await Promise.all(Array.from({ length: 4 }, () => post(config, { prompt_cache_key: key }).then(outcome))))).toEqual({ 200: 4 });
+  const accounts = sent.map(row => row.authorization!);
+  return { refused: accounts.filter(account => account === refusing), retried: accounts.filter(account => account !== refusing) };
+}
+
+test("parallel requests of one conversation follow the first replacement after a 429", async () => {
+  await seed(6);
+  const { refused, retried } = await lateRefusals(pooled(() => answer(false)), "busy-conversation");
+  expect(refused).toHaveLength(4);
+  expect(new Set(retried).size).toBe(1);
+  sent.length = 0;
+}, 30_000);
+
+test("with the pool off, late refusals use the account that already took over", async () => {
+  const ids = await seed(4);
+  const { retried } = await lateRefusals(configFor(() => answer(false)), "pool-off");
+  expect(new Set(retried).size).toBe(1);
+  expect(retried).toEqual(Array(4).fill(bearer(ids.indexOf(captureOAuthAccountSelection("anthropic")!.accountId))));
+}, 30_000);
+
+for (const lane of ["Responses", "native Messages"] as const) {
+  test(`an operator change made while ${lane} waits for a token refresh decides where the request goes`, async () => {
+    const ids = await seed(4);
+    const config = pooled(() => answer(false));
+    await useUpManualChoice(config);
+    const chosen = ids.indexOf(resolveAnthropicAccountForSession("waiting", config).accountId!), preferred = (chosen + 2) % 4;
+    const file = join(home, "auth.json"), store = JSON.parse(readFileSync(file, "utf8"));
+    store.anthropic.accounts[chosen].credential.expires = Date.now() + 1000;
+    writeFileSync(file, JSON.stringify(store));
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    globalThis.fetch = (async () => {
+      started.resolve();
+      await release.promise;
+      return Response.json({ access_token: `synthetic-anthropic-renewed-${chosen}`, refresh_token: `synthetic-anthropic-refresh-${chosen}`, expires_in: 3600 });
+    }) as unknown as typeof fetch;
+    const used = lane === "Responses"
+      ? post(config, { prompt_cache_key: "waiting" }).then(outcome).then(result => { expect(result).toBe("200"); return sent.at(-1)!.authorization!; })
+      : resolveNativeOAuthBinding(config, { model: "claude-sonnet-4-5", sessionKey: "waiting" }).then(binding => bearer(ids.indexOf(binding.snapshot.accountId)));
+    await started.promise;
+    await setAnthropicAccountPriorityForInstance("anthropic", ids[preferred]!, 50);
+    release.resolve();
+    expect(await used).toBe(bearer(preferred));
+    expect(captureOAuthAccountSelection("anthropic")!.accountId).toBe(ids[preferred]!);
+  }, 30_000);
+}
 
 test("only automatic moves keep a selection on the same line", async () => {
   const [first, second, third] = await seed(3) as [string, string, string];

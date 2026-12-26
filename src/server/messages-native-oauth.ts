@@ -143,7 +143,8 @@ export async function resolveNativeOAuthBindingForInstance(
     // A recovery candidate may replace a terminal active credential, including pool-off.
     // A newer committed selection or route discards the proposal and uses normal admission.
     const recoverySelectionMatches = !!options.expectedRecoverySelection
-      && !!selection && sameAutomaticSelectionLine(instance, options.expectedRecoverySelection, selection);
+      && selection?.accountId === options.expectedRecoverySelection.accountId
+      && selection?.revision === options.expectedRecoverySelection.revision;
     const recoveryRouteMatches = options.expectedRecoveryRouteDecision === undefined
       || JSON.stringify(options.expectedRecoveryRouteDecision) === JSON.stringify(routeDecision);
     const recoveryAccountId = attempt === 0 && options.candidateAccountId && recoverySelectionMatches && recoveryRouteMatches
@@ -152,22 +153,26 @@ export async function resolveNativeOAuthBindingForInstance(
       ?? await routing.resolveAnthropicDispatchAccountId(config, sessionKey, routeDecision, model);
     assertOwner();
     if (!routeIsCurrent(instance, config, model, routeDecision)) continue;
-    const proposed = routing.resolveAnthropicAccountForSession(sessionKey, config, Date.now(), routeDecision, model);
+    let proposed = routing.resolveAnthropicAccountForSession(sessionKey, config, Date.now(), routeDecision, model);
     if (!selection) continue;
     // Other conversations may have taken turns during the await above. Choose and take one at once.
-    if (!recoveryAccountId && proposed.accountId) accountId = proposed.accountId;
+    const placing = !recoveryAccountId && proposed.accountId !== null;
+    if (placing) {
+      proposed = routing.takeAnthropicRotationTurn(proposed, { config, sessionKey, model, routeDecision });
+      accountId = proposed.accountId ?? accountId;
+    }
     if (!routeCandidates(routing.getEligibleAnthropicAccounts(Date.now(), model), routeDecision).includes(accountId)) {
       throw new NativeOAuthSelectionChangedError();
     }
-    const rotationTurnTaken = accountId === proposed.accountId;
-    if (rotationTurnTaken) routing.takeAnthropicRotationTurn(accountId, { config, sessionKey, model, routeDecision, reason: proposed.reason });
     const candidate = await routing.getAnthropicPoolAccessSnapshot(accountId);
     assertOwner();
     if (candidate.provider !== instance) throw new NativeOAuthSelectionChangedError();
     if (!routeIsCurrent(instance, config, model, routeDecision)) continue;
     const committed = await commitOAuthAccountSelection(instance, candidate.accountId, {
       expectedSelection: selection,
-      allowAutomaticMoves: true,
+      // Another conversation's placement does not outdate this one; a replacement after a refusal is chosen again.
+      allowAutomaticMoves: placing && routing.isAnthropicAccountPoolEnabled(config)
+        && routing.getEligibleAnthropicAccounts(Date.now(), model).includes(candidate.accountId),
       expectedCredentialGeneration: candidate.generation,
       requireUsableAccount: true,
     });
@@ -177,8 +182,8 @@ export async function resolveNativeOAuthBindingForInstance(
         || manualSelectionGeneration !== routing.captureAnthropicManualSelectionGeneration()) continue;
       if (!routing.commitAnthropicSelectionRouting(candidate.accountId, selection, committed, {
         config, sessionKey, model, routeDecision,
-        reason: rotationTurnTaken ? proposed.reason : undefined,
-        rotationTurnTaken,
+        reason: accountId === proposed.accountId ? proposed.reason : undefined,
+        rotationTurnTaken: placing,
         expectedCredentialGeneration: candidate.generation,
       })) continue;
       const row = getAccountCredentialWithStatus(instance, candidate.accountId);
@@ -211,7 +216,8 @@ export function nativeOAuthBindingIsCurrent(binding: NativeOAuthBinding): boolea
   // session's affinity. Manual selection clears affinity and precedes it in the selector.
   const selectionCurrent = sessionRoute?.reason === "affinity"
     && sessionRoute.accountId === binding.snapshot.accountId
-    || (!!selected && sameAutomaticSelectionLine(instance, binding.selection, selected));
+    || (selected?.accountId === binding.selection.accountId && selected?.revision === binding.selection.revision)
+    || (!!selected && routing.isAnthropicAccountPoolEnabled(binding.config) && sameAutomaticSelectionLine(instance, binding.selection, selected));
   return selectionCurrent
     && !!row && !row.paused && !row.needsReauth && row.credential.expires > Date.now()
     && !routing.getAnthropicAccountHealthSnapshot(binding.snapshot.accountId)
