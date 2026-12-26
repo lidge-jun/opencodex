@@ -149,7 +149,7 @@ function post(config: OcxConfig, body: Record<string, unknown> = {}, log: Reques
 const pooled = (reply: Parameters<typeof configFor>[0]): OcxConfig => ({
   ...configFor(reply), anthropicAccountPool: { enabled: true, strategy: "round-robin", stickyLimit: 1 },
 });
-const bearer = (index: number) => `Bearer synthetic-anthropic-access-${index}`;
+const bearer = (index: number) => ["Bearer", credential(index).access].join(" ");
 
 async function outcome(response: Response): Promise<string> {
   const text = await response.text();
