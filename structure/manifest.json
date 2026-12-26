@@ -857,7 +857,7 @@
       "path": "clients/chatgpt-desktop.md",
       "tier": 5,
       "title": "ChatGPT Desktop",
-      "scope": "Experimental macOS app-server stdout shim, opt-in launch, restore and failure boundaries.",
+      "scope": "Experimental macOS app-server shim, launch and restore, and Skydive vision routing on macOS and Linux.",
       "documents": ["src/chatgpt/", "src/cli/", "src/codex/"]
     },
     {

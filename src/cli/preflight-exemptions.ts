@@ -5,6 +5,8 @@ export function skipsCodexShimAutoRestore(command: string | undefined, args: str
   if (command === "uninstall" || command === "remove") return true;
   // Contract discovery and orchestrated update must validate before any repair.
   if (command === "capabilities" || command === "batch") return true;
+  // Engine selection is independent of Codex launcher ownership, even for malformed commands.
+  if (command === "chatgpt" && args[1] === "skydive") return true;
   // Reading the bounded link diagnostics file must not repair, harden or create anything first.
   if (command === "link" && args[1] === "diagnostics") return true;
   if (command === "update" && isOrchestratedUpdateArgv(args)) return true;

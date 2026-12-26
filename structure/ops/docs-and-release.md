@@ -342,7 +342,7 @@ so the management route stays the single domain schema.
 
 ## Package runtime (bundled Bun)
 
-The source runs on Bun, but the published package does **not** require a user-installed Bun.
+The package bundles Bun. For optional [Skydive](../clients/chatgpt-desktop.md#experimental-skydive-engine) support, npm ships the sources, requirements and guide. Users install the Python environment separately.
 `package.json` `bin` points at `bin/ocx.mjs` (a Node shim), and the Bun runtime ships as the `bun`
 npm dependency pinned to `1.5.0` (esbuild-style: a tiny main package plus platform-specific `@oven/bun-*`
 `optionalDependencies`, finalized by the dependency's own `postinstall: node install.js`).

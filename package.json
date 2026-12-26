@@ -40,6 +40,11 @@
     "native/ocx-child/Cargo.lock",
     "native/ocx-child/src",
     "native/ocx-child/SHA256SUMS",
+    "native/skydive/README.md",
+    "native/skydive/requirements.txt",
+    "native/skydive/engine.py",
+    "native/skydive/desktop.py",
+    "native/skydive/protocol.py",
     "LICENSE"
   ],
   "engines": {

@@ -1,0 +1,5 @@
+aiohttp>=3.13.5,<4
+aiortc>=1.13,<2
+Pillow>=11.3,<13
+# The aiortc 1.13 DTLS handshake times out with pyOpenSSL 26.5.1 on macOS.
+pyOpenSSL>=25.3,<26

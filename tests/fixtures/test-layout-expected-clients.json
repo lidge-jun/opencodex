@@ -60,6 +60,7 @@
   "desktop-app-server-shim.test.ts": "clients",
   "desktop-bundle-trust-async.test.ts": "clients",
   "desktop-chatgpt-config.test.ts": "clients",
+  "desktop-skydive.test.ts": "clients",
   "desktop-cli-command-surface.test.ts": "clients",
   "desktop-cli-contracts.test.ts": "clients",
   "desktop-compatibility-authority.test.ts": "clients",
