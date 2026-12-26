@@ -454,4 +454,62 @@ describe("DSH Desktop profile patch", () => {
     expect(existsSync(`${settingsPath()}.lock`)).toBe(false);
     expect(existsSync(join(dirname(storePath()), "package.json.lock"))).toBe(false);
   });
+
+  test("overwriting a row whose only provider is opencodex disables cleanly", () => {
+    const path = storePath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, [
+      "# Your patch layer for this dsh profile, applied after every bundle layer.",
+      "- id: llm-pi-ai",
+      "  name: '@deepseek-ai/dsh-llm-pi-ai'",
+      "  config:",
+      "    providers:",
+      "      opencodex:",
+      "        displayName: OpenCodex",
+      "        api: openai-completions",
+      "        baseURL: http://127.0.0.1:9999/v1",
+      "",
+    ].join("\n"));
+
+    expect(applyIntegration(input()).ok).toBe(false);
+    expect(overwriteIntegration(input()).ok).toBe(true);
+    expect(disableIntegration(input()).ok).toBe(true);
+
+    expect(Bun.YAML.parse(readStore())).toEqual([{
+      id: "llm-pi-ai",
+      name: "@deepseek-ai/dsh-llm-pi-ai",
+      config: { providers: {} },
+    }]);
+  });
+
+  test("disabling and re-enabling preserves header and indented comments on an emptied providers block", () => {
+    const path = storePath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, [
+      "# Your patch layer for this dsh profile, applied after every bundle layer.",
+      "- id: llm-pi-ai",
+      "  name: '@deepseek-ai/dsh-llm-pi-ai'",
+      "  config:",
+      "    providers: # keep",
+      "      # my other provider, off for now",
+      "      opencodex:",
+      "        displayName: OpenCodex",
+      "        api: openai-completions",
+      "        baseURL: http://127.0.0.1:9999/v1",
+      "",
+    ].join("\n"));
+
+    expect(overwriteIntegration(input()).ok).toBe(true);
+    expect(disableIntegration(input()).ok).toBe(true);
+    const disabled = readStore();
+    expect(disabled).toContain("    providers: {} # keep\n");
+    expect(disabled).toContain("      # my other provider, off for now\n");
+
+    expect(applyIntegration(input()).ok).toBe(true);
+    const reenabled = readStore();
+    expect(reenabled).toContain("    providers: # keep\n");
+    expect(reenabled).toContain("      # my other provider, off for now\n");
+    const parsed = Bun.YAML.parse(reenabled) as Array<{ config?: { providers?: Record<string, unknown> } }>;
+    expect(parsed[0]?.config?.providers?.opencodex).toBeDefined();
+  });
 });
