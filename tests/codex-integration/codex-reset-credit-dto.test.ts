@@ -55,11 +55,18 @@ describe("reset-credit safe DTO", () => {
     const req = new Request("http://localhost/api/codex-auth/reset-credits?accountId=dto-pool");
     const resp = await handleCodexAuthAPI(req, new URL(req.url), config);
     expect(resp?.status).toBe(200);
-    expect(await resp?.json()).toEqual({ available_count: 3, total_earned_count: 4, credits: [
+    expect(await resp?.json()).toEqual({ available_count: 3, total_earned_count: 4, sessionCanSpend: false, credits: [
       { id: "fixture-credit-1", granted_at: granted, expires_at: null, reset_type: "weekly", status: "available", title: "x".repeat(200), description: "Reset detail" },
       { id: "fixture-credit-2", granted_at: granted, expires_at: expires },
       { granted_at: granted, expires_at: null },
     ] });
+  });
+  test.each([
+    ["admin-token", null, false], ["gui-session", "remembered-admin", false], ["gui-session", "loopback", true],
+  ] as const)("the inventory tells principal %s with issuance %s whether it can spend: %s", async (principal, issuance, sessionCanSpend) => {
+    const req = new Request("http://localhost/api/codex-auth/reset-credits?accountId=dto-pool");
+    const resp = await handleCodexAuthAPI(req, new URL(req.url), config, undefined, principal, issuance);
+    expect(await resp?.json()).toMatchObject({ available_count: 3, sessionCanSpend });
   });
   test("manual reset publishes the fresh remaining count for the rollover workspace", async () => {
     const priorCodexHome = process.env.CODEX_HOME;

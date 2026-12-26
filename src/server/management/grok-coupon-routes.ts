@@ -42,6 +42,8 @@ export interface GrokResetCouponsResponse {
     validityEnd: string;
   }>;
   remaining: number;
+  /** Whether the session that made this read may also redeem; the consume route enforces it again. */
+  sessionCanSpend: boolean;
 }
 
 export interface GrokConsumeCouponRequestBody {
@@ -117,6 +119,7 @@ export async function handleGrokCouponRoutes(ctx: ManagementContext): Promise<Re
           validityEnd: t.validityEnd,
         })),
         remaining: remainingResult.tokens.length,
+        sessionCanSpend: hasHumanDashboardSession(ctx),
       };
 
       return jsonResponse(payload, 200, req, config);
