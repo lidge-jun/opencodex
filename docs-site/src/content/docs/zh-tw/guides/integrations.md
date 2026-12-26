@@ -79,6 +79,19 @@ OpenClaw 有數個環境變數，各自負責不同的工作。`OPENCLAW_CONFIG_
 
 opencodex 從自己的環境讀取這些變數。如果你的 gateway 以 profile 或搬移過的家目錄執行，請以相同的變數啟動 opencodex，否則它會正確地遵循另一個安裝。
 
+## Orca
+
+在 Windows x64 上透過 npm 或原始碼執行 OpenCodex 時，開啟路由頁的 **Orca** 分頁或 Codex 旁的 **Orca** 卡片。完成目前的工作並完全結束 Orca，選擇代理設定，然後按下**啟動 Orca**。設定會在下次透過此按鈕啟動時生效，正在執行的工作階段維持不變。
+
+透過這個按鈕啟動 Orca 時，OpenCodex 會使用內建的 Bun 在 `<OPENCODEX_HOME>/orca-launcher/` 建置專用程式。替換舊版本時請預留約 350 MB 可用空間。以獨立執行檔發佈的 OpenCodex 仍與 Codex 共用路由。
+
+請在用量選單中選取本機電腦。選取遠端電腦時會顯示該電腦的用量。
+
+- **開啟**後，Orca 內建的 Codex 聊天會透過 OpenCodex 連線。預設帳號面板會依容量加權顯示 GPT 的五小時及每週整體使用率。某個時段沒有最新統計時，保留該帳號的讀數。整體使用率沒有共同的重設時間。方案、重設額度及限制仍屬於原帳號。
+- **關閉**後，即使 Codex 路由已開啟，Orca 也會直接連線至 ChatGPT，並顯示預設帳號的使用率。
+
+此模式需要本機獨立執行的儀表板、依使用者預設安裝的 Orca 和 npm 版 Codex，以及預設的 ChatGPT 供應商。以其他方式啟動時仍會使用 Orca 選擇的 [Codex 主目錄](/zh-tw/guides/codex-integration/)。**共用 Codex 設定**表示無法使用啟動器。此功能不會修改 Orca 檔案、捷徑或全域設定。遠端主機、WSL 及自訂供應商不在支援範圍內。可在用量及記錄中查看已辨識的 Orca 請求。
+
 ## 其他五個介面不是開關
 
 **API Keys** 管理 opencodex 自己的憑證，根本不是客戶端。**Codex CLI** 由 proxy 服務本身連接——啟動 opencodex 即套用，停止即回復原生路由——所以沒有什麼需要逐檔切換。**Claude** 保留自己的啟用旗標與 Desktop 的 Save/Apply 流程，**Grok Build** 保留其先選後套用的模型圍欄（model fence）。那些語意早於這項功能，且維持不變。**Cursor** 完全不會寫入任何內容：其分頁會顯示偵測結果、gateway 值，以及最近一次看到的請求，其餘則在 Cursor Private Inference 內部進行。

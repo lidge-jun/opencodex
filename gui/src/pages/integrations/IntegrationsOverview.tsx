@@ -6,8 +6,9 @@ import { useT } from "../../i18n/shared";
 import { Notice, Switch, type NoticeTone } from "../../ui";
 import ClientMark from "../../components/ClientMark";
 import { useHelpToggle } from "../../components/v2-connect/help-toggle";
-import { INTEGRATION_MARKS, markFor } from "../../components/integration-marks";
+import { markFor } from "../../components/integration-marks";
 import IntegrationStateBadge from "./IntegrationStateBadge";
+import OrcaRoute from "./OrcaRoute";
 import ConsequenceDialog, { type ConsequenceCopy } from "./ConsequenceDialog";
 import RestoreDialog from "./RestoreDialog";
 import { RollbackHistory } from "./RollbackHistory";
@@ -280,31 +281,6 @@ function OverviewCard({
             {t("integrations.action.chooseProfile")}
           </button>
         )}
-      </div>
-    </li>
-  );
-}
-
-/** Orca shares the Codex route. Keep this link out of installation counts and bulk actions. */
-function OrcaRouteCard({ onOpen }: { onOpen: (hash: string) => void }) {
-  const t = useT();
-  const open = () => onOpen("integrations/orca");
-  return (
-    <li className="integration-card" data-client="orca">
-      <div className="integration-card-head">
-        <ClientMark src={INTEGRATION_MARKS.orca} label={t("integrations.tab.orca")} size={20} />
-        <h4>
-          <button type="button" className="integration-card-link" onClick={open}>
-            {t("integrations.tab.orca")}
-          </button>
-        </h4>
-        <span className="badge badge-muted">{t("integrations.orca.shared")}</span>
-      </div>
-      <p className="integration-meta">{t("integrations.orca.detail")}</p>
-      <div className="integration-card-actions">
-        <button type="button" className="btn btn-ghost" onClick={open} tabIndex={-1}>
-          {t("integrations.action.settings")}
-        </button>
       </div>
     </li>
   );
@@ -978,7 +954,7 @@ export default function IntegrationsOverview({
           {presentRows.length > 0 && (
             <ul className="integration-cards">
               {presentRows.flatMap(row => row.id === "codex"
-                ? [renderCard(row), <OrcaRouteCard key="orca" onOpen={onOpen} />]
+                ? [renderCard(row), <OrcaRoute key="orca" apiBase={apiBase} active={active} onOpen={onOpen} />]
                 : [renderCard(row)])}
             </ul>
           )}

@@ -11,6 +11,7 @@ import Grok from "./Grok";
 import CursorIntegrationPage from "./integrations/CursorIntegrationPage";
 import GatewayClientsPage from "./integrations/GatewayClientsPage";
 import IntegrationsOverview from "./integrations/IntegrationsOverview";
+import OrcaRoute from "./integrations/OrcaRoute";
 import AsideProfilesPage from "./integrations/AsideProfilesPage";
 import HermesProfilesPage from "./integrations/HermesProfilesPage";
 import LazyCodexRoleModels from "./integrations/LazyCodexRoleModels";
@@ -217,7 +218,7 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
             {definition.id === "orca" && (
               <section className="integration-native-page" aria-labelledby="orca-integration-title">
                 <h3 id="orca-integration-title">{t("integrations.tab.orca")}</h3>
-                <p>{t("integrations.orca.body")}</p>
+                <OrcaRoute apiBase={apiBase} active={active} />
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className="btn btn-ghost" onClick={() => selectTab("codex", true)}>
                     {t("integrations.tab.codex")}

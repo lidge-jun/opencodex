@@ -59,6 +59,7 @@ let advisorResponse: () => Response;
 let journalRows: JournalRow[];
 let putResponse: (request: RecordedRequest) => Response;
 let codexRoutingResponse: () => Response;
+let orcaMode: boolean | undefined;
 let codexDesiredEnabled = true;
 let deleteResponse: () => Response;
 let previewResponse: (body: Record<string, unknown>, signal?: AbortSignal | null) => Response | Promise<Response>;
@@ -144,6 +145,7 @@ beforeEach(() => {
     }));
   };
   failExtraSources = false;
+  orcaMode = undefined;
   lazycodexRoles = { lazycodex: { detected: false }, omoJsonc: null, roles: [] };
 
   const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -155,6 +157,11 @@ beforeEach(() => {
       body: init?.body ? JSON.parse(String(init.body)) : undefined,
     };
     requests.push(request);
+    if (url.endsWith("/api/orca/route")) {
+      if (method === "PUT") orcaMode = request.body.enabled;
+      return json({ supported: orcaMode !== undefined, enabled: orcaMode });
+    }
+    if (url.endsWith("/api/orca/launch")) return json({ error: "running" }, 409);
     if (url.endsWith("/api/advisor/settings")) return advisorResponse();
     if (url.endsWith("/api/client-integrations/restore/preview")) return json(previewPlan("restore"));
     if (url.endsWith("/api/client-integrations/preview")) {
@@ -1826,7 +1833,7 @@ test("the tab strip marks every client tab and leaves the two non-client tabs ba
   expect(codexTab.textContent).toBe("Codex");
 });
 
-test("Orca has its own card next to Codex without a second toggle or a configuration write", async () => {
+test("Orca preserves the shared route on a host without the local launcher", async () => {
   testWindow.location.hash = "#integrations";
   const [{ createRoot }, { LanguageProvider }, { default: Integrations }] = await Promise.all([
     import("react-dom/client"), import("../src/i18n/provider"), import("../src/pages/Integrations"),
@@ -1860,6 +1867,50 @@ test("Orca has its own card next to Codex without a second toggle or a configura
   expect(requests.filter(request => request.method !== "GET")).toEqual([]);
   await act(async () => { panel.querySelector<HTMLButtonElement>("button")!.click(); });
   expect(testWindow.location.hash).toBe("#integrations/codex");
+});
+
+test("Orca saves a launch preference independently, requires a separate click and never kills a running app", async () => {
+  testWindow.location.hash = "#integrations";
+  orcaMode = false;
+  const [{ createRoot }, { LanguageProvider }, { default: Integrations }] = await Promise.all([
+    import("react-dom/client"), import("../src/i18n/provider"), import("../src/pages/Integrations"),
+  ]);
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<LanguageProvider><Integrations apiBase={apiBase} /></LanguageProvider>);
+  });
+  const card = container.querySelector('.integration-card[data-client="orca"]')!;
+  const toggle = card.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(card.textContent).toContain("connect directly");
+  await act(async () => { toggle.click(); });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(card.textContent).toContain("pooled GPT usage");
+  expect(card.querySelector(".badge")?.getAttribute("data-integration-state")).toBe("current");
+  expect(requests.filter(r => r.method !== "GET")).toEqual([
+    { url: apiBase + "/api/orca/route", method: "PUT", body: { enabled: true } },
+  ]);
+  await act(async () => {
+    card.querySelector<HTMLButtonElement>(".integration-card-link")!.click();
+    await testWindow.happyDOM.waitUntilComplete();
+  });
+  const panel = container.querySelector<HTMLElement>("#integrations-panel-orca")!;
+  expect(panel.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+  expect(testWindow.document.activeElement?.id).toBe("integrations-tab-orca");
+  expect([...panel.querySelectorAll("a")].map(link => link.getAttribute("href"))).toEqual(["#usage", "#logs"]);
+  expect(panel.textContent).toContain("Only Codex requests identified as coming from Orca");
+  expect(panel.textContent).toContain("Select the local computer");
+  const launch = [...panel.querySelectorAll("button")].find(b => b.textContent === "Launch Orca")!;
+  await act(async () => { launch.click(); });
+  expect(panel.textContent).toContain("already running");
+  expect(requests.filter(r => r.method !== "GET")).toEqual([
+    { url: apiBase + "/api/orca/route", method: "PUT", body: { enabled: true } },
+    { url: apiBase + "/api/orca/launch", method: "POST", body: { enabled: true } },
+  ]);
+  await act(async () => { panel.querySelector<HTMLButtonElement>('[role="switch"]')!.click(); });
+  expect(panel.textContent).toContain("connect directly");
+  expect(panel.textContent).not.toContain("Select the local computer");
+  expect(orcaMode).toBe(false);
 });
 
 test("the LazyCodex role section sits on the omo tab and only when LazyCodex is detected", async () => {

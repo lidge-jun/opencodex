@@ -748,6 +748,10 @@ async function handleJournalDelete(ctx: ManagementContext): Promise<Response> {
 }
 
 export async function handleIntegrationRoutes(ctx: ManagementContext): Promise<Response | null> {
+  if (ctx.url.pathname.startsWith("/api/orca/")) {
+    const { handleOrcaRoutes } = await import("./orca-routes");
+    return handleOrcaRoutes(ctx);
+  }
   // The Antigravity app and agy CLI connectors are only read by their dashboard tab and CLI; load on demand.
   if (ctx.url.pathname === "/api/gateway-clients" || ctx.url.pathname.startsWith("/api/gateway-clients/")) {
     const { handleGatewayClientRoutes } = await import("./gateway-client-routes");

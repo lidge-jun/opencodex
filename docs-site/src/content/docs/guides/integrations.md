@@ -368,11 +368,32 @@ correctly follow a different installation.
 
 ## Orca
 
-Open **Route → Orca**. The overview shows an **Orca** card beside Codex when the Codex
-card is in the main client list. Its **Shares Codex settings** badge indicates that Orca uses the routing settings
-of the Codex app server it starts. Check that this instance uses the [Codex home](/guides/codex-integration/)
-set up for OpenCodex, especially when Orca uses a separate home. The tab links to Codex,
-Usage and Logs without changing Orca files or adding a second switch.
+With OpenCodex running from npm or source on Windows x64, open **Route → Orca**
+or the **Orca** card next to Codex. Finish any active work and quit Orca completely.
+Choose the proxy setting and click **Launch Orca**. Changes take effect on the next
+launch from this button. Saving the setting leaves running sessions alone.
+
+When you click **Launch Orca**, OpenCodex uses its own Bun runtime to build a private
+helper under `<OPENCODEX_HOME>/orca-launcher/`. Allow about 350 MB of free disk space
+while it replaces the previous build. The compiled standalone release keeps the
+shared route.
+
+In Orca's usage menu select the **local** computer. Following a remote workspace
+shows that host's own usage, even when the local proxy switch is on.
+
+- **On** routes Orca's built-in Codex chats through OpenCodex. The default account's
+  usage panel shows fresh capacity-weighted GPT usage for matching weekly or five-hour
+  windows. A pooled percentage has no shared reset time. Account labels, reset credits
+  and account restrictions still refer to the original account. A missing or stale
+  total leaves the corresponding account reading in place.
+- **Off** uses the default ChatGPT connection and the account's own usage, even when
+  the separate Codex route is on.
+
+This requires a standalone loopback dashboard, the standard per-user Orca and npm
+Codex builds, and the default ChatGPT provider. Other launch methods still use the
+[Codex home](/guides/codex-integration/) selected by Orca. **Shares Codex settings**
+indicates the launcher is unavailable. No Orca files, shortcuts or global Codex
+settings are changed. Remote, WSL and custom providers are outside this launch mode.
 
 Send a message in an Orca Codex chat, then [filter Usage by app](/guides/web-dashboard/#usage-by-app)
 and choose **Orca**. Running the ordinary Codex CLI in an Orca terminal may still count as Codex.

@@ -100,6 +100,19 @@ opencodex lit ces variables dans son propre environnement. Si votre passerelle u
 dossier personnel déplacé, lancez opencodex avec les mêmes variables ; sinon, il suivra correctement une
 autre installation.
 
+## Orca
+
+Sous Windows x64, si vous lancez OpenCodex depuis npm ou les sources, ouvrez **Orca** dans la page de routage ou utilisez sa carte à côté de Codex. Terminez vos tâches et quittez complètement Orca. Réglez le proxy et cliquez sur **Ouvrir Orca**. Le réglage s’applique à la prochaine ouverture par ce bouton. Les sessions en cours continuent.
+
+Au lancement d’Orca depuis ce bouton, OpenCodex utilise son propre moteur Bun pour créer un exécutable privé dans `<OPENCODEX_HOME>/orca-launcher/`. Prévoyez environ 350 Mo d’espace libre pour le remplacement. La version autonome compilée partage le routage de Codex.
+
+Sélectionnez l’ordinateur local dans le menu d’utilisation. Chaque ordinateur distant affiche sa propre consommation.
+
+- **Activé**, le proxy achemine les discussions Codex intégrées via OpenCodex. Le compte par défaut affiche l’utilisation globale de GPT pondérée par capacité sur cinq heures ou une semaine si les données sont récentes. À défaut, la valeur du compte est conservée. Il n’y a pas de réinitialisation commune. Le forfait, les crédits de réinitialisation et les restrictions restent propres au compte.
+- **Désactivé**, Orca se connecte directement à ChatGPT et affiche l’utilisation du compte par défaut, même si le routage de Codex est activé.
+
+Ce mode nécessite le tableau de bord local autonome, les installations standard par utilisateur d’Orca et de Codex via npm et le fournisseur ChatGPT par défaut. Une ouverture normale utilise le [dossier Codex](/fr/guides/codex-integration/) choisi par Orca. **Partagé avec Codex** indique que le lanceur est indisponible. Les fichiers Orca, les raccourcis et les réglages globaux restent intacts. Les hôtes distants, WSL et les fournisseurs personnalisés ne sont pas pris en charge. Les requêtes identifiées comme provenant d’Orca apparaissent dans l’utilisation et les journaux.
+
 ## Les cinq autres surfaces ne sont pas des commutateurs
 
 **Clés API** gère les propres identifiants d'opencodex et n'est donc pas un client. **Codex CLI** est relié
