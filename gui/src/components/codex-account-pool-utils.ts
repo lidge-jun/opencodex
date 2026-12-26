@@ -1,6 +1,7 @@
 import {
   formatCreditDate as formatCreditDateIntl,
   formatCreditDateTime as formatCreditDateTimeIntl,
+  formatRemainingTime,
 } from "../intl-formatters";
 
 export function formatCreditDate(iso: string, locale?: string): string {
@@ -11,8 +12,17 @@ export function formatCreditDateTime(iso: string, locale?: string): string {
   return formatCreditDateTimeIntl(iso, locale);
 }
 
-export function daysUntil(iso: string): number {
-  return Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000));
+const URGENT_WITHIN_MS = 7 * 86_400_000;
+
+/**
+ * The countdown on a credit, coupon or grant expiry line: the precise time left ("2 Std. 59 Min.",
+ * "1 Tag 3 Std."), null once the expiry has passed, and whether it is due within a week, which
+ * includes an expired one. Null as a whole when the time does not parse.
+ */
+export function creditExpiry(iso: string, locale?: string, now = Date.now()): { remaining: string | null; urgent: boolean } | null {
+  const expires = Date.parse(iso);
+  if (Number.isNaN(expires)) return null;
+  return { remaining: formatRemainingTime(expires, locale, now), urgent: expires - now <= URGENT_WITHIN_MS };
 }
 
 /** One row of GET /api/codex-auth/reset-credits. `id` is opaque and present only on newer proxies. */

@@ -76,3 +76,47 @@ export function formatEstimatedUsdValue(value: number, _locale?: string): string
   if (!Number.isFinite(value) || value < 0) return "\u2014";
   return `~${USD_ESTIMATE_FORMAT.format(value)}`;
 }
+
+/**
+ * Display width of a remaining-time string. `short` spells whole days out ("1 Tag", "2 Tage",
+ * "1 day") and abbreviates the smaller units ("2 Std. 59 Min."); `narrow` is the compact table
+ * form ("6d 10h", "45m").
+ */
+export type RemainingTimeStyle = "short" | "narrow";
+
+type DurationUnit = "day" | "hour" | "minute" | "second";
+
+function formatUnit(value: number, unit: DurationUnit, locale: string | undefined, style: RemainingTimeStyle): string {
+  const unitDisplay = style === "narrow" ? "narrow" : unit === "day" ? "long" : "short";
+  return cachedNumberFormat(locale, { style: "unit", unit, unitDisplay }).format(value);
+}
+
+/**
+ * Time left until `targetMs` in at most two units, pluralized by the locale through `Intl`:
+ * seconds under a minute, minutes under an hour, hours and minutes under a day, and days and
+ * hours from there ("45 Sek.", "59 Min.", "2 Std. 59 Min.", "1 Tag 3 Std.", "6 Tage 10 Std.").
+ * A zero second unit is left out ("3 Std.", "1 Tag"). Seconds round up, so the text reads
+ * "1 Sek." until the instant passes rather than "0 Sek." before it. Returns null when the
+ * target is not in the future or not a finite time, so callers can show their expired copy.
+ */
+export function formatRemainingTime(
+  targetMs: number,
+  locale?: string,
+  now = Date.now(),
+  style: RemainingTimeStyle = "short",
+): string | null {
+  const remaining = targetMs - now;
+  if (!Number.isFinite(remaining) || remaining <= 0) return null;
+  const totalSeconds = Math.ceil(remaining / 1000);
+  if (totalSeconds < 60) return formatUnit(totalSeconds, "second", locale, style);
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  if (totalMinutes < 60) return formatUnit(totalMinutes, "minute", locale, style);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  const [major, majorUnit, minor, minorUnit]: [number, DurationUnit, number, DurationUnit] = days > 0
+    ? [days, "day", hours, "hour"]
+    : [hours, "hour", minutes, "minute"];
+  const head = formatUnit(major, majorUnit, locale, style);
+  return minor > 0 ? `${head} ${formatUnit(minor, minorUnit, locale, style)}` : head;
+}

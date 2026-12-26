@@ -103,10 +103,12 @@ describe("account quota table", () => {
   });
 
   test("countdown text", () => {
-    expect(formatCountdown(NOW + 30_000, NOW)).toBe("<1m");
+    expect(formatCountdown(NOW + 30_000, NOW)).toBe("30s");
+    expect(formatCountdown(NOW - 1, NOW)).toBeNull();
     expect(formatCountdown(NOW + 45 * 60_000, NOW)).toBe("45m");
     expect(formatCountdown(NOW + 3 * HOUR + 12 * 60_000, NOW)).toBe("3h 12m");
     expect(formatCountdown(NOW + 53 * HOUR, NOW)).toBe("2d 5h");
+    expect(formatCountdown(NOW + 3 * HOUR, NOW, "de")).toBe("3h");
   });
 
   test("windows a pool column shows stay out of the detail line; the rest keep their order", () => {

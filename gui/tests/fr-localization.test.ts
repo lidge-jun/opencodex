@@ -385,6 +385,6 @@ describe("French auxiliary localization surfaces", () => {
       t,
       "fr",
       Date.UTC(2026, 6, 31, 10, 34),
-    )).toBe("Réinitialisation dans 2 h");
+    )).toBe("Réinitialisation dans 2\u202fh");
   });
 });

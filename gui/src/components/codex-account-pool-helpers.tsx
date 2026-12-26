@@ -1,13 +1,35 @@
+import { useCountdownNow } from "../hooks/useCountdownNow";
 import type { Locale, TFn } from "../i18n/shared";
 import { IconTicket } from "../icons";
 import type { CodexAccountEntry } from "./codex-account-pool-types";
-import { daysUntil, formatCreditDate, formatCreditDateTime } from "./codex-account-pool-utils";
+import { creditExpiry, formatCreditDate, formatCreditDateTime } from "./codex-account-pool-utils";
+
+/**
+ * Expiry line shared by the Codex reset credits, Grok coupons and Claude reset grants: the date
+ * and the precise time left, counted down live, or the expired copy once it has passed. Nothing
+ * renders for a time that does not parse.
+ */
+export function CreditExpiry({ expiresAt, template, locale, t }: {
+  expiresAt: string;
+  template: "codexAuth.creditExpires" | "grokCoupon.expires" | "anthropicGrant.expires";
+  locale: string;
+  t: TFn;
+}) {
+  const target = Date.parse(expiresAt);
+  const now = useCountdownNow(Number.isNaN(target) ? null : target);
+  const expiry = creditExpiry(expiresAt, locale, now);
+  if (!expiry) return null;
+  const date = formatCreditDateTime(expiresAt, locale);
+  return (
+    <span className={expiry.urgent ? "credit-urgent" : ""}>
+      {expiry.remaining === null ? t("time.expiredOn", { date }) : t(template, { date, remaining: expiry.remaining })}
+    </span>
+  );
+}
 
 export function CodexCreditItem({ index, resetTitle, grantedAt, expiresAt, isNext, locale, t }: {
   index: number; resetTitle?: string; grantedAt: string; expiresAt: string | null; isNext: boolean; locale: Locale; t: TFn;
 }) {
-  const days = expiresAt === null ? null : daysUntil(expiresAt);
-  const urgent = days !== null && days <= 7;
   return (
     <div className={`credit-item${isNext ? " credit-next" : ""}`}>
       <div className="credit-item-head">
@@ -19,7 +41,9 @@ export function CodexCreditItem({ index, resetTitle, grantedAt, expiresAt, isNex
       </div>
       <div className="credit-item-dates">
         <span>{t("codexAuth.creditGranted", { date: formatCreditDate(grantedAt, locale) })}</span>
-        <span className={urgent ? "credit-urgent" : ""}>{expiresAt === null ? t("codexAuth.creditNoExpiry") : t("codexAuth.creditExpires", { date: formatCreditDateTime(expiresAt, locale), days: String(days) })}</span>
+        {expiresAt === null
+          ? <span>{t("codexAuth.creditNoExpiry")}</span>
+          : <CreditExpiry expiresAt={expiresAt} template="codexAuth.creditExpires" locale={locale} t={t} />}
       </div>
     </div>
   );

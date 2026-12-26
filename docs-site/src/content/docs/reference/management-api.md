@@ -1189,6 +1189,11 @@ earliest eligible one. With a verified inventory that has no credit IDs, the dia
 An admin token can inspect the same inventory with `ocx account reset-credits main --json`, but cannot authorize any of the three consume POSTs.
 Keep the same UUIDv4 and credit ID when retrying an uncertain result.
 
+Codex reset credits, Claude reset grants and Grok reset coupons show their expiry the same way
+in the dashboard. A live countdown gives the time left in at most two units, for example
+"2 hr 59 min", and counts seconds in the final minute. After the expiry passes, the line shows
+the expiry date as expired.
+
 After a confirmed manual `reset`, OpenCodex checks fresh usage for that same account
 and can reconcile its eligible pre-existing shared reset-derived cooldown immediately.
 Paused accounts, accounts requiring reauthentication and cooldowns already owned by an
