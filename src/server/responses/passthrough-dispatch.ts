@@ -1793,7 +1793,7 @@ export async function preparePassthroughExchange(
           }
         }
         logCtx.upstreamError = preflightLog.upstreamError;
-        logCtx.terminalHttpStatus = preflightLog.terminalHttpStatus;
+        logCtx.terminalHttpStatus = preflightLog.terminalHttpStatus; logCtx.terminalResetAt = preflightLog.terminalResetAt;
         logCtx.terminalErrorCode = preflightLog.terminalErrorCode;
         logCtx.terminalIncompleteReason = preflightLog.terminalIncompleteReason;
         // The projected failure must not invite another send after the replacement was spent.
