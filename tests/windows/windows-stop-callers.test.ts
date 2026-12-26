@@ -115,6 +115,7 @@ describe("ocx service stop on Windows", () => {
   test("the update marker reaches the longer limit for ending the task", async () => {
     resetOcxWindowsStopForTests("win32");
     const saved = process.env.OCX_WINDOWS_UPDATE_STOP;
+    const savedDeadline = process.env.OCX_STOP_DEADLINE_MS;
     const useMarker = (marker: boolean): void => {
       if (marker) process.env.OCX_WINDOWS_UPDATE_STOP = "1";
       else delete process.env.OCX_WINDOWS_UPDATE_STOP;
@@ -135,6 +136,11 @@ describe("ocx service stop on Windows", () => {
       const clock = virtualClock(1_000);
       const caps: number[] = [];
       const dead = new Set<number>();
+      // The flag wins over the marker. Keep that override out of this deadline so an
+      // inherited OCX_STOP_DEADLINE_MS cannot turn the 10 s cap into 8.5 s.
+      const deadlineMs = resolveStopDeadlineMs(null, {
+        OCX_WINDOWS_UPDATE_STOP: preUpdate ? "1" : "0",
+      });
       const result = await stopWindowsServiceChecked({
         clock: clock.clock,
         canonicalPaths: PATHS,
@@ -153,7 +159,7 @@ describe("ocx service stop on Windows", () => {
         terminate: pid => { dead.add(pid); return { status: "terminated", exited: true }; },
       }, {
         admission: {
-          deadlineAt: clock.now + resolveStopDeadlineMs(null),
+          deadlineAt: clock.now + deadlineMs,
           budget: { orphanDiscovery: false },
           preUpdate,
         },
@@ -163,6 +169,7 @@ describe("ocx service stop on Windows", () => {
       return caps[0] ?? -1;
     };
     try {
+      process.env.OCX_STOP_DEADLINE_MS = "60000";
       expect(await preUpdateFromMarker(false)).toBe(false);
       expect(await preUpdateFromMarker(true)).toBe(true);
       expect(await taskEndCap(true)).toBe(10_000);
@@ -170,6 +177,8 @@ describe("ocx service stop on Windows", () => {
     } finally {
       if (saved === undefined) delete process.env.OCX_WINDOWS_UPDATE_STOP;
       else process.env.OCX_WINDOWS_UPDATE_STOP = saved;
+      if (savedDeadline === undefined) delete process.env.OCX_STOP_DEADLINE_MS;
+      else process.env.OCX_STOP_DEADLINE_MS = savedDeadline;
     }
   });
 
