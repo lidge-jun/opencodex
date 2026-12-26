@@ -428,6 +428,12 @@ committing it.
   plated case `qoder.svg` and `omo.svg` already record, so masking would fill the tile and
   discard the glyph. As an image it reads on both surfaces.
 
+## Orca (2026-12-24)
+
+- `orca.svg` uses [Orca's logo](https://github.com/stablyai/orca/blob/3321bbd02283b7a0c4f4bc6a950cce7b7edb9329/resources/logo.svg)
+  (MIT, © 2026 Lovecast Inc., license included in the SVG). The path is unchanged. The white fill
+  is black so Usage and Logs can invert it on dark surfaces. Connect uses the same file as a mask.
+
 ## GOAT (2026-12-16)
 
 - `goat.svg` — `apps/mobile/assets/widget/GoatMark.svg` from `goat-si/goat` (MIT, © goat-si

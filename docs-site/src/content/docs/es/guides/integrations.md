@@ -222,6 +222,19 @@ opencodex lee esto desde su propio entorno. Si su puerta de enlace se ejecuta co
 
 <a id="the-other-five-surfaces-are-not-switches"></a>
 
+## Orca
+
+En Windows x64, si ejecutas OpenCodex desde npm o el código fuente, abre **Ruta → Orca** o la tarjeta **Orca** junto a Codex. Termina el trabajo pendiente y cierra Orca por completo. Elige el ajuste del proxy y pulsa **Abrir Orca**. El cambio se aplica la próxima vez que uses este botón. Las sesiones activas se mantienen.
+
+Al pulsar **Abrir Orca**, OpenCodex usa su propio Bun para crear un ejecutable privado en `<OPENCODEX_HOME>/orca-launcher/`. Reserva unos 350 MB de espacio libre durante la sustitución. La versión de OpenCodex distribuida como ejecutable independiente comparte la ruta de Codex.
+
+Elige el equipo local en el menú de uso. Los equipos remotos muestran su propio uso.
+
+- **Activado** dirige los chats de Codex integrados en Orca a través de OpenCodex. El panel de la cuenta predeterminada muestra el uso de GPT ponderado por capacidad para los intervalos de cinco horas y semanales con datos recientes. No hay una hora de reinicio común. Si faltan datos recientes, se conserva el valor de la cuenta. El plan, los créditos de reinicio y las restricciones siguen siendo los de la cuenta.
+- **Desactivado** conecta directamente con ChatGPT y muestra el uso de la cuenta predeterminada aunque la ruta de Codex esté activada.
+
+Se requiere el panel local en modo independiente, las instalaciones estándar de Orca y Codex de npm por usuario y el proveedor predeterminado de ChatGPT. Al abrir Orca de otra forma, se usa el [directorio de Codex](/es/guides/codex-integration/) que elige Orca. **Comparte con Codex** indica que el lanzador no está disponible. No se modifican archivos de Orca, accesos directos ni ajustes globales. Este modo no cubre hosts remotos, WSL ni proveedores personalizados. Las solicitudes identificadas como procedentes de Orca figuran en **Uso** y **Registros**.
+
 ## Las otras cinco superficies no son interruptores
 
 **Claves API** administra las credenciales propias de opencodex y no es un cliente en absoluto. **Codex CLI** lo conecta el propio servicio proxy: iniciar opencodex lo aplica y detenerlo restaura el enrutamiento nativo, así que no hay nada que activar por archivo. **Claude** mantiene su propio indicador de habilitación y el flujo Guardar/Aplicar del Escritorio, y **Grok Build** mantiene su modelo de seleccionar y luego aplicar. Esas semánticas son anteriores a esta característica y no cambian. **Cursor** no escribe nada en absoluto: su pestaña muestra la detección, los valores de la puerta de enlace y la última solicitud vista, y el resto ocurre dentro de Cursor Private Inference.

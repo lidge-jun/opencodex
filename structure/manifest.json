@@ -847,6 +847,13 @@
       "documents": ["src/cli/", "src/clients/", "src/integrations/", "src/lib/"]
     },
     {
+      "path": "clients/orca.md",
+      "tier": 5,
+      "title": "Local Orca Launch",
+      "scope": "Dashboard-only Windows launch, process-scoped Codex routing and pooled usage display.",
+      "documents": ["src/clients/orca/", "src/server/management/orca-routes.ts", "gui/src/pages/integrations/OrcaRoute.tsx"]
+    },
+    {
       "path": "clients/codex-desktop.md",
       "tier": 5,
       "title": "Codex Desktop Compatibility",

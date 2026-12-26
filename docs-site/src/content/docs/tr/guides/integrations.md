@@ -119,6 +119,19 @@ opencodex bunları kendi ortamından okur. Ağ geçidiniz bir profil veya taşı
 bir ev dizini ile çalışıyorsa, opencodex'i aynı değişkenler ayarlanmış olarak
 başlatın; aksi takdirde doğru şekilde farklı bir kurulumu takip eder.
 
+## Orca
+
+Windows x64 üzerinde OpenCodex’i npm veya kaynak koddan çalıştırıyorsanız yönlendirme sayfasındaki **Orca** sekmesini veya Codex’in yanındaki **Orca** kartını açın. Çalışmanızı tamamlayıp Orca’yı tamamen kapatın. Vekil sunucu ayarını seçip **Orca’yı aç** düğmesine basın. Değişiklik, bu düğmeyle bir sonraki açılışta uygulanır. Açık oturumlar etkilenmez.
+
+Bu düğmeyle Orca’yı başlattığınızda OpenCodex kendi Bun sürümünü kullanarak `<OPENCODEX_HOME>/orca-launcher/` altında özel bir yardımcı program derler. Önceki sürümü değiştirmek için yaklaşık 350 MB boş alan ayırın. Bağımsız çalıştırılabilir OpenCodex sürümü Codex ayarlarını paylaşır.
+
+Kullanım menüsünde yerel bilgisayarı seçin. Uzak bilgisayar kendi kullanımını gösterir.
+
+- **Açık** konumunda Orca içindeki Codex sohbetleri OpenCodex üzerinden geçer. Varsayılan hesabın panelinde beş saatlik ve haftalık dönemler için kapasiteye göre ağırlıklandırılmış toplam GPT kullanımı gösterilir. Güncel toplam yoksa ilgili hesabın değeri korunur. Toplamın ortak sıfırlama saati yoktur. Plan, sıfırlama kredileri ve kısıtlar hesaba aittir.
+- **Kapalı** konumunda Codex yönlendirmesi açık olsa bile ChatGPT’ye doğrudan bağlanılır ve varsayılan hesabın kullanımı gösterilir.
+
+Yerel bağımsız panel, kullanıcıya özel standart Orca ve npm Codex kurulumları ve varsayılan ChatGPT sağlayıcısı gerekir. Normal açılışta Orca’nın seçtiği [Codex dizini](/tr/guides/codex-integration/) kullanılır. **Codex ile ortak** başlatıcının kullanılamadığını gösterir. Orca dosyaları, kısayollar ve genel ayarlar değişmez. Uzak makineler, WSL ve özel sağlayıcılar desteklenmez. Orca isteklerini kullanım ve günlükler sayfalarında görebilirsiniz.
+
 ## Diğer beş yüzey anahtar değildir
 
 **API Anahtarları (API Keys)** opencodex'in kendi kimlik bilgilerini yönetir ve

@@ -1605,6 +1605,7 @@ test.each([
   ["claude_code", "Claude Code", "claude-color.svg", false], ["claude_desktop", "Claude Desktop", "claude-color.svg", false],
   ["grok", "Grok", "grok.svg", true], ["opencode", "OpenCode", "opencode.svg", true],
   ["hermes", "Hermes Agent", "hermes-agent.svg", true], ["aside", "Aside", "aside.svg", true],
+  ["orca", "Orca", "orca.svg", true],
   ["t3code", "T3 Code", "t3code.svg", false], ["goat", "GOAT", "goat.svg", true],
   ["other", "Other", null, false], ["unknown", "Unknown", null, false],
 ])("Logs: classified client %s has an icon-only far-left chip", async (client, label, icon, mono) => {

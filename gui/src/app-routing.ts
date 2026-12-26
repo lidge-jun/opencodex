@@ -134,6 +134,7 @@ export const DASHBOARD_UPDATE_HASH = "dashboard/update";
 export const INTEGRATION_TAB_HASHES = [
   "integrations/keys",
   "integrations/codex",
+  "integrations/orca",
   "integrations/claude",
   "integrations/claude/desktop",
   "integrations/grok",

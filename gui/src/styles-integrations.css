@@ -54,6 +54,7 @@
    whole row past the card edge instead of moving to a second line. */
 .integration-card-actions { position: relative; z-index: 1; display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: 10px; margin-top: auto; }
 .integration-card-actions .btn { margin-left: auto; }
+.integration-card[data-client="orca"] .integration-card-actions { gap: var(--space-1-5); }
 
 .integration-empty { padding: 20px; border: 1px dashed var(--border); border-radius: var(--radius); text-align: center; color: var(--muted); }
 

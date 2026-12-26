@@ -20,8 +20,9 @@ import type { UsageLedgerScanResult } from "./ledger-scanner";
  * different roster can hide rows from a client filter. Any version mismatch rebuilds, in both
  * directions, so a downgrade and a later upgrade each start from the ledger. Change the roster,
  * bump this.
+ * Version 7 adds Orca to the roster.
  */
-export const USAGE_FILTER_INDEX_SCHEMA_VERSION = 6;
+export const USAGE_FILTER_INDEX_SCHEMA_VERSION = 7;
 export const USAGE_FILTER_INDEX_DB_FILENAME = "usage-filter-index.sqlite";
 
 export function usageFilterIndexPath(configDir: string): string {
