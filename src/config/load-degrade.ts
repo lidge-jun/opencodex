@@ -2,6 +2,7 @@ import { isSubagentModelEntry, rawSubagentModelForce } from "./subagent-models";
 import { chmodSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { compactionRecoveryConfigError } from "./schema/compaction-recovery";
+import { compactionProtectionConfigError } from "./schema/compaction-protection";
 import { nativeReasoningRetentionConfigError } from "./schema/native-reasoning-retention";
 import { workflowBudgetConfigError } from "./schema/workflow-budget";
 import { routedCatalogDefaultsConfigError } from "./schema/routed-catalog-defaults";
@@ -178,6 +179,7 @@ export function warnDegradedTopLevelOptIns(rawParsed: unknown, validated: OcxCon
   const retentionWarning = degradedReasoningRetentionWarning(rawParsed, validated);
   if (retentionWarning) console.warn(retentionWarning);
   if (compactionRecoveryConfigError(rawParsed)) console.warn("⚠️  invalid compactionRecovery disabled; the original compaction failure is preserved");
+  if (compactionProtectionConfigError(rawParsed)) console.warn("⚠️  invalid compactionProtection disabled; existing history and compaction behavior is preserved");
   if (desktopCompatibilityConfigError(rawParsed)) console.warn("Invalid desktopCompatibility startup preference ignored; no desktop compatibility service will start automatically.");
   if (blockedModelRedirectsError(rawParsed)) console.warn("⚠️  invalid blockedModelRedirects ignored; provider routing remains available");
   if (deniedModelsError(rawParsed)) console.warn("⚠️  invalid deniedModels ignored; routing is unrestricted by the denylist");
