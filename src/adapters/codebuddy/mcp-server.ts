@@ -8,7 +8,6 @@
  */
 
 import { open } from "node:fs/promises";
-import { serveCodingAgentMcpTools } from "../coding-agent/mcp-server";
 import { CODEBUDDY_TOOL_LIMITS } from "./tool-bridge";
 
 interface ToolDefinition {
@@ -157,6 +156,7 @@ async function loadTools(path: string): Promise<ToolDefinition[]> {
 
 export async function runCodeBuddyMcpServer(catalogPath: string): Promise<void> {
   if (!catalogPath) throw new Error("missing tool catalog");
+  const { serveCodingAgentMcpTools } = await import("../coding-agent/mcp-server");
   await serveCodingAgentMcpTools(await loadTools(catalogPath), "opencodex-codebuddy-capture");
 }
 
