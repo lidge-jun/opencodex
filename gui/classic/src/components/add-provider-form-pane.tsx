@@ -1,6 +1,7 @@
 import { IconExternal, IconKey } from "../icons";
 import { useT } from "../i18n/shared";
 import { Trans } from "../i18n/provider";
+import type { RefObject } from "react";
 import type { CatalogPreset } from "./provider-catalog/provider-presets";
 import type { ProviderPayloadForm } from "../provider-payload";
 import { AddProviderField } from "./add-provider-modal-field";
@@ -32,6 +33,7 @@ export function AddProviderFormPane({
   onSubmit,
   onUseOauthLogin,
   onBack,
+  addButtonRef,
 }: {
   preset: CatalogPreset;
   form: ProviderPayloadForm;
@@ -48,6 +50,7 @@ export function AddProviderFormPane({
   onSubmit: () => void;
   onUseOauthLogin: () => void;
   onBack: () => void;
+  addButtonRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useT();
   const subscriptionCli = subscriptionCliWarning(form);
@@ -187,7 +190,7 @@ export function AddProviderFormPane({
       </AddProviderField>}
       {error && <div className="text-control" role="alert" style={{ color: "var(--red)" }}>{error}</div>}
       <div style={{ display: "flex", gap: 8, marginTop: 4, alignItems: "center" }}>
-        <button type="button" className="btn btn-primary" onClick={onSubmit} disabled={saving}>{saving ? t("modal.adding") : t("modal.add")}</button>
+        <button ref={addButtonRef} type="button" className="btn btn-primary" onClick={onSubmit} disabled={saving}>{saving ? t("modal.adding") : t("modal.add")}</button>
         {preset.auth === "oauth" && <button type="button" className="link-btn" onClick={onUseOauthLogin}>{t("modal.useOauthLogin")}</button>}
         <div style={{ flex: 1 }} />
         <button type="button" className="btn btn-ghost" onClick={onBack}>{t("modal.back")}</button>

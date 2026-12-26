@@ -10,7 +10,7 @@ import {
   migrateClaudeInterceptSettings,
   removeClaudeInterceptSettings,
 } from "../../src/claude/intercept/settings";
-import { claudeInterceptEnabled, claudeInterceptProxyPort } from "../../src/claude/intercept/runtime";
+import { claudeInterceptEnabled, claudeInterceptProxyPort, claudePickerProxyPort } from "../../src/claude/intercept/runtime";
 import { configSchema } from "../../src/config/schema/config-schema";
 import { applyClaudeModelDefaults, ModelDefaultsRecoveryError, previewClaudeModelDefaults } from "../../src/claude/model-default-settings";
 
@@ -232,6 +232,24 @@ test("intercept is on by default for a hub, off for clients and when Claude Code
   expect(claudeInterceptProxyPort({}, 8746)).toBe(8846);
   expect(claudeInterceptProxyPort({ claudeCode: { intercept: { port: 9100 } } }, 8746)).toBe(9100);
   expect(claudeInterceptProxyPort({ claudeCode: { intercept: { port: 0 } } }, 8746)).toBe(8846);
+});
+
+test("an unavailable default intercept port also disables its picker until explicitly configured", () => {
+  for (const [port, intercept, picker] of [
+    [65434, 65534, 65535],
+    [65435, 65535, 65534],
+    [65436, null, null],
+    [65475, null, null],
+    [65535, null, null],
+  ] as const) {
+    expect(claudeInterceptProxyPort({}, port)).toBe(intercept);
+    expect(claudePickerProxyPort({}, port)).toBe(picker);
+  }
+  expect(claudeInterceptProxyPort({ claudeCode: { intercept: { port: 65536 } } }, 65475)).toBeNull();
+  const explicit = { claudeCode: { intercept: { port: 65535 } } };
+  expect(claudeInterceptEnabled({ ...explicit, port: 65475 })).toBe(true);
+  expect(claudeInterceptProxyPort(explicit, 65475)).toBe(65535);
+  expect(claudePickerProxyPort(explicit, 65475)).toBe(65534);
 });
 
 test("claudeCode.intercept is validated by the config schema", () => {

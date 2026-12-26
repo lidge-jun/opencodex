@@ -300,7 +300,7 @@ function quotaParts(quota: ProviderQuotaDto): string[] {
   // Same rule as the dashboard: a routed row with the same label wins over a display-only one.
   const routed = new Set((quota.customWindows ?? []).map(window => window.label));
   for (const window of quota.displayWindows ?? []) {
-    if (routed.has(window.label)) continue;
+    if (routed.has(window.label) || (window.label === "5h" && quota.fiveHourPercent !== undefined)) continue;
     const share = isWeeklyAllowancePercent(window.weeklyAllowancePercent) ? `up to ${window.weeklyAllowancePercent}% of weekly; ` : "";
     add(terminalSafeText(window.label), window.percent, window.resetAt, `${share}not in effect`);
   }

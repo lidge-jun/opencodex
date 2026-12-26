@@ -115,7 +115,7 @@ export async function readBoundedBytes(response: Response, maxBytes: number): Pr
   return out.buffer;
 }
 
-/** A list past either bound fails whole, so price ranking takes over rather than tiering on part of it. */
+/** A list past either bound fails whole, so family and price take over rather than tiering on part of it. */
 export async function fetchArtificialAnalysisTable(apiKey: string, fetchImpl: typeof fetch = fetch): Promise<CapabilityTable> {
   const rows: unknown[] = [];
   let budget = MAX_TABLE_BYTES;
@@ -156,7 +156,7 @@ const artificialAnalysisCache = periodCache();
 
 /**
  * Artificial Analysis when the user's key resolves, read once per UTC day to stay inside the
- * free tier's daily request quota. Absent or unavailable scores leave price ranking in charge.
+ * free tier's daily request quota. Absent or unavailable scores leave family and price in charge.
  */
 export const loadCapabilityTable: LoadCapability = async config => {
   const now = new Date().toISOString();

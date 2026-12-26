@@ -62,7 +62,7 @@ export function useCodexResetCreditPopup(apiBase: string, capture: ApiTargetCapt
         const query = new URLSearchParams({ accountId: account.id, confirmAccount: "1" });
         const response = await targetFetch(capture,
           `${apiBase}/api/codex-auth/reset-credits?${query}`, { signal: abort.signal }, { requireVerifiedTarget: true });
-        const data = await readJsonIfOk<{ credits?: CodexResetCredit[]; accountReceipt?: unknown; available_count?: unknown }>(response);
+        const data = await readJsonIfOk<{ credits?: CodexResetCredit[]; accountReceipt?: unknown; available_count?: unknown; sessionCanSpend?: unknown }>(response);
         if (Array.isArray(data?.credits) && supportsVerifiedApiTarget(capture)) {
           if (!isResetCreditAccountReceipt(data.accountReceipt) || data.accountReceipt !== account.upstreamAccountKey) {
             loaded.detailsError = t("codexAuth.resetCreditAccountUnverified");
@@ -70,6 +70,7 @@ export function useCodexResetCreditPopup(apiBase: string, capture: ApiTargetCapt
           } else {
             loaded.details = data.credits.map(({ id, ...credit }) => typeof id === "string" ? { ...credit, id } : credit);
             loaded.accountReceipt = data.accountReceipt;
+            loaded.sessionCanSpend = data.sessionCanSpend !== false;
             if (typeof data.available_count === "number" && Number.isSafeInteger(data.available_count) && data.available_count >= 0) {
               loaded.availableCount = data.available_count;
             }

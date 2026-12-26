@@ -131,7 +131,7 @@ export function previewClaudeFirstPartySettings(input: FirstPartyPreviewInput): 
   // so any existing value is replaced. The token is read, never created.
   const token = readClaudeInterceptProxyToken(options.opencodexConfigDir ?? getConfigDir());
   const expected: Record<(typeof MANAGED_KEYS)[number], string | null> = {
-    HTTPS_PROXY: token === null ? null : claudeInterceptProxyUrl(inspection.proxyPort, token),
+    HTTPS_PROXY: token === null || inspection.proxyPort === null ? null : claudeInterceptProxyUrl(inspection.proxyPort, token),
     NODE_EXTRA_CA_CERTS: inspection.caCertPath,
   };
   const changes: FirstPartySettingsChange[] = [];

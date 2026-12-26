@@ -90,6 +90,20 @@ test("CONNECT bind EADDRINUSE records its occupied port", async () => {
   } finally { await blocker.close(); }
 });
 
+test("an unavailable default intercept port skips listener startup until a valid override is set", async () => {
+  const live = config();
+  live.claudeCode!.enabled = true;
+  const lifecycle = owner();
+  const attempts: number[] = [];
+  lifecycle.start({ config: live, publicPort: 65475, configDir: root, dispatch: async () => new Response(),
+    pickerPlatform: "linux", startProxy: async port => { attempts.push(port); throw new Error("test bind"); } });
+  expect(await lifecycle.ensure()).toMatchObject({ ok: false, reason: "disabled" });
+  expect(attempts).toEqual([]);
+  live.claudeCode!.intercept = { port: 17234 };
+  expect(await lifecycle.ensure()).toMatchObject({ ok: false, reason: "failed" });
+  expect(attempts).toEqual([17234]);
+});
+
 test("prechecks distinguish client role and ephemeral public ports", async () => {
   for (const [runtimeRole, reason] of [["client", "client_role"], ["standalone", "ephemeral_port"]] as const) {
     const live = config(); live.runtimeRole = runtimeRole; live.claudeCode!.enabled = true;

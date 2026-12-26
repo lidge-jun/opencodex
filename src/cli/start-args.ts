@@ -20,21 +20,24 @@ export function isSocksProxyUrl(proxy: string): boolean {
   return /^socks5h?:\/\//i.test(proxy.trim());
 }
 
+/** Return the URL when it names a host and a port. Values typed with or without a scheme pass here. */
+function checkedSocks5Url(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const port = Number(parsed.port);
+    if (!parsed.hostname || !parsed.port || !Number.isInteger(port) || port <= 0 || port > 65535) {
+      throw new Error("invalid host or port");
+    }
+    return url;
+  } catch {
+    throw new StartArgsError("Invalid SOCKS5 address; expected socks5://host:port");
+  }
+}
+
 export function normalizeSocks5(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return DEFAULT_SOCKS5_PROXY;
-  if (isSocksProxyUrl(trimmed)) {
-    try {
-      const parsed = new URL(trimmed);
-      const port = Number(parsed.port);
-      if (!parsed.hostname || !parsed.port || !Number.isInteger(port) || port <= 0 || port > 65535) {
-        throw new Error("invalid host or port");
-      }
-      return trimmed;
-    } catch {
-      throw new StartArgsError("Invalid SOCKS5 address; expected socks5://host:port");
-    }
-  }
+  if (isSocksProxyUrl(trimmed)) return checkedSocks5Url(trimmed);
   if (/^socks4a?:\/\//i.test(trimmed)) {
     throw new StartArgsError("Only SOCKS5 proxy URLs are supported");
   }
@@ -54,7 +57,7 @@ export function normalizeSocks5(raw: string): string {
     if (!Number.isInteger(port) || port <= 0 || port > 65535) {
       throw new StartArgsError("Invalid SOCKS5 port number");
     }
-    return `socks5://${trimmed}`;
+    return checkedSocks5Url(`socks5://${trimmed}`);
   }
   throw new StartArgsError("Invalid SOCKS5 address; expected socks5://host:port");
 }

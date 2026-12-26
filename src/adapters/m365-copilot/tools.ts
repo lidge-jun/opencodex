@@ -82,7 +82,8 @@ function cleanLooseText(text: string): string | null {
         try {
             const value = JSON.parse(m).final;
             if (typeof value === "string")
-                out = out.replace(m, value);
+                // A function keeps "$&", "$1" and "$$" in the answer literal.
+                out = out.replace(m, () => value);
         }
         catch {
             continue;

@@ -4,6 +4,7 @@ export const CODEX_TOKEN_REFUSALS = {
   environment: "environment contains a proxy or unaudited credential control",
   home: "Codex home cannot be resolved unambiguously",
   ownership: "Codex home/config ownership or mutation protection could not be verified",
+  checkTimeout: "the Windows check of who may change the Codex folders did not finish within 5 seconds",
   systemConfig: "machine Codex configuration adds an unaudited system layer",
   systemNamespace: "machine Codex namespace protection could not be verified",
   systemNamespaceWritable: "machine Codex namespace allows other principals to create or replace configuration",
@@ -32,6 +33,8 @@ export type CodexTokenRefusalReporter = (reason: CodexTokenRefusal) => void;
 export function codexTokenWithheldDiagnostic(reason: CodexTokenRefusal): string {
   const remedy = process.platform === "win32" && reason === "systemNamespaceWritable"
     ? ". Default ProgramData creation rights are insufficient. The system Codex configuration folder under ProgramData must exist and be writable only by Administrators/SYSTEM, with its ancestors protected against replacement by other users. Ask an administrator to review the directory policy. opencodex never changes ACLs itself. Alternatively, supply your own key by exporting OPENCODEX_API_AUTH_TOKEN, which ocx codex leaves untouched. Launching without a fresh token."
-    : ". Launching without a fresh token.";
+    : reason === "checkTimeout"
+      ? ". Starting Codex again may help. Launching without a fresh token."
+      : ". Launching without a fresh token.";
   return `OpenCodex: automatic service token withheld; ${CODEX_TOKEN_REFUSALS[reason]}${remedy}`;
 }
