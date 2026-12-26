@@ -960,6 +960,7 @@ describe("GitHub Actions hardening", () => {
       // The carry-attribution assessor reads the branch's commit messages: a
       // Co-authored-by trailer can live in a commit rather than the body.
       "pulls.listCommits",
+      "issues.listEvents",
       ...tail,
     ];
   }
@@ -976,6 +977,7 @@ describe("GitHub Actions hardening", () => {
       "pulls.listFiles",
       "pulls.get",
       "pulls.listCommits",
+      "issues.listEvents",
       ...tail,
     ];
   }
@@ -997,6 +999,8 @@ describe("GitHub Actions hardening", () => {
       "pulls.get",
       "pulls.listCommits",
       "pulls.listCommits",
+      "issues.listEvents",
+      "issues.listEvents",
       ...tail,
     ];
   }
@@ -1395,6 +1399,7 @@ describe("GitHub Actions hardening", () => {
           name !== "github.rest.repos.compareCommitsWithBasehead" &&
           name !== "github.rest.repos.listPullRequestsAssociatedWithCommit" &&
           name !== "github.rest.issues.listEvents" &&
+          name !== "github.rest.actions.listWorkflowRuns" &&
           // Hygiene reassessment reads the changed-file list; not a write.
           name !== "github.rest.pulls.listFiles" &&
           // Carry attribution reads the branch's commit messages; not a write.
@@ -1723,6 +1728,32 @@ describe("GitHub Actions hardening", () => {
       expect(gateBody).not.toContain("## ✅ READY");
     });
 
+
+    test("a CI run created before the target branch changed fails the gate", async () => {
+      const stale = await run({
+        pr: { base: { ref: "dev" } },
+        issueEvents: [{ event: "base_ref_changed", created_at: "2026-12-26T12:00:00Z" }],
+        workflowRuns: [{
+          id: 9,
+          head_branch: "feature",
+          display_title: "ocx-ci-v1 lane=all sha=abc pr=42",
+          created_at: "2026-12-26T11:00:00Z",
+        }],
+      });
+      expect(stale.warnings.some(warning => String(warning).includes("CI predates the target branch"))).toBe(true);
+
+      const current = await run({
+        pr: { base: { ref: "dev" } },
+        issueEvents: [{ event: "base_ref_changed", created_at: "2026-12-26T12:00:00Z" }],
+        workflowRuns: [{
+          id: 10,
+          head_branch: "feature",
+          display_title: "ocx-ci-v1 lane=all sha=abc pr=42",
+          created_at: "2026-12-26T12:05:00Z",
+        }],
+      });
+      expect(current.warnings.some(warning => String(warning).includes("CI predates the target branch"))).toBe(false);
+    });
     test("maintainer-sponsored clears the restricted-surface Ready block", async () => {
       const result = await run({
         pr: {

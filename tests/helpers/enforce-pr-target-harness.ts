@@ -159,6 +159,7 @@ export type RunOptions = {
   comments?: Comment[];
   /** Issue events used to resolve durable label-application provenance. */
   issueEvents?: IssueEvent[];
+  workflowRuns?: Array<Record<string, unknown>>;
   /** Page-specific issue-event fixtures for pagination tests. */
   issueEventPages?: IssueEvent[][];
   /** Resolved PR number passed from the read-only resolver job. */
@@ -863,6 +864,11 @@ export async function runEnforcePrTarget(
       deleteComment: (args: unknown) => respond("issues.deleteComment", args, {}),
       addLabels: (args: unknown) => respond("issues.addLabels", args, {}),
       removeLabel: (args: unknown) => respond("issues.removeLabel", args, {}),
+    },
+    actions: {
+      listWorkflowRuns: (args: unknown) => respond("actions.listWorkflowRuns", args, {
+        workflow_runs: options.workflowRuns ?? [],
+      }),
     },
     checks: {
       listForRef: (args: unknown) => {

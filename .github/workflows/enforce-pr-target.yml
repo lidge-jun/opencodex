@@ -865,6 +865,38 @@ jobs:
               }),
             ];
 
+            // ci.yml does not run when only the target branch changes, so a green
+            // ci result can still be the merge with the previous base. A run
+            // created before that change does not count. A missing run does not
+            // fail the gate: the next commit's run has not been created yet.
+            try {
+              const timeline = await github.paginate(github.rest.issues.listEvents, {
+                owner, repo, issue_number: pull_number, per_page: 100,
+              });
+              const retargetedAt = timeline
+                .filter(event => event.event === "base_ref_changed" || event.event === "automatic_base_change_succeeded")
+                .map(event => Date.parse(event.created_at ?? ""))
+                .filter(time => Number.isFinite(time));
+              if (retargetedAt.length > 0) {
+                const listed = await github.rest.actions.listWorkflowRuns({
+                  owner, repo, workflow_id: "ci.yml", event: "pull_request",
+                  head_sha: pr.head.sha, per_page: 100,
+                });
+                const runs = (listed.data?.workflow_runs ?? []).filter(run => {
+                  if (run.head_branch !== pr.head.ref) return false;
+                  const number = / pr=(\d+)$/.exec(run.display_title ?? "")?.[1];
+                  return number === undefined || number === String(pull_number);
+                });
+                const newest = runs.sort((left, right) => Number(right.id) - Number(left.id))[0];
+                const created = Date.parse(newest?.created_at ?? "");
+                if (newest && retargetedAt.some(time => !(time < created))) {
+                  failures.push({ code: "stale_ci_base" });
+                }
+              }
+            } catch (error) {
+              core.warning("Could not compare the CI run with the target branch: " + error.message);
+            }
+
             // A maintainer issue comment saying the change does not touch
             // the GUI waives the screenshot gate. The flag is what tells the
             // author the screenshot is not required, even though the failure
@@ -1371,6 +1403,9 @@ jobs:
                   .map(failure => {
                     if (failure.code === "wrong_base") {
                       return `wrong target branch (${pr.base.ref}); retarget to ${inlineCode(DEFAULT_BASE)}.`;
+                    }
+                    if (failure.code === "stale_ci_base") {
+                      return "CI still describes the previous target branch; push a commit.";
                     }
                     if (failure.code === "bad_description") {
                       return `PR description needs work (${failure.reason}).`;
