@@ -78,6 +78,7 @@ provider-wide fallback. Exact model output limits precede the provider default o
   addition for the default catalog, so a restore resolves the backup for the catalog it is restoring
   rather than assuming a single file; restoration omits retired bare and trusted account-qualified
   native rows from the output without rewriting the pristine backup or unrelated snapshots. Hub stops retain the unbound server catalog for `/v1/catalog` across restarts. Catalogs still bound to local Codex receive native cleanup. Explicit restore and uninstall still clean it;
+- on a delayed stop retry, reacquires the config lock before the catalog permit within the same delay budget. A config symlink must still resolve to the same target. An unchanged recovery journal may remain. Both backup restoration and row cleanup recheck ownership, routing, journal and target version before the atomic rename. The Windows read-only repair compares content, file identity, size and modification time because clearing the attribute changes `ctime`. A non-cooperating writer can still race the final check and rename.
 - invalidates `$CODEX_HOME/models_cache.json` when model visibility changes.
 
 Per-catalog hashed backups are recorded only after `src/codex/catalog/parsing.ts` writes or `src/codex/internal/catalog-writer.ts` publishes a new one;
