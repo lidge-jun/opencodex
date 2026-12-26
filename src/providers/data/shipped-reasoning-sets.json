@@ -2,6 +2,19 @@
   "abliteratedllm": {
     "*": [["high,low,medium",null,null]]
   },
+  "aigrow": {
+    "gemini-3.8-flash": [["high,low,medium",null,null]],
+    "gemini-4-argon": [["high,low,medium",null,null]],
+    "gemini-4-carbon": [["high,low,medium",null,null]],
+    "gemini-4-hydrogen": [["high,low,medium",null,null]],
+    "gemini-4-neon": [["high,low,medium,xhigh",null,null]],
+    "gemini-helium": [["high,low,medium,minimal,xhigh",null,null]],
+    "glm-5.4": [["high,low,max",null,null]],
+    "grok-4.7": [["high,low,medium,xhigh",null,null]],
+    "kimi-k3.1-pro": [["high,low,max",null,null]],
+    "qwen3.8-max": [["low,medium,xhigh",null,null]],
+    "qwen4-max": [["high,low,none,xhigh",null,null]]
+  },
   "alibaba-token-plan": {
     "deepseek-v4-flash-0731": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","xhigh":"high"},null]],
     "deepseek-v4-pro": [["high,max,xhigh",{"high":"high","low":"high","max":"max","medium":"high","xhigh":"max"},null],["high,max",{"high":"high","low":"high","max":"max","medium":"high","xhigh":"max"},null],["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","xhigh":"high"},null]],
@@ -690,6 +703,14 @@
   "subq": {
     "subq-savant-1.4": [["high,low,max",{"medium":"high","minimal":"low","none":"low","xhigh":"max"},"high"]],
     "subq-savant-latest": [["high,low,max",{"medium":"high","minimal":"low","none":"low","xhigh":"max"},"high"]]
+  },
+  "telnyx": {
+    "Qwen/Qwen3.8-27B": [["low,medium,xhigh",null,null]],
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": [["high,low,max",null,null]],
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": [["high,low,max",null,null]],
+    "moonshotai/Kimi-K3": [["high,low,max",null,null]],
+    "moonshotai/Kimi-K3.1-Pro": [["high,low,max",null,null]],
+    "openai/gpt-oss-120b": [["high,low,medium",null,null]]
   },
   "umans": {
     "umans-coder": [["high,low,medium,xhigh",null,null],["high,low,max,medium,xhigh",null,null]],
