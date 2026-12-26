@@ -85,6 +85,7 @@ export type {
   OcxClaudeDesktopAssignment,
   OcxClaudeDesktopModelVisibility,
   OcxClaudeDesktopProfile,
+  OcxClientModelVisibility,
   StorageCleanupPolicy,
   OcxCustomModel,
   OcxApiKeyEntry,
