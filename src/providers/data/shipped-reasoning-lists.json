@@ -2,6 +2,19 @@
   "abliteratedllm": {
     "*": ["low,medium,high"]
   },
+  "aigrow": {
+    "gemini-3.8-flash": ["low,medium,high"],
+    "gemini-4-argon": ["low,medium,high"],
+    "gemini-4-carbon": ["low,medium,high"],
+    "gemini-4-hydrogen": ["low,medium,high"],
+    "gemini-4-neon": ["low,medium,high,xhigh"],
+    "gemini-helium": ["minimal,low,medium,high,xhigh"],
+    "glm-5.4": ["low,high,max"],
+    "grok-4.7": ["low,medium,high,xhigh"],
+    "kimi-k3.1-pro": ["low,high,max"],
+    "qwen3.8-max": ["low,medium,xhigh"],
+    "qwen4-max": ["none,low,high,xhigh"]
+  },
   "alibaba-token-plan": {
     "deepseek-v4-flash-0731": ["low,high,max"],
     "deepseek-v4-pro": ["high,xhigh,max","high,max","low,high,max"],
@@ -587,6 +600,14 @@
   "subq": {
     "subq-savant-1.4": ["low,high,max"],
     "subq-savant-latest": ["low,high,max"]
+  },
+  "telnyx": {
+    "Qwen/Qwen3.8-27B": ["low,medium,xhigh"],
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": ["low,high,max"],
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": ["low,high,max"],
+    "moonshotai/Kimi-K3": ["low,high,max"],
+    "moonshotai/Kimi-K3.1-Pro": ["low,high,max"],
+    "openai/gpt-oss-120b": ["low,medium,high"]
   },
   "umans": {
     "umans-coder": ["low,medium,high,xhigh","low,medium,high,xhigh,max"],

@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 126 built-in presets: 102 key-based, 18 OAuth, five local, and one default
+opencodex ships 129 built-in presets: 105 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -116,6 +116,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | Scaleway Generative APIs | `https://api.scaleway.ai/v1` |
 | Featherless AI | `https://api.featherless.ai/v1` |
 | Novita AI | `https://api.novita.ai/openai/v1` |
+| Telnyx | `https://api.telnyx.com/v2/ai/openai` |
 | Together | `https://api.together.xyz/v1` |
 | Fireworks | `https://api.fireworks.ai/inference/v1` |
 | Moonshot (Kimi API) · Kimi (coding) | `https://api.moonshot.ai/v1` · `https://api.kimi.com/coding/v1` |
@@ -145,7 +146,9 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | Nodecode | `https://api.nodecode.ai/v1` |
 | CometAPI | `https://api.cometapi.com/v1` |
 | NodeHelix | `https://nodehelix.io/api/v1` |
+| OpenLux | `https://api.openlux.ai/v1` |
 | NotHoly | `https://api.notholy.com/v1` |
+| AIGROW | `https://aigrow.gg/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -414,6 +417,21 @@ and a 32,768-token output limit; `deepseek-v4-pro`, `glm-5.2`, and `deepseek-v4-
 only, so images for them go to the vision sidecar when one is enabled and available. NodeHelix's [terms](https://nodehelix.io/terms)
 and [privacy policy](https://nodehelix.io/privacy) apply to requests sent to this service.
 
+**[OpenLux](https://www.openlux.ai)** is a pay-as-you-go AI API gateway
+operated by COGNIS AI PTE. LTD. (Singapore): one OpenAI-compatible key for Claude, GPT, Gemini,
+DeepSeek, GLM, Qwen, Kimi and more. Create an
+[API key](https://www.openlux.ai/console/token), then select **OpenLux** in
+`ocx init` or the dashboard's **Add provider** picker, or run `ocx provider add openlux` and
+supply the key directly or as `${OPENLUX_API_KEY}`. The preset sends every client through Chat
+Completions at `https://api.openlux.ai/v1` (documented in the
+[OpenLux API reference](https://doc.openlux.ai/en/reference/v1/chat/completions)).
+`GET /v1/models` answers `401` without a valid key, so live discovery doubles as key validation;
+the catalog also lists image, video, speech, embedding and rerank models, so discovery keeps only
+rows served on Chat Completions (`supported_endpoint_types` contains `openai`) that carry the
+tool-calling tag (`工具`). The preset seeds eight chat models with `deepseek-v4.1-flash` as the
+default. OpenLux's [terms](https://www.openlux.ai/policies/terms) and
+[privacy policy](https://www.openlux.ai/policies/privacy) apply to requests sent to this service.
+
 **NotHoly** is a pay-per-token API for abliterated open-weight models, for reverse engineering,
 pentest, bug bounty, red team and malware analysis work, prepaid in USD. Create an API key in the
 [NotHoly console](https://notholy.com/console/api-keys), then select **NotHoly** in `ocx init` or the dashboard's
@@ -426,6 +444,19 @@ answers without a key and cannot validate one, so live discovery is off. `nothol
 as `low`, `high` or `max`; the API runs any standard level at the nearest one the model lists
 ([Reasoning](https://docs.notholy.com/en/guides/reasoning)). NotHoly's
 [terms](https://notholy.com/en/terms) apply to requests sent to this service.
+
+**AIGROW** is a prepaid API gateway with one key for Claude, GPT, Gemini, Grok and other chat models,
+operated by PeakCore LLC. Create an [API key](https://aigrow.gg/dashboard), then select **AIGROW** in
+`ocx init` or the dashboard's **Add provider** picker, or run `ocx provider add aigrow`, and give it
+the key directly or as the reference `${AIGROW_API_KEY}`. The preset sends every client through Chat
+Completions at `https://aigrow.gg/v1`, because the service's Responses endpoint serves some GPT models
+only and refuses hosted tools. Live discovery reads `GET /v1/models`, which rejects an invalid key
+with `401`, and keeps the rows whose `architecture.output_modalities` include `text`; context windows
+come from each row's `context_length`. `claude-sonnet-5.5` is the default. Claude models are sent
+without a JSON `response_format`, and `claude-opus-5.6` and `claude-sonnet-5.6` also without
+`temperature`, `top_p` and a forced `tool_choice`, which the service refuses for them. See the
+[AIGROW guide](https://aigrow.gg/ai-api/guide); its [terms](https://aigrow.gg/terms) and
+[privacy policy](https://aigrow.gg/privacy) apply to requests sent to this service.
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values
@@ -883,6 +914,14 @@ and must not be normalized or rewritten before routing. Because the catalog is p
 the key as unverifiable instead of treating a successful list response as proof. Model capabilities
 vary, so the preset does not advertise provider-wide parallel tool calls or OpenAI `reasoning_effort`.
 Create a key in [Novita's key manager](https://novita.ai/settings/key-management).
+
+**Telnyx discovery.** The key-based preset uses the `openai-chat` adapter against
+`https://api.telnyx.com/v2/ai/openai`. Discovery reads `/models` and keeps only rows that report
+`owned_by: Telnyx` and a text generation task, so proxied third-party models, fine-tunes, speech and
+embedding rows are left out. `google/gemma-4-31B-it` is also left out because it rejects the default
+service tier. The preset sends the `developer` role as `system`, and limits the effort ladder for the
+models that reject some levels. Create a key in the
+[Mission Control Portal](https://portal.telnyx.com/#/app/api-keys).
 
 > **Baseten scope:** The preset covers Baseten's shared [Model APIs](https://docs.baseten.co/inference/model-apis/overview)
 > only. Use a personal [API key](https://docs.baseten.co/organization/api-keys) for local use, or a team key

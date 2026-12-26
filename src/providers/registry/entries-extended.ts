@@ -82,6 +82,13 @@ import {
   MORPH_ULTRA_MODEL_INPUT_MODALITIES,
   MORPH_ULTRA_REASONING_EFFORTS,
   MORPH_ULTRA_REASONING_EFFORT_MAPS,
+  TELNYX_MODELS,
+  TELNYX_MODEL_CONTEXT_WINDOWS,
+  TELNYX_MODEL_MAX_OUTPUT_TOKENS,
+  TELNYX_MODEL_INPUT_MODALITIES,
+  TELNYX_TEXT_ONLY_MODELS,
+  TELNYX_MODEL_REASONING_EFFORTS,
+  TELNYX_REASONING_REPLAY_MODELS,
 } from "./model-seeds";
 import { PROVIDER_REGISTRY_GATEWAYS } from "./entries-gateways";
 
@@ -441,6 +448,49 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
       },
     },
     note: "Public live catalog filtered to rows that explicitly report chat type and Chat Completions support; key validity remains unknown until an authenticated inference request.",
+  },
+  {
+    // Telnyx (Telnyx LLC, https://telnyx.com/terms-and-conditions-of-service), checked 2026-12-24:
+    // - https://developers.telnyx.com/api-reference/openai-chat/create-a-chat-completion-openai-compatible
+    //   documents the base URL https://api.telnyx.com/v2/ai/openai and Bearer API keys.
+    // - https://developers.telnyx.com/api-reference/openai-chat/get-available-models-openai-compatible
+    //   documents GET /models and `owned_by`: `Telnyx` marks Telnyx-hosted open-source models, any
+    //   other value is a proxied upstream or a fine-tune. The discovery filter keeps Telnyx-hosted
+    //   chat rows only. GET /models answers 401 without a valid key.
+    // - google/gemma-4-31B-it is left out: chat/completions answers 400 for the default service tier.
+    // - Kimi-K3, Kimi-K3.1-Pro and Qwen3.8-27B answer 422 to the `developer` role.
+    id: "telnyx",
+    label: "Telnyx",
+    baseUrl: "https://api.telnyx.com/v2/ai/openai",
+    adapter: "openai-chat",
+    authKind: "key",
+    dashboardUrl: "https://portal.telnyx.com/#/app/api-keys",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "zai-org/GLM-5.3",
+    models: TELNYX_MODELS,
+    modelContextWindows: TELNYX_MODEL_CONTEXT_WINDOWS,
+    modelMaxOutputTokens: TELNYX_MODEL_MAX_OUTPUT_TOKENS,
+    modelInputModalities: TELNYX_MODEL_INPUT_MODALITIES,
+    noVisionModels: TELNYX_TEXT_ONLY_MODELS,
+    modelReasoningEfforts: TELNYX_MODEL_REASONING_EFFORTS,
+    preserveReasoningContentModels: TELNYX_REASONING_REPLAY_MODELS,
+    // A tool-result turn without reasoning_content answers 200, so a cache miss needs no placeholder.
+    requiresReasoningPlaceholderModels: [],
+    foldDeveloperRoleToSystem: true,
+    modelDiscovery: {
+      path: "models",
+      maxResponseBytes: 512 * 1024,
+      maxModels: 256,
+      filter: {
+        allOf: [
+          { path: ["owned_by"], equalsAny: ["Telnyx"] },
+          { path: ["task"], equalsAny: ["text-generation", "text-to-text"] },
+        ],
+        noneOf: [{ path: ["id"], equalsAny: ["google/gemma-4-31B-it"] }],
+      },
+    },
+    note: "Telnyx-hosted open-weight models over Chat Completions. Live discovery lists the Telnyx-hosted chat models; proxied third-party, fine-tuned, speech and embedding rows are left out. Create an API key at portal.telnyx.com.",
   },
   // FREEZE 2026-07-10: exact serverless ids remain auth-gated/unverified. Evidence: devlog/_plan/260710_provider_hardening/003_research_aggregators.md.
   { id: "together", label: "Together", baseUrl: "https://api.together.xyz/v1", adapter: "openai-chat", authKind: "key", dashboardUrl: "https://api.together.xyz/settings/api-keys" },
