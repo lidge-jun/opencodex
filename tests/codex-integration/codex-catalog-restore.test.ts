@@ -372,16 +372,24 @@ describe("Codex catalog restore", () => {
     expect(codexPaths.hasUnboundCodexCatalog(codexHome)).toBe(false);
   });
 
-  test.each(["released", "new-journal", "invalid-journal", "exhausted"])("stop keeps the busy catalog target (%s)", scenario => {
+  test.each([
+    "released", "retained", "changed-retained", "new-journal", "invalid-journal", "exhausted",
+    "before-busy", "new-catalog", "late-backup", "late-cleanup",
+  ])("stop keeps the busy catalog target (%s)", scenario => {
     const custom = join(codexHome, "custom.json");
     const fallback = join(codexHome, "opencodex-catalog.json");
     const original = JSON.stringify({ models: [{ slug: "mock/first" }, { slug: "gpt-5" }] });
+    const incomingCatalog = JSON.stringify({ models: [{ slug: "other/retained" }] });
     writeFileSync(custom, original);
     writeFileSync(fallback, original);
     writeFileSync(join(codexHome, "config.toml"), 'model = "gpt-5"\n');
     const stopped = runScript(codexHome, opencodexHome, `
       import { Database } from "bun:sqlite";
-      import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+      import { spyOn } from "bun:test";
+      import { appendFileSync, chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+      import * as atomic from "./src/config/atomic-write";
+      import * as locks from "./src/codex/catalog-write-serialization";
+      import { catalogBackupPathFor } from "./src/codex/catalog/parsing";
       import { loadConfig, saveConfig } from "./src/config";
       import { injectCodexConfig, restoreNativeCodexAsync } from "./src/codex/inject";
       import { JOURNAL_PATH, journaledInjectedCatalogPath } from "./src/codex/journal";
@@ -396,6 +404,33 @@ describe("Codex catalog restore", () => {
       if (process.platform !== "win32") chmodSync(dbPath, 0o600);
       db.exec("BEGIN IMMEDIATE");
       const scenario = ${JSON.stringify(scenario)};
+      const custom = ${JSON.stringify(custom)};
+      const configPath = ${JSON.stringify(join(codexHome, "config.toml"))};
+      const edited = scenario === "retained" || scenario === "changed-retained";
+      if (edited) appendFileSync(configPath, "\\n# user edit after injection\\n");
+      const late = scenario.startsWith("late-");
+      const backup = catalogBackupPathFor(custom);
+      if (scenario === "late-backup") writeFileSync(backup, JSON.stringify({ models: [{ slug: "gpt-5" }] }));
+      if (scenario === "late-cleanup" && existsSync(backup)) unlinkSync(backup);
+      let retained, adopted = false;
+      const serialize = locks.withCatalogWriteSerialization;
+      const competing = scenario === "before-busy" && spyOn(locks, "withCatalogWriteSerialization")
+        .mockImplementation((home, callback, options) => {
+          const value = serialize(home, callback, options);
+          if (value.kind === "unavailable" && value.reason === "busy" && options?.writer === "codex-restore") {
+            writeFileSync(custom, ${JSON.stringify(incomingCatalog)});
+          }
+          return value;
+        });
+      const write = atomic.atomicWriteFile;
+      const mock = spyOn(atomic, "atomicWriteFile").mockImplementation((path, content, io, hooks) => {
+        if (!late || path !== custom) return write(path, content, io, hooks);
+        return write(path, content, io, { ...hooks, beforeRename: (...args) => {
+          hooks?.beforeRename?.(...args);
+          adopted = true;
+          writeFileSync(configPath, 'model_provider = "other"\\nmodel_catalog_json = "custom.json"\\n');
+        } });
+      });
       const incoming = scenario === "new-journal" ? readFileSync(JOURNAL_PATH, "utf8") + "\\n"
         : scenario === "invalid-journal" ? "unreadable" : null;
       const waits = [];
@@ -407,13 +442,24 @@ describe("Codex catalog restore", () => {
           restoreCodex: async options => { calls++; return last = await restoreNativeCodexAsync(options); },
           stripGrok: () => ({ ok: true, changed: false, message: "No Grok block." }),
           sleep: async ms => {
-            if (existsSync(JOURNAL_PATH) || !readCodexCatalogPath().endsWith("opencodex-catalog.json")) throw Error("config still routed");
+            if (existsSync(JOURNAL_PATH) !== edited || !readCodexCatalogPath().endsWith("opencodex-catalog.json")) throw Error("config still routed");
             waits.push(ms);
+            if (edited) {
+              retained = readFileSync(JOURNAL_PATH, "utf8");
+              if (JSON.parse(retained).opencodexHome || !readFileSync(configPath, "utf8").includes("# user edit")) throw Error("lost edit");
+              if (scenario === "changed-retained") {
+                retained += "\\n";
+                writeFileSync(JOURNAL_PATH, retained);
+              }
+            }
+            if (scenario === "new-catalog") writeFileSync(custom, ${JSON.stringify(incomingCatalog)});
             if (incoming !== null) writeFileSync(JOURNAL_PATH, incoming, { flag: "wx" });
             if (scenario !== "exhausted") db.exec("ROLLBACK");
           },
         });
-        const failed = scenario !== "released";
+        const failed = scenario !== "released" && scenario !== "retained";
+        if (late !== adopted || (adopted && !readFileSync(configPath, "utf8").includes('"other"'))) throw Error("missed adoption");
+        if (edited && readFileSync(JOURNAL_PATH, "utf8") !== retained) throw Error("changed retained journal");
         if (result.other !== failed || calls !== 1 || waits.join() !== (scenario === "exhausted" ? "150,350" : "150")) {
           throw Error(JSON.stringify({ result, calls, waits }));
         }
@@ -424,11 +470,19 @@ describe("Codex catalog restore", () => {
           throw Error("lost the original catalog");
         }
         if (incoming !== null && readFileSync(JOURNAL_PATH, "utf8") !== incoming) throw Error("changed new journal");
-      } finally { db.close(); }
+      } finally {
+        if (competing) competing.mockRestore();
+        mock.mockRestore();
+        db.close();
+      }
     `);
     expect(stopped.status, stopped.stderr).toBe(0);
-    if (scenario === "released") expect(JSON.parse(readFileSync(custom, "utf8")).models).toEqual([{ slug: "gpt-5" }]);
-    else expect(readFileSync(custom, "utf8")).toBe(original);
+    if (scenario === "released" || scenario === "retained") {
+      expect(JSON.parse(readFileSync(custom, "utf8")).models).toEqual([{ slug: "gpt-5" }]);
+    } else {
+      const changed = scenario === "new-catalog" || scenario === "before-busy";
+      expect(readFileSync(custom, "utf8")).toBe(changed ? incomingCatalog : original);
+    }
     expect(readFileSync(fallback, "utf8")).toBe(original);
   });
 

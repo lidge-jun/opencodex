@@ -264,7 +264,7 @@ export function auditRefusedCatalogReplacement(
 export function replaceActiveCodexCatalog(
   permit: CatalogWritePermit,
   owningCodexHome: string,
-  prepared: PreparedCatalogFileWrite,
+  prepared: PreparedCatalogFileWrite & { readonly validateBeforeRename?: () => void },
   io?: AtomicWriteIO,
 ): CatalogFileReplacement {
   assertCatalogWritePermit(permit, owningCodexHome);
@@ -274,6 +274,7 @@ export function replaceActiveCodexCatalog(
   }
   const onDisk = readExistingCatalogBytes(prepared.path);
   if (!preparedBytesDifferFromDisk(prepared, onDisk)) {
+    prepared.validateBeforeRename?.();
     notifyCatalogPublication({ kind: "published", path: prepared.path, intent });
     return { kind: "unchanged" };
   }
@@ -296,7 +297,7 @@ export function replaceActiveCodexCatalog(
         if (snapshot.kind !== "read" || snapshot.diagnostics.source !== "file") {
           return { kind: "refused", reason: "unbacked-routed-clear" } as const;
         }
-        atomicWriteFile(prepared.path, prepared.content, io);
+        atomicWriteFile(prepared.path, prepared.content, io, { validateBeforeRename: prepared.validateBeforeRename });
         resetCodexAppServerCatalogStateCache();
         return { kind: "written" } as const;
       }));
@@ -305,7 +306,7 @@ export function replaceActiveCodexCatalog(
       throw error;
     }
   }
-  atomicWriteFile(prepared.path, prepared.content, io);
+  atomicWriteFile(prepared.path, prepared.content, io, { validateBeforeRename: prepared.validateBeforeRename });
   resetCodexAppServerCatalogStateCache();
   return finish({ kind: "written" });
 }
