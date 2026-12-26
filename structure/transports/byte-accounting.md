@@ -139,8 +139,8 @@ The HTTP owner preserves receiving-listener CORS and records the refusal without
 
 This is an allowance budget, not a measured RSS or parsed-heap cap. Explicitly selecting 2 GiB
 permits four full 512 MiB uploads and increases potential peak memory on raised-limit deployments.
-With the default 1 GiB budget, two full 512 MiB allowances fit, and only one more at a time while any
-other charge remains. Parsed small requests with an explicitly larger
+With the default 1 GiB budget, a full 512 MiB allowance fits while all other charges together are at
+most 512 MiB. Parsed small requests with an explicitly larger
 budget can overlap beyond four while their measured charges fit. Host RAM is not auto-detected.
 It does not bound state beyond the HTTP lifetime or change default-cap concurrency.
 `tests/server/inbound-body-admission.test.ts` covers lifecycle, cancellation races, protocol
