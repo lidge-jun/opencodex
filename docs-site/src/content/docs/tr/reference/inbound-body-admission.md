@@ -91,12 +91,13 @@ zstd gibi bir `Content-Encoding` taşıyan gövde, küçük bir yükleme büyük
 için istek başına sınır ne olursa olsun **her zaman** paylaşılan bütçeyi kullanır. Codex ve Remote
 Link bu tür gövdeler gönderir. Sınır en fazla 256 MiB olduğunda istek, gövde okunmadan önce
 **`Content-Length` değerinin dört katını**, en az 8 MiB olmak ve istek başına sınırı aşmamak üzere ayırır. `Content-Length` yoksa
-istek başına sınırın tamamını ayırır. Ayrıştırmadan sonra rezervasyon, yukarıda açıklandığı gibi
-ölçülen boyuta iner.
+istek başına sınırın tamamını ayırır. Ayrıştırmadan sonra rezervasyon ölçülen boyuta ayarlanır.
+`1e20` gibi sayılar açık yazıldığında uzadığından bu boyut rezervasyonu aşabilir; rezervasyon o zaman
+aşağıda açıklandığı gibi büyür.
 
 Ayrılandan daha büyük açılan bir gövde, önce açılabileceği boyutun tamamını ayırmalıdır. Paylaşılan
-bütçeyi aynı anda yalnızca bir böyle gövde aşabilir. Sonraki gövde, kuyruktaki yüklemelerin önünde en
-fazla 120 saniye bekler ve ardından HTTP **503** ile `Retry-After: 5` alarak reddedilir. Bir gövde en
+bütçeyi aynı anda yalnızca bir böyle gövde aşabilir. Sonraki gövde, kuyruktaki yüklemelerin önünde yer
+açılmasını bekler. 120 saniye içinde yer açılmazsa HTTP **503** ve `Retry-After: 5` ile reddedilir. Bir gövde en
 fazla sıkıştırılmış boyutunun 200 katı ile 8 MiB'dan büyük olanına kadar açılabilir ve istek başına
 sınırı hiçbir zaman aşamaz. Daha büyük bir gövde HTTP **413** ile, `/v1/chat/completions` üzerinde ise
 **400** ile reddedilir.

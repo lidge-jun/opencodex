@@ -91,13 +91,14 @@ Un corps avec un `Content-Encoding`, par exemple zstd, partage le budget quelle 
 par requête, car un petit envoi peut se décompresser en un grand corps. Codex et Remote Link
 envoient de tels corps. Avec une limite de 256 MiB au plus, la requête réserve **quatre fois son
 `Content-Length`**, avec un minimum de 8 MiB et sans dépasser la limite par requête, avant la lecture du corps. Sans `Content-Length`, elle
-réserve toute la limite par requête. Après l'analyse, la réservation diminue jusqu'à la taille
-mesurée, comme décrit plus haut.
+réserve toute la limite par requête. Après l'analyse, la réservation est ajustée à la taille
+mesurée. Des nombres comme `1e20` sont plus longs une fois écrits en entier : cette taille peut donc
+dépasser la réservation, qui augmente alors comme décrit ci-dessous.
 
 Un corps qui se décompresse au-delà de sa réservation doit d'abord réserver toute la taille qu'il peut
 atteindre. Un seul corps de ce type à la fois peut dépasser le budget partagé. Le suivant attend
-jusqu'à 120 secondes, devant les envois de la file, puis est refusé avec un HTTP **503** et
-`Retry-After: 5`. Un corps peut se décompresser jusqu'à la plus grande de ces deux valeurs : 200 fois sa
+qu'une place se libère, devant les envois de la file. S'il n'y en a pas au bout de 120 secondes, il est
+refusé avec un HTTP **503** et `Retry-After: 5`. Un corps peut se décompresser jusqu'à la plus grande de ces deux valeurs : 200 fois sa
 taille compressée ou 8 MiB, sans jamais dépasser la limite par requête. Un corps plus grand est refusé
 avec un HTTP **413**, ou **400** sur `/v1/chat/completions`.
 
