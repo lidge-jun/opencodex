@@ -1558,7 +1558,8 @@ all refuse the bad value rather than storing something the catalog writer would 
 (#759).
 
 For `models add`, `--reasoning-efforts=` explicitly declares an empty reasoning-effort list,
-both locally and with `--live`.
+both locally and with `--live`. The `ocx models list-custom` table shows `[]` for an explicit
+empty list and `-` when the model inherits its reasoning efforts.
 
 ### Live custom models and local save outcomes
 
