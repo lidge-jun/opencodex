@@ -975,6 +975,72 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     },
     note: "Prepaid API gateway with one key for Claude, GPT, Gemini, Grok and other chat models. Create an API key at aigrow.gg/dashboard. Live discovery lists the chat models with their context windows; image models are left out. claude-sonnet-5.5 is the default. Chat Completions only.",
   },
+  {
+    // Ainestra Cloud (https://ainestracloud.com; terms at https://ainestracloud.com/terms/ and
+    // privacy policy at https://ainestracloud.com/privacy/), checked 2026-12-27 against
+    // https://docs.ainestracloud.com/en/getting-started/overview/ and
+    // GET https://api.ainestracloud.com/api/v1/pricing/public.
+    // GET https://api.ainestracloud.com/v1/models requires a valid Bearer key (answers 401 without
+    // a key or with an invalid one), so key validation works directly against /v1/models.
+    // Seeded models are restricted strictly to live-verified platform=openai models from
+    // /api/v1/pricing/public so every seed works on Chat Completions; multi-group keys return
+    // <route_slug>/<model> ids from /v1/models, and discovery filters out non-chat media/embedding
+    // model ids (image, video, music, 3D, embedding, rerank, speech).
+    // The env reference derived from the id is ${AINESTRA_API_KEY}.
+    id: "ainestra",
+    label: "Ainestra Cloud",
+    adapter: "openai-chat",
+    baseUrl: "https://api.ainestracloud.com/v1",
+    authKind: "key",
+    dashboardUrl: "https://ainestracloud.com",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "deepseek-v4-pro",
+    models: [
+      "deepseek-v4-pro",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-5.6-luna",
+      "glm-5.2",
+      "kimi-k3",
+    ],
+    modelDiscovery: {
+      path: "models",
+      filter: {
+        noneOf: [
+          {
+            path: ["id"],
+            containsAny: [
+              "gpt-image",
+              "seedream",
+              "imagen",
+              "flux",
+              "dall-e",
+              "seedance",
+              "kling",
+              "sora",
+              "suno",
+              "flowmusic",
+              "mureka",
+              "tripo",
+              "hunyuan3d",
+              "hitem3d",
+              "meshy",
+              "miora",
+              "3d/",
+              "/3d/",
+              "embedding",
+              "rerank",
+              "whisper",
+              "tts",
+            ],
+            caseInsensitive: true,
+          },
+        ],
+      },
+    },
+    note: "Pay-as-you-go multi-model AI API gateway at api.ainestracloud.com/v1. Create an API key at ainestracloud.com. GET /v1/models validates Bearer keys (401 on invalid keys) and lists the chat models enabled on your single-group or multi-group key (including <route_slug>/<model> prefixes), filtering out non-chat image, video, music, 3D, embedding and speech rows. Sends every client through Chat Completions; deepseek-v4-pro is the default.",
+  },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
   // Saved defaults are not rewritten; V2.5 stays listed until it stops answering.
