@@ -102,6 +102,11 @@ Unrecognized names and invalid values are omitted; missing observations are not 
 Tests check the forwarded-header contract used by Claude Code statusLine consumers, including
 fractional utilization and reset times. Account selection and retry behavior are unchanged.
 
+When every usable Claude account has spent its quota and OpenCodex knows the reset times and which limit reopens first, the 429 answer
+also names the limit and the earliest reset. Claude Code then reports a usage limit instead of a
+temporary server limit, and its **Continue automatically at usage limit** setting works through the
+proxy. If a reset time or that limit is unknown, the answer omits both.
+
 Usage reads support Ultra (formerly Max 20x). Pro, Max 5x and Team keep their measured weekly
 meter whichever limit is currently binding. When Anthropic marks the session limit inactive, the
 five-hour bar is tagged "Not in effect now" and does not affect routing or exhaustion; the legacy
@@ -133,8 +138,7 @@ an account to keep it out of failover. For **new**
 sessions,
 `anthropicAccountPool.strategy` selects among eligible accounts: `quota` (default) keeps the active account until its usage in the window set by `quotaWindow`
 (`five-hour` by default, or `weekly` / `max-utilization`) reaches `autoSwitchThreshold`
-(default 80), then moves to the least-used account, preferring accounts still under their own threshold; `round-robin` spreads evenly
-(`stickyLimit`, default `1`); `fill-first` drains the active account until cooldown,
+(default 80), then moves to the least-used account, preferring accounts still under their own threshold; `round-robin` spreads unbound new sessions evenly across candidates still under their effective `autoSwitchThreshold` in `quotaWindow` (unknown usage and effective `0` count as headroom; candidate filtering prefers accounts passing both the `weekly` 5-hour and model-exhaustion checks, falls back to window-available accounts if the model filter leaves none, and widens to all eligible accounts only if the window filter also leaves none, then applies the threshold headroom preference to that set; `stickyLimit`, default `1`); `fill-first` drains the active account until cooldown,
 reauthentication, or threshold, then advances. It is **off by default** and experimental.
 
 Each account row also has a **Selection order** (First, Earlier, Normal, Later, Last). While the pool
@@ -188,10 +192,20 @@ Operational contract when enabled:
 - If every eligible account is cooling, the proxy returns **429** (not 401) with `Retry-After`
   when known.
 - Recovery, including 429 failover, uses `quotaWindow` to rank eligible replacements without
-  changing the existing cooldown or failover limits; `round-robin` ignores `quotaWindow`.
-- `autoSwitchThreshold: 0` turns off **proactive** usage-based switching only. New-session
-  selection and 429 recovery still consult `quotaWindow`, so the window is inert only under
-  `round-robin`. `fill-first` evaluates its drain threshold in the selected window.
+  changing the existing cooldown or failover limits; `round-robin` keeps plain ring order for
+  failover alternates, while unbound new-session placements evaluate each candidate's effective
+  `autoSwitchThreshold` in `quotaWindow` (preferring candidates that pass both the `weekly` 5-hour
+  and model-exhaustion filters, falling back to window-available candidates if the model filter
+  leaves none, and widening to all eligible accounts only if the window filter also leaves none,
+  then skipping accounts at or over their effective threshold within that set while any has
+  headroom — unknown usage and effective `0` count as headroom — and falling back to that set when
+  none does).
+- `autoSwitchThreshold: 0` turns off **proactive** usage-based switching and `round-robin`
+  placement headroom filtering for accounts whose effective threshold is `0`. A positive
+  per-account override still applies. Under `quota`, replacement selection and 429 recovery still
+  consult `quotaWindow`; in the `weekly` window, an effective `0` also skips the 5-hour exhaustion
+  exclusion, while model-exhaustion filtering still applies. `fill-first` evaluates its drain
+  threshold in the selected window.
 
 See [Configuration](/reference/configuration/providers/#anthropicaccountpool-experimental).
 

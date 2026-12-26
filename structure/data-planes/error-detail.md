@@ -572,9 +572,9 @@ status/reset/utilization. Counts are integers in 0..10^12. Documented resets val
 calendar components and offsets, then render canonical UTC with the validated fractional precision. Unified resets accept strict decimal
 seconds through 253402300799, at most six input fractional digits and three output digits. Decimal
 utilization stays on its original scale (0.62 remains 0.62), bounded to 0..100 with four output digits.
-Rounding cannot exceed the maximum. Only the closed status values `allowed` and `rejected` survive;
-other values, including `allowed_warning`, and unknown names are dropped. Raw quota consumers read the
-unchanged upstream headers. `tests/claude-integration/messages-header-normalization.test.ts` checks all
+Rounding cannot exceed the maximum. Only the status values `allowed` and `rejected` survive, and only the unified representative claims `five_hour`, `seven_day` and bounded `seven_day_<family>`;
+other values, including `allowed_warning`, and unknown names are dropped. Raw quota consumers read the unchanged upstream headers. `anthropicUsageLimitHeaders` builds the same three unified fields for a [spent account pool](../providers/anthropic-account-pool.md#quota-exhaustion-answer-and-fresh-read-recovery).
+`tests/claude-integration/messages-header-normalization.test.ts` checks all
 retained names, bounds, date conversion and the forwarded statusLine fixture contract.
 
 `src/server/messages-response-headers.ts` omits upstream request IDs. The Messages ledger wrapper in

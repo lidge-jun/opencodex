@@ -73,6 +73,14 @@ describe("normalizeSocks5", () => {
     expect(() => normalizeSocks5("socks5://")).toThrow("Invalid SOCKS5 address");
     expect(() => normalizeSocks5("socks5://127.0.0.1:0")).toThrow("Invalid SOCKS5 address");
   });
+
+  test("applies the same check to host:port values without a scheme", () => {
+    for (const value of ["my host:1080", "http//proxy:1080", "proxy/path:1080", "proxy?x:1080", "proxy#x:1080"]) {
+      expect(() => normalizeSocks5(value)).toThrow("Invalid SOCKS5 address");
+    }
+    expect(normalizeSocks5("[::1]:1080")).toBe("socks5://[::1]:1080");
+    expect(normalizeSocks5("proxy.example.test:1080")).toBe("socks5://proxy.example.test:1080");
+  });
 });
 
 test("invalid SOCKS addresses never echo embedded credentials", () => {

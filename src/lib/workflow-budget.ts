@@ -180,8 +180,8 @@ function windowedSends(state: WorkflowState, now: number): number {
  */
 function windowedChildren(state: WorkflowState, now: number): number {
   const cutoff = now - state.windowMs;
-  for (const [childId, lastSeenMs] of state.children) {
-    if (lastSeenMs <= cutoff) state.children.delete(childId);
+  for (const [childId, { atMs }] of state.children) {
+    if (atMs <= cutoff) state.children.delete(childId);
   }
   return state.children.size;
 }
@@ -385,6 +385,12 @@ export interface WorkflowAdmission {
    * unresolved spend.
    */
   markDispatched(): void;
+  /**
+   * The request was turned away before its work started, so it does not use up a place for a child
+   * thread. A child that an earlier or a later request also counts stays counted. The slot is
+   * returned by `release`.
+   */
+  forgetChild(): void;
   release(): void;
 }
 
@@ -421,6 +427,13 @@ export interface WorkflowSpendRequest {
   readonly outputCeilingTokens: number;
 }
 
+/** One object per admission: two in the same millisecond are still told apart. */
+interface ChildAdmission {
+  readonly atMs: number;
+  withdrawn: boolean;
+  previous?: ChildAdmission;
+}
+
 interface WorkflowState {
   active: number;
   /** Lifetime total, kept for diagnostics only. The ceiling reads the window instead. */
@@ -428,8 +441,8 @@ interface WorkflowState {
   /** Ring of per-slot send counts; sendSlotAt[i] names the slot that bucket holds. */
   sendSlotCount: number[];
   sendSlotAt: number[];
-  /** Child id to the last time it was admitted, so a child that stops ages out of the count. */
-  children: Map<string, number>;
+  /** Child id to its last admission, so a child that stops ages out of the count. */
+  children: Map<string, ChildAdmission>;
   lastSeenMs: number;
   /** Window this root's ring and child map are measured over, fixed when the root appeared. */
   windowMs: number;
@@ -441,7 +454,7 @@ function newWorkflowState(now: number, policy: WorkflowBudgetPolicy): WorkflowSt
     sends: 0,
     sendSlotCount: new Array<number>(WORKFLOW_WINDOW_SLOTS).fill(0),
     sendSlotAt: new Array<number>(WORKFLOW_WINDOW_SLOTS).fill(Number.NEGATIVE_INFINITY),
-    children: new Map<string, number>(),
+    children: new Map<string, ChildAdmission>(),
     lastSeenMs: now,
     windowMs: workflowWindowMs(policy),
   };
@@ -618,14 +631,36 @@ export function admitWorkflowTurn(
   }
 
   state.active += 1;
-  if (childId !== undefined) state.children.set(childId, now);
+  let previousChildAdmission = childId === undefined ? undefined : state.children.get(childId);
+  while (previousChildAdmission?.withdrawn) previousChildAdmission = previousChildAdmission.previous;
+  if (previousChildAdmission && previousChildAdmission.atMs <= now - state.windowMs) {
+    previousChildAdmission = undefined;
+  }
+  const childAdmission: ChildAdmission = {
+    atMs: now,
+    withdrawn: false,
+    ...(previousChildAdmission ? { previous: previousChildAdmission } : {}),
+  };
+  if (childId !== undefined) state.children.set(childId, childAdmission);
   let released = false;
   return {
     admitted: true,
     lease: {
       rootId,
       markDispatched(): void {
+        childAdmission.previous = undefined;
         if (spend && ledger) ledger.markDispatched(spend.sendId);
+      },
+      forgetChild(): void {
+        if (childId === undefined || childAdmission.withdrawn) return;
+        childAdmission.withdrawn = true;
+        const children = roots.get(rootId)?.children;
+        if (children?.get(childId) !== childAdmission) return;
+        let fallback = childAdmission.previous;
+        while (fallback?.withdrawn) fallback = fallback.previous;
+        childAdmission.previous = undefined;
+        if (fallback) children.set(childId, fallback);
+        else children.delete(childId);
       },
       release(): void {
         if (released) return;
