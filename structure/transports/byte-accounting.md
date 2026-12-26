@@ -174,11 +174,11 @@ flushes the unchanged span. Full opening-tag candidates keep the bounded lookahe
 hold limit. Output, held-byte accounting and Chat/Messages passthrough remain unchanged.
 `tests/responses/citation-markers.test.ts` bounds slice counts and covers bridge delta/done parity.
 
-Kiro tool-input collection in `src/adapters/kiro/stream.ts` keeps a per-call UTF-8 byte
-total, measuring only the arriving fragment instead of remeasuring retained chunks.
-Each new call starts at zero; transient replacement admission, per-call limits and
-close/cancellation release remain unchanged. `tests/providers/kiro/kiro-tool-byte-accounting.test.ts`
-bounds measurement work and covers Unicode byte limits and consecutive-call reset.
+Kiro (`src/adapters/kiro/stream.ts`) and Anthropic (`src/adapters/anthropic.ts`) tool-input collection keeps a per-call
+UTF-8 byte total, measuring only the arriving fragment. Anthropic counts a surrogate pair split across fragments at its joined
+size. Each new call starts at zero; transient replacement admission, per-call limits and close/cancellation release remain
+unchanged. `tests/providers/kiro/kiro-tool-byte-accounting.test.ts` and `tests/adapters/anthropic/anthropic-stream-hardening.test.ts`
+bound measurement work and cover Unicode byte limits and consecutive-call reset.
 
 Command Code NDJSON in `src/adapters/command-code.ts` holds one `live_transient` charge for
 its decoded buffer. Growth reserves only the positive byte delta; draining releases only the

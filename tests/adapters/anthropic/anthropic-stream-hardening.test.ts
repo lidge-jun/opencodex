@@ -1,7 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { anthropicMessagesUrl, createAnthropicAdapter as createAnthropicAdapterProduction } from "../../../src/adapters/anthropic";
 import type { AdapterEvent } from "../../../src/types";
-import { withTestTranslatorBudget } from "../../helpers/translator-budget";
+import { createTestTranslatorBudget, withTestTranslatorBudget } from "../../helpers/translator-budget";
 
 const createAnthropicAdapter = (...args: Parameters<typeof createAnthropicAdapterProduction>) =>
   withTestTranslatorBudget(createAnthropicAdapterProduction(...args));
@@ -265,5 +265,59 @@ describe("anthropic streamed tool argument validation", () => {
     expect(events.some(e => e.type === "error")).toBe(false);
     expect(events.some(e => e.type === "tool_call_end")).toBe(true);
     expect(events.at(-1)?.type).toBe("done");
+  });
+});
+
+describe("anthropic streamed tool argument accounting", () => {
+  const streamOf = (calls: string[][]) => [
+    ...calls.flatMap((fragments, index) => [
+      { type: "content_block_start", content_block: { type: "tool_use", id: `toolu_${index}`, name: "write_file" } },
+      ...fragments.map(partial_json => ({ type: "content_block_delta", delta: { type: "input_json_delta", partial_json } })),
+      { type: "content_block_stop" },
+    ]),
+    { type: "message_stop" },
+  ].map(data => `event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`).join("");
+
+  test("measuring fragmented arguments costs work in proportion to the stream", async () => {
+    const fragments = ['{"value":"', ...Array<string>(1_000).fill("abcd"), '"}'];
+    const wire = streamOf([fragments]);
+    const response = new Response(wire);
+    const encode = TextEncoder.prototype.encode;
+    const byteLength = Buffer.byteLength;
+    let measuredChars = 0;
+    const encoding = spyOn(TextEncoder.prototype, "encode").mockImplementation(function (this: TextEncoder, text?: string) {
+      measuredChars += text?.length ?? 0;
+      return encode.call(this, text);
+    } as typeof encode);
+    const measuring = spyOn(Buffer, "byteLength").mockImplementation((...args: Parameters<typeof byteLength>) => {
+      if (typeof args[0] === "string") measuredChars += args[0].length;
+      return Reflect.apply(byteLength, Buffer, args);
+    });
+    try {
+      const events = await collect(createAnthropicAdapter(provider).parseStream(response));
+      expect(events.flatMap(e => e.type === "tool_call_delta" ? [e.arguments] : [])).toEqual(fragments);
+      expect(events.at(-1)?.type).toBe("done");
+      expect(measuredChars).toBeLessThanOrEqual(wire.length);
+    } finally {
+      encoding.mockRestore();
+      measuring.mockRestore();
+    }
+  });
+
+  test("arguments that split an emoji are admitted at their exact size, per call", async () => {
+    const fragments = ['{"value":"', "\ud83d", "", "\ude00", '"}'];
+    const exactBytes = Buffer.byteLength(fragments.join(""));
+    for (const maxCallArgumentBytes of [exactBytes - 1, exactBytes]) {
+      const budget = createTestTranslatorBudget({ maxCallArgumentBytes });
+      const events = await collect(createAnthropicAdapter(provider).parseStream(new Response(streamOf([fragments, fragments])), budget));
+      if (maxCallArgumentBytes < exactBytes) {
+        expect(events.at(-1)).toMatchObject({ type: "error", code: "translation_buffer_limit" });
+        expect(events.some(e => e.type === "tool_call_end")).toBe(false);
+      } else {
+        expect(events.filter(e => e.type === "tool_call_end")).toHaveLength(2);
+        expect(events.at(-1)?.type).toBe("done");
+      }
+      expect(budget.snapshot()).toMatchObject({ currentBytes: 0, activeCalls: 0 });
+    }
   });
 });
