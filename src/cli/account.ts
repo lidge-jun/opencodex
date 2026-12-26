@@ -7,8 +7,11 @@ import { codexUsageLimitResetAt } from "../codex/account-credit-use";
 import { isThirtyDayOnlyCodexPlan } from "../codex/plan";
 import { hasNonEmptyOverageAfterLimit, resetAtToMs, type StoredAccountQuota } from "../codex/quota-types";
 import { explainCodexUseOutcome, reportCodexAccountTargetError, resolveCodexUseTarget } from "./account-target";
+import { isLoginOnlyProviderId } from "../providers/login-only";
+import { isAgentDriven } from "./agent-driven";
 import { providerCodexAccountMode } from "../providers/registry";
 import type { OcxConfig } from "../types";
+import { runCliAction } from "./runtime-api";
 import {
   cmdAddKey,
   cmdAlias,
@@ -288,6 +291,11 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
     console.error(ACCOUNT_USAGE);
     return 1;
   }
+  const agent = (deps.agentDriven ?? isAgentDriven)();
+  if (agent && name && isLoginOnlyProviderId(name)) {
+    console.error("Error: Only the user can list saved Google Colab accounts (agent_consent_required). Check availability with: ocx colab status");
+    return 1;
+  }
   const classification = await accountClassificationConfig(deps, deps.loadConfigImpl?.() ?? loadConfig());
   if ("error" in classification) {
     console.error(`Error: ${classification.error}`);
@@ -308,7 +316,7 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
   } else {
     const seen = new Set<string>();
     const push = (n: string, provenance: TargetProvenance) => {
-      if (seen.has(n)) return;
+      if (seen.has(n) || (agent && isLoginOnlyProviderId(n))) return;
       seen.add(n);
       const c = classifyAccount(config, n);
       if ("error" in c) return; // fan-out silently skips no-credential providers
@@ -430,6 +438,11 @@ async function cmdUse(rest: string[], deps: AccountDeps): Promise<number> {
     if (leftover) console.error(leftover);
     console.error(ACCOUNT_USAGE);
     return 1;
+  }
+  // The accounts of a login-only sign-in belong to this machine, and only its user switches them.
+  if (isLoginOnlyProviderId(name)) {
+    const { useAccount } = await import("./colab-accounts");
+    return runCliAction(() => useAccount(id, wantsJson, deps));
   }
   // #6957: an account change on a link Child is refused before any Home read.
   if (!deps.baseUrl) {

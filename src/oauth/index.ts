@@ -16,12 +16,14 @@ import {
   OAuthTokenRefreshStaleError,
 } from "./refresh-flight-errors";
 export { OAuthTokenRefreshStaleError };
+import { GoogleAuthError, googleLoginGuard } from "./google-client";
 import { MuseLoginError, museLoginErrorMessage } from "./meta-muse-errors";
 import { oauthConfig, OAUTH_PROVIDERS, type OAuthProviderDef } from "./provider-table";
 export { OAUTH_PROVIDERS, type OAuthProviderDef };
 import { DEPRECATED_OAUTH_PROVIDER_ALIASES } from "./deprecated-provider-aliases";
 export { DEPRECATED_OAUTH_PROVIDER_ALIASES };
 import type { KiroOAuthMetadata, OAuthController, OAuthCredentials } from "./types";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { mapFill } from "../providers/resolved-model-policy-merge";
 import { initializeProviderModelSelection } from "../providers/initial-model-selection";
 import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
@@ -45,6 +47,9 @@ import {
   mergeAccountCredential,
   normalizeAuthStoreBuffer,
   readOAuthRefreshIntent,
+  removeAccount,
+  removeCredential,
+  reserveLoginOnlyRemoval,
   rollbackCredentialWriteIfMatch,
   saveAccountCredential,
   saveCredential,
@@ -230,6 +235,55 @@ export function isPublicOAuthProvider(name: string): boolean {
   return name !== "chatgpt" && isOAuthProvider(name);
 }
 
+/**
+ * Whether a login publishes a `config.providers` row. The ChatGPT login belongs to the Codex account
+ * pool and a login-only sign-in serves no models, so neither reads or writes provider config.
+ */
+function oauthLoginWritesProviderRow(name: string): boolean {
+  return name !== "chatgpt" && OAUTH_PROVIDERS[name]?.loginOnly !== true;
+}
+
+/**
+ * Remove one stored account. A login-only feature may need the credential for cleanup.
+ * A committed removal with incomplete cleanup must never be repeated against the next account.
+ */
+export async function removeOAuthAccount(provider: string, accountId: string, preventSwitch = false): Promise<{ removed: boolean; warning?: string; cleanupIncomplete?: true }> {
+  const reservation = preventSwitch || isLoginOnlyProviderId(provider)
+    ? await reserveLoginOnlyRemoval(provider, accountId, preventSwitch)
+    : undefined;
+  if (reservation === null) return { removed: false };
+  try {
+    const remove = () => removeAccount(provider, accountId, preventSwitch, reservation?.target);
+    const { value: removed, ...cleanup } = await OAUTH_PROVIDERS[provider]?.endSignIn?.(accountId, remove) ?? { value: await remove() };
+    return { removed, ...cleanup };
+  } finally {
+    reservation?.release();
+  }
+}
+
+/** Sign out of the account in use. A login-only one is named first, because the user may switch while its feature lets go of it. */
+export async function signOutOfOAuthAccount(provider: string, remove = removeCredential, preventSwitch = false): Promise<{ outcome: "removed" | "not-found"; warning?: string; cleanupIncomplete?: true }> {
+  if (!isLoginOnlyProviderId(provider)) return { outcome: await remove(provider) };
+  const accountId = getAccountSet(provider)?.activeAccountId;
+  if (accountId === undefined) return { outcome: "not-found" };
+  const { removed, ...cleanup } = await removeOAuthAccount(provider, accountId, preventSwitch);
+  return { outcome: removed ? "removed" : "not-found", ...cleanup };
+}
+
+/**
+ * Whether the sign-in of a login-only account has ended. An old token is renewed to find out, but
+ * without a quick answer the stored state counts: the user who switches should not have to wait.
+ */
+export async function loginOnlySignInEnded(provider: string, accountId: string, waitMs = 5_000): Promise<boolean> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const timer = setTimeout(resolve, waitMs);
+  // A refused renewal marks the account, and any other failure says nothing about the sign-in.
+  void getLoginOnlyAccessSnapshot(provider, { accountId }).then(() => resolve(), () => resolve());
+  await promise;
+  clearTimeout(timer);
+  return getAccountCredentialWithStatus(provider, accountId)?.needsReauth === true;
+}
+
 /** Providers that can log in from a displayed code, with no inbound port and no browser here. */
 export function supportsCodeLoginMode(name: string): boolean {
   return OAUTH_PROVIDERS[name]?.codeRedirectUri !== undefined;
@@ -288,6 +342,7 @@ export function publicOAuthAuthenticationErrorMessage(error: unknown): string {
   if (error instanceof AntigravityProjectDiscoveryError) return error.publicMessage;
   if (error instanceof M365BrowserUnavailableError) return error.message;
   if (error instanceof MuseLoginError) return museLoginErrorMessage(error.kind, error.status);
+  if (error instanceof GoogleAuthError) return error.publicMessage;
   if (error instanceof DshProfileUnavailableError) return publicDshLoginErrorMessage(error)!;
   if (error instanceof OAuthMutationBusyError) {
     return error.message === "OAuth mutation queue wait timed out"
@@ -378,7 +433,7 @@ export function observeActiveOAuthAccessToken(
   const authStore = normalizeAuthStoreBuffer(authStoreBuffer);
   if (authStore.kind === "absent") return { kind: "missing" };
   if (authStore.kind === "malformed") return { kind: "malformed" };
-  if (!isOAuthProvider(oauthCredentialSlot(provider))) return { kind: "unsupported" };
+  if (!isOAuthProvider(oauthCredentialSlot(provider)) || isLoginOnlyProviderId(provider)) return { kind: "unsupported" };
 
   const accountSet = authStore.store[oauthCredentialSlot(provider)];
   const account = accountSet?.accounts.find(candidate => candidate.id === accountSet.activeAccountId);
@@ -509,10 +564,37 @@ async function resolveAccessSnapshotForAccount(
   return resolveAccessSnapshotForAccount(provider, accountId, rejectedGeneration, requireUsableAccount, oauthProvider, undefined, false);
 }
 
+/**
+ * The general resolvers below feed model requests, discovery and sidecars, whose destination comes
+ * from a config row. A login-only token has exactly one permitted destination, chosen by the feature
+ * that owns it, so only `getLoginOnlyAccessSnapshot` hands it out.
+ */
+function assertServesModels(...providers: (string | undefined)[]): void {
+  for (const provider of providers) {
+    if (provider !== undefined && isLoginOnlyProviderId(provider)) throw new UnsupportedOAuthProviderError(provider);
+  }
+}
+
+/**
+ * Token of a login-only sign-in, for the feature that owns it: of the named account, else of the one
+ * in use. An account already known to need a fresh login is refused. Pass the snapshot an upstream
+ * 401 rejected to force one refresh.
+ */
+export async function getLoginOnlyAccessSnapshot(
+  provider: string,
+  account?: Pick<OAuthAccessSnapshot, "accountId"> & Partial<Pick<OAuthAccessSnapshot, "generation">>,
+): Promise<OAuthAccessSnapshot> {
+  if (!isLoginOnlyProviderId(provider)) throw new UnsupportedOAuthProviderError(provider);
+  const accountId = account?.accountId ?? getAccountSet(provider)?.activeAccountId;
+  if (accountId === undefined) throw new OAuthLoginRequiredError(provider);
+  return resolveAccessSnapshotForAccount(provider, accountId, account?.generation, true);
+}
+
 export async function getValidAccessTokenSnapshot(
   provider: string,
   options: { oauthProvider?: string } = {},
 ): Promise<OAuthAccessSnapshot> {
+  assertServesModels(provider, options.oauthProvider);
   const set = getAccountSet(provider);
   if (!set) throw new OAuthLoginRequiredError(provider);
   return resolveAccessSnapshotForAccount(provider, set.activeAccountId, undefined, false, options.oauthProvider);
@@ -549,6 +631,7 @@ export async function getValidAccessToken(provider: string): Promise<string> {
  * a guardian refresh of a background account never switches the active account.
  */
 export async function getValidAccessTokenForAccount(provider: string, accountId: string): Promise<string> {
+  assertServesModels(provider);
   return (await resolveAccessSnapshotForAccount(provider, accountId)).accessToken;
 }
 
@@ -566,6 +649,7 @@ export async function getValidAccessSnapshotForAccount(
   accountId: string,
   opts: { requireUsableAccount?: boolean; authorityCurrent?: () => boolean } = {},
 ): Promise<OAuthAccessSnapshot> {
+  assertServesModels(provider);
   return resolveAccessSnapshotForAccount(provider, accountId, undefined, opts.requireUsableAccount === true, provider, opts.authorityCurrent);
 }
 
@@ -873,7 +957,7 @@ function projectOAuthProviderReconciliation(config: OcxConfig): OAuthReconcilePr
       // choice to disable discovery, so promote only that shape to the account live catalog.
       prov.liveModels = true;
     }
-    if (def && prov.authMode === "oauth") {
+    if (def?.providerConfig && prov.authMode === "oauth") {
       const preset = def.providerConfig;
       applyOAuthPresetCatalog(prov, preset);
     }
@@ -973,9 +1057,9 @@ const OAUTH_LOGIN_OWNED_PROVIDER_FIELDS = [
 /** Add/refresh only an OAuth provider's login-owned config fields (does not persist). */
 export function upsertOAuthProvider(config: OcxConfig, provider: string, row = provider): void {
   assertAnthropicInstanceLoginConfig(config, provider);
-  if (provider === "chatgpt") return;
+  if (!oauthLoginWritesProviderRow(provider)) return;
   const def = OAUTH_PROVIDERS[provider];
-  if (!def || (row !== provider && !isOAuthCredentialSiblingOf(row, provider))) { if (def) throw new UnsupportedOAuthProviderError(row); return; }
+  if (!def || def.loginOnly || (row !== provider && !isOAuthCredentialSiblingOf(row, provider))) { if (def) throw new UnsupportedOAuthProviderError(row); return; }
   if (provider === GOOGLE_ANTIGRAVITY_PROVIDER) migrateLegacyAntigravityStaticCatalog(config);
   const namespaceCollision = codexAccountNamespaceProviderCollisionError(config.codexAccountNamespaces, row);
   if (namespaceCollision) throw new OAuthProviderNamespaceCollisionError(namespaceCollision);
@@ -1062,7 +1146,8 @@ export async function runLogin(
   const loadLatestConfig = deps.loadConfig ?? loadConfig;
   const saveLatestConfig = deps.saveConfig ?? saveConfig;
   const initialBConfigState = provider === "anthropic2" ? observeInitialConfigState() : undefined;
-  let preflightConfig = provider !== "chatgpt" ? loadLatestConfig() : undefined;
+  const writesProviderRow = oauthLoginWritesProviderRow(provider);
+  let preflightConfig = writesProviderRow ? loadLatestConfig() : undefined;
   if (provider === "anthropic2" && preflightConfig && initialBConfigState === "missing") {
     // Explicit first-login onboarding may create the ordinary defaults, without a B row.
     // The create-only owner never replaces a concurrent file. Reload its winner before login;
@@ -1095,6 +1180,15 @@ export async function runLogin(
     throw new Error("Native Kiro device accounts cannot be reauthenticated with kiro-cli; remove and re-add the account.");
   }
   const rawCred = await def.login(ctrl, opts, loginProviderConfig);
+  const googleGuard = googleLoginGuard(rawCred);
+  const assertBeforePersist = googleGuard ? () => {
+    deps.assertCurrentOwner?.();
+    googleGuard.assertClient();
+  } : deps.assertCurrentOwner;
+  const accountPersisted = (id: string): void => {
+    googleGuard?.saved(id, rawCred);
+    deps.onAccountPersisted?.(id);
+  };
   const cred: OAuthCredentials = rawCred.source ? rawCred : { ...rawCred, source: "oauth" };
   if (isAnthropicOAuthInstance(provider)) assertAnthropicCredentialSource(provider, cred);
   const settleKiroTransaction = deps.settleKiroLoginTransaction ?? settleKiroLoginTransaction;
@@ -1102,7 +1196,7 @@ export async function runLogin(
     deps.assertCurrentOwner?.();
     // Validate the provider row before credential persistence. A namespace claimed during the
     // credential write is handled again below before the latest row is re-upserted.
-    if (provider !== "chatgpt") {
+    if (writesProviderRow) {
       const preCommitConfig = loadLatestConfig();
       upsertOAuthProvider(preCommitConfig, provider, row);
     }
@@ -1112,17 +1206,17 @@ export async function runLogin(
         await observeAnthropicSlotOrganizations(getAccountSet(provider)?.accounts ?? [], cred, opts.reauthAccountId)) : undefined;
       const reauthCred = withMergedOAuthLabels(cred, existing);
       const written = await (deps.saveAccountCredential ?? saveAccountCredential)(provider, opts.reauthAccountId, reauthCred, {
-        assertBeforePersist: deps.assertCurrentOwner,
+        assertBeforePersist,
         assertAccounts,
         rotateLoginId: true,
         clearAutomaticPause: true,
       });
       // A reauth whose account was deleted meanwhile wrote nothing and owns no row to report.
-      if (written) deps.onAccountPersisted?.(opts.reauthAccountId);
+      if (written) accountPersisted(opts.reauthAccountId);
     } else {
       const saveOptions = {
         preserveIdentityless: opts?.forceLogin === true || (provider === "anthropic" && cred.source === "local-cli"),
-        assertBeforePersist: deps.assertCurrentOwner,
+        assertBeforePersist,
       };
       if (shouldRollbackKiroAccounts && !deps.saveCredential) {
         kiroCredentialWrite = await (deps.saveCredentialWithReceipt ?? saveCredentialWithReceipt)(
@@ -1130,14 +1224,15 @@ export async function runLogin(
           cred,
           saveOptions,
         );
-        if (kiroCredentialWrite) deps.onAccountPersisted?.(kiroCredentialWrite.accountId);
+        if (kiroCredentialWrite) accountPersisted(kiroCredentialWrite.accountId);
       } else {
         // The receipt names the row written; a stubbed save may return none.
         const receipt = await (deps.saveCredential ?? saveCredential)(provider, cred, saveOptions);
-        if (receipt) deps.onAccountPersisted?.(receipt.accountId);
+        if (receipt) accountPersisted(receipt.accountId);
       }
     }
-    if (provider !== "chatgpt") {
+    await def.signedIn?.();
+    if (writesProviderRow) {
       // Re-run against post-credential state so same-provider API-key additions, removals,
       // and active-key switches survive. A late namespace claim wins over provider creation.
       if (provider === "anthropic2") {
@@ -1186,7 +1281,7 @@ export async function runLogin(
     throw error;
   }
   settleKiroTransaction(rawCred, true);
-  if (provider !== "chatgpt") {
+  if (writesProviderRow) {
     try {
       const { clearModelCache } = await import("../codex/model-cache");
       const { clearGatherRoutedModelsInflight } = await import("../codex/catalog/routed-gather");
@@ -1290,6 +1385,12 @@ export function getLoginStatus(provider: string, maskEmails = true, flowId?: str
     ...(st?.hint && !st.done ? { hint: { url: st.hint.url, instructions: st.hint.instructions, deviceCode: st.hint.deviceCode } } : {}),
     ...(set ? { activeAccountId: set.activeAccountId, accounts } : {}),
   };
+}
+
+/** The account in use as messages name it. The email follows `maskEmails` like everywhere else. */
+export function oauthAccountInUse(provider: string, maskEmails: boolean): string | undefined {
+  const account = getLoginStatus(provider, maskEmails).accounts?.find(row => row.active);
+  return account?.alias ?? account?.email ?? account?.id;
 }
 
 /**

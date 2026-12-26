@@ -634,6 +634,7 @@ describe("rerunning ocx uninstall through its cleanup flow (#8093)", () => {
         withLifecycle: work => withClientLifecycle(work, { lockPath }),
         cleanupIntegrations: async () => ({ attempted: 0, changed: 0 }),
         gatewayContext: () => ({ home: dirname(dir), platform: process.platform, env: {}, stateDir: dir }),
+        disconnectColabClients: async () => undefined,
         remove: () => removeOwnedConfigState(dir),
         aclReapPending: () => false,
         // Picker cleanup takes the config mutation lock, which records its database.
@@ -716,6 +717,7 @@ describe("rerun after the owner marker was already deleted (#8093)", () => {
         withLifecycle: work => withClientLifecycle(work, { lockPath }),
         cleanupIntegrations: async () => ({ attempted: 0, changed: 0 }),
         gatewayContext: () => ({ home: dirname(dir), platform: process.platform, env: {}, stateDir: dir }),
+        disconnectColabClients: async () => undefined,
         remove: () => removeOwnedConfigState(dir),
         aclReapPending: () => false,
         // Picker cleanup takes the config mutation lock, which recreates its listed database.

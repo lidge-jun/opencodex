@@ -87,6 +87,7 @@ import {
   collectOAuthDoctorChecks,
   collectPaths,
   collectProviderApiKeyDiagnostics,
+  collectReservedProviderNames,
   collectProxyEnv,
   collectRunningProxyEnv,
   collectWslDualInstall,
@@ -394,6 +395,12 @@ export async function runDoctor(args: string[] = []): Promise<void> {
     for (const row of providerApiKeys) {
       console.log(`  !!     ${row.detail}`);
     }
+  }
+
+  const reservedProviderNames = collectReservedProviderNames(doctorConfig.providers);
+  if (reservedProviderNames.length > 0) {
+    console.log("\nProvider names");
+    for (const line of reservedProviderNames) console.log(`  !!     ${line}`);
   }
 
   console.log("\nCodex env_key launch readiness");

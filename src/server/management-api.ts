@@ -257,6 +257,17 @@ async function handleTelemetryRoutesOnDemand(ctx: ManagementContext): Promise<Re
   return handleTelemetryRoutes(ctx);
 }
 
+/** Lazy: Google Colab is optional, so a user without it never runs `src/colab/`. */
+async function handleColabRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/colab")) return null;
+  if (pathInManagementNamespace(ctx.url.pathname, "/api/colab/clients")) {
+    const { handleColabClientRoutes } = await import("./management/colab-client-routes");
+    return handleColabClientRoutes(ctx);
+  }
+  const { handleColabRoutes } = await import("./management/colab-routes");
+  return handleColabRoutes(ctx);
+}
+
 /** Lazy: Antigravity CLI named-account listing, selection, login launch and removal. */
 async function handleAgyAccountRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/antigravity-acp/accounts", false)) return null;
@@ -284,6 +295,9 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
   const { handleClaudeRemoteRoutes } = await import("./management/claude-remote-routes");
   return handleClaudeRemoteRoutes(ctx);
 }
+
+/** Source code and file parts for Google Colab. Their handlers stop reading at 4 and 16 MiB. */
+const COLAB_CONTENT_PATH = /^\/api\/colab\/(?:run|runtimes\/[a-z0-9-]{1,63}\/files)$/;
 
 export async function handleManagementAPI(
   req: Request,
@@ -318,7 +332,7 @@ export async function handleManagementAPI(
   // payloads before any handler buffers them — the data plane has its own decompression cap.
   if (req.method === "POST" || req.method === "PUT" || req.method === "PATCH") {
     const contentLength = Number(req.headers.get("content-length") ?? "0");
-    if (Number.isFinite(contentLength) && contentLength > 2 * 1024 * 1024) {
+    if (Number.isFinite(contentLength) && contentLength > 2 * 1024 * 1024 && !COLAB_CONTENT_PATH.test(url.pathname)) {
       return jsonResponse({ error: "request body too large" }, 413, req, config);
     }
   }
@@ -449,6 +463,7 @@ export async function handleManagementAPI(
     ??     (await handleSystemRoutes(ctx))
     ??     (await handleLabRoutesOnDemand(ctx))
       ?? (await handleTelemetryRoutesOnDemand(ctx))
+      ?? (await handleColabRoutesOnDemand(ctx))
       ?? (await handleUsageTimelineRoutes(ctx))
       ?? (await handleCompanionRoutes(ctx))
       ?? (await handleSidebarRoutes(ctx));

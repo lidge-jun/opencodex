@@ -105,6 +105,7 @@ export default defineConfig({
             { label: "Antigravity Task Delegation", translations: { es: "Delegación de tareas de Antigravity" }, slug: "guides/antigravity-task-delegation" },
             { label: "StepCode CLI (subscription)", translations: { es: "StepCode CLI (suscripción)" }, slug: "guides/step-cli" },
             { label: "Google Vertex AI", translations: { es: "Google Vertex AI" }, slug: "guides/google-vertex" },
+            { label: "Google Colab", translations: { es: "Google Colab" }, slug: "guides/google-colab" },
             { label: "Factory Droid Bridge", translations: { es: "Puente Factory Droid", fr: "Pont Factory Droid", ko: "Factory Droid 브리지", "zh-CN": "Factory Droid 桥接", "zh-TW": "Factory Droid 橋接", ru: "Мост Factory Droid", ja: "Factory Droid ブリッジ", tr: "Factory Droid köprüsü" }, slug: "guides/factory-droid" },
             { label: "Ollama-Compatible Clients", translations: { es: "Clientes compatibles con Ollama", fr: "Clients compatibles Ollama", ko: "Ollama 호환 클라이언트", "zh-CN": "Ollama 兼容客户端", "zh-TW": "Ollama 相容用戶端", ru: "Клиенты, совместимые с Ollama", ja: "Ollama 互換クライアント", tr: "Ollama uyumlu istemciler" }, slug: "guides/ollama-clients" },
             { label: "Cursor Private Inference", translations: { es: "Inferencia privada de Cursor", ko: "Cursor Private Inference", fr: "Cursor Private Inference", "zh-CN": "Cursor Private Inference", "zh-TW": "Cursor Private Inference", ru: "Cursor Private Inference", ja: "Cursor Private Inference", tr: "Cursor Private Inference" }, slug: "guides/cursor-private-inference" },

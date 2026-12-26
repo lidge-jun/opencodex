@@ -3,21 +3,30 @@
  * bidirectional Advisor <-> Routing synchronization for compatible external coding clients.
  */
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { atomicWriteFile } from "../config/atomic-write";
-import { getConfigDir } from "../config/paths";
+import { isDeepStrictEqual } from "node:util";
+import { atomicWriteFile, isMissingPathError } from "../config/atomic-write";
+import { withConfigMutationLockSync } from "../config/mutation-lock";
+import { removeJsonMember, setJsonMember } from "../integrations/mcp-json-edit";
 import {
-  fingerprint,
-  integrationsDir,
-  readRecords,
-  writeRecord,
-  type OwnershipRecord,
-} from "../integrations/ownership";
-import { selfLaunchArgv } from "../lib/self-launch-argv";
-import { isBunTestFileProcess } from "../lib/test-home-guard";
+  buildClientMcpEntry,
+  canonicalClientPath,
+  isPlainObject,
+  MCP_CALL_TIMEOUT_MS,
+  MCP_CLIENTS,
+  mcpClientEnv as advisorClientEnv,
+  ocxMcpCommand,
+  readJsonObject,
+  resolveOpencodeConfigDir,
+  resolveSafeHome,
+  syncOwnershipFingerprintIfClean,
+  type JsonObj,
+  type McpClientLocation,
+  type McpClientOptions,
+  type McpServerCommand,
+} from "../integrations/mcp-client-config";
+import { integrationsDir, readRecords } from "../integrations/ownership";
 import type { OcxConfig } from "../types";
 import {
   ADVISOR_MCP_CLIENT_IDS,
@@ -29,11 +38,10 @@ import {
 } from "./settings";
 
 export const ADVISOR_MCP_SERVER_NAME = "opencodex-advisor";
-export const ADVISOR_MCP_TIMEOUT_MS = 900_000;
-export const CLINE_ADVISOR_MCP_TIMEOUT_SECONDS = 900;
+export const ADVISOR_MCP_TIMEOUT_MS = MCP_CALL_TIMEOUT_MS;
+export const CLINE_ADVISOR_MCP_TIMEOUT_SECONDS = MCP_CALL_TIMEOUT_MS / 1_000;
 export const ADVISOR_SKILL_MARKER = "<!-- ocx-managed:opencodex-advisor-skill:v1 -->";
 export const ADVISOR_HOOK_MARKER = "# ocx-managed:opencodex-advisor-hook:v1";
-const LONG_MCP_CONSULT_WAIT_MS = "240000";
 
 export { ADVISOR_MCP_CLIENT_IDS, isAdvisorMcpClientId, normalizeAdvisorMcpClients, type AdvisorMcpClientId };
 
@@ -64,14 +72,7 @@ export interface AdvisorMcpClientStatus {
   trustNoteEn: string;
 }
 
-export interface AdvisorMcpSyncOptions {
-  homeDir?: string;
-  configDir?: string;
-  env?: NodeJS.ProcessEnv;
-  isStandaloneExecutable?: boolean;
-  execPath?: string;
-  sourceEntrypoint?: string;
-}
+export type AdvisorMcpSyncOptions = McpClientOptions;
 
 export interface AdvisorMcpSyncResult {
   mounted: AdvisorMcpClientId[];
@@ -80,10 +81,7 @@ export interface AdvisorMcpSyncResult {
   statuses: AdvisorMcpClientStatus[];
 }
 
-interface ResolvedClientPaths {
-  rootDir: string;
-  mcpConfigPath: string;
-  sharedWithRouting: boolean;
+interface ResolvedClientPaths extends McpClientLocation {
   hookConfigPath?: string;
   hookScriptPath?: string;
   skillPath?: string;
@@ -103,66 +101,17 @@ interface ClientSpec {
   trustNoteEn: string;
 }
 
-type JsonObj = Record<string, unknown>;
-
-function canonicalClientPath(path: string): string {
-  let current = resolve(path);
-  const missing: string[] = [];
-  for (;;) {
-    try { return join(realpathSync.native(current), ...missing); }
-    catch {
-      const parent = dirname(current);
-      if (parent === current) return resolve(path);
-      missing.unshift(basename(current));
-      current = parent;
-    }
-  }
-}
-
-function isPlainObject(value: unknown): value is JsonObj {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function workbuddyHome(id: "workbuddy" | "workbuddy-ai", home: string, env: NodeJS.ProcessEnv): string {
-  const override = env.WORKBUDDY_CONFIG_DIR?.trim() || env.CODEBUDDY_CONFIG_DIR?.trim();
-  return override ? resolve(home, override) : join(home, `.${id}`);
-}
-
-function qoderHome(id: "qoder" | "qoder-cn", home: string, env: NodeJS.ProcessEnv): string {
-  if (id === "qoder-cn") {
-    const override = env.QODERCN_CONFIG_DIR?.trim();
-    return override ? resolve(home, override) : join(home, ".qoder-cn");
-  }
-  const override = env.QODER_CONFIG_DIR?.trim();
-  return override ? resolve(home, override) : join(home, ".qoder");
-}
-
-function clineSettingsDir(home: string, env: NodeJS.ProcessEnv): string {
-  const override = env.CLINE_DIR?.trim();
-  const base = override ? resolve(home, override) : join(home, ".cline");
-  return join(base, "data", "settings");
-}
-
-function opencodeConfigFile(home: string, env: NodeJS.ProcessEnv): string {
-  const xdg = env.XDG_CONFIG_HOME?.trim() ? resolve(home, env.XDG_CONFIG_HOME.trim()) : join(home, ".config");
-  return join(xdg, "opencode", "opencode.json");
-}
-
 const CLIENT_SPECS: Record<AdvisorMcpClientId, ClientSpec> = {
   workbuddy: {
-    id: "workbuddy",
-    label: "WorkBuddy (CN)",
+    ...MCP_CLIENTS.workbuddy,
     defaultAutoMount: true,
-    mcpContainer: "mcpServers",
-    entryFormat: "workbuddy",
     supportsHooks: true,
     supportsSkills: true,
     resolvePaths: (home, env) => {
-      const rootDir = workbuddyHome("workbuddy", home, env);
+      const location = MCP_CLIENTS.workbuddy.locate(home, env);
+      const { rootDir } = location;
       return {
-        rootDir,
-        mcpConfigPath: join(rootDir, "mcp.json"),
-        sharedWithRouting: false,
+        ...location,
         hookConfigPath: join(rootDir, "settings.json"),
         hookScriptPath: join(rootDir, "hooks", "opencodex-advisor-notice.sh"),
         skillPath: join(rootDir, "skills", ADVISOR_MCP_SERVER_NAME, "SKILL.md"),
@@ -173,19 +122,15 @@ const CLIENT_SPECS: Record<AdvisorMcpClientId, ClientSpec> = {
     trustNoteEn: "After mounting mcp.json and the prompt hook, click Trust once in WorkBuddy's MCP manager before first use.",
   },
   "workbuddy-ai": {
-    id: "workbuddy-ai",
-    label: "WorkBuddy AI",
+    ...MCP_CLIENTS["workbuddy-ai"],
     defaultAutoMount: true,
-    mcpContainer: "mcpServers",
-    entryFormat: "workbuddy",
     supportsHooks: true,
     supportsSkills: true,
     resolvePaths: (home, env) => {
-      const rootDir = workbuddyHome("workbuddy-ai", home, env);
+      const location = MCP_CLIENTS["workbuddy-ai"].locate(home, env);
+      const { rootDir } = location;
       return {
-        rootDir,
-        mcpConfigPath: join(rootDir, "mcp.json"),
-        sharedWithRouting: false,
+        ...location,
         hookConfigPath: join(rootDir, "settings.json"),
         hookScriptPath: join(rootDir, "hooks", "opencodex-advisor-notice.sh"),
         skillPath: join(rootDir, "skills", ADVISOR_MCP_SERVER_NAME, "SKILL.md"),
@@ -196,19 +141,15 @@ const CLIENT_SPECS: Record<AdvisorMcpClientId, ClientSpec> = {
     trustNoteEn: "After mounting mcp.json and the prompt hook, click Trust once in WorkBuddy AI's MCP manager before first use.",
   },
   qoder: {
-    id: "qoder",
-    label: "Qoder",
+    ...MCP_CLIENTS.qoder,
     defaultAutoMount: true,
-    mcpContainer: "mcpServers",
-    entryFormat: "qoder",
     supportsHooks: true,
     supportsSkills: true,
     resolvePaths: (home, env) => {
-      const rootDir = qoderHome("qoder", home, env);
+      const location = MCP_CLIENTS.qoder.locate(home, env);
+      const { rootDir } = location;
       return {
-        rootDir,
-        mcpConfigPath: join(rootDir, "settings.json"),
-        sharedWithRouting: true,
+        ...location,
         hookConfigPath: join(rootDir, "settings.json"),
         hookScriptPath: join(rootDir, "hooks", "opencodex-advisor-notice.sh"),
         skillPath: join(rootDir, "skills", ADVISOR_MCP_SERVER_NAME, "SKILL.md"),
@@ -218,19 +159,15 @@ const CLIENT_SPECS: Record<AdvisorMcpClientId, ClientSpec> = {
     trustNoteEn: "Written to Qoder settings.json (mcpServers + UserPromptSubmit hook) and skills/opencodex-advisor/SKILL.md; verify it is enabled in Qoder Settings -> MCP.",
   },
   "qoder-cn": {
-    id: "qoder-cn",
-    label: "Qoder CN",
+    ...MCP_CLIENTS["qoder-cn"],
     defaultAutoMount: true,
-    mcpContainer: "mcpServers",
-    entryFormat: "qoder",
     supportsHooks: true,
     supportsSkills: true,
     resolvePaths: (home, env) => {
-      const rootDir = qoderHome("qoder-cn", home, env);
+      const location = MCP_CLIENTS["qoder-cn"].locate(home, env);
+      const { rootDir } = location;
       return {
-        rootDir,
-        mcpConfigPath: join(rootDir, "settings.json"),
-        sharedWithRouting: true,
+        ...location,
         hookConfigPath: join(rootDir, "settings.json"),
         hookScriptPath: join(rootDir, "hooks", "opencodex-advisor-notice.sh"),
         skillPath: join(rootDir, "skills", ADVISOR_MCP_SERVER_NAME, "SKILL.md"),
@@ -240,195 +177,102 @@ const CLIENT_SPECS: Record<AdvisorMcpClientId, ClientSpec> = {
     trustNoteEn: "Written to Qoder CN settings.json (mcpServers + UserPromptSubmit hook) and skills/opencodex-advisor/SKILL.md; verify it is enabled in Qoder CN Settings -> MCP.",
   },
   commandcode: {
-    id: "commandcode",
-    label: "Command Code",
+    ...MCP_CLIENTS.commandcode,
     defaultAutoMount: true,
-    mcpContainer: "mcpServers",
-    entryFormat: "commandcode",
     supportsHooks: false,
     supportsSkills: false,
-    resolvePaths: (home, env) => {
-      const override = env.COMMANDCODE_CONFIG_DIR?.trim();
-      const rootDir = override ? resolve(home, override) : join(home, ".commandcode");
-      return {
-        rootDir,
-        mcpConfigPath: join(rootDir, "mcp.json"),
-        sharedWithRouting: false,
-      };
-    },
+    resolvePaths: MCP_CLIENTS.commandcode.locate,
     trustNoteZh: "已写入 Command Code mcp.json；若客户端开启工具确认，请允许 opencodex-advisor。",
     trustNoteEn: "Written to Command Code mcp.json; approve opencodex-advisor if prompted on first call.",
   },
   cline: {
-    id: "cline",
-    label: "Cline CLI",
+    ...MCP_CLIENTS.cline,
     defaultAutoMount: true,
-    mcpContainer: "mcpServers",
-    entryFormat: "cline",
     supportsHooks: false,
     supportsSkills: false,
-    resolvePaths: (home, env) => {
-      const settingsDir = clineSettingsDir(home, env);
-      return {
-        rootDir: dirname(dirname(settingsDir)),
-        mcpConfigPath: join(settingsDir, "cline_mcp_settings.json"),
-        sharedWithRouting: false,
-      };
-    },
+    resolvePaths: MCP_CLIENTS.cline.locate,
     trustNoteZh: "已写入 cline_mcp_settings.json（timeout: 900 秒）；首次调用时请在 Cline 中确认允许 consult_advisor（如需自动放行请在 Cline 设置中自行开启）。",
     trustNoteEn: "Written to cline_mcp_settings.json (timeout: 900s); approve consult_advisor when prompted in Cline (or opt into auto-approve in Cline settings).",
   },
   opencode: {
-    id: "opencode",
-    label: "OpenCode",
+    ...MCP_CLIENTS.opencode,
     defaultAutoMount: true,
-    mcpContainer: "mcp",
-    entryFormat: "opencode",
     supportsHooks: false,
     supportsSkills: true,
     resolvePaths: (home, env) => {
-      const cfgPath = opencodeConfigFile(home, env);
-      return {
-        rootDir: dirname(cfgPath),
-        mcpConfigPath: cfgPath,
-        sharedWithRouting: true,
-        skillPath: join(dirname(cfgPath), "skills", ADVISOR_MCP_SERVER_NAME, "SKILL.md"),
-      };
+      const location = MCP_CLIENTS.opencode.locate(home, env);
+      return { ...location, skillPath: join(location.rootDir, "skills", ADVISOR_MCP_SERVER_NAME, "SKILL.md") };
     },
     trustNoteZh: "已写入 opencode.json 的 mcp.opencodex-advisor（enabled: true, timeout: 900000ms），并同步安装防遗忘 Skill。",
     trustNoteEn: "Written to opencode.json under mcp.opencodex-advisor (enabled: true, timeout: 900000ms) alongside the reminder Skill.",
   },
   claude: {
-    id: "claude",
-    label: "Claude Code",
+    ...MCP_CLIENTS.claude,
     defaultAutoMount: false,
-    mcpContainer: "mcpServers",
-    entryFormat: "claude",
     supportsHooks: false,
     supportsSkills: true,
     resolvePaths: (home, env) => {
-      const claudeDir = env.CLAUDE_CONFIG_DIR?.trim() ? resolve(home, env.CLAUDE_CONFIG_DIR.trim()) : join(home, ".claude");
-      const claudeJson = env.CLAUDE_CONFIG_DIR?.trim() ? join(claudeDir, ".claude.json") : join(home, ".claude.json");
-      return {
-        rootDir: claudeDir,
-        mcpConfigPath: claudeJson,
-        sharedWithRouting: false,
-        skillPath: join(claudeDir, "skills", ADVISOR_MCP_SERVER_NAME, "SKILL.md"),
-      };
+      const location = MCP_CLIENTS.claude.locate(home, env);
+      return { ...location, skillPath: join(location.rootDir, "skills", ADVISOR_MCP_SERVER_NAME, "SKILL.md") };
     },
     trustNoteZh: "Claude Code 走 OpenCodex 代理时已内置原生 advisor 工具；如需同时挂载外部 MCP，首次启动需在 CLI 中确认信任。",
     trustNoteEn: "Claude Code already receives built-in proxy advisor when routed; enabling external MCP requires confirming it on next launch.",
   },
 };
 
-function resolveSafeHome(options?: AdvisorMcpSyncOptions): string | undefined {
-  if (options?.homeDir) return options.homeDir;
-  if (process.env.OCX_TEST_HOME_GUARD === "1" || isBunTestFileProcess()) return undefined;
-  return homedir();
-}
-
-/**
- * Client config-directory overrides (QODER_CONFIG_DIR, WORKBUDDY_CONFIG_DIR, ...) come from the real environment only
- * when the caller also uses the real home. An explicit homeDir (tests, previews) without an explicit env never picks up
- * the host's overrides, so it cannot reach a real client configuration.
- */
-function advisorClientEnv(options?: AdvisorMcpSyncOptions): NodeJS.ProcessEnv {
-  return options?.env ?? (options?.homeDir ? {} : process.env);
-}
-
-function resolveOpencodeConfigDir(options?: AdvisorMcpSyncOptions): string {
-  if (options?.configDir) return resolve(options.configDir);
-  const envHome = options?.env?.OPENCODEX_HOME?.trim();
-  if (envHome) {
-    const baseHome = options?.homeDir ?? homedir();
-    if (envHome === "~") return resolve(baseHome);
-    if (envHome.startsWith("~/") || envHome.startsWith("~\\")) {
-      return resolve(baseHome, envHome.slice(2));
-    }
-    return resolve(envHome);
-  }
-  if (options?.homeDir) return resolve(options.homeDir, ".opencodex");
-  return resolve(getConfigDir());
-}
-
-export function advisorCommandArgs(
-  configDir: string,
-  options?: AdvisorMcpSyncOptions,
-): { command: string; args: string[]; env: Record<string, string> } {
-  const cliEntry = options?.sourceEntrypoint ?? resolve(dirname(fileURLToPath(import.meta.url)), "..", "cli", "index.ts");
-  const args = selfLaunchArgv(["advisor", "mcp"], {
-    ...(options?.isStandaloneExecutable !== undefined ? { isStandaloneExecutable: options.isStandaloneExecutable } : {}),
-    sourceEntrypoint: cliEntry,
-  });
-  return {
-    command: options?.execPath ?? process.execPath,
-    args,
-    env: {
-      OPENCODEX_HOME: configDir,
-      NO_PROXY: "localhost,127.0.0.1,::1,*.local",
-      no_proxy: "localhost,127.0.0.1,::1,*.local",
-    },
-  };
+export function advisorCommandArgs(configDir: string, options?: AdvisorMcpSyncOptions): McpServerCommand {
+  return ocxMcpCommand(["advisor", "mcp"], configDir, options);
 }
 
 function buildMcpEntry(spec: ClientSpec, configDir: string, options?: AdvisorMcpSyncOptions): JsonObj {
   const { command, args, env } = advisorCommandArgs(configDir, options);
   switch (spec.entryFormat) {
-    case "workbuddy":
-      return {
-        command,
-        args,
-        env: { ...env, OCX_ADVISOR_MCP_WAIT_MS: LONG_MCP_CONSULT_WAIT_MS },
-        timeout: ADVISOR_MCP_TIMEOUT_MS,
-        description: "OpenCodex Advisor MCP server (consult the configured stronger expert model)",
-      };
-    case "qoder":
-      return {
-        transport: "stdio",
-        command,
-        args,
-        env,
-      };
     case "commandcode":
       return { command, args, env };
-    case "cline":
-      return {
-        command,
-        args,
-        env: { ...env, OCX_ADVISOR_MCP_WAIT_MS: LONG_MCP_CONSULT_WAIT_MS },
-        timeout: CLINE_ADVISOR_MCP_TIMEOUT_SECONDS,
-        disabled: false,
-      };
-    case "opencode":
-      return {
-        type: "local",
-        command: [command, ...args],
-        environment: { ...env, OCX_ADVISOR_MCP_WAIT_MS: LONG_MCP_CONSULT_WAIT_MS },
-        timeout: ADVISOR_MCP_TIMEOUT_MS,
-        enabled: true,
-      };
-    case "claude":
-      return {
-        type: "stdio",
-        command,
-        args,
-        env,
-      };
+    default:
+      return buildClientMcpEntry(spec.entryFormat, { command, args, env }, {
+        waitVariable: "OCX_ADVISOR_MCP_WAIT_MS",
+        description: "OpenCodex Advisor MCP server (consult the configured stronger expert model)",
+      });
   }
 }
 
-function readJsonObject(path: string): { text: string | null; doc: JsonObj | null; parseError: boolean } {
-  if (!existsSync(path)) return { text: null, doc: {}, parseError: false };
+/** The client, Advisor and Colab can all edit this file. Do not publish a stale snapshot. */
+function publishClientJson(
+  configDir: string, path: string, before: string | null, text: string, expected: JsonObj, routingClientId?: string,
+): string | undefined {
+  if (!isDeepStrictEqual(JSON.parse(text), expected)) throw new Error("Unexpected change to another client setting");
+  const unchanged = (): void => {
+    let current: Buffer | null = null;
+    try {
+      if (!lstatSync(path).isFile()) throw new Error("Expected a regular client configuration file");
+      current = readFileSync(path);
+    } catch (error) {
+      if (!isMissingPathError(error)) throw error;
+    }
+    if (before === null ? current !== null : !current?.equals(Buffer.from(before))) {
+      throw new Error("Client configuration changed during Advisor registration. Check the current file and retry.");
+    }
+  };
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  let published = false;
   try {
-    const stat = lstatSync(path);
-    if (!stat.isFile() || stat.isSymbolicLink()) return { text: null, doc: null, parseError: true };
-    const text = readFileSync(path, "utf8");
-    const parsed: unknown = JSON.parse(text);
-    if (!isPlainObject(parsed)) return { text, doc: null, parseError: true };
-    return { text, doc: parsed, parseError: false };
-  } catch {
-    return { text: null, doc: null, parseError: true };
+    withConfigMutationLockSync(() => {
+      atomicWriteFile(path, text, undefined, {
+        syncBeforeRename: true, validateBeforeRename: unchanged, afterRename: () => { published = true; },
+      });
+      if (routingClientId) syncOwnershipFingerprintIfClean(configDir, routingClientId, path, before, text);
+    }, configDir);
+  } catch (error) {
+    if (!published) throw error;
+    // A rollback cannot undo a rename. The caller still needs to record or retire ownership.
+    return `Advisor changed the client file but could not finish updating its records: ${error instanceof Error ? error.message : String(error)}`;
   }
+}
+
+function validHookContainer(doc: JsonObj): boolean {
+  return doc.hooks === undefined || (isPlainObject(doc.hooks)
+    && (doc.hooks.UserPromptSubmit === undefined || Array.isArray(doc.hooks.UserPromptSubmit)));
 }
 
 function backupOnceBeforeEdit(configDir: string, clientId: AdvisorMcpClientId, targetPath: string, text: string | null): void {
@@ -438,32 +282,6 @@ function backupOnceBeforeEdit(configDir: string, clientId: AdvisorMcpClientId, t
   if (existsSync(backupPath)) return;
   mkdirSync(backupDir, { recursive: true, mode: 0o700 });
   atomicWriteFile(backupPath, text);
-}
-
-/**
- * When Advisor MCP touches a JSON file already owned by OpenCodex Routing (Qoder/Qoder CN/OpenCode),
- * update the recorded fileFingerprint ONLY when no external edit occurred prior to our change so
- * the Routing dashboard stays in `current` instead of falsely warning about drift.
- */
-function syncOwnershipFingerprintIfClean(
-  configDir: string,
-  clientId: AdvisorMcpClientId,
-  configPath: string,
-  beforeText: string | null,
-  afterText: string,
-): void {
-  if (beforeText === null) return;
-  const dir = integrationsDir(configDir);
-  const records = readRecords(dir);
-  const record = records[clientId as keyof typeof records] as OwnershipRecord | undefined;
-  if (!record || record.configPath !== configPath) return;
-  const beforeFp = fingerprint(beforeText);
-  if (record.fileFingerprint !== beforeFp) return;
-  const afterFp = fingerprint(afterText);
-  // The ownership record follows the file, so Routing does not read Advisor's edit as a conflict. The Undo journal
-  // deliberately does not: restoring the pre-routing snapshot would also remove Advisor's MCP entry and hooks, so Undo
-  // must see this edit as drift and ask before replacing the file (it backs the current file up first).
-  writeRecord({ ...record, fileFingerprint: afterFp }, dir);
 }
 
 /** POSIX single-quoting: no expansion, command substitution or word splitting happens inside the quotes. */
@@ -880,10 +698,11 @@ function reconcilePendingCleanup(
       if (!Object.hasOwn(container, ADVISOR_MCP_SERVER_NAME) || JSON.stringify(container[ADVISOR_MCP_SERVER_NAME]) !== item.entry) return;
       backupOnceBeforeEdit(configDir, clientId, item.configPath, read.text);
       delete container[ADVISOR_MCP_SERVER_NAME];
-      const nextText = `${JSON.stringify({ ...read.doc, [item.container]: container }, null, 2)}\n`;
-      atomicWriteFile(item.configPath, nextText);
-      if (item.routingShared) syncOwnershipFingerprintIfClean(configDir, clientId, item.configPath, read.text, nextText);
+      const nextText = removeJsonMember(read.text!, [item.container], ADVISOR_MCP_SERVER_NAME);
+      const error = publishClientJson(configDir, item.configPath, read.text, nextText,
+        { ...read.doc, [item.container]: container }, item.routingShared ? clientId : undefined);
       changed = true;
+      if (error) errors.push({ clientId, message: error });
       return;
     }
     if (item.kind === "hook") {
@@ -910,11 +729,16 @@ function reconcilePendingCleanup(
       const nextDoc = { ...read.doc };
       if (Object.keys(hooks).length === 0) delete nextDoc.hooks;
       else nextDoc.hooks = hooks;
-      const nextText = `${JSON.stringify(nextDoc, null, 2)}\n`;
+      const nextText = list.length > 0
+        ? removeJsonMember(read.text!, ["hooks", "UserPromptSubmit"], exact[0]!)
+        : Object.keys(hooks).length === 0
+          ? removeJsonMember(read.text!, [], "hooks")
+          : removeJsonMember(read.text!, ["hooks"], "UserPromptSubmit");
       backupOnceBeforeEdit(configDir, clientId, item.hookConfigPath, read.text);
-      atomicWriteFile(item.hookConfigPath, nextText);
-      if (item.routingShared) syncOwnershipFingerprintIfClean(configDir, clientId, item.hookConfigPath, read.text, nextText);
+      const error = publishClientJson(configDir, item.hookConfigPath, read.text, nextText, nextDoc,
+        item.routingShared ? clientId : undefined);
       changed = true;
+      if (error) errors.push({ clientId, message: error });
       return;
     }
     const target = canonicalClientPath(item.path);
@@ -990,7 +814,7 @@ function mountHooksAndSkill(
   paths: ResolvedClientPaths,
   configDir: string,
   options?: AdvisorMcpSyncOptions,
-): { changed: boolean } {
+): { changed: boolean; error?: string } {
   let changed = false;
   const artifacts = readOwnedArtifacts(configDir);
   const record: OwnedArtifacts = { ...(artifacts[spec.id] ?? {}) };
@@ -1015,8 +839,9 @@ function mountHooksAndSkill(
     }
 
     const command = advisorHookCommand(paths.hookScriptPath);
-    const read = readJsonObject(paths.hookConfigPath);
-    if (!read.parseError && read.doc) {
+    try {
+      const read = readJsonObject(paths.hookConfigPath);
+      if (read.parseError || !read.doc || !validHookContainer(read.doc)) throw new Error("Invalid UserPromptSubmit settings");
       const next = { ...read.doc };
       const hooks = isPlainObject(next.hooks) ? { ...next.hooks } : {};
       const existing = Array.isArray(hooks.UserPromptSubmit) ? [...hooks.UserPromptSubmit] : [];
@@ -1025,24 +850,35 @@ function mountHooksAndSkill(
       const recordedHere = Object.values(artifacts).some(owned => owned.command === command && !!owned.hookConfigPath
         && canonicalClientPath(owned.hookConfigPath) === target);
       if (exact.length === 0 && other === 0) {
-        existing.push(JSON.parse(advisorHookGroupText(command)) as JsonObj);
-        hooks.UserPromptSubmit = existing;
+        const group = JSON.parse(advisorHookGroupText(command)) as JsonObj;
+        const source = read.text ?? "{}\n";
+        const nextText = next.hooks === undefined
+          ? setJsonMember(source, [], "hooks", { UserPromptSubmit: [group] })
+          : hooks.UserPromptSubmit === undefined
+            ? setJsonMember(source, ["hooks"], "UserPromptSubmit", [group])
+            : setJsonMember(source, ["hooks", "UserPromptSubmit"], existing.length, group);
+        hooks.UserPromptSubmit = [...existing, group];
         next.hooks = hooks;
-        const nextText = `${JSON.stringify(next, null, 2)}\n`;
         backupOnceBeforeEdit(configDir, spec.id, paths.hookConfigPath, read.text);
         mkdirSync(dirname(paths.hookConfigPath), { recursive: true, mode: 0o700 });
-        atomicWriteFile(paths.hookConfigPath, nextText);
-        if (paths.sharedWithRouting && paths.hookConfigPath === paths.mcpConfigPath) {
-          syncOwnershipFingerprintIfClean(configDir, spec.id, paths.hookConfigPath, read.text, nextText);
-        }
+        const error = publishClientJson(configDir, paths.hookConfigPath, read.text, nextText, next,
+          paths.sharedWithRouting && paths.hookConfigPath === paths.mcpConfigPath ? spec.id : undefined);
         changed = true;
         record.hookConfigPath = resolve(paths.hookConfigPath);
         record.command = command;
+        if (error) {
+          writeOwnedArtifacts(configDir, { ...artifacts, [spec.id]: record });
+          return { changed, error };
+        }
       } else if (exact.length === 1 && other === 0 && recordedHere) {
         record.hookConfigPath = resolve(paths.hookConfigPath);
         record.command = command;
       }
       // Otherwise the command is already registered by the user, or ambiguously: leave the file and the record alone.
+    } catch (error) {
+      // Keep the script receipt even if the client changed its hooks between the two writes.
+      if (record.hookScriptPath) writeOwnedArtifacts(configDir, { ...artifacts, [spec.id]: record });
+      return { changed, error: error instanceof Error ? error.message : String(error) };
     }
   }
   if (spec.supportsSkills && paths.skillPath) {
@@ -1242,6 +1078,9 @@ export function mountAdvisorMcpForClient(
   if (read.parseError || !read.doc) {
     return { ok: false, changed: false, error: `Refused to overwrite invalid JSON in ${paths.mcpConfigPath}` };
   }
+  if (read.doc[spec.mcpContainer] !== undefined && !isPlainObject(read.doc[spec.mcpContainer])) {
+    return { ok: false, changed: false, error: `Invalid MCP container in ${paths.mcpConfigPath}` };
+  }
   if (spec.supportsHooks && paths.hookConfigPath && paths.hookScriptPath) {
     if (!isSafeTargetDir(dirname(paths.hookScriptPath))) {
       return { ok: false, changed: false, error: `Refused to write hook into unsafe directory ${dirname(paths.hookScriptPath)}` };
@@ -1250,11 +1089,9 @@ export function mountAdvisorMcpForClient(
     if (managedFileState(readOwnedArtifacts(configDir), paths.hookScriptPath, desiredHookScript, "hook") === "foreign") {
       return { ok: false, changed: false, error: `Refused to overwrite a hook script OpenCodex did not record writing in ${paths.hookScriptPath}` };
     }
-    if (paths.hookConfigPath !== paths.mcpConfigPath) {
-      const hooksRead = readJsonObject(paths.hookConfigPath);
-      if (hooksRead.parseError || !hooksRead.doc) {
-        return { ok: false, changed: false, error: `Refused to overwrite invalid JSON in ${paths.hookConfigPath}` };
-      }
+    const hooksRead = paths.hookConfigPath === paths.mcpConfigPath ? read : readJsonObject(paths.hookConfigPath);
+    if (hooksRead.parseError || !hooksRead.doc || !validHookContainer(hooksRead.doc)) {
+      return { ok: false, changed: false, error: `Refused to overwrite invalid JSON hooks in ${paths.hookConfigPath}` };
     }
   }
   if (spec.supportsSkills && paths.skillPath) {
@@ -1291,15 +1128,20 @@ export function mountAdvisorMcpForClient(
   // queued for cleanup before its records are replaced, so moving the directory never orphans it.
   queueRecordedArtifacts(spec, paths, configDir, true);
 
+  let publicationError: string | undefined;
   if (currentText !== desiredText) {
     backupOnceBeforeEdit(configDir, spec.id, paths.mcpConfigPath, read.text);
     container[ADVISOR_MCP_SERVER_NAME] = desired;
-    const nextDoc = { ...read.doc, [spec.mcpContainer]: container };
-    const nextText = `${JSON.stringify(nextDoc, null, 2)}\n`;
+    const source = read.text ?? "{}\n";
+    const nextText = read.doc[spec.mcpContainer] === undefined
+      ? setJsonMember(source, [], spec.mcpContainer, container)
+      : setJsonMember(source, [spec.mcpContainer], ADVISOR_MCP_SERVER_NAME, desired);
     mkdirSync(dirname(paths.mcpConfigPath), { recursive: true, mode: 0o700 });
-    atomicWriteFile(paths.mcpConfigPath, nextText);
-    if (paths.sharedWithRouting) {
-      syncOwnershipFingerprintIfClean(configDir, clientId, paths.mcpConfigPath, read.text, nextText);
+    try {
+      publicationError = publishClientJson(configDir, paths.mcpConfigPath, read.text, nextText,
+        { ...read.doc, [spec.mcpContainer]: container }, paths.sharedWithRouting ? clientId : undefined);
+    } catch (error) {
+      return { ok: false, changed: false, error: error instanceof Error ? error.message : String(error) };
     }
     changed = true;
   }
@@ -1317,7 +1159,11 @@ export function mountAdvisorMcpForClient(
     if (JSON.stringify(nextOwned) !== JSON.stringify(readOwnedAdvisorEntries(configDir))) writeOwnedAdvisorEntries(configDir, nextOwned);
   }
 
+  if (publicationError) return { ok: false, changed, error: publicationError };
   const hookSkillRes = mountHooksAndSkill(spec, paths, configDir, options);
+  if (hookSkillRes.error !== undefined) {
+    return { ok: false, changed: changed || hookSkillRes.changed, error: hookSkillRes.error };
+  }
   changed = changed || hookSkillRes.changed;
   const cleanup = reconcilePendingCleanup(configDir, cleanupProtection ?? collectProtectedPaths(new Set([clientId]), home, env), clientId);
   changed = changed || cleanup.changed;

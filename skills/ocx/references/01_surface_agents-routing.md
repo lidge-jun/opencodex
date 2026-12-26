@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 79.
+Declared capabilities: 88.
 
 ### `ocx agent subagents force`
 
@@ -221,6 +221,178 @@ Drives no management route.
 | `--json` | boolean | Emit a versioned Claude Code session directory. |
 
 - macOS/Linux only. Invokes the selected local CLI once. Returns only UUID, interactive/background kind and busy/waiting/idle status. Does not test reachability or send a message.
+
+### `ocx colab status`
+
+Usage: `ocx colab status [--json]`
+
+Show the Google Colab sign-in, the Google client in use, the plan and the hardware the signed-in account may use.
+
+State-changing: no. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/colab` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the status as JSON. |
+
+- Asks the running proxy and reads the same files locally when none runs. Asks Google only while signed in.
+- Never prints a token or the client secret. User output follows privacy.maskEmails. Agent-driven output omits email, project number and other accounts. When agent access is off or unknown, it shows only the access state.
+
+### `ocx colab setup`
+
+Usage: `ocx colab setup [<client-file.json> | --remove] [--json]`
+
+Import or forget your own Google client for the Google Colab sign-in.
+
+State-changing: yes. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| PUT | `/api/colab/client` |
+| DELETE | `/api/colab/client` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--remove` | boolean | Forget the imported client. |
+| `--json` | boolean | Emit the client in use (imported, built_in or none) with its project number, and the steps or whether anything changed. |
+
+- Without a file it prints the steps that create a client, or says that an imported or built-in one makes them unnecessary.
+- Uses the running proxy and writes colab.json in the OpenCodex home itself when none runs. Refused while an account is saved: run ocx logout google-colab for each one first.
+
+### `ocx colab accounts`
+
+Usage: `ocx colab accounts [--json]`
+
+List the Google accounts saved for Google Colab and mark the one in use.
+
+State-changing: no. JSON mode: `payload`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit number, ID, alias, email, plan, inUse and signInAgain per account. |
+
+- User command only. Reads the stored sign-ins of this machine and asks Google nothing. The email follows privacy.maskEmails, and the plan is the one the last status showed.
+
+### `ocx colab use`
+
+Usage: `ocx colab use [<number> | <alias> | <part of the address>] [--json]`
+
+Let the user choose which saved Google account Google Colab uses.
+
+State-changing: yes. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| PUT | `/api/oauth/accounts/active` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the account now in use and whether it changed. |
+
+- Refuses agent-driven and CI runs with agent_consent_required: this is the user's decision, and Colab forbids several accounts used to get around its limits.
+- Running jobs and runtimes stay with the account that started them. Without an account it asks in a terminal and changes nothing elsewhere.
+
+### `ocx colab agents`
+
+Usage: `ocx colab agents [on|off] [--json]`
+
+Show or change whether coding agents may use Google Colab, and list which clients have the tools.
+
+State-changing: yes. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| PUT | `/api/colab/settings` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the access switch, and without on or off also the state of every client. |
+
+- The first sign-in enables access by default. Later sign-ins preserve settings. Only the user can turn access on again.
+- Changes the switch through the running proxy, or in colab.json itself when none runs.
+
+### `ocx colab connect`
+
+Usage: `ocx colab connect [<client>...] [--root <folder>]... [--json]`
+
+Add the Google Colab MCP server to coding clients on this computer.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--root` | string | Folder whose files the tools may read and write (repeatable). Default: the client's project folder. |
+| `--json` | boolean | Emit what changed per client. |
+
+- Without a name it connects every client found: codex, workbuddy, workbuddy-ai, qoder, qoder-cn, commandcode, cline, opencode, claude.
+- Writes the client's own configuration once with a backup, records the entry, and refuses an entry of the same name that OpenCodex did not write.
+
+### `ocx colab disconnect`
+
+Usage: `ocx colab disconnect [<client>...] [--json]`
+
+Remove the Google Colab MCP server from coding clients.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit what changed per client. |
+
+- Removes the entry OpenCodex wrote, with the tool approvals the client keeps in it; without a name, from every connected client. Signing out removes nothing.
+
+### `ocx colab stop`
+
+Usage: `ocx colab stop [<runtime>] [--json]`
+
+Stop Google Colab runtimes that OpenCodex created.
+
+State-changing: yes. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/colab` |
+| DELETE | `/api/colab/runtimes/{id}` |
+| DELETE | `/api/colab/agent/runtimes/{id}` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the stopped runtimes. |
+
+- Needs the running proxy. Without a name, a user stops all OpenCodex runtimes across saved accounts. Agent-driven commands can stop only OpenCodex runtimes on the active account. Other notebooks are unaffected.
+
+### `ocx colab mcp`
+
+Usage: `ocx colab mcp [--root <folder>]...`
+
+Serve the Google Colab tools to a coding client over stdio MCP.
+
+State-changing: yes. JSON mode: `none`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/colab` |
+| POST | `/api/colab/run` |
+| POST | `/api/colab/jobs/{id}` |
+| POST | `/api/colab/runtimes` |
+| DELETE | `/api/colab/agent/runtimes/{id}` |
+| PUT | `/api/colab/runtimes/{id}/files` |
+| GET | `/api/colab/runtimes/{id}/files` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--root` | string | Folder whose files the tools may read and write (repeatable). |
+
+- Started by the client itself after ocx colab connect. Holds no Google credential and asks the running proxy for everything.
 
 ### `ocx agy-task status`
 

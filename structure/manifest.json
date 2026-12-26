@@ -1104,7 +1104,14 @@
       "scope": "Anonymous daily usage telemetry contract, consent state, install identity, ledger aggregation, scheduler, management API, CLI, and Cloudflare Worker collector.",
       "documents": ["src/telemetry/", "src/types/telemetry.ts", "src/server/management/telemetry-routes.ts", "src/cli/telemetry.ts", "src/config/telemetry-carry.ts", "src/server/management/consent-session.ts", "src/server/background-lifecycle.ts", "services/telemetry-collector/"]
     },
-    {"path":"agy-delegation.md","tier":4,"title":"Explicit Antigravity Task Delegation","scope":"Opt-in local task delegation over stdio MCP and ocx agy-task to agy acp --sandbox, separate from model routing.","documents":["src/agy-delegation/","src/cli/agy-task-command.ts"]}
+    {"path":"agy-delegation.md","tier":4,"title":"Explicit Antigravity Task Delegation","scope":"Opt-in local task delegation over stdio MCP and ocx agy-task to agy acp --sandbox, separate from model routing.","documents":["src/agy-delegation/","src/cli/agy-task-command.ts"]},
+    {
+      "path": "colab.md",
+      "tier": 4,
+      "title": "Google Colab",
+      "scope": "Optional Google Colab sign-in: login-only provider rules, saved accounts, the shared Google sign-in and its client choice, colab.json, status, runtimes with their ledger and clean-up, jobs, file transfer, the tools for coding agents, connected clients, management routes and CLI.",
+      "documents": ["src/colab/", "src/lib/colab-ledger-path.ts", "src/integrations/mcp-client-config.ts", "src/integrations/mcp-json-edit.ts", "src/oauth/index.ts", "src/oauth/store.ts", "src/oauth/google-client.ts", "src/oauth/opencodex-google-client.ts", "src/oauth/google-colab.ts", "src/oauth/provider-table.ts", "src/providers/login-only.ts", "src/server/background-lifecycle.ts", "src/server/management-api.ts", "src/server/management/colab-routes.ts", "src/server/management/colab-client-routes.ts", "src/server/management/oauth-account-routes.ts", "src/cli/colab.ts", "src/cli/colab-shared.ts", "src/cli/account-extended.ts", "src/cli/colab-accounts.ts", "src/cli/colab-clients.ts", "gui/src/components/google-colab/", "gui/src/i18n/colab-copy.ts"]
+    }
   ],
   "contracts": {
     "version": 1,

@@ -12,6 +12,7 @@ import {
   antigravityRiskDecisionMessage,
   resolveAntigravityRiskAcknowledgement,
 } from "../oauth/antigravity-risk";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { isAgentDriven } from "./agent-driven";
 import { closeSync, openSync, readSync, readFileSync, statSync } from "node:fs";
 import {
@@ -453,9 +454,10 @@ export async function cmdAutoSwitch(args: string[], deps: AccountDeps): Promise<
   return 0;
 }
 
-function deletePath(type: "codex" | "oauth" | "api-key", name: string, id: string): string {
+function deletePath(type: "codex" | "oauth" | "api-key", name: string, id: string, preventSwitch: boolean): string {
   if (type === "codex") return `/api/codex-auth/accounts?id=${encodeURIComponent(id)}`;
-  if (type === "oauth") return `/api/oauth/accounts?provider=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`;
+  // Older proxies require "id" and will safely reject a guarded request.
+  if (type === "oauth") return `/api/oauth/accounts?provider=${encodeURIComponent(name)}&${preventSwitch ? "idWithoutSwitch" : "id"}=${encodeURIComponent(id)}`;
   return `/api/providers/keys?name=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`;
 }
 
@@ -482,6 +484,8 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
   let id = requestedId;
+  let preventSwitch = false;
+  let hideAccountId = false;
   if (classified.type === "codex") {
     const target = await resolveCodexAccountTarget(deps, baseUrl, requestedId);
     if ("networkDown" in target) {
@@ -493,6 +497,15 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
       return wantsJson ? fail(message) : usage(`Error: ${message}`);
     }
     id = target.id;
+  } else if (isLoginOnlyProviderId(name)) {
+    const { agentRemovalRefusal, findSavedAccount } = await import("./colab-accounts");
+    const found = findSavedAccount(requestedId, undefined, deps.agentDriven);
+    if ("error" in found) return fail(found.error);
+    id = found.id;
+    preventSwitch = (deps.agentDriven ?? isAgentDriven)();
+    hideAccountId = preventSwitch && !found.inUse;
+    const refusal = agentRemovalRefusal(id, `ocx account remove ${name} ${found.number} --yes`, () => preventSwitch);
+    if (refusal) return fail(refusal);
   }
   const before = await fetchRows(deps, baseUrl, name, classified.type);
   if (before.networkDown) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
@@ -500,32 +513,50 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
   if (!before.rows.some(row => row.id === id)) return wantsJson
     ? fail(`account or key "${requestedId}" was not found`)
     : usage(`Error: account or key "${requestedId}" was not found`);
-  const response = await apiJson(deps, baseUrl, "DELETE", deletePath(classified.type, name, id));
+  const response = await apiJson(deps, baseUrl, "DELETE", deletePath(classified.type, name, id, preventSwitch));
   if (response.status === 0) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
   if (response.status !== 200) return fail(errorText(response.json, `failed to remove ${requestedId}`));
   const catalogRefreshPending = classified.type === "codex"
     && codexCatalogRefreshPending(response.json);
+  const partial = isLoginOnlyProviderId(name) && response.json.ok === true && response.json.cleanupIncomplete === true;
+  const receipt = {
+    ok: true,
+    provider: name,
+    ...(hideAccountId || (preventSwitch && before.activeId !== id) ? {} : { id }),
+    removedActive: before.activeId === id,
+    ...(partial ? { removed: true, cleanupIncomplete: true } : {}),
+    ...(typeof response.json.warning === "string" ? { warning: response.json.warning } : {}),
+  };
   const after = await fetchRows(deps, baseUrl, name, classified.type);
   if (after.networkDown || after.errorJson) {
+    // A failed read-back must not hide a committed removal or invite another DELETE.
+    if (partial) {
+      if (wantsJson) console.log(JSON.stringify({ ...receipt, verificationFailed: true }, null, 2));
+      else {
+        console.log(`${name}: account removed. Could not verify the remaining accounts.`);
+        if (receipt.warning) console.log(terminalSafeText(receipt.warning));
+      }
+      return 6;
+    }
     const detail = after.networkDown ? "proxy not reachable" : typeof after.errorJson?.error === "string" ? after.errorJson.error : "unknown error";
     return fail(`post-delete verification failed; delete may have succeeded: ${detail}`);
   }
-  const removedActive = before.activeId === id;
   const result = {
-    ok: true,
-    provider: name,
-    id,
-    removedActive,
+    ...receipt,
     promotedActiveId: after.activeId,
     ...(classified.type === "codex" ? { catalogRefreshPending } : {}),
   };
   if (wantsJson) console.log(JSON.stringify(result, null, 2));
-  else if (classified.type === "codex" && removedActive && after.activeId === null) console.log(`openai: ${AUTO_NOTE}`);
-  else if (classified.type === "oauth") console.log(after.rows.length ? `${name}: active account is now ${after.activeId}` : `${name}: no accounts remaining`);
+  else if (classified.type === "codex" && result.removedActive && after.activeId === null) console.log(`openai: ${AUTO_NOTE}`);
+  else if (classified.type === "oauth") {
+    const active = isLoginOnlyProviderId(name) ? terminalSafeText(after.rows.find(row => row.active)?.label ?? "") : after.activeId;
+    console.log(after.rows.length ? `${name}: active account is now ${active}` : `${name}: no accounts remaining`);
+  }
   else if (classified.type === "api-key") console.log(after.rows.length ? `${name}: active key is now ${after.activeId}` : `${name}: no keys remaining`);
   else console.log(`${name}: removed account ${requestedId}`);
+  if (!wantsJson && result.warning) console.log(terminalSafeText(result.warning));
   if (!wantsJson && catalogRefreshPending) warnIfCodexCatalogRefreshPending(response.json);
-  return 0;
+  return partial ? 6 : 0;
 }
 
 export async function cmdAddKey(args: string[], deps: AccountDeps): Promise<number> {
@@ -1221,11 +1252,20 @@ export async function cmdAlias(args: string[], deps: AccountDeps): Promise<numbe
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return proxyUnreachable();
   let id = requestedId;
+  let hideAccountId = false;
   if (classified.type === "codex") {
     const target = await resolveCodexAccountTarget(deps, baseUrl, requestedId);
     if ("networkDown" in target) return proxyUnreachable(target.transportError);
     if ("error" in target) return reportCodexAccountTargetError(target);
     id = target.id;
+  } else if (isLoginOnlyProviderId(name)) {
+    const found = (await import("./colab-accounts")).findSavedAccount(requestedId, undefined, deps.agentDriven);
+    if ("error" in found) {
+      console.error(`Error: ${found.error}`);
+      return 1;
+    }
+    id = found.id;
+    hideAccountId = !found.inUse && (deps.agentDriven ?? isAgentDriven)();
   }
   const path = classified.type === "codex"
     ? "/api/codex-auth/accounts/alias"
@@ -1240,7 +1280,7 @@ export async function cmdAlias(args: string[], deps: AccountDeps): Promise<numbe
   const response = await apiJson(deps, baseUrl, "PUT", path, body);
   if (response.status === 0) return proxyUnreachable(response.transportError);
   if (response.status !== 200) return apiError(response.json, `failed to rename ${requestedId}`, response.status);
-  const result = { ok: true, provider: name, id, alias: alias || null };
+  const result = { ok: true, provider: name, id: hideAccountId ? undefined : id, alias: alias || null };
   if (wantsJson) console.log(JSON.stringify(result, null, 2));
   else console.log(alias ? `${name}: ${requestedId} is now “${alias}”` : `${name}: cleared alias for ${requestedId}`);
   return 0;

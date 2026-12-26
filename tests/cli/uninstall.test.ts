@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { removeOwnedConfigAfterDesktopCleanup, type UninstallClientStateDeps } from "../../src/cli/uninstall-client-state";
 import { cleanupOwnedIntegrationsBeforeUninstall } from "../../src/cli/uninstall-integrations";
+import { connectColabClient, disconnectRecordedColabClients } from "../../src/colab/client-connect";
 import { assertClientLifecycleHeld, withClientLifecycle, withClientLifecycleSync, type ClientLifecycleHeld } from "../../src/client/lifecycle-lock";
 import { captureUninstallEndpointProof, type UninstallObservation } from "../../src/cli/uninstall-plan";
 import type { DesktopDisconnectReceipt } from "../../src/claude/desktop-remote-store";
@@ -572,6 +573,7 @@ function uninstallFixture() {
       return { attempted: 0, changed: 0 };
     },
     gatewayContext: () => ({ home: fixtureRoot, platform: "linux", env: {}, stateDir: configDir }),
+    disconnectColabClients: async () => undefined,
     remove: () => {
       // Real destructive work is confined to this fixture, never getConfigDir().
       assertClientLifecycleHeld(fixture.lease!);
@@ -872,6 +874,7 @@ describe("uninstall restores recorded third-party integrations before deleting r
       }),
       gatewayContext: () => ({ home, platform: "linux", env: { SHELL: "/bin/bash" },
         stateDir: configDir, adminSettingsPath: join(root, "admin.json"), lifecycleLockPath: lockPath }),
+      disconnectColabClients: async () => disconnectRecordedColabClients({ homeDir: home, configDir }),
       remove: (): ConfigRemovalResult => {
         rmSync(configDir, { recursive: true });
         return { status: "removed", residualPaths: [] };
@@ -919,6 +922,36 @@ describe("uninstall restores recorded third-party integrations before deleting r
         .toEqual({ status: "removed", residualPaths: [] });
       expect(existsSync(f.configDir)).toBe(false);
     } finally { rmSync(f.root, { recursive: true, force: true }); }
+  });
+
+  test("uninstall takes the Google Colab tools out of every client first, and names one that refuses", async () => {
+    const f = await fixture({ gatewayOnly: true });
+    const configHome = process.env.OPENCODEX_HOME;
+    // Files in the OpenCodex home are registered for removal only in the home in use.
+    process.env.OPENCODEX_HOME = f.configDir;
+    try {
+      expect(initializeConfigOwnership(f.configDir)).toBe(true);
+      const [codex, claude] = [join(f.home, ".codex", "config.toml"), join(f.home, ".claude.json")];
+      const original = { codex: 'model = "x"\n', claude: '{ "theme": "dark" }\n' };
+      mkdirSync(dirname(codex));
+      writeFileSync(codex, original.codex);
+      writeFileSync(claude, original.claude);
+      for (const id of ["codex", "claude"] as const) connectColabClient(id, { homeDir: f.home, configDir: f.configDir });
+      const connected = readFileSync(claude, "utf8");
+      writeFileSync(claude, `// mine\n${connected}`);
+      f.deps.remove = () => removeGatewayFixtureConfig(f.configDir);
+      await expect(removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps)).rejects.toThrow("Claude Code was not changed");
+      expect(readFileSync(codex, "utf8")).toBe(original.codex);
+      expect(existsSync(f.configDir)).toBe(true);
+
+      writeFileSync(claude, connected);
+      expect(await removeOwnedConfigAfterDesktopCleanup(safeTeardown, f.deps)).toEqual({ status: "removed", residualPaths: [] });
+      expect(readFileSync(claude, "utf8")).toBe(original.claude);
+    } finally {
+      if (configHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = configHome;
+      rmSync(f.root, { recursive: true, force: true });
+    }
   });
 
   test("uninstall removes an empty gateway directory left by an earlier restore", async () => {

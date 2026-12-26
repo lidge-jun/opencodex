@@ -514,6 +514,22 @@ export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   { method: "POST", path: "/api/telemetry/profile", module: "server/management/telemetry-routes", mutates: true, exempt: { reason: "session-only", why: "User-consent boundary in AGENTS_INSTALL.md: connecting a public profile over HTTP requires a human dashboard session; CLI callers use ocx telemetry profile connect in an interactive terminal." } },
   { method: "DELETE", path: "/api/telemetry/profile", module: "server/management/telemetry-routes", mutates: true },
   { method: "GET", path: "/api/telemetry/profile/rank", module: "server/management/telemetry-routes", mutates: false },
+  // server/management/colab-routes
+  { method: "GET", path: "/api/colab", module: "server/management/colab-routes", mutates: false },
+  { method: "PUT", path: "/api/colab/client", module: "server/management/colab-routes", mutates: true },
+  { method: "DELETE", path: "/api/colab/client", module: "server/management/colab-routes", mutates: true },
+  { method: "PUT", path: "/api/colab/settings", module: "server/management/colab-routes", mutates: true },
+  { method: "POST", path: "/api/colab/run", module: "server/management/colab-routes", mutates: true },
+  { method: "POST", path: "/api/colab/runtimes", module: "server/management/colab-routes", mutates: true },
+  { method: "DELETE", path: "/api/colab/runtimes/{id}", module: "server/management/colab-routes", mutates: true, mechanism: "regex" },
+  { method: "DELETE", path: "/api/colab/agent/runtimes/{id}", module: "server/management/colab-routes", mutates: true, mechanism: "regex" },
+  { method: "PUT", path: "/api/colab/runtimes/{id}/files", module: "server/management/colab-routes", mutates: true, mechanism: "regex" },
+  { method: "GET", path: "/api/colab/runtimes/{id}/files", module: "server/management/colab-routes", mutates: false, mechanism: "regex" },
+  { method: "POST", path: "/api/colab/jobs/{id}", module: "server/management/colab-routes", mutates: true, mechanism: "regex" },
+  // server/management/colab-client-routes
+  { method: "GET", path: "/api/colab/clients", module: "server/management/colab-client-routes", mutates: false, exempt: { reason: "local-transport", why: "ocx colab connect, disconnect and agents call the same functions of src/colab/client-connect.ts in their own process, so that CODEX_HOME, CLAUDE_CONFIG_DIR and similar variables of the user's terminal count." } },
+  { method: "PUT", path: "/api/colab/clients/{client}", module: "server/management/colab-client-routes", mutates: true, mechanism: "regex", exempt: { reason: "deferred-verb", why: "The dashboard's way to connect a client. ocx colab connect and disconnect do the same work in their own process, so that CODEX_HOME and similar variables of the terminal count; a verb over HTTP is deferred.", owner: "google-colab clients", ownerDoc: "structure/colab.md" } },
+  { method: "DELETE", path: "/api/colab/clients/{client}", module: "server/management/colab-client-routes", mutates: true, mechanism: "regex", exempt: { reason: "deferred-verb", why: "The dashboard's way to connect a client. ocx colab connect and disconnect do the same work in their own process, so that CODEX_HOME and similar variables of the terminal count; a verb over HTTP is deferred.", owner: "google-colab clients", ownerDoc: "structure/colab.md" } },
   // --- Further routes an equality scan of their own file cannot see. ---
   // Each carries `mechanism`; the reconciliation test counts these separately.
   { method: "GET", path: "/api/storage", module: "server/management/storage-log-guard-routes", mutates: false, mechanism: "negated-guard" },

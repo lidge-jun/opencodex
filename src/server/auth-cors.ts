@@ -7,6 +7,7 @@ import { contextTierRecordConfigError, modelCapabilitiesConfigError, providerInp
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { matchLeaseKey, type LeaseAdmissionKey } from "../lib/link-lease-keys";
 import { initialModelSelection } from "../providers/initial-model-selection";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { extractAccountId } from "../oauth/chatgpt";
 import { formatErrorResponse } from "../bridge";
 import {
@@ -939,6 +940,7 @@ export function providerManagementConfigError(
   }
   if (name === "chatgpt") return "provider chatgpt is reserved for internal credential compatibility";
   if (name === "openai-multi") return "provider openai-multi is reserved for legacy config migration";
+  if (isLoginOnlyProviderId(name)) return `provider ${name} is reserved for its sign-in and serves no models`;
   const timeoutOverrideError = providerTimeoutOverrideConfigError(raw);
   if (timeoutOverrideError) {
     return `provider ${JSON.stringify(redactSecretString(name))} ${timeoutOverrideError}`;

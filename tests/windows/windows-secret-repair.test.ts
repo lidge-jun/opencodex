@@ -489,6 +489,14 @@ describe("ocx doctor in a process that can open everything", () => {
     expect(report.lines[0]).toBe("  !!  auth.json (OpenCodex home) was not checked, because its permission list could not be read.");
   });
 
+  test("checks colab.json, which can hold a client secret, in a home without an ownership list", () => {
+    writeFileSync(join(root, "colab.json"), "made-up");
+    setWindowsPermissionReaderForTests(() => ({ ownerSid: USER, protected: true, list: "present", entries: [entry(USER)] }));
+    const opened: string[] = [];
+    checkPrivateFiles(root, join(root, "codex"), (path, mode) => { opened.push(basename(path) + " " + mode); });
+    expect(opened).toContain("colab.json r");
+  });
+
   test.each(["first", "last"])("says nothing about a file that disappears at the %s open", when => {
     const path = join(root, "auth.json"); writeFileSync(path, "made-up");
     setWindowsPermissionReaderForTests(() => ({ ownerSid: USER, protected: true, list: "present", entries: [entry("S-1-5-21-9-9-9-2002", 0x1f01ff, { type: 1 })] }));

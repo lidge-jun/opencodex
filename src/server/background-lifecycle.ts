@@ -51,6 +51,7 @@ import {
 // The state module alone: the scheduler and its aggregation stay behind the dynamic import below.
 import { TELEMETRY_ENV_OPT_OUT_REFRESH_MS, endTelemetryEnvOptOut, recordTelemetryEnvOptOut } from "../telemetry/state";
 import { telemetryProfilePath } from "../telemetry/profile/paths";
+import { colabLedgerPath } from "../lib/colab-ledger-path";
 
 type PolicyApply = (policy: StorageCleanupPolicy) => void;
 
@@ -227,6 +228,13 @@ function startProcessLoops(applyPolicy: PolicyApply): ProcessLoops {
         .catch(() => {
           // Optional background loop.
         });
+    }
+    // Google Colab runtimes an earlier process created and could not give back use the user's plan until
+    // someone stops them. The file exists only while there are any.
+    if (existsSync(colabLedgerPath())) {
+      void import("../colab/service").then(colab => colab.cleanUpColabRuntimes()).catch(error => {
+        console.warn("[colab] clean-up at start failed:", error instanceof Error ? error.name : typeof error);
+      });
     }
     startLedgerCompaction(generation);
     return { memoryWatchdog, stateStoreSweeper, usageIndexMaintenance };

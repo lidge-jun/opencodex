@@ -114,6 +114,8 @@ export interface ProviderAccount {
   id: string;
   /** Rotated on each explicit login and retained across token refreshes. */
   loginId?: string;
+  /** Local job ownership survives reauthentication of the saved row but ends on removal. */
+  loginOnlyRegistrationId?: string;
   /** Anthropic credential replacement sequence and unique revision identity. */
   credentialRevision?: { sequence: number; id: string };
   /** Native Kiro device accounts cannot use the kiro-cli reauth path. */

@@ -19,6 +19,7 @@ import { connectV2Copy } from "./v2-pages/connect-copy";
 import { startupV2Copy } from "./v2-pages/startup-copy";
 import { proxyV2Copy } from "./v2-pages/proxy-copy";
 import { telemetryProfileCopy } from "./v2-pages/telemetry-profile-copy";
+import { colabCopy } from "./colab-copy";
 import type { TKey } from "./en";
 
 /**
@@ -183,6 +184,7 @@ export const fr: Record<TKey, string> = {
   ...startupV2Copy("fr"),
   ...proxyV2Copy("fr"),
   ...telemetryProfileCopy("fr"),
+  ...colabCopy("fr"),
   "claude.tierDefaults.unset": "Non défini (conserver le réglage Claude)",
   "claude.tierDefaults.recovery": "Application arrêtée et restauration automatique échouée. Vérifiez la sauvegarde ci-dessous avant de réessayer.",
   "claude.tierDefaults.title": "Modèles par défaut du CLI",

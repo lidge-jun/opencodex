@@ -26,6 +26,7 @@ import {
   observeAnthropicLoginContinuity,
   observeAnthropicSlotOrganizations,
 } from "./anthropic-login-slot";
+import { isLoginOnlyProviderId } from "../providers/login-only";
 import { normalizeWorkBuddyMetadata } from "../providers/workbuddy";
 import { normalizeM365WebSession } from "../providers/m365-copilot-discovery";
 import {
@@ -45,6 +46,7 @@ import {
 import {
   errorCode,
   createOAuthFileLock,
+  OAuthFileLockError,
 } from "./refresh-intent";
 export {
   getAuthRefreshIntentLockPath,
@@ -84,6 +86,7 @@ export type {
  * Exceptions:
  * - `chatgpt` stays single-slot (always replaced): codex-auth-api uses it as a scratch slot
  *   for Codex pool logins, which have their own ledger (codex-accounts.json).
+ * - A login-only sign-in keeps every account, but a login never selects one: only the user switches.
  * - Credentials without identity (no accountId/email) replace the active slot on a normal
  *   login: their refresh tokens rotate, so a derived id would duplicate the same human on every
  *   re-login. An explicit add-account login instead preserves the prior slot and appends a
@@ -479,6 +482,12 @@ function distinctAccountId(cred: OAuthCredentials, accounts: readonly ProviderAc
   }
 }
 
+function rotateLoginIdentity(provider: string, account: ProviderAccount): void {
+  // A saved login predating registration IDs can already have jobs bound to its login ID.
+  if (isLoginOnlyProviderId(provider)) account.loginOnlyRegistrationId ??= account.loginId ?? randomUUID();
+  account.loginId = randomUUID();
+}
+
 function normalizeAccount(value: unknown): ProviderAccount | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Partial<ProviderAccount>;
@@ -512,6 +521,10 @@ function normalizeAccount(value: unknown): ProviderAccount | null {
   if (typeof candidate.loginId === "string"
     && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate.loginId)) {
     account.loginId = candidate.loginId;
+  }
+  if (typeof candidate.loginOnlyRegistrationId === "string"
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate.loginOnlyRegistrationId)) {
+    account.loginOnlyRegistrationId = candidate.loginOnlyRegistrationId;
   }
   const revision = candidate.credentialRevision;
   if (revision && Number.isSafeInteger(revision.sequence) && revision.sequence > 0
@@ -722,6 +735,13 @@ export function mutateStore<T>(fn:(store:AuthStore)=>T|Promise<T>, retainedValue
       if (!after) {
         if (before) changedProviders.push(provider);
         continue;
+      }
+      // A guarded removal may be waiting on the provider, outside the store lock. Renewals and
+      // plan updates remain possible. A switch or a new survivor could invalidate the consent check.
+      if (before && isLoginOnlyProviderId(provider) &&
+          (before.accountId !== after.activeAccountId || (before.accountIds.length === 1 && after.accounts.length > 1))) {
+        const path = removalReservationPath(provider);
+        if (lstatSync(path, { throwIfNoEntry: false })) (await claimRemovalReservation(path)).release();
       }
       const replaced = before?.set !== after;
       if (isAnthropicInstanceId(provider)) {
@@ -948,8 +968,9 @@ export async function saveCredentialWithReceipt(
         && account.paused !== true && account.needsReauth !== true);
       if (fallback) updatedSet.activeAccountId = fallback.id;
     }
+    if (updatedSet && previousActiveAccountId !== undefined && isLoginOnlyProviderId(provider)) updatedSet.activeAccountId = previousActiveAccountId;
     // Every explicit login, including an in-place legacy slot upgrade, starts new evidence.
-    store[provider]!.accounts.find(account => account.id === accountId)!.loginId = randomUUID();
+    rotateLoginIdentity(provider, savedAccount!);
     return {
       provider,
       accountId,
@@ -959,6 +980,7 @@ export async function saveCredentialWithReceipt(
       previousAccount: previousAccounts.get(accountId),
     };
   }, [provider, safe], {
+    withConfigLock: isLoginOnlyProviderId(provider) && !!opts.assertBeforePersist,
     assertBeforePersist: registrationPersistGuard(provider, opts.assertBeforePersist),
     finalizeResult: (receipt, store) => {
       receipt.selectionRevision = store[provider]?.selectionRevision;
@@ -1164,7 +1186,9 @@ export function listLiveOAuthAccountKeys(
 ): ReadonlySet<string> {
   const keys = new Set<string>();
   for (const [provider, accountSet] of Object.entries(loadAuthStore())) {
-    if (!providerNames.has(provider) && !oauthCredentialSiblingsOf(provider).some(row => providerNames.has(row))) continue;
+    // A login-only account never has a config row, so it is live as long as it is stored.
+    if (!providerNames.has(provider) && !isLoginOnlyProviderId(provider)
+      && !oauthCredentialSiblingsOf(provider).some(row => providerNames.has(row))) continue;
     for (const account of accountSet.accounts) keys.add(`${provider}\0${account.id}`);
   }
   return keys;
@@ -1239,7 +1263,7 @@ export async function saveAccountCredential(
       account.credential = safe;
     }
     written = true;
-    if (opts.rotateLoginId) account.loginId = randomUUID();
+    if (opts.rotateLoginId) rotateLoginIdentity(provider, account);
     delete account.needsReauth;
     delete account.needsReauthReason;
     delete account.refreshAttentionGeneration;
@@ -1251,7 +1275,10 @@ export async function saveAccountCredential(
       set.activeAccountId = account.id;
       set.selectionRevision = randomUUID();
     }
-  }, [provider, accountId, safe], { assertBeforePersist: registrationPersistGuard(provider, opts.assertBeforePersist) });
+  }, [provider, accountId, safe], {
+    withConfigLock: isLoginOnlyProviderId(provider) && !!opts.assertBeforePersist,
+    assertBeforePersist: registrationPersistGuard(provider, opts.assertBeforePersist),
+  });
   if (pauseCleared) publishOAuthAccountPauseChange(provider);
   return written;
 }
@@ -1364,6 +1391,15 @@ export async function setAccountAlias(provider: string, accountId: string, alias
     else delete account.alias;
     return true;
   }, [provider, accountId, alias]);
+}
+
+/** Keep the plan a login-only feature read for an account, so that a list can show it without asking again. */
+export async function setAccountPlan(provider: string, accountId: string, plan: string): Promise<void> {
+  if (getAccountCredential(provider, accountId)?.plan === plan) return;
+  await mutateStore(store => {
+    const account = store[provider]?.accounts.find(a => a.id === accountId);
+    if (account) account.credential.plan = plan;
+  }, [provider, accountId, plan]);
 }
 
 export type SetAccountPausedResult =
@@ -1516,13 +1552,87 @@ export async function setAccountPaused(
   return result;
 }
 
-/** Remove one account by id; active removal promotes the first usable survivor when available. */
-export async function removeAccount(provider: string, accountId: string): Promise<boolean> {
+export class AccountSwitchRefusedError extends Error {}
+
+export class LoginChangedDuringRemovalError extends Error {
+  constructor() {
+    super("The sign-in changed during cleanup. The new sign-in was kept. Check the account before removing it.");
+    this.name = "LoginChangedDuringRemovalError";
+  }
+}
+
+const removalReservationPath = (provider: string, preventSwitch = true) =>
+  join(getConfigDir(), `auth.${provider}.${preventSwitch ? "removal" : "logout"}.lock`);
+
+// All reservation checks run inside the auth writer. Never wait there for cleanup, which
+// can itself need the writer to renew a token. The normal OAuth lock reclaims stale files.
+async function claimRemovalReservation(path: string) {
+  try {
+    return await createOAuthFileLock({ path, waitTimeoutMs: 0 }).acquire();
+  } catch (error) {
+    if (!(error instanceof OAuthFileLockError)) throw error;
+    throw new OAuthMutationBusyError("An account removal is in progress or its reservation is unavailable.");
+  }
+}
+
+/**
+ * Register local work before a login-only provider's cleanup scan, or decline it while removal
+ * is reserved. Only take the configuration lock inside the writer, never call the provider here.
+ */
+export async function withLoginOnlyAdmission(provider: string, register: () => Promise<void>): Promise<void> {
+  if (!isLoginOnlyProviderId(provider)) throw new AccountSwitchRefusedError();
+  const writer = await createOAuthFileLock({ path: getAuthStoreLockPath(), staleAfterMs: 30_000 }).acquire();
+  try {
+    for (const guarded of [true, false]) {
+      const path = removalReservationPath(provider, guarded);
+      if (lstatSync(path, { throwIfNoEntry: false })) (await claimRemovalReservation(path)).release();
+    }
+    await register();
+  } finally {
+    writer.release();
+  }
+}
+
+/** All login-only removals exclude one another. Only a guarded one also blocks user selection. */
+export async function reserveLoginOnlyRemoval(provider: string, accountId: string, preventSwitch = true) {
+  if (!isLoginOnlyProviderId(provider)) throw new AccountSwitchRefusedError();
+  const writer = await createOAuthFileLock({ path: getAuthStoreLockPath(), staleAfterMs: 30_000 }).acquire();
+  try {
+    const set = getAccountSet(provider);
+    const account = set?.accounts.find(row => row.id === accountId);
+    if (!set || !account) return null;
+    if (preventSwitch && set.accounts.length > 1 && set.activeAccountId === accountId) throw new AccountSwitchRefusedError();
+    // The auth writer serializes both claims. Check the other mode under it, before stopping
+    // any runtime. An explicit logout can still promote a survivor when its own commit runs.
+    const other = removalReservationPath(provider, !preventSwitch);
+    if (lstatSync(other, { throwIfNoEntry: false })) (await claimRemovalReservation(other)).release();
+    // A refresh keeps both identities. A new sign-in in the same slot rotates loginId.
+    const target = { loginId: account.loginId, loginOnlyRegistrationId: account.loginOnlyRegistrationId };
+    const held = await claimRemovalReservation(removalReservationPath(provider, preventSwitch));
+    return { target, release: () => held.release() };
+  } finally {
+    writer.release();
+  }
+}
+
+/** Remove by id. Check consent under the writer lock before promoting a survivor. */
+export async function removeAccount(
+  provider: string, accountId: string, preventSwitch = false,
+  expected?: Pick<ProviderAccount, "loginId" | "loginOnlyRegistrationId">,
+): Promise<boolean> {
   provider = oauthCredentialSlot(provider);
   const removed = await mutateStore(store => {
     const set = store[provider];
     if (!set) return false;
     const before = set.accounts.length;
+    if (expected) {
+      const current = set.accounts.find(account => account.id === accountId);
+      if (!current) return false;
+      if (current.loginId !== expected.loginId || current.loginOnlyRegistrationId !== expected.loginOnlyRegistrationId) {
+        throw new LoginChangedDuringRemovalError();
+      }
+    }
+    if (preventSwitch && before > 1 && set.activeAccountId === accountId) throw new AccountSwitchRefusedError();
     set.accounts = set.accounts.filter(a => a.id !== accountId);
     if (set.accounts.length === before) return false;
     if (set.accounts.length === 0) {
@@ -1535,7 +1645,7 @@ export async function removeAccount(provider: string, accountId: string): Promis
       set.activeAccountId = next.id;
     }
     return true;
-  }, [provider, accountId], { scrubLegacyBackup: removed => removed ? [provider] : [] });
+  }, [provider, accountId, expected], { scrubLegacyBackup: removed => removed ? [provider] : [] });
   return removed;
 }
 
@@ -1574,6 +1684,7 @@ export async function replaceProviderAccountSet(
         ...(account.needsReauthReason === "verify_account" ? { needsReauthReason: account.needsReauthReason, ...(account.needsReauthCause === "tos_violation" ? { needsReauthCause: account.needsReauthCause } : {}) } : {}),
         ...(account.addedAt !== undefined ? { addedAt: account.addedAt } : {}),
         ...(account.loginId ? { loginId: account.loginId } : {}),
+        ...(isLoginOnlyProviderId(provider) ? { loginOnlyRegistrationId: randomUUID() } : {}),
       })),
     };
     return false;

@@ -1,0 +1,413 @@
+/** `ocx colab accounts` and `ocx colab use`, and what the other account commands do for Google Colab. */
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { cmdAccount } from "../../src/cli/account";
+import { handleAccountAuthCommand } from "../../src/cli/account-auth";
+import { handleColabCommand } from "../../src/cli/colab";
+import type { ColabAccountDeps } from "../../src/cli/colab-accounts";
+import { handleLogoutCommand } from "../../src/cli/logout-command";
+import { importColabClient, removeColabClient } from "../../src/colab/state";
+import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
+import { OAUTH_PROVIDERS, removeOAuthAccount } from "../../src/oauth";
+import { getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setAccountPlan, setActiveAccount } from "../../src/oauth/store";
+import { handleManagementAPI } from "../../src/server/management-api";
+import { clientFile, ColabFixture, MARKER } from "../helpers/google-colab-fixture";
+import { ManagementRequest } from "../helpers/management-auth";
+
+const ID = "google-colab";
+let google: ColabFixture;
+let ids: string[];
+
+/** A person at a terminal, and no proxy. */
+const person: ColabAccountDeps = { findLiveProxy: async () => null, agentDriven: () => false };
+
+async function capture(command: () => Promise<number>) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const log = spyOn(console, "log").mockImplementation((...parts) => { out.push(parts.join(" ")); });
+  const error = spyOn(console, "error").mockImplementation((...parts) => { err.push(parts.join(" ")); });
+  try {
+    const code = await command();
+    const result = { code, out: out.join("\n"), err: err.join("\n") };
+    expect(result.out + result.err).not.toContain(MARKER);
+    return result;
+  } finally {
+    log.mockRestore();
+    error.mockRestore();
+  }
+}
+
+const colab = (args: string[], deps: ColabAccountDeps = {}) => capture(() => handleColabCommand(args, { ...person, ...deps }));
+const inUse = () => ids.indexOf(getAccountSet(ID)!.activeAccountId) + 1;
+
+/** The routes of a running proxy, without a port. */
+function proxy() {
+  const requests: string[] = [];
+  const fetchImpl = (async (url: string, init: RequestInit = {}) => {
+    const request = new ManagementRequest(url, init);
+    requests.push(`${request.method} ${new URL(url).pathname}`);
+    return await handleManagementAPI(request, new URL(url), { port: 10100, defaultProvider: "openai", providers: {} }, {}, "admin-token");
+  }) as unknown as typeof fetch;
+  return { requests, deps: { baseUrl: "http://127.0.0.1:1", fetchImpl, agentDriven: () => false } };
+}
+
+beforeEach(async () => {
+  google = new ColabFixture();
+  importColabClient(clientFile());
+  await google.signInAs("one");
+  await google.signInAs("two");
+  ids = listAccounts(ID).map(account => account.id);
+  await setAccountAlias(ID, ids[1]!, "lab");
+});
+afterEach(async () => { await google.dispose(); });
+
+describe("ocx colab accounts", () => {
+  test("an agent cannot list saved accounts through either command or an ambiguous match", async () => {
+    const { deps, requests } = proxy();
+    const agent = { ...deps, agentDriven: () => true };
+    for (const flags of [[], ["--json"]]) {
+      for (const result of [
+        await colab(["accounts", ...flags], agent),
+        await capture(() => cmdAccount(["list", ID, ...flags], agent)),
+      ]) {
+        expect(result).toMatchObject({ code: 1, out: "", err: expect.stringContaining("agent_consent_required") });
+        expect(result.err).not.toMatch(/example\.com|\blab\b/);
+      }
+    }
+    expect(requests).toEqual([]);
+    for (const args of [["remove", ID, "example.com", "--yes"], ["alias", ID, "example.com", "new"]]) {
+      const result = await capture(() => cmdAccount(args, agent));
+      expect(result.err).toContain("Several saved accounts match");
+      expect(result.err).not.toMatch(/example\.com|\blab\b/);
+    }
+    expect(listAccounts(ID).map(row => row.id)).toEqual(ids);
+  });
+
+  test("agent list fan-out skips Colab without suppressing other providers", async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname === "/api/oauth/providers") return Response.json({ providers: [ID, "anthropic"] });
+      if (pathname === "/api/oauth/accounts") seen.push(searchParams.get("provider")!);
+      return Response.json({ accounts: [] });
+    }) as unknown as typeof fetch;
+    for (const flags of [[], ["--json"]]) {
+      seen.length = 0;
+      const result = await capture(() => cmdAccount(["list", "--all", ...flags], {
+        baseUrl: "http://127.0.0.1:1", agentDriven: () => true, fetchImpl,
+      }));
+      expect(result.code).toBe(0);
+      expect(seen).toContain("anthropic");
+      expect(seen).not.toContain(ID);
+      expect(result.out).not.toContain(ID);
+    }
+  });
+
+  test("numbers the saved accounts, masks them and marks the one in use", async () => {
+    await setAccountPlan(ID, ids[0]!, "pro_plus");
+    const { code, out } = await colab(["accounts"]);
+    expect(code).toBe(0);
+    const [one, two, ...rest] = out.split("\n");
+    expect(one).toMatch(/^ {2}1 {2}p\*+e@example\.com\s+Pro\+, in use$/);
+    expect(two).toMatch(/^ {2}2 {2}lab \(p\*+o@example\.com\)$/);
+    expect(rest).toEqual(["Switch with: ocx colab use <number, alias or part of the address>", "Save another account with: ocx login google-colab"]);
+    const { accounts } = JSON.parse((await colab(["accounts", "--json"])).out) as { accounts: unknown[] };
+    expect(accounts).toEqual([
+      { number: 1, id: ids[0], alias: null, email: expect.stringContaining("*"), plan: "pro_plus", inUse: true, signInAgain: false },
+      { number: 2, id: ids[1], alias: "lab", email: expect.stringContaining("*"), plan: null, inUse: false, signInAgain: false },
+    ]);
+    expect(google.calls.every(call => call.url === "https://oauth2.googleapis.com/token")).toBe(true);
+  });
+});
+
+describe("ocx colab use", () => {
+  test.each([["the number", "2"], ["the alias", "LAB"], ["a part of the address", "son.two@"], ["the ID", ""]])("switches by %s", async (_name, text) => {
+    const result = await colab(["use", text || ids[1]!]);
+    expect(result).toMatchObject({ code: 0, out: expect.stringMatching(/^Google Colab now uses lab \(p\*+o@example\.com\)\.$/), err: "" });
+    expect(inUse()).toBe(2);
+    expect((await colab(["use", text || ids[1]!])).out).toStartWith("Google Colab already uses lab");
+  });
+
+  test("changes nothing when the text is unclear, matches nobody or is no account", async () => {
+    const unclear = await colab(["use", "example.com"]);
+    expect(unclear).toMatchObject({ code: 5, out: "" });
+    for (const part of ["Several saved accounts match, so nothing was changed.", "  1  p", "  2  lab"]) expect(unclear.err).toContain(part);
+    for (const text of ["3", "0", "person.nobody"]) {
+      const none = await colab(["use", text]);
+      expect(none).toMatchObject({ code: 4, out: "", err: expect.stringContaining("ocx colab accounts") });
+      expect(none.err).not.toContain("nobody");
+    }
+    for (const args of [["use", "--account"], ["use", " "], ["use", "1", "2"], ["accounts", "1"]]) expect((await colab(args)).code).toBe(2);
+    expect(inUse()).toBe(1);
+  });
+
+  test("without a text shows the list and asks for the number, also with two accounts", async () => {
+    const questions: string[] = [];
+    const answer = (text: string) => ({ ask: async (question: string) => { questions.push(question); return text; } });
+    const nothing = await colab(["use"], answer(""));
+    expect(nothing).toMatchObject({ code: 0, out: expect.stringContaining("  2  lab") });
+    expect(nothing.out).toEndWith("Nothing was changed.");
+    expect(inUse()).toBe(1);
+    expect((await colab(["use"], answer(" 2 "))).out).toContain("Google Colab now uses lab");
+    expect(inUse()).toBe(2);
+    expect(questions).toHaveLength(2);
+    // Nobody can answer here, so the usage says how to name an account.
+    expect(await colab(["use", "--json"], answer("1"))).toMatchObject({ code: 2, err: expect.stringContaining("ocx colab accounts") });
+    expect(questions).toHaveLength(2);
+  });
+
+  test("is refused to an agent, which is pointed to the user", async () => {
+    for (const command of [
+      () => handleColabCommand(["use", "2"], { ...person, agentDriven: () => true }),
+      () => cmdAccount(["use", ID, "2"], { agentDriven: () => true }),
+      () => cmdAccount(["remove", ID, "1", "--yes"], { agentDriven: () => true, baseUrl: "http://127.0.0.1:1" }),
+      () => handleLogoutCommand([ID], { ...person, agentDriven: () => true }),
+    ]) {
+      const refused = await capture(command);
+      expect(refused).toMatchObject({ code: 1, out: "" });
+      expect(refused.err).toContain("agent_consent_required");
+      expect(refused.err).toContain("The user can run this in a terminal of their own: ocx ");
+    }
+    expect(inUse()).toBe(1);
+    expect(listAccounts(ID)).toHaveLength(2);
+  });
+
+  test("goes through a running proxy, and around one that does not know Google Colab", async () => {
+    const { requests, deps } = proxy();
+    expect((await colab(["use", "2"], deps)).out).toContain("Google Colab now uses lab");
+    expect(requests).toEqual(["PUT /api/oauth/accounts/active"]);
+    const old = (async () => Response.json({ error: "unknown oauth provider" }, { status: 400 })) as unknown as typeof fetch;
+    expect((await colab(["use", "1"], { ...deps, fetchImpl: old })).code).toBe(0);
+    expect(inUse()).toBe(1);
+  });
+
+  test("says when the sign-in of the chosen account has expired", async () => {
+    const { credential } = listAccounts(ID)[1]!;
+    await saveAccountCredential(ID, ids[1]!, { ...credential, expires: 1 });
+    google.token = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+    const result = await colab(["use", "2"]);
+    expect(result).toMatchObject({ code: 0, out: expect.stringContaining("Its sign-in has expired. Sign in to this account again with: ocx login google-colab") });
+    expect((await colab(["accounts"])).out).toContain("in use, sign-in expired");
+  });
+
+  test("names the runtimes that stay in the account before", async () => {
+    writeFileSync(colabLedgerPath(), JSON.stringify({ version: 1, runtimes: [{
+      id: "ocx-000000000001", account: ids[0], owner: { pid: process.pid }, hardware: { variant: "CPU", accelerator: null, highMemory: false }, idleMinutes: 20, createdAt: Date.now(), confirmed: true,
+    }] }));
+    expect((await colab(["use", "2"])).out).toContain("ocx-000000000001. Stop one now with: ocx colab stop <runtime>");
+  });
+});
+
+describe("the account commands", () => {
+  const account = (args: string[], deps = proxy().deps) => capture(() => cmdAccount(args, deps));
+
+  test("the guarded command prevents a competing switch until removal commits", async () => {
+    const def = OAUTH_PROVIDERS[ID]!;
+    if (!def.loginOnly || !def.endSignIn) throw new Error("missing Colab cleanup");
+    const original = def.endSignIn;
+    let refused = false;
+    def.endSignIn = async (id, commit) => {
+      try { await setActiveAccount(ID, id); }
+      catch (error) { refused = (error as { code?: string }).code === "oauth_mutation_busy"; }
+      return { value: await commit() };
+    };
+    try {
+      const result = await account(["remove", ID, "lab", "--yes"], { ...proxy().deps, agentDriven: () => true });
+      expect(refused).toBe(true);
+      expect(result.code).toBe(0);
+      expect(inUse()).toBe(1);
+      expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
+    } finally { def.endSignIn = original; }
+  });
+
+  test("failed cleanup releases the reservation and preserves the saved account", async () => {
+    const def = OAUTH_PROVIDERS[ID]!;
+    if (!def.loginOnly || !def.endSignIn) throw new Error("missing Colab cleanup");
+    const original = def.endSignIn;
+    def.endSignIn = async () => { throw new Error("cleanup failed"); };
+    try {
+      await expect(removeOAuthAccount(ID, ids[1]!, true)).rejects.toThrow("cleanup failed");
+    } finally { def.endSignIn = original; }
+    expect(listAccounts(ID).map(row => row.id)).toEqual(ids);
+    expect(await setActiveAccount(ID, ids[1]!)).toBe(true);
+  });
+
+  test("an agent can still remove a saved account without switching", async () => {
+    const result = await account(["remove", ID, "lab", "--yes"], { ...proxy().deps, agentDriven: () => true });
+    expect(result.code).toBe(0);
+    expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
+  });
+
+  test.each([true, false])("inactive removal by number limits the receipt only for agents (agent %s)", async agent => {
+    const { deps, requests } = proxy();
+    const result = await account(["remove", ID, "2", "--yes", "--json"], { ...deps, agentDriven: () => agent });
+    expect(result.code).toBe(0);
+    const receipt = JSON.parse(result.out);
+    expect(receipt).toMatchObject({ ok: true, provider: ID, removedActive: false, promotedActiveId: ids[0] });
+    if (agent) {
+      expect(receipt).not.toHaveProperty("id");
+      expect(result.out + result.err).not.toContain(ids[1]!);
+    } else expect(receipt.id).toBe(ids[1]);
+    expect(requests.filter(request => request.startsWith("DELETE "))).toHaveLength(1);
+    expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
+  });
+
+  test("an agent can rename an inactive Colab account by number without learning its ID", async () => {
+    const { deps, requests } = proxy();
+    const agent = { ...deps, agentDriven: () => true };
+    const result = await account(["alias", ID, "2", "new", "--json"], agent);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.out)).toEqual({ ok: true, provider: ID, alias: "new" });
+    expect(result.out + result.err).not.toContain(ids[1]!);
+    expect(requests).toEqual(["PUT /api/oauth/accounts/alias"]);
+    expect(listAccounts(ID).find(row => row.id === ids[1])?.alias).toBe("new");
+    expect(inUse()).toBe(1);
+
+    const active = await account(["alias", ID, "1", "home", "--json"], agent);
+    expect(JSON.parse(active.out)).toMatchObject({ ok: true, id: ids[0], alias: "home" });
+    const human = await account(["alias", ID, "new", "-", "--json"], deps);
+    expect(JSON.parse(human.out)).toMatchObject({ ok: true, id: ids[1], alias: null });
+  });
+
+  test("list, use, alias and remove work with the same names", async () => {
+    const list = await account(["list", ID]);
+    expect(list.code).toBe(0);
+    expect(list.out).toContain("lab");
+    expect(list.out).not.toContain("person.one");
+    expect(await account(["use", ID, "lab"])).toMatchObject({ code: 0, out: expect.stringContaining("Google Colab now uses lab") });
+    expect((await account(["alias", ID, "1", "home"])).code).toBe(0);
+    expect(listAccounts(ID).map(row => row.alias)).toEqual(["home", "lab"]);
+    expect((await account(["alias", ID, "example.com", "both"])).err).toContain("Several saved accounts match");
+    const removed = await account(["remove", ID, "lab", "--yes"]);
+    expect(removed).toMatchObject({ code: 0, out: expect.stringContaining("active account is now home") });
+    expect(listAccounts(ID).map(row => row.id)).toEqual([ids[0]!]);
+  });
+});
+
+describe("signing in through a running proxy", () => {
+  /** `ocx account login` against a proxy that reports these states one after the other. */
+  async function login(agent: boolean, json: boolean, ...states: Record<string, unknown>[]) {
+    const sleep = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+    const fetchImpl = (async (url: string) => Response.json(new URL(url).pathname === "/api/oauth/login" ? { url: "https://accounts.example.test/auth" } : states.shift() ?? {})) as unknown as typeof fetch;
+    try {
+      const deps = { baseUrl: "http://127.0.0.1:1", fetchImpl, agentDriven: () => agent };
+      return await capture(() => handleAccountAuthCommand("login", [ID, ...(json ? ["--json"] : [])], deps));
+    } finally { sleep.mockRestore(); }
+  }
+
+  test("--no-wait keeps the login handoff without model commands in either format", async () => {
+    const handoff = { url: "https://accounts.example.test/auth", flowId: "flow" };
+    const fetchImpl = (async () => Response.json(handoff)) as unknown as typeof fetch;
+    const start = (...args: string[]) => capture(() => handleAccountAuthCommand("login", [ID, "--no-wait", ...args], {
+      baseUrl: "http://127.0.0.1:1", fetchImpl,
+    }));
+    const plain = await start();
+    expect(plain.code).toBe(0);
+    expect(plain.out).toContain("ocx colab status");
+    expect(plain.out + plain.err).not.toContain("ocx models");
+    expect(JSON.parse((await start("--json")).out)).toEqual(handoff);
+  });
+
+  test("waits for the new sign-in, not for the one that is there, and leaves that in use", async () => {
+    const result = await login(false, false, { loggedIn: true, done: false }, { loggedIn: false, done: true });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("Logged in to google-colab. Check it with: ocx colab status");
+    expect(result.out).toMatch(/Google Colab uses p\*+e@example\.com\. Signing in does not change that\./);
+    expect(result.out).toEndWith("Switch with: ocx colab use <number>");
+    expect(result.out).not.toContain("ocx models");
+  });
+
+  test("a completed sign-in only shows the saved accounts to a person", async () => {
+    const plain = await login(true, false, { done: true });
+    expect(plain.out).toContain("Logged in to google-colab. Check it with: ocx colab status");
+    expect(plain.out).not.toMatch(/example\.com|\blab\b|Switch with/);
+    expect(JSON.parse((await login(true, true, { done: true })).out)).toEqual({ ok: true });
+    expect(JSON.parse((await login(false, true, { done: true })).out).accounts).toHaveLength(2);
+  });
+
+  test("shows why it ended", async () => {
+    const reason = "The time for the Google Colab sign-in ran out, so nothing was saved. Start again with: ocx login google-colab";
+    expect(await login(false, false, { done: false }, { done: true, error: reason })).toMatchObject({ code: 1, err: `Error: ${reason}` });
+  });
+});
+
+describe("signing out", () => {
+  test.each(["proxy", "live"])("%s rechecks consent at the selected proxy when a second login arrives", async mode => {
+    expect((await removeOAuthAccount(ID, ids[1]!)).removed).toBe(true);
+    const { deps } = proxy();
+    const fetch = deps.fetchImpl;
+    let calls = 0;
+    deps.fetchImpl = (async (url: string, init?: RequestInit) => {
+      calls++;
+      expect(new URL(url).search).toBe("?providerWithoutSwitch=google-colab");
+      await google.signInAs("two");
+      return fetch(url, init);
+    }) as unknown as typeof fetch;
+    const result = await capture(() => handleLogoutCommand([ID, ...(mode === "live" ? ["--live"] : [])], { ...deps, agentDriven: () => true }));
+    expect(result.code).not.toBe(0);
+    expect(calls).toBe(1);
+    expect(listAccounts(ID)).toHaveLength(2);
+    expect(getAccountSet(ID)?.activeAccountId).toBe(ids[0]);
+  });
+
+  test("a guarded local logout still removes the only login", async () => {
+    await removeOAuthAccount(ID, ids[1]!);
+    const result = await capture(() => handleLogoutCommand([ID], { ...person, agentDriven: () => true }));
+    expect(result.code).toBe(0);
+    expect(listAccounts(ID)).toHaveLength(0);
+  });
+
+  test.each(["local", "proxy", "live", "remove", "remove without read-back", "remove as agent", "remove as agent without read-back", "plain"])("%s: unconfirmed cleanup reports a committed removal exactly once", async mode => {
+    const def = OAUTH_PROVIDERS[ID]!;
+    if (!def.loginOnly || !def.endSignIn) throw new Error("missing Colab cleanup");
+    const original = def.endSignIn;
+    const warning = "Check the remaining runtime in Google Colab.";
+    const calls: string[] = [];
+    def.endSignIn = async (id, commit) => {
+      calls.push(id);
+      return { value: await commit(), warning, cleanupIncomplete: true as const };
+    };
+    try {
+      const { requests, deps } = proxy();
+      const remove = mode.startsWith("remove");
+      const asAgent = mode.startsWith("remove as agent");
+      if (asAgent) deps.agentDriven = () => true;
+      if (mode.endsWith("without read-back")) {
+        const fetch = deps.fetchImpl;
+        deps.fetchImpl = (async (url: string, init?: RequestInit) => calls.length
+          ? Response.json({ error: "read-back unavailable" }, { status: 500 })
+          : fetch(url, init)) as unknown as typeof fetch;
+      }
+      const result = await capture(() => remove
+        ? cmdAccount(["remove", ID, "lab", "--yes", "--json"], deps)
+        : handleLogoutCommand([ID, ...(mode === "live" ? ["--live"] : []), ...(mode === "plain" ? [] : ["--json"])], mode === "local" ? person : deps));
+      expect(result.code).toBe(6);
+      if (mode === "plain") {
+        expect(result.out).toContain("Logged out of google-colab");
+        expect(result.out).toContain(warning);
+      } else {
+        expect(JSON.parse(result.out)).toMatchObject({
+          removed: true, cleanupIncomplete: true, warning,
+          ...(mode.endsWith("without read-back") ? { verificationFailed: true } : {}),
+        });
+      }
+      if (asAgent) {
+        expect(JSON.parse(result.out)).not.toHaveProperty("id");
+        expect(result.out + result.err).not.toContain(ids[1]!);
+      } else if (remove) expect(JSON.parse(result.out).id).toBe(ids[1]);
+      expect(calls).toEqual([ids[remove ? 1 : 0]!]);
+      expect(requests.filter(request => /^(POST|DELETE) /.test(request))).toHaveLength(mode === "local" ? 0 : 1);
+      expect(listAccounts(ID).map(row => row.id)).toEqual([ids[remove ? 0 : 1]!]);
+    } finally { def.endSignIn = original; }
+  });
+
+  test("names the account that takes over, and the client stays bound until the last one is gone", async () => {
+    const refusal = (change: () => unknown): string => { try { change(); return ""; } catch (error) { return (error as Error).message; } };
+    expect(refusal(removeColabClient)).toContain("ocx logout google-colab");
+    expect(await capture(() => handleLogoutCommand([ID], person))).toMatchObject({ code: 0, out: "Logged out of google-colab.\nAnother saved account is in use now: lab" });
+    expect(inUse()).toBe(2);
+    expect(refusal(() => importColabClient(clientFile({ client_secret: "ANOTHER-FAKE-SECRET-MARKER" })))).toContain("ocx logout google-colab");
+    expect((await capture(() => handleLogoutCommand([ID], person))).out).toBe("Logged out of google-colab.");
+    expect(removeColabClient()).toBe(true);
+  });
+});

@@ -229,7 +229,8 @@ export abstract class OAuthCallbackFlow {
     } else if (!code) {
       errMessage = "Missing authorization code";
     } else if (!stateMatches) {
-      errMessage = "State mismatch - possible CSRF attack";
+      // Mostly an old tab. It may also be a forged answer, so it is refused and the sign-in under way goes on waiting.
+      errMessage = "This page belongs to an earlier or a different sign-in, so it was not accepted. Use the newest sign-in window.";
     } else {
       ok = true;
       consumeFlow = true;

@@ -1,0 +1,200 @@
+---
+title: "Google Colab"
+description: Let coding agents run code on the CPUs, GPUs and TPUs of your own Google Colab plan.
+---
+
+With Google Colab connected, coding agents such as Codex and Claude Code can run code on Google's
+machines instead of your computer: long tests, builds, data work, or anything that needs a GPU or
+a TPU. It uses the plan of the Google account you sign in with, free or paid.
+
+Colab is not a model provider. It adds no models and is used only by agents in the clients you
+connect. The name `google-colab` is reserved for it, so a provider of your own needs another name.
+
+## Set up
+
+Everything here is also on one page of the dashboard: **Providers > Add Provider > Accounts >
+Google Colab**. Once an account is saved, Google Colab has its own row in the provider list.
+
+Colab's API needs a Google client of your own. You make it once:
+
+1. Open Google's [Personal mode](https://console.cloud.google.com/auth/overview/personal) with the
+   Google account whose Colab plan you want to use, and create a new project. Choose the
+   application type **Desktop app** and download the JSON file in the last window. Google shows the
+   full secret only there.
+2. Turn on the [Colab API](https://console.cloud.google.com/apis/library/colaboratory.googleapis.com)
+   in the same project.
+3. Choose the file in the dashboard, or import it in a terminal:
+
+   ```bash
+   ocx colab setup <client-file.json>
+   ```
+
+4. Sign in, in the dashboard or with:
+
+   ```bash
+   ocx login google-colab
+   ```
+
+The file holds a secret. Never paste its text into a chat, including one with an AI agent.
+
+### Google refuses the sign-in
+
+- **"Only for its organization" (`org_internal`).** The project belongs to an organization. Open
+  [Audience](https://console.cloud.google.com/auth/audience) in the same project, set it to
+  **External** and add your account as a test user. Google then ends the sign-in after 7 days, and
+  you sign in again. A new project in Personal mode has no such limit.
+- **Another account than the one that made the client.** A Personal mode client lets in only the
+  account that created it. See [Several accounts](#several-accounts).
+
+If the status says that the Colab API is off, turn it on with the link shown there and wait a few
+minutes.
+
+## Several accounts
+
+You can save several Google accounts. One is in use, and only you change that:
+
+- **Add account** in the dashboard, or `ocx login google-colab` again, saves another account. The
+  one in use stays in use.
+- **Use** in the dashboard switches with one click. In a terminal, `ocx colab accounts` lists the
+  saved accounts and `ocx colab use <number>` switches.
+
+OpenCodex never switches by itself, not at a limit and not when a sign-in has expired. Colab does
+not allow several accounts to be used to get around its limits.
+
+New work uses the selected account. Jobs already running in another account can finish there.
+To cancel one, select its account first. A transfer already in progress can continue with its
+next verified part. You can stop OpenCodex runtimes across saved accounts from the dashboard or
+by running `ocx colab stop` in your own terminal.
+
+All saved accounts use the same client file, so the client has to admit each of them. For that, use
+the client file of an **External** app that lists every account as a test user. Those sign-ins end
+after 7 days. To replace the client file, remove the saved accounts first.
+
+## Connect your coding clients
+
+Agents get the Colab tools in the clients you connect. Select **Connect** beside a client in the
+dashboard, or name it in a terminal:
+
+```bash
+ocx colab connect codex
+```
+
+Without a name, `ocx colab connect` connects every client found on this computer.
+
+Codex, Claude Code, OpenCode, Cline CLI, WorkBuddy, Qoder and Command Code are supported. Restart
+the client or open a new session afterwards, and allow `opencodex-colab` if the client asks.
+OpenCodex adds one entry to the client's settings and changes or removes only that entry.
+
+To remove just the Codex connection, run this separately.
+
+```bash
+ocx colab disconnect codex
+```
+
+## What agents can do
+
+An agent sees your plan and the hardware it includes, starts a runtime, runs Python code on it,
+follows long jobs, copies files between the project folder and the runtime, and stops the runtime.
+It chooses the hardware and the running time itself.
+
+If a connection breaks after submission, OpenCodex checks the job without sending the code again.
+If it reports `run_unclear`, check the job and its outputs before deciding whether to repeat it.
+A failed file replacement can leave both copies in the runtime. Check the names in the error
+before moving or removing either copy.
+
+An agent can stop runtimes that OpenCodex started in the account currently in use. Your own
+notebooks appear only as a count. You can still stop a runtime in another saved account from the dashboard.
+
+To pause access without signing out, turn off **Let agents use Colab** or run `ocx colab agents off`.
+Agents can still cancel jobs and stop runtimes in the selected account. OpenCodex withholds job
+output while access is off. Agents can check the progress of file transfers they already started.
+The MCP server checks access before reading local files or preparing a download. Before creating
+or replacing the destination, it confirms that access is still on and the original account is
+still signed in. If you switch saved accounts just before a save, OpenCodex checks the original
+sign-in again once, without downloading the file again. A second change during that check or
+a change to the access settings can cancel the save. Removing the original sign-in invalidates
+a pending save, even if you add the account again. A file operation already submitted to the operating
+system, including a copy, can finish. Folders created during preparation remain. If the proxy
+does not support these checks, update OpenCodex and restart the proxy and MCP client.
+
+### Recover your settings
+
+If `colab.json` is missing or damaged while you are signed in, restore a valid copy with your
+settings. If you have to start over, follow these steps in your own terminal and the dashboard.
+
+1. Sign out of all Colab accounts. Check any unconfirmed runtime stops in **Manage sessions** in Colab.
+   Move the damaged file aside only after signing out. Skip that step if the file is missing.
+2. Run `ocx colab agents off` so agents cannot start work during recovery.
+3. If you imported a Google client, import it again with `ocx colab setup <client-file.json>`.
+   Use the original Desktop app JSON file.
+4. Sign in with `ocx login google-colab`. Restore your limits under **Advanced** in the dashboard.
+   Check the limits and the selected account before turning access back on, if you want it.
+
+## What it costs
+
+Everything counts toward your Colab plan. A CPU runtime uses the least. On a paid plan, stronger
+GPUs and TPUs use compute units faster. A runtime uses the plan for as long as it exists, also when
+no code runs on it.
+
+OpenCodex therefore gives a runtime back after 30 minutes without work, unless the agent asked for
+another time, and when OpenCodex stops. You can stop one at any time in the dashboard or with
+`ocx colab stop`.
+
+Under **Advanced**, you can limit how long a runtime lasts and how many can run at once per
+account. The count includes only runtimes tracked by this OpenCodex home. Runtimes started in
+Colab itself or through another OpenCodex home can still use compute units. Switching accounts
+leaves the previous account's runtimes running and applies the limit separately to the new one.
+
+## Privacy
+
+- Code and files that agents send go to a Colab runtime in your Google account. By default,
+  agents can copy files in the project folders reported by the client, or in the working
+  directory if the client reports none. A drive root, your home folder and its parents cannot
+  become project folders automatically. On Windows, the tools also reject network and device
+  paths offered as project folders. OpenCodex always excludes its own settings folder.
+  To pin specific folders, use `ocx colab connect <client> --root <folder>`. Reconnecting keeps
+  these choices. Avoid moving or replacing folders during transfers.
+  On a drive without hard links, such as FAT32 or Google Drive, a new file can be visible while
+  the download finishes. If copying fails or you cancel, check the destination before retrying.
+  An empty or incomplete file can remain.
+- Keep the source file unchanged during a download. If the runtime supplies no strong version
+  identifier for a multipart download, OpenCodex reads the file again to check the contents.
+  If the check fails, OpenCodex leaves any previous local copy in place.
+- Your login and client file stay in the OpenCodex home on this computer. File permissions protect
+  them. They are stored without encryption. MCP tools receive no Google credentials, email address
+  or project number. When OpenCodex detects an agent-driven CLI, it hides saved account lists and
+  limits the status output. An agent with shell access still has your OS account's file permissions.
+- OpenCodex asks Google only for your account's identity and address and for access to Colab.
+
+## Remove it
+
+Disconnect the tools, sign out of the current account and remove the imported client file.
+Signing out asks Google to stop only the runtimes OpenCodex created in that account.
+Save any results you need first. Switching between saved accounts keeps earlier jobs readable.
+Removing an account ends access to its old job results, even if you add it again.
+While OpenCodex removes a Colab account, other clients sharing the same OpenCodex home may
+need to wait for removal to finish before starting a new runtime.
+
+```bash
+ocx colab disconnect
+ocx logout google-colab
+ocx colab setup --remove
+```
+
+If you sign in again to the account being removed while OpenCodex stops its runtimes, it keeps the
+new sign-in and reports a conflict. Check the selected account before signing out again.
+
+If `ocx logout google-colab` exits with code 6 (`cleanupIncomplete`), the account was removed but some
+runtimes might still use compute units. Check **Manage sessions** in Colab. Do not repeat the
+command. It could sign out another account. To remove multiple accounts, select each in the dashboard.
+
+If OpenCodex closes before you see the warning, check the Google Colab card or run
+`ocx colab status`. While a runtime record remains for a removed account, the warning also
+appears after a restart or a switch to another account. Check **Manage sessions** in Colab
+with the original account. An expired local record cannot confirm that a runtime stopped.
+
+`ocx uninstall` takes the tools out of the clients as well.
+
+To take back the permission at Google, remove the app under
+[your Google account's connections](https://myaccount.google.com/connections). You can also delete
+the project you made in Google Cloud.

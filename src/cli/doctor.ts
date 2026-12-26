@@ -25,6 +25,7 @@ import {
   readConfigDiagnostics,
 } from "../config";
 import { readPid } from "../config/process-state";
+import { isLoginOnlyProviderId, reservedProviderNameAdvice } from "../providers/login-only";
 import {
   probeHostname,
   type LiveProxy,
@@ -567,6 +568,11 @@ export function collectProviderApiKeyDiagnostics(
     });
   }
   return rows;
+}
+
+/** Rows whose name a sign-in of OpenCodex has taken. Every request to them fails. */
+export function collectReservedProviderNames(providers: Record<string, unknown> = {}): string[] {
+  return Object.keys(providers).filter(isLoginOnlyProviderId).map(name => `provider ${name}: ${reservedProviderNameAdvice(name)}`);
 }
 
 export type CodexEnvKeyReadinessDiagnostic = {
