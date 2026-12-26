@@ -1254,6 +1254,15 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   /** Optional lossy shortening of historical native Codex images/tool text. */
   upstreamHistorySlim?: "off" | "codex";
   /**
+   * Process-wide persistence policy for the Responses continuation cache (#10241).
+   *
+   * Omitted or `"disk"` (default) persists snapshots and spill files under `$OPENCODEX_HOME`.
+   * `"memory-only"` keeps continuation state strictly in bounded RAM, skips reading or writing
+   * snapshots, spill files, and temporary copies (including on pressure, eviction, sweeps, and
+   * shutdown), and leaves pre-existing files on disk untouched. Takes effect on restart.
+   */
+  responseStatePersistence?: "disk" | "memory-only";
+  /**
    * Opt-in ceiling, in bytes, on a decompressed INBOUND data-plane request body (#3573).
    *
    * Omitted or 0 = the built-in 256 MiB default. The lever exists because a session on the

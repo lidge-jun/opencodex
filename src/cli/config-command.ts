@@ -170,6 +170,9 @@ export function startupOnlyConfigNotes(path: string): string[] {
   if (segments[0] === "codexAuthMethod") {
     return ["A running OpenCodex keeps its previous codexAuthMethod for Codex pool account logins until it restarts; restart it to apply the new value now."];
   }
+  if (segments[0] === "responseStatePersistence") {
+    return ["A running OpenCodex applies responseStatePersistence only when it starts; restart it to use the new value."];
+  }
   return [];
 }
 

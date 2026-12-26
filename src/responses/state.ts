@@ -1,5 +1,5 @@
 import { copyLoweredAgentMarks, loweredAgentIndices, restoreLoweredAgentMessages } from "./item-provenance";
-import { existsSync, mkdirSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { atomicWriteFileAsync, chmodIfDrifted, getConfigDir, resolveWriteTarget } from "../config";
 import { appOwnedBytesSnapshot, enforceAppOwnedMemoryBudget, type RetainedStoreSnapshot } from "../lib/app-owned-memory";
@@ -38,7 +38,9 @@ export type { ResponseSpillWriteFailureCode, ResponseSpillWriteStatus, ResponseS
 import type { ResponseSpillWriteFailureCode, ResponseSpillWriteStatus, ResponseSpillWriteFailureOrigin } from "./state/spill-failure";
 export { responseAdmissionCountersForTests } from "./state/spill-failure";
 import { admissionCounters, noteSpillWriteFailure, noteSpillWriteSuccess, resetSpillCountersForTests, spillCounters, spillWriteHealth } from "./state/spill-failure";
-import { loadSnapshotEntries, snapshotFileFingerprint, stageSnapshotEntries, type SnapshotLoadStore } from "./state/snapshot-codec";
+import { loadSnapshotEntries, snapshotFileFingerprint, snapshotOnDiskMatches, stageSnapshotEntries, type SnapshotLoadStore } from "./state/snapshot-codec";
+import { isResponseStateMemoryOnly } from "./state/persistence-mode";
+export { configureResponseStatePersistence, isResponseStateMemoryOnly, resolveResponseStatePersistence, responseStatePersistenceMode, type ResponseStatePersistenceMode } from "./state/persistence-mode";
 import { isBodyNonPersistable } from "./state/body-policy";
 export { isBodyNonPersistable, markBodyNonPersistable } from "./state/body-policy";
 export { flushPendingResponseSpillsForTests, awaitResponseSpillPublicationTailForTests, pendingResponseSpillMetricsForTests, setResponseSpillShutdownBudgetForTests, setResponseSpillAsyncAclAttemptBudgetForTests, setResponseSpillShutdownTerminalizationPassLimitForTests } from "./state/spill-queue";
@@ -134,35 +136,6 @@ let lastSnapshotDigest: string | null = null;
 // The resolved file the digest above describes. Keeping it means a config-dir
 // change or a retargeted symlink is a miss rather than a false "unchanged".
 let lastSnapshotTarget: string | null = null;
-
-/**
- * Is the snapshot on disk still byte-for-byte what we last wrote?
- *
- * The cached digest proves what this process wrote, not what is there now. Size is
- * checked first so the common mismatch costs a `stat`, and the content comparison
- * only runs when the size already agrees. Any read failure answers "no" and the
- * caller rewrites — the safe direction.
- */
-async function snapshotOnDiskMatches(path: string, payload: Buffer): Promise<boolean> {
-  try {
-    const file = Bun.file(path);
-    if (file.size !== payload.byteLength) return false;
-    if (!payload.equals(await file.bytes())) return false;
-    // Content matching is not the whole invariant. This file holds persisted request
-    // and response bodies, and `atomicWriteFileAsync` writes it owner-only; the
-    // unconditional rewrite used to restore that on every mutation. Skipping without
-    // checking would let a broadened mode persist indefinitely, so treat a widened
-    // file as "does not match" and let the caller rewrite it through the hardening
-    // path. POSIX only — Windows ACLs are re-applied by that same write path.
-    if (process.platform !== "win32") {
-      const mode = statSync(path).mode & 0o777;
-      if (mode !== 0o600) return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
 let replayScopeMismatchDrops = 0;
 
 // Superseded spill generations awaiting a durable snapshot before unlink
@@ -360,8 +333,10 @@ function deleteEntry(id: string, options: { deleteSpill?: boolean } = {}): void 
   states.delete(id);
   if (budgetCandidate?.[0] === id) recomputeOldestResident();
   if (!scoped) noteDurableMutation();
-  if (options.deleteSpill !== false) deleteOwnedSpills(existing);
-  if (options.deleteSpill !== false && supersededSpill) deleteResponseSpill(supersededSpill);
+  if (options.deleteSpill !== false && !isResponseStateMemoryOnly()) {
+    deleteOwnedSpills(existing);
+    if (supersededSpill) deleteResponseSpill(supersededSpill);
+  }
 }
 
 function replaceWithSpillFailure(
@@ -402,7 +377,7 @@ function spillStub(id: string, entry: ResidentResponseState, ref: ResponseSpillR
 }
 
 function swapResidentForSpill(id: string, expected: ResidentResponseState, ref: ResponseSpillRef): boolean {
-  if (expected.connectionOwned === true) {
+  if (expected.connectionOwned === true || isResponseStateMemoryOnly()) {
     // Memory-only entries can never become stubs. A queued write reaching this sink is
     // already off-invariant: unlink the file it produced and keep the resident — the
     // scope's own eviction or release removes it, never a spill swap.
@@ -425,7 +400,7 @@ function replaceSpillEntryAtomically(
 ): void {
   // A memory-only candidate never displaces a durable spill entry: the foreign stub is
   // left exactly as it was and the scoped write is refused.
-  if (candidate.connectionOwned === true) return;
+  if (candidate.connectionOwned === true || isResponseStateMemoryOnly()) return;
   try {
     const ref = writeResponseSpillDurably(id, {
       createdAt: candidate.createdAt,
@@ -473,7 +448,7 @@ function setResidentEntry(id: string, entry: ResidentInput): void {
       return planConnectionScopeEvictions(states, scope, id, countToFree,
         candidate.sizeBytes - (expected?.sizeBytes ?? 0) - headroom);
     };
-    const path = loaded ? undefined : snapshotPath();
+    const path = loaded || isResponseStateMemoryOnly() ? undefined : snapshotPath();
     const cutoff = responseExpiryCutoff(now());
     const cached = coldSnapshotAdmission;
     // Cache only bounded admission facts, never decoded payloads outside the memory budget.
@@ -500,6 +475,14 @@ function setResidentEntry(id: string, entry: ResidentInput): void {
     for (const evictedId of evictions) deleteEntry(evictedId);
     replaceMapEntry(id, candidate, expected);
     noteConnectionScopeEntry(scope, id);
+    return;
+  }
+  if (isResponseStateMemoryOnly()) {
+    if (!candidate || candidate.sizeBytes > byteCap()) {
+      if (candidate) admissionCounters.oversizedDrops += 1;
+      if (expected) deleteEntry(id, { deleteSpill: false });
+    } else if (!replaceMapEntry(id, candidate, expected)) return;
+    pruneResponses();
     return;
   }
   if (!candidate) {
@@ -543,6 +526,11 @@ function admitOversizedCandidate(
   candidate: ResidentResponseState,
   expected?: StoredResponseState,
 ): void {
+  if (isResponseStateMemoryOnly()) {
+    admissionCounters.oversizedDrops += 1;
+    if (expected) deleteEntry(id, { deleteSpill: false });
+    return;
+  }
   // The resident measurement includes snapshot-only indices. Only reject a definite
   // overflow here; the publisher checks the exact encoded spill size below.
   const snapshotBytes = serializedBytes({ loweredAgentIndices: candidate.loweredAgentIndices }) ?? 0;
@@ -680,6 +668,11 @@ function finishSnapshotLoad(oversized: boolean): void {
 /** Best-effort lazy load so durable previous_response_id chains can survive a restart. */
 function ensureLoaded(): boolean {
   if (loaded) return true;
+  if (isResponseStateMemoryOnly()) {
+    loaded = true;
+    coldSnapshotAdmission = undefined;
+    return true;
+  }
   const path = snapshotPath();
   const result = loadSnapshotEntries(path, SNAPSHOT_FILE_MAX_BYTES, snapshotLoadStore);
   if (result.failed) return false;
@@ -698,7 +691,7 @@ function ownedSpillFileNames(): Set<string> {
 
 /** Liveness-tick counterpart of the orphan GC in ensureLoaded; a no-op until first load. */
 export function sweepOrphanedResponseSpills(): number {
-  if (!loaded) return 0;
+  if (isResponseStateMemoryOnly() || !loaded) return 0;
   try {
     return sweepOrphanedResponseSpillsPeriodically(ownedSpillFileNames()).removed;
   } catch {
@@ -819,6 +812,7 @@ async function persistNow(path: string, awaitFollowUp = false): Promise<void> {
 }
 
 function noteDurableMutation(): void {
+  if (isResponseStateMemoryOnly()) return;
   durableRevision += 1;
   if (!loaded) return;
   // Resolve the target path NOW: tests (and anything else) may swap OPENCODEX_HOME before the
@@ -834,6 +828,7 @@ async function flushResponseSnapshot(): Promise<void> {
 
 /** Flush publications and snapshot state; report drain failure only after persistence completes. */
 export async function flushResponseState(): Promise<void> {
+  if (isResponseStateMemoryOnly()) return;
   const failures: unknown[] = [];
   try {
     await drainResponseSpillPublications();
@@ -967,7 +962,7 @@ function pruneResponses(at = now()): void {
     const oldestId = oldestResident?.[0] ?? states.keys().next().value as string | undefined;
     if (oldestId === undefined) break;
     const entry = states.get(oldestId)!;
-    if (entry.kind !== "resident") {
+    if (entry.kind !== "resident" || isResponseStateMemoryOnly()) {
       deleteEntry(oldestId);
       continue;
     }
@@ -991,7 +986,7 @@ function pruneResponses(at = now()): void {
       replaceWithSpillFailure(oldestId, entry);
     }
   }
-  enforceSpilledResponseBudget();
+  if (!isResponseStateMemoryOnly()) enforceSpilledResponseBudget();
 }
 
 /** Periodic TTL-only sweep; count/byte eviction remains owned by mutation paths. */
@@ -999,7 +994,7 @@ export function sweepExpiredResponseStates(at = now()): number {
   const removed = deleteExpiredEntries(at);
   // The disk ceiling needs a caller that does not depend on traffic. The return
   // value stays the TTL count so this function's existing contract is unchanged.
-  enforceSpilledResponseBudget();
+  if (!isResponseStateMemoryOnly()) enforceSpilledResponseBudget();
   return removed;
 }
 
@@ -1023,7 +1018,7 @@ export function responseContinuationRetainedStoreSnapshot(): RetainedStoreSnapsh
 export function evictOldestResponseContinuationForBudget(): number {
   if (!budgetCandidate) return 0;
   const [id, entry] = budgetCandidate;
-  if (entry.connectionOwned === true) { deleteEntry(id); return entry.sizeBytes; }
+  if (entry.connectionOwned === true || isResponseStateMemoryOnly()) { deleteEntry(id, { deleteSpill: false }); return entry.sizeBytes; }
   if (windowsSecretAclApplies()) {
     queuePendingResponseSpill(id, entry);
     return 0;

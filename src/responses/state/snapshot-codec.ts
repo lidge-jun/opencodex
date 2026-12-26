@@ -41,6 +41,19 @@ export function snapshotFileFingerprint(path: string): string | undefined {
   catch (error) { return missingFile(error) ? "absent" : undefined; }
 }
 
+/** Verify the snapshot on disk is still byte-identical and owner-only (0600 on POSIX). */
+export async function snapshotOnDiskMatches(path: string, payload: Buffer): Promise<boolean> {
+  try {
+    const file = Bun.file(path);
+    if (file.size !== payload.byteLength) return false;
+    if (!payload.equals(await file.bytes())) return false;
+    if (process.platform !== "win32" && (statSync(path).mode & 0o777) !== 0o600) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Read failures are distinct from confirmed absence: neither callers nor cleanup may finalize them. */
 export function loadSnapshotEntries(path: string, maxBytes: number, store: SnapshotLoadStore, cutoff = -Infinity): SnapshotLoadResult {
   let fingerprint: string | undefined;
