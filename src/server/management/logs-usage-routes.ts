@@ -22,7 +22,8 @@ import {
   upsertOAuthProvider,
 } from "../../oauth";
 import { removeCredential } from "../../oauth/store";
-import { projectUsageApps, type UsageAppSummary } from "../../usage/app-breakdown";
+import { isPassiveRead } from "../../lib/passive-read";
+import { projectUsageApps } from "../../usage/app-breakdown";
 import { getFailureProjection } from "../../usage/failure-projection-cache";
 import { parseClassifierStageFilter, type ClassifierStageFilter } from "../../usage/classifier-stage";
 import { MAX_USAGE_CONFIGURED_KEYS, parseUsageSource, snapshotConfiguredKeyIds } from "../../usage/source-filter";
@@ -314,8 +315,6 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
 
   if (url.pathname === "/api/usage" && req.method === "GET") {
     const usageAccept = req.headers.get("accept");
-    const usageReply = <T extends { apps?: readonly UsageAppSummary[] }>(body: T): Response =>
-      Response.json(projectUsageApps(body, usageAccept), { headers: { "cache-control": "no-store" } });
     let classifierStage: ClassifierStageFilter | undefined;
     try { classifierStage = parseClassifierStageFilter(url.searchParams.getAll("classifierStage")); }
     catch { return jsonResponse({ error: { code: "invalid_classifier_stage", message: "invalid classifierStage" } }, 400); }
@@ -325,6 +324,14 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
     triggerPriceCatalogRefresh();
     const source = parseUsageSource(url.searchParams);
     if (source.kind === "invalid") return jsonResponse({ error: "invalid usage source filter" }, 400);
+    const usageReply = (body: UsageSummary): Response => {
+      // Preserve the legacy Link wire shape without mutating totals shared with the Home dashboard.
+      if (isPassiveRead() && source.kind === "legacy") {
+        const { nonReadInputTokens, nonReadInputRequests, breakdownRequests, durationMs, durationSamples, ...summary } = body.summary;
+        body = { ...body, summary };
+      }
+      return Response.json(projectUsageApps(body, usageAccept), { headers: { "cache-control": "no-store" } });
+    };
     const unconfigured = source.kind === "filtered" && source.filter.device.kind === "unconfigured";
     const sessionGuard = unconfigured ? (await import("./link-route-state")).auth : null;
     if (sessionGuard) {

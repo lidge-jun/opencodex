@@ -285,6 +285,8 @@ The Messages ingress copies `classifierDecision.stage` into the optional `classi
 
 The Usage stage selector is available on local and direct Hub management connections, not on the Hub relay or Remote Link. The dashboard omits the selector and query parameter on relay connections. Connected CLI usage stays key-scoped and does not accept a stage selector.
 
+`src/server/management/logs-usage-routes.ts` keeps the legacy passive Usage response compatible by omitting the five new duration, breakdown and non-read input totals at serialization. Direct management and source-filtered reads bound to the admitted Link key retain those fields. The projection leaves shared cached totals intact (`tests/server/link-management-relay.test.ts`).
+
 The shared stage selector accepts `all`, `stage1` and `stage2`: omitted means all traffic, while explicit `all` means both marked stages only. Invalid or repeated API selectors return 400. Successful `/api/logs` and `/api/request-history` list responses echo an explicitly supplied selector as top-level `classifierStage`, and omit it when no selector was supplied; CLI consumers can verify that the server applied the requested filter. Stage filtering composes with existing filters without widening authorization.
 
 The usage accumulator applies the stage predicate to every candidate across all pages before attempt projection, including the streaming fallback. The existing usage filter index remains a superset and needs no stage-column migration. Retained aggregate and in-flight cache identities include the stage selector, so different stage scopes cannot share totals.

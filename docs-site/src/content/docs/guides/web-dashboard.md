@@ -354,7 +354,8 @@ Missing client attribution does not imply Codex or a request failure. The chip i
 the client app, independently of the provider and protocol, and is not an app filter.
 
 Logs filters combine intercepted requests, provider, exact model, status, time,
-speed, conversation ID, and Auto Mode classifier stage over the currently loaded request ring.
+speed, conversation ID, and Auto Mode classifier stage in a bounded live request view.
+Changing the stage reloads the server's live ring and may include requests received since the previous snapshot.
 Choose **All traffic** to keep requests without a recognized stage marker; choose **Both classifier stages**
 to include only requests marked stage1 or stage2, or select an individual stage. Missing markers
 are not inferred. Provider and model
@@ -391,8 +392,8 @@ tok/s column and speed filter above are not affected.
 
 Active filters show the matching count out of the loaded total. Reset filters restores all
 rows; “No matching requests” differs from an empty log ring. These controls do not query
-historical records beyond the loaded ring. The stage filter applies only to the loaded live
-snapshot; it is not a complete history search. Both CLI `ocx logs list --classifier-stage all`
+historical records beyond the bounded live ring. Changing the stage reloads that live view;
+it is not a complete history search. Both CLI `ocx logs list --classifier-stage all`
 and `ocx logs filter --classifier-stage all` filter bounded live views. Use
 `ocx logs history --classifier-stage all` to filter the indexed archive. Replace `all` with `stage1` or `stage2` to select one stage, or omit the option for all traffic. Neither records checks performed only inside the client: log rows describe requests
 observed by the proxy and cannot establish that every Claude Code check is visible.
