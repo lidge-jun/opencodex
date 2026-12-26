@@ -178,6 +178,7 @@ export async function applyFinalRouteRequestNormalization(args: {
   claudeGoAffinity?: HandleResponsesOptions["claudeGoAffinity"];
   droidDefaultEffort?: HandleResponsesOptions["droidDefaultEffort"];
   comboSpeedTiers?: HandleResponsesOptions["comboSpeedTiers"];
+  jevQuotaPacing?: HandleResponsesOptions["jevQuotaPacing"];
 }): Promise<void> {
   const { parsed, route, config, req, logCtx, inboundWire, inboundTransport } = args;
   parsed._chatCompletionsInput = inboundWire === "chat";
@@ -296,8 +297,9 @@ export async function applyFinalRouteRequestNormalization(args: {
   const modelServiceTierSupport = serviceTierSupportFromPolicy(fastPolicy);
   const callerTier = parsed.options.serviceTier;
   const allowed = args.comboSpeedTiers ?? routeComboSpeedTiers(config, route.combo, route.credentialDomainRewrite);
+  const comboPacing = args.jevQuotaPacing === true;
   const globalAuto = config.autoSpeed?.enabled === true && callerTier?.trim().toLowerCase() === "auto";
-  const nativeUltraFast = (allowed !== undefined || globalAuto) && route.providerName === OPENAI_CODEX_PROVIDER_ID
+  const nativeUltraFast = (allowed !== undefined || globalAuto || comboPacing) && route.providerName === OPENAI_CODEX_PROVIDER_ID
     && isCanonicalOpenAiForwardProvider(route.provider)
     ? ultraFastTierEnabled(config) && NATIVE_ULTRAFAST_MODELS.has(route.modelId)
       && tierValueAfterDecision(decideTier(fastPolicy, undefined, "ultrafast"), "ultrafast") === "ultrafast"
@@ -317,7 +319,7 @@ export async function applyFinalRouteRequestNormalization(args: {
   if (blocked && parsed._rawBody && typeof parsed._rawBody === "object") {
     delete (parsed._rawBody as Record<string, unknown>).service_tier;
   }
-  if (globalAuto) {
+  if (globalAuto || comboPacing) {
     const inherit = !route.credentialDomainRewrite && modelServiceTierSupport === true;
     planJevQuotaPacing(parsed, {
       route, config, policy: fastPolicy, nativeUltraFast,

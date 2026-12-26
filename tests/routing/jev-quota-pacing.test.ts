@@ -752,9 +752,9 @@ describe("JEV quota pacing history", () => {
       autoSpeed: { enabled: true }, combos: { auto: { strategy: "jev", decisionQuotaSignals: true, targets: [{ provider: "openai", model: "m", speedTiers: ["fast"] }] } } } as unknown as OcxConfig;
     const now = Date.now();
     const liveReset = now + 3 * DAY;
-    const publish = (provider: string, id: string, generation: number, percentAt: (hoursAgo: number) => number) => {
+    const publish = (provider: string, id: string, generation: number, percentAt: (hoursAgo: number) => number, base = now) => {
       for (const hoursAgo of [8, 6, 4, 2, 0]) {
-        publishDecisionAccountQuota(provider, id, generation, [{ window: "weekly", percent: percentAt(hoursAgo), observedAt: now - hoursAgo * HOUR - 1000, resetAt: liveReset }], false);
+        publishDecisionAccountQuota(provider, id, generation, [{ window: "weekly", percent: percentAt(hoursAgo), observedAt: base - hoursAgo * HOUR - 1000, resetAt: liveReset }], false);
       }
     };
     const pool = { generation: 4, quotaHistoryIdentity: crypto.randomUUID(),
@@ -763,8 +763,8 @@ describe("JEV quota pacing history", () => {
     // Signals alone do not collect pacing history.
     reconcileJevQuotaActivation({ ...pacing, autoSpeed: undefined } as OcxConfig);
     notifyMainRosterChanged(() => ({ generation: 1, usable: true, lineage: "main-lineage" }));
-    publish("codex-main", "__main__", 1, () => 10);
-    expect(jevPacedTierForAccount({ provider: "codex-main", id: "__main__" }, ["fast"])).toMatchObject({ tier: "standard", reason: "insufficient_history" });
+    publish("codex-main", "__main__", 1, () => 10, now - DAY);
+    expect(readJevPacingSeries("codex-main", "__main__")).toBeUndefined();
 
     reconcileJevQuotaActivation(pacing);
     notifyMainRosterChanged(() => ({ generation: 1, usable: true, lineage: "main-lineage" }));

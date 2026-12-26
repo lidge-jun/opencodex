@@ -30,7 +30,8 @@ export function liveComboSendRequiresConsent(
 ): boolean {
   const liveCombo = liveConfig.combos?.[comboId];
   const liveTarget = liveCombo?.targets.find(candidate => targetKey(candidate) === targetKey(target)) ?? target;
-  const quotaOnly = admittedQuotaOnly || liveCombo === undefined || liveCombo.quotaOnlyFallback === true;
+  const quotaOnly = admittedQuotaOnly || liveCombo === undefined || liveCombo.quotaOnlyFallback === true
+    || liveCombo.jevSubscriptionFallback === true;
   const liveDestination = { ...destination, provider: liveConfig.providers[destination.providerName] ?? destination.provider };
   return comboTargetRequiresConsent(liveConfig, liveTarget, quotaOnly, liveDestination)
     || comboTargetRequiresConsent(liveConfig, liveTarget, quotaOnly, destination);

@@ -1484,6 +1484,10 @@ export interface OcxComboConfig {
   decisionTimeoutMs?: number;
   /** JEV-only advisory loaded quota evidence; off/unset leaves request bytes unchanged. */
   decisionQuotaSignals?: boolean | null;
+  /** JEV-only: offer paid API targets only after matching subscription exhaustion is confirmed. */
+  jevSubscriptionFallback?: boolean | null;
+  /** JEV-only: pick the fastest permitted speed forecast to last until every applicable reset. */
+  jevQuotaPacing?: boolean | null;
   /** Partial 0..100 tier overrides; defaults limited 70/nearlyExhausted 90. null clears. */
   decisionQuotaTiers?: import("../combos/jev-quota-config").JevQuotaTiers | null;
   /**

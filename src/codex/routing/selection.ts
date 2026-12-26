@@ -19,8 +19,11 @@ import {
   selectPriorityTier,
 } from "../pool-rotation";
 import { CODEX_UNKNOWN_USAGE_SCORE, getAccountQuota, resetAtToMs } from "../quota";
-import { codexPlanKey } from "../plan";
+import { CODEX_EXHAUSTED_USAGE_PERCENT, TERMINAL_SHORT_WINDOW_FRESHNESS_MS, isTerminalShortWindow, type StoredAccountQuota } from "../quota-types";
+import { codexPlanKey, isThirtyDayOnlyCodexPlan } from "../plan";
 import { MAIN_CODEX_ACCOUNT_ID, getMainAccountPlan } from "../main-account";
+import { getMainQuotaCredentialGeneration, peekMainDecisionRow } from "../main-account-cache";
+import { readCodexAccountRecord } from "../account-store";
 import type { OcxConfig } from "../../types";
 import { classifyCodexUpstreamOutcome, CODEX_FAILURE_WINDOW_MS, computeCodexUsageScore } from "./cooldown-math";
 import { failureWindowSteersNewThreads } from "./failure-window";
@@ -132,14 +135,107 @@ export function isCodexAccountHeldAtUsageLimit(
   );
 }
 
-/** A missing, unusable or throttled member is not evidence that the whole pool spent its allowance. */
-export function codexPoolHasConfirmedUsageLimit(config: OcxConfig, now: number, refusedId?: string): boolean {
-  const ids = [
+function codexPoolApplicableAccountIds(config: OcxConfig): string[] {
+  return [
     MAIN_CODEX_ACCOUNT_ID,
     ...(config.codexAccounts ?? []).filter(isSelectableCodexPoolAccount).map(account => account.id),
   ].filter(id => !isCodexAccountPaused(config, id) && !isCodexAccountPlanExcluded(config, id)
     && isCodexAccountUsable(config, id));
+}
+
+/** A missing, unusable or throttled member is not evidence that the whole pool spent its allowance. */
+export function codexPoolHasConfirmedUsageLimit(config: OcxConfig, now: number, refusedId?: string): boolean {
+  const ids = codexPoolApplicableAccountIds(config);
   return ids.length > 0 && ids.every(id => id === refusedId || isCodexAccountHeldAtUsageLimit(config, id, now));
+}
+
+export interface CodexPoolAccountIdentity {
+  id: string;
+  generation: number;
+}
+
+/** The usable pool members and the credential generation each currently carries. */
+export function codexPoolApplicableAccountIdentities(config: OcxConfig): CodexPoolAccountIdentity[] {
+  return codexPoolApplicableAccountIds(config).map(id => ({
+    id,
+    generation: id === MAIN_CODEX_ACCOUNT_ID
+      ? (peekMainDecisionRow()?.generation ?? getMainQuotaCredentialGeneration())
+      : (readCodexAccountRecord(id)?.generation ?? -1),
+  }));
+}
+
+/** One explicit Codex account and its current credential generation, when usable and unpaused. */
+export function codexAccountIdentity(
+  config: OcxConfig,
+  accountId: string,
+): CodexPoolAccountIdentity | undefined {
+  if (isCodexAccountPaused(config, accountId)) return undefined;
+  if (codexAccountUnusableReason(config, accountId, { explicitAccountSelector: true }) !== undefined) return undefined;
+  return {
+    id: accountId,
+    generation: accountId === MAIN_CODEX_ACCOUNT_ID
+      ? (peekMainDecisionRow()?.generation ?? getMainQuotaCredentialGeneration())
+      : (readCodexAccountRecord(accountId)?.generation ?? -1),
+  };
+}
+
+function freshFullCodexWindowDeadline(quota: StoredAccountQuota, plan: unknown, now: number, maxAgeMs: number): number | undefined {
+  const fresh = (window: "shortPercent" | "weeklyPercent" | "monthlyPercent"): boolean => {
+    const at = codexQuotaUsageObservedAt(quota, window);
+    return typeof at === "number" && at >= 0 && at <= now && now - at <= maxAgeMs;
+  };
+  const deadlines: number[] = [];
+  if (isTerminalShortWindow(quota, now) && fresh("shortPercent")) {
+    deadlines.push(typeof quota.shortResetAt === "number" && quota.shortResetAt > 0
+      ? resetAtToMs(quota.shortResetAt)
+      : (quota.shortObservedAt ?? now) + TERMINAL_SHORT_WINDOW_FRESHNESS_MS);
+  }
+  const long: Array<["weeklyPercent" | "monthlyPercent", number | undefined]> = isThirtyDayOnlyCodexPlan(plan)
+    ? [["monthlyPercent", quota.monthlyResetAt]]
+    : [["weeklyPercent", quota.weeklyResetAt], ["monthlyPercent", quota.monthlyResetAt]];
+  for (const [window, resetAt] of long) {
+    const percent = quota[window];
+    if (typeof percent !== "number" || percent < CODEX_EXHAUSTED_USAGE_PERCENT) continue;
+    if (typeof resetAt !== "number" || !Number.isFinite(resetAt) || resetAt <= 0) continue;
+    const resetMs = resetAtToMs(resetAt);
+    if (resetMs > now && fresh(window)) deadlines.push(resetMs);
+  }
+  return deadlines.length > 0 ? Math.max(...deadlines) : undefined;
+}
+
+/** One account is held at a full usage window whose reading this process observed recently. */
+export function codexAccountHasFreshConfirmedUsageLimit(
+  config: OcxConfig, accountId: string, now: number, maxAgeMs: number,
+): boolean {
+  if (!isCodexAccountHeldAtUsageLimit(config, accountId, now)) return false;
+  const quota = getAccountQuota(accountId);
+  return !!quota && freshFullCodexWindowDeadline(quota, getPoolAccountPlan(config, accountId), now, maxAgeMs) !== undefined;
+}
+
+/** Fresh observed usage that no longer confirms exhaustion (for example after a reset). */
+export function codexAccountHasFreshAvailableUsage(
+  config: OcxConfig, accountId: string, now: number, maxAgeMs: number, notBefore?: number,
+): boolean {
+  if (codexAccountHasFreshConfirmedUsageLimit(config, accountId, now, maxAgeMs)) return false;
+  const quota = getAccountQuota(accountId);
+  if (!quota) return false;
+  const plan = getPoolAccountPlan(config, accountId);
+  const windows: Array<"weeklyPercent" | "monthlyPercent" | "shortPercent"> = isThirtyDayOnlyCodexPlan(plan)
+    ? ["monthlyPercent"] : ["weeklyPercent", "monthlyPercent"];
+  if (typeof quota.shortPercent === "number" && Number.isFinite(quota.shortPercent)) windows.push("shortPercent");
+  return windows.some(window => {
+    const percent = quota[window];
+    if (typeof percent !== "number" || !Number.isFinite(percent)) return false;
+    const at = codexQuotaUsageObservedAt(quota, window);
+    return typeof at === "number" && at >= 0 && at <= now && now - at <= maxAgeMs
+      && (notBefore === undefined || at >= notBefore);
+  });
+}
+
+/** Every usable pool account has fresh, current exhaustion evidence; stale or hydrated readings never count. */
+export function codexPoolHasFreshConfirmedUsageLimit(config: OcxConfig, now: number, maxAgeMs: number): boolean {
+  const ids = codexPoolApplicableAccountIds(config);
+  return ids.length > 0 && ids.every(id => codexAccountHasFreshConfirmedUsageLimit(config, id, now, maxAgeMs));
 }
 
 /** The automatic-rotation policies that also bind the legacy keep-the-active-account fallback. */
