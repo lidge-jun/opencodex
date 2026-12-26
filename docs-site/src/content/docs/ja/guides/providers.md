@@ -123,6 +123,19 @@ ocx logout <provider>
 | `dsh-account` | `dsh-account` | `https://api.deepseek.com/anthropic` | 実験的なインポート優先アカウントプロバイダー。インストールおよびサインイン済みの DeepSeek Harness (DSH) Desktop アカウントを再利用します。明示的なインポート時に `~/.dsh/.credentials.yaml` から厳格に読み取り専用で資格情報を読み込みます。DeepSeek API キー課金とは完全に独立しています。 |
 | `github-copilot` | `openai-chat` | `https://api.githubcopilot.com` | 実験的。GitHub デバイスフロー + `copilot_internal` 交換（VS Code OAuth クライアント）。有効な Copilot サブスクリプションが必要で、公式のサードパーティ API ではありません。 |
 
+
+### データレジデンシー対応 GitHub Enterprise Cloud の GitHub Copilot
+
+既定の `github.com` ログインは変わりません。`octocorp.ghe.com` のようなデータレジデンシーのテナントでは、ログイン前に `github-copilot` プロバイダーへスキームなしのホスト名を設定します。
+
+```sh
+ocx provider add github-copilot --github-copilot-host octocorp.ghe.com
+ocx provider edit github-copilot --github-copilot-host octocorp.ghe.com
+ocx login github-copilot
+```
+
+指定できるのは `github.com`、省略、または単一ラベルの `<tenant>.ghe.com` のみです。GitHub Enterprise Server や任意のホストは拒否されます。サインインとトークン更新は `https://<tenant>.ghe.com`、アカウントとトークン交換は `https://api.<tenant>.ghe.com`、モデル検出と推論はテナントの `copilot-api.<tenant>.ghe.com`（または `copilot-proxy.<tenant>.ghe.com`）のみを使用します。テナント外のエンドポイントは公開 Copilot ホストへフォールバックせず拒否され、保存済みの各資格情報は発行時のホストを保持します。`--github-copilot-host -` で設定を消去できます。
+
 Google Antigravity のアカウント・プロバイダーのクォータ確認は、モデル一覧へのフォールバックも含め、固定の Google エンドポイントを使用します。その宛先では透過 Fake-IP DNS に対応し、TLS 検証、リダイレクト拒否、プライベートアドレス検査を維持します。カスタム base URL はモデル要求にのみ適用されます。`NO_PROXY` は直接接続のポリシーを維持します。
 
 ### Google ツールスキーマ損失診断

@@ -32,9 +32,12 @@ import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { getConfigDir } from "../config/paths";
 
 export interface PersistableCooldown extends StoredRow { revision: number }
-type StoredRow = { cooldownUntil: number; status?: number; quotaExhausted?: true };
+type StoredRow = { cooldownUntil: number; status?: number; quotaExhausted?: true; exhaustionOnly?: true };
 
 const FILE = "combo-cooldowns.json";
+// Older writers preserve unknown top-level rows but drop unknown row fields. Mirror the
+// exhaustion-only marker in a companion row so a rolling upgrade cannot erase reversibility.
+const MARKER_PREFIX = "\0ocx-exhaustion-only\0";
 const FLUSH_DELAY_MS = 250;
 const MAX_FLUSH_DELAY_MS = 4_000;
 const MAX_LOAD_ATTEMPTS = 3;
@@ -57,15 +60,24 @@ function readStoredRows(path: string): Record<string, StoredRow> {
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { return {}; }
   const rows: Record<string, StoredRow> = {};
+  const markers = new Map<string, number>();
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return rows;
   for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-    const row = value as { cooldownUntil?: unknown; status?: unknown; quotaExhausted?: unknown } | null;
+    const row = value as { cooldownUntil?: unknown; status?: unknown; quotaExhausted?: unknown; exhaustionOnly?: unknown } | null;
     if (typeof row?.cooldownUntil !== "number" || !Number.isFinite(row.cooldownUntil)) continue;
+    if (key.startsWith(MARKER_PREFIX)) {
+      if (key.length > MARKER_PREFIX.length) markers.set(key.slice(MARKER_PREFIX.length), row.cooldownUntil);
+      continue;
+    }
     rows[key] = {
       cooldownUntil: row.cooldownUntil,
       ...(typeof row.status === "number" ? { status: row.status } : {}),
       ...(row.quotaExhausted === true ? { quotaExhausted: true } : {}),
+      ...(row.exhaustionOnly === true ? { exhaustionOnly: true } : {}),
     };
+  }
+  for (const [key, row] of Object.entries(rows)) {
+    if (row.quotaExhausted === true && markers.get(key) === row.cooldownUntil) row.exhaustionOnly = true;
   }
   return rows;
 }
@@ -147,7 +159,11 @@ export class PersistedCooldownMap<V extends PersistableCooldown> extends Map<str
               cooldownUntil: own.cooldownUntil,
               ...(own.status !== undefined ? { status: own.status } : {}),
               ...(own.quotaExhausted === true ? { quotaExhausted: true } : {}),
+              ...(own.exhaustionOnly === true ? { exhaustionOnly: true } : {}),
             };
+        }
+        for (const [key, row] of Object.entries(out)) {
+          if (row.exhaustionOnly === true) out[`${MARKER_PREFIX}${key}`] = { cooldownUntil: row.cooldownUntil };
         }
         mkdirSync(dir, { recursive: true });
         atomicWriteFile(path, JSON.stringify(out));

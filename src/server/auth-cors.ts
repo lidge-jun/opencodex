@@ -4,6 +4,7 @@ import { transientRetryOn5xxPolicyConfigError } from "../config/load-degrade";
 import { providerRelativeSendPathConfigError } from "../config/provider-relative-send-path";
 import { isConcreteCodexDaybreakModelId } from "../providers/model-discovery-limits";
 import { contextTierRecordConfigError, modelCapabilitiesConfigError, providerInputModalitiesConfigError } from "../config/provider-validation";
+import { githubCopilotHostConfigError } from "../oauth/github-copilot-host";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { matchLeaseKey, type LeaseAdmissionKey } from "../lib/link-lease-keys";
 import { initialModelSelection } from "../providers/initial-model-selection";
@@ -908,6 +909,11 @@ export function providerManagementConfigError(
   }
   const contextTiersError = contextTierRecordConfigError(raw.modelContextTiers);
   if (contextTiersError) return contextTiersError;
+  const githubCopilotHostError = githubCopilotHostConfigError(raw.githubCopilotHost);
+  if (githubCopilotHostError) return `provider ${JSON.stringify(redactSecretString(name))} ${githubCopilotHostError}`;
+  if (raw.githubCopilotHost !== undefined && name !== "github-copilot") {
+    return `provider ${JSON.stringify(redactSecretString(name))} githubCopilotHost is valid only for provider github-copilot`;
+  }
   const capabilitiesError = providerInputModalitiesConfigError(raw.inputModalities) ?? modelCapabilitiesConfigError(raw.modelCapabilities);
   if (capabilitiesError) return capabilitiesError;
   const pinsError = providerReasoningPinsConfigError(raw);
@@ -1307,6 +1313,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   inferContextWindow: "editor",
   modelContextWindows: "editor",
   modelContextTiers: "editor",
+  githubCopilotHost: "editor",
   modelInputModalities: "editor",
   inputModalities: "editor",
   modelCapabilities: "editor",

@@ -121,6 +121,8 @@ export interface NormalizedComboConfig {
   decisionTimeoutMs?: number;
   decisionQuotaSignals?: boolean;
   decisionQuotaTiers?: ResolvedJevQuotaTiers;
+  jevSubscriptionFallback?: true;
+  jevQuotaPacing?: true;
   decisionTrustModelProfiles?: boolean;
   /** JEV only, opt-in: keep a session on the target JEV chose for it (#7525). */
   sessionPin?: JevSessionPinConfig;
@@ -396,7 +398,7 @@ export function comboConfigIssues(
   if (nativeAlias && (typeof body.displayName !== "string" || body.displayName.trim().length === 0)) {
     issues.push({ path: ["displayName"], message: "displayName is required for native aliases" });
   }
-  for (const field of ["decisionQuotaSignals", "decisionQuotaTiers", "decisionTrustModelProfiles"] as const) {
+  for (const field of ["decisionQuotaSignals", "decisionQuotaTiers", "decisionTrustModelProfiles", "jevSubscriptionFallback", "jevQuotaPacing"] as const) {
     if (body[field] === undefined || body[field] === null) continue;
     if (body.strategy !== "jev") issues.push({ path: [field], message: `${field} is only valid with strategy "jev"` });
     if (field === "decisionQuotaTiers") {
@@ -697,6 +699,8 @@ export function normalizeComboConfig(raw: OcxComboConfig): NormalizedComboConfig
     ...(typeof raw.decisionTimeoutMs === "number" ? { decisionTimeoutMs: raw.decisionTimeoutMs } : {}),
     ...(raw.strategy === "jev" && raw.decisionQuotaSignals === true ? { decisionQuotaSignals: true } : {}),
     ...(raw.strategy === "jev" && normalizeJevQuotaTiers(raw.decisionQuotaTiers) ? { decisionQuotaTiers: normalizeJevQuotaTiers(raw.decisionQuotaTiers)! } : {}),
+    ...(raw.strategy === "jev" && raw.jevSubscriptionFallback === true ? { jevSubscriptionFallback: true as const } : {}),
+    ...(raw.strategy === "jev" && raw.jevQuotaPacing === true ? { jevQuotaPacing: true as const } : {}),
     ...(raw.strategy === "jev" && raw.decisionTrustModelProfiles === true ? { decisionTrustModelProfiles: true } : {}),
     ...(raw.strategy === "jev" && normalizeJevSessionPin(raw.sessionPin) ? { sessionPin: normalizeJevSessionPin(raw.sessionPin)! } : {}),
     targets: raw.targets.map(target => ({

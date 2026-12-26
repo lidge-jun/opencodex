@@ -132,4 +132,51 @@ describe("provider management request pacing", () => {
     });
   });
 
+  test("GitHub Copilot enterprise host PATCH validates, normalizes, exposes and clears", async () => {
+    if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
+    mkdirSync(TEST_DIR, { recursive: true });
+    process.env.OPENCODEX_HOME = TEST_DIR;
+    const liveConfig: OcxConfig = {
+      port: 0,
+      hostname: "127.0.0.1",
+      defaultProvider: "github-copilot",
+      providers: {
+        "github-copilot": {
+          adapter: "openai-chat",
+          baseUrl: "https://api.githubcopilot.com",
+          authMode: "oauth",
+        },
+      },
+    };
+    saveConfig(liveConfig);
+    const request = async (path: string, init?: RequestInit) => {
+      const req = new Request(`http://127.0.0.1${path}`, init);
+      return handleManagementAPI(req, new URL(req.url), liveConfig, {
+        createManagementConvergeCodex: catalogConvergenceFactory(),
+      });
+    };
+    const patchHost = (value: unknown) => request("/api/providers?name=github-copilot", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ githubCopilotHost: value }),
+    });
+
+    const saved = await patchHost(" OctoCorp.GHE.com ");
+    expect(saved?.status).toBe(200);
+    expect(liveConfig.providers["github-copilot"]?.githubCopilotHost).toBe("octocorp.ghe.com");
+    expect(loadConfig().providers["github-copilot"]?.githubCopilotHost).toBe("octocorp.ghe.com");
+    const providers = await request("/api/providers");
+    expect((await providers?.json()).find((row: { name: string }) => row.name === "github-copilot").githubCopilotHost)
+      .toBe("octocorp.ghe.com");
+
+    const invalid = await patchHost("https://octocorp.ghe.com");
+    expect(invalid?.status).toBe(400);
+    expect(liveConfig.providers["github-copilot"]?.githubCopilotHost).toBe("octocorp.ghe.com");
+
+    const cleared = await patchHost(null);
+    expect(cleared?.status).toBe(200);
+    expect(liveConfig.providers["github-copilot"]?.githubCopilotHost).toBeUndefined();
+    expect(loadConfig().providers["github-copilot"]?.githubCopilotHost).toBeUndefined();
+  });
+
 });

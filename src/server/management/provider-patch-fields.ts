@@ -23,6 +23,7 @@ import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { applyThinkingDisplayPatchFields } from "./provider-thinking-display-patch";
 import { applyOpenRouterRoutingPatchFields } from "./provider-openrouter-routing-patch";
 import { XAI_RESPONSES_OPT_IN_MODELS, XAI_RESPONSES_DEFAULT_VERSION } from "../../providers/xai-responses-opt-in";
+import { githubCopilotHostConfigError, normalizeGithubCopilotHost } from "../../oauth/github-copilot-host";
 import { isPlainRecord } from "./shared";
 
 type ProviderPatchApplication =
@@ -271,6 +272,18 @@ export function applyProviderPatchFields(
     if (error) return { error };
     if (rawBody.modelContextTiers === null) delete next.modelContextTiers;
     else next.modelContextTiers = Object.assign(Object.create(null), next.modelContextTiers ?? {}, rawBody.modelContextTiers);
+    touched = true;
+  }
+  if (Object.hasOwn(rawBody, "githubCopilotHost")) {
+    if (name !== "github-copilot") return { error: "githubCopilotHost is valid only for provider github-copilot" };
+    const value = rawBody.githubCopilotHost;
+    if (value === null || value === "") {
+      delete next.githubCopilotHost;
+    } else {
+      const error = githubCopilotHostConfigError(value);
+      if (error) return { error };
+      next.githubCopilotHost = normalizeGithubCopilotHost(value)!;
+    }
     touched = true;
   }
   if (Object.hasOwn(rawBody, "modelContextWindows")) {

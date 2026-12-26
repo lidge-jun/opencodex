@@ -11,6 +11,7 @@ import { isCodexAccountHeldAtUsageLimit } from "../codex/routing/selection";
 import { comboAccountNamespaceTargetUsable, resolveComboTargetProvider, type ComboCodexAccountBinding } from "./target-provider";
 import {
   clearComboTargetCooldownIfUnchanged,
+  comboTargetCooldownIsExhaustionOnly,
   comboTargetCooldownRevision,
   comboTargetCooldownStatus,
   strictComboTargetCooldown,
@@ -599,6 +600,8 @@ export function pickComboTarget(
   options: {
     exclude?: Iterable<string>;
     eligible?: (target: NormalizedComboTarget) => boolean;
+    /** Request-aware permission to lift a reversible exhaustion-only cooldown. */
+    exhaustionRecoveryEligible?: (target: NormalizedComboTarget) => boolean;
     quotaExhausted?: (target: NormalizedComboTarget, now: number) => boolean;
     /** Disable recovery for picks without request context or picks already in flight. */
     allowCooldownReprobe?: boolean;
@@ -642,11 +645,21 @@ export function pickComboTarget(
     const revision = cooldownReprobeTargets.get(targetKey(target));
     return revision !== undefined && revision === comboTargetCooldownRevision(comboId, target, now);
   };
-  const eligible = (target: NormalizedComboTarget): boolean =>
-    targetProviderIsUsable(config, target, now)
-    && (reprobeBypass(target) || !isComboTargetInCooldown(comboId, target, now))
-    && !excluded.has(targetKey(target))
-    && (options.eligible?.(target) ?? true);
+  const eligible = (target: NormalizedComboTarget): boolean => {
+    if (!targetProviderIsUsable(config, target, now) || excluded.has(targetKey(target))) return false;
+    const cooled = !reprobeBypass(target) && isComboTargetInCooldown(comboId, target, now);
+    if (cooled) {
+      if (!comboTargetCooldownIsExhaustionOnly(comboId, target, now)
+        || combo.strategy !== "jev" || combo.jevSubscriptionFallback !== true
+        || options.eligible?.(target) !== true
+        || options.exhaustionRecoveryEligible?.(target) !== true) return false;
+    } else if (options.eligible?.(target) === false) return false;
+    if (cooled && !options.preview) {
+      const revision = comboTargetCooldownRevision(comboId, target, now);
+      if (revision !== undefined) clearComboTargetCooldownIfUnchanged(comboId, target, revision);
+    }
+    return true;
+  };
 
   let targetIndex = -1;
   if (combo.strategy === "round-robin") {
@@ -786,6 +799,7 @@ export function advanceComboAfterFailure(
     now?: number;
     cooldownMs?: number;
     eligible?: (target: NormalizedComboTarget) => boolean;
+    exhaustionRecoveryEligible?: (target: NormalizedComboTarget) => boolean;
     quotaExhausted?: (target: NormalizedComboTarget, now: number) => boolean;
     cooldownScope?: ComboFailureCooldownScope;
     /** A request-local deadline can advance the ladder without penalizing its target. */
@@ -795,6 +809,8 @@ export function advanceComboAfterFailure(
     code?: string | null;
     message?: string;
     quotaBinding?: string;
+    /** Mark a quota-exhaustion cooldown that lifts when current request eligibility recovers. */
+    exhaustionOnly?: boolean;
     /** Account-qualified provider label of the account this failure came from, when a pool resolved one. */
     failedAccount?: string;
   } = {},
@@ -843,6 +859,7 @@ export function advanceComboAfterFailure(
     preview: !recordFailure,
     now: options.now,
     quotaExhausted: options.quotaExhausted,
+    exhaustionRecoveryEligible: options.exhaustionRecoveryEligible,
     cooldownReprobeTargets: pick.cooldownReprobeTargets
       ? Object.entries(pick.cooldownReprobeTargets)
       : undefined,
@@ -857,6 +874,7 @@ export async function pickComboTargetWithWait(
   options: {
     exclude?: Iterable<string>;
     eligible?: (target: NormalizedComboTarget) => boolean;
+    exhaustionRecoveryEligible?: (target: NormalizedComboTarget) => boolean;
     quotaExhausted?: (target: NormalizedComboTarget, now: number) => boolean;
     waitForCooldownMs: number;
     abortSignal?: AbortSignal;
@@ -904,6 +922,7 @@ export async function pickComboTargetWithWait(
       cooldownReprobeTargets,
       exclude: excluded,
       eligible: normalOnly,
+      exhaustionRecoveryEligible: options.exhaustionRecoveryEligible,
       now,
     });
     if (normalPick) return normalPick;
@@ -945,6 +964,7 @@ export async function pickComboTargetWithWait(
         exclude: excluded,
         now: deferClock,
         eligible: normalOnly,
+        exhaustionRecoveryEligible: options.exhaustionRecoveryEligible,
       });
       if (waited) return waited;
     }
@@ -961,6 +981,7 @@ export async function pickComboTargetWithWait(
     cooldownReprobeTargets,
     exclude: excluded,
     eligible: customEligible,
+    exhaustionRecoveryEligible: options.exhaustionRecoveryEligible,
     now: clock,
   });
   // A retry can reveal a second cooldown hidden by the first snapshot (overlapping
@@ -1002,6 +1023,7 @@ export async function pickComboTargetWithWait(
       cooldownReprobeTargets,
       now: clock,
       eligible: customEligible,
+      exhaustionRecoveryEligible: options.exhaustionRecoveryEligible,
     });
   }
   return pick;

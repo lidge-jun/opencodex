@@ -371,7 +371,7 @@ with those defaults, then all thresholds must be finite, within 0–100 and stri
 
 Auto speed and JEV share an in-memory snapshot of quota readings from existing collectors,
 accepted response headers and account or credential updates. The snapshot stays active while
-Auto speed is on or at least one JEV Combo enables `decisionQuotaSignals`. Each Combo uses
+Auto speed is on or at least one JEV Combo enables `decisionQuotaSignals`, `jevSubscriptionFallback` or `jevQuotaPacing`. Each Combo uses
 these readings only if its own switch is on. For example, a Combo can immediately use a fresh
 Codex reading that Auto collected before you enabled the switch. If neither feature was active,
 quota stays unknown until the next reading.
@@ -407,6 +407,21 @@ the switch. `--decision-quota-tiers -` clears overrides, restoring defaults. API
 API `false` disables the switch. Omitted fields survive JEV updates, target replacement and
 rename, including saves through the existing editor. Switching away from JEV removes both
 quota settings. No new editor controls or background quota work are enabled.
+
+<a id="subscription-fallback-and-quota-pacing-for-jev"></a>
+
+### Subscription fallback and quota pacing for JEV
+
+Two independent JEV-only options are off by default:
+
+```bash
+ocx combo set jev-auto --jev-subscription-fallback on --jev-quota-pacing on --json
+```
+
+- `jevSubscriptionFallback` keeps paid API targets out of JEV choices until every usable account reachable through each matching enabled, unmetered subscription target in `combo.targets` is confirmed exhausted. Anthropic fallback-enabled routes can include reachable ordinary-pool siblings, while strict routes stay scoped to their routed accounts. A matching subscription pool outside `combo.targets`, such as an `anthropic2` target not listed in the combo, does not block fallback. Supported pairs are the canonical `openai` Codex pool with `openai-apikey`, and the `anthropic` OAuth pool with `anthropic-apikey`, for the same resolved model; `anthropic2` (Pool 2) also matches as an `anthropic` subscription peer when included as an enabled, unmetered target. Each matching peer is checked: an available `anthropic2` keeps paid fallback blocked when the primary pool is exhausted, and `anthropic2` uses its routing-refusal evidence rather than the primary pool snapshot. Missing or stale quota, transient failures, advisory scores and speed forecasts never unlock paid inference. Confirmed exhausted subscription targets are skipped, and after a reset restores quota they return to JEV. Existing paid-call consent, fallback policy and destination constraints still apply to the actual paid send.
+- `jevQuotaPacing` chooses the fastest permitted speed predicted to last through every applicable reset, using the same local history and 5% default reserve as [Auto speed](/guides/codex-app-models/#auto-speed). A manual speed does not override it. Missing, stale or insufficient evidence, unsupported routes and metered API fallbacks stay at Standard. Native Chat and Messages routes also use Standard. The decision backend receives no account identifiers, usage history or forecasts. If you separately enable `decisionQuotaSignals`, it receives only advisory quota: tier, available usage percentage, window and reset delay.
+
+Omitted fields survive unrelated JEV saves; `false` or API `null` clears a switch, and switching away from JEV removes both fields.
 
 ### Operator model profiles and cost tiers for JEV
 
@@ -1419,6 +1434,8 @@ Combos are stored in the top-level `combos` object, keyed by combo id:
 | `description` | No | none | Display-only catalog row description, bounded like `displayName` (at most 128 characters, no control characters). Unset keeps the generated `Routed via opencodex → combo (combo).` text. Management API writes that omit it keep the saved value; an empty string clears it. |
 | `decisionProvider` | No | `"jev"` | JEV only. Provider id of the decision service: `"jev"` (TypeSafe, valid without a provider row; the same as omission) or a configured `adapter: "jev-decision"` row with a full HTTPS decision URL or a local HTTP `/systemone` URL, such as a self-hosted Ollama `tev1`. |
 | `decisionTimeoutMs` | No | `4000` | JEV only. Integer from 1000 to 120000: the decision deadline before failing open to the first eligible target. |
+| `jevSubscriptionFallback` | No | `false` | JEV only, default off. Paid API targets require paid consent and confirmed exhaustion of every matching enabled, unmetered subscription target in `combo.targets`; an absent `anthropic2` target does not block fallback. Missing or stale quota, transient failures and forecasts never unlock them. |
+| `jevQuotaPacing` | No | `false` | JEV only, default off. Choose the fastest permitted speed predicted to last through every applicable reset; use Standard with missing evidence or on a metered API fallback. |
 
 ## Troubleshooting
 

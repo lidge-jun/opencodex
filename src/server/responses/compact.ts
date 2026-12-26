@@ -176,6 +176,7 @@ import { CodexDaybreakGrantError, CodexDaybreakSelectionError } from "../../code
 import { beginDaybreakObservation } from "../../usage/daybreak-program";
 import { captureServiceTier } from "../../providers/fastwire";
 import { recordJevPacingDispatch } from "./jev-quota-pacing-apply";
+import { jevPacingHistoryActive } from "../../combos/jev-quota-pacing-history";
 import { parseFastOnlyRowId } from "../fast-row";
 import { captureOpenAiVirtualWirePolicy, resolveOpenAiCompactModel } from "../../providers/openai-virtual-models";
 import {
@@ -973,9 +974,12 @@ async function handleResponsesCompactInTurn(
             receipt?.onDispatch?.();
             beginDaybreakObservation(logCtx, requestedBlue);
           },
-          onWireSend: config.autoSpeed?.enabled ? event => recordJevPacingDispatch(config,
-            { provider: sendProvider, modelId: route.modelId, sentModel: "serviceTier" in event ? event.model : serializedCompactModel }, sendAuthCtx,
-            "serviceTier" in event ? event.serviceTier : compactTier(event.body)) : undefined,
+          onWireSend: event => {
+            if (!config.autoSpeed?.enabled && !jevPacingHistoryActive()) return;
+            recordJevPacingDispatch(config,
+              { provider: sendProvider, modelId: route.modelId, sentModel: "serviceTier" in event ? event.model : serializedCompactModel }, sendAuthCtx,
+              "serviceTier" in event ? event.serviceTier : compactTier(event.body));
+          },
         }),
         // Every credential-bearing forward send gets manual redirects, not only
         // pool sends: direct mode carries the caller's credential too (#914).

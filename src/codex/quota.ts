@@ -8,7 +8,7 @@ import { atomicWriteFile, getConfigDir } from "../config";
 import { withConfigDirHardeningSettled } from "../config/paths";
 import { captureConfigGeneration, type GenerationContext } from "../lib/state-store-sweeper";
 import { codexPlanKey, isThirtyDayOnlyCodexPlan } from "./plan";
-import { stampCodexQuotaUsageObservation } from "./quota-observation-freshness";
+import { carryCodexQuotaUsageObservation, stampCodexQuotaUsageObservation } from "./quota-observation-freshness";
 import { observeCodexLowQuota } from "./low-quota-observer";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { getObservedMainQuotaIdentityKey, getMainQuotaCredentialGeneration, mainDecisionQuotaWriterGeneration, isMainQuotaWriterLive, type MainQuotaWriter } from "./main-account-cache";
@@ -1181,9 +1181,12 @@ export function getAccountQuota(accountId: string): StoredAccountQuota | null {
   const quota = accountQuota.get(accountId);
   if (!quota) return null;
   const proof = shortOnlyProofs.get(accountId);
-  if (proof && shortOnlyProofIsLive(accountId, proof)) return { ...quota, shortOnlyObservedAt: proof.observedAt };
+  if (proof && shortOnlyProofIsLive(accountId, proof)) {
+    return carryCodexQuotaUsageObservation({ ...quota, shortOnlyObservedAt: proof.observedAt }, quota);
+  }
   // A persisted snapshot alone cannot establish the current credential identity.
-  return quota.shortOnlyObservedAt === undefined ? quota : { ...quota, shortOnlyObservedAt: undefined };
+  return quota.shortOnlyObservedAt === undefined ? quota
+    : carryCodexQuotaUsageObservation({ ...quota, shortOnlyObservedAt: undefined }, quota);
 }
 
 /** Main absence requires a WHAM observation in this process under the current credential. */

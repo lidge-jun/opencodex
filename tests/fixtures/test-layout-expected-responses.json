@@ -89,6 +89,7 @@
   "incomplete-reason-normalization.test.ts": "responses",
   "jev-initial-effort-wire.test.ts": "responses",
   "jev-quota-pacing-wire.test.ts": "responses",
+  "jev-subscription-fallback-wire.test.ts": "responses",
   "legacy-shell-compat.test.ts": "responses",
   "local-checkpoint-routing.test.ts": "responses",
   "local-upstream-deadlines.test.ts": "responses",

@@ -631,6 +631,7 @@
   "jev-quota-core-boundary.test.ts": "routing",
   "jev-quota-publication.test.ts": "routing",
   "jev-quota-signals.test.ts": "routing",
+  "jev-subscription-fallback.test.ts": "routing",
   "jev-service-exchange.test.ts": "routing",
   "jev-session-pin.test.ts": "routing",
   "jev-stats.test.ts": "usage",

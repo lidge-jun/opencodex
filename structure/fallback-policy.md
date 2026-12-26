@@ -34,6 +34,17 @@ retain the original response for quota observation.
 A JEV decision from any supported decision service, including OpenAI Decisions, chooses among
 request-eligible candidates; it does not grant permission to bypass this fallback policy.
 
+With `jevSubscriptionFallback`, JEV offers or sends canonical paid API targets only after paid consent
+and every usable matching supported subscription account has confirmed exhaustion evidence. Missing or
+stale quota, transient failures, advisory scores and speed forecasts never qualify a paid target.
+Codex pool proof requires fresh process-local usage observations, and Anthropic matching peers include
+`anthropic2` with its own routing-refusal evidence. A confirmed refusal may supply a bounded
+request-local receipt bound to the applicable usable roster and credential generations; it expires
+with the hold and stops applying when fresh capacity or a usable sibling returns. The gate is
+rechecked at JEV selection, combo eligibility and each physical send against the live config and
+settled destination. Confirmed exhaustion still passes the ordinary fallback-policy and paid consent
+checks before the paid send.
+
 [Auto speed](providers/jev-decision.md#loaded-advisory-quota) changes only the tier for the selected account.
 Missing evidence for the selected wire model in a still-running window keeps Auto at Standard on that account.
 An unavailable speed cannot enable a paid fallback. If a queued Auto upgrade loses its grant,
