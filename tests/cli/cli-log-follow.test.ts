@@ -230,6 +230,20 @@ test("the retained comparison window respects limit across eviction and a return
   expect(output()).toEqual([a, b, c, a]);
 });
 
+test("a rolled-over window arrives as an append that both clients trim to the limit", async () => {
+  const a = { id: "a" }, b = { id: "b" }, c = { id: "c" };
+  const params = new URLSearchParams({ limit: "2" });
+  const first = selectRequestLogPoll([a, b], params, null, epoch);
+  const rolled = selectRequestLogPoll([b, c], params, decodeRequestLogCursor(first.cursor), epoch, { earlier: [a] });
+  expect(rolled).toMatchObject({ logs: [c], reset: false });
+  expect(mergeLogDelta(first.logs, parseLogPollResponse<object>(rolled).rows, 2)).toEqual([b, c]);
+  // The legacy full window prints nothing because the follower already holds exactly those rows.
+  expect(await scripted([first, rolled, [b, c]], ["--events", "--limit", "2"])).toBe(130);
+  expect(output().map(event => ({ type: event.type, rows: event.rows }))).toEqual([
+    { type: "snapshot", rows: [a, b] }, { type: "append", rows: [c] },
+  ]);
+});
+
 test("the exact 32 MiB JSON response boundary is accepted", async () => {
   const controller = new AbortController();
   let calls = 0;
