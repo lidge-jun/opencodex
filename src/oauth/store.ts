@@ -1269,6 +1269,27 @@ export function captureOAuthAccountSelection(provider: string): OAuthAccountSele
 }
 
 /**
+ * Revisions this process created by moving the active account automatically, each with the revision
+ * its line of automatic moves started from. A manual choice, a pause, a policy edit, a removal and
+ * another process create revisions that are not in here, so each of them starts a new line.
+ */
+const automaticSelectionLines = new Map<string, string>();
+const MAX_AUTOMATIC_SELECTION_LINES = 1024;
+const selectionLine = (provider: string, revision: string | undefined): string =>
+  revision === undefined ? `unset:${provider}` : automaticSelectionLines.get(revision) ?? revision;
+
+/**
+ * Whether only automatic rotation lies between two selections. The pool moves the active account for
+ * every conversation it places, so a request whose own account is still usable must not lose it, or
+ * its proposal, because another request was placed in the meantime.
+ */
+export function sameAutomaticSelectionLine(provider: string, left: OAuthAccountSelection, right: OAuthAccountSelection): boolean {
+  if (left.revision === right.revision) return left.accountId === right.accountId;
+  provider = oauthCredentialSlot(provider);
+  return selectionLine(provider, left.revision) === selectionLine(provider, right.revision);
+}
+
+/**
  * Shared manual/automatic selection owner. An expected snapshot marks an automatic
  * proposal: validating an unchanged selection preserves its revision. An unconditional
  * (manual) selection always advances it, even when reselecting the current account.
@@ -1278,6 +1299,8 @@ export async function commitOAuthAccountSelection(
   accountId: string,
   options: {
     expectedSelection?: OAuthAccountSelection;
+    /** Accept a selection that other requests moved automatically since `expectedSelection` was read. */
+    allowAutomaticMoves?: boolean;
     expectedCredentialGeneration?: string;
     requireUsableAccount?: boolean;
   } = {},
@@ -1285,9 +1308,10 @@ export async function commitOAuthAccountSelection(
   provider = oauthCredentialSlot(provider);
   // Snapshot caller-owned options before waiting for the serialized writer.
   const expected = options.expectedSelection ? { ...options.expectedSelection } : undefined;
-  const { expectedCredentialGeneration, requireUsableAccount } = options;
+  const { expectedCredentialGeneration, requireUsableAccount, allowAutomaticMoves } = options;
   const valid = (set: ProviderAccountSet): boolean => {
-    if (expected && (set.activeAccountId !== expected.accountId || set.selectionRevision !== expected.revision)) return false;
+    if (expected && (set.activeAccountId !== expected.accountId || set.selectionRevision !== expected.revision)
+      && !(allowAutomaticMoves && sameAutomaticSelectionLine(provider, expected, accountSelection(set)))) return false;
     const account = set.accounts.find(account => account.id === accountId);
     if (!account || account.paused === true || (requireUsableAccount && account.needsReauth === true)) return false;
     return expectedCredentialGeneration === undefined || credentialGeneration(account.credential) === expectedCredentialGeneration;
@@ -1295,7 +1319,8 @@ export async function commitOAuthAccountSelection(
   // A dispatch on the active account consumes a pending manual choice once; that takes the writer.
   const pendingManual = (set: ProviderAccountSet | null | undefined) =>
     set?.manualSelectionRevision !== undefined && set.manualSelectionRevision === set.selectionRevision;
-  if (expected?.accountId === accountId && !pendingManual(getAccountSet(provider))) {
+  const unchanged = allowAutomaticMoves ? getAccountSet(provider)?.activeAccountId : expected?.accountId;
+  if (expected && unchanged === accountId && !pendingManual(getAccountSet(provider))) {
     // Ordinary admission is one synchronous read/validation, with no await, writer
     // queue, or persistence. A changed selection must still take the guarded writer.
     const set = getAccountSet(provider);
@@ -1309,8 +1334,13 @@ export async function commitOAuthAccountSelection(
       return accountSelection(set);
     }
     if (!expected || set.activeAccountId !== accountId) {
+      const line = selectionLine(provider, set.selectionRevision);
       set.activeAccountId = accountId;
       set.selectionRevision = randomUUID();
+      if (expected) {
+        automaticSelectionLines.set(set.selectionRevision, line);
+        if (automaticSelectionLines.size > MAX_AUTOMATIC_SELECTION_LINES) automaticSelectionLines.delete(automaticSelectionLines.keys().next().value!);
+      }
       delete set.priorityRevision;
       // Only an operator's choice (no expected selection) is a pending manual choice. Only the
       // Anthropic pool restores one after a restart, so other providers never carry the marker.
