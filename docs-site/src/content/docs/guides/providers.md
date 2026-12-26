@@ -1010,6 +1010,8 @@ Google Antigravity, OpenCode Go, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax,
 Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code, and any a6api-backed,
 Abliteration, or bf16.ai custom provider.
 
+**Synthetic quotas.** Any provider alias using the canonical `https://api.synthetic.new/v2` or `https://api.synthetic.new/openai/v1` endpoint reads `GET https://api.synthetic.new/v2/quotas` with its active key as a Bearer token and does not follow redirects. OpenCodex reads both percentage payloads (rolling 5-hour and weekly token limits) and request-counter payloads (a Subscription window and the weekly plan limit, each shown only if its data is usable). The weekly plan limit refills in small steps, so it has no reset time. Inference windows contribute to quota-aware model and key selection (with a single API key, a recent reading of a used-up Subscription or weekly window makes a combo use its next target). The optional hourly search window is shown as a custom window for display only and does not affect model or key selection.
+
 **Venice balances.** Any provider alias using the canonical `https://api.venice.ai/api/v1` endpoint can show separate DIEM and USD balance windows. The DIEM window also shows epoch usage when available. The probe reads `/billing/balance` first and falls back to `/api_keys/rate_limits` if billing fails or does not return a usable balance.
 
 **Anthropic monthly usage.** Usage-based seats such as Enterprise can show a monthly

@@ -12,6 +12,7 @@ export interface ResidentResponseState {
   /** Issued scope for cap bookkeeping and the handshake deadline. */
   connectionScope?: ConnectionReplayScope;
   items: unknown[];
+  loweredAgentIndices?: number[];
   /** Index in `items` where provider output begins; see clientCarriedPrefixLength. */
   providerOutputStart?: number;
   providers?: OcxProviderContinuationState;
@@ -28,6 +29,8 @@ export interface SpilledResponseState {
   providerOutputStart?: number;
   providers?: OcxProviderContinuationState;
   unforcedStoreFalse?: boolean;
+  /** Validated against the payload only after the replay owner check. */
+  loweredAgentIndices?: unknown;
   spill: ResponseSpillRef;
   sizeBytes: number;
 }

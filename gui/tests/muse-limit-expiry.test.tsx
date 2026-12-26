@@ -124,7 +124,9 @@ test("passive key and model readings remain separate from Mistral budgets and go
   expect(view.host.textContent).not.toContain("account-a");
   await act(async () => { chips()[1]!.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event); });
   expect(view.host.textContent).toContain("Observed 2m ago");
-  expect(view.host.textContent).toContain("Unknown / 200");
+  expect(view.host.textContent).toContain("Limit 200");
+  expect(chips()[1]?.querySelectorAll(".quota-summary-pct")[1]?.hasAttribute("title")).toBe(false);
+  expect(view.host.querySelector(".quota-summary-table--passive")?.textContent).toContain("Limit 200");
   expect(view.host.textContent).toContain("Resets");
   await advance(5_000);
   expect(view.polls()).toBe(1);
@@ -158,18 +160,47 @@ test("Groq daily request and minute token windows retain their distinct periods"
   expect(chip?.textContent).toContain("6 / 20");
 });
 
-test("the quota strip renders unknown families from passive cache with their observation time", async () => {
+test("an OpenAI API response with no rate-limit counts leaves no empty quota bar", async () => {
+  const cache = new PassiveKeyLimitCache({ retentionMs: 120_000 });
+  const identity = { home: "gui-home", owner: "gui-fixture", provider: "openai" as const, model: "model" };
+  cache.record(identity, new Headers(), now, 1, 200);
+  const windows = cache.get(identity, now);
+  expect(windows.map(window => window.dimension)).toEqual(["requests", "tokens"]);
+  const view = await mount("", 0, [], [{ provider: "openai-apikey", keyId: "opaque", model: "model", windows }], true);
+  expect(view.host.querySelector(".quota-summary-bar")).toBeNull();
+});
+
+test("unmeasured readings neither renumber other keys nor mask subsequent counts", async () => {
+  const resetOnly = { dimension: "requests", observedAt: now, stale: false, resetAt: now + 60_000 };
+  const row = { provider: "openai-apikey", keyId: "key-b", model: "example" };
+  const view = await mount("meta-muse:usage-frame", 42, [], [
+    { ...row, keyId: "key-a", windows: [resetOnly] },
+    { ...row, windows: [resetOnly] },
+    { ...row, windows: [resetOnly, { ...resetOnly, remaining: 0, limit: 5 }] },
+  ]);
+  expect(view.openai()?.textContent).toContain("20%");
+  const chips = [...view.host.querySelectorAll('a[href="#providers?provider=openai-apikey&tab=accounts"]')];
+  expect(chips).toHaveLength(1);
+  expect(chips[0]?.textContent).toContain("Observed key 2 · example");
+  expect(chips[0]?.textContent).toContain("0 / 5");
+  expect(chips[0]?.querySelector(".quota-summary-pct")?.getAttribute("title")).toBe("Remaining / limit");
+});
+
+test("the quota strip preserves zero and observation time but omits unmeasured dimensions", async () => {
   const cache = new PassiveKeyLimitCache({ retentionMs: 120_000 });
   const identity = { home: "gui-home", owner: "gui-fixture", provider: "mistral" as const, model: "model" };
   cache.record(identity, new Headers({ "x-ratelimit-remaining-req-minute": "0" }), now - 60_000, 1, 200);
   const view = await mount("", 0, [], [{ provider: "mistral", keyId: "opaque", model: "model", windows: cache.get(identity, now) }], true);
   const chip = view.host.querySelector('a[href="#providers?provider=mistral&tab=accounts"]');
-  expect(chip?.textContent).toContain("0 / Unknown");
-  expect(chip?.textContent?.match(/Unknown \/ Unknown/g)).toHaveLength(2);
+  expect(chip?.textContent).toContain("0 left");
+  expect(chip?.textContent).not.toContain("Unknown");
+  expect(chip?.querySelector(".quota-summary-pct .sr-only")).toBeNull();
   expect(chip?.textContent).toContain("minute");
-  expect(chip?.textContent).toContain("month");
+  expect(chip?.textContent).not.toContain("month");
   await act(async () => { chip!.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event); });
   expect(view.host.textContent).toContain("Observed 1m ago");
+  expect(view.host.querySelectorAll(".quota-summary-table--passive tr")).toHaveLength(1);
+  expect(view.host.textContent).not.toContain("Unknown");
   expect(view.host.textContent).not.toContain("Resets");
 });
 
@@ -181,8 +212,9 @@ test("malformed passive readings do not render or invent counts", async () => {
       { dimension: "requests", observedAt: now, remaining: -1, limit: "10", stale: false },
     ] },
   ]);
-  expect(view.host.querySelectorAll('a[href="#providers?provider=mistral&tab=accounts"]')).toHaveLength(1);
-  expect(view.host.textContent).toContain("Unknown / Unknown");
+  expect(view.host.querySelectorAll('a[href="#providers?provider=mistral&tab=accounts"]')).toHaveLength(0);
+  expect(view.openai()?.textContent).toContain("20%");
+  expect(view.host.textContent).not.toContain("Unknown / Unknown");
   expect(view.host.textContent).not.toContain("-1");
 });
 
