@@ -882,6 +882,46 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     modelInputModalities: NODEHELIX_MODEL_INPUT_MODALITIES,
     note: "Pay-as-you-go AI inference gateway operated by PT Trifidia Cipta Korpora with prepaid IDR billing (QRIS and Virtual Account). Create an API key at nodehelix.io/dashboard/ai. Seeds the 12 DeepSeek, GLM, and Seed chat models with deepseek-v4.1-flash as the default; live discovery is off and key validation reports unknown because GET /api/v1/models is public and also lists image and video models. Sends every client through Chat Completions.",
   },
+  {
+    // MartLLM, checked 2026-12-27 against https://martllm.com/docs/openai-sdk and the live
+    // GET https://api.martllm.com/v1/models. The list answers 200 without a key for browsing and
+    // 401 for an invalid Bearer key, so key validation uses the standard Bearer probe (the same
+    // contract as Nodecode). Every row is a chat model and carries `supports_tools`, `available`
+    // and `nsfw`; discovery keeps the available rows that call tools and leaves out rows flagged
+    // nsfw or whose id names an uncensored, abliterated or unrestricted variant. Ids are
+    // maker/model. Chat Completions serves every listed model, so every inbound stays on Chat.
+    // Each seeded id was listed with `supports_tools: true` on 2026-12-27. No context windows,
+    // modalities or reasoning ladders are declared: live discovery replaces the seed.
+    // The env reference derived from the id is ${MARTLLM_API_KEY}.
+    id: "martllm",
+    label: "MartLLM",
+    adapter: "openai-chat",
+    baseUrl: "https://api.martllm.com/v1",
+    authKind: "key",
+    dashboardUrl: "https://martllm.com/dashboard/keys",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "deepseek/deepseek-v4.1-flash",
+    models: [
+      "deepseek/deepseek-v4.1-flash", "z-ai/glm-5.4", "z-ai/glm-5.3-flash", "moonshotai/kimi-k3.2-flash",
+      "moonshotai/kimi-k3", "google/gemini-4-hydrogen", "x-ai/grok-4.7", "minimax/minimax-m3",
+    ],
+    modelDiscovery: {
+      path: "models",
+      filter: {
+        allOf: [
+          { path: ["type"], equalsAny: ["chat"] },
+          { path: ["supports_tools"], equalsAny: [true] },
+          { path: ["available"], equalsAny: [true] },
+        ],
+        noneOf: [
+          { path: ["nsfw"], equalsAny: [true] },
+          { path: ["id"], containsAny: ["uncensored", "abliterated", "unrestricted"] },
+        ],
+      },
+    },
+    note: "Prepaid API with one key for DeepSeek, GLM, Kimi, Gemini, Grok, MiniMax and other chat models; the same key also makes videos, pictures, music and speech. Requests are served by third-party providers. Create an API key at martllm.com/dashboard/keys. Live discovery lists the available chat models that call tools and leaves out models flagged NSFW or named uncensored, abliterated or unrestricted. GET /v1/models validates Bearer keys (401 on an invalid key). deepseek/deepseek-v4.1-flash is the default. Sends every client through Chat Completions.",
+  },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
   // Saved defaults are not rewritten; V2.5 stays listed until it stops answering.
