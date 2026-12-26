@@ -187,6 +187,9 @@ Storage policy flags in `src/cli/storage.ts` preserve omitted enable/settings an
 
 ## Bounded display selections and per-key quota
 
+The shared text renderer in `src/cli/observe.ts` adds `kind=alpha_search` only for the
+[standalone search marker](usage-client-attribution.md). The model and usage fields keep their existing meanings.
+
 `src/cli/log-history.ts` pages `GET /api/request-history` and reads one canonical row by id. It is distinct from the recent `/api/logs` ring and from `ocx logs explain`. JSON is the management payload; JSONL emits entries and prints `nextCursor` on stderr when `hasMore` is true. Bounds reuse the usage timestamp parser. Invalid options fail before the request.
 
 `src/cli/log-view-filter.ts` owns the additive logs-filter snapshot, separate from existing follow/event transport. It fetches only the fixed log endpoint with a scan limit of at most 2000, applies GUI-equivalent local selectors, then returns the newest matches in source order without deduplicating. Model/provider matching covers resolved/served/attempt identities; protocol and conversation matching reuse their actual owners. Speed bounds accept observed value-kind metrics only. The versioned JSON view separates loaded, matched and returned counts from configured scan/output limits; JSONL is rows only. Neither a match count nor a cursor claims historical completeness or resumable search. Invalid options fail before discovery; malformed windows never become empty success.

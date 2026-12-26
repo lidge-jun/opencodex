@@ -44,6 +44,8 @@ export interface AnthropicResetGrantSnapshot {
   grants: AnthropicResetGrant[];
   pendingOperation: AnthropicPendingOperation | null;
   journalAvailable: boolean;
+  /** False only when the proxy says this sign-in cannot spend; older proxies omit it. */
+  sessionCanSpend: boolean;
 }
 
 export type AnthropicGrantEntry =
@@ -123,6 +125,7 @@ export function parseAnthropicGrantSnapshot(value: unknown): AnthropicResetGrant
     grants,
     pendingOperation,
     journalAvailable: value.journalAvailable !== false,
+    sessionCanSpend: value.sessionCanSpend !== false,
   };
 }
 
