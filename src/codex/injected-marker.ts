@@ -125,7 +125,8 @@ export function tomlStringPattern(key: string): RegExp {
   // A basic string escapes backslashes, so a Windows path is stored doubled; reading
   // the raw bytes back returned a path that matched nothing on disk and made the
   // journal's recorded catalog path un-restorable (#1798).
-  return new RegExp(`^\\s*${keyToken}\\s*=\\s*("(?:\\\\.|[^"\\\\])*"|'[^']*')\\s*(?:#.*)?$`);
+  // Callers split on "\n" only. "." never matches the "\r" left by CRLF, so the comment uses [^\n].
+  return new RegExp(`^\\s*${keyToken}\\s*=\\s*("(?:\\\\.|[^"\\\\])*"|'[^']*')\\s*(?:#[^\\n]*)?$`);
 }
 
 export function rootTomlString(content: string, key: string): string | null {
@@ -143,7 +144,7 @@ export function rootTomlString(content: string, key: string): string | null {
 export function providerTableStart(lines: string[], provider: string): number {
   const escapedProvider = provider.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const providerToken = `(?:${escapedProvider}|"${escapedProvider}"|'${escapedProvider}')`;
-  const header = new RegExp(`^\\s*\\[\\s*(?:model_providers|"model_providers"|'model_providers')\\s*\\.\\s*${providerToken}\\s*\\]\\s*(?:#.*)?$`);
+  const header = new RegExp(`^\\s*\\[\\s*(?:model_providers|"model_providers"|'model_providers')\\s*\\.\\s*${providerToken}\\s*\\]\\s*(?:#[^\\n]*)?$`);
   return lines.findIndex(line => header.test(line));
 }
 

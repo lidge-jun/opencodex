@@ -54,6 +54,25 @@ deneme zamanını görür. Yüklenmiş dosya taşıyan, tek hesaba bağlı olan 
 değiştirmek için gönderim hakkı kalmamış bir istek o hesabın model hatasını almaya
 devam eder; diğer hesabın kota reddi önceki gibi döner.
 
+## Yeni konuşmalar için hesap seçimi
+
+Son hata kayan zaman aralığından çıktığında havuz, az kullanılan hesabı yeni konuşmalar
+için yeniden değerlendirebilir. Kota, kimlik bilgileri, ilke ve istek kapsamı kısıtlamaları
+geçerliliğini korur. Etkin hata aralığı kalan uygun hesapları da engelliyorsa Responses,
+sağlayıcıya istek göndermeden önce yerel olarak `503 server_is_overloaded` döndürebilir.
+Açıkça seçilmiş hesaplar ve mevcut konuşma bağları için önceki kurallar geçerlidir.
+
+Geçici yenileme veya yönlendirme beklemeleri de bu 503 yanıtına yol açabilir. En az bir hesap
+kota sınırına ulaştıysa ve diğer hesaplar da sınırdaysa veya kota nedeniyle bekliyorsa
+Responses HTTP 429 döndürebilir. Bekleme süresi tek başına
+kotanın tükendiğini kanıtlamaz ve ücretli bir seçeneğe geçişe izin vermez. Tüm nedenler hesap
+politikası kısıtlamalarıysa HTTP 403 döner. Karışık veya belirsiz durumlarda mevcut kurallar geçerlidir.
+
+Yerel `pool_selection_empty` kaydı, `before_dispatch` aşamasında her adayın ilk elenme
+nedenini tekrarları kaldırarak gösterir. Örneğin `cooldown` kota bekleme süresini,
+`failure_window` ise yakın zamandaki geçici hataları belirtir. Bu kayıt hesap kimliklerini,
+istek içeriğini veya kimlik bilgilerini içermez.
+
 ## İlk yeniden bağlanma satırı neden görünmeyebilir?
 
 Herkese açık Codex `rust-v0.158.0-alpha.2.1` kaynaklarında normal akış yeniden

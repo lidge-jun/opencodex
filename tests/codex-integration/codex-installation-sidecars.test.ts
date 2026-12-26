@@ -14,6 +14,8 @@ import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/qu
 import { CODEX_QUOTA_PROBE_INTERVAL_MS, recordCodexUpstreamOutcome, getCodexUpstreamHealth, clearCodexUpstreamHealth, clearThreadAccountMap, resetCodexRoutingForManualSelection } from "../../src/codex/routing";
 import { saveConfig } from "../../src/config";
 import { flushConfigDirHardeningAndReaps } from "../../src/config/paths";
+import { forgetCodexFailureWindows, noteCodexFailureWindowSample } from "../../src/codex/routing/failure-window";
+import { isNonReplayableResponse } from "../../src/lib/upstream-retry";
 import { handleImages } from "../../src/server/images";
 import { handleMemories } from "../../src/server/memories";
 import { handleLive } from "../../src/server/live";
@@ -110,7 +112,7 @@ function expectedIdentity(account: string): string {
 const surfaces = ["search", "generations", "edits", "live-json", "live-multipart"] as const;
 type Surface = typeof surfaces[number];
 async function call(surface: Surface, selected: OcxConfig, headerPresent: boolean, bodyPresent: boolean, expectedStatus = 200) {
-  resetCodexRoutingForManualSelection(selected.activeCodexAccountId!);
+  if (selected.activeCodexAccountId) resetCodexRoutingForManualSelection(selected.activeCodexAccountId);
   const metadata = Object.freeze({ keep: "metadata-field", ...(bodyPresent ? { [install]: callerId, [turn]: callerTurn } : {}) });
   const session = Object.freeze({ model: "gpt-realtime", client_metadata: metadata });
   const raw = Object.freeze({ model: "gpt-5", query: "fixture", prompt: "fixture", sdp: "fixture-sdp", session, client_metadata: metadata });
@@ -149,6 +151,27 @@ async function call(surface: Surface, selected: OcxConfig, headerPresent: boolea
   else expect(await copy.text()).toBe(original);
   return response;
 }
+
+test.each([...surfaces, "memories"] as const)("%s reports a held cold placement without dispatching", async surface => {
+  const cfg = config("pool", false);
+  cfg.activeCodexAccountId = cfg.activeCodexAccountPinned = undefined;
+  cfg.pausedCodexAccountIds = [MAIN_CODEX_ACCOUNT_ID, "sidecar-b"];
+  const now = Date.now();
+  try {
+    for (let i = 0; i < 20; i++) noteCodexFailureWindowSample(cfg, "sidecar-a", i < 6, now - 2_000 + i);
+    const response = surface === "memories"
+      ? await handleMemories(new Request("http://localhost/v1/memories/trace_summarize", {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+      }), cfg, { model: "", provider: "" }, undefined,
+      { kind: "environment", source: "bearer", contextPrincipalId: "fixture" })
+      : await call(surface, cfg, false, false, 503);
+    expect(response.status).toBe(503);
+    expect((await response.json()).error.code).toBe("server_is_overloaded");
+    expect(response.headers.get("retry-after")).toBe("30");
+    expect(isNonReplayableResponse(response)).toBe(true);
+    expect(sent).toHaveLength(0);
+  } finally { forgetCodexFailureWindows(); }
+});
 
 for (const surface of surfaces) for (const kind of ["main", "pool", "main-pool"] as const)
 for (const defaults of [false, true]) for (const headerPresent of [false, true]) for (const bodyPresent of [false, true]) {

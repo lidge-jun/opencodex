@@ -93,6 +93,14 @@ function recompute(
     state.healthySince = undefined;
     return;
   }
+  // A quiet account cannot build a 20-sample recovery window while it is excluded
+  // from new placements. Once all failure evidence ages out, let normal admission
+  // decide again. Quota and consecutive-failure state have separate owners.
+  if (samples < CODEX_SLIDING_FAILURE_MIN_SAMPLES && failed === 0) {
+    state.degraded = false;
+    state.healthySince = undefined;
+    return;
+  }
   if (!recovering) {
     state.healthySince = undefined;
     return;

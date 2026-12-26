@@ -35,12 +35,20 @@ export class CodexAuthContextError extends Error {
   }
 }
 
+/** A local first-placement refusal, before any upstream send. */
+type CodexPoolPlacementFailure = "health" | "quota" | "policy" | "credential";
+
 export class CodexPoolAuthenticationError extends Error {
   readonly quarantinedMain: boolean;
-  constructor(message = "OpenAI account pool has no usable account credential", options?: { quarantinedMain?: boolean }) {
+  readonly placement?: CodexPoolPlacementFailure;
+  constructor(message = "OpenAI account pool has no usable account credential", options?: {
+    quarantinedMain?: boolean;
+    placement?: CodexPoolPlacementFailure;
+  }) {
     super(message);
     this.name = "CodexPoolAuthenticationError";
     this.quarantinedMain = options?.quarantinedMain === true;
+    this.placement = options?.placement;
   }
 }
 

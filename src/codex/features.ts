@@ -165,7 +165,8 @@ function editCodexConfigToml(
  * the same way.
  */
 function tomlTableBody(content: string, header: string): string | null {
-  const lines = content.split("\n");
+  // Drop the "\r" of CRLF files: "." never matches it, so a commented header would not be found.
+  const lines = content.split(/\r?\n/);
   const escaped = header.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const start = lines.findIndex(l => new RegExp(`^\\s*\\[${escaped}\\]\\s*(?:#.*)?$`).test(l));
   if (start === -1) return null;

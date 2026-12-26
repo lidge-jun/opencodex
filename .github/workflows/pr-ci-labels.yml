@@ -25,13 +25,13 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout the script (default-branch trusted code)
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       - name: Restart the CI run if it read the labels before this change
-        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           script: |
             const { applyCiLabels } = require('./.github/scripts/pr-ci-labels.cjs');

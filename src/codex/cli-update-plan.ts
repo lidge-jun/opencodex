@@ -12,7 +12,7 @@ import { CODEX_CLI_REGISTRY, isSha512Integrity, codexCliArtifactSetAsync, codexC
 export { CODEX_CLI_REGISTRY } from "./cli-update-artifacts";
 import { windowsCodexCliPlanEvidence, windowsCodexCliToolchainDigest, withWindowsCodexCliPlanToolchain } from "./cli-windows-plan-provenance";
 import { windowsCliApplyPrefixSupported } from "./cli-update-job-store-windows";
-import { windowsInstallNamespaceSupported } from "./cli-update-windows-observation";
+import { checkWindowsInstallNamespace, type WindowsInstallNamespaceCheck } from "./cli-update-windows-observation";
 import { mayLackImportOption, nodeWithoutImportOption, npmNodeUnsupported, windowsNpmExecutionArgs } from "./windows-npm-execution";
 import { redactUserPath } from "../lib/redact";
 import {
@@ -58,6 +58,7 @@ export type CodexCliUpdateRefusal =
   | "windows_inspection_deferred"
   | "permission_check_timeout"
   | "windows_apply_disabled"
+  | "installation_readback_limit"
   | "not_managed"
   | "installed_version_unverified"
   | "install_content_unverified"
@@ -154,14 +155,14 @@ const REGISTRY_TIMEOUT_MS = 12_000;
 
 /** The install argv this plan quotes for the operator to read, in argv form. */
 export function codexCliUpdateCommand(version: string): readonly string[] {
-  // The displayed command must reproduce the artifact the plan bound: without the
-  // pinned registry the operator's npmrc could silently substitute another origin
-  // for the same package@version string.
+  // npm resolves scoped packages using the scope's registry before the default.
+  // Keep both explicit in the displayed command, including the latest fallback.
   return Object.freeze([
     "npm",
     "install",
     "-g",
     "--registry=" + CODEX_CLI_REGISTRY,
+    "--@openai:registry=" + CODEX_CLI_REGISTRY,
     `${CODEX_CLI_PACKAGE}@${version}`,
   ]);
 }
@@ -791,17 +792,20 @@ async function createPlan(deps: CodexCliUpdatePlanDeps): Promise<CodexCliUpdateP
     return refusedPlan("blocked_active_session", report, channel, target, Object.freeze({ state: "active" as const, matches }));
   }
 
-  const applicable = platform !== "win32" || (!!windowsEvidence && windowsEvidence.arch === "x64"
-    && target.artifacts?.platform === "win32" && target.artifacts.arch === "x64"
-    && process.platform === "win32" && process.arch === "x64"
-    && windowsInstallNamespaceSupported(windowsEvidence.prefix)
-    && await windowsCliApplyPrefixSupported(windowsEvidence.prefix));
+  const windowsRefusal: CodexCliUpdateRefusal | null = platform !== "win32"
+    ? null
+    : !windowsEvidence || windowsEvidence.arch !== "x64"
+      || target.artifacts?.platform !== "win32" || target.artifacts.arch !== "x64"
+      || process.platform !== "win32" || process.arch !== "x64"
+      ? orTimeout("windows_apply_disabled")
+      : await evaluateWindowsApplyRefusal(windowsEvidence.prefix);
+  const applicable = windowsRefusal === null;
   return Object.freeze({
     schemaVersion: CODEX_CLI_UPDATE_SCHEMA_VERSION,
     package: CODEX_CLI_PACKAGE,
     channel,
     applicable,
-    refusal: applicable ? null : orTimeout("windows_apply_disabled"),
+    refusal: windowsRefusal,
     planId: codexCliUpdatePlanId({
       platform,
       provenance: report.provenance,
@@ -826,4 +830,20 @@ async function createPlan(deps: CodexCliUpdatePlanDeps): Promise<CodexCliUpdateP
     installContentDigest: report.installContentDigest,
     command: codexCliUpdateCommand(target.version),
   });
+}
+
+/** Decide whether a verified Windows x64 prefix can apply, surfacing readback-limit and timeout refusals distinctly. */
+export async function evaluateWindowsApplyRefusal(
+  prefix: string,
+  deps: {
+    readonly checkNamespace?: (prefix: string) => WindowsInstallNamespaceCheck;
+    readonly prefixSupported?: (prefix: string) => Promise<boolean>;
+    readonly timedOut?: () => boolean;
+  } = {},
+): Promise<CodexCliUpdateRefusal | null> {
+  const namespace = (deps.checkNamespace ?? checkWindowsInstallNamespace)(prefix);
+  if (namespace === "installation_readback_limit") return "installation_readback_limit";
+  if (namespace !== "supported") return "windows_apply_disabled";
+  if (await (deps.prefixSupported ?? windowsCliApplyPrefixSupported)(prefix)) return null;
+  return (deps.timedOut ?? windowsOwnerAclTimedOut)() ? "permission_check_timeout" : "windows_apply_disabled";
 }

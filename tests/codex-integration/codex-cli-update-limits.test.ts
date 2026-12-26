@@ -353,7 +353,16 @@ describe("the list of update jobs", () => {
 
   test.skipIf(process.platform === "win32" && process.arch !== "x64")("the same request twice at the same moment installs once", async () => {
     for (let round = 0; round < (process.platform === "win32" ? 1 : 10); round++) {
-      const home = await newHome(); await full(home);
+      const root = await newHome();
+      let home = root;
+      if (process.platform === "win32") {
+        // The store checks the config parent before opening the config directory.
+        // Give it the hardened fixture root instead of the host's temp directory.
+        home = join(root, "config");
+        mkdirSync(home);
+        await hardenSecretDirAsync(home, { required: true });
+      }
+      await full(home);
       let installs = 0;
       const answers = await Promise.allSettled([0, 1].map(async () => {
         const admitted = await request(home, "request-new");

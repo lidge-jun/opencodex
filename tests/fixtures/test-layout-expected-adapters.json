@@ -64,6 +64,7 @@
   "anthropic-instance-pool-parity.test.ts": "adapters/anthropic",
   "anthropic-instance-quota.test.ts": "adapters/anthropic",
   "anthropic-instance-recovery.test.ts": "adapters/anthropic",
+  "anthropic-late-tool-result.test.ts": "adapters/anthropic",
   "anthropic-message-stop-termination.test.ts": "adapters/anthropic",
   "anthropic-messages-passthrough-oauth.test.ts": "adapters/anthropic",
   "anthropic-messages-passthrough.test.ts": "adapters/anthropic",
