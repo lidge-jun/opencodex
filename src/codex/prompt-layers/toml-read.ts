@@ -141,7 +141,7 @@ export function scopedRootLines(content: string): string[] {
 export function tableLines(content: string, header: string): string[] | null {
   const lines = content.split("\n");
   const escaped = header.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const start = lines.findIndex(l => new RegExp(`^\\s*\\[${escaped}\\]\\s*(?:#.*)?$`).test(l));
+  const start = lines.findIndex(l => new RegExp(`^\\s*\\[${escaped}\\]\\s*(?:#[^\\n]*)?$`).test(l));
   if (start === -1) return null;
   const rest = lines.slice(start + 1);
   const end = rest.findIndex(l => TABLE_HEADER.test(l));
@@ -165,7 +165,7 @@ export function scopedBool(content: string, table: string | null, key: string): 
   let from = 0;
   if (table !== null) {
     const escaped = table.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const header = new RegExp(`^\\s*\\[${escaped}\\]\\s*(?:#.*)?$`);
+    const header = new RegExp(`^\\s*\\[${escaped}\\]\\s*(?:#[^\\n]*)?$`);
     from = lines.findIndex((l, i) => top(i) && header.test(l)) + 1;
     if (from === 0) return null;
   }
@@ -178,10 +178,11 @@ export function scopedBool(content: string, table: string | null, key: string): 
   return null;
 }
 
+/** Lines keep the "\r" of a CRLF file. "." never matches it, so comments are matched with [^\n]. */
 export function boolInLines(lines: string[], key: string): boolean | null {
   for (const line of lines) {
     const head = matchKeyHead(line, key);
-    const m = head === null ? null : /^(true|false)\s*(?:#.*)?$/.exec(head.rest);
+    const m = head === null ? null : /^(true|false)\s*(?:#[^\n]*)?$/.exec(head.rest);
     if (m) return m[1] === "true";
   }
   return null;

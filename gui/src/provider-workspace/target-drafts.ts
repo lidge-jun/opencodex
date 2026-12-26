@@ -14,8 +14,9 @@
  */
 import { canConfigureResponsesReasoningReplay } from "../responses-reasoning-replay";
 import { isCatalogProviderId } from "../provider-icons";
+import { openAiAccountProviderState } from "../provider-payload";
 import { isVertexProvider, providerSupportsLiveModelDiscovery, type WorkspaceItem } from "./catalog";
-import type { ProviderUpdatePatch } from "../components/provider-workspace/types";
+import type { ProviderUpdatePatch, SubscriptionRetryEdit } from "../components/provider-workspace/types";
 
 export type ProviderSettingsPacingRule = {
   requestsPerMinute?: number;
@@ -150,6 +151,13 @@ export function pacingSignature(value: WorkspaceItem["requestPacing"] | undefine
     [value?.keys?.requestsPerMinute ?? null, value?.keys?.minIntervalMs ?? null, value?.keys?.maxConcurrentRequests ?? null],
     models,
   ]);
+}
+
+// The same provider name can survive a change of adapter, endpoint or auth mode.
+// A hold-only policy on key auth would opt the replacement into three sends.
+function subscriptionTarget(target: Parameters<typeof openAiAccountProviderState>[0]): boolean {
+  const state = openAiAccountProviderState(target);
+  return state === "ready" || state === "disabled";
 }
 
 function subscriptionRetries(item: WorkspaceItem): string {
@@ -316,6 +324,7 @@ export function providerSettingsFieldsDirty(draft: ProviderSettingsDraft, saved:
   const liveModelDiscoverySupported = providerSupportsLiveModelDiscovery(saved.name, saved);
   const savedLiveModels = liveModelDiscoverySupported ? saved.liveModels !== false : false;
   const savedCursorHttpVersion = effectiveCursorHttpVersion(saved.upstreamHttpVersion);
+  const subscription = saved.name === "openai" && subscriptionTarget(saved) && subscriptionTarget(draft);
   const supportsReasoningReplay = !isCatalogProviderId(saved.name)
     && canConfigureResponsesReasoningReplay({ adapter, baseUrl: draft.baseUrl, authMode: draft.authMode });
   return (supportsReasoningReplay && draft.preserveReasoningReplay !== (saved.preserveResponsesReasoningContent === true))
@@ -323,13 +332,13 @@ export function providerSettingsFieldsDirty(draft: ProviderSettingsDraft, saved:
     || draft.baseUrl.trim() !== saved.baseUrl
     || (vertexSettings && (draft.project.trim() !== (saved.project ?? "") || draft.location.trim() !== (saved.location ?? "")))
     || draft.defaultModel.trim() !== (saved.defaultModel ?? "")
-    || (saved.name === "openai" && draft.codexDaybreakModel !== (saved.codexDaybreakModel ?? ""))
     || draft.authMode !== String(saved.authMode ?? (saved.keyOptional ? "local" : "key"))
     || (adapter === "anthropic" && draft.authMode === "key" && draft.apiKeyTransport !== (saved.apiKeyTransport ?? "x-api-key"))
     || draft.note.trim() !== (saved.note ?? "")
     || draft.allowPrivateNetwork !== (saved.allowPrivateNetwork ?? false)
     || draft.liveModels !== savedLiveModels
-    || (saved.name === "openai" && (draft.subscriptionRetries !== subscriptionRetries(saved)
+    || (subscription && (draft.codexDaybreakModel !== (saved.codexDaybreakModel ?? "")
+      || draft.subscriptionRetries !== subscriptionRetries(saved)
       || draft.subscriptionRetryHoldMs !== subscriptionRetryHoldMs(saved)
       || (Number(draft.subscriptionRetries) > 0 && draft.extendedOverloadWait !== (saved.transientRetryOn5xx?.overloadBackoff === "extended"))))
     || (adapter === "cursor" && draft.cursorHttpVersion !== savedCursorHttpVersion);
@@ -366,7 +375,9 @@ export function providerSettingsDeltaPatch(
   if (adapter !== baselineAdapter) patch.adapter = adapter;
   if (nextBaseUrl !== baseline.baseUrl.trim()) patch.baseUrl = nextBaseUrl;
   if (draft.defaultModel.trim() !== baseline.defaultModel.trim()) patch.defaultModel = draft.defaultModel.trim();
-  if (saved.name === "openai" && draft.codexDaybreakModel !== baseline.codexDaybreakModel) {
+  const subscription = saved.name === "openai" && subscriptionTarget(saved) && subscriptionTarget(baseline)
+    && subscriptionTarget({ adapter, authMode: draft.authMode, baseUrl: nextBaseUrl });
+  if (subscription && draft.codexDaybreakModel !== baseline.codexDaybreakModel) {
     patch.codexDaybreakModel = draft.codexDaybreakModel || null;
   }
   if (draft.authMode !== baseline.authMode) patch.authMode = draft.authMode;
@@ -384,22 +395,13 @@ export function providerSettingsDeltaPatch(
   const waitChanged = draft.extendedOverloadWait !== baseline.extendedOverloadWait;
   const holdChanged = draft.subscriptionRetryHoldMs !== baseline.subscriptionRetryHoldMs;
   const retries = countChanged ? draft.subscriptionRetries : subscriptionRetries(saved);
-  if (saved.name === "openai" && (countChanged || holdChanged || (waitChanged && Number(retries) > 0))) {
-    if (countChanged && retries === "") {
-      patch.transientRetryOn5xx = null;
-    } else {
-      const retryPolicy = { ...(saved.transientRetryOn5xx ?? {}) };
-      if (countChanged) retryPolicy.attempts = Number(retries) + 1;
-      if (holdChanged) {
-        delete retryPolicy.holdMaxMs;
-        if (draft.subscriptionRetryHoldMs !== "") retryPolicy.holdMaxMs = Number(draft.subscriptionRetryHoldMs);
-      }
-      if (waitChanged || (countChanged && Number(retries) === 0)) {
-        delete retryPolicy.overloadBackoff;
-        if (Number(retries) > 0 && draft.extendedOverloadWait) retryPolicy.overloadBackoff = "extended";
-      }
-      patch.transientRetryOn5xx = retryPolicy;
-    }
+  if (subscription && (countChanged || holdChanged || (waitChanged && Number(retries) > 0))) {
+    // Do not echo untouched settings. The server merges the edit under its write lock.
+    const edit: SubscriptionRetryEdit = {};
+    if (countChanged) edit.attempts = retries === "" ? null : Number(retries) + 1;
+    if (holdChanged) edit.holdMaxMs = draft.subscriptionRetryHoldMs === "" ? null : Number(draft.subscriptionRetryHoldMs);
+    if (waitChanged && Number(retries) > 0) edit.overloadBackoff = draft.extendedOverloadWait ? "extended" : null;
+    patch.transientRetryOn5xx = { edit };
   }
   if (adapter === "cursor" && draft.cursorHttpVersion !== baseline.cursorHttpVersion) {
     patch.upstreamHttpVersion = draft.cursorHttpVersion === "http1.1" ? "http1.1" : null;
@@ -428,22 +430,25 @@ export function rebaseProviderSettingsDraft(
 ): ProviderSettingsDraft {
   const pick = <K extends keyof ProviderSettingsDraft>(key: K): ProviderSettingsDraft[K] =>
     providerSettingsValueSignature(draft[key]) === providerSettingsValueSignature(oldBaseline[key]) ? latest[key] : draft[key];
+  const sameSubscription = subscriptionTarget(oldBaseline) && subscriptionTarget(draft) && subscriptionTarget(latest);
+  const retries = sameSubscription ? pick("subscriptionRetries") : latest.subscriptionRetries;
+  const extended = sameSubscription ? pick("extendedOverloadWait") : latest.extendedOverloadWait;
   const rebased: ProviderSettingsDraft = {
     adapter: pick("adapter"),
     baseUrl: pick("baseUrl"),
     project: pick("project"),
     location: pick("location"),
     defaultModel: pick("defaultModel"),
-    codexDaybreakModel: pick("codexDaybreakModel"),
+    codexDaybreakModel: sameSubscription ? pick("codexDaybreakModel") : latest.codexDaybreakModel,
     authMode: pick("authMode"),
     apiKeyTransport: pick("apiKeyTransport"),
     note: pick("note"),
     allowPrivateNetwork: pick("allowPrivateNetwork"),
     preserveReasoningReplay: pick("preserveReasoningReplay"),
     liveModels: pick("liveModels"),
-    subscriptionRetries: pick("subscriptionRetries"),
-    subscriptionRetryHoldMs: pick("subscriptionRetryHoldMs"),
-    extendedOverloadWait: pick("extendedOverloadWait"),
+    subscriptionRetries: retries,
+    subscriptionRetryHoldMs: sameSubscription ? pick("subscriptionRetryHoldMs") : latest.subscriptionRetryHoldMs,
+    extendedOverloadWait: Number(retries) > 0 && extended,
     cursorHttpVersion: pick("cursorHttpVersion"),
     pacingEnabled: pick("pacingEnabled"),
     keyPacing: pick("keyPacing"),

@@ -136,6 +136,12 @@ interface LogFailureAttribution {
 }
 
 interface LogAttempt extends LogFailureAttribution {
+  codexWsStage?: {
+    sent: boolean;
+    closeCode: number | null;
+    relayedEvents: number;
+    terminalEvent: string | null;
+  };
   ordinal: number;
   provider: string;
   model: string;
@@ -201,6 +207,8 @@ export interface LogEntry extends LogFailureAttribution {
    * numeric HTTP status alone and reported an incomplete 200 as a plain success.
    */
   terminalStatus?: string;
+  terminalSource?: string;
+  transportPhase?: string;
   closeReason?: "terminal" | "client_cancel" | "non_stream" | "body_stall" | "body_overflow";
   /** Upstream spend for the whole logical request, aggregated across attempts and combo children. */
   spend?: RequestSpendTotals;

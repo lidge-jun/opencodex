@@ -217,6 +217,19 @@ describe("runGeminiWebSearch request shape (review P1)", () => {
     }
   });
 
+  test("a refusal redacts a credential that the 200 character limit would cut in half", async () => {
+    accountSets = { "google-antigravity": { accounts: [{ id: "a1", credential: { projectId: "proj-9" } }], activeAccountId: "a1" } };
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(`${"x".repeat(180)} ocx_data_${"a1".repeat(20)} tail`, { status: 400 })) as unknown as typeof fetch;
+    try {
+      const out = await runGeminiWebSearch("q", "google-antigravity", cca, { model: "gemini-3.7-flash", reasoning: "low", timeoutMs: 5000 });
+      expect(out.error).toBe(`gemini sidecar HTTP 400: ${"x".repeat(180)} [REDACTED] tail`);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
   test("an abort immediately after headers cancels and settles the response body", async () => {
     const parent = new AbortController();
     let bodyCancelled = false;

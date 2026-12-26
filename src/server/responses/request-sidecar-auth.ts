@@ -172,7 +172,18 @@ export async function prepareResponsesSidecarAuth(
   const routedCompaction = parsed._compactionRequest === true
     && (!supportsNativeResponsesCompactionTrigger(route.provider) || parsed._portableCompaction === true);
   const preserveCompactionPrefix = routedCompaction && transportState.adapter.name === "anthropic";
-  if (routedCompaction) parsed.context.messages = omitEarlierCompactionImages(parsed.context.messages);
+  // Replacing an earlier image with a note rewrites the cached prefix from that message on. Under
+  // anthropicStableImageHistory the first attempt therefore keeps the images the ordinary turn already sent;
+  // a retry after a size refusal and a model that cannot read images still get the notes (#7307).
+  const keepCompactionImages = preserveCompactionPrefix
+    && route.provider.anthropicStableImageHistory === true
+    && options.compactionRecoveryAttempted !== true
+    && !requiresVisionPreprocessing(config, route.provider, route.modelId, route.providerName);
+  if (routedCompaction) {
+    const projected = omitEarlierCompactionImages(parsed.context.messages);
+    if (keepCompactionImages) parsed._compactionImagesKept = projected.some((message, index) => message !== parsed.context.messages[index]);
+    else parsed.context.messages = projected;
+  }
   const needsOpenAiVision = !skipVision
     && shouldResolveOpenAiVisionSidecar(responsesVisionConfig(requestContext), route.provider, route.modelId, parsed, route.providerName,
       visionAdmissionScope(config, options));

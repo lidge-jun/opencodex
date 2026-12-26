@@ -472,6 +472,17 @@ test("nothing can be spent while credit details load, and a late answer for anot
   expect(posts).toEqual([expect.objectContaining({ route: "consume-confirmed", accountReceipt: ACCOUNT_RECEIPT, accountId: "pool-b", creditId: "cr-soon" })]);
 });
 
+test("a sign-in that cannot spend sees why before confirming, and nothing is posted", async () => {
+  creditsFor["pool-a"] = async () => Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: MIXED, sessionCanSpend: false });
+  await mountPool([poolAccount("pool-a", "a@example.test")]);
+  await openPopup("a@example.test");
+  expect(host.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair --origin");
+  expect(buttonByText("Review reset")?.disabled).toBe(true);
+  await click(buttonByText("Review reset"));
+  expect(buttonByText("Redeem 1 reset")).toBeNull();
+  expect(posts).toEqual([]);
+});
+
 /** Shared-modal checks. The current and the classic pool render this same component with the same props. */
 const enT = (async () => (await import("../src/i18n/shared")))();
 async function renderModal(props: Partial<Parameters<typeof CodexAccountResetModal>[0]>) {
@@ -1098,6 +1109,8 @@ test("redeemResetCredit classifies chosen-credit answers as settled, unknown or 
     [async () => Response.json({ error: "Invalid creditId format" }, { status: 400 }), "rejected", "codexAuth.resetError"],
     [async () => Response.json({ error: "Upstream error 400" }, { status: 400 }), "unknown", undefined],
     [async () => new Response("bad request", { status: 400 }), "unknown", undefined],
+    [async () => Response.json({ error: { code: "session_required" } }, { status: 403 }), "rejected", "resetSession.required"],
+    [async () => Response.json({ error: "Upstream error 403" }, { status: 403 }), "unknown", undefined],
   ];
   for (const [answer, attempt, toast] of cases) {
     consume = answer;

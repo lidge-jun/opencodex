@@ -1,3 +1,4 @@
+import { copyLoweredAgentMarks, loweredAgentIndices, restoreLoweredAgentMessages } from "./item-provenance";
 import { existsSync, mkdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { atomicWriteFileAsync, chmodIfDrifted, getConfigDir, resolveWriteTarget } from "../config";
@@ -280,17 +281,19 @@ function serializedBytes(value: unknown): number | null {
 }
 
 function measureResidentEntry(id: string, entry: ResidentInput): ResidentResponseState | null {
+  const indices = loweredAgentIndices(entry.items);
   const sizeBytes = serializedBytes({
     responseId: id,
     createdAt: entry.createdAt,
     ...(entry.clientThreadId ? { clientThreadId: entry.clientThreadId } : {}),
     ...(entry.replayOwnerKey ? { replayOwnerKey: entry.replayOwnerKey } : {}),
     items: entry.items,
+    loweredAgentIndices: indices,
     ...(entry.providerOutputStart !== undefined ? { providerOutputStart: entry.providerOutputStart } : {}),
     ...(entry.providers ? { providers: entry.providers } : {}),
     ...(entry.unforcedStoreFalse ? { unforcedStoreFalse: entry.unforcedStoreFalse } : {}),
   });
-  return sizeBytes === null ? null : { kind: "resident", ...entry, sizeBytes };
+  return sizeBytes === null ? null : { kind: "resident", ...entry, loweredAgentIndices: indices, sizeBytes };
 }
 
 function considerBudgetCandidate(id: string, entry: StoredResponseState): void {
@@ -383,6 +386,21 @@ function replaceWithSpillFailure(
   }
 }
 
+function spillStub(id: string, entry: ResidentResponseState, ref: ResponseSpillRef): SpilledResponseState {
+  const base: Omit<SpilledResponseState, "sizeBytes"> = {
+    kind: "spill",
+    createdAt: entry.createdAt,
+    ...(entry.clientThreadId ? { clientThreadId: entry.clientThreadId } : {}),
+    ...(entry.replayOwnerKey ? { replayOwnerKey: entry.replayOwnerKey } : {}),
+    ...(entry.providerOutputStart !== undefined ? { providerOutputStart: entry.providerOutputStart } : {}),
+    ...(entry.providers ? { providers: entry.providers } : {}),
+    ...(entry.unforcedStoreFalse ? { unforcedStoreFalse: entry.unforcedStoreFalse } : {}),
+    loweredAgentIndices: entry.loweredAgentIndices,
+    spill: ref,
+  };
+  return { ...base, sizeBytes: stubSize(id, base) };
+}
+
 function swapResidentForSpill(id: string, expected: ResidentResponseState, ref: ResponseSpillRef): boolean {
   if (expected.connectionOwned === true) {
     // Memory-only entries can never become stubs. A queued write reaching this sink is
@@ -391,17 +409,7 @@ function swapResidentForSpill(id: string, expected: ResidentResponseState, ref: 
     deleteResponseSpill(ref);
     return false;
   }
-  const base: Omit<SpilledResponseState, "sizeBytes"> = {
-    kind: "spill",
-    createdAt: expected.createdAt,
-    ...(expected.clientThreadId ? { clientThreadId: expected.clientThreadId } : {}),
-    ...(expected.replayOwnerKey ? { replayOwnerKey: expected.replayOwnerKey } : {}),
-    ...(expected.providerOutputStart !== undefined ? { providerOutputStart: expected.providerOutputStart } : {}),
-    ...(expected.providers ? { providers: expected.providers } : {}),
-    ...(expected.unforcedStoreFalse ? { unforcedStoreFalse: expected.unforcedStoreFalse } : {}),
-    spill: ref,
-  };
-  const next: SpilledResponseState = { ...base, sizeBytes: stubSize(id, base) };
+  const next = spillStub(id, expected, ref);
   if (!replaceMapEntry(id, next, expected)) {
     deleteResponseSpill(ref);
     return false;
@@ -428,17 +436,7 @@ function replaceSpillEntryAtomically(
       ...(candidate.providers ? { providers: candidate.providers } : {}),
       ...(candidate.unforcedStoreFalse ? { unforcedStoreFalse: candidate.unforcedStoreFalse } : {}),
     });
-    const base: Omit<SpilledResponseState, "sizeBytes"> = {
-      kind: "spill",
-      createdAt: candidate.createdAt,
-      ...(candidate.clientThreadId ? { clientThreadId: candidate.clientThreadId } : {}),
-      ...(candidate.replayOwnerKey ? { replayOwnerKey: candidate.replayOwnerKey } : {}),
-      ...(candidate.providerOutputStart !== undefined ? { providerOutputStart: candidate.providerOutputStart } : {}),
-      ...(candidate.providers ? { providers: candidate.providers } : {}),
-      ...(candidate.unforcedStoreFalse ? { unforcedStoreFalse: candidate.unforcedStoreFalse } : {}),
-      spill: ref,
-    };
-    const next: SpilledResponseState = { ...base, sizeBytes: stubSize(id, base) };
+    const next = spillStub(id, candidate, ref);
     if (!replaceMapEntry(id, next, expected)) {
       deleteResponseSpill(ref);
       return;
@@ -545,7 +543,10 @@ function admitOversizedCandidate(
   candidate: ResidentResponseState,
   expected?: StoredResponseState,
 ): void {
-  if (candidate.sizeBytes > responseSpillPayloadCap()) {
+  // The resident measurement includes snapshot-only indices. Only reject a definite
+  // overflow here; the publisher checks the exact encoded spill size below.
+  const snapshotBytes = serializedBytes({ loweredAgentIndices: candidate.loweredAgentIndices }) ?? 0;
+  if (candidate.sizeBytes - snapshotBytes > responseSpillPayloadCap()) {
     admissionCounters.oversizedDrops += 1;
     replaceWithSpillFailure(id, expected, { deferSpillUnlink: true });
     return;
@@ -573,17 +574,7 @@ function admitOversizedCandidate(
       replaceWithSpillFailure(id, expected, { deferSpillUnlink: true });
       return;
     }
-    const base: Omit<SpilledResponseState, "sizeBytes"> = {
-      kind: "spill",
-      createdAt: candidate.createdAt,
-      ...(candidate.clientThreadId ? { clientThreadId: candidate.clientThreadId } : {}),
-      ...(candidate.replayOwnerKey ? { replayOwnerKey: candidate.replayOwnerKey } : {}),
-      ...(candidate.providerOutputStart !== undefined ? { providerOutputStart: candidate.providerOutputStart } : {}),
-      ...(candidate.providers ? { providers: candidate.providers } : {}),
-      ...(candidate.unforcedStoreFalse ? { unforcedStoreFalse: candidate.unforcedStoreFalse } : {}),
-      spill: ref,
-    };
-    const next: SpilledResponseState = { ...base, sizeBytes: stubSize(id, base) };
+    const next = spillStub(id, candidate, ref);
     if (!replaceMapEntry(id, next, expected)) {
       deleteResponseSpill(ref);
       return;
@@ -1091,6 +1082,11 @@ function materializeEntry(
     replaceWithSpillFailure(id, entry);
     return { ok: false, failure: { code: "previous_response_not_found", reason: "spill_corrupt" } };
   }
+  if (result.payload.loweredAgentIndices === undefined
+    && !restoreLoweredAgentMessages(result.payload.items, entry.loweredAgentIndices)) {
+    spillCounters.readFailures += 1;
+    return { ok: false, failure: { code: "previous_response_not_found", reason: "spill_corrupt" } };
+  }
   const state = measureResidentEntry(id, {
     createdAt: result.payload.createdAt,
     ...(result.payload.clientThreadId ? { clientThreadId: result.payload.clientThreadId } : {}),
@@ -1138,8 +1134,11 @@ export function expandPreviousResponseInput(body: unknown, clientThreadId?: stri
     replayFailures.set(request, materialized.failure);
     return body;
   }
-  const expanded = expandStoredResponseInput(request, inputItems(request.input), materialized.state);
+  const input = inputItems(request.input);
+  const expanded = expandStoredResponseInput(request, input, materialized.state);
   if (expanded.overlap) {
+    // The verified window came from the client, so its JSON objects lack the cache's private marks.
+    copyLoweredAgentMarks(materialized.state.items, input, expanded.prefixLength);
     replayOverlapSkips += 1;
     clientCarriedReplays.add(expanded.body);
   }
@@ -1173,6 +1172,8 @@ export function copyPreviousResponseReplayProvenance(source: unknown, target: un
   if (!Array.isArray(input) || prefixLength > input.length) return;
   replayedInputPrefixLengths.set(target, prefixLength);
   if (clientCarriedReplays.has(source)) clientCarriedReplays.add(target);
+  const original = (source as { input?: unknown }).input;
+  if (Array.isArray(original)) copyLoweredAgentMarks(original, input, prefixLength);
 }
 
 /** True when this exact request could not replay because its task scope did not match. */

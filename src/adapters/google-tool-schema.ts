@@ -102,6 +102,8 @@ export interface GoogleToolSchemaSanitizeResult {
 }
 
 interface SanitizeState {
+  /** The declared parameters, for pointers outside $defs and definitions. */
+  root: unknown;
   activeRefs: Set<string>;
   remainingNodes: number;
   budgetReported: boolean;
@@ -205,12 +207,28 @@ function isRecord(value: unknown): value is Schema {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function resolveRef(ref: string, defs: Map<string, unknown>): unknown {
-  // Only local pointers into the schema's own $defs/definitions are safe to inline.
+/**
+ * Follow a local pointer such as "#/properties/from/items". Schema generators write one when the
+ * same schema appears twice, so dropping it left the second property without any type.
+ */
+function resolveLocalPointer(ref: string, root: unknown): unknown {
+  if (!ref.startsWith("#/")) return undefined;
+  let node = root;
+  for (const part of decodeURIComponent(ref.slice(2)).split("/")) {
+    const segment = part.replace(/~1/g, "/").replace(/~0/g, "~");
+    if (Array.isArray(node)) node = /^(?:0|[1-9]\d*)$/.test(segment) ? node[Number(segment)] : undefined;
+    else if (isRecord(node) && Object.hasOwn(node, segment)) node = node[segment];
+    else return undefined;
+  }
+  return node;
+}
+
+function resolveRef(ref: string, defs: Map<string, unknown>, root: unknown): unknown {
+  // Only local pointers into the schema itself are safe to inline.
   const match = /^#\/(?:\$defs|definitions)\/(.+)$/.exec(ref);
-  if (!match) return undefined;
   try {
-    return defs.get(decodeURIComponent(match[1].replace(/~1/g, "/").replace(/~0/g, "~")));
+    return (match && defs.get(decodeURIComponent(match[1].replace(/~1/g, "/").replace(/~0/g, "~"))))
+      ?? resolveLocalPointer(ref, root);
   } catch {
     return undefined;
   }
@@ -655,7 +673,7 @@ function sanitizeSchema(
   } else if (typeof node.$ref === "string" && refDepth >= MAX_DEREF_DEPTH) {
     addGoogleToolSchemaLoss(state.report, "dereference-limit-widened");
   } else if (typeof node.$ref === "string") {
-    const target = resolveRef(node.$ref, defs);
+    const target = resolveRef(node.$ref, defs, state.root);
     if (isRecord(target)) {
       if (state.activeRefs.has(node.$ref)) {
         addGoogleToolSchemaLoss(state.report, "recursive-ref-widened");
@@ -791,6 +809,7 @@ export function sanitizeGeminiToolParametersWithReport(
     const defs = new Map<string, unknown>();
     collectDefs(parameters, defs);
     const state: SanitizeState = {
+      root: parameters,
       activeRefs: new Set(),
       remainingNodes: MAX_SCHEMA_NODES,
       budgetReported: false,

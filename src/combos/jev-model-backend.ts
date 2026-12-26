@@ -128,7 +128,7 @@ export async function resolveJevModelDecision(
   try {
     routeOptions = jevRouteOptions(options.candidates);
     if (routeOptions.length > JEV_MODEL_MAX_OPTIONS) return failed("invalid");
-    const state = buildJevState(options.body, options.candidates);
+    const state = buildJevState(options.body, options.candidates, options);
     if (!hasJevDecisionState(state)) return failed("no_state");
     const encoder = new TextEncoder();
     const serializedBytes = (request: Pick<JevModelRequestBody, "model" | "instructions" | "input">) =>

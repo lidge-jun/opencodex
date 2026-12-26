@@ -78,11 +78,228 @@ for (const strategy of ["quota", "fill-first"] as const) for (const window of ["
   });
 }
 
-for (const window of ["five-hour", "weekly", "max-utilization"] as const) test(`round-robin/${window} is not usage-driven`, async () => {
-  const cfg = config("round-robin", window);
-  const before = resolveAnthropicAccountForSession("unbound", cfg);
-  for (const id of ids) { quota(id, 99); await setAnthropicAccountThreshold(id, 1); }
-  expect(resolveAnthropicAccountForSession("unbound", cfg)).toEqual(before);
+for (const window of ["five-hour", "weekly", "max-utilization"] as const) {
+  test(`round-robin/${window} prefers accounts under their effective threshold and falls back when all are drained (#10208)`, async () => {
+    const [a, b, c] = ids;
+    const cfg = config("round-robin", window);
+    cfg.anthropicAccountPool!.autoSwitchThreshold = 95;
+    const admit = async (sessionKey: string) => {
+      const expected = captureOAuthAccountSelection("anthropic");
+      const pick = resolveAnthropicAccountForSession(sessionKey, cfg);
+      expect(await promoteAnthropicActiveAccount(pick.accountId!, expected, {
+        config: cfg, sessionKey, reason: pick.reason,
+      })).not.toBeNull();
+      return pick;
+    };
+
+    // Account `a` is over threshold while `b` and `c` have headroom: rotate only across `b` and `c`.
+    quota(a, 96); quota(b, 10); quota(c, 10);
+    const underPicks = [];
+    for (let i = 0; i < 6; i++) underPicks.push((await admit(`under-${window}-${i}`)).accountId);
+    expect(underPicks).not.toContain(a);
+    expect(underPicks.filter(id => id === b)).toHaveLength(3);
+    expect(underPicks.filter(id => id === c)).toHaveLength(3);
+
+    // Exactly at threshold (95 >= 95) is also skipped while another account has headroom.
+    quota(a, 95);
+    expect(resolveAnthropicAccountForSession(`at-edge-${window}`, cfg).accountId).not.toBe(a);
+
+    // Per-account override above usage (99) or 0 brings `a` back into rotation.
+    await setAnthropicAccountThreshold(a, 99);
+    const overridePicks = [];
+    for (let i = 0; i < 3; i++) overridePicks.push((await admit(`override-${window}-${i}`)).accountId);
+    expect(overridePicks).toContain(a);
+    await setAnthropicAccountThreshold(a, null);
+
+    // Every account over threshold: falls back to full rotation across all eligible accounts.
+    for (const id of ids) { quota(id, 99); await setAnthropicAccountThreshold(id, 1); }
+    const allDrainedPicks = [];
+    for (let i = 0; i < 3; i++) allDrainedPicks.push((await admit(`drained-${window}-${i}`)).accountId);
+    expect(new Set(allDrainedPicks)).toEqual(new Set(ids));
+  });
+}
+
+async function admitRoundRobin(sessionKey: string, cfg: OcxConfig, model?: string) {
+  const expected = captureOAuthAccountSelection("anthropic");
+  const pick = resolveAnthropicAccountForSession(sessionKey, cfg, Date.now(), null, model);
+  expect(await promoteAnthropicActiveAccount(pick.accountId!, expected, {
+    config: cfg, sessionKey, model, reason: pick.reason,
+  })).not.toBeNull();
+  return pick;
+}
+
+test("round-robin headroom honors max-utilization, zero threshold, unknown usage, bound affinity, and weekly 5h exhaustion (#10208)", async () => {
+  const [a, b, c] = ids;
+
+  // Issue #10208 exact scenario: max-utilization with weekly >= 95% skips `a` for new sessions,
+  // while a session already bound to `a` stays on `a` past the threshold.
+  const maxCfg = config("round-robin", "max-utilization");
+  maxCfg.anthropicAccountPool!.autoSwitchThreshold = 95;
+  maxCfg.anthropicAccountPool!.stickyLimit = 1;
+  bindAnthropicSessionAffinity("existing-on-a", a);
+  setCachedProviderAccountQuotaForTests("anthropic", a, { fiveHourPercent: 20, weeklyPercent: 96, updatedAt: Date.now() });
+  setCachedProviderAccountQuotaForTests("anthropic", b, { fiveHourPercent: 20, weeklyPercent: 40, updatedAt: Date.now() });
+  setCachedProviderAccountQuotaForTests("anthropic", c, { fiveHourPercent: 20, weeklyPercent: 40, updatedAt: Date.now() });
+  expect(resolveAnthropicAccountForSession("existing-on-a", maxCfg)).toMatchObject({ accountId: a, reason: "affinity" });
+  for (let i = 0; i < 6; i++) {
+    expect((await admitRoundRobin(`max-new-${i}`, maxCfg)).accountId).not.toBe(a);
+  }
+
+  // Global threshold 0 disables threshold filtering and rotates across all three accounts.
+  const zeroCfg = config("round-robin", "max-utilization");
+  zeroCfg.anthropicAccountPool!.autoSwitchThreshold = 0;
+  const zeroPicks = [];
+  for (let i = 0; i < 3; i++) zeroPicks.push((await admitRoundRobin(`zero-${i}`, zeroCfg)).accountId);
+  expect(new Set(zeroPicks)).toEqual(new Set(ids));
+
+  // Unknown usage counts as headroom (unprimed b/c still exclude over-threshold a).
+  clearAccountQuotaCache();
+  setCachedProviderAccountQuotaForTests("anthropic", a, { fiveHourPercent: 95, weeklyPercent: 95, updatedAt: Date.now() });
+  for (let i = 0; i < 4; i++) {
+    expect((await admitRoundRobin(`unknown-${i}`, maxCfg)).accountId).not.toBe(a);
+  }
+
+  // Weekly mode skips a 5h-exhausted account for new placements while another account has headroom,
+  // and even when every remaining account is above weekly threshold it prefers non-5h-exhausted accounts.
+  const weeklyCfg = config("round-robin", "weekly");
+  weeklyCfg.anthropicAccountPool!.autoSwitchThreshold = 80;
+  setCachedProviderAccountQuotaForTests("anthropic", a, { fiveHourPercent: 100, weeklyPercent: 10, updatedAt: Date.now() });
+  setCachedProviderAccountQuotaForTests("anthropic", b, { fiveHourPercent: 20, weeklyPercent: 20, updatedAt: Date.now() });
+  setCachedProviderAccountQuotaForTests("anthropic", c, { fiveHourPercent: 20, weeklyPercent: 20, updatedAt: Date.now() });
+  for (let i = 0; i < 4; i++) {
+    expect((await admitRoundRobin(`weekly-5h-${i}`, weeklyCfg)).accountId).not.toBe(a);
+  }
+  setCachedProviderAccountQuotaForTests("anthropic", b, { fiveHourPercent: 20, weeklyPercent: 90, updatedAt: Date.now() });
+  setCachedProviderAccountQuotaForTests("anthropic", c, { fiveHourPercent: 20, weeklyPercent: 90, updatedAt: Date.now() });
+  const weeklyFallbackPicks = [];
+  for (let i = 0; i < 4; i++) weeklyFallbackPicks.push((await admitRoundRobin(`weekly-5h-fallback-${i}`, weeklyCfg)).accountId);
+  expect(weeklyFallbackPicks).not.toContain(a);
+  expect(new Set(weeklyFallbackPicks)).toEqual(new Set([b, c]));
+});
+
+test("round-robin headroom releases a sticky account crossing threshold, lets it rejoin, and keeps manual choice one-shot (#10208)", async () => {
+  const [a, b, c] = ids;
+  const storeOrder = getAccountSet("anthropic")!.accounts.map(row => row.id);
+  const [firstOrder] = storeOrder as [string, string, string];
+  const stickyCfg = config("round-robin", "five-hour");
+  stickyCfg.anthropicAccountPool!.stickyLimit = 3;
+  quota(a, 10); quota(b, 10); quota(c, 10);
+  const firstSticky = (await admitRoundRobin("sticky-1", stickyCfg)).accountId!;
+  expect(firstSticky).toBe(firstOrder);
+  quota(firstSticky, 90);
+  const secondSticky = (await admitRoundRobin("sticky-2", stickyCfg)).accountId!;
+  expect(secondSticky).not.toBe(firstSticky);
+  expect((await admitRoundRobin("sticky-3", stickyCfg)).accountId).toBe(secondSticky);
+  quota(firstSticky, 10);
+  const rejoined = [];
+  for (let i = 0; i < 12; i++) rejoined.push((await admitRoundRobin(`rejoin-${i}`, stickyCfg)).accountId);
+  expect(new Set(rejoined)).toEqual(new Set(ids));
+
+  // Manual selection wins its one-shot dispatch even when over threshold and stickyLimit > 1,
+  // then headroom preference resumes immediately without holding the over-threshold account.
+  quota(a, 96); quota(b, 10); quota(c, 10);
+  await setActiveAccount("anthropic", a);
+  resetAnthropicRoutingForManualSelection(a);
+  expect(resolveAnthropicAccountForSession("manual-over", stickyCfg)).toMatchObject({ accountId: a, reason: "manual" });
+  expect((await admitRoundRobin("manual-over", stickyCfg)).accountId).toBe(a);
+  for (let i = 0; i < 4; i++) {
+    expect((await admitRoundRobin(`post-manual-${i}`, stickyCfg)).accountId).not.toBe(a);
+  }
+});
+
+test("round-robin headroom respects strict model routes, reset-near-weighted fixed cutoffs, and plain failover ring order (#10208)", async () => {
+  const [a, b, c] = ids;
+  const storeOrder = getAccountSet("anthropic")!.accounts.map(row => row.id);
+  const [firstOrder, secondOrder] = storeOrder as [string, string, string];
+
+  // Strict model route keeps its declared accounts under round-robin: skips a hot routed
+  // sibling when another routed account has headroom, and stays inside the route when all
+  // routed accounts are over threshold (never escaping to a cooler outsider).
+  const routeDecision = { position: 1, accounts: [a, b], fallback: false };
+  const routeCfg = config("round-robin", "five-hour");
+  quota(a, 95); quota(b, 10); quota(c, 5);
+  for (let i = 0; i < 4; i++) {
+    expect(resolveAnthropicAccountForSession(`route-under-${i}`, routeCfg, Date.now(), routeDecision).accountId).toBe(b);
+  }
+  quota(b, 95);
+  const routeAllOver = [];
+  for (let i = 0; i < 4; i++) {
+    const expected = captureOAuthAccountSelection("anthropic");
+    const pick = resolveAnthropicAccountForSession(`route-over-${i}`, routeCfg, Date.now(), routeDecision);
+    expect(await promoteAnthropicActiveAccount(pick.accountId!, expected, {
+      config: routeCfg, sessionKey: `route-over-${i}`, reason: pick.reason, routeDecision,
+    })).not.toBeNull();
+    routeAllOver.push(pick.accountId);
+  }
+  expect(routeAllOver).not.toContain(c);
+  expect(new Set(routeAllOver)).toEqual(new Set([a, b]));
+
+  // reset-near-weighted keeps its own fixed cutoffs and does not apply autoSwitchThreshold.
+  clearPoolRotationState();
+  const now = Date.now();
+  const rnwCfg = config("reset-near-weighted", "max-utilization");
+  rnwCfg.anthropicAccountPool!.autoSwitchThreshold = 20;
+  setCachedProviderAccountQuotaForTests("anthropic", a, { fiveHourPercent: 30, weeklyPercent: 30, weeklyResetAt: now + 60_000, updatedAt: now });
+  setCachedProviderAccountQuotaForTests("anthropic", b, { fiveHourPercent: 10, weeklyPercent: 10, updatedAt: now });
+  setCachedProviderAccountQuotaForTests("anthropic", c, { fiveHourPercent: 10, weeklyPercent: 10, updatedAt: now });
+  expect(resolveAnthropicAccountForSession("rnw-fixed", rnwCfg, now).accountId).toBe(a);
+
+  // Failover alternate keeps plain ring order (leaving a failing account is not a placement).
+  clearPoolRotationState();
+  const rrCfg = config("round-robin", "five-hour");
+  quota(firstOrder, 10); quota(secondOrder, 95); quota(storeOrder[2]!, 10);
+  expect(rotateAnthropicAccountOn429(rrCfg, firstOrder, "60")).toBe(secondOrder);
+});
+
+test("round-robin headroom skips an account above threshold on the requested model family while leaving other models eligible (#10208)", async () => {
+  const [a, b, c] = ids;
+  const cfg = config("round-robin", "weekly");
+  cfg.anthropicAccountPool!.autoSwitchThreshold = 80;
+  const resetAt = Date.now() + 3600_000;
+  setCachedProviderAccountQuotaForTests("anthropic", a, {
+    fiveHourPercent: 10, weeklyPercent: 10, fiveHourResetAt: resetAt, weeklyResetAt: resetAt, updatedAt: Date.now(),
+    customWindows: [{ label: "Fable", scope: "model", percent: 90, resetAt, weeklyAllowancePercent: 50 }],
+  });
+  setCachedProviderAccountQuotaForTests("anthropic", b, { fiveHourPercent: 10, weeklyPercent: 10, fiveHourResetAt: resetAt, weeklyResetAt: resetAt, updatedAt: Date.now() });
+  setCachedProviderAccountQuotaForTests("anthropic", c, { fiveHourPercent: 10, weeklyPercent: 10, fiveHourResetAt: resetAt, weeklyResetAt: resetAt, updatedAt: Date.now() });
+
+  for (let i = 0; i < 4; i++) {
+    const expected = captureOAuthAccountSelection("anthropic");
+    const pick = resolveAnthropicAccountForSession(`fable-rr-${i}`, cfg, Date.now(), null, "claude-fable-5-2");
+    expect(pick.accountId).not.toBe(a);
+    expect(await promoteAnthropicActiveAccount(pick.accountId!, expected, {
+      config: cfg, sessionKey: `fable-rr-${i}`, model: "claude-fable-5-2", reason: pick.reason,
+    })).not.toBeNull();
+  }
+  // Sonnet is unaffected by a's Fable window, so `a` participates in Sonnet round-robin.
+  const sonnetPicks = [];
+  for (let i = 0; i < 3; i++) {
+    const expected = captureOAuthAccountSelection("anthropic");
+    const pick = resolveAnthropicAccountForSession(`sonnet-rr-${i}`, cfg, Date.now(), null, "claude-sonnet-4-5");
+    sonnetPicks.push(pick.accountId);
+    expect(await promoteAnthropicActiveAccount(pick.accountId!, expected, {
+      config: cfg, sessionKey: `sonnet-rr-${i}`, model: "claude-sonnet-4-5", reason: pick.reason,
+    })).not.toBeNull();
+  }
+  expect(sonnetPicks).toContain(a);
+});
+
+test("round-robin headroom skips a hot sibling inside the top priority tier without descending a tier (#10208)", async () => {
+  const { setAnthropicAccountPriorityForInstance } = await import("../../../src/oauth/store");
+  const [a, b, c] = ids;
+  const cfg = config("round-robin", "five-hour");
+  await setAnthropicAccountPriorityForInstance("anthropic", a, 10);
+  await setAnthropicAccountPriorityForInstance("anthropic", b, 10);
+  await setAnthropicAccountPriorityForInstance("anthropic", c, 0);
+  quota(a, 95); quota(b, 10); quota(c, 10);
+  for (let i = 0; i < 4; i++) {
+    const expected = captureOAuthAccountSelection("anthropic");
+    const pick = resolveAnthropicAccountForSession(`tier-rr-${i}`, cfg);
+    expect(pick.accountId).toBe(b);
+    expect(await promoteAnthropicActiveAccount(pick.accountId!, expected, {
+      config: cfg, sessionKey: `tier-rr-${i}`, reason: pick.reason,
+    })).not.toBeNull();
+  }
 });
 
 test("manual, affinity and identity-less strategy priorities remain unchanged", async () => {

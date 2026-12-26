@@ -4,6 +4,7 @@
 import {
   clearCapturedSessions,
   deleteCapturedSession,
+  hasRemainingSession,
   getCapturedSessionDetail,
   getCapturedSessionTurn,
   getSessionInspectorSettingsState,
@@ -11,7 +12,7 @@ import {
   updateSessionInspectorSettings,
 } from "../../session-inspector/store";
 import type { SessionInspectorSettings } from "../../session-inspector/types";
-import { SnapshotRemovalUnsupported } from "../../session-inspector/snapshot-removal";
+import { SnapshotRemovalUnsupported, supportsSnapshotRemoval } from "../../session-inspector/snapshot-removal";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import type { ManagementContext } from "./context";
@@ -64,7 +65,14 @@ export async function handleSessionInspectorRoutes(ctx: ManagementContext): Prom
     if (Object.keys(patch).length === 0) {
       return jsonResponse({ error: "provide at least one session-inspector setting" }, 400, req, config);
     }
-    return jsonResponse(updateSessionInspectorSettings(patch), 200, req, config);
+    try {
+      return jsonResponse(updateSessionInspectorSettings(patch), 200, req, config);
+    } catch (error) {
+      if (error instanceof SnapshotRemovalUnsupported) {
+        return jsonResponse({ error: "session_count_trim_unsupported" }, 501, req, config);
+      }
+      throw error;
+    }
   }
 
   if (url.pathname === "/api/session-inspector/sessions" && req.method === "GET") {
@@ -117,6 +125,10 @@ export async function handleSessionInspectorRoutes(ctx: ManagementContext): Prom
     const sessionId = decodePathSegment(sessionMatch[1]!);
     if (!sessionId) return jsonResponse({ error: "invalid_session_id" }, 400, req, config);
     const deleted = deleteCapturedSession(sessionId);
+    if (!deleted && hasRemainingSession(sessionId)) {
+      if (!supportsSnapshotRemoval()) return jsonResponse({ error: "session_delete_unsupported" }, 501, req, config);
+      return jsonResponse({ error: "session_delete_incomplete" }, 409, req, config);
+    }
     if (!deleted) return jsonResponse({ error: "session_not_found" }, 404, req, config);
     return jsonResponse({ ok: true, deleted: sessionId, settings: getSessionInspectorSettingsState() }, 200, req, config);
   }

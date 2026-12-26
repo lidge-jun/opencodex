@@ -21,6 +21,8 @@
  * Routed compaction replaces images that precede the latest non-empty final answer with a note
  * (`omitEarlierCompactionImages`). When such an image exists, the round holding that final answer
  * stays, so the retry keeps the same omission and never sends an image the first attempt left out.
+ * Under `anthropicStableImageHistory` the first Anthropic attempt keeps those images and only the
+ * retry omits them, which the same boundary makes possible.
  *
  * User, developer and system messages, earlier compaction items, the compaction trigger, Codex
  * external task input (a call-less `function_call_output` seed, see `task-input.ts`) and any item

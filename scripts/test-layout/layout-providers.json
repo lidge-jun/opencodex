@@ -133,5 +133,8 @@
   "commandcode-provider-session.test.ts": "providers",
   "provider-header-env-refs.test.ts": "providers",
   "subq-provider.test.ts": "providers",
-  "claude-5-6-metadata.test.ts": "providers"
+  "claude-5-6-metadata.test.ts": "providers",
+  "provider-quota-synthetic-counters.test.ts": "providers",
+  "provider-quota-synthetic-aliases.test.ts": "providers",
+  "codex-catalog-openai-reasoning.test.ts": "codex-integration"
 }

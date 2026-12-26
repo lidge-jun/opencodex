@@ -1,3 +1,4 @@
+import { hasUnknownAgentOrigin, isLoweredAgentMessage } from "../responses/item-provenance";
 import { jevQuotaClause, jevQuotaCriterion, JEV_QUOTA_INSTRUCTION, type JevQuotaSignal } from "./jev-quota";
 import type { JevQuotaTiers, JevQuotaDecisionSummary } from "./jev-quota-config";
 import { boundedJevQuotaPayload, jevQuotaCandidates, withJevQuotaSummary } from "./jev-quota-route";
@@ -123,7 +124,12 @@ export interface JevDecision {
   pinReason?: import("./jev-session-pin-config").JevSessionPinReason;
 }
 
-export interface ResolveJevDecisionOptions {
+interface JevAgentContext {
+  /** The server checks for ciphertext and enforces the requested model's plaintext opt-in. */
+  readAgentText?: (payload: string, fromSlot: boolean) => string;
+}
+
+export interface ResolveJevDecisionOptions extends JevAgentContext {
   body: unknown;
   candidates: readonly JevCandidate[];
   fallback: { targetKey: string; effort: OcxComboDefaultEffort | null };
@@ -174,6 +180,30 @@ function contentText(content: unknown): string {
     if (typeof raw.text === "string") parts.push(raw.text);
   }
   return parts.join("\n");
+}
+
+const AGENT_HEADER = /^\s*Message Type: (NEW_TASK|FOLLOWUP_TASK|MESSAGE|FINAL_ANSWER)\r?\n(?:Task name: \S+\r?\n)?Sender: \S+\r?\nPayload:[ \t]*(?:\r?\n|$)/;
+
+/** An empty assignment still supersedes the parent's request. Replies do not. */
+function messageTask(item: Record<string, unknown>, options: JevAgentContext): string | undefined {
+  const content = item.content;
+  const text = contentText(content);
+  const lowered = isLoweredAgentMessage(item);
+  const header = item.type === "agent_message" || lowered ? AGENT_HEADER.exec(text) : null;
+  if (!header) return !lowered && item.role === "user" ? taskWithoutProtectedEnvelopes(text) || undefined : undefined;
+  if (header[1] === "MESSAGE" || header[1] === "FINAL_ANSWER") return undefined;
+  if (lowered && (!options.readAgentText || !Array.isArray(content) || content.length !== 2
+    || content[0]?.type !== "input_text" || content[1]?.type !== "input_text"
+    || typeof content[0].text !== "string" || content[0].text.trim() !== header[0].trim())) return "";
+  let payload = text.slice(header[0].length);
+  const fromSlot = Array.isArray(content) && content.some(part => isRecord(part) && part.type === "encrypted_content");
+  if (fromSlot) {
+    const slot = content[1];
+    if (!options.readAgentText || content.length !== 2 || content[0]?.type !== "input_text"
+      || payload.trim() || slot?.type !== "encrypted_content" || typeof slot.encrypted_content !== "string") return "";
+    payload = slot.encrypted_content;
+  }
+  return taskWithoutProtectedEnvelopes(options.readAgentText ? options.readAgentText(payload, fromSlot || lowered) : payload);
 }
 
 function outputText(output: unknown): string {
@@ -395,11 +425,15 @@ function hasImageContent(item: Record<string, unknown>): boolean {
   return item.content.some(part => isRecord(part) && (part.type === "input_image" || part.type === "image_url"));
 }
 
-export interface BuildJevStateOptions {
+export interface BuildJevStateOptions extends JevAgentContext {
   /** Include `signals.estimated_tokens` only for self-hosted System One endpoints. */
   includeEstimatedTokens?: boolean;
   /** Positive finite integer input-token estimate. */
   estimatedInputTokens?: number;
+}
+
+function isJevInputItem(item: unknown): item is Record<string, unknown> {
+  return isRecord(item) && !hasUnknownAgentOrigin(item);
 }
 
 /** Extract bounded task/assistant/tool evidence, omit protected envelopes, and attach configured target notes. */
@@ -409,7 +443,7 @@ export function buildJevState(
   options: BuildJevStateOptions = {},
 ): Record<string, unknown> {
   const input = isRecord(body) ? body.input : undefined;
-  let task = "";
+  let task: string | undefined;
   let previousAssistant = "";
   let hasImage = false;
   let toolHistory = false;
@@ -420,21 +454,27 @@ export function buildJevState(
     step.type = "user_turn";
   } else if (Array.isArray(input)) {
     for (const raw of input.slice(-6)) {
-      if (!isRecord(raw)) continue;
+      if (!isJevInputItem(raw)) continue;
       if (raw.type === "function_call_output" || raw.type === "custom_tool_call_output") toolHistory = true;
       if (hasImageContent(raw)) hasImage = true;
     }
-    for (let index = input.length - 1; index >= 0 && (!task || !previousAssistant); index -= 1) {
+    let atTurnEnd = true;
+    for (let index = input.length - 1; index >= 0 && (task === undefined || !previousAssistant); index -= 1) {
       const raw = input[index];
-      if (!isRecord(raw)) continue;
-      if (!task && raw.role === "user") task = taskWithoutProtectedEnvelopes(contentText(raw.content));
+      if (!isJevInputItem(raw)) continue;
+      if (raw.type === "configuration_update" || raw.type === "additional_tools" || raw.type === "compaction_trigger") continue;
+      if (task === undefined && (raw.type === "agent_message" || raw.role === "user")) {
+        task = messageTask(raw, options);
+        if (atTurnEnd && raw.type === "agent_message" && task !== undefined) step.type = "user_turn";
+      }
+      atTurnEnd = false;
       if (!previousAssistant && raw.role === "assistant") {
         previousAssistant = tailWithoutProtectedEnvelopes(contentText(raw.content), ASSISTANT_TAIL_CHARS);
       }
     }
 
     const last = input.at(-1);
-    if (isRecord(last)
+    if (isJevInputItem(last)
       && (last.type === "function_call_output" || last.type === "custom_tool_call_output")) {
       step.type = "tool_step";
       step.last_tool_output_tail = tailWithoutProtectedEnvelopes(outputText(last.output), TOOL_OUTPUT_TAIL_CHARS);
@@ -442,13 +482,13 @@ export function buildJevState(
       if (callId) {
         for (let index = input.length - 2; index >= 0; index -= 1) {
           const call = input[index];
-          if (!isRecord(call) || call.call_id !== callId) continue;
+          if (!isJevInputItem(call) || call.call_id !== callId) continue;
           if (call.type !== "function_call" && call.type !== "custom_tool_call") continue;
           step.tool_call = { name: String(call.name ?? "").slice(0, TOOL_NAME_CHARS) };
           break;
         }
       }
-    } else if (isRecord(last) && last.role === "user") {
+    } else if (isJevInputItem(last) && last.role === "user") {
       step.type = "user_turn";
     }
   }
@@ -467,7 +507,7 @@ export function buildJevState(
     : undefined;
 
   return {
-    task,
+    task: task ?? "",
     signals: {
       has_image: hasImage,
       tool_history: toolHistory,
@@ -775,6 +815,7 @@ export async function resolveJevDecision(options: ResolveJevDecisionOptions): Pr
       if (optionCount > SELF_HOSTED_MAX_OPTIONS) return "invalid";
     }
     const state = buildJevState(options.body, options.candidates, {
+      readAgentText: options.readAgentText,
       includeEstimatedTokens: endpoint.descriptiveCriteria === true && !isDecisions,
       estimatedInputTokens: options.estimatedInputTokens,
     });

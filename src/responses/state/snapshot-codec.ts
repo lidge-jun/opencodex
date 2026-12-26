@@ -1,3 +1,4 @@
+import { restoreLoweredAgentMessages } from "../item-provenance";
 import { readFileSync, statSync, type Stats } from "node:fs";
 import { validReplayOwnerKey } from "./replay-owner";
 import type {
@@ -89,6 +90,7 @@ interface LegacySnapshotState {
   clientThreadId?: unknown;
   replayOwnerKey?: unknown;
   items?: unknown;
+  loweredAgentIndices?: unknown;
   providers?: OcxProviderContinuationState;
   conversationId?: unknown;
   cursorCheckpointUsable?: unknown;
@@ -142,6 +144,7 @@ function loadSnapshotEntry(id: string, value: unknown, store: SnapshotLoadStore,
       ...(anchorFor(Number.MAX_SAFE_INTEGER) !== undefined ? { providerOutputStart: anchorFor(Number.MAX_SAFE_INTEGER) } : {}),
       ...(rec.providers ? { providers: rec.providers } : {}),
       ...(rec.unforcedStoreFalse === true ? { unforcedStoreFalse: true } : {}),
+      loweredAgentIndices: rec.loweredAgentIndices,
       spill: rec.spill,
     };
     store.replaceMapEntry(id, { ...base, sizeBytes: store.stubSize(id, base) });
@@ -153,6 +156,10 @@ function loadSnapshotEntry(id: string, value: unknown, store: SnapshotLoadStore,
   }
   if (rec.kind !== undefined && rec.kind !== "resident") return;
   if (!Array.isArray(rec.items)) return;
+  if (!restoreLoweredAgentMessages(rec.items, rec.loweredAgentIndices)) {
+    store.replaceMapEntry(id, store.tombstone(id, rec.createdAt));
+    return;
+  }
   const providers = rec.providers ?? (typeof rec.conversationId === "string"
     ? {
         cursor: {

@@ -121,19 +121,46 @@ export function forcedMessagesToolChoiceHandling(
   return rejectsForcedToolChoice(modelId) && forcesClientMessagesTool(body) ? forcedToolChoiceHandling(config, userAgent) : undefined;
 }
 
-/**
- * The Messages body with its forced choice replaced by `auto`, for a request forwarded without the
- * bridge. A named tool becomes the only tool offered, as the Anthropic adapter does. A tool declared
- * inline cannot be singled out, so the catalog then stays as it is.
- */
+/** Keep changes to the selected tool in their original position, including withdrawals and reoffers. */
+function keepToolBlock(block: unknown, name: string | undefined): boolean {
+  if (!isRec(block) || (block.type !== "tool_addition" && block.type !== "tool_removal")) return true;
+  const tool = block.tool;
+  if (!name || !isRec(tool)) return false;
+  if (tool.type === "tool_reference") return tool.name === name;
+  return block.type === "tool_addition" && tool.type === "tool_definition"
+    && isRec(tool.definition) && tool.definition.name === name;
+}
+
+/** The model may decline to call the named tool. It must not be offered a different one instead. */
 export function withAutoMessagesToolChoice(body: Readonly<Rec>): Rec {
+  return projectAutoMessagesToolChoice(body).body;
+}
+
+/** A new thread will retain the catalog we forward. Track losses in the filter itself. */
+export function projectAutoMessagesToolChoice(body: Readonly<Rec>): { body: Rec; narrowed: boolean } {
   const choice = body.tool_choice as Rec;
-  return {
+  const copy: Rec = {
     ...body,
-    ...(choice.type === "tool" && Array.isArray(body.tools) && body.tools.some(tool => isRec(tool) && tool.name === choice.name)
-      ? { tools: body.tools.filter(tool => isRec(tool) && tool.name === choice.name) } : {}),
     tool_choice: { type: "auto", ...(choice.disable_parallel_tool_use === true ? { disable_parallel_tool_use: true } : {}) },
   };
+  if (choice.type !== "tool") return { body: copy, narrowed: false };
+  const name = typeof choice.name === "string" ? choice.name : undefined;
+  let narrowed = false;
+  if (Array.isArray(body.tools)) {
+    const tools = body.tools.filter(tool => name && isRec(tool) && tool.name === name);
+    narrowed = tools.length !== body.tools.length;
+    copy.tools = tools;
+  }
+  if (Array.isArray(body.messages)) {
+    copy.messages = body.messages.flatMap(message => {
+      if (!isRec(message) || message.role !== "system" || !Array.isArray(message.content)) return [message];
+      const content = message.content.filter(block => keepToolBlock(block, name));
+      if (content.length === message.content.length) return [message];
+      narrowed = true;
+      return content.length ? [{ ...message, content }] : [];
+    });
+  }
+  return { body: copy, narrowed };
 }
 
 /** A compaction turn: its summary never runs tools, whatever the caller chose. */

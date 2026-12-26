@@ -24,6 +24,14 @@ function quota(overrides: Partial<AccountQuota>): AccountQuota {
 const rowsWithoutIds = (rows: ReturnType<typeof buildQuotaRows>) => rows.map(({ id: _id, ...row }) => row);
 
 describe("buildQuotaRows (WP070)", () => {
+  test("a display-only 5h session leads the rows, tagged, until a measured reading exists", () => {
+    const displayWindows = [{ label: "5h", percent: 21 }];
+    expect(buildQuotaRows(quota({ weeklyPercent: 74, displayWindows }), null, t)
+      .map(r => [r.limitLabel, r.percent, r.notInEffect === true]))
+      .toEqual([["quota.fiveHourLimit", 21, true], ["quota.weeklyLimit", 74, false]]);
+    expect(buildQuotaRows(quota({ fiveHourPercent: 20, displayWindows }), null, t).map(r => r.percent)).toEqual([20]);
+  });
+
   test("five-hour-only and weekly-only render single rows", () => {
     expect(buildQuotaRows(quota({ fiveHourPercent: 12 }), null, t).map(r => r.limitLabel))
       .toEqual(["quota.fiveHourLimit"]);

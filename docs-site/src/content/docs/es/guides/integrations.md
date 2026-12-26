@@ -593,8 +593,10 @@ La asignación automática propone un modelo para cada rol a la vez. OpenCodex c
 
 - Los modelos incluidos en `codexRoleTiers` de la configuración (`{ "fast": [...], "standard": [...], "frontier": [...] }`) reciben ese nivel.
 - Si al menos dos de los demás modelos tienen una puntuación publicada para el dominio del rol, se clasifican por sus valores distintos, sin exigir precio. Puntuaciones iguales comparten nivel y se excluyen los modelos sin puntuación. Las puntuaciones proceden de [Artificial Analysis](https://artificialanalysis.ai) si proporcionas tu propia clave API (véase abajo). Artificial Analysis ya no publica un índice Coding ni Agentic, por lo que todos los dominios usan su Intelligence Index. El bloque `capability` de la respuesta identifica la fuente utilizada.
+- Sin esas puntuaciones, un modelo cuyo nombre indica una familia conocida recibe el nivel de esa familia, tenga o no precio: Haiku, Luna y Flash-Lite son fast; Sonnet, Terra, Sol y Flash son standard; Opus, Fable, Astra y Gemini Pro son frontier. La versión no importa, salvo que una versión mayor anterior baja un nivel mientras haya otra más nueva en tu lista, y una versión anterior se omite cuando otra más nueva no cuesta más. Si ningún modelo alcanza el nivel solicitado, el rol queda sin asignar.
 - Los otros modelos con precio conocido se ordenan por precio y se reparten entre los tres niveles. Si solo hay uno o dos, el más caro es frontier y el otro, si existe, standard.
-- Cuando se recurre a la clasificación por precio, no se proponen modelos sin precio ni nivel configurado. Inclúyelos en la configuración si quieres utilizarlos.
+- Dentro del mismo nivel, se prefiere un modelo configurado, con puntuación o de familia conocida a otro clasificado solo por precio.
+- Cuando se recurre a la clasificación por precio, no se proponen modelos sin precio, familia conocida ni nivel configurado. Inclúyelos en la configuración si quieres utilizarlos.
 
 Para usar Artificial Analysis, crea una clave API gratuita en [artificialanalysis.ai](https://artificialanalysis.ai/data-api/docs) y configúrala como valor literal, referencia `${ENV}` o referencia del llavero:
 
@@ -606,7 +608,7 @@ Para usar Artificial Analysis, crea una clave API gratuita en [artificialanalysi
 }
 ```
 
-opencodex consulta la lista gratuita de modelos de lenguaje (`/api/v2/language/models/free`) una vez al día, con una solicitud por página, dentro del límite diario del nivel gratuito. Sus términos permiten usar los datos para decisiones propias y prohíben redistribuirlos, por lo que la asignación automática mantiene las puntuaciones internas: la respuesta incluye el nivel asignado y la atribución, sin puntuaciones. Si falta la clave o falla la lectura, se usan los niveles y precios configurados; `capability.error` indica el motivo y los campos de atribución de la fuente son null. Se ignora la opción retirada `huggingFace`.
+opencodex consulta la lista gratuita de modelos de lenguaje (`/api/v2/language/models/free`) una vez al día, con una solicitud por página, dentro del límite diario del nivel gratuito. Sus términos permiten usar los datos para decisiones propias y prohíben redistribuirlos, por lo que la asignación automática mantiene las puntuaciones internas: la respuesta incluye el nivel asignado y la atribución, sin puntuaciones. Si falta la clave o falla la lectura, se usan los niveles configurados, las familias y los precios; `capability.error` indica el motivo y los campos de atribución de la fuente son null. Se ignora la opción retirada `huggingFace`.
 
 Artificial Analysis rechaza redirecciones HTTP, lee como máximo diez páginas y 16 MiB en total, y limita cada solicitud a 30 segundos. Una lista más larga se considera una lectura fallida. Las credenciales se envían únicamente a su endpoint API fijo.
 

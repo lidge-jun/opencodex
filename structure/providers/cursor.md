@@ -42,6 +42,8 @@ shell, and fetch exec frames. These frames are denied by default because they by
 approval and sandbox path. `nativeLocalExec: "on"` is the explicit config-owner opt-in for trusted
 local experiments; `off` and the backwards-compatible `codex-sandbox` spelling both fail closed.
 MCP, screen recording, and computer-use stay on their separate explicit executor/MCP config paths.
+Native `ls` lists the first 200 entries; its file total and per-extension counts cover every file
+directly in the directory.
 
 For native `grep` directory searches, `src/adapters/cursor/native-exec-fs.ts` compiles the optional
 filter once with `Bun.Glob`. A pattern without `/` matches each basename at every depth; a pattern
@@ -50,7 +52,8 @@ an optional leading `./` keeps that root-relative scope.
 This supports `**/*.ts`, brace alternatives and character classes; Bun 1.5.0 also supplies extglobs
 and brace ranges. Empty filters keep the unfiltered search. The existing directory walk skips
 `node_modules`, `.git` and symlink entries, collects at most 500 matching files, reads only files
-at most 1,000,000 bytes, and returns at most 200 files with text matches. Glob matching never
+at most 1,000,000 bytes, and returns at most 200 files with text matches. A search that stops at
+either count with files left reports `clientTruncated: true`. Glob matching never
 expands or changes the search root. Explicit single-file searches retain their existing behavior.
 `tests/providers/cursor/cursor-native-grep-globs.test.ts` exercises the dispatch gate, file selection,
 all three output modes, traversal exclusions and runtime-specific syntax.

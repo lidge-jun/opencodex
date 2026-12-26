@@ -1,6 +1,6 @@
 import { rethrowRequestContainerCapacity } from "../request-container-budget";
 import type { ComboExclusion, ComboUnavailableDiagnostics } from "../../combos/resolve";
-import { markProxyError, markProxyQuotaExhaustion } from "../../lib/client-error-body";
+import { attachMessagesLimitHeaders, markProxyError, markProxyQuotaExhaustion } from "../../lib/client-error-body";
 import { appendClientRetryIn, formatClientRetryAfter } from "../../lib/client-retry-after";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { redactSecretString } from "../../lib/redact";
@@ -14,6 +14,8 @@ import {
 } from "../request-decompress";
 import { comboCooldownRetryAfterSeconds, NoAvailableComboTargetsError } from "../../combos";
 import type { AgentTaskRecoveryFailureReason } from "./agent-task-recovery";
+import type { AnthropicLimitWindow } from "../../oauth/anthropic-routing-score";
+import { anthropicUsageLimitHeaders } from "../anthropic-rate-limit-headers";
 
 /**
  * Materialize an upstream error body only when the bounded reader observed a complete,
@@ -273,13 +275,15 @@ export function anthropicPoolCooldownResponse(
     message: string;
     retryableMessage: string;
     retryAfterSeconds: number | null;
-    usageLimit: { readonly resetsAt: number | null } | null;
+    usageLimit: { readonly resetsAt: number | null; readonly window?: AnthropicLimitWindow } | null;
   },
   options: { comboAttempt?: boolean; logCtx?: { errorCode?: string } } = {},
 ): Response {
   if (refusal.usageLimit !== null && !options.comboAttempt) {
     if (options.logCtx) options.logCtx.errorCode = "usage_limit_reached";
-    return markProxyError(formatUsageLimitReachedResponse(refusal.message, refusal.usageLimit.resetsAt, refusal.retryAfterSeconds), refusal.usageLimit.resetsAt === null ? undefined : "usage");
+    const response = formatUsageLimitReachedResponse(refusal.message, refusal.usageLimit.resetsAt, refusal.retryAfterSeconds);
+    attachMessagesLimitHeaders(response, anthropicUsageLimitHeaders(refusal.usageLimit));
+    return markProxyError(response, refusal.usageLimit.resetsAt === null ? undefined : "usage");
   }
   const response = formatErrorResponse(429, "rate_limit_error", refusal.retryableMessage,
     refusal.retryAfterSeconds === null ? undefined : { retryAfter: String(refusal.retryAfterSeconds) });

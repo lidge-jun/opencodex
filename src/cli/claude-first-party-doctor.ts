@@ -15,7 +15,7 @@ import { shouldRouteRemoteDesktopAsCli } from "../claude/intercept/client-class"
 import { claudeInterceptCaCertPath } from "../claude/intercept/local-ca";
 import { pickerCaCertPath, pickerCaFingerprints, pickerLeafCertPath } from "../claude/intercept/picker-ca";
 import { inspectPickerTrust, type PickerTrustState, type SecurityRunner } from "../claude/intercept/picker-trust";
-import { claudeInterceptEnabled, claudeInterceptProxyPort, isLinkedChildConfig } from "../claude/intercept/port-policy";
+import { claudeInterceptConfigured, claudeInterceptProxyPort, isLinkedChildConfig } from "../claude/intercept/port-policy";
 import { readClaudeInterceptProxyToken } from "../claude/intercept/proxy-auth";
 import {
   claudeInterceptProxyUrl,
@@ -38,7 +38,7 @@ export interface InterceptProbeResult {
 
 export interface ClaudeFirstPartyInterceptCheck {
   eligible: boolean;
-  proxyPort: number;
+  proxyPort: number | null;
   connectListening: boolean;
   tlsListenerAlive: boolean | null;
   routeRemoteDesktopAsCli: boolean;
@@ -217,9 +217,10 @@ export async function collectClaudeFirstPartyDoctorReport(
   const hostEnv = deps.hostEnv ?? process.env;
   const isPidAlive = deps.isPidAlive ?? defaultIsPidAlive;
 
-  const eligible = claudeInterceptEnabled(config);
+  const configured = claudeInterceptConfigured(config);
   const linkedChild = isLinkedChildConfig(config);
   const proxyPort = claudeInterceptProxyPort(config, config.port ?? 10100);
+  const eligible = configured && proxyPort !== null;
   const routeRemoteDesktopAsCli = shouldRouteRemoteDesktopAsCli(config, platform, hostEnv);
 
   const observed = observeClaudeDesktopMode(config, { opencodexConfigDir: configDir, claudeConfigDir: claudeDir });
@@ -241,12 +242,16 @@ export async function collectClaudeFirstPartyDoctorReport(
   ].filter(Boolean).join(", ");
   const suffix = modeTag ? ` (${modeTag})` : "";
 
-  if (!eligible) {
+  if (!configured) {
     interceptLevel = firstPartyWanted ? "warn" : "info";
     interceptDetail = `disabled by config or runtimeRole=${config.runtimeRole ?? "standalone"}`;
     if (firstPartyWanted) {
       interceptHint = "Claude 1P is desired but intercept is disabled; enable claudeCode.intercept.enabled (or use ocx link on remote hosts).";
     }
+  } else if (proxyPort === null) {
+    interceptLevel = firstPartyWanted ? "warn" : "info";
+    interceptDetail = "default CONNECT proxy port is outside the TCP port range (probe skipped)";
+    interceptHint = "Set claudeCode.intercept.port to an available TCP port from 1 to 65535 to use Claude 1P.";
   } else if (probe.connectListening && probe.tlsListenerAlive === true) {
     interceptLevel = "ok";
     interceptDetail = `CONNECT proxy on 127.0.0.1:${proxyPort} + TLS listener alive${suffix}`;
@@ -273,8 +278,8 @@ export async function collectClaudeFirstPartyDoctorReport(
   });
   const envRead = readClaudeSettingsEnv(claudeDir, { maxBytes: MAX_STATUS_SETTINGS_BYTES });
   const env = envRead.kind === "env" ? envRead.env : {};
-  const token = readClaudeInterceptProxyToken(configDir);
-  const expectedProxyUrl = token ? claudeInterceptProxyUrl(proxyPort, token) : null;
+  const token = proxyPort === null ? null : readClaudeInterceptProxyToken(configDir);
+  const expectedProxyUrl = token && proxyPort !== null ? claudeInterceptProxyUrl(proxyPort, token) : null;
   const currentProxy = typeof env.HTTPS_PROXY === "string" ? env.HTTPS_PROXY.trim() : null;
   let portMatch = false;
   if (currentProxy) {
@@ -294,12 +299,15 @@ export async function collectClaudeFirstPartyDoctorReport(
       break;
     case "stale": {
       const reasons: string[] = [];
-      if (!tokenMatch) reasons.push("token mismatch");
-      if (!portMatch) reasons.push("port mismatch");
+      if (proxyPort === null) reasons.push("no usable intercept port");
+      else {
+        if (!tokenMatch) reasons.push("token mismatch");
+        if (!portMatch) reasons.push("port mismatch");
+      }
       if (!noProxyOk) reasons.push("NO_PROXY missing loopback");
       settingsLevel = "warn";
       settingsDetail = `owned by opencodex but stale (${reasons.join(", ") || "drift detected"})`;
-      settingsHint = "Refresh ~/.claude/settings.json with `ocx ensure` or `ocx claude config set --first-party on`.";
+      if (proxyPort !== null) settingsHint = "Refresh ~/.claude/settings.json with `ocx ensure` or `ocx claude config set --first-party on`.";
       break;
     }
     case "foreign":
@@ -317,7 +325,7 @@ export async function collectClaudeFirstPartyDoctorReport(
     case "absent":
       settingsLevel = firstPartyWanted ? "warn" : "info";
       settingsDetail = firstPartyWanted ? "no intercept env written (1P is desired)" : "absent (1P not active)";
-      if (firstPartyWanted) {
+      if (firstPartyWanted && proxyPort !== null) {
         settingsHint = desired.desktop
           ? "Apply Claude Desktop first-party settings with `ocx claude desktop apply --first-party`."
           : "Apply Claude CLI first-party settings with `ocx claude config set --first-party on`.";

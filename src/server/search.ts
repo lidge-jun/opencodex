@@ -56,7 +56,7 @@ import type { RequestLogContext } from "./request-log";
 import { codexLogAccountId, decodeRequestErrorResponse } from "./responses";
 import type { AdmissionLease } from "../lib/admission";
 import { codexAccountSelectionForTurn } from "./lifecycle";
-import { codexModelAvailabilityErrorResponse } from "./responses/codex-auth-error";
+import { codexModelAvailabilityErrorResponse, codexSidecarPoolErrorResponse } from "./responses/codex-auth-error";
 
 /**
  * Default TOTAL deadline for one search relay. alpha/search is non-streaming JSON — response
@@ -217,7 +217,7 @@ export async function handleSearch(
       return formatErrorResponse(401, "authentication_error", "Selected Codex account needs reauthentication");
     }
     if (err instanceof CodexModelAvailabilityError) return codexModelAvailabilityErrorResponse(err);
-    if (err instanceof CodexPoolAuthenticationError) return formatErrorResponse(401, "authentication_error", err.message);
+    if (err instanceof CodexPoolAuthenticationError) return codexSidecarPoolErrorResponse(err);
     throw err;
   }
 

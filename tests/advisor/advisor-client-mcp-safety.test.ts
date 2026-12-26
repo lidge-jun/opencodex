@@ -749,6 +749,68 @@ test("external failures discourage repeated worker calls while an explicit retry
   expect(retry.body.advice).toBe("recovered");
 });
 
+test("a failed MCP consultation keeps its retry window across polls and charges only new attempts", async () => {
+  const config = { port: 10100, providers: {}, advisor: {
+    enabled: true, model: "expert/model", policy: "adaptive", maxConsultationsPerTask: 2, contextSharingConsent: "v1",
+  } } as unknown as OcxConfig;
+  const request = { question: "check", budgetId: "retry-window" };
+  let now = Date.UTC(2026, 0, 1);
+  let sends = 0;
+  const budget = createAdvisorTaskBudget(join(tempHome("ocx-advisor-retry-"), "budget.sqlite"));
+  const deps = { budget, now: () => now, consultFn: async () => {
+    sends++;
+    now += 250;
+    return { ok: false, advice: "", error: "advisor HTTP 401", backoffMs: 3_600_000, advisorModel: "expert/model", durationMs: 250 };
+  } };
+  const failure = await runExternalAdvisorConsult(config, request, deps);
+  expect(failure.status).toBe(502);
+  expect(failure.body.error).toEqual({ code: "advisor_failed", message: "advisor HTTP 401" });
+  expect(failure.body.backoffMs).toBe(3_600_000);
+  expect(failure.body.backoffStartedAt).toBe(now);
+  const id = String(failure.body.consultationId);
+  now += 10_000;
+  const polled = await runExternalAdvisorConsult(config, { consultationId: id }, deps);
+  expect(polled).toEqual(failure);
+  const mcp = await callAdvisorConsultApi({ consultationId: id }, {
+    baseUrl: "http://proxy.test",
+    fetchImpl: (async () => Response.json(polled.body, { status: polled.status })) as typeof fetch,
+  });
+  expect(mcp.isError).toBe(true);
+  const text = mcp.content[0]?.text;
+  expect(text).toContain("2026-01-01T01:00:00.250Z");
+  expect(text).toContain("Check the Advisor provider account and local proxy authentication");
+  expect(text).toContain("Skip repeat Advisor calls");
+  now = Number(failure.body.backoffStartedAt) + 30 * 60_000;
+  const expired = await runExternalAdvisorConsult(config, { consultationId: id }, deps);
+  expect(expired.status).toBe(404);
+  expect(expired.body.error).toMatchObject({ code: "consultation_not_found" });
+  expect(sends).toBe(1);
+  expect((await runExternalAdvisorConsult(config, request, deps)).status).toBe(502);
+  expect((await runExternalAdvisorConsult(config, request, deps)).body.error).toMatchObject({ code: "advisor_budget_exhausted" });
+  expect(sends).toBe(2);
+});
+
+test("external retry guidance preserves longer delays and handles a deadline outside the Date range", async () => {
+  const config = { port: 10100, providers: {}, advisor: { enabled: true, model: "expert/model", contextSharingConsent: "v1" } } as OcxConfig;
+  const now = Date.UTC(2026, 0, 1);
+  const fail = async (backoffMs?: number) => runExternalAdvisorConsult(config, { question: "check" }, {
+    now: () => now,
+    consultFn: async () => ({ ok: false, advice: "", error: "advisor HTTP 429", backoffMs, advisorModel: "expert/model", durationMs: 1 }),
+  });
+  const longer = await fail(7_200_000);
+  expect(longer.body.backoffMs).toBe(7_200_000);
+  expect(longer.body.content).toContain("2026-01-01T02:00:00.000Z");
+  expect(longer.body.content).not.toContain("proxy authentication");
+  const huge = await fail(Number.MAX_SAFE_INTEGER - now);
+  expect(huge.body.backoffMs).toBe(Number.MAX_SAFE_INTEGER - now);
+  expect(huge.body.content).toContain("seconds from the failure");
+  expect(huge.body.content).not.toContain("Invalid Date");
+  const noHint = await fail();
+  expect(noHint.body).not.toHaveProperty("backoffMs");
+  expect(noHint.body).not.toHaveProperty("backoffStartedAt");
+  expect(noHint.body.content).not.toContain("retry window");
+});
+
 test("completed consultations stay pollable for their retention; a full store reports its capacity", async () => {
   const config = { port: 10100, providers: {}, advisor: { enabled: true, model: "expert/gpt-6-astra", contextSharingConsent: "v1" } } as unknown as OcxConfig;
   const consultFn = async () => ({ ok: true, advice: "done", advisorModel: "expert/gpt-6-astra", durationMs: 1 });

@@ -331,6 +331,8 @@ ocx system codex-cli-update attest --candidate <absolute-path> --npm-prefix <abs
 
 `ocx logs history --conversation 'codex://threads/<thread-id>' --json`으로 채팅에 속한 요청 이력을 조회합니다. 채팅 ID와 저장된 해시도 사용할 수 있습니다. 부모 채팅에 귀속된 하위 작업이 포함될 수 있으므로 모델과 기간으로 범위를 좁힐 수 있습니다.
 
+`ocx logs`, `ocx logs history`, `ocx logs get`에서 단독 검색 요청(`POST /v1/alpha/search`)에는 `kind=alpha_search`가 표시됩니다. 채팅과 모델명이 같아도 검색 요청을 구분할 수 있습니다. JSON과 JSONL에서는 `requestKind` 값이 `alpha_search`입니다. 과거 기록에는 이 필드가 없을 수 있습니다. 사용량이 보고되지 않은 경우에는 사용량을 알 수 없습니다.
+
 ## Routing profile lookup status
 
 `ocx route policy show <id>`는 프로필이 없으면 종료 코드 4를 반환합니다. 명령 인수가 빠졌거나 잘못되면 2를 반환하므로 스크립트에서 두 경우를 구별할 수 있습니다.

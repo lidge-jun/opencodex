@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { initFixtureRepo, type GitRunner } from "./helpers/git-fixture";
 import { removeTreeWithRetry } from "./helpers/remove-tree";
 import { repoPath, repoRoot } from "./helpers/repo-root";
@@ -14,6 +14,7 @@ import {
   anchors,
   currentPath,
   loadLayout,
+  readLayoutJson,
   resolveTarget,
   rewriteMetaDirEscapes,
   rewriteSource,
@@ -42,7 +43,7 @@ function loadExpectedFixtures(fixturesDir: string): Record<string, string> {
   for (const name of files) {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(readFileSync(join(fixturesDir, name), "utf8"));
+      parsed = readLayoutJson(join(fixturesDir, name));
     } catch (err) {
       throw new Error(`Malformed JSON in ${name}: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -292,6 +293,28 @@ describe("explicit layout shards", () => {
     return { path, cleanup: () => removeTreeWithRetry(root) };
   }
 
+  test("rejects duplicate keys before an inline map or shard can hide a target", () => {
+    const { path, cleanup } = fixture(["layout-a.json"], { "layout-a.json": {} });
+    try {
+      const original = readFileSync(path, "utf8");
+      writeFileSync(path, original.replace('"inline.test.ts":', '"inline.test.ts":"server","inline.test.ts":'));
+      expect(() => loadLayout(path)).toThrow(/layout\.json.*duplicate.*inline\.test\.ts/);
+      writeFileSync(path, original);
+      const shard = join(dirname(path), "layout-a.json");
+      writeFileSync(shard, String.raw`{"a.test.ts":"server","\u0061.test.ts" : "clients"}`);
+      expect(() => loadLayout(path)).toThrow(/layout-a\.json.*duplicate.*a\.test\.ts/);
+    } finally { cleanup(); }
+  });
+
+  test("names are local to each object and key-like text in a string is just data", () => {
+    const { path, cleanup } = fixture(undefined, {});
+    try {
+      const data = [{ target: '}"target":{' }, { target: "server", child: { target: "other" } }];
+      writeFileSync(path, JSON.stringify(data, null, 2));
+      expect(readLayoutJson(path)).toEqual(data);
+    } finally { cleanup(); }
+  });
+
   test("inline and sharded entries resolve together without changing legacy maps", () => {
     const legacy = fixture(undefined, {});
     const sharded = fixture(["layout-clients.json"], { "layout-clients.json": { "desktop.test.ts": "clients" } });
@@ -345,6 +368,9 @@ describe("expected layout fixture shards", () => {
 
   test.each([
     ["missing base file", { "test-layout-expected-providers.json": JSON.stringify({ "a.test.ts": "providers" }) }, /Missing required expected layout fixture/],
+    ["duplicate inside one fixture", {
+      "test-layout-expected.json": '{"dup.test.ts":"server","dup.test.ts":"clients"}',
+    }, /duplicate.*dup\.test\.ts/],
     ["duplicate across base and shard", {
       "test-layout-expected.json": JSON.stringify({ "dup.test.ts": "server" }),
       "test-layout-expected-providers.json": JSON.stringify({ "dup.test.ts": "providers" }),
@@ -558,6 +584,35 @@ describe("move end to end", () => {
     } finally {
       cleanup();
     }
+  });
+
+  test("domain verification distinguishes interrupted checks from completed diagnostics", () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-verify-exit-"));
+    try {
+      mkdirSync(join(root, "tests", "server"), { recursive: true });
+      writeFileSync(join(root, "tests", "server", "case.test.ts"), "");
+      mkdirSync(join(root, "scripts", "test-layout"), { recursive: true });
+      writeFileSync(join(root, "scripts", "test-layout", "tsconfig.verify.json"), '{"include":[]}');
+      const result = (exitCode: number | null) => ({
+        exitCode, stdout: Buffer.from(""), stderr: Buffer.from(""),
+      } as ReturnType<typeof Bun.spawnSync>);
+      const select = spyOn(runnerBun, "getTestRunnerBun").mockReturnValue(process.execPath);
+      const spawn = spyOn(Bun, "spawnSync").mockReturnValue(result(0));
+      try {
+        const verify = () => runVerify({ root, domains: ["server"], log: () => {} });
+        // git grep, then tsc, then (only if tsc finished) the domain tests.
+        spawn.mockReturnValueOnce(result(1)).mockReturnValueOnce(result(null));
+        expect(verify).toThrow(/typecheck.*without an exit code/);
+        expect(select).not.toHaveBeenCalled();
+        spawn.mockReturnValueOnce(result(1)).mockReturnValueOnce(result(0)).mockReturnValueOnce(result(null));
+        expect(verify).toThrow(/domain tests.*without an exit code/);
+        spawn.mockReturnValueOnce(result(1)).mockReturnValueOnce(result(2)).mockReturnValueOnce(result(0));
+        expect(verify()).toMatchObject({ ok: true, typecheckExit: 2, testExit: 0 });
+      } finally {
+        spawn.mockRestore();
+        select.mockRestore();
+      }
+    } finally { removeTreeWithRetry(root); }
   });
 
   const otherBunVersion = testRunnerBun === "1.4.3" ? "1.4.4" : "1.4.3";

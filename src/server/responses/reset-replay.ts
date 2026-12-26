@@ -83,6 +83,9 @@ const CLIENT_INPUT_ITEM_TYPES: ReadonlySet<string> = new Set([
   // Codex history records: messages between agents in a multi-agent thread, and the effort a
   // session switched to. Neither runs anything on the origin (#9185).
   "agent_message", "configuration_update",
+  // Codex remote compaction v2 trigger: asks the origin to summarize the input into a
+  // compaction item, with no server-side side effects when store is false (#10183).
+  "compaction_trigger",
 ]);
 const MESSAGE_ROLES: ReadonlySet<string> = new Set(["user", "assistant", "system", "developer"]);
 /** Bounded traversal: a catalog is operator data, not a reason to walk forever. */

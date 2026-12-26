@@ -49,6 +49,7 @@ export {
   isKnownUsageSurface,
   isKnownAdmissionKind,
   isKnownInboundProtocol,
+  requestKindField,
   isKnownTransportPhase,
   isKnownTerminalSource,
   isKnownAffinityMove,

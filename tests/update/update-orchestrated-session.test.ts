@@ -36,8 +36,15 @@ test.skipIf(process.platform === "win32")("Bun pnpm supervises a mutation's rema
         expect({ exists: existsSync(descendant), stderr: result.stderr }).toMatchObject({ exists: true });
         expect(() => process.kill(Number(readFileSync(descendant, "utf8")), 0)).toThrow();
         expect(marker.fenceUntil).toBeGreaterThan(Date.now());
+        expect(marker.installerPid).toBeNumber();
+        expect(marker.installerPgid).toBe(marker.installerPid);
         expect(isUpdateInFlight(f.home)).toBe(true);
-      } else expect(marker.fenceUntil).toBeUndefined();
+      } else {
+        expect(marker.fenceUntil).toBeUndefined();
+        expect(marker.installerPid).toBeUndefined();
+        expect(marker.installerStartTime).toBeUndefined();
+        expect(marker.installerPgid).toBeUndefined();
+      }
     } finally {
       if (existsSync(descendant)) {
         try { process.kill(Number(readFileSync(descendant, "utf8")), "SIGKILL"); }
@@ -166,6 +173,92 @@ test("a confirmed untracked installer releases its fence only after finalization
   session.finish({ phase: "installed", activeRoot: f.home });
   expect(read(join(f.home, "update-orchestrated.json")).fenceUntil).toBeUndefined();
   expect(isUpdateInFlight(f.home)).toBe(false);
+});
+
+test("a confirmed POSIX installer drops its witness before finalization and survives a non-initial PID-namespace reboot", async () => {
+  const f = fixture(), markerPath = join(f.home, "update-orchestrated.json");
+  const oldScope = { host: "h".repeat(32), boot: "1".repeat(32), network: "n".repeat(32), pidNamespace: "a".repeat(32) };
+  const rebootedScope = { host: "h".repeat(32), boot: "2".repeat(32), network: "n".repeat(32), pidNamespace: "b".repeat(32) };
+  const session = createOrchestratedChildSession({
+    ...f, verifyIdentity: () => true,
+    holder: { platform: "linux", ownScope: oldScope, readProcFile: () => undefined },
+  });
+  expect(() => session.confirmPosixInstallerExit()).toThrow("orchestrated session is not mutating");
+  expect(session.start()).toEqual({ ok: true });
+  expect(await session.enterMutation()).toEqual({ ok: true });
+
+  writeFileSync(markerPath, JSON.stringify({
+    ...read(markerPath), installerPid: 7001, installerStartTime: "linux:0a1b2c3d-1111-4222-8333-444455556666:100", installerPgid: 7001,
+  }));
+  session.confirmPosixInstallerExit();
+  // Mutation remains fenced until finalization, but the confirmed POSIX group witness is gone.
+  const mid = read(markerPath);
+  expect(mid.phase).toBe("mutating");
+  expect(mid.fenceUntil).toBeNumber();
+  expect(mid.installerPid).toBeUndefined();
+  expect(mid.installerStartTime).toBeUndefined();
+  expect(mid.installerPgid).toBeUndefined();
+  expect(isUpdateInFlight(f.home)).toBe(true);
+
+  session.finish({ phase: "installed", activeRoot: f.home });
+  const final = read(markerPath);
+  expect(final).toMatchObject({ phase: "installed", ownerScope: oldScope });
+  expect(final.fenceUntil).toBeUndefined();
+  expect(final.installerPid).toBeUndefined();
+  expect(final.installerStartTime).toBeUndefined();
+  expect(final.installerPgid).toBeUndefined();
+  // After a WSL 2 / container reboot (different boot and non-initial pidNamespace), the finished
+  // marker must remain free instead of failing PID-space verification on a dead installer PID.
+  expect(inspectUpdateMarker(f.home, {
+    platform: "linux",
+    holder: { platform: "linux", ownScope: rebootedScope, kill: () => { throw Object.assign(new Error("ESRCH"), { code: "ESRCH" }); } },
+  })).toBe("free");
+});
+
+test("confirmPosixInstallerExit retains witnesses when the fence is retained or the witness is Windows-shaped", async () => {
+  const retained = fixture(), retainedPath = join(retained.home, "update-orchestrated.json");
+  const s1 = createOrchestratedChildSession({ ...retained, verifyIdentity: () => true });
+  s1.start(); await s1.enterMutation();
+  writeFileSync(retainedPath, JSON.stringify({ ...read(retainedPath), installerPid: 7002, installerPgid: 7002 }));
+  s1.retainInstallerFence();
+  s1.confirmPosixInstallerExit();
+  expect(read(retainedPath)).toMatchObject({ installerPid: 7002, installerPgid: 7002 });
+  s1.finish({ phase: "failed", error: "installer-termination-unconfirmed" });
+  expect(read(retainedPath)).toMatchObject({ installerPid: 7002, installerPgid: 7002 });
+
+  const windowsOnly = fixture(), winPath = join(windowsOnly.home, "update-orchestrated.json");
+  const s2 = createOrchestratedChildSession({ ...windowsOnly, verifyIdentity: () => true });
+  s2.start(); await s2.enterMutation();
+  writeFileSync(winPath, JSON.stringify({ ...read(winPath), installerPid: 7003 }));
+  s2.confirmPosixInstallerExit();
+  expect(read(winPath).installerPid).toBe(7003);
+  s2.finish({ phase: "failed" });
+});
+
+test.skipIf(process.platform === "win32")("runOwnedPnpm retains the fence and succeeds when POSIX confirmation write fails", async () => {
+  const f = fixture(), pnpm = join(f.home, "pnpm"), markerPath = join(f.home, "update-orchestrated.json");
+  writeFileSync(pnpm, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+  const owner = { commandPath: pnpm, packagePath: f.home, globalDir: f.home, globalRoot: f.home, globalBinDir: f.home };
+  const session = createOrchestratedChildSession({ ...f, verifyIdentity: () => true });
+  expect(session.start()).toEqual({ ok: true });
+  expect(await session.enterMutation()).toEqual({ ok: true });
+  let retained = 0;
+  const wrapped = {
+    noteUntrackedInstaller: () => session.noteUntrackedInstaller(),
+    confirmInstallerExit: () => session.confirmInstallerExit(),
+    confirmPosixInstallerExit: () => { throw new Error("simulated EIO"); },
+    retainInstallerFence: () => { retained++; session.retainInstallerFence(); },
+  };
+  const result = runOwnedPnpm(owner, ["add", "-g", "fixture@1"], false, "pipe", spawnSync, () => true, wrapped, markerPath);
+  expect(result).toMatchObject({ status: 0, processTreeExited: true });
+  expect(retained).toBe(1);
+  session.finish({ phase: "installed", activeRoot: f.home });
+  const marker = read(markerPath);
+  expect(marker.phase).toBe("installed");
+  expect(marker.fenceUntil).toBeGreaterThan(Date.now());
+  expect(marker.installerPid).toBeNumber();
+  expect(marker.installerPgid).toBe(marker.installerPid);
+  expect(isUpdateInFlight(f.home)).toBe(true);
 });
 
 test("preflight must be writable before proceeding", () => {

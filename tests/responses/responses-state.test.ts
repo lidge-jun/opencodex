@@ -2372,7 +2372,7 @@ describe("Responses previous_response_id state", () => {
       );
       const items = [{ role: "user", content: "한글🙂" }, ...output];
       const expected = Buffer.byteLength(JSON.stringify({
-        responseId: "resp_다국어", createdAt: at, items, providerOutputStart: 1, providers,
+        responseId: "resp_다국어", createdAt: at, items, loweredAgentIndices: [], providerOutputStart: 1, providers,
       }), "utf8");
       expect(getStoredResponseBytesForTests()).toBe(expected);
     } finally {
@@ -3687,7 +3687,7 @@ describe("Responses state admission boundary (oversized direct-spill)", () => {
 
   test("admission enforces the real spill envelope at the exact boundary", () => {
     setResponseStateByteCapForTests(1024);
-    // Learn the true envelope (resident encoding + {version, responseId, ...} wrapper).
+    // Learn the true envelope, which excludes snapshot-only indices.
     rememberResponseState({ model: "m", input: "env" }, completedResponse("resp_env", "e".repeat(4096)));
     const dir = responseSpillDirectory();
     const files = readdirSync(dir);
@@ -3700,8 +3700,7 @@ describe("Responses state admission boundary (oversized direct-spill)", () => {
     rememberResponseState({ model: "m", input: "env" }, completedResponse("resp_env", "e".repeat(4096)));
     expect(responseAdmissionCountersForTests().directSpills).toBe(directBefore + 1);
     clearResponseStateMemoryForTests();
-    // Cap = envelope - 1: the resident encoding still fits, but the real spill
-    // envelope does not — post-write enforcement must tombstone it.
+    // Cap = envelope - 1: post-write enforcement must tombstone it.
     setResponseSpillPayloadCapForTests(envelope - 1);
     const dropsBefore = responseAdmissionCountersForTests().oversizedDrops;
     rememberResponseState({ model: "m", input: "env" }, completedResponse("resp_env", "e".repeat(4096)));

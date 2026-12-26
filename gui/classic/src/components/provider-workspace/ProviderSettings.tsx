@@ -25,7 +25,8 @@ import type { CatalogPreset } from "../provider-catalog/provider-presets";
 import { authModeLabel } from "./ProviderRail";
 import { ProviderProtocolPanel } from "./ProviderProtocolPanel";
 import { ProviderKeyPacing, type KeyPacingDraft, type KeyPacingStatus } from "./ProviderKeyPacing";
-import type { WorkspaceItem, ProviderUpdatePatch, ProviderUpdateResult } from "./types";
+import type { ProviderDraftStore } from "../../provider-workspace/target-drafts";
+import type { WorkspaceItem, ProviderUpdateCallback, ProviderUpdatePatch } from "./types";
 
 const ADAPTERS = ["openai-responses", "openai-chat", "anthropic", "google", "azure-openai", "cursor"] as const;
 const EMPTY_MODELS: string[] = [];
@@ -72,10 +73,16 @@ export default function ProviderSettings({
   availableModels?: string[];
   /** When set, load endpoint choices for catalog providers that expose baseUrlChoices. */
   apiBase?: string;
-  onUpdateProvider?: (name: string, patch: ProviderUpdatePatch) => Promise<ProviderUpdateResult>;
+  targetKey?: string;
+  targetLabel?: string;
+  draftStore?: ProviderDraftStore;
+  onUpdateProvider?: ProviderUpdateCallback;
   onDirtyChange?: (dirty: boolean) => void;
   /** Lets parent dialogs trigger the same save path as the sticky bar. */
   onRegisterSave?: (save: (() => Promise<boolean>) | null) => void;
+  onRegisterDiscard?: (discard: (() => void) | null) => void;
+  accountModeFocusToken?: number;
+  onAccountModeFocused?: () => void;
 }) {
   const t = useT();
   const initialAuth = String(item.authMode ?? (item.keyOptional ? "local" : "key"));

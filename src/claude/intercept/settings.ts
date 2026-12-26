@@ -149,7 +149,7 @@ function setOrDelete(env: Record<string, unknown>, key: string, value: unknown):
 
 /** Classify the current settings env against the values this router would write. */
 export function inspectClaudeInterceptSettings(
-  expected: ClaudeInterceptEnv,
+  expected: ClaudeInterceptEnv | { HTTPS_PROXY: null; NODE_EXTRA_CA_CERTS: string },
   configDir = claudeConfigDir(),
   options: SettingsReadOptions = {},
 ): ClaudeInterceptSettingsState {
@@ -162,7 +162,7 @@ export function inspectClaudeInterceptSettings(
   if (proxy === undefined && ca === undefined) return { kind: "absent" };
   // An owned block that still routes loopback into the proxy is stale, so the startup migrate
   // and every reconcile repair installs written before the bypass existed.
-  if (proxy === expected.HTTPS_PROXY && ca === expected.NODE_EXTRA_CA_CERTS && noProxyCoversLoopback(env.NO_PROXY)) {
+  if (expected.HTTPS_PROXY !== null && proxy === expected.HTTPS_PROXY && ca === expected.NODE_EXTRA_CA_CERTS && noProxyCoversLoopback(env.NO_PROXY)) {
     return { kind: "applied", env: expected };
   }
   const caOurs = isOwnedCaPath(ca, expected.NODE_EXTRA_CA_CERTS);

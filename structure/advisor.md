@@ -400,10 +400,10 @@ Without a stable task identity the window applies only to the current request pl
 skips automatic attempts before claiming or reserving an allowance and omits worker reminders.
 Normal and web-search turns withhold the optional synthetic tool. Even when the window was already
 active at the start of the request, a stale synthetic call, including an unowned `default.advisor`
-echo, must not discard the worker's text or caller-owned tools. When a legitimate search continues
-an Anthropic turn, the original assistant blocks are replayed intact; a stale synthetic call gets a
-paired unavailable result without contacting the Advisor. Explicit external CLI and MCP consultations
-remain available under their existing consent and budget checks.
+echo, must not discard the worker's text or caller-owned tools. An Anthropic search continuation replays
+the original assistant blocks intact and pairs stale calls with unavailable results without contacting the Advisor.
+Explicit CLI and MCP retries retain consent and budget checks. External failures with backoff set
+`backoffStartedAt` (Unix ms) and `backoffMs` once. MCP shows the fixed UTC deadline or a duration if out of range.
 
 Adaptive spending state is separate: `src/advisor/budget.ts` reserves attempts in private
 `advisor-budget.sqlite` under the resolved config home, with a SQLite immediate transaction.

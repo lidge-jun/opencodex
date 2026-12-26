@@ -1,3 +1,4 @@
+import { carryProxyError } from "../../lib/client-error-body";
 import { expandInferenceSearchSendBudget } from "../inference/context";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { createAnthropicThinkingRecovery } from "./anthropic-thinking-recovery";
@@ -994,6 +995,8 @@ export async function executeResponsesSidecars(
         status: wsResponse.status,
         headers: wsResponse.headers,
       });
+      // The local usage-limit refusal keeps its identity and its Messages limit headers.
+      if (poolUsageLimit) carryProxyError(wsResponse, tracked);
       if (bufferedResponses) {
         const signal = options.abortSignal
           ? AbortSignal.any([options.abortSignal, requestContext.req.signal]) : requestContext.req.signal;

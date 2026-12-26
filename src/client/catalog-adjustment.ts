@@ -14,8 +14,12 @@ import { catalogEffortCompatibility, catalogEntryEfforts, EVERY_KNOWN_EFFORT } f
 import type { RawEntry } from "../codex/catalog/parsing";
 import { isCodexControlPlaneModel } from "../codex/control-plane-models";
 import { DEFAULT_CATALOG_PATH } from "../codex/paths";
+import { jsonUtf8Bytes } from "../lib/json-byte-size";
 import { terminalSafeText } from "../lib/terminal-safe-text";
+import { TranslatorBudgetExceededError } from "../lib/translator-budget";
 import { codexEffortRank } from "../reasoning-effort";
+import { MAX_REMOTE_CATALOG_BYTES } from "../server/catalog-download";
+import { HubClientError } from "./hub-client";
 
 /** Codex reads only `models` from this file and ignores other top-level fields. */
 const RECORD_FIELD = "opencodex_adjusted";
@@ -99,11 +103,29 @@ export function adjustCatalogForCodex(
     });
   }
   if (models.length === 0 || !catalogEffortCompatibility(models, supported, version).compatible) return undefined;
-  return { body: JSON.stringify({ ...catalog, models, [RECORD_FIELD]: record }), adjustment: record };
+  const copy = { ...catalog, models, [RECORD_FIELD]: record };
+  // The record counts toward the same limit as the rows. Measure before allocating the final string.
+  try {
+    jsonUtf8Bytes(copy, MAX_REMOTE_CATALOG_BYTES);
+  } catch (error) {
+    if (!(error instanceof TranslatorBudgetExceededError)) throw error;
+    throw new HubClientError("body_too_large", "The adjusted Hub catalog exceeds the allowed size");
+  }
+  return { body: JSON.stringify(copy), adjustment: record };
 }
 
-function names(items: readonly string[]): string {
-  return items.length > 3 ? `${items.slice(0, 3).join(", ")} and ${items.length - 3} more` : items.join(", ");
+function label(name: string): string {
+  // Keep surrogate pairs together. Escaping belongs to the terminal renderer.
+  return name.length <= 96 ? name : name.slice(0, 96).replace(/[\uD800-\uDBFF]$/, "") + "…";
+}
+
+function summarize<T>(items: readonly T[], format: (item: T) => string): string {
+  const first = items.slice(0, 3).map(format).join(", ");
+  return items.length > 3 ? `${first} and ${items.length - 3} more` : first;
+}
+
+export function catalogNames(items: readonly string[], missing = ""): string {
+  return summarize(items, name => label(name || missing));
 }
 
 /** What to tell the user about the copy about to be written, or null when the installed one already says it. */
@@ -111,19 +133,18 @@ export function catalogAdjustmentNotice(next: CatalogAdjustment | undefined, pat
   if (!next) return null;
   try {
     const installed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> | null;
-    if (JSON.stringify(installed?.[RECORD_FIELD]) === JSON.stringify(next)) return null;
+    if (Bun.deepEquals(installed?.[RECORD_FIELD], next, true)) return null;
   } catch { /* No readable catalog, so nothing was shown yet. */ }
   const { removedLevels, changedModels, omittedModels, unreadableModels = [], unknownCodex } = next;
-  const defaults = changedModels.flatMap(row => row.defaultLevel ? [`${row.model} (${row.defaultLevel})`] : []);
-  // Names come from another machine.
+  const defaults = changedModels.filter(row => row.defaultLevel);
   return terminalSafeText([
-    ...(removedLevels.length ? [`${unknownCodex ? "OpenCodex could not find out whether this Codex can use" : "This Codex cannot use"} the reasoning ${removedLevels.length === 1 ? "level" : "levels"} ${names(removedLevels)}.`] : []),
-    ...(changedModels.length ? [`Removed from ${names(changedModels.map(row => row.model))}.`] : []),
-    ...(defaults.length ? [`New default level: ${names(defaults)}.`] : []),
-    ...(omittedModels.length ? [`Left out, because no usable level remains: ${names(omittedModels)}.`] : []),
+    ...(removedLevels.length ? [`${unknownCodex ? "OpenCodex could not find out whether this Codex can use" : "This Codex cannot use"} the reasoning ${removedLevels.length === 1 ? "level" : "levels"} ${catalogNames(removedLevels)}.`] : []),
+    ...(changedModels.length ? [`Removed from ${summarize(changedModels, row => label(row.model))}.`] : []),
+    ...(defaults.length ? [`New default level: ${summarize(defaults, row => `${label(row.model)} (${label(row.defaultLevel!)})`)}.`] : []),
+    ...(omittedModels.length ? [`Left out, because no usable level remains: ${catalogNames(omittedModels)}.`] : []),
     ...(removedLevels.length ? [unknownCodex ? "Run `ocx doctor` to see which Codex was found, then `ocx sync` to restore the full list."
       : "Upgrade Codex and run `ocx sync` to restore the full list."] : []),
-    ...(unreadableModels.length ? [`Left out, because Codex cannot read ${unreadableModels.length === 1 ? "its" : "their"} reasoning levels: ${names(unreadableModels)}. `
+    ...(unreadableModels.length ? [`Left out, because Codex cannot read ${unreadableModels.length === 1 ? "its" : "their"} reasoning levels: ${catalogNames(unreadableModels)}. `
       + `Correct or remove ${unreadableModels.length === 1 ? "it" : "them"} on the Hub, then run \`ocx sync\`.`] : []),
   ].join(" "));
 }

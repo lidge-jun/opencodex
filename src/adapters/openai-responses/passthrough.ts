@@ -302,7 +302,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         );
         outBody = normalizeImageGenClientTools(outBody);
       }
-      if (parsed._anthropicInbound === true && isPlainObject(outBody)) {
+      if ((parsed._anthropicInbound === true || parsed._chatInbound === true) && isPlainObject(outBody)) {
         const outputBudget = openAiMessagesOutputBudget(provider, outBody.max_output_tokens);
         if (outputBudget !== outBody.max_output_tokens) outBody = { ...outBody, max_output_tokens: outputBudget };
       }

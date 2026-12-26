@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n, type TFn, type TKey } from "../../i18n/shared";
 import { IconAlert, IconTicket } from "../../icons";
 import { daysUntil, formatCreditDate, formatCreditDateTime } from "../codex-account-pool-utils";
+import { ResetSessionNotice } from "../reset-session-notice";
 import {
   grantBlocker,
   grantSelectable,
@@ -55,7 +56,7 @@ const REFUSED_KEYS: Record<string, TKey> = {
   operation_identity_mismatch: "anthropicGrant.identityMismatch",
   unresolved_prior_operation: "anthropicGrant.unresolvedPrior",
   unknown_outcome_expired: "anthropicGrant.expired",
-  session_required: "anthropicGrant.sessionRequired",
+  session_required: "resetSession.required",
   ledger_busy: "anthropicGrant.journalBusy",
   ledger_unavailable: "anthropicGrant.journalBusy",
   ledger_capacity: "anthropicGrant.journalBusy",
@@ -264,6 +265,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
   }, [onClose]);
 
   const snapshot = entry?.status === "ready" ? entry.snapshot : null;
+  const sessionBlocked = snapshot?.sessionCanSpend === false;
   const pending = snapshot?.pendingOperation;
   // An attempt the server still holds (for example after a reload) is resumed,
   // never replaced by a new id. The server only reports attempts still inside
@@ -335,7 +337,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
   };
 
   const startConfirm = () => {
-    if (opening || !selected || unresolved || !snapshot || !grantSelectable(snapshot, selected)) return;
+    if (opening || sessionBlocked || !selected || unresolved || !snapshot || !grantSelectable(snapshot, selected)) return;
     const operationId = newOperationId();
     if (!operationId) {
       setOutcome({ tone: "warn", key: "anthropicGrant.noOperationId" });
@@ -346,7 +348,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
   };
 
   const post = async (request: Held) => {
-    if (busy) return;
+    if (busy || sessionBlocked) return;
     const retryingHeld = unresolved !== null && unresolved.operationId === request.operationId;
     setBusy(true);
     const result = await controller.spend(accountId, request);
@@ -403,7 +405,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
                   {t("anthropicGrant.confirmWhich", { label: heldGrant ? grantName(heldGrant) : unresolved.grantId })}
                 </p>
               )}
-              {outcome && message(outcome)}
+              {sessionBlocked ? <ResetSessionNotice t={t} /> : outcome && message(outcome)}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={onClose}>{t("common.close")}</button>
@@ -411,7 +413,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
                 {checking ? t("anthropicGrant.checking") : t("anthropicGrant.checkResult")}
               </button>
               <button type="button" className="btn btn-primary" data-anthropic-grant-retry
-                onClick={() => { void post(unresolved); }} disabled={busy || checking}>
+                onClick={() => { void post(unresolved); }} disabled={busy || checking || sessionBlocked}>
                 {busy ? t("anthropicGrant.redeeming") : t("anthropicGrant.retrySame")}
               </button>
             </div>
@@ -436,6 +438,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
                   : t("anthropicGrant.confirmClearsUnknown")}
               </p>
               <p className="faint text-label">{t("anthropicGrant.irreversible")}</p>
+              {sessionBlocked && <ResetSessionNotice t={t} />}
             </div>
             <div className="modal-actions">
               <button type="button" className="btn btn-ghost" onClick={() => setConfirming(null)} disabled={busy}>
@@ -443,7 +446,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
               </button>
               <button ref={primaryRef} type="button" className="btn btn-primary" data-anthropic-grant-confirm
                 onClick={() => { void post({ grantId: confirming.grantId, operationId: confirming.operationId }); }}
-                disabled={busy || snapshot === null || confirmStale}>
+                disabled={busy || snapshot === null || confirmStale || sessionBlocked}>
                 {busy ? t("anthropicGrant.redeeming") : t("anthropicGrant.redeem")}
               </button>
             </div>
@@ -491,8 +494,9 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
                   {showPickHint && (
                     <p className="card-sub text-caption" style={{ marginTop: 8 }}>{t("anthropicGrant.pickHint")}</p>
                   )}
+                  {sessionBlocked && <ResetSessionNotice t={t} />}
                   <button type="button" className="btn btn-primary" data-anthropic-grant-use
-                    style={{ marginTop: 12, width: "100%" }} onClick={startConfirm} disabled={!selected || busy || opening}>
+                    style={{ marginTop: 12, width: "100%" }} onClick={startConfirm} disabled={!selected || busy || opening || sessionBlocked}>
                     {t("anthropicGrant.useOne")}
                   </button>
                   <p className="card-sub text-caption" style={{ marginTop: 8, textAlign: "center" }}>{t("anthropicGrant.desc")}</p>
@@ -503,7 +507,7 @@ export function AnthropicResetGrantModal({ accountId, accountLabel, entry, contr
                   <p className="modal-desc">{t("anthropicGrant.desc")}</p>
                 </>
               )}
-              {outcome && message(outcome)}
+              {outcome && !(sessionBlocked && outcome.key === "resetSession.required") && message(outcome)}
             </div>
           </>
         )}

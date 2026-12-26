@@ -1,3 +1,14 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { readResponseSpill } from "../../src/responses/spill-store";
+import { buildJevState } from "../../src/combos/jev";
+import { readableAgentTaskText, sanitizeEncryptedContentInPlace, stripAgentMessageCiphertextInPlace } from "../../src/server/responses/encrypted-payload";
+import { restoreLoweredAgentMessages } from "../../src/responses/item-provenance";
+import {
+  clearResponseStateMemoryForTests, copyPreviousResponseReplayProvenance, evictOldestResponseContinuationForBudget,
+  expandPreviousResponseInput, flushResponseState, previousResponseRestoredPrefixLength, rememberResponseState,
+} from "../../src/responses/state";
+import { setPlatformForTests } from "../../src/lib/windows-secret-acl";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   clearComboSelectionState,
@@ -12,6 +23,7 @@ import type { RequestLogContext } from "../../src/server/request-log";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
+import { FERNET_TASK, ROUTING_ENVELOPE, agentMessage } from "../helpers/agent-task-recovery";
 import { ManagementRequest } from "../helpers/management-auth";
 import { activateJevQuotaEvidence, deactivateJevQuotaEvidence } from "../helpers/jev-quota-activation";
 import { publishDecisionKeyQuota } from "../../src/providers/quota-decision-snapshot";
@@ -158,7 +170,213 @@ function success(model: string): Response {
   return Response.json({ id: `resp-${model}`, object: "response", status: "completed", model, output: [] });
 }
 
+describe("JEV delegated task replay", () => {
+  let home: ReturnType<typeof createTempHome>;
+  beforeEach(() => {
+    home = createTempHome("ocx-jev-replay-");
+    clearResponseStateMemoryForTests();
+    setPlatformForTests("linux");
+  });
+  afterEach(() => {
+    setPlatformForTests(null);
+    clearResponseStateMemoryForTests();
+    home.remove();
+  });
+
+  test.each(["memory", "snapshot", "spill"])("preserves private agent origins across %s replay", async storage => {
+    const message = (kind: string, text: string) => ({ type: "agent_message", content: [
+      { type: "input_text", text: "Message Type: " + kind + "\nSender: /root\nPayload:\n" },
+      { type: "encrypted_content", encrypted_content: text },
+    ] });
+    const input = [message("NEW_TASK", "Run checks."), message("MESSAGE", "Explain this message format.")];
+    expect(sanitizeEncryptedContentInPlace(input)).toBe(2);
+    // A real user can send exactly the same bytes as the lowered reply.
+    const user = structuredClone(input[1]);
+    const output = [{ type: "function_call", call_id: "call_checks", name: "checks", arguments: "{}" }];
+    const original = JSON.stringify([...input, ...output]);
+    rememberResponseState({ input }, { id: "resp_agents", output });
+    if (storage === "spill") expect(evictOldestResponseContinuationForBudget()).toBeGreaterThan(0);
+    if (storage !== "memory") {
+      await flushResponseState();
+      if (storage === "spill") {
+        const snapshot = JSON.parse(readFileSync(join(home.root, "responses-state.json"), "utf8"));
+        const stub = snapshot.states[0][1];
+        expect(stub.loweredAgentIndices).toEqual([0, 1]);
+        const spill = readResponseSpill("resp_agents", stub.spill);
+        expect(spill.ok).toBeTrue();
+        if (spill.ok) expect(spill.payload).not.toHaveProperty("loweredAgentIndices");
+      }
+      clearResponseStateMemoryForTests();
+    }
+    const replay = expandPreviousResponseInput({ previous_response_id: "resp_agents", input: [] }) as { input: unknown[] };
+    expect(JSON.stringify(replay.input)).toBe(original);
+    const allowed = { readAgentText: readableAgentTaskText };
+    const denied = { readAgentText: (text: string, fromSlot: boolean) => fromSlot ? "" : readableAgentTaskText(text) };
+    expect(buildJevState(replay, [], allowed).task).toBe("Run checks.");
+    expect(buildJevState(replay, [], denied).task).toBe("");
+    expect(buildJevState(replay).task).toBe("");
+    const restoredChild = structuredClone(replay);
+    copyPreviousResponseReplayProvenance(replay, restoredChild);
+    expect(buildJevState(restoredChild, [], denied).task).toBe("");
+
+    const carried = expandPreviousResponseInput({
+      previous_response_id: "resp_agents",
+      input: [...JSON.parse(original), { type: "function_call_output", call_id: "call_checks", output: "ok" }],
+    }) as { input: unknown[] };
+    expect(previousResponseRestoredPrefixLength(carried)).toBe(0);
+    expect(carried.input).toHaveLength(replay.input.length + 1);
+    expect(buildJevState(carried, [], allowed).task).toBe("Run checks.");
+    expect(buildJevState(carried, [], denied).task).toBe("");
+
+    const child = structuredClone(carried);
+    copyPreviousResponseReplayProvenance(carried, child);
+    expect(buildJevState(child, [], denied).task).toBe("");
+    child.input.push(user);
+    const before = buildJevState(child, [], denied).task;
+    expect(before).toContain("Explain this message format.");
+    const fresh = expandPreviousResponseInput({ previous_response_id: "resp_agents", input: [...JSON.parse(original), user] });
+    expect(buildJevState(fresh, [], denied).task).toBe(before);
+    rememberResponseState(child, { id: "resp_user", output: [] });
+    await flushResponseState();
+    clearResponseStateMemoryForTests();
+    const next = expandPreviousResponseInput({ previous_response_id: "resp_user", input: [message("FINAL_ANSWER", "Done.")] });
+    expect(buildJevState(next, [], denied).task).toBe(before);
+  });
+
+  test.each(["snapshot", "spill"])("replays unknown %s history without sampling it after resave", async storage => {
+    const input = [
+      { type: "message", role: "user", content: [
+        { type: "input_text", text: "Message Type: NEW_TASK\n" },
+        { type: "input_text", text: "legacy slot" },
+      ] },
+      { role: "user", content: [{ type: "input_image", image_url: "legacy image" }] },
+      { role: "assistant", content: "legacy assistant" },
+      { type: "function_call", call_id: "call_1", name: "legacy tool", arguments: "{}" },
+      { type: "function_call_output", call_id: "call_1", output: "legacy output" },
+    ];
+    const legacy = { createdAt: Date.now(), items: input, providerOutputStart: input.length };
+    writeFileSync(join(home.root, "responses-state.json"), JSON.stringify({ version: 2, states: [["resp_old", legacy]] }));
+    const restored = expandPreviousResponseInput({ previous_response_id: "resp_old", input: [] }) as { input: unknown[] };
+    expect(restored.input).toEqual(input);
+    expect(buildJevState(restored)).toEqual(buildJevState({ input: [] }));
+    rememberResponseState(restored, { id: "resp_legacy", output: [] });
+    if (storage === "spill") {
+      // Demote the old entry first, then the new continuation.
+      expect(evictOldestResponseContinuationForBudget()).toBeGreaterThan(0);
+      expect(evictOldestResponseContinuationForBudget()).toBeGreaterThan(0);
+    }
+    await flushResponseState();
+    clearResponseStateMemoryForTests();
+    const replay = expandPreviousResponseInput({ previous_response_id: "resp_legacy", input: [] }) as { input: unknown[] };
+    expect(replay.input).toEqual(input);
+    expect(buildJevState(replay)).toEqual(buildJevState({ input: [] }));
+    const child = structuredClone(replay);
+    copyPreviousResponseReplayProvenance(replay, child);
+    child.input.push({ type: "function_call_output", call_id: "call_1", output: "fresh result" });
+    expect(buildJevState(child).step).toEqual({ type: "tool_step", last_tool_output_tail: "fresh result" });
+    const decisions: Array<Record<string, unknown>> = [];
+    const config = makeConfig({ jevFetch: choiceFetch("sol/gpt-5.6-sol:high", decisions) });
+    const requests: unknown[] = [];
+    const dispatch: ChildHandler = body => {
+      requests.push(body.input);
+      return success(String(body.model));
+    };
+    const previous_response_id = "resp_legacy";
+    expect((await execute(config, dispatch, { previous_response_id, input: [] })).status).toBe(200);
+    expect(decisions).toHaveLength(0);
+    const fresh = { role: "user", content: "Fresh task." };
+    expect((await execute(config, dispatch, { previous_response_id, input: [fresh] })).status).toBe(200);
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]?.state).toMatchObject({ task: "Fresh task." });
+    expect(JSON.stringify(decisions)).not.toContain("legacy");
+    expect(requests).toEqual([input, [...input, fresh]]);
+  });
+
+  test("rejects invalid lowered indices", () => {
+    const items = [{ type: "message", role: "user", content: [
+      { type: "input_text", text: "Message Type: NEW_TASK\nSender: /root\nPayload:\n" },
+      { type: "input_text", text: "Run checks." },
+    ] }];
+    for (const indices of [null, [1], [-1], [0.5], ["0"]]) expect(restoreLoweredAgentMessages(items, indices)).toBeFalse();
+    expect(restoreLoweredAgentMessages(items, [])).toBeTrue();
+  });
+
+  test.each([FERNET_TASK, "control metadata\n" + FERNET_TASK])("excludes stripped slots on replay", async payload => {
+    const input = agentMessage([
+      { type: "input_text", text: ROUTING_ENVELOPE },
+      { type: "encrypted_content", encrypted_content: payload },
+    ]);
+    sanitizeEncryptedContentInPlace(input, { preserveUnknownOpaqueSlots: true });
+    expect(stripAgentMessageCiphertextInPlace(input)).toBe(1);
+    rememberResponseState({ input }, { id: "resp_stripped", output: [] });
+    await flushResponseState();
+    clearResponseStateMemoryForTests();
+    const replay = expandPreviousResponseInput({ previous_response_id: "resp_stripped", input: [] });
+    expect(replay).toMatchObject({ input });
+    expect(buildJevState(replay, [], { readAgentText: readableAgentTaskText }).task).toBe("");
+  });
+});
+
 describe("JEV Combo runtime", () => {
+  test.each(["TypeSafe", "OpenAI Decisions"])("sends the v2-plaintext assignment to %s", async backend => {
+    const jevRequests: Array<Record<string, unknown>> = [];
+    const config = makeConfig({ jevFetch: choiceFetch("sol/gpt-5.6-sol:high", jevRequests) });
+    config.multiAgentMode = "v2-plaintext";
+    if (backend === "OpenAI Decisions") {
+      config.providers.decider = {
+        ...config.providers.jev!, baseUrl: "https://api.openai.com/v1/decisions", defaultModel: "gpt-6-luna",
+      };
+      config.combos!.auto!.decisionProvider = "decider";
+    }
+    const assignment = "Fix the flaky retry test in the scheduler.";
+    const input = [
+      { type: "message", role: "user", content: [{ type: "input_text", text: "# AGENTS.md instructions\n\nRun the tests." }] },
+      ...agentMessage([
+        { type: "input_text", text: ROUTING_ENVELOPE },
+        { type: "encrypted_content", encrypted_content: assignment },
+      ]),
+      { type: "configuration_update", reasoning: { effort: "high" } },
+    ];
+    const original = structuredClone(input);
+    const childBodies: Record<string, unknown>[] = [];
+
+    const response = await execute(config, body => {
+      childBodies.push(body);
+      return success(String(body.model));
+    }, { input });
+
+    expect(response.status).toBe(200);
+    expect(childBodies).toEqual([expect.objectContaining({ model: "sol/gpt-5.6-sol", input: original })]);
+    expect(jevRequests).toHaveLength(1);
+    expect(JSON.stringify(jevRequests)).not.toContain("AGENTS.md");
+    if (backend === "OpenAI Decisions") expect(jevRequests[0]?.input).toContain(`Task: ${assignment}`);
+    else expect(jevRequests[0]?.state).toMatchObject({ task: assignment });
+  });
+
+  test("keeps opaque, mixed and non-opted-in assignment slots out of the decision request", async () => {
+    for (const [mode, payload] of [
+      ["v2", "Private task."],
+      ["v2-plaintext", "Z".repeat(80)],
+      ["v2-plaintext", "control metadata\n" + FERNET_TASK],
+    ] as const) {
+      const requests: Record<string, unknown>[] = [];
+      const config = makeConfig({ jevFetch: choiceFetch("sol/gpt-5.6-sol:high", requests) });
+      config.multiAgentMode = "v2-plaintext";
+      config.multiAgentModeByModel = { "jev-auto": mode };
+      const input = [
+        { role: "user", content: "Parent instructions." },
+        ...agentMessage([
+          { type: "input_text", text: ROUTING_ENVELOPE },
+          { type: "encrypted_content", encrypted_content: payload },
+        ]),
+      ];
+      const log: RequestLogContext = { model: "", provider: "" };
+      await execute(config, body => success(String(body.model)), { input }, undefined, log);
+      expect(log.jevDecision).toMatchObject({ gate: "no_state" });
+      expect(requests).toHaveLength(0);
+    }
+  });
+
   test("records the selected target and JEV usage on the parent request", async () => {
     const config = makeConfig({
       jevFetch: (async () => Response.json({

@@ -171,7 +171,7 @@ import { uninstallPrivilegeRefusal } from "../lib/config-ownership";
 import { withProcessRuntimeProvenance } from "../lib/bun-runtime";
 import { startArgv } from "../lib/self-launch-argv";
 import { initializeNodeLauncherContext } from "./launcher-context";
-import { abandonedTeardownProbeOncePerEndpoint, assertConnectedClientStopSupported, classifyStopRole, clearRestoredStopReceipts, configuredStopEndpoint, connectedClientStopSkipLine, inheritedTeardownProbeCount, isRegisteredServiceStopTarget, notOwnedTeardownIsAcceptable, preflightConnectedClientStop, preserveConnectedClientRoutingOnExit, proveStandaloneStopRecord, restoreBoundaryOwnership, restoreSharedClientStateAfterStop, settleUnrestoredStopBoundary, stopOwnershipRefused, unclassifiedStopTarget, unsupportedConnectedStop, verifyConnectedStopTarget, type LinkStopPreflight, type StopTargetProof } from "./stop-restore";
+import { abandonedTeardownProbeOncePerEndpoint, assertConnectedClientStopSupported, classifyStopRole, clearRestoredStopReceipts, configuredStopEndpoint, connectedClientStopSkipLine, inheritedTeardownProbeCount, isRegisteredServiceStopTarget, notOwnedTeardownIsAcceptable, preflightConnectedClientStop, preserveConnectedClientRoutingOnExit, proveStandaloneStopRecord, pruneRedundantStopReceipts, restoreBoundaryOwnership, restoreSharedClientStateAfterStop, settleUnrestoredStopBoundary, stopOwnershipRefused, unclassifiedStopTarget, unsupportedConnectedStop, verifyConnectedStopTarget, type LinkStopPreflight, type StopTargetProof } from "./stop-restore";
 import { stopRestoreWriteGuard } from "./stop-restore-guard";
 import { startConnectedClientWithOwnershipFence } from "./client-start-fence";
 import { recoverStartJournalAfterOwnerRecheck, recoverStartStateUnderOwnershipLease } from "./start-owner-fence";
@@ -1093,8 +1093,14 @@ async function handleStopUnlocked(snapshot: GuardedStopSnapshot | undefined, onF
   // process is one of ours. Recognizing the receipt as abandoned only admits it to the
   // recovery loop below, which still has to prove the recorded endpoint is down before
   // anything is restored.
-  const teardownOwnerStillRunning = (ownerPid: number): boolean =>
-    isProcessAlive(ownerPid) && isLikelyOcxProcess(ownerPid);
+  const teardownOwnerCache = new Map<number, boolean>();
+  const teardownOwnerStillRunning = (ownerPid: number): boolean => {
+    const cached = teardownOwnerCache.get(ownerPid);
+    if (cached !== undefined) return cached;
+    const running = isProcessAlive(ownerPid) && isLikelyOcxProcess(ownerPid);
+    teardownOwnerCache.set(ownerPid, running);
+    return running;
+  };
   const savedLink = connectedClientState.kind === "connected" && connectedClientState.value.transport === "link";
   const pendingTeardowns = savedLink ? [] : listPendingTeardowns();
   const inheritedTeardownSnapshot = savedLink
@@ -1470,10 +1476,17 @@ async function handleStopUnlocked(snapshot: GuardedStopSnapshot | undefined, onF
       if (restore.other) stopFailed = true;
       else if (restore.historyDeferred) historyDeferredNonces = teardownNonce ? [teardownNonce, ...recoveredNonces] : recoveredNonces;
       else if (restore.historyOnly) historyOnlyFailure = true;
+      if (restore.other && restore.failures?.length) record.sharedTeardownFailures = restore.failures;
       // A history preflight refusal restored nothing, so the obligation survives (#4718).
       if (restore.historyDeferred) {
         console.error("   The shared teardown was refused before it changed anything, so it is still owed.");
         console.error("   Its receipt is preserved; run 'ocx stop' again once Codex is closed to retry the restore.");
+      }
+      if ((restore.other || restore.historyDeferred) && !connectedStop && recoveredNonces.length > 0) {
+        const pruned = pruneRedundantStopReceipts(inheritedTeardowns, recoveredNonces, teardownNonce);
+        if (historyDeferredNonces && pruned.size > 0) {
+          historyDeferredNonces = historyDeferredNonces.filter(nonce => !pruned.has(nonce));
+        }
       }
       if (!restore.other && !restore.historyDeferred) {
         stopFailed = clearRestoredStopReceipts(record, teardownNonce ? [teardownNonce, ...recoveredNonces] : recoveredNonces) || stopFailed;

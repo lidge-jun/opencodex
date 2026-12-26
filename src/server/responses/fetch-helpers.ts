@@ -192,6 +192,12 @@ export interface PaceAwareFetch {
 
 export type ProviderFetch = typeof globalThis.fetch & PaceAwareFetch;
 
+// Retire idle sockets before another POST can land on a silently dropped connection.
+// Share the pool across turns, without putting a deadline on an active response.
+const upstreamSession = typeof Bun.FetchSession === "function"
+  ? new Bun.FetchSession({ keepAlive: { idleTimeout: 30 } })
+  : undefined;
+
 /**
  * Apply the physical-send connection policy to whichever fetch actually performs the send.
  *
@@ -433,7 +439,11 @@ export function providerFetch(
   });
   // The built-in executor forwards its init to a transport that honours the proxy option.
   const configuredFetch = markEgressTransparentExecutor(Object.assign(
-    (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => configuredOutboundFetch(input, init),
+    (input: Parameters<typeof globalThis.fetch>[0], init?: BunFetchRequestInit) => {
+      const outbound = upstreamSession && init?.session === undefined && init?.keepalive !== false
+        ? { ...init, session: upstreamSession } : init;
+      return configuredOutboundFetch(input, outbound);
+    },
     { preconnect: globalThis.fetch.preconnect?.bind(globalThis.fetch) },
   ) as typeof globalThis.fetch);
   markPassiveKeyTransparent(configuredFetch);

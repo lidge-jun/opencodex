@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { getAgentsMaxThreads, getLogicalMaxThreads, getMaxConcurrentThreads, hasAgentsMaxThreads, transitionMultiAgentV2 } from "../../src/codex/features";
+import { getAgentsEnabled, getAgentsMaxDepth, getAgentsMaxThreads, getLogicalMaxThreads, getMaxConcurrentThreads, hasAgentsMaxThreads, transitionMultiAgentV2 } from "../../src/codex/features";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
 
@@ -33,6 +33,16 @@ describe("canonical [agents] thread-limit compatibility", () => {
     const invalid = fixtureConfig("[agents]\nmax_concurrent_threads_per_session = 0\nmax_threads = 6\n");
     expect(hasAgentsMaxThreads(invalid)).toBe(true);
     expect(getAgentsMaxThreads(invalid)).toBe(null);
+  });
+
+  test("a CRLF file with commented table headers reads like the LF file", () => {
+    const config = "[agents] # mine\nenabled = false # off\nmax_depth = 2 # nested\n\n[features.multi_agent_v2] # v2\nenabled = true\nmax_concurrent_threads_per_session = 9 # total\n";
+    for (const content of [config, config.replaceAll("\n", "\r\n")]) {
+      const path = fixtureConfig(content);
+      expect(getAgentsEnabled(path)).toBe(false);
+      expect(getAgentsMaxDepth(path)).toBe(2);
+      expect(getMaxConcurrentThreads(path)).toBe(9);
+    }
   });
 
   test("V1 edits canonical16 to canonical6 without a misleading legacy6 alias", () => {

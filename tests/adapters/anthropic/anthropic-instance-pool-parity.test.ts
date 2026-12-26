@@ -41,6 +41,16 @@ for (const instance of INSTANCE_FIXTURE_INSTANCES) {
       expect((await f.admit(other, "first")).selection.accountId).toBe(f.ids[0]);
       expect((await f.admit(instance, "first")).selection).toMatchObject({ accountId: f.ids[0], reason: "affinity" });
     });
+    test("round-robin headroom uses own threshold and quota cache without reading the equal-ID sibling", async () => {
+      Object.assign(pool(instance), { strategy: "round-robin", autoSwitchThreshold: 40 });
+      Object.assign(pool(other), { strategy: "round-robin", autoSwitchThreshold: 90 });
+      usage(instance, 0, 55); usage(instance, 1, 15);
+      usage(other, 0, 10); usage(other, 1, 80);
+      expect((await f.admit(instance, "rr-headroom-1")).selection.accountId).toBe(f.ids[1]);
+      expect((await f.admit(instance, "rr-headroom-2")).selection.accountId).toBe(f.ids[1]);
+      expect((await f.admit(other, "rr-headroom-1")).selection.accountId).toBe(f.ids[0]);
+      expect((await f.admit(other, "rr-headroom-2")).selection.accountId).toBe(f.ids[1]);
+    });
     test("fill-first advances above its own inherited threshold; concrete zero preserves active", async () => {
       Object.assign(pool(instance), { strategy: "fill-first", autoSwitchThreshold: 30 });
       usage(instance, 0, 70); usage(instance, 1, 10);

@@ -258,7 +258,7 @@ config byte-for-byte unchanged and skip profile creation/updates and history met
 provider managers own that routing configuration, and replacing their provider id can hide
 otherwise intact Codex sessions. This ownership check must run before catalog/cache refresh,
 journal creation, and the background history restoration guardian. A provider table counts as an
-external owner only when it carries a `base_url` — a gateway names somebody else's endpoint. A
+external owner only when it carries a `base_url` — a gateway names somebody else's endpoint. Table and value lookup reads LF and CRLF files alike, trailing comments included. A
 base-url-less table is the Codex desktop app's own native-routing placeholder (since app 26.924
 each app-managed rewrite writes `model_provider = "custom"` plus such a table, stripping the
 injected root keys alongside), which re-injects cleanly because the injector strips a root

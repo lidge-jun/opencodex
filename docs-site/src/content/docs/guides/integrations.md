@@ -999,9 +999,15 @@ then picks the cheapest model from your picker list that reaches the tier:
   [Artificial Analysis](https://artificialanalysis.ai) when you add your own API key
   (below). Artificial Analysis no longer publishes a Coding or Agentic Index, so every domain is scored by
   its Intelligence Index. The response's `capability` block names the source it used.
+- Without such scores, a model whose name carries a known family class gets that class's tier, with or without a
+  price: Haiku, Luna and Flash-Lite are fast; Sonnet, Terra, Sol and Flash are standard; Opus, Fable, Astra and
+  Gemini Pro are frontier. The version does not matter, except that an older major version sits one tier lower
+  while a newer one is in your list, and an older version is skipped when a newer one costs no more.
+  If no model reaches the requested tier, the role stays unassigned.
 - Other models with a known price are ranked by price and split evenly across the three tiers. With only
   one or two priced models, the dearest is frontier and the other, if any, is standard.
-- When tiering falls back to price, models with no price and no listed tier are not proposed. List them to include them.
+- In the same tier, a listed, scored or family-known model is preferred over one placed by price alone.
+- When tiering falls back to price, models with no price, no known family and no listed tier are not proposed. List them to include them.
 
 To use Artificial Analysis, create a free API key at [artificialanalysis.ai](https://artificialanalysis.ai/data-api/docs)
 and set it as a literal, an `${ENV}` reference or a keychain reference:
@@ -1018,7 +1024,7 @@ opencodex reads the free language model list (`/api/v2/language/models/free`) on
 per page, which stays inside the free tier's daily request limit. Its terms allow
 using the data for your own decisions and forbid passing it on, so auto-assign keeps the scores
 internal: the response carries the tier each model got and the attribution, without the scores. If the
-key is absent or the read fails, auto-assign uses configured tiers and prices; `capability.error` reports
+key is absent or the read fails, auto-assign uses configured tiers, families and prices; `capability.error` reports
 why and the source attribution fields are null. A retired `huggingFace` setting is ignored.
 
 Artificial Analysis refuses HTTP redirects, reads at most ten pages and 16 MiB in total, and gives each

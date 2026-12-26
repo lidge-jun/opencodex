@@ -513,6 +513,25 @@ describe("request-history index (RI-02)", () => {
     expect(aliased.rows.map(row => row.requestId).sort()).toEqual(["sel-a", "sel-literal"]);
   });
 
+  test("history keeps alpha search distinct from an unclassified request with the same model", async () => {
+    appendUsageEntry(entry("older", 1000, "a", "m1", { usageStatus: "unreported" }));
+    appendUsageEntry(entry("search", 2000, "a", "m1", { usageStatus: "unreported", requestKind: "alpha_search" }));
+    const page = await apiGet("/api/request-history?model=m1");
+    expect(page.status).toBe(200);
+    const { entries } = await page.json() as { entries: Record<string, unknown>[] };
+    expect(entries.map(row => row.requestId)).toEqual(["search", "older"]);
+    const expected = {
+      requestKind: "alpha_search", model: "m1", usageStatus: "unreported",
+      displayMetrics: { cost: { kind: "unavailable", reason: "usage_missing" } },
+    };
+    expect(entries[0]).toMatchObject(expected);
+    expect(entries[0]).not.toHaveProperty("totalTokens");
+    expect(entries[1]).not.toHaveProperty("requestKind");
+    const detail = await apiGet("/api/request-history/search");
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject(expected);
+  });
+
   test("row-by-id returns the canonical entry and unknown ids 404 through the API", async () => {
     appendUsageEntry(entry("target-id", 1234));
     const row = await requestHistoryRowById("target-id");

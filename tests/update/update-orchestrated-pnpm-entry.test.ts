@@ -98,7 +98,11 @@ test.skipIf(process.platform === "win32")("pnpm child reports unchanged active t
     const updated = spawnSync(node, args, { cwd: root, env: { ...env, OCX_UPDATE_RESULT_CAPABILITY: nextCapability }, encoding: "utf8", timeout: 30000 });
     expect({ status: updated.status, stdout: updated.stdout, stderr: updated.stderr }).toMatchObject({ status: 0 });
     expect(JSON.parse(readFileSync(result, "utf8"))).toEqual({ phase: "installed", activeRoot: pkg });
-    expect(JSON.parse(readFileSync(join(home, "update-orchestrated.json"), "utf8")).fenceUntil).toBeUndefined();
+    const finalMarker = JSON.parse(readFileSync(join(home, "update-orchestrated.json"), "utf8"));
+    expect(finalMarker.fenceUntil).toBeUndefined();
+    expect(finalMarker.installerPid).toBeUndefined();
+    expect(finalMarker.installerStartTime).toBeUndefined();
+    expect(finalMarker.installerPgid).toBeUndefined();
     expect(isUpdateInFlight(home)).toBe(false);
     expectSyncAdmission(pkg, root, env, true);
     expect(readFileSync(log, "utf8")).toContain("@bitkyc08/opencodex@2.1.0");

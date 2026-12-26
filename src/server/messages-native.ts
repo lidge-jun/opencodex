@@ -163,6 +163,7 @@ import { sseFieldValue } from "../lib/sse-decoder";
 import { admissionModelDeniedResponse, projectAdmissionModelDeniedLog, type AdmissionModelScope } from "./admission-model-scope";
 import { nativeMessagesToolScopeDenial } from "./messages-native-scope";
 import { retainUpstreamMessagesRequestId } from "./messages-response-headers";
+import { anthropicUsageLimitHeaders } from "./anthropic-rate-limit-headers";
 import { runInTurnReplayIngress } from "../lib/turn-replay-gate";
 
 export {
@@ -613,6 +614,10 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       const response = markProxyError(fail(429, message, "rate_limit_error"), date === undefined ? undefined : "usage");
       const advice = error.retryAfterSeconds !== null ? formatClientRetryAfter(error.retryAfterSeconds) : undefined;
       if (advice !== undefined) response.headers.set("retry-after", advice);
+      // A combo child's refusal is not the client's answer: another target may still serve the turn.
+      if (options.comboDispatchPermit === undefined) {
+        for (const [name, value] of Object.entries(anthropicUsageLimitHeaders(error.usageLimit))) response.headers.set(name, value);
+      }
       return error.usageLimit !== null && logCtx.comboQuotaOnlyFallback ? markProxyQuotaExhaustion(response) : response;
     }
     if (error instanceof OAuthAccountPausedError) return markProxyError(fail(403, publicOAuthAuthenticationErrorMessage(error), "permission_error"), publicOAuthErrorPresentation(error));

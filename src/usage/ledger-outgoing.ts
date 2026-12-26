@@ -183,6 +183,15 @@ function endOfEarlierTry(fd: number, from: number, to: number, last: Buffer | un
   return next?.subarray(0, written.length).equals(written) ? { written, removable: false } : NOT_OURS;
 }
 
+function fileEndsWith(fd: number, end: number, expected: Buffer): boolean {
+  if (expected.length === 0 || end < expected.length) return false;
+  // One byte more shows whether another program has appended since.
+  const bytes = Buffer.allocUnsafe(expected.length + 1);
+  let filled = 0;
+  for (let count = 1; count > 0 && filled < bytes.length; filled += count) count = readSync(fd, bytes, filled, bytes.length - filled, end - expected.length + filled);
+  return filled === expected.length && bytes.subarray(0, filled).equals(expected);
+}
+
 /**
  * After a failed append, usually on a full disk: the ledger must not end inside a row, because the next
  * program's row would continue it and be lost with it. It can also end inside a row that another program is
@@ -193,13 +202,7 @@ function endOfEarlierTry(fd: number, from: number, to: number, last: Buffer | un
 function endCutOffRow(fd: number, ledgerPath: string, before: number, { written, removable }: OwnEnd): void {
   const { size, dev, ino } = fstatSync(fd, { bigint: true });
   const end = Number(size);
-  // One byte more shows whether another program has appended since.
-  const bytes = Buffer.allocUnsafe(written.length + 1);
-  const isLast = (): boolean => {
-    let filled = 0;
-    for (let count = 1; count > 0 && filled < bytes.length; filled += count) count = readSync(fd, bytes, filled, bytes.length - filled, end - written.length + filled);
-    return filled === written.length && bytes.subarray(0, filled).equals(written);
-  };
+  const isLast = (): boolean => fileEndsWith(fd, end, written);
   if (written.length === 0 || written.at(-1) === LF || end - written.length < before || !isLast()) return;
   try {
     if (writeSync(fd, "\n") === 1) return;
@@ -223,12 +226,29 @@ function endCutOffRow(fd: number, ledgerPath: string, before: number, { written,
  * Appends rows to a file that other programs append to as well. The file may end in a cut-off row, and that
  * can change until the very moment of the write. So the line feed that ends it is part of the same write,
  * needed or not: readers skip an empty line. The same after a write that stored only a part: the row it cut
- * off is written again, on a line of its own. `open` says that the last row there may lack its line feed.
- * `stored` gets what each write stored.
+ * off is written again, on a line of its own. `openRow` is a whole late row already at the end of the file
+ * without its line feed: its line feed is only written if the file still ends with that row, so it never splits
+ * a row another program started since. `stored` gets what each write stored and whether those bytes are
+ * certainly ours to remove on failure.
  */
-function appendRows(fd: number, rows: Buffer[], open: boolean, stored: (bytes: Buffer) => void): void {
+function appendRows(fd: number, rows: Buffer[], openRow: Buffer | undefined, stored: (bytes: Buffer, removable: boolean) => void): void {
   const lineFeed = Buffer.from("\n");
-  for (let first = 0; first < rows.length || open;) {
+  for (let first = 0; first < rows.length || openRow !== undefined;) {
+    if (first === rows.length) {
+      const expected = Buffer.concat([lineFeed, openRow!]);
+      const { size } = fstatSync(fd);
+      if (!fileEndsWith(fd, size, expected)) {
+        throw new Error("another program appended behind a late row before its line feed was written");
+      }
+      const count = writeSync(fd, lineFeed);
+      if (count !== 1) throw new Error("the disk took only a part of a late row. It may be full");
+      if (readExactly(fd, size, 1)[0] !== LF) {
+        throw new Error("another program appended behind a late row before its line feed was written");
+      }
+      stored(lineFeed, false);
+      openRow = undefined;
+      break;
+    }
     const bytes = Buffer.concat([lineFeed, ...rows.slice(first).flatMap(row => [row, lineFeed])]);
     const { size } = fstatSync(fd);
     let count: number;
@@ -241,17 +261,19 @@ function appendRows(fd: number, rows: Buffer[], open: boolean, stored: (bytes: B
       for (let start = added.indexOf(LF); start >= 0; start = added.indexOf(LF, start + 1)) {
         const part = added.subarray(start);
         if (!part.equals(bytes.subarray(0, part.length))) continue;
-        stored(part);
+        // Every row begins alike, so after a throwing write a partial prefix can be another program's
+        // and must not be removed. Only a whole late row lacking its trailing line feed is certainly ours.
+        stored(part, part.length < bytes.length && bytes[part.length] === LF);
         break;
       }
       throw error;
     }
-    stored(bytes.subarray(0, count));
+    stored(bytes.subarray(0, count), true);
     const before = first;
     let end = 1;
     for (; first < rows.length && end + rows[first]!.length <= count; first += 1) end += rows[first]!.length + 1;
     if (count === 0 || (first === before && first < rows.length)) throw new Error("the disk took only a part of a late row. It may be full");
-    open = end > count;
+    openRow = end > count ? rows[first - 1] : undefined;
   }
 }
 
@@ -277,7 +299,9 @@ export function moveRows(fd: number, from: number, to: number, ledgerPath: strin
     let end = resumed && before > movingTo ? endOfEarlierTry(target, movingTo, before, rows[arrived - 1], rows[arrived]) : NOT_OURS;
     try {
       // A write that stored nothing says nothing about how the file ends.
-      appendRows(target, rows.slice(arrived), end.removable, bytes => { if (bytes.length > 0) end = { written: bytes, removable: true }; });
+      appendRows(target, rows.slice(arrived), end.removable ? end.written : undefined, (bytes, removable) => {
+        if (bytes.length > 0) end = { written: bytes, removable };
+      });
     } catch (error) {
       try { endCutOffRow(target, ledgerPath, resumed ? movingTo : before, end); } catch { /* the first error says why */ }
       throw error;

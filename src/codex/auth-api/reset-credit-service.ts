@@ -315,7 +315,10 @@ async function refreshAfterManualReset(
   }
 }
 
-export async function inspectResetCredits(config: OcxConfig, accountId: string, signal: AbortSignal, confirmAccount = false): Promise<Response> {
+/** `sessionCanSpend` reports the caller's own session; the consume routes enforce it again. */
+export async function inspectResetCredits(
+  config: OcxConfig, accountId: string, signal: AbortSignal, confirmAccount = false, sessionCanSpend = false,
+): Promise<Response> {
   const result = await withResetCreditAuth(getRuntimeConfig(config), accountId, async auth => {
     const linkedSignal = signalWithTimeout(8000, signal);
     let detachBodyAbort = () => {};
@@ -351,7 +354,7 @@ export async function inspectResetCredits(config: OcxConfig, accountId: string, 
         return jsonResponse({ error: "Invalid upstream reset-credit response" }, 502);
       }
       const accountReceipt = confirmAccount ? codexBearerAccountKey(configuredAdminToken(), auth.chatgptAccountId, auth.accessToken) : undefined;
-      return jsonResponse({ ...safeResetCreditsDto(parsed.value), ...(accountReceipt ? { accountReceipt } : {}) });
+      return jsonResponse({ ...safeResetCreditsDto(parsed.value), sessionCanSpend, ...(accountReceipt ? { accountReceipt } : {}) });
     } finally {
       detachBodyAbort();
       linkedSignal.cleanup();

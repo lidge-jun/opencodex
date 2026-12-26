@@ -1,16 +1,16 @@
 /**
- * The read-only half of role auto-assign: size every Codex agent role with one model call, map
- * each size to a concrete model and effort, and return the proposals. Nothing is written here;
- * the dashboard and "ocx agent roles suggest --apply" apply a proposal through the ordinary
- * PUT /api/codex-agent-roles/{role}.
+ * The read-only half of role auto-assign and delegation Suggest: size the roles or the described
+ * work with one model call, gather the prices and scores, and return what recommendModels proposes.
+ * Nothing is written here; the dashboard and "ocx agent roles suggest --apply" apply a proposal
+ * through the ordinary PUT /api/codex-agent-roles/{role}.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OcxConfig } from "../../types";
 import type { CatalogModel } from "../../codex/catalog";
-import type { RoleModelCandidate } from "../../codex/role-auto-assign";
+import type { ClassifiedCandidate, RoleModelCandidate, RoleProposalInput } from "../../codex/role-auto-assign";
 import type { LoadCapability } from "../../codex/role-capability";
-import type { SizingDomain } from "../../codex/role-sizing";
+import type { RoleSizingOutcome, SizingDomain } from "../../codex/role-sizing";
 
 export interface RoleSizingCall {
   readonly model: string;
@@ -114,6 +114,50 @@ function resolveSizingModel(sizingModel: string | undefined, readConfiguredDefau
   return model;
 }
 
+/** Both surfaces' last step: read measured capability for the sized domains, then run the engine. */
+async function recommendFor(options: {
+  config: OcxConfig;
+  tasks: readonly RoleProposalInput[];
+  sizing: ReadonlyMap<string, RoleSizingOutcome>;
+  candidates: readonly RoleModelCandidate[];
+  loadCapability?: LoadCapability;
+}) {
+  const [{ recommendModels }, capability] = await Promise.all([
+    import("../../codex/role-auto-assign"),
+    import("../../codex/role-capability"),
+  ]);
+  const { config, tasks, sizing, candidates } = options;
+  // Measured capability is a better tier signal than family or price, and its absence is not an
+  // error: a failed read leaves every task on those two and says so.
+  const domains = new Set([...sizing.values()].flatMap(outcome => "sizing" in outcome ? [outcome.sizing.domain] : []));
+  let table: import("../../codex/role-capability").CapabilityTable | null = null;
+  let capabilityError: string | null = null;
+  if (domains.size > 0) {
+    try {
+      table = await (options.loadCapability ?? capability.loadCapabilityTable)(config);
+    } catch {
+      capabilityError = "the measured capability source could not be read";
+    }
+  }
+  const measuredByDomain = new Map<SizingDomain, ReadonlyMap<string, number>>();
+  for (const domain of domains) {
+    const scores = table?.domains[domain];
+    if (!scores) continue;
+    measuredByDomain.set(domain, new Map(candidates.flatMap(candidate => {
+      const score = scores.get(capability.candidateModelKey(candidate.model));
+      return score === undefined ? [] : [[candidate.model, score] as const];
+    })));
+  }
+  const { proposals, classified, classifiedByDomain } = recommendModels({
+    tasks, sizing, candidates, mapping: config.codexRoleTiers, measuredByDomain,
+  });
+  return {
+    proposals,
+    candidates: classified.map(({ model, tier, tierSource, unitPrice }) => ({ model, tier, tierSource, unitPrice })),
+    capability: capabilityReport(table?.source ?? null, table, capabilityError, classifiedByDomain),
+  };
+}
+
 export async function proposeCodexRoleModels(options: {
   config: OcxConfig;
   codexHome: string;
@@ -122,11 +166,9 @@ export async function proposeCodexRoleModels(options: {
   completeRoleSizing?: CompleteRoleSizing;
   loadCapability?: LoadCapability;
 }) {
-  const [roles, sizing, assign, capability, { readConfiguredDefaultModel }] = await Promise.all([
+  const [roles, sizing, { readConfiguredDefaultModel }] = await Promise.all([
     import("../../codex/agent-role-models"),
     import("../../codex/role-sizing"),
-    import("../../codex/role-auto-assign"),
-    import("../../codex/role-capability"),
     import("../../codex/catalog/parsing"),
   ]);
   const sizingModel = resolveSizingModel(options.sizingModel, readConfiguredDefaultModel);
@@ -137,7 +179,7 @@ export async function proposeCodexRoleModels(options: {
     effort: roles.readCodexAgentRoleEffort(row.role, options.codexHome),
   }));
   const inputs: { role: string; instructions: string }[] = [];
-  const outcomes = new Map<string, import("../../codex/role-sizing").RoleSizingOutcome>();
+  const outcomes = new Map<string, RoleSizingOutcome>();
   for (const row of roleRows) {
     let excerpt: string | null = null;
     try {
@@ -164,35 +206,10 @@ export async function proposeCodexRoleModels(options: {
   }
 
   const candidates = await roleModelCandidates(options.config, await options.fetchAllModels(options.config));
-  const classified = assign.classifyRoleModelCandidates(candidates, options.config.codexRoleTiers);
-  // Measured capability is a better tier signal than price, and its absence is not an error: a
-  // failed read leaves every role on price rank and says so.
-  const domains = new Set([...outcomes.values()].flatMap(outcome => "sizing" in outcome ? [outcome.sizing.domain] : []));
-  let table: import("../../codex/role-capability").CapabilityTable | null = null;
-  let capabilityError: string | null = null;
-  if (domains.size > 0) {
-    try {
-      table = await (options.loadCapability ?? capability.loadCapabilityTable)(options.config);
-    } catch {
-      capabilityError = "the measured capability source could not be read";
-    }
-  }
-  const classifiedByDomain = new Map<SizingDomain, ReturnType<typeof assign.classifyRoleModelCandidates>>();
-  for (const domain of domains) {
-    const scores = table?.domains[domain];
-    if (!scores) continue;
-    const measured = new Map(candidates.flatMap(candidate => {
-      const score = scores.get(capability.candidateModelKey(candidate.model));
-      return score === undefined ? [] : [[candidate.model, score] as const];
-    }));
-    classifiedByDomain.set(domain, assign.classifyRoleModelCandidates(candidates, options.config.codexRoleTiers, measured));
-  }
   return {
     sizingModel,
     sizingError,
-    proposals: assign.buildRoleProposals(roleRows, outcomes, classified, classifiedByDomain),
-    candidates: classified.map(({ model, tier, tierSource, unitPrice }) => ({ model, tier, tierSource, unitPrice })),
-    capability: capabilityReport(table?.source ?? null, table, capabilityError, classifiedByDomain),
+    ...await recommendFor({ config: options.config, tasks: roleRows, sizing: outcomes, candidates, loadCapability: options.loadCapability }),
   };
 }
 
@@ -201,7 +218,7 @@ function capabilityReport(
   source: import("../../codex/role-capability").CapabilitySource | null,
   table: import("../../codex/role-capability").CapabilityTable | null,
   error: string | null,
-  classifiedByDomain: ReadonlyMap<SizingDomain, ReturnType<typeof import("../../codex/role-auto-assign").classifyRoleModelCandidates>>,
+  classifiedByDomain: ReadonlyMap<SizingDomain, readonly ClassifiedCandidate[]>,
 ) {
   return {
     name: source?.name ?? null,
@@ -229,10 +246,10 @@ export async function proposeDelegationModel(options: {
   sizingModel?: string;
   models: readonly CatalogModel[];
   completeRoleSizing?: CompleteRoleSizing;
+  loadCapability?: LoadCapability;
 }) {
-  const [sizing, assign, { readConfiguredDefaultModel }, { isCodexReasoningEffort }] = await Promise.all([
+  const [sizing, { readConfiguredDefaultModel }, { isCodexReasoningEffort }] = await Promise.all([
     import("../../codex/role-sizing"),
-    import("../../codex/role-auto-assign"),
     import("../../codex/catalog/parsing"),
     import("../../reasoning-effort"),
   ]);
@@ -248,16 +265,21 @@ export async function proposeDelegationModel(options: {
     : sizing.parseRoleSizingResponse(answer.text, [DELEGATED_WORK_ROLE]);
   const candidates = (await modelCandidates(options.offered, options.models))
     .map(candidate => ({ ...candidate, efforts: candidate.efforts.filter(isCodexReasoningEffort) }));
-  const classified = assign.classifyRoleModelCandidates(candidates, options.config.codexRoleTiers);
-  const [proposal] = assign.buildRoleProposals([{
-    role: DELEGATED_WORK_ROLE,
-    model: options.config.injectionModel ?? null,
-    effort: options.config.injectionEffort ?? null,
-  }], outcomes, classified);
+  const { proposals: [proposal], ...evidence } = await recommendFor({
+    config: options.config,
+    tasks: [{
+      role: DELEGATED_WORK_ROLE,
+      model: options.config.injectionModel ?? null,
+      effort: options.config.injectionEffort ?? null,
+    }],
+    sizing: outcomes,
+    candidates,
+    loadCapability: options.loadCapability,
+  });
   return {
     sizingModel,
     sizingError,
     proposal: proposal!,
-    candidates: classified.map(({ model, tier, tierSource, unitPrice }) => ({ model, tier, tierSource, unitPrice })),
+    ...evidence,
   };
 }

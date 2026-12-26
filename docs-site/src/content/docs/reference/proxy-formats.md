@@ -753,6 +753,9 @@ non-empty `messages` array. It translates system, user, assistant, and tool mess
 Responses items; translates function tools, tool choice, images, reasoning effort, and supported
 response formats; runs the normal Responses routing pipeline; then translates the result back.
 
+When a request goes to the OpenAI Responses API at `api.openai.com`, the output limit from 1 to 15 is sent
+as 16 (`max_completion_tokens`, or `max_tokens` when it is not set), the minimum that API accepts. The answer can then have up to 16 tokens. Other values are not changed.
+
 Image URLs and base64 data URLs use Chat `image_url` content parts. Translation preserves
 supported `detail` values (`auto`, `low`, `high`). On translated routes, OpenCodex also accepts
 image-bearing tool-result arrays as a compatibility extension: Responses routes retain structured

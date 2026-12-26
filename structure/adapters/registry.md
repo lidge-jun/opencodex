@@ -536,7 +536,8 @@ implement legacy call/result pairing. Modern tool-image carriers are unchanged.
 `src/server/responses/input-admission.ts` charges supported inline audio by decoded payload
 size at a conservative 256-bytes-per-token proxy. That is an admission estimate, not an
 upstream token formula; base64 inflation is not charged, and the scanner and guard never log
-the payload.
+the payload. The combo checks charge tool-result audio for an `anthropic` wire as its text marker,
+because that adapter does not send the clip.
 
 `tests/adapters/openai/openai-chat-audio.test.ts` covers user and tool-result audio mapping;
 `tests/adapters/video-input-guard.test.ts` covers each video carrier and refusal through registered

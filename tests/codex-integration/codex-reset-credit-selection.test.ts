@@ -148,6 +148,7 @@ describe("GET /api/codex-auth/reset-credits credit id", () => {
 
     expect(resp.status).toBe(200);
     expect(await resp.json()).toEqual({
+      sessionCanSpend: false,
       credits: [
         { id: CREDIT_A, granted_at: "2026-01-01T00:00:00Z", expires_at: "2026-02-01T00:00:00Z", status: "available" },
         { granted_at: "2026-01-02T00:00:00Z", expires_at: null },

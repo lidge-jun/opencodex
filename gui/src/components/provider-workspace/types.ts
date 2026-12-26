@@ -140,6 +140,12 @@ export interface ProviderAuthHandlers {
   onRefreshQuota?: (provider: string) => Promise<boolean>;
 }
 
+export type SubscriptionRetryEdit = {
+  attempts?: number | null;
+  holdMaxMs?: number | null;
+  overloadBackoff?: "extended" | null;
+};
+
 export type ProviderUpdatePatch = {
   /** A standalone routing change; the management API rejects combinations with edits. */
   setDefault?: true;
@@ -156,7 +162,7 @@ export type ProviderUpdatePatch = {
   allowPrivateNetwork?: boolean;
   preserveResponsesReasoningContent?: boolean;
   liveModels?: boolean;
-  transientRetryOn5xx?: { enabled?: boolean; attempts?: number; holdMaxMs?: number; overloadBackoff?: "extended" } | null;
+  transientRetryOn5xx?: WorkspaceItem["transientRetryOn5xx"] | { edit: SubscriptionRetryEdit } | null;
   upstreamHttpVersion?: "auto" | "http1.1" | "h1" | "http2" | "h2" | null;
   requestPacing?: WorkspaceItem["requestPacing"] | null;
   /** Dedicated field: the API PATCHes it alone for the canonical `openai` provider. */

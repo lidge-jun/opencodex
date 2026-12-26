@@ -228,7 +228,7 @@ for (const instance of INSTANCE_FIXTURE_INSTANCES) {
     const now = Date.now();
     for (const id of f.ids) routing.recordAnthropicAccount429(f.config, id, "600", now, rejected(["7d"], now + 2 * HOUR));
     const refusal = routing.anthropicPoolCooldownError(now);
-    expect(refusal.usageLimit).toEqual({ resetsAt: Math.floor((now + 2 * HOUR) / 1000) * 1000 });
+    expect(refusal.usageLimit).toEqual({ resetsAt: Math.floor((now + 2 * HOUR) / 1000) * 1000, window: "weekly" });
     expect(refusal.retryAfterSeconds).toBe(600);
     const sibling = f.routing.anthropicRoutingFor(other).anthropicPoolCooldownError(now);
     expect(sibling.usageLimit).toBeNull();

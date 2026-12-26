@@ -321,6 +321,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         ...(typeof model === "string" ? { sizingModel: model } : {}),
         models,
         ...(deps.completeCodexRoleSizing ? { completeRoleSizing: deps.completeCodexRoleSizing } : {}),
+        ...(deps.loadCodexRoleCapability ? { loadCapability: deps.loadCodexRoleCapability } : {}),
       }));
     } catch (error) {
       if (error instanceof NoSizingModelError) return jsonResponse({ error: error.message, code: "no_sizing_model" }, 409);
@@ -1024,8 +1025,9 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       const gatewayApplied = observed.kind === "gateway_ours" || observed.kind === "gateway_drifted";
       // A gateway profile on disk is what Desktop actually runs, whatever the saved mode says.
       const mode = gatewayApplied ? "gateway" : resolveClaudeDesktopApplyMode(persisted, observeClaudeDesktopMode(persisted));
-      const firstPartySeen = inspectDesktopFirstParty(persisted);
-      const intercept = getClaudeInterceptState();
+      const intercept = (deps.getClaudeInterceptState ?? getClaudeInterceptState)();
+      const firstPartySeen = inspectDesktopFirstParty(persisted, {}, intercept?.proxyPort);
+      const proxyPort = intercept?.proxyPort ?? firstPartySeen.proxyPort;
       const firstParty = {
         settingsState: firstPartySeen.settings.kind,
         applied: firstPartySeen.applied,
@@ -1033,7 +1035,9 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         interceptEnabled: firstPartySeen.interceptEnabled,
         interceptRunning: intercept !== null,
         ...interceptStatus(ctx),
-        proxyPort: intercept?.proxyPort ?? firstPartySeen.proxyPort,
+        // The Desktop dashboard requires a numeric status field. Zero is never a bind target.
+        proxyPort: proxyPort ?? 0,
+        ...(proxyPort === null ? { interceptReason: "disabled" } : {}),
         caCertPath: firstPartySeen.caCertPath,
         // What the running proxy routes with right now (live config), not the file on disk.
         modelBindings: readInterceptBindings(config.claudeCode),
@@ -1244,10 +1248,10 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
     const helperVisionBackend = helperVision.backend ?? (sidecarOptionsAuth(config, helperVisionInstance).isAnthropicAuth ? "anthropic" : "openai");
     const { firstPartyDesired, readFirstPartyProxyStatus } = await import("../../claude/first-party-settings");
     const { observeClaudeDesktopMode } = await import("../../claude/desktop-first-party");
-    const { claudeInterceptEnabled, getClaudeInterceptState } = await import("../../claude/intercept/runtime");
+    const { claudeInterceptConfigured, claudeInterceptEnabled, getClaudeInterceptState } = await import("../../claude/intercept/runtime");
     const desired = firstPartyDesired(config, observeClaudeDesktopMode(config));
     const bound = (deps.getClaudeInterceptState ?? getClaudeInterceptState)();
-    const eligible = claudeInterceptEnabled(config);
+    const eligible = bound ? claudeInterceptConfigured(config) : claudeInterceptEnabled(config);
     const sharedProxy = readFirstPartyProxyStatus(config, bound?.proxyPort ?? null);
     return jsonResponse({
       ...launchState,
@@ -1363,9 +1367,9 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         outcome = await settleConfigRoot(configRoot(), () => {
         const outcome = mutatePersistedConfig<FirstPartyMutation>(persisted => {
         if (body.cliFirstParty) {
-          if (!claudeInterceptEnabled(persisted)) return { changed: false, value: {
-            refusal: { error: "Claude intercept is disabled", code: "disabled" as const } } };
           const persistedPort = claudeInterceptProxyPort(persisted, persisted.port ?? 10100);
+          if (persistedPort === null || !claudeInterceptEnabled(persisted)) return { changed: false, value: {
+            refusal: { error: "Claude intercept is disabled", code: "disabled" as const } } };
           if (bound === null || persistedPort !== bound.proxyPort) return { changed: false, value: {
             refusal: { error: `Claude intercept port mismatch (configured ${persistedPort}, bound ${bound?.proxyPort ?? "none"})`,
               code: "port_mismatch" as const, bound: bound?.proxyPort, configured: persistedPort } } };

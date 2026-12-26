@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactElement } from "react";
 import {
-  LinkApiError, parseRemoteLinkStatus, readRuntimeHealth, requestLinkJson, waitForChildRuntime, type ChildRestartWaitDeps, type LinkCandidateView, type LinkConfirmHostView,
+  LinkApiError, parseRemoteLinkConfirmation, parseRemoteLinkStatus, readRuntimeHealth, requestLinkJson, waitForChildRuntime, type ChildRestartWaitDeps, type LinkCandidateView, type LinkConfirmHostView,
   type LinkErrorCode, type LinkJoinDenied, type LinkProbeView, type LinkRowWire, type LinkWireState, type RemoteLinkStatusWire,
 } from "../remote-link-api";
 import { IconLink, IconPlus, IconRefresh, IconTrash, IconX } from "../icons";
@@ -42,14 +42,18 @@ const STATUS_LABEL: Record<LinkWireState, TKey> = {
 const ERROR_TKEY: Record<LinkErrorCode, TKey> = {
   admission_failed: "remoteLink.error.admission_failed",
   admission_timeout: "remoteLink.error.admission_timeout",
+  child_external_provider_conflict: "remoteLink.error.child_external_provider_conflict",
+  child_port_busy: "remoteLink.error.child_port_busy",
   compensation_failed: "remoteLink.error.compensation_failed",
   fingerprint_failed: "remoteLink.error.fingerprint_failed",
   forbidden: "remoteLink.error.forbidden",
   host_confirmation_expired: "remoteLink.error.host_confirmation_expired",
   host_fingerprint_mismatch: "remoteLink.error.host_fingerprint_mismatch",
+  host_key_changed: "remoteLink.error.host_key_changed",
   host_not_confirmed: "remoteLink.error.host_not_confirmed",
   invalid_alias: "remoteLink.error.invalid_alias",
   invalid_body: "remoteLink.error.invalid_body",
+  invalid_job_id: "remoteLink.error.invalid_job_id",
   invalid_link_id: "remoteLink.error.invalid_link_id",
   join_connect_failed: "remoteLink.error.join_connect_failed",
   join_in_progress: "remoteLink.error.join_in_progress",
@@ -59,25 +63,38 @@ const ERROR_TKEY: Record<LinkErrorCode, TKey> = {
   join_restart_failed: "remoteLink.error.join_restart_failed",
   join_rollback_failed: "remoteLink.error.join_rollback_failed",
   join_tunnel_failed: "remoteLink.error.join_tunnel_failed",
+  job_not_found: "remoteLink.error.job_not_found",
+  key_cleanup_failed: "remoteLink.error.key_cleanup_failed",
   key_issue_failed: "remoteLink.error.key_issue_failed",
   key_revoke_failed: "remoteLink.error.key_revoke_failed",
   link_apply_failed: "remoteLink.error.link_apply_failed",
+  link_cleanup_uncertain: "remoteLink.error.link_cleanup_uncertain",
   link_exists: "remoteLink.error.link_exists",
   link_not_found: "remoteLink.error.link_not_found",
   // Only `ocx link reconnect` can reach it: Retry restarts Home-initiated rows only.
   link_not_home_initiated: "remoteLink.error.generic",
+  link_operation_in_progress: "remoteLink.error.link_operation_in_progress",
+  link_pin_conflict: "remoteLink.error.link_pin_conflict",
   link_remove_failed: "remoteLink.error.link_remove_failed",
   link_unavailable: "remoteLink.error.link_unavailable",
   listener_unavailable: "remoteLink.error.listener_unavailable",
+  no_eligible_links: "remoteLink.error.no_eligible_links",
+  policy_write_failed: "remoteLink.error.policy_write_failed",
   probe_failed: "remoteLink.error.probe_failed",
+  purge_unsupported: "remoteLink.error.purge_unsupported",
   remote_connect_failed: "remoteLink.error.remote_connect_failed",
   remote_disconnect_failed: "remoteLink.error.remote_disconnect_failed",
   remote_ocx_missing: "remoteLink.error.remote_ocx_missing",
   remote_ocx_outdated: "remoteLink.error.remote_ocx_outdated",
   remote_ocx_unrecognized: "remoteLink.error.remote_ocx_unrecognized",
+  remote_plant_failed: "remoteLink.error.remote_plant_failed",
+  remote_plant_timeout: "remoteLink.error.remote_plant_timeout",
+  remote_plant_unavailable: "remoteLink.error.remote_plant_unavailable",
   remote_port_failed: "remoteLink.error.remote_port_failed",
+  runtime_role_client: "remoteLink.error.runtime_role_client",
   standalone_required: "remoteLink.error.standalone_required",
   tailscale_session_refused: "remoteLink.error.tailscale_session_refused",
+  trust_file_unexpected: "remoteLink.error.trust_file_unexpected",
   version_probe_failed: "remoteLink.error.version_probe_failed",
 };
 const REASON_TKEY: Record<string, TKey> = {
@@ -116,8 +133,7 @@ function parseProbe(value: unknown): LinkProbeView {
 }
 
 function parseConfirmation(value: unknown): LinkConfirmHostView {
-  if (!isRecord(value) || !nonEmpty(value.alias) || !nonEmpty(value.fingerprint) || !nonEmpty(value.ocxVersion)) throw new Error("invalid confirmation");
-  return { alias: value.alias, fingerprint: value.fingerprint, ocxVersion: value.ocxVersion };
+  return parseRemoteLinkConfirmation(value);
 }
 
 function errorKey(error: unknown): TKey {
@@ -455,7 +471,7 @@ export default function RemoteLink({ apiBase, sessionReady, pairingRecoveryAvail
             <a href="https://opencodex.me/guides/remote-link/" target="_blank" rel="noopener noreferrer">{t("link.setup.guide")}</a>
             <button type="button" className="btn btn-ghost" onClick={() => void loadCandidates()} disabled={busy !== null}>{t(discovery === "failed" ? "link.retry" : "link.rescan")}</button>
           </div>
-          <div className="remote-link-form"><label className="field-label" htmlFor="remote-link-alias">{t("link.alias")}</label><input id="remote-link-alias" aria-describedby="remote-link-alias-help" className="input" spellCheck={false} value={alias} onChange={event => setAlias(event.target.value)} placeholder={t("link.aliasPlaceholder")} autoComplete="off" /><p id="remote-link-alias-help" className="remote-link-info">{t("link.aliasRequired")}</p><button type="button" className="btn btn-ghost" onClick={() => void runProbe()} disabled={!alias.trim() || busy !== null}><IconLink />{busy === "probe" ? t("link.probing") : t("link.probe")}</button></div>{probe && <div className="remote-link-panel"><div><span className="remote-link-info">{t("link.hostFingerprint")}</span><p className="remote-link-fingerprint"><code>{probe.fingerprint}</code></p><span className="remote-link-info">{probe.keyType}</span></div><label><input type="checkbox" checked={checkedFingerprint} onChange={event => setCheckedFingerprint(event.target.checked)} /> {t("link.confirmFingerprint")}</label><button type="button" className="btn btn-primary" onClick={() => void confirmHost()} disabled={!checkedFingerprint || busy !== null}>{busy === "confirm" ? t("link.confirming") : t("link.confirm")}</button></div>}{confirmation && <div className="remote-link-panel"><p className="remote-link-info">{t("link.ocxVersion", { version: confirmation.ocxVersion })}</p>{role === "child" && standaloneRuntime && <Notice tone="warn">{t("remoteLink.findHome.notice")}</Notice>}<button type="button" className="btn btn-primary" onClick={() => void (role === "child" && standaloneRuntime ? joinLink() : applyLink())} disabled={busy !== null || (role === "child" && !childSelectable)}>{role === "child" && standaloneRuntime ? (busy === "join" ? t("remoteLink.joining") : t("remoteLink.findHome.connect")) : (busy === "apply" ? t("link.applying") : t("link.apply"))}</button></div>}{sheetOpen && discovery !== "failed" && actionError && <LinkErrorNotice error={actionError} />}
+          <div className="remote-link-form"><label className="field-label" htmlFor="remote-link-alias">{t("link.alias")}</label><input id="remote-link-alias" aria-describedby="remote-link-alias-help" className="input" spellCheck={false} value={alias} onChange={event => setAlias(event.target.value)} placeholder={t("link.aliasPlaceholder")} autoComplete="off" /><p id="remote-link-alias-help" className="remote-link-info">{t("link.aliasRequired")}</p><button type="button" className="btn btn-ghost" onClick={() => void runProbe()} disabled={!alias.trim() || busy !== null}><IconLink />{busy === "probe" ? t("link.probing") : t("link.probe")}</button></div>{probe && <div className="remote-link-panel"><div><span className="remote-link-info">{t("link.hostFingerprint")}</span><p className="remote-link-fingerprint"><code>{probe.fingerprint}</code></p><span className="remote-link-info">{probe.keyType}</span></div><label><input type="checkbox" checked={checkedFingerprint} onChange={event => setCheckedFingerprint(event.target.checked)} /> {t("link.confirmFingerprint")}</label><button type="button" className="btn btn-primary" onClick={() => void confirmHost()} disabled={!checkedFingerprint || busy !== null}>{busy === "confirm" ? t("link.confirming") : t("link.confirm")}</button></div>}{confirmation && <div className="remote-link-panel">{confirmation.ocxVersion && <p className="remote-link-info">{t("link.ocxVersion", { version: confirmation.ocxVersion })}</p>}{role === "child" && standaloneRuntime && <Notice tone="warn">{t("remoteLink.findHome.notice")}</Notice>}<button type="button" className="btn btn-primary" onClick={() => void (role === "child" && standaloneRuntime ? joinLink() : applyLink())} disabled={busy !== null || (role === "child" && !childSelectable)}>{role === "child" && standaloneRuntime ? (busy === "join" ? t("remoteLink.joining") : t("remoteLink.findHome.connect")) : (busy === "apply" ? t("link.applying") : t("link.apply"))}</button></div>}{sheetOpen && discovery !== "failed" && actionError && <LinkErrorNotice error={actionError} />}
           {failedAction && actionError?.key !== "remoteLink.error.join_restart_failed" && <div>
             {failedAction.phase === "probe" && <><p className="remote-link-info">{t("link.probeHelp")}</p><pre><code>{"ssh -o BatchMode=yes <alias> true"}</code></pre></>}
             <button type="button" className="btn btn-ghost" onClick={retryFailedAction} disabled={busy !== null}>{t("link.retry")}</button>

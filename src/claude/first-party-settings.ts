@@ -108,6 +108,6 @@ export function readFirstPartyProxyStatus(
   boundProxyPort: number | null,
   options: DesktopFirstPartyOptions = {},
 ): FirstPartyProxyStatus {
-  const settings = inspectDesktopFirstParty(config, options).settings;
-  return firstPartyProxyStatus({ settings, boundProxyPort, eligible: claudeInterceptEnabled(config) });
+  const { settings, interceptEnabled: eligible } = inspectDesktopFirstParty(config, options, boundProxyPort);
+  return firstPartyProxyStatus({ settings, boundProxyPort, eligible });
 }

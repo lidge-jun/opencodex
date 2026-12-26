@@ -26,10 +26,35 @@ export function seedsPathFor(path: string): string {
   return join(dirname(path), "seeds.json");
 }
 
+/** JSON.parse validates syntax but keeps only the last value for a repeated name.
+ * Check the original tokens before either the layout or its oracle uses that value. */
+export function readLayoutJson(path: string): unknown {
+  const text = readFileSync(path, "utf8");
+  const parsed: unknown = JSON.parse(text);
+  const objects: Set<string>[] = [];
+  for (const { kind, start, end } of tokenize(text)) {
+    if (kind === "code") {
+      for (let i = start; i < end; i++) {
+        if (text[i] === "{") objects.push(new Set());
+        else if (text[i] === "}") objects.pop();
+      }
+    } else if (kind === "string") {
+      let next = end;
+      while (/\s/.test(text[next] ?? "")) next++;
+      if (text[next] !== ":") continue;
+      const key: string = JSON.parse(text.slice(start, end));
+      const keys = objects.at(-1)!;
+      if (keys.has(key)) throw new Error(`${path}: duplicate JSON key ${JSON.stringify(key)}`);
+      keys.add(key);
+    }
+  }
+  return parsed;
+}
+
 export function loadLayout(path: string = LAYOUT_PATH): Layout {
-  const parsed = JSON.parse(readFileSync(path, "utf8")) as Pick<Layout, "version" | "root" | "explicit"> & { explicitShards?: string[] };
+  const parsed = readLayoutJson(path) as Pick<Layout, "version" | "root" | "explicit"> & { explicitShards?: string[] };
   const seedsPath = seedsPathFor(path);
-  const seeds = JSON.parse(readFileSync(seedsPath, "utf8")) as Pick<Layout, "keepAtRoot" | "domains" | "migrated">;
+  const seeds = readLayoutJson(seedsPath) as Pick<Layout, "keepAtRoot" | "domains" | "migrated">;
   if (parsed.version !== 1 || parsed.root !== "tests") {
     throw new Error(`${path}: unsupported layout version/root`);
   }
@@ -51,7 +76,7 @@ export function loadLayout(path: string = LAYOUT_PATH): Layout {
       throw new Error(`${path}: explicit shard must be a sibling JSON filename`);
     }
     const shardPath = join(dirname(path), name);
-    const shard: unknown = JSON.parse(readFileSync(shardPath, "utf8"));
+    const shard = readLayoutJson(shardPath);
     if (typeof shard !== "object" || shard === null || Array.isArray(shard)) {
       throw new Error(`${shardPath}: explicit shard must be an object`);
     }

@@ -72,6 +72,15 @@ test("an admin token can still inspect available coupons", async () => {
   expect(redeem).not.toHaveBeenCalled();
 });
 
+test.each([
+  ["admin-token", null, false], ["gui-session", "remembered-admin", false], ["gui-session", "loopback", true], ["gui-session", "pairing", true],
+] as const)("the coupon read tells principal %s with issuance %s whether it can spend: %s", async (principal, guiSessionIssuance, sessionCanSpend) => {
+  confirmedRedemption();
+  const url = new URL("http://localhost/api/grok/reset-coupons?accountId=fixture-account");
+  const response = (await handleGrokCouponRoutes({ ...request(), req: new Request(url), url, principal, guiSessionIssuance }))!;
+  expect(await response.json()).toMatchObject({ remaining: 1, sessionCanSpend });
+});
+
 function busySettlement() {
   return new ConfigMutationLockError("Config mutation already in progress", { cause: { code: "SQLITE_BUSY" } });
 }

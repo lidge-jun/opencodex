@@ -83,6 +83,50 @@ describe("combo capabilityPolicy: request filtering", () => {
     expect((await comboCapabilityGate(noAudio, union, audioBody, router(noAudio))).unservable).toBe("audio");
   });
 
+  // A tool result's audio replays on every later turn, and the Messages wire has no audio block:
+  // the Anthropic adapter says the clip was not delivered instead (#10067). Audio the user
+  // attached directly is still refused there, so the gate has to tell the two apart by position.
+  const toolAudioBody = (base64Length: number) => ({
+    model: "combo/x",
+    input: [
+      { role: "user", content: [{ type: "input_text", text: "what was in the recording" }] },
+      { type: "function_call", call_id: "c1", name: "listen", arguments: "{}" },
+      {
+        type: "function_call_output", call_id: "c1",
+        output: [{ type: "input_audio", audio_url: `data:audio/wav;base64,${"A".repeat(base64Length)}` }],
+      },
+    ],
+  });
+
+  test("tool-output audio does not exclude a Messages member, user audio still does", async () => {
+    const messages: OcxProviderConfig = { adapter: "anthropic", baseUrl: "http://127.0.0.1:9" };
+    const cfg = config({ providers: { sub: messages, key: vision } });
+    const gate = await comboCapabilityGate(cfg, union, toolAudioBody(4), router(cfg));
+    expect(gate.unservable).toBe(false);
+    expect(gate.eligible(first)).toBe(true);
+
+    const direct = await comboCapabilityGate(cfg, union, audioBody, router(cfg));
+    expect(direct.eligible(first)).toBe(false);
+    expect(direct.unservable).toBe("audio");
+  });
+
+  test("a Messages member's context fit is judged on the audio marker, not the bytes", async () => {
+    // 1 MiB of base64 charges ~3k tokens as audio, a few as the marker. The window fits the
+    // marker plus the default output reserve but not the bytes.
+    const messages: OcxProviderConfig = { adapter: "anthropic", baseUrl: "http://127.0.0.1:9", contextWindow: 3_000 };
+    const cfg = config({ providers: { sub: messages, key: vision } });
+    const gate = await comboCapabilityGate(cfg, union, toolAudioBody(1_048_576), router(cfg));
+    expect(gate.unservable).toBe(false);
+    expect(gate.eligible(first)).toBe(true);
+  });
+
+  test("a member with an unknown adapter does not fail the whole combo", async () => {
+    const cfg = config({ providers: { sub: { ...textOnly, adapter: "unknown", contextWindow: 100_000 }, key: vision } });
+    const gate = await comboCapabilityGate(cfg, union, textBody, router(cfg));
+    expect(gate.unservable).toBe(false);
+    expect(gate.eligible(second)).toBe(true);
+  });
+
   test("every enabled member unable opens the gate and reports unservable", async () => {
     const cfg = config({ visionSidecar: { enabled: false }, providers: { sub: textOnly, key: { ...vision, disabled: true } } });
     const gate = await comboCapabilityGate(cfg, union, imageBody, router(cfg));

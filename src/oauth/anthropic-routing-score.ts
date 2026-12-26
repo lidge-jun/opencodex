@@ -9,8 +9,19 @@ import { fallbackCodexAccountLogLabel } from "../codex/account-label";
 import { captureOAuthAccountSelection } from "./store";
 import type { OcxAccountPoolQuotaWindow, OcxConfig } from "../types";
 import type { AnthropicAccountPoolConfig } from "../types/anthropic-account-pool";
+import type { AnthropicModelFamily } from "./anthropic-model-family";
 import type { AnthropicRouteDecision } from "./anthropic-model-routes";
 import type { AnthropicQuotaWindow, AnthropicRateLimitHeaders } from "./anthropic-routing";
+
+/** What a usage limit is about: a shared window, or the weekly window of one model family. */
+export type AnthropicLimitWindow = AnthropicQuotaWindow | AnthropicModelFamily;
+/** Anthropic's representative-claim name for each window. */
+export const ANTHROPIC_WINDOW_CLAIM: Readonly<Record<AnthropicLimitWindow, string>> = {
+  "five-hour": "five_hour", weekly: "seven_day",
+  Fable: "seven_day_overage_included", Opus: "seven_day_opus", Sonnet: "seven_day_sonnet",
+};
+const CLAIM_WINDOW: ReadonlyMap<string, AnthropicLimitWindow> = new Map(
+  (Object.keys(ANTHROPIC_WINDOW_CLAIM) as AnthropicLimitWindow[]).map(window => [ANTHROPIC_WINDOW_CLAIM[window], window]));
 
 const MAX_AFFINITY_COMPONENT_BYTES = 512;
 const DEFAULT_QUOTA_WINDOW: OcxAccountPoolQuotaWindow = "five-hour";
@@ -75,9 +86,12 @@ export function parseRateLimitReset(
  * When every window a refusal reported as rejected reopens, per upstream's reset headers; undefined
  * unless each rejected window carries a usable reset. Unlike `parseRateLimitReset`, which picks the
  * best available admission deadline, this is reported to the client as the usage-limit reset, so a
- * weekly window with no reset cannot hide behind a five-hour one that has one.
+ * weekly window with no reset cannot hide behind a five-hour one that has one. `window` is the one
+ * that reopens last; a refusal that marked no window rejected takes it from the representative claim.
  */
-export function rejectedWindowsResetAt(headers: AnthropicRateLimitHeaders | null | undefined, now: number): number | undefined {
+export function rejectedWindowsReset(
+  headers: AnthropicRateLimitHeaders | null | undefined, now: number,
+): { resetAt: number; window?: AnthropicLimitWindow } | undefined {
   if (!headers) return undefined;
   const usableReset = (header: string): number | undefined => {
     const resetAt = Number(headers.get(header)?.trim()) * 1000;
@@ -85,14 +99,17 @@ export function rejectedWindowsResetAt(headers: AnthropicRateLimitHeaders | null
   };
   const rejected = rejectedQuotaWindowsIn(headers);
   if (!rejected.length) {
-    return headers.get("anthropic-ratelimit-unified-status")?.trim() === "rejected"
-      ? usableReset("anthropic-ratelimit-unified-reset") : undefined;
+    if (headers.get("anthropic-ratelimit-unified-status")?.trim() !== "rejected") return undefined;
+    const resetAt = usableReset("anthropic-ratelimit-unified-reset");
+    if (resetAt === undefined) return undefined;
+    const window = CLAIM_WINDOW.get(headers.get("anthropic-ratelimit-unified-representative-claim")?.trim() ?? "");
+    return { resetAt, ...(window ? { window } : {}) };
   }
-  let latest = 0;
+  let latest: { resetAt: number; window: AnthropicQuotaWindow } | undefined;
   for (const window of rejected) {
     const resetAt = usableReset(`anthropic-ratelimit-unified-${window === "five-hour" ? "5h" : "7d"}-reset`);
     if (resetAt === undefined) return undefined;
-    latest = Math.max(latest, resetAt);
+    if (latest === undefined || resetAt >= latest.resetAt) latest = { resetAt, window };
   }
   return latest;
 }

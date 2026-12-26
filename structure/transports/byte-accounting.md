@@ -95,11 +95,7 @@ Responses/compact JSON strings of at least 1 MiB as a UTF-8 buffer; configuredOu
 `src/lib/proxy-env.ts` encodes every other destination's string body before native Bun fetch, while
 injected executors keep theirs. These copies are not counting allocations or retained continuations; existing limits, the serialization observation and nested dispatch are unchanged.
 With the opt-in `upstreamRequestCompression`, an eligible body (1 KiB–16 MiB) is compressed there by
-`src/server/responses/request-compression.ts`. Gzip passes the original string to `Bun.gzipSync` and
-returns a Buffer view of the coded output, without an explicit full-input UTF-8 Buffer allocation.
-Zstd still encodes a UTF-8 input buffer that briefly overlaps its coded output for that send.
-Neither codec retains these bytes beyond the send. Admission limits and every byte observation
-still measure the uncompressed body; native codec workspace is not a counted JavaScript copy.
+`src/server/responses/request-compression.ts`, while >16 MiB–128 MiB canonical bodies compress off the event loop (`Bun.zstdCompress` by default when unset, or configured codec; `"off"` disables it) under the shared 2-job concurrency bound before `beforeDispatch` (#10183). Gzip passes the original string to `Bun.gzipSync` (sync) or worker `zlib.gzip` (async), while async zstd passes the string to `Bun.zstdCompress` without a full-input UTF-8 Buffer copy; sync zstd still encodes a UTF-8 input buffer that briefly overlaps its coded output for that send. Neither codec retains these bytes beyond the send. Admission limits and every byte observation still measure the uncompressed body; native codec workspace is not a counted JavaScript copy.
 Optional [history slimming](upload-reduction.md#historical-image-and-tool-context) can shorten a
 native Responses create before this encoding step. Native `/responses/compact` is encoded from
 the complete context.

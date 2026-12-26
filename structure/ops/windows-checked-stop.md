@@ -236,7 +236,13 @@ outcomes; a survivor reads endpoint `live` only when Part B identified this inst
 and `unknown` when only a late wrapper was found (`partBSettlementEvidence`). `src/cli/stop-report.ts`
 certifies teardown only when shared restoration completed with no inherited or unremoved receipt and
 no teardown obligation, quarantined receipts included, is left in the home after the stop; it omits
-the field when Windows evidence was not recorded.
+the field when Windows evidence was not recorded. When `sharedTeardown` is `"failed"`, `ocx-stop/1`
+carries the additive privacy-safe `sharedTeardownFailures` array (`step`, `reason`, optional
+`retryable`) and names those closed tags in `message` (#9674); the field is omitted on every other
+outcome. `restoreSharedClientStateAfterStop` (`src/cli/stop-restore.ts`) performs bounded retries on
+transient lock/busy and Windows sharing errors before failing, and `readPendingTeardown`,
+`clearPendingTeardown`, `readLinkNativeTeardownEvidence` and `clearRestoredStopReceipts` retry
+transient Windows sharing or pre-entry `C`-lock busy errors without loosening fail-closed rules.
 The deadline lives in
 `src/service/windows-stop-deadline.ts`, and its origin depends on who is stopping. `ocx stop`
 takes `--deadline-ms <n>`, else `OCX_STOP_DEADLINE_MS` (empty or invalid counts as absent), else
@@ -397,5 +403,7 @@ service commands, the guarded order, `bound-stray`, the orphan-discovery cap and
 evidence snapshot), `tests/windows/windows-guarded-manager.test.ts` (the not-running promotion
 behind its registration proof) and `tests/windows/windows-stop-ocx-stop.test.ts` (plain `ocx stop`
 through the real CLI with the platform simulated).
+`tests/cli/cli-stop-shared-teardown.test.ts` covers transient shared-teardown retries, closed
+`sharedTeardownFailures` reporting, redundant receipt pruning and Windows receipt sharing retries.
 `tests/windows/windows-stop-boundary.test.ts` covers trigger ownership, cap authorization,
 mutation evidence and complete process-table retention across interrupted enrichment.

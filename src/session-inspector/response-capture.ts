@@ -13,6 +13,8 @@ import type { PromptBlock, PromptSectionHeading } from "./types";
 export type ResponseCaptureProtocol = "anthropic" | "openai-responses" | "openai-chat";
 
 const MAX_RESPONSE_BLOCK_CHARS = 200_000;
+/** Collected past the limit, so a credential that crosses it is still recognized as a whole. */
+const REDACTION_MARGIN_CHARS = 4_096;
 const MAX_SSE_BUFFER_CHARS = 512_000;
 
 interface RawResponseItem {
@@ -102,8 +104,12 @@ function finalizeItemsToBlocks(items: RawResponseItem[], redact: boolean): Promp
     if (!rawText && item.kind !== "tool-call") continue;
     let text = redact ? redactSecretString(rawText) : rawText;
     let truncated = false;
-    if (text.length > MAX_RESPONSE_BLOCK_CHARS) {
-      text = `${text.slice(0, MAX_RESPONSE_BLOCK_CHARS)}\n… [truncated ${text.length - MAX_RESPONSE_BLOCK_CHARS} chars]`;
+    // A stream that filled the margin may end inside a credential, so its last characters are never kept.
+    const limit = item.text.length >= MAX_RESPONSE_BLOCK_CHARS + REDACTION_MARGIN_CHARS
+      ? Math.min(MAX_RESPONSE_BLOCK_CHARS, Math.max(0, text.length - REDACTION_MARGIN_CHARS))
+      : MAX_RESPONSE_BLOCK_CHARS;
+    if (text.length > limit) {
+      text = `${text.slice(0, limit)}\n… [truncated ${text.length - limit} chars]`;
       truncated = true;
     }
     const idx = blocks.length;
@@ -411,7 +417,7 @@ export class SseResponseAccumulator {
   private appendBounded(cur: string, delta: string): string {
     if (!delta || this.totalChars >= MAX_RESPONSE_BLOCK_CHARS * 4) return cur;
     this.totalChars += delta.length;
-    return cur + delta.slice(0, Math.max(0, MAX_RESPONSE_BLOCK_CHARS - cur.length + 1));
+    return cur + delta.slice(0, Math.max(0, MAX_RESPONSE_BLOCK_CHARS + REDACTION_MARGIN_CHARS - cur.length));
   }
 
   private processFrame(frame: string): void {

@@ -109,6 +109,7 @@ export function Select({ value, options, onChange, disabled, id, label, describe
   dropdownStyle?: CSSProperties;
   /** When true (default), menu is portaled and flips above the trigger if it would leave the viewport. */
   portal?: boolean;
+  size?: "sm";
 }) {
   const listboxId = useId();
   const [open, setOpen] = useState(false);

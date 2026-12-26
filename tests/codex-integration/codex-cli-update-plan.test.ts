@@ -103,7 +103,7 @@ async function applicablePlan(overrides: Partial<CodexCliUpdatePlanDeps> = {}): 
 }
 
 describe("Codex CLI update dry-run plan", () => {
-  test("an applicable plan pins the exact resolved version and quotes the command it would run", async () => {
+  test("an applicable plan shows the exact version with both default and scoped registry pins", async () => {
     const plan = await applicablePlan();
     expect(plan.refusal).toBeNull();
     expect(plan.targetVersion).toBe("1.1.0");
@@ -111,12 +111,10 @@ describe("Codex CLI update dry-run plan", () => {
     expect(plan.installedVersion).toBe("1.0.0");
     expect(plan.session).toEqual({ state: "none", matches: 0 });
     // The dist-tag is resolved once and bound; the install can never widen back to it.
-    // The quoted command pins the same registry the plan resolved its evidence
-    // from; a bare spec would let the operator's npmrc answer with a different
-    // artifact for the same version string.
     expect(plan.command).toEqual([
       "npm", "install", "-g",
       "--registry=" + CODEX_CLI_REGISTRY,
+      "--@openai:registry=" + CODEX_CLI_REGISTRY,
       "@openai/codex@1.1.0",
     ]);
     expect(plan.planId).toMatch(/^[0-9a-f]{32}$/);

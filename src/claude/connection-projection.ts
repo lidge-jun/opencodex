@@ -16,7 +16,6 @@ import { inspectDesktop3pConfigLibrary } from "./desktop-3p";
 import { inspectDesktopFirstParty, isClaudeDesktopMode, observeClaudeDesktopMode, resolveClaudeDesktopMode } from "./desktop-first-party";
 import { previewClaudeFirstPartySettings } from "./first-party-preview";
 import { firstPartyDesired, firstPartyProxyStatus } from "./first-party-settings";
-import { claudeInterceptEnabled } from "./intercept/runtime";
 import { claudeSettingsFileState, MAX_STATUS_SETTINGS_BYTES } from "./intercept/settings";
 
 export interface ClaudeConnectionInput {
@@ -43,7 +42,7 @@ function claudeCodeRow(input: ClaudeConnectionInput, dir: string, source: "defau
       observed: "unknown", owner: "unknown", driftReasons: [],
     };
   }
-  const settings = inspectDesktopFirstParty(live, options).settings;
+  const { settings, interceptEnabled: eligible } = inspectDesktopFirstParty(live, options, input.boundProxyPort);
   const observed: ConnectionObserved = settings.kind === "unreadable" ? "unknown"
     : settings.kind === "foreign" ? "foreign"
       : settings.kind === "applied" || settings.kind === "stale" ? "proxy"
@@ -64,7 +63,6 @@ function claudeCodeRow(input: ClaudeConnectionInput, dir: string, source: "defau
 
   const cli = live.claudeCode?.cliFirstParty === true;
   const wanted = firstPartyDesired(live, observeClaudeDesktopMode(live, options));
-  const eligible = claudeInterceptEnabled(live);
   const status = firstPartyProxyStatus({ settings, boundProxyPort: input.boundProxyPort, eligible });
   const driftReasons: ConnectionDriftReason[] = [];
   if (owner === "external") driftReasons.push("external_owner");

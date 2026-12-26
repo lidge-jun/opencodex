@@ -29,7 +29,8 @@ export interface GrokResetCoupon {
 
 export type GrokCouponEntry =
   | { status: "loading" }
-  | { status: "ready"; coupons: GrokResetCoupon[] }
+  /** `sessionCanSpend` is false only when the proxy says so; older proxies omit it. */
+  | { status: "ready"; coupons: GrokResetCoupon[]; sessionCanSpend: boolean }
   | { status: "error"; reason: "auth" | "upstream" };
 
 export interface GrokRedeemOutcome {
@@ -220,12 +221,14 @@ export function useGrokResetCoupons({ apiBase, accountIds, enabled }: {
         `${apiBase}/api/grok/reset-coupons?accountId=${encodeURIComponent(accountId)}`,
         { signal: bounded.signal },
       );
-      const coupons = response.ok ? parseCoupons(await response.json().catch(() => null)) : null;
+      const body: unknown = response.ok ? await response.json().catch(() => null) : null;
+      const coupons = parseCoupons(body);
+      const sessionCanSpend = (body as { sessionCanSpend?: unknown } | null)?.sessionCanSpend !== false;
       if (!current()) return;
       setEntries(existing => ({
         ...existing,
         [accountId]: coupons
-          ? { status: "ready", coupons: byExpiry(coupons) }
+          ? { status: "ready", coupons: byExpiry(coupons), sessionCanSpend }
           : { status: "error", reason: response.status === 401 ? "auth" : "upstream" },
       }));
     } catch {

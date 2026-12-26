@@ -59,6 +59,12 @@ opencodex trata los resultados como datos no fiables y limita su longitud. Una m
 
 Un turno que busca y luego termina en una llamada a una herramienta del cliente deja a Codex solo con la celda alojada `web_search_call`, sin el texto del resultado. En la siguiente solicitud, opencodex vuelve a poner ante el modelo enrutado el resultado que registró para esa celda, de modo que pueda usarlo sin buscar de nuevo. Los resultados registrados permanecen solo en memoria, dentro de un límite de tamaño fijo y durante una hora como máximo. Su alcance es la conversación y la clave de API de opencodex que hace la llamada. Un cliente que llega sin clave a un proxy enlazado a loopback, que es como se conecta Codex por defecto, obtiene un alcance sin clave separado por conversación que los llamadores con clave no pueden leer. Cuando no hay un resultado registrado disponible, por ejemplo después de un reinicio, tras la expiración o para un llamador sin clave fuera de loopback, el modelo ve las consultas y las fuentes con una nota de que el texto del resultado no está disponible.
 
+Una tarjeta de búsqueda puede omitir partes del turno original de Claude. Cuando continúas con
+pensamiento adaptativo en la API de Claude, opencodex permite a Anthropic
+[descartar bloques de pensamiento que ya no coinciden con la conversación](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)
+tras una búsqueda reproducida. Tus mensajes visibles permanecen intactos. Claude puede gastar
+tokens adicionales reconstruyendo el razonamiento faltante.
+
 ```json
 {
   "webSearchSidecar": {

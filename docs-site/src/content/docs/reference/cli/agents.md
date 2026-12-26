@@ -562,6 +562,11 @@ without mixing the token into the row stream. Empty matches succeed. `get`
 returns one canonical row by request ID; `ocx logs explain` remains the
 route-decision view for that same ID.
 
+Look for `kind=alpha_search` in `ocx logs`, `ocx logs history` and `ocx logs get`
+to identify a standalone `POST /v1/alpha/search` request even when it names the
+same model as a chat turn. JSON and JSONL rows use `requestKind` with the value
+`alpha_search`. Older rows can lack this field. Unreported usage stays unknown.
+
 Use the same conversation ID, stored digest, or copied Codex chat link as in the
 recent Logs filter. Requests attributed to the parent conversation can include
 subagent work. To narrow the page further, add a model or time filter.
@@ -1311,6 +1316,8 @@ folder that only you and administrators can change, then check again. In both ca
 `target_unresolved` means that the latest version could not be read: try again, and check network and proxy.
 With `node_unsupported` and `target_unresolved` the plan also shows the npm command to update Codex yourself. Make sure that no update is running, and close Codex first.
 It updates the Codex of the npm in your terminal. If you have several, `npm prefix -g` shows the folder that it updates.
+The command selects `https://registry.npmjs.org` for both the default registry and the `@openai` scope for this invocation.
+If your organization requires a mirror, check with your administrator before running it.
 While an earlier update is open or its record cannot be read, no plan shows a command. `ocx doctor` then says what to do.
 `target_unverified` means that the registry entry has no valid checksum or official address. Do not install that version by hand.
 A refusal exits 0: inspect `applicable` and `refusal`. The printed install argv is indicative; this
