@@ -3,6 +3,7 @@ import { INTERNAL_DEADLINE_MS, STORE_BUDGET_MS } from "../helpers/test-budget";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as fs from "node:fs";
 import * as atomicWrite from "../../src/config/atomic-write";
 import * as oauthStore from "../../src/oauth/store";
 import * as configOwnership from "../../src/lib/config-ownership";
@@ -94,6 +95,24 @@ describe("multi-account auth store", () => {
     const second = await oauthStore.saveCredentialWithReceipt("kiro", cred({ access: "second", refresh: "second" }));
     expect(second!.accountId).toBe(first!.accountId);
     expect(getAccountSet("kiro")!.accounts[0]!.loginId).not.toBe(account.loginId);
+  });
+
+  test("a store that cannot be read is not replaced by a mutation", async () => {
+    await saveCredential("kiro", cred());
+    const path = join(TEST_DIR, "auth.json");
+    const before = readFileSync(path, "utf8");
+    const realRead = fs.readFileSync;
+    const read = spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof fs.readFileSync>) => {
+      if (args[0] === path) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+      return realRead(...args);
+    }) as typeof fs.readFileSync);
+    try {
+      await expect(saveCredential("xai", cred())).rejects.toThrow("EBUSY");
+      await expect(mutateStore(() => {})).rejects.toThrow("EBUSY");
+    } finally {
+      read.mockRestore();
+    }
+    expect(readFileSync(path, "utf8")).toBe(before);
   });
 
   test("normalizeAuthStore keeps a valid loginId and drops an invalid one", async () => {

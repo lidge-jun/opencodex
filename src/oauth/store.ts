@@ -164,15 +164,21 @@ export function anthropicCredentialEvidenceKey(account: ProviderAccount): string
 }
 
 /** Load and normalize the OAuth auth store with hardened permissions, and hand the result to the opt-in decision-quota slot (a no-op unless JEV quota signals are active). */
-function loadAuthStoreInternal(): { store: AuthStore; hadLegacy: boolean } {
+function loadAuthStoreInternal(forWrite = false): { store: AuthStore; hadLegacy: boolean } {
   const path = getAuthStorePath();
   hardenConfigDir();
   hardenExistingSecret(path);
-  if (!existsSync(path)) { notifyAuthStoreLoaded({}); return { store: {}, hadLegacy: false }; }
   let result: { store: AuthStore; hadLegacy: boolean };
   try {
     result = normalizeAuthStore(JSON.parse(readFileSync(path, "utf-8")));
-  } catch {
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      notifyAuthStoreLoaded({});
+      return { store: {}, hadLegacy: false };
+    }
+    // A system error code means the file was not read, so a writer must not save the empty fallback.
+    if (forWrite && code) throw error;
     backupInvalidConfig(path);
     notifyAuthStoreLoaded({});
     return { store: {}, hadLegacy: false };
@@ -698,7 +704,7 @@ function serializeMutation<T>(work: () => Promise<T>, retainedValues: readonly u
   return result;
 }
 export function mutateStore<T>(fn:(store:AuthStore)=>T|Promise<T>, retainedValues: readonly unknown[] = [], options?: { waitMs?: number; assertBeforePersist?: () => void; scrubLegacyBackup?: (result: T) => readonly string[]; finalizeResult?: (result: T, store: AuthStore) => void; afterPersist?: (result: T) => void; withConfigLock?: boolean }):Promise<T>{return serializeMutation(async()=>{const guard=await createOAuthFileLock({path:getAuthStoreLockPath(),staleAfterMs:30000}).acquire();try{
-    const { store, hadLegacy } = loadAuthStoreInternal();
+    const { store, hadLegacy } = loadAuthStoreInternal(true);
     if (hadLegacy) backupLegacyOnce();
     const selections = new Map(Object.entries(store).map(([provider, set]) => [provider, {
       set,
