@@ -21,7 +21,7 @@ const PROPOSALS = {
   sizingError: null,
   proposals: [
     { role: "explorer", model: "gpt-5.5", effort: "high", status: "proposed", tier: "fast", effortIntent: "glance", rationale: "Read-only search.", moveUpIf: "It edits.", moveDownIf: "Never.", proposedModel: "a/small", proposedEffort: "low", reason: null },
-    { role: "worker", model: null, effort: null, status: "proposed", tier: "standard", effortIntent: "measured", rationale: "Writes code.", moveUpIf: "Cross-module.", moveDownIf: "Renames only.", proposedModel: "a/mid", proposedEffort: null, reason: null },
+    { role: "worker", model: null, effort: "high", status: "proposed", tier: "standard", effortIntent: "measured", rationale: "Writes code.", moveUpIf: "Cross-module.", moveDownIf: "Renames only.", proposedModel: "a/mid", proposedEffort: null, reason: null },
     { role: "vague", model: null, effort: null, status: "unsized", reason: "the sizing model did not answer with JSON" },
   ],
   candidates: [],
@@ -129,6 +129,7 @@ test("auto-assign shows proposals for review and writes nothing until a row is a
   expect(requests).toEqual([{ method: "POST", url: `${apiBase}/api/codex-agent-roles/auto-assign`, body: {} }]);
   expect(container.textContent).toContain("Sized with gpt-5.5");
   expect(proposal("explorer").textContent).toContain("a/small · low");
+  expect(proposal("worker").textContent).toContain("a/mid · high");
   expect(proposal("explorer").textContent).toContain("Fast tier, glance effort");
   expect(proposal("explorer").textContent).toContain("Move up if: It edits.");
   expect(proposal("vague").textContent).toContain("Not sized: the sizing model did not answer with JSON");
@@ -153,7 +154,46 @@ test("apply all writes each remaining proposal once and skips unsized roles", as
   expect(button("Apply all").disabled).toBe(true);
 });
 
+test("a newer sizing read wins over role data cached before the request", async () => {
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, model: "a/small", effort: "low" } : row);
+  await mount();
+  await click(button("Auto-assign"));
+  expect(proposal("explorer").textContent).toContain("gpt-5.5 · high");
+  expect(proposal("explorer").textContent).not.toContain("Already set");
+  await click(button("Apply all"));
+  expect(requests[1]?.url).toBe(`${apiBase}/api/codex-agent-roles/explorer`);
+});
+
+test("a model-only save uses the refreshed effort when deciding whether to apply", async () => {
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, effort: "low" } : row);
+  await mount();
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, effort: "high" } : row);
+  await click(button("Auto-assign"));
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="Model for explorer"]')!);
+  const small = [...testWindow.document.querySelectorAll('[role="option"]')].find(node => node.textContent === "a/small")!;
+  await act(async () => { small.click(); });
+  await click(roleRow("explorer").querySelector<HTMLButtonElement>("button.btn-primary")!);
+  expect(requests[1]?.body).toEqual({ model: "a/small" });
+  expect(proposal("explorer").textContent).toContain("a/small · high");
+  await click(button("Apply all"));
+  expect(requests[2]?.body).toEqual({ model: "a/small", effort: "low" });
+});
+
+test("a proposal without an effort keeps a local save confirmed after sizing started", async () => {
+  await mount();
+  await click(button("Auto-assign"));
+  const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Reasoning effort (worker)"]')!;
+  await click(trigger);
+  const medium = [...testWindow.document.querySelectorAll('[role="option"]')].find(node => node.textContent === "medium")!;
+  await act(async () => { medium.click(); });
+  await click(roleRow("worker").querySelector<HTMLButtonElement>("button.btn-primary")!);
+  expect(proposal("worker").textContent).toContain("a/mid · medium");
+  await click(button("Apply", proposal("worker")));
+  expect(roleRow("worker").querySelectorAll("td")[1]!.textContent).toBe("a/mid · medium");
+});
+
 test("a proposal that matches the role's current model and effort is shown as already set", async () => {
+  roleRows = roleRows.map(row => row.role === "explorer" ? { ...row, model: "a/small", effort: "low" } : row);
   PROPOSALS.proposals[0] = { ...PROPOSALS.proposals[0]!, model: "a/small", effort: "low" };
   try {
     await mount();

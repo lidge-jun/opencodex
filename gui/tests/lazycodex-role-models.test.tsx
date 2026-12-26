@@ -142,7 +142,9 @@ async function pick(role: string, model: string, label = `Model for ${role}`): P
 
 test("lists roles with their pins and saves a picked model for one row", async () => {
   await mount();
-  expect(container.textContent).toContain("omo (Codex / LazyCodex)");
+  expect(container.querySelector("#lazycodex-role-models-title")?.textContent).toBe("omo (LazyCodex)");
+  expect(container.querySelectorAll("#lazycodex-role-models .page-sub")).toHaveLength(1);
+  expect(container.querySelector(".lazycodex-auto-assign-bar")?.textContent).toContain("before applying");
   expect(container.textContent).toContain("explorer");
   expect(container.textContent).toContain("gpt-5.5");
   expect(container.textContent).toContain("No model pin");
@@ -324,6 +326,14 @@ test("a failed save shows the localized message rather than the server text", as
 function roleRow(role: string): HTMLElement {
   return [...container.querySelectorAll("tbody tr")].find(tr => tr.querySelector("td")?.textContent === role) as HTMLElement;
 }
+
+test("the model picker carries the full model id as its title, since a narrow cell truncates the visible one", async () => {
+  await mount();
+  expect(container.querySelector('[aria-label="Model for explorer"]')!.getAttribute("title")).toBe("gpt-5.5");
+  expect(container.querySelector('[aria-label="Model for librarian"]')!.hasAttribute("title")).toBe(false);
+  await pick("librarian", "xai/grok-4.5");
+  expect(container.querySelector('[aria-label="Model for librarian"]')!.getAttribute("title")).toBe("xai/grok-4.5");
+});
 
 function current(role: string): string | null {
   return roleRow(role).querySelectorAll("td")[1]!.textContent;
