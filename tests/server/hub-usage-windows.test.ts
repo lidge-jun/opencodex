@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getDefaultConfig, saveConfig } from "../../src/config";
@@ -14,6 +14,7 @@ import { credentialGeneration, getAccountCredential, getAccountSet, saveCredenti
 import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountQuota, setAccountQuotaFromParsed, updateAccountQuota } from "../../src/codex/quota";
 import { linkRouteAllowed } from "../../src/link/routes";
+import { API_KEY_BUDGETS_DB_FILENAME } from "../../src/server/api-key-budgets/store";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
@@ -153,6 +154,23 @@ test("provider resolution preserves the configured name under normalized scope m
   expect(await response.json()).toEqual({ windows: [
     { label: "Team-Provider Weekly", provider: "Team-Provider", percent: 5, limited: false, resetsAt: now + 86_400_000 },
   ] });
+});
+
+test("a budgeted key reads windows without opening the budget store", async () => {
+  const now = Date.now();
+  const cursor = await login("cursor", "budgeted@example.test");
+  const budgeted = config();
+  budgeted.apiKeys![1]!.budgets = [{ id: "b1", metric: "requests", limit: 1, period: "day" }];
+  saveConfig(budgeted);
+  server = startServer(0);
+  seedQuota("cursor", cursor, { updatedAt: now, weeklyPercent: 5, weeklyResetAt: now + 86_400_000 });
+  const response = await fetch(new URL("/v1/usage/windows", server.url), {
+    headers: { "x-opencodex-api-key": SCOPED_KEY },
+  });
+  expect(response.status).toBe(200);
+  expect((await response.json()).windows).toHaveLength(1);
+  // Reading a budget's consumption creates its store; a read that spends nothing has no reason to.
+  expect(existsSync(join(home, API_KEY_BUDGETS_DB_FILENAME))).toBe(false);
 });
 
 test("restarting after same-slot OAuth replacement withholds hydrated quota until a live probe", async () => {

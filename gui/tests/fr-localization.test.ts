@@ -273,6 +273,14 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "memoryModels.consolidation",
   // omo and LazyCodex are product names, identical in every locale.
   "integrations.lazycodexRoles.title",
+  // API key policies: "Tokens", "Budgets", "Budget …" and the feminine "Active" (une clé) are the
+  // ordinary French words, spelled exactly as in English.
+  "apiKeyPolicy.usage.colTokens",
+  "apiKeyPolicy.metric.tokens",
+  "apiKeyPolicy.budgets.title",
+  "apiKeyPolicy.status.active",
+  "apiKeyPolicy.list.budget",
+  "apiKeyPolicy.list.budgetTokens",
 ]);
 
 function placeholders(value: string): string[] {

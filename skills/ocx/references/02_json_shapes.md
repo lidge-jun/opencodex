@@ -488,6 +488,19 @@ Rename returns `{id,name,createdAt}` plus allowedProviders/allowedModels when
 present. It returns no plaintext or key prefix; list remains masked. Omitted
 scope fields in the PATCH preserve policy, and rename is not rotation or CAS.
 
+`access key list/get --json` rows, and the key `access key set --json` prints,
+carry `status` (`active`, `disabled`, `expired`), `disabled:true` and
+`expiresAt` when set, and `budgets` when present. Each budget keeps its
+`{id,metric,limit,period,provider?,model?}` and adds `used` (in its metric's
+unit), `unpricedRequests` (usage with no known price, counted as $0),
+`periodStart`/`resetsAt` (ISO, `null` for `total`), `exhausted`,
+`unavailable` (`importing` or `storage`: usage cannot be counted yet, `used`
+is no measurement, and covered requests get the temporary
+`key_budget_usage_unavailable` refusal), and `ambiguous` (earlier usage logged
+as `openai-<name>` for a configured namespace `<name>`, outside `used`). The list
+envelope's dataset-level `budgetHistory` is `complete`, `importing` or
+`incomplete`; while importing, every budget reads `unavailable:"importing"`.
+
 ## Filtered log snapshots
 
 `ocx logs filter --json` returns a CLI view, distinct from follow events:

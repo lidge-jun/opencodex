@@ -27,6 +27,7 @@ import { loadConfig, saveConfig } from "../../src/config";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { saveCredential } from "../../src/oauth/store";
 import { routeModel } from "../../src/router";
+import type { RequestLogContext } from "../../src/server/request-log";
 import { startServer } from "../../src/server";
 import { clearRequestLogsForTests, getRequestLogEntries, hydrateRequestLogsFromDisk } from "../../src/server/request-log";
 import { handleSearch, SEARCH_RESPONSE_MAX_BYTES } from "../../src/server/search";
@@ -801,12 +802,15 @@ test("native search route preview does not claim a round-robin combo turn", asyn
   try {
     const first = routeModel(config, "combo/search");
     expect(first.providerName).toBe("devin");
+    const logCtx = { model: "", provider: "" } as RequestLogContext;
     const response = await handleSearch(
       alphaSearchRequest({ model: "combo/search", query: "current docs" }),
       config,
-      { model: "", provider: "" },
+      logCtx,
     );
     expect(response.status).toBe(200);
+    // The row charges the target the combo resolved, so its model and provider budgets see it.
+    expect(logCtx).toMatchObject({ provider: "devin", model: "swe-2", requestedModel: "combo/search" });
     expect(routeModel(config, "combo/search").combo?.targetIndex).toBe(first.combo?.targetIndex);
   } finally {
     clearComboSelectionState();

@@ -131,7 +131,7 @@ async function handleGeminiRoute(route: GeminiNativeRoute, original: Request, ur
         projectModelDeniedLog(new ModelDeniedError(clientFacingModelText(modelLabel), wireDestination, denied), logCtx);
         result = geminiError(403, nativeInnerErrorMessage(403));
       } else if (!routeAllowedByScope(advisorAdmissionPolicy.modelScope, native.route)) {
-        projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(modelLabel, native.route), logCtx);
+        projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(modelLabel, native.route, advisorAdmissionPolicy.modelScope), logCtx);
         result = geminiError(403, nativeInnerErrorMessage(403));
       } else {
         logCtx.model = native.route.modelId;

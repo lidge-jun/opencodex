@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { OcxConfig } from "../types";
+import { apiKeyStatus } from "./api-key-budgets/policy";
 import {
   HUB_RELAY_CREDENTIAL_PATH, HUB_RELAY_ENROLLMENT_ID_HEADER, HUB_RELAY_ENROLLMENT_PROOF_HEADER,
   HUB_RELAY_PROOF_TIME_HEADER, HUB_RELAY_REVOCATION_HEADER, HUB_RELAY_TOKEN_PREFIX, hubRelayDigest, hubRelayEnrollmentProof,
@@ -26,6 +27,9 @@ function enrolledKey(
   const entry = id && config.apiKeys?.find(key => key.id === id);
   if (!entry || !equalDigest(req.headers.get(HUB_RELAY_ENROLLMENT_PROOF_HEADER),
     hubRelayEnrollmentProof(entry.key, entry.id, operation, credential, read))) return null;
+  // A disabled or expired key gets no lease, and a lease it already holds stops at its next read.
+  // Revocation stays open so the holder can still drop a lease that would revive on re-enabling.
+  if (operation !== "revoke" && apiKeyStatus(entry) !== "active") return null;
   return entry;
 }
 

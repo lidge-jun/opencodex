@@ -5,7 +5,7 @@ import { handleChatCompletions } from "../../src/server/chat-completions";
 import { handleClaudeMessages } from "../../src/server/claude-messages";
 import { handleResponsesCompact } from "../../src/server/responses/compact";
 import { admissionMayUseMeteredComboTargets } from "../../src/server/admission-model-scope";
-import { resolveApiAuth, type DataPlaneAdmission } from "../../src/server/auth-cors";
+import { resolveApiAuth, resolveDataPlaneAdmissionSecret, type DataPlaneAdmission } from "../../src/server/auth-cors";
 import { clearComboTargetCooldowns, coolComboTarget } from "../../src/combos/failover";
 import { clearComboSelectionState, tryPickComboModel } from "../../src/combos/resolve";
 import { comboDestinationQuotaExhausted } from "../../src/router";
@@ -33,7 +33,8 @@ import * as coreAuth from "../../src/server/responses/core-auth";
 import * as requestPrepare from "../../src/server/responses/request-prepare";
 
 const issued = { id: "issued", name: "issued", key: "ocx_data_" + "a".repeat(40), createdAt: "2026-10-15T00:00:00Z" };
-const keyed: DataPlaneAdmission = { kind: "configured", keyId: issued.id, source: "bearer" };
+// Resolved like a real request, so it carries the principal an open socket rechecks per frame.
+const keyed: DataPlaneAdmission = resolveDataPlaneAdmissionSecret(issued.key, { apiKeys: [issued] }, "bearer")!;
 const local: DataPlaneAdmission = { kind: "loopback", source: "loopback" };
 const originalRandom = Math.random;
 let sent: string[];

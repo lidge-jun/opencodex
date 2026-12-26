@@ -25,6 +25,7 @@ import {
   sendUpstreamFrame,
   webSocketFrameBytes,
 } from "./live-sideband";
+import { createLiveSidebandAdmissionWatch } from "./live-sideband-admission";
 import { markActivity } from "../../lib/sidecar-tracker";
 import { recordSyntheticReplayRefusal } from "../request-log-failure-detail";
 import {
@@ -81,6 +82,7 @@ import {
   isApiAuthRequired,
   jsonResponse,
   admissionFields,
+  isAdmissionCurrent,
   resolveApiAuth,
   resolveResponsesApiAuth,
   isContextPrincipalCurrent,
@@ -121,6 +123,7 @@ export function createWebsocketHandler(
   requestMetricsRecorder?: RequestMetricsRecorder,
 ) {
   const { config, deps } = ctx;
+  const liveSidebandAdmission = createLiveSidebandAdmissionWatch(config);
   return {
       maxPayloadLength: MAX_WS_FRAME_BYTES,
       idleTimeout: WEBSOCKET_IDLE_TIMEOUT_SECONDS,
@@ -148,6 +151,7 @@ export function createWebsocketHandler(
             return;
           }
           attachLiveSidebandUpstream(ws, deps.liveSidebandWebSocketFactory);
+          if (!ws.data.liveClosing) liveSidebandAdmission.track(ws);
           return;
         }
         if (!ws.data.admissionLease) {
@@ -168,6 +172,9 @@ export function createWebsocketHandler(
         }
         if (ws.data.kind === "live-sideband") {
           if (ws.data.liveClosing) return;
+          // Admission was resolved once, at the handshake; a frame from a key revoked since then
+          // is not relayed, and the call ends.
+          if (!liveSidebandAdmission.admitted(ws)) return;
           if (ws.data.liveValidateFrame && !ws.data.liveValidateFrame(raw)) {
             closeLiveSideband(ws, 1008, "invalid audio event");
             return;
@@ -248,6 +255,16 @@ export function createWebsocketHandler(
             type: "invalid_request_error",
             code: "inbound_body_too_large",
             message: "Native response control frame exceeds the configured inbound body limit.",
+          }));
+          return;
+        }
+        // Admission was resolved once, at the handshake. A key disabled, expired or deleted since
+        // then takes no new turn on this socket; a turn already in flight finishes.
+        if (frame.type !== "response.processed" && !isAdmissionCurrent(ws.data.admission, config)) {
+          sendJsonFrame(ws, buildWsErrorFrame(401, {
+            message: "opencodex API key required",
+            type: "authentication_error",
+            code: "invalid_api_key",
           }));
           return;
         }
@@ -589,6 +606,7 @@ export function createWebsocketHandler(
           return;
         }
         if (ws.data.kind === "live-sideband") {
+          liveSidebandAdmission.untrack(ws);
           // Carry the client's own close through to the upstream instead of reporting every
           // hang-up as a plain 1000.
           const forwarded = clientCloseForUpstream(code, reason);

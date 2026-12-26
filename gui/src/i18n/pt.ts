@@ -6,6 +6,7 @@ import { remoteLinkDiagnosticsCopy } from "./remote-link-diagnostics-copy";
 import { clientDeliveryCopy } from "./client-delivery-copy";
 import { remoteLinkChildCopy } from "./remote-link-child-copy";
 import { gatewayClientsCopy } from "./gateway-clients-copy";
+import { apiKeyPoliciesCopy } from "./api-key-policies-copy";
 import { connectionsCopy } from "./connections-copy";
 import { modelsV2Copy } from "./v2-pages/models-copy";
 import { modelsOverallCopy } from "./models-overall-copy";
@@ -172,6 +173,7 @@ export const pt: Record<TKey, string> = {
   ...clientDeliveryCopy("pt"),
   ...remoteLinkChildCopy("pt"),
   ...gatewayClientsCopy("pt"),
+  ...apiKeyPoliciesCopy("pt"),
   ...connectionsCopy("pt"),
   ...modelsV2Copy("pt"),
   ...modelsOverallCopy("pt"),
@@ -3732,10 +3734,7 @@ export const pt: Record<TKey, string> = {
   "api.rotation.failed": "A ação de rotação não foi concluída. Atualize a página antes de tentar novamente.",
   "api.rotation.startFailed": "Não foi possível iniciar a rotação da chave.",
   "api.key.copyFailed": "Não foi possível copiar a chave. Selecione-a e copie manualmente antes de fechar este painel.",
-  "api.attribution.title": "Uso atribuído",
   "api.attribution.requests7d": "Requisições, últimos 7 dias",
-  "api.attribution.totalRequests": "Total de requisições atribuídas",
-  "api.attribution.totalRequestsAvailable": "Requisições no histórico disponível",
   "api.attribution.sinceAvailable": "Atribuição disponível desde",
   "api.attribution.lastUsed": "Último uso",
   "api.attribution.since": "Atribuição disponível desde",
