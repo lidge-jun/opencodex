@@ -15,6 +15,7 @@
  * run, because the synthetic tool is then undeclared (src/web-search/sidecar-search-replay.ts).
  */
 import { isObj } from "./parser-content";
+import { safePrefix } from "../web-search/format-result";
 import { WEB_SEARCH_TOOL_NAME } from "../web-search/synthetic-tool";
 import type { OcxReplayedWebSearchCell } from "../types";
 import { CLIENT_BATCH_OUTPUT_TYPE_SET, CLIENT_EXECUTED_CALL_TYPE_SET } from "./client-tool-items";
@@ -29,7 +30,7 @@ const CALL_TYPES = CLIENT_EXECUTED_CALL_TYPE_SET;
 const OUTPUT_TYPES = CLIENT_BATCH_OUTPUT_TYPE_SET;
 
 function capped(value: string): string {
-  return value.length <= MAX_FIELD_CHARS ? value : `${value.slice(0, MAX_FIELD_CHARS)}…`;
+  return value.length <= MAX_FIELD_CHARS ? value : `${safePrefix(value, MAX_FIELD_CHARS)}…`;
 }
 
 function queriesOf(action: Record<string, unknown>): string[] {
