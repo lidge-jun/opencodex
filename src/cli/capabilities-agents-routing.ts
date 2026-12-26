@@ -2,6 +2,15 @@ import type { Capability } from "./capability-types";
 
 export const AGENT_ROUTING_CAPABILITIES: readonly Capability[] = [
   {
+    command: ["media", "mcp"],
+    usage: "ocx media mcp --model <id> [--model <id> ...]",
+    summary: "Serve list_media_models and generate_image over stdio on the local proxy.",
+    routes: [], mutates: true, json: "none",
+    flags: [{ name: "--model", value: "string", required: true, summary: "Allowed image model ID. Repeat to allow additional models." }],
+    bannerLines: ["ocx media mcp              Serve image tools over stdio for explicitly allowed models"],
+    details: ["Generation uses the existing image route and can incur charges. Returns inline images only. No automatic retries."],
+  },
+  {
     command: ["message", "sessions"],
     summary: "Discover already-loaded Codex sessions locally or on an explicitly enrolled peer.",
     routes: [], flags: [{ name: "--json", value: "boolean", summary: "Emit a versioned session directory." }, { name: "--host", value: "string", summary: "Exact enrolled peer alias or machine UUID; requires a live foreground owner." }],
