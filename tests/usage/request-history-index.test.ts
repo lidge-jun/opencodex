@@ -36,6 +36,8 @@ import {
 import { InvalidCursorError } from "../../src/routing/history/cursor";
 import { metaValue, recordSourceMeta, resetAndCreateSchema, setMeta } from "../../src/routing/history/ingest";
 import { HISTORY_DB_FILENAME, HISTORY_SCHEMA_VERSION } from "../../src/routing/history/schema";
+import { NAME_REF_SQL } from "../../src/routing/history/names";
+import { HISTORY_PAGE_ORDER, ROW_LOCATION_COLUMNS } from "../../src/routing/history/query-sql";
 import { getConfigDir } from "../../src/config";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
@@ -287,7 +289,7 @@ describe("request-history index (RI-02)", () => {
     closeRequestHistoryIndex();
     const { Database } = await import("bun:sqlite");
     const db = new Database(join(getConfigDir(), HISTORY_DB_FILENAME));
-    db.query("UPDATE requests SET requested_model = ? WHERE request_id = 'legacy-selector'").run(selector);
+    db.query("UPDATE history_names SET value = ? WHERE id = (SELECT requested_model_ref FROM history_rows WHERE request_id = 'legacy-selector')").run(selector);
     db.query("UPDATE schema_meta SET value = '1' WHERE key = 'schema_version'").run();
     db.close();
 
@@ -309,7 +311,8 @@ describe("request-history index (RI-02)", () => {
     const search = (query: string, cursor?: string) =>
       queryRequestHistory({ conversationId: query, provider: "one", from: 90 }, cursor, 2);
     const first = await search(link);
-    expect(first.rows.map(r => r.requestId)).toEqual(["c", "b"]);
+    // Rows sharing a timestamp come in reverse ledger order.
+    expect(first.rows.map(r => r.requestId)).toEqual(["b", "c"]);
     expect(first.hasMore).toBe(true);
     const last = await search(link, first.nextCursor);
     expect(last.rows.map(r => r.requestId)).toEqual(["a"]);
@@ -321,7 +324,7 @@ describe("request-history index (RI-02)", () => {
     const response = await apiGet(`/api/request-history?${params}`);
     expect(response.status).toBe(200);
     const body = await response.json() as { entries: Array<{ requestId: string }>; nextCursor: string };
-    expect(body.entries.map(row => row.requestId)).toEqual(["c", "b"]);
+    expect(body.entries.map(row => row.requestId)).toEqual(["b", "c"]);
     expect(body.nextCursor).toBe(first.nextCursor!);
   });
 
@@ -339,8 +342,8 @@ describe("request-history index (RI-02)", () => {
     expect(await lookup("")).toEqual([]);
   });
 
-  test("API key, conversation and profile pages read their index in order without a sort (#9103)", async () => {
-    // Equal timestamps check that request_id DESC still breaks ties across cursor pages.
+  test("every single-filter page reads its index in order without a sort (#9103)", async () => {
+    // Equal timestamps check that ledger order still breaks ties across cursor pages.
     for (const [id, timestamp, key] of [["k1", 1000, "key-a"], ["k2", 2000, "key-b"], ["k3", 3000, "key-a"], ["k4", 3000, "key-a"], ["k5", 4000, "key-a"]] as const) {
       appendUsageEntry(entry(id, timestamp, "a", "m1", { apiKeyId: key, conversationId: `conv-${key}` }));
     }
@@ -355,7 +358,7 @@ describe("request-history index (RI-02)", () => {
     try {
       byConversation = await queryRequestHistory({ conversationId: "conv-key-a" }, undefined, 10);
       conversationSql = querySpy.mock.calls.map(([sql]) => sql)
-        .find(sql => sql.includes("conversation_id = ?") && sql.includes("ORDER BY timestamp DESC"));
+        .find(sql => sql.includes("conversation_ref = ") && sql.includes("ORDER BY timestamp DESC"));
     } finally {
       querySpy.mockRestore();
     }
@@ -367,12 +370,15 @@ describe("request-history index (RI-02)", () => {
       const lookupPlan = db.query(`EXPLAIN QUERY PLAN ${conversationSql!}`).all(
         ...Array.from(conversationSql!.matchAll(/\?/g), () => 1),
       ) as Array<{ detail: string }>;
-      expect(lookupPlan.some(row => row.detail.includes("idx_requests_conversation"))).toBe(true);
+      expect(lookupPlan.some(row => row.detail.includes("idx_history_conversation"))).toBe(true);
       expect(lookupPlan.some(row => row.detail.includes("TEMP B-TREE"))).toBe(false);
-      for (const [column, index] of [["api_key_id", "idx_requests_api_key"], ["conversation_id", "idx_requests_conversation"], ["profile_id", "idx_requests_profile"]]) {
-        for (const extra of ["", " AND timestamp >= 0 AND timestamp <= 9999", " AND (timestamp < 3000 OR (timestamp = 3000 AND request_id < 'k4'))"]) {
+      for (const [column, index] of [
+        ["api_key_ref", "idx_history_api_key"], ["conversation_ref", "idx_history_conversation"], ["profile_ref", "idx_history_profile"],
+        ["provider_ref", "idx_history_provider"], ["model_ref", "idx_history_model"], ["requested_model_ref", "idx_history_requested_model"],
+      ]) {
+        for (const extra of ["", " AND timestamp >= 0 AND timestamp <= 9999", " AND (timestamp < 3000 OR (timestamp = 3000 AND byte_offset < 400))"]) {
           const plan = (db.query(
-            `EXPLAIN QUERY PLAN SELECT row_json, timestamp, request_id FROM requests WHERE ${column} = ?${extra} ORDER BY timestamp DESC, request_id DESC LIMIT ?`,
+            `EXPLAIN QUERY PLAN SELECT ${ROW_LOCATION_COLUMNS} FROM history_rows WHERE ${column} = ${NAME_REF_SQL}${extra} ${HISTORY_PAGE_ORDER} LIMIT ?`,
           ).all("x", 51) as Array<{ detail: string }>).map(row => row.detail).join("\n");
           expect(plan).toContain(`USING INDEX ${index} (${column}=?`);
           expect(plan).not.toContain("TEMP B-TREE");
@@ -380,29 +386,6 @@ describe("request-history index (RI-02)", () => {
       }
     } finally {
       db.close();
-    }
-  });
-
-  test("upgrading a version-two index rebuilds the single-column filter indexes in timestamp order", async () => {
-    appendUsageEntry(entry("v2-row", 1000, "a", "m1", { apiKeyId: "key-a" }));
-    await queryRequestHistory({}, undefined, 10);
-    closeRequestHistoryIndex();
-    const dbFile = join(getConfigDir(), HISTORY_DB_FILENAME);
-    const legacy = new Database(dbFile);
-    legacy.exec("DROP INDEX idx_requests_api_key; CREATE INDEX idx_requests_api_key ON requests(api_key_id);");
-    legacy.query("UPDATE schema_meta SET value = '2' WHERE key = 'schema_version'").run();
-    legacy.close();
-
-    const page = await queryRequestHistory({ apiKeyId: "key-a" }, undefined, 10);
-    expect(page.rows.map(row => row.requestId)).toEqual(["v2-row"]);
-    expect(page.meta.schemaVersion).toBe(HISTORY_SCHEMA_VERSION);
-    expect(page.meta.lastError).toContain("rebuilt");
-    const upgraded = new Database(dbFile, { readonly: true });
-    try {
-      const { sql } = upgraded.query("SELECT sql FROM sqlite_master WHERE name = 'idx_requests_api_key'").get() as { sql: string };
-      expect(sql).toContain("api_key_id, timestamp DESC, request_id DESC");
-    } finally {
-      upgraded.close();
     }
   });
 
@@ -530,6 +513,25 @@ describe("request-history index (RI-02)", () => {
     expect(aliased.rows.map(row => row.requestId).sort()).toEqual(["sel-a", "sel-literal"]);
   });
 
+  test("history keeps alpha search distinct from an unclassified request with the same model", async () => {
+    appendUsageEntry(entry("older", 1000, "a", "m1", { usageStatus: "unreported" }));
+    appendUsageEntry(entry("search", 2000, "a", "m1", { usageStatus: "unreported", requestKind: "alpha_search" }));
+    const page = await apiGet("/api/request-history?model=m1");
+    expect(page.status).toBe(200);
+    const { entries } = await page.json() as { entries: Record<string, unknown>[] };
+    expect(entries.map(row => row.requestId)).toEqual(["search", "older"]);
+    const expected = {
+      requestKind: "alpha_search", model: "m1", usageStatus: "unreported",
+      displayMetrics: { cost: { kind: "unavailable", reason: "usage_missing" } },
+    };
+    expect(entries[0]).toMatchObject(expected);
+    expect(entries[0]).not.toHaveProperty("totalTokens");
+    expect(entries[1]).not.toHaveProperty("requestKind");
+    const detail = await apiGet("/api/request-history/search");
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject(expected);
+  });
+
   test("row-by-id returns the canonical entry and unknown ids 404 through the API", async () => {
     appendUsageEntry(entry("target-id", 1234));
     const row = await requestHistoryRowById("target-id");
@@ -556,13 +558,34 @@ describe("request-history index (RI-02)", () => {
       entries: Array<{ requestId?: string }>;
       nextCursor?: string;
       hasMore: boolean;
-      index: { schemaVersion: number; indexedRows: number };
+      index: { schemaVersion: number; indexedRows: number; indexedOffset: number; sourceSize: number };
     };
     expect(body.entries.length).toBe(2);
     expect(body.hasMore).toBe(true);
     expect(typeof body.nextCursor).toBe("string");
     expect(body.index.schemaVersion).toBe(HISTORY_SCHEMA_VERSION);
     expect(body.index.indexedRows).toBe(5);
+    expect(body.index.sourceSize).toBe(statSync(usageLogPath()).size);
+    expect(body.index.indexedOffset).toBe(body.index.sourceSize);
+  });
+
+  test("API index offset stops at the last newline until the tail is terminated", async () => {
+    const prefix = JSON.stringify(entry("first", 1000, "a", "모델")) + "\n";
+    const tail = JSON.stringify(entry("second", 2000));
+    writeFileSync(usageLogPath(), prefix + tail);
+    const partial = await apiGet("/api/request-history");
+    expect(partial.status).toBe(200);
+    expect(await partial.json()).toMatchObject({
+      index: { indexedRows: 1, indexedOffset: Buffer.byteLength(prefix), sourceSize: Buffer.byteLength(prefix + tail) },
+    });
+
+    appendFileSync(usageLogPath(), "\n");
+    const complete = await apiGet("/api/request-history");
+    expect(complete.status).toBe(200);
+    const size = Buffer.byteLength(prefix + tail + "\n");
+    expect(await complete.json()).toMatchObject({
+      index: { indexedRows: 2, indexedOffset: size, sourceSize: size },
+    });
   });
 
   test("invalid cursor returns 400 invalid_cursor; invalid limit returns 400", async () => {

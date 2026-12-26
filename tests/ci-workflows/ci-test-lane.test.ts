@@ -17,6 +17,7 @@ import { repoPath } from "../helpers/repo-root";
 
 type Scenario = {
   path?: string;
+  also?: string;
   event?: string;
   scope?: string;
   label?: string;
@@ -44,9 +45,11 @@ function select(scenario: Scenario): { status: number | null; fast: string | und
     writeFileSync(join(directory, "seed.txt"), "seed\n");
     commit();
     if (!scenario.orphan) {
-      const path = join(directory, scenario.path ?? "src/example.ts");
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, "changed\n");
+      for (const changed of [scenario.path ?? "src/example.ts", ...(scenario.also ? [scenario.also] : [])]) {
+        const path = join(directory, changed);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, "changed\n");
+      }
       commit();
     }
     const output = join(directory, "output");
@@ -65,11 +68,10 @@ function select(scenario: Scenario): { status: number | null; fast: string | und
   }
 }
 
-test("the changed suite and file-size ratchet use the batched CI per-test timeout", () => {
+test("the selected tests use the batched CI per-test timeout", () => {
   const script = readFileSync(repoPath("scripts", "ci", "run-changed-tests.sh"), "utf8");
-  const commands = script.split("\n").filter(line => line.includes("bun scripts/test.ts "));
-  expect(commands.find(line => line.includes('"--changed=${base}"'))).toMatch(/ --timeout 60000 /);
-  expect(commands.find(line => line.includes("./tests/ci-workflows/file-size-ratchet.test.ts"))).toMatch(/ --timeout 60000 /);
+  expect(script).toContain('bun scripts/ci/affected-tests.ts --base "$base" > "$list"');
+  expect(script).toContain('bun scripts/test.ts --timeout 60000 "${files[@]}"');
 });
 
 describe.skipIf(process.platform === "win32")("pull-request test lane", () => {
@@ -83,12 +85,25 @@ describe.skipIf(process.platform === "win32")("pull-request test lane", () => {
     for (const path of [
       ".github/workflows/ci.yml", ".github/actions/setup-project-bun/action.yml", ".github/scripts/x.mjs",
       "scripts/ci/run-changed-tests.sh", "scripts/test.ts", "scripts/test-durations.ts",
-      "tests/preload.ts", "tests/fixtures/file-size-baseline.json", "bunfig.toml", "tsconfig.json",
+      "tests/preload.ts", "tests/fixtures/example.json", "tests/fixtures/nested/file-size-baseline.json", "bunfig.toml", "tsconfig.json",
       "package.json", "bun.lock", "gui/package.json", "gui/bun.lock",
     ]) {
       expect(`${path}:${select({ path }).fast}`).toBe(`${path}:false`);
     }
   });
+
+  test("the generated maps of a new test file keep the fast lane, alone and beside its source", () => {
+    const maps = ["tests/fixtures/test-layout-expected.json", "tests/fixtures/test-layout-expected-providers.json",
+      "tests/fixtures/file-size-baseline.json"];
+    for (const path of maps) {
+      expect(`${path}:${select({ path }).fast}`).toBe(`${path}:true`);
+      expect(`${path}:${select({ path, also: "src/router.ts" }).fast}`).toBe(`${path}:true`);
+      // They excuse only themselves. Another fixture or a harness file still selects the full lane.
+      for (const also of ["tests/fixtures/example.json", "scripts/ci/run-changed-tests.sh", "package.json"]) {
+        expect(`${path}+${also}:${select({ path, also }).fast}`).toBe(`${path}+${also}:false`);
+      }
+    }
+  }, 30_000);
 
   test("the label, the scope, other events and a missing parent keep the full shards", () => {
     expect(select({ label: "true" }).fast).toBe("false");
@@ -116,7 +131,7 @@ describe.skipIf(process.platform === "win32")("pull-request test lane", () => {
     expect(lane?.env).toEqual({
       EVENT_NAME: "${{ github.event_name }}",
       CI_SCOPE: "${{ steps.scope.outputs.ci }}",
-      FULL_LABEL: "${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}",
+      FULL_LABEL: "${{ steps.labels.outputs.full }}",
     });
     const run = ci.jobs["test-changed"]?.steps?.map(step => step.run ?? "").join("\n") ?? "";
     expect(run).toContain("bash scripts/ci/run-changed-tests.sh");

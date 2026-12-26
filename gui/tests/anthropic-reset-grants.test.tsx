@@ -584,3 +584,28 @@ test("a picked grant stays picked across a re-read while it is still usable", as
   await act(async () => { root.unmount(); });
 });
 
+test("a sign-in that cannot spend sees why before confirming, and nothing is posted", async () => {
+  const posts: Array<Record<string, unknown>> = [];
+  globalThis.fetch = pickerFetch(posts, { read: () => ({ ...PICKER, sessionCanSpend: false }) });
+  const { container, root } = await mount();
+  await click(container, "[data-anthropic-grant-badge]");
+  expect(container.querySelector("[data-reset-session-required]")?.textContent).toContain("ocx gui pair --origin");
+  const use = container.querySelector("[data-anthropic-grant-use]") as HTMLButtonElement;
+  expect(use.disabled).toBe(true);
+  await click(container, "[data-anthropic-grant-use]");
+  expect(container.querySelector("[data-anthropic-grant-confirm]")).toBeNull();
+  expect(posts).toEqual([]);
+  await act(async () => { root.unmount(); });
+});
+
+test("a held attempt cannot be retried from a sign-in that cannot spend", async () => {
+  const posts: Array<Record<string, unknown>> = [];
+  const pendingOperation = { operationId: "5c1f7a55-9b1e-4d8e-a0c4-2f5b3c9d7e61", grantId: PICKER.grants[0]!.id, retryableUntil: Date.now() + 60_000 };
+  globalThis.fetch = pickerFetch(posts, { read: () => ({ ...PICKER, pendingOperation, sessionCanSpend: false }) });
+  const { container, root } = await mount();
+  await click(container, "[data-anthropic-grant-badge]");
+  expect((container.querySelector("[data-anthropic-grant-retry]") as HTMLButtonElement).disabled).toBe(true);
+  expect(container.querySelector("[data-reset-session-required]")).not.toBeNull();
+  expect(posts).toEqual([]);
+  await act(async () => { root.unmount(); });
+});

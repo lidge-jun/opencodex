@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,9 @@ import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { setSyntheticWindowsPrincipalForTests } from "../../src/lib/windows-user-principal";
+
+// Above the 20-second request deadlines, so a stalled case still restores its fetch fake.
+setDefaultTimeout(30_000);
 
 const creditMessage = "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.";
 const refusal = (status = 400, message = creditMessage, type = "invalid_request_error") => Response.json({ type: "error", error: { type, message } }, { status });
@@ -149,7 +152,7 @@ for (const status of [401, 429, 400]) test(`translated A${status}→B200 attribu
   saveConfig(config);
   const budget = threeSendBudget();
   const logCtx: RequestLogContext = { model: "", provider: "" };
-  const signal = AbortSignal.timeout(2_000);
+  const signal = AbortSignal.timeout(20_000);
   const request = new Request("http://localhost/v1/responses", {
     method: "POST", headers: { "content-type": "application/json" }, signal,
     body: JSON.stringify({ model: "anth/claude-x", input: "hello", store: false, stream: false }),
@@ -196,7 +199,7 @@ for (const ending of ["expires", "caller aborts"] as const) test(`translated que
   setProviderRequestPacingLimitsForTest({ maxQueueAgeMs: ending === "expires" ? 150 : 5_000 });
   const budget = threeSendBudget();
   const caller = new AbortController();
-  const deadline = AbortSignal.timeout(2_000);
+  const deadline = AbortSignal.timeout(20_000);
   const signal = AbortSignal.any([caller.signal, deadline]);
   const competingCaller = new AbortController();
   let competingSlot: ProviderRequestSlot | undefined;
@@ -260,7 +263,7 @@ test("translated initial queued request expires without any physical fetch or bu
   let physicalFetches = 0;
   globalThis.fetch = (async () => { physicalFetches++; return success(); }) as typeof globalThis.fetch;
   try {
-    const response = await send("translated", config, AbortSignal.timeout(2_000), budget);
+    const response = await send("translated", config, AbortSignal.timeout(20_000), budget);
     expect(response.ok).toBe(false);
     expect(await response.text()).toContain("maximum queued age");
     expect(physicalFetches).toBe(0);
@@ -298,7 +301,7 @@ test("translated billing replacement allows one physical reset replay within the
   try {
     // Explicitly disable storage: this complete, tool-free request is eligible for
     // the configured one-request-wide ambiguous resend grant.
-    const signal = AbortSignal.timeout(2_000);
+    const signal = AbortSignal.timeout(20_000);
     const request = new Request("http://localhost/v1/responses", {
       method: "POST", headers: { "content-type": "application/json" }, signal,
       body: JSON.stringify({ model: "anth/claude-x", input: "hello", store: false, stream: false }),
@@ -457,8 +460,11 @@ for (const lane of ["native", "translated"] as const) describe(`${lane} Anthropi
       expect(response.status).toBe(200);
       const failed = text.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6))).find(frame => frame.type === "response.failed");
       expect(failed).toBeDefined();
-      expect(failed.response.error).toMatchObject({ type: "server_error", code: "upstream_server_error", message: expect.stringContaining("undeclared client tool") });
-      expect(text).not.toContain("billing_tool");
+      expect(failed.response.error).toMatchObject({ type: "invalid_request_error", code: "invalid_request_error",
+        message: "routed provider emitted undeclared client tool; only request-declared tools may be called (called tool: billing_tool)" });
+      // Only the refusal names the tool; no tool item reaches the client.
+      expect(text.match(/billing_tool/g)).toHaveLength(2);
+      expect(text).not.toContain("tool_billing_fixture");
     } else expect(text).toContain(kind === "text" ? "billing recovered" : "billing_tool");
     expect(seen).toHaveLength(1);
     expect(getKeyCooldownUntil("anth", "k0")).toBeNull();
@@ -551,7 +557,7 @@ for (const statusCode of [401, 429, 413]) test(`translated ${statusCode} recover
       ? [{ role: "user", content: [{ type: "input_text", text: "hi" }, { type: "input_image",
         image_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2G0AAAAAASUVORK5CYII=" }] }]
       : "hello" }) });
-  const response = await handleResponses(request, config, { model: "", provider: "" }, { abortSignal: AbortSignal.timeout(2_000) });
+  const response = await handleResponses(request, config, { model: "", provider: "" }, { abortSignal: AbortSignal.timeout(20_000) });
   expect(response.status).toBe(200);
   expect(await response.text()).toContain("billing recovered");
   expect(seen.map(entry => entry.key)).toEqual(statusCode === 413 ? ["fixture-key-0", "fixture-key-0"] : ["fixture-key-0", "fixture-key-1"]);

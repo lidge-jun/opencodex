@@ -144,14 +144,14 @@ resume <provider> <id|alias|main>  Return a paused account to automatic selectio
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|least-loaded|reset-first>]  Stratégie du pool ; least-loaded est réservé à Kiro.
+strategy <provider> [<quota|round-robin|fill-first|least-loaded|reset-first|preserve-long-quota>]  Stratégie du pool ; least-loaded est réservé à Kiro.
 sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes]  Inspect or consume Codex reset credits.
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
+reset-credits <id|main> [--confirm-account] [--json]  Consultez les crédits de réinitialisation Codex.
+grok-reset-coupons [<id>] [--json]  Consultez les coupons de réinitialisation Grok.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
 main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App login the pool calls 'main'.
@@ -356,30 +356,26 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 `--json` renvoie `{ ok: true, id: string | null, label?: string }` et n'inclut jamais la clé.
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Inspectez Codex réinitialiser les crédits d'un compte. Consommer un crédit est destructeur et nécessite à la fois
-`--consume` et `--yes`.
+Consultez les crédits de réinitialisation Codex. Un jeton administrateur suffit pour la consultation. Les anciennes options `--consume --yes` ne permettent pas l’échange.
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-Inspecte les coupons de réinitialisation restants ou en échange un pour un compte xAI / Grok.
+Pour utiliser un crédit, ouvrez **Reset Credits** pour ce compte dans le tableau de bord OCX.
 
-Sans `--consume`, la commande renvoie les jetons de coupon disponibles et leurs fenêtres de validité :
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
+
+Consultez les coupons de réinitialisation Grok. Un jeton administrateur suffit pour la consultation. Les anciennes options `--consume --yes` ne permettent pas l’échange.
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-Échanger un coupon de réinitialisation modifie l'état de facturation et épuise définitivement un jeton de coupon. `--consume` exige strictement `--yes` :
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-Passez `--operation-id <uuid>` (doit être un UUIDv4 valide) pour garantir une règlement idempotent. En cas de coupure réseau ou de nouvelle tentative, des identifiants d'opération identiques rejouent le résultat enregistré de manière durable au lieu de consommer un second coupon.
+Pour utiliser un coupon, ouvrez **Providers > xAI Grok > Accounts** dans le tableau de bord OCX et sélectionnez le badge en forme de ticket du compte.
 
 ### `ocx account main <subcommand>`
 

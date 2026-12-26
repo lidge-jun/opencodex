@@ -52,7 +52,7 @@ Las configuraciones v1 enviadas migran automáticamente al marcador 2 y a una fi
 
 ## Actualizaciones de progreso de Claude Opus 5.5
 
-Cuando el adaptador `anthropic` envía Claude Opus 5.5 a `api.anthropic.com`, mediante OAuth o clave API, OpenCodex usa de forma predeterminada el [modo de actualizaciones de progreso](https://platform.claude.com/docs/en/build-with-claude/thinking#progress-updates) de Anthropic. Las actualizaciones y los avisos intermedios aparecen como comentarios visibles del asistente en Codex, incluso si los resúmenes de pensamiento están ocultos. En este modo se omiten los resúmenes de razonamiento porque Anthropic no puede distinguir las actualizaciones del razonamiento con `display: "summarized"`. Los bloques de pensamiento firmados originales se conservan para continuar con las herramientas; no se decodifican ni reescriben sus firmas. Las actualizaciones aparecen cuando termina su bloque firmado. Los demás modelos y los endpoints compatibles de terceros conservan su comportamiento actual.
+Cuando el adaptador `anthropic` envía Claude Opus 5.5 o 5.6 a `api.anthropic.com`, mediante OAuth o clave API, OpenCodex usa de forma predeterminada el [modo de actualizaciones de progreso](https://platform.claude.com/docs/en/build-with-claude/thinking#progress-updates) de Anthropic. Las actualizaciones y los avisos intermedios aparecen como comentarios visibles del asistente en Codex, incluso si los resúmenes de pensamiento están ocultos. En este modo se omiten los resúmenes de razonamiento porque Anthropic no puede distinguir las actualizaciones del razonamiento con `display: "summarized"`. Los bloques de pensamiento firmados originales se conservan para continuar con las herramientas; no se decodifican ni reescriben sus firmas. Las actualizaciones aparecen cuando termina su bloque firmado. Los demás modelos y los endpoints compatibles de terceros conservan su comportamiento actual.
 
 Para pedir pensamiento resumido, envía explícitamente `reasoning.summary: "concise"` o `"detailed"`. OpenCodex envía entonces `thinking: {type: "adaptive", display: "summarized"}` sin la beta de actualizaciones y devuelve el pensamiento como razonamiento, en lugar de comentarios de progreso. En ese modo, las actualizaciones de Anthropic pueden quedar integradas en el resumen de razonamiento. También funciona si se omite el esfuerzo de razonamiento o vale `"none"`; no cambia el esfuerzo solicitado. Omitir `reasoning.summary` o enviar `"auto"` (predeterminado de Codex) o `"none"` conserva el modo de actualizaciones. La ocultación local del resumen sigue controlando la visibilidad del razonamiento y no oculta los comentarios de progreso en ese modo.
 
@@ -78,6 +78,23 @@ Solo una finalización exitosa y no vacía recuerda el rechazo de esa conversaci
 
 En las solicitudes Responses de xAI, OpenCodex elimina de `include` la entrada no admitida `output.encrypted_content`, también en el [endpoint regional de EE. UU.](https://docs.x.ai/developers/advanced-api-usage/regions). Conserva las demás entradas; si no queda ninguna, omite el campo. Los demás proveedores no se ven afectados.
 
+Si xAI devuelve un error HTTP 400 porque no puede descifrar un razonamiento anterior y prohíbe
+el reintento, OpenCodex devuelve el error sin repetir la solicitud. Al recibir ese rechazo, registra
+la huella de todos los textos cifrados de razonamiento enviados en la solicitud rechazada. En una
+solicitud posterior del mismo hilo, destino, modelo y cuenta, omite los elementos coincidentes y
+sus identificadores mientras la memoria siga vigente. xAI no identifica qué texto cifrado falló,
+por lo que también puede omitirse un texto cifrado válido que acompañara al rechazado.
+Conserva hasta 256 huellas distintas durante cinco minutos desde que se registra el rechazo.
+Si el nuevo rechazo supera ese límite, mantiene la selección anterior y el error puede repetirse.
+Un rechazo posterior que quepa amplía el plazo compartido de cinco minutos para toda la selección.
+La misma memoria se aplica a `/v1/responses/compact`: una siguiente compactación independiente en
+el mismo hilo y ruta de servicio omite los textos cifrados coincidentes y sus ID antes de compactar. Si
+solo quedan razonamiento ilegible o un punto de control de compactación opaco que este destino no
+puede decodificar, el proxy devuelve `context_length_exceeded` y aconseja reanudar en el proveedor
+original o empezar desde un resumen legible.
+Este rechazo de descifrado de razonamiento también crea la misma memoria en `/v1/responses/compact`.
+Los errores al decodificar un elemento de compactación opaco no generan estas entradas.
+
 <a id="auth-modes"></a>
 
 ## Modos de autenticación
@@ -93,6 +110,8 @@ Las configuraciones de proveedor aceptan tres valores `authMode` (`key` es el va
 La repetición de un error 429 con la misma clave mediante [`retryOn429`](/es/reference/configuration/) solo se aplica a proveedores con clave API (`authMode: "key"`). OAuth, el reenvío de credenciales y los preajustes locales quedan excluidos: sus credenciales no deben repetirse en el mismo token y los entornos locales no tienen una clave remota que conservar. La opción debe habilitarse expresamente, salvo los valores predeterminados documentados para destinos concretos. Mistral Chat oficial usa una política de espera con seis repeticiones e intervalo alternativo de diez segundos, dentro del límite de envíos de la solicitud. Las opciones explícitas de `retryOn429`, incluido `enabled: false`, tienen prioridad. El preajuste de Mistral también reenvía por defecto las claves de caché de instrucciones que recibe; `promptCacheKey: false` lo desactiva. La afinidad de caché mejora la posibilidad de reutilizarla, pero no garantiza un acierto ni elimina los límites de tokens por unidad de tiempo.
 
 Una instrucción de no reintentar o un código reconocido de rechazo detiene la recuperación automática. Los sidecars de búsqueda e imágenes también se detienen cuando la inspección acotada del cuerpo del error no puede descartar ese rechazo; por ello, un error ordinario grande o lento puede terminar el intento sin repetir con la misma clave ni cambiar de cuenta.
+
+Cuando se rechaza una repetición tras observar un corte de conexión o un tiempo de espera agotado para los encabezados de respuesta, Logs muestra la causa observada y, en el segundo caso, el tiempo de espera. Compact y Messages nativo gestionado registran estos casos como fallos de transporte. La causa permanece desconocida en filas antiguas y rechazos sin causa observada. Este detalle no cambia los reintentos.
 
 En Chat Completions nativo y Messages nativo gestionado, si la inspección del cuerpo de una respuesta 429 del proveedor no es concluyente, se detienen tanto los reintentos con la misma clave como la rotación de credenciales. El proxy devuelve HTTP 429 con `x-should-retry: false` y omite `Retry-After`.
 
@@ -133,6 +152,7 @@ Los esfuerzos Mistral aceptados se declaran por modelo en `modelReasoningEfforts
 |---|---|
 | `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-4` | `low`, `high`, `max` |
 | `mistral-large-4`, `mistral-large-4-0` | `low`, `medium`, `high` |
+| `mistral-5-flash`, `mistral-5-0-flash`, `mistral-5-nano`, `mistral-5-0-nano` | `low`, `medium`, `high` |
 | `deepseek-v4-1-flash-1017` | `low`, `high`, `xhigh`, `max` |
 
 GLM y Large 4 siguen la [guía de razonamiento Mistral](https://docs.mistral.ai/capabilities/reasoning). La fila DeepSeek se midió con HTTP 200 en noviembre de 2026, pues Mistral no documenta esos valores; puede cambiar. Una fila propia reemplaza la del registro. En Chat nativo con razonamiento, `ultra` pasa a `max` o al máximo declarado inferior, `high` en Large 4, salvo que la escala admita ultra. `reasoningEffortMap` se aplica al valor final y `__omit__` omite el campo. Con pensamiento y esfuerzo independientes, el esfuerzo también selecciona el interruptor; las rutas antiguas conservan su discriminador. `noReasoningModels` elimina `reasoning_effort`. Otros valores se conservan salvo fijación o límite que los reescriba.
@@ -166,9 +186,9 @@ Si el inicio de sesión de Antigravity no descubre un proyecto de Cloud Code Ass
 
 La pestaña Cuentas Antigravity muestra un nivel de membresía observado como una insignia junto a la etiqueta de la cuenta, utilizando el ID de nivel ascendente (por ejemplo, `free-tier` o `gemini-pro`). No aparece ninguna insignia cuando el plan es desconocido; no afecta el enrutamiento ni la cuota.
 
-Gemini 4 Argon (`gemini-4-argon`) aparece en el preajuste `google` con niveles de pensamiento bajos, medios (el predeterminado) y altos. Google lo ofrece solo en el nivel pagado Gemini API, no en el nivel gratuito. El `google-antigravity`, Argon aparece con los mismos tres niveles, que se asignan a los modelos del protocolo `gemini-4-argon-low`, `-medium` y `-high`. Google lo limita a las cuentas AI Ultra y Enterprise elegibles. Cloud Code Assist sirve Argon solo al cliente Antigravity CLI, por lo que OpenCodex envía todas las solicitudes de modelos Gemini 4 y el descubrimiento de modelos con el CLI User-Agent (`antigravity/cli/1.3.4` ) y mantiene el IDE User-Agent para cualquier otro modelo. Gemini 4 Hydrogen (low, medium, high por defecto y xhigh) aparece en `google-antigravity` solo cuando la lista de modelos de tu cuenta lo incluye, y cada nivel se asigna a su modelo del protocolo `gemini-4-hydrogen-*`; solicitar `max` o `ultra` también selecciona xhigh.
+Gemini 4 Argon (`gemini-4-argon`) está obsoleto en el preajuste `google` de AI Studio. Desde el 15 de diciembre de 2026, los proyectos existentes enrutan las solicitudes de Argon a Gemini 4 Carbon y los proyectos nuevos no pueden llamar a Argon. Las selecciones y los valores predeterminados guardados de `google` se migran a Carbon. En `google-antigravity`, Argon aparece con los mismos tres niveles, que se asignan a los modelos del protocolo `gemini-4-argon-low`, `-medium` y `-high`. Google lo limita a las cuentas AI Ultra y Enterprise elegibles. Cloud Code Assist sirve Argon solo al cliente Antigravity CLI, por lo que OpenCodex envía todas las solicitudes de modelos Gemini 4 y el descubrimiento de modelos con el CLI User-Agent (`antigravity/cli/1.3.4` ) y mantiene el IDE User-Agent para cualquier otro modelo. Gemini 4 Hydrogen (low, medium, high por defecto y xhigh) aparece en `google-antigravity` solo cuando la lista de modelos de tu cuenta lo incluye, y cada nivel se asigna a su modelo del protocolo `gemini-4-hydrogen-*`; solicitar `max` o `ultra` también selecciona xhigh.
 
-El preajuste `google` incluye Gemini 4 Neon, Hydrogen, Carbon y Argon, Gemini 3.8 Flash, Gemini 3.6 Flash, Gemini 3.5 Flash-Lite y Gemini 3.1 Pro Preview, y usa `gemini-3.6-flash` como modelo predeterminado. Google ya no ofrece `gemini-3.5-flash` ni `gemini-3.7-flash` en AI Studio y redirige sus endpoints a `gemini-3.6-flash` y `gemini-3.8-flash` ([deprecaciones](https://ai.google.dev/gemini-api/docs/deprecations), consultado el 2026-11-26), por lo que las instalaciones nuevas ya no los incluyen. Una lista de modelos guardada los conserva y una selección guardada sigue funcionando. Las estimaciones de uso de Gemini 4 Argon y Carbon usan la tarifa de lista de Google: 4 USD de entrada, 20 USD de salida y 0,20 USD de entrada en caché por millón de tokens. No se aplica la tarifa introductoria vigente hasta el 30 de noviembre de 2026.
+El preajuste `google` incluye Gemini 4 Neon, Hydrogen y Carbon, Gemini 3.8 Flash, Gemini 3.6 Flash, Gemini 3.5 Flash-Lite y Gemini 3.1 Pro Preview, y usa `gemini-3.6-flash` como modelo predeterminado. Google ya no ofrece `gemini-3.5-flash` ni `gemini-3.7-flash` en AI Studio y redirige sus endpoints a `gemini-3.6-flash` y `gemini-3.8-flash` ([deprecaciones](https://ai.google.dev/gemini-api/docs/deprecations), consultado el 2026-11-26), por lo que las instalaciones nuevas ya no los incluyen. Una lista de modelos guardada los conserva y una selección guardada sigue funcionando. Las estimaciones de uso de Gemini 4 Argon y Carbon usan la tarifa de lista de Google: 4 USD de entrada, 20 USD de salida y 0,20 USD de entrada en caché por millón de tokens. No se aplica la tarifa introductoria vigente hasta el 30 de noviembre de 2026.
 
 En Vertex AI, los modelos Gemini 3 y posteriores (incluidos `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen` y `gemini-4-neon`) reciben las imágenes devueltas por herramientas, como capturas de pantalla, dentro de la respuesta de función correspondiente. El descubrimiento de modelos de Vertex AI, sus reglas de credenciales y este tratamiento se describen en [Google Vertex AI](/es/guides/google-vertex/).
 
@@ -502,6 +522,22 @@ y Anthropic Messages, según el modelo. Un proveedor guardado con la URL base an
 `https://runapi.co/v1` conserva ese punto final; cambia su URL base a `https://runapi.host/v1` para
 seguir el preajuste.
 
+### CometAPI
+
+[CometAPI](https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main)
+es un patrocinador Standard; el enlace conserva sus parámetros de campaña. Selecciona **CometAPI** en
+**Añadir proveedor** o `ocx init`, o ejecuta `ocx provider add cometapi` e introduce una clave API de
+CometAPI (o `${COMETAPI_API_KEY}`). El preajuste apunta a `https://api.cometapi.com/v1` con
+`gpt-6.2-sol` como modelo predeterminado. El descubrimiento en vivo de `/v1/models` valida la clave
+(`401` ante claves ausentes o inválidas) y muestra los modelos de chat disponibles para tu clave,
+descartando entradas de imagen, vídeo, voz, embeddings y rerank. Los modelos GPT verificados
+(`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`,
+`gpt-6-astra`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.4`) usan OpenAI Responses de
+forma predeterminada para compatibilidad con Codex y llamadas a herramientas; el resto usa Chat
+Completions de OpenAI y las anulaciones explícitas de `modelAdapters` siguen teniendo prioridad.
+CometAPI es una pasarela multimodelo de pago por uso con más de 480 modelos, incluidos GPT, Claude,
+Gemini, Grok y DeepSeek.
+
 ## 4. Proveedores locales
 
 Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una clave en blanco:
@@ -511,6 +547,16 @@ Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una 
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (API Responses, el preajuste activa la inferencia de fase de mensajes) |
+| Rapid-MLX | `http://localhost:8000/v1` |
+
+El proveedor integrado `vllm` usa Chat Completions de forma predeterminada incluso si guardas `adapter: "openai-responses"`.
+El panel pide confirmación al configurar esta combinación y la explica en los ajustes del proveedor.
+Para un modelo, añade `"modelAdapters": { "org/model": "openai-responses" }` en `providers.vllm`.
+Sustituye `org/model` por el ID exacto de la lista de modelos del servidor de origen (normalmente `/v1/models`).
+Para usar Responses de forma predeterminada, crea un proveedor personalizado con otro ID como `vllm-res` y
+selecciona `openai-responses`. El ID personalizado no hereda los permisos de red del proveedor local.
+Configura `"allowPrivateNetwork": true` en ese proveedor solo si el servidor es local o privado y de confianza.
 
 <a id="any-openai-compatible-endpoint"></a>
 
@@ -547,7 +593,7 @@ Un valor desnudo se resuelve contra las propias filas del proveedor primero y lu
 
 Los selectores se resuelven contra el catálogo final en la siguiente sincronización, cada uno por su cuenta, y cada uno falla cerrado por sí mismo: un `autoReviewModel` no resuelto imprime un diagnóstico y no estampa filas de todo el proveedor, una entrada `autoReviewModelOverrides` no resuelta imprime un diagnóstico y no estampa una anulación por modelo, dejando un objetivo válido de todo el proveedor como reserva. Lo que sea que resuelva se sigue aplicando. Las filas sin un sello de proveedor mantienen el selector raíz o el comportamiento ascendente cuando no se establece. La eliminación del selector raíz deja solos los sellos del proveedor y la eliminación de un selector de proveedor solo borra los sellos de ese proveedor.
 
-Los campos de proveedor están disponibles a través de la configuración, `PATCH /api/providers?name=<provider>`, y el editor de proveedor raw JSON del panel de control; los controles de formulario de proveedor dedicado no están presentes. La anulación global está disponible en la configuración del modelo. El proveedor canónico `openai` rechaza los campos de revisor del proveedor. Las reglas de campo por campo viven en el [referencia de configuración del proveedor](/es/reference/configuration/providers/#auto-review-approval-model-selection).
+Los campos de proveedor están disponibles a través de la configuración, `PATCH /api/providers?name=<provider>`, el editor de proveedor raw JSON del panel de control y el panel **Modelo de revisión automática** de la pestaña **Configuración** de cada proveedor. El panel define el revisor del proveedor y un revisor por modelo, y muestra el revisor efectivo de cada modelo junto con el ajuste que lo aporta: una anulación del modelo, el revisor del proveedor, la anulación global, el `config.toml` de Codex, el valor propio del catálogo o la selección nativa del revisor de Codex. Borrar el revisor del proveedor conserva las elecciones por modelo, y borrar un modelo conserva los demás. El panel lee `GET /api/auto-review-settings/effective`, que aplica la misma resolución que la sincronización del catálogo. La anulación global está disponible en la configuración del modelo. El proveedor canónico `openai` rechaza los campos de revisor del proveedor y no tiene panel. Las reglas de campo por campo viven en el [referencia de configuración del proveedor](/es/reference/configuration/providers/#auto-review-approval-model-selection).
 
 <a id="rate-limits-in-the-providers-overview"></a>
 
@@ -555,7 +601,9 @@ Los campos de proveedor están disponibles a través de la configuración, `PATC
 
 La sección **Límites de solicitudes** de la descripción general de proveedores muestra las barras de utilización en vivo actualizadas desde el punto final de uso/facturación de cada proveedor cuando existe uno. Las barras muestran la cantidad de una ventana (5 horas, semanal, mensual o específica del proveedor) que ya se consume.
 
-Proveedores con una consulta activa: OpenAI/Codex, Anthropic, xAI, Cursor, Kimi, Google Antigravity, OpenCode Go, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax, Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code y proveedores personalizados basados en a6api o Abliteration.
+Proveedores con una consulta activa: OpenAI/Codex, Anthropic, xAI, Cursor, Kimi, Google Antigravity, OpenCode Go, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax, Moonshot, Venice, Synthetic, DeepInfra, Neuralwatt, Command Code y proveedores personalizados basados en a6api, Abliteration o bf16.ai.
+
+**Ventanas de uso de Synthetic.** Cualquier alias de proveedor que utilice el endpoint canónico `https://api.synthetic.new/v2` o `https://api.synthetic.new/openai/v1` consulta `GET https://api.synthetic.new/v2/quotas` con su clave activa como token Bearer y sin seguir redirecciones. OpenCodex lee tanto porcentajes (ventanas de 5 horas y semanales) como contadores de solicitudes (una ventana Subscription, el límite semanal del plan y el límite de búsqueda por hora, cada uno solo si sus datos son utilizables). Las ventanas de inferencia contribuyen a la selección de modelo y de clave (con una sola clave de API, una lectura reciente que muestre agotada la ventana Subscription o la semanal hace que el combo use su siguiente destino); un límite de búsqueda por hora agotado solo es informativo y no afecta a la selección. El límite semanal se recupera en pasos pequeños, así que no tiene hora de reinicio.
 
 **Saldos de Venice.** Cualquier alias de proveedor que utilice el endpoint canónico `https://api.venice.ai/api/v1` puede mostrar ventanas separadas de saldo DIEM y USD. La ventana DIEM también muestra el uso del periodo cuando está disponible. La sonda consulta primero `/billing/balance` y recurre a `/api_keys/rate_limits` si la facturación falla o no devuelve un saldo utilizable.
 
@@ -570,6 +618,8 @@ recibe la misma respuesta.
 **Cuota de Kimi Coding Plan.** Los proveedores con inicio de sesión de cuenta o clave API que usan el endpoint canónico `https://api.kimi.com/coding/v1` consultan `/usages`. Los planes que informan `usages.limit_month_total` (o `monthTotal`) muestran una barra de uso mensual; si el total no está disponible, se utiliza `limit_month_code` (o `monthCode`). La fracción `used_ratio` / `usedRatio` debe estar en `[0, 1]` antes de convertirse en porcentaje consumido; los valores inválidos se ignoran. Un contenedor `usages` vacío o inutilizable no oculta datos mensuales válidos de otro sobre compatible. Se conserva cualquier hora de restablecimiento informada. Las ventanas existentes de cinco horas, semanales y de créditos totales de suscripción siguen siendo independientes; una ventana mensual ausente no se muestra como 0%.
 
 **Créditos de Abliteration.** Un proveedor de cualquier nombre cuyo `baseUrl` sea `https://api.abliteration.ai` o `https://api.abliteration.ai/v1` consulta `GET https://api.abliteration.ai/v1/credits` con la clave activa como token bearer, sin seguir redirecciones. El saldo restante en USD es `total_credits` menos `total_usage`; la barra muestra el gasto consumido. Una cuenta sin créditos no muestra barra. Una clave rechazada elimina la fila; `503 credit_balance_unavailable`, 408 y 429 conservan la última lectura.
+
+**Saldo y concurrencia de bf16.ai.** Un proveedor de cualquier nombre cuyo `baseUrl` sea `https://api.bf16.ai` o `https://api.bf16.ai/v1` consulta `GET https://api.bf16.ai/v1/me` con la clave activa como token bearer, sin seguir redirecciones. `balance.available_usd` muestra el saldo disponible en USD y `concurrency.in_use` / `concurrency.limit` indica las solicitudes en curso y el límite, si están disponibles. Ambos valores son informativos. No cambian la selección del proveedor o de la clave ni los límites de concurrencia configurados. Los errores 4xx eliminan la fila, excepto 408 y 429. Estos dos errores, los errores 5xx y las respuestas sin un saldo válido conservan la última lectura.
 
 **Cuota de OpenCode Go.** El preajuste canónico `opencode-go` lee `GET https://opencode.ai/zen/go/v1/usage` con la clave configurada como token de portador y no sigue redirecciones. Los valores `percent` móvil, semanal y mensual de la respuesta ya representan utilización consumida: el móvil se asigna a la barra de 5 horas, mientras que el semanal y el mensual conservan sus barras correspondientes. OpenCodex no reconstruye los límites de dólares de los registros de uso local, y a un proveedor que usa un `baseUrl` no canónico nunca se le envía la clave para esta sonda. Los modelos de chat que Go publica sin asignación mensual siguen siendo elegibles una vez agotadas esas ventanas compartidas: `beam-contributor`, `iceman-contributor-free`, `muse-ember-1.1-free` y `subq-savant-1.4-free`. Un modelo de pago de Go sigue deteniéndose, y el mismo nombre de modelo en otro proveedor no hereda la exención.
 

@@ -14,7 +14,8 @@
  */
 import { parseDataUrl } from "../image";
 import { parseAgyVersion, versionAtLeast } from "./binary";
-import type { AdapterEvent, OcxParsedRequest, OcxToolCall, OcxUsage } from "../../types";
+import { classifyAgyPromptError, type AgyRecoveryPlan } from "./recovery";
+import type { AdapterEvent, OcxParsedRequest, OcxToolCall, OcxToolResultMessage, OcxUsage } from "../../types";
 
 /** Hard ceiling on a single buffered stdout line. */
 export const MAX_ACP_LINE_BYTES = 8 * 1024 * 1024;
@@ -52,10 +53,49 @@ export function initializeFrame(id: JsonRpcId, clientVersion: string): Frame {
 
 export type AcpSystemPromptMode = "session" | "antigravity_meta";
 
-export function agyDisabledTools(version?: string): string[] {
+/**
+ * Built-in `agy` tools disabled whenever client tools are staged via the `opencodex` MCP server, and on every
+ * routed-provider session when `OCX_AGY_ACP_DELEGATION=1` admits unattended or remote turns (the adapter passes
+ * `restrictLocalBuiltins`). Explicit `agy-task` delegation builds its own frames and keeps the CLI's tools.
+ * Prevents the model from invoking `agy`'s local file/command/subagent tools against its empty
+ * private workspace (which triggers refused `session/request_permission` asks, #9683), while
+ * keeping `search_web` available when the client does not supply its own web search tool.
+ */
+export const AGY_CLIENT_TOOL_DISABLED_BUILTINS = [
+  "read_file",
+  "write_file",
+  "edit_file",
+  "run_command",
+  "manage_task",
+  "run_workflow",
+  "define_subagent",
+  "invoke_subagent",
+  "manage_subagents",
+  "send_message",
+  "ask_question",
+  "update_steps",
+  "swarm",
+  "list_resources",
+  "read_resource",
+] as const;
+
+/** Startup opt-in shared with `./policy` and the adapter: lifts the request refusals, and the adapter then disables
+ * the built-ins above on every routed-provider session. */
+export { AGY_ACP_DELEGATION } from "./delegation";
+
+export function agyDisabledTools(version?: string, hasClientTools = false): string[] {
   const parsed = version === undefined ? undefined : parseAgyVersion(version);
-  return parsed && versionAtLeast(parsed, [1, 4, 2]) && !versionAtLeast(parsed, [1, 4, 6])
-    ? ["run_workflow", "schedule"] : ["schedule"];
+  const disabled: string[] = [];
+  if (parsed && versionAtLeast(parsed, [1, 4, 2]) && !versionAtLeast(parsed, [1, 4, 6])) {
+    disabled.push("run_workflow");
+  }
+  disabled.push("schedule");
+  if (hasClientTools) {
+    for (const tool of AGY_CLIENT_TOOL_DISABLED_BUILTINS) {
+      if (!disabled.includes(tool)) disabled.push(tool);
+    }
+  }
+  return disabled;
 }
 
 /** Detect whether the ACP server accepts session-level system instructions on `session/new`. */
@@ -81,8 +121,9 @@ export function sessionNewFrame(
   mcpServers: readonly object[] = [],
   systemPromptMode: AcpSystemPromptMode = "session",
   version?: string,
+  restrictLocalBuiltins = false,
 ): Frame {
-  const antigravity: Frame = { disabledTools: agyDisabledTools(version) };
+  const antigravity: Frame = { disabledTools: agyDisabledTools(version, mcpServers.length > 0 || restrictLocalBuiltins) };
   const params: Frame = { cwd, mcpServers, _meta: { antigravity } };
   if (systemPrompt) {
     if (systemPromptMode === "antigravity_meta") {
@@ -94,8 +135,11 @@ export function sessionNewFrame(
   return { jsonrpc: "2.0", id, method: "session/new", params };
 }
 
-export function sessionResumeFrame(id: JsonRpcId, sessionId: string, cwd: string, mcpServers: readonly object[] = [], version?: string): Frame {
-  return { jsonrpc: "2.0", id, method: "session/resume", params: { sessionId, cwd, mcpServers, _meta: { antigravity: { disabledTools: agyDisabledTools(version) } } } };
+export function sessionResumeFrame(
+  id: JsonRpcId, sessionId: string, cwd: string, mcpServers: readonly object[] = [], version?: string, restrictLocalBuiltins = false,
+): Frame {
+  const disabledTools = agyDisabledTools(version, mcpServers.length > 0 || restrictLocalBuiltins);
+  return { jsonrpc: "2.0", id, method: "session/resume", params: { sessionId, cwd, mcpServers, _meta: { antigravity: { disabledTools } } } };
 }
 
 export function setConfigOptionFrame(id: JsonRpcId, sessionId: string, configId: string, value: string): Frame {
@@ -127,7 +171,7 @@ export function methodNotFoundFrame(id: JsonRpcId): Frame {
 export type ClassifiedFrame =
   | { kind: "request"; id: JsonRpcId; method: string; params: unknown }
   | { kind: "notification"; method: string; params: unknown }
-  | { kind: "response"; id: JsonRpcId; result?: unknown; error?: { code?: unknown; signInRequired?: boolean } }
+  | { kind: "response"; id: JsonRpcId; result?: unknown; error?: { code?: unknown; signInRequired?: boolean; recovery?: AgyRecoveryPlan } }
   | { kind: "invalid" };
 
 const isId = (value: unknown): value is JsonRpcId =>
@@ -142,8 +186,16 @@ export function classifyFrame(frame: unknown): ClassifiedFrame {
     return isId(f.id) ? { kind: "request", id: f.id, method: f.method, params: f.params } : { kind: "invalid" };
   }
   if (isId(f.id) && ("result" in f || "error" in f)) {
-    const rawError = f.error && typeof f.error === "object" ? f.error as { code?: unknown; message?: unknown } : undefined;
-    const error = rawError ? { code: rawError.code, ...(rawError.code === -32603 && typeof rawError.message === "string" && rawError.message.startsWith("No browser is available here") ? { signInRequired: true } : {}) } : undefined;
+    const rawError = f.error && typeof f.error === "object" ? f.error as { code?: unknown; message?: unknown; data?: unknown } : undefined;
+    const signInRequired = rawError?.code === -32603 && typeof rawError.message === "string" && rawError.message.startsWith("No browser is available here");
+    const recovery = rawError ? classifyAgyPromptError({ ...rawError, signInRequired }) : undefined;
+    const error = rawError
+      ? {
+          code: rawError.code,
+          ...(signInRequired ? { signInRequired: true } : {}),
+          ...(recovery ? { recovery } : {}),
+        }
+      : undefined;
     return { kind: "response", id: f.id, ...(error ? { error } : { result: f.result }) };
   }
   return { kind: "invalid" };
@@ -162,6 +214,37 @@ function fence(label: string, body: string): string {
 export function acpSystemText(parsed: OcxParsedRequest): string {
   return parsed.context.systemPrompt?.filter(line => line.trim().length > 0).join("\n") ?? "";
 }
+
+/**
+ * A tool result as the model reads it. Content parts arrive when the output carried media: text and the image
+ * markers acpPromptBlocks left in place are kept verbatim, every other part becomes its text marker. Encoding
+ * the parts as JSON instead escaped line breaks, quotes and Windows path separators, and inlined base64 payloads.
+ */
+function toolResultText(content: OcxToolResultMessage["content"] | undefined): string {
+  if (content === undefined) return "";
+  if (typeof content === "string") return content;
+  return content.map(part => {
+    switch (part.type) {
+      case "text":
+      case "document":
+      case "audio":
+        return part.text;
+      case "image":
+        return "[image]";
+      case "video":
+        return "[video]";
+      default:
+        return "";
+    }
+  }).join("\n");
+}
+
+/**
+ * Opens a replay that had to drop or shorten older history, so the model can tell a budget cut from a lost
+ * message. Fixed text keeps the budget arithmetic exact and carries nothing from the conversation.
+ */
+export const ACP_TRUNCATION_NOTICE =
+  "[truncated] Earlier conversation history was omitted or shortened to fit the replay budget. Continue from the latest turn below.\n";
 
 const MIN_CLIPPED_BLOCK_BYTES = 256;
 
@@ -310,6 +393,8 @@ function tryClipBoundaryBlock(
  * Flatten the conversation into the single text block one ACP prompt carries. ACP has no
  * multi-message history on session/prompt. System text is included only when the CLI did not
  * advertise session-level system prompt support (then it travels on session/new instead, never both).
+ * `onStats` receives bounded facts for every successful translation; `onClipped` receives them only
+ * when the budget forced clipping. Neither carries prompt text or content hashes.
  */
 export interface AcpPromptStats {
   ingressBytes: number; promptBytes: number; budgetBytes: number; blocksTotal: number; blocksKept: number;
@@ -407,6 +492,7 @@ export function buildAcpPrompt(
   imagePattern?: RegExp,
   budgetBytes = MAX_ACP_PROMPT_BYTES,
   onClipped?: (stats: AcpPromptStats) => void,
+  onStats?: (stats: AcpPromptStats) => void,
 ): string {
   const messages = parsed.context.messages;
   const hasUserText = (message: OcxParsedRequest["context"]["messages"][number]) =>
@@ -467,7 +553,7 @@ export function buildAcpPrompt(
     const priority = index === latestUser || trailingUser(index) || index === priorUser || index === priorReply
       || index === pairedCall || index === messages.length - 1;
     if (message.role === "toolResult") {
-      const body = typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");
+      const body = toolResultText(message.content);
       const status = message.isError ? " error" : "";
       add(fence("Tool", `[result${status} id=${message.toolCallId}]\n${body}`), priority, { toolCallId: message.toolCallId });
       continue;
@@ -497,7 +583,14 @@ export function buildAcpPrompt(
     if (index === latestUser) latestUserBlock = blocks.length;
     add(fence(label, text), priority, callIds ? { callIds, assistantCalls } : {});
   }
-  if (!blocks.length) return "(empty)";
+  if (!blocks.length) {
+    const empty = "(empty)";
+    onStats?.({
+      ingressBytes: 0, promptBytes: Buffer.byteLength(empty, "utf8"), budgetBytes, blocksTotal: 0, blocksKept: 0,
+      blocksDropped: 0, blocksClipped: 0, latestUserPreserved: false, latestUserClipped: false, images: 0,
+    });
+    return empty;
+  }
   // Every priority assistant turn carrying tool calls keeps all of its paired results as priority too.
   for (const [i, block] of blocks.entries()) {
     if (!block.priority || !block.callIds?.length) continue;
@@ -506,11 +599,19 @@ export function buildAcpPrompt(
     }
   }
   const totalBytes = blocks.reduce((sum, block, index) => sum + block.bytes + (index > 0 ? 2 : 0), 0);
-  if (totalBytes <= budgetBytes) return blocks.map(block => block.text).join("\n\n");
+  if (totalBytes <= budgetBytes) {
+    const body = blocks.map(block => block.text).join("\n\n");
+    onStats?.({
+      ingressBytes: totalBytes, promptBytes: totalBytes, budgetBytes, blocksTotal: blocks.length, blocksKept: blocks.length,
+      blocksDropped: 0, blocksClipped: 0, latestUserPreserved: latestUserBlock >= 0, latestUserClipped: false,
+      images: imagePattern ? [...body.matchAll(imagePattern)].length : 0,
+    });
+    return body;
+  }
 
   // Keep the decision, approved scope, paired call and outcome in order under pressure.
   // Reserve space for both ends of each anchor (a command result often ends with its exit status).
-  const header = "[truncated]\n";
+  const header = ACP_TRUNCATION_NOTICE;
   let remaining = budgetBytes - Buffer.byteLength(header, "utf8");
   const priority = blocks.flatMap((block, index) => block.priority ? [index] : []);
   const available = remaining - priority.length * 2;
@@ -613,14 +714,18 @@ export function buildAcpPrompt(
     break;
   }
   const result = header + blocks.flatMap((_, i) => kept.has(i) ? [kept.get(i)!] : []).join("\n\n");
-  onClipped?.({
-    ingressBytes: totalBytes, promptBytes: Buffer.byteLength(result, "utf8"), budgetBytes, blocksTotal: blocks.length,
-    blocksKept: kept.size, blocksDropped: blocks.length - kept.size,
-    blocksClipped: [...kept].filter(([i, text]) => text !== blocks[i]!.text).length,
-    latestUserPreserved: latestUserBlock >= 0 && kept.has(latestUserBlock),
-    latestUserClipped: latestUserBlock >= 0 && kept.has(latestUserBlock) && kept.get(latestUserBlock) !== blocks[latestUserBlock]!.text,
-    images: 0,
-  });
+  if (onClipped || onStats) {
+    const stats: AcpPromptStats = {
+      ingressBytes: totalBytes, promptBytes: Buffer.byteLength(result, "utf8"), budgetBytes, blocksTotal: blocks.length,
+      blocksKept: kept.size, blocksDropped: blocks.length - kept.size,
+      blocksClipped: [...kept].filter(([i, text]) => text !== blocks[i]!.text).length,
+      latestUserPreserved: latestUserBlock >= 0 && kept.has(latestUserBlock),
+      latestUserClipped: latestUserBlock >= 0 && kept.has(latestUserBlock) && kept.get(latestUserBlock) !== blocks[latestUserBlock]!.text,
+      images: imagePattern ? [...result.matchAll(imagePattern)].length : 0,
+    };
+    onClipped?.(stats);
+    onStats?.(stats);
+  }
   return result;
 }
 
@@ -649,7 +754,7 @@ export function parseAcpInlineImage(imageUrl: string): { base64: string; mediaTy
 /** Preserve the transcript positions of images, including MCP tool results.
  * Compact text with the existing history policy before substituting image bytes.
  */
-export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, prefix?: string, onClipped?: (stats: AcpPromptStats) => void): AcpPromptBlock[] {
+export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, prefix?: string, onClipped?: (stats: AcpPromptStats) => void, onStats?: (stats: AcpPromptStats) => void): AcpPromptBlock[] {
   const images: AcpPromptBlock[] = [];
   let imageParts = 0;
   let totalImageBytes = 0;
@@ -686,18 +791,19 @@ export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean
   if (bodyBudget < 1) {
     throw new UnsupportedAcpMedia("The ACP prompt exceeds the replay budget.");
   }
+  const adjustStats = (stats: AcpPromptStats): AcpPromptStats => ({
+    ...stats,
+    ingressBytes: stats.ingressBytes + prefixBytes,
+    promptBytes: stats.promptBytes + prefixBytes,
+    budgetBytes: MAX_ACP_PROMPT_BYTES,
+  });
   const text = buildAcpPrompt(
     { ...parsed, context: { ...parsed.context, messages } },
     includeSystem,
     images.length ? pattern : undefined,
     bodyBudget,
-    stats => onClipped?.({
-      ...stats,
-      ingressBytes: stats.ingressBytes + prefixBytes,
-      promptBytes: stats.promptBytes + prefixBytes,
-      budgetBytes: MAX_ACP_PROMPT_BYTES,
-      images: images.length,
-    }),
+    onClipped ? stats => onClipped(adjustStats(stats)) : undefined,
+    onStats ? stats => onStats(adjustStats(stats)) : undefined,
   );
   const blocks: AcpPromptBlock[] = [];
   if (prefixText) blocks.push({ type: "text", text: prefixText });

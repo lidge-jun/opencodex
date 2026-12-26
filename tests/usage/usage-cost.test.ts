@@ -1643,7 +1643,7 @@ describe("provider cost overlay (user-configured)", () => {
     expect(estimateComboCost(attempts, undefined, undefined, USER_ROWS)).toBeNull();
     const priced = [attempts[0]];
     const combo = estimateComboCost(priced, undefined, undefined, USER_ROWS);
-    expect(combo?.attempts[0].price.source).toBe("user");
+    expect(combo?.attempts[0].price?.source).toBe("user");
     expect(combo?.attempts[0].cost.total).toBeCloseTo((0.5 * 100 + 2 * 10) / 1e6, 12);
   });
 

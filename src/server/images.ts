@@ -1,5 +1,6 @@
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
+import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 /**
  * /v1/images/{generations,edits} relay (issue #83).
  *
@@ -30,7 +31,9 @@ import { signalWithTimeout } from "../lib/abort";
 import { readBoundedResponseBytes, type BoundedBytesResult } from "../lib/bounded-body";
 import { sidecarEnter } from "../lib/sidecar-tracker";
 import { isNonReplayableResponse } from "../lib/upstream-retry";
-import type { OcxConfig } from "../types";
+import type { OcxConfig, OcxUsage } from "../types";
+import { totalOnlyTokensFromResponsesPayload, usageFromResponsesPayload } from "./request-log-payload";
+import { MAX_RESPONSE_LOG_INSPECTION_BYTES } from "./response-log-body";
 import { resolveFirstUsableOpenAiSidecar, selectImagesProvider } from "../providers/openai-sidecar";
 import { isProviderApiKeyPaused, ProviderApiKeyPausedError } from "../providers/api-key-pause";
 import { resolveCurrentProviderApiKeyTransport } from "../providers/api-key-selection";
@@ -59,7 +62,7 @@ import { findXaiProvider, resolveXaiImageAuthToken } from "../images/plan";
 import { callXaiImages, XAI_DEFAULT_IMAGE_MODEL, XAI_MAX_EDIT_IMAGES } from "../images/xai-client";
 import type { AdmissionLease } from "../lib/admission";
 import { codexAccountSelectionForTurn } from "./lifecycle";
-import { codexModelAvailabilityErrorResponse } from "./responses/codex-auth-error";
+import { codexModelAvailabilityErrorResponse, codexSidecarPoolErrorResponse } from "./responses/codex-auth-error";
 
 export type ImagesEndpoint = "generations" | "edits";
 
@@ -135,6 +138,46 @@ export async function readImageResponseBytes(
   }
 
   return readBoundedResponseBytes(response, { maxBytes, signal });
+}
+
+/**
+ * Usage extraction from a successful image response shares the response-log metadata
+ * inspection bound. Larger bodies (typically multi-megabyte base64 images) are left
+ * undecoded; their request stays unreported instead of risking a second full-body parse.
+ */
+export const IMAGES_USAGE_MAX_JSON_BYTES = MAX_RESPONSE_LOG_INSPECTION_BYTES;
+
+export type ImageResponseUsageObservation =
+  | { usage: OcxUsage }
+  | { totalTokens: number };
+
+/** Best-effort usage from complete JSON bytes; malformed or unsupported bodies yield undefined. */
+export function imageResponseUsageObservationFromBytes(
+  bytes: Uint8Array,
+  maxBytes = IMAGES_USAGE_MAX_JSON_BYTES,
+): ImageResponseUsageObservation | undefined {
+  if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) return undefined;
+  try {
+    const text = new TextDecoder().decode(bytes);
+    const payload: unknown = JSON.parse(text);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined;
+    const usageField = (payload as { usage?: unknown }).usage;
+    const usage = usageFromResponsesPayload(usageField);
+    if (usage) return { usage };
+    const totalTokens = totalOnlyTokensFromResponsesPayload(usageField);
+    return totalTokens !== undefined ? { totalTokens } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Detailed pair usage only; total-only observations stay on the observation seam. */
+export function imageResponseUsageFromBytes(
+  bytes: Uint8Array,
+  maxBytes = IMAGES_USAGE_MAX_JSON_BYTES,
+): OcxUsage | undefined {
+  const observation = imageResponseUsageObservationFromBytes(bytes, maxBytes);
+  return observation && "usage" in observation ? observation.usage : undefined;
 }
 
 const CCA_IMAGE_MODEL = "gemini-3.1-flash-image";
@@ -832,7 +875,7 @@ export async function handleImages(
       } else if (err instanceof CodexModelAvailabilityError) {
         forwardAuthError = codexModelAvailabilityErrorResponse(err);
       } else if (err instanceof CodexPoolAuthenticationError) {
-        forwardAuthError = formatErrorResponse(401, "authentication_error", err.message);
+        forwardAuthError = codexSidecarPoolErrorResponse(err);
       } else if (err instanceof TypeError) {
         // The sidecar releases any acquired probe lease if credential materialization fails.
         return formatErrorResponse(500, "internal_error", "image generation request failed forward credential validation");
@@ -863,7 +906,12 @@ export async function handleImages(
     }
     const { provider } = forward;
     try {
-      headers = mergeCodexSelectedHeaders({ "content-type": "application/json", ...provider.headers }, forward.headers);
+      headers = mergeCodexSelectedHeaders({ "content-type": "application/json", ...resolveProviderHeaders(provider.headers) }, forward.headers);
+      const routing = req.headers.get("x-openai-account-routing-override");
+      const callerAuth = req.headers.get("authorization");
+      if (forward.authContext.kind === "main" && callerAuth && headers.get("authorization") === callerAuth && routing) {
+        headers.set("x-openai-account-routing-override", routing);
+      }
       assertImagesUpstreamAuthorization(headers, config);
     } catch {
       releaseForwardProbe();
@@ -940,7 +988,7 @@ export async function handleImages(
     // the one that was cooling. Fail loudly instead.
     const apiKey = provider.apiKey;
     try {
-      for (const [name, value] of Object.entries(provider.headers ?? {})) headers.set(name, value);
+      for (const [name, value] of Object.entries(resolveProviderHeaders(provider.headers))) headers.set(name, value);
       headers.set("authorization", `Bearer ${apiKey}`);
       assertImagesUpstreamAuthorization(headers, config);
     } catch {
@@ -1007,6 +1055,24 @@ export async function handleImages(
     const relayHeaders: Record<string, string> = {};
     const contentType = upstreamResponse.headers.get("content-type");
     if (contentType) relayHeaders["content-type"] = contentType;
+    const imageRequestId = upstreamResponse.headers.get("x-codex-imagegen-request-id");
+    if (imageRequestId && /^[A-Za-z0-9._~:+/=-]{1,256}$/.test(imageRequestId)) relayHeaders["x-codex-imagegen-request-id"] = imageRequestId;
+    // Usage is captured from the already bounded bytes only for complete successful JSON.
+    // The response below still relays those bytes untouched; extraction is best-effort and
+    // must never turn a successful generation into an error.
+    if (/^(?:application\/json|[^/\s]+\/[^/\s]+\+json)$/i.test(contentType?.split(";")[0]?.trim() ?? "")
+      && upstreamResponse.status >= 200 && upstreamResponse.status < 300
+      && upstreamResponse.body !== null && !req.signal.aborted && !linkedSignal.signal.aborted) {
+      const observation = imageResponseUsageObservationFromBytes(observed.bytes);
+      if (observation) {
+        if ("usage" in observation) {
+          logCtx.usage = observation.usage;
+          logCtx.usageWireParsed = true;
+        } else {
+          logCtx.usageTotalOnlyTokens = observation.totalTokens;
+        }
+      }
+    }
     // Fetch represents 204/205/304 responses with a null body. Preserve that
     // invariant: constructing those statuses with even an empty Uint8Array throws.
     const relayBody = upstreamResponse.body === null ? null : observed.bytes;

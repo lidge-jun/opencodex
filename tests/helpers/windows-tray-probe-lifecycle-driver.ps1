@@ -52,6 +52,8 @@ $wanted = @(
   "Maintain-UpdateBadgeProbe",
   "Read-ListenTarget",
   "Read-JsonUrl",
+  "Test-TrayHealthOnline",
+  "Invoke-StartupHealthProbe",
   "Update-TrayState"
 )
 $definitions = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)

@@ -59,8 +59,10 @@ function discoveredAccessPrograms(slug: string): RawEntry["available_access_prog
   if (!programs || typeof programs !== "object" || Array.isArray(programs)) return undefined;
   const record = programs as Record<string, unknown>;
   if (!Array.isArray(record.cyber) || record.cyber.some(item => typeof item !== "string")) return undefined;
-  return Object.fromEntries(Object.entries(record).filter(([, value]) =>
-    Array.isArray(value) && value.every(item => typeof item === "string"))) as Record<string, string[]>;
+  return Object.fromEntries(Object.entries(record).filter(([key, value]) =>
+    key === "daybreak_availability"
+      ? typeof value === "string" && ["available", "enrollment_required", "unavailable_for_model", "default"].includes(value)
+      : Array.isArray(value) && value.every(item => typeof item === "string")));
 }
 
 /**

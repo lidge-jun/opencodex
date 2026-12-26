@@ -44,6 +44,7 @@ passthrough, including native WebSocket output, retain their existing stop behav
 | `apiKeys?` | `OcxApiKey[]` | `[]` | Generated `ocx_…` data-plane admission credentials on non-loopback binds. They do not authorize management APIs; management access uses the separate credential documented in the [management reference](/reference/management-api/). Dashboard-managed. |
 | `storageCleanupPolicy?` | `StorageCleanupPolicy` | disabled | Opt-in archived-session cleanup policy. Never enabled implicitly. |
 | `usageLedgerMaxBytes?` | `number` | unset | Opt-in ceiling in bytes for `usage.jsonl`. Absent means the request history grows without limit, which stays the default. See [usage history size](#usage-history-size). |
+| `usageLedgerCompression?` | `boolean` | `false` | Compress the older part of the request history in the background. Restart required. See [compress the usage history](#compress-the-usage-history). |
 | `appOwnedMemoryBudgetMb?` | `number` | `256` | Cap in MiB for evictable app-owned logs, caches, blobs, and continuation payloads. Range 64–4096; not an RSS cap. |
 | `metricsExport.enabled?` | `boolean` | `false` | Enable process-local aggregate request metrics at authenticated `GET /api/metrics`. Restart required; disabled mode returns 404 and starts no exporter activity. |
 | `serviceHealthRecovery.enabled?` | `boolean` | `false` | Opt-in recovery for the background service: a small sentinel process probes `/healthz` and, when the proxy stays alive but answers nothing for about a minute of back-to-back probes, terminates it so the service manager (Task Scheduler, launchd, systemd, WinSW) restarts it. Only the managed service child starts one; requests the stuck process held are not replayed. At most three recoveries per hour. Restart required. Automatic recovery requires a numeric bind address (or the default localhost/wildcard mapping); DNS bind names are not monitored. A changed recorded address or port stops monitoring. |
@@ -106,7 +107,7 @@ If physical admission refuses a request after token reservation, its unstarted r
 | --- | --- | --- | --- |
 | `maxConcurrentChildren` | `8` | 2–64 | Turns one task may run at the same time. One slot is always reserved for the task's own conversation, so subagents may use one fewer. |
 | `maxPhysicalSends` | `256` | 1–10000 | Upstream send admissions, retries included, per 10-minute window. Every physical admission checks and claims a slot atomically, so concurrent requests and retries share the same ceiling. An unused dispatch permit consumes no slot; a claimed physical start remains counted even if it later fails. |
-| `maxDistinctChildren` | `64` | 1–1024 | Distinct subagent threads one task may start inside the same window. |
+| `maxDistinctChildren` | `64` | 1–1024 | Distinct subagent threads one task may start inside the same window. A request refused with HTTP 503 before it starts does not count. |
 
 The defaults suit most installs. Raise them when a workflow that legitimately runs many subagents in parallel keeps hitting a ceiling; lower them to stop a runaway fan-out sooner:
 
@@ -143,7 +144,11 @@ surfaces inside the stream as before. `stallTimeoutSec` is unrelated to this win
 
 An ordinary HTTP send has a third case. When the connection dies before any response header
 arrives, the proxy cannot tell whether the model already processed the request, so it refuses
-to send it again and by default answers HTTP 429 with `upstream_reset_replay_refused`. The status is
+to send it again and by default answers HTTP 429 with `upstream_reset_replay_refused`. Direct
+`/v1/responses` answers and both Chat Completions surfaces (native and translated) type the
+refusal error body `upstream_error` rather than a rate-limit class: the provider never throttled
+the turn, so a rate-limit type would point client backoff at a window this proxy never observed.
+The status is
 deliberate: a 5xx here is an instruction to most clients, including Codex, to send the whole
 turn again, which is the duplicate the refusal exists to prevent. No `Retry-After` is
 attached, and the response carries `x-should-retry: false`, which the official OpenAI and
@@ -168,9 +173,10 @@ contract errors keep their non-retryable headers. Direct config-file edits requi
 
 Native ChatGPT Responses and compact HTTP requests whose serialized JSON strings are at least
 1 MiB in UTF-8 use byte-buffer uploads to avoid Bun resetting a large string upload before response
-headers arrive. This preserves the request
-contents and does not enable automatic retries. A genuine connection reset still follows the
-replay-refusal policy above.
+headers arrive. The built-in Bun HTTP executor also encodes any other destination's string body as
+UTF-8 bytes immediately before calling fetch, covering custom providers such as `openai-chat` at
+any body size. This preserves the request contents and does not enable automatic retries. A
+genuine connection reset still follows the replay-refusal policy above.
 
 A native Responses provider can opt into replacing that send with
 [`retryOnReset`](/reference/configuration/providers/#provider-entries-ocxproviderconfig). The same grant covers the
@@ -390,8 +396,11 @@ x-opencodex-api-key: your-secret-token
 | `/v1/messages/count_tokens` | accepted | accepted | accepted |
 | `/v1/models` | accepted | accepted | accepted |
 | `/v1/usage/windows` | accepted | accepted | not accepted |
+| `/v1/upstream-account` | not accepted | accepted | not accepted |
 
 Usage windows require a configured key scoped to one provider and all of its models. See [Usage from a connected client](/guides/remote-hub/#usage-from-a-connected-client).
+
+On a hub, `GET /v1/upstream-account` returns `upstreamAccountKey`, `observedAt` and `resetAt` for the Codex pool account behind the quota headers last relayed to the calling configured key, while those reset times are still ahead; otherwise it answers 404. It takes no parameters, and a linked child relays it with its link key.
 
 Responses and Chat Completions accept a recognized data-plane credential in `x-opencodex-api-key` or, when that dedicated header is absent, empty or whitespace-only, in `Authorization: Bearer`. A nonempty dedicated header, after trimming whitespace, takes precedence even if invalid; a valid bearer does not rescue it. An unrelated bearer is not a proxy admission credential, and `x-api-key` is not accepted on these routes. Dashboard-generated `apiKeys` and the shared data token are compared in constant time; management credentials do not grant model admission.
 
@@ -613,13 +622,91 @@ never lost; the next append tries again. Trimming also refreshes what the dashbo
 There is no dashboard control for this yet; set it in `config.json` or with
 `ocx config set usageLedgerMaxBytes <bytes>`.
 
+## Compress the usage history
+
+```bash
+ocx config set usageLedgerCompression true
+ocx restart
+```
+
+This is off by default. When it is on, OpenCodex moves the older part of `usage.jsonl` into
+compressed files in `usage-segments/`, next to `usage.jsonl` (`~/.opencodex/`, or the folder that
+`OPENCODEX_HOME` names). The newest rows, up to about 256 MB, stay in `usage.jsonl`. Logs, usage
+totals and request history show the same rows as before. After a crash, a few rows can be missing
+there until the next background run has put them back. The status command shows how many bytes wait.
+
+The work runs in the background at low speed. A plain file is deleted only after its compressed
+copy was written to the disk, read back and compared, and not before an hour has passed. Until
+then both copies need space. If a check fails, the plain file stays.
+
+```bash
+ocx storage ledger status    # size, saved space, and why nothing is saved if a check fails
+ocx storage ledger print     # every row as plain JSON lines, for scripts
+ocx storage ledger restore   # shows what a restore would do and changes nothing
+```
+
+To put everything back into one plain `usage.jsonl`, run `ocx stop` and then
+`ocx storage ledger restore --yes`.
+
+- **Before you go back to an older version**, turn the setting off, run `ocx stop` and then
+  `ocx storage ledger restore --yes`. An older version reads only `usage.jsonl`, so it would
+  show only the newest rows. Nothing is deleted, and a newer version shows everything again.
+  The restore command also stops while an `ocx batch` is running, because it may still write to the
+  history. Add `--ignore-running` if that command uses another folder.
+- **Two installs on one home**: compression waits while an install that cannot read the compressed
+  files has served this home in the last 30 days. The status command names it.
+- **Other programs that write to `usage.jsonl`** can lose rows. OpenCodex itself opens the file for
+  each row and closes it again. A program that keeps `usage.jsonl` open for writing may still write
+  to the old file when OpenCodex deletes it, both when compressing and during the restore command.
+  Do not turn compression on while you use such a program. If it is already on, stop the program,
+  turn compression off with `ocx config set usageLedgerCompression false`, run `ocx stop` and then
+  `ocx storage ledger restore --yes`. Without the restore, OpenCodex still finishes a file that is
+  already waiting to be compressed.
+- **A program that is stopped in the middle of writing a row** can lose that one row. If OpenCodex
+  moves late rows from an old file to `usage.jsonl` at that moment, the row can no longer be read,
+  and there is no message. OpenCodex writes each row in one step, so this needs a full disk, a
+  program that is stopped at exactly that point, or another tool that writes a row in pieces.
+- **On a full disk**, two rare cases can cost another program a row while OpenCodex moves late rows,
+  without a message. A line feed from OpenCodex can land inside a row that the other program is still
+  writing, and that row can no longer be read. And if a write stores a part and then reports an error,
+  OpenCodex can remove the first few characters of the other program's row. We have seen the second
+  case only in a simulation, and do not know whether a real disk does this.
+- **Disks without hard links**, for example exFAT, cannot be restored safely, so compression does not
+  start there. The status command says so.
+- **On Windows**, a program that opens `usage.jsonl` and does not let others rename it keeps
+  compression from starting. OpenCodex tries again every minute for ten minutes, and then once a day
+  or after a restart. Nothing is lost, but `usage.jsonl` keeps growing. The status command says why.
+  Close that program and run `ocx restart`.
+- **Backups** need both `usage.jsonl` and `usage-segments/` from the same moment. A run between two
+  copies moves rows from one to the other, and the backup can then lack them. Run `ocx stop` and end
+  every `ocx batch` first, or use a snapshot of the whole disk.
+- **Scripts** that read `usage.jsonl` directly see only the newest rows. Use
+  `ocx storage ledger print`, or `zstd -dc` for a single file. If a crash left rows in an old file,
+  `print` stops with an error until OpenCodex has put them back.
+- **With `usageLedgerMaxBytes`**, the limit still counts the size before compression. Whole old
+  files are removed, so slightly more history than the limit asks for can stay. This goes on if
+  you turn compression off, until you run the restore command. While compression fails, for example
+  on a full disk, the newest part of the history cannot be removed and grows far beyond the limit.
+  The status command says why. Fix that, or restore the history.
+
 ## Catalog auto-refresh (`catalogAutoRefresh`)
 
-Enabled by default when OpenCodex manages your local Codex client: the section or `enabled`
-may be absent. The proxy refreshes its model catalog every 60 minutes, with one initial refresh
-about three minutes after startup. When the Codex integration is turned off, or the instance
-runs as a hub or beside another live proxy, background refresh runs only with an explicit
-`"enabled": true`, and it never reads Codex sources.
+Provider model discovery is enabled by default when OpenCodex manages your local Codex client,
+runs as a hub, or is a standalone instance whose Codex integration is turned off. The section or
+`enabled` may be absent. Refresh runs every 60 minutes, with one initial refresh about three minutes
+after startup. A standalone instance in that last group refreshes its OpenCodex provider roster
+through the same path as `/api/models`. It never starts Codex or refreshes a Codex sign-in, and it
+never writes to or creates `CODEX_HOME`. When a combo needs native models, it can read existing model
+metadata from `CODEX_HOME` and check which stored Codex account a cached model list belongs to.
+Explicit `"enabled": true` updates the local Codex catalog as well.
+A hub without a managed local client discovers native models using
+its stored ChatGPT Pool accounts, without reading the host's native Codex login, probing its runtime,
+or writing its local client catalog/config by default. Hub catalog downloads include discovered models
+without writing the host catalog, so connected clients receive them on their next sync. When their
+Codex integration is off, instances beside another live proxy and connected clients do nothing unless
+you set `"enabled": true`.
+
+Catalog downloads still require an existing persisted catalog; without one, the endpoint returns 404. Automatic discovery does not bootstrap a complete client catalog.
 
 ```json
 {
@@ -632,7 +719,7 @@ runs as a hub or beside another live proxy, background refresh runs only with an
 | `enabled` | `true` | Set to `false` to disable automatic refresh. |
 | `intervalMinutes` | `60` | Refresh cadence; positive values below 15 are clamped to 15. `0` disables refresh. |
 
-Each refresh observes the selected Codex runtime's bundled catalog, then warms authenticated
+For a managed local client, each refresh observes the selected Codex runtime's bundled catalog, then warms authenticated
 Codex model rosters before converging the served list. Source failures use existing evidence
 and retry on a later tick. Cadence and enablement edits take effect on a subsequent tick.
 
@@ -647,7 +734,13 @@ Codex app-servers are running, the proxy logs a restart hint and records `reload
 in its auto-refresh status. Run `ocx sync --restart-codex` when ready to restart those sessions.
 Automatic refresh never restarts them.
 
-When a background refresh changes the served set, OpenCodex also updates client integrations
+Only a background refresh that updates the local Codex catalog also updates client integrations. With
+the Codex integration turned off, the default refresh of a standalone instance or a hub leaves client
+settings as they are. To update them, run `ocx system sync` while the proxy is running. It updates
+every client whose integration is turned on and leaves Codex files unchanged. You can also set
+`"enabled": true`.
+
+When such a refresh changes the served set, OpenCodex also updates client integrations
 it has already written: an existing Grok Build block, the Claude Desktop gateway profile it
 applied (only while that profile is still selected and unedited, keeping its static, hybrid or
 discovery mode), and the owned blocks of file integrations such as OpenCode, Kilo, Pi, omo and
@@ -774,6 +867,7 @@ modes, the preview, and the per-request trace.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `protocols.unrepresentable?` | `"legacy" \| "reject"` | `"legacy"` | `legacy` sends a request whose path drops a feature and records the loss in the trace. `reject` refuses it with HTTP 400 before any send, naming only the feature keys. |
+| `protocols.forcedToolChoice?` | `"refuse" \| "auto"` | not set | For Claude models that reject a forced `tool_choice`, when the choice forces a tool the client runs. `refuse` answers HTTP 400 before any send; `auto` sends `auto` instead and records it in the trace. Not set refuses, except for OpenCode 1.x. See [Forced tool choice on Claude models](/guides/protocol-paths/#forced-tool-choice-on-claude-models). |
 | `protocols.rollout.nativeChatCombos?` | `boolean` | `false` | Send an eligible Chat candidate inside a combo natively from its own copy of the client body. |
 | `protocols.rollout.managedMessagesNative?` | `boolean` | `false` | Send Messages natively to an eligible direct Anthropic provider or a key-auth Anthropic-compatible or first-party Anthropic child in a strict failover combo without a default effort. Other combo strategies, policy routes and bridge-only rewrites retain the bridge. |
 | `protocols.rollout.managedMessagesNativeOAuth?` | `boolean` | `false` | Native Messages for the `anthropic` OAuth provider on `api.anthropic.com`, including stored account pools. Requires `managedMessagesNative`. For the settled `anthropic` provider, an enabled pool supplies true for absent native flags when `anthropicAccountPool.nativeMessages` is absent or true. Explicit false/malformed flags and a false/malformed pool preference remain off. Other providers and pool-off keep explicit rollout behavior. Eligible pooled requests retain shared selection, affinity and bounded pre-output recovery. Recognized JSON-string `metadata.user_id` account UUIDs are aligned with the serving OAuth credential; device and session fields are preserved. |
@@ -795,7 +889,7 @@ flags stay off. Validated writes reject malformed input.
 ```
 
 `ocx api policy` shows the resolved values and changes them through the running proxy
-(`--unrepresentable <legacy|reject>`, `--rollout <switch>=<on|off>`, `--messages <on|off>` for
+(`--unrepresentable <legacy|reject>`, `--forced-tool-choice <default|refuse|auto>`, `--rollout <switch>=<on|off>`, `--messages <on|off>` for
 [`apiSurfaces`](#api-surfaces-apisurfaces)). It writes only when a setting flag is given. The
 dashboard's API page and `PATCH /api/protocols/settings` use the same validation.
 
@@ -816,7 +910,7 @@ These settings govern `/v1/messages`, `/v1/messages/count_tokens`, the `ocx clau
 | `claudeCode.classifierEffort?` | `"none" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | unset | Optional thinking/reasoning effort override for Stage-2 / default classifier turns. `"none"` disables thinking; other levels set `output_config.effort`. Never inherited by Stage 1. |
 | `claudeCode.classifierStage1Effort?` | `"none" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | unset | Optional thinking/reasoning effort override for Stage-1 fast-screen classifier turns only. |
 | `claudeCode.desktopModelVisibility?` | `{ mode: "include" \| "exclude"; routes: string[] }` | unset | Which `provider/model` routes the Claude Desktop gateway list carries. `include` lists only `routes` (new models stay hidden); `exclude` lists all but `routes` (new models appear). Unset lists every available model. If the selection leaves no available models, the writer falls back to every available model, including normally hidden routes; update the selection to narrow it again. Affects only Claude Desktop's static and hybrid lists; set it from **Connect → Claude Desktop**. |
-| `claudeCode.subagentEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max"` | inherit | Effort written to generated `~/.claude/agents/ocx-*.md`; separate from Codex guidance and proxy caps. Restart through `ocx claude` to regenerate. |
+| `claudeCode.subagentEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max" \| "persistent"` | inherit | Effort written to generated `~/.claude/agents/ocx-*.md`; separate from Codex guidance and proxy caps. `persistent` selects Codex Persistent on routes that support it and the top standard effort elsewhere; it is written only to the proxy directive because Claude Code has no such level. Native Claude subagents using Anthropic passthrough retain the client’s thinking settings instead of this fallback. Restart through `ocx claude` to regenerate. |
 
 The compatibility policy applies to Claude Code, Desktop and other clients using translated
 Messages, including `?beta=true` and non-streaming requests. Every translated target uses the
@@ -1233,7 +1327,7 @@ RunTurn adapters also use the configured search sidecar. Search turns preserve p
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | on when usable | Master switch. When false, OpenCodex stops intercepting `web_search` AND the Codex integration writes `web_search = "disabled"` into `~/.codex/config.toml`. |
 | `backend?` | `"openai" \| "anthropic" \| "xai" \| "gemini" \| "exa"` | `openai` | Explicit wins; unset always resolves to `openai`. `anthropic` and `xai` run only when explicitly configured; `gemini` and `exa` remain reserved until their executors ship. |
-| `model?` | `string` | backend-dependent | `gpt-5.6-luna` for OpenAI, `claude-sonnet-5` for Anthropic, or `grok-4.6` for xAI. Legacy explicit `gpt-5.4-mini` migrates on start. |
+| `model?` | `string` | backend-dependent | `gpt-6-luna` for OpenAI, `claude-sonnet-5` for Anthropic, or `grok-4.6` for xAI. Legacy explicit `gpt-5.4-mini` migrates on start. |
 | `exaApiKey?` | `string` | none | Operator key for the `exa` backend. Write-only: management reads never return the stored value. |
 | `xSearch?` | `object` | omitted | xAI-only opt-in for hosted `x_search`: `enabled`, mutually exclusive `allowedXHandles` / `excludedXHandles` arrays (maximum 20), and ISO `fromDate` / `toDate` (`YYYY-MM-DD`). |
 | `reasoning?` | `string` | `low` | Sidecar effort. `minimal` is rejected with web search. |
@@ -1261,7 +1355,7 @@ an inactivity guard, not a total generation deadline.
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | on when usable | Master image-description switch. |
 | `backend?` | `"openai" \| "anthropic"` | auto | Explicit wins; unset prefers a usable stored Anthropic OAuth credential, else `openai`. |
-| `model?` | `string` | backend-dependent | `gpt-5.6-luna` for OpenAI or `claude-sonnet-5` for Anthropic. |
+| `model?` | `string` | backend-dependent | `gpt-6-luna` for OpenAI or `claude-sonnet-5` for Anthropic. |
 | `maxDescriptionsPerTurn?` | `number` | `8` | New description cache misses admitted per main turn. `0` disables calls; invalid values use default. |
 | `timeoutMs?` | `number` | `45000` | Sidecar fetch timeout. Integer 1–2147483647. |
 

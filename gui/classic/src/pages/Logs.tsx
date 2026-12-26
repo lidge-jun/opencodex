@@ -68,7 +68,7 @@ type LogUsageStatus = "reported" | "unreported" | "unsupported" | "estimated";
 
 type MetricUnavailableReason =
   | "usage_missing" | "usage_unsupported" | "output_missing" | "invalid_duration"
-  | "price_unmatched" | "invalid_cache_breakdown"
+  | "price_unmatched" | "pricing_inputs_missing" | "invalid_cache_breakdown"
   | "invalid_usage" | "combo_attempt_unavailable"
   | "ttft_missing" | "decode_window_too_short";
 
@@ -136,6 +136,12 @@ interface LogFailureAttribution {
 }
 
 interface LogAttempt extends LogFailureAttribution {
+  codexWsStage?: {
+    sent: boolean;
+    closeCode: number | null;
+    relayedEvents: number;
+    terminalEvent: string | null;
+  };
   ordinal: number;
   provider: string;
   model: string;
@@ -201,6 +207,8 @@ export interface LogEntry extends LogFailureAttribution {
    * numeric HTTP status alone and reported an incomplete 200 as a plain success.
    */
   terminalStatus?: string;
+  terminalSource?: string;
+  transportPhase?: string;
   closeReason?: "terminal" | "client_cancel" | "non_stream" | "body_stall" | "body_overflow";
   /** Upstream spend for the whole logical request, aggregated across attempts and combo children. */
   spend?: RequestSpendTotals;
@@ -322,6 +330,7 @@ const METRIC_REASON_KEYS = {
   output_missing: "logs.detail.reason.output_missing",
   invalid_duration: "logs.detail.reason.invalid_duration",
   price_unmatched: "logs.detail.reason.price_unmatched",
+  pricing_inputs_missing: "logsV2.pricingInputsMissing",
   invalid_cache_breakdown: "logs.detail.reason.invalid_cache_breakdown",
   invalid_usage: "logs.detail.reason.invalid_usage",
   combo_attempt_unavailable: "logs.detail.reason.combo_attempt_unavailable",

@@ -20,8 +20,7 @@ bağlılığı ve kullanıma dayalı yeni oturum seçimi ekler. 429 yük devretm
 **yeni** oturumlar için `anthropicAccountPool.strategy` uygun hesaplar arasından
 seçim yapar: `quota` (varsayılan), etkin hesabı `anthropicAccountPool.quotaWindow` ile belirlenen penceredeki
 kullanımı (`five-hour` varsayılandır; `weekly` ve `max-utilization` da kullanılabilir)
-`autoSwitchThreshold` değerine (varsayılan 80) ulaşana kadar korur, sonra kendi eşiğinin altındaki hesapları tercih ederek en az kullanılan hesaba geçer; `round-robin` eşit olarak dağıtır
-(`stickyLimit`, varsayılan `1`); `fill-first`, bekleme süresi, yeniden kimlik
+`autoSwitchThreshold` değerine (varsayılan 80) ulaşana kadar korur, sonra kendi eşiğinin altındaki hesapları tercih ederek en az kullanılan hesaba geçer; `round-robin` yeni ve bağlı olmayan oturumları `quotaWindow` penceresinde etkin `autoSwitchThreshold` eşiğinin altında kalan adaylara eşit olarak dağıtır (bilinmeyen kullanım ve etkin `0` eşiği de pay var sayılır; aday filtrelemesi önce `weekly` 5 saatlik pencere ve model tükenme filtrelerinin ikisini de geçen hesapları tercih eder, model filtresi aday bırakmazsa pencere filtresinden kalanları korur, yalnızca pencere filtresi de aday bırakmazsa tüm uygun hesaplara genişler ve ardından bu kümede eşik payı tercihini uygular; `stickyLimit`, varsayılan `1`); `fill-first`, bekleme süresi, yeniden kimlik
 doğrulama veya eşiğe kadar aktif hesabı tüketir, ardından ilerler. **Varsayılan
 olarak kapalıdır** ve deneyseldir.
 
@@ -45,7 +44,7 @@ Etkinleştirildiğinde operasyonel sözleşme:
   birlikte **429** (401 değil) döndürür.
 - 429 yük devretmesi dahil kurtarma, mevcut soğuma ve yük devretme sınırlarını
   değiştirmeden uygun yedek hesapları sıralamak için `quotaWindow` kullanır;
-  `round-robin` ise `quotaWindow` ayarını yok sayar.
+  `round-robin` 429 yedekleri için düz halka sırasını korurken yeni oturum yerleştirmelerinde her adayın etkin `autoSwitchThreshold` payını `quotaWindow` içinde değerlendirir.
 
 Bkz.
 [Yapılandırma](/tr/reference/configuration/providers/#anthropicaccountpool-deneysel).
@@ -67,7 +66,7 @@ bağlanmış olarak Claude Code'u başlatır:
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | Otomatik bağlam sıkıştırma eşiği (varsayılan `829800`); yalnızca otomatik bağlam etkinleştirildiğinde enjekte edilir |
 | `ANTHROPIC_MODEL` | `claudeCode.model` (isteğe bağlı) |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claudeCode.tierModels.haiku ?? claudeCode.smallFastModel` (isteğe bağlı; eski `ANTHROPIC_SMALL_FAST_MODEL` da geçerlidir) |
-| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. Abonelikle yerel başlatmada `nativePassthrough` açık ve bağlam hesaplama modu 1M (varsayılan) ise otomatik işaretleme koşullarını karşılayan ayarlanmamış yuvalara yerel `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]` atanır. Fable için Claude Code 2.1.290 veya üzeri sürümlerde `claude-fable-5-2[1m]`, sürüm daha eski ya da bilinmiyorsa `claude-fable-5-1[1m]` kullanılır. `claudeCode.contextAccounting` değeri `200k` olduğunda otomatik `[1m]` işaretlemesi devre dışı kalır ve ayarlanmamış yuvalar boş kalır. Panodaki elle başlatma bloğu, yalnızca Fable yuvası ayarlanmışsa Fable değişkenini dışa aktarır. Yuva boşsa Fable modelini, bloğun yapıştırıldığı kabuktaki Claude Code seçer. |
+| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. Abonelikle yerel başlatmada `nativePassthrough` açık ve bağlam hesaplama modu 1M (varsayılan) ise otomatik işaretleme koşullarını karşılayan ayarlanmamış yuvalara yerel model atanır: Claude Code 2.1.354 veya üzeri sürümlerde `claude-opus-5-6[1m]` / `claude-sonnet-5-6[1m]`, sürüm daha eski ya da bilinmiyorsa `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]`. Fable için Claude Code 2.1.290 veya üzeri sürümlerde `claude-fable-5-2[1m]`, sürüm daha eski ya da bilinmiyorsa `claude-fable-5-1[1m]` kullanılır. `claudeCode.contextAccounting` değeri `200k` olduğunda otomatik `[1m]` işaretlemesi devre dışı kalır ve ayarlanmamış yuvalar boş kalır. Panodaki elle başlatma bloğu, yalnızca Fable yuvası ayarlanmışsa Fable değişkenini dışa aktarır. Yuva boşsa Fable modelini, bloğun yapıştırıldığı kabuktaki Claude Code seçer. |
 | `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE,HAIKU}_MODEL_NAME` | OpenCodex'in yönlendirilmiş bir takma ada ayarladığı katman yuvasının `/model` etiketi (örneğin `ocx-claude-native--gpt-6.1-sol` → `gpt-6.1-sol (native)`). Aynı çift launchd sistem ortamına ve kabuk kancasına da yazılır. Model kimliği takma ad olarak kalır. Kendi ayarladığınız yuva veya etiket değiştirilmez |
 | `CLAUDE_CODE_ALWAYS_ENABLE_EFFORT` | `alwaysEnableEffort` açık olduğunda `1` (koşullu) |
 | `ENABLE_TOOL_SEARCH` | `claudeCode.toolSearch` ayarlandığında (koşullu; varsayılan olarak eklenmez, Claude Code'un kendi varsayılanı geçerlidir) |
@@ -341,6 +340,10 @@ yalnızca çalıştırılabilir Claude Code CLI `PATH` içinde bulunduğunda kur
 Claude Code yoksa veya sistem ortamı entegrasyonu etkin değilse başlangıç işlemi
 ve `ocx ensure`, OpenCodex tarafından eklenen kancayı kaldırır. Claude Desktop ayrı
 bir profil kullanır ve shell kancasının kurulmasını tetiklemez.
+
+Opus ve Sonnet yuvaları ayarlanmamışken paylaşılan değerler, proxy'nin bulduğu Claude Code sürümünü izler. Yeni bir kabuğun kendi `claude` komutu 2.1.354'ten eskiyse `claude-env.sh` o kabuğu `claude-opus-5-5[1m]` ve `claude-sonnet-5-5[1m]` değerlerine geçirir. Sürümü, Claude Code'u başlatmadan kurulu dosyalardan ve dosyanın yüklendiği andaki `PATH` değerine göre okur. Sürümü belirleyemezse paylaşılan değerler kalır. Ortamını yalnızca `launchctl` üzerinden alan uygulamalar her zaman paylaşılan değerleri kullanır. Böyle bir uygulama daha eski bir Claude Code çalıştırıyorsa iki yuvayı da OpenCodex'te ayarlayın. Kabuğunuzda dışa aktardığınız veya opencodex o anahtarı eklemeden önce `launchctl` ile ayarladığınız bir değer yine önceliklidir; önce onu değiştirin veya kaldırın.
+
+Her yuva ayrı ele alınır. `claude-env.sh` bir yuvayı yalnızca OpenCodex'te ayarlanmamışsa ve tam olarak otomatik değeri taşıyorsa değiştirir. Kendi dışa aktardığınız bir değer, otomatik değerle aynı olmadığı sürece korunur.
 
 Yapılandırmada `claudeCode.systemEnv: false` ile veya GUI anahtarıyla devre dışı
 bırakın. Bu özellik yalnızca macOS içindir; diğer platformlarda `ocx claude`

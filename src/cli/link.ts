@@ -2,7 +2,7 @@ import { clientLinkStatusIdentity } from "../client/link-status";
 import { clientLinkTunnelStatus } from "../client/link-tunnel";
 import { loadConfig } from "../config";
 import {
-  LINK_RELAY_DEGRADED_GUIDANCE, projectLinkStatus, type ClientLinkIdentity, type LinkRelayHealth, type LinkStatusConfig, type LinkStatusDto, type LinkTunnelDiagnostics, type LinkWireState,
+  LINK_RELAY_DEGRADED_GUIDANCE, attachLinkCodexRouting, attachLinkLeases, projectLinkStatus, type ClientLinkIdentity, type LinkCodexRoutingStatus, type LinkRelayHealth, type LinkStatusConfig, type LinkStatusDto, type LinkTunnelDiagnostics, type LinkWireState,
 } from "../link/status-projection";
 import { LINK_DELIVERY_DEGRADED_THRESHOLD, LINK_DELIVERY_SAMPLE_LIMIT } from "../link/child-activity";
 import { TUNNEL_CAUSES } from "../link/tunnel-history";
@@ -18,6 +18,9 @@ import { LINK_ROUTES_USAGE, runLinkRoutes } from "./link-routes";
 import { LINK_OPERATIONS_USAGE, runLinkOperations } from "./link-operations";
 import { LINK_DIAGNOSTICS_USAGE, runLinkDiagnostics } from "./link-diagnostics";
 import { LINK_RECOVER_USAGE, runLinkRecover } from "./link-recover";
+import { LINK_EPHEMERAL_USAGE, runEphemeralIssue, runLinkRenew, validateLinkLease } from "./link-ephemeral";
+import { LINK_OVERRIDE_USAGE, runLinkOverride } from "./link-override";
+import { CODEX_ROUTING_DIGEST_PATTERN } from "../link/codex-routing";
 import { validateChildOps, validateLinkWs, type LinkChildOpsView, type LinkWsView } from "./link-status-child";
 import { assertSshAlias } from "../link/ssh-argv";
 import { boundHint } from "../link/ssh-runner";
@@ -50,6 +53,8 @@ export const LINK_USAGE = `Usage:
   ocx link add <alias> [--plant] [--expect-fingerprint SHA256:…] [--proxy-command <cmd> --ssh-user <user> --ssh-port <port> [--ssh-identity-file <path>]] [--exclusive] [--operation-id <id>] [--require-ephemeral] [--json]
   ocx link port [--json]
   ocx link issue --alias <alias> --tunnel-port <port> [--clients <id,...>] [--json]
+${LINK_EPHEMERAL_USAGE.join("\n")}
+${LINK_OVERRIDE_USAGE.join("\n")}
   ocx link status [--json]
   ${LINK_DIAGNOSTICS_USAGE}
   ocx link revoke --link-id <id> [--purge] [--force --yes] [--operation-id <id>] [--json]
@@ -65,6 +70,8 @@ ${LINK_CAPTURE_USAGE.join("\n")}
 Forced revoke skips remote cleanup. On a full install run ocx disconnect --expect-link <id> there, which acts only while the machine is connected to this link; for a lightweight Child run ocx link recover --link-id <id> on this Home.
 An explicit route (--proxy-command, --ssh-user and --ssh-port, with --exclusive) reaches ssh on the command line for every command and tunnel of the link, so ssh_config cannot change it; an exclusive link refuses route edits. --ssh-identity-file <path> makes ssh offer that private key alone (no agent, no default key) for every command and tunnel of the link.
 Recover cleans an ephemeral Child a forced revoke or an interrupted enrollment left behind, over the link's pinned SSH trust.
+Issue --ephemeral links one generation of an instance that may be recreated at any time, with no SSH: a newer generation replaces the instance's link and shuts the previous key out at once, and the lease (renew extends it) removes the link when it runs out.
+Override sets one ocx-child link's Codex routing on this Home (authless: that Child's Codex runs without a ChatGPT login); the Child applies it at its next sync, and this Home's own Codex settings are untouched.
 Cleanup reports each Child's platform with disconnect guidance; it changes nothing.
 Diagnostics reads this computer's bounded link diagnostics file directly; it contacts no proxy and writes nothing.
 Check reads each Home-initiated Child's installed version and update route; it changes no install.
@@ -189,7 +196,7 @@ export function validateStatus(value: unknown): LinkStatusPayload {
     if (!isRecord(candidate)) throw new Error(`invalid link API response: link ${index}`);
     // The OCX-6 parity fields are optional on the wire (an older runtime omits them) and always
     // present in this output, null when absent.
-    assertKeys(candidate, ["id", "alias", "direction", "state", "since", "reason", "tunnelPort"], [...PARITY_KEYS, "peer", "tunnel", "relayHealth", "childKind", "exclusive", "explicitRoute", "child", "ws", "traffic", "routes", "route", "routeBlocked"], `link ${index}`);
+    assertKeys(candidate, ["id", "alias", "direction", "state", "since", "reason", "tunnelPort"], [...PARITY_KEYS, "peer", "tunnel", "relayHealth", "childKind", "exclusive", "explicitRoute", "child", "ws", "traffic", "routes", "route", "routeBlocked", "lease", "codexRouting"], `link ${index}`);
     const parity = validateParity(candidate, index);
     if (typeof candidate.id !== "string" || !LINK_ID.test(candidate.id)
       || !validString(candidate.alias) || (candidate.direction !== "hub-initiated" && candidate.direction !== "client-initiated")
@@ -218,6 +225,8 @@ export function validateStatus(value: unknown): LinkStatusPayload {
       ...(candidate.child !== undefined ? { child: validateChildOps(candidate.child, index) } : {}),
       ...(candidate.ws !== undefined ? { ws: validateLinkWs(candidate.ws, index) } : {}),
       ...(candidate.traffic !== undefined ? { traffic: validateLinkTraffic(candidate.traffic, index) } : {}),
+      ...(candidate.lease !== undefined ? { lease: validateLinkLease(candidate.lease, index) } : {}),
+      ...(candidate.codexRouting !== undefined ? { codexRouting: validateCodexRouting(candidate.codexRouting, index) } : {}),
       ...validateRoutes(candidate, index),
     };
   });
@@ -279,8 +288,10 @@ function localStatus(store: LinkStore, deps: LinkCliDeps): LinkStatusPayload {
   const config = (deps.readConfig ?? loadConfig)();
   const identity = config.client?.transport === "link" && config.client.link
     ? (deps.readClientLinkIdentity ?? clientLinkStatusIdentity)(config.client.link.linkId) : null;
-  return projectLinkStatus(store, [], { state: store.links.length > 0 && store.listenerPort !== null ? "listening" : "off", port: store.links.length > 0 ? store.listenerPort : null },
-    config, { version: 1, entries: {} }, (deps.readChildStatus ?? clientLinkTunnelStatus)(), identity);
+  // The same leases the running Home adds on ?lease=1 (link.ephemeral/1).
+  // The same leases and Codex routing the running Home adds on ?lease=1 and ?routing=1; no Child report is known offline.
+  return attachLinkCodexRouting(attachLinkLeases(projectLinkStatus(store, [], { state: store.links.length > 0 && store.listenerPort !== null ? "listening" : "off", port: store.links.length > 0 ? store.listenerPort : null },
+    config, { version: 1, entries: {} }, (deps.readChildStatus ?? clientLinkTunnelStatus)(), identity), store), store, () => null);
 }
 
 async function linkRequest<T>(path: string, init: RequestInit, deps: LinkCliDeps): Promise<T> {
@@ -295,7 +306,10 @@ async function linkRequest<T>(path: string, init: RequestInit, deps: LinkCliDeps
     if (error instanceof RuntimeApiError) {
       // Never echo an API error body: issue responses contain a one-time data key. Only the error
       // code, the server's already-bounded hint and the residual flag survive (errorCodeBody).
-      throw new RuntimeApiError(`Link management request failed (${error.status})`, error.status, errorCodeBody(error.body));
+      // The validated code is printed so a refusal names its cause (#9209); the message never is.
+      const kept = errorCodeBody(error.body);
+      const shown = kept ? `: ${kept.error.code}` : "";
+      throw new RuntimeApiError(`Link management request failed (${error.status})${shown}`, error.status, kept);
     }
     throw error;
   }
@@ -339,6 +353,7 @@ async function runPort(args: string[], deps: LinkCliDeps): Promise<void> {
 }
 
 async function runIssue(args: string[], deps: LinkCliDeps): Promise<void> {
+  if (takeFlag(args, "--ephemeral")) return runEphemeralIssue(args, deps, linkRequest, LINK_USAGE);
   takeJsonFlag(args);
   const alias = takeOption(args, "--alias");
   const rawClients = takeOption(args, "--clients");
@@ -375,7 +390,7 @@ async function runStatus(args: string[], deps: LinkCliDeps): Promise<void> {
   }
   // Older runtimes ignore unsupported query parameters and omit those fields.
   const result = validateStatus(await viaLocalControlSocket(baseUrl, deps,
-    statusDeps => linkRequest<unknown>("/api/link/status?compatibility=1&diagnostics=1&children=1&transport=1&traffic=1&routes=1&relayHealth=1", {}, statusDeps)));
+    statusDeps => linkRequest<unknown>("/api/link/status?compatibility=1&diagnostics=1&children=1&transport=1&traffic=1&routes=1&relayHealth=1&lease=1&routing=1", {}, statusDeps)));
   console.log(JSON.stringify(result));
 }
 
@@ -396,10 +411,13 @@ async function runRevoke(args: string[], deps: LinkCliDeps): Promise<void> {
   // The Child type the forced revoke's step depends on; unknown for a link saved before the Home recorded it, a link the store does
   // not list, or a store the CLI cannot read (then no tombstone may have been kept, and the machine may run either install).
   let childKind: "ephemeral" | "full" | "unknown" = "unknown";
+  let leased = false;
   if (force) {
     try {
       const store = (deps.readStore ?? (() => readLinkStore(linkStorePath())))();
-      const kind = store.links.find(l => l.id === linkId)?.childKind;
+      const listed = store.links.find(l => l.id === linkId);
+      const kind = listed?.childKind;
+      leased = listed?.lease !== undefined;
       if (kind === "ephemeral" || kind === "full") childKind = kind;
     } catch { /* the unknown-type step covers a store that cannot be read */ }
   }
@@ -440,7 +458,10 @@ async function runRevoke(args: string[], deps: LinkCliDeps): Promise<void> {
     remoteCleanup = "unverified";
   }
   if (force) {
-    const recovery = childKind === "ephemeral"
+    const recovery = leased
+      // link.ephemeral/1: the Home keeps no tombstone and has no route to the instance; its key stopped working with the record.
+      ? `This was an ephemeral lease link: its key is refused from now on and this Home keeps nothing to recover. If the machine that held it still runs and is attached to this link, run ocx-child detach --expect-link ${linkId} there; it leaves a newer generation's link alone.`
+      : childKind === "ephemeral"
       // Never a bare local disconnect: a forced revoke is also the remedy when the Child now belongs to another link, a hub or
       // another Home, and a disconnect run there would remove that link. The link-bound recover checks ownership itself.
       ? `Run ocx link recover --link-id ${linkId} once the machine answers: it acts only when the machine's records name this link or nothing at all, and refuses a machine another link owns.`
@@ -502,6 +523,8 @@ export async function runLinkCommand(rawArgs: string[], deps: LinkCliDeps = {}):
     if (command === "probe" || command === "add") await runLinkEnrollment(command, args, deps, linkRequest, LINK_USAGE);
     else if (command === "port") await runPort(args, deps);
     else if (command === "issue") await runIssue(args, deps);
+    else if (command === "renew") await runLinkRenew(args, deps, linkRequest, LINK_USAGE);
+    else if (command === "override") await runLinkOverride(args, deps, linkRequest, LINK_USAGE);
     else if (command === "status") await runStatus(args, deps);
     else if (command === "diagnostics") await runLinkDiagnostics(args, deps, LINK_USAGE);
     else if (command === "revoke") await runRevoke(args, deps);
@@ -515,12 +538,23 @@ export async function runLinkCommand(rawArgs: string[], deps: LinkCliDeps = {}):
     else if (command === "routes") await runLinkRoutes(args, deps, linkRequest, LINK_USAGE);
     else if (command === "operations") await runLinkOperations(args, deps, linkRequest, LINK_USAGE);
     else if (command === "activity") await runLinkActivity(args, deps, linkRequest, LINK_USAGE);
-    else throw new CliUsageError("link requires one of: probe, add, port, issue, status, diagnostics, revoke, recover, reconnect, routes, operations, cleanup, check, update, sync, restart-codex, capture, policy, activity", LINK_USAGE);
+    else throw new CliUsageError("link requires one of: probe, add, port, issue, renew, override, status, diagnostics, revoke, recover, reconnect, routes, operations, cleanup, check, update, sync, restart-codex, capture, policy, activity", LINK_USAGE);
   });
   return code === 0 ? verdictExit : code;
 }
 
 const PARITY_KEYS = ["lastApplyAt", "runtimeStartedAt", "appliedCodexSettingsDigest", "reportedAt", "appliedRouteIntentDigest", "routeClientOutcomes"] as const;
+
+/** The opt-in ?routing=1 block of an ocx-child row, checked as strictly as the rest of the row. */
+function validateCodexRouting(value: unknown, index: number): LinkCodexRoutingStatus {
+  const fail = (): never => { throw new Error(`invalid link API response: link ${index} codexRouting`); };
+  if (!isRecord(value)) return fail();
+  assertExactKeys(value, ["mode", "digest", "appliedCodexRoutingDigest"], `link ${index} codexRouting`);
+  const { mode, digest, appliedCodexRoutingDigest: applied } = value;
+  if ((mode !== "authless" && mode !== "default") || typeof digest !== "string" || !CODEX_ROUTING_DIGEST_PATTERN.test(digest)
+    || (applied !== null && (typeof applied !== "string" || !CODEX_ROUTING_DIGEST_PATTERN.test(applied)))) return fail();
+  return { mode, digest, appliedCodexRoutingDigest: applied as string | null };
+}
 const ROUTE_OUTCOMES = new Set(["transient", "readiness", "grant_unobserved", "forward", "auth", "hostkey"]);
 const ROUTE_BLOCKS = new Set(["ssh_client_unsupported", "stop_unconfirmed"]);
 

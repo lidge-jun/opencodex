@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">AI 코딩 도구와 모델을 연결하는 하나의 로컬 게이트웨이.</h3>
-<p align="center"><b>Codex, Claude Code, Claude Desktop, Grok Build에서 원하는 모델을 사용하고,<br>관리형 설정으로 OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code 등을 연결하세요.</b><br>
+<p align="center"><b>Codex, Claude Code, Claude Desktop, Grok Build에서 원하는 모델을 사용하고,<br>관리형 설정으로 OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App 등을 연결하세요.</b><br>
 <a href="https://opencodex.me/ko/reference/client-support/">지원하는 모든 도구 보기 →</a></p>
 <p align="center">GOAT의 일부: 어떤 모델로든, 어떤 기기에서든 코딩 에이전트를 실행하세요 → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
@@ -160,6 +160,10 @@ ocx start                         # 프록시 + 대시보드: localhost:10100
 <tr>
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>이 프로젝트를 후원해 주시는 <a href="https://runapi.host/register?aff=5RJC">RunAPI</a>에 감사합니다. RunAPI는 통합 AI API 게이트웨이로, API 키 하나로 OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot 등 200개 이상 모델의 카탈로그를 쓸 수 있습니다. 모델에 따라 OpenAI Chat Completions와 Responses, Anthropic Messages, Gemini 네이티브 API 형식을 지원합니다. 스마트 라우팅이 자동 장애 조치로 빠르고 안정적인 접속을 보장합니다. 요금은 쓴 만큼 내는 종량제이며, 가격은 공식 API 요금의 최저 10% 수준부터입니다. Add provider 선택기에서 <code>RunAPI</code>를 고르거나 <code>ocx provider add runapi</code>를 실행하세요.</td>
+</tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>이 프로젝트를 후원해 주시는 <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a>에 감사합니다. CometAPI는 OpenAI 호환 멀티 모델 API 게이트웨이로, 엔드포인트 하나와 API 키 하나로 GPT, Grok, Gemini, DeepSeek을 비롯한 480개 이상의 AI 모델을 쓸 수 있습니다. 제공자마다 키와 결제 설정을 따로 관리하지 않고도 코딩 작업 흐름에서 모델을 바꿔 쓸 수 있으며, 요금은 투명한 종량제입니다. Add provider 선택기에서 <code>CometAPI</code>를 고르거나 <code>ocx provider add cometapi</code>를 실행하세요.</td>
 </tr>
 </tbody>
 </table>
@@ -358,7 +362,7 @@ JEV Combo는 키가 필요 없는 Ollama `tev1` 같은 자체 호스팅 결정 �
 <!-- sponsors:main-first-mention -->
 OpenAI (ChatGPT 로그인 또는 API 키), Anthropic, Google Gemini, xAI, Kimi, Azure OpenAI, Ollama
 (로컬 + Cloud), Cursor (experimental), OpenAI 호환 엔드포인트 전부 — 여기에 DeepSeek,
-Groq, OpenRouter, [OpenDesign Go](https://go.open-design.ai/), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
+Groq, OpenRouter, [OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1)(제휴 링크), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
 Qwen Cloud, Qoder Global과 CN (공식 PAT + CLI), SiliconFlow 등이 더 있습니다. 전체 목록은 `ocx init` 또는
 [프로바이더 문서](https://opencodex.me/ko/guides/providers/)에서 확인하세요.
 

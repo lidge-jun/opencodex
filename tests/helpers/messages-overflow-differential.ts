@@ -21,7 +21,7 @@ function replaceOnce(source: string, needle: string, replacement: string): strin
 {
   const existing = base ? new Set(git("ls-tree", "-r", "--name-only", "72e80d280", "--", "src").trim().split("\n")) : new Set<string>();
   const changed = base ? git("diff", "--name-only", "72e80d280", "--", "src").trim().split("\n").filter(path => existing.has(path))
-    : ["src/server/claude-messages.ts", "src/claude/outbound.ts", "src/server/messages-native.ts", "src/protocols/encoders/messages.ts"];
+    : ["src/server/claude-messages.ts", "src/server/claude-native-passthrough.ts", "src/claude/outbound.ts", "src/server/messages-native.ts", "src/protocols/encoders/messages.ts"];
   const overlays = new Map<string, string>();
   for (const path of changed) {
     let source = base ? git("show", `72e80d280:${path}`) : readFileSync(repoPath(path), "utf8");
@@ -34,8 +34,9 @@ function replaceOnce(source: string, needle: string, replacement: string): strin
     if (path === "src/server/claude-messages.ts") source = replaceOnce(source,
       "body = await readAnthropicBody(req, translatorBudget, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));",
       "if (globalThis.__messagesReadFailure) throw globalThis.__messagesReadFailure.value;\n    body = await readAnthropicBody(req, translatorBudget, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));") + "\nexport { desktopMappingUnavailableResponse as __messagesSweepDesktop, translationFailure as __messagesSweepTranslation, claudeInboundDisabled as __messagesSweepDisabled };\n";
-    // The fixed translated refusal bypasses the legacy writer at the HTTP boundary.
-    if (path === "src/server/claude-messages.ts" && !base) source = replaceOnce(source,
+    // The fixed translated refusal bypasses the legacy writer at the HTTP boundary. It lives in
+    // the native passthrough leaf since #9642 split it out of claude-messages.ts.
+    if (path === "src/server/claude-native-passthrough.ts" && !base) source = replaceOnce(source,
       'contract: "replay_refused", overflow: false,',
       'contract: "replay_refused", overflow: globalThis.__messagesOverflowRecord("translated-refusal", false),');
     if (path === "src/claude/outbound.ts") {
@@ -61,8 +62,8 @@ function replaceOnce(source: string, needle: string, replacement: string): strin
     }
     if (path === "src/protocols/encoders/messages.ts" && !base) {
       source = replaceOnce(source,
-        '  const status = isError ? (baselineOverflow ? 400 : 502) : 200;',
-        '  const status = isError ? (baselineOverflow ? 400 : 502) : 200;\n  globalThis.__messagesOverflowRecord("direct-collector", baselineOverflow);');
+        '  const status = isError ? collectedMessagesErrorStatus(translatedError) : 200;',
+        '  const status = isError ? collectedMessagesErrorStatus(translatedError) : 200;\n  globalThis.__messagesOverflowRecord("direct-collector", isError && translatedError?.code === "context_length_exceeded");');
       source = replaceOnce(source,
         'contract: "replay_refused", overflow: false,',
         'contract: "replay_refused", overflow: globalThis.__messagesOverflowRecord("direct-refusal", false),');

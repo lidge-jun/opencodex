@@ -1052,6 +1052,26 @@ test.each(["convergence", "retained"] as const)("%s repairs a previously clamped
   expect(written?.model_messages).toEqual(astra.model_messages);
 });
 
+test.each(["convergence", "retained"] as const)("%s preserves explicitly configured routed Persistent across syncs", async writer => {
+  primeCodexRuntimeFixture("0.177.1");
+  writeCatalog([nativeEntry()]);
+  const next = config(false);
+  next.providers.static = {
+    adapter: "openai-chat", baseUrl: "https://static.example.test/v1", liveModels: false,
+    models: ["gpt-6.3-astra"], modelReasoningEfforts: { "gpt-6.3-astra": ["low", "high", "persistent"] },
+  };
+  const sync = async () => {
+    if (writer === "convergence") await convergeCatalog(next);
+    else expect((await syncCatalogModels(next)).skippedReason).toBeUndefined();
+    return (JSON.parse(readFileSync(catalogPath, "utf8")) as RawCatalog).models?.find(row => row.slug === "static/gpt-6.3-astra");
+  };
+  const first = await sync();
+  expect(first).toBeDefined();
+  expect(catalogEntryEfforts(first!)).toContain("persistent");
+  expect(Object.keys(first!.model_messages as object).sort()).toEqual(["persistent_instructions", "persistent_turn_budget"]);
+  expect(await sync()).toEqual(first);
+});
+
 test("convergence clamps clampable rungs but keeps exempt max/ultra on native, routed, and account rows", async () => {
   grantGpt56NativeModels("main-chatgpt-account", "side-chatgpt-account");
   seedObservedRuntimeSupport();

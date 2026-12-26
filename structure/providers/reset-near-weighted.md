@@ -1,5 +1,8 @@
 # Reset-near-weighted Account Ordering
 
+Codex filters current exact model refusals and request-local visited accounts before weighted
+ranking. These exclusions can empty the candidate set. Cached roster absence remains a preference.
+
 `src/routing/machine-weighted-routing.ts` defines the opt-in reset preference for Codex and
 Anthropic account pools. A target needs a future weekly reset within 24 hours, five-hour usage
 below 60%, and more than 2% weekly quota remaining. Both observations must be at most 15 minutes old.

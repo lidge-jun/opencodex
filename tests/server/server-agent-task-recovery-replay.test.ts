@@ -104,7 +104,7 @@ test("an HTTP turn on the same thread neither claims nor consumes a socket's ret
     },
   }));
   try {
-    keepSessionForTests(owner, "call_fixture", "fixture-session", workspace, model);
+    keepSessionForTests(owner, "call_fixture", "fixture-session", workspace, model, [{ role: "user", content: "fixture request" }]);
     const req = new Request("http://localhost/v1/responses", { method: "POST", headers,
       body: JSON.stringify({ model: `acp/${model}`, input, stream: false }) });
     const response = await runWithRequestPeer({ local: true }, () => handleResponses(req, config, { model: "", provider: "" }, {

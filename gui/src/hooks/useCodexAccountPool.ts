@@ -67,11 +67,13 @@ export interface CodexCredits {
 
 export interface CodexAccountEntry {
   id: string;
+  upstreamAccountKey?: string;
   email: string;
   alias?: string;
   /** Stable non-PII identity shared with Logs and per-account usage aggregation. */
   logLabel?: string;
   plan?: string;
+  ultraFast?: { allowed: boolean; models?: string[] };
   /** Required, not optional: the API always distinguishes the app-login row. */
   isMain: boolean;
   /** Persisted routing exclusion. Paused accounts remain visible but cannot be selected. */

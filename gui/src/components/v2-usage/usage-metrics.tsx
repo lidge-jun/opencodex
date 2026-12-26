@@ -3,7 +3,7 @@ import type { Locale, TFn } from "../../i18n/shared";
 import { formatTokens } from "../../format-tokens";
 import { formatEstimatedUsdValue as formatUsdEstimate } from "../../intl-formatters";
 import { IconInfo } from "../../icons";
-import { formatPct, hasThroughput, throughputTitle, type UsageDay, type UsageSummaryTotals } from "./usage-model";
+import { formatOptionalPct, formatOptionalTokens, tokenTotalOrUnknown, coverageOrUnknown, hasThroughput, throughputTitle, type UsageDay, type UsageSummaryTotals } from "./usage-model";
 
 /*
  * The four figures people open Usage for, as one hairline-divided stat group with a sparkline
@@ -88,7 +88,7 @@ export function UsageSummaryCards({
   const cacheReads = summary.cacheReadInputTokens ?? summary.cachedInputTokens;
   const cacheWrites = summary.cacheCreationInputTokens ?? 0;
   const facts: { label: string; value: string; title?: string }[] = [
-    { label: t("usage.card.measured"), value: number.format(summary.measuredRequests) },
+    { label: t("usage.card.measured"), value: summary.measuredRequests === undefined ? t("usageV2.dayModelUnavailable") : number.format(summary.measuredRequests) },
     { label: t("usage.card.cachedTokens"), value: formatTokens(cacheReads, locale), title: t("usage.card.cachedTokensHint") },
     ...(cacheWrites > 0 ? [{ label: t("usage.card.cacheWriteTokens"), value: formatTokens(cacheWrites, locale) }] : []),
     {
@@ -111,7 +111,7 @@ export function UsageSummaryCards({
           />
           <Stat
             label={t("usage.card.totalTokens")}
-            value={formatTokens(summary.totalTokens, locale)}
+            value={formatOptionalTokens(tokenTotalOrUnknown(summary), locale, t("usageV2.dayModelUnavailable"))}
             spark={days.map(day => day.totalTokens)}
             foot={t("usageV2.tokensSplit", { input: formatTokens(summary.inputTokens, locale), output: formatTokens(summary.outputTokens, locale) })}
           />
@@ -126,9 +126,9 @@ export function UsageSummaryCards({
           <Stat
             label={t("usage.card.coverage")}
             hint={t("usageV2.coverageHint")}
-            value={formatPct(summary.coverageRatio)}
-            meter={summary.coverageRatio}
-            foot={t("usageV2.coverageFoot", { measured: number.format(summary.measuredRequests), requests: number.format(summary.requests) })}
+            value={formatOptionalPct(coverageOrUnknown(summary), t("usageV2.dayModelUnavailable"))}
+            meter={coverageOrUnknown(summary)}
+            foot={summary.measuredRequests === undefined ? t("usageV2.dayModelUnavailable") : t("usageV2.coverageFoot", { measured: number.format(summary.measuredRequests), requests: number.format(summary.requests) })}
           />
         </div>
       </div>

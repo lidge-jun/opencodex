@@ -61,8 +61,8 @@ request itself fit, and the refusal arrives before any output commits. Coverage:
 
 ## Reasoning-effort diagnostics
 
-`src/providers/reasoning-metadata.ts` checks the complete diagnostic before it parses fields or
-scans prose. Both automatic effort repair and its default conflict check accept at most 1,024
+`src/providers/reasoning-effort-diagnostic.ts` checks the complete diagnostic before it parses
+fields or scans prose. `src/providers/reasoning-metadata.ts` calls it when planning a rung downgrade. Both automatic effort repair and its default conflict check accept at most 1,024
 UTF-16 code units. Effort repair rejects longer diagnostics in full, without truncating them
 or using a prefix to downgrade the request or learn a rejected effort.
 
@@ -302,10 +302,17 @@ mislabel a post-head failure as quota exhaustion, a prompt error or a policy vio
 The Codex WebSocket metadata channel writes `codex.rate_limits` and `codex.response.metadata` into
 the same body, usually before `response.created`. These frames are rebuilt from quota and header
 metadata, so the preflight treats them like the lifecycle preamble: they neither commit the child
-nor end inspection. Any other unknown event type still commits. A zero-output
+nor end inspection. A minimal single-field JSON relay heartbeat (`{"type":"keepalive"}`, with either
+an absent or matching `event: keepalive` SSE name) is also non-committing and does not start the
+1,000 ms prelude hold timer (while preserving any hold deadline already running, and staying within
+the existing byte and chunk caps); any extra field, replay-unsafe mark, or conflicting SSE event
+name still commits conservatively. Any other unknown event type still commits. A zero-output
 `server_is_overloaded` refusal that follows a rate-limit frame while the preflight is still
 inspecting (below its byte and chunk caps) therefore advances to the next target;
-`tests/responses/combo-codex-ws-overload-failover.test.ts` covers that hop (#8107).
+`tests/responses/combo-codex-ws-overload-failover.test.ts` covers that hop (#8107), and
+`tests/routing/combo-stream-prelude-guards.test.ts` plus
+`tests/server/server-combo-zero-output-failover.test.ts` cover the minimal JSON `keepalive` path
+(#9927).
 
 The buffered bytes are replayed unchanged before the reader continues. Native passthrough and eager
 relay identity markers are restored on the wrapped response so Windows/Bun stream paths and deferred
@@ -448,3 +455,5 @@ path and retains its dedicated error code. With prelude output, the limit commit
 Hold expiry commits the original stream. The next hop remains subject to eligibility and send budget.
 Coverage: `tests/routing/combo-committed-terminal-cooldown.test.ts`, `tests/routing/combo-stream-preflight.test.ts`,
 and `tests/routing/combo-stream-prelude-guards.test.ts`.
+
+Native WebSocket rate-limit metadata preserves recognized ChatGPT plan labels, including prolite and promax, and drops unknown labels.

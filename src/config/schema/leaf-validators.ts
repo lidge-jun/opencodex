@@ -1,6 +1,6 @@
 import * as z from "zod/v4";
 import { isConcreteCodexDaybreakModelId } from "../../providers/model-discovery-limits";
-import { EXPORT_CLIENT_IDS } from "../../clients/client-ids";
+import { ROUTE_CLIENT_IDS } from "../../clients/client-ids";
 import { accountAutoPausePolicySchema, accountPauseDetailsSchema } from "./account-auto-pause";
 import { anthropicAccountPoolSchema } from "./anthropic-account-pool";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ import {
   normalizeAutoReviewModelOverrides,
   modelCapabilitiesConfigError,
   modelCapabilityProbesConfigError,
+  userReasoningEffortModelsConfigError,
   providerInputModalitiesConfigError,
   contextTierRecordConfigError,
   mergeModelCapabilities,
@@ -418,6 +419,7 @@ export const providerConfigSchema = z.object({
   annotateEmptyToolOutputs: z.boolean().optional(),
   foldDeveloperRoleToSystem: z.boolean().optional(),
   singleLeadingSystemMessage: z.boolean().optional(),
+  omitImageDetail: z.boolean().optional(),
   fastWire: fastWireSchema.nullable().optional(),
   responseTierAuthoritative: z.boolean().optional(),
   fastEnabled: z.boolean().optional(),
@@ -437,6 +439,10 @@ export const providerConfigSchema = z.object({
   dropResponsesReasoningItems: z.boolean().optional(),
   arkKimiResponsesModels: z.array(z.string().min(1)).optional(),
   modelReasoningEffortsAuthoritative: z.boolean().optional(),
+  userReasoningEffortModels: z.unknown().superRefine((value, ctx) => {
+    const error = userReasoningEffortModelsConfigError(value);
+    if (error) ctx.addIssue({ code: "custom", message: error });
+  }).optional().transform(value => value as OcxProviderConfig["userReasoningEffortModels"]),
   decodesNativeCompactionBlobs: z.boolean().optional(),
   supportsNativeCompactionTrigger: z.boolean().optional(),
   supportsNativeCompactEndpoint: z.boolean().optional(),
@@ -459,6 +465,8 @@ export const providerConfigSchema = z.object({
   // the transport: omitted keeps the upstream WebSocket on eligible turns, explicit
   // `false` sends streaming turns over HTTP/SSE, and provider management rejects `true`.
   upstreamWebsocket: z.boolean().optional(),
+  // Opt-in default-off HTTP/SSE preference after repeated qualifying pooled Codex WS disconnects.
+  upstreamWebsocketCooldown: z.boolean().optional(),
   directGeminiWireRenames: z.boolean().optional(),
   googleToolSchemaPolicy: z.enum(["compatible", "reject-lossy"]).optional(),
   noStructuredOutputModels: z.array(z.string().min(1))
@@ -468,6 +476,9 @@ export const providerConfigSchema = z.object({
     .transform(normalizeNonBlankStringArray)
     .optional(),
   retainModels: z.array(z.string().min(1))
+    .transform(normalizeNonBlankStringArray)
+    .optional(),
+  embeddingModels: z.array(z.string().min(1))
     .transform(normalizeNonBlankStringArray)
     .optional(),
   // Provider-level discovery compatibility (#7910), unrelated to the top-level persisted
@@ -1054,7 +1065,7 @@ export const remoteGuiConfigSchema = z.object({
   allowInsecureHttp: z.boolean().optional(),
 }).strict();
 
-const connectedClientIdSchema = z.enum(["codex", "claude", "claude-desktop", "grok", ...EXPORT_CLIENT_IDS]);
+const connectedClientIdSchema = z.enum(ROUTE_CLIENT_IDS);
 const clientTimestampSchema = z.string().datetime({ offset: true });
 const clientTransportSchema = z.enum(["hub", "link"]);
 const linkTransportSchema = z.object({

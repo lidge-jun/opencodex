@@ -28,10 +28,14 @@ import {
  * rotation as the operator's `activeCodexAccountId`. Manual selection clears it
  * so disk/`config.activeCodexAccountId` remains authoritative.
  */
+let manualSelectionRevision = 0;
+export function currentManualSelectionRevision(): number { return manualSelectionRevision; }
+
 let runtimeActiveCodexAccountId: string | undefined;
 
 /** Manual selection resets transient routing evidence without bypassing a real 429 cooldown. */
 export function resetCodexRoutingForManualSelection(accountId: string): void {
+  manualSelectionRevision += 1;
   clearThreadAccountMap({ preserveConversationStateIssuers: true });
   // Manual selection is the operator source of truth — drop any automatic runtime cursor.
   runtimeActiveCodexAccountId = undefined;

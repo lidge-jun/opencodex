@@ -208,6 +208,23 @@ export function nonBlankStringArrayConfigError(value: unknown, field: string): s
   return null;
 }
 
+function isMarkableModelId(id: unknown): id is string {
+  return isValidModelDiscoveryModelId(id) && !["__proto__", "prototype", "constructor"].includes(id);
+}
+
+/** Load-time repair: one bad entry must not cost the other models their mark. */
+export function validUserReasoningEffortModels(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter(isMarkableModelId).slice(0, MODEL_DISCOVERY_MAX_MODELS) : [];
+}
+
+export function userReasoningEffortModelsConfigError(value: unknown): string | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value) || value.length > MODEL_DISCOVERY_MAX_MODELS || !value.every(isMarkableModelId)) {
+    return "userReasoningEffortModels must be an array of valid model ids";
+  }
+  return null;
+}
+
 /** Normalize only after validation so whitespace-only entries cannot silently disappear. */
 export function normalizeNonBlankStringArray(value: readonly string[]): string[] {
   return [...new Set(value.map(entry => entry.trim()))];
@@ -524,7 +541,7 @@ export function modelCapabilitiesConfigError(value: unknown, allowTombstones = f
     if (allowTombstones && row === null) continue;
     if (!capabilityRecord(row)) return "modelCapabilities rows must be plain objects";
     for (const [axis, declaration] of Object.entries(row)) {
-      if (!["inputModalities", "contextTier", "video", "deepseekImageFiles", "mistralMaxImages", "responsesCustomTools", "supportsReasoning", "supportsThinkingToggle", "supportsReasoningEffort", "defaultThinkingEnabled"].includes(axis)) return "modelCapabilities contains an unknown axis";
+      if (!["inputModalities", "contextTier", "video", "deepseekImageFiles", "mistralMaxImages", "maxImagesPerRequest", "toolCalling", "responsesCustomTools", "responsesOutputEncryptedContent", "responsesWebSearchContentTypes", "supportsReasoning", "supportsThinkingToggle", "supportsReasoningEffort", "defaultThinkingEnabled"].includes(axis)) return "modelCapabilities contains an unknown axis";
       if (allowTombstones && declaration === null) continue;
       if (axis === "inputModalities") {
         if (!Array.isArray(declaration) || declaration.length === 0
@@ -533,11 +550,11 @@ export function modelCapabilitiesConfigError(value: unknown, allowTombstones = f
         }
       } else if (axis === "contextTier") {
         if (declaration !== "default" && declaration !== "long_context") return "modelCapabilities contextTier must be default or long_context";
-      } else if (axis === "mistralMaxImages") {
+      } else if (axis === "mistralMaxImages" || axis === "maxImagesPerRequest") {
         if (typeof declaration !== "number" || !Number.isSafeInteger(declaration) || declaration < 1 || declaration > 1000) {
-          return "modelCapabilities mistralMaxImages must be an integer from 1 to 1000";
+          return `modelCapabilities ${axis} must be an integer from 1 to 1000`;
         }
-      } else if (["deepseekImageFiles", "responsesCustomTools", "supportsReasoning", "supportsThinkingToggle", "supportsReasoningEffort", "defaultThinkingEnabled"].includes(axis)) {
+      } else if (["deepseekImageFiles", "toolCalling", "responsesCustomTools", "responsesOutputEncryptedContent", "responsesWebSearchContentTypes", "supportsReasoning", "supportsThinkingToggle", "supportsReasoningEffort", "defaultThinkingEnabled"].includes(axis)) {
         if (typeof declaration !== "boolean") return `modelCapabilities ${axis} must be a boolean`;
       } else {
         if (!capabilityRecord(declaration) || Object.keys(declaration).some(key => key !== "processing")) {
@@ -571,10 +588,10 @@ export function mergeModelCapabilities(
       } else if (axis === "deepseekImageFiles") {
         if (value === null) delete row.deepseekImageFiles;
         else row.deepseekImageFiles = value as boolean;
-      } else if (axis === "mistralMaxImages") {
-        if (value === null) delete row.mistralMaxImages;
-        else row.mistralMaxImages = value as number;
-      } else if (axis === "responsesCustomTools" || axis === "supportsReasoning" || axis === "supportsThinkingToggle" || axis === "supportsReasoningEffort" || axis === "defaultThinkingEnabled") {
+      } else if (axis === "mistralMaxImages" || axis === "maxImagesPerRequest") {
+        if (value === null) delete row[axis];
+        else row[axis] = value as number;
+      } else if (axis === "toolCalling" || axis === "responsesCustomTools" || axis === "responsesOutputEncryptedContent" || axis === "responsesWebSearchContentTypes" || axis === "supportsReasoning" || axis === "supportsThinkingToggle" || axis === "supportsReasoningEffort" || axis === "defaultThinkingEnabled") {
         if (value === null) delete row[axis];
         else row[axis] = value as boolean;
       } else if (axis === "video") {
@@ -604,7 +621,7 @@ export function sanitizeModelCapabilitiesForLoad(value: unknown): Record<string,
   for (const [id, raw] of Object.entries(value).slice(0, MODEL_DISCOVERY_MAX_MODELS)) {
     if (!capabilityRecord(raw) || !isValidModelDiscoveryModelId(id) || ["__proto__", "prototype", "constructor"].includes(id)) continue;
     const row: Record<string, unknown> = {};
-    for (const axis of ["inputModalities", "contextTier", "video", "deepseekImageFiles", "mistralMaxImages", "responsesCustomTools", "supportsReasoning", "supportsThinkingToggle", "supportsReasoningEffort", "defaultThinkingEnabled"] as const) {
+    for (const axis of ["inputModalities", "contextTier", "video", "deepseekImageFiles", "mistralMaxImages", "maxImagesPerRequest", "toolCalling", "responsesCustomTools", "responsesOutputEncryptedContent", "responsesWebSearchContentTypes", "supportsReasoning", "supportsThinkingToggle", "supportsReasoningEffort", "defaultThinkingEnabled"] as const) {
       if (!Object.hasOwn(raw, axis)) continue;
       const declaration = raw[axis];
       if (modelCapabilitiesConfigError({ [id]: { [axis]: declaration } }) === null) row[axis] = declaration;

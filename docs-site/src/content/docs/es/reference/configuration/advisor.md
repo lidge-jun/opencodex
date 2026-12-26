@@ -13,6 +13,8 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 
 `autoMountMcp` está desactivado por defecto. Actívalo con `ocx advisor set --auto-mount-mcp on` para seguir rutas compatibles, o elige clientes con `--mcp-clients <ids>`. `auto` borra la lista explícita y `none` no selecciona clientes. Los clientes externos pueden usar `consult_advisor` mediante `ocx advisor mcp`, o `ocx advisor consult --question "..."` y consultar el resultado con `ocx advisor consult --consultation-id <id>`. Se exige consentimiento vigente.
 
+El servidor MCP independiente resuelve un `OPENCODEX_HOME` relativo a partir de su directorio de inicio. Si la preparación de Advisor agota el tiempo antes de enviar una pregunta nueva, la herramienta indica que no se envió ninguna solicitud y puedes reintentarlo. Para una consulta existente, repite la consulta del resultado con el mismo ID de consulta.
+
 `context` comparte contexto limitado. `question-only` envía solo la pregunta y pausa las consultas automáticas. Para adjuntar una transcripción local que coincida, el operador debe usar el modo `full` e indicar `--task-id` en la CLI, o bien `sessionId`, `taskId` o una ruta permitida en `transcriptPath` en la API de administración. En MCP, los ID solo sirven para aplicar el límite de consultas adaptativas. En MCP, incluye el material pertinente en `question` en el modo `question-only` y en `context` en los modos `context` y `full`. El texto de la transcripción y los resultados de las herramientas pueden enviarse al proveedor del asesor si se encuentra la transcripción.
 
 `timeoutMs` mide inactividad y los datos recibidos reinician el temporizador. El límite total es `max(4 × timeoutMs, 600000 ms)`; el valor predeterminado es 600000 ms y el máximo configurable es 1800000 ms.
@@ -177,6 +179,10 @@ El esfuerzo convertido describe lo que serializó el adaptador; no garantiza el 
 ## Comportamiento ante fallos
 
 Ante un límite de uso o un rechazo de acceso o de modelo, OpenCodex suspende las consultas automáticas y la herramienta Advisor para la misma tarea y configuración durante al menos una hora. Si `Retry-After` indica más tiempo, espera ese plazo. El trabajador continúa sin avisos automáticos repetidos. Una llamada de herramienta ya solicitada recibe un resultado breve. Sin identidad estable la pausa dura solo la solicitud. Cambiar la configuración permite volver a consultar; las consultas explícitas por CLI o MCP siguen disponibles. Otros fallos, como un tiempo de espera agotado, conservan el aviso de indisponibilidad. Una consulta cancelada, deshabilitada, sin modelo o sin consentimiento vigente no añade avisos automáticos. Sin consentimiento, una llamada manual devuelve el requisito de consentimiento sin enviar contexto. El modelo principal se mantiene.
+
+Si falla una consulta externa y hay una ventana de reintento, la API devuelve `backoffStartedAt` (hora Unix en milisegundos) y `backoffMs` (duración en milisegundos). El mensaje de MCP indica hasta qué hora UTC deben evitarse los reintentos automáticos o, si la fecha queda fuera de rango, cuánto esperar. Consultar el resultado con el mismo ID mantiene la ventana y no consume otro intento. Con la política adaptativa, una consulta nueva cuenta como otro intento.
+
+Puedes consultar el resultado en el mismo proxy durante los 30 minutos posteriores a la finalización de la consulta. El proxy elimina las entradas caducadas al procesar otra consulta o una solicitud de resultados. Cuando caduca el ID o se reinicia el proxy, la solicitud de resultados devuelve `404` sin enviar otra pregunta.
 
 <a id="limitations"></a>
 

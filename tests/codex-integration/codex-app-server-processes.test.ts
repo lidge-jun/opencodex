@@ -9,6 +9,7 @@ import {
   probeWindowsPowerShellFixture,
   type WindowsPowerShellFixture,
 } from "../helpers/windows-power-shell-fixture";
+import * as appServerProcesses from "../../src/codex/app-server-processes";
 import {
   afterCatalogWriteHandleAppServers,
   attachStaleAppServerHint,
@@ -457,6 +458,10 @@ describe("Codex app-server process matching (#476)", () => {
       "node /usr/local/bin/codex -c features.code_mode_host=true app-server --listen unix://",
     )).toBe(true);
     expect(isCodexAppServerCommandLine("bun /usr/local/bin/codex app-server")).toBe(true);
+    // Vite+ runs Bun from a binary named bun.native.
+    expect(isCodexAppServerCommandLine("/opt/vite-plus/bun.native /usr/local/bin/codex app-server")).toBe(true);
+    expect(isCodexAppServerCommandLine("bun.native /usr/local/bin/codex-code-mode-host")).toBe(true);
+    expect(isCodexAppServerCommandLine("bun.native worker.js codex app-server")).toBe(false);
 
     // The interpreter pair only forms when the codex-shaped token is IMMEDIATELY next.
     // `worker.js` is not codex-shaped, so this stays the unrelated process it always was.
@@ -773,6 +778,7 @@ describe("Codex session process matching (#2811)", () => {
   test("matches the npm wrapper pair and the shim backup sessions", () => {
     expect(isCodexSessionCommandLine("node /usr/local/bin/codex")).toBe(true);
     expect(isCodexSessionCommandLine("bun /usr/local/bin/codex exec hi")).toBe(true);
+    expect(isCodexSessionCommandLine("bun.native /usr/local/bin/codex exec hi")).toBe(true);
     expect(isCodexSessionCommandLine("/home/ubuntu/.local/bin/codex.opencodex-real")).toBe(true);
     // A snapshot that reports the executable separately still identifies the session.
     expect(isCodexSessionCommandLine("codex resume --last", "/usr/local/bin/codex")).toBe(true);
@@ -1067,6 +1073,49 @@ describe("Windows Win32_Process owner enumeration (#476)", () => {
     expect(status.state).toBe("unknown");
   });
 
+  test("shared token SID fragments build in-memory P/Invoke, bind creation time, and close handles", () => {
+    const tokenType = appServerProcesses.WINDOWS_TOKEN_TYPE_POWERSHELL;
+    const tokenSid = appServerProcesses.WINDOWS_TOKEN_SID_POWERSHELL;
+    expect(typeof tokenType).toBe("string");
+    expect(typeof tokenSid).toBe("string");
+    expect(tokenType).toContain("DefineDynamicAssembly");
+    expect(tokenType).toContain("DefinePInvokeMethod");
+    expect(tokenType).not.toContain("Add-Type");
+    expect(tokenType).toContain("OpenProcess");
+    expect(tokenType).toContain("OpenProcessToken");
+    expect(tokenType).toContain("GetProcessTimes");
+    expect(tokenType).toContain("CloseHandle");
+    expect(tokenSid).toMatch(/OpenProcess\(0x1000\s*,\s*\$false/);
+    expect(tokenSid).toMatch(/OpenProcessToken\([^)]*,\s*8\s*,/);
+    expect(tokenSid).toContain("GetProcessTimes");
+    expect(tokenSid).toContain("CreationDate");
+    expect(tokenSid).toContain("$reused");
+    expect(tokenSid).toContain("finally");
+    expect(tokenSid).toContain("FreeHGlobal");
+    expect(tokenSid).toContain("CloseHandle");
+    expect(tokenSid).toContain("WindowsIdentity");
+  });
+
+  test("app-server snapshot script uses the shared token SID fast path with unchanged GetOwner fallback", () => {
+    let psCommand = "";
+    listWindowsSnapshots(command => { psCommand = command; return ""; });
+    const tokenType = appServerProcesses.WINDOWS_TOKEN_TYPE_POWERSHELL;
+    const tokenSid = appServerProcesses.WINDOWS_TOKEN_SID_POWERSHELL;
+    expect(psCommand).toContain(tokenType);
+    expect(psCommand).toContain(tokenSid);
+    expect(psCommand).toMatch(/\$mySid\s*=\s*\$id\.User\.Value/);
+    expect(psCommand).toContain("$sid -ne $mySid");
+    expect(psCommand).toContain("$owner=$me");
+    expect(psCommand).toContain("if($reused){return}");
+    expect(psCommand).toContain("Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction Stop");
+    expect(psCommand).toContain("if($null -eq $o -or $o.ReturnValue -ne 0 -or [string]::IsNullOrWhiteSpace($o.User)){\"__OCX_ENUM_INCOMPLETE__\"; return}");
+    expect(psCommand).toContain("Get-CimInstance Win32_Process -ErrorAction Stop");
+    expect(psCommand).toContain("} catch { \"__OCX_ENUM_INCOMPLETE__\" }");
+    expect(psCommand).not.toContain("Add-Type");
+    // Windows PowerShell command lines must stay inside the 8191-character cmd limit.
+    expect(psCommand.length).toBeLessThanOrEqual(8_191);
+  });
+
   test("a clean empty read still means not_running", () => {
     // The other half of the contract: no sentinel, no rows, nothing wrong — the
     // sentinel must not make every quiet machine look unreadable.
@@ -1079,64 +1128,126 @@ describe("Windows Win32_Process owner enumeration (#476)", () => {
     expect(status.state).toBe("not_running");
   });
 
+  function withCodexIntegrationChild(run: (pid: number) => void): void {
+    // Keep a live process whose CommandLine contains a Codex basename token.
+    const child = spawn(
+      resolveTrustedWindowsPowerShellExe(),
+      [
+        "-NoProfile", "-NoLogo", "-NonInteractive",
+        "-Command",
+        "Start-Sleep -Seconds 90 # codex app-server integration-probe",
+      ],
+      { stdio: "ignore", windowsHide: true },
+    );
+    try {
+      expect(child.pid).toBeGreaterThan(1);
+      run(child.pid!);
+    } finally {
+      try {
+        child.kill();
+      } catch {
+        /* already exited */
+      }
+    }
+  }
+
+  function runRealWindowsSnapshotScript(
+    pid: number,
+    transform: (script: string) => string,
+    deadline: number,
+  ): ReturnType<typeof listWindowsSnapshots> {
+    return listWindowsSnapshots(psCommand => {
+      const query = "Get-CimInstance Win32_Process -ErrorAction Stop";
+      expect(psCommand).toContain(query);
+      const fixtureCommand = transform(psCommand.replace(query,
+        `Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -ErrorAction Stop`));
+      const executable = resolveTrustedWindowsPowerShellExe();
+      const remaining = Math.floor(deadline - performance.now());
+      if (remaining <= 0) throw new Error("native enumeration fixture deadline expired");
+      return execFileSync(
+        executable,
+        ["-NoProfile", "-NoLogo", "-NonInteractive", "-Command", fixtureCommand],
+        { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"], timeout: Math.min(45_000, remaining), windowsHide: true },
+      );
+    });
+  }
+
+  function enumerateIntegrationChild(
+    pid: number,
+    deadline: number,
+    transform: (script: string) => string = script => script,
+  ): ReturnType<typeof listWindowsSnapshots> {
+    const enumerate = () => runRealWindowsSnapshotScript(pid, transform, deadline);
+    const snapshots = enumerate();
+    if (snapshots.some(snapshot => snapshot.pid === pid) || performance.now() >= deadline) return snapshots;
+    // Only a successful scan missing this PID is retried; errors propagate.
+    // Both scans and the visibility delay share the same monotonic budget.
+    Bun.sleepSync(Math.min(250, Math.max(0, Math.floor(deadline - performance.now()))));
+    return performance.now() < deadline ? enumerate() : snapshots;
+  }
+
   test.skipIf(process.platform !== "win32")(
     "listWindowsSnapshots returns a current-user Codex-shaped process via real PowerShell enumeration",
     () => {
-      // Keep a live process whose CommandLine contains a Codex basename token.
-      const child = spawn(
-        resolveTrustedWindowsPowerShellExe(),
-        [
-          "-NoProfile", "-NoLogo", "-NonInteractive",
-          "-Command",
-          "Start-Sleep -Seconds 90 # codex app-server integration-probe",
-        ],
-        { stdio: "ignore", windowsHide: true },
-      );
-      try {
-        expect(child.pid).toBeGreaterThan(1);
-        // This verifies native enumeration, not the product's 8s latency bound.
-        // Limit the native query to this fixture; host job count must not set its cost.
-        // Keep the trusted executable, owner/candidate checks and parser unchanged;
-        // the fixture's explicit finally owns its lifetime, and lookup errors propagate.
+      // This verifies native enumeration, not the product's 8s latency bound.
+      // Limit the native query to this fixture; host job count must not set its cost.
+      // Keep the trusted executable, owner/candidate checks and parser unchanged;
+      // the fixture's explicit finally owns its lifetime, and lookup errors propagate.
+      withCodexIntegrationChild(pid => {
         const deadline = performance.now() + 55_000;
-        const enumerate = () => listWindowsSnapshots(psCommand => {
-          const query = "Get-CimInstance Win32_Process -ErrorAction Stop";
-          expect(psCommand).toContain(query);
-          const fixtureCommand = psCommand.replace(query,
-            `Get-CimInstance Win32_Process -Filter "ProcessId=${child.pid}" -ErrorAction Stop`);
-          const executable = resolveTrustedWindowsPowerShellExe();
-          const remaining = Math.floor(deadline - performance.now());
-          if (remaining <= 0) throw new Error("native enumeration fixture deadline expired");
-          return execFileSync(
-            executable,
-            ["-NoProfile", "-NoLogo", "-NonInteractive", "-Command", fixtureCommand],
-            { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"], timeout: Math.min(45_000, remaining), windowsHide: true },
-          );
-        });
-        let snapshots = enumerate();
-        let match = snapshots.find(snapshot => snapshot.pid === child.pid);
-        // Only a successful scan missing this PID is retried; errors propagate.
-        // Both scans and the visibility delay share the same monotonic budget.
-        if (!match && performance.now() < deadline) {
-          Bun.sleepSync(Math.min(250, Math.max(0, Math.floor(deadline - performance.now()))));
-          if (performance.now() < deadline) {
-            snapshots = enumerate();
-            match = snapshots.find(snapshot => snapshot.pid === child.pid);
-          }
-        }
+        const snapshots = enumerateIntegrationChild(pid, deadline);
+        const match = snapshots.find(snapshot => snapshot.pid === pid);
         expect(match).toBeDefined();
         expect(match!.owner).toMatch(/\\/);
         expect(match!.commandLine.toLowerCase()).toContain("codex app-server");
         expect(snapshots.every(snapshot => (snapshot.owner?.trim().length ?? 0) > 0)).toBe(true);
-      } finally {
-        try {
-          child.kill();
-        } catch {
-          /* already exited */
-        }
-      }
+      });
     },
     { timeout: 60_000 },
+  );
+
+  test.skipIf(process.platform !== "win32")(
+    "real PowerShell admits a live same-SID token without GetOwner, forces both fallback paths, and rejects foreign/reused PIDs",
+    () => {
+      withCodexIntegrationChild(pid => {
+        const deadline = performance.now() + 55_000;
+        const forbidGetOwner = (script: string) =>
+          "function Invoke-CimMethod { throw 'GetOwner must not run on the readable token path' }\n" + script;
+
+        // Token path alone: a readable same-SID token admits the live PID and GetOwner fails hard if called.
+        const tokenOnly = enumerateIntegrationChild(pid, deadline, forbidGetOwner);
+        expect(tokenOnly.some(snapshot => snapshot.pid === pid)).toBe(true);
+
+        // GetOwner fallback alone: the in-memory type never builds, so only Invoke-CimMethod can answer.
+        const fallbackOnly = enumerateIntegrationChild(pid, deadline, script =>
+          script.replace(appServerProcesses.WINDOWS_TOKEN_TYPE_POWERSHELL, "$tok=$null"));
+        expect(fallbackOnly.some(snapshot => snapshot.pid === pid)).toBe(true);
+
+        // A readable foreign SID is excluded and never falls back to GetOwner.
+        const foreign = enumerateIntegrationChild(pid, deadline, script =>
+          forbidGetOwner(script.replace(/\$mySid\s*=\s*\$id\.User\.Value/, "$mySid='S-1-5-21-0-0-0-0'")));
+        expect(foreign.some(snapshot => snapshot.pid === pid)).toBe(false);
+
+        // A token opened for a reused PID whose creation time disagrees with the CIM row is skipped.
+        const reused = enumerateIntegrationChild(pid, deadline, script => {
+          const synthetic = `@([pscustomobject]@{ ProcessId=${pid}; CreationDate=[datetime]'2000-01-01T00:00:00Z'; CommandLine='codex app-server reused-pid' })`;
+          return forbidGetOwner(script.replace(
+            "Get-CimInstance Win32_Process -ErrorAction Stop",
+            synthetic,
+          ).replace(
+            `Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -ErrorAction Stop`,
+            synthetic,
+          ));
+        });
+        expect(reused.some(snapshot => snapshot.pid === pid)).toBe(false);
+
+        // Dual failure still emits the incomplete sentinel, never a silent empty/partial result.
+        expect(() => runRealWindowsSnapshotScript(pid, script =>
+          forbidGetOwner(script.replace(appServerProcesses.WINDOWS_TOKEN_TYPE_POWERSHELL, "$tok=$null")), deadline))
+          .toThrow("windows_enum_incomplete");
+      });
+    },
+    { timeout: 90_000 },
   );
 });
 

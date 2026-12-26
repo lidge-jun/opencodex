@@ -106,7 +106,7 @@ Aside 对单个选中配置文件采用相同的预览和确认流程。**Sync a
 
 ## 实际效果与限制
 
-**通常不会保留格式。** 应用操作会解析配置并重新写出，因此 JSON 和 JSON5 的排版可能变化，JSON5 中的注释也会丢失。OMP、DSH、Hermes 和 Kimi Code 是例外：OMP 和 Hermes 的 YAML 写入器只修补 `providers.opencodex`。DSH 在 Desktop profile 存在时修补 `$DSH_HOME/profiles/desktop/cordis.patch.yml` 中的 `[id=llm-pi-ai].config.providers.opencodex` 行；仅在没有该 profile 时，才修补 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。这些写入器逐字节保留无关提供商的注释和格式。如果无法安全确定准确的源码范围，操作会拒绝执行。Kimi Code 的写入器只替换 `config.toml` 中自己的 `[providers.opencodex]` 和 `[models."opencodex/…"]` 表，保留注释和 `[[hooks]]` 表；如果这些表以其他方式写入，则拒绝执行。对于其他客户端，如需先前文件的原始字节，请使用 Restore；快照是逐字节副本。
+**通常不会保留格式。** 应用操作会解析配置并重新写出，因此 JSON 和 JSON5 的排版可能变化，JSON5 中的注释也会丢失。OMP、DSH、Hermes 和 Kimi Code 是例外：OMP 和 Hermes 的 YAML 写入器只修补 `providers.opencodex`。DSH 在 Desktop profile 存在时修补 `$DSH_HOME/profiles/desktop/cordis.patch.yml` 中的 `[id=llm-pi-ai].config.providers.opencodex` 行；仅在没有该 profile 时，才修补 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。这些写入器逐字节保留无关提供商的注释和格式。如果无法安全确定准确的源码范围，操作会拒绝执行。Kimi Code 的写入器只替换 `config.toml` 中自己的 `[providers.opencodex]` 和 `[models."opencodex/…"]` 表，保留注释和 `[[hooks]]` 表；如果这些表以其他方式写入，则拒绝执行。对于其他客户端，如需先前文件的原始字节，请使用 Restore；快照是逐字节副本，但 GitHub Copilot Desktop App 除外：其 Undo 只恢复受管理的提供方和模型行；如需恢复整个数据库，请另行备份 SQLite 数据库。
 
 **如果无法忠实重写某个值，开关也会拒绝执行。** 往返转换覆盖这些格式实际使用的值类型；无法覆盖时，例如 TOML 使用 `inf` 或 `nan` 而当前解析器无法准确读回，应用操作会停止并说明原因，不会写入改变后的值却声称成功。界面会指出文件名，磁盘内容保持不变。你仍可手动编辑该文件；拒绝的只是自动重写。
 
@@ -262,28 +262,7 @@ ocx export --client kilo --out ./kilo.jsonc
 
 ## GitHub Copilot 应用
 
-GitHub Copilot 桌面应用可以将 opencodex 用作兼容 OpenAI 的模型提供方。这需要手动配置客户端，**连接** 标签页没有对应的开关；它也不同于上游 `github-copilot` 提供方，后者使用 Copilot 订阅作为 opencodex 的后端。
-
-1. 启动 opencodex 并确认它能正常响应：
-
-   ```bash
-   curl http://127.0.0.1:10100/healthz
-   curl http://127.0.0.1:10100/v1/models
-   ```
-
-2. 在 Copilot 应用中打开 **Settings → Model providers → Add provider**，填写：
-
-   | 字段 | 值 |
-   |---|---|
-   | 名称 | 任意标签，例如 `OpenCodex` |
-   | Base URL | `http://127.0.0.1:10100/v1`（按绑定端口调整） |
-   | API key | 回环连接时留空 |
-
-3. 从端点同步模型，或按 `provider/model` ID 添加模型，然后选择它。
-
-应用通过 `GET /v1/models` 发现模型，并通过 `POST /v1/chat/completions` 发送请求。这些请求经过 opencodex 的常规模型路由，因此与其他客户端一样会应用提供方凭据、OAuth 账户和组合路由。支持的请求字段见[代理格式参考](/reference/proxy-formats/)。
-
-如果应用提示没有模型，请确认 Base URL 以 `/v1` 结尾，而不是 `/v1/chat/completions`，并确认 `/v1/models` 返回非空的 `data` 数组。如果 opencodex 监听的不是回环地址，请在应用的 API key 字段中填写数据准入密钥（[远程访问](/reference/configuration/server/#remote-access)中说明的令牌，或由仪表盘生成的 `ocx_…` 密钥）。应用会将其作为 `Authorization: Bearer` 发送；`/v1/chat/completions` 仅将其用于代理准入，不会转发到上游。详见[认证矩阵](/reference/proxy-formats/#authentication-matrix)。
+使用仪表盘开关或 `ocx integration client enable --client github-copilot-app`，将桌面应用配置为使用 OpenCodex 的本地 Responses 端点。有关设置、目录刷新以及该集成如何保护会话关联，请参阅 [GitHub Copilot Desktop App 指南](/guides/github-copilot-app/)。这与上游 `github-copilot` 提供方不同，后者使用 Copilot 订阅作为 OpenCodex 的后端。
 
 ## Factory Droid
 

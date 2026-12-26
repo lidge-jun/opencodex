@@ -86,6 +86,14 @@ export const PROTOCOL_REASON_CODES = [
   "advisor-tool-outside-model-scope",
   /** The request enforces token spend ceilings, so the separately unaccounted hosted Advisor was withheld. */
   "advisor-tool-withheld-by-spend-policy",
+  /** Auto mode server review was requested, but this route does not forward `safeguards`; no verdict can arrive. */
+  "auto-mode-review-unavailable",
+  /** Claude rejects a forced `tool_choice`: the request was refused, or the native lane left it to the bridge. */
+  "forced-tool-choice",
+  /** `protocols.forcedToolChoice: "auto"` replaced a forced `tool_choice` Claude rejects. */
+  "forced-tool-choice-auto-by-setting",
+  /** The same replacement, made for OpenCode 1.x because no setting was given. */
+  "forced-tool-choice-auto-for-opencode-1",
 ] as const;
 export type ProtocolReasonCode = (typeof PROTOCOL_REASON_CODES)[number];
 

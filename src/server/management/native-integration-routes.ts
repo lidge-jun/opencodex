@@ -63,7 +63,7 @@ import type { CodexNativeRestoreResult } from "../../codex/inject";
 import type { OcxConfig } from "../../types";
 import { getConfigDir } from "../../config/paths";
 import { jsonResponse } from "../auth-cors";
-import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
+import { readManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject } from "./body";
 import { managementInferencePort, type ManagementContext } from "./context";
 
 export type NativeIntegrationClientId = "claude" | "grok" | "codex" | "claude-desktop";
@@ -412,7 +412,7 @@ async function handleCodexToggle(ctx: NativeDecisionContext): Promise<Response> 
   codexToggleFlight = (async (): Promise<Response> => {
     let body: { enabled?: unknown };
     try {
-      body = await readManagementJsonBody(req);
+      body = await readManagementJsonObject(req);
     } catch (error) {
       rethrowManagementBodyTooLarge(error);
       return jsonResponse({ error: "invalid JSON body" }, 400);
@@ -524,7 +524,7 @@ async function handleGrokToggle(ctx: NativeDecisionContext): Promise<Response> {
   grokToggleFlight = (async (): Promise<Response> => {
     let body: { enabled?: unknown };
     try {
-      body = await readManagementJsonBody(req);
+      body = await readManagementJsonObject(req);
     } catch (error) {
       rethrowManagementBodyTooLarge(error);
       return jsonResponse({ error: "invalid JSON body" }, 400);
@@ -791,7 +791,7 @@ async function handleClaudeDesktopToggle(ctx: NativeDecisionContext): Promise<Re
   claudeDesktopToggleFlight = (async (): Promise<Response> => {
     let body: { enabled?: unknown };
     try {
-      body = await readManagementJsonBody(ctx.req);
+      body = await readManagementJsonObject(ctx.req);
     } catch (error) {
       rethrowManagementBodyTooLarge(error);
       return jsonResponse({ error: "invalid JSON body" }, 400);

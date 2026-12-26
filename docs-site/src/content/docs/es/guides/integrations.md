@@ -31,6 +31,9 @@ La página **Conectar** escribe el bloque de proveedor de opencodex en el archiv
 | Command Code | `~/.commandcode/providers.json` (en Windows con el home predeterminado: use `HOME ?? USERPROFILE` solo si no está en blanco y es una ruta absoluta de Windows; de lo contrario, `homedir()`; un home proporcionado por separado se respeta; añada `.commandcode\providers.json`) | JSON | el siguiente lanzamiento de Command Code | ninguno: bucle de retorno sin clave (`apiKey: false`); la aplicación de escritorio necesita su propio inicio de sesión y opencodex nunca escribe `auth.json` |
 | Factory Droid | `~/.factory/settings.json` ( `%USERPROFILE%\.factory\settings.json` en Windows) | JSON | inmediatamente a través de la observación de archivos | ninguno: bucle local sin clave |
 | T3 Code | `$T3CODE_HOME/userdata/settings.json` (por defecto `~/.t3/userdata/settings.json`) | JSON | inmediatamente — T3 Code observa el archivo | marcador loopback no secreto |
+| GitHub Copilot Desktop App | `~/.copilot/data.db` | SQLite | vuelve a abrir la aplicación si el selector no se ha actualizado | ninguna — loopback sin clave |
+
+Consulta la [guía de configuración de GitHub Copilot Desktop App](/es/guides/github-copilot-app/) para conocer los requisitos de la base de datos y la protección de sesiones.
 
 Desde la CLI, `ocx integration client enable|disable --client <id>` cambia solo esta máquina, igual que el interruptor del panel. En un Home de Remote Link que usa la intención de ruta, el cambio se registra como decisión propia del Home, de modo que `ocx sync` la conserva y los Children enlazados mantienen sus valores predeterminados. Para cambiar lo que heredan los Children, usa `ocx route to <client> on|off`. En un Child de Remote Link, un interruptor simple se rechaza e imprime el comando del Home para ese dispositivo; usa allí `ocx route to <client> off --local` para excluir ese Child. Consulta [Remote Link](/es/guides/remote-link/#route-clients-per-device).
 
@@ -311,7 +314,11 @@ Si una ruta administrada generada no puede representarse de forma segura, ese cl
 
 Realice una copia de seguridad de la configuración del cliente usted mismo, luego elimine las entradas innecesarias o reduzca la lista de modelos exportados antes de volver a intentar. **Sustituir** no pasa el límite. Si la configuración debe permanecer más grande, adminístrela manualmente en lugar de usar el interruptor Conectar.
 
+Para GitHub Copilot Desktop App, el límite de 4 MiB se aplica a las filas serializadas del proveedor y los modelos gestionados, no al tamaño de `data.db`. No reduzcas la base de datos para cumplir este límite.
+
 **El formato generalmente no se conserva.** La aplicación analiza una configuración y la vuelve a escribir, por lo que JSON y JSON5 pueden reformatearse y los comentarios en JSON5 se pierden. OMP, DSH, Hermes y Kimi Code son las excepciones: OMP y Hermes parche sólo `providers.opencodex`. DSH corrige solo `[id=llm-pi-ai].config.providers.opencodex` en el parche de perfil de escritorio, o `llm-pi-ai.providers.opencodex` en `settings.yaml` cuando no hay perfil de escritorio. Sus redactores de YAML conservan comentarios de proveedores no relacionados y formatean byte por byte. Si ese rango de fuente exacto no se puede identificar de manera segura, la operación se niega. El escritor de Kimi Code reemplaza solo sus propias tablas `[providers.opencodex]` y `[models."opencodex/…"]` en `config.toml`, conserva los comentarios y las tablas `[[hooks]]`, y se niega si esas tablas están escritas de otra forma. Para otros clientes, utilice Restaurar cuando necesite los bytes de archivo anteriores: la instantánea es una copia literal.
+
+GitHub Copilot Desktop App es una excepción: Deshacer solo restaura las filas gestionadas del proveedor y los modelos. Para recuperar toda la base de datos, haz una copia de seguridad de SQLite por separado.
 
 Si actualizar o desactivar la integración eliminaría un comentario de una tabla administrada de Kimi, el archivo queda intacto. Esto incluye los comentarios que siguen a las comillas de cierre de una cadena multilínea. Mueve la nota fuera de la tabla administrada antes de volver a intentarlo.
 
@@ -554,28 +561,7 @@ La descarga `cline-config-bundle.json` contiene dos miembros nativos del documen
 
 ## GitHub Copilot App
 
-La aplicación de escritorio GitHub Copilot puede usar opencodex como proveedor de modelos compatible con OpenAI. Esta es una configuración manual del cliente sin interruptor en **Conectar**, y es independiente del proveedor de `github-copilot` aguas arriba, que utiliza una suscripción Copilot como backend para opencodex.
-
-1. Inicie opencodex y confirme que responde:
-
-   ```bash
-   curl http://127.0.0.1:10100/healthz
-   curl http://127.0.0.1:10100/v1/models
-   ```
-
-2. En la aplicación Copilot, abre **Configuración → Proveedores de modelos → Añadir proveedor** e ingresa:
-
-   | Campo | Valor |
-   |---|---|
-   | Nombre | cualquier etiqueta, por ejemplo `OpenCodex` |
-   | URL base | `http://127.0.0.1:10100/v1` (ajustar el puerto a su enlace) |
-   | Clave API | Dejar en blanco en loopback |
-
-3. Sincronice modelos desde el punto final, o agregue uno por su id `provider/model`, y selecciónelo.
-
-La aplicación utiliza `GET /v1/models` para el descubrimiento y `POST /v1/chat/completions` para los giros. Esos turnos pasan por el modelo de enrutamiento normal de opencodex, por lo que las credenciales del proveedor, las cuentas OAuth y los combos se aplican como lo hacen para cualquier otro cliente. Los campos de solicitud aceptados se enumeran en el [Referencia de formatos proxy](/es/reference/proxy-formats/).
-
-Si la aplicación informa que no hay modelos, compruebe que la URL base termina en `/v1` en lugar de `/v1/chat/completions` y que `/v1/models` devuelve una matriz `data` no vacía. Cuando opencodex escucha en una dirección que no es de bucle, ponga una clave de admisión de datos (el token descrito en [acceso remoto](/es/reference/configuration/server/#remote-access), o una clave `ocx_…` generada en el panel de control) en el campo de clave API de la aplicación. La aplicación lo envía como `Authorization: Bearer`, que `/v1/chat/completions` acepta como admisión proxy y nunca reenvía aguas arriba; ver el [matriz de autenticación](/es/reference/proxy-formats/#authentication-matrix).
+Usa el interruptor del panel o `ocx integration client enable --client github-copilot-app` para configurar la aplicación de escritorio con la API Responses local de OpenCodex. Consulta la [guía de GitHub Copilot Desktop App](/es/guides/github-copilot-app/) para configurar la integración, actualizar el catálogo y saber cómo se protegen los vínculos con las sesiones. Esta integración es independiente del proveedor `github-copilot`, que usa una suscripción de Copilot como backend de OpenCodex.
 
 <a id="omo-codex--lazycodex-role-models"></a>
 
@@ -607,8 +593,10 @@ La asignación automática propone un modelo para cada rol a la vez. OpenCodex c
 
 - Los modelos incluidos en `codexRoleTiers` de la configuración (`{ "fast": [...], "standard": [...], "frontier": [...] }`) reciben ese nivel.
 - Si al menos dos de los demás modelos tienen una puntuación publicada para el dominio del rol, se clasifican por sus valores distintos, sin exigir precio. Puntuaciones iguales comparten nivel y se excluyen los modelos sin puntuación. Las puntuaciones proceden de [Artificial Analysis](https://artificialanalysis.ai) si proporcionas tu propia clave API (véase abajo). Artificial Analysis ya no publica un índice Coding ni Agentic, por lo que todos los dominios usan su Intelligence Index. El bloque `capability` de la respuesta identifica la fuente utilizada.
+- Sin esas puntuaciones, un modelo cuyo nombre indica una familia conocida recibe el nivel de esa familia, tenga o no precio: Haiku, Luna y Flash-Lite son fast; Sonnet, Terra, Sol y Flash son standard; Opus, Fable, Astra y Gemini Pro son frontier. La versión no importa, salvo que una versión mayor anterior baja un nivel mientras haya otra más nueva en tu lista, y una versión anterior se omite cuando otra más nueva no cuesta más. Si ningún modelo alcanza el nivel solicitado, el rol queda sin asignar.
 - Los otros modelos con precio conocido se ordenan por precio y se reparten entre los tres niveles. Si solo hay uno o dos, el más caro es frontier y el otro, si existe, standard.
-- Cuando se recurre a la clasificación por precio, no se proponen modelos sin precio ni nivel configurado. Inclúyelos en la configuración si quieres utilizarlos.
+- Dentro del mismo nivel, se prefiere un modelo configurado, con puntuación o de familia conocida a otro clasificado solo por precio.
+- Cuando se recurre a la clasificación por precio, no se proponen modelos sin precio, familia conocida ni nivel configurado. Inclúyelos en la configuración si quieres utilizarlos.
 
 Para usar Artificial Analysis, crea una clave API gratuita en [artificialanalysis.ai](https://artificialanalysis.ai/data-api/docs) y configúrala como valor literal, referencia `${ENV}` o referencia del llavero:
 
@@ -620,7 +608,7 @@ Para usar Artificial Analysis, crea una clave API gratuita en [artificialanalysi
 }
 ```
 
-opencodex consulta la lista gratuita de modelos de lenguaje (`/api/v2/language/models/free`) una vez al día, con una solicitud por página, dentro del límite diario del nivel gratuito. Sus términos permiten usar los datos para decisiones propias y prohíben redistribuirlos, por lo que la asignación automática mantiene las puntuaciones internas: la respuesta incluye el nivel asignado y la atribución, sin puntuaciones. Si falta la clave o falla la lectura, se usan los niveles y precios configurados; `capability.error` indica el motivo y los campos de atribución de la fuente son null. Se ignora la opción retirada `huggingFace`.
+opencodex consulta la lista gratuita de modelos de lenguaje (`/api/v2/language/models/free`) una vez al día, con una solicitud por página, dentro del límite diario del nivel gratuito. Sus términos permiten usar los datos para decisiones propias y prohíben redistribuirlos, por lo que la asignación automática mantiene las puntuaciones internas: la respuesta incluye el nivel asignado y la atribución, sin puntuaciones. Si falta la clave o falla la lectura, se usan los niveles configurados, las familias y los precios; `capability.error` indica el motivo y los campos de atribución de la fuente son null. Se ignora la opción retirada `huggingFace`.
 
 Artificial Analysis rechaza redirecciones HTTP, lee como máximo diez páginas y 16 MiB en total, y limita cada solicitud a 30 segundos. Una lista más larga se considera una lectura fallida. Las credenciales se envían únicamente a su endpoint API fijo.
 

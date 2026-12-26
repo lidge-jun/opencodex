@@ -64,6 +64,7 @@ mod supervisor;
 mod traffic_lights;
 mod tray;
 mod tray_availability;
+mod update_drain;
 mod updater;
 mod widget;
 mod window;

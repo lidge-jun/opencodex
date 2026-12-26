@@ -53,7 +53,7 @@ When the Responses-to-Chat converter receives that typed heartbeat, it emits the
 comment after ensuring the initial assistant-role chunk. Chat clients therefore keep receiving
 transport bytes during long reasoning without a fabricated content/tool/usage event. The comment
 does not reset a semantic-progress watchdog, and it does not alter the bridge's upstream stall or
-cancellation decisions.
+cancellation decisions. Translated streaming Chat Completions add client-facing SSE comments after 15 seconds without output via `src/lib/sse-idle-keepalive.ts`. The pull-driven wrapper emits only between complete events, stops comments after `[DONE]`, preserves one pending source read, and cancels its timer on termination. It sits after translation and request accounting; buffered Chat responses are unaffected. HTTP Responses SSE delivery also applies the wrapper after request logging and CORS, including passthrough and combo routes. WebSocket delivery and buffered JSON are unaffected; partial SSE frames cannot safely receive a comment.
 
 > Decision record: [ADR-5805](../decisions/ADR-5805-chat-completions-heartbeat-relay.md)
 
@@ -246,7 +246,7 @@ returns the same downstream SSE contract. The canonical `openai` provider uses
 upstream WebSocket by default; `providers.openai.upstreamWebsocket: false` sends
 its streaming turns over HTTP/SSE instead. This explicit choice also makes
 native mid-turn steering and injection unavailable on that provider. It does
-not change the endpoint, credential, or downstream event format. The [upstream connection-signal contract](responses-wire-shapes.md#passthrough-sse-stream-shapes-314) preserves an actual reasoning-inclusion header for HTTP/SSE clients; it cannot modify a client-facing WebSocket upgrade that already completed.
+not change the endpoint, credential, or downstream event format. The default-off `providers.openai.upstreamWebsocketCooldown` adds a bounded process-local [HTTP/SSE cooldown](upload-reduction.md#codex-websocket-transport-cooldown) for canonical pooled Codex after ordinary eligibility and before socket acquisition; complete-body, continuation, active-steering/injection and explicit-HTTP exclusions apply, and ordinary turns served during HTTP preference lose WebSocket-only steering and injection. The [upstream connection-signal contract](responses-wire-shapes.md#passthrough-sse-stream-shapes-314) preserves an actual reasoning-inclusion header for HTTP/SSE clients; it cannot modify a client-facing WebSocket upgrade that already completed.
 Its WSS route checks NO_PROXY first, then selects the
 first non-empty HTTPS_PROXY, https_proxy, ALL_PROXY, or all_proxy value. HTTP_PROXY alone does not
 route WSS. Unsupported or malformed selected proxy values skip the WebSocket attempt and use the

@@ -1,4 +1,5 @@
 import type { LinkStore } from "./store";
+import { leaseStatus, type LinkLeaseStatus } from "./ephemeral-lease";
 import type { LinkTunnelStatus } from "./supervisor";
 import type { TunnelState } from "./tunnel-state";
 import { readCompensation, type CompensationStore } from "./compensation";
@@ -13,6 +14,7 @@ import type { InstallKind, UpdateRoute } from "./child-update-contract";
 import type { LinkHoldsSummary } from "./ws-activity-holds";
 import { compareStrictSemver, parseStrictSemver } from "../lib/strict-semver";
 import type { LinkTrafficCounters } from "./traffic";
+import { codexRoutingDigest, projectLinkCodexRouting, type CodexRoutingMode } from "./codex-routing";
 
 export type LinkWireState = "connecting" | "connected" | "reconnecting" | "failed" | "idle";
 
@@ -49,6 +51,10 @@ export interface LinkStatusDto {
     ws?: LinkWsStatus;
     /** On request (`?traffic=1`): body bytes this machine relayed or served for the link since `since`. */
     traffic?: LinkTrafficCounters;
+    /** Ephemeral leases on request (`?lease=1`, link.ephemeral/1): instance, generation and expiry, never the key fingerprint. */
+    lease?: LinkLeaseStatus;
+    /** ocx-child rows on request (`?routing=1`): the Codex routing this Home serves the link and what the Child applied. */
+    codexRouting?: LinkCodexRoutingStatus;
   }>;
   child: null | {
     alias: string;
@@ -123,6 +129,16 @@ export interface LinkRouteWire {
  * an older `ocx link status` validates rows key by key. Route names are SSH host aliases; this
  * document is served only to the Home's admin token or dashboard session, never over the relay.
  */
+/** The opt-in lease of each ephemeral row (`?lease=1`): an older `ocx link status` would reject the extra field. */
+export function attachLinkLeases(dto: LinkStatusDto, store: LinkStore): LinkStatusDto {
+  const byId = new Map(store.links.map(record => [record.id, record]));
+  for (const link of dto.links) {
+    const lease = byId.get(link.id)?.lease;
+    if (lease) link.lease = leaseStatus(lease);
+  }
+  return dto;
+}
+
 export function attachLinkRoutes(dto: LinkStatusDto, supervisorStates: readonly LinkTunnelStatus[]): LinkStatusDto {
   const byId = new Map(supervisorStates.map(status => [status.linkId, status]));
   for (const link of dto.links) {
@@ -203,7 +219,8 @@ export function attachLinkPeers(dto: LinkStatusDto, local: LinkLocalPeer, observ
 export interface LinkChildOpsStatus {
   homeVersion: string; runningVersion: string | null; installedVersion: string | null; installKind: InstallKind | null;
   versionSkew: "same" | "behind" | "ahead" | "unknown";
-  update: { route: UpdateRoute | null; reason: string | null; observedAt: string | null };
+  /** mode is present only as "manual": the policy says auto-when-idle, but this Windows Child is updated by hand (#9981). */
+  update: { route: UpdateRoute | null; reason: string | null; observedAt: string | null; mode?: "manual" };
   catalog: { state: CatalogState; pulledAt: number | null; homeChangedAt: number | null };
   codex: null;
   activity: { idle: boolean; inFlight: number; lastDataEndAt: number | null };
@@ -220,6 +237,8 @@ export interface LinkChildOpsSources {
   revision: CatalogRevision | null; activeJob(linkId: string): LinkChildOpsStatus["activeJob"];
   /** Optional: a Home without link WebSocket holds omits the key on every row. */
   holds?(linkId: string): LinkHoldsSummary | null;
+  /** childUpdateMode for this Child is "manual"; absent reads as no. */
+  manualUpdatesOnly?(linkId: string): boolean;
 }
 
 function versionSkew(version: string | null, homeVersion: string): LinkChildOpsStatus["versionSkew"] {
@@ -271,6 +290,7 @@ export function attachLinkChildOps(dto: LinkStatusDto, sources: LinkChildOpsSour
       lastOperation: cached?.lastOperation ?? null,
       ...(held ? { holds: held } : {}),
     };
+    if (sources.manualUpdatesOnly?.(link.id)) link.child.update.mode = "manual";
   }
   return dto;
 }
@@ -357,7 +377,8 @@ export function projectLinkStatus(
     direction: record.direction,
     ...stateDetails(record, byId.get(record.id), compensation),
     tunnelPort: record.tunnelPort,
-    ...(record.childKind ? { childKind: record.childKind } : {}),
+    // A lease row (link.ephemeral/1) is no planted Child the Home can purge or restore: its kind stays internal.
+    ...(record.childKind && !record.lease ? { childKind: record.childKind } : {}),
     ...(record.exclusive ? { exclusive: true as const } : {}),
     ...(record.explicitRoute ? { explicitRoute: { ...record.explicitRoute } } : {}),
     ...parity(record.id),
@@ -392,4 +413,27 @@ export function projectLinkStatus(
     links,
     child,
   };
+}
+
+export interface LinkCodexRoutingStatus {
+  mode: CodexRoutingMode;
+  /** codexRoutingDigest of the document the Home serves this link now. */
+  digest: string;
+  /** The digest the Child's last report carried; null until a Child that applies routing reports. */
+  appliedCodexRoutingDigest: string | null;
+}
+
+/**
+ * The opt-in routing block of each ocx-child row (`?routing=1`): an older `ocx link status` validates rows key by key,
+ * so the field appears only when asked for. Full Children keep their own Codex routing and get no block.
+ */
+export function attachLinkCodexRouting(dto: LinkStatusDto, store: LinkStore, applied: (linkId: string) => string | null): LinkStatusDto {
+  const byId = new Map(store.links.map(link => [link.id, link]));
+  for (const link of dto.links) {
+    const record = byId.get(link.id);
+    if (!record || record.childKind !== "ephemeral") continue;
+    const document = projectLinkCodexRouting(record);
+    link.codexRouting = { mode: document.mode, digest: codexRoutingDigest(document), appliedCodexRoutingDigest: applied(link.id) };
+  }
+  return dto;
 }

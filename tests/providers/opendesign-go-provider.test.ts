@@ -19,7 +19,7 @@ afterEach(() => {
 
 function config(overrides: Partial<OcxProviderConfig> = {}): OcxConfig {
   const entry = getProviderRegistryEntry("opendesign-go");
-  if (!entry) throw new Error("missing OpenDesign Go preset");
+  if (!entry) throw new Error("missing OpenDesign Router preset");
   return withStubbedProviderFetch({
     port: 10100,
     defaultProvider: "opendesign-go",
@@ -27,15 +27,24 @@ function config(overrides: Partial<OcxProviderConfig> = {}): OcxConfig {
   });
 }
 
-describe("OpenDesign Go provider", () => {
+describe("OpenDesign Router provider", () => {
   test("appears in the dashboard, init and key-login surfaces through the registry", () => {
     expect(deriveInitProviders().find(row => row.id === "opendesign-go")).toMatchObject({
-      label: "OpenDesign Go", kind: "key", adapter: "openai-chat", baseUrl,
+      label: "OpenDesign Router", kind: "key", adapter: "openai-chat", baseUrl,
     });
     expect(deriveProviderPresets().find(row => row.id === "opendesign-go")).toMatchObject({
-      auth: "key", dashboardUrl: "https://go.open-design.ai/", defaultModel: "deepseek-v4.1-flash",
+      auth: "key", dashboardUrl: "https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1", defaultModel: "deepseek-v4.1-flash",
     });
     expect(KEY_LOGIN_PROVIDERS["opendesign-go"]?.baseUrl).toBe(baseUrl);
+  });
+
+  test("shows dated plan credits with a link to the current prices", () => {
+    const note = deriveProviderPresets().find(row => row.id === "opendesign-go")?.note ?? "";
+    for (const plan of ["Go up to $220", "Go Plus $310", "Go Pro $780", "Go Max $1,410"]) {
+      expect(note).toContain(plan);
+    }
+    expect(note).toMatch(/checked \d{4}-\d{2}-\d{2}/);
+    expect(note).toContain("https://open-design.ai/pricing/");
   });
 
   test("keeps upstream model ids intact and preserves older custom destinations", () => {

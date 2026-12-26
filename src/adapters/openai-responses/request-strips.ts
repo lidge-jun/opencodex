@@ -382,6 +382,8 @@ export function stripRejectedSamplingParams(
   return next;
 }
 
+const UNSTORED_ID_KEEPING_TYPES: ReadonlySet<string> = new Set(["web_search_call", "video_metadata_call", "video_read_call"]);
+
 /**
  * When `store: false`, the upstream cannot retrieve stored turns by ID. An ID
  * forwarded in `input` is then interpreted as a reference to a stored item that does not
@@ -396,6 +398,10 @@ export function stripRejectedSamplingParams(
  * `server_tool_use` and `web_search_tool_result` from that ID and drops a cell without one, so
  * the next turn lost the search (#9300). Keeping the ID restores nothing a client dropped: a
  * cell replayed without `results` still reaches the gateway without them.
+ *
+ * A hosted `video_metadata_call` or `video_read_call` also keeps its ID (#9564). The replay
+ * schema for those calls requires it, and stateless hosted video replay is the documented way to
+ * continue an unstored video turn, so stripping it would turn every replay into a 400.
  */
 export function stripItemIdsWhenUnstored(
   body: unknown,
@@ -431,7 +437,7 @@ export function stripItemIdsWhenUnstored(
         return item;
       }
     }
-    if (preserveIds || body.store !== false || !("id" in item) || item.type === "web_search_call") return item;
+    if (preserveIds || body.store !== false || !("id" in item) || UNSTORED_ID_KEEPING_TYPES.has(String(item.type))) return item;
     changed = true;
     const next = { ...item };
     delete next.id;

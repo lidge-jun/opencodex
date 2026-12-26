@@ -509,7 +509,11 @@ describe("CLI status JSON", () => {
     }
   });
 
-  test("status --json rejects additional flags", () => {
+  test.each([
+    ["--json", "--yaml"],
+    ["--yaml", "--json"],
+    ["--json", "--json"],
+  ])("status rejects extra arguments (%s %s) without emitting a report", (first, second) => {
     const opencodexHome = mkdtempSync(join(tmpdir(), "ocx-status-json-"));
     try {
       writeFileSync(join(opencodexHome, "config.json"), JSON.stringify({
@@ -518,7 +522,7 @@ describe("CLI status JSON", () => {
         defaultProvider: "openai",
       }), "utf8");
 
-      const result = spawnSync(process.execPath, [cliPath, "status", "--json", "--yaml"], {
+      const result = spawnSync(process.execPath, [cliPath, "status", first, second], {
         cwd: repoRoot,
         env: { ...process.env, OPENCODEX_HOME: opencodexHome },
         encoding: "utf8",

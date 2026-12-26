@@ -14,14 +14,14 @@
 import {
   assertServiceEnvironmentMatchesInstall,
   isServiceOwnershipError,
-} from "../../service";
+} from "../../service/guards";
 import {
+  compareServicePathToInstall,
   currentServiceHomes,
   inspectServiceStateEvidence,
-  compareServicePathToInstall,
-  type ServiceStateEvidence,
   type ServicePathComparison,
-} from "../../service";
+  type ServiceStateEvidence,
+} from "../../service/state";
 import type { CodexHomeDeps } from "../../codex/home";
 import {
   createWindowsTaskListingCache,

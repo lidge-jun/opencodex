@@ -25,6 +25,7 @@ import { foreignServiceOwnerRefusal, unknownServiceOwnerRefusal } from "./repair
 import type { ServiceBackend } from "./state";
 import { unitPath } from "./systemd";
 import { inspectWindowsSchedulerServiceStatus, schtasksErrorDetail, probeWindowsSchedulerTask, startWindowsSchedulerService, windowsSchedulerStartRecovery } from "./windows-scheduler";
+import { assertHeadlessSchedulerReinstallAllowed } from "./windows-ops";
 import type { WindowsSchedulerTaskProbe } from "./windows-scheduler";
 import { win32 } from "node:path";
 import { serviceDiagnosticsSummary } from "./diagnostics";
@@ -343,6 +344,9 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
           if (scheduler.status === "absent") {
             await installFreshWindowsSchedulerSafely({ supervisionLatch, allowUac: parsed.allowUac });
           } else {
+            // A headless (S4U, at-startup) task is kept headless, which only an administrator can
+            // register; refuse a non-elevated reinstall before preparation stops the proxy.
+            assertHeadlessSchedulerReinstallAllowed();
             await installServiceSafely(backend, ops.install, { supervisionLatch });
           }
         } else {
@@ -448,7 +452,7 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
           process.exitCode = 1;
           break;
         }
-        const restore = await restoreNativeCodexAsync();
+        const restore = await restoreNativeCodexAsync({ stopping: true });
         if (restore.success) {
           console.log("✅ service stopped + native Codex restored.");
           // Success is not the whole answer when routing came down but the provider table

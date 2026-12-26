@@ -13,6 +13,7 @@ export async function handleCodexCliUpdateRoutes(ctx: ManagementContext): Promis
     if (ctx.req.method !== "GET") return jsonResponse({ error: "method_not_allowed" }, 405, ctx.req, ctx.config);
     try {
       const plan = await runCodexCliUpdatePlanInWorker();
+      if (plan.node?.refusedPath) console.warn("[opencodex] Codex CLI update check: Node.js is not started because of " + plan.node.refusedPath);
       return jsonResponse(plan, 200, ctx.req, ctx.config);
     } catch { return jsonResponse({ error: "plan_unavailable" }, 503, ctx.req, ctx.config); }
   }

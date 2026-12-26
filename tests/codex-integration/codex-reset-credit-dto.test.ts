@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { handleCodexAuthAPI } from "../../src/codex/auth-api/routes";
-import { createResetCreditWhamClient } from "../../src/codex/auth-api/reset-credit-service";
+import { workspaceToken } from "../helpers/native-workspace-token";
+import { resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
+import { clearAccountQuota } from "../../src/codex/quota";
+import { clearMainAccountInfoCache } from "../../src/codex/main-account-cache";
+import { consumeResetCredits, createResetCreditWhamClient } from "../../src/codex/auth-api/reset-credit-service";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { OcxConfig } from "../../src/types";
@@ -51,11 +55,42 @@ describe("reset-credit safe DTO", () => {
     const req = new Request("http://localhost/api/codex-auth/reset-credits?accountId=dto-pool");
     const resp = await handleCodexAuthAPI(req, new URL(req.url), config);
     expect(resp?.status).toBe(200);
-    expect(await resp?.json()).toEqual({ available_count: 3, total_earned_count: 4, credits: [
+    expect(await resp?.json()).toEqual({ available_count: 3, total_earned_count: 4, sessionCanSpend: false, credits: [
       { id: "fixture-credit-1", granted_at: granted, expires_at: null, reset_type: "weekly", status: "available", title: "x".repeat(200), description: "Reset detail" },
       { id: "fixture-credit-2", granted_at: granted, expires_at: expires },
       { granted_at: granted, expires_at: null },
     ] });
+  });
+  test.each([
+    ["admin-token", null, false], ["gui-session", "remembered-admin", false], ["gui-session", "loopback", true],
+  ] as const)("the inventory tells principal %s with issuance %s whether it can spend: %s", async (principal, issuance, sessionCanSpend) => {
+    const req = new Request("http://localhost/api/codex-auth/reset-credits?accountId=dto-pool");
+    const resp = await handleCodexAuthAPI(req, new URL(req.url), config, undefined, principal, issuance);
+    expect(await resp?.json()).toMatchObject({ available_count: 3, sessionCanSpend });
+  });
+  test("manual reset publishes the fresh remaining count for the rollover workspace", async () => {
+    const priorCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = home;
+    const headers: (string | null)[] = [];
+    try {
+      writeFileSync(join(home, "auth.json"), JSON.stringify({ tokens: { account_id: "current",
+        id_token: workspaceToken("previous", "plus"), access_token: workspaceToken("current", "team") } }));
+      globalThis.fetch = (async (input, init) => {
+        headers.push(new Headers(init?.headers).get("chatgpt-account-id"));
+        switch (new URL(String(input)).pathname) {
+          case "/backend-api/wham/rate-limit-reset-credits/consume": return Response.json({ code: "already_redeemed" });
+          case "/backend-api/wham/usage": return Response.json({ plan_type: "team",
+            rate_limit_reset_credits: { available_count: 2 } });
+          default: throw new Error("Unexpected reset-credit fixture request");
+        }
+      }) as typeof fetch;
+      const result = await consumeResetCredits(config, "__main__", undefined);
+      expect(await result.json()).toEqual({ code: "already_redeemed", remaining: 2 });
+      expect(headers).toEqual(["current", "current"]);
+    } finally {
+      clearAccountQuota(); clearMainAccountInfoCache(); resetMainCodexAccountIdentityTrackingForTests();
+      if (priorCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = priorCodexHome;
+    }
   });
   test("auto-redeemer sees every row, non-expiring ones included, without display fields", async () => {
     const result = await createResetCreditWhamClient(config, "dto-pool").inspect();

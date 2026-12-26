@@ -30,7 +30,7 @@ import {
 } from "../config";
 import { flushConfigDirHardeningAndReaps } from "../config/paths";
 import { trackBackgroundWork } from "../lib/background-work";
-import { migrateStartupSubagentModels } from "./subagent-models-startup";
+import { migrateStartupHelperModels, migrateStartupSubagentModels } from "./subagent-models-startup";
 import { migrateStartupReserveCapability } from "./reserve-capability-startup";
 import { migrateStartupXaiResponses } from "./xai-responses-startup";
 import { migrateStartupZaiResponses } from "./zai-responses-startup";
@@ -121,7 +121,7 @@ import {
   type RequestLogContext,
   type RequestLogEntry,
 } from "./request-log";
-import { setUsageLedgerRetention } from "./usage-ledger-retention";
+import { configureUsageLedger, usageLedgerSettings } from "./usage-ledger-retention";
 export {
   addFinalRequestLog,
   filterRequestLogs, queryRequestLogs,
@@ -175,7 +175,6 @@ export {
 } from "./auth-cors";
 export { disableResponsesRequestTimeout, linkAbortSignal } from "./responses";
 import { runClaudeAuthModeMigration } from "../claude/auth-mode-migration";
-import { runRetiredCodexModelMigration } from "../codex/retired-model-migration";
 import {
   bindNativeMainStartupLifecycle,
   blockNativeMainStartupForUnownedServiceHome,
@@ -213,8 +212,12 @@ export { waitForFailedStartRollback } from "./index/spend-ledger-lifecycle";
 
 export function startServer(port?: number, deps: StartServerDeps = {}): Server<WsData> {
   const spendLedgerLifecycle = acquireSpendLedgerServerLifecycle(getConfigDir());
+  const previousLedgerSettings = usageLedgerSettings();
   try { return withLocalCredentialObservation(() => startServerWithSpendLedgerOwner(port, deps, spendLedgerLifecycle)); }
-  catch (error) { recordFailedStartRollback(error, spendLedgerLifecycle.releaseAfterFailedStart()); throw error; }
+  catch (error) {
+    configureUsageLedger(previousLedgerSettings);
+    recordFailedStartRollback(error, spendLedgerLifecycle.releaseAfterFailedStart()); throw error;
+  }
 }
 
 function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartServerDeps, spendLedgerLifecycle: SpendLedgerServerLifecycle): Server<WsData> {
@@ -222,13 +225,13 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // Captured before loadConfig() starts the optional ACL flight so stop() drains the same dir
   // even if OPENCODEX_HOME changes underneath a long-lived process.
   const startupConfigDir = getConfigDir();
-  const startupConfig = migrateStartupReserveCapability(migrateStartupSubagentModels(
+  const startupConfig = migrateStartupReserveCapability(migrateStartupHelperModels(migrateStartupSubagentModels(
     runModelRenameStartupMigration(
       runDevinProviderMergeStartupMigration(
         runAlibabaRegionStartupMigration(runOpenAiTierStartupMigration(loadConfig())),
       ),
     ),
-  ));
+  )));
   // Reconcile disk-backed presets first: it replaces provider rows and must not undo
   // an in-memory wire upgrade when that upgrade's persistence is temporarily unavailable.
   reconcileOAuthProviders(startupConfig);
@@ -251,11 +254,6 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // indistinguishable from "never chose". Pin those to subscription once so an upgrade
   // never silently moves a deliberate subscriber onto proxy.
   if (runClaudeAuthModeMigration(config)) saveConfig(config);
-  // Retired Codex-login models: a stored gpt-5.4-mini is a guaranteed 404 for the search and
-  // vision sidecars and for pool warmup, so it moves to gpt-5.6-luna. Extracted so the rule is
-  // testable on its own; see src/codex/retired-model-migration.ts for why exact equality also
-  // rewrites an explicit choice.
-  if (runRetiredCodexModelMigration(config)) saveConfig(config);
   // Resolve unattended service-home authority before any Codex lock, cache, owner,
   // journal, or credential path. Both positive foreign evidence and an unprovable
   // ownership state are non-authority.
@@ -315,7 +313,7 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   spendLedgerLifecycle.configure(config.spend, config.spendPoolAliases, Object.keys(config.providers));
   // After ownership: a second server on the same home is refused above, so the process running
   // this line is the only one appending to usage.jsonl and the only one that may compact it.
-  setUsageLedgerRetention(config.usageLedgerMaxBytes);
+  configureUsageLedger(config);
   registerCodexCooldownRecoveryProbeWorker(config);
   // Issue #42 Phase 3: opt-in archived auto-cleanup (default OFF). Unref'd hourly
   // tick for daily/weekly; startup evaluation is fire-and-forget after listen.
@@ -413,12 +411,12 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
     if (path === "/v1/responses") {
       return req.method === "POST" || req.headers.get("upgrade")?.toLowerCase() === "websocket";
     }
-    if (path === "/v1/responses/compact") return req.method === "POST";
+    if (path === "/v1/responses/compact" || path === "/v1/embeddings") return req.method === "POST";
     if (path === "/v1/messages" || path === "/v1/chat/completions") return req.method === "POST";
     if (path === "/v1/messages/count_tokens") return req.method === "POST";
     if (path === "/v1/audio/transcriptions") return req.method === "POST";
     if (path === "/v1/audio/transcriptions/stream") return req.headers.get("upgrade")?.toLowerCase() === "websocket";
-    if (path === "/v1/alpha/search") return req.method === "POST";
+    if (path === "/v1/alpha/search" || path === "/v1/memories/trace_summarize") return req.method === "POST";
     if (contextEndpoint(path)) return req.method === "POST";
     if (path === "/v1/images/generations" || path === "/v1/images/edits") {
       return req.method === "POST";
@@ -626,7 +624,7 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
     if (requestServer === managementIngressServer) return "hub-management";
     return "public";
   }
-  const linkPolicy = (): RequestPolicyView => requestPolicyView(config, LINK_INGRESS_HOSTNAME, { allowedKeyIds: optionalListeners.linkAdmissionKeyIds() });
+  const linkPolicy = (): RequestPolicyView => requestPolicyView(config, LINK_INGRESS_HOSTNAME, { allowedKeyIds: optionalListeners.linkAdmissionKeyIds(), leaseKeys: optionalListeners.linkLeaseKeys() });
   let backgroundLifecycle: ReturnType<typeof acquireServerBackgroundLifecycle> | null = null;
   let unregisterQuotaAutoRefresh: (() => void) | null = null;
   let unregisterAnthropicCooldownRecovery: (() => void) | null = null;

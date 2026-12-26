@@ -1,4 +1,4 @@
-import { markAnthropicFamilyEnumeration } from "./quota/anthropic-family-headers";
+import { markAnthropicFamilyEnumeration, markAnthropicInactiveSessionPercent } from "./quota/anthropic-family-headers";
 import { rawAnthropicUsageWindows } from "./quota/anthropic-decision-windows";
 import { anthropicExtraUsageMonthlyPercent, anthropicUsageBuckets, parseAnthropicExtraUsage, type AnthropicUsageBucket } from "./quota/anthropic-usage-windows";
 import { bindRawDecisionWindows } from "./quota-decision-publication";
@@ -81,7 +81,14 @@ export async function probeAnthropicUsageQuota(
       }
     }
   }
+  const inactiveSession = windows.inactiveSession;
+  const inactiveSessionPercent = inactiveSession ? normalizePercent(inactiveSession.row.percent) : undefined;
   const displayWindows = displayBuckets.flatMap(bucket => familyWindow(bucket) ?? []);
+  // An inactive session stays out of fiveHourPercent, which routing reads, but is still worth showing.
+  if (inactiveSessionPercent !== undefined) {
+    const resetAt = normalizeResetAt(inactiveSession!.row.resets_at);
+    displayWindows.unshift({ label: "5h", percent: inactiveSessionPercent, ...(resetAt !== undefined ? { resetAt } : {}) });
+  }
   const paidUsage = parseAnthropicExtraUsage(body.extra_usage)?.state;
   const monthlyPercent = anthropicExtraUsageMonthlyPercent(body, windows);
   if (monthlyPercent !== undefined) shared.monthlyPercent = monthlyPercent;
@@ -97,6 +104,6 @@ export async function probeAnthropicUsageQuota(
     return { quota: null, failure: "response_unusable", ...(retireMonthlyFallback ? { retireMonthlyFallback: true } : {}) };
   }
   if (decisionQuotaSinkActive()) bindRawDecisionWindows(quota, rawAnthropicUsageWindows(body, quota.updatedAt));
-  return { quota: markAnthropicFamilyEnumeration(quota, familyEnumeration) };
+  return { quota: markAnthropicInactiveSessionPercent(markAnthropicFamilyEnumeration(quota, familyEnumeration), inactiveSessionPercent) };
 }
 

@@ -2,7 +2,7 @@ import { isSteeringMutableSetting, validSteeringSettings } from "./native-steeri
 import type { NativeSteeringReplayObserver } from "./native-steering-replay";
 import { createHash } from "node:crypto";
 import { CODEX_WS_ID_MAX_BYTES, CodexWsCorrelation } from "./codex-ws-correlation";
-import { codexWsCreateFrameExceedsLimit } from "./codex-ws-wire";
+import { codexWsFrameExceedsMessageLimit } from "./codex-ws-wire";
 import { checkOutboundBodySize } from "./outbound-body-guard";
 import { steeringOutputType } from "../../responses/client-tool-items";
 
@@ -13,6 +13,7 @@ export const NATIVE_STEERING_TOOL_WAIT_MS = 30 * 60_000;
 
 type Frame = Record<string, unknown>;
 type Send = (frame: Frame) => void;
+type PrepareContinuation = (frame: Frame) => () => void;
 
 /** Narrow JSON object envelopes while excluding arrays and null. */
 function record(value: unknown): value is Frame {
@@ -105,6 +106,7 @@ export class NativeSteeringChannel {
   replayFactory?: () => NativeSteeringReplayObserver;
   private replay?: NativeSteeringReplayObserver;
   private send?: Send;
+  private prepareContinuation?: PrepareContinuation;
   private onFailure?: (error: Error) => void;
   private timer?: ReturnType<typeof setTimeout>;
   private timerDeadline?: number;
@@ -152,16 +154,19 @@ export class NativeSteeringChannel {
   get awaitingContinuation(): boolean { return this.pendingParent !== undefined; }
 
   /** Bind only after native credentials have been selected and admission passed. */
-  attach(send: Send, onFailure: (error: Error) => void): () => void {
+  attach(send: Send, onFailure: (error: Error) => void, prepareContinuation?: PrepareContinuation): () => void {
     if (this.send || this.currentId) throw new Error("native steering transport already owned");
     this.replay = this.replayFactory?.();
     this.everAttached = true;
     this.finished = false;
     this.send = send;
+    this.prepareContinuation = prepareContinuation;
     this.onFailure = onFailure;
     return () => {
       if (this.send !== send) return;
       this.send = undefined;
+      this.prepareContinuation = undefined;
+      this.transportMessageLimit = undefined;
       this.onFailure = undefined;
       this.clearTimer();
       this.idleDeadline = undefined;
@@ -236,12 +241,24 @@ export class NativeSteeringChannel {
     }, Math.max(0, deadline - performance.now()));
     this.timer.unref?.();
   }
+  private transportMessageLimit?: number;
+  setTransportMessageLimit(bytes: number | undefined): void { this.transportMessageLimit = bytes; }
+
   /** Check the live owner and byte limit before journaling and sending one control. */
   private liveSend(frame: Frame): void {
-    if (!this.send || this.finished) throw new NativeSteeringError("steering_not_supported", "No active native WebSocket steering transport; this route may be disabled or using HTTP fallback.");
-    if (codexWsCreateFrameExceedsLimit(JSON.stringify(frame))) throw new NativeSteeringError("invalid_input", "Native steering frame exceeds the upstream byte limit.");
+    const send = this.send;
+    if (!send || this.finished) throw new NativeSteeringError("steering_not_supported", "No active native WebSocket steering transport; this route may be disabled or using HTTP fallback.");
+    // A continuation can omit pinned fields or include client-only stream. Only the
+    // exchange knows its serialized size. Ordinary steers go upstream unchanged.
+    const dispatch = frame.type === "response.create" ? this.prepareContinuation?.(frame) : undefined;
+    if (!dispatch && codexWsFrameExceedsMessageLimit(JSON.stringify(frame), this.transportMessageLimit)) {
+      throw new NativeSteeringError("invalid_input", "Native steering frame exceeds the upstream byte limit.");
+    }
     const rollback = this.replay?.submitted(frame);
-    try { this.send(frame); } catch (error) { rollback?.(); throw error; }
+    try {
+      if (dispatch) dispatch();
+      else send(frame);
+    } catch (error) { rollback?.(); throw error; }
   }
 
   /** Send user-only input to this connection's active response under the pending cap. */

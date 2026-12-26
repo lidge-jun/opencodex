@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, rmdirSy
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { isWindowsReparsePoint, nativeReparseProbeApplies } from "./private-sqlite-path";
 import { isCurrentWindowsProcessElevated } from "./windows-elevation";
-import { verifyWindowsEntriesAcl, WINDOWS_OWNER_ACL_TIMEOUT_MS, type WindowsAclEntry } from "./windows-owner-acl";
+import { refusedWindowsEntry, verifyWindowsEntriesAcl, WINDOWS_OWNER_ACL_TIMEOUT_MS, type WindowsAclEntry } from "./windows-owner-acl";
 
 /**
  * Path checks for `ocx uninstall`'s owned-state removal. Every recorded path is resolved from the
@@ -352,7 +352,7 @@ function windowsAclAllows(entries: readonly WindowsAclEntry[]): boolean {
  * an allow entry; deny entries (such as the stock "everyone deny delete") take nothing away from the
  * owner. A failed read counts as an allow entry.
  */
-function darwinAclsDenyOnly(paths: readonly string[]): boolean {
+export function darwinAclsDenyOnly(paths: readonly string[]): boolean {
   for (let start = 0; start < paths.length; start += DARWIN_LS_BATCH) {
     const result = Bun.spawnSync(["/bin/ls", "-lde", "--", ...paths.slice(start, start + DARWIN_LS_BATCH)], {
       stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
@@ -361,6 +361,33 @@ function darwinAclsDenyOnly(paths: readonly string[]): boolean {
     if (result.stdout.toString().split("\n").some(line => /^\s*\d+: .* allow \S+$/.test(line))) return false;
   }
   return true;
+}
+
+/** Why a creation parent is refused: how many levels above it the refused directory is (Windows), or unknown. */
+export type CreationParentRefusal = { levelsUp: number } | "unknown";
+
+/** Check an existing creation parent and the path used to reach it, without inspecting its children. */
+export function creationParentRefusal(directory: string): CreationParentRefusal | null {
+  const path = resolve(directory);
+  if (process.platform === "win32") {
+    if (windowsSpellingNearest(path) !== path) return "unknown";
+    const entries: WindowsAclEntry[] = [
+      { path, directory: true, policy: "write-private" },
+      ...rootAncestors(path).map(path => ({ path, directory: true, policy: "trusted-ancestry" as const })),
+    ];
+    for (let start = 0; start < entries.length; start += WINDOWS_ACL_BATCH) {
+      const refused = refusedWindowsEntry(entries.slice(start, start + WINDOWS_ACL_BATCH), WINDOWS_OWNER_ACL_TIMEOUT_MS);
+      if (refused !== null) return refused === undefined ? "unknown" : { levelsUp: start + refused };
+    }
+    return null;
+  }
+  const uid = process.geteuid?.();
+  if (uid === undefined) return "unknown";
+  const visited = posixSpellingVisited(path, uid);
+  if (!visited) return "unknown";
+  const parent = lstatSync(realpathSync.native(path));
+  return parent.isDirectory() && !posixSharedWritable(parent, uid)
+    && (process.platform !== "darwin" || darwinAclsDenyOnly(visited)) ? null : "unknown";
 }
 
 /**

@@ -1,7 +1,9 @@
-import { effectiveAzureOutputBudget } from "../../adapters/azure";
+import { effectiveOutputBudget } from "../../adapters/output-budget";
 import { normalizeThinkingOptions } from "../../clients/reasoning-controls";
 import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/catalog";
 import { sanitizeLogMetadataString } from "../../lib/redact";
+import { stripBracketedModelSuffix } from "../../lib/model-suffix";
+import { isNewReasoningLevel } from "../../reasoning-effort";
 import type { RouteResult } from "../../router";
 import { hardLockRosterGuidance } from "./hard-lock-roster-guidance";
 import type { InboundWire } from "../../providers/registry";
@@ -22,8 +24,8 @@ import { getOrAllocateRequestSessionLane } from "../request-log-conversation";
 import { shouldPreparePlaintextV2AgentMessages } from "../../responses/plaintext-v2-agent-messages";
 import { isPlaintextV2AgentMessagesEnabledForModel } from "../../config/multi-agent-surface";
 import { hasValidatedActiveReasoningEffort } from "../../responses/parser";
-import { responseTierAuthorityForProvider } from "../../providers/openai-tiers-destination";
-import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
+import { isOpenAiOperatedResponsesDestination, responseTierAuthorityForProvider } from "../../providers/openai-tiers-destination";
+import { isCanonicalOpenAiForwardProvider, supportsPlaintextV2AgentMessages, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { applyOpenAiVirtualModel } from "../../providers/openai-virtual-models";
 import { renameRoutedIdentityInContext } from "../../adapters/identity";
 import {
@@ -45,6 +47,7 @@ import { recordAttemptRequestedEffort } from "../request-log";
 import type { ResolvedFastPolicy } from "../../providers/fastwire";
 import { applyDroidResponsesReasoningDefault } from "../droid-reasoning-default";
 import { applyXaiOauthFastModel, xaiOauthFastModelForDecision } from "../../providers/xai-fast-model";
+import { planJevQuotaPacing } from "./jev-quota-pacing-apply";
 import { comboBlocksSpeedTier, routeComboSpeedTiers } from "../../combos/speed";
 import { ultraFastTierEnabled } from "../../config/feature-flags";
 import { NATIVE_ULTRAFAST_MODELS } from "../../codex/catalog/native-ultrafast";
@@ -229,7 +232,7 @@ export async function applyFinalRouteRequestNormalization(args: {
     enabled: parsed._plaintextV2Decision === true
       && isPlaintextV2AgentMessagesEnabledForModel(config, logCtx.requestedModel ?? responseModelId),
     inboundWire,
-    canonicalChatGpt: isCanonicalOpenAiForwardProvider(route.provider),
+    supportedDestination: supportsPlaintextV2AgentMessages(route.provider),
     requestBody: parsed._rawBody,
   });
   if (parsed._plaintextV2AgentMessages) parsed._plaintextV2EverPrepared = true;
@@ -242,16 +245,17 @@ export async function applyFinalRouteRequestNormalization(args: {
   // the final destination will send, and recompute from the caller on every fallback.
   const rawBudget = parsed._rawBody && typeof parsed._rawBody === "object"
     ? (parsed._rawBody as { max_output_tokens?: unknown }).max_output_tokens : undefined;
-  const outputBudget = effectiveAzureOutputBudget(route.provider,
+  const outputBudget = effectiveOutputBudget(route.provider,
     route.provider.adapter === "azure" || route.provider.adapter === "azure-openai"
-      ? rawBudget : parsed.options.maxOutputTokens);
+      ? rawBudget : parsed.options.maxOutputTokens, inboundWire === "anthropic" || inboundWire === "chat");
   if (typeof outputBudget === "number" && outputBudget > 0) {
     logCtx.spendOutputCeilingTokens = Math.trunc(outputBudget);
   }
   logCtx.providerAdapter = route.provider.adapter;
   logCtx.routeDecision = route.routeDecision;
   logCtx.policyEligibility = route.policyEligibility;
-  if (route.routeReason === "model-alias" || route.modelId !== responseModelId && responseModelId.includes("/")) logCtx.requestedAlias = responseModelId;
+  const requestedAliasSource = logCtx.requestedModel ?? responseModelId;
+  if (route.routeReason === "model-alias" || route.modelId !== requestedAliasSource && requestedAliasSource.includes("/")) logCtx.requestedAlias = requestedAliasSource;
 
   if (responsesUpstreamStreaming === false && route.provider.adapter === "openai-responses") {
     parsed.stream = false;
@@ -292,12 +296,15 @@ export async function applyFinalRouteRequestNormalization(args: {
   const modelServiceTierSupport = serviceTierSupportFromPolicy(fastPolicy);
   const callerTier = parsed.options.serviceTier;
   const allowed = args.comboSpeedTiers ?? routeComboSpeedTiers(config, route.combo, route.credentialDomainRewrite);
-  const nativeUltraFast = allowed !== undefined && route.providerName === OPENAI_CODEX_PROVIDER_ID
+  const globalAuto = config.autoSpeed?.enabled === true && callerTier?.trim().toLowerCase() === "auto";
+  const nativeUltraFast = (allowed !== undefined || globalAuto) && route.providerName === OPENAI_CODEX_PROVIDER_ID
     && isCanonicalOpenAiForwardProvider(route.provider)
     ? ultraFastTierEnabled(config) && NATIVE_ULTRAFAST_MODELS.has(route.modelId)
       && tierValueAfterDecision(decideTier(fastPolicy, undefined, "ultrafast"), "ultrafast") === "ultrafast"
     : undefined;
-  const blocked = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, fastPolicy, nativeUltraFast);
+  const blocked = comboBlocksSpeedTier(allowed, config.fastMode, callerTier, fastPolicy, nativeUltraFast)
+    || (config.fastMode !== true && typeof callerTier === "string" && callerTier.trim().toLowerCase() === "default"
+      && isOpenAiOperatedResponsesDestination(route.provider));
   // Preserve the caller's requested tier for observation even when the target runs at standard speed.
   parsed.options.tierObservation = tierObservationContext(
     fastPolicy,
@@ -309,6 +316,14 @@ export async function applyFinalRouteRequestNormalization(args: {
   parsed.options.serviceTier = tierValueAfterDecision(parsed.options.tierDecision, callerTier);
   if (blocked && parsed._rawBody && typeof parsed._rawBody === "object") {
     delete (parsed._rawBody as Record<string, unknown>).service_tier;
+  }
+  if (globalAuto) {
+    const inherit = !route.credentialDomainRewrite && modelServiceTierSupport === true;
+    planJevQuotaPacing(parsed, {
+      route, config, policy: fastPolicy, nativeUltraFast,
+      permitted: allowed ?? (inherit ? ["fast", "ultrafast"] : []),
+      responseTierAuthoritative: responseTierAuthorityForProvider(route.provider),
+    });
   }
   if (fastPolicy.capability === true && fastPolicy.fastWire === null) {
     warnFastWireCapabilityGap(route.providerName, route.modelId);
@@ -324,6 +339,11 @@ export async function applyFinalRouteRequestNormalization(args: {
   );
   // xAI OAuth Fast is a serving-lane switch: serialize the variant id, keep the logical id for policy.
   applyXaiOauthFastModel(parsed, route, logCtx);
+  if (!logCtx.wireModel && route.provider.modelSuffixBracketStrip
+    && (route.provider.adapter === "openai-chat" || route.provider.adapter === "openai-responses" || route.provider.adapter === "ollama-native")) {
+    const wireModel = stripBracketedModelSuffix(route.modelId);
+    if (wireModel !== route.modelId) logCtx.wireModel = wireModel;
+  }
   if (modelServiceTierSupport === false) {
     logCtx.requestedServiceTier = undefined;
     logCtx.requestedSpeedLabel = undefined;
@@ -372,6 +392,21 @@ export async function applyFinalRouteRequestNormalization(args: {
           injectionDebugLog(`[opencodex] ${route.modelId}: memory ${phase} effort applied (${applied.from ?? "none"} -> ${applied.to})`);
         }
       }
+    }
+  }
+
+  {
+    // Before anything reads the model's levels: a new one is settled against this target.
+    const { settleNewReasoningLevel } = await import("../new-reasoning-level");
+    const raw = parsed._rawBody as { reasoning?: unknown } | undefined;
+    const leftOut = settleNewReasoningLevel(route, config, finalSelectedModelId, parsed.options, raw?.reasoning);
+    if (leftOut) {
+      if (raw && Object.keys(raw.reasoning as object).length === 0) delete raw.reasoning;
+      logCtx.requestedEffort = `${leftOut}->none`;
+    } else {
+      // The parser has no name for it, so nothing has recorded what was asked for.
+      const kept = (raw?.reasoning as { effort?: unknown } | null | undefined)?.effort;
+      if (typeof kept === "string" && isNewReasoningLevel(kept)) logCtx.requestedEffort ??= kept;
     }
   }
 

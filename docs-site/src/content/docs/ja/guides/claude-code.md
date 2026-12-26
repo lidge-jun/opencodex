@@ -50,7 +50,7 @@ ocx claude
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | 自動コンテキスト圧縮のしきい値(デフォルト `829800`)。自動コンテキストがオンのときのみ注入します |
 | `ANTHROPIC_MODEL` | `claudeCode.model` (任意) |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claudeCode.tierModels.haiku ?? claudeCode.smallFastModel` (任意、従来の `ANTHROPIC_SMALL_FAST_MODEL` もサポート) |
-| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`。ローカルでサブスクリプションを使って起動し、`nativePassthrough` が有効でコンテキストの計算モードが 1M（既定）の場合、自動マーキングの対象となる未設定スロットにはネイティブの `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]` が入ります。Fable には Claude Code 2.1.290 以降で `claude-fable-5-2[1m]`、それより古い場合やバージョンが不明な場合は `claude-fable-5-1[1m]` が入ります。`claudeCode.contextAccounting` を `200k` に設定すると、`[1m]` は自動付与されず、未設定スロットは空のままです。 ダッシュボードの手動設定用コマンドは、Fable スロットが設定されている場合にのみ Fable をエクスポートします。未設定の場合、コマンドを貼り付けたシェルの Claude Code がモデルを選びます。 |
+| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`。ローカルでサブスクリプションを使って起動し、`nativePassthrough` が有効でコンテキストの計算モードが 1M（既定）の場合、自動マーキングの対象となる未設定スロットにはネイティブモデルが入ります。Claude Code 2.1.354 以降では `claude-opus-5-6[1m]` / `claude-sonnet-5-6[1m]`、それより古い場合やバージョンが不明な場合は `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]` です。Fable には Claude Code 2.1.290 以降で `claude-fable-5-2[1m]`、それより古い場合やバージョンが不明な場合は `claude-fable-5-1[1m]` が入ります。`claudeCode.contextAccounting` を `200k` に設定すると、`[1m]` は自動付与されず、未設定スロットは空のままです。 ダッシュボードの手動設定用コマンドは、Fable スロットが設定されている場合にのみ Fable をエクスポートします。未設定の場合、コマンドを貼り付けたシェルの Claude Code がモデルを選びます。 |
 | `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE,HAIKU}_MODEL_NAME` | OpenCodex がルーティングエイリアスを設定した Tier スロットの `/model` ラベル（例: `ocx-claude-native--gpt-6.1-sol` → `gpt-6.1-sol (native)`）。launchd のシステム環境とシェルフックにも同じ組で書き込みます。モデル ID はエイリアスのままです。自分で設定したスロットやラベルは変更しません |
 | `CLAUDE_CODE_ALWAYS_ENABLE_EFFORT` | `alwaysEnableEffort` がオンなら `1` (条件付き) |
 | `ENABLE_TOOL_SEARCH` | `claudeCode.toolSearch` が設定されている場合 (条件付き、既定では注入せず Claude Code 自身の既定値に従う) |
@@ -96,6 +96,10 @@ ocx claude
 自動で読み込む `.zshrc` source hook を、実行可能な Claude Code CLI が `PATH` にある場合にのみインストールします。
 Claude Code が存在しない場合、またはシステム環境連携が無効な場合、起動処理と `ocx ensure` は OpenCodex が追加した
 hook を削除します。Claude Desktop は独立した profile を使用し、shell hook のインストールを引き起こしません。
+
+Opus と Sonnet のスロットが未設定の場合、共有の値はプロキシが検出した Claude Code のバージョンに従います。新しいシェルの `claude` が 2.1.354 より古い場合、`claude-env.sh` はそのシェルの値を `claude-opus-5-5[1m]` と `claude-sonnet-5-5[1m]` に切り替えます。バージョンは、ファイルを読み込む時点の `PATH` に基づき、Claude Code を起動せずにインストール済みのファイルから読み取ります。バージョンを判別できない場合は、共有の値がそのまま残ります。環境変数を `launchctl` からのみ受け取るアプリは、常に共有の値を使います。そのようなアプリが古い Claude Code を実行する場合は、OpenCodex で両方のスロットを設定してください。シェルでエクスポートした値や、opencodex がそのキーを注入する前に `launchctl` で設定した値は引き続き優先されるため、先に変更または削除してください。
+
+各スロットは個別に処理されます。`claude-env.sh` が切り替えるのは、OpenCodex で未設定で、値が自動設定の値と完全に一致するスロットだけです。自分でエクスポートした値は、自動設定の値と同一でない限り維持されます。
 
 設定で `claudeCode.systemEnv: false` に指定するか GUI トグルでオフにできます。この機能は macOS
 専用で、他のプラットフォームでは `ocx claude` を使ってください。

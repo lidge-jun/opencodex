@@ -3,6 +3,7 @@ import type { OcxMessage, OcxRequestOptions, OcxTool } from "../../types";
 import type { CursorRoutingLevel } from "./discovery";
 import type { CursorCheckpointInvalidationReason } from "./checkpoint-store";
 import type { ResolvedCursorImage } from "./images";
+import type { ActiveCursorClientToolTraceTurn, CursorClientToolTraceIngress } from "./client-tool-trace";
 
 export interface CursorRequestedModelParameter {
   id: string;
@@ -81,6 +82,15 @@ export interface CursorRunRequest {
    * decoded ConversationStateStructure. Used for tool-result continuations.
    */
   checkpointSuffixStart?: number;
+  /** Internal ingress snapshot for single-turn metadata trace; never serialized on the wire. */
+  _clientToolTraceIngress?: CursorClientToolTraceIngress;
+  /** Internal handle carrying the active trace turn across retries; never serialized on the wire. */
+  _clientToolTraceTurn?: ActiveCursorClientToolTraceTurn;
+  /**
+   * Internal: the logical turn owner already decided trace eligibility for this request.
+   * Physical attempts and remints reuse that decision instead of claiming a newly armed capture.
+   */
+  _clientToolTraceDecided?: boolean;
 }
 
 export interface CursorRequestMessage {

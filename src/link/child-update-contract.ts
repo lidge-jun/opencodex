@@ -145,6 +145,7 @@ export function classifyChildUpdatePlan(plan: ChildUpdatePlan, ctx: { homeVersio
   // The desktop app's Debian package installs the CLI here; the plan cannot say so without breaking older
   // Homes, which accept only the installers they know, so the Home reads it from the path.
   if (plan.reason === "installer-unknown" && plan.cliPath === CHILD_DEB_CLI_PATH) return row("standalone", "owner-action", "deb-managed");
+  if (plan.reason === "installer-unknown" && /^ocx(?:\.[eE][xX][eE])?$/.test(plan.cliPath.split(/[\\/]/).pop() ?? "")) return row("standalone", "owner-action", "standalone-binary");
   if (plan.reason === "source-checkout") return row("source", "owner-action", "source-checkout");
   if (plan.reason === "installer-unknown") return row("unknown", "owner-action", "installer-unknown");
   return row(installer, "none", `refused:${plan.reason ?? "plan-unavailable"}`);

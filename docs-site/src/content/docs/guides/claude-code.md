@@ -19,7 +19,7 @@ text. It preserves system instructions and safety constraints.
 
 For an Anthropic route on stored OAuth or an Anthropic API key, native Fast is available on
 `claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5`, and `claude-opus-4-8`: pick the model's `--fast` row (listed
-when Fast rows are enabled) or set `fastMode: true`. Claude Code's own `/fast` toggle is not
+when Fast rows are enabled) or set `fastMode: true`. Anthropic does not offer Fast for Opus 5.6 on the Claude API. Claude Code's own `/fast` toggle is not
 translated on routed requests: the `speed` field it sends does not survive translation. The proxy sends Anthropic's Fast request and records the returned `usage.speed`; only
 confirmed Fast usage gets the 2x API-equivalent cost estimate. A recognized Fast-specific refusal
 in the main adapter request path gets one budgeted standard-speed resend, and a
@@ -102,11 +102,19 @@ Unrecognized names and invalid values are omitted; missing observations are not 
 Tests check the forwarded-header contract used by Claude Code statusLine consumers, including
 fractional utilization and reset times. Account selection and retry behavior are unchanged.
 
-Usage reads support Ultra (formerly Max 20x). Pro, Max 5x and Team retain their measured
-five-hour and weekly meters whichever one is currently binding. An Ultra null five-hour limit
-leaves that meter absent unless Anthropic marks a finite session meter active. Current `limits`
-counters take precedence over legacy duplicates; shared usage can affect routing even when
-inactive, while only active model-specific weekly limits affect that model family. An inactive
+When every usable Claude account has spent its quota and OpenCodex knows the reset times and which limit reopens first, the 429 answer
+also names the limit and the earliest reset. Claude Code then reports a usage limit instead of a
+temporary server limit, and its **Continue automatically at usage limit** setting works through the
+proxy. If a reset time or that limit is unknown, the answer omits both.
+
+Usage reads support Ultra (formerly Max 20x). Pro, Max 5x and Team keep their measured weekly
+meter whichever limit is currently binding. When Anthropic marks the session limit inactive, the
+five-hour bar is tagged "Not in effect now" and does not affect routing or exhaustion; the legacy
+five-hour reading cannot restore it, although cooldown recovery still uses the session's real
+percent when that legacy reading is present. An Ultra null five-hour limit leaves that meter absent unless Anthropic marks a finite
+session meter active. Current `limits` counters take precedence over legacy duplicates; the
+shared weekly limit affects routing even when inactive, while only active model-specific weekly
+limits affect that model family. An inactive
 model-specific limit, such as Fable while the shared week is the binding limit, still appears on
 the account's quota bars tagged "Not in effect now". A Fable bar also shows the share Anthropic
 reports, for example "Up to 50% of your weekly limit". A plan whose usage has no Fable row shows
@@ -130,9 +138,15 @@ an account to keep it out of failover. For **new**
 sessions,
 `anthropicAccountPool.strategy` selects among eligible accounts: `quota` (default) keeps the active account until its usage in the window set by `quotaWindow`
 (`five-hour` by default, or `weekly` / `max-utilization`) reaches `autoSwitchThreshold`
-(default 80), then moves to the least-used account, preferring accounts still under their own threshold; `round-robin` spreads evenly
-(`stickyLimit`, default `1`); `fill-first` drains the active account until cooldown,
+(default 80), then moves to the least-used account, preferring accounts still under their own threshold; `round-robin` spreads unbound new sessions evenly across candidates still under their effective `autoSwitchThreshold` in `quotaWindow` (unknown usage and effective `0` count as headroom; candidate filtering prefers accounts passing both the `weekly` 5-hour and model-exhaustion checks, falls back to window-available accounts if the model filter leaves none, and widens to all eligible accounts only if the window filter also leaves none, then applies the threshold headroom preference to that set; `stickyLimit`, default `1`); `fill-first` drains the active account until cooldown,
 reauthentication, or threshold, then advances. It is **off by default** and experimental.
+
+Each account row also has a **Selection order** (First, Earlier, Normal, Later, Last). While the pool
+is enabled, new sessions and recovery from the ordinary pool use the earliest order that still has an
+account under its threshold, and the strategy above chooses inside it. Sessions already bound to an
+account stay where they are, a manual account choice is honored for its next dispatch, a model route
+that declares its own account list keeps that list's order, and a disabled pool ignores the order. The
+same setting is available as `ocx account priority anthropic <account-id|alias> <first|earlier|normal|later|last|reset>`.
 
 The dashboard lists the conditions the pool is meant for: subscriptions you own or are authorized
 to use, the genuine Claude Code client, and a person supervising the session. Anthropic has not
@@ -178,10 +192,20 @@ Operational contract when enabled:
 - If every eligible account is cooling, the proxy returns **429** (not 401) with `Retry-After`
   when known.
 - Recovery, including 429 failover, uses `quotaWindow` to rank eligible replacements without
-  changing the existing cooldown or failover limits; `round-robin` ignores `quotaWindow`.
-- `autoSwitchThreshold: 0` turns off **proactive** usage-based switching only. New-session
-  selection and 429 recovery still consult `quotaWindow`, so the window is inert only under
-  `round-robin`. `fill-first` evaluates its drain threshold in the selected window.
+  changing the existing cooldown or failover limits; `round-robin` keeps plain ring order for
+  failover alternates, while unbound new-session placements evaluate each candidate's effective
+  `autoSwitchThreshold` in `quotaWindow` (preferring candidates that pass both the `weekly` 5-hour
+  and model-exhaustion filters, falling back to window-available candidates if the model filter
+  leaves none, and widening to all eligible accounts only if the window filter also leaves none,
+  then skipping accounts at or over their effective threshold within that set while any has
+  headroom — unknown usage and effective `0` count as headroom — and falling back to that set when
+  none does).
+- `autoSwitchThreshold: 0` turns off **proactive** usage-based switching and `round-robin`
+  placement headroom filtering for accounts whose effective threshold is `0`. A positive
+  per-account override still applies. Under `quota`, replacement selection and 429 recovery still
+  consult `quotaWindow`; in the `weekly` window, an effective `0` also skips the 5-hour exhaustion
+  exclusion, while model-exhaustion filtering still applies. `fill-first` evaluates its drain
+  threshold in the selected window.
 
 See [Configuration](/reference/configuration/providers/#anthropicaccountpool-experimental).
 
@@ -213,6 +237,9 @@ arguments, schemas and cache markers remain unchanged. Ambiguous declarations ar
 An account switch may start a cold cache; this does not transfer caches or guarantee cache hits.
 For inline tool changes in system messages, send the required `inline-tools-2026-09-15` beta;
 the first-party native builder preserves it with typed blocks independently of client recognition.
+On a translated route the provider gets the resulting tool list: added tools are included, a new
+definition replaces the old one, and tools removed for good are left out. If every tool was removed,
+the list stays and `tool_choice` becomes `none`. Forcing a removed tool is an invalid request.
 See [Claude’s inline tool contract](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages).
 
 ## Quickstart
@@ -231,7 +258,7 @@ ocx claude
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | Auto-context compaction threshold (default `829800`); when smaller catalog windows need per-model limits, routed `ocx claude` uses session-only `--settings` instead |
 | `ANTHROPIC_MODEL` | `claudeCode.model` (optional) |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claudeCode.tierModels.haiku ?? claudeCode.smallFastModel` (optional; legacy `ANTHROPIC_SMALL_FAST_MODEL` too) |
-| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. On a local subscription launch with `nativePassthrough` enabled and 1M accounting (the default), an unset slot that qualifies for automatic marking gets the native `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]`. Fable gets `claude-fable-5-2[1m]` with Claude Code 2.1.290 or newer, and `claude-fable-5-1[1m]` when the version is older or unknown. Setting `claudeCode.contextAccounting` to `200k` disables automatic `[1m]` marking and leaves unset slots empty. |
+| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. On a local subscription launch with `nativePassthrough` enabled and 1M accounting (the default), an unset slot that qualifies for automatic marking gets its native model: `claude-opus-5-6[1m]` / `claude-sonnet-5-6[1m]` with Claude Code 2.1.354 or newer, and `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]` when the version is older or unknown. Fable gets `claude-fable-5-2[1m]` with Claude Code 2.1.290 or newer, and `claude-fable-5-1[1m]` when the version is older or unknown. Setting `claudeCode.contextAccounting` to `200k` disables automatic `[1m]` marking and leaves unset slots empty. |
 | `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE,HAIKU}_MODEL_NAME` | The `/model` label for a tier slot that OpenCodex sets to a routed alias, such as `gpt-6.1-sol (native)` for `ocx-claude-native--gpt-6.1-sol`. Without it, Claude Code labels that row with the alias. The alias stays the selected model id. When system env is on, the launchd environment and the shell hook get the same slot and label pair. A slot or label you set yourself is left alone |
 | `CLAUDE_CODE_ALWAYS_ENABLE_EFFORT` | `1` when `alwaysEnableEffort` is on (conditional) |
 | `ENABLE_TOOL_SEARCH` | `claudeCode.toolSearch` when set (conditional; not injected by default, so Claude Code's own default applies — see [MCP tool schemas fill the context](#troubleshooting)) |
@@ -402,6 +429,12 @@ working. OpenCodex only writes these variables into the `env` block of `~/.claud
   }
 }
 ```
+
+The example uses public port `10100` and the default CONNECT port `10200`.
+OpenCodex adds 100 to the public port. For public ports `65436` through `65535`,
+set `claudeCode.intercept.port` to an available TCP port on this machine to use
+first-party mode. Otherwise the intercept and picker stay off and `ocx doctor`
+skips the connection check. The main proxy keeps running.
 
 `NO_PROXY` keeps loopback traffic, such as a local HTTP MCP server on `127.0.0.1`, `localhost`,
 a `*.localhost` name, `::1` or `0.0.0.0`, off the proxy, which only tunnels HTTPS to remote
@@ -663,6 +696,19 @@ only the keys opencodex injected are removed). The proxy also writes `~/.opencod
 Claude Code CLI is present on `PATH`. Startup and `ocx ensure` remove the OpenCodex-owned hook when
 Claude Code is absent or system environment integration is inactive. Claude Desktop uses its
 separate profile and does not cause shell-hook installation.
+
+While the Opus and Sonnet slots are unset, the shared values follow the Claude Code version the
+proxy finds. If a new shell's own `claude` is older than 2.1.354, `claude-env.sh` switches that
+shell to `claude-opus-5-5[1m]` and `claude-sonnet-5-5[1m]`. It reads the version from the
+installed files without starting Claude Code, using `PATH` as it is when the file loads. If it
+cannot tell the version, the shared values stay. Apps that get their environment only from
+`launchctl` always use the shared values. If such an app runs an older Claude Code, set both slots
+in OpenCodex. A value you exported in your shell, or set with `launchctl` before opencodex
+injected that key, still wins, so change or remove it first.
+
+Each slot is handled on its own. `claude-env.sh` switches it only while it is unset in OpenCodex and
+holds exactly the automatic value. A value you export yourself is kept, unless it is identical to the
+automatic one.
 
 Disable with `claudeCode.systemEnv: false` in the configuration or with the GUI toggle. This
 feature is macOS-only; on other platforms, use `ocx claude`.
@@ -1127,6 +1173,25 @@ For translated requests, the resolved tier appears in the request log's **Reason
 Managed native Messages log enabled thinking budgets as `budget:<tokens>` when no recognized
 `output_config.effort` is present; this logging does not change the wire body.
 
+### Codex Persistent
+
+Claude Code has no Persistent level, so OpenCodex offers two ways to request Codex Persistent on a
+route that supports it: native `gpt-6.3-astra`, or a routed model whose `modelReasoningEfforts`
+entry lists `persistent`.
+
+- **Main session:** pick the `· Persistent` row in `/model`, or type the base id with a
+  `--persistent` suffix, such as `ocx-claude-native--gpt-6.3-astra--persistent`. The row is listed for
+  native models only; a routed opt-in model is selected by typing its suffixed id. The proxy strips
+  the suffix and routes the base model. The suffix is not decoded when the full id names a real
+  model (a `claudeCode.modelMap` entry, or a model the catalog or provider lists), or when the base
+  route cannot run Persistent; such an id routes as written.
+- **Generated subagents:** set `claudeCode.subagentEffort` to `persistent`.
+
+Either way the request is sent with Codex's Persistent effort and replaces the `/effort` setting.
+When the settled route is a native model, OpenCodex also adds the catalog's persistent-mode and
+turn-budget instructions after the system prompt, as the Codex CLI does, and `count_tokens` counts
+them. Their 24-hour deadline renews every 12 hours. A route without Persistent gets neither.
+
 ## Inbound translation (Messages → Responses)
 
 The proxy translates every Anthropic Messages API request into the Codex Responses API format:
@@ -1362,6 +1427,8 @@ fields; `null` resets context/blocklist/compact-window values.
 [Anthropic Verification Portal](https://portal.anthropic.com/verify) and sign in to the affected account.
 OpenCodex keeps the HTTP 403 and records `account_verification_required` in its request logs for this notice.
 
+**A Claude Code response looks stuck** — Open the request in the dashboard Logs and check **Client delivery** (#9692). Active translated requests appear under **Active requests**; open one for **Live request** details, which poll the authenticated logs read until completion. `stream` shows what Claude Code asked for (`true`, `false`, `omitted` or `unknown`). **Collected JSON** means OpenCodex returns the whole answer at the end, so no progress before completion is expected. A collected answer sent to a streaming client in one piece shows as a single SSE event stream, where buffering is also expected. On an **SSE stream**, the text delta count and the first and last text times (from the request start) show when OpenCodex queued visible text for Claude Code; heartbeats, thinking and tool input are not counted. These are counters and times only. They describe what the proxy queued, not what Claude Code displayed. **Upstream generation** separately shows estimated generated output bytes and rate, plus the last upstream output age; these include reasoning and tool input and are not token counts. Absent live measurements read **Not measured**, while 0 is an observed zero. Requests recorded before this field say **Not recorded for this request**. Native Anthropic passthrough, managed native Messages routes and the direct Antigravity lane record only the `stream` value, so their delivery shows as not measured.
+
 ### Windows Desktop apply reports `client_lifecycle_lock_failed`
 
 Update OpenCodex if Desktop apply stalls while many old lock files are present. Lifecycle acquisition
@@ -1446,6 +1513,8 @@ directives, not the Agent tool's `model` argument. Make sure the directive match
 route. Pass `"haiku"` as the model placeholder.
 
 Set `claudeCode.stabilizePromptCache` to `true` in `config.json` to peel supported trailing Claude harness notices from system instructions on translated routes. Recognized `<total_tokens>N tokens left</total_tokens>` footers are dropped, including repeated footers. TaskCreate reminders still move to a trailing user message; if only token footers were peeled, no input message is added. The default is `false`. Enable it only when this role change is appropriate for your clients. It preserves fenced examples and unmatched text; native Anthropic passthrough is unchanged. The metadata-less prompt-cache key then follows stabilized instructions. This does not create conversation identity or guarantee upstream cache hits.
+
+Set `claudeCode.compactGuidance` to `true` in `config.json` to ask for a concise Claude Code `/compact` summary on translated routes, such as native GPT models (#9691). When the final user message is Claude Code's complete compact prompt, OpenCodex adds one paragraph that targets about 3,000 to 5,000 tokens. The paragraph also says to keep pending tasks, the current work and the next step. It goes before any `/compact <instructions>` you typed, and your instructions win if they ask for a different length or detail. Output is never cut off, ordinary messages are unchanged, and native Anthropic passthrough and native Messages routes never see it. The default is `false`. A message that is a verbatim copy of the whole compact prompt is treated as a compact.
 
 On every translated Chat route, timeline reminders keep their position in the
 conversation, after any pending tool results. This prevents a newly appended

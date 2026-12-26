@@ -50,6 +50,7 @@ function printJson(value: unknown): void {
 }
 
 import { parseReasoningArgs } from "./models-custom-input";
+import { newReasoningLevelNotices } from "../server/new-reasoning-level";
 import { redactSecretArgs } from "./secret-args";
 export { parseReasoningArgs } from "./models-custom-input";
 
@@ -254,8 +255,9 @@ async function handleCustomAdd(args: string[], deps: ModelsCommandDeps): Promise
   const displayNameValue = consumeFlagValue(rest, "--display-name");
   const contextWindowValue = consumeFlagValue(rest, "--context-window");
   const modalitiesValue = consumeFlagValue(rest, "--modalities");
-  const reasoningEffortsValue = consumeFlagValue(rest, "--reasoning-efforts");
+  let reasoningEffortsValue = consumeFlagValue(rest, "--reasoning-efforts");
   const defaultEffortValue = consumeFlagValue(rest, "--default-reasoning-effort");
+  if (reasoningEffortsValue === undefined && consumeFlag(rest, "--reasoning-efforts=")) reasoningEffortsValue = "";
   rejectUnexpectedArgs(rest, ADD_USAGE);
 
   if (!provider || !modelId) fail("provider and modelId are required", ADD_USAGE);
@@ -317,6 +319,7 @@ async function handleCustomAdd(args: string[], deps: ModelsCommandDeps): Promise
     return { config, entry };
   });
   const sync = await syncCustomModelsIfLive(config, deps);
+  for (const notice of newReasoningLevelNotices(config, entry.provider, entry.modelId, entry.reasoningEfforts)) console.error(notice);
   printCustomMutation("added", entry, sync, wantsJson);
 }
 

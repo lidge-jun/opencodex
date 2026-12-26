@@ -34,6 +34,7 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "nav.codexSet", // Product name: the sidebar row reads "Codex" in every locale.
   "codexCliUpdate.tab", // Product name: the Codex CLI tab reads "Codex CLI" in every locale.
   "codexCliUpdate.provNpmGlobal", // "npm (global)": the tool name plus a word French spells the same.
+  "codexCliUpdate.fieldNode", // Product name: Node.js.
   "kiroLogin.iam", // AWS product name, retained in the original spelling.
   // The vendor name, and the Pool 2 label that de and pt also keep: "pool" is the French UI term here.
   "sidecar.poolA",
@@ -185,6 +186,9 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "integrations.tab.workbuddyAi",
   // T3 Code is a product name, identical in every locale.
   "integrations.tab.t3code",
+  // GitHub Copilot is a product name, identical in every locale.
+  "integrations.tab.githubCopilot",
+  "api.clientConfig.clientGithubCopilot",
   // Antigravity is a product name, identical in every locale.
   "gatewayClients.tab",
   "api.clientConfig.clientT3code",

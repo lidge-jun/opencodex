@@ -16,6 +16,7 @@ export { getShellEnvFilePath, installShellHook, uninstallShellHook, claudeCodeCl
 export type { SystemEnvDeps } from "./system-env-shell";
 import { systemEnvMarkerMode, withResolvedKeychainPresence, writeShellEnvFile, removeShellEnvFile } from "./system-env-shell";
 import type { SystemEnvDeps } from "./system-env-shell";
+import type { OlderClaudeCodeTier } from "../claude/shell-tier-fallback";
 
 const SYSTEM_ENV_NAMES = [
   "ANTHROPIC_BASE_URL",
@@ -178,8 +179,8 @@ function rollbackInjectedKeys(port: number, injectedKeys: string[], tracked?: Tr
  * Resolve model slots with the shared 3s context-map bound (audit R4#3).
  * Without the map, configured selectors still work and automatic tier fills are omitted.
  */
-async function computeEffectiveModelEnv(config: OcxConfig, auto?: AutoContextMode): Promise<{ modelEnv: Record<string, string>; windows: Record<string, number> }> {
-  const { boundedContextWindows, buildClaudeContextWindows, effectiveModelEnv } = await import("../claude/context-windows");
+async function computeEffectiveModelEnv(config: OcxConfig, auto?: AutoContextMode): Promise<{ modelEnv: Record<string, string>; windows: Record<string, number>; olderTiers: OlderClaudeCodeTier[] }> {
+  const { boundedContextWindows, buildClaudeContextWindows, effectiveModelEnv, olderClaudeCodeTiers, probeClaudeCodeVersionForTierFill } = await import("../claude/context-windows");
   const windows = (await boundedContextWindows(async () => {
     const { gatherRoutedModels, nativeContextLimits, visibleNativeSlugs } = await import("../codex/catalog");
     try {
@@ -191,10 +192,11 @@ async function computeEffectiveModelEnv(config: OcxConfig, auto?: AutoContextMod
       throw error;
     }
   })) ?? {};
-  const modelEnv = effectiveModelEnv(config.claudeCode, windows, auto);
+  const claudeCodeVersion = await probeClaudeCodeVersionForTierFill(config.claudeCode, windows);
+  const modelEnv = effectiveModelEnv(config.claudeCode, windows, auto, claudeCodeVersion);
   // A system-wide default would look like a user override to a launcher on a different PATH.
   if (config.claudeCode?.tierModels?.fable === undefined) delete modelEnv.ANTHROPIC_DEFAULT_FABLE_MODEL;
-  return { modelEnv, windows };
+  return { modelEnv, windows, olderTiers: olderClaudeCodeTiers(config.claudeCode, windows, auto ?? resolveAutoContext(config.claudeCode)) };
 }
 
 export async function injectSystemEnv(
@@ -317,7 +319,7 @@ export async function injectSystemEnv(
       ? undefined
       : launchctlGetenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
     const auto = resolveAutoContext(config.claudeCode, userAutoCompact);
-    const { modelEnv, windows } = await computeEffectiveModelEnv(config, auto);
+    const { modelEnv, windows, olderTiers } = await computeEffectiveModelEnv(config, auto);
     for (const [name, value] of Object.entries(modelEnv)) {
       if (name === "ANTHROPIC_MODEL") continue; // legacy slot handled by shell file only (back-compat)
       injectLever(name, value);
@@ -363,7 +365,7 @@ export async function injectSystemEnv(
     }
 
     // Shell-hook env file: works for new shells in already-running Terminal.app.
-    writeShellEnvFile(port, config, modelEnv, auto, resolvedDeps);
+    writeShellEnvFile(port, config, modelEnv, auto, resolvedDeps, olderTiers);
 
     // Gateway-model cache pre-write (devlog 030): plain `claude` sessions read the
     // picker list from ~/.claude/cache/gateway-models.json and cannot refresh it

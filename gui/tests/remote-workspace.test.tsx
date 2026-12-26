@@ -43,6 +43,36 @@ test("Remote Workspace route gates unavailable deep links and mounts when availa
   expect(host.querySelector(".remote-workspace-page")).not.toBeNull();
 });
 
+test("workspace availability follows the discovered server even when the relay URL stays the same", async () => {
+  const [{ useRemoteWorkspaceAvailability }, { act }, { createRoot }] = await Promise.all([
+    import("../src/use-remote-workspace-availability"), import("react"), import("react-dom/client"),
+  ]);
+  const pending: Array<(value: Response) => void> = [];
+  Object.defineProperty(globalThis, "fetch", {
+    configurable: true,
+    value: () => new Promise<Response>(resolve => pending.push(resolve)),
+  });
+  function Probe({ server }: { server: string }) {
+    const available = useRemoteWorkspaceAvailability("/same-relay", server, true, "remote");
+    return <span>{String(available)}</span>;
+  }
+  const host = win.document.createElement("div") as unknown as HTMLElement;
+  root = createRoot(host);
+  const render = (server: string) => act(async () => { root!.render(<Probe server={server} />); });
+  const answer = (index: number) => act(async () => { pending[index](Response.json({ available: true })); });
+  await render("A");
+  await answer(0);
+  expect(host.textContent).toBe("true");
+  await render("B");
+  expect(host.textContent).toBe("false");
+  await render("A");
+  expect(host.textContent).toBe("false");
+  await answer(1); // B responds after the return to A.
+  expect(host.textContent).toBe("false");
+  await answer(2);
+  expect(host.textContent).toBe("true");
+});
+
 test("pairing commands use native POSIX and PowerShell syntax", () => {
   const commands = remoteWorkspacePairingCommands("ABCD-EFGH-JKLM", "https://hub.example.test/a'b");
   expect(commands.posix).toContain(`'https://hub.example.test/a'"'"'b'`);

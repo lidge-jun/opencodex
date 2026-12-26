@@ -44,7 +44,7 @@ the browser or password manager's decision.
 
 **Remember this device** is off by default. On a direct HTTPS dashboard (or local loopback), it exchanges the admin token for a server-issued HttpOnly, SameSite=Strict device cookie plus a separate device proof stored in this site's localStorage. HTTPS cookies are Secure and host-only. Neither the cookie nor the proof is the admin token, and neither works alone. Cookies are shared across ports of the same hostname; the origin-scoped proof binds the remembered device to this dashboard origin. Still prefer a dedicated hostname. The admin token is never written to localStorage or sessionStorage. If browser storage is unavailable or cannot save the proof, Remember reports unavailable. On a standalone dashboard behind a TLS-terminating reverse proxy, OpenCodex sees a plain HTTP request, so by default it refuses Remember for that address; the sign-in dialog says so and turns the option off, and signing in without Remember still works. To allow it, name that one proxy with `dashboardTrustedProxy` (see [Remember behind a reverse proxy](#remember-behind-a-reverse-proxy)). A trusted Hub management listener can also remember devices.
 
-The private dashboard-sessions.json stores hashes of the cookie, proof, admin credential and browser identity, the server origin and a fixed 30-day expiry. Relaunching the Safari home-screen app resumes a short-lived GUI session while that device record is valid. Remembered sessions cannot approve consent actions: GitHub stars, reset-credit consumption, prompt-layer edits, Meta Muse sign-in, desktop compatibility changes or quota validation. Use a fresh local or paired session for those actions. Cross-origin/relayed dashboards and remote plaintext HTTP do not support Remember. Expiry, a browser identity change, or rotating the admin token and restarting the server requires sign-in again.
+The private dashboard-sessions.json stores hashes of the cookie, proof, admin credential and browser identity, the server origin and a fixed 30-day expiry. Relaunching the Safari home-screen app resumes a short-lived GUI session while that device record is valid. Remembered sessions cannot approve consent actions: GitHub stars, reset-credit consumption, prompt-layer edits, Meta Muse sign-in, desktop compatibility changes or quota validation. Use a fresh local or paired session for those actions. The reset dialogs disable spending and say so when the current sign-in cannot do it. A standalone proxy bound to a non-loopback address such as `0.0.0.0` issues neither session, so its dashboard can show resets but not spend them. Use the [hub role](/guides/remote-hub/) with HTTPS pairing or Tailscale sign-in there. On a shared host, do not switch to a loopback bind just for this: a loopback bind does not check proxy API keys, so every local user could use the proxy. Cross-origin/relayed dashboards and remote plaintext HTTP do not support Remember. Expiry, a browser identity change, or rotating the admin token and restarting the server requires sign-in again.
 
 Successful **Forget this device** in the sidebar or mobile action bar (and session logout) immediately revokes the record and all sessions resumed from it, and removes the browser proof. Failed logout keeps the proof so you can retry. The server syncs the record contents before publishing the change; directory-entry durability after a crash is best effort. Older remembered bearer-token keys are removed without being read or migrated. Use only on a device you trust. This does not make Safari offer password AutoFill.
 
@@ -171,8 +171,8 @@ is visible) and never forces an upstream refresh.
 - Critical prepaid credits (90% or more used) take the headline when the preferred regular window
   is not critical. If that window is also critical, it remains the headline.
 - A chip turns amber at 70% used and red at 90% used.
-- Hover or keyboard-focus a chip to see every reported window with its reset time and the time the
-  reading was taken. The details stay open as the pointer moves from the chip into the popover,
+- Hover or keyboard-focus a chip to see each reported window, its observation time and any
+  reported reset time. The details stay open as the pointer moves from the chip into the popover,
   including across the small visual gap. On a touch screen, the first tap shows those details.
 - Click a chip (or tap it a second time) to open that provider's Accounts tab in Providers, where
   its accounts or API keys are managed. The popover's **Open account management** link opens the
@@ -180,10 +180,10 @@ is visible) and never forces an upstream refresh.
   popover and returns focus to the chip when focus was inside the popover.
 - The bar always stays on one line. When the chips do not fit, scroll it sideways or use the « and
   » buttons at either end.
-- After an eligible proxied API-key response from OpenAI, xAI, Groq, Anthropic, or Mistral, separate
-  key and model chips show the expected request and token dimensions. Missing header fields appear
-  as **Unknown**, including when the response has no rate-limit headers. Prior measured values
-  retain their original observation time and become stale at their reset; the server retains each
+- After an eligible proxied API-key response from OpenAI, xAI, Groq, Anthropic, or Mistral, the bar
+  groups readings by key and model. Each window shows **remaining / limit** or labels the one
+  available count, including zero. Windows without either count are omitted. Prior measured values
+  retain their original observation time and become stale at their reset. The server retains each
   observation for at most 24 hours. A failed dashboard poll can still show the previous snapshot.
   These display-only readings do not trigger probes or affect routing. For a keychain-backed key,
   the reading is tied to the credential already cached by routing and is withheld when that identity
@@ -191,8 +191,8 @@ is visible) and never forces an upstream refresh.
   invalidated; until then routing and the reading still use the cached credential. When that cache
   is cleared, readings are withheld until routing rereads each key. A matching reread can restore
   retained readings; responses received while the key is unverified are discarded.
-- Providers with neither a quota report nor a retained passive key observation are left out. The bar
-  is hidden when neither is available.
+- Providers without a quota report or a measured API-key count are left out. The bar is hidden
+  when neither is available.
 - The right edge shows when the dashboard last read the reports. It turns amber when the latest
   read failed and the previous reading is still shown.
 
@@ -206,11 +206,11 @@ is visible) and never forces an upstream refresh.
 | **Sidecars** | Choose the web-search model and effort plus the vision-description model. Changes apply on the next request. |
 | **Maintenance** | Resync the Codex model catalog, inspect project-local config bypass warnings, check the latest or preview release, and run an update with optional proxy restart. With restart on, Codex routing and its model catalog stay in place while the package is replaced, so a Codex app that loads them during the update still sees your routed models; the restarted proxy takes them over, and `ocx stop` restores native Codex if it never comes back. In the desktop shell, its update entry opens the native app update page instead of running the package updater. |
 | **Startup safety** | Show whether injected Codex routing survives a restart, with separate service and launcher-shim health plus exact repair commands. |
-| **Windows tray** | Install a per-user login tray for one-click proxy start, stop, restart, dashboard access, and status. The tray is a controller, not a proxy restart service. |
+| **Windows tray** | Install a per-user login tray for one-click proxy start, stop, restart, dashboard access, and status. The tray is a controller, not a proxy restart service. A healthy connected Remote Link client appears Online even when restart-safety diagnostics are unavailable and shown with a warning icon; Stop and Restart report completion from the CLI result within bounded watchdogs. |
 | **Codex autostart** | Allow an already-installed Codex launcher shim to run `ocx ensure`. This toggle does not install a shim or background service. |
 | **Telemetry** | Toggle **Share anonymous usage statistics** and inspect **Preview the JSON** under **Proxy details** (`#proxy-telemetry`). On first run or after an update while undecided, the consent popup saves a choice only when **Continue** is clicked (`PUT /api/telemetry`); dismissing it records nothing. See [Telemetry and Privacy](/guides/telemetry/). |
 | **Providers** | Add, edit, set the default (enabled providers only), enable/disable, and remove providers; manage OAuth account pools and API-key pools where supported. Removing the current default switches to the first remaining enabled provider when one exists; otherwise deletion is refused and the current default is kept. Provider Settings can disable live model discovery for endpoints with missing, slow, or oversized `/models` catalogs. For Claude (Anthropic) OAuth pools, each logged-in account shows its own 5-hour and weekly rate-limit bars (usage is per credential); a failed probe keeps the last-known bars and marks them unavailable until the next successful refresh. An account pool settings card (Claude, Claude Pool 2, and Codex usage-based switching) shows only its title and on/off switch; select the title to show its other settings, and the dashboard remembers which cards you opened. Each account's quota lists the pool name, then its 5-hour bar, then its weekly bar, each on its own line with the percentage used and the reset countdown. Refreshing quota skips paused OAuth accounts and disabled API keys; skipped rows without a cached reading remain unavailable but do not affect the refresh result. Refreshing reports failure when an unpaused OAuth account or enabled API key that supports quota reads has an unavailable reading. The Provider Overview shown when no provider is selected carries a **Refresh all quotas** control that forces one server-side re-read of every configured provider; a provider whose upstream probe fails keeps its last-good row, so the status line reports that the check completed rather than claiming every value is fresh, and each row's own age stays the per-provider freshness signal. Unsaved Settings and JSON edits are kept in memory per logical dashboard server: switching servers parks the draft, saving writes only to the server where editing began, and a changed saved configuration asks you to keep your draft or use the saved values. Keeping a JSON draft merges only your changes into the latest config and names any field changed on both sides; Settings saves only the fields you changed. On a relay that predates target-bound saves, the dashboard checks the target immediately before sending but cannot verify it atomically, and says so once; update the proxy for the stronger guarantee. Closing or reloading the dashboard discards these drafts. |
-| **Add provider** | One search above the tabs reaches all four at once — Accounts, Free, Local, Paid. While a query is live the results are grouped by tab with a count each, and the selected tab stays put rather than jumping. Press ArrowDown in the search box to focus the first available result action, skipping disabled buttons; if no action is available, focus stays in the search box. Local runtimes (Ollama, vLLM, LM Studio, LiteLLM) have their own tab, and a long provider note clamps to two lines with the full text one click away. Claude Code CLI (subscription) sits under Paid with a Subscription CLI badge, and selecting it warns that it bills the signed-in Claude subscription through `claude -p` and never uses an API key (use `anthropic-apikey` for key billing). |
+| **Add provider** | One search above the tabs reaches all four at once — Accounts, Free, Local, Paid. While a query is live the results are grouped by tab with a count each, and the selected tab stays put rather than jumping. Press ArrowDown in the search box to focus the first available result action, skipping disabled buttons; if no action is available, focus stays in the search box. Local runtimes (Ollama, vLLM, LM Studio, oMLX, Rapid-MLX, LiteLLM) have their own tab, and a long provider note clamps to two lines with the full text one click away. Claude Code CLI (subscription) sits under Paid with a Subscription CLI badge, and selecting it warns that it bills the signed-in Claude subscription through `claude -p` and never uses an API key (use `anthropic-apikey` for key billing). |
 | **Codex Auth** | Add ChatGPT/Codex pool accounts, select the next-session account, refresh 5h / weekly / 30d quotas, enable or disable quota auto-switch, set its 1–100% threshold, and configure transient-failure failover. |
 | **Subagents** | Set the first five `spawn_agent` priorities through `subagentModels`, using bare native or namespaced routed models. This is not an allowlist: unused positions may be filled from visible catalog rows. The **Workflow limits for subagents** panel sets how many turns one task may run in parallel and how many model requests and distinct subagents it may use per 10-minute window. See [workflow limits](/reference/configuration/server/#workflow-limits). |
 | **Models** | Toggle native GPT and routed models, set provider allowlists and context caps, choose v1/base/v2, and configure the v2 thread limit. The page distinguishes a catalog saved on the hub, a catalog fetched by this client, and activation in a running client. A fetch timestamp does not prove it includes the latest hub save, and runtime activation is shown as unverified. Configured providers stay visible as zero-model groups when discovery is off or returns no rows. |
@@ -251,7 +251,91 @@ separately from **Unknown** and **Other**. Selecting one app hides this breakdow
 that does not supply the breakdown shows it as unavailable; an empty breakdown means no app
 usage in the report.
 
+### Inspecting sessions and subagents
+
+Open **Usage & Logs → Sessions** to inspect prompts, responses, tool calls and cache estimates.
+Capture starts off. Enable it before sending the requests you want to compare. A link from
+Logs can open a captured session, but cannot recover a request made before capture started.
+
+The session list groups captured subagents under their parent. In the request timeline,
+expand **Subagents** to open a child or use **Parent session** to go back. Each agent has its
+own timeline and token counts. A child remains accessible when its parent is no longer in
+the retained history.
+
+A request can send only the latest messages. The inspector follows a recorded response or
+message ID and can infer a link from an unambiguous tool result. It labels uncertain or
+partial history. For [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create),
+check the current request for instructions and tools. [Messages threads](https://platform.claude.com/docs/en/build-with-claude/message-threads)
+retain the initial system prompt and tools. The reconstructed view is an estimate based on
+what the proxy observed. The raw JSON view, when available, shows the captured request
+before reconstruction, subject to redaction and size limits. A prefix change alone does
+not establish that a provider missed its cache.
+
+Captured material may include private messages and tool output. Redaction covers known
+patterns only. Disk persistence stores compressed, unencrypted files under
+`OPENCODEX_HOME/session-inspector/sessions`. Turning off capture stops new recordings.
+If the newest capture exceeds the disk limit after compression, it can stay in memory
+while it fits the memory budget.
+
+The inspector estimates the expanded size of saved diagnostics. It allows up to 16 MiB
+per turn, 64 MiB per session and 128 MiB across sessions. It can discard raw copies and
+older completed turns, omit a response or skip a new capture when active turns fill the
+budget. These limits apply only to the inspector. The client still receives its response.
+If a saved session is too large to load, **Clear all** can still remove it from disk.
+Losing a session from memory can leave a saved copy on disk. To remove one
+such copy, use its session ID if the inspector can verify the file. Reducing
+the session or turn limits also applies to saved copies within the read
+budget. Check the saved files if the inspector cannot read them.
+
+If a single delete returns 409, the inspector could not verify cleanup. Turning off
+disk persistence does not remove earlier files. If a turn moved after you turned it off,
+the inspector keeps the live session when the original is still saved. A previous copy
+may still exist outside the list. Keep the current proxy version while resolving the
+conflict. If the session limit excluded the original, raise the limit so both copies can
+load on restart, then retry. A 501 response means this build cannot safely complete
+the operation. A lower limit that would hide a protected capture can also return 501
+without changing the settings.
+
+Before switching to an older proxy, finish any pending cleanup and check the saved
+captures. Older builds can read a moved session without checking its previous location.
+Deleting it there may leave an earlier copy behind. Use **Clear all** only if you intend
+to remove every capture.
+
+Delete a single session to remove its capture. **Clear all** also removes saved captures
+that the dashboard could not load. It keeps your settings and leaves files outside the
+snapshot naming rules, such as `session.backup.json.gz`, untouched. A file named
+`backup.json.gz` still counts as a snapshot. If one file cannot be removed, Clear continues
+with the others and reports the error. In-memory captures are cleared even if the folder is
+unavailable. The error stays visible during refresh. Once storage is available, retry **Clear all**.
+Retry before restarting the proxy, since it can load files left on disk at startup.
+
+On Linux, Clear needs read access to the open directory through `/proc/self/fd`. If that
+access is unavailable, restore it or use a supported environment with the same data folder
+before retrying. Clear will not delete files by an unchecked path.
+
+On Windows ARM64, **Clear all** on the native proxy clears memory but cannot remove saved
+snapshots. Stop the
+proxy before inspecting `session-inspector/sessions` in the OpenCodex data folder. The Windows
+x64 build can clear ordinary snapshot files there. When native file attributes are available,
+the dashboard excludes reparse points from loading, storage totals and removal. ARM64 may
+list some of those files as regular captures. Check the folder for remaining captures before
+restarting ARM64, even after a successful x64 Clear. Leave redirected targets untouched.
+
+On older proxies, **Clear all** only clears loaded sessions and requires at least one loaded session.
+
 ### Filtering request logs
+
+For Codex requests, the reasoning column labels the client's initial `disabled` effort as
+**Persistent**. Hover over the label to see the recorded value. A later change appears as a
+separate step, such as **Persistent → high**. This identifies the requested mode and does
+not confirm how the provider ran the request. An outbound `disabled` value alone can also
+come from a provider mapping.
+
+In **Logs**, open a Codex login request and check **Basic information → Daybreak Blue request** alongside the served model. A saved chat preference does not prove that the client requested Blue on this turn. The row explains whether the incoming request omitted Blue, selected Standard, lacked a confirmed eligible account, stopped before dispatch, or lost the selection before transmission. After a Blue send, only the response can confirm Blue, report standard, omit confirmation, or report conflicting values. HTTP 200 alone and older records without this field cannot establish which program ran.
+
+To request Blue, use the Daybreak alias or send `access_programs.cyber=daybreak_blue` with a supported base model. For a concrete model, Pool filters accounts by the confirmed grant for that exact model before applying its normal preferences. A retry must meet the same requirement. Direct and pinned routes keep their credential restrictions.
+
+If a local Codex login request omits the program, OpenCodex checks the current thread's saved Daybreak switch. This covers automatic goal turns and native compaction. The active thread ID, OpenAI provider and model must match. Switching Daybreak off takes effect on the next request. Explicit Standard, Blue and Red choices take precedence. A child cannot inherit this preference from its parent. If the thread cannot be verified, the original request is preserved. This lookup does not apply to API keys, policy redirects or other providers.
 
 Request details prefer a recognized upstream failure cause over generic proxy-error copy. Physical sends are always shown when valid; missing or invalid accounting shows **Unavailable**, not zero. **Retries** counts sends after the first only when one fully settled, consistent attempt is recorded. Multi-attempt, unresolved, inconsistent, or lossy-normalized records omit retries instead of inventing them. Unknown persisted causes use the status-based headline without raw attribution. **Upstream reason** shows a classified provider condition (for example rate limited, quota or credits exhausted, context window exceeded, location not supported, account verification required, or model unavailable), and **Failure detail** shows text written by the proxy, such as a stall timeout or byte-cap limit. When the provider names a published error class or finish reason (for example Gemini or Vertex `INVALID_ARGUMENT`, or `MALFORMED_FUNCTION_CALL`), Failure detail also shows that token; new rows do not store the provider's own error text. Older `usage.jsonl` files may still contain it, but the dashboard drops it when reading them.
 
@@ -436,7 +520,7 @@ In **Connect → API Keys**, every row of the key table has its own delete butto
 
 ### Applying a Codex CLI update from the dashboard
 
-**Codex → Codex CLI** checks and updates the Codex CLI installation OpenCodex uses, separately from OpenCodex's own updates; it never touches the Codex desktop app. **Check for update** is read-only: it shows who installed the CLI, whether OpenCodex manages it, the installed and available versions, running Codex sessions, and why an update is refused (for example a version-manager install, an active session, or already current). An update is offered only for an applicable plan, and **Update Codex CLI** stays disabled until you tick the confirmation that only this installation changes. The dashboard applies exactly the plan on screen, then follows the job to its result (updated, not updated, refused, or unclear). An unclear result is never retried or rolled back; check the installation yourself. Running **Check for update** again discards the previous plan and confirmation. A dashboard connected to a Remote Hub shows a notice instead, because the update must run on the computer that owns the installation.
+**Codex → Codex CLI** checks and updates the Codex CLI installation OpenCodex uses, separately from OpenCodex's own updates; it never touches the Codex desktop app. **Check for update** is read-only: it shows who installed the CLI, whether OpenCodex manages it, the installed and available versions, running Codex sessions, and why an update is refused (for example a version-manager install, an active session, or already current). An update is offered only for an applicable plan, and **Update Codex CLI** stays disabled until you tick the confirmation that only this installation changes. The dashboard applies exactly the plan on screen, then follows the job to its result (updated, not updated, refused, or unclear). An unclear result is never retried or rolled back, and a process of that update may still be running. Once it has ended, run the updated `codex` with `--version` to see which version is installed. If a later update or a Codex setting is refused because an update left something behind, `ocx doctor` names it, says whether a process may still be running, and gives the steps to clear it. Running **Check for update** again discards the previous plan and confirmation. A dashboard connected to a Remote Hub shows a notice instead, because the update must run on the computer that owns the installation.
 
 The apply route requires a current explicitly paired browser session on trusted loopback ingress, matching Origin and CSRF headers, and `confirmed: true`. Automatic local sign-in, a remembered admin session, an admin token or Tailscale sign-in alone cannot authorize this action; when apply is refused for that reason the tab shows the local pairing form and the equivalent `ocx system codex-cli-update apply` command.
 
@@ -555,6 +639,8 @@ visible fields, incomplete-coverage meaning, and routing boundary.
 
 ## Starring is yours to decide, not an agent's
 
+On headless Linux without a session bus, the star check does not launch a new D-Bus session. If `gh` needs a desktop keyring to authenticate, the button can appear signed out; use an existing session bus or open the repository in a browser.
+
 The sidebar's star button — and the one-time question `ocx start` asks in an interactive
 terminal — goes through **your own `gh` login**. opencodex holds no GitHub token, and the
 only thing it learns is your yes or no.
@@ -624,7 +710,7 @@ While browser authentication is pending, the dashboard does not recommend restar
 
 ### Usage chart keyboard and touch controls
 
-Usage heatmap days have one Tab entry point. Use Up/Down for adjacent days and Left/Right for adjacent weeks. Weekly bars expose the same day details on keyboard focus, pointer hover, or touch. Day labels include the date, request count, and token count; tooltip overlays stay within the viewport.
+Usage heatmap days have one Tab entry point. Use Up/Down for adjacent days and Left/Right for adjacent weeks. Weekly bars expose the same day details on keyboard focus, pointer hover, or touch. Day labels include the date, request count, and token count. A focused bar keeps its own coverage description while another bar is hovered, then returns to the visible tooltip; tooltip overlays stay within the viewport. Daily model rows show localized **Unavailable** when no token usage is known, a numeric total when every attribution is known, and a known subtotal with a visible unavailable or partial marker and an accessible measured/total count when coverage is unavailable or incomplete; an older proxy without coverage fields keeps its previous rendering.
 
 ### Claude
 

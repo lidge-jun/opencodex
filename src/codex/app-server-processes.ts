@@ -9,6 +9,8 @@
  */
 import { execFile, execFileSync, type ExecFileException } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { isBunExecutableBasename } from "../lib/bun-executable-name";
+import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { isProcessAlive, waitForExit } from "../lib/process-control";
 import {
   resolveTrustedWindowsPowerShellExe,
@@ -100,12 +102,13 @@ export function isWindowsCodexCandidateCommandLine(commandLine: string): boolean
     || WINDOWS_CODEX_CODE_MODE_HOST_CANDIDATE_RE.test(commandLine);
 }
 
-/** Embed a regex source in a PowerShell single-quoted -match operand (`''` escapes `'`). */
+/** Embed a regex source in a PowerShell single-quoted -match operand. */
 function powerShellSingleQuotedIgnoreCaseMatch(patternSource: string): string {
-  return `'(?i)${patternSource.replace(/'/g, "''")}'`;
+  return quotePowerShell("(?i)" + patternSource);
 }
 
 export interface CodexAppServerProcess {
+  executable?: string;
   pid: number;
   commandLine: string;
 }
@@ -207,7 +210,7 @@ function isCodeModeHostToken(token: string): boolean {
 function isInterpreterToken(token: string): boolean {
   const base = tokenBasename(token);
   return base === "node" || base === "node.exe"
-    || base === "bun" || base === "bun.exe"
+    || isBunExecutableBasename(base)
     || base === "deno" || base === "deno.exe";
 }
 
@@ -466,14 +469,21 @@ function parseDarwinSnapshotOutputs(commandOutput: string, executableOutput: str
 }
 
 /**
- * Windows snapshots scoped to the invoking user via Win32_Process GetOwner.
+ * Windows snapshots scoped to the invoking user by each candidate's token SID.
  * PowerShell is the sole path: WMIC lacks reliable owner data and is disabled on
  * many Windows 11 installs; returning unscoped rows would contradict the
  * current-user restart contract.
  *
- * CIM instance methods must use Invoke-CimMethod (direct .GetOwner() calls fail).
- * Candidates are pre-filtered to Codex basename / code-mode-host command lines
- * so we do not pay GetOwner per every process on the machine.
+ * Owners come from OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) and
+ * OpenProcessToken(TOKEN_QUERY) in the same PowerShell process, not from
+ * Win32_Process GetOwner: one Invoke-CimMethod call costs about as much as the
+ * whole Win32_Process walk (0.4-1.3 s measured), so one call per candidate outran
+ * the 8 s enumeration deadline at ~20 Codex processes and the state read `unknown`.
+ * GetProcessTimes binds the opened handle to the CIM row's CreationDate so a reused
+ * PID is skipped instead of misclassified. A candidate whose token cannot be read
+ * falls back to the old per-process GetOwner (direct .GetOwner() calls fail; it must
+ * be Invoke-CimMethod). Candidates are pre-filtered to Codex basename /
+ * code-mode-host command lines.
  * Exported for the Windows integration regression that exercises the real
  * PowerShell enumeration.
  */
@@ -504,6 +514,70 @@ export function parseWindowsSnapshotOutput(output: string): ProcessSnapshot[] {
   return out;
 }
 
+/**
+ * PowerShell setting `$tok` to an in-memory P/Invoke type exposing OpenProcess,
+ * OpenProcessToken, GetProcessTimes and CloseHandle, or to `$null` when the session
+ * cannot build one (Constrained Language Mode). Emitted rather than Add-Type:
+ * Add-Type spawns csc.exe, measured at +1.9 s per scan.
+ */
+export const WINDOWS_TOKEN_TYPE_POWERSHELL = [
+  "$tok=$null",
+  "try {",
+  "  $tb=[AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'OcxTok'),'Run').DefineDynamicModule('OcxTok').DefineType('OcxTok','Public,Sealed,Abstract')",
+  "  foreach($d in @(",
+  "    @('OpenProcess','kernel32.dll',[IntPtr],@([uint32],[bool],[uint32])),",
+  "    @('OpenProcessToken','advapi32.dll',[bool],@([IntPtr],[uint32],[IntPtr].MakeByRefType())),",
+  "    @('GetProcessTimes','kernel32.dll',[bool],@([IntPtr],[IntPtr],[IntPtr],[IntPtr],[IntPtr])),",
+  "    @('CloseHandle','kernel32.dll',[bool],@([IntPtr]))",
+  "  )) {",
+  "    $tb.DefinePInvokeMethod($d[0],$d[1],'Public,Static,PinvokeImpl','Standard',$d[2],[Type[]]$d[3],'Winapi','Auto').SetImplementationFlags('PreserveSig')",
+  "  }",
+  "  $tok=$tb.CreateType()",
+  "} catch { $tok=$null }",
+].join("\n");
+
+/**
+ * PowerShell, run per Win32_Process in `$_`, setting:
+ * - `$sid` to its owner SID when the handle's creation time matches the CIM row and
+ *   the token is readable;
+ * - `$reused=$true` when the live PID has a different creation time (the CIM row's
+ *   process exited and Windows recycled the PID), so callers skip it without GetOwner;
+ * - `$sid=$null` when the type is unavailable or the handle/token/identity cannot be
+ *   read, so callers fall back to GetOwner.
+ * Needs PROCESS_QUERY_LIMITED_INFORMATION (0x1000) and TOKEN_QUERY (8). Every opened
+ * process/token handle and native buffer is released in `finally`.
+ */
+export const WINDOWS_TOKEN_SID_POWERSHELL = [
+  "$sid=$null",
+  "$reused=$false",
+  "if($tok){",
+  "  $h=[IntPtr]::Zero; $k=[IntPtr]::Zero; $b=[IntPtr]::Zero",
+  "  try {",
+  "    $h=$tok::OpenProcess(0x1000,$false,[uint32]$_.ProcessId)",
+  "    if($h -ne [IntPtr]::Zero){",
+  "      $b=[Runtime.InteropServices.Marshal]::AllocHGlobal(32)",
+  "      $b8=[IntPtr]($b.ToInt64()+8); $b16=[IntPtr]($b.ToInt64()+16); $b24=[IntPtr]($b.ToInt64()+24)",
+  "      if($tok::GetProcessTimes($h,$b,$b8,$b16,$b24)){",
+  "        $ft=[Runtime.InteropServices.Marshal]::ReadInt64($b,0)",
+  "        $cd=$_.CreationDate",
+  "        if($ft -gt 0 -and $cd){",
+  "          $ct=([datetime]$cd).ToUniversalTime().Ticks-504911232000000000",
+  "          if($ft-$ct -gt 10000 -or $ct-$ft -gt 10000){ $reused=$true }",
+  "          elseif($tok::OpenProcessToken($h,8,[ref]$k)){",
+  "            $w=$null",
+  "            try { $w=New-Object System.Security.Principal.WindowsIdentity $k; $sid=$w.User.Value } finally { if($w){$w.Dispose()} }",
+  "          }",
+  "        }",
+  "      }",
+  "    }",
+  "  } catch { $sid=$null } finally {",
+  "    if($b -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::FreeHGlobal($b)}",
+  "    if($k -ne [IntPtr]::Zero){[void]$tok::CloseHandle($k)}",
+  "    if($h -ne [IntPtr]::Zero){[void]$tok::CloseHandle($h)}",
+  "  }",
+  "}",
+].join("\n");
+
 function windowsSnapshotPowerShellCommand(): string {
   // Newlines keep -Command as a real script (space-joined statements need ';').
   // Double-quoted format string so `t expands to a real tab.
@@ -515,7 +589,10 @@ function windowsSnapshotPowerShellCommand(): string {
   const codeModeMatch = powerShellSingleQuotedIgnoreCaseMatch(WINDOWS_CODEX_CODE_MODE_HOST_CANDIDATE_RE.source);
   return [
     "$ErrorActionPreference='SilentlyContinue'",
-    "$me=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name",
+    "$id=[System.Security.Principal.WindowsIdentity]::GetCurrent()",
+    "$me=$id.Name",
+    "$mySid=$id.User.Value",
+    WINDOWS_TOKEN_TYPE_POWERSHELL,
     // -ErrorAction Stop plus the outer try is what makes a TOP-LEVEL query failure
     // observable. Under SilentlyContinue alone, a failing Get-CimInstance emits nothing
     // and the enumeration is indistinguishable from "no Codex process is running" —
@@ -531,10 +608,17 @@ function windowsSnapshotPowerShellCommand(): string {
     "  )",
     "} | ForEach-Object {",
     "  try {",
-    "    $o=Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction Stop",
-    "    if($null -eq $o -or $o.ReturnValue -ne 0 -or [string]::IsNullOrWhiteSpace($o.User)){\"__OCX_ENUM_INCOMPLETE__\"; return}",
-    "    $owner=if($o.Domain){\"$($o.Domain)\\$($o.User)\"}else{$o.User}",
-    "    if($owner -ine $me){return}",
+    WINDOWS_TOKEN_SID_POWERSHELL,
+    "    if($reused){return}",
+    "    if($sid){",
+    "      if($sid -ne $mySid){return}",
+    "      $owner=$me",
+    "    } else {",
+    "      $o=Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction Stop",
+    "      if($null -eq $o -or $o.ReturnValue -ne 0 -or [string]::IsNullOrWhiteSpace($o.User)){\"__OCX_ENUM_INCOMPLETE__\"; return}",
+    "      $owner=if($o.Domain){\"$($o.Domain)\\$($o.User)\"}else{$o.User}",
+    "      if($owner -ine $me){return}",
+    "    }",
     "    $cmd=($_.CommandLine -replace \"`t\",\" \")",
     "    \"{0}`t{1}`t{2}\" -f $_.ProcessId, $cmd, $owner",
     "  } catch { \"__OCX_ENUM_INCOMPLETE__\" }",
@@ -641,7 +725,11 @@ export function listCodexAppServerProcesses(io: CodexAppServerProcessIo = {}): C
     if (seen.has(snapshot.pid)) continue;
     if (!isCodexAppServerCommandLine(snapshot.commandLine, snapshot.executable)) continue;
     seen.add(snapshot.pid);
-    matched.push({ pid: snapshot.pid, commandLine: snapshot.commandLine });
+    matched.push({
+      pid: snapshot.pid,
+      commandLine: snapshot.commandLine,
+      ...(snapshot.executable ? { executable: snapshot.executable } : {}),
+    });
   }
   return matched;
 }
@@ -1437,6 +1525,8 @@ export interface AfterCatalogWriteAppServerOptions {
    * wrong one leaves a stale app-server serving a roster that no longer exists.
    */
   excludePids?: readonly number[];
+  /** Restrict a stop to another lifecycle owner after handling the SSH server. */
+  includeProcess?: (process: CodexAppServerProcess) => boolean;
 }
 
 export interface AfterCatalogWriteAppServerResult {
@@ -1471,7 +1561,7 @@ export function afterCatalogWriteHandleAppServers(
     return { processes: staleProcesses, warned: true, hint };
   }
   const processes = listCodexAppServerProcesses(options.io)
-    .filter(process => !excluded.has(process.pid));
+    .filter(process => !excluded.has(process.pid) && (options.includeProcess?.(process) ?? true));
   if (processes.length === 0) {
     return { processes, warned: false, hint };
   }

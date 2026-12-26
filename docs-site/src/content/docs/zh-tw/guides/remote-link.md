@@ -70,7 +70,7 @@ Host devbox
 ocx disconnect
 ```
 
-若要中斷由 Child 發起的連結，請在 Child 上執行 `ocx disconnect`。這個命令會中斷用戶端通道，並透過 SSH 在 Home 上撤銷連結。如果 Home 撤銷失敗，命令會輸出：`Home revoke failed; run ocx link revoke --link-id <linkId> on the home.`
+若要中斷由 Child 發起的連結，請在 Child 上執行 `ocx disconnect`。這個命令會中斷用戶端通道，並透過 SSH 在 Home 上撤銷連結。如果 Home 撤銷失敗，命令會輸出：`Home revoke failed; run ocx link revoke --link-id <linkId> on the home.` 此撤銷需要 Child 上的 `client-link.json`：若該檔案不存在或指向其他連結，就不會執行撤銷，也不會輸出相關訊息，因此請在重新連線前於 Home 上執行 `ocx link revoke --link-id <linkId>`。
 
 ## 安全性
 
@@ -141,7 +141,7 @@ ocx link restart-codex --link-id <id> [--scope app-server|codex] --yes [--no-wai
 | `updates` | `auto-when-idle` | `off`, `notify`, `auto-when-idle` |
 | `idleAfterMs` | `600000` (10 分鐘) | 1 到 60 分鐘 |
 
-`updates` 預設會自動讓閒置的 Child 維持與 Home 相同的版本。本版本中自動更新尚未生效；該設定現在就會儲存，因此以 `ocx link policy --updates notify` 或 `--updates off` 做出的退出選擇，在自動更新推出時依然有效。`idleAfterMs` 表示 Child 在沒有被中繼的模型請求的情況下持續多久才算閒置；它也決定 `ocx link status` 中的 `activity.idle`。
+`updates` 預設會自動讓閒置的 Child 維持與 Home 相同的版本。Windows Child 絕不會自動更新：已儲存的 `auto-when-idle` 在該處視為手動，`ocx link status --json` 中對應的項目會顯示 `update.mode: "manual"`。在 Home 不知道平台時不會顯示此欄位，例如由 Child 發起的連結。本版本中自動更新尚未生效；該設定現在就會儲存，因此以 `ocx link policy --updates notify` 或 `--updates off` 做出的退出選擇，在自動更新推出時依然有效。`idleAfterMs` 表示 Child 在沒有被中繼的模型請求的情況下持續多久才算閒置；它也決定 `ocx link status` 中的 `activity.idle`。
 
 ```text
 ocx link policy                                    # 讀取政策

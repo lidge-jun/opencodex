@@ -21,6 +21,8 @@ import {
   parseDesktopModelVisibility,
 } from "../../src/claude/desktop-model-visibility";
 import type { OcxConfig } from "../../src/types";
+import type { OcxClaudeDesktopModelVisibility as LegacyVisibility } from "../../src/types/config";
+import type { OcxClaudeDesktopModelVisibility as LeafVisibility } from "../../src/types/claude-code-config";
 import { buildClaudeDesktopState } from "../../src/server/management/shared";
 import * as desktopState from "../../src/server/management/shared";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
@@ -97,7 +99,11 @@ test("filter keeps the original list when nothing is hidden", () => {
 });
 
 test("the generated config and model options carry the persisted selection; an unreadable one lists everything", () => {
-  const options = desktop3pModelOptions({ desktopModelVisibility: { mode: "include", routes: ["xai/grok-5"] } });
+  const leaf = { mode: "include", routes: ["xai/grok-5"] } satisfies LeafVisibility;
+  const legacy: LegacyVisibility = leaf;
+  const settings = { desktopModelVisibility: legacy } satisfies NonNullable<OcxConfig["claudeCode"]>;
+  const options = desktop3pModelOptions(settings);
+  expect(options.visibility).toEqual(leaf);
   const config = generateDesktop3pConfig(10100, [], ROUTED, "ocx", "static", undefined, undefined, options) as { inferenceModels: Array<{ name: string }> };
   expect(config.inferenceModels.map(model => model.name)).toEqual([desktop3pAlias("xai", "grok-5")]);
   expect(desktop3pModelOptions({ desktopModelVisibility: { mode: "bogus" } }).visibility).toBeUndefined();

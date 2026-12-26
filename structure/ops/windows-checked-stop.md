@@ -124,11 +124,17 @@ and task-instance proof. It reserves all later steps and can use deadline slack 
 up to 10 s each. Binding reserves the 2 s task proof; the proof can use the 3 s termination window
 only if no bound target remains. During a Windows npm or pnpm package update, the first fresh
 process snapshot for a registered Scheduler task can use up to 10 s after reserving time for
-all later stop steps. A read that finishes without a usable process list (neither a timeout nor a denial) is read once more, only while a whole 5 s enumeration cap still fits before that reserved time, and the stop binds to the second read alone; a second failure refuses with nothing changed (#9270). The task-end proof keeps its 2 s cap. Reused snapshots,
+all later stop steps. A read that finishes without a usable process list (neither a timeout nor a denial) is read once more, only while a whole 5 s enumeration cap still fits before that reserved time, and the stop binds to the second read alone; a second failure refuses with nothing changed (#9270). The task-end proof of the same update can use what is left before that reserved time, from 2 s up to 10 s, because starting PowerShell alone can take longer than 2 s (#10165). The total deadline stays the same. Reused snapshots,
 ordinary CLI stops and HTTP stops retain their normal budgets.
 Windows access refusal, a helper timeout, and an unreadable process table have separate messages.
 Opening bind-time watches and the other authorization calls have no individual cap. Authorization
-before terminating a wrapper spends time from the shared 3 s terminate-and-wait window. Part A has no
+before terminating a wrapper normally spends time from the shared 3 s terminate-and-wait window.
+For a Task Scheduler restart, the task proof and registration recheck can use up to 10 s after
+reserving every later step. If less than 2 s remains for the proof, the helper does not start.
+After any WinSW work, the restart reserves the final manager checks and later stop steps
+again against the original deadline. Only wrapper rechecks can use the remaining slack. Actual
+termination and waiting still share 3 s across all wrappers. If a recheck exhausts the
+window, the restart preserves earlier changes without reporting a new termination. Part A has no
 overall cap either, so a caller with a tighter bound than the sum of the caps (the `/api/stop`
 route's 4 s sweep and 6 s Part A in 030) needs an outer race or smaller caps.
 
@@ -170,7 +176,10 @@ in one Task Scheduler COM session. It passes the registered XML and the helper's
 base64 UTF-8 to preserve Unicode through the console. The live adapter checks the recognized task
 shape, the exact launcher, and the single run-as principal through `src/service/windows-taskxml.ts`.
 The logon scope and every recovery-trigger scope must match the expected account. Only the
-recognized legacy shape without recovery triggers may omit the logon scope. The stop proof accepts a disabled task with the same
+recognized legacy shape without recovery triggers may omit the logon scope. A headless (S4U,
+at-startup) task has no trigger scope; its `S4U` run-as principal must match the expected account
+exactly instead, under the headless shape rules in
+[service-and-sidecars.md](service-and-sidecars.md). The stop proof accepts a disabled task with the same
 ownership evidence. Installation health still requires an enabled task.
 Each `EnginePID` requires the native identity proof described above when available.
 The CIM fallback re-reads process creation time after checking the owner SID. After approval the
@@ -191,8 +200,10 @@ objects. The final manager-state probe treats both running and queued tasks as a
 [Task Scheduler permissions](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)
 [Instance stop protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tsch/b3572584-8727-441f-83e6-9b02101ea7f4)
 
-The task's running state is read from `schtasks /query /fo CSV`. The status words observed from shipped
-zh-CN, zh-TW, ko-KR, and ja-JP resources are recognized there, because a cold `Get-ScheduledTask` takes
+The task's running state is read from `schtasks /query /fo CSV`. For es-ES (#9728), `Listo` and
+`Deshabilitado` mean inactive. `En ejecución`, `En ejecucion` and `En cola` count as active.
+The parser also recognizes English and status words from shipped zh-CN, zh-TW, ko-KR and ja-JP
+resources. It uses this fast path because a cold `Get-ScheduledTask` takes
 1.6 s to 4.9 s (#8863) and cannot finish inside the 1 s cap. Any other localized word (French `Prêt`, for example) falls back to the numeric `TASK_STATE` read through the `Schedule.Service` COM object, which needs no module import (about 0.3 s including PowerShell startup on the reporting host): 2 and 4 (queued, running) are active, 1 and 3 (disabled, ready) are stopped, and a failed, timed-out or other value stays unknown.
 The instance stop maps an access-denied HRESULT to `denied`. A running WinSW service is only this home's manager
 when `sc qc` shows a `BINARY_PATH_NAME` naming this installation's WinSW executable, the same
@@ -217,12 +228,27 @@ read as another program holding the port.
 admission, a reused bind snapshot, the updater's authorizer, a hard cap for the route),
 `confirmWindowsServiceStop` (Part B), the mapping onto `ServiceStopOutcome` (absent, stopped;
 survived, denied and unverified-budget are failed; unknown is state-unknown), the additive
-`serviceStopReason` and the receipt record. The deadline lives in
+`serviceStopReason` and the receipt record. It also records the additive `ocx-stop/1` `settlement`
+evidence (`src/cli/stop-windows-checked.ts`): a refused Part A reports unknown ownership and an
+unsettled manager; Part B reports manager settled and endpoint `dead` only for `freed`, manager
+settled and endpoint `foreign` for a foreign listener, and fails closed on survived or unknown
+outcomes; a survivor reads endpoint `live` only when Part B identified this installation's listener,
+and `unknown` when only a late wrapper was found (`partBSettlementEvidence`). `src/cli/stop-report.ts`
+certifies teardown only when shared restoration completed with no inherited or unremoved receipt and
+no teardown obligation, quarantined receipts included, is left in the home after the stop; it omits
+the field when Windows evidence was not recorded. When `sharedTeardown` is `"failed"`, `ocx-stop/1`
+carries the additive privacy-safe `sharedTeardownFailures` array (`step`, `reason`, optional
+`retryable`) and names those closed tags in `message` (#9674); the field is omitted on every other
+outcome. `restoreSharedClientStateAfterStop` (`src/cli/stop-restore.ts`) performs bounded retries on
+transient lock/busy and Windows sharing errors before failing, and `readPendingTeardown`,
+`clearPendingTeardown`, `readLinkNativeTeardownEvidence` and `clearRestoredStopReceipts` retry
+transient Windows sharing or pre-entry `C`-lock busy errors without loosening fail-closed rules.
+The deadline lives in
 `src/service/windows-stop-deadline.ts`, and its origin depends on who is stopping. `ocx stop`
 takes `--deadline-ms <n>`, else `OCX_STOP_DEADLINE_MS` (empty or invalid counts as absent), else
 60 s, or 75 s (`WINDOWS_UPDATE_STOP_DEADLINE_MS`) for the stop child a package update marks with
 `OCX_WINDOWS_UPDATE_STOP=1` (the npm launcher and the Bun updater; the dashboard worker's update
-timeout grew by the same 15 s, #9270), measured from the command's own start: that is the operator's budget, and
+timeout counts it in full ahead of the install, #9273), measured from the command's own start: that is the operator's budget, and
 `performance.now()` counting from `performance.timeOrigin` makes it an absolute value on the Part
 A clock. Every other caller starts the default 60 s when its stop phase begins, because it
 reaches the stop after work it cannot charge to the stop — the scheduler registration and the UAC
@@ -271,6 +297,14 @@ stop instead of sliding forward.
   the manager commands and terminates are gated off once the cap has passed, including after
   asynchronous authorization. A completed late result retains known mutation and termination
   records while reporting the cap refusal instead of success.
+- `ocx service restart` on Task Scheduler writes that record too (#9270): each of its receipt-backed
+  stops (`stopProxyForServiceRestart`, `windowsPartA`) rechecks Desktop supervision, environment,
+  service ownership and registration at entry, before each service change and before claiming a receipt.
+  A refusal aborts the restart and preserves evidence of any partial stop. Part A uses its own full deadline
+  (`OCX_STOP_DEADLINE_MS` or 60 s from that stop, no Part B or orphan discovery in its budget, since the
+  restart verifies the respawn window itself), so a slow host no longer meets the route's 6 s cap.
+  Its initial process snapshot can use spare deadline up to the 10 s cold-evidence ceiling, while reserving all later work. An inconclusive Part A with no changes may use the route's capped stop after revalidation; a checked-stop refusal aborts.
+  A failed Part A that already changed the service sends no proxy stop.
 - `ocx service stop` (`src/service/cli-windows-stop.ts`) refuses on a Part A other than stopped or
   absent, claims a teardown receipt before the deferred tracked-proxy stop when this home owns the
   shared teardown (a failed claim sends no child stop), runs Part B, and clears the receipt only
@@ -342,7 +376,7 @@ this home's service wrapper") by checking the bind snapshot's ancestry of the cu
 callers opt out on purpose: `/api/stop` runs inside the wrapped proxy, and the updater's worker
 descends from the service-run proxy; both exist to end that wrapper, and ending an ancestor never
 ends the stopper. Every interactive caller (`ocx stop`, `ocx uninstall`, `ocx service`
-commands, install and switch) refuses.
+commands including the Task Scheduler restart's own Part A, install and switch) refuses.
 
 ## ARM64
 
@@ -369,5 +403,7 @@ service commands, the guarded order, `bound-stray`, the orphan-discovery cap and
 evidence snapshot), `tests/windows/windows-guarded-manager.test.ts` (the not-running promotion
 behind its registration proof) and `tests/windows/windows-stop-ocx-stop.test.ts` (plain `ocx stop`
 through the real CLI with the platform simulated).
+`tests/cli/cli-stop-shared-teardown.test.ts` covers transient shared-teardown retries, closed
+`sharedTeardownFailures` reporting, redundant receipt pruning and Windows receipt sharing retries.
 `tests/windows/windows-stop-boundary.test.ts` covers trigger ownership, cap authorization,
 mutation evidence and complete process-table retention across interrupted enrichment.

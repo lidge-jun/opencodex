@@ -147,7 +147,7 @@ native("Windows plan sharing refusals retain bounded gate and reason diagnostics
       try {
         const report = await inspectCodexCliInstall(f.deps);
         expect(report).toMatchObject({ managed: false, reason: "windows_inspection_deferred", installContentDigest: null });
-        expect(windowsCodexCliPlanRefusalForTests(report)).toEqual({ gate, reason: "open-refused" });
+        expect(windowsCodexCliPlanRefusalForTests(report)).toEqual({ gate, reason: "sharing-violation" });
         expect(JSON.stringify(report)).not.toContain(f.root);
         expect(JSON.stringify(report)).not.toContain(gate);
       } finally { expect(kernel.symbols.CloseHandle(handle)).not.toBe(0); }
@@ -160,9 +160,6 @@ native("Windows plan sharing refusals retain bounded gate and reason diagnostics
 
 test.skipIf(process.platform !== "win32")("native 8.3 spellings cannot promote version-manager ownership or query metadata", async () => {
   const f = fixture();
-  const query = spawnSync(join(process.env.SystemRoot!, "System32", "fsutil.exe"),
-    ["8dot3name", "query", f.root.slice(0, 2)], { windowsHide: true, encoding: "utf8", timeout: 5_000 });
-  expect(query.error).toBeUndefined(); expect(query.status).toBe(0);
   const { dlopen, ptr } = await import("bun:ffi");
   const kernel = dlopen("kernel32.dll", { GetShortPathNameW: { args: ["ptr", "ptr", "u32"], returns: "u32" } });
   let shortRoot: string;
@@ -174,6 +171,10 @@ test.skipIf(process.platform !== "win32")("native 8.3 spellings cannot promote v
   } finally { kernel.close(); }
   const different = shortRoot.toLowerCase() !== f.root.toLowerCase();
   if (!different) {
+    // A real alias is sufficient evidence. Only the negative case needs a volume query.
+    const query = spawnSync(join(process.env.SystemRoot!, "System32", "fsutil.exe"),
+      ["8dot3name", "query", f.root.slice(0, 2)], { windowsHide: true, encoding: "utf8", timeout: 5_000 });
+    expect(query.error).toBeUndefined(); expect(query.status).toBe(0);
     // Disabled creation is a real negative lane, never an early successful return.
     const settings = [...query.stdout.matchAll(/:\s*(\d)/g)].map(match => Number(match[1]));
     expect(settings.length).toBeGreaterThanOrEqual(2);

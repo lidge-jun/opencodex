@@ -32,6 +32,16 @@ const MAX_LINES: usize = 40;
 /// [`crate::supervisor::REQUESTED_RESTART_EXIT_CODE`] instead of spawning a detached replacement
 /// this app could neither see nor stop, and the supervisor starts the replacement.
 pub const SUPERVISED_ENV: &str = "OCX_DESKTOP_SUPERVISED";
+const DELEGATION_ENV: &str = "OCX_AGY_ACP_DELEGATION";
+
+// Bun fills missing environment variables from project dotenv files at startup.
+// Pass an explicit decision even when the desktop did not inherit an opt-in.
+fn delegation_value(value: Option<&str>) -> &'static str {
+    match value {
+        Some("1") => "1",
+        _ => "0",
+    }
+}
 
 /// Told which child ended, and how, once its exit is recorded.
 pub type ExitHook = Arc<dyn Fn(u32, SidecarExit) + Send + Sync>;
@@ -198,12 +208,14 @@ pub fn start(
         .map_err(|error| error.to_string())?
         .join("gui")
         .join("dist");
+    let delegation = std::env::var(DELEGATION_ENV);
     let mut command = app
         .shell()
         .sidecar("ocx")
         .map_err(|error| error.to_string())?
         .args(["start", "--port", &endpoint.port.to_string()])
         .env("OPENCODEX_GUI_DIST", gui_dist)
+        .env(DELEGATION_ENV, delegation_value(delegation.as_deref().ok()))
         .env(SUPERVISED_ENV, "1");
     // The installer's opt-out could not be saved: keep this session from sending anything.
     if crate::installer_telemetry::sidecar_env_opt_out() {
@@ -218,8 +230,23 @@ pub fn start(
 
 #[cfg(test)]
 mod tests {
-    use super::{SidecarEvent, SidecarExit, SidecarWatch, MAX_LINES};
+    use super::{delegation_value, SidecarEvent, SidecarExit, SidecarWatch, MAX_LINES};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn delegation_requires_an_exact_desktop_opt_in() {
+        assert_eq!(delegation_value(Some("1")), "1");
+        for value in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("true"),
+            Some(" 1"),
+            Some("1 "),
+        ] {
+            assert_eq!(delegation_value(value), "0");
+        }
+    }
 
     #[test]
     fn an_exit_reaches_the_hook_with_the_childs_pid_after_it_is_recorded() {

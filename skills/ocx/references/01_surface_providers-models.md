@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 59.
+Declared capabilities: 61.
 
 ### `ocx models price`
 
@@ -132,7 +132,7 @@ State-changing: yes. JSON mode: `payload`.
 
 ### `ocx batch submit`
 
-Usage: `ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] [--dry-run] [--json]`
+Usage: `ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] [--dry-run [--output FILE]] [--json]`
 
 Submit independent text requests to the official OpenAI Batch API (opt-in; refuses agent-driven runs).
 
@@ -146,11 +146,52 @@ Drives no management route.
 | `--prompt` | string | Shared instruction. |
 | `--file` | string | Explicit UTF-8 file; repeat for independent items. |
 | `--dry-run` | boolean | Preview without credentials or upload. |
+| `--output` | string | With --dry-run, save the exact JSONL to a new private file. |
 | `--json` | boolean | Print machine-readable results. |
+
+### `ocx batch review`
+
+Usage: `ocx batch review --input FILE --project PROJECT [--json]`
+
+Review an existing text-only Responses Batch JSONL file offline.
+
+State-changing: no. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--input` | string | UTF-8 Responses Batch JSONL file. |
+| `--project` | string | OpenAI API project ID to bind to the review. |
+| `--json` | boolean | Print the review receipt as JSON for approval. |
+
+- The receipt records the SHA-256 of the exact bytes, item IDs, model, project, endpoint and completion window. Save it for approval.
+- Review needs no configuration, credential or network access.
+
+### `ocx batch approve`
+
+Usage: `ocx batch approve --input FILE --receipt RECEIPT --project PROJECT [--dry-run] [--json]`
+
+Approve reviewed text requests for the specified OpenAI API project in an operator terminal.
+
+State-changing: yes. JSON mode: `envelope`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--input` | string | The exact JSONL file used for review. |
+| `--receipt` | string | JSON receipt saved from batch review. |
+| `--project` | string | OpenAI API project ID recorded in the receipt. |
+| `--dry-run` | boolean | Check the input and review receipt offline. |
+| `--json` | boolean | Print machine-readable results. |
+
+- Paid approval uses the active official OpenAI API key in the operator's local OpenCodex configuration. Standard input and standard error must be attached to a non-agent terminal. The confirmation defaults to No, and --json can redirect standard output.
+- The CLI rechecks both files after confirmation, pins upload and creation to the project, and makes one create attempt. Reconcile an unconfirmed create in the same project before considering a new submission.
 
 ### `ocx batch list`
 
-Usage: `ocx batch list [--after BATCH_ID] [--json]`
+Usage: `ocx batch list [--project PROJECT] [--after BATCH_ID] [--json]`
 
 Find OpenCodex batches in the same API project.
 
@@ -160,12 +201,13 @@ Drives no management route.
 
 | Flag | Value | Meaning |
 |---|---|---|
+| `--project` | string | Pin the read to this OpenAI API project. |
 | `--after` | string | Cursor from the previous page. |
 | `--json` | boolean | Print machine-readable results. |
 
 ### `ocx batch status`
 
-Usage: `ocx batch status BATCH_ID [--json]`
+Usage: `ocx batch status BATCH_ID [--project PROJECT] [--json]`
 
 Read job state and request counts.
 
@@ -175,11 +217,12 @@ Drives no management route.
 
 | Flag | Value | Meaning |
 |---|---|---|
+| `--project` | string | Pin the read to this OpenAI API project. |
 | `--json` | boolean | Print machine-readable results. |
 
 ### `ocx batch results`
 
-Usage: `ocx batch results BATCH_ID [--json]`
+Usage: `ocx batch results BATCH_ID [--project PROJECT] [--json]`
 
 Read output and errors by input ID.
 
@@ -189,6 +232,7 @@ Drives no management route.
 
 | Flag | Value | Meaning |
 |---|---|---|
+| `--project` | string | Pin the read to this OpenAI API project. |
 | `--json` | boolean | Print machine-readable results. |
 
 ### `ocx provider add`

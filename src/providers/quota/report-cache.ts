@@ -47,6 +47,8 @@ function reportOwnerCurrent(report: ProviderQuotaReport, provider: OcxProviderCo
 /** The measured quota a reset detector should observe when the shown quota is an estimate (pooled rows). */
 export const observedQuotaFor = new WeakMap<ProviderQuotaReport, ProviderQuota>();
 export const routingEvidence = new WeakMap<ProviderQuotaReport, ProviderQuotaRoutingEvidence>();
+/** Inference-only quota carried by a key report, even when no provider-wide routing binding exists. */
+export const inferenceQuotaFor = new WeakMap<ProviderQuotaReport, ProviderQuota>();
 /**
  * Credential identity captured by a probe that opted into binding; never serialized with the
  * report. Only producers whose report must not outlive its credential register here (#8290),
@@ -320,6 +322,7 @@ export function cacheKeyWithAggregationState(
         plan: codexPlanKey(account.plan) ?? null,
         paused: account.paused,
         needsReauth: account.needsReauth === true,
+        shortWindowAbsent: account.quota?.shortWindowAbsent === true,
         quota: quotaSignatureValue(providerQuotaFromCodexQuota(account.quota), now),
       }));
       const canonicalRows = rows.map(row => JSON.stringify(row)).sort();
@@ -429,9 +432,20 @@ export function keyReport(
     reportOwners.set(result, { name: provider, signature: ownerSignature(config, true), credentialBound: true });
   }
   if (!inferenceQuota) return result;
+  inferenceQuotaFor.set(result, inferenceQuota);
   const binding = providerQuotaRoutingBinding(provider, config, probedCredential);
   if (binding) routingEvidence.set(result, { quota: inferenceQuota, binding });
   return result;
+}
+
+export function keyQuotaProbeOutcome(result: ProviderQuotaProbeResult):
+  | { kind: "quota"; quota: ProviderQuota; inferenceQuota?: ProviderQuota }
+  | { kind: "empty" | "terminal" | "unavailable" } {
+  if (result === TERMINAL_QUOTA_FAILURE) return { kind: "terminal" };
+  if (result === AUTHORITATIVE_EMPTY_QUOTA) return { kind: "empty" };
+  if (!result) return { kind: "unavailable" };
+  const inferenceQuota = inferenceQuotaFor.get(result) ?? routingEvidence.get(result)?.quota;
+  return { kind: "quota", quota: result.quota, ...(inferenceQuota ? { inferenceQuota } : {}) };
 }
 
 export function tagNativeMainReport(

@@ -47,6 +47,7 @@ import {
   UsageFilterIndexPageError,
 } from "../../src/usage/filter-index";
 import * as filterIndexModule from "../../src/usage/filter-index";
+import { UsageFilterIndexPageError as ContractPageError } from "../../src/usage/filter-index-contract";
 import {
   currentUsageLogRevision,
   resetUsageReadCacheForTests,
@@ -62,6 +63,7 @@ import type { UsageTimeWindow } from "../../src/usage/time-range";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
 import type { OcxConfig } from "../../src/types/config";
 import { repoPath } from "../helpers/repo-root";
+import { rewriteInPlace } from "../helpers/rewrite-in-place";
 
 const NOW = Date.parse("2026-09-01T10:00:00.000Z");
 const PROVIDERS = ["openai", "anthropic", "google", "kimi", "grok", "deepseek", "mistral", "local"] as const;
@@ -369,6 +371,39 @@ describe("filtered usage candidate index", () => {
       const result = await expectMatchesFullScan(filter);
       expect(result.filterIndex!.candidateRows).toBeGreaterThan(0);
       expect(result.filterIndex!.candidateRows).toBeLessThan(300);
+    }
+  });
+
+  test("the client roster is pinned to the index schema version", () => {
+    // The projection stores normalized client labels. A binary with a different roster normalizes
+    // an unknown label to "unknown", so a roster change must bump the schema: a mismatch rebuilds
+    // the projection in both directions, after an upgrade and after a downgrade.
+    expect({ schemaVersion: filterIndexModule.USAGE_FILTER_INDEX_SCHEMA_VERSION, clients: [...USAGE_CLIENTS] }).toEqual({
+      schemaVersion: 6,
+      clients: [
+        "codex_cli", "codex_desktop", "codex_ide", "claude_code", "claude_desktop", "grok", "opencode", "hermes", "aside",
+        "antigravity", "agy", "t3code", "goat", "openviking-vlm", "openviking-planner", "vikingbot", "other", "unknown",
+      ],
+    });
+  });
+
+  test("a projection written before goat and t3code existed is rebuilt before it answers their filters", async () => {
+    writeRows([
+      { ...syntheticRow(0), requestId: "goat-row", client: "goat" },
+      { ...syntheticRow(1), requestId: "t3code-row", client: "t3code" },
+      syntheticRow(2),
+    ] as PersistedUsageEntry[]);
+    await getFilteredUsageAggregate({ provider: "openai" });
+    // What a schema 5 binary leaves behind: it indexed the labels it did not know as "unknown".
+    const db = new Database(usageFilterIndexPath(testDir));
+    db.query("UPDATE usage_rows SET client = 'unknown' WHERE client IN ('goat', 't3code')").run();
+    db.query("UPDATE usage_filter_index_meta SET value = '5' WHERE key = 'schema_version'").run();
+    db.close();
+    resetUsageAggregateCacheForTests();
+
+    for (const client of ["goat", "t3code"] as const) {
+      const result = await expectMatchesFullScan({ sourceFilter: { client, device: { kind: "all" } } });
+      expect({ client, requests: summary(result).summary.requests }).toEqual({ client, requests: 1 });
     }
   });
 
@@ -859,7 +894,7 @@ console.log(JSON.stringify({ requests: summary.summary.requests, candidates: res
         const lines = readFileSync(ledgerPath(), "utf8").split("\n");
         lines[0] = lines[0]!.replace('"provider":"openai"', '"provider":"google"');
         lines[2] = lines[2]!.replace('"provider":"google"', '"provider":"openai"');
-        writeFileSync(ledgerPath(), lines.join("\n"));
+        rewriteInPlace(ledgerPath(), lines.join("\n"));
       },
     });
     try {
@@ -887,7 +922,7 @@ console.log(JSON.stringify({ requests: summary.summary.requests, candidates: res
         const lines = readFileSync(ledgerPath(), "utf8").split("\n");
         // Row zero becomes a match, at the same byte length, outside the digest window.
         lines[0] = lines[0]!.replace('"provider":"openai"', '"provider":"google"');
-        writeFileSync(ledgerPath(), lines.join("\n"));
+        rewriteInPlace(ledgerPath(), lines.join("\n"));
       },
     });
     try {
@@ -910,7 +945,7 @@ console.log(JSON.stringify({ requests: summary.summary.requests, candidates: res
         const lines = readFileSync(ledgerPath(), "utf8").split("\n");
         // Same length, so only the revision check can see it; row zero now matches.
         lines[0] = lines[0]!.replace('"provider":"openai"', '"provider":"zzzzzz"');
-        writeFileSync(ledgerPath(), lines.join("\n"));
+        rewriteInPlace(ledgerPath(), lines.join("\n"));
       },
     });
     try {
@@ -1058,7 +1093,7 @@ console.log(JSON.stringify({ requests: summary.summary.requests, candidates: res
         rewritten = true;
         const lines = readFileSync(ledgerPath(), "utf8").split("\n");
         lines[0] = lines[0]!.replace('"provider":"openai"', '"provider":"google"');
-        writeFileSync(ledgerPath(), lines.join("\n"));
+        rewriteInPlace(ledgerPath(), lines.join("\n"));
       },
     });
     try {
@@ -1091,7 +1126,7 @@ console.log(JSON.stringify({ requests: summary.summary.requests, candidates: res
     // Early row zero becomes a match at the same byte length, outside the digest window.
     const lines = readFileSync(ledgerPath(), "utf8").split("\n");
     lines[0] = lines[0]!.replace('"provider":"kimi"', '"provider":"grok"');
-    writeFileSync(ledgerPath(), lines.join("\n"));
+    rewriteInPlace(ledgerPath(), lines.join("\n"));
 
     const result = await getFilteredUsageAggregate({ provider: "grok" });
     expect(result.filterIndex).toBeDefined();
@@ -1117,7 +1152,7 @@ console.log(JSON.stringify({ requests: summary.summary.requests, candidates: res
         rewritten = true;
         const lines = readFileSync(ledgerPath(), "utf8").split("\n");
         lines[0] = lines[0]!.replace('"provider":"kimi"', '"provider":"grok"');
-        writeFileSync(ledgerPath(), lines.join("\n"));
+        rewriteInPlace(ledgerPath(), lines.join("\n"));
       },
     });
     try {
@@ -1582,6 +1617,9 @@ describe("filtered usage index availability", () => {
         let caught: unknown;
         try { read!.nextPage(); } catch (error) { caught = error; }
         expect(caught).toBeInstanceOf(UsageFilterIndexPageError);
+        // Both import paths must identify the same runtime error so caller fallbacks catch it.
+        expect(UsageFilterIndexPageError).toBe(ContractPageError);
+        expect(caught).toBeInstanceOf(ContractPageError);
         expect(String((caught as UsageFilterIndexPageError).pageError)).toContain("no such table");
         expect(rolledBack).toBe(true);
       } finally {

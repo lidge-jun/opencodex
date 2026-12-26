@@ -3,23 +3,27 @@ import { samePath } from "../helpers/same-path";
  * An installed Windows CMD or PowerShell wrapper from before the bypass-token fix loads the
  * service token before honoring OCX_SHIM_BYPASS. Those wrappers carry the shim marker but no
  * Windows revision, so explicit install and auto-restore must rewrite them in place over the same
- * backing launcher, never report them healthy or "already installed". No Windows shell runs here:
- * process.platform is overridden and the wrappers are only written and read.
+ * backing launcher, never report them healthy or "already installed". No Windows shell runs here,
+ * except in the one test that says so: process.platform is overridden and the wrappers are only written and read.
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, sep } from "node:path";
-import { autoRestoreCodexShim, installCodexShim, uninstallCodexShim } from "../../src/codex/shim";
+import { autoRestoreCodexShim, diagnoseCodexShim, installCodexShim, uninstallCodexShim } from "../../src/codex/shim";
 import { createWorkerCommitWindow, createCodexCliUpdateFence, codexCliUpdateSelectionGate } from "../../src/codex/cli-update-selection-gate";
 import { sameFingerprint, stableShimPathProbe } from "../../src/codex/shim-fingerprint";
-import { ownedWrapperFingerprint, wrapperInodeIsOurs } from "../../src/codex/shim-wrapper-write";
+import { ownedWrapperFingerprint, windowsShimContent, wrapperInodeIsOurs } from "../../src/codex/shim-wrapper-write";
 import { readBoundedRegularFile } from "../../src/codex/shim-state-file";
 import { tryAcquireShimRestoreLock } from "../../src/codex/shim-restore-lock";
 import { refreshObsoleteWindowsShim } from "../../src/codex/shim-windows-refresh";
 import { legacyShimBackupPath } from "../../src/codex/shim-legacy-record";
-import { buildWindowsCodexShim, buildWindowsPowerShellCodexShim, WINDOWS_SHIM_REVISION_MARKER } from "../../src/codex/shim-templates";
+import { buildWindowsCodexShim, buildWindowsPowerShellCodexShim, isCurrentWindowsShimText, WINDOWS_SHIM_REVISION_MARKER } from "../../src/codex/shim-templates";
+import { quotePowerShell } from "../../src/lib/powershell-quote.mjs";
+import { resolveTrustedWindowsPowerShellExe } from "../../src/lib/windows-elevation";
 import { isolateCodexShimEnvironment } from "../helpers/codex-shim-install-fixture";
+import { fixturePath } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 isolateCodexShimEnvironment();
@@ -177,7 +181,7 @@ function seed(flavor: "cmd" | "ps1"): { wrapper: string; backing: string; previo
   return { wrapper, backing, previous };
 }
 
-function expectCurrent(flavor: "cmd" | "ps1", wrapper: string, backing: string): void {
+function expectCurrent(flavor: "cmd" | "ps1", wrapper: string, backing: string, native = "native fixture launcher"): void {
   const text = fs.readFileSync(wrapper, "utf8");
   expect(text).toContain(WINDOWS_SHIM_REVISION_MARKER);
   if (flavor === "cmd") {
@@ -185,7 +189,7 @@ function expectCurrent(flavor: "cmd" | "ps1", wrapper: string, backing: string):
   } else {
     expect(text).toContain("-not $env:OCX_SHIM_BYPASS -and -not $env:OPENCODEX_API_AUTH_TOKEN");
   }
-  expect(fs.readFileSync(backing, "utf8")).toBe("native fixture launcher");
+  expect(fs.readFileSync(backing, "utf8")).toBe(native);
 }
 
 describe("obsolete Windows shims are upgraded", () => {
@@ -205,6 +209,132 @@ describe("obsolete Windows shims are upgraded", () => {
       expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {} }).status).toBe("restored");
       expectCurrent(flavor, wrapper, backing);
       expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {} }).status).toBe("healthy");
+    });
+  }
+});
+
+describe("PowerShell wrappers that do not double typographic quotation marks are rewritten", () => {
+  const MARK = "\u2019";
+  /** The three wrappers of one npm installation as they were written before the marks were doubled. */
+  function seedOld(user: string, oldCmd = false) {
+    const bin = join(dir, user);
+    fs.mkdirSync(bin);
+    const [cmd, ps1, sh] = ["codex.cmd", "codex.ps1", "codex"].map(name => join(bin, name)) as [string, string, string];
+    const wrappers = [cmd, ps1, sh].map(wrapperPath => ({ originalPath: wrapperPath, wrapperPath, backupPath: legacyShimBackupPath(wrapperPath) }));
+    for (const { wrapperPath, backupPath } of wrappers) {
+      fs.writeFileSync(backupPath, "native launcher of " + basename(wrapperPath));
+      fs.writeFileSync(wrapperPath, oldCmd && wrapperPath === cmd ? previousTemplate("cmd", backupPath)
+        : windowsShimContent(wrapperPath, backupPath).replaceAll(MARK + MARK, MARK));
+    }
+    expect(fs.readFileSync(ps1, "utf8")).toContain("& '" + wrappers[1]!.backupPath.replaceAll("'", "''") + "' @args");
+    expect(fs.readFileSync(ps1, "utf8")).toContain(WINDOWS_SHIM_REVISION_MARKER);
+    fs.writeFileSync(join(dir, "codex-shim.json"), JSON.stringify({ platform: "win32", ...wrappers[0], wrappers }));
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    const texts = () => wrappers.map(file => fs.readFileSync(file.wrapperPath, "utf8"));
+    const before = texts();
+    const expectRewritten = () => {
+      const [cmdText, ps1Text, shText] = texts();
+      expect(ps1Text).toContain("& '" + wrappers[1]!.backupPath.replace(MARK, MARK + MARK) + "' @args");
+      // An older OpenCodex looks for this revision, so it does not write its own text back.
+      expect(ps1Text).toContain(WINDOWS_SHIM_REVISION_MARKER);
+      if (oldCmd) expectCurrent("cmd", cmd, wrappers[0]!.backupPath, "native launcher of codex.cmd");
+      else expect(cmdText).toBe(before[0]!);
+      expect(shText).toBe(before[2]!);
+      for (const { wrapperPath, backupPath } of wrappers) expect(fs.readFileSync(backupPath, "utf8")).toBe("native launcher of " + basename(wrapperPath));
+      expect(fs.readdirSync(bin).sort()).toEqual(wrappers.flatMap(file => [basename(file.wrapperPath), basename(file.backupPath)]).sort());
+    };
+    return { bin, wrappers, texts, before, expectRewritten };
+  }
+  const restore = (enabled = true) => autoRestoreCodexShim({ enabled: () => enabled, stabilitySleep: () => {} }).status;
+
+  for (const oldCmd of [false, true]) {
+    const cmdFate = oldCmd ? "with a CMD wrapper from before revision 1, which is refreshed too" : "and the CMD and Git Bash wrappers stay as they are";
+    test("by an explicit install, " + cmdFate, () => {
+      const { expectRewritten } = seedOld("O" + MARK + "Brien", oldCmd);
+      expect(diagnoseCodexShim().healthy).toBe(false);
+      expect(installCodexShim().installed).toBe(true);
+      expectRewritten();
+      expect(diagnoseCodexShim().healthy).toBe(true);
+      expect(installCodexShim().installed).toBe(false);
+    });
+
+    test("by auto-restore, " + cmdFate, () => {
+      const { expectRewritten } = seedOld("O" + MARK + "Brien", oldCmd);
+      expect(restore()).toBe("restored");
+      expectRewritten();
+      expect(restore()).toBe("healthy");
+    });
+  }
+
+  test("not when auto-restore is turned off", () => {
+    const { texts, before } = seedOld("O" + MARK + "Brien");
+    expect(restore(false)).toBe("disabled");
+    expect(texts()).toEqual(before);
+  });
+
+  test("not when no path has such a mark: the wrapper is right and stays healthy", () => {
+    const { texts, before } = seedOld("O'Brien");
+    expect(diagnoseCodexShim().healthy).toBe(true);
+    expect(restore()).toBe("healthy");
+    expect(installCodexShim().installed).toBe(false);
+    expect(texts()).toEqual(before);
+  });
+
+  test.skipIf(process.platform !== "win32")("the rewritten wrapper starts Codex with its arguments in Windows PowerShell, the old one does not", () => {
+    const { wrappers } = seedOld("O" + MARK + "Brien");
+    const { wrapperPath, backupPath } = wrappers[1]!;
+    fs.writeFileSync(backupPath, "Write-Output ('started ' + ($args -join '|')); exit 23\r\n");
+    const run = () => {
+      const child = spawnSync(resolveTrustedWindowsPowerShellExe(), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", wrapperPath, "resume", "a b"],
+        { encoding: "utf8", windowsHide: true, timeout: 50_000, env: { ...process.env, OCX_SHIM_BYPASS: "1" } });
+      return { status: child.status, output: child.stdout.trim() };
+    };
+    const old = run();
+    expect(old.output).not.toContain("started");
+    expect(old.status).not.toBe(23);
+    expect(installCodexShim().installed).toBe(true);
+    expect(run()).toEqual({ status: 23, output: "started resume|a b" });
+  }, 120_000);
+
+  test("the wrappers that 2.100.32 and 2.100.33 wrote in such a folder are told apart", () => {
+    // Fixed samples with their byte order mark, so that a change of the template cannot hide a mistake here.
+    const written = JSON.parse(fs.readFileSync(fixturePath("codex-powershell-shims.json"), "utf8")) as Record<string, string>;
+    expect(Object.fromEntries(Object.entries(written).map(([version, text]) => [version, { mark: text.charCodeAt(0), current: isCurrentWindowsShimText(text) }])))
+      .toEqual({ "2.100.32": { mark: 0xfeff, current: false }, "2.100.33": { mark: 0xfeff, current: true } });
+    for (const text of Object.values(written)) expect(isCurrentWindowsShimText(text.slice(1))).toBe(isCurrentWindowsShimText(text));
+  });
+
+  test("the position of the marks and other marks beside them do not matter", () => {
+    const wrapper = (value: string) => "\uFEFF#!/usr/bin/env pwsh\n# " + WINDOWS_SHIM_REVISION_MARKER + "\n& " + value + " @args\n";
+    const old = (path: string) => "'" + path.replaceAll("'", "''") + "'";
+    const [low, high] = ["\u2018", MARK];
+    for (const path of [high, "a" + high + "b", high + "a", "a" + high, low + high, high + low + high, "a" + low + high + "b", "'" + high, high + "'", "a'" + high + "'b", high + "a" + high]) {
+      expect({ path, old: isCurrentWindowsShimText(wrapper(old(path))), now: isCurrentWindowsShimText(wrapper(quotePowerShell(path))) }).toEqual({ path, old: false, now: true });
+    }
+    for (const path of ["", "a b", "O'Brien", "'", "''"]) expect(isCurrentWindowsShimText(wrapper(old(path)))).toBe(true);
+    // The one case that cannot be told apart from a doubled mark.
+    expect(isCurrentWindowsShimText(wrapper(old(high + high)))).toBe(true);
+  });
+
+  test("not when the marks are doubled already, whichever of them it is", () => {
+    for (const mark of ["\u2018", "\u2019", "\u201a", "\u201b"]) {
+      const right = windowsShimContent(join(dir, "codex.ps1"), "C:\\O" + mark + "Brien\\codex.ps1");
+      expect(right).toContain(mark + mark);
+      expect(isCurrentWindowsShimText(right)).toBe(true);
+      expect(isCurrentWindowsShimText(right.replace(mark + mark, mark))).toBe(false);
+      // In CMD such a mark has no meaning.
+      expect(isCurrentWindowsShimText(windowsShimContent(join(dir, "codex.cmd"), "C:\\O" + mark + "Brien\\codex.cmd"))).toBe(true);
+    }
+  });
+
+  for (const rewriteFirst of [false, true]) {
+    test("uninstall puts all three launchers back " + (rewriteFirst ? "after" : "without") + " the rewrite", () => {
+      const { bin, wrappers } = seedOld("O" + MARK + "Brien");
+      if (rewriteFirst) expect(installCodexShim().installed).toBe(true);
+      expect(uninstallCodexShim().removed).toBe(true);
+      for (const { originalPath } of wrappers) expect(fs.readFileSync(originalPath, "utf8")).toBe("native launcher of " + basename(originalPath));
+      expect(fs.readdirSync(bin).sort()).toEqual(["codex", "codex.cmd", "codex.ps1"]);
+      expect(fs.existsSync(join(dir, "codex-shim.json"))).toBe(false);
     });
   }
 });

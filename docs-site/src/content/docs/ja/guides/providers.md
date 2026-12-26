@@ -210,7 +210,7 @@ Kiro のログインには Kiro CLI が必要です。Unix では `curl -fsSL ht
 
 ## 3. API キーカタログ
 
-opencodex には組み込みプリセットが 115 個含まれています。キー方式 93、OAuth 18、ローカル 3、
+opencodex には組み込みプリセットが 126 個含まれています。キー方式 102、OAuth 18、ローカル 5、
 デフォルト ChatGPT 転送プリセット 1 です。ダッシュボードの **Add provider** ピッカーはキー発行ページを開き、
 入力したキーを検証した後保存します(検証はプロバイダー固有です)。主な項目は以下のとおりです:
 
@@ -353,14 +353,14 @@ Nscale の service token は [Nscale Console](https://console.nscale.com) で作
 ID には `x-api-key` で Anthropic Messages を使います。Command Code がそれらを
 `/provider/v1/messages` でのみ提供するためです。別のエンドポイントに `commandcode` という名前を
 再利用したプロバイダーは、独自の通信方式を維持します。OAuth プリセット（`command-code`）は
-保存済みアカウントの bearer を使って認証付き discovery を行い、`/alpha/generate` からの生成を
+保存済みアカウントの bearer を使って認証付き discovery を行い、`/v1/generate` からの生成を
 NDJSON としてストリーミングします。ゲートウェイがテキストとして返した MiMo のツール呼び出し
 マークアップは、実際の呼び出しと重複する場合に取り除きます。MiMo モデルでネイティブの呼び出しが
 存在しない完全な宣言済みツール呼び出しは、正常に終了した場合にのみ復元します。中断または
 フィルターされたターンではマークアップをテキストのまま残します。Provider API キーは
 [Command Code Studio](https://commandcode.ai/studio/) で作成します。
 
-**Command Code の quota:** ダッシュボードと `ocx account refresh` は、正規ホスト `https://api.commandcode.ai` 上の `/alpha/billing/credits` ウィンドウ（5時間と週次）を照会します。OAuth プリセット (`command-code`) は保存済みアカウント bearer を使い、Provider-API キープリセット (`commandcode`) は設定済みの有効キーを使います。ユーザーが編集した類似ホストは照会しません。期間支出が返る場合は、残りの monthly / purchased / free credits を USD ウィンドウとして表示します。
+**Command Code の quota:** ダッシュボードと `ocx account refresh` は、正規ホスト `https://api.commandcode.ai` 上の `/v1/billing/credits` ウィンドウ（5時間と週次）を照会します。OAuth プリセット (`command-code`) は保存済みアカウント bearer を使い、Provider-API キープリセット (`commandcode`) は設定済みの有効キーを使います。ユーザーが編集した類似ホストは照会しません。期間支出が返る場合は、残りの monthly / purchased / free credits を USD ウィンドウとして表示します。
 
 OrcaRouter のブラウザーログイン（`ocx login orcarouter-oauth`）では、キー交換の成功応答本文は
 64 KiB 以下の有効な UTF-8 JSON である必要があります。このキー交換リクエストの既存の
@@ -546,6 +546,16 @@ opencodex をローカルの OpenAI 互換サーバーに向けてください �
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1`（Responses API。プリセットでメッセージ phase の推定が有効になります） |
+| Rapid-MLX | `http://localhost:8000/v1` |
+
+組み込み ID `vllm` は、`adapter: "openai-responses"` を保存しても既定で Chat Completions を使用します。
+この組み合わせを設定すると、ダッシュボードに確認画面が表示され、プロバイダー設定にも理由が表示されます。
+特定のモデルには `providers.vllm` に `"modelAdapters": { "org/model": "openai-responses" }` を追加します。
+`org/model` は上流サーバーのモデル一覧（通常は `/v1/models`）にある正確な ID に置き換えてください。
+Responses を既定にするには、`vllm-res` など別の ID でカスタムプロバイダーを作成し、`openai-responses` を選択します。
+カスタム ID にはローカルプリセットのネットワーク権限が引き継がれません。信頼できるローカルまたはプライベートネットワークの
+サーバーに接続する場合に限り、このプロバイダーに `"allowPrivateNetwork": true` を設定してください。
 
 ## すべての OpenAI 互換エンドポイント
 

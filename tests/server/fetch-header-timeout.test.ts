@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, jest, test } from "bun:test";
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { fetchWithHeaderTimeout } from "../../src/server/responses";
-import { isNonReplayableResponse, isReplayRefusalResponse } from "../../src/lib/upstream-retry";
+import { isNonReplayableResponse, isReplayRefusalResponse, replayRefusalDetail } from "../../src/lib/upstream-retry";
 import { fetchVertexWithRetry } from "../../src/adapters/google-http";
 import { createTurnReplayState, runInTurnReplayScope, turnReplayRefusal } from "../../src/lib/turn-replay-gate";
 import type { OcxProviderConfig } from "../../src/types";
+import { holdTimer } from "../helpers/hold-timer";
 
 const servers: Array<ReturnType<typeof Bun.serve>> = [];
 
@@ -45,6 +46,7 @@ test("a dispatched POST's own header deadline refuses replay without claiming qu
   const bodyReceived = Promise.withResolvers<void>();
   const caller = new AbortController();
   let settle: ((response: Response) => void) | undefined;
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(request) {
@@ -67,10 +69,15 @@ test("a dispatched POST's own header deadline refuses replay without claiming qu
     expect(response.headers.get("retry-after")).toBeNull();
     expect(isNonReplayableResponse(response)).toBe(true);
     expect(isReplayRefusalResponse(response)).toBe(true);
+    expect(replayRefusalDetail(response)).toEqual({ code: "header_timeout", value: 300 });
     expect(await response.json()).toMatchObject({ error: {
       code: "upstream_reset_replay_refused", message: expect.stringContaining("may already have been processed"),
     } });
+    expect(warn.mock.calls.map(([line]) => String(line))).toEqual([
+      `[upstream-retry] no response headers within 300ms (${server.url.host}); request not replaced`,
+    ]);
   } finally {
+    warn.mockRestore();
     caller.abort();
     settle?.(new Response(null, { status: 499 }));
     try { await server.stop(true); } finally { jest.useRealTimers(); }
@@ -85,6 +92,8 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
     const { codexWsExecutorBinding, providerFetch, sendWithConnectionPolicy } = await import("../../src/server/responses/fetch-helpers");
     const { BOUNDED_WS_RUNTIME, streamingInit } = await import("../helpers/ws-upstream-fixtures");
     const received = Promise.withResolvers<void>();
+    // Expired by hand once the request has arrived, however long that takes.
+    const deadline = holdTimer(123_457);
     let finish: ((response: Response) => void) | undefined;
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
       await request.text(); received.resolve();
@@ -105,8 +114,10 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
     });
     try {
       const pending = runInTurnReplayScope(state, () => fetchWithHeaderTimeout(
-        "https://chatgpt.com/backend-api/codex/responses", streamingInit(), new AbortController().signal, 250, true, executor));
+        "https://chatgpt.com/backend-api/codex/responses", streamingInit(), new AbortController().signal, 123_457, true, executor));
       await Promise.race([received.promise, pending.then(() => { throw new Error("response preceded send"); })]);
+      expect(deadline.armedCount()).toBe(1);
+      deadline.expire();
       const response = await pending;
       expect((await response.json()).error.code).toBe("upstream_reset_replay_refused");
       expect(turnReplayRefusal(state)).toBe("non-replayable");
@@ -189,9 +200,13 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
 
 test("an unrelated POST TimeoutError is not our header deadline", async () => {
   const unrelated = new DOMException("Executor's independent deadline", "TimeoutError");
-  await expect(fetchWithHeaderTimeout("http://127.0.0.1:1", { method: "POST" },
-    new AbortController().signal, 300, false, (async () => { throw unrelated; }) as typeof fetch))
-    .rejects.toBe(unrelated);
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await expect(fetchWithHeaderTimeout("http://127.0.0.1:1", { method: "POST" },
+      new AbortController().signal, 300, false, (async () => { throw unrelated; }) as typeof fetch))
+      .rejects.toBe(unrelated);
+    expect(warn).not.toHaveBeenCalled();
+  } finally { warn.mockRestore(); }
 });
 
 test("caller cancellation wins even when our POST header deadline already fired", async () => {
@@ -201,8 +216,12 @@ test("caller cancellation wins even when our POST header deadline already fired"
       caller.abort(cancelled); reject(init!.signal!.reason);
     }, { once: true });
   })) as typeof fetch;
-  await expect(fetchWithHeaderTimeout("http://127.0.0.1:1", { method: "POST" },
-    caller.signal, 20, false, executor)).rejects.toBe(cancelled);
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await expect(fetchWithHeaderTimeout("http://127.0.0.1:1", { method: "POST" },
+      caller.signal, 20, false, executor)).rejects.toBe(cancelled);
+    expect(warn).not.toHaveBeenCalled();
+  } finally { warn.mockRestore(); }
 });
 
 afterEach(() => {

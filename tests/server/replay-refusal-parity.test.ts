@@ -112,7 +112,7 @@ async function sendWithClientRetries(
   url: URL,
   body: Record<string, unknown>,
   maxRetries = 2,
-): Promise<{ response: Response; attempts: number; json: { error?: { code?: string } } }> {
+): Promise<{ response: Response; attempts: number; json: { error?: { code?: string; type?: string } } }> {
   let attempts = 0;
   for (;;) {
     attempts += 1;
@@ -122,7 +122,7 @@ async function sendWithClientRetries(
       body: JSON.stringify(body),
     });
     if (attempts > maxRetries || !sdkWouldRetry(response)) {
-      return { response, attempts, json: await response.json() as { error?: { code?: string } } };
+      return { response, attempts, json: await response.json() as { error?: { code?: string; type?: string } } };
     }
     // Release the body before the next attempt, as the SDKs do.
     await response.text();
@@ -133,7 +133,7 @@ async function sendWithClientRetries(
  * Count physical upstream sends and answer each one as the fixture dictates. Everything not
  * addressed to the fixture host -- the client's own calls included -- keeps the real fetch.
  */
-function countingUpstream(answer: () => Response): () => number {
+function countingUpstream(answer: (init?: RequestInit) => Response | Promise<Response>): () => number {
   let sends = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input
@@ -141,7 +141,7 @@ function countingUpstream(answer: () => Response): () => number {
         : input.url;
     if (!url.includes(UPSTREAM_HOST)) return originalFetch(input as RequestInfo, init);
     sends += 1;
-    return answer();
+    return answer(init);
   }) as typeof fetch;
   return () => sends;
 }
@@ -152,6 +152,13 @@ function preHeaderReset(): never {
     new Error("The socket connection was closed unexpectedly."),
     { code: "ECONNRESET" },
   );
+}
+
+/** An upstream that accepts the send and never answers, so only this proxy's own deadline ends it. */
+function noHeaders(init?: RequestInit): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
+  });
 }
 
 function parityConfig(): OcxConfig {
@@ -605,15 +612,22 @@ test.each(["header", "root"] as const)("passive evidence: a model ladder stops o
   } finally { release(); resetCodexModelEntitlementCacheForTests(); clearAccountQuota(); clearCodexUpstreamHealth(); }
 });
 
-test("every HTTP surface answers an ambiguous reset with one send and no client resend", async () => {
-  saveConfig(parityConfig());
-  const sends = countingUpstream(preHeaderReset);
+test.each([
+  { ended: "reset", answer: preHeaderReset, failureDetail: { code: "connection_reset" } },
+  { ended: "header deadline", answer: noHeaders, failureDetail: { code: "header_timeout", value: 50 } },
+])("every HTTP surface answers an ambiguous $ended with one send and no client resend", async ({ answer, failureDetail }) => {
+  const config = { ...parityConfig(), connectTimeoutMs: 50, protocols: { rollout: { managedMessagesNative: true } } };
+  config.providers.claude = { ...config.providers.native!, adapter: "anthropic" };
+  saveConfig(config);
+  const sends = countingUpstream(answer);
   const server = startServer(0);
   const surfaces = [
     { name: "native Chat", path: "/v1/chat/completions", body: { model: "native/model", ...CHAT_TURN } },
     { name: "translated Chat", path: "/v1/chat/completions", body: { model: "bridged/model", ...CHAT_TURN } },
     { name: "Responses", path: "/v1/responses", body: { model: "bridged/model", ...RESPONSES_TURN } },
+    { name: "Compact", path: "/v1/responses/compact", body: { model: "bridged/model", ...RESPONSES_TURN } },
     { name: "routed Claude Messages", path: "/v1/messages", body: { model: "bridged/model", ...CLAUDE_TURN } },
+    { name: "native Claude Messages", path: "/v1/messages", body: { model: "claude/model", ...CLAUDE_TURN } },
   ];
   try {
     for (const surface of surfaces) {
@@ -630,10 +644,46 @@ test("every HTTP surface answers an ambiguous reset with one send and no client 
         status: REPLAY_REFUSED_STATUS,
         code: UPSTREAM_RESET_REPLAY_REFUSED_CODE,
       });
+      // Both Chat surfaces type the refusal as an upstream error: the provider did not
+      // throttle the turn, so a rate-limit wait would misdirect the client's backoff.
+      if (surface.path === "/v1/chat/completions") {
+        expect({ surface: surface.name, type: json.error?.type }).toEqual({
+          surface: surface.name, type: "upstream_error",
+        });
+      }
       // No wait to honour, and no automatic resend of a turn that may already have run.
       expect(response.headers.get("Retry-After")).toBeNull();
       expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe(REPLAY_REFUSAL_NO_RETRY_VALUE);
+      // One wire code covers both endings, so the row is where they can be told apart.
+      const row = getRequestLogEntries().at(-1)!;
+      expect({ surface: surface.name, failureCause: row.failureCause, failureDetail: row.failureDetail })
+        .toEqual({ surface: surface.name, failureCause: "transport-ambiguous", failureDetail });
     }
+    expect(getRequestLogEntries()).toHaveLength(surfaces.length);
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("native Chat logs a replay refusal as a transport failure", async () => {
+  saveConfig(parityConfig());
+  const sends = countingUpstream(preHeaderReset);
+  const server = startServer(0);
+  try {
+    const { response, json } = await sendWithClientRetries(new URL("/v1/chat/completions", server.url), {
+      model: "native/model", ...CHAT_TURN,
+    });
+    expect(sends()).toBe(1);
+    expect(response.status).toBe(REPLAY_REFUSED_STATUS);
+    expect(json.error).toMatchObject({ type: "upstream_error", code: UPSTREAM_RESET_REPLAY_REFUSED_CODE });
+    expect(getRequestLogEntries()).toHaveLength(1);
+    // The row says what the wire says: the proxy's own no-replay verdict on a reset it saw,
+    // not a provider rate limit, and a terminal this process wrote.
+    expect(getRequestLogEntries()[0]).toMatchObject({
+      errorCode: UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+      failureCause: "transport-ambiguous",
+      terminalSource: "synthetic",
+    });
   } finally {
     await server.stop(true);
   }
@@ -655,7 +705,75 @@ test("translated Chat logs a replay refusal as a transport failure", async () =>
       errorCode: "upstream_reset_replay_refused",
       failureCause: "transport-ambiguous",
       upstreamCondition: "upstream_failed",
+      terminalSource: "synthetic",
     });
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("translated Chat classifies failed Responses replay-refusal envelopes as upstream errors", async () => {
+  saveConfig(parityConfig());
+  const sends = countingUpstream(() => Response.json({
+    status: "failed",
+    error: {
+      type: "server_error",
+      code: UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+      message: "The upstream exchange did not complete reliably.",
+    },
+  }));
+  const server = startServer(0);
+  try {
+    const { response, attempts, json } = await sendWithClientRetries(
+      new URL("/v1/chat/completions", server.url),
+      { model: "bridged/model", ...CHAT_TURN },
+    );
+    expect({ sends: sends(), attempts }).toEqual({ sends: 1, attempts: 1 });
+    expect(response.status).toBe(REPLAY_REFUSED_STATUS);
+    expect(json.error).toMatchObject({
+      type: "upstream_error",
+      code: UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+    });
+    expect(response.headers.get("Retry-After")).toBeNull();
+    expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe(REPLAY_REFUSAL_NO_RETRY_VALUE);
+    expect(getRequestLogEntries()).toHaveLength(1);
+    expect(getRequestLogEntries()[0]).toMatchObject({
+      errorCode: UPSTREAM_RESET_REPLAY_REFUSED_CODE,
+      failureCause: "transport-ambiguous",
+      upstreamCondition: "upstream_failed",
+    });
+    // The code came from the upstream body, not from a refusal this process wrote: the row
+    // records no synthetic terminal and no cause this process did not observe.
+    expect(getRequestLogEntries()[0]?.terminalSource).toBeUndefined();
+    expect(getRequestLogEntries()[0]?.failureDetail).toBeUndefined();
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("translated Chat keeps the specific replay-refusal code a failed Responses envelope carries", async () => {
+  saveConfig(parityConfig());
+  const sends = countingUpstream(() => Response.json({
+    status: "failed",
+    error: { type: "server_error", code: "upstream_response_refused", message: "The upstream response was refused." },
+  }));
+  const server = startServer(0);
+  try {
+    const { response, attempts, json } = await sendWithClientRetries(
+      new URL("/v1/chat/completions", server.url),
+      { model: "bridged/model", ...CHAT_TURN },
+    );
+    expect({ sends: sends(), attempts }).toEqual({ sends: 1, attempts: 1 });
+    expect(response.status).toBe(REPLAY_REFUSED_STATUS);
+    expect(json.error).toMatchObject({ type: "upstream_error", code: "upstream_response_refused" });
+    expect(response.headers.get("Retry-After")).toBeNull();
+    expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe(REPLAY_REFUSAL_NO_RETRY_VALUE);
+    expect(getRequestLogEntries()).toHaveLength(1);
+    expect(getRequestLogEntries()[0]).toMatchObject({
+      errorCode: "upstream_response_refused",
+      failureCause: "transport-ambiguous",
+    });
+    expect(getRequestLogEntries()[0]?.terminalSource).toBeUndefined();
   } finally {
     await server.stop(true);
   }

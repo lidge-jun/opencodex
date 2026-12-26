@@ -42,7 +42,7 @@ function nativeTemplate(): Record<string, unknown> {
 }
 
 const EXPECTED_KEY_PROVIDER_IDS = PROVIDER_REGISTRY
-  .filter(entry => entry.authKind === "key" && !entry.deprecated && entry.id !== "antigravity-acp")
+  .filter(entry => entry.authKind === "key" && !entry.deprecated && entry.id !== "antigravity-acp" && entry.id !== "mistral-vibe-acp")
   .map(entry => entry.id);
 
 describe("provider registry parity", () => {
@@ -501,14 +501,14 @@ describe("provider registry parity", () => {
     });
 
     const minimaxModels = [
-      "MiniMax-M3.1-Flash",
+      "MiniMax-M3.1-Flash", "DeepSeek-Flash", "MiniMax-M4",
       "MiniMax-M3",
       "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
       "MiniMax-M2.5", "MiniMax-M2.5-highspeed",
       "MiniMax-M2.1", "MiniMax-M2.1-highspeed",
       "MiniMax-M2",
     ];
-    const splitModels = minimaxModels.slice(1);
+    const splitModels = minimaxModels.slice(3);
     for (const providerId of ["minimax", "minimax-cn"]) {
       const entry = PROVIDER_REGISTRY.find(provider => provider.id === providerId);
       expect(entry?.adapter).toBe("openai-chat");
@@ -527,7 +527,7 @@ describe("provider registry parity", () => {
       expect(entry?.reasoningSplitModels).toEqual(splitModels);
       expect(entry?.reasoningDetailsModels).toEqual(splitModels);
       expect(entry?.thinkingToggleModels).toEqual(["MiniMax-M3"]);
-      for (const modelId of minimaxModels.slice(2)) {
+      for (const modelId of minimaxModels.slice(4)) {
         expect(entry?.modelContextWindows?.[modelId]).toBe(204_800);
       }
     }
@@ -1208,8 +1208,8 @@ describe("provider registry parity", () => {
     expect(providerConfigSeed(litellm!).keyOptional).toBe(true);
     // claude-cli joins them as the first CLI-backed member: its row is `key` because the turn
     // leaves this machine, and keyless because the Claude Code CLI reads the operator's sign-in.
-    // antigravity-acp follows claude-cli for the same reason: the official agy CLI owns the Google sign-in.
-    expect(optionalKeyProviders).toEqual(["litellm", "mimo-free", "step-cli", "claude-cli", "antigravity-acp"]);
+    // mistral-vibe-acp, antigravity-acp and cursor-acp follow claude-cli for the same reason: the official CLI owns sign-in.
+    expect(optionalKeyProviders).toEqual(["litellm", "mistral-vibe-acp", "mimo-free", "step-cli", "claude-cli", "antigravity-acp", "cursor-acp"]);
   });
 
   test("NVIDIA NIM is free-tier priced but still requires an API key", () => {
@@ -1264,13 +1264,20 @@ describe("provider registry parity", () => {
     expect(deriveProviderPresets().find(p => p.id === "venice")).not.toHaveProperty("freeTier");
   });
 
+  test("Rapid-MLX uses the local Chat Completions preset with private-network access", () => {
+    expect(PROVIDER_REGISTRY.find(entry => entry.id === "rapid-mlx")).toMatchObject({
+      adapter: "openai-chat", baseUrl: "http://localhost:8000/v1", authKind: "local",
+      allowPrivateNetworkByDefault: true, allowBaseUrlOverride: true,
+    });
+  });
+
   test("base URL override permission is registry-only and limited to opted-in providers", () => {
     const optedIn = PROVIDER_REGISTRY.filter(entry => entry.allowBaseUrlOverride);
 
     // Registry order. OAuth entries, including both Anthropic instances, are gated by
     // providerSecureTransportConfigError; the rest are key/local providers that never send a
     // subscription bearer to the override.
-    expect(optedIn.map(entry => entry.id)).toEqual(["orcarouter-oauth", "anthropic", "anthropic2", "google-antigravity", "ollama", "vllm", "lm-studio", "moonshot", "qwen-cloud", "alibaba", "alibaba-token-plan-intl", "litellm"]);
+    expect(optedIn.map(entry => entry.id)).toEqual(["orcarouter-oauth", "anthropic", "anthropic2", "google-antigravity", "ollama", "vllm", "lm-studio", "omlx", "rapid-mlx", "moonshot", "qwen-cloud", "alibaba", "alibaba-token-plan-intl", "litellm"]);
     for (const entry of optedIn) {
       expect(providerConfigSeed(entry)).not.toHaveProperty("allowBaseUrlOverride");
     }
@@ -1495,7 +1502,7 @@ describe("provider registry parity", () => {
     const featured = deriveFeaturedProviderIds();
     expect(featured).toEqual([
       "openai", "xai", "command-code", "orcarouter-oauth", "anthropic", "anthropic2", "anthropic-apikey", "kimi", "nous", "openai-apikey", "umans", "opencode-go", "openrouter",
-      "groq", "google", "azure-openai", "ollama", "vllm", "lm-studio",
+      "groq", "google", "azure-openai", "ollama", "vllm", "lm-studio", "omlx", "rapid-mlx",
     ]);
 
     const presets = deriveProviderPresets();

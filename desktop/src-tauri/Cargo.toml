@@ -42,6 +42,11 @@ dbus = "=0.9.12"
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "=0.55.0"
 
+[profile.dev]
+# Tests inherit this profile. Avoid debug bundles and incremental state per worktree.
+debug = false
+incremental = false
+
 [profile.release]
 codegen-units = 1
 lto = "thin"

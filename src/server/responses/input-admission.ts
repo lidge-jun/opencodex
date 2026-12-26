@@ -112,10 +112,14 @@ function imageTokens(imageUrl: string): number {
   return Math.max(1, Math.ceil(decoded / IMAGE_BYTES_PER_TOKEN));
 }
 
-function contentPartTokens(part: OcxContentPart, modelId: string): number {
+function contentPartTokens(part: OcxContentPart, modelId: string, describeToolAudio = false): number {
   if (part.type === "image") return imageTokens(part.imageUrl);
   if (part.type === "video") return videoTokens(part.videoUrl);
-  if (part.type === "audio") return base64PayloadTokens(part.data, AUDIO_BYTES_PER_TOKEN);
+  if (part.type === "audio") {
+    // A wire with no audio block sends a tool result's clip as a short text marker
+    // (anthropic-wire), so the estimate charges the marker rather than bytes never carried.
+    return describeToolAudio ? estimateTokens(part.text, modelId) : base64PayloadTokens(part.data, AUDIO_BYTES_PER_TOKEN);
+  }
   // An inline document is a base64 payload, not a sentence: estimating it from its marker would
   // admit a request whose real input is orders of magnitude larger. Counted arithmetically —
   // rebuilding the data URL here would materialize a second request-sized string just to measure it.
@@ -142,11 +146,20 @@ function videoTokens(videoUrl: string): number {
   return decoded === 0 ? 0 : Math.max(1, Math.ceil(decoded / VIDEO_BYTES_PER_TOKEN));
 }
 
-function contentTokens(content: string | readonly OcxContentPart[], modelId: string): number {
+function contentTokens(content: string | readonly OcxContentPart[], modelId: string, describeToolAudio = false): number {
   if (typeof content === "string") return estimateTokens(content, modelId);
   let total = 0;
-  for (const part of content) total += contentPartTokens(part, modelId);
+  for (const part of content) total += contentPartTokens(part, modelId, describeToolAudio);
   return total;
+}
+
+/** Per-target estimate switches, decided where the target's adapter contract is known. */
+export interface InputEstimateOptions {
+  /**
+   * The target's wire replaces a tool result's audio with a short text marker, so the estimate
+   * charges the marker instead of bytes the request never carries.
+   */
+  describeToolOutputAudio?: boolean;
 }
 
 /**
@@ -158,7 +171,12 @@ function contentTokens(content: string | readonly OcxContentPart[], modelId: str
  * that counted only `{type:"text"}` would undercount exactly the turns that trigger this
  * gate. The routed provider determines whether replayed thinking reaches the wire.
  */
-export function estimateInputTokens(parsed: OcxParsedRequest, modelId: string, provider?: OcxProviderConfig): number {
+export function estimateInputTokens(
+  parsed: OcxParsedRequest,
+  modelId: string,
+  provider?: OcxProviderConfig,
+  options: InputEstimateOptions = {},
+): number {
   const { context } = parsed;
   const countThinking = provider?.adapter !== "openai-chat"
     || openAIChatSerializesThinking(provider, parsed.modelId).text;
@@ -179,7 +197,11 @@ export function estimateInputTokens(parsed: OcxParsedRequest, modelId: string, p
       if (message.kiroRedactedReasoning) total += estimateTokens(message.kiroRedactedReasoning, modelId);
       continue;
     }
-    total += contentTokens(message.content, modelId);
+    total += contentTokens(
+      message.content,
+      modelId,
+      message.role === "toolResult" && options.describeToolOutputAudio === true,
+    );
   }
 
   // Tool schemas ride every turn: name, description, and the JSON parameter schema all
@@ -381,10 +403,11 @@ export function checkComboTargetInputAdmission(
   providerName: string,
   modelId: string,
   nativeContextCap?: NativeContextLimitsInput,
+  estimateOptions: InputEstimateOptions = {},
 ): InputAdmissionResult {
   const { window, ceiling } = resolveContextLimits(provider, providerName, modelId, nativeContextCap);
   if (window === null || ceiling === null) {
-    return checkInputAdmission(parsed, provider, providerName, modelId, nativeContextCap);
+    return checkInputAdmission(parsed, provider, providerName, modelId, nativeContextCap, estimateOptions);
   }
   const requestedOutput = positive(parsed.options.maxOutputTokens);
   const targetOutput = resolveOutputCeiling(provider, providerName, modelId);
@@ -395,7 +418,7 @@ export function checkComboTargetInputAdmission(
   const requiredOutputHeadroom = requestedOutput === null
     ? (targetOutput === null ? defaultReserve : Math.min(defaultReserve, targetOutput))
     : (targetOutput === null ? requestedOutput : Math.min(requestedOutput, targetOutput));
-  const estimatedTokens = estimateInputTokens(parsed, modelId, provider);
+  const estimatedTokens = estimateInputTokens(parsed, modelId, provider, estimateOptions);
   // Apply the 1.1x estimate margin without rounding exact fits up by one token.
   const admissionEstimate = Math.ceil((estimatedTokens * 11) / 10);
   return {
@@ -419,10 +442,11 @@ export function checkInputAdmission(
   providerName: string,
   modelId: string,
   nativeContextCap?: NativeContextLimitsInput,
+  estimateOptions: InputEstimateOptions = {},
 ): InputAdmissionResult {
   const { window, ceiling } = resolveContextLimits(provider, providerName, modelId, nativeContextCap);
   if (ceiling === null) return { admitted: true, estimatedTokens: 0, ceiling: null };
-  const estimatedTokens = estimateInputTokens(parsed, modelId, provider);
+  const estimatedTokens = estimateInputTokens(parsed, modelId, provider, estimateOptions);
   return { admitted: estimatedTokens <= ceiling * ADMISSION_TOLERANCE, estimatedTokens, ceiling,
     ...(window !== ceiling ? { contextWindow: window } : {}) };
 }

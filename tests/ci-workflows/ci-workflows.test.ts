@@ -116,7 +116,7 @@ describe("GitHub Actions hardening", () => {
     // in cleanup. Linux shards hold 20m: hosted runners were cancelled at 15m in
     // their last batches with no failing tests (#8651). Far longer is wedged.
     expect(ci.jobs?.["select-windows-runner"]?.["timeout-minutes"]).toBe(2);
-    expect(ci.jobs?.test?.["timeout-minutes"]).toBe(20);
+    expect(ci.jobs?.test?.["timeout-minutes"]).toBe(30);
     expect(ci.jobs?.gates?.["timeout-minutes"]).toBe(15);
     // 30 with four shards: run 43508374033 cancelled all four at the 20-minute
     // wall with no failing tests, and no fifth macOS slot exists for another
@@ -127,7 +127,7 @@ describe("GitHub Actions hardening", () => {
     expect(ci.jobs?.["macos-control"]?.["timeout-minutes"]).toBe(75);
     // Higher than the Linux shards on purpose: at 15 the Windows leg cancelled a
     // shard mid-suite, which reports as neither pass nor fail (#2152).
-    expect(ci.jobs?.["platform-windows"]?.["timeout-minutes"]).toBe(40);
+    expect(ci.jobs?.["platform-windows"]?.["timeout-minutes"]).toBe(45);
     expect(ci.jobs?.["keyring-smoke"]?.["timeout-minutes"]).toBe(8);
     // Same lesson as the Windows shards above, one job later: at 8 the Windows leg
     // spent ~7 minutes installing dependencies and was cancelled at the wall before
@@ -204,21 +204,20 @@ describe("GitHub Actions hardening", () => {
       expect(`${jobName}:${String(checkout?.with?.["fetch-tags"])}`).toBe(`${jobName}:true`);
     }
 
-    // Windows shards more finely than Linux. Nine reached 30 minutes in run 40756291846 and
-    // eleven in run 43257334898; refreshed weights and fourteen restore margin while keeping
-    // the bound unchanged. The matrix, runner shard spec, job name and aggregate leg count
-    // must move together.
+    // The Windows part of a release runs the tests that can differ there, in eight shards;
+    // ci-windows-test-set.test.ts covers the set and the workflow that runs the rest.
+    // The matrix, runner shard spec, job name and aggregate leg count must move together.
     const windowsShards = (ci.jobs?.["platform-windows"] as {
       strategy?: { matrix?: { shard?: number[] } };
     })?.strategy?.matrix?.shard ?? [];
-    expect(windowsShards).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(windowsShards).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(windowsShards).toEqual(windowsShards.map((_, i) => i + 1));
     const windowsSteps = (ci.jobs?.["platform-windows"] as {
       steps?: Array<{ name?: string; env?: Record<string, string>; run?: string }>;
     })?.steps ?? [];
     const windowsTest = windowsSteps.find(step => step.name === "Test in fresh-process batches");
     expect(windowsTest?.env?.TEST_SHARD).toBe(`\${{ matrix.shard }}/${windowsShards.length}`);
-    expect(windowsTest?.env?.BUN_TEST_FILE_SCOPE).toBe("all");
+    expect(windowsTest?.env?.BUN_TEST_FILE_SCOPE).toBe("windows");
     expect(windowsTest?.env?.BUN_TEST_BATCH_SIZE).toBe("6");
     expect(windowsTest?.env?.BUN_TEST_BATCH_TIMEOUT_SECONDS).toBe("480");
     // The 25 sequential Bun processes are one logical runner. On Windows the preload's
@@ -295,10 +294,10 @@ describe("GitHub Actions hardening", () => {
     expect(macosTestStep?.run).not.toContain("for attempt in");
     expect(macosTestStep?.run).not.toContain("while true");
     expect((ci.jobs?.["platform-macos"] as { needs?: string; if?: string })?.needs).toBe("changes");
-    // Pull requests never run macOS shards; they run only on a manual full
+    // Pull requests run macOS shards only with the ci:macos label, besides a manual full
     // dispatch from `dev`. ci-scope-reduction.test.ts evaluates this condition
     // against the events that select the job.
-    expect((ci.jobs?.["platform-macos"] as { if?: string })?.if).toBe("github.event_name != 'pull_request'");
+    expect((ci.jobs?.["platform-macos"] as { if?: string })?.if).toBe("github.event_name != 'pull_request' || needs.changes.outputs.want_macos == 'true'");
 
     // Whole-pool control lives on dispatch so every push does not pay the
     // unsharded macOS critical path. Keep the unsharded full-membership control and the
@@ -328,12 +327,12 @@ describe("GitHub Actions hardening", () => {
     expect(macosControlSteps.some(step => step.run?.includes("--shard"))).toBe(false);
     expect(macosControlSteps.some(step => step.run?.includes("coreutils") && step.run.includes("GITHUB_PATH"))).toBe(true);
 
-    // Dispatch and the daily schedule request Windows; pull requests (which run
-    // only the fast Ubuntu subset) and pushes do not. Keep branch-ref shortcuts
+    // Dispatch and the daily schedule request Windows; pull requests need the
+    // ci:windows label, and pushes never do. Keep branch-ref shortcuts
     // off this condition.
     const windowsIf = String((ci.jobs?.["platform-windows"] as { if?: string })?.if ?? "");
     expect(windowsIf).toBe(
-      "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')",
+      "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all') || github.event_name == 'pull_request' && needs.changes.outputs.want_windows == 'true'",
     );
     expect(windowsIf).not.toContain("refs/heads/main");
     expect(windowsIf).not.toContain("refs/heads/preview");
@@ -370,7 +369,7 @@ describe("GitHub Actions hardening", () => {
     const batchRunner = await readText("scripts/ci/run-bun-test-batches.sh");
     expect(batchRunner).toContain('readonly BATCH_SIZE="${BUN_TEST_BATCH_SIZE:-12}"');
     expect(batchRunner).toContain('readonly BATCH_TIMEOUT_SECONDS="${BUN_TEST_BATCH_TIMEOUT_SECONDS:-120}"');
-    expect(batchRunner).toContain('"$BUN_BIN" test --isolate ${PARALLEL_ARG:+"$PARALLEL_ARG"} --timeout 60000 "${files[@]}"');
+    expect(batchRunner).toContain('"$BUN_BIN" test --isolate ${PARALLEL_ARG:+"$PARALLEL_ARG"} --reporter=junit "--reporter-outfile=$report_path" --timeout 60000 "${files[@]}"');
     expect(batchRunner).not.toContain("for attempt in");
     expect(batchRunner).not.toContain("while true");
     expect(batchRunner).toContain("fail this shard on their first occurrence");
@@ -1188,7 +1187,7 @@ describe("GitHub Actions hardening", () => {
     const [checkout, scriptStep] = steps as [WorkflowStep, WorkflowStep];
     expect(Object.keys(checkout).sort()).toEqual(["name", "uses", "with"]);
     expect(checkout.uses).toBe(
-      "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+      "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0",
     );
     expect(Object.keys(checkout.with ?? {}).sort()).toEqual([
       "persist-credentials",

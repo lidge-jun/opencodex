@@ -18,6 +18,17 @@ import {
 import { CLAUDE_CLI_PROFILES, type ClaudeCliProfile } from "./profiles";
 import { checkClaudeUsageAdmission, containsClaudeResetClock, recordClaudeUsageRefusal, type ClaudeAdmission } from "./usage-admission";
 import { buildStableClaudeConversationInput, CLAUDE_REPLAY_SYSTEM_PROMPT, stableClaudeToolBridge } from "./stable-replay";
+import { parseValidAutoCompactWindow } from "./stream-control";
+import { prepareClaudeReplay, refuseLossyClaudeReplay, runPersistentClaudeTurn, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
+import { claudeTranscriptCapacity, type TranscriptAdmission, waitForTranscriptCapacity } from "./transcript-capacity";
+import { getClaudeReplayHistories } from "./session-pool";
+import {
+  ClaudeStructuredOutputSchemaError,
+  createClaudeStructuredOutputEmitter,
+  prepareClaudeStructuredOutput,
+  type ClaudeStructuredOutputSpec,
+} from "./structured-output";
+export { clearClaudeCliSessionsForTests, retireAllClaudeSessions } from "./session-pool";
 
 // The coding-agent bridge is protocol-level infrastructure shared with CodeBuddy. Its MCP server
 // advertises the request's tools but never executes them; Codex (or Pi) owns execution and approval.
@@ -31,12 +42,24 @@ const TOOL_BRIDGE_SYSTEM_PROMPT = [
 ].join("\n");
 
 export type { SpawnFn } from "../coding-agent/turn";
-export type ClaudeCliAdapterDeps = CodingAgentDeps & {
+export type ClaudeCliAdapterDeps = ClaudePersistentDeps & {
+  transcriptCapacity?: () => Promise<TranscriptAdmission>;
   /** Subscription preflight; defaults to the cached local quota read. */
   usageAdmission?: (model: string) => Promise<ClaudeAdmission>;
   /** Records a limit the CLI itself reported; defaults to the shared admission cache. */
   usageRefusal?: (message: string, structuredResetAtMs?: number) => void | Promise<void>;
 };
+
+export interface ClaudeBuildArgsOptions {
+  /** Persistent conversation mode: omits `--no-session-persistence`, enables `--permission-prompt-tool stdio`. */
+  persistent?: boolean;
+  /** Explicit session UUID (`--session-id=<id>`) for a fresh persistent session. */
+  sessionId?: string;
+  /** Existing session ID (`--resume=<id>`) for cold-resuming a persistent session. */
+  resumeSessionId?: string;
+  /** Validated `CLAUDE_CODE_AUTO_COMPACT_WINDOW` override folded into `--settings`. */
+  autoCompactWindow?: number;
+}
 
 const CLAUDE_CLI_VALID_EFFORTS: ReadonlySet<string> = new Set(["low", "medium", "high", "xhigh", "max"]);
 
@@ -103,7 +126,11 @@ export const CLAUDE_CLI_QUIET_ENV: Readonly<Record<string, string>> = {
  * logged in". Measured with `claude auth status` under `env -i`: `USER` alone reports `loggedIn: true`,
  * `LOGNAME` alone or neither reports `loggedIn: false`.
  */
-export function buildChildEnv(_profile: ClaudeCliProfile, _apiKey: string): Record<string, string> {
+export function buildChildEnv(
+  _profile: ClaudeCliProfile,
+  _apiKey: string,
+  options?: { resume?: boolean },
+): Record<string, string> {
   const env: Record<string, string> = {
     ...baseScopedEnv(),
     ...CLAUDE_CLI_QUIET_ENV,
@@ -113,6 +140,14 @@ export function buildChildEnv(_profile: ClaudeCliProfile, _apiKey: string): Reco
   if (user) env.USER = user;
   const configDir = process.env.CLAUDE_CONFIG_DIR?.trim();
   if (configDir) env.CLAUDE_CONFIG_DIR = configDir;
+  const autoCompactWindow = parseValidAutoCompactWindow(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
+  if (autoCompactWindow !== undefined) {
+    env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(autoCompactWindow);
+  }
+  if (options?.resume) {
+    const inherited = process.env.MCP_CONNECTION_NONBLOCKING?.trim();
+    env.MCP_CONNECTION_NONBLOCKING = inherited === "0" || inherited === "1" ? inherited : "0";
+  }
   return env;
 }
 
@@ -136,36 +171,78 @@ export function buildChildEnv(_profile: ClaudeCliProfile, _apiKey: string): Reco
  * any caller system/developer prompt and isolated tool catalog. A caller with no prompt still
  * receives the fixed replay instructions. This explicit replacement keeps the CLI preset out.
  *
- * `--no-session-persistence` keeps every turn stateless. The client replays its own conversation
+ * On a stateless turn, `--no-session-persistence` leaves replay to the client
  * and `buildStableClaudeConversationInput` projects it into the single stream-json user frame the CLI accepts.
  *
  * There is deliberately no `--max-turns` here: this adapter bounds tool captures in the shared
  * turn runner and terminates the CLI process after the assistant's tool batch is complete.
  */
-export function buildArgs(
-  _profile: ClaudeCliProfile,
-  parsed: OcxParsedRequest,
-  provider: OcxProviderConfig,
-  systemPromptFile?: string,
-): string[] {
-  const args: string[] = [
-    "-p",
-    "--output-format", "stream-json",
-    "--input-format", "stream-json",
-    "--include-partial-messages",
-    "--verbose",
-    "--no-session-persistence",
-    "--tools", "",
-    "--strict-mcp-config",
-    "--setting-sources", "",
-    "--model", parsed.modelId,
-  ];
+function resolveClaudeCliEffort(parsed: OcxParsedRequest, provider: OcxProviderConfig): string | undefined {
   const effortModelId = modelIdWithoutBracketSuffix(parsed.modelId);
   const effortTarget = provider.modelReasoningEfforts && Object.prototype.hasOwnProperty.call(provider.modelReasoningEfforts, parsed.modelId)
     ? parsed.modelId
     : effortModelId || parsed.modelId;
   const effort = mapReasoningEffort(provider, effortTarget, parsed.options.reasoning);
-  if (effort && CLAUDE_CLI_VALID_EFFORTS.has(effort)) args.push("--effort", effort);
+  return effort && CLAUDE_CLI_VALID_EFFORTS.has(effort) ? effort : undefined;
+}
+
+export function buildArgs(
+  _profile: ClaudeCliProfile,
+  parsed: OcxParsedRequest,
+  provider: OcxProviderConfig,
+  systemPromptFile?: string,
+  options?: ClaudeBuildArgsOptions,
+): string[] {
+  const persistent = options?.persistent === true;
+  const args: string[] = persistent
+    ? [
+        "--output-format", "stream-json",
+        "--input-format", "stream-json",
+        "--include-partial-messages",
+        "--verbose",
+        "--permission-prompt-tool", "stdio",
+        "--tools", "",
+        "--strict-mcp-config",
+        "--setting-sources", "",
+        "--model", parsed.modelId,
+      ]
+    : [
+        "-p",
+        "--output-format", "stream-json",
+        "--input-format", "stream-json",
+        "--include-partial-messages",
+        "--verbose",
+        "--no-session-persistence",
+        "--tools", "",
+        "--strict-mcp-config",
+        "--setting-sources", "",
+        "--model", parsed.modelId,
+      ];
+  if (persistent) {
+    if (options?.resumeSessionId) {
+      args.push(`--resume=${options.resumeSessionId}`);
+    } else if (options?.sessionId) {
+      args.push(`--session-id=${options.sessionId}`);
+    }
+  }
+  const effort = resolveClaudeCliEffort(parsed, provider);
+  if (effort) args.push("--effort", effort);
+  if (parsed.options.hideThinkingSummary === true) {
+    args.push("--thinking-display", "omitted");
+  }
+  const settings: Record<string, unknown> = {};
+  if (parsed.options.thinkingEnabled === false) {
+    settings.alwaysThinkingEnabled = false;
+  }
+  const autoCompactWindow = options?.autoCompactWindow
+    ?? parseValidAutoCompactWindow(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
+  if (autoCompactWindow !== undefined) {
+    settings.autoCompactWindow = autoCompactWindow;
+    settings.env = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(autoCompactWindow) };
+  }
+  if (Object.keys(settings).length > 0) {
+    args.push("--settings", JSON.stringify(settings));
+  }
   if (systemPromptFile) args.push("--system-prompt-file", systemPromptFile);
   return args;
 }
@@ -241,6 +318,22 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
         emit({ type: "error", message: "Coding-agent turn was aborted before start." });
         return;
       }
+      let structuredOutput: ClaudeStructuredOutputSpec | undefined;
+      try {
+        structuredOutput = prepareClaudeStructuredOutput(parsed);
+      } catch (err) {
+        emit({
+          type: "error",
+          message: err instanceof ClaudeStructuredOutputSchemaError
+            ? err.message
+            : "Claude Code CLI could not validate the requested structured output schema.",
+          status: 400,
+          errorType: "invalid_request_error",
+          code: "structured_output_schema_invalid",
+          retryable: false,
+        });
+        return;
+      }
       const admission = await (deps.usageAdmission ?? checkClaudeUsageAdmission)(parsed.modelId);
       if (admission.state === "exhausted") {
         emit({ type: "error", message: admission.message ?? "Claude subscription usage is exhausted; launches are paused until the reset.", status: 429, errorType: "rate_limit_error", code: "claude_subscription_cooldown", retryable: false });
@@ -281,6 +374,95 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
             requireToolCall: bridge.requireToolCall,
           }
         : undefined;
+      const system = buildSystemPrompt(parsed) ?? "";
+      const toolNames = toolBridge
+        ? "External tool names in client instructions refer to these exact callable MCP names:\n"
+          + JSON.stringify(Object.fromEntries([...bridge.emittedNameMap].map(([cliName, wireName]) => [wireName, cliName])))
+        : "";
+      const stagedSystemPrompt = [system, CLAUDE_REPLAY_SYSTEM_PROMPT, structuredOutput?.promptGuidance, ...(toolBridge ? [TOOL_BRIDGE_SYSTEM_PROMPT, toolNames] : [])].filter(Boolean).join("\n\n");
+      let replay: ReturnType<typeof prepareClaudeReplay> | undefined;
+      const emitWithLoginHint = withClaudeLoginHint(emit);
+      let deliveredTerminal: Extract<AdapterEvent, { type: "done" | "incomplete" | "error" }> | undefined;
+      const deliverClientEvent = (event: AdapterEvent): void => {
+        if (event.type === "done" || event.type === "incomplete" || event.type === "error") deliveredTerminal = event;
+        replay?.observe?.(event);
+        emitWithLoginHint(event);
+      };
+      const structuredEmit = structuredOutput
+        ? createClaudeStructuredOutputEmitter(structuredOutput, deliverClientEvent)
+        : undefined;
+      const turnEmit = (event: AdapterEvent): AdapterEvent | undefined => {
+        deliveredTerminal = undefined;
+        if (structuredEmit) structuredEmit.emit(event);
+        else deliverClientEvent(event);
+        return deliveredTerminal;
+      };
+      const onCliOutputError = (message: string, rateLimitResetAt?: number): void => {
+        // The model id is caller input that reaches the CLI verbatim, and the CLI may reflect it
+        // inside its own error wording. When the model id itself carries the reset-clock
+        // phrase the refusal parser honors, a parsed reset cannot be attributed to the
+        // account — it may be the model string echoed back rather than a limit Claude
+        // reported — so text-based parsing is skipped for that turn (a structured
+        // `rate_limit_event` reset epoch from the CLI itself is not caller text).
+        const modelCarriesClock = containsClaudeResetClock(parsed.modelId);
+        if (modelCarriesClock && rateLimitResetAt === undefined) return;
+        const refusalText = modelCarriesClock ? "" : message;
+        void Promise.resolve()
+          .then(() => deps.usageRefusal
+            ? deps.usageRefusal(refusalText, rateLimitResetAt)
+            : recordClaudeUsageRefusal(refusalText, {}, rateLimitResetAt))
+          .catch(() => {});
+      };
+
+      const owner = parsed._acpResumeOwner;
+      // A stateless checkpoint and a resumable session can cover different branches.
+      const beforeCheck = owner && getClaudeReplayHistories(owner);
+      const storage = owner && !owner.signal.aborted
+        && await waitForTranscriptCapacity(deps.transcriptCapacity ?? claudeTranscriptCapacity, incoming.abortSignal);
+      if (incoming.abortSignal?.aborted || owner?.signal.aborted) {
+        emit({ type: "error", message: "Coding-agent turn was aborted before start.", retryable: false });
+        return;
+      }
+      if (owner) {
+        const autoCompactWindow = parseValidAutoCompactWindow(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
+        const turn: PersistentClaudeTurnInput = {
+          provider,
+          parsed,
+          incoming,
+          emit: turnEmit,
+          owner,
+          bridge,
+          ...(toolBridge ? { toolBridge } : {}),
+          stagedSystemPrompt,
+          ...(structuredOutput ? { structuredOutput: true } : {}),
+          effort: resolveClaudeCliEffort(parsed, provider),
+          autoCompactWindow,
+          buildArgs: (profile, req, prov, promptFilePath, opts) =>
+            buildArgs(profile, req, prov, promptFilePath, opts),
+          buildEnv: (profile, apiKey, opts) => buildChildEnv(profile, apiKey, opts),
+          classifyFailure: classifyClaudeFailure,
+          onCliOutputError,
+          deps: { ...deps, which: deps.which ?? findClaudeCliBinary },
+        };
+        try {
+          replay = prepareClaudeReplay(turn, beforeCheck, storage === true);
+        } catch {
+          emit({ type: "error", status: 502, errorType: "upstream_error", message: "Claude replay could not be prepared.", retryable: false });
+          return;
+        }
+        if (replay.matched && refuseLossyClaudeReplay(turn, storage === "busy")) {
+          return;
+        }
+        if (storage === true) {
+          try {
+            await runPersistentClaudeTurn(turn);
+          } finally {
+            structuredEmit?.finish();
+          }
+          return;
+        }
+      }
+
       // argv is world-readable via process listing, so the folded system+developer prompt is staged
       // in a private per-turn file and passed by path. The file is written even when the caller
       // sends no prompt at all: the flag replaces the harness preset with the fixed replay
@@ -290,13 +472,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
       try {
         promptDir = await mkdtemp(join(tmpdir(), "ocx-claude-cli-prompt-"));
         promptFile = join(promptDir, "system-prompt.txt");
-        const system = buildSystemPrompt(parsed) ?? "";
-        const toolNames = toolBridge
-          ? "External tool names in client instructions refer to these exact callable MCP names:\n"
-            + JSON.stringify(Object.fromEntries([...bridge.emittedNameMap].map(([cliName, wireName]) => [wireName, cliName])))
-          : "";
-        const staged = [system, CLAUDE_REPLAY_SYSTEM_PROMPT, ...(toolBridge ? [TOOL_BRIDGE_SYSTEM_PROMPT, toolNames] : [])].filter(Boolean).join("\n\n");
-        await writeFile(promptFile, staged, { encoding: "utf8", mode: 0o600, flag: "wx" });
+        await writeFile(promptFile, stagedSystemPrompt, { encoding: "utf8", mode: 0o600, flag: "wx" });
       } catch {
         if (promptDir) await rm(promptDir, { recursive: true, force: true }).catch(() => {});
         emit({
@@ -315,24 +491,9 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           provider,
           parsed,
           incoming,
-          emit: withClaudeLoginHint(emit),
+          emit: turnEmit,
           classifyFailure: classifyClaudeFailure,
-          onCliOutputError: (message, rateLimitResetAt) => {
-            // The model id is caller input that reaches the CLI verbatim, and the CLI may reflect it
-            // inside its own error wording. When the model id itself carries the reset-clock
-            // phrase the refusal parser honors, a parsed reset cannot be attributed to the
-            // account — it may be the model string echoed back rather than a limit Claude
-            // reported — so text-based parsing is skipped for that turn (a structured
-            // `rate_limit_event` reset epoch from the CLI itself is not caller text).
-            const modelCarriesClock = containsClaudeResetClock(parsed.modelId);
-            if (modelCarriesClock && rateLimitResetAt === undefined) return;
-            const refusalText = modelCarriesClock ? "" : message;
-            void Promise.resolve()
-              .then(() => deps.usageRefusal
-                ? deps.usageRefusal(refusalText, rateLimitResetAt)
-                : recordClaudeUsageRefusal(refusalText, {}, rateLimitResetAt))
-              .catch(() => {});
-          },
+          onCliOutputError,
           ...(toolBridge ? { toolBridge } : {}),
           conversationInput: buildStableClaudeConversationInput,
           buildArgs: (profile, req, prov) => buildArgs(profile as ClaudeCliProfile, req, prov, promptFile),
@@ -340,6 +501,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           deps: { ...deps, which: deps.which ?? findClaudeCliBinary },
         });
       } finally {
+        structuredEmit?.finish();
         if (promptDir) await rm(promptDir, { recursive: true, force: true }).catch(() => {});
       }
     },

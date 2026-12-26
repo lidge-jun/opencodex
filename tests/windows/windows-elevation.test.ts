@@ -8,6 +8,9 @@ import {
   assertTrustedSystemExecutableForTests,
   buildWindowsElevatedArgumentList,
   formatWindowsSchtasksError,
+  isAlwaysElevatedWindowsTokenForTests,
+  isAlwaysElevatedWindowsUser,
+  isCurrentWindowsProcessElevated,
   isOrdinaryUnelevatedWindowsTokenForTests,
   isOrdinaryUnelevatedWindowsUser,
   isWindowsAccessDenied,
@@ -53,6 +56,28 @@ describe("windows elevation helpers", () => {
     expect(tokenIsOrdinary(3, 0)).toBe(false);
     expect(tokenIsOrdinary(0, 0)).toBe(false);
     expect(tokenIsOrdinary(1, 2)).toBe(false);
+  });
+
+  test("an account always has administrator rights only with an elevated token that has no linked one", () => {
+    const always = (elevationType: number, elevated: number, success = 1) =>
+      isAlwaysElevatedWindowsTokenForTests((informationClass, value, returnedBytes) => {
+        value[0] = informationClass === 18 ? elevationType : elevated;
+        returnedBytes[0] = 4;
+        return success;
+      });
+    expect(always(1, 1)).toBe(true);
+    // An administrator who elevated this process, his normal one, and an ordinary user.
+    expect(always(2, 1)).toBe(false);
+    expect(always(3, 0)).toBe(false);
+    expect(always(1, 0)).toBe(false);
+    expect(always(1, 1, 0)).toBe(false);
+  });
+
+  test("the token of this process gives one consistent answer", () => {
+    const always = isAlwaysElevatedWindowsUser();
+    if (always) expect(isCurrentWindowsProcessElevated()).toBe(true);
+    expect(always && isOrdinaryUnelevatedWindowsUser()).toBe(false);
+    if (process.platform !== "win32") expect(always).toBe(false);
   });
 
   test("fails closed when either token query fails or returns malformed data", () => {

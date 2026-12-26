@@ -23,6 +23,7 @@ refuses the whole edit before publication, and a composite or multiline target
 value also refuses. Delimiters in quoted strings and comments do not change scope.
 Toggle reads use the same scan (`scopedBool` in `toml-read.ts`, scanner in
 `encoding.ts`), so a write and the snapshot read back agree.
+Toggle reads accept LF and CRLF files, including tables and values with trailing comments.
 An edit is also checked before publication: if the result would leave the target table
 header ambiguous or duplicated (for example a quoted or spaced `[skills]` header next to
 a `[skills]` token inside a multiline string), the edit is refused and the file is left

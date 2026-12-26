@@ -4,7 +4,7 @@
 
 <h3 align="center">Una puerta de enlace local para tus herramientas de programación con IA y sus modelos.</h3>
 <p align="center"><b>Usa los modelos que elijas con Codex, Claude Code, Claude Desktop y Grok Build.<br>
-Conecta OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code y más con configuraciones administradas.</b><br>
+Conecta OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App y más con configuraciones administradas.</b><br>
 <a href="https://opencodex.me/es/reference/client-support/">Ver todas las herramientas compatibles →</a></p>
 <p align="center">Parte de GOAT: usa tus agentes de programación con cualquier modelo en cualquier equipo → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
@@ -157,6 +157,10 @@ Los patrocinadores permiten mantener opencodex al día con los cambios de protoc
 <tr>
 <td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
 <td>Gracias a <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> por patrocinar este proyecto. RunAPI es una pasarela unificada de API de IA: una sola clave API abre un catálogo de más de 200 modelos de OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot y más. Admite los formatos OpenAI Chat Completions y Responses, Anthropic Messages y la API nativa de Gemini, según el modelo. El enrutamiento inteligente garantiza un acceso rápido y estable con conmutación automática ante fallos. El pago es por uso, con precios desde solo el 10 % de las tarifas oficiales de la API. Selecciona <code>RunAPI</code> en Añadir proveedor o ejecuta <code>ocx provider add runapi</code>.</td>
+</tr>
+<tr>
+<td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
+<td>Gracias a <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> por patrocinar este proyecto. CometAPI es una pasarela de API multimodelo compatible con OpenAI que da a los desarrolladores acceso a más de 480 modelos de IA, entre ellos GPT, Grok, Gemini y DeepSeek, mediante un único endpoint y una sola clave API. Cambia de modelo en tus flujos de trabajo de programación sin tener que gestionar claves ni facturaciones separadas por proveedor, con precios transparentes de pago por uso. Selecciona <code>CometAPI</code> en Añadir proveedor o ejecuta <code>ocx provider add cometapi</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -322,7 +326,7 @@ Un Combo JEV puede consultar un modelo de decisión autoalojado, como `tev1` de 
 
 <!-- sponsors:main-first-mention -->
 OpenAI (sesión de ChatGPT o clave API), Anthropic, Google Gemini, xAI, Kimi, Azure OpenAI, Ollama
-(local y nube), Cursor (experimental) y cualquier endpoint compatible con OpenAI. También DeepSeek, Groq, OpenRouter, [OpenDesign Go](https://go.open-design.ai/), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
+(local y nube), Cursor (experimental) y cualquier endpoint compatible con OpenAI. También DeepSeek, Groq, OpenRouter, [OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (enlace de afiliado), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
 Qwen Cloud, Qoder Global y CN (PAT oficial y CLI), SiliconFlow y más. Consulta la lista completa en `ocx init` o en la
 [guía de proveedores](https://opencodex.me/es/guides/providers/).
 

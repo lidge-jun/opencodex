@@ -30,9 +30,11 @@ export declare function createOrchestratedChildSession(options: {
 }): {
   start(): { ok: true } | { ok: false; error: "sync-in-progress" | "update-in-flight"; staleMarker?: true };
   finishPreflight(): void;
+  refuse(error: string): void;
   enterMutation(): Promise<{ ok: true } | { ok: false; error: "sync-in-progress" | "update-in-flight" | "deadline-passed" | "plan-changed" }>;
   noteUntrackedInstaller(): void;
   confirmInstallerExit(): void;
+  confirmPosixInstallerExit(): void;
   retainInstallerFence(): void;
   finish(outcome: ({ phase: "installed"; activeRoot: string } | { phase: "failed"; error?: string; rollbackPerformed?: boolean }) & { terminationConfirmed?: boolean }): void;
 };
