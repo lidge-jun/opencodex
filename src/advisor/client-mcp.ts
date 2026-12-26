@@ -5,7 +5,10 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { atomicWriteFile } from "../config/atomic-write";
+import { isDeepStrictEqual } from "node:util";
+import { atomicWriteFile, isMissingPathError } from "../config/atomic-write";
+import { withConfigMutationLockSync } from "../config/mutation-lock";
+import { removeJsonMember, setJsonMember } from "../integrations/mcp-json-edit";
 import {
   buildClientMcpEntry,
   canonicalClientPath,
@@ -232,6 +235,32 @@ function buildMcpEntry(spec: ClientSpec, configDir: string, options?: AdvisorMcp
         description: "OpenCodex Advisor MCP server (consult the configured stronger expert model)",
       });
   }
+}
+
+/** The client, Advisor and Colab can all edit this file. Do not publish a stale snapshot. */
+function publishClientJson(configDir: string, path: string, before: string | null, text: string, expected: JsonObj): void {
+  if (!isDeepStrictEqual(JSON.parse(text), expected)) throw new Error("Unexpected change to another client setting");
+  const unchanged = (): void => {
+    let current: Buffer | null = null;
+    try {
+      if (!lstatSync(path).isFile()) throw new Error("Expected a regular client configuration file");
+      current = readFileSync(path);
+    } catch (error) {
+      if (!isMissingPathError(error)) throw error;
+    }
+    if (before === null ? current !== null : !current?.equals(Buffer.from(before))) {
+      throw new Error("Client configuration changed during Advisor registration. Check the current file and retry.");
+    }
+  };
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  withConfigMutationLockSync(() => {
+    atomicWriteFile(path, text, undefined, { syncBeforeRename: true, validateBeforeRename: unchanged });
+  }, configDir);
+}
+
+function validHookContainer(doc: JsonObj): boolean {
+  return doc.hooks === undefined || (isPlainObject(doc.hooks)
+    && (doc.hooks.UserPromptSubmit === undefined || Array.isArray(doc.hooks.UserPromptSubmit)));
 }
 
 function backupOnceBeforeEdit(configDir: string, clientId: AdvisorMcpClientId, targetPath: string, text: string | null): void {
@@ -657,8 +686,8 @@ function reconcilePendingCleanup(
       if (!Object.hasOwn(container, ADVISOR_MCP_SERVER_NAME) || JSON.stringify(container[ADVISOR_MCP_SERVER_NAME]) !== item.entry) return;
       backupOnceBeforeEdit(configDir, clientId, item.configPath, read.text);
       delete container[ADVISOR_MCP_SERVER_NAME];
-      const nextText = `${JSON.stringify({ ...read.doc, [item.container]: container }, null, 2)}\n`;
-      atomicWriteFile(item.configPath, nextText);
+      const nextText = removeJsonMember(read.text!, [item.container], ADVISOR_MCP_SERVER_NAME);
+      publishClientJson(configDir, item.configPath, read.text, nextText, { ...read.doc, [item.container]: container });
       if (item.routingShared) syncOwnershipFingerprintIfClean(configDir, clientId, item.configPath, read.text, nextText);
       changed = true;
       return;
@@ -687,9 +716,13 @@ function reconcilePendingCleanup(
       const nextDoc = { ...read.doc };
       if (Object.keys(hooks).length === 0) delete nextDoc.hooks;
       else nextDoc.hooks = hooks;
-      const nextText = `${JSON.stringify(nextDoc, null, 2)}\n`;
+      const nextText = list.length > 0
+        ? removeJsonMember(read.text!, ["hooks", "UserPromptSubmit"], exact[0]!)
+        : Object.keys(hooks).length === 0
+          ? removeJsonMember(read.text!, [], "hooks")
+          : removeJsonMember(read.text!, ["hooks"], "UserPromptSubmit");
       backupOnceBeforeEdit(configDir, clientId, item.hookConfigPath, read.text);
-      atomicWriteFile(item.hookConfigPath, nextText);
+      publishClientJson(configDir, item.hookConfigPath, read.text, nextText, nextDoc);
       if (item.routingShared) syncOwnershipFingerprintIfClean(configDir, clientId, item.hookConfigPath, read.text, nextText);
       changed = true;
       return;
@@ -767,7 +800,7 @@ function mountHooksAndSkill(
   paths: ResolvedClientPaths,
   configDir: string,
   options?: AdvisorMcpSyncOptions,
-): { changed: boolean } {
+): { changed: boolean; error?: string } {
   let changed = false;
   const artifacts = readOwnedArtifacts(configDir);
   const record: OwnedArtifacts = { ...(artifacts[spec.id] ?? {}) };
@@ -792,8 +825,9 @@ function mountHooksAndSkill(
     }
 
     const command = advisorHookCommand(paths.hookScriptPath);
-    const read = readJsonObject(paths.hookConfigPath);
-    if (!read.parseError && read.doc) {
+    try {
+      const read = readJsonObject(paths.hookConfigPath);
+      if (read.parseError || !read.doc || !validHookContainer(read.doc)) throw new Error("Invalid UserPromptSubmit settings");
       const next = { ...read.doc };
       const hooks = isPlainObject(next.hooks) ? { ...next.hooks } : {};
       const existing = Array.isArray(hooks.UserPromptSubmit) ? [...hooks.UserPromptSubmit] : [];
@@ -802,24 +836,33 @@ function mountHooksAndSkill(
       const recordedHere = Object.values(artifacts).some(owned => owned.command === command && !!owned.hookConfigPath
         && canonicalClientPath(owned.hookConfigPath) === target);
       if (exact.length === 0 && other === 0) {
-        existing.push(JSON.parse(advisorHookGroupText(command)) as JsonObj);
-        hooks.UserPromptSubmit = existing;
+        const group = JSON.parse(advisorHookGroupText(command)) as JsonObj;
+        const source = read.text ?? "{}\n";
+        const nextText = next.hooks === undefined
+          ? setJsonMember(source, [], "hooks", { UserPromptSubmit: [group] })
+          : hooks.UserPromptSubmit === undefined
+            ? setJsonMember(source, ["hooks"], "UserPromptSubmit", [group])
+            : setJsonMember(source, ["hooks", "UserPromptSubmit"], existing.length, group);
+        hooks.UserPromptSubmit = [...existing, group];
         next.hooks = hooks;
-        const nextText = `${JSON.stringify(next, null, 2)}\n`;
         backupOnceBeforeEdit(configDir, spec.id, paths.hookConfigPath, read.text);
         mkdirSync(dirname(paths.hookConfigPath), { recursive: true, mode: 0o700 });
-        atomicWriteFile(paths.hookConfigPath, nextText);
-        if (paths.sharedWithRouting && paths.hookConfigPath === paths.mcpConfigPath) {
-          syncOwnershipFingerprintIfClean(configDir, spec.id, paths.hookConfigPath, read.text, nextText);
-        }
+        publishClientJson(configDir, paths.hookConfigPath, read.text, nextText, next);
         changed = true;
         record.hookConfigPath = resolve(paths.hookConfigPath);
         record.command = command;
+        if (paths.sharedWithRouting && paths.hookConfigPath === paths.mcpConfigPath) {
+          syncOwnershipFingerprintIfClean(configDir, spec.id, paths.hookConfigPath, read.text, nextText);
+        }
       } else if (exact.length === 1 && other === 0 && recordedHere) {
         record.hookConfigPath = resolve(paths.hookConfigPath);
         record.command = command;
       }
       // Otherwise the command is already registered by the user, or ambiguously: leave the file and the record alone.
+    } catch (error) {
+      // Keep the script receipt even if the client changed its hooks between the two writes.
+      if (record.hookScriptPath) writeOwnedArtifacts(configDir, { ...artifacts, [spec.id]: record });
+      return { changed, error: error instanceof Error ? error.message : String(error) };
     }
   }
   if (spec.supportsSkills && paths.skillPath) {
@@ -1019,6 +1062,9 @@ export function mountAdvisorMcpForClient(
   if (read.parseError || !read.doc) {
     return { ok: false, changed: false, error: `Refused to overwrite invalid JSON in ${paths.mcpConfigPath}` };
   }
+  if (read.doc[spec.mcpContainer] !== undefined && !isPlainObject(read.doc[spec.mcpContainer])) {
+    return { ok: false, changed: false, error: `Invalid MCP container in ${paths.mcpConfigPath}` };
+  }
   if (spec.supportsHooks && paths.hookConfigPath && paths.hookScriptPath) {
     if (!isSafeTargetDir(dirname(paths.hookScriptPath))) {
       return { ok: false, changed: false, error: `Refused to write hook into unsafe directory ${dirname(paths.hookScriptPath)}` };
@@ -1027,11 +1073,9 @@ export function mountAdvisorMcpForClient(
     if (managedFileState(readOwnedArtifacts(configDir), paths.hookScriptPath, desiredHookScript, "hook") === "foreign") {
       return { ok: false, changed: false, error: `Refused to overwrite a hook script OpenCodex did not record writing in ${paths.hookScriptPath}` };
     }
-    if (paths.hookConfigPath !== paths.mcpConfigPath) {
-      const hooksRead = readJsonObject(paths.hookConfigPath);
-      if (hooksRead.parseError || !hooksRead.doc) {
-        return { ok: false, changed: false, error: `Refused to overwrite invalid JSON in ${paths.hookConfigPath}` };
-      }
+    const hooksRead = paths.hookConfigPath === paths.mcpConfigPath ? read : readJsonObject(paths.hookConfigPath);
+    if (hooksRead.parseError || !hooksRead.doc || !validHookContainer(hooksRead.doc)) {
+      return { ok: false, changed: false, error: `Refused to overwrite invalid JSON hooks in ${paths.hookConfigPath}` };
     }
   }
   if (spec.supportsSkills && paths.skillPath) {
@@ -1071,10 +1115,16 @@ export function mountAdvisorMcpForClient(
   if (currentText !== desiredText) {
     backupOnceBeforeEdit(configDir, spec.id, paths.mcpConfigPath, read.text);
     container[ADVISOR_MCP_SERVER_NAME] = desired;
-    const nextDoc = { ...read.doc, [spec.mcpContainer]: container };
-    const nextText = `${JSON.stringify(nextDoc, null, 2)}\n`;
+    const source = read.text ?? "{}\n";
+    const nextText = read.doc[spec.mcpContainer] === undefined
+      ? setJsonMember(source, [], spec.mcpContainer, container)
+      : setJsonMember(source, [spec.mcpContainer], ADVISOR_MCP_SERVER_NAME, desired);
     mkdirSync(dirname(paths.mcpConfigPath), { recursive: true, mode: 0o700 });
-    atomicWriteFile(paths.mcpConfigPath, nextText);
+    try {
+      publishClientJson(configDir, paths.mcpConfigPath, read.text, nextText, { ...read.doc, [spec.mcpContainer]: container });
+    } catch (error) {
+      return { ok: false, changed: false, error: error instanceof Error ? error.message : String(error) };
+    }
     if (paths.sharedWithRouting) {
       syncOwnershipFingerprintIfClean(configDir, clientId, paths.mcpConfigPath, read.text, nextText);
     }
@@ -1095,6 +1145,9 @@ export function mountAdvisorMcpForClient(
   }
 
   const hookSkillRes = mountHooksAndSkill(spec, paths, configDir, options);
+  if (hookSkillRes.error !== undefined) {
+    return { ok: false, changed: changed || hookSkillRes.changed, error: hookSkillRes.error };
+  }
   changed = changed || hookSkillRes.changed;
   const cleanup = reconcilePendingCleanup(configDir, cleanupProtection ?? collectProtectedPaths(new Set([clientId]), home, env), clientId);
   changed = changed || cleanup.changed;

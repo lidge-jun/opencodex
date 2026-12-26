@@ -9,6 +9,7 @@ import {
   type ColabClientId, type ColabConnectOptions,
 } from "../../src/colab/client-connect";
 import { withConfigWriteLock } from "../../src/codex/config-write-lock";
+import * as atomic from "../../src/config/atomic-write";
 import * as mcpConfig from "../../src/integrations/mcp-client-config";
 import { setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -76,6 +77,105 @@ test("Codex appears once beside the JSON clients, and none are found in an empty
   for (const id of COLAB_CLIENT_IDS) expect(refusal(() => connectColabClient(id, options))).toMatchObject({ code: "client_not_found", httpStatus: 404 });
   expect(readdirSync(home)).toEqual([]);
 });
+
+for (const id of ["commandcode", "qoder"] as const) {
+  test(`${id}: Advisor and Colab preserve unrelated JSON tokens on registration and cleanup`, () => {
+    const original = '{"account":9007199254740993,"rate":1e400,"mcpServers":{"other":{"id":9007199254740995}},'
+      + '"hooks":{"UserPromptSubmit":[{"matcher":"existing","id":9007199254740997,"hooks":[]}]}}\r\n';
+    write(id, original);
+    expect(connectColabClient(id, options).changed).toBe(true);
+    const withColab = read(id);
+    expect(mountAdvisorMcpForClient(id, options).ok).toBe(true);
+    for (const token of ["9007199254740993", "1e400", "9007199254740995", "9007199254740997"]) {
+      expect(read(id)).toContain(token);
+    }
+    expect(unmountAdvisorMcpForClient(id, options)).toMatchObject({ ok: true, changed: true });
+    expect(read(id)).toBe(withColab);
+    expect(disconnectColabClient(id, options).changed).toBe(true);
+    expect(read(id)).toBe(original);
+  });
+}
+
+for (const operation of ["mount", "unmount"] as const) {
+  test(`Advisor ${operation} keeps a Colab registration published while staging`, () => {
+    const id = "commandcode";
+    write(id, '{"mcpServers":{"other":{"command":"keep"}}}');
+    if (operation === "unmount") expect(mountAdvisorMcpForClient(id, options).ok).toBe(true);
+    let published: string | undefined;
+    const original = atomic.atomicWriteFile;
+    const spy = spyOn(atomic, "atomicWriteFile").mockImplementation((path, content, io, hooks) => {
+      if (path !== fileOf(id) || published !== undefined) return original(path, content, io, hooks);
+      original(path, content, io, {
+        ...hooks,
+        beforeRename(tmp, dest) {
+          hooks?.beforeRename?.(tmp, dest);
+          published = "";
+          connectColabClient(id, options);
+          published = read(id);
+        },
+      });
+    });
+    try {
+      const change = operation === "mount" ? mountAdvisorMcpForClient : unmountAdvisorMcpForClient;
+      expect(change(id, options).ok).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(published).toContain(COLAB_MCP_SERVER_NAME);
+    expect(read(id)).toBe(published);
+    if (operation === "unmount") expect(unmountAdvisorMcpForClient(id, options).ok).toBe(true);
+    expect(stateOf(id)).toBe("connected");
+  });
+}
+
+test("renewing Colab only replaces its changed fields, including inside the environment", () => {
+  write("commandcode", "{}");
+  connectColabClient("commandcode", options);
+  const saved = read("commandcode")
+    .replace('"opencodex-colab": {', '"opencodex-colab": {"counter":9007199254740993,')
+    .replace('"env": {', '"env": {"custom":9007199254740995,');
+  expect(saved).toContain('"counter":9007199254740993');
+  expect(saved).toContain('"custom":9007199254740995');
+  write("commandcode", saved);
+  const moved = { ...options, execPath: "/moved/bun" };
+  expect(connectColabClient("commandcode", moved).changed).toBe(true);
+  expect(read("commandcode")).toBe(saved.replace("/opt/ocx/bun", "/moved/bun"));
+});
+
+for (const conflict of ["after-script", "before-hook-rename"] as const) {
+  test(`Qoder retains the cleanup record when settings change (${conflict})`, () => {
+    const id = "qoder";
+    write(id, "{}");
+    const file = fileOf(id);
+    const script = join(dirname(file), "hooks", "opencodex-advisor-notice.sh");
+    let fired = false;
+    function edit() {
+      fired = true;
+      const latest = parse(id);
+      write(id, JSON.stringify({ ...latest, hooks: { UserPromptSubmit: {} }, userEdit: true }));
+    }
+    const original = atomic.atomicWriteFile;
+    const spy = spyOn(atomic, "atomicWriteFile").mockImplementation((path, content, io, hooks) => {
+      if (!fired && path === script && conflict === "after-script") {
+        original(path, content, io, hooks);
+        edit();
+      } else if (!fired && path === file && conflict === "before-hook-rename" && String(content).includes("UserPromptSubmit")) {
+        original(path, content, io, { ...hooks, beforeRename(tmp, dest) { hooks?.beforeRename?.(tmp, dest); edit(); } });
+      } else original(path, content, io, hooks);
+    });
+    try {
+      expect(mountAdvisorMcpForClient(id, options)).toMatchObject({ ok: false, changed: true });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fired).toBe(true);
+    expect(parse(id)).toMatchObject({ userEdit: true, hooks: { UserPromptSubmit: {} } });
+    expect(existsSync(script)).toBe(true);
+    expect(unmountAdvisorMcpForClient(id, options).ok).toBe(true);
+    expect(existsSync(script)).toBe(false);
+    expect(parse(id)).toMatchObject({ userEdit: true, hooks: { UserPromptSubmit: {} } });
+  });
+}
 
 test("Command Code keeps separate Advisor and Colab entries when either is disconnected", () => {
   const id = "commandcode";

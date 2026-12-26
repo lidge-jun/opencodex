@@ -9,7 +9,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { rootAssignmentKey, rootSourceLines, sourceText, type SourceLine } from "../codex/toml-source-lines";
 import { isPlainObject, type JsonObj, type McpServerCommand } from "../integrations/mcp-client-config";
-import { emptyObjectWhitespace, removeJsonMember, setJsonMember } from "./json-text-edit";
+import { emptyObjectWhitespace, removeJsonMember, setJsonMember } from "../integrations/mcp-json-edit";
 
 export const COLAB_MCP_SERVER_NAME = "opencodex-colab";
 
@@ -91,6 +91,18 @@ function parseJsonConfig(text: string | null): JsonObj {
 
 const jsonEntry = (entry: string): JsonObj => JSON.parse(entry) as JsonObj;
 
+/** Patch only changed fields. Reserializing a whole entry rounds user settings alongside the command. */
+function renewJsonFields(source: string, path: string[], present: JsonObj, next: JsonObj): string {
+  for (const [key, value] of Object.entries(next)) {
+    const old = present[key];
+    if (isDeepStrictEqual(old, value)) continue;
+    source = isPlainObject(old) && isPlainObject(value)
+      ? renewJsonFields(source, [...path, key], old, value)
+      : setJsonMember(source, path, key, value);
+  }
+  return source;
+}
+
 /** The recorded form of a JSON entry is its compact text. Everything around the entry stays byte for byte. */
 export function jsonEntryFormat(container: string): EntryFormat {
   const serversOf = (doc: JsonObj): JsonObj => {
@@ -120,7 +132,9 @@ export function jsonEntryFormat(container: string): EntryFormat {
       const emptyWhitespace = Object.keys(newContainer ? doc : servers).length === 0 ? emptyObjectWhitespace(source, path) : "";
       const next = newContainer
         ? setJsonMember(source, [], container, { [COLAB_MCP_SERVER_NAME]: entry })
-        : setJsonMember(source, [container], COLAB_MCP_SERVER_NAME, entry);
+        : previous !== null && isPlainObject(present)
+          ? renewJsonFields(source, [container, COLAB_MCP_SERVER_NAME], present, entry)
+          : setJsonMember(source, [container], COLAB_MCP_SERVER_NAME, entry);
       return {
         text: checked(next, { ...doc, [container]: { ...servers, [COLAB_MCP_SERVER_NAME]: entry } }),
         added: {
