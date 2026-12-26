@@ -23,7 +23,7 @@ import {
   setResponseStateByteCapForTests,
 } from "../../src/responses/state";
 
-import { readResponseSpill, writeResponseSpillDurably } from "../../src/responses/spill-store";
+import { readResponseSpill, setResponseSpillPayloadCapForTests, writeResponseSpillDurably } from "../../src/responses/spill-store";
 import { allowsUnforcedStoreFalseReplay } from "../../src/responses/state/unforced-store-false";
 
 const qoderStateOptions = {
@@ -45,10 +45,29 @@ describe("Responses unforced store:false ephemeral function call state", () => {
   afterEach(() => {
     setPlatformForTests(null);
     setResponseStateByteCapForTests(null);
+    setResponseSpillPayloadCapForTests(null);
     clearResponseStateForTests();
     removeTreeWithRetry(home);
     if (priorHome === undefined) delete process.env["OPENCODEX_HOME"];
     else process.env["OPENCODEX_HOME"] = priorHome;
+  });
+
+  test("a wide sibling does not double the charge for an ASCII tool payload", () => {
+    setResponseStateByteCapForTests(6000);
+    const input = [{ role: "user", content: "🙂" }, { role: "assistant", content: "x".repeat(4000) }];
+    rememberResponseState({ store: false, input }, { id: "resp_mixed", output: [] }, undefined, { force: true });
+    expect(responseStateMetrics().residentCount).toBe(1);
+  });
+
+  test("wide continuation text spills on resident cost but replays under the UTF-8 payload cap", () => {
+    setResponseStateByteCapForTests(6000);
+    setResponseSpillPayloadCapForTests(6000);
+    const text = "x".repeat(4000) + "🙂";
+    const id = "resp_wide";
+    rememberResponseState({ store: false, input: text }, { id, output: [] }, undefined, { force: true });
+    expect(responseStateMetrics().spillStubCount).toBe(1);
+    const next = { previous_response_id: id, input: "next" };
+    expect(JSON.stringify(expandPreviousResponseInput(next))).toContain(text);
   });
 
   test("restricted replay rejects missing and invalid boundaries at the gate", () => {

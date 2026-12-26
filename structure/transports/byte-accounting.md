@@ -506,7 +506,11 @@ the original JSON; other payloads stay plain version-1 JSON.
 References, digests, prospective reservations and disk totals measure the physical
 envelope. The reader accepts both formats and enforces the decoded-record ceiling
 before bounded decompression, then validates the original response ID and payload.
-The resident-memory cap remains based on decoded content. Records have no parent-file
+The resident-memory cap estimates decoded content. For each string value containing
+a code unit above U+00FF, the estimate adds any excess of two bytes per UTF-16 code
+unit over its UTF-8 byte length. This keeps ASCII siblings at their original cost.
+The adjustment only affects memory budgets. Snapshot and spill limits still use
+serialized bytes. Records have no parent-file
 dependencies, and existing files are not rewritten. Rolling back the writer must keep
 the envelope reader until these records expire. Downgrade: an older binary without the
 reader fails such a record as `spill_corrupt`, so a continuation that needed it answers

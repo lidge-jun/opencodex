@@ -1,6 +1,25 @@
 import type { StoredResponseState } from "../state";
 import type { ResponseSpillWriteStatus, ResponseSpillWriteFailureCode, ResponseSpillWriteFailureOrigin } from "./spill-failure";
 
+/** Keep the serialized estimate for spill admission. Charge only the individual
+ * strings that need two-byte storage, never their ASCII siblings. */
+export function residentEntryBytes(value: unknown): { sizeBytes: number; serializedBytes: number } | null {
+  try {
+    let extra = 0;
+    const json = JSON.stringify(value, (_key, item: unknown) => {
+      if (typeof item === "string" && /[^\x00-\xff]/.test(item)) {
+        extra += Math.max(0, item.length * 2 - Buffer.byteLength(item, "utf8"));
+      }
+      return item;
+    });
+    if (json === undefined) return null;
+    const serializedBytes = Buffer.byteLength(json, "utf8");
+    return { sizeBytes: serializedBytes + extra, serializedBytes };
+  } catch {
+    return null;
+  }
+}
+
 export interface ResponseStateMetrics {
   count: number;
   residentCount: number;
