@@ -403,14 +403,20 @@ export function persistedUsageLogIdentityMatches(
   platform?: NodeJS.Platform,
 ): boolean {
   if (persisted === null || live === null) return persisted === live;
+  if (persisted.path !== live.path
+    || persisted.ino.length === 0
+    || persisted.ino !== live.ino
+    || persisted.birthtimeMs !== live.birthtimeMs) {
+    return false;
+  }
+  if (persisted.dev === live.dev) return persisted.dev.length > 0;
   const effectivePlatform = persistedLedgerIdentityPlatform(platform);
-  return persisted.path === live.path
-    && (effectivePlatform === "darwin"
-      ? persisted.dev.length > 0 && live.dev.length > 0
-      : persisted.dev === live.dev)
-    && persisted.ino.length > 0
-    && persisted.ino === live.ino
-    && persisted.birthtimeMs === live.birthtimeMs;
+  return effectivePlatform === "darwin"
+    && persisted.dev.length > 0
+    && live.dev.length > 0
+    && persisted.ino !== "0"
+    && Number.isFinite(persisted.birthtimeMs)
+    && persisted.birthtimeMs > 0;
 }
 
 /**

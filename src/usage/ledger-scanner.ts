@@ -224,13 +224,13 @@ export function usageLedgerBoundaryMatchesSync(
   expectedDigest: string,
 ): boolean {
   if (!Number.isSafeInteger(boundary) || boundary < 0) return false;
-  const size = ledger.stat().size;
-  if (size < boundary) return false;
-  const buffer = Buffer.allocUnsafe(USAGE_LEDGER_BOUNDARY_DIGEST_BYTES);
-  if (boundary > 0) {
-    if (ledger.read(buffer, 0, 1, boundary - 1) !== 1 || buffer[0] !== 0x0a) return false;
-  }
   try {
+    const size = ledger.stat().size;
+    if (size < boundary) return false;
+    const buffer = Buffer.allocUnsafe(USAGE_LEDGER_BOUNDARY_DIGEST_BYTES);
+    if (boundary > 0) {
+      if (ledger.read(buffer, 0, 1, boundary - 1) !== 1 || buffer[0] !== 0x0a) return false;
+    }
     const actual = digestRangeSync(
       ledger,
       Math.max(0, boundary - USAGE_LEDGER_BOUNDARY_DIGEST_BYTES),

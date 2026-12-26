@@ -891,7 +891,10 @@ async function append(
  * Verify that the live ledger at `meta.revision` still matches the persisted 64 KiB boundary
  * digest before accepting a macOS/APFS reboot `st_dev` change.
  */
-function verifyDriftedBoundaryMatches(meta: IndexMeta): boolean {
+function verifyDriftedBoundaryMatches(
+  meta: IndexMeta,
+  options: { requireExactRevision?: boolean } = {},
+): boolean {
   if (!meta.revision) return false;
   let ledger: UsageLedgerFile;
   try {
@@ -902,6 +905,10 @@ function verifyDriftedBoundaryMatches(meta: IndexMeta): boolean {
   try {
     const opened = ledger.revision();
     if (usageLogIdentityKey(opened) !== usageLogIdentityKey(meta.revision)) return false;
+    if (opened.size < meta.revision.size) return false;
+    if (options.requireExactRevision && usageLogRevisionKey(opened) !== usageLogRevisionKey(meta.revision)) {
+      return false;
+    }
     return usageLedgerBoundaryMatchesSync(ledger, meta.indexedOffset, meta.digest);
   } finally {
     ledger.close();
@@ -951,7 +958,7 @@ async function refreshOnce(
   if (revision.size === recordedSize) {
     if (reconciledRevision && usageLogRevisionKey(reconciledRevision) === usageLogRevisionKey(revision)) {
       if (devDrifted) {
-        if (!verifyDriftedBoundaryMatches(reconciledMeta)) {
+        if (!verifyDriftedBoundaryMatches(reconciledMeta, { requireExactRevision: true })) {
           return rebuildOrRetry(db, dir, path, meta, signal);
         }
         assertHomeUnchanged(dir);

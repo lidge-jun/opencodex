@@ -32,7 +32,6 @@ import {
   type PersistedUsageEntry,
   type UsageLogRevision,
 } from "../../usage/log";
-import { openUsageLedger, type UsageLedgerFile } from "../../usage/ledger-file";
 import { readUsageLedgerLines, usageLedgerLineHash, UsageLedgerSpanError } from "../../usage/ledger-lines";
 import {
   HISTORY_DDL,
@@ -50,7 +49,6 @@ import {
   ingestSourceTail,
   metaValue,
   recordSourceMeta,
-  REQUEST_HISTORY_MAX_RECORD_BYTES,
   RequestHistoryIndexStaleError,
   resetAndCreateSchema,
   setMeta,
@@ -61,15 +59,19 @@ import { RequestHistoryIntegrityMonitor, type RequestHistoryIntegrityOptions } f
 import { isHistoryIndexCorruption } from "./sqlite-errors";
 import {
   buildSpaceShortage,
+  captureHistoryBoundary,
   formatBytes,
   HISTORY_INDEX_UNUSED_DAYS,
-  inspectHistoryFile,
+  inspectHistoryFileWithBoundary,
   keptHistoryFilePath,
   ledgerCoversIndex,
   readHistoryFileState,
   removeHistoryFile,
   setHistoryFileAside,
   utcDay,
+  verifyHistoryBoundary,
+  type HistoryBoundarySample,
+  type HistoryFileState,
 } from "./index-files";
 import { ROW_LOCATION_COLUMNS, selectHistoryPage, type HistoryRowLocation, type RequestHistoryFilters } from "./query-sql";
 
@@ -310,59 +312,35 @@ export function persistedSourceIdentityMatches(
  */
 function verifyDriftedHistoryBoundary(dbHandle: Database, revision: UsageLogRevision): boolean {
   const stored = readIndexedMeta(dbHandle);
-  if (Number(revision.size) < stored.indexedOffset) return false;
-  const first = dbHandle.query<HistoryRowLocation, []>(
-    `SELECT ${ROW_LOCATION_COLUMNS} FROM history_rows ORDER BY byte_offset ASC LIMIT 1`,
-  ).get();
-  const last = dbHandle.query<HistoryRowLocation, []>(
-    `SELECT ${ROW_LOCATION_COLUMNS} FROM history_rows ORDER BY byte_offset DESC LIMIT 1`,
-  ).get();
-  if (!first || !last) return stored.indexedRows === 0 && stored.indexedOffset === 0;
-  const samples = first.byte_offset === last.byte_offset ? [first] : [first, last];
-  let ledger: UsageLedgerFile;
-  try {
-    ledger = openUsageLedger(revision.path);
-  } catch {
-    return false;
-  }
-  try {
-    const opened = ledger.revision();
-    if (opened.dev !== revision.dev
-      || opened.ino !== revision.ino
-      || opened.birthtimeMs !== revision.birthtimeMs
-      || opened.size < stored.indexedOffset) {
+  return verifyHistoryBoundary(captureHistoryBoundary(dbHandle), stored.indexedOffset, revision);
+}
+
+function sameLiveLedgerIdentity(left: UsageLogRevision, right: UsageLogRevision): boolean {
+  return left.path === right.path
+    && left.dev === right.dev
+    && left.ino === right.ino
+    && left.birthtimeMs === right.birthtimeMs;
+}
+
+/**
+ * Establish coverage for retiring or removing a persisted index file, and build the removal-boundary
+ * guard that re-checks coverage inside `withSoleAccess` immediately before rename.
+ */
+function removalGuardForIndex(
+  state: HistoryFileState,
+  boundary: HistoryBoundarySample,
+): (() => boolean) | null {
+  const initial = sourceIdentity();
+  if (!initial || !ledgerCoversIndex(state, initial)) return null;
+  const devDrifted = state.source.dev !== initial.dev;
+  if (devDrifted && !verifyHistoryBoundary(boundary, state.indexedOffset, initial)) return null;
+  return () => {
+    const live = sourceIdentity();
+    if (!live || !sameLiveLedgerIdentity(live, initial) || Number(live.size) < state.indexedOffset) {
       return false;
     }
-    for (const row of samples) {
-      const start = row.byte_offset;
-      const end = start + row.byte_length;
-      if (!Number.isSafeInteger(start) || start < 0
-        || !Number.isSafeInteger(row.byte_length) || row.byte_length <= 0
-        || row.byte_length > REQUEST_HISTORY_MAX_RECORD_BYTES
-        || end + 1 > opened.size) {
-        return false;
-      }
-      const from = Math.max(0, start - 1);
-      const buf = Buffer.allocUnsafe(end + 1 - from);
-      for (let filled = 0; filled < buf.length;) {
-        const read = ledger.read(buf, filled, buf.length - filled, from + filled);
-        if (read <= 0) return false;
-        filled += read;
-      }
-      const lineStart = start - from;
-      if ((start > 0 && buf[lineStart - 1] !== 0x0a) || buf[lineStart + row.byte_length] !== 0x0a) {
-        return false;
-      }
-      const line = buf.subarray(lineStart, lineStart + row.byte_length);
-      if (usageLedgerLineHash(line) !== row.line_hash) return false;
-      let parsed: PersistedUsageEntry | null = null;
-      try { parsed = JSON.parse(line.toString("utf-8")) as PersistedUsageEntry; } catch { return false; }
-      if (parsed?.requestId !== row.request_id) return false;
-    }
-    return true;
-  } finally {
-    ledger.close();
-  }
+    return !devDrifted || verifyHistoryBoundary(boundary, state.indexedOffset, live);
+  };
 }
 
 /** Remove the index file and its WAL side files. */
@@ -415,18 +393,30 @@ function storedSchemaVersion(handle: Database): string | null {
 function retireOldFormat(handle: Database, schemaVersion: string | null): void {
   prepareIndexReplacement();
   const state = readHistoryFileState(handle);
+  const boundary = captureHistoryBoundary(handle);
   try { handle.close(); } catch { /* already closed */ }
   if (db === handle) db = null;
-  const removable = ledgerCoversIndex(state, sourceIdentity());
-  const target = removable ? null : keptHistoryFilePath(dbPath, schemaVersion);
-  if (target) recordOwnedConfigPath(getConfigDir(), target);
-  const outcome = target ? setHistoryFileAside(dbPath, target) : removeHistoryFile(dbPath);
+  const canRemove = removalGuardForIndex(state, boundary);
+  if (canRemove) {
+    const removed = removeHistoryFile(dbPath, canRemove);
+    if (removed.kind === "in-use") {
+      throw new RequestHistoryIndexBusyError("the request-history index of another OpenCodex version is still open in another process");
+    }
+    if (removed.kind === "done") {
+      console.log(`[request-history] removed the old index (format ${schemaVersion ?? "unknown"}), freed ${formatBytes(removed.bytes)}`);
+      return;
+    }
+  }
+  const target = keptHistoryFilePath(dbPath, schemaVersion);
+  recordOwnedConfigPath(getConfigDir(), target);
+  const outcome = setHistoryFileAside(dbPath, target);
   if (outcome.kind === "in-use") {
     throw new RequestHistoryIndexBusyError("the request-history index of another OpenCodex version is still open in another process");
   }
-  console.log(target
-    ? `[request-history] kept the old index (format ${schemaVersion ?? "unknown"}, ${formatBytes(outcome.bytes)}) as ${target}: usage.jsonl no longer holds everything it was built from`
-    : `[request-history] removed the old index (format ${schemaVersion ?? "unknown"}), freed ${formatBytes(outcome.bytes)}`);
+  if (outcome.kind !== "done") {
+    throw new RequestHistoryIndexBusyError("the request-history index of another OpenCodex version could not be set aside");
+  }
+  console.log(`[request-history] kept the old index (format ${schemaVersion ?? "unknown"}, ${formatBytes(outcome.bytes)}) as ${target}: usage.jsonl no longer holds everything it was built from`);
 }
 
 function fileIdentity(path: string): string | null {
@@ -702,11 +692,26 @@ function refreshOnceLockedSync(caller: RefreshCaller): RequestHistoryIndexMeta {
     rebuildFromLedger(handle, "rebuilt after identity/schema mismatch", caller);
     return metaFor(handle);
   }
-  if (state.verifiedRevision !== null
-    && readStoredMetaField(handle, HISTORY_META_KEYS.sourceDev) !== state.verifiedRevision.dev) {
-    setMeta(handle, HISTORY_META_KEYS.sourceDev, state.verifiedRevision.dev);
-  }
   const revision = sourceIdentity();
+  if (state.verifiedRevision !== null) {
+    if (revision === null) {
+      const current = readIndexedMeta(handle);
+      if (current.indexedRows > 0) fullRebuild(handle, "source ledger missing; index reset");
+      return metaFor(handle);
+    }
+    if (!sameLiveLedgerIdentity(revision, state.verifiedRevision)) {
+      const rebuilt = destroyAndRecreate(dbPath, "source identity changed; index rebuilt");
+      rebuildFromLedger(rebuilt, "rebuilt after identity/schema mismatch", caller);
+      return metaFor(rebuilt);
+    }
+    if (readStoredMetaField(handle, HISTORY_META_KEYS.sourceDev) !== state.verifiedRevision.dev) {
+      setMeta(handle, HISTORY_META_KEYS.sourceDev, state.verifiedRevision.dev);
+    }
+  } else if (revision !== null && !sourceIdentityMatches(handle, revision)) {
+    const rebuilt = destroyAndRecreate(dbPath, "source identity changed; index rebuilt");
+    rebuildFromLedger(rebuilt, "rebuilt after identity/schema mismatch", caller);
+    return metaFor(rebuilt);
+  }
   const current = readIndexedMeta(handle);
   if (revision === null) {
     // Source gone: the derived index must not outlive its canonical ledger.
@@ -721,10 +726,17 @@ function refreshOnceLockedSync(caller: RefreshCaller): RequestHistoryIndexMeta {
   }
   if (tailNextOffset < Number(revision.size)) {
     catchUpOnWorker(revision, tailNextOffset, caller);
-    const inserted = ingestSourceTail(handle, revision.path, tailNextOffset);
-    // A clean tail ingest proves the index is healthy: clear any earlier
-    // rebuild marker so status readers can distinguish rebuilds from tails.
-    if (inserted > 0) setMeta(handle, HISTORY_META_KEYS.lastError, "");
+    try {
+      const inserted = ingestSourceTail(handle, revision.path, tailNextOffset, { expected: revision });
+      // A clean tail ingest proves the index is healthy: clear any earlier
+      // rebuild marker so status readers can distinguish rebuilds from tails.
+      if (inserted > 0) setMeta(handle, HISTORY_META_KEYS.lastError, "");
+    } catch (error) {
+      if (!(error instanceof RequestHistoryIndexStaleError)) throw error;
+      const rebuilt = destroyAndRecreate(dbPath, "source identity changed; index rebuilt");
+      rebuildFromLedger(rebuilt, "rebuilt after identity/schema mismatch", caller);
+      return metaFor(rebuilt);
+    }
   }
   return metaFor(handle);
 }
@@ -845,26 +857,35 @@ export function maintainRequestHistoryIndex(nowMs = Date.now()): RequestHistoryM
   if (workerRebuild || manualRebuild || openPromise || integrityDrain) return "busy";
   removeAbandonedBuilds(path);
   if (!existsSync(path)) return "absent";
-  const state = inspectHistoryFile(path);
-  if (!state) return "kept";
+  const inspected = inspectHistoryFileWithBoundary(path);
+  if (!inspected) return "kept";
+  const { state, boundary } = inspected;
   const oldFormat = state.schemaVersion !== String(HISTORY_SCHEMA_VERSION);
   const unusedDays = utcDay(nowMs) - state.lastUsedDay;
   // An empty current file has nothing to free.
   if (!oldFormat && (unusedDays < HISTORY_INDEX_UNUSED_DAYS || state.indexedOffset === 0)) return "kept";
   const what = oldFormat ? `old index (format ${state.schemaVersion ?? "unknown"})` : `index, unused for ${unusedDays} days`;
-  if (!ledgerCoversIndex(state, sourceIdentity())) {
+  const logKept = () => {
     if (!keptFilesLogged.has(path)) {
       keptFilesLogged.add(path);
       console.log(`[request-history] kept the ${what}: usage.jsonl no longer holds everything it was built from`);
     }
+  };
+  const canRemove = removalGuardForIndex(state, boundary);
+  if (!canRemove) {
+    logKept();
     return "kept";
   }
   if (db && dbPath === path) {
     if (stopIntegrityScan()) return "busy";
     closeRequestHistoryIndex();
   }
-  const outcome = removeHistoryFile(path);
+  const outcome = removeHistoryFile(path, canRemove);
   if (outcome.kind === "in-use") return "busy";
+  if (outcome.kind === "aborted") {
+    logKept();
+    return "kept";
+  }
   console.log(`[request-history] removed the ${what}, freed ${formatBytes(outcome.bytes)}; it is rebuilt when request history is next used`);
   return "removed";
 }

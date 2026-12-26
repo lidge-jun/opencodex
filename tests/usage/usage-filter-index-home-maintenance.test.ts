@@ -667,6 +667,12 @@ describe("Home filter index APFS reboot device drift", () => {
     const health = inspectUsageFilterIndexHealth();
     expect(health).toEqual({ state: "current", lagBytes: Buffer.byteLength(extra) });
 
+    // Passive read reuses the persisted prefix across drift and streams only the appended tail.
+    const passive = await withScanProbe(() => runPassiveRead(() => getFilteredUsageAggregate({ apiKeyId: "k-1" })));
+    expect(passive.scans).toEqual([{ passive: true, start: offsetBefore }]);
+    await expectOracle(passive.value, { apiKeyId: "k-1" });
+
+    resetUsageAggregateCacheForTests();
     const active = await withScanProbe(() => getFilteredUsageAggregate({ apiKeyId: "k-0" }));
     expect(active.scans).toEqual([{ passive: false, start: offsetBefore }]);
     await expectOracle(active.value, { apiKeyId: "k-0" });

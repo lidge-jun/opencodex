@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   truncateSync,
@@ -28,10 +29,13 @@ import {
 } from "../../src/usage/log";
 import {
   closeRequestHistoryIndex,
+  openRequestHistoryIndex,
   persistedSourceIdentityMatches,
   queryRequestHistory,
   rebuildRequestHistoryIndex,
+  requestHistoryDb,
   requestHistoryRowById,
+  setRequestHistoryIntegrityOptionsForTests,
   sourceIdentityMatches,
   REQUEST_HISTORY_MAX_RECORD_BYTES,
   REQUEST_HISTORY_MAX_PAGE_SIZE,
@@ -88,6 +92,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   setPersistedLedgerIdentityPlatformForTests(undefined);
+  setRequestHistoryIntegrityOptionsForTests(undefined);
   closeRequestHistoryIndex();
   // Management/config reads may still own a Windows ACL child after the query ends.
   await flushConfigDirHardeningForTests();
@@ -660,6 +665,9 @@ describe("request-history index (RI-02)", () => {
     expect(persistedUsageLogIdentityMatches(drifted, revision, "darwin")).toBe(true);
     expect(persistedUsageLogIdentityMatches({ ...drifted, dev: "" }, revision, "darwin")).toBe(false);
     expect(persistedUsageLogIdentityMatches({ ...drifted, ino: String(BigInt(revision.ino) + 1n) }, revision, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches({ ...drifted, ino: "0" }, { ...revision, ino: "0" }, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches({ ...drifted, birthtimeMs: 0 }, { ...revision, birthtimeMs: 0 }, "darwin")).toBe(false);
+    expect(persistedUsageLogIdentityMatches({ ...revision, birthtimeMs: 0 }, { ...revision, birthtimeMs: 0 }, "darwin")).toBe(true);
     expect(persistedUsageLogIdentityMatches({ ...drifted, birthtimeMs: revision.birthtimeMs + 1 }, revision, "darwin")).toBe(false);
     expect(persistedUsageLogIdentityMatches({ ...drifted, path: `${revision.path}.other` }, revision, "darwin")).toBe(false);
     expect(persistedUsageLogIdentityMatches(drifted, revision, "linux")).toBe(false);
@@ -742,7 +750,7 @@ describe("request-history index (RI-02)", () => {
     }
   });
 
-  test("rebuilds when macOS/APFS device drift accompanies modified boundary row content", async () => {
+  test("rebuilds on startup when macOS/APFS device drift accompanies modified boundary row content", async () => {
     for (const row of seedRows(3, 1000)) appendUsageEntry(row);
     await queryRequestHistory({}, undefined, 10);
     closeRequestHistoryIndex();
@@ -760,16 +768,62 @@ describe("request-history index (RI-02)", () => {
     writeFileSync(usageLogPath(), rewritten);
 
     setPersistedLedgerIdentityPlatformForTests("darwin");
+    const opened = await openRequestHistoryIndex();
+    expect(opened.lastError).toBe("rebuilt after identity/schema mismatch");
+    expect(metaValue(requestHistoryDb(), "reuse_marker")).toBeNull();
     const page = await queryRequestHistory({}, undefined, 10);
     expect(page.rows.find(row => row.requestId === "req-0")?.provider).toBe("z");
     closeRequestHistoryIndex();
+  });
 
-    db = new Database(dbFile);
+  test("rebuilds if the ledger identity changes between drift validation and refresh completion", async () => {
+    for (const row of seedRows(3, 1000)) appendUsageEntry(row);
+    await queryRequestHistory({}, undefined, 10);
+    closeRequestHistoryIndex();
+
+    const dbFile = join(getConfigDir(), HISTORY_DB_FILENAME);
+    const live = currentUsageLogRevision()!;
+    const db = new Database(dbFile);
     try {
-      expect(metaValue(db, "reuse_marker")).toBeNull();
+      setMeta(db, "source_dev", String(BigInt(live.dev) + 13n));
+      setMeta(db, "reuse_marker", "must-not-serve-stale");
     } finally {
       db.close();
     }
+
+    let checks = 0;
+    let swapped = false;
+    setRequestHistoryIntegrityOptionsForTests({
+      createJob: () => ({
+        check: async () => { checks += 1; return true; },
+        dispose: async () => {},
+        afterExit: async cleanup => { cleanup(); },
+      }),
+      now: () => {
+        // After the background integrity check succeeds, swap usage.jsonl to a different file of
+        // equal or greater length right before ensureSchemaAndIdentity returns ready.
+        if (checks >= 1 && !swapped) {
+          swapped = true;
+          const replacement = [
+            entry("new-0", 2000, "b", "m9"),
+            entry("new-1", 2001, "b", "m9"),
+            entry("new-2", 2002, "b", "m9"),
+            entry("new-3", 2003, "b", "m9"),
+          ].map(row => JSON.stringify(row)).join("\n") + "\n";
+          writeFileSync(`${usageLogPath()}.next`, replacement);
+          renameSync(`${usageLogPath()}.next`, usageLogPath());
+        }
+        return 10_000;
+      },
+    });
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    const opened = await openRequestHistoryIndex();
+    expect(swapped).toBe(true);
+    expect(opened.lastError).toBe("rebuilt after identity/schema mismatch");
+    expect(metaValue(requestHistoryDb(), "reuse_marker")).toBeNull();
+    const page = await queryRequestHistory({}, undefined, 10);
+    expect(page.rows.map(row => row.requestId)).toEqual(["new-3", "new-2", "new-1", "new-0"]);
   });
 
   test("still rebuilds on persisted device drift on non-darwin platforms", async () => {

@@ -17,7 +17,7 @@ import { removeOwnedConfigState } from "../../src/lib/config-ownership";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
 import { appendToIndexFile, retiredFilePath } from "../../src/routing/history/build-file";
 import { recordSourceMeta, REQUEST_HISTORY_INSERT_BATCH, RequestHistoryIndexStaleError, resetAndCreateSchema } from "../../src/routing/history/ingest";
-import { flushHistoryFileDeletionsForTests, ledgerCoversIndex, setHistoryFreeBytesForTests, withSoleAccess } from "../../src/routing/history/index-files";
+import { flushHistoryFileDeletionsForTests, ledgerCoversIndex, setHistoryFreeBytesForTests, setHistoryRemovalBoundaryHookForTests, withSoleAccess } from "../../src/routing/history/index-files";
 import {
   closeRequestHistoryIndex,
   maintainRequestHistoryIndex,
@@ -75,6 +75,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   setPersistedLedgerIdentityPlatformForTests(undefined);
+  setHistoryRemovalBoundaryHookForTests(undefined);
   logSpy.mockRestore();
   closeRequestHistoryIndex();
   setRequestHistoryInlineTailMaxBytesForTests(undefined);
@@ -546,5 +547,113 @@ describe("indexing does not block the proxy", () => {
     writeDriftedFormat3();
     expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-2", "req-1", "req-0"]);
     expect(existsSync(keptPath())).toBe(true);
+  });
+
+  test("drifted macOS retirement preserves the index on in-place content mismatch", async () => {
+    seed(3);
+    const live = currentUsageLogRevision()!;
+    const driftedDev = String(BigInt(live.dev) + 7n);
+
+    // Format 3: same-length in-place rewrite after device drift must keep routing-history-v3.sqlite.
+    writeFormat3Index(indexPath());
+    let db = new Database(indexPath());
+    try {
+      db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(driftedDev);
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+    const rewritten = readFileSync(usageLogPath(), "utf8").replace('"provider":"a"', '"provider":"z"');
+    const fd = openSync(usageLogPath(), "r+");
+    try { writeSync(fd, rewritten, 0); } finally { closeSync(fd); }
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+    expect(maintainRequestHistoryIndex()).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-2", "req-1", "req-0"]);
+    expect(existsSync(keptPath())).toBe(true);
+    closeRequestHistoryIndex();
+
+    // Format 4 unused 30 days: unchanged drifted index is removed; rewritten drifted index is kept.
+    rmSync(keptPath(), { force: true });
+    await openRequestHistoryIndex();
+    closeRequestHistoryIndex();
+    db = new Database(indexPath());
+    try {
+      db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(String(BigInt(currentUsageLogRevision()!.dev) + 9n));
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+    const rewrittenV4 = readFileSync(usageLogPath(), "utf8").replace('"provider":"z"', '"provider":"y"');
+    const fd2 = openSync(usageLogPath(), "r+");
+    try { writeSync(fd2, rewrittenV4, 0); } finally { closeSync(fd2); }
+    expect(maintainRequestHistoryIndex(Date.now() + 30 * DAY_MS)).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+
+    // Once rebuilt against current bytes, an unchanged drifted v4 unused 30 days is removed.
+    await openRequestHistoryIndex();
+    closeRequestHistoryIndex();
+    db = new Database(indexPath());
+    try {
+      db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(String(BigInt(currentUsageLogRevision()!.dev) + 11n));
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+    expect(maintainRequestHistoryIndex(Date.now() + 30 * DAY_MS)).toBe("removed");
+    await flushHistoryFileDeletionsForTests();
+    expect(existsSync(indexPath())).toBe(false);
+  });
+
+  test("retirement aborts deletion and preserves the index if ledger coverage is lost at the removal boundary", async () => {
+    seed(4);
+    const live = currentUsageLogRevision()!;
+    const driftedDev = String(BigInt(live.dev) + 13n);
+    const writeDriftedFormat3 = () => {
+      writeFormat3Index(indexPath());
+      const db = new Database(indexPath());
+      try {
+        db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(driftedDev);
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } finally {
+        db.close();
+      }
+    };
+
+    const simulateRetention = () => {
+      // Simulate retention trimming older rows and atomically replacing usage.jsonl (new inode).
+      const keptLines = readFileSync(usageLogPath(), "utf8").split("\n").slice(2).join("\n");
+      writeFileSync(`${usageLogPath()}.next`, keptLines);
+      renameSync(`${usageLogPath()}.next`, usageLogPath());
+    };
+
+    setPersistedLedgerIdentityPlatformForTests("darwin");
+
+    // 1. Unattended maintenance aborts deletion and keeps the old file intact.
+    writeDriftedFormat3();
+    setHistoryRemovalBoundaryHookForTests(() => {
+      setHistoryRemovalBoundaryHookForTests(undefined);
+      simulateRetention();
+    });
+    expect(maintainRequestHistoryIndex()).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+    const preserved = new Database(indexPath(), { readonly: true });
+    try { expect(preserved.query("SELECT count(*) AS n FROM requests").get()).toEqual({ n: 4 }); } finally { preserved.close(); }
+
+    // 2. Upgrade retirement aborts deletion and falls back to setting the old file aside.
+    rmSync(indexPath(), { force: true });
+    rmSync(`${indexPath()}-wal`, { force: true });
+    rmSync(`${indexPath()}-shm`, { force: true });
+    seed(2, 4);
+    writeDriftedFormat3();
+    setHistoryRemovalBoundaryHookForTests(() => {
+      setHistoryRemovalBoundaryHookForTests(undefined);
+      simulateRetention();
+    });
+    await queryRequestHistory({}, undefined, 10);
+    expect(existsSync(keptPath())).toBe(true);
+    const setAside = new Database(keptPath(), { readonly: true });
+    try { expect(setAside.query("SELECT count(*) AS n FROM requests").get()).toEqual({ n: 4 }); } finally { setAside.close(); }
   });
 });
