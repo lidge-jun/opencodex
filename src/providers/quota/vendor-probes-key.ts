@@ -1,3 +1,5 @@
+import { KIMI_CODE_BASE_URL, isCanonicalCommandCodeBaseUrl, isCanonicalKimiCodeBaseUrl, normalizedBaseUrl } from "./canonical-code-base-url";
+export { isCanonicalCommandCodeBaseUrl, isCanonicalKimiCodeBaseUrl, normalizedBaseUrl } from "./canonical-code-base-url";
 import { resolveProviderApiKey } from "../key-store";
 import { getProviderRegistryEntry, registryEntryForProviderDestination } from "../registry";
 import { isCanonicalOllamaCloudUrl } from "../../adapters/ollama-native-url";
@@ -34,7 +36,6 @@ async function quotaFetch(providerName: string, config: OcxProviderConfig, url: 
   return configuredOutboundFetch(url, { ...init, ...providerEgressFetchInit(egress) });
 }
 
-const KIMI_CODE_BASE_URL = "https://api.kimi.com/coding/v1";
 /**
  * Kimi's regional (kimi.ai) Coding API. Its `/usages` answers a Coding Plan API key the same way
  * the kimi.com origin does (#8332). Only key auth may use it: the probe then calls the origin that
@@ -1326,23 +1327,11 @@ async function fetchBf16Quota(provider: string, config: OcxProviderConfig): Prom
 }
 
 
-export function normalizedBaseUrl(value: string): string | null {
-  try {
-    const url = new URL(value);
-    if (url.username || url.password || url.search || url.hash) return null;
-    return `${url.origin.toLowerCase()}${url.pathname.replace(/\/+$/, "")}`;
-  } catch {
-    return null;
-  }
-}
 
 function quotaResetAt(row: Record<string, unknown>): number | undefined {
   return normalizeResetAt(row.resetTime ?? row.resetAt ?? row.reset_time ?? row.reset_at);
 }
 
-export function isCanonicalKimiCodeBaseUrl(baseUrl: string): boolean {
-  return normalizedBaseUrl(baseUrl) === KIMI_CODE_BASE_URL;
-}
 
 /**
  * The Kimi Coding origin whose `/usages` a quota probe may call with this provider's bearer, or
@@ -1356,11 +1345,6 @@ function kimiCodeQuotaBaseUrl(config: Pick<OcxProviderConfig, "baseUrl" | "authM
   return null;
 }
 
-export function isCanonicalCommandCodeBaseUrl(baseUrl: string): boolean {
-  const normalized = normalizedBaseUrl(baseUrl);
-  // OAuth preset points at the API root; the Provider-API preset at /provider/v1.
-  return normalized === COMMAND_CODE_BASE_URL || normalized === `${COMMAND_CODE_BASE_URL}/provider/v1`;
-}
 
 /**
  * Pick the envelope carrying the legacy windows (weekly, 5h, total credits). The monthly

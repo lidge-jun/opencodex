@@ -69,6 +69,7 @@ import { effectiveAnthropicAccountThresholdForInstance } from "./anthropic-accou
 
 import type { AnthropicAccountPoolConfig } from "../types/anthropic-account-pool";
 import { configuredAnthropicInstance, isAnthropicInstanceId, type AnthropicInstanceId } from "../providers/anthropic-instance";
+import { publishAnthropicAccountHealthRead } from "./anthropic-health-read";
 import { resolveAnthropicAccountPoolConfig } from "./anthropic-pool-config";
 import { anthropicPoolKey, normalizeAccountPriority, selectPriorityTier } from "./pool-kernel";
 import type { GenerationContext } from "../lib/state-store-sweeper";
@@ -1479,6 +1480,11 @@ export function anthropicRoutingFor(instance: AnthropicInstanceId): AnthropicRou
   if (!routing) { routing = createAnthropicRouting(instance); instances.set(instance, routing); }
   return routing;
 }
+
+publishAnthropicAccountHealthRead((instance, accountId, now) => {
+  if (!isAnthropicInstanceId(instance)) return null;
+  return anthropicRoutingFor(instance).getAnthropicAccountHealthSnapshot(accountId, now);
+});
 export function sweepAllAnthropicRoutingHealth(now = Date.now()): number {
   let removed = 0;
   for (const routing of instances.values()) removed += routing.sweepExpiredAnthropicRoutingHealth(now);

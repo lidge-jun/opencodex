@@ -1,8 +1,13 @@
 /** Model-scoped passive quota evidence. Reimplemented from documented behavior, not ported code. */
 import { credentialGeneration, getAccountCredential } from "./store";
-import { getCachedProviderAccountQuota } from "../providers/quota/account-cache";
 import type { ProviderQuota, ProviderQuotaWindow } from "../providers/quota-types";
 import type { AnthropicInstanceId } from "../providers/anthropic-instance-id";
+
+type CachedAnthropicQuota = (instance: AnthropicInstanceId, accountId: string) => ProviderQuota | null;
+let cachedAnthropicQuota: CachedAnthropicQuota | null = null;
+export function publishAnthropicCachedQuotaRead(read: CachedAnthropicQuota): void {
+  cachedAnthropicQuota = read;
+}
 import type { GenerationContext } from "../lib/state-store-sweeper";
 import { familyWeeklyEquivalentPercent } from "../providers/quota/anthropic-usage-windows";
 
@@ -31,7 +36,8 @@ function createAnthropicModelQuota(instance: AnthropicInstanceId) {
     return anthropicFamilyQuotaGeneration(id);
   }
   function anthropicModelExhausted(accountId: string, model?: string): boolean {
-    return anthropicModelPercents(getCachedProviderAccountQuota(instance, accountId), model).some(percent => percent >= 100);
+    if (!cachedAnthropicQuota) throw new Error("Anthropic cached quota reader is not initialized");
+    return anthropicModelPercents(cachedAnthropicQuota(instance, accountId), model).some(percent => percent >= 100);
   }
   function ownedObservation(id: string, family: string): FamilyObservation | undefined {
     const key = keyFor(id, family);

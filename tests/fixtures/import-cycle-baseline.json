@@ -1,21 +1,3 @@
 {
-  "cyclic": [
-    "src/codex/auth-api.ts",
-    "src/codex/auth-api/account-list.ts",
-    "src/oauth/anthropic-model-quota.ts",
-    "src/oauth/anthropic-routing.ts",
-    "src/oauth/health.ts",
-    "src/oauth/index.ts",
-    "src/providers/kiro-account-state-disk.ts",
-    "src/providers/kiro-usage.ts",
-    "src/providers/quota.ts",
-    "src/providers/quota/account-cache.ts",
-    "src/providers/quota/anthropic-account-quota.ts",
-    "src/providers/quota/anthropic-cooldown-recovery.ts",
-    "src/providers/quota/antigravity.ts",
-    "src/providers/quota/kiro-account-probe.ts",
-    "src/providers/quota/report-cache.ts",
-    "src/providers/quota/vendor-probes-key.ts",
-    "src/providers/quota/vendor-probes-oauth.ts"
-  ]
+  "cyclic": []
 }

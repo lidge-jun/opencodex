@@ -48,7 +48,7 @@ import { clientCancelledResponse } from "./core-errors";
 import { unwrapUpstreamRetryEvidenceError } from "../../codex/auth-context";
 import { AdmissionModelDeniedError, admissionModelDeniedResponse, projectAdmissionModelDeniedLog } from "../admission-model-scope";
 import { noteKiroMonthlyRefusal, noteKiroServedSuccess } from "../../providers/kiro-usage";
-import { persistKiroAccountState } from "../../providers/kiro-account-state-disk";
+import { persistKiroAccountState } from "../../providers/kiro-account-state";
 import { anthropicPoolCooldownResponse, readDisplaySafeErrorText } from "./core-errors";
 import { sidecarContextOverflowResponse } from "./context-overflow";
 import { emptyCompletionRetryEnabled } from "./empty-completion-guard";
