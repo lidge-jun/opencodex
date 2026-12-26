@@ -15,5 +15,5 @@ export function planDesktopCliHandoff(input?: {
   recordRead?: DesktopCliRecordRead; selfPaths?: (string | undefined)[];
 }, deps?: { stat?: typeof statSync; access?: typeof accessSync; realpath?: (path: string) => string }): DesktopCliHandoffPlan;
 export function runDesktopCliHandoff(plan: Extract<DesktopCliHandoffPlan, { kind: "handoff" }>, launch: {
-  argv: string[]; env: NodeJS.ProcessEnv; proof: string; context: string; onSpawn?: (pid: number) => void;
+  argv: string[]; env: NodeJS.ProcessEnv; proof: string; context: string; onSpawn?: (pid: number) => void; stdio?: import("node:child_process").StdioOptions;
 }, deps?: { spawn?: typeof spawn; parent?: Pick<NodeJS.Process, "on" | "removeListener">; platform?: NodeJS.Platform }): Promise<DesktopCliHandoffExit>;

@@ -5,6 +5,7 @@ import { resolveEffectiveProjectModelProvider } from "../project-config-warnings
 import {
   OCX_ROUTING_MARKER_LINE,
   REALTIME_WS_BASE_URL_KEY,
+  isAdvisorTableLeader,
   isOcxRoutingMarkerLine,
   isRootOpenaiBaseUrlLine,
   isRootRealtimeWsBaseUrlLine,
@@ -254,7 +255,7 @@ function insertRootSourceLines(content: string, added: string[]): string {
   if (rootEnd === lines.length) {
     return content.replace(/(?:\r?\n)+$/, "") + eol + added.join(eol) + eol;
   }
-  let at = rootEnd;
+  let at = isAdvisorTableLeader(lines, rootEnd - 1) ? rootEnd - 1 : rootEnd;
   while (at > 0 && lines[at - 1]!.structural && lines[at - 1]!.text.trim() === "") at -= 1;
   lines.splice(at, 0, ...added.map(text => ({ text, eol, structural: true })));
   return bom + sourceText(lines);
@@ -564,7 +565,7 @@ export function updateRootModelCatalogPath(content: string, binding: string | nu
 export function removeProfileSection(content: string): string {
   const { bom, lines } = rootSourceLines(content);
   let inProfile = false;
-  const kept = lines.filter(line => {
+  const kept = lines.filter((line, index) => {
     if (line.structural && /^\s*\[/.test(line.text)) {
       try {
         const parsed = Bun.TOML.parse(line.text) as Record<string, unknown>;
@@ -572,7 +573,7 @@ export function removeProfileSection(content: string): string {
           && Object.hasOwn(parsed.profiles, "opencodex");
       } catch { inProfile = false; }
     }
-    return !inProfile;
+    return !inProfile || isAdvisorTableLeader(lines, index);
   });
   return normalizeStructuralWhitespace(bom + sourceText(kept));
 }
@@ -621,7 +622,7 @@ export function ensureFastModeFeature(content: string, fastMode?: boolean): stri
     }
   }
 
-  let insertAt = featuresEnd;
+  let insertAt = isAdvisorTableLeader(lines, featuresEnd - 1) ? featuresEnd - 1 : featuresEnd;
   while (insertAt > featuresStart + 1 && lines[insertAt - 1].structural && lines[insertAt - 1].text.trim() === "") insertAt--;
   if (insertAt > 0 && !lines[insertAt - 1].eol) lines[insertAt - 1].eol = eol;
   lines.splice(insertAt, 0, { text: `fast_mode = ${fastMode ? "true" : "false"}`, eol, structural: true });

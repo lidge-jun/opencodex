@@ -101,7 +101,13 @@ describe("ocx.mjs package launcher (source invariants)", () => {
 
     // Scope this to the final Node-to-Bun launch. Other helper spawns already hide
     // their windows, but they do not cover the child that owns the proxy lifetime.
-    expect(spawnCall).toContain('stdio: "inherit"');
+    // Normal commands inherit stdio; only `internal claude-shim-prepare` opens extra fds.
+    expect(source).toContain(
+      'const claudeShimStdio = process.argv[2] === "internal" && process.argv[3] === "claude-shim-prepare"\n'
+      + '  ? [0, 1, 2, 3, "ignore", 5]\n'
+      + '  : "inherit";',
+    );
+    expect(spawnCall).toContain("stdio: claudeShimStdio");
     expect(spawnCall).toContain("windowsHide: true");
   });
 

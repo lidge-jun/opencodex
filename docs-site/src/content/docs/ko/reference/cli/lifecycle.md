@@ -581,3 +581,7 @@ ocx update
 `ocx init`의 포트는 1–65535 범위의 십진 정수입니다. Enter만 누르면 10100을 사용합니다. `0`, `10100oops`, `1.5` 같은 잘못된 값은 임의로 바꾸거나 자르지 않고, 오류를 알린 뒤 포트를 다시 묻습니다.
 
 Linux의 `ocx service install`은 linger가 이미 켜졌는지 확인하고, 비활성 상태일 때만 활성화 안내를 제공합니다. 확인할 수 없으면 불확실성을 표시합니다. macOS의 유효하고 활성화된 Desktop 로그인 등록은 현재 세션에 로드되지 않아도 다음 로그인용으로 인정합니다. `ocx service status`와 `ocx status`가 이를 구분하며, 잘못된 plist·비활성 등록·불명확한 검사 결과는 보호 근거로 사용하지 않습니다.
+
+## Claude Code 명령 심 (Linux 및 macOS)
+
+이전 버전의 심을 설치했다면 프로세스 ID와 터미널을 Claude에 직접 넘기는 새 방식을 사용하려면 `ocx claude-shim uninstall`을 실행한 다음 `ocx claude-shim install`을 실행하세요. [심 사용 안내(영어)](/reference/cli/lifecycle/#claude-code-command-shim-linux-and-macos)를 참고하세요.

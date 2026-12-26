@@ -31,6 +31,7 @@ export const ADVISOR_MCP_CLIENT_IDS = [
   "cline",
   "opencode",
   "claude",
+  "codex",
 ] as const;
 
 export type AdvisorMcpClientId = (typeof ADVISOR_MCP_CLIENT_IDS)[number];

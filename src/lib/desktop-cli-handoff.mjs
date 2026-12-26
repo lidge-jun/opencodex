@@ -65,7 +65,7 @@ export function runDesktopCliHandoff(plan, launch, deps = {}) {
     let child;
     try {
       child = spawnChild(plan.target, [`${PROOF_PREFIX}${launch.proof}`, ...argv], {
-        stdio: "inherit", shell: false, windowsHide: true, env,
+        stdio: launch.stdio ?? "inherit", shell: false, windowsHide: true, env,
       });
     } catch {
       forwarding.clear();

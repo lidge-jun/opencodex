@@ -9,7 +9,8 @@ export type AdvisorMcpClientId =
   | "commandcode"
   | "cline"
   | "opencode"
-  | "claude";
+  | "claude"
+  | "codex";
 
 export interface AdvisorMcpClientStatusDto {
   clientId: AdvisorMcpClientId;
@@ -24,6 +25,7 @@ export interface AdvisorMcpClientStatusDto {
   hooksMounted: boolean;
   skillMounted: boolean;
   trustStatus: "trusted" | "action_required" | "needs_confirmation" | "auto_enabled" | "not_mounted";
+  registrationOwner?: "opencodex" | "operator";
   configPath: string;
   hookConfigPath?: string;
   skillPath?: string;
@@ -158,7 +160,7 @@ export function AdvisorClientMcpPanel({
                 client.trustStatus === "trusted"
                   ? "advisor.mcp.trust.trusted"
                   : client.trustStatus === "action_required"
-                    ? "advisor.mcp.trust.actionRequired"
+                    ? client.clientId === "codex" ? "advisor.mcp.trust.checkCodex" : "advisor.mcp.trust.actionRequired"
                     : client.trustStatus === "needs_confirmation"
                       ? "advisor.mcp.trust.needsConfirmation"
                       : client.trustStatus === "auto_enabled"
@@ -197,7 +199,7 @@ export function AdvisorClientMcpPanel({
                     )}
                     {client.mounted && (
                       <span className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success">
-                        {t("advisor.mcp.badgeMounted")}
+                        {t(client.clientId === "codex" ? "advisor.mcp.badgeRegistered" : "advisor.mcp.badgeMounted")}
                       </span>
                     )}
                     {(client.hooksMounted || client.skillMounted) && (
@@ -220,6 +222,9 @@ export function AdvisorClientMcpPanel({
                     )}
                   >
                     {note}
+                    {client.clientId === "codex" && client.registrationOwner === "operator" && (
+                      <> {t("advisor.mcp.note.codexOperator")}</>
+                    )}
                   </span>
                 </label>
               );
