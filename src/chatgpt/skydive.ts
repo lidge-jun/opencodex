@@ -50,8 +50,10 @@ export function skydiveHandler(token: string, socket: string) {
       return new Response(null, { status: 415 });
     }
     try {
-      const body = await req.arrayBuffer();
-      if (body.byteLength > MAX_OFFER) return new Response(null, { status: 413 });
+      // Load the relay only for offers so CLI discovery stays lightweight.
+      const { readBodyCapped } = await import("../server/live");
+      const body = await readBodyCapped(req.body, MAX_OFFER, () => "Skydive offer too large", req.signal);
+      if (body instanceof Response) return new Response(null, { status: 413 });
       const answer = await fetch("http://localhost/v1/connect", {
         unix: socket, method: "POST", redirect: "error", headers: { "content-type": "application/json" },
         body, signal: AbortSignal.any([req.signal, AbortSignal.timeout(18_000)]),

@@ -64,6 +64,25 @@ describe("OpenCodex Skydive listener", () => {
     expect((await handle(new Request(url, { method: "POST", headers: { ...headers, "content-encoding": "gzip" } }))).status).toBe(415);
   });
 
+  test("cancels a streamed offer as soon as it exceeds 10 MiB", async () => {
+    let cancelled = false;
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (++pulls === 1) controller.enqueue(new Uint8Array(10 * 1024 * 1024));
+        else if (pulls === 2) controller.enqueue(new Uint8Array(1));
+        else controller.close();
+      },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 });
+    const result = await skydiveHandler(token, "unused")(new Request("https://localhost/v1/connect", {
+      method: "POST", body, headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    }));
+    expect(result.status).toBe(413);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBe(2);
+  });
+
   test.skipIf(process.platform === "win32")("confines offers to the private socket and strips ambient headers", async () => {
     const dir = mkdtempSync("/tmp/ocx-sd-test-");
     const socket = join(dir, "media.sock");
@@ -85,6 +104,12 @@ describe("OpenCodex Skydive listener", () => {
         expect(await result.json()).toEqual({ session: { id: "test" } });
         expect(seen.splice(0)).toEqual(["/v1/connect", "{}"]);
       }
+      const boundary = " ".repeat(10 * 1024 * 1024 - 2) + "{}";
+      const accepted = await handle(new Request("https://localhost/v1/connect", {
+        method: "POST", body: boundary, headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      }));
+      expect(accepted.status).toBe(200);
+      expect(seen[1] === boundary).toBe(true);
     } finally {
       await media.stop(true);
       rmSync(dir, { recursive: true, force: true });

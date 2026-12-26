@@ -141,7 +141,9 @@ The macOS and Linux `ocx chatgpt skydive` branch in `src/cli/chatgpt-command.ts`
 app discovery. `src/chatgpt/skydive.ts` runs an explicit foreground loopback HTTPS listener.
 It authenticates a dedicated bearer, rejects browser origins, restricts model choice to the operator's
 selector and discovers the current OpenCodex proxy using the runtime liveness checks.
-The listener passes offer bodies to `native/skydive/engine.py` on a private Unix socket.
+The listener uses the live relay's bounded reader to cancel offers above 10 MiB and return
+HTTP 413 even without a declared length. This avoids buffering an entire oversized upload.
+It passes accepted offer bodies to `native/skydive/engine.py` on a private Unix socket.
 The worker receives no signaling headers or TLS keys. Parent shutdown stops the worker.
 Neither catalog synchronization nor the app-server shim configures the Skydive app.
 
