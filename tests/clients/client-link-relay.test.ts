@@ -145,6 +145,10 @@ describe("client link HTTP relay", () => {
         method, headers: { accept: `text/plain, ${USAGE_APP_ACCEPT.replace("; ", "; charset=utf-8; ")}|future-app` },
       }), `/api/usage?${query}`, ingress, "Home");
     const own = "client=codex&device=key&apiKeyId=Key-A";
+    for (const method of ["GET", "HEAD"]) {
+      expect((await call("classifierStage=all", method)).status).toBe(403);
+      expect((await call(`${own}&classifierStage=stage1`, method)).status).toBe(403);
+    }
     expect((await call("client=codex&device=all")).status).toBe(403);
     expect((await call("client=codex&device=key&apiKeyId=Key-B")).status).toBe(403);
     expect((await call(own, "HEAD")).status).toBe(405);

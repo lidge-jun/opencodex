@@ -523,6 +523,9 @@ describe("Remote Link management relay on the Home", () => {
       .map(row => JSON.stringify(row)).join("\n") + "\n");
     const own = "/v1/link-management/api/usage?client=codex&device=key&apiKeyId=linked-key";
     const forbidden = [
+      "?classifierStage=all", "?range=7d&classifierStage=stage1", "?classifierStage=",
+      "?classifierStage=stage1&classifierStage=stage2",
+      "?client=codex&device=key&apiKeyId=linked-key&classifierStage=stage2",
       "?client=codex&device=all", "?client=codex&device=no-key",
       "?client=codex&device=key&apiKeyId=other-key", "?client=codex&device=key",
       "?client=codex&device=key&apiKeyId=linked-key&apiKeyId=other-key",

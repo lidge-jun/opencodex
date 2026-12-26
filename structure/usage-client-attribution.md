@@ -283,6 +283,8 @@ key and emits a safe scope echo; `src/remote/hub-usage.ts` projects it without k
 
 The Messages ingress copies `classifierDecision.stage` into the optional `classifierStage` request-log field before dispatch. The only persisted stage labels are `stage1` and `stage2`; an absent or invalid label is unattributed, not evidence of ordinary traffic. This carries the existing detector decision without recording classifier content or inferring a stage from a model. The same attribution survives request-log normalization and ledger hydration.
 
+The Usage stage selector is available on local and direct Hub management connections, not on the Hub relay or Remote Link. The dashboard omits the selector and query parameter on relay connections. Connected CLI usage stays key-scoped and does not accept a stage selector.
+
 The shared stage selector accepts `all`, `stage1` and `stage2`: omitted means all traffic, while explicit `all` means both marked stages only. Invalid or repeated API selectors return 400. Successful `/api/logs` and `/api/request-history` list responses echo an explicitly supplied selector as top-level `classifierStage`, and omit it when no selector was supplied; CLI consumers can verify that the server applied the requested filter. Stage filtering composes with existing filters without widening authorization.
 
 The usage accumulator applies the stage predicate to every candidate across all pages before attempt projection, including the streaming fallback. The existing usage filter index remains a superset and needs no stage-column migration. Retained aggregate and in-flight cache identities include the stage selector, so different stage scopes cannot share totals.

@@ -93,6 +93,27 @@ function report(gate: RequestGate, marker: string, date = "2020-09-15") {
   };
 }
 
+test("classifier selector follows transport rather than topology and clears stage on relay transition", async () => {
+  await mount();
+  const selector = '[role="combobox"][aria-label="Classifier stage"]';
+  expect(container.querySelector(selector)).not.toBeNull();
+  const render = async (transport: "direct" | "relay", topology: "hub" | "link") => {
+    await act(async () => { root!.render(<LanguageProvider><Usage apiBase={apiBase} connected topology={topology} apiKeyId="machine" transport={transport} /></LanguageProvider>); });
+  };
+  await render("direct", "hub");
+  expect(container.querySelector(selector)).not.toBeNull();
+  await chooseOption(selectTrigger(container, selector), "stage1");
+  expect(new URL(requests[requests.length - 1]!.url).searchParams.get("classifierStage")).toBe("stage1");
+  await render("relay", "hub");
+  expect(container.querySelector(selector)).toBeNull();
+  expect(new URL(requests[requests.length - 1]!.url).searchParams.has("classifierStage")).toBe(false);
+  await render("relay", "link");
+  expect(container.querySelector(selector)).toBeNull();
+  await render("direct", "hub");
+  expect(container.querySelector(selector)).not.toBeNull();
+  expect(new URL(requests[requests.length - 1]!.url).searchParams.has("classifierStage")).toBe(false);
+});
+
 test("classifier stage selection requests the seven-day report and rejects a stale stage", async () => {
   await mount();
   await respond(0, "ordinary-model");

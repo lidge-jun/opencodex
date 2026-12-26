@@ -355,7 +355,7 @@ the client app, independently of the provider and protocol, and is not an app fi
 
 Logs filters combine intercepted requests, provider, exact model, status, time,
 speed, conversation ID, and Auto Mode classifier stage over the currently loaded request ring.
-Choose **All traffic** to keep requests without a recognized stage marker; choose **All stages**
+Choose **All traffic** to keep requests without a recognized stage marker; choose **Both classifier stages**
 to include only requests marked stage1 or stage2, or select an individual stage. Missing markers
 are not inferred. Provider and model
 choices also include fallback attempts; model matching ignores case and surrounding spaces
@@ -392,19 +392,19 @@ tok/s column and speed filter above are not affected.
 Active filters show the matching count out of the loaded total. Reset filters restores all
 rows; “No matching requests” differs from an empty log ring. These controls do not query
 historical records beyond the loaded ring. The stage filter applies only to the loaded live
-snapshot; it is not a complete history search. Both CLI `ocx logs list --classifier-stage`
-and `ocx logs filter --classifier-stage` filter bounded live views. Use
-`ocx logs history --classifier-stage` to filter the indexed archive. Neither records checks performed only inside the client: log rows describe requests
+snapshot; it is not a complete history search. Both CLI `ocx logs list --classifier-stage all`
+and `ocx logs filter --classifier-stage all` filter bounded live views. Use
+`ocx logs history --classifier-stage all` to filter the indexed archive. Replace `all` with `stage1` or `stage2` to select one stage, or omit the option for all traffic. Neither records checks performed only inside the client: log rows describe requests
 observed by the proxy and cannot establish that every Claude Code check is visible.
 
 Usage is separate from Logs: its **7d** range aggregates persisted usage for the period,
 not the visible page or live buffer. Its stage selector distinguishes **All traffic** (no
-restriction, including rows without a recognized marker), **All stages** (marked stage1 and
+restriction, including rows without a recognized marker), **Both classifier stages** (marked stage1 and
 stage2 only), and each individual stage. Missing markers, including legacy or unrecognized
 values, remain unclassified; the proxy does not guess. Input totals include cache reads;
 non-read input is reported only for rows with an observed cache measurement, not by
 subtracting known reads from all rows, and can include cache writes. Coverage is shown, and average latency uses only requests with a latency metric.
-These are usage measurements, not money spent or a billing statement. The Usage classifier-stage selector applies only on a local proxy or directly on the hub; a connected client cannot apply it to hub usage.
+These are usage measurements, not money spent or a billing statement. Dashboard Usage supports stage filtering on a local proxy or through direct management access to the hub. Hub relay and Remote Link Child do not support stage-filtered Usage; open the hub Dashboard directly to filter by stage. Separately, `ocx usage --classifier-stage stage1` is unavailable on a connected client: run it locally or on the hub, or omit the option.
 
 The language picker includes **Português** (Brazilian Portuguese, `pt-BR`). Portuguese browser languages select it automatically unless a supported language preference is already saved.
 
