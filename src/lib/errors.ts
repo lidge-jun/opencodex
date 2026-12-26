@@ -804,6 +804,11 @@ export function httpStatusFromTerminalError(error: {
     return recognized.httpStatus;
   }
   if (error.type === "rate_limit_error" || error.code === "rate_limit_exceeded") return 429;
+  if (
+    error.code === "usage_limit_reached"
+    || error.code === "usage_limit_exceeded"
+    || (error.code == null && (error.type === "usage_limit_reached" || error.type === "usage_limit_exceeded"))
+  ) return 429;
   if (error.type === "authentication_error" || error.code === "invalid_api_key") return 401;
   if (
     error.type === "permission_error" ||

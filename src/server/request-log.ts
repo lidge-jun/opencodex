@@ -297,6 +297,8 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   upstreamCondition?: UpstreamCondition; // classified at capture where the evidence is not kept on the context
   /** HTTP status derived from a terminal `response.failed` SSE payload (429/401/503/etc.). */
   terminalHttpStatus?: number;
+  /** Upstream `resets_at` timestamp (epoch seconds or ms) captured alongside a terminal 429/402. */
+  terminalResetAt?: number;
   /** Status of an upstream `error` event that ended a 200 Messages stream; the row stays 200, a combo child reads it. */
   streamErrorStatus?: number;
   /** Bytes other than a ping followed that upstream `error` event, so a retry would repeat output. */

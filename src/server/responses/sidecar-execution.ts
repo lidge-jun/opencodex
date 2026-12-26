@@ -1,8 +1,9 @@
-import { carryProxyError } from "../../lib/client-error-body";
+import { carryProxyError, isProxyError } from "../../lib/client-error-body";
 import { expandInferenceSearchSendBudget } from "../inference/context";
 import { clientFacingModelText } from "../../lib/error-destination";
 import { createAnthropicThinkingRecovery } from "./anthropic-thinking-recovery";
 import { anthropicRefusalCredentialChanged, rotateAnthropicAccountOnResponseForInstance } from "../../oauth/anthropic-account-refusal";
+import { classifyAnthropic429, hasExplicitAnthropicWindowRejection } from "../../oauth/anthropic-rate-limit-policy";
 import type { ResponsesRequestContext } from "./core-options";
 import type { PreparedResponsesRequest } from "./request-prepare";
 import type { ResponsesTransport } from "./request-transport";
@@ -109,7 +110,7 @@ export async function executeResponsesSidecars(
     | "adapter"
     | "genericFailoverAccountId"
     | "genericFailovers"
-    | "genericFailoverLimit" | "anthropicFailoverLimit"
+    | "genericFailoverLimit" | "anthropicFailoverLimit" | "anthropicProvenWindowFailoverLimit"
     | "replayOAuthCredentialSnapshot"
     | "applyFailoverSnapshot"
     | "anthropicInstance"
@@ -117,6 +118,7 @@ export async function executeResponsesSidecars(
     | "anthropicRouteDecision"
     | "anthropicPoolAccountId"
     | "anthropicPoolFailovers"
+    | "triedAnthropicAccountIds"
     | "anthropicSessionKey"
     | "commitResolvedOAuthSelection"
     | "resolveSelectionAdapter"
@@ -547,27 +549,42 @@ export async function executeResponsesSidecars(
         "auth-recovery",
         `${route.providerName}|${route.modelId}|sidecar-anthropic-429`,
       );
+      transportState.triedAnthropicAccountIds.add(transportState.anthropicPoolAccountId);
+      const refusalResponse = originalResponse
+        ?? new Response(null, { status: 429, headers: responseHeaders ?? (retryAfter ? { "retry-after": retryAfter } : undefined) });
       let nextAccountId: string | null;
       try {
         nextAccountId = await rotateAnthropicAccountOnResponseForInstance(anthropicInstance,
-          originalResponse ?? new Response(null, { status: 429, headers: responseHeaders ?? (retryAfter ? { "retry-after": retryAfter } : undefined) }), {
+          refusalResponse, {
             config, accountId: transportState.anthropicPoolAccountId, sessionKey: anthropicSessionKey,
             model: route.modelId, requestKey: transportState, decision: transportState.anthropicRouteDecision, currentDecision: currentAnthropicRouteDecision, signal: options.abortSignal,
+            excludedAccountIds: transportState.triedAnthropicAccountIds,
             allow429Recovery: !sidecarHasCommittedOutput(), allowAccountRefusal: !sidecarHasCommittedOutput(),
-            canRetry: hop.allowed && transportState.anthropicPoolFailovers < transportState.anthropicFailoverLimit,
+            canRetry: hop.allowed && transportState.anthropicPoolFailovers < (
+              refusalResponse.status === 429 && hasExplicitAnthropicWindowRejection(refusalResponse.headers)
+                ? transportState.anthropicProvenWindowFailoverLimit
+                : transportState.anthropicFailoverLimit
+            ),
           });
       } catch (error) { hop.permit?.release(); throw error; }
       if (!nextAccountId) {
         hop.permit?.release();
         return null;
       }
+      const preserveSessionAffinity = refusalResponse.status === 429
+        && classifyAnthropic429(refusalResponse.headers) === "request-scoped-unknown";
       try {
         // Deliberately NOT applyFailoverSnapshot: that helper exists to pair per-account routing
         // metadata (Copilot origin, Antigravity project, Kiro context) with its bearer. Anthropic
         // carries none, and getAnthropicPoolAccessToken is what enforces its fail-closed
         // local-cli credential rule. Both existing Anthropic rotation sites apply the token the
         // same way.
-        const admitted = await commitResolvedOAuthSelection(await anthropicRoutingFor(anthropicInstance).getAnthropicPoolAccessSnapshot(nextAccountId));
+        const admitted = await commitResolvedOAuthSelection(
+          await anthropicRoutingFor(anthropicInstance).getAnthropicPoolAccessSnapshot(nextAccountId),
+          false,
+          undefined,
+          preserveSessionAffinity,
+        );
         if (!admitted) throw new Error("OAuth selection changed during recovery");
         recoveryKind = originalResponse && !anthropicRefusalCredentialChanged(originalResponse, admitted) ? "rate-limit-429"
           : originalResponse?.status === 401 ? "oauth-401"
@@ -852,7 +869,8 @@ export async function executeResponsesSidecars(
         status: imgResponse.status,
         headers: imgResponse.headers,
       });
-      // The wrapper is a new object; a verified plan refusal keeps its provenance across it.
+      // The wrapper is a new object; local refusal and verified plan refusal keep provenance across it.
+      carryProxyError(imgResponse, tracked);
       if (isVerifiedModelNotInPlanResponse(imgResponse)) markVerifiedModelNotInPlanResponse(tracked);
       return tracked;
     }
@@ -974,7 +992,7 @@ export async function executeResponsesSidecars(
     // A routed Anthropic model whose last pool account refused on spent quota fails the loop's
     // first iteration with a generic 429 before any search runs. Answer the usage limit instead,
     // as the main path does (#6991), so Codex stops rather than retrying the whole turn.
-    const poolUsageLimit = loopResponse.status === 429 && anthropicInstance && route.provider.authMode === "oauth"
+    const poolUsageLimit = loopResponse.status === 429 && !isProxyError(loopResponse) && anthropicInstance && route.provider.authMode === "oauth"
       && !options.comboAttempt
       ? anthropicRoutingFor(anthropicInstance).anthropicPoolUsageLimitAfterRefusal(Date.now(), transportState.anthropicRouteDecision, route.modelId)
       : null;
@@ -995,8 +1013,8 @@ export async function executeResponsesSidecars(
         status: wsResponse.status,
         headers: wsResponse.headers,
       });
-      // The local usage-limit refusal keeps its identity and its Messages limit headers.
-      if (poolUsageLimit) carryProxyError(wsResponse, tracked);
+      // Local refusals (usage limit, pause, sign-in, cooldown) keep their identity and Messages limit headers.
+      carryProxyError(wsResponse, tracked);
       if (bufferedResponses) {
         const signal = options.abortSignal
           ? AbortSignal.any([options.abortSignal, requestContext.req.signal]) : requestContext.req.signal;

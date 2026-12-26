@@ -399,5 +399,7 @@
   "ws-upstream-reuse.test.ts": "responses",
   "ws-rejection-diagnostics.test.ts": "responses",
   "ws-upstream-socks5.test.ts": "responses",
-  "ws-upstream.test.ts": "responses"
+  "ws-upstream.test.ts": "responses",
+  "codex-stream-usage-limit-and-rescue-binding.test.ts": "responses",
+  "codex-burst-account-moves.test.ts": "responses"
 }

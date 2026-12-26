@@ -30,6 +30,7 @@ export interface UpstreamErrorDiagnostics {
 
 interface TerminalStatusContext extends UpstreamErrorDiagnostics {
   terminalHttpStatus?: number;
+  terminalResetAt?: number;
   terminalErrorCode?: typeof CYBER_POLICY_ERROR_CODE;
   committedIncompleteReason?: CommittedIncompleteReason | null;
   upstreamError?: string;
@@ -43,16 +44,17 @@ export interface UpstreamErrorPayload {
   type?: unknown;
   code?: unknown;
   message?: unknown;
+  resets_at?: unknown;
   /** Codex WebSocket wrapper status (`status_code` is its alias); read only on bare `error` events. */
   status?: unknown;
   status_code?: unknown;
-  error?: { type?: unknown; code?: unknown; message?: unknown };
-  last_error?: { type?: unknown; code?: unknown; message?: unknown };
-  incomplete_details?: { reason?: unknown };
+  error?: { type?: unknown; code?: unknown; message?: unknown; resets_at?: unknown };
+  last_error?: { type?: unknown; code?: unknown; message?: unknown; resets_at?: unknown };
+  incomplete_details?: { reason?: unknown; resets_at?: unknown };
   response?: {
-    error?: { type?: unknown; code?: unknown; message?: unknown };
-    last_error?: { type?: unknown; code?: unknown; message?: unknown };
-    incomplete_details?: { code?: unknown; message?: unknown; reason?: unknown };
+    error?: { type?: unknown; code?: unknown; message?: unknown; resets_at?: unknown };
+    last_error?: { type?: unknown; code?: unknown; message?: unknown; resets_at?: unknown };
+    incomplete_details?: { code?: unknown; message?: unknown; reason?: unknown; resets_at?: unknown };
   };
 }
 
@@ -90,8 +92,24 @@ const KNOWN_UPSTREAM_ERROR_TYPES: ReadonlySet<string> = new Set([
 
 /** Bare top-level error codes worth keeping: the rate-limit and overload classes recognizedUpstreamError maps, plus server_error. */
 const KNOWN_BARE_ERROR_CODES: ReadonlySet<string> = new Set([
-  "rate_limit_exceeded", "rate_limit_error", "server_is_overloaded", "overloaded_error", "server_error",
+  "rate_limit_exceeded", "rate_limit_error", "usage_limit_reached", "usage_limit_exceeded",
+  "server_is_overloaded", "overloaded_error", "server_error",
 ]);
+
+function extractUpstreamResetAt(json: UpstreamErrorPayload): number | undefined {
+  const sources = [
+    json.error, json.last_error, json.response?.error, json.response?.last_error,
+    json.response?.incomplete_details, json.incomplete_details, json,
+  ];
+  for (const source of sources) {
+    const raw = source?.resets_at;
+    const numeric = typeof raw === "number"
+      ? raw
+      : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : undefined;
+    if (typeof numeric === "number" && Number.isFinite(numeric) && numeric > 0) return numeric;
+  }
+  return undefined;
+}
 
 function noteBoundedDiagnostic(
   logCtx: TerminalStatusContext,
@@ -235,7 +253,11 @@ export function captureUpstreamTerminalDiagnostics(logCtx: TerminalStatusContext
     // The tail's verdict is the relay's own, reduced from the provider's original frames. A reader of
     // the client stream may have seen only redacted copies of them, so the tail's verdict owns the row.
     if (tail !== undefined && tail.verdict !== undefined) {
-      recordBareEvidence(logCtx, { typed: prior?.typed ?? false, verdict: tail.verdict });
+      recordBareEvidence(
+        logCtx,
+        { typed: prior?.typed ?? false, verdict: tail.verdict },
+        extractUpstreamResetAt(json) ?? logCtx.terminalResetAt,
+      );
       return true;
     }
     if (tail !== undefined && prior !== undefined) return true;
@@ -284,12 +306,12 @@ export function captureUpstreamTerminalDiagnostics(logCtx: TerminalStatusContext
   const previousEvidence = bareEvidence.get(logCtx);
   const evidence = reduceBareUpstreamEvidence(previousEvidence, json);
   if (evidence === undefined || evidence === previousEvidence) return true;
-  recordBareEvidence(logCtx, evidence);
+  recordBareEvidence(logCtx, evidence, extractUpstreamResetAt(json));
   return true;
 }
 
 /** The row writes for a winning bare verdict: status, code, type and guarded copy together. */
-function recordBareEvidence(logCtx: TerminalStatusContext, evidence: BareUpstreamEvidence): void {
+function recordBareEvidence(logCtx: TerminalStatusContext, evidence: BareUpstreamEvidence, resetAt?: number): void {
   bareEvidence.set(logCtx, evidence);
   const previous = provisionalStatuses.get(logCtx);
   // A status set by the caller or another path is not this reducer's to overwrite; only a
@@ -299,6 +321,7 @@ function recordBareEvidence(logCtx: TerminalStatusContext, evidence: BareUpstrea
   if (replaceable) {
     if (logCtx.terminalHttpStatus !== undefined) {
       delete logCtx.terminalHttpStatus;
+      delete logCtx.terminalResetAt;
       delete logCtx.terminalErrorCode;
     }
     // The verdict carries the status every reader uses: a recognized class its own status, an
@@ -311,6 +334,7 @@ function recordBareEvidence(logCtx: TerminalStatusContext, evidence: BareUpstrea
       provisionalStatuses.delete(logCtx);
     } else {
       logCtx.terminalHttpStatus = status;
+      if ((status === 429 || status === 402) && resetAt !== undefined) logCtx.terminalResetAt = resetAt;
       provisionalStatuses.set(logCtx, status);
     }
     if (evidence.verdict.refusalCode === CYBER_POLICY_ERROR_CODE) logCtx.terminalErrorCode = CYBER_POLICY_ERROR_CODE;
@@ -379,13 +403,16 @@ function captureTerminalHttpStatus(
     provisionalStatuses.delete(logCtx);
     if (logCtx.terminalHttpStatus === provisional) {
       delete logCtx.terminalHttpStatus;
+      delete logCtx.terminalResetAt;
       delete logCtx.terminalErrorCode;
     }
   }
   if (logCtx.terminalHttpStatus !== undefined || (type === "error" && genuineTerminals.has(logCtx))) return;
   if (terminal) genuineTerminals.add(logCtx);
+  const resetAt = extractUpstreamResetAt(json);
   const noteStatus = (status: number): void => {
     logCtx.terminalHttpStatus = status;
+    if ((status === 429 || status === 402) && resetAt !== undefined) logCtx.terminalResetAt = resetAt;
     if (type === "error") provisionalStatuses.set(logCtx, status);
   };
   // Clean completions only retire provisional bare-error evidence.
@@ -411,6 +438,7 @@ function captureTerminalHttpStatus(
   // A quota terminal can carry only a structured reason, without an error message.
   // Keep this separate from normal output limits and from the policy precedence above.
   const quotaTag = (value: unknown): boolean => value === "usage_limit_reached"
+    || value === "usage_limit_exceeded"
     || value === "rate_limit_exceeded" || value === "insufficient_quota";
   const structuredRefusal = candidates.some(candidate => [400, 401, 403, 499].includes(
     httpStatusFromTerminalError({
@@ -422,7 +450,7 @@ function captureTerminalHttpStatus(
     && ["max_output_tokens", "content_filter", "steered", "structured_output_not_conforming", "upstream_stall_timeout", "adapter_eof"].includes(responseDetails.reason);
   if (type === "response.incomplete" && !structuredRefusal && (quotaTag(responseDetails?.reason) || candidates.some(candidate =>
     quotaTag(candidate?.code)
-    || quotaTag(candidate?.type) || candidate?.type === "rate_limit_error"
+    || (candidate?.code == null && (quotaTag(candidate?.type) || candidate?.type === "rate_limit_error"))
     || (!ordinaryIncompleteReason && typeof candidate?.message === "string" && isRateLimitOrQuotaFailureMessage(candidate.message))
   ))) {
     // The shared quota classifier also accepts a numeric HTTP status as its message.

@@ -201,6 +201,8 @@ export interface AnthropicSelectionRoutingOptions {
   model?: string;
   /** The rotation already moved on when this account was chosen (`takeAnthropicRotationTurn`). */
   rotationTurnTaken?: boolean;
+  /** Preserve an existing eligible session affinity on a single-request detour (e.g. headerless 429). */
+  preserveSessionAffinity?: boolean;
 }
 
 /** A placement is only needed until its commit; a request that never gets there must not hold one for long. */
@@ -1361,7 +1363,11 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
         && !(options.model && anthropicModelExhausted(bound.accountId, options.model))
         && (anthropicRatePauseUntil(bound.accountId) !== undefined || anthropicRatePausedRecently(bound.accountId)
           || anthropicFamilyRejected(bound.accountId, options.model));
-      if (key && bound && (preserveExcludedAffinity || preservePausedAffinity)) sessionAffinity.set(key, { ...bound, lastUsedAt: Date.now() });
+      const preserveDetourAffinity = options.preserveSessionAffinity === true
+        && bound && bound.accountId !== accountId
+        && !(options.model && anthropicModelExhausted(bound.accountId, options.model))
+        && getEligibleAnthropicAccounts(Date.now(), options.model).includes(bound.accountId);
+      if (key && bound && (preserveExcludedAffinity || preservePausedAffinity || preserveDetourAffinity)) sessionAffinity.set(key, { ...bound, lastUsedAt: Date.now() });
       else bindAnthropicSessionAffinity(options.sessionKey, accountId);
     }
     if (manualPreference === undefined || (manualPreference?.accountId === expectedSelection.accountId
