@@ -32,6 +32,8 @@ export interface ClassicTypecheckOptions {
   virtualFiles?: Readonly<Record<string, string>>;
   /** Optional prior program from an earlier run to reuse unchanged SourceFile ASTs. */
   oldProgram?: ts.Program;
+  /** Only for negative fixtures. Check the real importer without making it an extra root. */
+  diagnosticTarget?: string;
 }
 
 export interface ClassicTypecheckResult {
@@ -168,7 +170,17 @@ export function typecheckClassicDashboard(options: ClassicTypecheckOptions = {})
     oldProgram: options.oldProgram,
   });
 
-  const diagnostics = ts.getPreEmitDiagnostics(program);
+  // The build and clean baseline always check the full graph. Each negative
+  // fixture needs evidence at one consumer, and two more full passes exceeded
+  // the 30 s CI test deadline. A disconnected consumer must fail the test.
+  const target = options.diagnosticTarget;
+  let source: ts.SourceFile | undefined;
+  if (target !== undefined) {
+    if (!virtualByAbs.size) throw new Error("A diagnostic target requires a virtual fixture");
+    source = program.getSourceFile(toPosix(resolve(GUI_DIR, target)));
+    if (!source) throw new Error(`Missing classic overlay diagnostic target: ${target}`);
+  }
+  const diagnostics = ts.getPreEmitDiagnostics(program, source);
   return {
     diagnostics,
     formatted: formatDiagnostics(diagnostics),
