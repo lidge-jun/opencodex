@@ -108,6 +108,7 @@
   "atlara-provider.test.ts": "providers",
   "notholy-provider.test.ts": "providers",
   "aigrow-provider.test.ts": "providers",
+  "ainestra-provider.test.ts": "providers",
   "free-directory-llmtr.test.ts": "providers",
   "free-directory-runcrate.test.ts": "providers",
   "jembatanai-provider.test.ts": "providers",
