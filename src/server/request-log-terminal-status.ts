@@ -11,6 +11,7 @@ import {
   responsesCompletionError,
   upstreamErrorMessageFromPayload,
 } from "../lib/errors";
+import { isReplayRefusalCode, replayRefusalVerdict } from "../lib/upstream-retry";
 import { redactSecretString } from "../lib/redact";
 import { ACCOUNT_LOG_LABEL_RE } from "../codex/account-label";
 import { SENT_VALUE_GUARD_SCAN_CHARS, outboundCredentials, type OutboundCredentialRegistry } from "../lib/outbound-credential-registry";
@@ -456,6 +457,7 @@ function captureTerminalHttpStatus(
   noteStatus(httpStatusFromTerminalError({
     type: typeof terminalError.type === "string" ? terminalError.type : undefined,
     code: responseCode,
+    retryable: isReplayRefusalCode(responseCode) && replayRefusalVerdict(json).explicitVeto ? false : undefined,
     message: typeof terminalError.message === "string" ? terminalError.message : undefined,
   }));
 }
