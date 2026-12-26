@@ -338,6 +338,9 @@ with no structured-output request keeps its existing `responseModalities` behavi
 
 ## Google tool-schema loss reporting
 
+A `$ref` is inlined when it is a local pointer into the declared parameters: `$defs`, `definitions`, or any
+other path such as `#/properties/from`. Recursive, remote and unresolvable references are widened.
+
 `src/adapters/google-tool-schema.ts` compiles tool declarations against an explicit `ai-studio`,
 `vertex`, or `cloud-code-assist` endpoint profile. All three profiles currently use the same
 conservative documented subset. Compilation returns the compatible parameters plus a versioned
