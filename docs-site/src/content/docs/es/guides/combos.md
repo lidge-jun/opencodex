@@ -786,7 +786,8 @@ servir y que el combo elija por solicitud:
   desconoce cuenta como nativo, el mismo paso directo que el destino aplica por sí solo.
 - **Audio.** El destino debe declarar entrada de audio y usar un protocolo capaz de transportarla.
   Las solicitudes Chat de un combo de unión admiten audio WAV o MP3 en línea. Si ningún destino
-  puede aceptarlo, el proxy responde HTTP 400 antes del envío.
+  puede aceptarlo, el proxy responde HTTP 400 antes del envío. El audio devuelto por una herramienta
+  no excluye un destino Anthropic: ese destino recibe una breve nota de texto en lugar del clip.
 - **Contexto.** Antes de elegir, el proxy aplica la misma comprobación que la admisión de cada destino
   del combo ([rechazos por ventana de contexto](#context-window-refusals)): la estimación de entrada,
   con su margen de 1,1×, debe caber en el límite de entrada del destino, y esa estimación más la

@@ -1,6 +1,7 @@
 {
   "usage-cost-antigravity-gemini4.test.ts": "usage",
   "session-inspector.test.ts": "server",
+  "session-inspector-redaction.test.ts": "server",
   "usage-client-attribution.test.ts": "usage",
   "usage-credit-ledger-regressions.test.ts": "usage",
   "usage-provider-credit-price.test.ts": "usage",

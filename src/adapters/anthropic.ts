@@ -8,6 +8,8 @@ import { createAnthropicReplayCapture } from "./anthropic-replay";
 import { withAnthropicProgressUpdates } from "./anthropic-progress";
 import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "./base";
 import { createAdapterTierMetadata, type AdapterTierMetadata } from "../providers/fastwire";
+import { anthropicProviderClass } from "../protocols/opaque-state";
+import { THINKING_BINDING_BETA } from "./anthropic/beta-body-pairs";
 import { mergeAnthropicBetaHeader } from "../providers/anthropic-fast";
 import { applyCommandCodeProviderSessionHeader } from "../providers/command-code-session";
 import { debugDroppedFrame } from "../lib/debug";
@@ -56,6 +58,7 @@ import {
   rejectsForcedToolChoice,
   rejectsSamplingParameters,
   supportsExplicitThinkingDisable,
+  supportsPreservedThinking,
   usesAdaptiveThinking,
   usesBetweenToolsFloor,
 } from "./anthropic-model-contract";
@@ -139,7 +142,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       // Advisor also reaches a gateway that opted in with forwardAdvisorTool (advisor-tool.ts).
       const serverToolPlan = planAnthropicServerTools(provider, parsed._anthropicServerTools, parsed._anthropicServerReplay,
         new Set(parsed.context.tools?.map(tool => tool.name)), usesNativeAnthropicEndpoint(provider));
-      const { system, callerSystem, messages } = messagesToAnthropicFormat(parsed, toolNames,
+      const { system, callerSystem, messages, thinkingAfterSearchReplay } = messagesToAnthropicFormat(parsed, toolNames,
         serverToolPlan.replay, isOAuth && provider.anthropicOAuthUserInstructions === true && !parsed._proxyOwnedSystemPrompt);
       // Before image normalization, so the framing block is present for every downstream pass.
       if (isAgentRouterEndpoint(provider.baseUrl)) applyAgentRouterLanguageFraming(messages);
@@ -420,7 +423,16 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       }
       Object.assign(headers, providerHeaders);
       applyCommandCodeProviderSessionHeader(headers, url, { parsed, incomingHeaders: incoming?.headers });
-      mergeAnthropicBetaHeader(headers, [...(fastSpeed?.betas ?? []), ...(progressUpdates ? ["thinking-display-updates-2026-08-18"] : []), ...serverToolPlan.betas]);
+      const betas = [...(fastSpeed?.betas ?? [])];
+      if (progressUpdates) betas.push("thinking-display-updates-2026-08-18");
+      // Let Anthropic keep every valid block even when the reconstructed search changed
+      // the prefix. Do this on the original send, without retrying a rejected request.
+      if (thinkingAfterSearchReplay && anthropicProviderClass(provider) === "first-party"
+        && supportsPreservedThinking(parsed.modelId) && isAnthropicRecord(body.thinking) && body.thinking.type === "adaptive") {
+        body.thinking.block_binding = { prefix_mismatch_behavior: "drop_block" };
+        betas.push(THINKING_BINDING_BETA);
+      }
+      mergeAnthropicBetaHeader(headers, [...betas, ...serverToolPlan.betas]);
 
       // Prompt caching: native Anthropic supports top-level automatic caching, which
       // follows the moving final block across turns. Keep one breakpoint slot free for it.
