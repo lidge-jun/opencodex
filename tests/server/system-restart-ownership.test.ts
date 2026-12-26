@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
 import { fixturePath, helperPath, repoRoot } from "../helpers/repo-root";
 import { ownRestartFixture } from "../helpers/restart-fixture-processes";
@@ -133,10 +132,8 @@ await import(${JSON.stringify(fixturePath("restart-parent-ownership-runner.ts"))
   const built = await Bun.build({ entrypoints: [entry], target: "bun" });
   if (!built.success) throw new AggregateError(built.logs, "restart fixture bundle failed");
   await Bun.write(entry, built.outputs[0]!);
-  // The bundle still calls require.resolve("bun/package.json") from this temp path.
-  // Resolution starts at the temp entry, not the repo, and Bun then auto-installs into
-  // the isolated HOME. That download burns the whole readiness budget before spawn.
-  symlinkSync(join(repoRoot(), "node_modules"), owned.path("node_modules"), process.platform === "win32" ? "junction" : undefined);
+  // The matching process-runtime markers below avoid package discovery from this temp entry.
+  // Keep the owned tree link-free so stale fixture roots remain eligible for safe recovery.
   const processes = await ownRestartFixture(pidsPath, stopPath);
   let cleanup: Promise<void> | undefined;
   // Install cleanup before spawn so even a failed CreateProcess releases the Job.
