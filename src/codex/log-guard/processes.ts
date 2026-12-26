@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 
+import { isBunExecutableBasename } from "../../lib/bun-executable-name";
 import {
   listWindowsSnapshots,
   tokenizeCommandLine,
@@ -44,7 +45,7 @@ function isCodeModeHostExecutable(token: string): boolean {
 function isInterpreterExecutable(token: string): boolean {
   const base = basename(token);
   return base === "node" || base === "node.exe"
-    || base === "bun" || base === "bun.exe"
+    || isBunExecutableBasename(base)
     || base === "deno" || base === "deno.exe";
 }
 
