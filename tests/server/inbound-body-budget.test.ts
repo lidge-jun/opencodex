@@ -326,27 +326,67 @@ describe("inbound body budget", () => {
 
   test("a growing lease goes ahead of queued uploads, also when the queue is full", async () => {
     const budget = createInboundBodyBudget(100, 1);
-    const [holder, growing] = [await budget.acquire(70, freshSignal()), await budget.acquire(20, freshSignal())];
-    assert.ok(holder && growing);
+    const [past, growing] = [await budget.acquire(50, freshSignal()), await budget.acquire(20, freshSignal())];
+    assert.ok(past && growing);
+    assert.equal(await past.grow(90, freshSignal()), true, "one body may take the total past the capacity");
     const upload = budget.acquire(40, freshSignal());
     const grown = growing.grow(90, freshSignal());
     try {
-      assert.deepEqual(budget.snapshot(), { reservedBytes: 90, activeLeases: 2, queuedRequests: 2 });
-      holder.release();
+      assert.deepEqual(budget.snapshot(), { reservedBytes: 110, activeLeases: 2, queuedRequests: 2 }, "a second one waits");
+      past.release();
       assert.equal(await grown, true);
       assert.deepEqual(budget.snapshot(), { reservedBytes: 90, activeLeases: 1, queuedRequests: 1 }, "the older upload still waits");
       growing.release();
       assert.ok(await upload);
       assert.deepEqual(budget.snapshot(), { reservedBytes: 40, activeLeases: 1, queuedRequests: 0 });
-    } finally { holder.release(); growing.release(); (await upload)?.release(); }
+    } finally { past.release(); growing.release(); (await upload)?.release(); }
+    assertEmpty(budget);
+  });
+
+  test("growing leases are served in order and leave the places of queued uploads alone", async () => {
+    const budget = createInboundBodyBudget(100, 1);
+    const leases = await Promise.all([10, 10, 10].map(bytes => budget.acquire(bytes, freshSignal())));
+    const [past, large, small] = leases;
+    assert.ok(past && large && small);
+    assert.equal(await past.grow(90, freshSignal()), true);
+    const done: string[] = [];
+    const first = large.grow(80, freshSignal()).then(ok => { done.push("large"); return ok; });
+    const second = small.grow(11, freshSignal()).then(ok => { done.push("small"); return ok; });
+    const upload = budget.acquire(5, freshSignal());
+    try {
+      assert.equal(budget.snapshot().queuedRequests, 3, "two growing leases do not use up the one upload place");
+      past.shrink(80);
+      assert.equal(await first, true);
+      assert.deepEqual(done, ["large"], "a smaller growth does not overtake an older one");
+      past.release();
+      assert.equal(await second, true);
+      assert.ok(await upload);
+    } finally { for (const lease of leases) lease?.release(); (await upload)?.release(); }
+    assertEmpty(budget);
+  });
+
+  test("leases that fill the budget and all have to grow finish one after another", async () => {
+    const budget = createInboundBodyBudget(100);
+    const leases = await Promise.all(Array.from({ length: 10 }, () => budget.acquire(10, freshSignal(), 0)));
+    let peak = 0;
+    await Promise.all(leases.map(async lease => {
+      assert.ok(lease);
+      assert.equal(await lease.grow(60, freshSignal(), 1000), true);
+      peak = Math.max(peak, budget.snapshot().reservedBytes);
+      lease.shrink(12);
+      await Bun.sleep(1);
+      lease.release();
+    }));
+    assert.ok(peak <= 100 + 60, `the total stays below the capacity plus one body, got ${peak}`);
     assertEmpty(budget);
   });
 
   for (const end of ["timeout", "abort"] as const) {
-    test(`a growth that ends by ${end} keeps its charge and lets the next upload in`, async () => {
+    test(`a growth that ends by ${end} keeps its charge and leaves the queue to the next upload`, async () => {
       const budget = createInboundBodyBudget(100);
       const [holder, growing] = [await budget.acquire(50, freshSignal()), await budget.acquire(20, freshSignal())];
       assert.ok(holder && growing);
+      assert.equal(await holder.grow(85, freshSignal()), true);
       const abort = new AbortController();
       const reason = new Error("fixture growth aborted");
       const grown = growing.grow(80, abort.signal, end === "timeout" ? 20 : 1000).catch(error => error);
@@ -356,6 +396,7 @@ describe("inbound body budget", () => {
         if (end === "abort") abort.abort(reason);
         assert.equal(await grown, end === "abort" ? reason : false);
         assert.equal(growing.held(), 20);
+        holder.shrink(50);
         assert.ok(await upload);
         assert.deepEqual(budget.snapshot(), { reservedBytes: 100, activeLeases: 3, queuedRequests: 0 });
       } finally { holder.release(); growing.release(); (await upload)?.release(); }

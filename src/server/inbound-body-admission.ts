@@ -153,7 +153,7 @@ function encodedBody(req: Request): boolean {
  * (#3023): it reserves what a body of its declared wire bytes decodes to (`compressedBodyReservation`,
  * or the whole limit without a declaration) before a byte is read. The reader decodes no further than
  * that before it has charged more, and shrinks the charge to the measured size, so the decoded bodies
- * held at once stay within the budget however small their wire bytes are. An identity body at the default limit is not gated, as before. Call only at the admitted HTTP boundary,
+ * held at once stay within the budget and one more body however small their wire bytes are. An identity body at the default limit is not gated, as before. Call only at the admitted HTTP boundary,
  * after auth/origin checks, not from readers or internal combo/translation hops.
  * pathname is the same canonical pathname used by the server's dispatcher.
  * The optional budget/wait override isolates lifecycle tests from the process-wide owner.

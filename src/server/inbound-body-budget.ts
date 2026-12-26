@@ -9,6 +9,8 @@ export interface InboundBodyLease {
   /**
    * Raise the charge to `bytes` for a body that turned out larger than it was charged for. It waits
    * ahead of uploads that hold nothing yet, because this owner already holds a body it cannot use.
+   * One grown body at a time may take the total past the capacity. Otherwise several growing bodies
+   * could fill the budget with what they already hold and wait for each other until all time out.
    * False means the wait expired; the charge is then unchanged.
    */
   grow(bytes: number, signal: AbortSignal, waitMs?: number): Promise<boolean>;
@@ -27,9 +29,12 @@ export function createInboundBodyBudget(capacity: number, maxQueued = MAX_QUEUED
   let reservedBytes = 0;
   let activeLeases = 0;
   const pending: Array<{ bytes: number; growing: boolean; admit(): void }> = [];
+  /** An upload needs room for all of it; a growing body only needs a total that is not past the capacity yet. */
+  const fits = (bytes: number, growing: boolean): boolean =>
+    growing ? reservedBytes <= capacity : bytes <= capacity - reservedBytes;
   /** Only the FIFO head may consume newly available capacity. */
   const drain = (): void => {
-    while (pending.length && pending[0]!.bytes <= capacity - reservedBytes) pending[0]!.admit();
+    while (pending.length && fits(pending[0]!.bytes, pending[0]!.growing)) pending[0]!.admit();
   };
   /** Queue for `bytes` until they fit, the wait expires (null) or the request aborts (rejection). */
   const wait = <T>(bytes: number, signal: AbortSignal, waitMs: number, growing: boolean, charge: () => T): Promise<T | null> =>
@@ -92,7 +97,7 @@ export function createInboundBodyBudget(capacity: number, maxQueued = MAX_QUEUED
           reservedBytes += extra;
           return true;
         };
-        if (!pending[0]?.growing && extra <= capacity - reservedBytes) return charge();
+        if (!pending[0]?.growing && fits(extra, true)) return charge();
         if (!Number.isFinite(waitMs) || waitMs <= 0) return false;
         return await wait(extra, signal, waitMs, true, charge) ?? false;
       },
@@ -131,8 +136,8 @@ export function createInboundBodyBudget(capacity: number, maxQueued = MAX_QUEUED
         return Promise.reject(new RangeError("Invalid inbound body reservation"));
       }
       if (signal.aborted) return Promise.reject(signal.reason);
-      if (!pending.length && bytes <= capacity - reservedBytes) return Promise.resolve(grant(bytes));
-      if (pending.length >= maxQueued || !Number.isFinite(waitMs) || waitMs <= 0) return Promise.resolve(null);
+      if (!pending.length && fits(bytes, false)) return Promise.resolve(grant(bytes));
+      if (pending.filter(waiter => !waiter.growing).length >= maxQueued || !Number.isFinite(waitMs) || waitMs <= 0) return Promise.resolve(null);
       return wait(bytes, signal, waitMs, false, () => grant(bytes));
     },
   };

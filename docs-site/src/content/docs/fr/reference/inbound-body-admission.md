@@ -94,11 +94,12 @@ envoient de tels corps. Avec une limite de 256 MiB au plus, la requête réserve
 réserve toute la limite par requête. Après l'analyse, la réservation diminue jusqu'à la taille
 mesurée, comme décrit plus haut.
 
-Un corps qui se décompresse au-delà de sa réservation doit réserver le reste avant de continuer. Il
-attend jusqu'à 120 secondes, devant les envois de la file. S'il n'y a toujours pas de place, la
-réponse est un HTTP **503** avec `Retry-After: 5`. Un corps peut se décompresser jusqu'à 200 fois sa
-taille compressée, ou 8 MiB si cette valeur est plus petite, sans jamais dépasser la limite par
-requête. Un corps plus grand est refusé avec un HTTP **413**.
+Un corps qui se décompresse au-delà de sa réservation doit d'abord réserver toute la taille qu'il peut
+atteindre. Un seul corps de ce type à la fois peut dépasser le budget partagé. Le suivant attend
+jusqu'à 120 secondes, devant les envois de la file, puis est refusé avec un HTTP **503** et
+`Retry-After: 5`. Un corps peut se décompresser jusqu'à la plus grande de ces deux valeurs : 200 fois sa
+taille compressée ou 8 MiB, sans jamais dépasser la limite par requête. Un corps plus grand est refusé
+avec un HTTP **413**, ou **400** sur `/v1/chat/completions`.
 
 ## Refus temporaire ou corps trop volumineux
 

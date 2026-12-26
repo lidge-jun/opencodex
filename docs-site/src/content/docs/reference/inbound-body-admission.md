@@ -87,10 +87,11 @@ limit of up to 256 MiB, the request reserves **four times its `Content-Length`**
 before the body is read. Without a `Content-Length` it reserves the whole per-request limit. After
 parsing, the reservation shrinks to the measured size as described above.
 
-A body that decodes to more than it reserved has to reserve the rest before decoding goes on. It
-waits up to 120 seconds, ahead of the uploads in the queue. If there is still no room, the answer is
-HTTP **503** with `Retry-After: 5`. A body may decode to at most 200 times its compressed size, or
-8 MiB if that is more, and never past the per-request limit. A larger one is refused with HTTP **413**.
+A body that decodes to more than it reserved first has to reserve everything it may decode to. One
+such body at a time may go past the shared budget. The next one waits up to 120 seconds, ahead of the
+uploads in the queue, and is then refused with HTTP **503** and `Retry-After: 5`. A body may decode to
+at most 200 times its compressed size, or 8 MiB if that is more, and never past the per-request limit.
+A larger one is refused with HTTP **413**, or **400** on `/v1/chat/completions`.
 
 ## Temporary refusal versus an oversized body
 

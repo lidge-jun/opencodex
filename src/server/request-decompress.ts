@@ -383,7 +383,8 @@ export function decodeRequestBody(
   const compressed = raw as Uint8Array<ArrayBuffer>;
   // `maxOutputLength` makes zlib abort DURING inflation (ERR_BUFFER_TOO_LARGE), so a
   // decompression bomb never allocates beyond the cap — checking after the fact would
-  // already have paid the full allocation (review finding, PR #96). The cap is the ratio bound.
+  // already have paid the full allocation (review finding, PR #96). The cap is the ratio bound, or the
+  // caller's reservation when that is smaller.
   const decodeLimit = compressedBodyDecodeLimit(raw.byteLength, maxBytes);
   const opts = { maxOutputLength: Math.min(decodeLimit, reservedBytes) };
   let decoded: Uint8Array;
@@ -407,15 +408,16 @@ export function decodeRequestBody(
 
 /**
  * Decode inside the request's reservation, so the decoded bodies held at once stay within the shared
- * budget. A body that needs more first charges everything it may decode to, then decodes again.
+ * budget and one more body. A body that needs more first charges everything it may decode to, then decodes again.
+ * Only the client leaving ends that wait early: the upload is complete, so a deadline for receiving it is met.
  */
-async function decodeReservedBody(req: Request, bytes: Uint8Array, encoding: string | null, maxBytes: number, signal: AbortSignal): Promise<Uint8Array> {
+async function decodeReservedBody(req: Request, bytes: Uint8Array, encoding: string | null, maxBytes: number): Promise<Uint8Array> {
   try {
     return decodeRequestBody(bytes, encoding, maxBytes, inboundBodyReservation(req));
   } catch (error) {
     if (!(error instanceof DecodeReservationExceededError)) throw error;
   }
-  if (!await growInboundBodyReservation(req, compressedBodyDecodeLimit(bytes.byteLength, maxBytes), signal)) {
+  if (!await growInboundBodyReservation(req, compressedBodyDecodeLimit(bytes.byteLength, maxBytes), req.signal)) {
     throw new RequestContainerCapacityError();
   }
   return decodeRequestBody(bytes, encoding, maxBytes);
@@ -465,7 +467,7 @@ export async function readBoundedJsonRequestBody(
   let releaseDecoded: (() => void) | undefined;
   let releaseText: (() => void) | undefined;
   try {
-    let decoded: Uint8Array | undefined = await decodeReservedBody(req, rawBox.bytes!, encoding, maxBytes, options?.signal ?? req.signal);
+    let decoded: Uint8Array | undefined = await decodeReservedBody(req, rawBox.bytes!, encoding, maxBytes);
     const decodedBytes = decoded.byteLength;
     if (!identity && containers && decodedBytes > countFrom && containers.add(decoded)) {
       throw new TooManyJsonContainersError(containers.limit, decodedBytes, maxBytes);
@@ -531,7 +533,7 @@ export async function readBoundedRequestBodyBytes(req: Request, maxBytes: number
   const raw = rawBox.bytes!;
   rawBox.bytes = undefined;
   assertBodySizeWithinLimit(raw, maxBytes, "observed_wire_lower_bound");
-  const decoded = await decodeReservedBody(req, raw, req.headers.get("content-encoding"), maxBytes, signal);
+  const decoded = await decodeReservedBody(req, raw, req.headers.get("content-encoding"), maxBytes);
   recordRequestBodyFacts(req, raw.byteLength, req.headers.get("content-encoding"), decoded.byteLength);
   updateInboundBodyReservation(req, Math.max(raw.byteLength, decoded.byteLength));
   return decoded;

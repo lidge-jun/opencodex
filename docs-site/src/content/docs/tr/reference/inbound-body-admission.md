@@ -94,11 +94,12 @@ Link bu tür gövdeler gönderir. Sınır en fazla 256 MiB olduğunda istek, gö
 istek başına sınırın tamamını ayırır. Ayrıştırmadan sonra rezervasyon, yukarıda açıklandığı gibi
 ölçülen boyuta iner.
 
-Ayrılandan daha büyük açılan bir gövde, devam etmeden önce kalanı da ayırmalıdır. Kuyruktaki
-yüklemelerin önünde en fazla 120 saniye bekler. Hâlâ yer yoksa yanıt, `Retry-After: 5` ile HTTP
-**503** olur. Bir gövde en fazla sıkıştırılmış boyutunun 200 katına, bu değer 8 MiB'dan küçükse
-8 MiB'a kadar açılabilir ve istek başına sınırı hiçbir zaman aşamaz. Daha büyük bir gövde HTTP
-**413** ile reddedilir.
+Ayrılandan daha büyük açılan bir gövde, önce açılabileceği boyutun tamamını ayırmalıdır. Paylaşılan
+bütçeyi aynı anda yalnızca bir böyle gövde aşabilir. Sonraki gövde, kuyruktaki yüklemelerin önünde en
+fazla 120 saniye bekler ve ardından HTTP **503** ile `Retry-After: 5` alarak reddedilir. Bir gövde en
+fazla sıkıştırılmış boyutunun 200 katı ile 8 MiB'dan büyük olanına kadar açılabilir ve istek başına
+sınırı hiçbir zaman aşamaz. Daha büyük bir gövde HTTP **413** ile, `/v1/chat/completions` üzerinde ise
+**400** ile reddedilir.
 
 ## Geçici ret ile büyük gövde arasındaki fark
 

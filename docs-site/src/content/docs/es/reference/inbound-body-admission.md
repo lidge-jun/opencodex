@@ -44,13 +44,13 @@ Los destinos POST cubiertos son `/v1/responses`, `/v1/responses/compact`, `/v1/c
 
 Para los cuerpos sin comprimir, este control adicional solo se activa cuando `maxInboundBodyBytes` efectivo supera 256 MiB. Omitir esa opción o usar `0` conserva los 256 MiB predeterminados y deja el control inactivo. Omitir o poner a cero `maxConcurrentInboundBodyBytes` elige el presupuesto compartido predeterminado de 1 GiB; no desactiva un control que ya esté activo. Se mantienen los demás límites de solicitudes y recursos.
 
-<a id="temporary-refusal-versus-an-oversized-body"></a>
-
 ## Cuerpos comprimidos
 
 Un cuerpo con `Content-Encoding`, por ejemplo zstd, comparte el presupuesto con **cualquier** límite por solicitud, porque una carga pequeña puede descomprimirse en un cuerpo grande. Codex y Remote Link envían estos cuerpos. Con un límite de hasta 256 MiB, la solicitud reserva **cuatro veces su `Content-Length`**, como mínimo 8 MiB, antes de leer el cuerpo. Sin `Content-Length` reserva todo el límite por solicitud. Tras el análisis, la reserva se reduce al tamaño medido, como se describe arriba.
 
-Un cuerpo que se descomprime a más de lo reservado debe reservar el resto antes de continuar. Espera hasta 120 segundos, por delante de las cargas en cola. Si sigue sin haber espacio, la respuesta es HTTP **503** con `Retry-After: 5`. Un cuerpo puede descomprimirse como máximo a 200 veces su tamaño comprimido, u 8 MiB si esa cifra es menor, y nunca por encima del límite por solicitud. Uno mayor se rechaza con HTTP **413**.
+Un cuerpo que se descomprime a más de lo reservado debe reservar primero todo el tamaño al que puede llegar. Solo uno de estos cuerpos a la vez puede superar el presupuesto compartido. El siguiente espera hasta 120 segundos, por delante de las cargas en cola, y después se rechaza con HTTP **503** y `Retry-After: 5`. Un cuerpo puede descomprimirse como máximo hasta el mayor de estos dos valores: 200 veces su tamaño comprimido u 8 MiB, y nunca por encima del límite por solicitud. Uno mayor se rechaza con HTTP **413**, o **400** en `/v1/chat/completions`.
+
+<a id="temporary-refusal-versus-an-oversized-body"></a>
 
 ## Rechazo temporal y cuerpo demasiado grande
 
