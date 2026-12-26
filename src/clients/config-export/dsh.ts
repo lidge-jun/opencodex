@@ -133,9 +133,17 @@ export function summarizeDsh(document: unknown): { modelCount: number; modelsWit
   return { modelCount: models.length, modelsWithoutLimits: models.filter(model => model.contextWindow === undefined).length };
 }
 
-export function buildDshContribution(ctx: ExportContext): ManagedContribution {
+function buildDshSettingsContribution(clientId: "dsh" | "dsh-tui", ctx: ExportContext): ManagedContribution {
   const doc = buildDshClientConfig(ctx);
-  return singleFragment("dsh", ["llm-pi-ai", "providers", OPENCODE_PROVIDER_ID], doc["llm-pi-ai"].providers[OPENCODE_PROVIDER_ID]);
+  return singleFragment(clientId, ["llm-pi-ai", "providers", OPENCODE_PROVIDER_ID], doc["llm-pi-ai"].providers[OPENCODE_PROVIDER_ID]);
+}
+
+export function buildDshContribution(ctx: ExportContext): ManagedContribution {
+  return buildDshSettingsContribution("dsh", ctx);
+}
+
+export function buildDshTuiContribution(ctx: ExportContext): ManagedContribution {
+  return buildDshSettingsContribution("dsh-tui", ctx);
 }
 
 /**
@@ -143,9 +151,11 @@ export function buildDshContribution(ctx: ExportContext): ManagedContribution {
  * patch, a top-level YAML list of loader rows. `$DSH_HOME/settings.yaml` is
  * imported into the first profile that boots and renamed, so a write there
  * reaches DSH once at most. The Desktop app runs the `desktop` profile and
- * owns it alone, and DSH hot reloads that file when it changes.
+ * owns it alone; the TUI plugin runs the `dsh-tui` profile. DSH hot reloads
+ * both profile patches when they change.
  */
 export const DSH_DESKTOP_PROFILE = "desktop";
+export const DSH_TUI_PROFILE = "dsh-tui";
 export const DSH_PROFILE_PROVIDER_PATH = ["[id=llm-pi-ai]", "config", "providers", OPENCODE_PROVIDER_ID] as const;
 
 /** A profile patch DSH itself would load: a list whose every row is a mapping. */
@@ -154,7 +164,15 @@ export function dshProfilePatchEstablished(parsed: unknown): boolean {
     && parsed.every(row => typeof row === "object" && row !== null && !Array.isArray(row));
 }
 
-export function buildDshProfilePatchContribution(ctx: ExportContext): ManagedContribution {
+function buildDshProfilePatchContributionFor(clientId: "dsh" | "dsh-tui", ctx: ExportContext): ManagedContribution {
   const doc = buildDshClientConfig(ctx);
-  return singleFragment("dsh", DSH_PROFILE_PROVIDER_PATH, doc["llm-pi-ai"].providers[OPENCODE_PROVIDER_ID]);
+  return singleFragment(clientId, DSH_PROFILE_PROVIDER_PATH, doc["llm-pi-ai"].providers[OPENCODE_PROVIDER_ID]);
+}
+
+export function buildDshProfilePatchContribution(ctx: ExportContext): ManagedContribution {
+  return buildDshProfilePatchContributionFor("dsh", ctx);
+}
+
+export function buildDshTuiProfilePatchContribution(ctx: ExportContext): ManagedContribution {
+  return buildDshProfilePatchContributionFor("dsh-tui", ctx);
 }

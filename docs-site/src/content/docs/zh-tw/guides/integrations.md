@@ -17,6 +17,7 @@ description: 從儀表板把 opencodex 連接到 OpenCode、Pi、OMP、Hermes、
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | 重新啟動時，或 `/reload` | loopback 佔位符 |
 | gjc | `~/.gjc/agent/models.yml` | YAML | 新 sessions，或當你開啟 `/model` 時 | non-secret loopback placeholder |
 | DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml`（預設 `~/.dsh/profiles/desktop/cordis.patch.yml`）；DSH Desktop 建立該 profile 之前為 `$DSH_HOME/settings.yaml` | YAML | 熱重載 | 非秘密的 loopback bearer 佔位符 |
+| DeepSeek Harness TUI (DSH TUI) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml`（預設 `~/.dsh/profiles/dsh-tui/cordis.patch.yml`）；僅在不存在任何 DSH profile 時為 `$DSH_HOME/settings.yaml` | YAML | 熱重載 | 非秘密的 loopback bearer 佔位符 |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | 新 sessions，或開啟模型選擇器後 | loopback 佔位符 |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | 新 sessions | loopback 佔位符 |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1)；舊版備援路徑：`~/.zcode/v2/config.json` | JSON | 重新啟動時 | loopback 佔位符 |
@@ -30,13 +31,7 @@ description: 從儀表板把 opencodex 連接到 OpenCode、Pi、OMP、Hermes、
 
 具有受支援推理強度階梯的 GJC 模型會匯出 `reasoning: true`、`thinking.levels` 與 `compat.supportsReasoningEffort`，讓 GJC 提供強度選擇。原生 Codex 模型即使未在目錄中列出階梯，也會取得標準階梯。沒有已知階梯的模型會省略這些欄位；`none` 不傳送強度，`ultra` 在傳輸時會折疊成 `max`，因此不會列為選項。重新整理整合即可更新模型選項。
 
-受管理 DSH 支援的相容性下限是 **DSH 0.1.0-rc.6**。DSH 0.1.7 及以上版本從
-`$DSH_HOME/profiles/desktop/cordis.patch.yml` 中的 `[id=llm-pi-ai].config.providers.opencodex` 列讀取 provider 路由。
-Desktop profile 與補丁都存在時，OpenCodex 只寫入該列。若 `$DSH_HOME/profiles/desktop/package.json` 存在但缺少 `cordis.patch.yml`，Apply 會拒絕執行：請建立內容為 `[]` 的 `cordis.patch.yml`（DSH 為新 profile 寫入的空補丁），然後重新啟用整合；僅在沒有 Desktop profile 時，才使用
-`$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`：Apply 與 Refresh 會取代該片段，Disable 只移除該片段，
-Restore 則放回已記錄的快照。DSH 會熱重載 provider 變更。這些操作不會改動使用者的
-預設模型，也不會改動原生 `deepseek-official` provider。受管理 DSH 整合目前僅支援
-loopback，而且絕不會寫入真實憑證。
+受管理 DSH 支援的相容性下限是 **DSH 0.1.0-rc.6**。DSH 0.1.7 及以上版本從各應用程式的 profile 補丁 `$DSH_HOME/profiles/desktop/cordis.patch.yml`（Desktop `dsh` 整合）與 `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml`（TUI `dsh-tui` 整合）中的 `[id=llm-pi-ai].config.providers.opencodex` 列讀取 provider 路由，並熱重載變更。Desktop/TUI profile 與補丁都存在時，OpenCodex 只寫入該列。若 `$DSH_HOME/profiles/desktop/package.json` 或 `$DSH_HOME/profiles/dsh-tui/package.json` 存在但缺少 `cordis.patch.yml`，Apply 會拒絕執行：請建立內容為 `[]` 的 `cordis.patch.yml`（DSH 為新 profile 寫入的空補丁），然後重新啟用整合。若已有其他 DSH profile 但尚未建立 TUI profile，請先啟動一次 DSH TUI 以建立其 profile，再啟用整合。TUI 整合僅在不存在任何 DSH profile 時才回退到 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`（Desktop 整合在 Desktop profile 存在前保留原有回退）。當兩個整合都回退到 `settings.yaml` 時，它們共享同一個 `opencodex` 區塊，同一時間只能由一個整合擁有；另一個會回報衝突，直到該整合被停用。若 OpenCodex 已擁有 `settings.yaml` 中的區塊，而對應的 profile 補丁稍後才出現，它會保留舊目標，Apply 以 `superseded_store` 拒絕執行；請先停用該整合以移除舊區塊，再重新啟用以寫入 profile 補丁。Apply 與 Refresh 會取代該片段，Disable 只移除該片段，Restore 則放回已記錄的快照。DSH 會熱重載 provider 變更。這些操作不會改動使用者的預設模型，也不會改動原生 `deepseek-official` provider。受管理 DSH 整合目前僅支援 loopback，而且絕不會寫入真實憑證。
 
 MiniMax Code 依序遵循 `MINIMAX_DATA_DIR`、`MAVIS_DATA_DIR`，最後才回退到
 `~/.minimax`。其受管理區塊只擁有 `custom_provider.opencodex`，不會變更
@@ -113,7 +108,7 @@ Aside 會對一次選取的單一設定檔使用相同的預覽與確認流程�
 
 ## 誠實的預期
 
-**格式通常不會被保留。** 套用會解析設定並重新寫出，所以 JSON 與 JSON5 可能被重新格式化，JSON5 中的註解會遺失。OMP、DSH、Hermes 與 Kimi Code 是例外：OMP 與 Hermes 的 YAML writer 只修補 `providers.opencodex`。DSH 在 Desktop profile 存在時修補 `$DSH_HOME/profiles/desktop/cordis.patch.yml` 中的 `[id=llm-pi-ai].config.providers.opencodex` 列；僅在沒有該 profile 時，才修補 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。這些 writer 逐位元組保留無關的 provider 註解與格式。如果無法安全地識別那個確切的來源範圍，操作會拒絕執行。Kimi Code 的 writer 只取代 `config.toml` 中自己的 `[providers.opencodex]` 與 `[models."opencodex/…"]` 表格，保留註解與 `[[hooks]]` 表格；若這些表格以其他方式寫入，則拒絕執行。對其他客戶端，當你需要先前的檔案位元組時請使用 Restore：快照是逐字的副本，但 GitHub Copilot Desktop App 例外：它的 Undo 只還原受管理的供應商與模型資料列；如需還原整個資料庫，請另外備份 SQLite 資料庫。
+**格式通常不會被保留。** 套用會解析設定並重新寫出，所以 JSON 與 JSON5 可能被重新格式化，JSON5 中的註解會遺失。OMP、DSH、Hermes 與 Kimi Code 是例外：OMP 與 Hermes 的 YAML writer 只修補 `providers.opencodex`。DSH 修補應用程式 profile 補丁（Desktop 或 TUI）中的 `[id=llm-pi-ai].config.providers.opencodex` 列；使用舊版回退時，則修補 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。這些 writer 逐位元組保留無關的 provider 註解與格式。如果無法安全地識別那個確切的來源範圍，操作會拒絕執行。Kimi Code 的 writer 只取代 `config.toml` 中自己的 `[providers.opencodex]` 與 `[models."opencodex/…"]` 表格，保留註解與 `[[hooks]]` 表格；若這些表格以其他方式寫入，則拒絕執行。對其他客戶端，當你需要先前的檔案位元組時請使用 Restore：快照是逐字的副本，但 GitHub Copilot Desktop App 例外：它的 Undo 只還原受管理的供應商與模型資料列；如需還原整個資料庫，請另外備份 SQLite 資料庫。
 
 **如果某個值無法忠實重寫，開關會拒絕執行。** 往返覆蓋這些格式在實務上會用到的值種類；當它做不到時——例如使用 `inf` 或 `nan` 的 TOML 檔案，我們可用的 parser 無法準確讀回——套用會停止並說明，而不是寫入被改動的值然後宣稱成功。你會看到檔案被指名，磁碟上沒有任何東西被移動。手動編輯那個檔案仍然有效；只有我們的自動重寫會拒絕。
 

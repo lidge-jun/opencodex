@@ -148,6 +148,7 @@ export const INTEGRATION_TAB_HASHES = [
   "integrations/kimi",
   "integrations/gajae",
   "integrations/dsh",
+  "integrations/dsh-tui",
   "integrations/mcode",
   "integrations/zcode",
   "integrations/commandcode",

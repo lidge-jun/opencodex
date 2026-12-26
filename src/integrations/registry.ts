@@ -67,7 +67,10 @@ import {
   dshProfilePatchPath,
   dshProfilePatchEstablished,
   buildDshProfilePatchContribution,
+  buildDshTuiProfilePatchContribution,
   DSH_PROFILE_PROVIDER_PATH,
+  DSH_DESKTOP_PROFILE,
+  DSH_TUI_PROFILE,
   type BuildContribution,
   type ConfigFormat,
   commandCodeConfigPath,
@@ -149,6 +152,11 @@ export interface IntegrationClientSpec {
   };
   /** Patch only this block-map YAML leaf; never re-render the shared file. */
   sourcePreservingYaml?: { path: readonly string[] };
+  /**
+   * Other clients whose legacy config fallback can resolve to the same file and
+   * fragment. Only one of them may own that shared legacy block at a time.
+   */
+  sharedLegacyConfigWith?: readonly IntegrationClientId[];
   /** Replace only the owned TOML tables; never re-render the shared file (#9152). */
   sourcePreservingToml?: true;
   /** Coordinate the complete mutation through a sibling config lock. */
@@ -359,6 +367,7 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
     configPath: (env = process.env, home = homedir()) => dshConfigPath(env, home),
     detectDir: (env = process.env, home = homedir()) => dshHomeDir(env, home),
     sourcePreservingYaml: { path: ["llm-pi-ai", "providers", "opencodex"] },
+    sharedLegacyConfigWith: ["dsh-tui"],
     writerLock: { suffix: ".lock" },
     /*
      * DSH 0.1.7+ imports `settings.yaml` once into the first profile that boots
@@ -380,6 +389,35 @@ export const INTEGRATION_CLIENTS: Record<IntegrationClientId, IntegrationClientS
         readsStore: (store, statKind) => statKind(join(dirname(store), "package.json")) === "file",
         emptyDocument: "[]",
         remedy: "Create it containing `[]` (the empty patch DSH writes for a new profile), then enable the integration again.",
+      },
+    },
+  },
+  "dsh-tui": {
+    id: "dsh-tui",
+    configPath: (env = process.env, home = homedir()) => dshConfigPath(env, home),
+    detectDir: (env = process.env, home = homedir()) => dshHomeDir(env, home),
+    sourcePreservingYaml: { path: ["llm-pi-ai", "providers", "opencodex"] },
+    sharedLegacyConfigWith: ["dsh"],
+    writerLock: { suffix: ".lock" },
+    /*
+     * DSH TUI installs into its own `dsh-tui` profile. Keep its tracked patch
+     * separate from Desktop so both profiles get independent ownership, rollback
+     * snapshots and catalog refreshes. Before the profile exists, the legacy
+     * `$DSH_HOME/settings.yaml` target still covers older DSH hosts.
+     */
+    currentStore: {
+      path: (env = process.env, home = homedir()) => dshProfilePatchPath(env, home, DSH_TUI_PROFILE),
+      format: "yaml",
+      establishes: dshProfilePatchEstablished,
+      buildContribution: buildDshTuiProfilePatchContribution,
+      sourcePreservingYaml: { path: DSH_PROFILE_PROVIDER_PATH },
+      lockFile: store => join(dirname(store), "package.json"),
+      missingStore: {
+        readsStore: (store, statKind) =>
+          statKind(join(dirname(store), "package.json")) === "file"
+          || statKind(join(dirname(dirname(store)), DSH_DESKTOP_PROFILE, "package.json")) === "file",
+        emptyDocument: "[]",
+        remedy: "Start DSH TUI once to create its `dsh-tui` profile, then create or repair its `cordis.patch.yml` containing `[]` (the empty patch DSH writes for a new profile), then enable the integration again.",
       },
     },
   },
@@ -599,6 +637,49 @@ export function boundIntegrationConfigPath(input: {
  * candidate a legal target. Direct restore and its preview both ask here, so
  * they cannot admit different answers.
  */
+/**
+ * The peer client with an ownership record for this exact file and fragment.
+ *
+ * Restore uses this conservative form: any peer record on the shared legacy
+ * file blocks rewriting its provenance, even if the peer block was removed.
+ */
+export function sharedLegacyPeerRecordOwner(input: {
+  clientId: IntegrationClientId;
+  configPath: string;
+  records: Partial<Record<IntegrationClientId, OwnershipRecord>>;
+}): IntegrationClientId | null {
+  for (const peer of INTEGRATION_CLIENTS[input.clientId].sharedLegacyConfigWith ?? []) {
+    const record = input.records[peer];
+    if (record && record.clientId === peer && record.configPath === input.configPath) return peer;
+  }
+  return null;
+}
+
+/**
+ * The peer DSH client whose recorded block is still present in the shared
+ * legacy document. State and mutation classification use this so a stale peer
+ * record cannot block a fresh write after its block is already gone.
+ */
+export function sharedLegacyPeerBlockOwner(input: {
+  clientId: IntegrationClientId;
+  configPath: string;
+  parsed: unknown;
+  records: Partial<Record<IntegrationClientId, OwnershipRecord>>;
+}): IntegrationClientId | null {
+  for (const peer of INTEGRATION_CLIENTS[input.clientId].sharedLegacyConfigWith ?? []) {
+    const record = input.records[peer];
+    if (!record || record.clientId !== peer || record.configPath !== input.configPath) continue;
+    for (const path of record.fragmentPaths) {
+      try {
+        if (readPath(input.parsed, path) !== undefined) return peer;
+      } catch {
+        return peer;
+      }
+    }
+  }
+  return null;
+}
+
 export function restoreOwnershipCollision(input: {
   clientId: IntegrationClientId;
   journaledPath: string;
@@ -608,9 +689,10 @@ export function restoreOwnershipCollision(input: {
 }): string | null {
   const currentPath = input.currentPath;
   if (currentPath === null || currentPath === input.journaledPath) return null;
-  // A relocated ZCode store must not lose its single record to an older
-  // legacy undo, even when both journaled locations are legal for this home.
-  if (input.clientId === "zcode") {
+  // A client with a managed current store must not lose its single record to
+  // an older legacy undo, even when both journaled locations are legal for
+  // this home (ZCode, DSH Desktop and DSH TUI).
+  if (input.clientId === "zcode" || INTEGRATION_CLIENTS[input.clientId].currentStore) {
     return `that operation was recorded for ${input.journaledPath}, but ${currentPath} currently owns this integration`;
   }
   const binds = INTEGRATION_CLIENTS[input.clientId].bindsDriftedRecord;

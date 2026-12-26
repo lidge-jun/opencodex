@@ -37,6 +37,8 @@ import {
   resolveIntegrationPaths,
   type ResolvedIntegrationPaths,
   restoreOwnershipCollision,
+  sharedLegacyPeerBlockOwner,
+  sharedLegacyPeerRecordOwner,
   type IntegrationClientId,
 } from "./registry";
 import { declaredIntegrationTarget, resolveIntegrationTarget, type IneffectiveWrite, type IneffectiveWriteReason, type IntegrationTarget } from "./target";
@@ -147,6 +149,7 @@ const CLIENT_MANAGED_PATHS = {
   kimi: [["providers", OPENCODE_PROVIDER_ID], ["models", DYNAMIC_SEGMENT]],
   gajae: [["providers", OPENCODE_PROVIDER_ID]],
   dsh: [["llm-pi-ai", "providers", OPENCODE_PROVIDER_ID], ["[id=llm-pi-ai]", "config", "providers", OPENCODE_PROVIDER_ID]],
+  "dsh-tui": [["llm-pi-ai", "providers", OPENCODE_PROVIDER_ID], ["[id=llm-pi-ai]", "config", "providers", OPENCODE_PROVIDER_ID]],
   mcode: [["custom_provider", OPENCODE_PROVIDER_ID]],
   zcode: [
     ["provider", OPENCODE_PROVIDER_ID],
@@ -347,6 +350,8 @@ export function planFingerprint(input: PlanFingerprintInput): string {
 /** The observation facts a plan is derived from, beside the fingerprint inputs. */
 export interface PlanInput extends PlanFingerprintInput {
   readonly classified: { readonly state: IntegrationState; readonly reason?: StateReason };
+  /** Another client that owns the shared legacy block in this document. */
+  readonly sharedOwner?: IntegrationClientId | null;
   /**
    * The parsed target document. Whether a managed place is occupied is a fact about the file, not
    * about our record: an overwrite of a key somebody else wrote replaces a value even though no
@@ -393,6 +398,7 @@ function applyOutcome(input: PlanInput): PlanOutcome {
   // Overwrite exists precisely to proceed through a conflict the operator has been shown.
   // A Qoder legacy-catalog collision is not on a path overwrite replaces, so it still refuses.
   if (input.classified.state === "conflict" && (input.operation !== "overwrite"
+    || input.sharedOwner
     || qoderLegacyCatalogConflict(input.parsed, input.record, input.contribution))) return deny("conflict");
   if (input.classified.state === "unsafe") return deny("unsafe");
   if (input.classified.state === "current"
@@ -666,7 +672,8 @@ export function observeRestore(
    * the single record, and committing this row's prior record would orphan the
    * block that candidate still holds. Direct restore asks the same question.
    */
-  const currentOwner = store.readRecords()[clientId] ?? null;
+  const records = store.readRecords();
+  const currentOwner = records[clientId] ?? null;
   const collision = restoreOwnershipCollision({
     clientId,
     journaledPath: configPath,
@@ -676,6 +683,13 @@ export function observeRestore(
   });
   if (collision !== null) {
     return { failed: observationFailure("conflict", "conflict", collision) } as const;
+  }
+  const peerOwner = sharedLegacyPeerRecordOwner({ clientId, configPath, records });
+  if (peerOwner !== null) {
+    return {
+      failed: observationFailure("conflict", "conflict",
+        `that operation was recorded for ${configPath}, which the ${peerOwner} integration currently owns`),
+    } as const;
   }
   if (clientId === "cline") {
     try { io = createClineIO(io, configPath, store, effects.recover); }
@@ -758,6 +772,7 @@ export function previewIntegration(input: IntegrationWriteInput, request: Previe
     models: input.models,
     classified: observed.classified,
     parsed: observed.parsed,
+    sharedOwner: observed.sharedOwner,
     ...(request.profileId === undefined ? {} : { profileId: request.profileId }),
   };
 
@@ -948,6 +963,7 @@ export function observeIntegration(
   let detectDir: string;
   let effective: IntegrationTarget;
   let stored: OwnershipRecord | null;
+  let storedRecords: Partial<Record<IntegrationClientId, OwnershipRecord>>;
   try {
     /*
      * Resolve the PAIR, never one half.
@@ -971,7 +987,8 @@ export function observeIntegration(
      * we wrote from where we wrote it. Matching by path happens after the
      * target is known, because that is the path it has to match.
      */
-    stored = store.readRecords()[clientId] ?? null;
+    storedRecords = store.readRecords();
+    stored = storedRecords[clientId] ?? null;
     const recordedPath = boundIntegrationConfigPath({
       clientId, record: stored, resolvedPath: resolved.configPath,
       statKind: io.statKind, env: input.env, home: input.home,
@@ -1052,6 +1069,12 @@ export function observeIntegration(
   if (clientId === "droid" && input.models.length > 0 && contribution.fragments.length === 0 && !record) {
     return { failed: observationFailure("unsafe", "unsafe", "Factory Droid has no addressable models in the selected catalog") } as const;
   }
+  const sharedOwner = sharedLegacyPeerBlockOwner({
+    clientId,
+    configPath,
+    parsed,
+    records: storedRecords,
+  });
   // `configPath`/`clientId` are load-bearing, not decoration: a record proves
   // ownership of ONE file, and the writer mutates whatever path resolves NOW.
   // Without them a record written for another home directory would grant
@@ -1059,6 +1082,7 @@ export function observeIntegration(
   const classified = classifyIntegration({
     fileText: before, fileIsRegular: true, parsed, record, contribution, configPath, clientId,
     format: effective.format, sourcePreserving: effective.sourcePreservingYaml !== null || effective.sourcePreservingToml,
+    sharedOwner,
   });
   if (clientId === "droid" && record && (classified.state === "current" || classified.state === "stale")) {
     try { assertDroidRecordedSettingsUnambiguous(detectDir, parsed, record); }
@@ -1068,7 +1092,7 @@ export function observeIntegration(
     }
   }
   return {
-    failed: undefined, store, io, clientId, spec, exportSpec, target: effective, configPath, detectDir,
+    failed: undefined, store, io, clientId, spec, exportSpec, target: effective, configPath, detectDir, sharedOwner,
     /*
      * One token for the plan, because the location alone is not the input: a
      * store whose schema stops being one we recognise changes the answer while

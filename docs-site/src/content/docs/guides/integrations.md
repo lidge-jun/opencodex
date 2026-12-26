@@ -17,6 +17,7 @@ file, and removes it again. Each client below has its own switch:
 | Kimi Code | `~/.kimi-code/config.toml` | TOML | on restart, or `/reload` | loopback placeholder |
 | gjc | `~/.gjc/agent/models.yml` | YAML | new sessions, or when you open `/model` |non-secret loopback placeholder |
 | DeepSeek Harness (DSH) | `$DSH_HOME/profiles/desktop/cordis.patch.yml` (default `~/.dsh/profiles/desktop/cordis.patch.yml`); `$DSH_HOME/settings.yaml` until DSH Desktop creates that profile | YAML | hot reload | non-secret loopback bearer placeholder |
+| DeepSeek Harness TUI (DSH TUI) | `$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` (default `~/.dsh/profiles/dsh-tui/cordis.patch.yml`); `$DSH_HOME/settings.yaml` only when no DSH profile exists | YAML | hot reload | non-secret loopback bearer placeholder |
 | MiniMax Code | `~/.minimax/config.yaml` | YAML | new sessions, or after opening the model picker | loopback placeholder |
 | Prime Agent | `~/.prime/agent/models.json` | JSON | new sessions | loopback placeholder |
 | ZCode | `~/.zcode/v2/provider_config.json` (schemaVersion 1); legacy fallback: `~/.zcode/v2/config.json` | JSON | on restart | loopback placeholder |
@@ -245,12 +246,22 @@ the client selects, the proxy's pinned upstream reasoning policy still governs t
 leaves it.
 
 Managed DSH support has a compatibility floor of **DSH 0.1.0-rc.6**. DSH 0.1.7+ reads provider
-routes from `[id=llm-pi-ai].config.providers.opencodex` in the Desktop profile patch,
-`$DSH_HOME/profiles/desktop/cordis.patch.yml`, which DSH hot reloads. OpenCodex writes that row when the Desktop profile and its patch exist. If
-`$DSH_HOME/profiles/desktop/package.json` exists but `cordis.patch.yml` is missing, Apply refuses:
-create `cordis.patch.yml` containing `[]` (the empty patch DSH writes for a new profile), then
-enable the integration again. Only when there is no Desktop profile does OpenCodex use
-`llm-pi-ai.providers.opencodex` in `$DSH_HOME/settings.yaml`. OpenCodex owns only that provider
+routes from `[id=llm-pi-ai].config.providers.opencodex` in each app's profile patch:
+`$DSH_HOME/profiles/desktop/cordis.patch.yml` for the Desktop `dsh` integration and
+`$DSH_HOME/profiles/dsh-tui/cordis.patch.yml` for the TUI `dsh-tui` integration, which DSH hot
+reloads. OpenCodex writes that row when the profile and its patch exist. If
+`$DSH_HOME/profiles/desktop/package.json` or `$DSH_HOME/profiles/dsh-tui/package.json` exists but
+its `cordis.patch.yml` is missing, Apply refuses: create `cordis.patch.yml` containing `[]` (the
+empty patch DSH writes for a new profile), then enable the integration again. If another DSH
+profile exists but the TUI profile has not been created yet, start DSH TUI once so it creates its
+profile before enabling. Only when no DSH profile exists does the TUI integration fall back to
+`llm-pi-ai.providers.opencodex` in `$DSH_HOME/settings.yaml` (the Desktop integration keeps its
+fallback until the Desktop profile exists). When both integrations fall back to `settings.yaml`,
+they share one `opencodex` block and only one may own it at a time; the other reports a conflict
+until that integration is disabled. If OpenCodex owns a block in `settings.yaml` and the
+corresponding profile patch later appears, it keeps the legacy target and Apply refuses with
+`superseded_store`; disable the integration to remove the legacy block, then enable it again to
+write the profile patch. OpenCodex owns only that provider
 fragment: Apply and Refresh replace it, Disable removes it, and Restore puts back a recorded
 snapshot. These operations do not change the user's default model or the native
 `deepseek-official` provider.
@@ -523,8 +534,9 @@ and model rows, not to the size of `data.db`. Do not reduce the database to meet
 **Formatting is generally not preserved.** Applying parses a config and writes it back
 out, so JSON and JSON5 may be reformatted and comments in JSON5 are lost.
 OMP, DSH, Hermes and Kimi Code are the exceptions: OMP and Hermes patch only `providers.opencodex`.
-DSH patches only `[id=llm-pi-ai].config.providers.opencodex` in the Desktop profile patch,
-or `llm-pi-ai.providers.opencodex` in `settings.yaml` when there is no Desktop profile.
+DSH patches only `[id=llm-pi-ai].config.providers.opencodex` in the app's profile patch
+(`profiles/desktop/cordis.patch.yml` or `profiles/dsh-tui/cordis.patch.yml`), or
+`llm-pi-ai.providers.opencodex` in `settings.yaml` when the legacy fallback applies.
 Their YAML writers preserve unrelated provider comments and formatting byte-for-byte. If that exact
 source range cannot be identified safely, the operation refuses instead. Kimi Code's writer replaces
 only its own `[providers.opencodex]` and `[models."opencodex/…"]` tables in `config.toml`, keeping

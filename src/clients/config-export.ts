@@ -51,7 +51,14 @@ export {
   zcodeStoreSchemaEstablished,
 } from "./config-export/zcode-store";
 export type { DshReasoningEffort, DshWireReasoningEffort, DshModelEntry, DshProviderBlock, DshGeneratedConfig } from "./config-export/dsh";
-export { DSH_PROFILE_PROVIDER_PATH, dshProfilePatchEstablished, buildDshProfilePatchContribution } from "./config-export/dsh";
+export {
+  DSH_DESKTOP_PROFILE,
+  DSH_TUI_PROFILE,
+  DSH_PROFILE_PROVIDER_PATH,
+  dshProfilePatchEstablished,
+  buildDshProfilePatchContribution,
+  buildDshTuiProfilePatchContribution,
+} from "./config-export/dsh";
 export type { McodeProviderBlock, McodeModelEntry, McodeGeneratedConfig } from "./config-export/mcode";
 export type { RaycastAbility, RaycastAbilityName, RaycastModelEntry, RaycastProviderEntry, RaycastGeneratedConfig } from "./config-export/raycast";
 export { buildRaycastClientConfig, summarizeRaycast, buildRaycastContribution } from "./config-export/raycast";
@@ -87,7 +94,7 @@ export {
 import { OPENCODE_PROVIDER_ID, PI_API_DIALECT, LOOPBACK_API_KEY_PLACEHOLDER, HERMES_API_KEY_ENV_REF, OPENCLAW_API_KEY_ENV_REF, OPENCODE_API_KEY_ENV, HERMES_API_KEY_ENV, OPENCLAW_API_KEY_ENV, KILO_API_KEY_ENV } from "./config-export/constants";
 import { exportModelLabel, authoritativeContextWindow, outputBudgetFor, inputBudgetFor, normalizeExportModels, inputModalitiesForClient, proxyAdmissionHeaders, singleFragment } from "./config-export/model-metadata";
 import { buildOmpClientConfig, summarizeOmp, buildOmpContribution } from "./config-export/omp";
-import { buildDshClientConfig, summarizeDsh, buildDshContribution, DSH_DESKTOP_PROFILE } from "./config-export/dsh";
+import { buildDshClientConfig, summarizeDsh, buildDshContribution, buildDshTuiContribution, DSH_DESKTOP_PROFILE } from "./config-export/dsh";
 import { buildMcodeClientConfig, summarizeMcode, buildMcodeContribution } from "./config-export/mcode";
 import { buildZcodeClientConfig, summarizeZcode, buildZcodeContribution } from "./config-export/zcode";
 import { buildClineClientConfig, summarizeCline, buildClineContribution } from "./config-export/cline";
@@ -322,9 +329,13 @@ export function dshConfigPath(env: OpencodeLaunchEnv = process.env, home: string
   return join(dshHomeDir(env, home), "settings.yaml");
 }
 
-/** The Desktop profile's patch, where DSH 0.1.7+ reads provider routes (see `DSH_PROFILE_PROVIDER_PATH`). */
-export function dshProfilePatchPath(env: OpencodeLaunchEnv = process.env, home: string = homedir()): string {
-  return join(dshHomeDir(env, home), "profiles", DSH_DESKTOP_PROFILE, "cordis.patch.yml");
+/** A DSH profile's patch, where DSH 0.1.7+ reads provider routes (see `DSH_PROFILE_PROVIDER_PATH`). */
+export function dshProfilePatchPath(
+  env: OpencodeLaunchEnv = process.env,
+  home: string = homedir(),
+  profile: string = DSH_DESKTOP_PROFILE,
+): string {
+  return join(dshHomeDir(env, home), "profiles", profile, "cordis.patch.yml");
 }
 
 /**
@@ -1343,6 +1354,18 @@ export const EXPORT_CLIENTS: Record<ExportClientId, ExportClientSpec> = {
     format: "yaml",
     summarize: summarizeDsh,
     buildContribution: buildDshContribution,
+    loopbackOnly: true,
+  },
+  "dsh-tui": {
+    id: "dsh-tui",
+    filename: "settings.yaml",
+    destination: env => dshConfigPath(env),
+    apiKeyEnv: "",
+    exportHint: "DSH TUI 0.1.7+ reads its provider from $DSH_HOME/profiles/dsh-tui/cordis.patch.yml; use the DSH TUI integration to write that profile. This legacy settings.yaml mapping is for older DSH hosts and the one-time import; loopback needs no key.",
+    build: buildDshClientConfig,
+    format: "yaml",
+    summarize: summarizeDsh,
+    buildContribution: buildDshTuiContribution,
     loopbackOnly: true,
   },
   mcode: {

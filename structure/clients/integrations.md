@@ -412,10 +412,10 @@ Deleting the client's store to re-trigger its own import is not implemented and 
 discards every provider the client keeps there.
 
 DSH is the second instance: from 0.1.7 it imports `$DSH_HOME/settings.yaml` once into the first
-booted profile and hot reloads routes from the `llm-pi-ai` row of the store, the Desktop profile's
-`profiles/desktop/cordis.patch.yml` (a home patch row would replace that row's whole `config`). The
-file is a top-level list of loader rows, so the managed path starts with `[id=llm-pi-ai]`: `merge.ts`
-keeps a sequence root, the source patcher rewrites that entry with its `- ` and indent restored byte
+booted profile and hot reloads each app's `llm-pi-ai` row: `profiles/desktop/cordis.patch.yml`
+(`dsh`) and `profiles/dsh-tui/cordis.patch.yml` (`dsh-tui`), each with independent ownership (a
+home patch row would replace that row's whole `config`). The file is a top-level list of loader rows, so
+the managed path starts with `[id=llm-pi-ai]`: `merge.ts` keeps a sequence root, the source patcher rewrites that entry with its `- ` and indent restored byte
 for byte, `[]` is the only flow form adopted or written back, and a created row pruned to its selector
 is removed. `IntegrationTarget` carries its own `sourcePreservingYaml`. Writes hold `settings.yaml.lock`,
 then the profile's `package.json.lock`, re-probing the profile after each revalidation await; refresh

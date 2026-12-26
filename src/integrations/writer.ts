@@ -41,6 +41,7 @@ import {
   resolveIntegrationPaths,
   type ResolvedIntegrationPaths,
   restoreOwnershipCollision,
+  sharedLegacyPeerRecordOwner,
   type IntegrationClientId,
 } from "./registry";
 import { declaredIntegrationTarget } from "./target";
@@ -282,7 +283,7 @@ function applyOrRefreshIntegration(
 ): WriteOutcome {
   const pre = preflight(input, "apply");
   if (pre.failed) return pre.failed;
-  const { store, io, clientId, spec, target, configPath, detectDir, before, parsed, contribution, record, classified } = pre;
+  const { store, io, clientId, spec, target, configPath, detectDir, before, parsed, contribution, record, classified, sharedOwner } = pre;
 
   // The detect directory preflight already resolved, so it cannot name a
   // different account than the config path this operation is about to write.
@@ -328,6 +329,10 @@ function applyOrRefreshIntegration(
           : `${clientId} now reads its providers from ${readsFrom}, whose schema opencodex does not recognise, so writing ${configPath} would change nothing it loads. ${fallback}`);
   }
   if (classified.state === "conflict") {
+    if (sharedOwner) {
+      return refuse(clientId, "conflict", "conflict",
+        `${configPath} contains the opencodex block owned by the ${sharedOwner} integration; disable ${sharedOwner} before changing ${clientId}`);
+    }
     if (qoderLegacyCatalogConflict(parsed, record, contribution)) {
       return refuse(clientId, "conflict", "conflict",
         `${configPath} lists an opencodex model in modelConfigs.customModels that opencodex did not write; Qoder rejects the opencodex provider while that row exists, so remove or rename it first`);
@@ -574,12 +579,16 @@ export function refreshIntegration(input: IntegrationWriteInput): WriteOutcome {
 export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
   const pre = preflight(input, "disable");
   if (pre.failed) return pre.failed;
-  const { store, io, clientId, spec, target, configPath, before, parsed, record, classified, contribution } = pre;
+  const { store, io, clientId, spec, target, configPath, before, parsed, record, classified, contribution, sharedOwner } = pre;
 
   if (classified.state === "absent") {
     return { ok: true, changed: false, state: "absent", clientId, message: "not applied" };
   }
   if (classified.state === "conflict") {
+    if (sharedOwner) {
+      return refuse(clientId, "conflict", "conflict",
+        `${configPath} contains the opencodex block owned by the ${sharedOwner} integration; disable ${sharedOwner} before changing ${clientId}`);
+    }
     return refuse(clientId, "conflict", "conflict",
       classified.reason === "foreign-edit"
         ? `${configPath} changed after opencodex wrote it; disabling would discard that edit`
@@ -727,7 +736,8 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
    * Preview refuses this in observeRestore. Refusing here too is what keeps an
    * undo of an older candidate from replacing the record a newer candidate owns.
    */
-  const currentOwner = store.readRecords()[clientId] ?? null;
+  const records = store.readRecords();
+  const currentOwner = records[clientId] ?? null;
   const collision = restoreOwnershipCollision({
     clientId,
     journaledPath: configPath,
@@ -737,6 +747,11 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
   });
   if (collision !== null) {
     return refuse(clientId, "conflict", "conflict", collision);
+  }
+  const peerOwner = sharedLegacyPeerRecordOwner({ clientId, configPath, records });
+  if (peerOwner !== null) {
+    return refuse(clientId, "conflict", "conflict",
+      `that operation was recorded for ${configPath}, which the ${peerOwner} integration currently owns`);
   }
   if (clientId === "cline") {
     try { io = createClineIO(io, configPath, store, true); }
