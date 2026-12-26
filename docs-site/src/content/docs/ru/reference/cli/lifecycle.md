@@ -535,3 +535,7 @@ ocx update --tag preview
 ## Жизненный цикл клиента Remote Hub
 
 Используйте `ocx connect <url> --pairing-code-stdin`, `ocx connect status`, `ocx sync` и `ocx connect rotate --pairing-code-stdin`. `ocx disconnect` офлайн восстанавливает локальное состояние, но не отзывает ключ hub. Пока подключение активно, `ocx connect revoke --admin-token-stdin` отзывает сохранённый `apiKeyId`; после отключения используйте **Подключение → API-ключи** на hub. Секреты передаются только через stdin, не argv.
+
+## Обёртка команды Claude Code (Linux и macOS)
+
+Если установлена прежняя версия обёртки, выполните `ocx claude-shim uninstall`, а затем `ocx claude-shim install`. Новая версия передаёт Claude свой идентификатор процесса и терминал напрямую. См. [справку по обёртке на английском](/reference/cli/lifecycle/#claude-code-command-shim-linux-and-macos).
