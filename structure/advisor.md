@@ -552,13 +552,11 @@ content-hashed request dedup (including the budget identity, task ID and transcr
 `~/.workbuddy-ai`, `~/.qoder`, `~/.qoder-cn`, `~/.commandcode`, and `~/.claude/projects`,
 preferring exact session IDs over task-ID fallbacks and excluding prior Advisor calls and results
 with a hard 4 MiB plus one-byte read bound even when an active transcript grows after discovery,
-(`loadWorkBuddySessionMessages`), and a bounded 32-entry 30-minute consultation store that never
-evicts pending entries (returning `429 advisor_capacity_exceeded` when saturated) and separates
-TTL expiry pruning from insertion eviction. Long-poll `waitMs` is capped at `240_000` ms across
-API, CLI (`ocx advisor consult`), and stdio MCP (`src/advisor/mcp-server.ts`, `ocx advisor mcp`,
-annotated `readOnlyHint: false, openWorldHint: true`)
-to stay below the 255s HTTP listener idle timeout; `nextCallArguments` (`{ consultationId, afterElapsedMs }`)
-accepts any nonnegative integer cursor alongside `notifications/progress` heartbeats.
+(`loadWorkBuddySessionMessages`), and a 32-entry consultation store. Before accepting a new consultation, the store removes only entries that finished at least 30 minutes ago. If pending and retained entries still occupy all 32 slots, the API returns `429 advisor_capacity_exceeded`.
+The API, CLI (`ocx advisor consult`) and stdio MCP (`src/advisor/mcp-server.ts`, `ocx advisor mcp`, annotated `readOnlyHint: false, openWorldHint: true`) cap long-poll `waitMs` at `240_000` ms to stay below the 255s HTTP listener idle timeout.
+In `nextCallArguments` (`{ consultationId, afterElapsedMs }`), the cursor `afterElapsedMs` must be a nonnegative safe integer (0 through `Number.MAX_SAFE_INTEGER`). Clients that supply a progress token receive `notifications/progress` heartbeats.
+The host controls process reuse. Advisor uses `@modelcontextprotocol/server` for both legacy `initialize` and MCP `2026-07-28` `server/discover`. Discarding a discovery probe keeps the stdio connection open for legacy initialization.
+Each call retains its cancellation signal, progress token and budget label. Stdin EOF or a stdout write failure cancels and drains pending calls.
 The MCP bridge maps model-provided `taskId`/`sessionId` values to the budget-only `budgetId` field;
 those values never enter transcript discovery, while explicit `context` remains available. Operator-facing CLI/API callers retain explicit transcript selection.
 The MCP client shares a deadline of `waitMs` plus one second across CLI preflight, proxy discovery, the local HTTP request and the body read. Caller cancellation applies throughout. The client passes the deadline and cancellation signal to `runtimeBaseUrl` in `src/cli/runtime-api.ts` and stops waiting even if discovery has not settled. A late probe cannot start a request. The authenticated management client uses the verified endpoint without repeating discovery. For both new consultations and polls, the client subtracts elapsed setup time from the proxy wait. A remaining wait of zero requests an immediate result or polling ID. If setup reaches the overall deadline, the client reports that no request was sent. After a transport deadline, a new consultation may still be running. A poll can be retried with the same ID.

@@ -16,6 +16,9 @@ never sees — even a worker that never spawns anything can be advised.
 
 ## External clients and full context
 
+`ocx advisor mcp` supports `initialize` with MCP `2025-06-18` and `2025-11-25`, and `server/discover` with MCP `2026-07-28`. Discovery and tool listing do not start a consultation.
+The host decides whether to reuse a helper across chats. Protocol support alone guarantees neither reuse nor a separate process for each project or account.
+
 `autoMountMcp` defaults to `false`. Enable it with `ocx advisor set --auto-mount-mcp on` to follow compatible active routes, or choose explicit clients with `--mcp-clients <ids>`; `auto` clears the explicit list and `none` selects no clients. External clients can use the `consult_advisor` MCP tool served by `ocx advisor mcp`, or start a consultation with `ocx advisor consult --question "..."` and poll it with `ocx advisor consult --consultation-id <id>`. Current context-sharing consent is required.
 
 The standalone MCP server resolves a relative `OPENCODEX_HOME` against its launch directory. If Advisor setup times out before sending a new question, the tool reports that no request was sent and you can retry. For an existing consultation, retry the poll with the same consultation ID.

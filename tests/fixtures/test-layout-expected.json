@@ -31,6 +31,7 @@
   "advisor-evidence.test.ts": "advisor",
   "advisor-guard.test.ts": "advisor",
   "advisor-internal-authority.test.ts": "advisor",
+  "advisor-mcp-stdio.test.ts": "advisor",
   "advisor-messages-replay-config.test.ts": "advisor",
   "advisor-plan.test.ts": "advisor",
   "advisor-responses-wiring.test.ts": "advisor",
