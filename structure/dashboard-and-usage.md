@@ -161,7 +161,6 @@ and exact account binding only—there are no built-in Personal/Work roles. A pe
 keeps the saved state and renders fixed `ocx sync` guidance without server/account detail.
 
 ## Usage accounting
-
 Usage and Logs apply the [classifier stage attribution and selector contract](usage-client-attribution.md#classifier-stage-attribution); period usage totals come from the ledger, not the current Logs page or live buffer. Summary `breakdownRequests` counts input/output breakdown coverage separately from `measuredRequests`: a total-only observation measures the total but not its input/output split. Stage reports do not present an incomplete breakdown as complete. `nonReadInputTokens` and `nonReadInputRequests` include only observations with observed cache reads: non-read input is input minus read, not an inferred cache miss. `durationMs` and `durationSamples` count logical requests, not physical attempts.
 
 `OcxUsage.providerCredits` preserves provider-reported credit spend in request and attempt rows through `src/usage/log-normalize.ts` normalization and ledger reloads. Missing readings stay absent, and zero
