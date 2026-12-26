@@ -5,6 +5,8 @@ import { upstreamNativeEntry } from "../../src/codex/catalog/metadata";
 import { clampEntryToCodexSupportedEfforts } from "../../src/codex/catalog/effort";
 import { macCodexAppBundles } from "../../src/codex/mac-app-bundle";
 import { handleModelRoutes } from "../../src/server/management/model-routes";
+import { supportsPersistent } from "../../src/server/effort-policy";
+import { mapReasoningEffort } from "../../src/reasoning-effort";
 import type { OcxConfig } from "../../src/types";
 
 function row(id: string, opted: boolean) {
@@ -25,6 +27,19 @@ test("routed models borrow the shipped Persistent budget", () => {
   }
   clampEntryToCodexSupportedEfforts(thirdParty, new Set(["low", "high"]));
   expect(thirdParty.supported_reasoning_levels?.map(level => level.effort)).not.toContain("persistent");
+});
+
+test("routed picker budget and provider effort remain distinct", () => {
+  const modelId = "grok-4.7";
+  for (const opted of [false, true]) {
+    const provider = { adapter: "openai-chat" as const, modelReasoningEfforts: opted ? { [modelId]: ["low", "high", "persistent"] } : {} };
+    const entry = row(modelId, opted);
+    expect(entry.supported_reasoning_levels?.map(level => level.effort)).toContain("persistent");
+    expect(supportsPersistent({ provider, modelId })).toBe(opted);
+    for (const requested of ["persistent", "disabled"]) {
+      expect(mapReasoningEffort(provider, modelId, requested)).toBe(opted ? "disabled" : "max");
+    }
+  }
 });
 
 test("macOS bundle candidates include system and user Codex apps in order", () => {

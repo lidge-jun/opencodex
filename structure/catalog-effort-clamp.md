@@ -136,9 +136,7 @@ budgetless, and customized ladders are not repaired.
 runtime upgrade or lagging 0.177.1 bundle, repeated projection, and exclusion of routed and
 customized rows.
 
-Routed rows advertise Persistent only when the provider's per-model ladder explicitly opts in
-and the matching native pin supplies valid Persistent metadata. Only the two Persistent message
-fields are copied, and the runtime compatibility clamp removes the level on older clients.
+Routed rows with a ranked ladder may publish Persistent as a client-side turn budget, borrowing the matching native pin or a valid shipped Persistent budget. Exact combo and OpenCode Go ladders, canonical native capability aliases, and dedicated exact native-custom reasoning ladders are not extended by this fallback. Only the two Persistent message fields are borrowed; the runtime compatibility clamp removes the level on older clients. Catalog publication is not request capability: `supportsPersistent` remains true only for eligible native forward routes or a provider's explicitly opted-in per-model ladder. `mapReasoningEffort` converts an unopted-in routed Persistent request to a standard mapped effort (subject to configured limits), not the Persistent `disabled` wire value.
 
 ## Claude Code Persistent turns
 
