@@ -1,4 +1,4 @@
-import { codexAccountCircuitState, type PoolCircuitState } from "../../providers/account-pool/unified-pool-contract";
+import { codexAccountCircuitState, type PoolCircuitState } from "../../providers/account-pool/circuit-state";
 import { cachedCodexUltraFastModelsByAccount } from "../model-entitlements";
 import { getMainAccountExternalUsageWarning, type MainAccountExternalUsageWarning } from "../main-account-external-usage";
 import { codexCreditsDtoField, hasCodexCreditsObservation, pruneCodexCredits } from "../credits";

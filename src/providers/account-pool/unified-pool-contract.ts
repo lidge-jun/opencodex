@@ -10,13 +10,10 @@
  */
 import type { CacheAffinityMode, OcxConfig, OcxProviderConfig } from "../../types";
 import {
-  getCodexAccountCooldownUntil,
-  getCodexAccountSoftAvoidUntil,
   getEffectiveActiveCodexAccountId,
   listLiveCodexAccountIds,
 } from "../../codex/routing";
 import { runPassiveReadSync } from "../../lib/passive-read";
-import { deriveAccountCircuitStateWithBrain, isOcxWasmBrainEnabled } from "../../lib/ocx-core-brain";
 import { anthropicRoutingFor } from "../../oauth/anthropic-routing";
 import { isGenericFailoverProvider } from "../../oauth/generic-account-failover";
 import { genericAccountEffectiveCooldownSnapshot } from "../../oauth/generic-account-health-store";
@@ -26,10 +23,10 @@ import type { RouteHealthEvidence } from "../../routing/trace";
 import { configuredAnthropicInstance, isAnthropicOAuthInstance, type AnthropicInstanceId } from "../anthropic-instance";
 import { getKeyCooldownUntil } from "../api-key-cooldowns";
 import { apiKeyPoolEntryId, isKeyAuthProvider } from "../api-keys";
+import { codexAccountCircuitState, deriveAccountCircuitState, type PoolCircuitState } from "./circuit-state";
 
-export { isPoolKernelActive };
-
-export type PoolCircuitState = "closed" | "open" | "half-open";
+export { isPoolKernelActive, codexAccountCircuitState, deriveAccountCircuitState };
+export type { PoolCircuitState };
 
 export const API_KEY_POOL_STRATEGIES = ["round-robin", "fill-first", "quota"] as const;
 export type ApiKeyPoolStrategy = typeof API_KEY_POOL_STRATEGIES[number];
@@ -111,31 +108,6 @@ export function isApiKeyPoolProvider(name: string, provider: OcxProviderConfig |
 }
 
 /**
- * Derive circuit-breaker state for a single account or API key entry.
- *
- * - `open`: live hard cooldown active (`cooldownUntilMs > now`).
- * - `half-open`: live soft-avoid / degraded recovery hold (`softAvoidUntilMs > now`).
- * - `closed`: no active cooldown hold.
- */
-export function deriveAccountCircuitState(input: {
-  cooldownUntilMs?: number | null;
-  softAvoidUntilMs?: number | null;
-  now?: number;
-}): PoolCircuitState {
-  if (isOcxWasmBrainEnabled()) {
-    return deriveAccountCircuitStateWithBrain(input);
-  }
-  const now = input.now ?? Date.now();
-  if (typeof input.cooldownUntilMs === "number" && Number.isFinite(input.cooldownUntilMs) && input.cooldownUntilMs > now) {
-    return "open";
-  }
-  if (typeof input.softAvoidUntilMs === "number" && Number.isFinite(input.softAvoidUntilMs) && input.softAvoidUntilMs > now) {
-    return "half-open";
-  }
-  return "closed";
-}
-
-/**
  * Roll up per-account circuit states into one provider-level circuit state.
  *
  * - All accounts open -> `open`
@@ -153,14 +125,6 @@ export function aggregateProviderCircuitState(states: readonly PoolCircuitState[
   if (openCount === states.length) return "open";
   if (openCount > 0 || halfOpenCount > 0) return "half-open";
   return "closed";
-}
-
-export function codexAccountCircuitState(id: string, now = Date.now()): PoolCircuitState {
-  return deriveAccountCircuitState({
-    cooldownUntilMs: getCodexAccountCooldownUntil(id, now),
-    softAvoidUntilMs: getCodexAccountSoftAvoidUntil(id, now),
-    now,
-  });
 }
 
 function apiKeyIdsForProvider(provider: OcxProviderConfig | undefined): string[] {
