@@ -26659,6 +26659,7 @@
 1	the keychain keeps no copy of a key whose reference could not be saved
 # a file that turns newer after the request started > a pause under the %s strategy
 2	changes no routing when it is refused after the wait for the login claim
+2	changes no routing when the save itself is refused
 2	moves routing once it is saved
 2	releases the threads when the write failed and may have happened
 2	still counts when the file turns newer right after it was saved

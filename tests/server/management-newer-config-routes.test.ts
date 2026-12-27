@@ -374,6 +374,16 @@ describe("a file that turns newer after the request started", () => {
       expect(loadConfig().activeCodexAccountId).toBe(strategy === "quota" ? "pool" : undefined);
     });
 
+    // The route checks the file first, so this calls the save itself: the file can still turn newer in between.
+    test("changes no routing when the save itself is refused", () => {
+      const live = pausable();
+      live.activeCodexAccountPinned = MAIN;
+      setCodexAccountPaused(live, MAIN, true);
+      expect(() => commitAccountPause(live, [MAIN], () => { writeNewer(); saveConfigPreservingClaudeCode(live); })).toThrow("written by newer version");
+      expect(routing(live)).toEqual({ bound: MAIN, active: MAIN, manual: MAIN });
+      expect([live.activeCodexAccountId, live.activeCodexAccountPinned]).toEqual([MAIN, MAIN]);
+    });
+
     test("still counts when the file turns newer right after it was saved", () => {
       const live = pausable();
       setCodexAccountPaused(live, MAIN, true);
