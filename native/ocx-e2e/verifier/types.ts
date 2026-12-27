@@ -285,6 +285,8 @@ export interface RunsJsonlRow {
 export interface RunIsolation {
   egress: EgressReport;
   customCa: CustomCaReport;
-  /** One entry per engine start, in order. */
-  teardowns: ({ engine: EngineKind } & TeardownReport)[];
+  /** Settings that only the TypeScript engine got. */
+  tsConfigAdditions: { clientIntegrations: { codex: boolean } };
+  /** One entry per process start, in the order in which they were stopped. */
+  teardowns: ({ process: EngineKind | "upstream" } & TeardownReport)[];
 }

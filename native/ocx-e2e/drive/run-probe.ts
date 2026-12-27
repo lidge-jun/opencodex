@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { buildIsolatedEnv, createIsolatedHomes } from "./guards";
+import { createIsolatedHomes } from "./guards";
 import { assertCleanTeardown, launchIsolated } from "./launch";
 import type { ProbeTarget } from "./probe";
 
@@ -11,17 +11,19 @@ export async function runProbe(targets: ProbeTarget[], env: Record<string, strin
   const homes = createIsolatedHomes("ocx-e2e-probe");
   try {
     const probe = await launchIsolated({
-      argv: [process.execPath, "--no-env-file", join(HERE, "probe.ts"), JSON.stringify(targets)],
-      cwd: homes.root,
-      env: buildIsolatedEnv(homes, env),
+      argv: [process.execPath, join(HERE, "probe.ts"), JSON.stringify(targets)],
+      homes,
+      env,
       listenPort: null,
+      // The caller sends public targets only where there is no route to them.
+      allowOpenEgress: true,
     });
     const output = Promise.all([new Response(probe.stdout).text(), new Response(probe.stderr).text()]);
     const exit = await probe.exited;
     const report = await probe.stop();
     const [stdout, stderr] = await output;
     // A probe ends by itself, so only its remaining processes matter here.
-    assertCleanTeardown("The connection probe", { ...report, exitedBeforeStop: false });
+    assertCleanTeardown("The connection probe", { ...report, exitedBeforeStop: false, exit: { code: 0, signal: null } });
     if (exit.code !== 0) throw new Error("The connection probe failed: " + stderr.trim());
     return JSON.parse(stdout) as string[];
   } finally {

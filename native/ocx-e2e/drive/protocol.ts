@@ -27,21 +27,25 @@ export type TeardownReport = {
    * "parent_links": an orphan that left the process group before stop() is not seen (other systems).
    */
   orphanTracking: "subreaper" | "parent_links";
+  /** Processes that had SIGTERM set to "ignore" when it was sent to them. They may still have ended by themselves. */
+  ignored: { pid: number; startTime: string; command: string }[];
   /** Processes that outlived the main process or its grace period. Each then got its own SIGTERM. */
   leftovers: { pid: number; startTime: string; command: string }[];
   /** Processes that only SIGKILL ended, the main process included. */
   killed: { pid: number; startTime: string; command: string }[];
   /** Processes that are still there after SIGKILL. */
   survivors: { pid: number; startTime: string; command: string }[];
+  /** No process is left. On Linux this is the kernel's answer, so it can be false without a named survivor. */
+  treeGone: boolean;
 };
 
 export type SupervisorCommand =
-  | { type: "start"; argv: string[]; cwd: string; env: Record<string, string>; graceMs: number }
+  | { type: "start"; argv: string[]; cwd: string; env: Record<string, string>; graceMs: number; root: string }
   | { type: "stop" };
 
 export type SupervisorEvent =
   | { type: "ready" }
-  | { type: "started"; process: ProcessNote; orphanTracking: TeardownReport["orphanTracking"] }
+  | { type: "started"; process: ProcessNote }
   | { type: "start_failed"; message: string }
   | { type: "exited"; exit: ProcessExit }
   | { type: "stopped"; report: TeardownReport }
@@ -49,6 +53,8 @@ export type SupervisorEvent =
 
 /** After the main process ends, its children get this long to end by themselves before they count as left over. */
 export const SETTLE_MS = 250;
+/** A left over process has no requests to finish, so it must end soon after its own SIGTERM. */
+export const LEFTOVER_LIMIT_MS = 2_000;
 /** How long the kernel may take to remove killed processes. */
 export const KILL_WAIT_MS = 5_000;
 
@@ -61,12 +67,18 @@ export function teardownProblems(report: TeardownReport): string[] {
   const problems: string[] = [];
   if (report.exitedBeforeStop) {
     problems.push("it ended before it was stopped (code " + report.exit.code + ", signal " + report.exit.signal + ")");
+  } else if (report.exit.code !== 0 && report.exit.signal !== "SIGTERM" && report.exit.signal !== "SIGKILL") {
+    problems.push("it ended with code " + report.exit.code + " and signal " + report.exit.signal + " after SIGTERM");
+  } else if (report.exit.signal === "SIGKILL" && report.killed.length === 0) {
+    problems.push("something else killed it");
   }
+  if (report.ignored.length > 0) problems.push("these processes ignore SIGTERM: " + names(report.ignored));
   if (report.killed.length > 0) {
-    problems.push("these processes did not end within " + report.graceMs + " ms of SIGTERM and were killed: " + names(report.killed));
+    problems.push("these processes did not end in time after SIGTERM and were killed: " + names(report.killed));
   } else if (report.exitMs !== null && report.exitMs > report.graceMs) {
     problems.push("it needed " + report.exitMs + " ms to end after SIGTERM, the limit is " + report.graceMs + " ms");
   }
   if (report.survivors.length > 0) problems.push("these processes are still running after SIGKILL: " + names(report.survivors));
+  else if (!report.treeGone) problems.push("the kernel still counts a process that could not be identified");
   return problems;
 }

@@ -19,6 +19,7 @@ import {
   startUpstream,
 } from "./engine-runner";
 import { runNegativeControls } from "./negative-controls";
+import { requireNamespace } from "../drive/network";
 import {
   computeEngineColumns,
   computeFixtureHash,
@@ -31,8 +32,9 @@ import { createSseSpecParser, parseSseBytes, parseSseText } from "./sse-spec-par
 import { M1_SCENARIOS, type RunsJsonlRow, type ScenarioTrace } from "./types";
 import { assertWave2Checks } from "./wave2-self-check";
 
-/** Passed on to the runs below, for systems without network namespaces. */
-const OPEN_EGRESS = process.argv.includes("--allow-open-egress") ? ["--allow-open-egress"] : [];
+/** For systems without network namespaces. Passed on to the runs below. */
+const allowOpenEgress = process.argv.includes("--allow-open-egress");
+const OPEN_EGRESS = allowOpenEgress ? ["--allow-open-egress"] : [];
 
 function assertSseSpecParser(): void {
   // 1. Mixed CR, LF, CRLF, split CRLF, UTF-8 multibyte + non-BMP split across 1-2 byte chunks,
@@ -1293,13 +1295,14 @@ async function assertCliAndRunnerGuards(): Promise<void> {
   await assert.rejects(
     () =>
       startUpstream({
+        allowOpenEgress,
         upstreamCmd: `printf 'READY {"port":80,"baseUrl":"http://127.0.0.1:80@example.com"}\\n'`,
       }),
     /must not embed credentials|loopback/i,
   );
 
   // CodeRabbit R2 #15: test-stub-upstream control validation must return 400 on null reset / unknown release gate.
-  const stubHandle = await startUpstream({ upstreamScript: "native/ocx-e2e/verifier/test-stub-upstream.ts" });
+  const stubHandle = await startUpstream({ upstreamScript: "native/ocx-e2e/verifier/test-stub-upstream.ts", allowOpenEgress });
   try {
     const nullReset = await fetch(`${stubHandle.baseUrl}/control/reset`, {
       method: "POST",
@@ -1504,4 +1507,5 @@ async function main(): Promise<void> {
   }
 }
 
+if (!allowOpenEgress) await requireNamespace(import.meta.path, process.argv.slice(2));
 await main();

@@ -4,7 +4,7 @@ import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import { dirname, join, resolve } from "node:path";
-import { assertSafePort, buildIsolatedEnv, createIsolatedHomes, LIVE_PORT } from "../drive/guards";
+import { assertSafePort, createIsolatedHomes, LIVE_PORT } from "../drive/guards";
 import { assertCleanTeardown, launchIsolated, stopAfter, type IsolatedProcess } from "../drive/launch";
 import { assertEgressBlocked } from "../drive/network";
 import type { ProcessExit, TeardownReport } from "../drive/protocol";
@@ -48,6 +48,8 @@ export interface UpstreamLaunchOptions {
   upstreamUrl?: string;
   upstreamScript?: string;
   upstreamCmd?: string;
+  /** Start the fixture even though it could reach the public network. */
+  allowOpenEgress?: boolean;
 }
 
 export interface EngineLaunchOptions {
@@ -235,7 +237,8 @@ async function stopIsolated(label: string, proc: IsolatedProcess, root: string):
 async function abandonIsolated(label: string, proc: IsolatedProcess, root: string, failure: unknown): Promise<void> {
   await stopAfter(async () => {
     try {
-      assertCleanTeardown(label, { ...(await proc.stop()), exitedBeforeStop: false });
+      const report = await proc.stop();
+      assertCleanTeardown(label, report.exitedBeforeStop ? { ...report, exitedBeforeStop: false, exit: { code: 0, signal: null } } : report);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -278,7 +281,10 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
   }
 
   let argv: string[];
+  let cwd: string | undefined;
   if (options.upstreamCmd) {
+    // The command is written for the repository root, as on the run's own command line.
+    cwd = REPO_ROOT;
     // Not a login shell: that would read profile files, which can export the user's secrets.
     argv = ["sh", "-c", options.upstreamCmd];
   } else if (options.upstreamScript) {
@@ -286,7 +292,7 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
     if (!existsSync(scriptPath)) {
       throw new Error(`Upstream script does not exist: ${scriptPath}`);
     }
-    argv = [process.execPath, "--no-env-file", scriptPath, "--port", "0"];
+    argv = [process.execPath, scriptPath, "--port", "0"];
   } else {
     throw new Error("One of --upstream-url, --upstream-script, or --upstream-cmd is required");
   }
@@ -294,7 +300,9 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
   const homes = createIsolatedHomes("ocx-e2e-upstream");
   let proc: IsolatedProcess;
   try {
-    proc = await launchIsolated({ argv, cwd: REPO_ROOT, env: buildIsolatedEnv(homes), listenPort: null });
+    const { allowOpenEgress = false } = options;
+    if (!allowOpenEgress) await assertEgressBlocked();
+    proc = await launchIsolated({ argv, cwd, homes, listenPort: null, allowOpenEgress });
   } catch (err) {
     rmSync(homes.root, { recursive: true, force: true });
     throw err;
@@ -461,6 +469,12 @@ export function buildIsolatedConfig(
   return config;
 }
 
+/**
+ * The TypeScript engine otherwise sets up the local Codex before it is ready. For that it takes locks in
+ * /tmp/opencodex-runtime-v1-<uid>, a fixed path that the user's own OpenCodex shares. The Rust engine has no such step.
+ */
+export const TS_CONFIG_ADDITIONS = { clientIntegrations: { codex: false } } as const;
+
 export function createEngineAdminToken(): string {
   return randomBytes(32).toString("hex");
 }
@@ -479,12 +493,12 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
   if (options.port !== undefined) assertSafePort(options.port);
   let command: string[];
   if (options.kind === "ts") {
-    command = [process.execPath, "--no-env-file", "run", "src/cli/index.ts", "start"];
+    command = [process.execPath, "run", join(REPO_ROOT, "src", "cli", "index.ts"), "start"];
   } else {
     if (!options.rustBin || !existsSync(options.rustBin)) {
       throw new Error(`BLOCKED: rust binary not found at ${options.rustBin ?? "<unset>"}`);
     }
-    command = [options.rustBin];
+    command = [resolve(options.rustBin)];
   }
   const label = `The ${options.kind} engine`;
   const adminToken = createEngineAdminToken();
@@ -492,18 +506,18 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
   let port: number;
   let proc: IsolatedProcess;
   try {
-    if (!options.allowOpenEgress) await assertEgressBlocked();
+    const { allowOpenEgress = false } = options;
+    if (!allowOpenEgress) await assertEgressBlocked();
     port = options.port ?? (await allocateLoopbackPort());
     const config = buildIsolatedConfig(port, options.upstreamBaseUrl, options.configVariant);
-    // The TypeScript engine otherwise sets up the local Codex before it is ready. For that it takes locks in
-    // /tmp/opencodex-runtime-v1-<uid>, a fixed path that the user's own OpenCodex shares.
-    if (options.kind === "ts") config.clientIntegrations = { codex: false };
+    if (options.kind === "ts") Object.assign(config, TS_CONFIG_ADDITIONS);
     writeFileSync(join(homes.ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
     proc = await launchIsolated({
       argv: [...command, "--port", String(port)],
-      cwd: REPO_ROOT,
-      env: buildIsolatedEnv(homes, { OPENCODEX_ADMIN_AUTH_TOKEN: adminToken }),
+      homes,
+      env: { OPENCODEX_ADMIN_AUTH_TOKEN: adminToken },
       listenPort: port,
+      allowOpenEgress,
       graceMs: options.graceMs,
     });
   } catch (err) {

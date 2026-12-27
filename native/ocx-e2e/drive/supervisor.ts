@@ -4,10 +4,12 @@
  * grandchild stays visible after it changes its group, session or environment. And when the harness
  * itself dies, the closed channel makes the supervisor end the tree.
  */
-import { dlopen, ptr } from "bun:ffi";
-import { descendantsOf, readProcess, readProcessTable, signalProcess, type ProcessEntry } from "./process-table";
+import { rmSync } from "node:fs";
+import { adoptOrphans, collectEndedChildren } from "./linux";
+import { descendantsOf, hasEnded, ignoresSigterm, presenceOf, readProcess, readProcessTable, signalProcess, type ProcessEntry } from "./process-table";
 import {
   KILL_WAIT_MS,
+  LEFTOVER_LIMIT_MS,
   SETTLE_MS,
   type ProcessExit,
   type ProcessNote,
@@ -16,27 +18,10 @@ import {
   type TeardownReport,
 } from "./protocol";
 
-const PR_SET_CHILD_SUBREAPER = 36;
-const WNOHANG = 1;
+const LINUX = process.platform === "linux";
+if (LINUX) adoptOrphans();
 
-function openLibc() {
-  const symbols = {
-    prctl: { args: ["i32", "u64", "u64", "u64", "u64"], returns: "i32" },
-    waitpid: { args: ["i32", "ptr", "i32"], returns: "i32" },
-  } as const;
-  try {
-    return dlopen("libc.so.6", symbols).symbols;
-  } catch {
-    return dlopen("libc.so", symbols).symbols;
-  }
-}
-
-/** null on systems that cannot hand orphans to the supervisor. */
-const libc = process.platform === "linux" ? openLibc() : null;
-if (libc && libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) !== 0) throw new Error("prctl(PR_SET_CHILD_SUBREAPER) failed");
-const orphanTracking: TeardownReport["orphanTracking"] = libc ? "subreaper" : "parent_links";
-
-let main: { proc: Bun.Subprocess; note: ProcessNote; graceMs: number } | null = null;
+let main: { proc: Bun.Subprocess; note: ProcessNote; graceMs: number; root: string } | null = null;
 let exit: ProcessExit | null = null;
 let stopping: Promise<TeardownReport> | null = null;
 
@@ -52,11 +37,11 @@ function noteOf(entry: ProcessEntry): ProcessNote {
 function runningTree(): ProcessEntry[] {
   const table = readProcessTable();
   const found = descendantsOf(process.pid, table);
-  if (libc) return found;
+  if (LINUX) return found;
   // Without a subreaper an orphan leaves the tree, but it usually keeps the supervisor's process group.
   const known = new Set(found.map((entry) => entry.pid));
   const group = [...table.values()].filter((entry) => entry.groupId === process.pid && entry.pid !== process.pid && !known.has(entry.pid));
-  return [...found, ...group.filter((entry) => !entry.state.startsWith("Z"))];
+  return [...found, ...group.filter((entry) => !hasEnded(entry))];
 }
 
 /**
@@ -66,11 +51,7 @@ function runningTree(): ProcessEntry[] {
  */
 function treeIsGone(): boolean {
   if (exit === null) return false;
-  if (!libc) return runningTree().length === 0;
-  const status = new Int32Array(1);
-  let result = libc.waitpid(-1, ptr(status), WNOHANG);
-  while (result > 0) result = libc.waitpid(-1, ptr(status), WNOHANG);
-  return result < 0;
+  return LINUX ? !collectEndedChildren() : runningTree().length === 0;
 }
 
 async function waitUntil(done: () => boolean, timeoutMs: number): Promise<boolean> {
@@ -83,12 +64,15 @@ async function waitUntil(done: () => boolean, timeoutMs: number): Promise<boolea
 }
 
 async function tearDown({ proc, note, graceMs }: NonNullable<typeof main>): Promise<TeardownReport> {
-  const exitedBeforeStop = exit !== null;
+  // The exit may be too recent for Bun to have reported it.
+  const exitedBeforeStop = exit !== null || presenceOf(note, readProcess(note.pid)) !== "running";
+  const ignored: ProcessNote[] = [];
   const startedAt = performance.now();
   const elapsed = () => Math.round(performance.now() - startedAt);
   let exitMs: number | null = null;
   if (!exitedBeforeStop) {
     void proc.exited.then(() => { exitMs = elapsed(); });
+    if (ignoresSigterm(note.pid)) ignored.push(note);
     // Only the main process gets the first signal, as from a service manager. It must stop its own children.
     proc.kill("SIGTERM");
   }
@@ -104,10 +88,11 @@ async function tearDown({ proc, note, graceMs }: NonNullable<typeof main>): Prom
       const key = entry.pid + "@" + entry.startTime;
       if (leftovers.has(key)) continue;
       leftovers.set(key, noteOf(entry));
+      if (ignoresSigterm(entry.pid)) ignored.push(noteOf(entry));
       signalProcess(entry, "SIGTERM");
     }
     return exit === null && running.length === 0;
-  }, graceMs);
+  }, Math.min(graceMs, LEFTOVER_LIMIT_MS));
 
   const killed = new Map<string, ProcessNote>();
   await waitUntil(() => {
@@ -118,16 +103,19 @@ async function tearDown({ proc, note, graceMs }: NonNullable<typeof main>): Prom
     return false;
   }, KILL_WAIT_MS);
 
+  const treeGone = treeIsGone();
   return {
     exit: exit ?? { code: null, signal: null },
     exitedBeforeStop,
     graceMs,
     exitMs,
     totalMs: elapsed(),
-    orphanTracking,
+    orphanTracking: LINUX ? "subreaper" : "parent_links",
+    ignored,
     leftovers: [...leftovers.values()],
     killed: [...killed.values()],
-    survivors: treeIsGone() ? [] : runningTree().map(noteOf),
+    survivors: treeGone ? [] : runningTree().map(noteOf),
+    treeGone,
   };
 }
 
@@ -137,14 +125,14 @@ function start(command: Extract<SupervisorCommand, { type: "start" }>): void {
     const proc = Bun.spawn(command.argv, { cwd: command.cwd, env: command.env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
     const entry = readProcess(proc.pid);
     const note = entry ? noteOf(entry) : { pid: proc.pid, startTime: "", command: "" };
-    main = { proc, note, graceMs: command.graceMs };
+    main = { proc, note, graceMs: command.graceMs, root: command.root };
     void proc.exited.then(() => {
       const signal = proc.signalCode === null ? null : String(proc.signalCode);
       const ended = { code: signal === null ? proc.exitCode : null, signal };
       exit = ended;
       send({ type: "exited", exit: ended });
     });
-    send({ type: "started", process: note, orphanTracking });
+    send({ type: "started", process: note });
   } catch (error) {
     send({ type: "start_failed", message: error instanceof Error ? error.message : String(error) });
   }
@@ -155,9 +143,12 @@ function stop(): Promise<TeardownReport> | null {
   return stopping;
 }
 
+/** The harness is gone or has its report. Without a report nobody else removes the temporary homes. */
 async function stopAndExit(): Promise<never> {
   try {
+    const reported = stopping !== null;
     await stop();
+    if (main && !reported) rmSync(main.root, { recursive: true, force: true });
   } finally {
     process.exit(0);
   }

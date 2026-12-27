@@ -10,7 +10,11 @@ export interface ProcessIdentity {
 export interface ProcessEntry extends ProcessIdentity {
   parentPid: number;
   groupId: number;
+  /** null where ps cannot tell. */
+  sessionId: number | null;
   state: string;
+  /** null where ps cannot tell. */
+  threads: number | null;
   /** The program name. Arguments are left out because they can contain credentials. */
   command: string;
 }
@@ -24,11 +28,21 @@ export function parseProcStat(stat: string): ProcessEntry | null {
   if (open < 0 || close < open) return null;
   const rest = stat.slice(close + 1).trim().split(/\s+/);
   // proc(5) counts from 1, and rest[0] is field 3.
-  const [state, parentPid, groupId] = rest;
+  const [state, parentPid, groupId, sessionId] = rest;
+  const threads = rest[17];
   const startTime = rest[19];
   const pid = Number(stat.slice(0, open));
-  if (!state || !parentPid || !groupId || !startTime || !Number.isInteger(pid)) return null;
-  return { pid, parentPid: Number(parentPid), groupId: Number(groupId), state, startTime, command: stat.slice(open + 1, close) };
+  if (!state || !parentPid || !groupId || !sessionId || !threads || !startTime || !Number.isInteger(pid)) return null;
+  return {
+    pid,
+    parentPid: Number(parentPid),
+    groupId: Number(groupId),
+    sessionId: Number(sessionId),
+    state,
+    threads: Number(threads),
+    startTime,
+    command: stat.slice(open + 1, close),
+  };
 }
 
 const PS_COLUMNS = "pid=,ppid=,pgid=,stat=,lstart=,comm=";
@@ -41,7 +55,9 @@ export function parsePsLine(line: string): ProcessEntry | null {
     pid: Number(pid),
     parentPid: Number(parentPid),
     groupId: Number(groupId),
+    sessionId: null,
     state: state!,
+    threads: null,
     startTime: startTime!.replace(/\s+/g, " "),
     command: command!.split("/").pop()!.trim(),
   };
@@ -80,9 +96,27 @@ export function readProcess(pid: number): ProcessEntry | null {
   return process.platform === "linux" ? readProcEntry(pid) : (readPsTable().get(pid) ?? null);
 }
 
-/** A zombie has ended and only waits for its parent to collect the exit status. */
+/**
+ * A zombie has ended and only waits for its parent to collect the exit status. A process whose first
+ * thread has ended also shows as a zombie, but it keeps running as long as it has other threads.
+ */
 export function hasEnded(entry: ProcessEntry): boolean {
-  return entry.state.startsWith("Z") || entry.state.startsWith("X");
+  return (entry.state.startsWith("Z") || entry.state.startsWith("X")) && (entry.threads ?? 1) <= 1;
+}
+
+const SIGTERM_BIT = 1n << 14n;
+
+/** Whether the process has SIGTERM set to "ignore". false where the system does not tell. A handler that does nothing is not visible. */
+export function ignoresSigterm(pid: number): boolean {
+  if (process.platform !== "linux") return false;
+  try {
+    const mask = /^SigIgn:\s*([0-9a-f]+)$/m.exec(readFileSync("/proc/" + pid + "/status", "utf8"))?.[1];
+    return mask !== undefined && (BigInt("0x" + mask) & SIGTERM_BIT) !== 0n;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ESRCH") return false;
+    throw error;
+  }
 }
 
 export type ProcessPresence = "running" | "ended" | "pid_reused";

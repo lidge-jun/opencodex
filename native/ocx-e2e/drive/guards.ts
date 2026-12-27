@@ -119,11 +119,7 @@ export function buildIsolatedEnv(homes: IsolatedHomes, extra: Record<string, str
   return { ...base, ...extra };
 }
 
-/** The last check before a process starts: every home it is given must be a temporary one. */
-export function assertIsolatedEnv(env: Record<string, string>): void {
-  for (const name of ["HOME", "OPENCODEX_HOME", "CODEX_HOME"]) {
-    const path = env[name];
-    if (!path) throw new Error("Refusing to start a process without a temporary " + name);
-    assertTemporaryHome(path);
-  }
+/** The last check before a process starts: every folder it is given must be a temporary one. */
+export function assertTemporaryHomes(homes: IsolatedHomes): void {
+  for (const path of [homes.root, homes.home, homes.ocxHome, homes.codexHome, homes.tmp]) assertTemporaryHome(path);
 }

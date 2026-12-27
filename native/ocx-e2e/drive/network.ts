@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
-import { networkInterfaces } from "node:os";
+import { hasOnlyLoopback } from "./loopback";
 import { runProbe } from "./run-probe";
 
 /** Well-known resolvers. They are contacted only where the kernel has no route to them. */
@@ -12,7 +11,15 @@ const PUBLIC_TARGETS = [
 /** The kernel refused before it sent anything. A timeout or a reset is not in the list: a packet may have left. */
 const REFUSED_BY_KERNEL = new Set(["ENETUNREACH", "EHOSTUNREACH", "EADDRNOTAVAIL", "EAFNOSUPPORT"]);
 
-/** What the run does about connections to the outside, written into the results. */
+/** Whether every attempt was refused before a packet could leave. */
+export function allRefusedByKernel(outcomes: readonly string[]): boolean {
+  return outcomes.length === PUBLIC_TARGETS.length && outcomes.every((outcome) => REFUSED_BY_KERNEL.has(outcome));
+}
+
+/**
+ * What the run does about connections to the outside, written into the results. This is about IP
+ * connections. A Unix socket such as the system bus stays reachable, because it belongs to the file system.
+ */
 export type EgressReport = {
   /** "host" means that nothing stops the engine from reaching the network. */
   mode: "network_namespace" | "host";
@@ -21,29 +28,6 @@ export type EgressReport = {
   reason: string | null;
   probes: { target: string; outcome: string }[];
 };
-
-function routeDevices(): string[] {
-  const lines = (path: string) => {
-    try {
-      return readFileSync(path, "utf8").split("\n").filter((line) => line.trim() !== "");
-    } catch (error) {
-      // A kernel without IPv6 has no such file.
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
-  };
-  return [
-    ...lines("/proc/self/net/route").slice(1).map((line) => line.split(/\s+/)[0]!),
-    ...lines("/proc/self/net/ipv6_route").map((line) => line.trim().split(/\s+/).pop()!),
-  ];
-}
-
-/** True when this process has no interface and no route besides loopback. */
-export function hasOnlyLoopback(): boolean {
-  if (process.platform !== "linux") return false;
-  const external = Object.values(networkInterfaces()).some((addresses) => addresses?.some((address) => !address.internal));
-  return !external && routeDevices().every((device) => device === "lo");
-}
 
 /**
  * Runs a command as the same user in a network namespace that has only loopback. The privileges that
@@ -66,13 +50,19 @@ export function namespaceUnavailableReason(): string | null {
   }
 }
 
-/** Runs a harness script again inside the namespace and returns its exit code. */
-export async function runInNamespace(script: string, args: readonly string[]): Promise<number> {
+/**
+ * Makes sure that a harness script runs where the public network is out of reach. Outside of a namespace
+ * it runs the script again inside one and exits with that result.
+ */
+export async function requireNamespace(script: string, args: readonly string[]): Promise<void> {
+  if (hasOnlyLoopback()) return;
+  const reason = namespaceUnavailableReason();
+  if (reason !== null) throw new Error("Cannot block the public network: " + reason + ". Pass --allow-open-egress to run without the block");
   const proc = Bun.spawn(namespaceCommand([process.execPath, script, ...args]), { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
   // The terminal sends Ctrl-C to both processes. This one has to stay until the other has ended.
   process.on("SIGINT", () => undefined);
   for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => proc.kill(signal));
-  return await proc.exited;
+  process.exit(await proc.exited);
 }
 
 async function probeEgress(): Promise<EgressReport> {
@@ -98,7 +88,7 @@ async function probeEgress(): Promise<EgressReport> {
   if (control !== "connected") throw new Error("The connection probe cannot even reach loopback: " + control);
   return {
     mode: "network_namespace",
-    blocked: results.length === PUBLIC_TARGETS.length && results.every((outcome) => REFUSED_BY_KERNEL.has(outcome)),
+    blocked: allRefusedByKernel(results),
     reason: null,
     probes: PUBLIC_TARGETS.map((target, index) => ({ target: target.host + " port " + target.port, outcome: results[index] ?? "missing" })),
   };

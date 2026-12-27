@@ -3,9 +3,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { checkCustomCa } from "../../native/ocx-e2e/drive/custom-ca";
-import { assertTemporaryHome, buildIsolatedEnv, createIsolatedHomes } from "../../native/ocx-e2e/drive/guards";
-import { assertCleanTeardown, launchIsolated, stopAfter } from "../../native/ocx-e2e/drive/launch";
-import { namespaceCommand, namespaceUnavailableReason } from "../../native/ocx-e2e/drive/network";
+import { assertTemporaryHome, buildIsolatedEnv, createIsolatedHomes, type IsolatedHomes } from "../../native/ocx-e2e/drive/guards";
+import { assertCleanTeardown, launchIsolated, stopAfter, TeardownError } from "../../native/ocx-e2e/drive/launch";
+import { routeDevices } from "../../native/ocx-e2e/drive/loopback";
+import { allRefusedByKernel, namespaceCommand, namespaceUnavailableReason } from "../../native/ocx-e2e/drive/network";
 import {
   descendantsOf,
   parseProcStat,
@@ -16,6 +17,7 @@ import {
   readPsTable,
   signalProcess,
 } from "../../native/ocx-e2e/drive/process-table";
+import type { TeardownReport } from "../../native/ocx-e2e/drive/protocol";
 import { recordEntrySchema } from "../../native/ocx-e2e/schema";
 import { buildIsolatedConfig, startEngine, startUpstream, validateLoopbackUpstreamUrl } from "../../native/ocx-e2e/verifier/engine-runner";
 import { repoPath } from "../helpers/repo-root";
@@ -24,6 +26,14 @@ const LINUX = process.platform === "linux";
 const POSIX = process.platform !== "win32";
 const NAMESPACE = LINUX ? namespaceUnavailableReason() : "not Linux";
 if (LINUX && NAMESPACE !== null) console.warn("Network namespace tests are skipped: " + NAMESPACE);
+
+/** Lets an ordinary user choose the next PID. Containers often forbid the mount of /proc that it needs. */
+const PID_NAMESPACE = ["unshare", "--user", "--map-root-user", "--pid", "--fork", "--mount-proc", "--"];
+/** Lets an ordinary user choose the ports that the kernel hands out. It offers only every other one of these, 10100 included. */
+const PORT_RANGE = ["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", 'ip link set lo up && echo "10097 10104" > /proc/sys/net/ipv4/ip_local_port_range && exec "$@"', "sh"];
+const works = (command: string[]) => LINUX && Bun.which("unshare") !== null && Bun.spawnSync(command, { stdin: "ignore" }).exitCode === 0;
+const PID_CHOICE = works([...PID_NAMESPACE, "sh", "-c", "echo 100 > /proc/sys/kernel/ns_last_pid"]);
+const PORT_CHOICE = works([...PORT_RANGE, "true"]);
 
 const scratch = mkdtempSync(join(tmpdir(), "ocx-parity-runner-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -39,7 +49,7 @@ function writeProgram(source: string): string {
   return path;
 }
 
-/** Answers the readiness checks. /env shows its environment and its parent's, /connect tries an address, /exit ends it. */
+/** Answers the readiness checks. /env shows its environment, its folder and its parent's environment, /connect tries an address, /exit ends it. */
 function fakeEngine(options: { setup?: string; onTerm?: string } = {}): string {
   return writeProgram([
     'import { readFileSync } from "node:fs";',
@@ -53,7 +63,7 @@ function fakeEngine(options: { setup?: string; onTerm?: string } = {}): string {
     "    const url = new URL(request.url);",
     '    if (url.pathname === "/env") {',
     '      const parent = process.platform === "linux" ? readFileSync("/proc/" + process.ppid + "/environ", "utf8") : "";',
-    "      return Response.json({ own: process.env, parent });",
+    "      return Response.json({ own: process.env, cwd: process.cwd(), parent });",
     "    }",
     '    if (url.pathname === "/exit") process.exit(3);',
     '    if (url.pathname === "/connect") return new Response(await new Promise((resolve) => {',
@@ -71,6 +81,14 @@ function escapedGrandchild(marker: string, ignoresSigterm: boolean): string {
   const body = (ignoresSigterm ? "trap : TERM; " : "") + "while :; do sleep 0.2; done";
   return 'Bun.spawnSync(["sh", "-c", ' + JSON.stringify("setsid env -i sh -c '" + body + "' " + marker + " >/dev/null 2>&1 &") + "]);";
 }
+
+const launch = (argv: string[], options: Partial<Parameters<typeof launchIsolated>[0]> = {}) =>
+  launchIsolated({ argv, homes: createIsolatedHomes("ocx-parity-homes", scratch), listenPort: null, allowOpenEgress: true, graceMs: 400, ...options });
+
+const isRunning = (pid: number) => {
+  const entry = readProcess(pid);
+  return entry !== null && presenceOf(entry, entry) === "running";
+};
 
 const start = (rustBin: string, options: Partial<Parameters<typeof startEngine>[0]> = {}) =>
   startEngine({ kind: "rust", rustBin, upstreamBaseUrl: "http://127.0.0.1:9", allowOpenEgress: true, graceMs: 400, startupTimeoutMs: 15_000, ...options });
@@ -116,12 +134,27 @@ describe.skipIf(!POSIX)("the user's own OpenCodex", () => {
     expect(await failureOf(start(fakeEngine(), { port: 10_100, homesParent }))).toContain("Refusing port 10100");
     expect(readdirSync(homesParent)).toEqual([]);
     expect(() => buildIsolatedConfig(10_100, "http://127.0.0.1:9")).toThrow("Refusing port 10100");
+    expect(await failureOf(launch(["true"], { listenPort: 10_100 }))).toContain("Refusing port 10100");
   });
+
+  test.skipIf(!PORT_CHOICE)("port 10100 is not used when the kernel offers it as a free port", () => {
+    const program = writeProgram([
+      "import { allocateLoopbackPort } from " + JSON.stringify(repoPath("native/ocx-e2e/verifier/engine-runner.ts")) + ";",
+      'import { createServer } from "node:net";',
+      "const offered = () => new Promise((resolve) => { const server = createServer().listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); }); });",
+      "const plain = [], safe = [];",
+      "for (let i = 0; i < 60; i++) { plain.push(await offered()); safe.push(await allocateLoopbackPort()); }",
+      "console.log(JSON.stringify({ offered: plain.includes(10100), used: safe.includes(10100) }));",
+    ].join("\n"));
+    const result = Bun.spawnSync([...PORT_RANGE, process.execPath, program]);
+    expect(result.stderr.toString()).toBe("");
+    expect(JSON.parse(result.stdout.toString())).toEqual({ offered: true, used: false });
+  }, 30_000);
 
   test("an upstream on port 10100 is refused without a request", async () => {
     expect(() => validateLoopbackUpstreamUrl("http://localhost:10100/")).toThrow("Refusing port 10100");
     expect(await failureOf(startUpstream({ upstreamUrl: "http://127.0.0.1:10100" }))).toContain("Refusing port 10100");
-    expect(await failureOf(startUpstream({ upstreamCmd: "echo 'READY {\"baseUrl\":\"http://127.0.0.1:10100\"}'" }))).toContain("Refusing port 10100");
+    expect(await failureOf(startUpstream({ allowOpenEgress: true, upstreamCmd: "echo 'READY {\"baseUrl\":\"http://127.0.0.1:10100\"}'" }))).toContain("Refusing port 10100");
   });
 
   test("the user's own homes are refused, also through a link", async () => {
@@ -146,13 +179,11 @@ describe.skipIf(!POSIX)("the user's own OpenCodex", () => {
     expect(() => assertTemporaryHome("/var/lib/ocx-parity")).toThrow("not inside the temporary folder");
   });
 
-  test("a process cannot be started with a real or missing home", async () => {
+  test("a process cannot be started with a real home", async () => {
     const homes = createIsolatedHomes("ocx-parity-homes", scratch);
-    const env = buildIsolatedEnv(homes);
-    const launch = (changed: Record<string, string>) =>
-      failureOf(launchIsolated({ argv: ["true"], cwd: scratch, env: { ...env, ...changed }, listenPort: null }));
-    expect(await launch({ OPENCODEX_HOME: join(userInfo().homedir, ".opencodex") })).toContain("overlaps the user's own state");
-    expect(await launch({ CODEX_HOME: "" })).toContain("without a temporary CODEX_HOME");
+    const launchWith = (changed: Partial<IsolatedHomes>) => failureOf(launch(["true"], { homes: { ...homes, ...changed } }));
+    expect(await launchWith({ ocxHome: join(userInfo().homedir, ".opencodex") })).toContain("overlaps the user's own state");
+    expect(await launchWith({ home: userInfo().homedir })).toContain("overlaps the user's own state");
     expect(() => buildIsolatedEnv(homes, { HOME: "/root" })).toThrow("cannot be overridden");
   });
 });
@@ -165,7 +196,9 @@ describe.skipIf(!POSIX)("engine environment", () => {
       const text = await fetch(engine.baseUrl + "/env").then((response) => response.text());
       await engine.stop();
       expect(text).not.toContain(secret);
-      const { own } = JSON.parse(text) as { own: Record<string, string> };
+      const { own, cwd } = JSON.parse(text) as { own: Record<string, string>; cwd: string };
+      // Bun loads .env files from the working folder, also in programs that the engine starts.
+      expect(cwd).toBe(engine.homeDir);
       // macOS adds __CF_USER_TEXT_ENCODING to every process by itself.
       expect(Object.keys(own).filter((name) => !name.startsWith("__CF_")).sort()).toEqual([
         "CODEX_HOME", "HOME", "LANG", "NO_COLOR", "OCX_TELEMETRY", "OPENCODEX_ADMIN_AUTH_TOKEN", "OPENCODEX_HOME", "PATH", "TMPDIR", "TZ",
@@ -178,20 +211,31 @@ describe.skipIf(!POSIX)("engine environment", () => {
 
 describe.skipIf(!LINUX)("process tree teardown", () => {
   test("a clean engine is reported with its exit status and fits a record", async () => {
-    const engine = await start(fakeEngine({ onTerm: "process.exit(7);" }));
+    const engine = await start(fakeEngine());
     const report = (await engine.stop())!;
-    expect(report).toMatchObject({ exit: { code: 7, signal: null }, exitedBeforeStop: false, orphanTracking: "subreaper", leftovers: [], killed: [], survivors: [] });
+    expect(report).toMatchObject({ exit: { code: 0, signal: null }, exitedBeforeStop: false, orphanTracking: "subreaper", ignored: [], leftovers: [], killed: [], survivors: [], treeGone: true });
     expect(report.exitMs).toBeLessThanOrEqual(400);
     expect(await engine.stop()).toEqual(report);
     const entry = { type: "checkpoint" as const, seq: 0, atMs: 0, step: null, name: "teardown", state: report };
     expect(recordEntrySchema.parse(entry)).toEqual(entry);
   }, 30_000);
 
+  test("an engine that crashes while it shuts down fails and keeps its report", async () => {
+    const engine = await start(fakeEngine({ onTerm: "process.exit(7);" }));
+    const error = await engine.stop().catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(TeardownError);
+    expect((error as TeardownError).message).toContain("it ended with code 7 and signal null after SIGTERM");
+    expect((error as TeardownError).report).toMatchObject({ exit: { code: 7, signal: null }, treeGone: true });
+    // stopAfter adds the first failure without losing the report.
+    const merged = await stopAfter(engine.stop, new Error("wrong status")).catch((reason: unknown) => reason);
+    expect((merged as TeardownError).report).toEqual((error as TeardownError).report);
+  }, 30_000);
+
   test("an engine that ignores SIGTERM fails and is gone afterwards", async () => {
     const marker = newMarker();
     const engine = await start(fakeEngine({ setup: 'Bun.spawn(["sh", "-c", "sleep 60; :", "' + marker + '"]);', onTerm: "" }));
     expect(processesWith(marker)).toHaveLength(1);
-    expect(await failureOf(engine.stop())).toMatch(/The rust engine did not shut down cleanly: these processes did not end within 400 ms of SIGTERM and were killed: \S/);
+    expect(await failureOf(engine.stop())).toMatch(/The rust engine did not shut down cleanly: these processes did not end in time after SIGTERM and were killed: \S/);
     expect(processesWith(marker)).toEqual([]);
     expect(existsSync(engine.homeDir)).toBe(false);
     expect(await failureOf(fetch(engine.baseUrl))).not.toBe("no failure");
@@ -219,6 +263,37 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
     expect(processesWith(marker)).toEqual([]);
   }, 30_000);
 
+  test("a child that ignores SIGTERM fails even when it ends by itself in time", async () => {
+    // The shell sets SIGTERM to "ignore", and the sleep inherits that.
+    const proc = await launch(["sh", "-c", "(trap '' TERM; exec sleep 1) & exec sleep 60"], { graceMs: 3_000 });
+    await waitFor(() => descendantsOf(proc.pid, readProcessTable()).length === 1);
+    const report = await proc.stop();
+    expect(report).toMatchObject({ exit: { code: null, signal: "SIGTERM" }, killed: [], survivors: [], treeGone: true });
+    expect(report.ignored.map((note) => note.command)).toEqual(["sleep"]);
+    expect(() => assertCleanTeardown("It", report)).toThrow("these processes ignore SIGTERM: sleep");
+  }, 30_000);
+
+  test("a process that lives on after its first thread has ended is killed and fails", async () => {
+    // Linux shows such a process as a zombie. Bun's other threads keep it alive.
+    const ready = join(scratch, "thread-ended");
+    const program = writeProgram([
+      'import { dlopen } from "bun:ffi";',
+      'import { writeFileSync } from "node:fs";',
+      'const { symbols } = dlopen("libc.so.6", { signal: { args: ["i32", "usize"], returns: "ptr" }, syscall: { args: ["i64", "i64"], returns: "i64" } });',
+      "symbols.signal(15, 1);",
+      "writeFileSync(" + JSON.stringify(ready) + ", String(process.pid));",
+      'symbols.syscall(process.arch === "arm64" ? 93 : 60, 0);',
+    ].join("\n"));
+    const proc = await launch(["sh", "-c", 'setsid "$0" & exec sleep 60', program]);
+    await waitFor(() => existsSync(ready) && readProcess(Number(readFileSync(ready, "utf8")))?.state === "Z");
+    const pid = Number(readFileSync(ready, "utf8"));
+    expect(isRunning(pid)).toBe(true);
+    const report = await proc.stop();
+    expect(report.killed.map((note) => note.pid)).toEqual([pid]);
+    expect(report.treeGone).toBe(true);
+    expect(isRunning(pid)).toBe(false);
+  }, 30_000);
+
   test("an engine that ends before it is stopped fails and leaves no files", async () => {
     const program = fakeEngine();
     const engine = await start(program);
@@ -232,29 +307,34 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
   test("a crash during startup is reported at once with the exit status and the log", async () => {
     const startedAt = Date.now();
     expect(await failureOf(start(writeProgram('console.error("no config"); process.exit(4);')))).toMatch(/exited early \(code=4, signal=null\)[\s\S]*no config/);
-    expect(await failureOf(startUpstream({ upstreamCmd: "echo broken >&2; exit 5" }))).toMatch(/exited before READY line[\s\S]*broken/);
+    // The command line also shows that this is not a login shell, which would read the user's profile files.
+    const upstreamCmd = "tr '\\0' ' ' < /proc/$$/cmdline >&2; exit 5";
+    expect(await failureOf(startUpstream({ allowOpenEgress: true, upstreamCmd }))).toMatch(/exited before READY line[\s\S]*stderr=sh -c tr /);
     expect(Date.now() - startedAt).toBeLessThan(10_000);
   }, 30_000);
 
   test("an engine without a SIGTERM handler is reported with the signal", async () => {
-    const homes = createIsolatedHomes("ocx-parity-homes", scratch);
-    const proc = await launchIsolated({ argv: ["sleep", "60"], cwd: scratch, env: buildIsolatedEnv(homes), listenPort: null, graceMs: 400 });
+    const proc = await launch(["sleep", "60"]);
     expect(await proc.stop()).toMatchObject({ exit: { code: null, signal: "SIGTERM" }, exitedBeforeStop: false, killed: [] });
   }, 30_000);
 
   test("a missing program is reported as a start failure", async () => {
-    const homes = createIsolatedHomes("ocx-parity-homes", scratch);
-    const launched = launchIsolated({ argv: [join(scratch, "missing")], cwd: scratch, env: buildIsolatedEnv(homes), listenPort: null });
-    expect(await failureOf(launched)).toContain("Could not start");
+    expect(await failureOf(launch([join(scratch, "missing")]))).toContain("Could not start");
   }, 30_000);
 
-  test("a lost supervisor fails and its processes are ended", async () => {
+  // Killed: the supervisor is gone when stop() is called. Frozen: it never answers, so stop() gives up on it.
+  test.each(["SIGKILL", "SIGSTOP"] as const)("a supervisor lost to %s fails and also its escaped processes are ended", async (signal) => {
     const marker = newMarker();
-    const homes = createIsolatedHomes("ocx-parity-homes", scratch);
-    const proc = await launchIsolated({ argv: ["sh", "-c", "sleep 60; :", marker], cwd: scratch, env: buildIsolatedEnv(homes), listenPort: null, graceMs: 400 });
-    process.kill(readProcess(proc.pid)!.parentPid, "SIGKILL");
-    expect(await failureOf(proc.stop())).toMatch(/supervisor .* ended unexpectedly .* 0 are still running/);
+    const bystander = Bun.spawn(["sleep", "60"]);
+    // The inner shell ends at once, so the process it leaves behind is an orphan in its own session.
+    const escape = "(setsid env -i sh -c 'trap : TERM; while :; do sleep 0.2; done' " + marker + " >/dev/null 2>&1 &); exec sh -c 'sleep 60; :' " + marker;
+    const proc = await launch(["sh", "-c", escape], { graceMs: 100, supervisorMarginMs: 100 });
+    await waitFor(() => processesWith(marker).length === 2);
+    process.kill(readProcess(proc.pid)!.parentPid, signal);
+    expect(await failureOf(proc.stop())).toMatch(/(?:ended unexpectedly|took longer than).*Its processes were killed$/);
     expect(processesWith(marker)).toEqual([]);
+    expect(isRunning(bystander.pid)).toBe(true);
+    bystander.kill();
   }, 30_000);
 
   test("the tree ends when the harness itself is killed", async () => {
@@ -269,8 +349,10 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
     const proc = Bun.spawn([process.execPath, harness], { env: { ...process.env, TMPDIR: scratch }, stdout: "pipe", stderr: "inherit" });
     expect(new TextDecoder().decode((await proc.stdout.getReader().read()).value)).toContain("started");
     await waitFor(() => processesWith(marker).length === 1);
+    const homes = () => readdirSync(scratch).filter((name) => name.startsWith("ocx-e2e-rust-"));
+    expect(homes()).toHaveLength(1);
     proc.kill("SIGKILL");
-    await waitFor(() => processesWith(marker).length === 0 && processesWith(engine).length === 0);
+    await waitFor(() => processesWith(marker).length === 0 && processesWith(engine).length === 0 && homes().length === 0);
   }, 30_000);
 });
 
@@ -280,26 +362,31 @@ test("a stop failure does not hide the failure before it", async () => {
   expect(await failureOf(stopAfter(stop, undefined))).toBe("still running");
 });
 
-test("a late exit and a process that survives SIGKILL fail", () => {
-  const clean = {
+test("a late exit, a crash and a process that survives SIGKILL fail", () => {
+  const clean: TeardownReport = {
     exit: { code: 0, signal: null }, exitedBeforeStop: false, graceMs: 100, exitMs: 90, totalMs: 100,
-    orphanTracking: "subreaper" as const, leftovers: [], killed: [], survivors: [],
+    orphanTracking: "subreaper", ignored: [], leftovers: [], killed: [], survivors: [], treeGone: true,
   };
   expect(() => assertCleanTeardown("It", clean)).not.toThrow();
   expect(() => assertCleanTeardown("It", { ...clean, exitMs: 101 })).toThrow("needed 101 ms");
-  expect(() => assertCleanTeardown("It", { ...clean, survivors: [{ pid: 5, startTime: "1", command: "stuck" }] })).toThrow("still running after SIGKILL: stuck (pid 5)");
+  expect(() => assertCleanTeardown("It", { ...clean, exit: { code: null, signal: "SIGTERM" } })).not.toThrow();
+  expect(() => assertCleanTeardown("It", { ...clean, exit: { code: null, signal: "SIGSEGV" } })).toThrow("signal SIGSEGV after SIGTERM");
+  expect(() => assertCleanTeardown("It", { ...clean, exit: { code: null, signal: "SIGKILL" } })).toThrow("something else killed it");
+  expect(() => assertCleanTeardown("It", { ...clean, treeGone: false })).toThrow("could not be identified");
+  expect(() => assertCleanTeardown("It", { ...clean, treeGone: false, survivors: [{ pid: 5, startTime: "1", command: "stuck" }] })).toThrow("still running after SIGKILL: stuck (pid 5)");
 });
 
 describe("process identity", () => {
-  const stat = (pid: number, parent: number, startTime: number, name = "a) b (c", state = "S") =>
-    parseProcStat(pid + " (" + name + ") " + state + " " + parent + " 7 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 " + startTime + " 0 0")!;
+  const stat = (pid: number, parent: number, startTime: number, name = "a) b (c", state = "S", threads = 1) =>
+    parseProcStat(pid + " (" + name + ") " + state + " " + parent + " 7 6 0 -1 0 0 0 0 0 0 0 0 0 20 0 " + threads + " 0 " + startTime + " 0 0")!;
 
   test("a recycled PID is told apart by its start time", () => {
     const original = stat(50, 1, 1_000);
-    expect(original).toEqual({ pid: 50, parentPid: 1, groupId: 7, state: "S", startTime: "1000", command: "a) b (c" });
+    expect(original).toEqual({ pid: 50, parentPid: 1, groupId: 7, sessionId: 6, state: "S", threads: 1, startTime: "1000", command: "a) b (c" });
     expect(presenceOf(original, stat(50, 1, 1_000))).toBe("running");
     expect(presenceOf(original, stat(50, 1, 2_000))).toBe("pid_reused");
     expect(presenceOf(original, stat(50, 1, 1_000, "a", "Z"))).toBe("ended");
+    expect(presenceOf(original, stat(50, 1, 1_000, "a", "Z", 3))).toBe("running");
     expect(presenceOf(original, undefined)).toBe("ended");
   });
 
@@ -313,11 +400,11 @@ describe("process identity", () => {
     expect(readPsTable().get(pid)).toMatchObject({ pid, parentPid: readProcess(pid)!.parentPid, groupId: readProcess(pid)!.groupId });
     expect(readProcessTable().has(pid)).toBe(true);
     expect(parsePsLine("  501     1   501 Ss   Sun Dec  7 09:05:01 2026     /usr/lib/some app"))
-      .toEqual({ pid: 501, parentPid: 1, groupId: 501, state: "Ss", startTime: "Sun Dec 7 09:05:01 2026", command: "some app" });
+      .toEqual({ pid: 501, parentPid: 1, groupId: 501, sessionId: null, state: "Ss", threads: null, startTime: "Sun Dec 7 09:05:01 2026", command: "some app" });
   });
 
-  // A PID namespace lets an ordinary user choose the next PID, so the reuse here is real.
-  test.skipIf(NAMESPACE !== null)("no signal reaches the process that took over a PID", () => {
+  // The next PID is chosen in a PID namespace, so the reuse here is real.
+  test.skipIf(!PID_CHOICE)("no signal reaches the process that took over a PID", () => {
     const program = writeProgram([
       'import { writeFileSync } from "node:fs";',
       "import { presenceOf, readProcess, signalProcess } from " + JSON.stringify(repoPath("native/ocx-e2e/drive/process-table.ts")) + ";",
@@ -339,7 +426,7 @@ describe("process identity", () => {
       'signalProcess(recycled, "SIGKILL"); await second.exited;',
       "console.log(JSON.stringify({ reused, answer, spared, end: second.signalCode }));",
     ].join("\n"));
-    const result = Bun.spawnSync(["unshare", "--user", "--map-root-user", "--pid", "--fork", "--mount-proc", "--", process.execPath, program]);
+    const result = Bun.spawnSync([...PID_NAMESPACE, process.execPath, program]);
     expect(result.stderr.toString()).toBe("");
     expect(JSON.parse(result.stdout.toString())).toEqual({ reused: true, answer: "pid_reused", spared: "running", end: "SIGKILL" });
   }, 30_000);
@@ -353,28 +440,95 @@ describe.skipIf(!LINUX)("public network", () => {
       "console.log(hasOnlyLoopback());",
     ].join("\n"));
     if (Bun.spawnSync([process.execPath, program]).stdout.toString().trim() === "true") return;
-    expect(await failureOf(start(fakeEngine(), { allowOpenEgress: false }))).toContain("Refusing to start an engine that could reach the public network");
+    const refused = "could reach the public network";
+    expect(await failureOf(start(fakeEngine(), { allowOpenEgress: false }))).toContain(refused);
+    expect(await failureOf(startUpstream({ upstreamCmd: "exit 1" }))).toContain(refused);
+    expect(await failureOf(launch(["true"], { allowOpenEgress: false }))).toContain(refused);
   }, 30_000);
+
+  test.skipIf(!PORT_CHOICE)("an engine is refused where a public address answers in spite of the namespace", () => {
+    const program = writeProgram([
+      "import { startUpstream } from " + JSON.stringify(repoPath("native/ocx-e2e/verifier/engine-runner.ts")) + ";",
+      "console.log(await startUpstream({ upstreamCmd: 'exit 1' }).catch((error) => error.message));",
+      "process.exit(0);",
+    ].join("\n"));
+    // The address belongs to loopback here, so nothing leaves the computer.
+    const setup = 'ip link set lo up && ip addr add 1.1.1.1/32 dev lo && exec "$@"';
+    const result = Bun.spawnSync(["unshare", "--user", "--map-root-user", "--net", "--", "sh", "-c", setup, "sh", process.execPath, program]);
+    expect(result.stdout.toString()).toContain("could reach the public network (1.1.1.1 port 443: ECONNREFUSED");
+  }, 30_000);
+
+  test("only a refusal by the kernel counts as blocked", () => {
+    expect(allRefusedByKernel(["ENETUNREACH", "EADDRNOTAVAIL"])).toBe(true);
+    for (const outcomes of [["ENETUNREACH", "connected"], ["timeout", "ENETUNREACH"], ["ECONNREFUSED", "ENETUNREACH"], ["ENETUNREACH"], []]) {
+      expect(allRefusedByKernel(outcomes)).toBe(false);
+    }
+  });
+
+  test("the device of every route is read", () => {
+    const ipv4 = "Iface\tDestination\tGateway\nens5\t00000000\t01001F0A\t0003\nlo\t0000007F\t00000000\t0001\n";
+    const ipv6 = "00000000000000000000000000000001 80 0000 00 0000 00000100 00000001 00000000 00000001       lo\nfe80 40 0000 00 0000 00000100 00000001 00000000 00000001     ens6\n";
+    expect(routeDevices({ ipv4, ipv6 })).toEqual(["ens5", "lo", "lo", "ens6"]);
+    expect(routeDevices({ ipv4: "Iface\tDestination\n", ipv6: "" })).toEqual([]);
+  });
 
   test.skipIf(NAMESPACE !== null)("an engine in the namespace serves loopback and cannot reach a public address", () => {
     const program = writeProgram([
+      'import { readFileSync } from "node:fs";',
       "import { checkEgress } from " + JSON.stringify(repoPath("native/ocx-e2e/drive/network.ts")) + ";",
       "import { startEngine } from " + JSON.stringify(repoPath("native/ocx-e2e/verifier/engine-runner.ts")) + ";",
       "const engine = await startEngine({ kind: 'rust', rustBin: " + JSON.stringify(fakeEngine()) + ", upstreamBaseUrl: 'http://127.0.0.1:9' });",
       "const connect = (host) => fetch(engine.baseUrl + '/connect?host=' + host).then((response) => response.text());",
       "const outcomes = [await connect('1.1.1.1'), await connect('2606:4700:4700::1111')];",
       "await engine.stop();",
-      "console.log(JSON.stringify({ outcomes, report: await checkEgress(), uid: process.getuid() }));",
+      "const privileges = /^CapEff:\\s*(\\w+)$/m.exec(readFileSync('/proc/self/status', 'utf8'))[1];",
+      "console.log(JSON.stringify({ outcomes, report: await checkEgress(), uid: process.getuid(), privileges }));",
       "process.exit(0);",
     ].join("\n"));
     const result = Bun.spawnSync(namespaceCommand([process.execPath, program]));
     expect(result.stderr.toString()).toBe("");
-    const { outcomes, report, uid } = JSON.parse(result.stdout.toString());
+    const { outcomes, report, uid, privileges } = JSON.parse(result.stdout.toString());
     expect(outcomes[0]).toBe("ENETUNREACH");
     expect(outcomes[1]).toMatch(/^(?:ENETUNREACH|EADDRNOTAVAIL|EAFNOSUPPORT)$/);
     expect(report).toMatchObject({ mode: "network_namespace", blocked: true, reason: null });
     expect(uid).toBe(process.getuid!());
+    // The superuser gets its privileges back at every program start. They are limited to the namespace.
+    if (uid !== 0) expect(BigInt("0x" + privileges)).toBe(0n);
   }, 30_000);
+
+  test.skipIf(NAMESPACE !== null)("the TypeScript engine starts there without touching a Codex home", () => {
+    const program = writeProgram([
+      'import { existsSync, readFileSync } from "node:fs";',
+      "import { startEngine } from " + JSON.stringify(repoPath("native/ocx-e2e/verifier/engine-runner.ts")) + ";",
+      "const engine = await startEngine({ kind: 'ts', upstreamBaseUrl: 'http://127.0.0.1:9' });",
+      "const { clientIntegrations } = JSON.parse(readFileSync(engine.homeDir + '/ocx-home/config.json', 'utf8'));",
+      "const codexHome = existsSync(engine.homeDir + '/codex-home');",
+      "const { exit, killed, ignored, treeGone } = await engine.stop();",
+      "console.log(JSON.stringify({ clientIntegrations, codexHome, exit, killed, ignored, treeGone }));",
+      "process.exit(0);",
+    ].join("\n"));
+    const result = Bun.spawnSync(namespaceCommand([process.execPath, program]));
+    expect(result.stderr.toString()).toBe("");
+    expect(JSON.parse(result.stdout.toString())).toEqual({
+      clientIntegrations: { codex: false }, codexHome: false, exit: { code: 0, signal: null }, killed: [], ignored: [], treeGone: true,
+    });
+  }, 60_000);
+
+  test.skipIf(NAMESPACE !== null)("a run with an unclean shutdown records it and does not report a pass", () => {
+    const out = join(scratch, "unclean.jsonl");
+    const orphan = "(trap '' TERM; exec setsid sleep 60 >/dev/null 2>&1) &";
+    const engine = fakeEngine({ setup: 'Bun.spawnSync(["sh", "-c", ' + JSON.stringify(orphan) + "]);" });
+    const args = ["--engine-a", "rust", "--engine-b", "rust", "--rust-bin", engine, "--cases", "R01", "--out-jsonl", out, "--run-id", "unclean"];
+    const result = Bun.spawnSync([process.execPath, repoPath("native/ocx-e2e/verifier/run-m1.ts"), ...args]);
+    expect(result.exitCode).toBe(1);
+    const row = JSON.parse(readFileSync(out, "utf8"));
+    expect(row).toMatchObject({ verdict: "FAIL", rust: "NOT_RUN", isolation: { egress: { blocked: true }, tsConfigAdditions: { clientIntegrations: { codex: false } } } });
+    expect(row.evidence).toContain("were killed: sleep (pid ");
+    expect(row.isolation.teardowns).toMatchObject([
+      { process: "rust", exit: { code: 0, signal: null }, ignored: [{ command: "sleep" }], killed: [{ command: "sleep" }], treeGone: true },
+      { process: "upstream", killed: [] },
+    ]);
+  }, 60_000);
 
   test("the custom certificate authority check gives a definite answer", async () => {
     const report = await checkCustomCa();
