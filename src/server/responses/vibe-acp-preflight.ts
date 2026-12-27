@@ -6,7 +6,7 @@
  * Unlike the Antigravity preflight, a refusal here never invites another candidate: it is marked
  * non-replayable and is not a policy-candidate refusal, so neither a combo nor a routing profile can
  * hop from Vibe to the Mistral API (or any other paid route). A route chosen by a routing profile
- * is refused too, since that selection was not the user's own choice of Vibe.
+ * is refused only when the operator has restricted Vibe to local interactive turns.
  */
 import { codexAppServerTurnPolicyRefusal } from "../../adapters/codex-app-server/policy";
 import { vibeAcpPolicyRefusal } from "../../adapters/vibe-acp/policy";
@@ -27,6 +27,7 @@ export function vibeAcpPreflightResponse(input: PreflightInput): Response | unde
     headers, body: input.body, comboAttempt: input.comboAttempt, internalDecisionCall: input.internalDecisionCall,
     subagentFallback: input.subagentFallback, inboundTransport: input.inboundTransport, unattendedHttpTurn: input.unattendedHttpTurn,
     policyRoute: input.policyRoute === true,
+    restrictToLocalInteractive: input.provider?.restrictToLocalInteractive || undefined,
   });
   if (!refusal) return undefined;
   const response = new Response(JSON.stringify({ error: {

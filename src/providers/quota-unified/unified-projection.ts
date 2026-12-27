@@ -47,6 +47,7 @@ import {
   accountQuotaCache,
   getCachedProviderAccountQuota,
   hasPassiveAccountQuota,
+  hydrateAccountQuotaCache,
   providerOAuthAccountQuotaMode,
   supportsPerAccountQuota,
 } from "../quota/account-cache";
@@ -64,10 +65,21 @@ import { listPassiveKeyLimits } from "../passive-key-observation";
 import type { PassiveKeyLimitReading } from "../quota/passive-key-limits";
 import { providerRoutingQuota } from "../../server/management/provider-routing-quota";
 import { getRequestLogEntries, type RequestLogEntry } from "../../server/request-log";
+import { emailMaskingEnabled } from "../../lib/privacy";
+import { projectVibeAcpUnifiedQuota } from "../../adapters/vibe-acp/quota";
+import {
+  getMuseMspCliProbeState,
+  getMuseMspUsageObservation,
+  MUSE_CLI_ACCOUNT_KEY,
+  probeMuseMspModels,
+  resolveMuseCliBinary,
+} from "../muse-msp-runtime";
 import {
   deriveServerMuseLimitObservation,
+  deriveServerMuseLimitObservationsByAccount,
   MUSE_OBSERVATION_SOURCE,
   MUSE_PROVIDER_ID,
+  type MuseLimitObservation,
 } from "./muse-observation";
 import type { OpenAiPrepaidBalance } from "./openai-prepaid-balance";
 import { projectOpenAiPrepaidBalance } from "./openai-prepaid-projection";
@@ -463,13 +475,13 @@ function buildProviderExtensions(
     hasAny = true;
   }
 
-  if (provider === MUSE_PROVIDER_ID && report) {
+  if (provider === MUSE_PROVIDER_ID) {
     const firstReset = windows.find(window => finite(window.resetAt))?.resetAt;
     if (firstReset !== undefined) {
       extensions.museMsp = {
-        observedAt: report.updatedAt,
+        observedAt: report?.updatedAt ?? Date.now(),
         resetAt: firstReset,
-        source: report.source ?? MUSE_OBSERVATION_SOURCE,
+        source: report?.source ?? MUSE_OBSERVATION_SOURCE,
       };
       hasAny = true;
     }
@@ -480,6 +492,7 @@ function buildProviderExtensions(
 
 /** Which pool holds the cooldowns of a provider. The sign-in mode decides, since one name can use either. */
 function circuitPoolKind(provider: string, cfg: OcxProviderConfig, codexPool: boolean): UnifiedPoolKind | null {
+  if (cfg.adapter === "vibe-acp") return "vibe-acp";
   if (provider === OPENAI_CODEX_PROVIDER_ID) return codexPool ? "codex" : null;
   if (isAnthropicOAuthInstance(provider) && cfg.authMode === "oauth") return "anthropic";
   if (isGenericFailoverProvider(provider, cfg)) return "generic";
@@ -490,33 +503,73 @@ function projectOAuthAccounts(
   provider: string,
   cfg: OcxProviderConfig,
   now: number,
+  museObservations?: ReadonlyMap<string, MuseLimitObservation>,
 ): UnifiedAccountQuota[] {
   const set = getAccountSet(provider);
-  if (!set) return [];
+  if (!set && provider !== MUSE_PROVIDER_ID) return [];
+  if (hasPassiveAccountQuota(provider)) {
+    hydrateAccountQuotaCache();
+  }
   const mode = providerOAuthAccountQuotaMode(provider);
   const antigravity = isAntigravityProvider(provider, cfg);
-  return set.accounts.map(row => {
+  const rows: UnifiedAccountQuota[] = (set?.accounts ?? []).map(row => {
     const quota = getCachedProviderAccountQuota(provider, row.id);
     const entry = accountQuotaCache.get(accountCacheKey(provider, row.id));
     const failure = entry?.quotaFailure && entry.quotaFailureIsCurrent?.() === true
       ? parseQuotaFailureCode(entry.quotaFailure)
       : undefined;
     const windows = quota ? normalizeProviderQuotaWindows(quota, { antigravity }) : [];
+    const museObs = provider === MUSE_PROVIDER_ID ? museObservations?.get(row.id) : undefined;
+    let updatedAt = quota && finite(quota.updatedAt) ? quota.updatedAt : undefined;
+    if (museObs && (updatedAt === undefined || museObs.observedAt > updatedAt)) {
+      windows.push({
+        id: `meta-muse:${row.id}:rate-limit`,
+        kind: "custom",
+        label: "Muse Code",
+        usedPercent: 100,
+        remainingPercent: 0,
+        resetAt: museObs.resetAt,
+        rejected: true,
+      });
+      updatedAt = museObs.observedAt;
+    }
     const displayLabel = row.alias?.trim() || oauthAccountLogLabel(row.id, provider);
     return {
       accountId: row.id,
       label: displayLabel,
-      active: set.activeAccountId === row.id,
+      active: set?.activeAccountId === row.id,
       paused: row.paused === true,
       needsReauth: accountNeedsReauthForStatus(provider, row, now),
       quotaMode: mode,
       ...(entry?.unavailable ? { quotaUnavailable: true } : {}),
       ...(failure ? { quotaFailure: failure } : {}),
       ...(finite(entry?.ts) ? { quotaReadAt: entry.ts } : {}),
-      ...(quota && finite(quota.updatedAt) ? { updatedAt: quota.updatedAt } : {}),
-      windows,
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
+      windows: deduplicateWindowIds(windows),
     };
   });
+
+  if (provider === MUSE_PROVIDER_ID) {
+    const cliState = getMuseMspCliProbeState();
+    const cliObs = getMuseMspUsageObservation(MUSE_CLI_ACCOUNT_KEY);
+    const cliQuota = cliObs?.quota ?? cliState?.quota;
+    if (cliQuota || (cliState && (cliState.status === "needs_login" || cliState.status === "not_eligible" || cliState.models.length > 0))) {
+      rows.push({
+        accountId: MUSE_CLI_ACCOUNT_KEY,
+        label: "Muse CLI",
+        active: false,
+        paused: false,
+        needsReauth: cliState?.status === "needs_login",
+        quotaMode: "probe",
+        ...(cliState && cliState.status !== "ok" && !cliQuota ? { quotaUnavailable: true } : {}),
+        ...(cliState ? { quotaReadAt: cliState.checkedAtMs } : {}),
+        ...(cliQuota && finite(cliQuota.updatedAt) ? { updatedAt: cliQuota.updatedAt } : {}),
+        windows: cliQuota ? normalizeProviderQuotaWindows(cliQuota) : [],
+      });
+    }
+  }
+
+  return rows;
 }
 
 function projectClaudeCliAccount(
@@ -592,13 +645,23 @@ async function assembleUnifiedQuotas(
   const passive = isPassiveRead() || options.refresh !== true;
   const providerFilter = options.provider?.trim();
 
+  const museProviderCfg = config.providers[MUSE_PROVIDER_ID];
+  const shouldProbeMuseCli = !passive
+    && (!providerFilter || providerFilter === MUSE_PROVIDER_ID)
+    && Boolean(museProviderCfg && !museProviderCfg.disabled)
+    && Boolean(resolveMuseCliBinary());
+
   let reports: ProviderQuotaReport[];
   if (passive) {
     const held = heldProviderQuotaReports(config);
     reports = refreshHeldClaudeCliReports(config, held.reports);
   } else {
     const { fetchProviderQuotaReports } = await import("../quota");
-    reports = (await fetchProviderQuotaReports(config, true)).reports;
+    const [fetched] = await Promise.all([
+      fetchProviderQuotaReports(config, true),
+      shouldProbeMuseCli ? probeMuseMspModels({ provider: museProviderCfg }).catch(() => undefined) : Promise.resolve(undefined),
+    ]);
+    reports = fetched.reports;
   }
 
   const reportByProvider = new Map<string, ProviderQuotaReport>();
@@ -606,14 +669,15 @@ async function assembleUnifiedQuotas(
     reportByProvider.set(report.provider, report);
   }
 
-  // Server-side Meta Muse 429 observation: only fills in when no native Muse report exists.
-  if (!reportByProvider.has(MUSE_PROVIDER_ID)) {
-    const muse = deriveServerMuseLimitObservation(
-      config,
-      options.requestLogs ?? getRequestLogEntries(),
-      now,
-    );
-    if (muse) reportByProvider.set(MUSE_PROVIDER_ID, muse.report);
+  const requestLogs = options.requestLogs ?? getRequestLogEntries();
+  const museAccountObservations = deriveServerMuseLimitObservationsByAccount(config, requestLogs, now);
+
+  // Server-side Meta Muse 429 observation: fills in when no native Muse report exists, or when
+  // a live 429 observation is strictly newer than a stale cached native report.
+  const activeMuseObs = deriveServerMuseLimitObservation(config, requestLogs, now);
+  const existingMuseReport = reportByProvider.get(MUSE_PROVIDER_ID);
+  if (activeMuseObs && (!existingMuseReport || activeMuseObs.observedAt > existingMuseReport.updatedAt)) {
+    reportByProvider.set(MUSE_PROVIDER_ID, activeMuseObs.report);
   }
 
   const codexPool = hasCodexPoolProvider(config);
@@ -648,6 +712,7 @@ async function assembleUnifiedQuotas(
     const openaiPrepaidBalance = prepaidBalance?.provider === name ? prepaidBalance : undefined;
     let accounts: UnifiedAccountQuota[] = [];
 
+    let vibeProjection: ReturnType<typeof projectVibeAcpUnifiedQuota> | undefined;
     if (codexPool && name === OPENAI_CODEX_PROVIDER_ID) {
       const activeCodexId = effectiveCodexAuthAccountId(config);
       accounts = codexAccountsSnapshot.map(dto => ({
@@ -663,15 +728,29 @@ async function assembleUnifiedQuotas(
       }));
     } else if (cfg.adapter === "claude-cli") {
       accounts = await projectClaudeCliAccounts(name, options, now);
+    } else if (cfg.adapter === "vibe-acp") {
+      vibeProjection = projectVibeAcpUnifiedQuota({ now, maskEmails: emailMaskingEnabled(config) });
+      accounts = vibeProjection.accounts;
     } else if (supportsPerAccountQuota(name) || hasPassiveAccountQuota(name)) {
-      accounts = projectOAuthAccounts(name, cfg, now);
+      accounts = projectOAuthAccounts(
+        name,
+        cfg,
+        now,
+        name === MUSE_PROVIDER_ID ? museAccountObservations : undefined,
+      );
     }
 
     if (!report && accounts.length === 0 && passiveRows.length === 0 && !openaiPrepaidBalance) continue;
 
-    const windows = report
-      ? normalizeProviderQuotaWindows(report.quota, { antigravity: isAntigravityProvider(name, cfg) })
+    const activeAccountWindows = name === MUSE_PROVIDER_ID && !report
+      ? (accounts.find(account => account.active)?.windows ?? [])
       : [];
+    const effectiveWindows = report
+      ? normalizeProviderQuotaWindows(report.quota, { antigravity: isAntigravityProvider(name, cfg) })
+      : vibeProjection
+        ? vibeProjection.windows
+        : activeAccountWindows;
+
     const routingQuota = providerRoutingQuota(config, name, now);
     const poolKind = circuitPoolKind(name, cfg, codexPool);
     const circuits = poolKind ? collectProviderCircuitStates(config, name, poolKind, now) : undefined;
@@ -679,17 +758,36 @@ async function assembleUnifiedQuotas(
     accounts = accounts.map(account => Object.hasOwn(accountCircuits, account.accountId)
       ? { ...account, circuitState: accountCircuits[account.accountId]! }
       : account);
-    const extensions = buildProviderExtensions(name, cfg, windows, report, openaiPrepaidBalance);
+    const activeMuseAccount = name === MUSE_PROVIDER_ID ? accounts.find(account => account.active) : undefined;
+    const effectiveReport = report ?? (
+      name === MUSE_PROVIDER_ID && activeMuseAccount?.updatedAt !== undefined && effectiveWindows.length > 0
+        ? {
+            provider: MUSE_PROVIDER_ID,
+            label: "Muse Code",
+            source: "meta-muse:subscription-observation",
+            observed: true,
+            updatedAt: activeMuseAccount.updatedAt,
+            quota: { updatedAt: activeMuseAccount.updatedAt },
+          }
+        : undefined
+    );
+    const extensions = buildProviderExtensions(name, cfg, effectiveWindows, effectiveReport, openaiPrepaidBalance);
 
     providers.push({
       provider: name,
-      label: report?.label?.trim() || (openaiPrepaidBalance && getProviderRegistryEntry(name)?.label) || name,
+      label: effectiveReport?.label?.trim()
+        || (openaiPrepaidBalance && getProviderRegistryEntry(name)?.label)
+        || (cfg.adapter === "vibe-acp" ? "Mistral Vibe (ACP)" : name),
       adapter: cfg.adapter,
       ...(cfg.authMode ? { authMode: cfg.authMode } : {}),
-      ...(report?.source ? { source: report.source } : {}),
-      observed: report?.observed === true,
-      ...(report && finite(report.updatedAt) ? { updatedAt: report.updatedAt } : {}),
-      windows,
+      ...(effectiveReport?.source ? { source: effectiveReport.source } : vibeProjection?.source ? { source: vibeProjection.source } : {}),
+      observed: effectiveReport?.observed === true || vibeProjection?.observed === true,
+      ...(effectiveReport && finite(effectiveReport.updatedAt)
+        ? { updatedAt: effectiveReport.updatedAt }
+        : vibeProjection?.updatedAt !== undefined
+          ? { updatedAt: vibeProjection.updatedAt }
+          : {}),
+      windows: effectiveWindows,
       accounts,
       passiveKeyLimits: passiveRows,
       ...(circuits && Object.keys(accountCircuits).length > 0 ? { circuitState: circuits.circuitState } : {}),

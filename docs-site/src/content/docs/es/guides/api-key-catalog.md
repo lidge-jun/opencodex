@@ -288,8 +288,10 @@ Al iniciar, una lista guardada de los modelos Spark que siga sin modificaciones 
 
 Dos cosas que vale la pena saber antes de elegirlo. **Una suscripción Muse Code no se aplica aquí:** Meta limita esa credencial al CLI de Muse Code y factura cualquier otra clave como pago por uso. Y el nivel Contributor es barato porque Meta entrena con sus prompts: aproximadamente 93% de descuento en la entrada, 96% en la salida y 99% en la entrada en caché, así que mantenga el material confidencial fuera de él. Muse Spark también está disponible a través de revendedores, con una lista más estrecha: `command-code` ofrece ambos niveles, mientras que `opencode-go` sirve solo `muse-spark-1.3-contributor`.
 
-**Meta Muse Code (`meta-muse`).** Un inicio de sesión normal en macOS primero intenta usar la clave API que `muse login` ya tiene almacenada. Sin credencial local, o en otra plataforma, se inicia el flujo de aprobación de dispositivo en el navegador. Agregar cuenta y la reautenticación omiten la importación local para no reutilizar la cuenta que se está reemplazando. OpenCodex nunca lanza el CLI de Muse. Si el inicio de sesión de dispositivo falla sin cancelación, una superficie de entrada manual disponible puede aceptar una clave pegada; esa clave pasa por el mismo formato y la misma validación de la Model API que una clave importada. En macOS, apruebe el aviso de Llavero en el host del proxy dentro de 120 segundos. Los rechazos de importación muestran el motivo del fallo y ofrecen un campo para pegar una clave existente sin iniciar otro inicio de sesión. Agregar cuenta en un proveedor ya configurado omite la importación local. Consulte
+**Meta Muse Code (`meta-muse`).** Un inicio de sesión normal en macOS primero intenta usar la clave API que `muse login` ya tiene almacenada. Sin credencial local, o en otra plataforma, se inicia el flujo de aprobación de dispositivo en el navegador. Agregar cuenta y la reautenticación omiten la importación local para no reutilizar la cuenta que se está reemplazando. El inicio de sesión nunca ejecuta la CLI de Muse. Si el inicio de sesión de dispositivo falla sin cancelación, una superficie de entrada manual disponible puede aceptar una clave pegada; esa clave pasa por el mismo formato y la misma validación de la Model API que una clave importada. En macOS, apruebe el aviso de Llavero en el host del proxy dentro de 120 segundos. Los rechazos de importación muestran el motivo del fallo y ofrecen un campo para pegar una clave existente sin iniciar otro inicio de sesión. Agregar cuenta en un proveedor ya configurado omite la importación local. Consulte
 [Soporte de plataforma](/es/reference/platform-support/) para ver el panorama completo por plataforma.
+
+Una actualización explícita de las cuotas unificadas puede ejecutar la CLI local `muse` para consultar modelos y uso sin enviar una solicitud de inferencia. La cuota de **Muse CLI** aparece por separado aunque no haya cuentas OAuth guardadas. Al borrar el periodo de espera de una cuenta OAuth, el enrutador puede volver a usarla hasta que reciba otro límite.
 
 Iniciar cualquier inicio de sesión de Meta Muse a través de la API de administración requiere una sesión del panel, incluidos agregar cuenta y la reautenticación. Un encabezado con un token de administración en bruto o encabezados de GUI falsificados reciben
 `403 oauth_consent_required` antes de que se lea una credencial o comience una concesión. Esta puerta usa el principal de sesión resuelto por el servidor, no un recibo de casilla de advertencia registrado por separado. `ocx login meta-muse` directo y los demás proveedores OAuth conservan sus políticas de inicio de sesión existentes. Por eso la lista de proveedores OAuth de la administración omite Meta Muse en los paneles con token de administración en bruto; abra un panel autenticado por sesión para usar ese flujo de inicio de sesión. Esto solo cambia el descubrimiento, no las comprobaciones de admisión al iniciar el inicio de sesión ni en la continuación manual.
@@ -567,7 +569,7 @@ Los argumentos de cada llamada a una herramienta pueden ocupar hasta 2 MiB una v
 
 ## Mistral Vibe (ACP, local)
 
-El preajuste `mistral-vibe-acp` ejecuta tu agente local de Mistral Vibe (`vibe-acp`) para turnos interactivos. Es
+El preajuste `mistral-vibe-acp` ejecuta tu agente local de Mistral Vibe (`vibe-acp`) en el host del proxy. Es
 independiente del preajuste de API `mistral`: Vibe gestiona su propio inicio de sesión y OpenCodex nunca le da al agente
 una clave API de Mistral.
 
@@ -589,15 +591,21 @@ una clave API de Mistral.
   clave y `ocx login mistral-vibe-acp` muestra la instrucción de inicio de sesión. `MISTRAL_API_KEY` del entorno del proxy
   nunca se pasa al agente, así que un turno de Vibe no puede pasar a la facturación de la API.
 - **Modelo:** el único modelo es `vibe`; cada turno usa el modelo configurado en Vibe.
-- **Sin alternativa:** si falta `vibe-acp` (`vibe_acp_unavailable`), Vibe no tiene sesión iniciada (`vibe_acp_auth_required`) o
-  la cuota está agotada (`vibe_acp_allowance_exhausted`), el turno termina con ese motivo. Nunca se reintenta en la API
-  de Mistral. Para facturar por API, selecciona el preajuste `mistral` en otra conversación.
-- **Solo interactivo:** las solicitudes de subagentes, memoria, compactación automática, combos, perfiles de enrutamiento
-  y alternativas se rechazan con `vibe_acp_interactive_only`, y los clientes remotos con `vibe_acp_local_only`.
-- **Herramientas:** cada turno se ejecuta en un espacio de trabajo privado vacío y OpenCodex rechaza toda solicitud de
-  permiso que envía Vibe. Eso no es un entorno aislado: Vibe se ejecuta como tu usuario, así que las herramientas que tu
-  política de aprobación de Vibe ejecuta sin preguntar (ediciones de archivos por defecto, todo con auto-approve) y los
-  servidores MCP configurados en Vibe siguen actuando.
+- **La delegación está abierta por defecto.** Tras actualizar, las solicitudes remotas y de Hub admitidas, los
+  subagentes, los combos, los perfiles de enrutamiento, las tareas de memoria y la compactación automática pueden
+  usar tu sesión de Vibe. Para permitir solo turnos interactivos locales, define `restrictToLocalInteractive`
+  como `true` en el proveedor o envía `{"restrictToLocalInteractive":true}` a `PUT /api/vibe-acp/settings`
+  para todos los perfiles. Inicia el proxy con `OCX_VIBE_ACP_DELEGATION=0` para imponer la restricción o
+  `OCX_VIBE_ACP_DELEGATION=1` para permitir la delegación. Omite la variable para usar los ajustes guardados.
+  Los turnos rechazados reciben HTTP 403 con `vibe_acp_interactive_only` o `vibe_acp_local_only`.
+- **Perfiles.** Desde el host del proxy, envía `{"action":"add"}` a `POST /api/vibe-acp/accounts` y ejecuta el
+  comando de inicio de sesión devuelto. Puedes indicar una etiqueta con `label`. Sin etiqueta, los nombres empiezan
+  en `account-2`. La estrategia predeterminada `sticky-cache` mantiene el perfil seleccionado mientras esté disponible.
+  Si se agota la cuota antes de generar contenido o usar herramientas, el turno puede pasar una vez a otro perfil
+  con sesión iniciada. Los perfiles fijados no cambian. OpenCodex nunca reintenta el turno en la API de Mistral.
+- **Herramientas.** OpenCodex pide a Vibe que desactive las herramientas integradas, los conectores y los
+  servidores MCP, rechaza las solicitudes de permiso y usa un espacio de trabajo privado. Vibe se ejecuta
+  como tu usuario del sistema sin aislamiento del sistema operativo.
 
 <a id="a6api-credit-quota"></a>
 

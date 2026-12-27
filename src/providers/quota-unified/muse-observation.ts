@@ -1,12 +1,14 @@
 /**
- * Server-side Meta Muse 429 rate-limit observation.
+ * Server-side Meta Muse (MSP 1.4) 429 rate-limit observation.
  *
  * Replaces browser-side `/api/logs` scraping (`gui/src/muse-limit-observation.ts`) by reading the
- * in-memory request log directly on the proxy for the active, enabled Meta Muse OAuth account.
- * A native Muse report always takes precedence over this fallback observation.
+ * in-memory request log directly on the proxy for enabled Meta Muse OAuth accounts.
+ * Supports both per-account multi-account pool observations (`deriveServerMuseLimitObservationsByAccount`)
+ * and the active-account provider fallback (`deriveServerMuseLimitObservation`).
  */
 import type { OcxConfig } from "../../types";
 import type { ProviderQuotaReport } from "../quota/report-cache";
+import { museCooldownClearedAt } from "../../oauth/generic-account-health-store";
 import { getAccountSet } from "../../oauth/store";
 import { oauthAccountLogLabel } from "../../codex/account-label";
 import type { RequestLogEntry } from "../../server/request-log";
@@ -26,53 +28,27 @@ export interface MuseObservationLogRow {
 }
 
 export interface MuseLimitObservation {
+  accountId?: string;
   observedAt: number;
   resetAt: number;
   report: ProviderQuotaReport;
 }
 
-/**
- * Derive a rate-limit observation from retained request-log rows for the active Meta Muse
- * OAuth account. Selects by latest request start time (`timestamp`), never finalization order,
- * so a newer successful request supersedes an older 429 even if they finished out of order.
- */
-export function deriveServerMuseLimitObservation(
-  config: OcxConfig,
-  logs: readonly (RequestLogEntry | MuseObservationLogRow)[],
-  now = Date.now(),
-  accountSet = getAccountSet(MUSE_PROVIDER_ID),
+function isCanonicalMuseOAuthConfig(config: Partial<OcxConfig> | undefined): boolean {
+  const provider = config?.providers?.[MUSE_PROVIDER_ID];
+  return Boolean(
+    provider
+    && provider.disabled !== true
+    && provider.authMode === "oauth"
+    && provider.baseUrl === MUSE_CANONICAL_BASE_URL,
+  );
+}
+
+function buildMuseLimitObservation(
+  accountId: string,
+  latest: RequestLogEntry | MuseObservationLogRow,
+  now: number,
 ): MuseLimitObservation | null {
-  const provider = config.providers[MUSE_PROVIDER_ID];
-  if (
-    !provider
-    || provider.disabled === true
-    || provider.authMode !== "oauth"
-    || provider.baseUrl !== MUSE_CANONICAL_BASE_URL
-  ) {
-    return null;
-  }
-  if (!accountSet || typeof accountSet.activeAccountId !== "string" || !accountSet.activeAccountId) {
-    return null;
-  }
-  const active = accountSet.accounts.find(row => row.id === accountSet.activeAccountId);
-  if (!active || active.paused === true || active.needsReauth === true) {
-    return null;
-  }
-
-  const activeLabel = oauthAccountLogLabel(accountSet.activeAccountId, MUSE_PROVIDER_ID);
-  let latest: (RequestLogEntry | MuseObservationLogRow) | undefined;
-  let latestTimestamp = -Infinity;
-
-  for (const row of logs) {
-    if (!row || row.provider !== MUSE_PROVIDER_ID || row.accountLogLabel !== activeLabel) continue;
-    if (typeof row.timestamp !== "number" || !Number.isFinite(row.timestamp)) continue;
-    if (row.timestamp >= latestTimestamp) {
-      latest = row;
-      latestTimestamp = row.timestamp;
-    }
-  }
-
-  if (!latest) return null;
   if (
     latest.status !== 429
     || latest.errorCode !== "rate_limit_exceeded"
@@ -106,5 +82,77 @@ export function deriveServerMuseLimitObservation(
     },
   };
 
-  return { observedAt: latest.timestamp, resetAt, report };
+  return { accountId, observedAt: latest.timestamp, resetAt, report };
+}
+
+/**
+ * Derive live server-side 429 rate-limit observations for every non-paused, non-reauth Meta Muse
+ * OAuth account. Selects strictly by latest finite request start time (`timestamp`) per account,
+ * so a newer-started non-429 request supersedes an older 429 even if finalized out of order.
+ */
+export function deriveServerMuseLimitObservationsByAccount(
+  config: Partial<OcxConfig> | undefined,
+  logs: readonly (RequestLogEntry | MuseObservationLogRow)[],
+  now = Date.now(),
+  accountSet = getAccountSet(MUSE_PROVIDER_ID),
+): Map<string, MuseLimitObservation> {
+  const result = new Map<string, MuseLimitObservation>();
+  if (!isCanonicalMuseOAuthConfig(config) || !accountSet || accountSet.accounts.length === 0) {
+    return result;
+  }
+
+  const byLabel = new Map<string, (typeof accountSet.accounts)[number] | null>();
+  for (const account of accountSet.accounts) {
+    if (!account || typeof account.id !== "string" || !account.id) continue;
+    if (account.paused === true || account.needsReauth === true) continue;
+    const label = oauthAccountLogLabel(account.id, MUSE_PROVIDER_ID);
+    // A log label that names multiple accounts is not attribution evidence.
+    byLabel.set(label, byLabel.has(label) ? null : account);
+  }
+  if (byLabel.size === 0) return result;
+
+  const latestByLabel = new Map<string, { row: RequestLogEntry | MuseObservationLogRow; ts: number }>();
+  for (const row of logs) {
+    if (!row || row.provider !== MUSE_PROVIDER_ID || typeof row.accountLogLabel !== "string") continue;
+    const account = byLabel.get(row.accountLogLabel);
+    if (!account) continue;
+    if (typeof row.timestamp !== "number" || !Number.isFinite(row.timestamp)) continue;
+    if (row.timestamp < (account.addedAt ?? 0) || row.timestamp <= (museCooldownClearedAt(account.id) ?? -Infinity)) continue;
+    const prev = latestByLabel.get(row.accountLogLabel);
+    if (!prev || row.timestamp >= prev.ts) {
+      latestByLabel.set(row.accountLogLabel, { row, ts: row.timestamp });
+    }
+  }
+
+  for (const [label, { row }] of latestByLabel) {
+    const account = byLabel.get(label);
+    if (!account) continue;
+    const obs = buildMuseLimitObservation(account.id, row, now);
+    if (obs) result.set(account.id, obs);
+  }
+
+  return result;
+}
+
+/**
+ * Derive a rate-limit observation from retained request-log rows for the active Meta Muse
+ * OAuth account. Selects by latest request start time (`timestamp`), never finalization order,
+ * so a newer successful request supersedes an older 429 even if they finished out of order.
+ */
+export function deriveServerMuseLimitObservation(
+  config: OcxConfig,
+  logs: readonly (RequestLogEntry | MuseObservationLogRow)[],
+  now = Date.now(),
+  accountSet = getAccountSet(MUSE_PROVIDER_ID),
+): MuseLimitObservation | null {
+  if (!isCanonicalMuseOAuthConfig(config)) return null;
+  if (!accountSet || typeof accountSet.activeAccountId !== "string" || !accountSet.activeAccountId) {
+    return null;
+  }
+  const active = accountSet.accounts.find(row => row.id === accountSet.activeAccountId);
+  if (!active || active.paused === true || active.needsReauth === true) {
+    return null;
+  }
+  const byAccount = deriveServerMuseLimitObservationsByAccount(config, logs, now, accountSet);
+  return byAccount.get(active.id) ?? null;
 }

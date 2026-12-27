@@ -95,6 +95,7 @@ process.env.OCX_DISABLE_UPDATE_CHECK = "1";
 // A developer shell with the ACP/SDK delegation env would otherwise change policy and session frames.
 delete process.env.OCX_AGY_ACP_DELEGATION;
 delete process.env.OCX_CLAUDE_CLI_DELEGATION;
+delete process.env.OCX_VIBE_ACP_DELEGATION;
 process.env.OCX_TELEMETRY = "0";
 process.env.OPENCODEX_KIRO_MODEL_DISCOVERY = "0";
 

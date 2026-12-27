@@ -129,7 +129,8 @@ export interface AcpProfileStore {
   selectedName(configDir?: string): string;
   selectProfile(name: string, configDir?: string, root?: string, requireSignedIn?: boolean): void;
   ensureProfile(name: string, root?: string): Promise<string>;
-  removeProfile(name: string, configDir?: string, root?: string): void;
+  /** Runs onDetached under the mutation lock after rename, even if deletion later fails. */
+  removeProfile(name: string, configDir?: string, root?: string, onDetached?: () => void): void;
   catalogSelection(configDir?: string, root?: string, requireSignedIn?: boolean): AcpCatalogSelection | undefined;
 }
 
@@ -200,7 +201,7 @@ export function createAcpProfileStore(options: AcpProfileStoreOptions): AcpProfi
       return ensurePrivateProfileDir(root, name);
     },
 
-    removeProfile(name: string, configDir = getConfigDir(), root = options.defaultRoot()): void {
+    removeProfile(name: string, configDir = getConfigDir(), root = options.defaultRoot(), onDetached?: () => void): void {
       if (!validAcpProfileName(name)) {
         throw new AcpProfileError(`Choose a named ${options.label} account to remove.`);
       }
@@ -224,7 +225,11 @@ export function createAcpProfileStore(options: AcpProfileStoreOptions): AcpProfi
           if (wasActive && isPrivateDirectory(dir)) writeSelected(name, configDir);
           throw error;
         }
-        rmSync(retired, { recursive: true, force: true });
+        try {
+          onDetached?.();
+        } finally {
+          rmSync(retired, { recursive: true, force: true });
+        }
       }, configDir);
     },
 
