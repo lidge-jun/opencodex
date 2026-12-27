@@ -3,6 +3,7 @@
  * combos (`comboSuggestionExcludedProviders`). Suggestions are computed in the dashboard; this
  * persists the exclusion list and saves suggested targets against current config policy.
  */
+import { rebaseAdoptedKeys } from "../../config/live-reconcile";
 import { clearComboSelectionState, clearComboTargetCooldowns, comboPublicModelId } from "../../combos";
 import { comboConfigIssues } from "../../combos/types";
 import { channelTier, TIER_RANK } from "../../combos/suggestion-channel";
@@ -205,6 +206,7 @@ async function saveSuggestion(ctx: ManagementContext): Promise<Response> {
     return jsonResponse({ error: "suggestion could not be saved", code: outcome.value.code }, outcome.value.status, req, config);
   }
   config.combos = outcome.value.combos;
+  rebaseAdoptedKeys(config, ["combos"]);
   reconcileLiveStateStores();
   clearComboSelectionState(id);
   clearComboTargetCooldowns(id);

@@ -242,11 +242,6 @@ function isUnreadable(shape: FieldShape, before: unknown, seen: Reading): boolea
     && (seen() === undefined || (shape.kind !== "leaf" && shape.caught === true && rejectsUnknownField(shape, before)));
 }
 
-/** Whether the server writes this value, or every row of it, by itself. */
-function isServerState(shape: FieldShape): boolean {
-  return shape.kind === "record" ? isServerState(shape.value) : shape.kind === "object" && shape.serverState === true;
-}
-
 /**
  * Refuse a value for a block of `raw` this build cannot read. The unknown fields stay in the file, so
  * the next load would drop the value again. `touched` tells whether the writer changed the value at a
@@ -294,7 +289,12 @@ export function removedBlocks(shape: FieldShape, raw: unknown, held: unknown, ne
     if (had === undefined || !hasUnknownFields(at, before)) return;
     if (has === undefined) removed.add(blockKey(path));
     else if (at.kind === "array") {
-      for (const item of before as unknown[]) {
+      const rows = before as unknown[];
+      const known = new Set(rows.map(entryId));
+      const gone = (Array.isArray(had) ? had : []).some(row => !known.has(entryId(row)) && entryWithId(has, entryId(row) ?? "") === undefined);
+      // The load gives a row without an id one of its own, so nothing says which row of the file it was.
+      if (gone && rows.some(item => entryId(item) === undefined && hasUnknownFields(at.element, item))) throw new ConfigUnknownFieldConflictError(formatFieldPath(path));
+      for (const item of rows) {
         const id = entryId(item);
         if (id !== undefined) walk(at.element, item, entryWithId(had, id), entryWithId(has, id), [...path, id]);
       }
@@ -335,7 +335,7 @@ export function restoreUnknownFields(
     // The writer left this block as it read it, so the file's own text stays.
     if (!removedWithin(path) && !(at.kind === "object" && at.open) && !(at.kind === "record" && at.retiresRows) && seen() !== undefined && Bun.deepEquals(after, seen())) return before;
     // The unknown fields described the state that is replaced here.
-    if (isServerState(at) && (at.kind === "object" || seen() === undefined)) return after;
+    if (at.kind === "object" && at.serverState) return after;
     if (at.kind === "array") return restoreList(at.element, before as unknown[], after, seen, path);
     if (!isRecord(before) || !isRecord(after)) return after;
     const result: JsonRecord = { ...after };

@@ -5,6 +5,7 @@
  * (`LINK_MANAGEMENT_READ_PATHS`); there it drops link aliases (`buildFallbackState` passive). PUT
  * runs on the Home only: a Child's relay and CLI refuse writes before sending.
  */
+import { rebaseAdoptedKeys } from "../../config/live-reconcile";
 import type { ManagementContext } from "./context";
 import { jsonResponse } from "../auth-cors";
 import { mutatePersistedConfig } from "../../config";
@@ -71,5 +72,6 @@ async function writeFallback(ctx: ManagementContext): Promise<Response> {
   }
   if (outcome.value === undefined) delete config.fallback;
   else config.fallback = outcome.value;
+  rebaseAdoptedKeys(config, ["fallback"]);
   return view(ctx);
 }

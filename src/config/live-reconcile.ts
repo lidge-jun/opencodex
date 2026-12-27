@@ -597,7 +597,9 @@ export function reconcileLiveConfigFromDisk(config: OcxConfig, persistedBaseline
     if (armed) copyBatchPolicy(armed, persisted);
   }
   applyConfigObjectChildDeletions(config, childDeletions);
-  advanceAgreedBaseline(config, persisted);
+  const agreed = liveConfigBaseline.get(config);
+  if (agreed) advanceAgreedBaseline(agreed as unknown as Record<string, unknown>, config as unknown as Record<string, unknown>, persisted as unknown as Record<string, unknown>,
+    new Set([...LIVE_TOPOLOGY_KEYS, ...BATCH_ACCESS_KEYS, "claudeCode", CONFIG_REBASE_PROVENANCE_KEY]));
 
   if (claudeGuardArmed && !pendingLiveClaudeMutation) {
     if (persisted.claudeCode === undefined) delete config.claudeCode;
@@ -647,20 +649,49 @@ function revertLiveEdit(config: OcxConfig, baseline: Record<string, unknown>, pa
 }
 
 /**
- * Where live and file agree, that value is the common ancestor of every later change. An older baseline
- * would make the adopted value look like an edit.
+ * Where live and file agree, also on a value neither has, that is the common ancestor of every later
+ * change. An older baseline would make an adopted value look like an edit, or a missing one like a deletion.
  */
-function advanceAgreedBaseline(config: OcxConfig, persisted: OcxConfig): void {
-  const armed = liveConfigBaseline.get(config);
-  if (!armed) return;
-  const advance = (baseline: Record<string, unknown>, live: Record<string, unknown>, disk: Record<string, unknown>, skipped?: ReadonlySet<string>): void => {
-    for (const key of Object.keys(disk)) {
-      if (!skipped?.has(key) && deepEqual(live[key], disk[key])) baseline[key] = structuredClone(disk[key]);
+function advanceAgreedBaseline(baseline: Record<string, unknown>, live: Record<string, unknown>, disk: Record<string, unknown>, skipped?: ReadonlySet<string>): void {
+  const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+  const own = (value: Record<string, unknown>, key: string): unknown => Object.hasOwn(value, key) ? value[key] : undefined;
+  for (const key of new Set([...Object.keys(baseline), ...Object.keys(live), ...Object.keys(disk)])) {
+    if (skipped?.has(key)) continue;
+    const [before, ours, theirs] = [own(baseline, key), own(live, key), own(disk, key)];
+    if (deepEqual(ours, theirs)) {
+      if (ours === undefined) delete baseline[key];
+      else baseline[key] = structuredClone(ours);
+    } else if (record(before) && record(ours) && record(theirs)) advanceAgreedBaseline(before, ours, theirs);
+    else if (Array.isArray(before) && Array.isArray(ours) && Array.isArray(theirs)) {
+      const ids = new Set([...ours, ...theirs].map(row => (row as { id?: unknown } | null)?.id));
+      baseline[key] = before.filter(row => { const id = (row as { id?: unknown } | null)?.id; return id === undefined || ids.has(id); });
     }
-  };
-  advance(armed.providers as unknown as Record<string, unknown>, config.providers as unknown as Record<string, unknown>, persisted.providers as unknown as Record<string, unknown>);
-  advance(armed as unknown as Record<string, unknown>, config as unknown as Record<string, unknown>, persisted as unknown as Record<string, unknown>,
-    new Set([...LIVE_TOPOLOGY_KEYS, ...BATCH_ACCESS_KEYS, "claudeCode", "providers", CONFIG_REBASE_PROVENANCE_KEY]));
+  }
+}
+
+/**
+ * Call right after a live config took over what a scoped write committed. Without it, the next live
+ * save would take the adopted value for a pending edit, and an absent one for a deletion.
+ */
+export function rebaseAdoptedKeys(config: OcxConfig, keys: readonly (keyof OcxConfig)[]): void {
+  const baseline = liveConfigBaseline.get(config) as Record<string, unknown> | undefined;
+  if (baseline) for (const key of keys) {
+    if (config[key] === undefined) delete baseline[key];
+    else baseline[key] = structuredClone(config[key]);
+  }
+}
+
+/** The same for one provider row, or for one field of it. */
+export function rebaseAdoptedProvider(config: OcxConfig, name: string, field?: keyof OcxProviderConfig): void {
+  const baseline = liveConfigBaseline.get(config);
+  if (!baseline) return;
+  if (field) {
+    const [row, live] = [baseline.providers[name] as unknown as Record<string, unknown> | undefined, config.providers[name]];
+    if (!row || !live) return;
+    if (live[field] === undefined) delete row[field];
+    else row[field] = structuredClone(live[field]);
+  } else if (config.providers[name]) baseline.providers[name] = structuredClone(config.providers[name]);
+  else delete baseline.providers[name];
 }
 
 /**

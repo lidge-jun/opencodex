@@ -12,6 +12,10 @@ import { ConfigUnknownFieldConflictError, ConfigUnreadableBlockError, type Field
 import { adoptPersistedDesktopCompatibility, adoptPersistedProviderIntoLiveConfig, reconcileLiveConfigFromDisk } from "../../src/config/live-reconcile";
 import { readClientConnectionState } from "../../src/client/state";
 import { setActiveCodexAccount } from "../../src/codex/routing/active-account";
+import { clearKeyCooldowns } from "../../src/providers/api-key-cooldowns";
+import { rotateKeyOn429 } from "../../src/providers/key-failover";
+import { setActiveProviderApiKey } from "../../src/providers/api-keys";
+import { reconcileUserCostOverlaysFromDisk } from "../../src/usage/user-cost-overlay-reconciler";
 import { handleConfigCommand } from "../../src/cli/config-command";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -576,6 +580,98 @@ describe("round trip", () => {
       expect(unreadable).toBeGreaterThan(30);
     });
 
+    test("whatever the server adopts from the file in between, no unreadable block is erased or refused", async () => {
+      const quiet = (["warn", "error"] as const).map(method => spyOn(console, method).mockImplementation(() => {}));
+      const failures: string[] = [];
+      const adoptions: Record<string, (live: OcxConfig) => unknown> = {
+        "a key switch": live => expect(setActiveProviderApiKey(live, "custom", "k1")).toBe(true),
+        "a key failover": live => rotateKeyOn429(live, "custom", null, Date.now(), live.providers.custom!.apiKey),
+        "an adopted provider row": live => adoptPersistedProviderIntoLiveConfig(live, "custom", loadConfig().providers.custom!),
+        "an OAuth reconcile": live => reconcileLiveConfigFromDisk(live, readConfigDiagnostics().config),
+        "an OAuth reconcile beside a pending edit": live => {
+          live.providers.custom!.note = "pending";
+          reconcileLiveConfigFromDisk(live, readConfigDiagnostics().config);
+        },
+        "the pricing reconciler": live => reconcileUserCostOverlaysFromDisk(live),
+      };
+      try {
+        for (const [key, shape, owner] of blockTargets()) for (const pattern of closedPatterns(shape, key)) for (const [name, adopt] of Object.entries(adoptions)) {
+          const readable = everyBlock();
+          readable.providers.custom.apiKeyPool.push({ id: "k2", key: SECRET });
+          if (owner(readable)[key] === undefined) continue;
+          write(readable);
+          const live = loadConfig();
+          armClaudeCodeBaseline(live);
+          const document = structuredClone(readable);
+          plantOne(shape, owner(document)[key], key, pattern);
+          write(document);
+          clearKeyCooldowns();
+          try {
+            adopt(live);
+            for (const timeout of [1001, 1002]) { live.connectTimeoutMs = timeout; saveConfigPreservingClaudeCode(live); }
+            const after = owner(disk())[key];
+            if (!Bun.deepEquals(after, owner(document)[key])) failures.push(`${pattern}, ${name}: ${JSON.stringify(after)}`);
+          } catch (error) { failures.push(`${pattern}, ${name}: ${String(error)}`); }
+        }
+      } finally { clearKeyCooldowns(); for (const spy of quiet) spy.mockRestore(); }
+      expect(failures).toEqual([]);
+    }, 60_000);
+
+    test("a value the server adopted on the way is what a later save compares with", () => {
+      const quiet = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const document = everyBlock();
+        document.providers.custom.requestPacing = { enabled: true, minIntervalMs: 9 };
+        write(document);
+        const live = loadConfig();
+        armClaudeCodeBaseline(live);
+        document.providers.custom.requestPacing = { enabled: true, minIntervalMs: 4 };
+        write(document);
+        expect(setActiveProviderApiKey(live, "custom", "k1")).toBe(true);
+        expect(live.providers.custom!.requestPacing!.minIntervalMs).toBe(4);
+        const outside = disk();
+        outside.providers.custom.requestPacing.futureField = 1;
+        write(outside);
+        live.connectTimeoutMs = 1234;
+        saveConfigPreservingClaudeCode(live);
+        expect(disk()).toMatchObject({ connectTimeoutMs: 1234 });
+        expect(disk().providers.custom.requestPacing).toEqual({ enabled: true, minIntervalMs: 4, futureField: 1 });
+        // A block that left the file and came back with an unknown field was never deleted by this server.
+        const gone = disk();
+        const { workflowBudget } = gone;
+        delete gone.workflowBudget;
+        write(gone);
+        reconcileLiveConfigFromDisk(live, readConfigDiagnostics().config);
+        live.workflowBudget = undefined;
+        reconcileLiveConfigFromDisk(live, readConfigDiagnostics().config);
+        write({ ...gone, workflowBudget: { ...workflowBudget, futureField: 1 } });
+        live.connectTimeoutMs = 1235;
+        saveConfigPreservingClaudeCode(live);
+        expect(disk().workflowBudget).toEqual({ ...workflowBudget, futureField: 1 });
+      } finally { quiet.mockRestore(); }
+    });
+
+    test("covers a client key without an id, whose deletion is refused instead of reported", () => {
+      const quiet = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const budget = { id: "b1", metric: "tokens", limit: 100, period: "day" };
+        const row = { name: "ci", key: "ocx_datakey", createdAt: AT, budgets: [budget] };
+        write({ ...getDefaultConfig(), apiKeys: [row] });
+        const live = loadConfig();
+        armClaudeCodeBaseline(live);
+        const kept = live.apiKeys!;
+        write({ ...disk(), apiKeys: [{ ...row, budgets: [{ ...budget, futureField: 1 }] }] });
+        const bytes = readFileSync(getConfigPath());
+        live.apiKeys = [];
+        expect(() => saveConfigPreservingClaudeCode(live)).toThrow(ConfigUnknownFieldConflictError);
+        expect(readFileSync(getConfigPath()).equals(bytes)).toBe(true);
+        live.apiKeys = kept;
+        live.connectTimeoutMs = 1234;
+        saveConfigPreservingClaudeCode(live);
+        expect(disk().apiKeys[0].budgets[0].futureField).toBe(1);
+      } finally { quiet.mockRestore(); }
+    });
+
     test("covers a client key whose whole row became unreadable", () => {
       const quiet = spyOn(console, "warn").mockImplementation(() => {});
       try {
@@ -649,6 +745,21 @@ describe("round trip", () => {
           fresh.providers.custom!.initialModelSelection = { version: 1, registrationId: "7f9d0c3e-3b1a-4c55-9b7e-0d3a5a1f2b3c", status: "all-off" };
           return { changed: true, value: null };
         }).status).toBe("committed");
+        // The rows of other accounts stay, also when this build can read none of them.
+        for (const [state, row] of [["codexQuotaActivationHolds", { weekly: 7 }], ["codexAccountPauseState", { revision: "r9" }]] as const) {
+          const other = { ...(state === "codexQuotaActivationHolds" ? { monthly: 5 } : { revision: "r1", details: { reason: "later" } }), futureField: 1 };
+          write({ ...document, [state]: { other } });
+          mutatePersistedConfig(fresh => { (fresh as unknown as Json)[state] = { ...(fresh as unknown as Json)[state], mine: row }; return { changed: true, value: null }; });
+          expect(disk()[state]).toEqual({ other, mine: row });
+          expect((loadConfig() as unknown as Json)[state].mine).toEqual(row);
+        }
+        write(document);
+        mutatePersistedConfig(fresh => {
+          fresh.codexAccountPauseState = { ...fresh.codexAccountPauseState, acct: paused };
+          fresh.codexQuotaActivationHolds = { acct: { weekly: 6 } };
+          fresh.providers.custom!.initialModelSelection = { version: 1, registrationId: "7f9d0c3e-3b1a-4c55-9b7e-0d3a5a1f2b3c", status: "all-off" };
+          return { changed: true, value: null };
+        });
         expect(loadConfig()).toMatchObject({ codexAccountPauseState: { acct: paused }, codexQuotaActivationHolds: { acct: { weekly: 6 } } });
         expect(loadConfig().providers.custom!.initialModelSelection!.status).toBe("all-off");
       } finally { quiet.mockRestore(); }

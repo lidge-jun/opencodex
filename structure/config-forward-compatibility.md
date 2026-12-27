@@ -28,15 +28,15 @@ key list, from `.strict()`, from zod's default strip mode, or from a hand-writte
   `protocols`, would be merged with the unknown fields and lost at the next load. So `assertReadableEdits`
   throws `ConfigUnreadableBlockError` before anything is written, unless the value is what this build reads
   there. A live save checks before its merge with the file, and only what differs from its baseline, which
-  is what the server last loaded, saved or adopted. A change someone else made to the file therefore never
+  is what the server last loaded, saved or adopted. So code that commits a scoped write and copies the
+  result into the live config also calls `rebaseAdoptedKeys` or `rebaseAdoptedProvider`. A change someone else made to the file therefore never
   stops a running server. As in the merge itself, sending the value the server already had is no change,
   and the file wins. A refused edit is taken back out of memory. `src/config/write-refusal.ts` names the
   refusals: the management API answers them with 409, and an account selection stays in memory.
 - **Server state.** `codexAccountPauseState`, `codexQuotaActivationHolds` and a provider's
   `initialModelSelection` are written by the server itself. Untouched, they keep their unknown fields. A
-  changed record replaces the old one as a whole, because those fields described the old state. That
-  includes the rows of other accounts when this build could read none of them, since the new row would
-  otherwise be unreadable too.
+  changed row replaces the old one as a whole, because those fields described the old state. The rows of
+  other accounts stay.
 - **Deletion.** A key the build could see and the candidate lacks was deleted, and stays deleted along
   with its unknown children. A block returns only when this build's own reading of the file lacks it, or
   when it was added to the file after a running server armed its baseline. It does not return when this
