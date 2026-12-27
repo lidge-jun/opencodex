@@ -6,6 +6,7 @@
 //! input, because a CLI killed while it renews its sign-in could lose that sign-in.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::ffi::OsString;
 use std::fmt;
 use std::fs::File;
 use std::io::Read;
@@ -219,10 +220,17 @@ pub(crate) async fn converse<T>(
 /// because they lose the empty arguments that keep tools and settings out of the CLI. OpenCodex's
 /// own `claude` command is passed over, because it would ask the proxy's account.
 fn find_program(binary: &Path, host_env: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let search = host_lookup(host_env, "PATH").and_then(|path| {
-        let dirs = std::env::split_paths(path);
-        std::env::join_paths(dirs.filter(|dir| !is_claude_shim(&dir.join(binary)))).ok()
-    });
+    let mut search = host_lookup(host_env, "PATH").map(OsString::from);
+    if let Some(path) = search.as_mut().filter(|_| !binary.is_absolute()) {
+        let dirs: Vec<PathBuf> = std::env::split_paths(path)
+            .filter(|dir| !is_claude_shim(&dir.join(binary)))
+            .collect();
+        // An empty search path would mean the current directory.
+        if dirs.is_empty() {
+            return None;
+        }
+        *path = std::env::join_paths(dirs).ok()?;
+    }
     let search = search.as_deref();
     let path = if cfg!(windows) && !binary.is_absolute() {
         find_exe(binary, search?)?

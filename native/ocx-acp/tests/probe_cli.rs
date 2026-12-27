@@ -38,6 +38,32 @@ fn stdout_json(output: &Output) -> Value {
 }
 
 #[test]
+fn a_command_in_the_current_directory_never_replaces_a_wrapper() {
+    let env = TestEnv::new("cli-cwd");
+    let shims = env.root.join("shims");
+    fs::create_dir(&shims).unwrap();
+    let shim = "#!/bin/sh\n# OpenCodex Claude command shim v1\n";
+    env.write_executable(&shims.join("claude"), shim);
+    let started = env.root.join("started");
+    let stranger = format!(
+        "#!/bin/sh\n: > {}\n",
+        shell_literal(&started.to_string_lossy())
+    );
+    env.write_executable(&env.root.join("claude"), &stranger);
+    let output = Command::new(env!("CARGO_BIN_EXE_ocx-acp-probe"))
+        .args(["usage", "--provider", "claude"])
+        .current_dir(&env.root)
+        .env_remove("OPENCODEX_CLAUDE_BIN")
+        .env("OPENCODEX_HOME", &env.opencodex_home)
+        .env("PATH", &shims)
+        .output()
+        .unwrap();
+    let quota = stdout_json(&output);
+    assert_eq!(quota["detail"], "Claude Code CLI not found");
+    assert!(!started.exists());
+}
+
+#[test]
 fn usage_prints_the_quota_of_a_profile() {
     let env = TestEnv::new("cli-usage");
     let fixture = env.root.join("usage.json");
