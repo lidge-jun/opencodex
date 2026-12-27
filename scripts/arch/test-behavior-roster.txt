@@ -61523,7 +61523,9 @@
 1	a commit made while an import runs is not undone
 1	a conflict elsewhere stops add and import before they write anything
 1	a made-up key is accepted by importing the recorded commit again
+1	an export that cannot stage takes its files back and can run again
 1	export leaves no temporary files, and a failed write leaves the old lock whole
+1	work that is staged while an import runs stays, and the import stops
 # the state one verified answer names
 1	on only with a proof bound to this nonce, key and link; anything else is off
 # the static job
