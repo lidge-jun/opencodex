@@ -42,17 +42,21 @@ Only reasoning `encrypted_content` is covered. On ordinary Responses turns, the 
 `src/claude/outbound.ts` turns each opaque Responses reasoning item without a summary into one empty
 `thinking` block whose signature returns the item on the next request. Those blocks are valid and are
 delivered and replayed unchanged. `src/claude/empty-reasoning-guard.ts` limits one uninterrupted run
-to 256 blocks. Non-whitespace text, reasoning text, a function call and any finished item other than a
-reasoning or message item start a new run. Items that produce no block are not counted.
+to 256 blocks, counting `redacted_thinking` blocks too. Visible text or reasoning text with a
+non-whitespace character, a function call and any finished item other than a reasoning or message item
+start a new run. Items that produce no block are not counted.
 
-The block after the limit is dropped. The turn then ends with one `api_error` that carries
+The block after the limit is dropped, unless it is only closed because the turn is already ending, which
+keeps that turn's own terminal frame. The turn then ends with one `api_error` that carries
 `empty_reasoning_loop_detected` and `retryable: false`. A collected non-streaming request gets HTTP 502
 with `x-should-retry: false`. The translator cancels its source without waiting. The passthrough relays
 keep their existing drain of at most 15 seconds or 32 MiB before they abort the provider request, so the
 final row can be delayed by that time. `src/server/client-delivery.ts` writes that row as a failed 502
 with the same code, because the core only sees a cancelled body. The guard does not apply to native
 Messages passthrough, the Responses and Chat endpoints, or a provider answer that arrives as one JSON
-body, which is already finished when it is translated. It never edits replayed history.
+body, which is already finished when it is translated. The direct Messages encoder has no such limit:
+`directEncodersApply` in `src/server/inference/client-encoder-delivery.ts` never selects it for a
+Responses upstream, where these opaque items come from. The guard never edits replayed history.
 `tests/claude-integration/claude-empty-reasoning-loop.test.ts` covers both sides of the limit, and
 `tests/claude-integration/claude-native-reasoning-flood.test.ts` covers replay of longer histories.
 
