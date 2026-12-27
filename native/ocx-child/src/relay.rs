@@ -24,6 +24,10 @@ use crate::relay_auth::{
     LINK_RELAY_SESSION_HEADER, compute_child_shutdown_proof, compute_connection_proof,
     create_relay_challenge, is_valid_connection_generation, relay_proof_matches,
 };
+use crate::relay_exchange::{
+    ExchangeFailure, REQUEST_ID_HEADER, exchange_heads, write_home_unreachable,
+    write_lost_exchange, write_refused_response,
+};
 use crate::routes::{RelayAuthKind, RouteDecision, classify_child_ingress};
 use crate::state::{ChildPaths, StateReadOutcome, read_child_state, read_verified_link_key};
 
@@ -42,6 +46,8 @@ const CONTROL_DEADLINE: Duration = Duration::from_secs(2);
 /// cancellation only once connected, so this bounds how long shutdown can wait on a connect.
 const CANCELLABLE_CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const HEADER_AND_SSE_TIMEOUT: Duration = Duration::from_secs(300);
+/// Wait for the answer of a Home that stopped reading the request body.
+const EARLY_ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_CONCURRENT_WORKERS: usize = 32;
 const MAX_CONTROL_CONNECTIONS: usize = 256;
 const PEER_FEATURES: &str = "relay-auth/2,link-management-relay,link-peer-report/1";
@@ -1310,10 +1316,7 @@ fn relay_data_request(
                 client_writer,
                 503,
                 "Service Unavailable",
-                &[
-                    ("Retry-After", "1"),
-                    ("x-opencodex-link-request-id", &req_id),
-                ],
+                &[("Retry-After", "1"), (REQUEST_ID_HEADER, &req_id)],
                 br#"{"error":"link relay authentication failed","code":"link_relay_auth_failed"}"#,
             );
         }
@@ -1321,16 +1324,7 @@ fn relay_data_request(
             if crate::acp_fallback::try_err(&err, client_writer, req, &req_body, &shared.paths)? {
                 return Ok(());
             }
-            return write_json_response(
-                client_writer,
-                503,
-                "Service Unavailable",
-                &[
-                    ("Retry-After", "1"),
-                    ("x-opencodex-link-request-id", &req_id),
-                ],
-                br#"{"error":"Home is unreachable over Remote Link","code":"home_unreachable","message":"Home is unreachable over Remote Link"}"#,
-            );
+            return write_home_unreachable(client_writer, &req_id);
         }
     };
 
@@ -1374,54 +1368,46 @@ fn relay_data_request(
     after.push_str("\r\n");
     let out_head = token_request_head(&before, auth_kind, creds.raw_token.as_slice(), &after);
 
-    if upstream.writer.write_all(out_head.as_slice()).is_err()
-        || (!req_body.is_empty() && upstream.writer.write_all(&req_body).is_err())
-        || upstream.writer.flush().is_err()
-    {
-        return write_json_response(
-            client_writer,
-            503,
-            "Service Unavailable",
-            &[
-                ("Retry-After", "1"),
-                ("x-opencodex-link-request-id", &req_id),
-            ],
-            br#"{"error":"Home is unreachable over Remote Link","code":"home_unreachable","message":"Home is unreachable over Remote Link"}"#,
-        );
-    }
-
-    let resp_head = match read_response_head(&mut upstream.reader) {
+    let upstream_writer = upstream.writer.try_clone();
+    let exchanged = exchange_heads(
+        &mut upstream.writer,
+        &mut upstream.reader,
+        out_head.as_slice(),
+        &req_body,
+        || {
+            if let Ok(socket) = upstream_writer {
+                let _ = socket.set_read_timeout(Some(EARLY_ANSWER_TIMEOUT));
+            }
+        },
+    );
+    // An early answer's body gets the usual wait again.
+    let _ = upstream
+        .writer
+        .set_read_timeout(Some(HEADER_AND_SSE_TIMEOUT));
+    // Past `NotSent` the Home can have the request, so no failure may read as "not sent": neither a
+    // retryable answer nor the local fallback above.
+    let resp_head = match exchanged {
         Ok(h) => h,
-        Err(FramingError::HeadersTooLarge) => {
-            return write_json_response(
-                client_writer,
-                502,
-                "Bad Gateway",
-                &[],
-                br#"{"error":"link relay response headers too large"}"#,
-            );
+        Err(ExchangeFailure::NotSent) => return write_home_unreachable(client_writer, &req_id),
+        Err(ExchangeFailure::Lost) => {
+            return write_lost_exchange(client_writer, &req.method, &req_id);
         }
-        Err(_) => {
-            return write_json_response(
+        Err(ExchangeFailure::HeadTooLarge) => {
+            return write_refused_response(
                 client_writer,
-                503,
-                "Service Unavailable",
-                &[
-                    ("Retry-After", "1"),
-                    ("x-opencodex-link-request-id", &req_id),
-                ],
-                br#"{"error":"Home is unreachable over Remote Link","code":"home_unreachable","message":"Home is unreachable over Remote Link"}"#,
+                &req.method,
+                &req_id,
+                "link relay response headers too large",
             );
         }
     };
 
     let Ok(up_framing) = response_framing(resp_head.status, &req.method, &resp_head.headers) else {
-        return write_json_response(
+        return write_refused_response(
             client_writer,
-            502,
-            "Bad Gateway",
-            &[],
-            br#"{"error":"invalid upstream framing"}"#,
+            &req.method,
+            &req_id,
+            "invalid upstream framing",
         );
     };
 
@@ -1430,12 +1416,11 @@ fn relay_data_request(
         && let BodyFraming::ContentLength(len) = up_framing
         && len > LINK_RELAY_BODY_MAX_BYTES
     {
-        return write_json_response(
+        return write_refused_response(
             client_writer,
-            502,
-            "Bad Gateway",
-            &[],
-            br#"{"error":"link relay response body too large"}"#,
+            &req.method,
+            &req_id,
+            "link relay response body too large",
         );
     }
 
