@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { childAcpQuotaProof, LINK_RELAY_ACP_QUOTA_HEADER, LINK_RELAY_ACP_QUOTA_PROOF_HEADER } from "../../src/link/child-quota-advert";
 import { linkStorePath } from "../../src/link/paths";
 import { LINK_RELAY_AUTH_PATH, LINK_RELAY_AUTH_VERSION, LINK_RELAY_PROBE_HEADER, linkRelayChallenge } from "../../src/link/relay-auth";
-import { writeLinkStore, type LinkRecord, type LinkStore } from "../../src/link/store";
+import { readLinkStore, writeLinkStore, type LinkRecord, type LinkStore } from "../../src/link/store";
 import { serviceApiTokenFingerprint } from "../../src/lib/service-secrets";
+import { createLinkListenerLifecycle } from "../../src/server/index/link-listener";
 import type { ManagementContext } from "../../src/server/management/context";
+import { issueEphemeralLink } from "../../src/server/management/link-ephemeral-routes";
 import { compensateNewLink, type LinkRouteState } from "../../src/server/management/link-route-state";
 import type { OcxConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
@@ -41,6 +43,18 @@ function isolate(): void {
   writeFileSync(join(codexHome.path, "opencodex-catalog.json"), JSON.stringify({ models: [] }));
 }
 
+/** The challenge a Child sends before each relayed request, with or without its signed quota. */
+async function sendChallenge(port: number, link: LinkRecord, fingerprint: string, withQuota: boolean): Promise<number> {
+  const { nonce, caller } = linkRelayChallenge(fingerprint, link.apiKeyId, link.id);
+  const query = new URLSearchParams({ version: LINK_RELAY_AUTH_VERSION, key: link.apiKeyId, link: link.id, nonce, proof: caller });
+  return (await fetch(`http://127.0.0.1:${port}${LINK_RELAY_AUTH_PATH}?${query}`, { headers: { [LINK_RELAY_PROBE_HEADER]: "1", ...(withQuota ? {
+    [LINK_RELAY_ACP_QUOTA_HEADER]: VECTOR.header, [LINK_RELAY_ACP_QUOTA_PROOF_HEADER]: childAcpQuotaProof(fingerprint, link.apiKeyId, link.id, nonce, VECTOR.header)! } : {}) } })).status;
+}
+
+const stored = (): LinkStore => readLinkStore(linkStorePath());
+/** A removed link's record put back by hand: a report that was only hidden with its row would show again. */
+const putBack = (link: LinkRecord): void => { const store = stored(); writeLinkStore(linkStorePath(), { ...store, links: [...store.links.filter(kept => kept.id !== link.id), link] }); };
+
 async function home() {
   isolate();
   const store: LinkStore = { version: 1, listenerPort: null, links: [record(LINK), record(OTHER)] };
@@ -54,12 +68,7 @@ async function home() {
   const admin = readFileSync(join(dir, "admin-api-token"), "utf8").trim();
   const api = (path: string, init: RequestInit = {}) => fetch(new URL(path, server!.url), { ...init, headers: { "content-type": "application/json", "x-opencodex-api-key": admin } });
   const port = (JSON.parse(readFileSync(linkStorePath(), "utf8")) as { listenerPort: number }).listenerPort;
-  const challenge = async (withQuota: boolean): Promise<number> => {
-    const keyId = record(LINK).apiKeyId, { nonce, caller } = linkRelayChallenge(FINGERPRINT, keyId, LINK);
-    const query = new URLSearchParams({ version: LINK_RELAY_AUTH_VERSION, key: keyId, link: LINK, nonce, proof: caller });
-    return (await fetch(`http://127.0.0.1:${port}${LINK_RELAY_AUTH_PATH}?${query}`, { headers: { [LINK_RELAY_PROBE_HEADER]: "1", ...(withQuota ? {
-      [LINK_RELAY_ACP_QUOTA_HEADER]: VECTOR.header, [LINK_RELAY_ACP_QUOTA_PROOF_HEADER]: childAcpQuotaProof(FINGERPRINT, keyId, LINK, nonce, VECTOR.header)! } : {}) } })).status;
-  };
+  const challenge = (withQuota: boolean, link = record(LINK), fingerprint = FINGERPRINT) => sendChallenge(port, link, fingerprint, withQuota);
   const status = async (query = ""): Promise<string> => (await api("/api/link/status" + query)).text();
   const child = async (id = LINK) => (JSON.parse(await status("?children=1")) as { links: Array<{ id: string; child: Record<string, unknown> }> }).links.find(link => link.id === id)?.child;
   return { api, challenge, status, child };
@@ -99,21 +108,83 @@ describe("GET /api/link/status", () => {
     expect(await h.child()).toHaveProperty("acpQuota");
     expect((await h.api("/api/link/" + LINK, { method: "DELETE" })).status).toBe(200);
     expect(await h.challenge(true)).toBe(404);
-    const store = JSON.parse(readFileSync(linkStorePath(), "utf8")) as LinkStore;
-    writeLinkStore(linkStorePath(), { ...store, links: [...store.links, record(LINK)] });
+    putBack(record(LINK));
     expect(await h.child()).toBeDefined();
     expect(await h.child()).not.toHaveProperty("acpQuota");
-  });
+  }, 30_000);
+
+  test("a replaced generation and an expired lease lose theirs the same way", async () => {
+    const h = await home();
+    const issue = async (generation: number) => {
+      const response = await h.api("/api/link/ephemeral", { method: "POST", body: JSON.stringify({ instanceId: "vm-quota", generation, leaseTtlSeconds: 600, tunnelPort: 19200 }) });
+      expect(response.status).toBe(200);
+      const { linkId, key } = await response.json() as { linkId: string; key: string };
+      const link = stored().links.find(kept => kept.id === linkId)!;
+      expect(await h.challenge(true, link, serviceApiTokenFingerprint(key))).toBe(204);
+      expect(await h.child(linkId)).toHaveProperty("acpQuota");
+      return link;
+    };
+    const first = await issue(1);
+    const second = await issue(2);
+    // links.json holds one link per instance, so the old id comes back under another instance name.
+    putBack({ ...first, alias: "vm-old", lease: { ...first.lease!, instanceId: "vm-old" } });
+    expect(await h.child(first.id)).toBeDefined();
+    expect(await h.child(first.id)).not.toHaveProperty("acpQuota");
+    expect(await h.child(second.id)).toHaveProperty("acpQuota");
+
+    putBack({ ...second, lease: { ...second.lease!, expiresAt: new Date(Date.now() - 1).toISOString() } });
+    for (const deadline = Date.now() + 20_000; Date.now() < deadline && stored().links.some(link => link.id === second.id);) await Bun.sleep(100);
+    expect(stored().links.some(link => link.id === second.id)).toBe(false);
+    putBack(second);
+    expect(await h.child(second.id)).toBeDefined();
+    expect(await h.child(second.id)).not.toHaveProperty("acpQuota");
+  }, 60_000);
 });
 
-test("undoing a failed enrollment drops the quota its Child may already have sent", async () => {
-  isolate();
-  let store: LinkStore = { version: 1, listenerPort: 18181, links: [record(LINK), record(OTHER)] };
-  const forgotten: Array<{ id: string; stillStored: boolean }> = [];
-  const ctx = { config: { apiKeys: [] } as unknown as OcxConfig, deps: { readLinkStore: () => store, writeLinkStore: (next: LinkStore) => { store = next; }, revokeApiKey: () => true } } as unknown as ManagementContext;
-  const state = { pendingHosts: new Map(), supervisor: { stopLink: async () => {} },
-    listener: { forgetChildAcpQuota: (id: string) => { forgotten.push({ id, stillStored: store.links.some(link => link.id === id) }); } } } as unknown as LinkRouteState;
-  expect(await compensateNewLink(ctx, state, record(LINK))).toBeNull();
-  expect(store.links.map(link => link.id)).toEqual([OTHER]);
-  expect(forgotten).toEqual([{ id: LINK, stillStored: false }]);
+describe("a removal that skips the revoke", () => {
+  const listeners: Array<{ stop(): Promise<void> }> = [];
+  afterEach(async () => { for (const listener of listeners.splice(0)) await listener.stop(); });
+
+  /** The production listener lifecycle on links.json, holding a report for LINK and one for OTHER. */
+  async function listening(links: LinkRecord[], fingerprints: ReadonlyMap<string, string>) {
+    isolate();
+    writeLinkStore(linkStorePath(), { version: 1, listenerPort: null, links });
+    const listener = createLinkListenerLifecycle<unknown>({ captureRouteDefaults() {} });
+    listeners.push(listener);
+    listener.start({ dispatch: async () => new Response(null, { status: 500 }), maxRequestBodySize: 1_024, keyFingerprints: () => [FINGERPRINT] });
+    for (const link of links) {
+      expect(await sendChallenge(listener.status().port!, link, fingerprints.get(link.id) ?? FINGERPRINT, true)).toBe(204);
+      expect(listener.childAcpQuota(link.id, Date.now())).not.toBeNull();
+    }
+    const state = { pendingHosts: new Map(), supervisor: { stopLink: async () => {} }, listener } as unknown as LinkRouteState;
+    return { listener, state, has: (id: string) => listener.childAcpQuota(id, Date.now()) !== null };
+  }
+  const lateFailure = (next: LinkStore): void => { writeLinkStore(linkStorePath(), next); throw new Error("chmod failed after the rename"); };
+  const context = (writeLinkStoreDep: (next: LinkStore) => void, body?: unknown) => ({ config: { apiKeys: [] } as unknown as OcxConfig,
+    ...(body === undefined ? {} : { req: new Request("http://127.0.0.1/api/link/ephemeral", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) }),
+    deps: { readLinkStore: stored, writeLinkStore: writeLinkStoreDep, revokeApiKey: () => true } }) as unknown as ManagementContext;
+
+  test.each([["completes", (next: LinkStore) => writeLinkStore(linkStorePath(), next)], ["fails after its rename", lateFailure]] as const)(
+    "undoing a failed enrollment drops what its Child already sent when the store write %s", async (_name, write) => {
+      const h = await listening([record(LINK), record(OTHER)], new Map());
+      await compensateNewLink(context(write), h.state, record(LINK));
+      expect(stored().links.map(link => link.id)).toEqual([OTHER]);
+      expect([h.has(LINK), h.has(OTHER)]).toEqual([false, true]);
+    });
+
+  test("a replacement whose store write fails after its rename drops the previous generation's", async () => {
+    const leased: LinkRecord = { ...record(LINK), alias: "vm-late", lease: { instanceId: "vm-late", generation: 1, expiresAt: new Date(Date.now() + 600_000).toISOString(), keyFingerprint: "a".repeat(64) } };
+    const h = await listening([leased, record(OTHER)], new Map([[LINK, "a".repeat(64)]]));
+    const answer = await issueEphemeralLink(context(lateFailure, { instanceId: "vm-late", generation: 2, leaseTtlSeconds: 600, tunnelPort: 19200 }), h.state);
+    expect(answer.status).toBe(503);
+    expect(stored().links.some(link => link.id === LINK)).toBe(false);
+    expect([h.has(LINK), h.has(OTHER)]).toEqual([false, true]);
+  });
+
+  test("an unreadable links.json drops nothing", async () => {
+    const h = await listening([record(LINK)], new Map());
+    writeFileSync(linkStorePath(), "{");
+    h.listener.pruneChildAcpQuotas();
+    expect(h.has(LINK)).toBe(true);
+  });
 });

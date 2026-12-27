@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { runLinkCommand, type LinkCliDeps } from "../../src/cli/link";
 import { childQuotaLines, validateChildOps } from "../../src/cli/link-status-child";
+import { formatQuotaSharePercent } from "../../gui/src/quota/unified-model";
 
 // P16-01: a row's child.acpQuota in `ocx link status`, in the JSON document and as lines for a person.
 
@@ -41,12 +42,21 @@ describe("reading child.acpQuota", () => {
 });
 
 describe("the lines for a person", () => {
-  test("each window with what is left; rounded down, a sliver is not zero, 29% is 29%", () => {
+  test("each window with what is left", () => {
     expect(childQuotaLines([link(), link(quota())])).toEqual([
       `build-box (${LINK}): Antigravity quota on this Child, received 3 min ago`,
       "  Gemini Models: 5-hour 29% left (resets 2026-12-28T03:00:00.000Z), weekly 100% left",
-      "  Cap (information only): spend-cap <1% left",
+      "  Cap (information only): spend-cap 0% left",
     ]);
+  });
+
+  test("the percent left is the one the dashboard shows", () => {
+    for (let step = 0; step <= 1_000; step += 1) {
+      const remainingFraction = step / 1_000;
+      const line = childQuotaLines([link(quota({ groups: [{ family: "other", name: "G", buckets: [{ id: "b", window: "other", remainingFraction }] }] }))])[1];
+      // The input RemoteLinkChildQuota.tsx hands the shared bar.
+      expect(line).toBe(`  G: b ${formatQuotaSharePercent(Math.round((1 - remainingFraction) * 1e8) / 1e6, { mode: "remaining" })}% left`);
+    }
   });
 
   test("an old report says so, and a status without limits is named", () => {

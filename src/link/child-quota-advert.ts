@@ -19,8 +19,9 @@ export const MAX_CHILD_ACP_QUOTA_BYTES = 4_096;
 /** Links kept in memory; the least recently reported one is dropped first. */
 export const MAX_CHILD_ACP_QUOTA_LINKS = 256;
 /**
- * How long after the Home received it a report counts as current. A Child refreshes its quota every minute while it
- * serves requests and sends it with each one, so an older report means the Child has been quiet or stopped reporting.
+ * How long after the Home received it a report counts as current. An older one means the Child has been quiet or stopped
+ * reporting. It says nothing about when the Child measured: a Child may resend a reading for up to twice its own cache
+ * time (2 minutes by default), and its clock is not trusted to tell.
  */
 export const CHILD_ACP_QUOTA_FRESH_MS = 5 * 60_000;
 
@@ -146,6 +147,8 @@ export interface ChildAcpQuotaBook {
   status(linkId: string, at: number): ChildAcpQuotaStatus | null;
   /** The link was revoked or removed: nothing of it stays. */
   forget(linkId: string): void;
+  /** Drop every link that is not in `linkIds`. */
+  retain(linkIds: ReadonlySet<string>): void;
 }
 
 /** Memory only: a restarted Home knows no quota until the next challenge. */
@@ -167,5 +170,6 @@ export function createChildAcpQuotaBook(now: () => number = Date.now): ChildAcpQ
         receivedAt: entry.receivedAt, ageMs: Math.max(0, age), fresh: age >= 0 && age <= CHILD_ACP_QUOTA_FRESH_MS };
     },
     forget(linkId) { entries.delete(linkId); },
+    retain(linkIds) { for (const id of entries.keys()) if (!linkIds.has(id)) entries.delete(id); },
   };
 }

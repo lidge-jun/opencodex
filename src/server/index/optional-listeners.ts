@@ -71,7 +71,8 @@ export interface OptionalListenerSet<T> {
   peerObservation(linkId: string): import("../../link/peer-report").LinkPeerEntry;
   /** The ACP quota an ocx-child last advertised over the link; display only. */
   childAcpQuota(linkId: string, now: number): import("../../link/child-quota-advert").ChildAcpQuotaStatus | null;
-  forgetChildAcpQuota(linkId: string): void;
+  /** Drop the advertised quota of every link links.json no longer holds. */
+  pruneChildAcpQuotas(): void;
   linkActivity(linkId: string, now: number): LinkActivitySnapshot;
   /** Close one link's Responses WebSockets with 4401; the revoke route calls it after its commit. */
   closeLinkSockets(linkId: string): number;
@@ -133,12 +134,19 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
    * removal holds (or whose receipt cannot be read) is left to that removal. Nothing here opens SSH.
    */
   const sweepLeases = (): string[] => {
-    const removed = withConfigMutationLockSync(() => sweepExpiredEphemeralLinks({
-      readStore: readLeaseStore,
-      writeStore: next => (linkDeps.writeStore ?? writeLinkStore)(leaseStorePath, next),
-      hasRetirement: id => { try { return readLinkRetirement(id) !== null; } catch { return true; } },
-      now: Date.now(),
-    }));
+    let removed: string[];
+    try {
+      removed = withConfigMutationLockSync(() => sweepExpiredEphemeralLinks({
+        readStore: readLeaseStore,
+        writeStore: next => (linkDeps.writeStore ?? writeLinkStore)(leaseStorePath, next),
+        hasRetirement: id => { try { return readLinkRetirement(id) !== null; } catch { return true; } },
+        now: Date.now(),
+      }));
+    } catch (error) {
+      // The write can throw after its rename; a link that is gone keeps no quota either way.
+      linkListener.pruneChildAcpQuotas();
+      throw error;
+    }
     for (const id of removed) linkListener.closeLinkSockets(id);
     if (removed.length > 0) console.warn(`[link] lease expired; removed ${removed.length} ephemeral link(s)`);
     return removed;
@@ -257,7 +265,7 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
     notifyAuthenticatedCatalog: (apiKeyId, routeProofId) => linkListener.notifyAuthenticatedCatalog(apiKeyId, routeProofId),
     peerObservation: linkId => linkListener.peerObservation(linkId),
     childAcpQuota: (linkId, now) => linkListener.childAcpQuota(linkId, now),
-    forgetChildAcpQuota: linkId => linkListener.forgetChildAcpQuota(linkId),
+    pruneChildAcpQuotas: () => linkListener.pruneChildAcpQuotas(),
     linkActivity: (linkId, now) => linkListener.linkActivity(linkId, now),
     closeLinkSockets: linkId => linkListener.closeLinkSockets(linkId),
     linkHolds: linkId => linkListener.linkHolds(linkId),

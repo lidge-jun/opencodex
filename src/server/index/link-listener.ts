@@ -98,8 +98,11 @@ export interface LinkListenerLifecycle<T> {
   peerObservation(linkId: string): LinkPeerEntry;
   /** The ACP quota an ocx-child last advertised, aged by this Home's clock; display only. */
   childAcpQuota(linkId: string, now: number): ChildAcpQuotaStatus | null;
-  /** Drop the advertised quota of a link that was removed without a revoke (a failed enrollment). */
-  forgetChildAcpQuota(linkId: string): void;
+  /**
+   * Drop the advertised quota of every link links.json no longer holds. For a removal that skips closeLinkSockets: a failed
+   * enrollment, or a store write that threw after its rename. An unreadable store changes nothing.
+   */
+  pruneChildAcpQuotas(): void;
   /** Relayed model traffic for one link (D5); legacy key admissions count against every link. */
   linkActivity(linkId: string, now: number): LinkActivitySnapshot;
   /** The Home's own revoke path closes this link's WebSockets (4401) in the same task. */
@@ -431,7 +434,11 @@ export function createLinkListenerLifecycle<T>(deps: LinkListenerDeps = {}): Lin
     },
     peerObservation: linkId => peers.get(linkId),
     childAcpQuota: (linkId, now) => acpQuotas.status(linkId, now),
-    forgetChildAcpQuota: linkId => acpQuotas.forget(linkId),
+    pruneChildAcpQuotas() {
+      let ids: ReadonlySet<string>;
+      try { ids = new Set(readStore(storePath).links.map(link => link.id)); } catch { return; }
+      acpQuotas.retain(ids);
+    },
     linkActivity: (linkId, now) => activity.snapshot(linkId, now),
     // Only the Home's link removal calls this: the link's sockets close and its holds go with it.
     // The quota goes first: nothing after it can keep a removed link's report alive.

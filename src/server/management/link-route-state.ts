@@ -42,8 +42,8 @@ export interface LinkRouteListener {
   peerObservation?(linkId: string): import("../../link/peer-report").LinkPeerEntry;
   /** Optional: the ACP quota an ocx-child last advertised (display only); without it no row shows one. */
   childAcpQuota?(linkId: string, now: number): import("../../link/child-quota-advert").ChildAcpQuotaStatus | null;
-  /** Optional: drops the advertised quota of a link removed without a revoke. */
-  forgetChildAcpQuota?(linkId: string): void;
+  /** Optional: drops the advertised quota of every link links.json no longer holds. */
+  pruneChildAcpQuotas?(): void;
   /** Optional: without it every link's activity reads unknown (never idle). */
   linkActivity?(linkId: string, now: number): import("../../link/child-activity").LinkActivitySnapshot;
   /** Optional: closes the link's Responses WebSockets after a revoke commits (route fakes omit it). */
@@ -270,7 +270,7 @@ export async function compensateNewLink(ctx: ManagementContext, state: LinkRoute
       if (filtered.links.length !== current.links.length) {
         writeStoreFor(ctx, filtered);
       }
-      state.listener.forgetChildAcpQuota?.(record.id);
+      state.listener.pruneChildAcpQuotas?.();
       reconcileHomeRouteDevices(filtered.links.map(link => link.id));
       return filtered;
     });
@@ -279,6 +279,8 @@ export async function compensateNewLink(ctx: ManagementContext, state: LinkRoute
     if (next.links.length === 0) await reconcileLinkListener(ctx, state.listener);
     return null;
   } catch {
+    // The record can already be gone: the write may throw after its rename.
+    state.listener.pruneChildAcpQuotas?.();
     return compensationFailure(ctx, state, record, "store");
   }
 }

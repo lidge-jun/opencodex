@@ -241,6 +241,10 @@ describe("the Home's book", () => {
     book.forget("lnk_a");
     expect(book.status("lnk_a", 1)).toBeNull();
     expect(book.status("lnk_b", 1)).not.toBeNull();
+    book.record("lnk_a", advert());
+    book.retain(new Set(["lnk_a", "lnk_never"]));
+    expect(book.status("lnk_a", 1)).not.toBeNull();
+    expect(book.status("lnk_b", 1)).toBeNull();
   });
 });
 
@@ -251,10 +255,11 @@ test("display only: no routing, admission or account-selection module names the 
     const path = join(entry.parentPath, entry.name), source = readFileSync(path, "utf8");
     const name = relative(repoPath("src"), path).replaceAll("\\", "/");
     if (source.includes("child-quota-advert\"")) importers.push(name);
-    if (/\b(?:childAcpQuota|acpQuotas)\b/.test(source)) readers.push(name);
+    if (/\b(?:childAcpQuota|acpQuotas?)\b/.test(source)) readers.push(name);
   }
   expect(importers.sort()).toEqual(["cli/link-status-child.ts", "link/status-projection.ts", "server/index/link-listener.ts", "server/index/link-relay-sessions.ts",
     "server/index/optional-listeners.ts", "server/management/link-route-state.ts"]);
-  expect(readers.sort()).toEqual(["server/index/link-listener.ts", "server/index/link-relay-sessions.ts", "server/index/optional-listeners.ts",
+  expect(readers.sort()).toEqual(["cli/capabilities-base.ts", "cli/link-status-child.ts", "link/child-quota-advert.ts", "link/status-projection.ts",
+    "server/index/link-listener.ts", "server/index/link-relay-sessions.ts", "server/index/optional-listeners.ts",
     "server/management/link-child-ops-routes.ts", "server/management/link-route-state.ts"]);
 });

@@ -146,10 +146,10 @@ const QUOTA_STATUS_TEXT: Record<Exclude<LinkChildQuotaView["status"], "ok">, str
   unknown: "state unknown to this ocx version",
 };
 
+/** The dashboard's rule (gui/src/quota/unified-model.ts): the used share is rounded down, and from 99.5% used nothing is left. */
 function percentLeft(fraction: number): string {
-  const percent = fraction * 100;
-  // Rounded down, so a bucket never reads fuller than it is; a sliver still differs from an exhausted one.
-  return percent > 0 && percent < 1 ? "<1%" : `${Math.floor(percent + 1e-9)}%`;
+  const used = Math.round((1 - fraction) * 1e8) / 1e6;
+  return `${used >= 99.5 ? 0 : 100 - Math.floor(used)}%`;
 }
 
 function agePhrase(ageMs: number): string {
