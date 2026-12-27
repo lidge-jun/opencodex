@@ -52,6 +52,21 @@ server-side Meta Muse 429 observation when no native report exists, keeping lega
 - `gui/src/components/QuotaBars.tsx` stays a classic-compatible wrapper delegating core formatting,
   thresholds, and timestamp normalization to `gui/src/quota/unified-model.ts`.
 
+## Used or remaining display
+
+`quotaDisplayModeForProvider` in `gui/src/quota/unified-model.ts` selects the share a provider's
+account rows show. OpenAI (Codex login) shows what is left: the bar is full after a reset and
+shrinks, so 90% used reads "10% left" on a one-tenth bar. Every other provider shows the consumed
+share. `QuotaBars`, `QuotaBarRow`, `AccountQuotaTable` and `UnifiedQuotaCard` take the same
+`displayMode`; there is no second bar component. The Codex account cards of the current and the
+classic dashboard pass `remaining`. The provider Overview and Usage tabs, the header summary strip
+and the web tray keep the consumed share.
+
+The mode changes only the label and the fill. Payloads carry consumed percentages, severity is
+judged on them, and the remaining display of `QuotaBars` also warns from 90% used when an account's
+own threshold is off or higher. A missing reading is never "100% left". The macOS counterparts are
+described in [Companion usage](companion.md).
+
 Coverage lives in `tests/providers/unified-quota-projection.test.ts`,
-`tests/server/unified-quota-routes.test.ts`, `gui/tests/unified-quota-ui.test.tsx`, and
-`gui/tests/unified-quota-copy.test.ts`.
+`tests/server/unified-quota-routes.test.ts`, `gui/tests/unified-quota-ui.test.tsx`,
+`gui/tests/codex-remaining-quota.test.tsx`, and `gui/tests/unified-quota-copy.test.ts`.

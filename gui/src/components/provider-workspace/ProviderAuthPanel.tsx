@@ -49,6 +49,7 @@ import { useRenderTargetCapture } from "../../use-render-target-capture";
 import KiroDeviceLoginDialog from "../KiroDeviceLoginDialog";
 import OAuthTosWarningModal from "../OAuthTosWarningModal";
 import { oauthRiskAcknowledgementBody } from "../../oauth-tos-risk";
+import { quotaDisplayModeForProvider } from "../../quota/unified-model";
 import type {
   AccountLoadState,
   OAuthAccountRow,
@@ -680,6 +681,7 @@ export default function ProviderAuthPanel({
               const controlsLocked = Boolean(switchingAccountId) || Boolean(pausingAccountId);
               return (
               <AccountQuotaTable
+                displayMode={quotaDisplayModeForProvider(item.name)}
                 accounts={accounts.map(account => {
                   const probe = accountProbe.entries[account.id];
                   return {
