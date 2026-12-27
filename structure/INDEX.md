@@ -89,7 +89,7 @@ The wire surfaces a client actually talks to.
 | [`remote-workspace.md`](remote-workspace.md) | Opt-in workspace identity, executor grants, runtime adapters, management and dashboard integration. |
 | [`remote-link.md`](remote-link.md) | SSH machine linking, tunnel and link storage, pairing, and connected-client management relay. |
 | [`transports/upload-reduction.md`](transports/upload-reduction.md) | Opt-in lossy historical image/tool slimming and acknowledged native WS input-prefix deltas. |
-| [`ocx-wasm-bridge.md`](ocx-wasm-bridge.md) | Zero-I/O Rust core (ocx-protocol, quota parser, pool selector, circuit breaker), JSON ABI, and optional WASM/TS parity bridge. |
+| [`ocx-wasm-bridge.md`](ocx-wasm-bridge.md) | Zero-I/O Rust core (ocx-protocol, quota parser, pool selector, circuit breaker, credential generation), JSON ABI, optional WASM/TS parity bridge, and shared answer vectors. |
 
 ### Tier 4 — Providers and adapters
 
@@ -247,6 +247,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `gui/src/quota/` | [`unified-quota.md`](unified-quota.md) |
 | `native/ocx-child/` | [`remote-link.md`](remote-link.md) |
 | `native/ocx-core-wasm/` | [`ocx-wasm-bridge.md`](ocx-wasm-bridge.md) |
+| `native/ocx-e2e/vectors/` | [`ocx-wasm-bridge.md`](ocx-wasm-bridge.md) |
 | `scripts/` | [`overview.md`](overview.md)<br>[`cli-management.md`](cli-management.md)<br>[`clients/client-support-matrix.md`](clients/client-support-matrix.md)<br>[`ops/docs-and-release.md`](ops/docs-and-release.md)<br>[`ops/windows-code-signing.md`](ops/windows-code-signing.md)<br>[`ops/test-sandbox-cleanup.md`](ops/test-sandbox-cleanup.md)<br>[`ops/release-home-fixtures.md`](ops/release-home-fixtures.md) |
 | `scripts/lib/` | [`ops/release-home-fixtures.md`](ops/release-home-fixtures.md) |
 | `services/telemetry-collector/` | [`telemetry.md`](telemetry.md) |

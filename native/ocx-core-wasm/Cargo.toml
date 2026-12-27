@@ -18,6 +18,10 @@ path = "src/bin/ocx_core_wasm_wasi.rs"
 ocx-protocol = { path = "../ocx-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 
 [profile.dev]
 # Tests inherit this profile. Avoid debug bundles and incremental state per worktree.

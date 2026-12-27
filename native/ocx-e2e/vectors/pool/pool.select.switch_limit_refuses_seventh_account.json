@@ -1,0 +1,85 @@
+{
+  "v": 1,
+  "id": "pool.select.switch_limit_refuses_seventh_account",
+  "kernel": "pool.select_account",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "target": {
+      "family": "gemini"
+    },
+    "strategy": "sticky_cache",
+    "stickyAccountId": "g",
+    "attemptedAccountIds": [
+      "g",
+      "f",
+      "e",
+      "d",
+      "c",
+      "b"
+    ],
+    "accounts": [
+      {
+        "id": "g"
+      },
+      {
+        "id": "f"
+      },
+      {
+        "id": "e"
+      },
+      {
+        "id": "d"
+      },
+      {
+        "id": "c"
+      },
+      {
+        "id": "b"
+      },
+      {
+        "id": "a"
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "accountId": null,
+      "reason": "failover_limit",
+      "skipped": [
+        {
+          "accountId": "g",
+          "reason": "attempted"
+        },
+        {
+          "accountId": "f",
+          "reason": "attempted"
+        },
+        {
+          "accountId": "e",
+          "reason": "attempted"
+        },
+        {
+          "accountId": "d",
+          "reason": "attempted"
+        },
+        {
+          "accountId": "c",
+          "reason": "attempted"
+        },
+        {
+          "accountId": "b",
+          "reason": "attempted"
+        }
+      ]
+    }
+  }
+}

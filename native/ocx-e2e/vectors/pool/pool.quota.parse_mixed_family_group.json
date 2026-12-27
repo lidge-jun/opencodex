@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "id": "pool.quota.parse_mixed_family_group",
+  "kernel": "quota.parse_usage_output",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/lib/ocx-wasm-bridge.ts#parseAntigravityUsageOutput",
+      "src/adapters/agy-acp/usage.ts#parseAgyUsageGroups"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "source": "agy_usage_json",
+    "stdout": "{\"status\":\"SUCCESS\",\"num_turns\":0,\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"name\":\"Models\",\"buckets\":[{\"id\":\"gemini-5h\",\"window\":\"5h\",\"remaining_fraction\":0.9},{\"id\":\"claude-weekly\",\"window\":\"weekly\",\"remaining_fraction\":0.1}]}]}}}"
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "groups": [
+        {
+          "family": "gemini",
+          "name": "Models",
+          "buckets": [
+            {
+              "id": "gemini-5h",
+              "window": "five_hour",
+              "remainingFraction": 0.9
+            },
+            {
+              "id": "claude-weekly",
+              "window": "weekly",
+              "remainingFraction": 0.1
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

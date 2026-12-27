@@ -27806,6 +27806,9 @@
 1	--check only reports it and binds nothing
 1	an image that is not the installed ocx, or a runtime that cannot be bound, is never restarted
 1	is bound before the restart and replaced through its owner
+# an edit to a shared answer vector alone
+1	starts the Bun suite, whose affected-test selection finds the vector test
+1	starts the Rust suite that reads the same files
 # an edit to ocx-child, a crate it links or its conformance fixture alone
 1	selects the remote-helper job, whose Linux-only step formats, lints and tests the crate
 # an edit to the remote-workspace helper alone
@@ -47761,6 +47764,8 @@
 1	default chunk cap stays independent of maxBufferedBytes (300 control events hold)
 1	parses official agy usage fixtures and enforces strict UTC parsing
 1	pool selector respects UTF-8 byte order, circuit_open skips, and 429 failover limits
+1	pool selector respects stored order, circuit_open skips, and 429 failover limits
+1	raw requests the Rust parser refuses are refused here too
 1	shared golden parity vectors pass unconditionally in TS and match compiled Rust binary when present
 # ocx.mjs package launcher (source invariants)
 1	--tag is allowlisted before reaching package-manager arguments
@@ -58673,6 +58678,11 @@
 3	inspection and WebSocket delivery agree on %j fields
 8	preserves %j identity bytes and decoder events at every split
 3	reads and rewrites fields with %j lines
+# shared answer vectors
+1	%s
+1	%s uses the agreed format
+1	a change to any expected leaf is noticed
+1	the vectors cover every kernel
 # shared flight retention (#8115)
 1	successes under revoked generations or other PATs do not accumulate
 # shared incremental tool-envelope filter
@@ -61472,6 +61482,13 @@
 1	an open record keeps every job, and a refused request removes nothing
 1	only a job with a proven end more than a day ago goes
 1	the same request twice at the same moment installs once
+# the live account selector
+2	agrees on %s
+1	agrees with the bridge on 5000 generated requests
+# the live quota parser
+1	classifies %s
+1	every known difference names a vector
+1	reads %s
 # the lock is on the production path
 1	a clean first apply coordinates and records a transition
 1	a held lock makes real injection report busy and write nothing

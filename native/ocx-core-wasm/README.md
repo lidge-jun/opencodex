@@ -8,6 +8,7 @@ Zero-I/O, deterministic Rust core (`#![forbid(unsafe_code)]`, `edition = "2024"`
 - Pure JSON quota parser and failure classifier (`src/quota.rs`)
 - Pure sans-IO Circuit Breaker (`Closed -> Open -> Half-Open`, `src/circuit_breaker.rs`)
 - Pure multi-account pool selector with circuit-breaker preflight (`src/pool.rs`)
+- Credential generation digest, equal to `credentialGeneration` in TypeScript (`src/credential.rs`)
 - Versioned JSON-in / JSON-out ABI (`src/abi.rs`) and WASI stdin/stdout runner
   (`src/bin/ocx_core_wasm_wasi.rs`)
 

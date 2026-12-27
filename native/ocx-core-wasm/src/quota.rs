@@ -93,20 +93,6 @@ pub struct QuotaBucket {
     pub reset_at_ms: Option<u64>,
 }
 
-impl QuotaBucket {
-    /// Effective remaining fraction at `now_ms`.
-    ///
-    /// A window whose reset deadline has passed counts as refilled (`1.0`).
-    /// Non-finite values are clamped safely to `0.0` and `-0.0` is normalized to `0.0`.
-    pub fn remaining_at(&self, now_ms: u64) -> f64 {
-        if self.reset_at_ms.is_some_and(|reset| reset <= now_ms) {
-            1.0
-        } else {
-            normalize_fraction(self.remaining_fraction)
-        }
-    }
-}
-
 /// Normalize a fraction into `[0.0, 1.0]` with `-0.0 -> 0.0` and non-finite -> `0.0`.
 pub(crate) fn normalize_fraction(value: f64) -> f64 {
     if !value.is_finite() {
@@ -137,20 +123,45 @@ pub struct UnifiedAccountQuota {
     pub groups: Vec<QuotaGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The reading is old or a newer attempt failed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
 }
 
 impl UnifiedAccountQuota {
-    /// Iterate over buckets limiting `family`, optionally narrowed to one `window`.
-    pub fn buckets_for(
+    /// The buckets limiting `family`, optionally narrowed to one `window`, that still say something at
+    /// `now_ms`. When several groups share the family, a later one adds only the windows that no earlier one
+    /// has, because the live parser merges them that way. A window past its reset has refilled since the
+    /// reading, and an old reading without a reset time proves nothing.
+    pub fn current_buckets(
         &self,
         family: ModelFamily,
         window: Option<QuotaWindow>,
+        now_ms: u64,
     ) -> impl Iterator<Item = &QuotaBucket> {
+        let mut seen = (false, false);
         self.groups
             .iter()
             .filter(move |group| group.family == family)
-            .flat_map(|group| &group.buckets)
+            .flat_map(move |group| {
+                let earlier = seen;
+                let has = |wanted| group.buckets.iter().any(|bucket| bucket.window == wanted);
+                seen.0 |= has(QuotaWindow::FiveHour);
+                seen.1 |= has(QuotaWindow::Weekly);
+                group
+                    .buckets
+                    .iter()
+                    .filter(move |bucket| match bucket.window {
+                        QuotaWindow::FiveHour => !earlier.0,
+                        QuotaWindow::Weekly => !earlier.1,
+                        QuotaWindow::Other => true,
+                    })
+            })
             .filter(move |bucket| window.is_none_or(|wanted| bucket.window == wanted))
+            .filter(move |bucket| match bucket.reset_at_ms {
+                Some(reset) => reset > now_ms,
+                None => !self.stale,
+            })
     }
 }
 

@@ -1,0 +1,72 @@
+{
+  "v": 1,
+  "id": "pool.failover.keeps_longer_cooldown",
+  "kernel": "pool.fail_over_after_429",
+  "origin": {
+    "kind": "contract",
+    "refs": [
+      "src/providers/account-pool/selector.ts#selectPoolAccount",
+      "src/adapters/agy-acp/failover.ts#runAcrossAccounts"
+    ],
+    "license": "MIT"
+  },
+  "now": "2026-12-27T00:00:00Z",
+  "random": [],
+  "input": {
+    "request": {
+      "target": {
+        "family": "gemini"
+      },
+      "strategy": "round_robin",
+      "lastAccountId": "a",
+      "accounts": [
+        {
+          "id": "a",
+          "cooldownUntilMs": 1798333200000
+        },
+        {
+          "id": "b"
+        }
+      ]
+    },
+    "failedAccountId": "a",
+    "cooldownUntilMs": 1798329660000
+  },
+  "expect": {
+    "ok": true,
+    "data": {
+      "decision": {
+        "accountId": "b",
+        "reason": "round_robin",
+        "skipped": [
+          {
+            "accountId": "a",
+            "reason": "attempted",
+            "retryAtMs": 1798333200000
+          }
+        ]
+      },
+      "request": {
+        "strategy": "round_robin",
+        "nowMs": 1798329600000,
+        "target": {
+          "family": "gemini"
+        },
+        "accounts": [
+          {
+            "id": "a",
+            "cooldownUntilMs": 1798333200000
+          },
+          {
+            "id": "b"
+          }
+        ],
+        "lastAccountId": "a",
+        "attemptedAccountIds": [
+          "a"
+        ],
+        "maxFailovers": 5
+      }
+    }
+  }
+}

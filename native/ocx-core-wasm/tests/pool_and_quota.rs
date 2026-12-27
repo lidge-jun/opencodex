@@ -88,6 +88,7 @@ fn pool_skips_open_circuit_and_combines_retry_deadlines() {
         sticky_account_id: None,
         last_account_id: None,
         pinned_account_id: None,
+        conversation_account_id: None,
         attempted_account_ids: vec![],
         max_failovers: 2,
         circuit_config: Some(CircuitBreakerConfig::default()),
@@ -121,6 +122,7 @@ fn expired_open_circuit_becomes_selectable_for_half_open_probe() {
         sticky_account_id: Some("a".to_string()),
         last_account_id: None,
         pinned_account_id: None,
+        conversation_account_id: None,
         attempted_account_ids: vec![],
         max_failovers: 2,
         circuit_config: None,
@@ -132,9 +134,8 @@ fn expired_open_circuit_becomes_selectable_for_half_open_probe() {
 }
 
 #[test]
-fn utf8_byte_order_tie_break_and_failover_bounds() {
-    // Non-BMP U+1F600 (UTF-8: F0 9F 98 80) sorts AFTER U+FF00 (UTF-8: EF BC 80) in UTF-8 bytes,
-    // whereas UTF-16 code units would put the surrogate pair D83D DE00 BEFORE FF00.
+fn stored_order_tie_break_and_failover_bounds() {
+    // U+1F600 is stored first but sorts after U+FF00 in UTF-8 bytes, so sorting by id would show here.
     let mut req = PoolSelectionRequest {
         strategy: SelectionStrategy::LeastUsed,
         now_ms: NOW,
@@ -149,17 +150,18 @@ fn utf8_byte_order_tie_break_and_failover_bounds() {
         sticky_account_id: None,
         last_account_id: None,
         pinned_account_id: None,
+        conversation_account_id: None,
         attempted_account_ids: vec![],
         max_failovers: 1,
         circuit_config: None,
     };
     let first = select_account(&req).unwrap();
-    assert_eq!(first.account_id.as_deref(), Some("\u{FF00}"));
+    assert_eq!(first.account_id.as_deref(), Some("\u{1F600}"));
 
-    let second = fail_over_after_429(&mut req, "\u{FF00}", NOW + 10_000).unwrap();
-    assert_eq!(second.account_id.as_deref(), Some("\u{1F600}"));
+    let second = fail_over_after_429(&mut req, "\u{1F600}", NOW + 10_000).unwrap();
+    assert_eq!(second.account_id.as_deref(), Some("\u{FF00}"));
 
-    let exhausted = fail_over_after_429(&mut req, "\u{1F600}", NOW + 20_000).unwrap();
+    let exhausted = fail_over_after_429(&mut req, "\u{FF00}", NOW + 20_000).unwrap();
     assert_eq!(exhausted.account_id, None);
     assert_eq!(exhausted.reason, SelectionReason::FailoverLimit);
     assert_eq!(exhausted.retry_at_ms, Some(NOW + 10_000));
@@ -245,6 +247,7 @@ fn quota_parser_and_failure_classifier_enforce_strict_contracts() {
         sticky_account_id: None,
         last_account_id: None,
         pinned_account_id: None,
+        conversation_account_id: None,
         attempted_account_ids: vec![],
         max_failovers: 2,
         circuit_config: Some(CircuitBreakerConfig {
