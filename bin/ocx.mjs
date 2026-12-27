@@ -45,6 +45,7 @@ import { isRealBunBinary } from "../src/lib/bun-binary-validator.mjs";
 import { scopeTranspilerCacheToRuntime } from "../src/lib/bun-transpiler-cache-scope.mjs";
 import { findDesktopCli, findPathBun } from "../src/lib/bun-path-runtime.mjs";
 import { npmInvocation } from "../src/update/npm-invocation.mjs";
+import { mayLowerVersion, probeHomeDowngrade } from "../src/update/plain-downgrade-guard.mjs";
 import { probeInstallDirectoryWritable } from "../src/update/install-dir-access.mjs";
 import { detectWindowsPathShadowing } from "../src/update/windows-path-shadow.mjs";
 import { appendOwnPackageManagerPath, ownPackageManagerDirs } from "../src/update/own-tool-path.mjs";
@@ -369,6 +370,13 @@ async function runPackageManagerSelfUpdate(manager, child) {
   if (latest && latest === current) {
     console.log(`Already on the latest ${tag} version (v${latest}).`);
     process.exit(0);
+  }
+  // An orchestrated child was planned with this guard; a plain update asks it here, before anything stops.
+  if (!child && mayLowerVersion(String(current), latest)) {
+    const guard = probeHomeDowngrade(probeSpawnSync, resolveBun({ allowInstall: false, allowMissing: true })?.path, join(here, "..", "src", "update", "home-downgrade-probe-entry.ts"),
+      String(current), latest, updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? "", opencodexHome: configDir() }));
+    if (guard.notice) console.error(guard.notice);
+    if (guard.blocked) process.exit(1);
   }
 
   const integrity = checkRegistryPackageIntegrity(PKG, latest || null, args => {

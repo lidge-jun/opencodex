@@ -3768,6 +3768,7 @@
 1	a placement is shared only while its account can serve the requested model
 1	a placement made while the chosen account was throttled does not replace the manual choice
 1	a placement outlives commits and placements on other accounts
+3	a plain %s update does not go below linked Children it cannot account for
 2	a plain --force finishes a receipt whose owner a dead process left open (record listed: %p)
 1	a plain --force finishes an owned receipt even when the operation journal is damaged
 1	a plain --force finishes an owned receipt whose purge cannot run again, and the owner keeps its unknown outcome
@@ -8435,6 +8436,7 @@
 1	only a zero device on the path side is tolerated, and the file id must still match
 1	only acknowledged output anchors an exact prefix and new turn metadata permits delta
 1	only an all-hostkey link is terminal
+1	only an older target, or one that cannot be compared, may lower the version
 1	only authenticated local dashboard mutations reach the service
 1	only automatic moves keep a selection on the same line
 1	only closed xAI error vocabulary is returned
