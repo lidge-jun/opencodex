@@ -99,10 +99,10 @@ function resolvePreflightScript(env = process.env) {
 }
 
 function commandSummary(command) {
-  const executable = typeof command[0] === "string" ? command[0] : "";
+  const executable = typeof command[0] === "string" ? command[0].replace(/[\u0000-\u001f\u007f]/g, " ") : "";
   const safeSubcommands = new Set(["build", "check", "clippy", "fmt", "run", "test"]);
   const subcommand = command.slice(1).find(value => safeSubcommands.has(value));
-  return subcommand ? `${JSON.stringify(executable)} ${subcommand}` : JSON.stringify(executable);
+  return subcommand ? `${executable} ${subcommand}` : executable;
 }
 
 function worktreePath() {
