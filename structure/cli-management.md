@@ -101,9 +101,9 @@ The same leaf also declares `agy-task` (`status`, `enable`, `disable`, `config`,
 
 Every management route in `src/server/management/route-registry.ts` is declared by a capability or carries an exemption. `tests/cli/cli-capabilities.test.ts` enforces this without an allowlist. A route waiting for a command uses `deferred-verb` and names a tracked document.
 
-`tests/cli/cli-gui-field-parity.test.ts` lists the top-level body fields the dashboard sends to `PUT /api/settings` and `PATCH /api/providers`. Each field has a recorded command that the test runs to confirm it sends the field, or a dated row in the [follow-up ledger](../devlog/_plan/261227_cli_gui_parity/020_followups.md). `tests/helpers/gui-write-fields.ts` reads the call sites and refuses a request whose fields it cannot list. Nested keys and other endpoints are outside this check.
+`tests/cli/cli-gui-field-parity.test.ts` lists the top-level body fields the dashboard sends to `PUT /api/settings` and `PATCH /api/providers`. Each field has a dedicated option that the test runs to confirm it sends the field, or a dated row in the [follow-up ledger](../devlog/_plan/261227_cli_gui_parity/020_followups.md). `tests/helpers/gui-write-fields.ts` reads the call sites and refuses a request function or body it cannot read. A URL assembled from parts is not seen. Nested keys and other endpoints are outside this check.
 
-`tests/cli/cli-registry-usage-parity.test.ts` compares the subcommands in each `src/cli/registry.ts` usage line with the declared capabilities, and the `ocx account` help with the declared account rows. It compares the first word after the command only.
+`tests/cli/cli-registry-usage-parity.test.ts` compares the subcommands in each `src/cli/registry.ts` usage line with the declared capabilities, or with a recorded list when a command declares none, and the `ocx account` help with the declared account rows. It compares the first word after the command only.
 
 ## Generated operating reference
 

@@ -83,8 +83,9 @@ describe("capability table is a checked data graph", () => {
   });
 
   test("stop discovery covers preservation preflight and shutdown with its JSON envelope", () => {
-    const stop = capabilitiesForRoute("/api/stop");
-    expect(stop.map(capabilityInvocation)).toEqual(["ocx stop"]);
+    // ocx restart stops an older standalone proxy through the same route.
+    expect(capabilitiesForRoute("/api/stop").map(capabilityInvocation).sort()).toEqual(["ocx restart", "ocx stop"]);
+    const stop = CAPABILITIES.filter(cap => capabilityInvocation(cap) === "ocx stop");
     expect(stop[0]?.routes).toEqual([
       { method: "GET", path: "/api/stop" },
       { method: "POST", path: "/api/stop" },

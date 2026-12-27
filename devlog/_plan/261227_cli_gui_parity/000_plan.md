@@ -1,6 +1,6 @@
 # CLI and dashboard parity
 
-The dashboard can change settings that no `ocx` command reaches, and some CLI metadata describes commands or HTTP calls that do not exist. This unit closes both gaps in ten slices. Slice 1 makes the metadata true and adds two tests that stop new gaps from appearing unnoticed. Slices 2 to 10 add the missing commands and can then run in parallel.
+The dashboard has controls for settings that no dedicated `ocx` option sends, and some CLI metadata describes commands or HTTP calls that do not exist. This unit closes both gaps in ten slices. Slice 1 makes the metadata true and adds two tests that stop new gaps from appearing unnoticed. Slices 2 to 10 add the missing commands and can then run in parallel.
 
 ## Loop spec
 

@@ -24,6 +24,19 @@ const LISTED_WITHOUT_CAPABILITY: Readonly<Record<string, Readonly<Record<string,
     disable: "alias of integration client", history: "alias of integration client", journal: "alias of history" },
 };
 
+/** Commands whose capabilities stop at the root, or that forward to another command. The list is exact too. */
+const LISTED_BY_ROOT_ONLY: Readonly<Record<string, readonly string[]>> = {
+  advisor: ["status", "activity", "consult", "mcp", "on", "off", "consent", "set"],
+  "codex-provider": ["status", "allow", "revoke"],
+  chatgpt: ["launch", "restore", "status"],
+  catalog: ["pull"],
+  update: ["preview"],
+  mmx: ["text"],
+  zcode: ["status", "enable", "disable", "history", "restore"],
+  cmd: ["status", "show", "list", "enable", "disable", "history", "journal", "restore"],
+  "api-key": ["list", "get", "create", "set", "rename", "rotate", "remove"],
+};
+
 const OPEN = "<[(";
 const CLOSE = ">])";
 
@@ -94,6 +107,13 @@ describe("one-line usage lists the declared subcommands", () => {
     }
     expect(problems).toEqual([]);
     expect(Object.keys(LISTED_WITHOUT_CAPABILITY).filter(name => !declared.has(name))).toEqual([]);
+  });
+
+  test("a command without declared subcommands lists exactly the recorded names", () => {
+    const listed = CLI_COMMANDS.filter(command => !command.hidden && !declared.has(command.name))
+      .map(command => [command.name, [...listedSubcommands(command.name, command.usage)]] as const)
+      .filter(([, names]) => names.length > 0);
+    expect(Object.fromEntries(listed)).toEqual(LISTED_BY_ROOT_ONLY);
   });
 
   test("ocx account help has a line for every declared subcommand and the exact agy synopsis", async () => {

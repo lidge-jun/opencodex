@@ -7,7 +7,7 @@ Ces commandes contrôlent la politique et le routage de l'agent, inspectent le p
 
 ## Politique des agents
 
-### `ocx agent <status|injection|effort|subagents|fallback|sidecar> ...`
+### `ocx agent <status|injection|effort|subagents|fallback|roles|sidecar|request-user-input|memory-models|compaction-routing> ...`
 
 Gérez la liste multi-agents sans tête, les plafonds d’effort, l’injection rapide, les paramètres de secours et ceux des services auxiliaires.
 Utilisez `status` pour la stratégie actuelle. Voir [Surfaces de sous-agent](/fr/guides/sub-agent-surface/) pour savoir comment
@@ -71,7 +71,7 @@ gate : il nécessite soit la fonctionnalité native activée avec `ocx v2 mode 
 
 ## Routage combiné
 
-### `ocx combo <list|show|set|remove> ...` · `ocx route combo ...`
+### `ocx combo <list|show|set|remove|test|discover|stats> ...` · `ocx route combo ...`
 
 Gérez les modèles virtuels de basculement combiné et de round robin. `ocx route combo` est l'alias hiérarchique ;
 combo est actuellement la ressource de routage prise en charge. Utilisation des cibles

@@ -276,10 +276,10 @@ export const CAPABILITIES: readonly Capability[] = [
   {
     command: ["restart"],
     summary: "Request a graceful restart of the verified running proxy, preserving routing.",
-    routes: [{ method: "POST", path: "/api/system/restart" }],
+    routes: [{ method: "POST", path: "/api/system/restart" }, { method: "POST", path: "/api/stop" }],
     flags: [], mutates: true, json: "none",
     usage: "ocx restart",
-    details: ["Drains in-flight requests first. If no proxy is running, it uses the normal ocx ensure start policy instead and sends no request."],
+    details: ["Drains in-flight requests first. If no proxy is running, it uses the normal ocx ensure start policy instead and sends no request.", "When the running proxy is older than this CLI and is a standalone macOS or Linux proxy, it stops that proxy through POST /api/stop and starts the current installation."],
   },
   {
     command: ["update"],

@@ -5,9 +5,7 @@ import { handleAgentCommand } from "../../src/cli/agent";
 import { cmdAccount } from "../../src/cli/account";
 import { CAPABILITIES } from "../../src/cli/capabilities";
 import type { Capability } from "../../src/cli/capability-types";
-import { handleProviderLifecycleRuntimeCommand } from "../../src/cli/provider-lifecycle-runtime";
-import { handleProviderPacingCommand } from "../../src/cli/provider-settings";
-import { handleProviderRuntimeCommand } from "../../src/cli/provider-runtime";
+import { handleProviderCommand } from "../../src/cli/provider";
 import { handleSystemCommand } from "../../src/cli/system-command";
 import { MANAGEMENT_ROUTES } from "../../src/server/management/route-registry";
 import { scanNameUses, scanWriteFields, type ParameterBody, type TrackedEndpoint } from "../helpers/gui-write-fields";
@@ -16,7 +14,8 @@ import { repoPath, repoRoot } from "../helpers/repo-root";
 /**
  * The dashboard and the CLI write the same two settings endpoints, and a field added to one of them
  * used to reach the dashboard only. This gate lists every top-level field the dashboard sends and
- * requires a CLI option that really sends it, or a dated row in the follow-up ledger.
+ * requires a dedicated CLI option that really sends it, or a dated row in the follow-up ledger. Generic
+ * commands such as `ocx config set` do not count as covered, and the ledger names them.
  */
 const LEDGER = "devlog/_plan/261227_cli_gui_parity/020_followups.md";
 const SETTINGS = "PUT /api/settings";
@@ -53,8 +52,8 @@ type Owed = Readonly<{
   since: string;
   /** The name is an ordinary word, so only modules that call the endpoint are searched for it. */
   commonWord?: boolean;
-  /** Endpoint modules that use the same word for something else. */
-  otherUses?: readonly string[];
+  /** Endpoint modules that use the same word for something else, with the exact number of uses. */
+  otherUses?: Readonly<Record<string, number>>;
 }>;
 
 const system = (option: string, value: string): Covered =>
@@ -117,7 +116,7 @@ const OWED: Readonly<Record<string, Readonly<Record<string, Owed>>>> = {
     project: owed("provider connection", { commonWord: true }),
     location: owed("provider connection", { commonWord: true }),
     // provider add and the key-pool listing use the word for other requests.
-    apiKey: owed("provider connection", { commonWord: true, otherUses: ["src/cli/account-api.ts", "src/cli/provider-lifecycle-runtime.ts"] }),
+    apiKey: owed("provider connection", { commonWord: true, otherUses: { "src/cli/account-api.ts": 1, "src/cli/provider-lifecycle-runtime.ts": 1 } }),
     preserveResponsesReasoningContent: owed("provider behavior"),
     transientRetryOn5xx: owed("provider behavior"),
     codexDaybreakModel: owed("provider behavior"),
@@ -139,8 +138,8 @@ type GateInput = Readonly<{
   owed: Readonly<Record<string, Owed>>;
   capabilities: readonly Capability[];
   ledger: string;
-  /** Modules that use each owed name as data, and the subset of modules that call the endpoint. */
-  uses: ReadonlyMap<string, readonly string[]>;
+  /** Modules that use each owed name as data with their counts, and the modules that call the endpoint. */
+  uses: ReadonlyMap<string, ReadonlyMap<string, number>>;
   endpointModules: ReadonlySet<string>;
 }>;
 
@@ -168,12 +167,13 @@ function gateProblems(input: GateInput): string[] {
   for (const [field, entry] of Object.entries(debts)) {
     if (!sent.has(field)) problems.push(`${endpoint} ${field}: owed, but the dashboard no longer sends it`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.since)) problems.push(`${endpoint} ${field}: no date`);
-    if (!input.ledger.includes(`| \`${endpoint}\` | \`${field}\` | ${entry.topic} | ${entry.since} |`)) problems.push(`${endpoint} ${field}: no matching ledger row`);
-    const found = (input.uses.get(field) ?? []).filter(file => !entry.commonWord || input.endpointModules.has(file));
-    const allowed = entry.otherUses ?? [];
-    const extra = found.filter(file => !allowed.includes(file));
-    if (extra.length) problems.push(`${endpoint} ${field}: ${extra.join(", ")} now uses it. Move it to the covered table`);
-    for (const file of allowed) if (!found.includes(file)) problems.push(`${endpoint} ${field}: ${file} no longer uses the word`);
+    if (!input.ledger.includes(`| \`${endpoint}\` | \`${field}\` | ${entry.topic} | ${entry.since} | `)) problems.push(`${endpoint} ${field}: no matching ledger row`);
+    const allowed = entry.otherUses ?? {};
+    const found = new Map([...input.uses.get(field) ?? []].filter(([file]) => !entry.commonWord || input.endpointModules.has(file)));
+    for (const [file, count] of found) {
+      if (count !== (allowed[file] ?? 0)) problems.push(`${endpoint} ${field}: ${file} uses it ${count} time(s), ${allowed[file] ?? 0} recorded. If a command sends it now, move it to the covered table`);
+    }
+    for (const file of Object.keys(allowed)) if (!found.has(file)) problems.push(`${endpoint} ${field}: ${file} no longer uses the word`);
   }
   return problems;
 }
@@ -231,10 +231,8 @@ async function invoke(entry: Covered, deps: Runtime["deps"]): Promise<void> {
   if (root === "system") await handleSystemCommand([sub!, ...argv], deps);
   else if (root === "agent") await handleAgentCommand([sub!, ...argv], deps);
   else if (root === "account") await cmdAccount([sub!, ...argv], deps);
-  // src/cli/provider.ts takes --live off before it calls this handler.
-  else if (sub === "set-default") await handleProviderLifecycleRuntimeCommand(sub, argv.filter(arg => arg !== "--live"), deps);
-  else if (sub === "pacing") await handleProviderPacingCommand(argv, deps);
-  else await handleProviderRuntimeCommand(sub!, argv, deps);
+  else if (root === "provider") await handleProviderCommand([sub!, ...argv], deps);
+  else throw new Error(`no runner for ${entry.command}`);
 }
 
 /** Keys the real handler sent to `endpoint` for one covered entry. */
@@ -295,8 +293,9 @@ describe("the scanner reads or refuses each request shape", () => {
     ["shorthand", `fetch(${url}, { method: "PUT", body: JSON.stringify({ first, second }) })`, ["first", "second"]],
     ["conditional spreads", `fetch(${url}, { method: "PUT", body: JSON.stringify({ ...(on ? { first: { model } } : {}), ...(two && { second: 1 }) }) })`, ["first", "second"]],
     ["method inside a spread", `fetch(${url}, { signal, ...(change && { method: "PUT", body: JSON.stringify({ first: change }) }) })`, ["first"]],
+    ["both branches", `fetch(${url}, { method: "put", body: JSON.stringify(on ? { first: 1 } : { ...(two ? undefined : { second: 1 }) }) })`, ["first", "second"]],
     ["method inside a conditional", `fetch(${url}, { ...(attempt ? { method: "PUT", body: JSON.stringify({ first: 1, second: 2 }) } : { cache: "no-store" }) })`, ["first", "second"]],
-    ["local object", `async () => { const body: Record<string, unknown> = {}; if (a) body.first = 1; body.second = 2; await targetFetch(capture, ${url}, { method: "PUT", body: JSON.stringify(body) }); }`, ["first", "second"]],
+    ["local object", `async () => { const body: Record<string, unknown> = {}; if (a) body.first ??= 1; body.second = 2; await targetFetch(capture, ${url}, { method: "PUT", body: JSON.stringify(body) }); }`, ["first", "second"]],
     ["query string and JSX", `const x = () => <p>it's {fetch(\`${"${apiBase}"}/api/settings?name=${"${n}"}\`, { method: "PUT", body: JSON.stringify({ first: 1 }) })}</p>`, ["first"]],
   ])("%s", (_name, source, fields) => {
     expect(read(source)).toEqual({ fields, problems: [] });
@@ -316,10 +315,20 @@ describe("the scanner reads or refuses each request shape", () => {
     ["computed key", `fetch(${url}, { method: "PUT", body: JSON.stringify({ [key]: 1 }) })`, "cannot list the fields of [key]"],
     ["spread variable", `fetch(${url}, { method: "PUT", body: JSON.stringify({ first: 1, ...rest }) })`, "cannot list the fields of ...rest"],
     ["local object passed on", `{ const body = {}; fill(body); fetch(${url}, { method: "PUT", body: JSON.stringify(body) }); }`, "body passed on"],
-    ["options variable", `fetch(${url}, options)`, "request options are not an object literal"],
+    ["variable in one branch", `fetch(${url}, { method: "PUT", body: JSON.stringify({ ...(on ? { first: 1 } : rest) }) })`, "cannot list the fields of ...rest"],
+    ["variable behind &&", `fetch(${url}, { method: "PUT", body: JSON.stringify({ ...(extra && extra) }) })`, "cannot list the fields of ...extra"],
+    ["variable behind ??", `fetch(${url}, { method: "PUT", body: JSON.stringify({ ...(extra ?? {}) }) })`, "cannot list the fields of ...extra"],
+    ["local object replaced", `{ let body = {}; body = other; fetch(${url}, { method: "PUT", body: JSON.stringify(body) }); }`, "body passed on or replaced"],
+    ["URL helper", 'fetch(apiUrl("/api/settings"), { method: "PUT", body: JSON.stringify({ first: 1 }) })', "goes through apiUrl"],
+    ["URL object", `fetch(new URL(${url}), { method: "PUT", body: JSON.stringify({ first: 1 }) })`, "goes through URL"],
+    ["request helper", `putJson(${url}, { first: 1 })`, "goes through putJson"],
+    ["options variable", `fetch(${url}, options)`, "request options are not readable"],
+    ["options in one branch", `fetch(${url}, { ...(on ? options : { cache: "no-store" }) })`, "request options are not readable"],
+    ["two methods", `fetch(${url}, { ...(on ? { method: "PUT", body: JSON.stringify({ first: 1 }) } : { method: "PUT", body: JSON.stringify({ second: 1 }) }) })`, "has more than one method"],
+    ["method variable in one branch", `fetch(${url}, { method: on ? "GET" : verb, body: JSON.stringify({ first: 1 }) })`, "method is not a literal"],
     ["method variable", `fetch(${url}, { method, body: JSON.stringify({ first: 1 }) })`, "method is not a literal"],
-    ["options spread variable", `fetch(${url}, { ...options })`, "request options spread a variable"],
-    ["raw body", `fetch(${url}, { method: "PUT", body: text })`, "body is not JSON.stringify"],
+    ["options spread variable", `fetch(${url}, { ...options })`, "request options are not readable"],
+    ["raw body", `fetch(${url}, { method: "PUT", body: text })`, "body is not one JSON.stringify"],
     ["detached URL", `const target = ${url}; fetch(target, { method: "PUT" })`, "outside a request call"],
   ])("%s is refused", (_name, source, message) => {
     expect(read(source).problems.join("\n")).toContain(message);
@@ -331,18 +340,20 @@ describe("the scanner reads or refuses each request shape", () => {
     expect(read(computed, [key], "a.ts", [["b.ts", 'type Key = "first" | "second";']])).toEqual({ fields: ["first", "second"], problems: [] });
     expect(read(computed, [key], "a.ts", [["b.ts", "export type Key = {\n  /** note */\n  first?: { inner: string };\n  second: Record<string, number | null> | null;\n};"]]))
       .toEqual({ fields: ["first", "second"], problems: [] });
-    expect(read(computed, [key], "a.ts", [["b.ts", "type Key = Other & { first: 1 };"]]).problems.join()).toContain("cannot read type Key");
+    for (const type of ["type Key = Other & { first: 1 };", "type Key = { first: 1 } & Other;", "type Key = {\n  first?: string\n  second?: string;\n};", "type Key = { [name: string]: 1 };"]) {
+      expect(read(computed, [key], "a.ts", [["b.ts", type]]).problems.join()).toContain("cannot read type Key");
+    }
     const calls: ParameterBody = { file: "a.ts", endpoint: SETTINGS, expression: "body", source: { kind: "calls", name: "act" } };
     const act = `const act = body => fetch(${url}, { method: "PUT", body: JSON.stringify(body) });`;
     expect(read(`${act} act({ first: 1 }); act({ second: 1 });`, [calls], "a.ts")).toEqual({ fields: ["first", "second"], problems: [] });
-    expect(read(`${act} act(other);`, [calls], "a.ts").problems.join()).toContain("does not pass an object literal");
+    expect(read(`${act} act(other);`, [calls], "a.ts").problems.join()).toContain("cannot list the fields of argument of act: other");
     expect(read("export const a = 1;", [calls], "a.ts").problems).toEqual(["a.ts: unused parameter entry body"]);
   });
 
   test("name uses are data positions only", () => {
-    const uses = (source: string) => scanNameUses(new Map([["a.ts", source]]), new Set(["autoSpeed"])).uses.has("autoSpeed");
-    for (const source of ['x = { autoSpeed: 1 }', "patch.autoSpeed = 1", 'x = "autoSpeed"', "x = { autoSpeed }"]) expect(uses(source)).toBe(true);
-    for (const source of ['x = "sets autoSpeed on"', "// autoSpeed: 1\nx = 1", "x = y.autoSpeed"]) expect(uses(source)).toBe(false);
+    const uses = (source: string) => scanNameUses(new Map([["a.ts", source]]), new Set(["autoSpeed"])).uses.get("autoSpeed")?.get("a.ts") ?? 0;
+    for (const source of ['x = { autoSpeed: 1 }', "patch.autoSpeed = 1", "patch.autoSpeed ??= 1", 'x = "autoSpeed"', "x = { autoSpeed }"]) expect(uses(source)).toBe(1);
+    for (const source of ['x = "sets autoSpeed on"', "// autoSpeed: 1\nx = 1", "x = y.autoSpeed"]) expect(uses(source)).toBe(0);
   });
 });
 
@@ -353,7 +364,7 @@ describe("the gate fails for the reason it names", () => {
   const two = owed("topic");
   const base: GateInput = {
     endpoint: SETTINGS, sent: ["one", "two"], covered: { one }, owed: { two }, capabilities: [capability],
-    ledger: "| `PUT /api/settings` | `two` | topic | 2026-12-27 |", uses: new Map(), endpointModules: new Set(["src/cli/x.ts"]),
+    ledger: "| `PUT /api/settings` | `two` | topic | 2026-12-27 | none |", uses: new Map(), endpointModules: new Set(["src/cli/x.ts"]),
   };
 
   test("the passing fixture passes", () => expect(gateProblems(base)).toEqual([]));
@@ -369,15 +380,16 @@ describe("the gate fails for the reason it names", () => {
     ["example without the option", { covered: { one: { ...one, argv: [] } } }, "the example does not use --one"],
     ["owed without a ledger row", { ledger: "" }, "two: no matching ledger row"],
     ["owed without a date", { owed: { two: { ...two, since: "soon" } } }, "two: no date"],
-    ["owed field the CLI now uses", { uses: new Map([["two", ["src/cli/new.ts"]]]) }, "src/cli/new.ts now uses it"],
-    ["common word in an endpoint module", { owed: { two: { ...two, commonWord: true } }, uses: new Map([["two", ["src/cli/x.ts"]]]) }, "src/cli/x.ts now uses it"],
-    ["stale exception", { owed: { two: { ...two, otherUses: ["src/cli/gone.ts"] } } }, "src/cli/gone.ts no longer uses the word"],
+    ["owed field the CLI now uses", { uses: new Map([["two", new Map([["src/cli/new.ts", 1]])]]) }, "src/cli/new.ts uses it 1 time(s), 0 recorded"],
+    ["common word in an endpoint module", { owed: { two: { ...two, commonWord: true } }, uses: new Map([["two", new Map([["src/cli/x.ts", 1]])]]) }, "src/cli/x.ts uses it 1 time(s)"],
+    ["another use in a recorded module", { owed: { two: { ...two, otherUses: { "src/cli/x.ts": 1 } } }, uses: new Map([["two", new Map([["src/cli/x.ts", 2]])]]) }, "uses it 2 time(s), 1 recorded"],
+    ["stale exception", { owed: { two: { ...two, otherUses: { "src/cli/gone.ts": 1 } } } }, "src/cli/gone.ts no longer uses the word"],
   ])("%s", (_name, change, message) => {
     expect(gateProblems({ ...base, ...change }).join("\n")).toContain(message);
   });
 
   test("a common word outside endpoint modules is ignored", () => {
-    expect(gateProblems({ ...base, owed: { two: { ...two, commonWord: true } }, uses: new Map([["two", ["src/cli/other.ts"]]]) })).toEqual([]);
+    expect(gateProblems({ ...base, owed: { two: { ...two, commonWord: true } }, uses: new Map([["two", new Map([["src/cli/other.ts", 3]])]]) })).toEqual([]);
   });
 
   test("a recorded command that sends another field is caught", async () => {

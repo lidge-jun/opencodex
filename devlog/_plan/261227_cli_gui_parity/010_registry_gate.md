@@ -59,12 +59,12 @@ The scanner transpiles each `gui/src` file with Bun, tokenizes it and finds ever
 Each field needs one of two entries.
 
 - **Covered** names a capability, its option and an argv. The test checks the declaration, runs the real handler against a loopback fixture and requires the field in the captured request body.
-- **Owed** names a topic and the date, and needs a row in [020_followups.md](020_followups.md). It fails once the dashboard stops sending the field, or once a CLI module that calls the endpoint uses the field as an object key, an assignment target or a string literal. A module that already uses the same word for something else is listed by exact path.
+- **Owed** means no dedicated option sends the field. It names a topic and the date, and needs a row in [020_followups.md](020_followups.md). It fails once the dashboard stops sending the field, or once a CLI module that calls the endpoint uses the field as an object key, an assignment target or a string literal. A module that already uses the same word for something else is listed with its exact number of uses.
 
 | Enforcement field | Value |
 |---|---|
 | Surface | `bun test` in CI |
-| Known bypass | A write through a client the scanner does not know that also builds its URL from parts. Adding an owed entry with a ledger row |
+| Known bypass | A write whose URL is built from parts, so the path never appears whole. Adding an owed entry with a ledger row |
 | Residual risk | Endpoints other than these two are covered by path only, in `tests/cli/cli-headless-parity.test.ts`. Only top-level body fields are compared, so a new key inside `compactionRouting` passes |
 | Not compared | Third and later command words, so a missing `account main switch` passes |
 | Final layer | Review of the ledger diff |
@@ -76,6 +76,8 @@ For each visible command, the test reads the first operand of every synopsis in 
 ## Audit
 
 An independent read-only audit returned five P1 and seven P2 findings. All were accepted. The two false exemption reasons, the owed check that matched bare words and the reverse usage rule are corrected above.
+
+The audit of the finished change returned three P1 and six P2 findings, all accepted. The scanner now reads or refuses every branch of a spread and every callee, the ledger names the generic commands that already reach most fields, provider proofs go through the real dispatcher, and `ocx restart` declares its stop path.
 
 ## Acceptance
 
