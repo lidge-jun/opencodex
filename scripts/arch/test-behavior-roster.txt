@@ -65339,6 +65339,15 @@
 1	a split row is only excused when a late row was moved between its pieces
 1	random cases keep every row exactly once
 1	what cannot be read once does not count as missing
+# with-build-lease
+1	Windows launcher uses unsigned Win32 sentinels and preserves high exit bits
+1	forwards repeated signals and preserves command exit statuses
+1	keeps the lease with the running command after the wrapper is killed
+1	records holder metadata, propagates the wrapped exit code and rejects invalid usage
+1	refuses before the wrapped command when preflight cannot measure its volume
+1	releases the OS lock after the holder process is killed
+1	serializes commands from separate worktree directories
+1	serializes through the Perl advisory-lock fallback when flock is unavailable
 # withConfigWriteLock
 1	a failed feature transition rolls back while competing scalar writes are refused
 1	a noncooperating synthetic process can write despite the advisory lock
