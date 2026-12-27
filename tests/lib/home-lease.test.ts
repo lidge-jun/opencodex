@@ -277,7 +277,32 @@ describe("recovery", () => {
     const lease = acquireHomeLease({ role: "server", waitMs: 60 });
     releases.push(() => lease.release());
     expect(lease.writerEpoch).toBe(8);
+    expect(descriptor().homeId).toBe("unlocked-home");
   }, SPAWN_BUDGET_MS);
+
+  test("a home whose file system stops locking keeps its id and epoch, and can still write", () => {
+    serverLease().release();
+    const locked = serverLease();
+    const { homeId } = descriptor();
+    locked.release();
+    expect(existsSync(descriptorPath())).toBe(false);
+    const execute = Database.prototype.exec;
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const exec = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...rest: never[]) {
+      if (/BEGIN (?:EXCLUSIVE|IMMEDIATE)/.test(sql)) throw Object.assign(new Error("disk I/O error"), { code: "SQLITE_IOERR_LOCK" });
+      return execute.call(this, sql, ...rest);
+    });
+    try {
+      const lease = acquireHomeLease({ role: "server" });
+      releases.push(() => lease.release());
+      expect(lease.lockUnsupported).toBe(true);
+      expect(descriptor()).toMatchObject({ homeId, writerEpoch: 3 });
+      expect(assertWriterEpoch()).toBe(3);
+    } finally {
+      exec.mockRestore();
+      warn.mockRestore();
+    }
+  });
 
   test("a holder in another PID space does not block a start", () => {
     acquireSpendLedgerServerLifecycle(home).release();

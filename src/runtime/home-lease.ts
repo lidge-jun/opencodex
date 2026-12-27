@@ -9,10 +9,11 @@
  * Each takeover raises `writerEpoch`. Authoritative writes check it right before they commit, so a
  * process that slept through a takeover cannot write when it wakes.
  */
-import { Database } from "bun:sqlite";
+import { constants as sqliteConstants, Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { chmodIfDrifted, getConfigDir } from "../config/paths";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { assertPrivateSqliteEntryOrMissing, assertPrivateSqliteSidecars, preparePrivateSqliteDatabase, SQLITE_SIDECAR_SUFFIXES } from "../lib/private-sqlite-path";
@@ -21,7 +22,7 @@ import { isHomeId, readManifestHomeId } from "../state/home-id";
 import {
   currentHolder, describeHolder, descriptorSignature, HOME_LEASE_DESCRIPTOR_FILENAME, HOME_LEASE_DESCRIPTOR_TEMP_FILENAME,
   HOME_LOCK_UNSUPPORTED, isWriterEpoch, observeHolder, parseHolder, readHomeLeaseDescriptor, removeHomeLeaseDescriptor,
-  sameHolder, writeHomeLeaseDescriptor, type HomeLeaseHolder, type HomeLeaseRole,
+  sameHolder, writeHomeLeaseDescriptor, type HomeLeaseDescriptor, type HomeLeaseHolder, type HomeLeaseRole,
 } from "./home-lease-descriptor";
 import {
   claimNextEpoch, FENCE_DATABASE_FILENAME, fenceSignature, holdFence, isSqliteBusy, raiseFenceInTransaction, readFence, readFenceInTransaction,
@@ -171,12 +172,9 @@ function busyError(home: Home): HomeLeaseError {
     "Another OpenCodex process already owns this OpenCodex home. Use a separate OPENCODEX_HOME for an independent instance.");
 }
 
-interface LeaseRecord { homeId: string; writerEpoch: number; holder: HomeLeaseHolder | null }
+interface LeaseRecord { homeId: string | null; writerEpoch: number; holder: HomeLeaseHolder | null }
 
-function readLeaseRecord(home: Home, database: Database): LeaseRecord {
-  database.exec(`CREATE TABLE IF NOT EXISTS home_lease (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    home_id TEXT NOT NULL, writer_epoch INTEGER NOT NULL, holder TEXT)`);
+function readLeaseRecord(database: Database): LeaseRecord {
   const row = database.query("SELECT home_id, writer_epoch, holder FROM home_lease WHERE singleton = 1").get() as
     { home_id: unknown; writer_epoch: unknown; holder: unknown } | null;
   let holder: HomeLeaseHolder | null = null;
@@ -184,18 +182,45 @@ function readLeaseRecord(home: Home, database: Database): LeaseRecord {
     try { holder = parseHolder(JSON.parse(row.holder)); } catch { /* an unreadable record names nobody */ }
   }
   return {
-    // The manifest first: a home from before the lease already has its id there.
-    homeId: readManifestHomeId(home.directory) ?? (isHomeId(row?.home_id) ? row.home_id : randomUUID()),
+    homeId: isHomeId(row?.home_id) ? row.home_id : null,
     writerEpoch: isWriterEpoch(row?.writer_epoch) ? row.writer_epoch : 0,
     holder,
   };
+}
+
+/**
+ * The last lease taken with a lock, read where the filesystem refuses locks. `immutable` reads the file
+ * without asking for one. Null when no lease was recorded or the file cannot be read.
+ */
+function readLeaseRecordWithoutLock(home: Home): LeaseRecord | null {
+  let database: Database | undefined;
+  try {
+    database = new Database(`${pathToFileURL(join(home.directory, HOME_LEASE_FILENAME)).href}?immutable=1`,
+      sqliteConstants.SQLITE_OPEN_READONLY | sqliteConstants.SQLITE_OPEN_URI);
+    return readLeaseRecord(database);
+  } catch {
+    return null;
+  } finally {
+    try { database?.close(); } catch { /* nothing was written */ }
+  }
+}
+
+/**
+ * The id this home already has, wherever it was recorded, or a new one. The manifest comes first: a home
+ * from before the lease has its id there. The descriptor is the only record of a lease taken without a lock.
+ */
+function resolveHomeId(home: Home, recorded: LeaseRecord | null, descriptor: HomeLeaseDescriptor | null): string {
+  return readManifestHomeId(home.directory) ?? recorded?.homeId ?? descriptor?.homeId ?? randomUUID();
 }
 
 type Claim = { kind: "claimed"; homeId: string; writerEpoch: number } | { kind: "holder-running" } | { kind: "writer-open" };
 
 /** With the lock held: check that the previous holder is gone, raise the epoch, record this process. */
 function claimLease(home: Home, database: Database, holder: HomeLeaseHolder, fenceWaitMs: number): Claim {
-  const previous = readLeaseRecord(home, database);
+  database.exec(`CREATE TABLE IF NOT EXISTS home_lease (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    home_id TEXT NOT NULL, writer_epoch INTEGER NOT NULL, holder TEXT)`);
+  const previous = readLeaseRecord(database);
   // A clean release clears the record and a crash leaves it. When the same process is still running, the
   // free lock proves nothing: this filesystem lost it. A holder that cannot be observed does not block
   // the start, or a home used by a crashed container could never be opened again.
@@ -209,11 +234,12 @@ function claimLease(home: Home, database: Database, holder: HomeLeaseHolder, fen
   if (unlockedClaim && observeHolder(unlockedClaim) === "running") return { kind: "holder-running" };
   const writerEpoch = claimNextEpoch(home.directory, Math.max(previous.writerEpoch, unlockedClaim?.writerEpoch ?? 0), fenceWaitMs);
   if (writerEpoch === "busy") return { kind: "writer-open" };
+  const homeId = resolveHomeId(home, previous, unlocked);
   database.query(`INSERT INTO home_lease (singleton, home_id, writer_epoch, holder) VALUES (1, ?, ?, ?)
     ON CONFLICT (singleton) DO UPDATE SET home_id = excluded.home_id, writer_epoch = excluded.writer_epoch, holder = excluded.holder`)
-    .run(previous.homeId, writerEpoch, JSON.stringify(holder));
+    .run(homeId, writerEpoch, JSON.stringify(holder));
   database.exec("COMMIT; BEGIN EXCLUSIVE");
-  return { kind: "claimed", homeId: previous.homeId, writerEpoch };
+  return { kind: "claimed", homeId, writerEpoch };
 }
 
 function publishDescriptor(home: Home, holder: HomeLeaseHolder, homeId: string, epoch: number, lockUnsupported: boolean): void {
@@ -233,8 +259,11 @@ function publishDescriptor(home: Home, holder: HomeLeaseHolder, homeId: string, 
 function claimWithoutLock(home: Home, holder: HomeLeaseHolder): ActiveLease {
   const previous = readHomeLeaseDescriptor(home.directory);
   if (previous && !sameHolder(previous, holder) && observeHolder(previous) === "running") throw busyError(home);
-  const writerEpoch = (previous?.writerEpoch ?? 0) + 1;
-  const homeId = readManifestHomeId(home.directory) ?? previous?.homeId ?? randomUUID();
+  // Locks may have worked here before. An epoch below one published then would refuse this server's own writes.
+  const recorded = readLeaseRecordWithoutLock(home);
+  const fence = readFence(home.directory);
+  const writerEpoch = Math.max(previous?.writerEpoch ?? 0, recorded?.writerEpoch ?? 0, typeof fence === "number" ? fence : 0) + 1;
+  const homeId = resolveHomeId(home, recorded, previous);
   if (holder.role === "server") {
     publishDescriptor(home, holder, homeId, writerEpoch, true);
     if (!warnedUnsupported) {

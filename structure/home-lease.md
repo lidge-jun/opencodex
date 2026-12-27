@@ -18,8 +18,9 @@ The single row of its `home_lease` table holds `home_id`, `writer_epoch` and `ho
 `home-lease.json` repeats this for people and tools and adds `schema: 1`, `homeId`, `version`,
 `buildSha` (null while builds do not embed their commit) and `stateRead`, the oldest and newest format
 this build reads for `config` and `auth`. The newest comes from the [state registry](state-formats.md).
-`homeId` is the id in `state-manifest.json`; whichever file is written second takes it from the other. Readers treat a missing, torn or edited file as an unknown holder. A clean
-release removes it.
+`homeId` comes from `state-manifest.json`, then the `home_lease` row, then an earlier `home-lease.json`, and
+is new only when none of them has one. A manifest written later takes it from the lease. Readers treat a
+missing, torn or edited `home-lease.json` as an unknown holder. A clean release removes it.
 
 ## Two locks for a server
 
@@ -84,6 +85,8 @@ then starts with a warning, unless the descriptor names a server the OS shows ru
 of `GET /api/system/health`, and an engine switch must refuse such a home. Config writes still fail
 there, because the config mutation lock cannot be taken either, so startup migrations apply in memory only.
 If locks work at a later start, that server must be gone first, and the next epoch is above its own.
+If they worked at an earlier start, the server reads `home-lease.sqlite` without a lock (`immutable=1`) and
+continues from the recorded id and the highest published epoch.
 
 A filesystem that reports a held lock for every attempt cannot be told apart from a busy home and is refused.
 One that grants every lock without excluding anyone is noticed only when the previous holder is still
