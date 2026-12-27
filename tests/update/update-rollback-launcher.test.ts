@@ -177,15 +177,9 @@ test.each([
   ["the service does not stop", { spawnSync: () => ({ status: 1 }) }, "service could not be stopped"],
   ["the stop leaves a runtime record", { existsSync: () => true }, "service could not be stopped"],
   ["a proxy still answers after the stop", { probeProxyLiveness: () => "live" }, "service could not be stopped"],
-  ["another service holds the port", { probeProxyEndpoint: () => "foreign" }, "not authorized"],
-  ["the endpoint cannot be judged", { currentPackageRuntimeLiveness: () => "unknown" }, "not authorized"],
-  ["another owner took the runtime", { readOwnership: () => ({ ownership: { owner: "desktop" }, ownershipUnknown: false }) }, "not authorized"],
-  ["Desktop supervises the proxy", { observeSupervision: () => true }, "not authorized"],
-  ["the service home changed", { homePolicy: createUpdateServiceHomePolicy(() => ({ kind: "unknown" }), () => {}, false, { kind: "same" }) }, "service could not be stopped"],
 ] as [string, Record<string, unknown>, string][])("the new version stays and the backup is named when %s", async (_name, over, reason) => {
   const { state, events, output } = await rollBackManaged(over);
   expect(events).not.toContain("swap");
-  expect(events).not.toContain("service");
   expect(state.childOutcome.phase).toBe("installed");
   expect(output).toContain(reason);
   expect(output).toContain("/scope/.ocx-backup-1/opencodex");
@@ -198,4 +192,33 @@ test("a start that answers after the deadline is not rolled back, and a restore 
   const down = await rollBackManaged({ currentPackageRuntimeLiveness: () => "dead" });
   expect(down.events).toContain("swap");
   expect(down.output).toContain("installed but not running. Run 'ocx service restart'");
+});
+
+test.each([
+  ["the service already serves", { currentPackageRuntimeLiveness: () => "live" }],
+  ["another service holds the port", { probeProxyEndpoint: () => "foreign" }],
+  ["the endpoint cannot be judged", { currentPackageRuntimeLiveness: () => "unknown" }],
+  ["another owner took the runtime", { readOwnership: () => ({ ownership: { owner: "desktop" }, ownershipUnknown: false }) }],
+  ["Desktop supervises the proxy", { observeSupervision: () => true }],
+  ["the service home changed", { homePolicy: createUpdateServiceHomePolicy(() => ({ kind: "unknown" }), () => {}, false, { kind: "same" }) }],
+] as [string, Record<string, unknown>][])("nothing is stopped when %s", async (_name, over) => {
+  const { state, events, output } = await rollBackManaged(over);
+  expect(events).toEqual(["lease", "release"]);
+  expect(state.childOutcome.phase).toBe("installed");
+  expect(output).toContain("/scope/.ocx-backup-1/opencodex");
+});
+
+test("a refusal after the service was stopped starts it again on the installed version", async () => {
+  // The endpoint is dead when the rollback begins, and taken when the swap is authorized.
+  const endpoints = ["dead", "foreign"];
+  const taken = await rollBackManaged({ probeProxyEndpoint: () => endpoints.shift() ?? "foreign" });
+  expect(taken.events).toEqual(["lease", "/scope/.ocx-backup-1/opencodex/bin/ocx.mjs stop", "release", "service", "release"]);
+  expect(taken.output).toContain("not authorized");
+  const locked = await rollBackManaged({ rollbackUnhealthyUpdate: () => ({ ok: false, phase: "swap", error: "locked" }) });
+  expect(locked.events).toContain("service");
+  expect(locked.state.childOutcome.phase).toBe("installed");
+  // Without a live package there is nothing to start.
+  const missing = await rollBackManaged({ rollbackUnhealthyUpdate: () => ({ ok: false, phase: "double-fault", error: "both renames failed" }) });
+  expect(missing.events).not.toContain("service");
+  expect(missing.state.childOutcome).toEqual({ phase: "failed", rollbackPerformed: false });
 });

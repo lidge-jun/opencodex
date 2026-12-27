@@ -71,7 +71,7 @@ function isPreviousTree(packageDir, version) {
 /**
  * Reverse a completed swap: live -> container/rejected, backup -> live. `mayReplacePackage` is
  * asked for the first rename only, because the authority probe itself runs from the live path.
- * The rejected tree is deleted after the restored one is in place and identified.
+ * The rejected tree is deleted only after the previous one, identified beforehand, is in place.
  */
 export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, mayReplacePackage, deps = {} }) {
   const { rename, sleep } = deps;
@@ -96,8 +96,6 @@ export function rollbackUnhealthyUpdate({ packageDir, backup, previousVersion, m
       return { ok: false, phase: "double-fault", error: "both renames failed; recovery marker written at " + marker };
     }
   }
-  if (isPreviousTree(packageDir, previousVersion)) {
-    try { ownedArtifactRm(container, { recursive: true, force: true }); } catch { /* holds no restorable tree; a healthy proxy removes it */ }
-  }
+  try { ownedArtifactRm(container, { recursive: true, force: true }); } catch { /* holds no restorable tree; a healthy proxy removes it */ }
   return { ok: true, phase: "done" };
 }

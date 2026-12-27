@@ -40,7 +40,7 @@ exits 41. Both found the backup already deleted.
 | D4 | `opencodex/package.json` goes first when a backup is removed. If that fails the backup stays whole | every restore path requires that file |
 | D5 | After a swap the oldest restorable backup and the new one remain | the oldest predates every unproven update; disk use stays bounded without a healthy boot |
 | D6 | The npm updater considers a rollback only when its own direct start missed the 30 s deadline. It waits up to 30 s more for that process to exit or answer. On POSIX it then terminates its own process group. Only an exited start with a dead endpoint qualifies | an exited child is visible only after the event loop runs; a live, foreign or unknown endpoint is not proof of failure |
-| D7 | Under the ownership lease, a managed service is stopped first through the previous version's launcher, judged by the same decision as the stop before an update. The first rename rechecks home, owner identity, supervision and liveness | a service manager would otherwise respawn the new version during the swap |
+| D7 | Under the ownership lease, a managed service is stopped first through the previous version's launcher, judged by the same decision as the stop before an update. Home, owner identity, supervision and a dead endpoint are checked before that stop and again before the first rename. If the rollback is refused after the stop, the installed version's service is started again | a service manager would otherwise respawn the new version during the swap |
 | D8 | Before the swap the staged version must be able to answer its own service-home probe, when it declares one and this install could answer it. Two attempts | after a swap a broken Bun or module tree makes that probe refuse for good, which would also block the rollback |
 
 An architect review and an independent plan audit asked for D1a, D1b, the service stop, exit detection,
@@ -55,7 +55,7 @@ compares owner identity instead of the state revision, because a service repair 
 - `bin/ocx.mjs`: D6, D7, D8 wiring, then shim, tray and runtime restart with the restored version. Exit stays 1 and the orchestrated outcome is `failed` with `rollbackPerformed: true`.
 - `tests/update/`: new cases, two old cases that asserted deletion on file presence now assert retention.
 - `tests/helpers/update-*`: reviewed import and primitive tables.
-- `structure/ops/service-and-sidecars.md` and the troubleshooting page.
+- `structure/ops/update-supervised-recovery.md` and the troubleshooting page.
 
 ## Acceptance
 
@@ -76,5 +76,6 @@ compares owner identity instead of the state revision, because a service repair 
 - On Windows a start that hangs without exiting is not terminated, so it is not rolled back. The backup stays.
 - A version that answers once and crashes later keeps its backup but is not rolled back. The same holds when the dashboard worker restarts the proxy again after a successful update.
 - A package-only update starts nothing, so it only keeps the backup.
+- The Windows service wrapper restores a backup when the live launcher or Bun is missing, and does not read the swap record. A manual `npm install -g` under a running service can meet it while a backup is kept; the guidance to stop the proxy first still applies.
 - A home refusal ends the attempt for good, as before. The backup stays.
 - An update driven by an older release has no rollback, but the new launcher keeps its backup.

@@ -867,27 +867,16 @@ async function runPackageManagerSelfUpdate(manager, child) {
       return;
     }
     if (settled === "running") { keep("its process is still running"); return; }
-    try {
-      try { reacquireUpdateLease(); } catch { keep("another operation holds the runtime ownership"); return; }
-      if (!stopServiceForRollback(join(backup, "bin", "ocx.mjs"))) { keep("the background service could not be stopped"); return; }
-      const rollback = rollbackUnhealthyUpdate({
-        packageDir, backup, previousVersion: current === "?" ? undefined : current,
-        mayReplacePackage: () => {
-          const ownership = readOwnership();
-          // Owner identity, not the state revision: the service repair above rewrote that record.
-          return homePolicy.authorizeMutation("package") && ownershipIdentity(ownership) === ownershipIdentity(initialOwnership)
-            && planUpdateRuntimeHandling({ ...ownership, serviceInstalled: serviceWasInstalled, supervision: observeSupervision() }).mayReplacePackage
-            && currentPackageRuntimeLiveness() === "dead" && probeProxyEndpoint(bakePort, bakeHostname) === "dead";
-        },
-      });
-      if (rollback.phase === "double-fault") {
-        postUpdateLauncherUsable = false;
-        childOutcome = { phase: "failed", rollbackPerformed: false };
-      }
-      if (!rollback.ok) { keep(rollback.error); return; }
-      childOutcome = { phase: "failed", rollbackPerformed: true };
-      console.error(`opencodex: ${target} did not start. v${current} was restored.`);
-      repairCodexShimIfNeeded(postUpdateLauncher, homePolicy.authorizeMutation);
+    // Asked before the service is stopped and again before the live tree moves. The direct start may
+    // have exited because a proxy already serves, and stopping that one would fake the dead endpoint.
+    const mayRollBack = () => {
+      const ownership = readOwnership();
+      // Owner identity, not the state revision: the service repair above rewrote that record.
+      return homePolicy.authorizeMutation("package") && ownershipIdentity(ownership) === ownershipIdentity(initialOwnership)
+        && planUpdateRuntimeHandling({ ...ownership, serviceInstalled: serviceWasInstalled, supervision: observeSupervision() }).mayReplacePackage
+        && currentPackageRuntimeLiveness() === "dead" && probeProxyEndpoint(bakePort, bakeHostname) === "dead";
+    };
+    const startInstalledVersion = () => {
       if (trayBeforeUpdate.refreshAfterReplacement && homePolicy.authorizeMutation("tray")) {
         guardedSpawnSync(homePolicy.authorizeMutation, "tray", process.execPath, [postUpdateLauncher, ...trayBeforeUpdate.installArgs], {
           stdio: ["ignore", "inherit", "inherit"], windowsHide: true,
@@ -897,6 +886,29 @@ async function runPackageManagerSelfUpdate(manager, child) {
       releaseUpdateLease();
       if (serviceWasInstalled && homePolicy.serviceAllowed) refreshBackgroundServiceOrStartDirect();
       else startProxyDirectly();
+    };
+    try {
+      try { reacquireUpdateLease(); } catch { keep("another operation holds the runtime ownership"); return; }
+      if (!mayRollBack()) { keep("a proxy or another service may be using the port, or this update may no longer change the installation"); return; }
+      const rollback = stopServiceForRollback(join(backup, "bin", "ocx.mjs"))
+        ? rollbackUnhealthyUpdate({ packageDir, backup, previousVersion: current === "?" ? undefined : current, mayReplacePackage: mayRollBack })
+        : { ok: false, phase: "service", error: "the background service could not be stopped" };
+      if (rollback.phase === "double-fault") {
+        postUpdateLauncherUsable = false;
+        childOutcome = { phase: "failed", rollbackPerformed: false };
+        keep(rollback.error);
+        return;
+      }
+      if (!rollback.ok) {
+        keep(rollback.error);
+        // The stop may have taken the service and the tray down: hand them back to the installed version.
+        if (serviceWasInstalled || trayBeforeUpdate.refreshAfterReplacement) startInstalledVersion();
+        return;
+      }
+      childOutcome = { phase: "failed", rollbackPerformed: true };
+      console.error(`opencodex: ${target} did not start. v${current} was restored.`);
+      repairCodexShimIfNeeded(postUpdateLauncher, homePolicy.authorizeMutation);
+      startInstalledVersion();
       if (currentPackageRuntimeLiveness() === "live") console.error(`opencodex: v${current} is running again on port ${bakePort}.`);
       else console.error(`opencodex: v${current} is installed but not running. Run ${serviceWasInstalled ? "'ocx service restart'" : "'ocx start'"}.`);
     } catch (error) {

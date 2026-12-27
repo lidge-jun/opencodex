@@ -76,14 +76,17 @@ proxy decides whether that backup is still needed.
 - **Rollback.** When the updater's own direct start of the new version misses its deadline,
   `bin/ocx.mjs` waits until that process has exited or answers (`src/update/update-rollback.mjs`). A
   start that does neither is terminated on POSIX, where it leads its own process group; on Windows it
-  is left running and nothing is rolled back. Under the ownership lease the updater then stops a
-  managed service through the previous version's launcher, judged by `decidePostStopUpdate`, rechecks
-  home, owner identity, supervision and a dead endpoint, reverses the swap and restarts the previous
-  version. The update exits 1 and an orchestrated outcome is `failed` with `rollbackPerformed`. Any
+  is left running and nothing is rolled back. Under the ownership lease the updater then requires the
+  same home and owner identity, no Desktop supervision and a dead endpoint. A direct start can also
+  exit because a managed proxy already serves, so this comes before anything is stopped. It stops a
+  managed service through the previous version's launcher, judged by `decidePostStopUpdate`, repeats
+  the check, reverses the swap and restarts the previous version. A refusal after the stop starts the
+  installed version's service again. The update exits 1 and an orchestrated outcome is `failed` with `rollbackPerformed`. Any
   refusal keeps the new tree and the backup and prints where the backup is.
 
 A version that answers once and crashes later, a package-only update and a second restart by the
-dashboard worker are not rolled back; their backup stays. `tests/update/update-backup-health.test.ts`
+dashboard worker are not rolled back; their backup stays. The Windows service wrapper does not read
+`.ocx-swap.json`, so a manual `npm install -g` still has to stop the service first. `tests/update/update-backup-health.test.ts`
 covers retention, removal, the bound and the reverse swap. `tests/update/update-rollback-launcher.test.ts`
 runs the published launcher over real proxies and drives the managed-service rollback and its refusals.
 
