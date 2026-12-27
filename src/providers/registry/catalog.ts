@@ -1,3 +1,4 @@
+import { normalizedProviderEndpoint, registryOwnsRoutedTransport } from "./transport";
 import type { OcxProviderConfig } from "../../types";
 import type { ProviderRegistryEntry } from "./types";
 import registryText from "../../../data/providers/registry.v1.json" with { type: "text" };
@@ -5,17 +6,6 @@ import { loadProviderRegistry, type ProviderCapabilityError } from "./load";
 
 export const catalog = loadProviderRegistry(JSON.parse(String(registryText)));
 export const PROVIDER_REGISTRY_SHA256 = Bun.SHA256.hash(String(registryText), "hex");
-
-export function normalizedProviderEndpoint(value: string): string {
-  const trimmed = value.trim();
-  try {
-    const parsed = new URL(trimmed);
-    parsed.pathname = parsed.pathname.replace(/\/+$/, "") || "/";
-    return parsed.toString().replace(/\/$/, "");
-  } catch {
-    return trimmed.replace(/\/+$/, "");
-  }
-}
 
 /**
  * Resolve the registry entry a configured provider actually points at, by TRANSPORT
@@ -75,13 +65,13 @@ export function providerCapabilityError(name: string, provider?: Destination) {
   if (!selectors.size) return;
   const named = selectors.get(name.toLowerCase());
   if (named || !provider) return named;
-  // The explicit supported sibling wins when several presets share one URL.
-  // Otherwise match before filtering, including historical aliases. A pending
-  // regional migration can still have the old name and a new choice of URL.
+  // Check ownership before matching a shared URL against unavailable siblings.
   const endpoint = typeof provider.baseUrl === "string" && normalizedProviderEndpoint(provider.baseUrl);
   if (!endpoint) return;
   const own = catalog.entries.find(row => row.id === name);
-  if (own?.adapter === provider.adapter && normalizedProviderEndpoint(own.baseUrl) === endpoint) return;
+  // A pinned preset can replace a stale saved adapter. Preserve-custom and
+  // static guards still require the transport the router would actually own.
+  if (own && normalizedProviderEndpoint(own.baseUrl) === endpoint && registryOwnsRoutedTransport(own, provider)) return;
   // Availability is stricter than metadata inheritance. A renamed key row
   // can belong to a fixed OAuth preset with an explicit key override. If a
   // wire changed, a later supported sibling cannot identify the old row.

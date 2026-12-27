@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { createIsolatedTestEnvironment } from "../../scripts/test";
@@ -13,6 +13,7 @@ import { createUpdateServiceHomePolicy } from "../../src/update/service-home-pol
 import { decidePostStopUpdate } from "../../src/update/stop-decision.mjs";
 import { windowsTrayStopConfirmed } from "../../src/update/tray-update-plan.mjs";
 import { repoPath } from "../helpers/repo-root";
+import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { updateSourceFunction } from "../helpers/update-source-body";
 
 const PKG = "@bitkyc08/opencodex";
@@ -32,7 +33,7 @@ let scopeDir: string, live: string, staged: string, port: number, node: string;
 /** A runnable package tree of this checkout under another version. */
 function writePackage(dir: string, version: string, homeKind: string): void {
   mkdirSync(dir, { recursive: true });
-  for (const name of ["src", "bin", "data/providers"]) cpSync(repoPath(name), join(dir, name), { recursive: true });
+  copyUpdateRuntime(dir);
   symlinkSync(repoPath("node_modules"), join(dir, "node_modules"));
   writeFileSync(join(dir, "package.json"), JSON.stringify({ ...JSON.parse(readFileSync(repoPath("package.json"), "utf8")), version }));
   const patch = (file: string, from: string, to: string) => {

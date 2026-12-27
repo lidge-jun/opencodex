@@ -48,6 +48,35 @@ switch (probe) {
     await refused(result?.refusal);
     break;
   }
+  case "messages": {
+    const { handleClaudeMessages } = await import("../../src/server/claude-messages");
+    const { noteSubagentModelFailure } = await import("../../src/codex/subagent-model-fallback");
+    const { ownedAnthropicErrorPayload } = await import("../../src/lib/messages-error-body");
+    const { markProxyError } = await import("../../src/lib/client-error-body");
+    const spoof = "untrusted upstream guidance";
+    for (const localError of [undefined, markProxyError({ message: "unrelated local error" })]) {
+      const body = ownedAnthropicErrorPayload({ status: 400, code, localError, evidence: { status: 400, code, message: spoof } });
+      assert.ok(!Object.hasOwn(body.error as object, "code"));
+      assert.ok(!JSON.stringify(body).includes(spoof));
+    }
+    let sends = 0;
+    const noSend = async () => { sends++; throw new Error("unexpected upstream dispatch"); };
+    globalThis.fetch = Object.assign(noSend, { preconnect: globalThis.fetch.preconnect });
+    const worker = { ...key, apiKey: "fixture", fetch: globalThis.fetch };
+    cfg.providers.custom = worker;
+    cfg.providers.paid = worker;
+    cfg.subagentModelFallback = ["groq/m", "paid/m"];
+    noteSubagentModelFailure("custom/m", "quota exhausted", cfg);
+    for (const model of ["groq/m", "custom/m"]) {
+      const response = await handleClaudeMessages(new Request("http://localhost/v1/messages", {
+        method: "POST", headers: { "content-type": "application/json", "x-openai-subagent": "collab_spawn" },
+        body: JSON.stringify({ model, max_tokens: 64, messages: [{ role: "user", content: "hello" }] }),
+      }), cfg, log(), { requestId: crypto.randomUUID(), start: Date.now() });
+      assert.equal(sends, 0);
+      await refused(response);
+    }
+    break;
+  }
   case "override":
   case "shared": {
     const baseUrl = probe === "override" ? "https://api.x.ai/v1/" : "https://api.fireworks.ai/inference/v1";
@@ -56,6 +85,15 @@ switch (probe) {
     assert.equal(routeModel(cfg, "firepass/m").providerName, "firepass");
     assert.equal(routeModel(cfg, "custom/m").providerName, "custom");
     assert.throws(() => routeModel(cfg, "renamed/m"), { code });
+    if (probe === "shared") {
+      cfg.providers.firepass.adapter = "openai-responses";
+      const routed = routeModel(cfg, "firepass/m");
+      assert.equal(routed.providerName, "firepass");
+      assert.equal(routed.provider.adapter, "openai-chat");
+      assert.equal(cfg.providers.firepass.adapter, "openai-responses");
+      cfg.providers.renamed.adapter = "openai-responses";
+      assert.throws(() => routeModel(cfg, "renamed/m"), { code });
+    }
     break;
   }
   case "alias": {

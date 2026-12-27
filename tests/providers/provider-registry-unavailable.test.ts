@@ -24,6 +24,6 @@ test.each(["alibaba-token-plan", "alibaba-token-plan-intl"])(
   id => runRegistryProbe("registry-unavailable.ts", id), 30_000,
 );
 
-test.each(["fallback", "override", "shared", "alias", "live", "memories", "history", "vision", "combo", "advisor", "search", "nonstream", "editor", "default"])(
+test.each(["fallback", "messages", "override", "shared", "alias", "live", "memories", "history", "vision", "combo", "advisor", "search", "nonstream", "editor", "default"])(
   "registry capability boundary for %s", probe => runRegistryProbe("registry-review.ts", probe), 30_000,
 );

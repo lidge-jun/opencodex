@@ -5,11 +5,12 @@ import type {
   ProviderRegistryEntry,
   ResponsesTerminalRepairPolicy,
 } from "./registry/types";
-import { catalog, normalizedProviderEndpoint } from "./registry/catalog";
-export { normalizedProviderEndpoint, registryEntryForProviderDestination, providerCapabilityError,
+import { registryOwnsTransport } from "./registry/transport";
+import { catalog } from "./registry/catalog";
+export { normalizedProviderEndpoint } from "./registry/transport";
+export { registryEntryForProviderDestination, providerCapabilityError,
   assertProviderAvailable, unavailableProviders } from "./registry/catalog";
 export { ProviderCapabilityError } from "./registry/load";
-import { anthropicInstanceRowShapeMatches } from "./anthropic-instance-id";
 export { withoutRegistryStaticHeaderCopies } from "./registry-static-headers";
 export type {
   ProviderAuthKind,
@@ -81,30 +82,14 @@ export function registryModelServiceTierCapabilityApplies(
   return guard === undefined || guard(provider.baseUrl);
 }
 
-/**
- * Whether registry transport defaults own this configured row.
- *
- * OAuth/forward providers stay pinned because their credentials must never be sent to an
- * arbitrary same-named host. Existing key presets keep their historical pinning behavior; a new
- * preset can opt into collision preservation, in which case its fixed endpoint owns only rows
- * that still match that destination.
- */
 export function providerMatchesRegistryTransport(
   id: string,
   provider: Pick<OcxProviderConfig, "baseUrl" | "adapter"> & Partial<Pick<OcxProviderConfig, "authMode" | "anthropicOAuthInstance">>,
 ): boolean {
   const entry = getProviderRegistryEntry(id);
-  if (!entry) return false;
-  if (id === "anthropic2") return entry.authKind === "oauth" && entry.oauthId === id && entry.oauthFamily === "anthropic" && anthropicInstanceRowShapeMatches(id, provider);
-  if (entry.authKind !== "key" || entry.preserveCustomDestination !== true) return true;
-  // The opt-in is intentionally limited to fixed key destinations. Fail closed if a future
-  // registry edit combines it with an override/template despite the registry parity tests.
-  if (entry.allowBaseUrlOverride || /\{[^}]*\}/.test(entry.baseUrl)) return false;
-  if (typeof provider.baseUrl !== "string") return false;
-  if (provider.adapter !== entry.adapter) return false;
-  if (provider.authMode !== undefined && provider.authMode !== "key") return false;
-  return normalizedProviderEndpoint(provider.baseUrl) === normalizedProviderEndpoint(entry.baseUrl);
+  return entry !== undefined && registryOwnsTransport(entry, provider);
 }
+
 /**
  * Resolve a registry-only default for a mixed-wire provider. Defaults only move a provider
  * between the two OpenAI-shaped adapters and never override a provider configured on another

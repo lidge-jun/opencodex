@@ -1,3 +1,4 @@
+import { markProxyError } from "../lib/client-error-body";
 import { formatErrorResponse } from "../bridge/errors";
 import type { ProviderCapabilityError } from "../providers/registry";
 
@@ -13,5 +14,6 @@ export function providerCapabilityRefusal(error: ProviderCapabilityError): Respo
     code: error.code, classified: true, explicitVeto: true,
   });
   refusals.add(response);
-  return response;
+  // Relay/logging wrappers carry this producer-owned code across Response identities.
+  return markProxyError(response, undefined, error.code);
 }
