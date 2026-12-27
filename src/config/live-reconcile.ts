@@ -23,6 +23,7 @@ import { ConfigWritePublishedError, persistConfigUnlocked, readRawConfigJson } f
 import { configDiagnosticsFromRaw, openaiBatchConfigError, readConfigDiagnostics, validateConfigCandidate } from "./diagnostics";
 import { normalizePersistedClaudeCode } from "./load-degrade";
 import { reconcileApiKeys } from "./api-key-reconcile";
+import { applyClaudeTierEdits, type ClaudeTierEdits } from "../claude/tier-model-edits";
 import { captureLiveTopologyBaseline, LIVE_TOPOLOGY_KEYS, projectLiveTopology } from "./live-topology";
 
 // ---------------------------------------------------------------------------
@@ -646,8 +647,11 @@ function readPersistedServerBinding(
  * Custom-model rows are merged by their stable `id`, and `disabledModels` by
  * member, preserving independent edits and deletions across stale whole-config
  * saves.
+ *
+ * `claudeTierEdits` are the tiers of `claudeCode.tierModels` this save is about. They are applied to
+ * the tiers on disk under the lock, so every other tier keeps its disk value.
  */
-export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
+export function saveConfigPreservingClaudeCode(config: OcxConfig, claudeTierEdits?: ClaudeTierEdits): void {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
   let published = false;
@@ -749,6 +753,11 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
           config.claudeCode = persistedClaudeCode;
         }
       }
+    }
+    if (claudeTierEdits && onDisk !== undefined) {
+      const tierModels = applyClaudeTierEdits(normalizePersistedClaudeCode(onDisk.claudeCode)?.tierModels, claudeTierEdits);
+      config.claudeCode = { ...config.claudeCode, tierModels };
+      if (!tierModels) delete config.claudeCode.tierModels;
     }
     const desired = persistedSnapshot && !detachedConfigSnapshots.has(config)
       ? projectLiveTopology(config, persistedSnapshot, reconcileConfigRecord) : config;
