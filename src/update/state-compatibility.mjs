@@ -98,8 +98,10 @@ const formatRange = ([oldest, newest]) => oldest === newest ? `format ${oldest}`
  * - A store the home may recreate (`rollback: "rebuild"`) never stops an update.
  * - A recorded format has to be inside the range the package reads. The manifest's `minReader` is not
  *   consulted: it says who can read a file, and the package would also write it.
- * - A package that does not know an authoritative or credential store is refused. One that does not
- *   know a lock or process record is not, since it never opens that file.
+ * - A package that lacks an authoritative or credential store of the fixed record is refused.
+ * - A package that does not know such a store added later is refused above format 1. At format 1 it
+ *   leaves the file alone, and the manifest lists the store even when the home has no such file.
+ * - A package that does not know a lock or process record is not refused, since it never opens it.
  * - A package without a contract knows and reads what the last builds without one did.
  */
 export function stateCompatibilityRefusal({ packageDir, packageVersion, stateHome }) {
@@ -120,7 +122,7 @@ export function stateCompatibilityRefusal({ packageDir, packageVersion, stateHom
   for (const [id, row] of home.stores) {
     const range = Object.hasOwn(reads, id) ? reads[id] : undefined;
     if (range === undefined) {
-      if (row.kind !== "derived") problems.push(`${id} is format ${row.format} here and unknown to ${target}`);
+      if (row.kind !== "derived" && (row.format > 1 || Object.hasOwn(PRE_CONTRACT_HOME, id))) problems.push(`${id} is format ${row.format} here and unknown to ${target}`);
     } else if (row.format < range[0] || row.format > range[1]) {
       problems.push(`${id} is format ${row.format} here, and ${target} reads ${formatRange(range)}`);
     }

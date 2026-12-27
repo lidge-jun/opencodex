@@ -26527,9 +26527,11 @@
 1	replaces the live one in a home on the formats of that time
 1	replaces the live one in a home without a manifest
 # a package with an update contract
+1	is not refused for a store added later that is still at format 1
 1	is not refused for data it may recreate or a lock it does not use
 1	is refused for a newer format even when an older reader could use it
 1	is refused for a store only a newer build knew
+1	is refused for a store only a newer build knew once that store is past format 1
 1	is refused when a lock it does use has a newer format
 1	is refused when it does not know a store that holds data
 1	is refused when it no longer reads the older format of the home
@@ -61626,7 +61628,9 @@
 1	it outlasts the longest admitted flight plus both quota legs
 # the limits of a package from before the contract
 1	it is refused for a format older than its readers accept
+1	it is refused for a store it never knew once that store is past format 1
 1	it is refused once the home holds a store it never knew, also at format 1
+1	it replaces the live one while every store added later is at format 1
 # the lines for a person
 1	an old report says so, and a status without limits is named
 1	each window with what is left
