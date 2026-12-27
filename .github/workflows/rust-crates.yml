@@ -74,7 +74,8 @@ jobs:
     name: rust crates ${{ matrix.os }}
     needs: changes
     if: needs.changes.outputs.crates != ''
-    runs-on: ${{ matrix.os }}
+    # The Linux leg may use the self-hosted pool, under the condition that the static job of ci.yml explains.
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -124,7 +125,7 @@ jobs:
     name: packaged rust sources
     needs: changes
     if: needs.changes.outputs.package == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -148,6 +149,8 @@ jobs:
       - name: Resolve and compile the packaged crates
         env:
           OCX_PACKAGED_RUST_CHECK: "1"
+          # The default toolchain of a self-hosted machine may be the one another job installed.
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
         run: bun test ./tests/ci-workflows/package-native-sources.test.ts
 
   # One result for every pull request, including those that change no crate.

@@ -320,9 +320,11 @@ describe("pr-hygiene workflow trust boundary", () => {
   const fs = require("node:fs");
   const path = require("node:path");
   const workflow = fs.readFileSync(
-    path.join(__dirname, "../workflows/pr-hygiene.yml"),
+    path.join(__dirname, "../workflows/enforce-pr-target.yml"),
     "utf8",
   );
+  // The hygiene step runs this script out of the trusted checkout.
+  const gate = fs.readFileSync(path.join(__dirname, "pr-hygiene-gate.cjs"), "utf8");
 
   it("checks out trusted scripts from an integration branch, never a PR-controlled ref", () => {
     // Scope to the checkout step so a stray `ref:` elsewhere cannot satisfy
@@ -330,13 +332,13 @@ describe("pr-hygiene workflow trust boundary", () => {
     // independent substring checks would pass even with the operator grouping
     // wrong or a `base.sha` fallback still present.
     const checkoutStep = workflow
-      .split("- name: Checkout trusted hygiene script")[1]
+      .split("- name: Checkout trusted PR-quality scripts")[1]
       .split(/\n {6}- name:/)[0];
     const ref = checkoutStep.match(/^\s*ref:\s*(.+)$/m)?.[1];
     assert.ok(ref, "trusted checkout must declare ref");
     assert.equal(
       ref.replace(/\s+/g, " ").trim(),
-      "dev",
+      "${{ github.event_name == 'status' && github.event.repository.default_branch || 'dev' }}",
     );
     // A stacked child PR's base is another open PR's head; neither a base nor
     // a head ref may select the code that runs with the write-capable token.
@@ -375,9 +377,12 @@ describe("pr-hygiene workflow trust boundary", () => {
     // `repository:` override pointing at the fork head is a third shape no
     // denylist would have caught.
     const checkouts = workflow.match(/uses:\s*actions\/checkout@[\s\S]*?(?=\n {6}- name:|$)/g) ?? [];
+    assert.equal(checkouts.length, 1);
+    // The step's script holds to the same rule. It starts no process and reads the head SHA only as data.
+    assert.doesNotMatch(gate, /child_process|\bexec\w*\(|\bspawn\w*\(|refs\/pull|gh\s+pr\s+checkout|git\s+(?:fetch|checkout|clone|switch)/);
     for (const step of checkouts) {
       const stepRef = (step.match(/^\s*ref:\s*(.+)$/m)?.[1] ?? "").replace(/\s+/g, " ").trim();
-      assert.equal(stepRef, "dev", "every checkout must use the trusted ref");
+      assert.equal(stepRef, "${{ github.event_name == 'status' && github.event.repository.default_branch || 'dev' }}", "every checkout must use the trusted ref");
       assert.doesNotMatch(step, /repository:/, "a checkout must not retarget its repository");
     }
     // Checkout is not the only way to obtain PR-controlled code. A `run:` step
@@ -411,10 +416,10 @@ describe("pr-hygiene workflow trust boundary", () => {
   });
 
   it("uses repository permission level for the sponsorship exemption", () => {
-    assert.match(workflow, /getCollaboratorPermissionLevel/);
-    assert.match(workflow, /authorHasPushPermission\(authorPermission\)/);
+    assert.match(gate, /getCollaboratorPermissionLevel/);
+    assert.match(gate, /authorHasPushPermission\(authorPermission\)/);
     assert.doesNotMatch(
-      workflow,
+      gate,
       /authorHasPushPermission:\s*\["OWNER",\s*"MEMBER",\s*"COLLABORATOR"\]\.includes\(\s*pr\.author_association/,
     );
   });

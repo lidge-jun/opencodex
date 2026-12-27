@@ -160,7 +160,7 @@ async function runHygiene(options: {
   };
   let error: unknown = null;
   try {
-    await compileScript(workflowScript("pr-hygiene.yml", "hygiene", "Enforce deterministic PR hygiene"))({
+    await compileScript(workflowScript("enforce-pr-target.yml", "enforce-target", "Enforce deterministic PR hygiene"))({
       github,
       octokit: github,
       context,

@@ -1,12 +1,40 @@
 # Cross-platform CI
 
-`.github/workflows/catalog-async-contracts.yml` runs the Rust-owned Bun-module catalog contracts on Linux, macOS and Windows for affected pull requests or manual dispatch. The portable fixture uses synthetic homes and cleared child environments. This read-only workflow has no secrets, publication step or release-eligibility effect.
+`.github/workflows/catalog-async-contracts.yml` runs the Rust-owned Bun-module catalog contracts on Linux, macOS and Windows for affected pull requests or manual dispatch. A pull request is affected when it changes a module that the contracts load, a direct import of one, the fixture or the toolchain; `tests/ci-workflows/ci-catalog-contract-paths.test.ts` compares the filter with the imports. The portable fixture uses synthetic homes and cleared child environments. This read-only workflow has no secrets, publication step or release-eligibility effect.
 
 The [desktop membership contract](../runtime.md#codex-desktop-process-membership) has adapter regression coverage on every host and real PowerShell prefilter regression coverage with synthetic CIM rows on Windows in `tests/clients/desktop-app-restart.test.ts`. A skipped Windows lane does not exercise that native filter; uid-dependent POSIX cases in `tests/clients/desktop-app-restart-posix.test.ts` are skipped on Windows.
 
 `.github/workflows/ci.yml` runs scoped Ubuntu checks for pull requests and has no push or
-schedule trigger. By default PRs run `gates` and `test changed`. CI, harness, toolchain and
-dependency changes select the full Linux suite instead.
+schedule trigger. By default PRs run `static`, `gates` and `test changed`. CI, harness, toolchain and
+dependency changes select the full Linux suite instead of `test changed`.
+
+`static` has the checks that need seconds: the privacy scan, `structure:check`, type checking,
+`check:arch`, `check:test-roster`, `check:i18n`, the skill surface and, for GUI changes, the GUI lint. It has
+no condition, so the first two run on every pull request, whatever its paths. The others need the `ci` scope.
+On a pull request the roster is compared with the base commit, which shows a line deleted by hand. A failed
+check does not stop the next one. `gates` has what needs minutes: release tooling, the GUI build, the
+storage-policy and api-usage tests, each in a Bun process and with a limit of its own, and last the GUI tests.
+`tests/ci-workflows/ci-static-job.test.ts` pins both.
+
+Steps that several jobs share are YAML anchors in `ci.yml`. The `ci` job runs
+`scripts/ci/assert-requested-jobs.sh`, which knows for each event which jobs it asked for.
+
+While the repository variable `LIDGE_RUNNERS` is `on`, trusted runs of `static`, `gates`, `test`, `test
+changed`, `docs site build` and the Linux jobs of `rust-crates.yml` use a self-hosted pool. Trusted means a
+manual run, a branch of this repository, or a pull request by an owner, member or collaborator, from a fork too. Every other run
+uses `ubuntu-latest`. This routing is operational. The approval policy for fork pull requests is the security
+boundary, because a pull request can edit the workflow that it runs. The machines of the pool keep their home,
+tool and package caches between jobs. Docker, the credential store and the global npm install therefore
+stay on hosted runners.
+
+The Linux suite has two shards. On the pool each runs four workers with batches of 48 files and 240 seconds, so
+one worker process still sees about twelve files. A hosted runner keeps one worker, twelve files and 120 seconds,
+which is why the job limit is 60 minutes. The GUI tests in `gates` follow the same rule: four workers on the pool,
+one on a hosted runner.
+
+When a pull request is merged or closed, `.github/workflows/pr-close-cancel.yml` cancels its unfinished
+`pull_request` runs. It never touches a manual run. A run whose name has no pull request number stays while
+another open pull request has the same branch.
 
 `test changed` runs the tests closest to the change (`scripts/ci/affected-tests.ts`). A test is one step
 away when it imports a changed module, or names a changed file or its folder as data. Changed tests and the
@@ -51,9 +79,8 @@ A change under `.github/actions/` runs `setup-action` on Linux for PRs and on Li
 composite Bun setup and requires the installed runtime to equal the version `package.json`
 declares. A change under `native/remote-workspace-helper/` runs `remote-helper` on the same three
 runners on full dispatch and Linux for PRs: `cargo fmt` on Linux, then `cargo clippy -D warnings` and `cargo test` everywhere, where
-the live confinement tests compile only on macOS and Windows. Both filters also list `ci.yml`,
-both stay pull-request scope like `docs` and `structure`, their outputs are validated before any
-job reads them, and the aggregate gate expects each job exactly when its filter output is `true`.
+the live confinement tests compile only on macOS and Windows. The first filter also lists `ci.yml`.
+Both stay pull-request scope like `docs`, their outputs are validated before any job reads them, and the aggregate gate expects each job exactly when its filter output is `true`.
 The job's Linux leg also checks `native/ocx-child/`, so its filter names that crate, the crates it
 links (`native/ocx-acp/`) and `native/ocx-protocol/`.
 
@@ -72,11 +99,6 @@ sources` job of the same workflow runs `tests/ci-workflows/package-native-source
 dependency, declared target or included file of a packaged crate therefore needs an entry in the `files` list
 of `package.json`. Outside that job the test does not compile.
 
-`privacy:scan` runs inside `gates`, and `gates` is scoped to the `ci` filter. The `privacy
-gate` job is its exact complement on pull requests — it runs wherever the `ci` filter declines —
-so every pull request scans exactly once and the coverage does not depend on an enumerated path
-list. The aggregate derives the same expectation from its `scoped` result.
-
 The macOS suite has four duration-weighted shards (`macos N/4`, `TEST_SHARD=N/4`), each capped
 at 30 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
 runner slots; a `ci.yml` change also selects the setup-action macOS leg. The unsharded `macos
@@ -87,7 +109,8 @@ does not require it.
 
 `.github/scripts/release-evidence-policy.json` has one approved entry per line. A `ci` entry pins the blob
 IDs of the workflow and its helpers and states the job shape they produce with `linuxShards`,
-`macosShards`, `windowsShards` and `jobSet`, the number of a job list in `release-evidence.cjs`. A run
+`macosShards`, `windowsShards` and `jobSet`, the number of a job list in `release-evidence.cjs`. A published
+list never changes: set 3 is the current one, in which `changes`, `static` and `gates` took over four former jobs. A run
 qualifies only with exactly the shards and at least the jobs of the first entry its commit matches. An
 older entry without a field means 5 Linux, 4 macOS and 11 Windows shards and job set 1. An invalid value
 stops the lookup. After a reviewed change to a pinned file,
@@ -98,7 +121,7 @@ another format, a partly stated shape, an entry that an earlier one hides and a 
 exists. `tests/ci-workflows/ci-scope-reduction.test.ts` requires every job in `ci.yml` to be evidence or a
 named exception.
 
-Widget/bundle waits for `gates`, so the requests need not overlap and a queue is possible rather
+Widget/bundle waits for `static` and `gates`, so the requests need not overlap and a queue is possible rather
 than guaranteed. The fourth shard adds setup overhead while dividing the same suite.
 
 A shard runs every batch and then repeats a batch with an ordinary test failure once, with the same
@@ -108,10 +131,10 @@ that fails only after its neighbours would pass alone. At most three batches are
 Bun's JUnit report accounts for every file (`scripts/ci/batch-failures.ts`), and only while
 `BUN_TEST_SHARD_LIMIT_SECONDS` leaves time. A process timeout and a Bun crash are never repeated.
 Linux, Windows, macOS shards and macOS control use `scripts/ci/run-bun-test-batches.sh`, but
-each lane owns its measured process shape: Linux keeps the default twelve files and 120 seconds;
+each lane owns its measured process shape: Linux is described above;
 Windows uses six files and 480 seconds. macOS control uses twelve files, 300 seconds and one
 worker across an unsharded 1/1 selection. macOS selects all test families and Windows those in its set, while Linux
-leaves the storage-policy and api-usage families to its dedicated jobs. The Windows step disables the
+leaves the storage-policy and api-usage families to `gates`. The Windows step disables the
 user-scoped test-run queue with `OCX_TEST_NO_QUEUE=1`: the batches already run sequentially in one
 dedicated job, and queueing a new batch behind a surviving process from the preceding batch spends
 the process timeout without executing tests. The per-process home isolation and live-home/service
@@ -128,7 +151,8 @@ median, so an empty table reproduces sorted round-robin exactly. Every shard com
 assignment and refuses to run unless it covers every selected file once. A batch also closes
 before its predicted duration passes half the process timeout, which only adds process
 boundaries. `scripts/ci/test-durations.ts refresh` regenerates each table from its own platforms'
-hosted job logs (`--table` selects the Windows table).
+hosted job logs (`--table` selects the Windows table). It ignores a batch with several workers, whose log does
+not show when a file started, so the shared table comes from macOS and hosted Linux shards.
 A process timeout and a Bun runtime crash each fail their job on the first occurrence. The batch
 runner still sweeps such a batch one file per process while the job limit leaves time, but only to
 attribute a failure the shard has already taken (`tests/ci-workflows/ci-crash-disposition.test.ts`). The aggregate `ci` gate derives, from the event and the `changes` outputs, which

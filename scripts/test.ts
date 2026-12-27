@@ -471,6 +471,9 @@ export const SERIAL_FULL_SUITE_FILES = [
   // changing. Quarantining it here is what keeps it a test of the relay instead of a test of
   // its neighbours.
   "server/server-live.test.ts",
+  // Its delayed-response cases measure a 2.5 s delivery against a deadline. One failed once in a Linux
+  // batch with four workers and passed in every run alone, so neighbours must not share its time.
+  "server/replay-refusal-parity.test.ts",
   // These exercise the default-home service authority, shared by parallel Bun workers.
   // A fresh process/home prevents another file's authority from becoming this fixture's input.
   "service/service-ownership-state.test.ts",

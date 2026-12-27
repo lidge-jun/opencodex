@@ -809,7 +809,9 @@
 1	Linux not booted with systemd has no supervisor to defer to
 1	Linux reports systemd absent when systemctl cannot be spawned
 1	Linux shards isolate api-usage into its own gated job
+1	Linux shards isolate api-usage into its own process in a gated job
 1	Linux shards isolate the storage API runtime family into its own gated job
+1	Linux shards isolate the storage API runtime family into its own process in a gated job
 1	Linux supervision rejects changed PID sources and changed procfs snapshots
 1	Linux: a record written in an earlier boot is released
 1	Linux: a recorded pid that is now a kernel thread is released
@@ -10461,6 +10463,8 @@
 1	the byte bound covers all pages together
 1	the candidate loop respects both the observed version and a still-valid pin
 1	the cap never splits a surrogate pair and lone surrogates are dropped
+1	the catalog contracts do not start for unrelated source, and no entry is stale
+1	the catalog contracts start for every module they load and for its direct imports
 1	the cc catalog follows the CLI client and CLI intent; the bootstrap follows CLI intent alone
 1	the census reader prints only the first record's command (#8359)
 12	the census reader rejects %s (#8359)
@@ -23147,8 +23151,12 @@
 1	keep their concurrency groups on their own jobs, which exist only when the caller job runs
 1	run only as reusable workflows, so no second run starts per event
 # PR gates caller (#7654)
+1	a failed gate step does not hide the next one, and nothing runs without the trusted checkout
+1	a merged or closed pull request starts only the job that stops its CI, with trusted code
+1	a status event runs only the target gate, and only for the resolved CodeRabbit pull request
 1	calls each gate as a local reusable workflow from the caller's own commit
 1	caps each callee token at exactly what its jobs request
+1	every pull request event but a close runs the label, hygiene and target gates in one job
 1	grants no default token and holds no workflow-level concurrency group
 1	only the three CI labels reach the job that may restart a run, and it runs no pull request code
 1	owns the only pull_request_target and status triggers, as a bare types list
@@ -39357,6 +39365,7 @@
 1	a read error ends the observation as incomplete
 1	a rejecting underlying cancel surfaces as error, never hidden cancelled
 # gui typecheck if-changed gate
+1	ci gates builds the GUI for every change it runs for
 1	ci gates keeps the GUI build step under the gui path filter
 1	prepush runs the gui typecheck gate after the root typecheck
 1	root exposes the gui typecheck gate script
@@ -47442,6 +47451,7 @@
 1	framingCases match link header smuggling validation, handleLinkIngress chunked forwarding, and CALLER_CREDENTIAL_HEADERS stripping
 1	journalRoundtripCases verify exact restore, #1798 surgical strip, and fail-closed conflicts
 1	relayAuthCases lock raw 32-byte SHA-256 HMAC key derivation and reject ASCII-hex key misuse
+1	replayRefusalCases match the relay's answer before and after a request can have reached the Home
 1	routeCases match linkRouteAllowed, linkManagementRouteAllowed, Upgrade, and Host/Origin anti-rebinding
 1	schema version and non-empty vector coverage
 1	settingsDigestCases lock OCX-6 fixed-key canonical JSON and SHA-256 digests
@@ -60459,8 +60469,10 @@
 # the aggregate ci gate, executed
 1	a hung aggregate child reports its own deadline
 1	is green on a pull request that matches no filter only when the privacy gate ran
+1	is green on a pull request that matches no filter only when the privacy scan ran
 1	rejects a second scan on a pull request that gates already scans
 1	requires the privacy gate alongside a narrow job on a docs-only pull request
+1	requires the privacy scan alongside a narrow job on a docs-only pull request
 # the aggregate gate
 1	a label requests its platform shards, and skipping them fails the gate
 1	drops the smoke jobs from a pull request that misses their filters, and only there
@@ -60669,10 +60681,12 @@
 # the duration table tool
 2	`the committed table ${table.split(/[\\\\/]/).pop()} is well formed`
 1	charges process start to the first file and ignores attribution sweeps
+1	ignores a batch with several workers, because its log does not show when a file started
 1	merges new measurements over kept rows and drops files that no longer exist
 1	reads Windows shard headers, which print backslash paths, under forward-slash keys
 1	reads gh run view --log output, keeping each job's timeline separate
 1	refresh --table writes the named table and leaves the shared one alone
+1	the batch runner prints the worker count that the tool reads
 # the eager catalog count stays a bounded, side-effect-free diagnostic
 1	MCP tools declared inside the reserved functions group are counted under their own names
 1	a bounded replay view neither enumerates unrelated body fields nor loses provenance
@@ -60805,6 +60819,7 @@
 1	a clean run is green and runs each batch exactly once
 1	a crash is in the summary, together with the batches that failed before it
 1	a crash while a batch is repeated keeps the shard red
+1	a dead parallel worker stops the shard and is never repeated
 1	a failing isolated process with an unusual status stays red and is not repeated
 3	a failure with a %s report is not repeated
 1	a file that fails only beside its neighbours is never turned green by running alone
@@ -61202,6 +61217,11 @@
 1	a changed crate is selected with the tools it needs
 1	a crate ci.yml checks starts only the package check
 1	a file moved out of a crate selects that crate
+# the self-hosted Linux pool
+7	`${name} uses it for trusted runs only and falls back to a hosted runner`
+1	jobs that need Docker, a credential store or a clean global prefix never use it
+1	only the pool runs four workers, with the batch size and limit that go with them
+1	the other systems of the Rust matrix keep their hosted runners
 # the served document states the client role
 1	the client dashboard document carries the role tag
 1	the listener asks for the client role rather than leaving it undefined
@@ -61214,7 +61234,8 @@
 # the shadow-call settings API refuses a target with no configured provider
 1	PUT rejects a qualified target that only the default-provider fallback accepts
 # the shared Bun crash classifier, executed
-10	%s
+12	%s
+3	a real parallel worker that %s
 # the shared config generation fence
 1	a reconcile at the same generation is not newer
 1	a writer at the same generation may commit, and a live key survives an older writer
@@ -61253,6 +61274,12 @@
 1	the shared sync predicate has the same absent-means-on semantics
 # the state one verified answer names
 1	on only with a proof bound to this nonce, key and link; anything else is off
+# the static job
+1	a documentation change is scanned, and a code change gets every check
+1	no slow or already covered check stays in gates, whose GUI tests come after every short step
+1	one failed check does not hide the next one, and none runs without the dependencies
+1	starts on every pull request and lane, and names the job that release evidence requires
+1	the roster is compared with the base on a pull request only, and a refusal fails the step
 # the stop deadline
 1	--deadline-ms wins over OCX_STOP_DEADLINE_MS; empty or invalid is absent; neither is 60 s
 1	a package update's stop child defaults to 75 s; an explicit value still wins (#9270)

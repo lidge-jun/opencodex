@@ -282,8 +282,8 @@ either. Do not extend a date to get a green run: wire the module in or delete it
 A compatibility alias or flag that has to stay states its removal version in a comment beside the
 code.
 
-CI does not run `check:arch` or `check:test-roster` yet. Run both before you mark a pull request
-ready for review.
+The `static` job of CI runs `check:arch` and `check:test-roster`, the latter against the base of the pull
+request. Run both before you push, because they take seconds.
 
 ### Removing or renaming a test case
 
@@ -421,17 +421,17 @@ than nudged.
 
 ## CI policy (maintainer decision — do not change)
 
-- Pull requests run the **fast Ubuntu subset by default**: `gates` plus `test changed`. `test changed`
-  runs the tests closest to the diff, up to about 600 recorded test-seconds, and its job summary says how
-  many it deferred (`scripts/ci/affected-tests.ts`). A CI, harness, toolchain or dependency change runs the
-  five full Ubuntu shards instead.
+- Pull requests run the **fast Ubuntu subset by default**: `static`, `gates` and `test changed`. `static`
+  has the checks that need seconds. `test changed` runs the tests closest to the diff, up to about 600
+  recorded test-seconds, and its job summary says how many it deferred (`scripts/ci/affected-tests.ts`). A
+  CI, harness, toolchain or dependency change runs the two full Ubuntu shards instead of `test changed`.
 - Heavier checks on a pull request are **opt-in, by label**. Set the labels when you create the pull
   request. Changing one of them later cancels the run in progress and starts it again, if that run had read
   the labels already. Other labels do not touch a run. A requested job that did not run fails the `ci` check.
 
   | Label | Adds |
   | --- | --- |
-  | `ci:full` | the five full Ubuntu shards, for any changed path |
+  | `ci:full` | the two full Ubuntu shards, for any changed path |
   | `ci:windows` | the Windows release set, eight shards |
   | `ci:macos` | the four macOS shards |
 
@@ -451,7 +451,7 @@ than nudged.
   order. A pass is reported as flaky in the job summary. Fix a flaky test instead of relying on the repeat.
   A crash or a timeout is never repeated.
 - A manual `lane=all` dispatch is a **batch check on `dev`**, never a per-PR gate.
-  One run is 40 jobs (12 Windows, 9 macOS, 19 Linux) and several runner-hours, and the
+  One run is 34 jobs (12 Windows, 9 macOS, 13 Linux) and several runner-hours, and the
   account has only five macOS slots (a macOS job can queue), so per-PR dispatches starve
   every other check. On 2026-10-27, parallel agent lanes dispatched 48 of them in twelve hours (about 13,000
   runner-minutes). The queue passed 200 runs, and ordinary PR checks waited hours to start.
@@ -461,8 +461,8 @@ than nudged.
   - Do not dispatch `lane=all` for a PR branch. Run it once for a batch on `dev`;
     never re-dispatch merely because the head moved or rerun to green. Cancel your
     own superseded dispatches with `gh run cancel`.
-  - Every description edit or label change starts a `PR gates` run with three gate jobs. Batch
-    those edits, and keep the number of agents working pull requests in parallel small.
+  - Every description edit or label change starts a `PR gates` run. Batch those edits, and keep the
+    number of agents working pull requests in parallel small. Merging or closing a pull request cancels its unfinished CI runs.
 - **Never** add a `dev` push trigger, or macOS/Windows jobs that run on a pull request
   without a label, to any workflow. PRs that change this policy will be closed.
 

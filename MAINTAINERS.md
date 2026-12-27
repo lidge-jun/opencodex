@@ -61,9 +61,9 @@ when a maintainer steps down.
   rather than by the ruleset.
 - Pull requests require successful required CI checks before merge. Contributor pull requests
   normally require approval from at least one maintainer other than the author.
-- **Batched merges.** A pull request's own CI is the fast lane by default: `gates` plus
+- **Batched merges.** A pull request's own CI is the fast lane by default: `static`, `gates` and
   `test changed`, the tests closest to the diff up to a time budget. The job summary says how many
-  it deferred. The five full Ubuntu shards run instead when the pull request carries the `ci:full`
+  it deferred. The two full Ubuntu shards run instead when the pull request carries the `ci:full`
   label or touches the CI/test harness, fixtures, toolchain or dependency set
   (`scripts/ci/select-test-lane.sh`). `ci:windows` and `ci:macos` add those platforms. Add a label
   when a change reaches shared contracts in ways the selection cannot see (subprocesses, files a
