@@ -12,11 +12,13 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Ids still listed as recent arrivals of one provider. */
-async function arrivalIds(provider: string, deps: RuntimeApiDeps): Promise<string[]> {
+/** Ids still listed as recent arrivals of one provider, or null for a provider the proxy does not know. */
+async function arrivalIds(provider: string, deps: RuntimeApiDeps): Promise<string[] | null> {
   const value = await runtimeRequest("/api/model-discovery", { redirect: "error" }, deps);
-  if (!record(value) || !record(value.recentArrivals)) throw new Error("Invalid model discovery response");
-  const rows = Object.hasOwn(value.recentArrivals, provider) ? value.recentArrivals[provider] : [];
+  if (!record(value) || !record(value.recentArrivals) || !record(value.providers)) throw new Error("Invalid model discovery response");
+  const listed = Object.hasOwn(value.recentArrivals, provider);
+  if (!listed && !Object.hasOwn(value.providers, provider)) return null;
+  const rows = listed ? value.recentArrivals[provider] : [];
   if (!Array.isArray(rows)) throw new Error("Invalid model discovery response");
   return [...new Set(rows.map((row: unknown) => {
     if (!record(row) || typeof row.id !== "string") throw new Error("Invalid model discovery response");
@@ -52,6 +54,10 @@ export async function handleModelsAcknowledgeCommand(argv: string[], deps: Runti
     const { provider, ids } = parseTarget(args, named);
     const pinned = { ...deps, baseUrl: await runtimeBaseUrl(deps) };
     const recent = await arrivalIds(provider, pinned);
+    if (recent === null) {
+      console.error(terminalSafeText(`Error: No provider is named ${provider}. Nothing was changed.`));
+      return 4;
+    }
     // The route accepts unknown ids without saying so, which would report a typo as done.
     const unknown = (ids ?? []).filter(id => !recent.includes(id));
     if (unknown.length) {

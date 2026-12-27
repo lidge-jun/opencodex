@@ -237,7 +237,7 @@ export const PROVIDER_MODEL_CAPABILITIES: readonly Capability[] = [
     command: ["models", "acknowledge"], summary: "Clear chosen models, or all of one provider's models, from the recent arrivals.",
     usage: "ocx models acknowledge (<provider/model>... | --provider <name>) [--json]", routes: [{ method: "GET", path: "/api/model-discovery" }, { method: "POST", path: "/api/model-discovery/acknowledge" }], mutates: true, json: "envelope",
     flags: [{ name: "--provider", value: "string", summary: "Acknowledge every recent arrival of this provider; exclusive with named models." }, { name: "--json", value: "boolean", summary: "Emit acknowledged ids, the remaining count and the catalog outcome." }],
-    details: ["Names are the provider/model form printed by models new-arrivals, from one provider per command. A model that is not a recent arrival is refused with exit 4 and nothing is changed.", "Acknowledging does not enable, disable or select a model. The list is read back, and an unconfirmed write exits 1."],
+    details: ["Names are the provider/model form printed by models new-arrivals, from one provider per command. A model that is not a recent arrival, or an unknown provider, is refused with exit 4 and nothing is changed.", "Acknowledging does not enable, disable or select a model. The list is read back, and an unconfirmed write exits 1."],
   },
   {
     command: ["models", "discover"], summary: "Re-fetch one provider's live model list now and report new arrivals.",

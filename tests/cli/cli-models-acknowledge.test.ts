@@ -18,6 +18,7 @@ const committed: CatalogDisposition = { status: "committed", changed: false, deg
 /** The real model routes behind the CLI's transport, with persistence and catalog work stubbed. */
 function proxy(catalog: CatalogDisposition = committed, dropWrites = false) {
   const config = getDefaultConfig();
+  config.providers = { vendor: { adapter: "openai-chat", baseUrl: "https://example.test/v1" }, quiet: { adapter: "openai-chat", baseUrl: "https://example.test/v1" } };
   const at = "2026-12-27T00:00:00.000Z";
   config.modelDiscovery = { recentArrivals: { vendor: [{ id: "new", at }, { id: "group/newer", at }], other: [{ id: "new", at }] } };
   const calls: Array<{ method: string; path: string; body: unknown }> = [];
@@ -63,6 +64,15 @@ describe("ocx models acknowledge", () => {
     expect(await p.run("vendor/new", "vendor/typo", "--json")).toBe(4);
     expect(p.calls.map(call => call.method)).toEqual(["GET"]); expect(p.left("vendor")).toEqual(["new", "group/newer"]);
     expect(errors.mock.calls.flat().join(" ")).toContain("typo");
+  });
+
+  test("an unknown provider is refused, and a known one without arrivals has nothing to do", async () => {
+    const p = proxy();
+    expect(await p.run("--provider", "typo-provider", "--json")).toBe(4);
+    expect(await p.run("typo-provider/new", "--json")).toBe(4);
+    expect(output).not.toHaveBeenCalled();
+    expect(await p.run("--provider", "quiet", "--json")).toBe(0);
+    expect(p.calls.every(call => call.method === "GET")).toBe(true);
   });
 
   test("an accepted write the list does not confirm exits 1", async () => {

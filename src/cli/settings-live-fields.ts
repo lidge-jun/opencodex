@@ -65,6 +65,12 @@ function checked(schema: Parser, value: unknown, message: string): unknown {
   return parsed.data;
 }
 
+/** A block cannot exist without its model, so - has no part to remove and must not be saved as a name. */
+function modelOption(schema: Parser, raw: string, option: string, block: string): unknown {
+  if (raw.trim() === "-") throw new CliUsageError(`${option} cannot be cleared on its own. Use ${block} clear to remove the setting`);
+  return checked(schema, raw, `${option} requires a model selector without spaces`);
+}
+
 function decimal(raw: string): number {
   return /^\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : Number.NaN;
 }
@@ -128,14 +134,14 @@ export function takeLiveSettings(args: string[]): LiveSettingsPlan | undefined {
 
   const fallbackModel = take("--main-account-hard-lock-fallback-model"), fallbackEffort = take("--main-account-hard-lock-fallback-effort");
   const fallback = blockEdit("--main-account-hard-lock-fallback", take("--main-account-hard-lock-fallback"), {
-    ...(fallbackModel === undefined ? {} : { model: checked(mainAccountHardLockFallbackSchema.shape.model, fallbackModel, "--main-account-hard-lock-fallback-model requires a model selector without spaces") }),
+    ...(fallbackModel === undefined ? {} : { model: modelOption(mainAccountHardLockFallbackSchema.shape.model, fallbackModel, "--main-account-hard-lock-fallback-model", "--main-account-hard-lock-fallback") }),
     ...(fallbackEffort === undefined ? {} : { reasoningEffort: fallbackEffort === "-" ? undefined
       : checked(mainAccountHardLockFallbackSchema.shape.reasoningEffort, fallbackEffort, "--main-account-hard-lock-fallback-effort requires a supported reasoning effort, or - to clear") }),
   });
 
   const recoveryModel = take("--compaction-recovery-model"), devin = take("--compaction-recovery-devin-invalid-argument");
   const recovery = blockEdit("--compaction-recovery", take("--compaction-recovery"), {
-    ...(recoveryModel === undefined ? {} : { model: checked(compactionRecoverySchema.shape.model, recoveryModel, "--compaction-recovery-model requires a model selector without spaces") }),
+    ...(recoveryModel === undefined ? {} : { model: modelOption(compactionRecoverySchema.shape.model, recoveryModel, "--compaction-recovery-model", "--compaction-recovery") }),
     ...(devin === undefined ? {} : { allowDevinInvalidArgument: settingBoolean(devin, "--compaction-recovery-devin-invalid-argument") }),
   });
   const expected = take("--expected-revision");

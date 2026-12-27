@@ -148,6 +148,7 @@ describe("invalid input exits 2 without a write", () => {
     ["--auto-speed", "clear"], ["--auto-speed-default", "fast"], ["--auto-speed-reserve", "100"], ["--auto-speed-reserve", "1.5"], ["--auto-speed-reserve", ""],
     ["--main-account-hard-lock-fallback", "maybe"], ["--main-account-hard-lock-fallback-model", "two words"],
     ["--main-account-hard-lock-fallback-effort", "enormous"], ["--main-account-hard-lock-fallback", "clear", "--main-account-hard-lock-fallback-model", "a/b"],
+    ["--main-account-hard-lock-fallback-model", "-"], ["--compaction-recovery-model", "-"],
     ["--compaction-instructions", " "], ["--compaction-instructions", "x".repeat(8193)],
     ["--compaction-recovery", "maybe"], ["--compaction-recovery-model", "two words"], ["--compaction-recovery-devin-invalid-argument", "maybe"],
     ["--compaction-recovery", "clear", "--compaction-recovery-model", "a/b"],

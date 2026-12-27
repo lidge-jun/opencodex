@@ -810,7 +810,7 @@ State-changing: yes. JSON mode: `envelope`.
 | `--provider` | string | Acknowledge every recent arrival of this provider; exclusive with named models. |
 | `--json` | boolean | Emit acknowledged ids, the remaining count and the catalog outcome. |
 
-- Names are the provider/model form printed by models new-arrivals, from one provider per command. A model that is not a recent arrival is refused with exit 4 and nothing is changed.
+- Names are the provider/model form printed by models new-arrivals, from one provider per command. A model that is not a recent arrival, or an unknown provider, is refused with exit 4 and nothing is changed.
 - Acknowledging does not enable, disable or select a model. The list is read back, and an unconfirmed write exits 1.
 
 ### `ocx models discover`

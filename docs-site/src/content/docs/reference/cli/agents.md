@@ -1388,7 +1388,7 @@ The options below also change the running proxy. An invalid value exits 2 and no
 | [Reasoning retention](/reference/configuration/server/#reasoning-retention-during-compaction) | `--reasoning-retention <on\|off\|clear>`, `--reasoning-retention-max-percent <percent\|->`, `--reasoning-retention-max-tokens <tokens\|->` |
 
 The command changes only the parts you name. `off` keeps the stored model or limits, `clear` removes the
-whole setting, and `-` removes one part. Setting a retention limit does not turn retention on.
+whole setting. Where the table shows `-`, it removes that part. A model has no `-` form. Setting a retention limit does not turn retention on.
 
 ```bash
 ocx system settings --compaction-recovery on --compaction-recovery-model vendor/backup --json
