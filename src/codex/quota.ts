@@ -4,7 +4,8 @@ import { parseCodexCredits, type CodexCredits } from "./credits";
 import { forgetMainAccountUsage, observeMainAccountUsage, type FreshWindow } from "./main-account-external-usage";
 import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { atomicWriteFile, getConfigDir } from "../config";
+import { getConfigDir } from "../config";
+import { createAtomicSnapshotWriter } from "../config/atomic-write";
 import { withConfigDirHardeningSettled } from "../config/paths";
 import { captureConfigGeneration, type GenerationContext } from "../lib/state-store-sweeper";
 import { codexPlanKey, isThirtyDayOnlyCodexPlan } from "./plan";
@@ -118,6 +119,7 @@ const mainShortWindowEvidence = new WeakMap<StoredAccountQuota, { generation: nu
 /** When a pool WHAM read last left the topology unknown. Header usage updates must not hide that a read is due. */
 const poolTopologyUnknownAt = new WeakMap<StoredAccountQuota, number>();
 const quotaHistory = new CodexQuotaHistory();
+const quotaSnapshot = createAtomicSnapshotWriter();
 let lastReconciledGeneration = 0;
 let liveAccountIds = new Set<string>();
 
@@ -1167,9 +1169,10 @@ function schedulePersistAccountQuotas(): void {
         ...(Object.keys(shortEvidence).length > 0 ? { poolShortWindowEvidence: shortEvidence } : {}),
         ...(Object.keys(topologyUnknownAt).length > 0 ? { poolTopologyUnknownAt: topologyUnknownAt } : {}),
         ...(mainPolicyQuota ? { mainPolicyQuota } : {}),
-        history: quotaHistory.serialize(),
       };
-      atomicWriteFile(join(dir, QUOTA_CACHE_FILENAME), `${JSON.stringify(body)}\n`);
+      // Keep the large, stable history first so changing quota lengths cannot shift it.
+      const json = `{"history":${quotaHistory.diskJSON()},${JSON.stringify(body).slice(1)}\n`;
+      quotaSnapshot.write(join(dir, QUOTA_CACHE_FILENAME), json);
     }).catch(() => {
       // Best-effort persistence only.
     });
@@ -1321,6 +1324,7 @@ export function clearAccountQuota(accountId?: string): void {
   persistStartedAt = null;
   persistGeneration += 1;
   try {
+    quotaSnapshot.reset();
     const path = join(getConfigDir(), QUOTA_CACHE_FILENAME);
     if (existsSync(path)) unlinkSync(path);
   } catch {

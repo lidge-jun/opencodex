@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { dirname } from "node:path";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
@@ -9,6 +9,8 @@ const descriptors = new Map<number, string>();
 let target = "";
 let failure: "temp" | "directory" | null = null;
 let events: string[] = [];
+let stagedBytes = 0;
+let interruptStage = false;
 mock.module("node:fs", () => ({
   ...native,
   openSync: (...args: Parameters<typeof fs.openSync>) => {
@@ -16,6 +18,15 @@ mock.module("node:fs", () => ({
     descriptors.set(descriptor, String(args[0])); return descriptor;
   },
   closeSync: (descriptor: number) => { descriptors.delete(descriptor); native.closeSync(descriptor); },
+  writeSync: (fd: number, bytes: Uint8Array, offset: number, length: number, position: number) => {
+    if (!descriptors.get(fd)?.startsWith(target + ".ocx.") || native.fstatSync(fd).nlink !== 0) {
+      return native.writeSync(fd, bytes, offset, length, position);
+    }
+    if (interruptStage && stagedBytes) throw new Error("interrupted snapshot patch");
+    const count = native.writeSync(fd, bytes, offset, Math.min(length, 4096), position);
+    stagedBytes += count;
+    return count;
+  },
   fsyncSync: (descriptor: number) => {
     const path = descriptors.get(descriptor) ?? "";
     const stage = path.startsWith(target + ".ocx.") ? "temp" : path === dirname(target) ? "directory" : null;
@@ -28,7 +39,7 @@ mock.module("node:fs", () => ({
     native.renameSync(source, destination);
   },
 }));
-const { atomicWriteFile, atomicWriteFileNoFollowStreamed } = await import("../../src/config/atomic-write");
+const { atomicWriteFile, atomicWriteFileNoFollowStreamed, createAtomicSnapshotWriter } = await import("../../src/config/atomic-write");
 const { publishConfigWriteTarget, withConfigWriteLock } = await import("../../src/codex/config-write-lock");
 let home: TempHome;
 beforeEach(() => {
@@ -108,4 +119,88 @@ test.skipIf(process.platform === "win32")("a symlinked final entry is replaced w
   expect(native.lstatSync(target).isSymbolicLink()).toBe(false);
   expect(native.readFileSync(target, "utf8")).toBe("replacement");
   expect(native.readFileSync(other, "utf8")).toBe("untouched");
+});
+
+test.skipIf(process.platform !== "darwin")("a snapshot retries short writes and discards a partially patched staging file", () => {
+  const writer = createAtomicSnapshotWriter();
+  const base = "a".repeat(160 * 1024);
+  const next = base.slice(0, -1) + "x";
+  try {
+    stagedBytes = 0;
+    writer.write(target, base);
+    expect(native.readFileSync(target, "utf8")).toBe(base);
+    const staged = () => [...descriptors].some(([fd, path]) =>
+      path.startsWith(target + ".ocx.") && native.fstatSync(fd).nlink === 0);
+    // A non-cloning volume must still publish the full result.
+    if (!staged()) {
+      writer.write(target, next);
+      expect(native.readFileSync(target, "utf8")).toBe(next);
+      return;
+    }
+    expect(stagedBytes).toBe(base.length);
+    stagedBytes = 0;
+    writer.write(target, next);
+    expect(stagedBytes).toBe(16 * 1024);
+    expect(native.readFileSync(target, "utf8")).toBe(next);
+    stagedBytes = 0;
+    interruptStage = true;
+    const replacement = "z".repeat(base.length);
+    writer.write(target, replacement);
+    expect(stagedBytes).toBe(4096);
+    expect(staged()).toBe(false);
+    expect(native.readFileSync(target, "utf8")).toBe(replacement);
+    interruptStage = false;
+    writer.write(target, next);
+    expect(native.readFileSync(target, "utf8")).toBe(next);
+    writer.reset();
+    expect(staged()).toBe(false);
+  } finally {
+    interruptStage = false;
+    writer.reset();
+  }
+});
+
+test.skipIf(process.platform !== "darwin")("a transient clone failure backs off and retries from complete bytes", async () => {
+  const { SnapshotClone } = await import("../../src/config/snapshot-clone");
+  const stage = new SnapshotClone();
+  const temp = home.path("snapshot.tmp");
+  const base = "a".repeat(160 * 1024);
+  const clock = spyOn(performance, "now").mockReturnValue(100);
+  try {
+    if (!stage.stage(target, temp, base)) return; // Volume does not support clones.
+    // An occupied destination refuses the clone without touching the published bytes.
+    expect(stage.stage(target, temp, "b".repeat(base.length))).toBe(false);
+    expect(native.readFileSync(temp, "utf8")).toBe(base);
+    native.unlinkSync(temp);
+    expect(stage.stage(target, temp, base)).toBe(false);
+    clock.mockReturnValue(61_000);
+    const next = base.slice(0, -1) + "x";
+    expect(stage.stage(target, temp, next)).toBe(true);
+    expect(native.readFileSync(temp, "utf8")).toBe(next);
+  } finally { clock.mockRestore(); stage.reset(); }
+});
+
+test.skipIf(process.platform !== "darwin")("the last rename guard rejects a changed clone even at equal size", () => {
+  const writer = createAtomicSnapshotWriter();
+  const content = "x".repeat(160 * 1024);
+  try {
+    writer.write(target, content);
+    if (![...descriptors].some(([fd]) => native.fstatSync(fd).nlink === 0)) return;
+    let tmp = "";
+    let checks = 0;
+    expect(() => writer.write(target, "y".repeat(content.length), {
+      beforeRename: path => { tmp = path; },
+      validateBeforeRename: () => {
+        if (++checks === 2) {
+          native.writeFileSync(tmp, "z".repeat(content.length));
+          native.utimesSync(tmp, 1, 1);
+        }
+      },
+    })).toThrow();
+    expect(checks).toBe(2);
+    expect(native.readFileSync(target, "utf8")).toBe(content);
+    expect(native.existsSync(tmp)).toBe(false);
+    writer.write(target, content + "end");
+    expect(native.readFileSync(target, "utf8")).toBe(content + "end");
+  } finally { writer.reset(); }
 });

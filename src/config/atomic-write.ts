@@ -3,6 +3,7 @@ import { INIT_PID_NAMESPACE_SCOPE, provableOwnerScope } from "../lib/process-hol
 import {
   type BigIntStats,
   chmodSync,
+  constants,
   closeSync,
   fchmodSync,
   fsyncSync,
@@ -37,6 +38,7 @@ import {
   setCatalogReadOnlyRepairForTests as setCatalogReadOnlyRepairOverride,
 } from "../lib/codex-catalog-read-only";
 import { getConfigDir } from "./paths";
+import { SnapshotClone } from "./snapshot-clone";
 
 let atomicSequence = 0;
 const aclDestinations = new Map<string, Set<string>>();
@@ -336,6 +338,7 @@ function atomicWriteFileToTarget(
   hooks: AtomicWriteHooks = {},
   recordOwnership = true,
   exclusive = false,
+  snapshot?: SnapshotClone,
 ): void {
   if (hooks.syncBeforeRename && io) throw new Error("Durable writes require the private descriptor writer");
   const payload = hooks.syncBeforeRename && typeof content === "string"
@@ -343,10 +346,12 @@ function atomicWriteFileToTarget(
     : content;
   if (recordOwnership) recordOwnedConfigPath(getConfigDir(), path);
   assertResolvedTargetAllowed(path, target);
-  const tmp = `${target}.ocx.${process.pid}.${nextAtomicTempSequence()}.tmp`;
+  const suffix = snapshot ? randomUUID() : nextAtomicTempSequence();
+  const tmp = `${target}.ocx.${process.pid}.${suffix}.tmp`;
   const releaseAcl = admitAtomicAclWork(target, tmp, io === undefined);
   let hardened = false;
   let ownsTemp = false;
+  let cloned = false;
   // Cleanup must not consume the destination's recovery attempt for a later write.
   let cleanupHarden = false;
   let publicationAttempted = false;
@@ -363,6 +368,14 @@ function atomicWriteFileToTarget(
     }
     return current;
   };
+  const validateClone = (): void => {
+    const current = assertIdentity(tmp);
+    if (!identity || current.nlink !== 1n || current.uid !== identity.uid
+      || (current.mode & 0o7777n) !== 0o600n || current.size !== identity.size
+      || current.mtimeNs !== identity.mtimeNs || current.ctimeNs !== identity.ctimeNs) {
+      throw new Error("snapshot clone changed before publication");
+    }
+  };
   const effective: AtomicWriteIO = io ?? {
     write: (tempPath, value) => writePrivateTempFile(tempPath, value, path, created, exclusive),
     harden: tempPath => {
@@ -376,7 +389,12 @@ function atomicWriteFileToTarget(
       }
       try { chmodSync(tempPath, 0o600); } catch { /* platform may ignore chmod */ }
     },
-    rename: (source, destination) => renameAtomicFile(source, destination, undefined, "config", hooks),
+    rename: (source, destination) => renameAtomicFile(source, destination, undefined, "config", cloned ? {
+      validateBeforeRename: path => {
+        hooks.validateBeforeRename?.(path);
+        validateClone();
+      },
+    } : hooks),
     truncate: tempPath => truncateSync(tempPath, 0),
     unlink: unlinkSync,
   };
@@ -386,10 +404,24 @@ function atomicWriteFileToTarget(
     // step -- harden, the pre-rename hooks, the rename and the whole residual-cleanup path,
     // which still scrubs through `effective.write(tmp, "")` -- is shared with the string form.
     if (typeof payload === "function") writePrivateTempFileWith(tmp, payload, path, created, exclusive);
-    else effective.write(tmp, payload);
+    else if (snapshot?.stage(target, tmp, payload)) {
+      // A successful clone owns a name, but cleanup must never adopt an unverified entry.
+      try { identity = lstatSync(tmp, { bigint: true }); }
+      catch (cause) { throw new AtomicWriteSecretResidualError(tmp, { cause }); }
+      if (!identity.isFile() || identity.nlink !== 1n || identity.uid !== BigInt(process.geteuid!())
+        || (identity.mode & 0o7777n) !== 0o600n || identity.size !== BigInt(Buffer.byteLength(payload))) {
+        throw new AtomicWriteSecretResidualError(tmp, { cause: new Error("unsafe snapshot clone") });
+      }
+      cloned = true;
+      ownsTemp = true;
+      const fd = openSync(tmp, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try { assertPrivateTempDescriptor(tmp, fd, true); } finally { closeSync(fd); }
+    } else effective.write(tmp, payload);
     hooks.afterTempWrite?.(tmp, target);
     if (exclusive) assertIdentity(tmp);
-    effective.harden(tmp);
+    // The clone already has verified 0600 mode. chmod would change the ctime we guard.
+    if (cloned) validateClone();
+    else effective.harden(tmp);
     hardened = true;
     hooks.beforeRename?.(tmp, target);
     hooks.validateBeforeRename?.(target);
@@ -419,7 +451,7 @@ function atomicWriteFileToTarget(
     if (!ownsTemp) throw cause;
     cleanupHarden = true;
     let sharedTemp = false;
-    if (exclusive) {
+    if (exclusive || cloned) {
       try { sharedTemp = assertIdentity(tmp).nlink > 1n; } catch (error) {
         if (isMissingPathError(error)) { forgetEphemeralSecretPath(tmp); throw cause; }
         // The named entry is no longer ours. Neither truncate nor unlink it.
@@ -439,13 +471,13 @@ function atomicWriteFileToTarget(
     }
     let removed = false;
     try {
-      if (exclusive) assertIdentity(tmp);
+      if (exclusive || cloned) assertIdentity(tmp);
       effective.unlink(tmp);
       removed = true;
     } catch (error) {
       if (isMissingPathError(error)) removed = true;
       else {
-        try { if (exclusive) assertIdentity(tmp); effective.unlink(tmp); removed = true; }
+        try { if (exclusive || cloned) assertIdentity(tmp); effective.unlink(tmp); removed = true; }
         catch (retryError) { if (isMissingPathError(retryError)) removed = true; }
       }
     }
@@ -457,6 +489,24 @@ function atomicWriteFileToTarget(
     if (!removed) throw new AtomicWriteResidualTempError(tmp, hardened, { cause });
     throw cause;
   } finally { releaseAcl?.(); }
+}
+
+/** Single-writer snapshots retain the same private, atomic publication on every platform. */
+export function createAtomicSnapshotWriter() {
+  const snapshot = new SnapshotClone();
+  function write(path: string, content: string, hooks: AtomicWriteHooks = {}): void {
+    try {
+      const target = resolveWriteTarget(path);
+      const reuse = process.platform === "darwin" && !windowsHardeningApplies() && !hooks.syncBeforeRename
+        && content.length >= 128 * 1024 && Buffer.byteLength(content) <= 4 * 1024 * 1024;
+      if (!reuse) snapshot.reset();
+      atomicWriteFileToTarget(path, content, target, undefined, hooks, true, false, reuse ? snapshot : undefined);
+    } catch (error) {
+      snapshot.reset();
+      throw error;
+    }
+  }
+  return { write, reset: () => snapshot.reset() };
 }
 
 export function atomicWriteFile(

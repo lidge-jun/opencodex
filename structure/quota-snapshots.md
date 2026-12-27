@@ -72,6 +72,35 @@ time that is invalid or in the future means the read is due now.
 An applicable window without a readable percentage still counts toward expected coverage. The proof
 affects the report cache key, and the provider report keeps its existing JSON shape.
 
+## Codex snapshot writes
+
+The Codex writer publishes one complete v1 JSON snapshot. History precedes the frequently
+changing fields so changes to their lengths leave history offsets stable. The history store
+caches only the JSON encoding of each validated account envelope. Insertion and eviction
+invalidate it, an identity change replaces the bucket, and every save still prunes expired
+samples. The disk encoder orders envelopes by latest observation time, oldest first, to
+keep variable-width updates near the end. It preserves sample order. The copy-returning
+history API remains independent of these cached strings.
+
+On macOS, `src/config/snapshot-clone.ts` stages large snapshots (at least 128 Ki UTF-16 code
+units, at most 4 MiB encoded) on one private descriptor unlinked while empty. It compares
+16 KiB blocks with the previous encoded bytes in memory, writes changed blocks and trims
+any stale tail. A filesystem clone supplies the private temporary file to the atomic
+writer. Only the unnamed descriptor is cloned. The writer never clones a published path.
+A changed length within history can shift subsequent blocks and increase the write cost.
+The descriptor and previous buffer are released on reset, a destination change or failure.
+Small snapshots and other platforms use ordinary atomic writes. A failed staging write
+falls back to a complete private write. A failed native clone backs off for one minute
+on the same target, then a later save can try again. No retry timer runs. After a clone
+is created, an identity, permission, link-count, size or timestamp mismatch aborts
+publication. The writer checks again after the last destination validation callback.
+
+A reader always opens the last published snapshot. An exit before rename leaves the prior
+revision authoritative and a later exit leaves the new one. A private unpublished temp may
+remain after abrupt exit and is never replayed. There is no companion journal or migration.
+The existing best-effort debounce and power-loss durability are unchanged. The disk reader,
+credential admission, freshness checks and main-policy evidence rules are unchanged.
+
 ## Bounded write deferral
 
 Both writers coalesce updates with a 250 ms idle debounce and a one-second maximum
