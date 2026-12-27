@@ -14,7 +14,7 @@ import type { OcxConfig } from "../types";
 import { projectCodexQuotaRefreshOutcome, type CodexQuotaRefreshOutcome } from "../codex/quota-refresh-outcome";
 
 import { projectApiKeyQuotaRows } from "./account-key-quota";
-import { projectAccountHealth } from "./account-next-actions";
+import { projectAccountHealth, projectCircuitState } from "./account-next-actions";
 import type { OAuthHealthLabel } from "../oauth/health";
 
 import { accountPauseDetailsSchema } from "../config/schema/account-auto-pause";
@@ -42,6 +42,7 @@ export interface AccountRow {
   /** Validated server health label and locally generated recovery guidance. */
   health?: OAuthHealthLabel;
   healthAction?: string;
+  circuitState?: import("../providers/account-pool/unified-pool-contract").PoolCircuitState;
   /** Explicit paid-credit consent, reported only when supplied by the Codex API. */
   creditsAfterLimit?: boolean;
   /** Display-only Codex credit observation, reported when `showCodexCredits` is enabled. */
@@ -356,6 +357,7 @@ export interface ProviderQuotaReportDto {
 }
 
 interface CodexAccountDto {
+  circuitState?: unknown;
   id: string;
   slotId?: string;
   slotKind?: "native-main" | "pool";
@@ -473,6 +475,7 @@ export async function fetchCodexRows(
       provider: "openai",
       type: "codex" as const,
       id: a.id,
+      ...projectCircuitState(a.circuitState),
       slotId: a.id,
       slotKind: a.id === "__main__" ? "native-main" as const : "pool" as const,
       ...(a.slotId === a.id && typeof a.upstreamAccountKey === "string"
@@ -516,6 +519,7 @@ function weeklyQuotaConflictsField(value: unknown): { weeklyQuotaConflicts?: Wee
 }
 
 interface OAuthAccountDto {
+  circuitState?: unknown;
   id: string;
   alias?: string;
   email?: string;
@@ -569,6 +573,7 @@ async function fetchOAuthRows(
     email: a.email,
     active: a.active ?? a.id === activeId,
     needsReauth: a.needsReauth,
+    ...projectCircuitState(a.circuitState),
     ...projectAccountHealth(a, name, a.id),
     // Unknown display details are dropped defensively; paused remains authoritative.
     ...(a.paused === true ? { paused: true, pauseDetails: accountPauseDetailsSchema.safeParse(a.pauseDetails).data } : {}),
@@ -593,6 +598,7 @@ async function fetchOAuthRows(
 }
 
 interface ApiKeyDto {
+  circuitState?: unknown;
   disabled?: boolean;
   pauseDetails?: import("../types/account-auto-pause").AccountPauseDetails;
   id: string;
@@ -620,6 +626,7 @@ async function fetchKeyRows(deps: AccountDeps, baseUrl: string, name: string, qu
     provider: name,
     type: "api-key" as const,
     id: k.id,
+    ...projectCircuitState(k.circuitState),
     label: k.label ?? k.masked,
     masked: k.masked,
     active: k.active ?? k.id === activeId,

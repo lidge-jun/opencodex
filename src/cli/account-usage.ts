@@ -1,5 +1,5 @@
 /** One usage-error contract for every `ocx account` subcommand (structure/cli-management.md). */
-import { CliUsageError, terminalSafeText } from "./runtime-api";
+import { CliUsageError, RuntimeApiError, terminalSafeText } from "./runtime-api";
 import { scrubCredentialOperands } from "./secret-args";
 
 /** Arguments or local input the CLI refuses itself. Exit 4, 5 and 1 report the outcome of the operation. */
@@ -33,7 +33,17 @@ function synopsis(command: string, usage: string): string {
 
 /** The console scrubber covers stderr only, so a credential typed as an operand is removed here. */
 function printJsonError(code: string, message: string, extra: Record<string, unknown> = {}): void {
-  console.log(JSON.stringify({ ok: false, code, error: scrubCredentialOperands(message.replace(/^Error: /, "")), ...extra }, null, 2));
+  console.log(JSON.stringify({ ok: false, code, error: scrubCredentialOperands(message.replace(/^Error: /, "")),
+    reason: code, hint: null, status: null, ...extra }, null, 2));
+}
+
+/** No server-controlled diagnostics are included in the machine-readable error. */
+export function accountJsonFailure(status: number | null, message?: string): number {
+  const reason = status === 404 ? "not_found" : status === 409 ? "conflict" : status === null ? "unconfirmed" : "management_request_failed";
+  printJsonError(reason, message ?? (status === null ? "Unconfirmed management response." : "Management request failed."), {
+    status, hint: "Check the selected proxy and read the current state before retrying.",
+  });
+  return status === 404 ? 4 : status === 409 ? 5 : 1;
 }
 
 export type AccountUsageReporter = (message?: string, extra?: Record<string, unknown>) => number;
@@ -64,10 +74,7 @@ export function reportAccountSelectorError(kind: keyof typeof SELECTOR_ERRORS, m
   return exit;
 }
 
-/**
- * Run a handler that reports through `CliUsageError` inside its shared error boundary. Only a missing account, usage errors
- * under `--json` and {@link AccountOperationError} are answered here.
- */
+/** Preserve the caller's error boundary for commands without a structured failure contract. */
 export async function runAccountAction(
   command: string, args: readonly string[], action: () => Promise<number | void>,
   boundary: (action: () => Promise<void>) => Promise<number>,
@@ -84,6 +91,8 @@ export async function runAccountAction(
         result = reportAccountSelectorError("not_found", error.message, args.includes("--json"));
       } else if (error instanceof CliUsageError && args.includes("--json")) {
         result = accountUsage(command, args, error.usage ?? "")(error.message);
+      } else if (args.includes("--json") && ["low-quota-events", "quota", "diagnostics", "pool", "failover", "auto-switch"].includes(command)) {
+        result = accountJsonFailure(error instanceof RuntimeApiError ? error.status : null);
       } else throw error;
     }
   });

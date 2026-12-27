@@ -38,56 +38,65 @@ function runtime(reply: (key: string, body: unknown) => { status?: number; json:
 }
 
 describe("ocx account quota", () => {
-  const quotas = {
-    __main__: { shortPercent: 4, shortResetAt: 2_000_000_100, weeklyPercent: 61, updatedAt: 1_800_000_000_000 },
-    "removed\u001b[31m": { monthlyPercent: 12, customWindows: [{ label: "Spark", percent: 9 }], updatedAt: 1_800_000_000_000 },
-  };
-
-  test("prints one row per stored reading, escaped, from one GET", async () => {
-    const f = runtime(() => ({ json: { quotas } }));
+  const snapshot = { schema: "ocx.unified-quotas/1", generatedAt: 1_800_000_000_000, providers: [], passiveKeyLimits: [] };
+  test("defaults to passive and refresh filters the unified output by provider", async () => {
+    const f = runtime(() => ({ json: snapshot }));
     expect(await cmdAccount(["quota"], f.deps)).toBe(0);
-    expect(f.calls).toEqual([{ key: "GET /api/codex-auth/quota" }]);
-    expect(printed()).toMatch(/^main +4% \(resets 2033-05-18T03:35:00\.000Z\) +61% +- +- +2027-01-15T08:00:00\.000Z$/m);
-    expect(printed()).toContain("Spark 9%");
-    expect(printed()).not.toContain("\u001b");
-  });
-
-  test("--json is the stored snapshot, and an empty or malformed one is said plainly", async () => {
-    expect(await cmdAccount(["quota", "openai", "--json"], runtime(() => ({ json: { quotas } })).deps)).toBe(0);
-    expect(JSON.parse(printed())).toEqual({ quotas });
+    expect(printed()).toContain("No quota readings");
     stdout.mockClear();
-    expect(await cmdAccount(["quota"], runtime(() => ({ json: { quotas: {} } })).deps)).toBe(0);
-    expect(printed()).toContain("no stored quota readings");
-    expect(await cmdAccount(["quota"], runtime(() => ({ json: { quotas: [] } })).deps)).toBe(1);
+    expect(await cmdAccount(["quota", "anthropic", "--refresh", "--json"], f.deps)).toBe(0);
+    expect(f.calls.map(c => c.key)).toEqual(["GET /api/unified-quotas", "GET /api/unified-quotas?provider=anthropic&refresh=1"]);
+    expect(JSON.parse(printed())).toEqual(snapshot);
   });
+  test("rejects an unrelated or malformed snapshot", async () => {
+    for (const json of [{}, { ...snapshot, providers: [{ provider: "other" }] }]) {
+      stdout.mockClear();
+      expect(await cmdAccount(["quota", "openai", "--json"], runtime(() => ({ json })).deps)).toBe(1);
+      expect(JSON.parse(printed())).toMatchObject({ ok: false, status: null });
+    }
+  });
+});
+
+test("account diagnostics uses the OAuth owner and validates provider identity", async () => {
+  const report = { provider: "xai", activeAccountId: null, accounts: [], models: null };
+  const f = runtime(() => ({ json: { ...report, token: "PRIVATE" } }));
+  expect(await cmdAccount(["diagnostics", "xai"], f.deps)).toBe(0);
+  expect(printed()).toContain("No stored account for xai");
+  stdout.mockClear();
+  expect(await cmdAccount(["diagnostics", "xai", "--json"], f.deps)).toBe(0);
+  expect(JSON.parse(printed())).toEqual(report);
+  expect(f.calls.map(c => c.key)).toEqual(Array(2).fill("GET /api/oauth/accounts/diagnostics?provider=xai"));
+  expect(await cmdAccount(["diagnostics", "kiro"], f.deps)).toBe(1);
 });
 
 describe("ocx account failover", () => {
   const proxy = (start: number, apply = true) => {
     let value = start;
     return runtime((key, body) => {
-      if (key.startsWith("PUT")) { if (apply) value = (body as { threshold: number }).threshold; return { json: { ok: true } }; }
-      return { json: { upstreamFailoverThreshold: value } };
+      if (key.startsWith("PUT")) { if (apply) value = (body as { upstreamFailoverThreshold: number }).upstreamFailoverThreshold; }
+      return { json: { provider: "openai", kind: "codex", supported: [], enabled: null, enabledEffective: true,
+        strategy: "quota", stickyLimit: 1, autoSwitchThreshold: 80, quotaWindow: null, maxConcurrentPerAccount: null, routes: null,
+        upstreamFailoverThreshold: value } };
     });
   };
 
   test("a write is confirmed by reading the running value back", async () => {
     const f = proxy(3);
     expect(await cmdAccount(["failover", "openai", "5", "--json"], f.deps)).toBe(0);
-    expect(f.calls).toEqual([{ key: "PUT /api/codex-auth/failover", body: { threshold: 5 } }, { key: "GET /api/codex-auth/active" }]);
+    expect(f.calls).toEqual([{ key: "GET /api/pool/settings?provider=openai" }, { key: "PUT /api/pool/settings", body: { provider: "openai", upstreamFailoverThreshold: 5 } }, { key: "GET /api/pool/settings?provider=openai" }]);
     expect(JSON.parse(printed())).toEqual({ ok: true, provider: "openai", upstreamFailoverThreshold: 5, enabled: true });
   });
 
   test("a read sends no write, and 0 reads as off", async () => {
     const f = proxy(0);
     expect(await cmdAccount(["failover", "openai"], f.deps)).toBe(0);
-    expect(f.calls).toEqual([{ key: "GET /api/codex-auth/active" }]);
+    expect(f.calls).toEqual([{ key: "GET /api/pool/settings?provider=openai" }]);
     expect(printed()).toBe("openai: failover after transient failures is off");
   });
 
   test("a value the proxy did not take is a failure", async () => {
     expect(await cmdAccount(["failover", "openai", "5"], proxy(3, false).deps)).toBe(1);
-    expect(errors()).toContain("reports failover threshold 3 after saving 5");
+    expect(errors()).toContain("did not return a usable outcome");
     expect(printed()).toBe("");
   });
 });
@@ -239,4 +248,75 @@ describe("ocx account main without a label", () => {
     expect(printed()).toMatch(/account-1 +p\*\*\*n@example\.test +11111111/);
     expect(printed()).toMatch(/work +- +11111111/);
   });
+});
+
+describe("ocx account low-quota-events", () => {
+  const event = { accountId: "__main__", timestamp: 1_800_000_000_000, window: "weekly", percentUsed: 96.5,
+    resetAt: null, status: "delivered", delivery: "notice" };
+  test("reads newest events once and projects only the public event fields", async () => {
+    const f = runtime(() => ({ json: { events: [{ ...event, token: "private" }], debug: "private" } }));
+    expect(await cmdAccount(["low-quota-events", "--json"], f.deps)).toBe(0);
+    expect(f.calls).toEqual([{ key: "GET /api/codex-auth/low-quota-events" }]);
+    expect(JSON.parse(printed())).toEqual({ events: [event] });
+    stdout.mockClear();
+    expect(await cmdAccount(["low-quota-events", "--limit=101"], f.deps)).toBe(0);
+    expect(f.calls[1]?.key).toBe("GET /api/codex-auth/low-quota-events?limit=101");
+    expect(printed()).toMatch(/main +weekly +96.5% +- +notice +delivered/);
+    expect(printed()).toContain("2027-01-15T08:00:00.000Z");
+  });
+
+  test("zero requests an empty ledger and malformed or over-limit events fail closed", async () => {
+    const f = runtime(() => ({ json: { events: [] } }));
+    expect(await cmdAccount(["low-quota-events", "--limit", "0"], f.deps)).toBe(0);
+    expect(f.calls[0]?.key).toEndWith("?limit=0");
+    expect(printed()).toContain("no low-quota events");
+    stdout.mockClear();
+    for (const events of [null, [event, event], [{ ...event, status: "private" }], [{ ...event, percentUsed: 101 }],
+      [{ ...event, timestamp: 1e20 }], [{ ...event, accountId: "private\x1b[0m" }]]) {
+      stdout.mockClear();
+      expect(await cmdAccount(["low-quota-events", "--limit", "1", "--json"], runtime(() => ({ json: { events } })).deps)).toBe(1);
+    }
+    expect(JSON.parse(printed())).toMatchObject({ ok: false, status: null });
+    expect(printed() + errors()).not.toContain("private");
+  });
+
+  test.each([[404, 4], [409, 5], [500, 1]])("HTTP %i exits %i without echoing diagnostics", async (status, exit) => {
+    const f = runtime(() => ({ status, json: { error: "private" } }));
+    expect(await cmdAccount(["low-quota-events", "--json"], f.deps)).toBe(exit);
+    expect(JSON.parse(printed())).toMatchObject({ ok: false, status, reason: expect.any(String), error: expect.any(String), hint: expect.any(String) });
+    expect(printed() + errors()).not.toContain("private");
+  });
+});
+
+describe("account list circuit state", () => {
+  test.each(["openai", "anthropic", "deepseek"])("%s shows each row independently with no extra reads", async provider => {
+    const accounts = ["open", "half-open", "closed", "private", undefined].map((circuitState, i) =>
+      ({ id: "row-" + i, circuitState, quotaMode: "unsupported", active: i === 2, paused: i === 4 }));
+    const f = runtime(() => ({ json: { accounts, keys: accounts, activeId: null, circuitState: "closed" } }));
+    f.deps.loadConfigImpl = () => ({ providers: { deepseek: { authMode: "key" } } }) as never;
+    for (const opts of [[], ["--quota"]]) {
+      stdout.mockClear();
+      expect(await cmdAccount(["list", provider, ...opts, "--json"], f.deps)).toBe(0);
+      expect(JSON.parse(printed()).accounts.map((row: { circuitState?: string }) => row.circuitState))
+        .toEqual(["open", "half-open", "closed", undefined, undefined]);
+      expect(printed()).not.toContain("private");
+    }
+    stdout.mockClear();
+    expect(await cmdAccount(["list", provider], f.deps)).toBe(0);
+    expect(printed()).toContain("CIRCUIT");
+    expect(printed()).toMatch(/row-1.*half-open/);
+    expect(printed()).toMatch(/row-3.*-$/m);
+    expect(f.calls).toHaveLength(provider === "openai" ? 6 : 3);
+  });
+});
+
+test.each([[404, 4], [409, 5], [500, 1]])("account runtime HTTP %i exits %i with one safe error per command", async (status, exit) => {
+  for (const args of [["list", "openai"], ["quota"], ["diagnostics", "xai"], ["failover", "openai"],
+    ["pool", "openai"], ["auto-switch", "openai", "off"], ["auto-switch", "anthropic", "status", "--account", "a"]]) {
+    stdout.mockClear();
+    const f = runtime(() => ({ status, json: { error: "private" } }));
+    expect(await cmdAccount([...args, "--json"], f.deps)).toBe(exit);
+    expect(JSON.parse(printed())).toMatchObject({ ok: false, status, reason: expect.any(String), error: expect.any(String), hint: expect.any(String) });
+    expect(printed() + errors()).not.toContain("private");
+  }
 });

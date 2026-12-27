@@ -153,8 +153,8 @@ test("nonempty older-server replies are unverified and fail explicit and fan-out
   for (const target of [["openrouter"], []]) {
     logs.length = 0; errors.length = 0;
     expect(await cmdAccount(["list", ...target, "--quota", "--json"], depsFor(body([{ id: "old" }])))).toBe(1);
-    expect(logs).toEqual([]);
-    expect(errors.join("\n")).toContain("unverified");
+    expect(JSON.parse(logs[0]!)).toMatchObject({ ok: false, status: null, error: expect.stringContaining("unverified") });
+    expect(errors).toEqual([]);
   }
 });
 
@@ -175,8 +175,8 @@ test("malformed consumed envelopes and quota fields fail without printing arbitr
   for (const reply of malformed) for (const target of [["openrouter"], []]) {
     logs.length = 0; errors.length = 0;
     expect(await cmdAccount(["list", ...target, "--quota", "--json"], depsFor(reply))).toBe(1);
-    expect(logs).toEqual([]);
-    expect(errors.join("\n")).toContain("Malformed");
+    expect(JSON.parse(logs[0]!)).toMatchObject({ ok: false, status: null, error: expect.stringContaining("Malformed") });
+    expect(logs.join("")).not.toContain("PRIVATE-CANARY");
     expect(errors.join("\n")).not.toContain("PRIVATE-CANARY");
   }
   for (const value of [NaN, Infinity, -Infinity]) {

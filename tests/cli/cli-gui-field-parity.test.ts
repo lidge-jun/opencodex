@@ -140,8 +140,9 @@ const OWED: Readonly<Record<string, Readonly<Record<string, Owed>>>> = {
 
 /** Routes the ledger owed as commands. Each names the command that now sends it. */
 const COVERED_ROUTES: Readonly<Record<string, Covered>> = {
-  "GET /api/codex-auth/quota": { command: "account quota", argv: ["openai", "--json"] },
-  "PUT /api/codex-auth/failover": { command: "account failover", argv: ["openai", "3", "--json"] },
+  "GET /api/unified-quotas": { command: "account quota", argv: ["openai", "--json"] },
+  "GET /api/codex-auth/low-quota-events": { command: "account low-quota-events", argv: ["--json"] },
+  "PUT /api/pool/settings": { command: "account failover", argv: ["openai", "3", "--json"] },
   "GET /api/antigravity-acp/accounts": { command: "account agy status", argv: ["--json"] },
   "POST /api/model-discovery/acknowledge": { command: "models acknowledge", argv: ["ark/new", "--json"] },
   "GET /api/system/windows-replace-retries": { command: "system diagnostics windows-replace-retries", argv: ["--json"] },
@@ -232,6 +233,10 @@ function recorder(): Runtime & { bodies: Array<{ key: string; body: Record<strin
       const url = new URL(request.url);
       requests.push(`${request.method} ${url.pathname}`);
       if (request.method === "GET") {
+        if (url.pathname === "/api/codex-auth/low-quota-events") return Response.json({ events: [] });
+        if (url.pathname === "/api/pool/settings") return Response.json({ provider: "openai", kind: "codex", supported: [],
+          enabled: null, enabledEffective: true, strategy: "quota", stickyLimit: 1, autoSwitchThreshold: 80,
+          upstreamFailoverThreshold: 3, quotaWindow: null, maxConcurrentPerAccount: null, routes: null });
         if (url.pathname === "/api/codex-auth/accounts") return Response.json({ accounts: [{ id: "a", alias: "a", email: "a@example.test" }] });
         if (url.pathname === "/api/providers/keys") return Response.json({ activeId: "k1", keys: [] });
         if (url.pathname === "/api/model-discovery") return Response.json({ providers: { ark: {} }, recentArrivals: { ark: [{ id: "new" }] } });

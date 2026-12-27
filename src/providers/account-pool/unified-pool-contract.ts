@@ -155,6 +155,14 @@ export function aggregateProviderCircuitState(states: readonly PoolCircuitState[
   return "closed";
 }
 
+export function codexAccountCircuitState(id: string, now = Date.now()): PoolCircuitState {
+  return deriveAccountCircuitState({
+    cooldownUntilMs: getCodexAccountCooldownUntil(id, now),
+    softAvoidUntilMs: getCodexAccountSoftAvoidUntil(id, now),
+    now,
+  });
+}
+
 function apiKeyIdsForProvider(provider: OcxProviderConfig | undefined): string[] {
   if (!provider) return [];
   if (provider.apiKeyPool && provider.apiKeyPool.length > 0) {
@@ -180,11 +188,7 @@ export function collectProviderCircuitStates(
     const activeId = getEffectiveActiveCodexAccountId(config);
     if (activeId) ids.add(activeId);
     for (const id of ids) {
-      accountCircuitStates[id] = deriveAccountCircuitState({
-        cooldownUntilMs: getCodexAccountCooldownUntil(id, now),
-        softAvoidUntilMs: getCodexAccountSoftAvoidUntil(id, now),
-        now,
-      });
+      accountCircuitStates[id] = codexAccountCircuitState(id, now);
     }
     return {
       circuitState: aggregateProviderCircuitState(Object.values(accountCircuitStates)),

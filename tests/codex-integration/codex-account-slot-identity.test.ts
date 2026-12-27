@@ -12,7 +12,7 @@ import { handleCodexAuthAPI } from "../../src/codex/auth-api/routes";
 import { clearMainAccountInfoCache } from "../../src/codex/main-account-cache";
 import { setMainAccountPlan } from "../../src/codex/main-account";
 import { clearAccountQuota } from "../../src/codex/quota";
-import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
+import { clearCodexUpstreamHealth, clearThreadAccountMap, recordCodexUpstreamOutcome } from "../../src/codex/routing";
 import { runPassiveRead } from "../../src/lib/passive-read";
 import type { OcxConfig } from "../../src/types";
 import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
@@ -221,4 +221,11 @@ describe("Codex account slot identity metadata", () => {
     expect(mainKey).toMatch(KEY_FORMAT);
     expect(accounts.find(row => row.id === POOL_ID)?.upstreamAccountKey).toBe(mainKey);
   });
+});
+
+test("passive Codex roster reports each slot's own circuit state", async () => {
+  savePool(jwt({ label: "pool", account: ACCOUNT }));
+  recordCodexUpstreamOutcome(config, POOL_ID, 429, { now: Date.now(), retryAfter: "3600" });
+  const { accounts } = await listOverHttp();
+  expect(accounts.map(row => [row.id, row.circuitState])).toEqual([["__main__", "closed"], [POOL_ID, "open"]]);
 });

@@ -1,5 +1,11 @@
 import type { AccountType } from "./account-api";
 import type { OAuthHealthLabel } from "../oauth/health";
+import type { PoolCircuitState } from "../providers/account-pool/unified-pool-contract";
+
+/** Older proxies omit this display-only field. Never infer a closed circuit from missing evidence. */
+export function projectCircuitState(value: unknown): { circuitState?: PoolCircuitState } {
+  return value === "closed" || value === "open" || value === "half-open" ? { circuitState: value } : {};
+}
 
 const HEALTH_LABELS: readonly OAuthHealthLabel[] = [
   "Healthy", "Rate limited", "Quota limited", "Reauthentication required",

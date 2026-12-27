@@ -1,3 +1,4 @@
+import { codexAccountCircuitState, type PoolCircuitState } from "../../providers/account-pool/unified-pool-contract";
 import { cachedCodexUltraFastModelsByAccount } from "../model-entitlements";
 import { getMainAccountExternalUsageWarning, type MainAccountExternalUsageWarning } from "../main-account-external-usage";
 import { codexCreditsDtoField, hasCodexCreditsObservation, pruneCodexCredits } from "../credits";
@@ -196,6 +197,7 @@ export function poolAccountDto(
     } : {}),
     hasCredential,
     ...(quotaResult.quotaProbeSkipped ? { quotaProbeSkipped: true as const } : {}),
+    circuitState: codexAccountCircuitState(account.id),
     ...oauthAccountHealthFields("codex", account.id, health),
   };
 }
@@ -238,6 +240,7 @@ export interface CodexAuthAccountDto {
   selectionExcludedAction?: string;
   selectionExcludedPlan?: string;
   hasCredential: boolean;
+  circuitState: PoolCircuitState;
   health: OAuthAccountHealth;
   healthLabel: OAuthHealthLabel;
   healthSummary: string;
@@ -511,6 +514,7 @@ export async function listCodexAuthAccountsSnapshot(
         ? quotaForPlan(mainQuotaWithCarriedResetCredits(mainInfo.quota), mainInfo.plan)
         : null,
       ...codexCreditsDtoField(runtimeConfig, MAIN_CODEX_ACCOUNT_ID, getObservedMainCodexCollisionIdentity()?.accountId ?? null),
+      circuitState: codexAccountCircuitState(MAIN_CODEX_ACCOUNT_ID),
       ...oauthAccountHealthFields("codex", MAIN_CODEX_ACCOUNT_ID, mainHealth),
     };
     const observedUltraFast = cachedCodexUltraFastModelsByAccount(runtimeConfig);

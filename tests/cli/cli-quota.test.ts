@@ -1,6 +1,7 @@
 /** `ocx quota`: request shape, table rows and status, and the reading of a Remote Link Child. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
+import { cmdAccountObservation } from "../../src/cli/account-observations";
 import { handleQuotaCommand } from "../../src/cli/quota";
 import { quotaLines } from "../../src/cli/quota-table";
 import type { RuntimeApiDeps } from "../../src/cli/runtime-api";
@@ -358,6 +359,8 @@ describe("ocx quota on a Remote Link Child", () => {
   test("--refresh is refused with nothing sent", async () => {
     const { seen, deps } = linked(snapshot());
     expect(await handleQuotaCommand(["--refresh"], deps)).toBe(1);
+    expect(await cmdAccountObservation("quota", ["openai", "--refresh"], deps)).toBe(1);
+    expect(await cmdAccountObservation("diagnostics", ["xai"], deps)).toBe(1);
     expect(seen).toEqual([]);
     expect(failed()).toContain("GET /api/unified-quotas runs on the Home");
   });

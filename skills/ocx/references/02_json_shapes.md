@@ -116,6 +116,8 @@ appears only under `--quota`.
 
 `paused` and `selected` are independent — a paused-but-selected account still receives requests.
 
+Each row can carry `circuitState` (`closed`, `open`, `half-open`). Absence means unknown. A closed circuit alone does not guarantee eligibility.
+
 List/current account rows add a validated `health` label and optional `healthAction`
 with locally generated recovery guidance. Raw server summaries/actions are not echoed.
 Codex rows also preserve boolean `creditsAfterLimit` when supplied; absence means
@@ -135,12 +137,15 @@ With `--json`, every account subcommand prints a refused command as one object o
 ```
 
 When the CLI itself finds that a name matches no account, `code` is `"account_not_found"` and the exit code is 4.
-`usage` is optional. Transport and API failures, including a not-found answer from the proxy, keep their documented form, usually prose on stderr
-with exit 1, 4 or 5.
+`usage` is optional. For list, quota, diagnostics, low-quota-events, pool, auto-switch and failover,
+management failures include `ok: false`, `error`, `reason`, `hint` and `status`. An HTTP failure includes its status.
+Other account operations can report failures on stderr.
 
 ## Stored Codex state and Antigravity CLI accounts
 
-- `account quota --json` returns `quotas` keyed by account ID, as last stored. Read `updatedAt` before trusting a number.
+- `account quota [provider] --json` emits the unified quota snapshot. With `--refresh`, provider reports refresh globally before output filtering.
+- `account diagnostics <provider> --json` returns OAuth eligibility, models, cooldowns, last refresh and in-flight work.
+- `account low-quota-events --json` returns `events` newest first, default 20. `--limit` accepts a non-negative integer capped at 100.
 - `account failover openai --json` returns `upstreamFailoverThreshold` and `enabled`, read back from the running proxy.
 - `account agy status --json` returns `strategy`, `selected`, `current` and `accounts[]` with `quota` and
   `cooldownUntil`. `current` is absent when each turn chooses its account. `quota.accountLabel` is the login address, masked unless
@@ -152,17 +157,9 @@ with exit 1, 4 or 5.
 
 ## Pool settings
 
-`ocx account strategy|sticky <provider> --json` returns pool-neutral keys:
-
-```json
-{"ok":true,"provider":"openai","strategy":"quota","stickyLimit":1}
-```
-
-The underlying routes disagree about names — the Codex pool uses `accountPoolStrategy` and
-`accountPoolStickyLimit`, the Anthropic pool uses `strategy` and `stickyLimit` — and the CLI
-normalizes both so you do not branch on which pool answered.
-
-The value returned is the **applied** one after server normalization, not what you sent.
+`ocx account pool <provider> --json` returns the live policy with `kind`, `supported`, `strategy`, `stickyLimit`,
+`autoSwitchThreshold` and provider-specific fields. A numeric `upstreamFailoverThreshold` advertises Codex failover support.
+The CLI checks the write receipt and a fresh read on the same proxy. If confirmation fails, inspect before retrying.
 
 ## `ocx storage cleanup --percent N --json` (preview)
 

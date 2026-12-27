@@ -1571,35 +1571,7 @@ describe("codex-auth API", () => {
     expect(config.codexAccounts?.[0]?.logLabel).toBeUndefined();
   });
 
-  test("POST /api/codex-auth/accounts disables manual import by default before writing credentials", async () => {
-    const req = new Request("http://localhost/api/codex-auth/accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(manualImportBody({ id: "manual-disabled" })),
-    });
-    const resp = await handleCodexAuthAPI(req, new URL(req.url), {} as any);
-    const body = await resp!.json() as { error: string; code: string };
-
-    expect(resp!.status).toBe(403);
-    expect(body.code).toBe("manual_import_disabled");
-    expect(getCodexAccountCredential("manual-disabled")).toBeNull();
-  });
-
-  test("POST /api/codex-auth/accounts ignores the legacy opt-in before parsing JSON", async () => {
-    enableManualImport();
-    const req = new Request("http://localhost/api/codex-auth/accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "not json",
-    });
-    const resp = await handleCodexAuthAPI(req, new URL(req.url), {} as any);
-    const body = await resp!.json() as { code: string };
-
-    expect(resp!.status).toBe(403);
-    expect(body.code).toBe("manual_import_disabled");
-  });
-
-  test("POST /api/codex-auth/accounts ignores the legacy opt-in and performs no work", async () => {
+  test("retired manual import falls through without work even with the old opt-in", async () => {
     enableManualImport();
     let fetched = false;
     globalThis.fetch = (async () => {
@@ -1615,8 +1587,8 @@ describe("codex-auth API", () => {
     });
     const resp = await handleCodexAuthAPI(req, new URL(req.url), config);
 
-    expect(resp!.status).toBe(403);
-    expect(await resp!.json()).toMatchObject({ code: "manual_import_disabled" });
+    expect(resp).toBeNull();
+    expect(req.bodyUsed).toBe(false);
     expect(fetched).toBe(false);
     expect(config).toEqual(before);
     expect(getCodexAccountCredential("manual-opt-in-ignored")).toBeNull();
@@ -1742,15 +1714,6 @@ describe("codex-auth API", () => {
       shortWindowSeconds: 18_000,
       resetCredits: 3,
     });
-  });
-
-  test("GET /api/codex-auth/quota returns stored quotas", async () => {
-    updateAccountQuota("q-test", 30);
-    const req = new Request("http://localhost/api/codex-auth/quota", { method: "GET" });
-    const url = new URL(req.url);
-    const resp = await handleCodexAuthAPI(req, url, {} as any);
-    const data = await resp!.json() as { quotas: Record<string, unknown> };
-    expect(data.quotas["q-test"]).toBeTruthy();
   });
 
   test("GET /api/codex-auth/accounts fetches pool quota when cache is empty", async () => {

@@ -419,7 +419,7 @@ ocx quota --json
 ```
 
 Without `--refresh` the command shows the readings the proxy already holds and sends nothing upstream. The
-`READ` column gives the age of each reading. `--refresh` asks the providers first.
+`READ` column gives the age of each reading. `--refresh` refreshes provider reports globally before filtering the displayed results, even with `--provider`.
 
 | Column | Meaning |
 | --- | --- |
@@ -655,16 +655,23 @@ ocx account pool anthropic --json
 
 These are live management reads. The response includes `provider`, `kind`,
 `supported`, nullable stored policy, `enabledEffective` and optional `inert`.
-Only fields named by `supported` may be written; null is not false, and an inert
+A numeric `upstreamFailoverThreshold` advertises Codex failover support. For other writes, check `supported`. A null value differs from false, and an inert
 policy is not active pooling. Threshold zero and `enabled:false` are independent.
 Use `--enabled on|off`, `--threshold 0..100`, `--strategy`, `--sticky 1..100`, and
 `--quota-window` only where supported. OpenAI does not support pool enabled/window
 writes; `reset-first` is for OpenAI and generic OAuth pools (never Anthropic), `reset-near-weighted` is for Codex and Anthropic only, `preserve-long-quota` is Codex-only, `least-loaded` Kiro-only, and Anthropic windows
 are `five-hour`, `weekly`, `max-utilization`. Omitted fields stay unchanged.
-Read DTO fields such as routes, per-account concurrency or Anthropic `nativeMessages`
-do not imply a setter in this command; use only the listed CLI options. A save that
-returns `warning: "config_bookkeeping_failed"` was persisted but needs a fresh read to
-confirm the live state.
+| Pool | Option | Effect |
+| --- | --- | --- |
+| Anthropic or Anthropic 2 | `--native-messages on\|off` | Prefer native Messages or turn that preference off. |
+| Kiro OAuth | `--max-concurrent-per-account 1–100\|clear` | Limit simultaneous requests on one account or remove the cap. |
+| API key | `--cache-affinity auto\|session\|turn\|off` | Choose how requests reuse a key. |
+| OpenAI Codex | `--failover-threshold 0–20` | Move new sessions after this many consecutive transient failures. The default is 3 and 0 disables it. |
+
+Use `ocx account pool openai --strategy round-robin --sticky 5` for strategy and sticky-limit changes.
+The CLI checks the selected proxy's capabilities, sends one partial update and reads the policy back.
+If confirmation fails, inspect the current policy before retrying. A `config_bookkeeping_failed`
+warning means the policy was saved but post-save bookkeeping failed.
 
 Enable [weighted reset placement](/reference/configuration/providers/#reset-near-weighted) with `ocx account pool openai --strategy reset-near-weighted` or `ocx account pool anthropic --strategy reset-near-weighted`.
 
@@ -908,26 +915,27 @@ List and switch provider accounts and API-key pools through the running proxy. T
 surface is:
 
 ```text
-Usage: ocx account <list|history|quota|failover|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|strategy|sticky|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...
+Usage: ocx account <list|history|low-quota-events|quota|diagnostics|failover|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...
 
 list [provider]     Codex account pool, OAuth accounts and API keys (identifiers shown masked as the API returns them).
-history openai <pool-account-id> [--limit <1-200>]  Recent routing decisions for one Codex pool account.
-quota [openai]  Print the stored Codex quota readings.
-failover openai [status|<0-20>]  Read or set the transient-failure threshold of the running proxy.
+history openai <pool-account-id> [--limit <1-200>]  Recent quota observations for one Codex pool account.
+low-quota-events [--limit N]  Recent notices and pause saves.
+quota [provider] [--refresh]  Refresh provider reports globally before filtering when requested.
+diagnostics <provider>  OAuth eligibility and cooldowns.
+failover openai [status|<0-20>]  Read or set the transient-failure threshold.
+pool <provider> [--strategy NAME] [--sticky N]  Read or edit pool settings.
 agy [status|list] | add [name] | login <name|default> | use <name|default> | remove <name>  Antigravity CLI accounts.
 current <provider>  Show the active account or key.
 use <provider> <id|alias|main|auto> Switch the active credential; 'main' selects the Codex App login, 'auto' clears the selection unless an account carries that id.
 clear <provider>  Clear the manual Codex account selection unconditionally.
 refresh <provider>  Force-refresh Codex or provider quota reports.
-auto-switch <provider> <on|off|status|threshold N>  Control the Codex pool threshold.
+auto-switch <provider> <on|off|status|threshold N>  Control the Codex or generic OAuth pool threshold.
 alias <provider> <id|alias> <display-name|->  Set or clear an account's display name; '-' clears it.
 pause <provider> <id|alias|main>  Hold an account out of automatic selection.
 resume <provider> <id|alias|main>  Return a paused account to automatic selection.
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first|preserve-long-quota>]  Pool placement strategy; least-loaded is Kiro-only.
-sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
@@ -957,13 +965,17 @@ Every account subcommand uses the same exit codes.
 
 A few commands add their own outcome, such as exit 3 from `resume --if-healthy`. With `--json`, exit 2 prints one object
 on stdout and no usage text on stderr. When the CLI itself finds that a name matches no account, the object has
-`code: "account_not_found"` and the exit code is 4. Other failures, including a not-found answer from the proxy, keep their message on stderr unless the command documents a JSON form.
+`code: "account_not_found"` and the exit code is 4. For `list`, `quota`, `diagnostics`, `low-quota-events`, `pool`, `auto-switch` and `failover`, JSON failures include
+`ok: false`, `error`, `reason`, `hint` and `status`. A missing HTTP status is null. Other operations may report errors on stderr.
 
 ```json
 {
   "ok": false,
   "code": "invalid_arguments",
-  "error": "failover threshold must be an integer 0-20",
+  "error": "Threshold must be an integer 0-20",
+  "reason": "invalid_arguments",
+  "hint": null,
+  "status": null,
   "usage": "ocx account failover openai [status|<0-20>] [--json]"
 }
 ```
@@ -1054,7 +1066,9 @@ Default-home resolution also reports errors for files, dangling links, and paren
 
 Without a provider, lists the Codex pool, OAuth accounts, and configured API-key pools. Empty
 providers are skipped unless `--all` is present. With a provider, lists only that credential family.
-Human output uses `PROVIDER TYPE ID PLAN/LABEL PRIORITY STATUS`; a manually chosen Codex row is marked
+When reported, the `CIRCUIT` column and JSON `circuitState` show `open` for a cooldown, `half-open` for a recovery hold
+or family restriction, and `closed` for neither. A closed circuit alone does not imply eligibility. A dash or missing field means unknown.
+Human output uses `PROVIDER TYPE ID PLAN/LABEL PRIORITY STATUS` and optional circuit and quota columns; a manually chosen Codex row is marked
 `selected`. `PRIORITY` is the signed Codex selection order (`0` when unset) and shows `-` for rows
 where ordering does not apply, such as OAuth accounts and API keys. With two stored Kiro accounts,
 rate, confirmed monthly-quota, and suspension refusals can rotate to an eligible account
@@ -1328,13 +1342,25 @@ token re-login or a plain account-list re-read. `--json` returns
 management-API failures exit 1; an upstream quota probe that fails or times out degrades to a null or stale report
 instead (exit 0), matching the dashboard's quota bars.
 
-### `ocx account quota [openai] [--json]`
+### `ocx account quota [provider] [--refresh] [--json]`
 
-Prints the quota reading the proxy last stored for each Codex account, with the time it was read. It contacts no
-provider. The snapshot can include accounts that are no longer configured. `--json` returns
-`{ quotas: { [accountId]: reading } }`. Use `ocx account refresh openai` for new readings and
-`ocx account list openai --quota` for the configured accounts only. A Remote Link Child refuses this command, so use
-`ocx quota --provider openai` there.
+Shows the same `ocx.unified-quotas/1` snapshot and table as `ocx quota`. Use `ocx account quota openai`
+for Codex or omit the provider to see all readings. This replaces the old Codex-only `quotas` map.
+The default read is passive. **Refresh updates provider reports globally**, even when the provider argument
+filters the output. A Remote Link Child can read its Home's snapshot but cannot request a refresh.
+
+### `ocx account diagnostics <provider> [--json]`
+
+Shows the same passive OAuth diagnostics as `ocx inspect accounts --provider <provider>`.
+Use `ocx account diagnostics xai` to check automatic selection, model eligibility, cooldowns, in-flight requests
+and the last refresh outcome. Run it on the proxy host.
+
+### `ocx account low-quota-events [--limit N] [--json]`
+
+Reads recent Codex notifications and pause saves from the running proxy's memory, newest first.
+The default is 20 events. The limit accepts non-negative integers, including 0, and is capped at 100.
+JSON returns `events` with account ID, window, percent used, reset time, delivery type, status and timestamp.
+Timestamps are epoch milliseconds. An unknown reset time is null. Reading events triggers no notification.
 
 ### `ocx account failover openai [status|<0-20>] [--json]`
 
