@@ -204,6 +204,16 @@
     ]
   },
   {
+    "path": "clients/integration-recovery.md",
+    "tier": 5,
+    "title": "Integration Crash Recovery",
+    "scope": "Interrupted client configuration changes: pending file format, settlement rules, entry points and the torn history row.",
+    "documents": [
+      "src/cli/",
+      "src/integrations/"
+    ]
+  },
+  {
     "path": "clients/orca.md",
     "tier": 5,
     "title": "Local Orca Launch",

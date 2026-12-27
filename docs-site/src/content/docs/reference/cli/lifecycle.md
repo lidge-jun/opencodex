@@ -447,9 +447,9 @@ A recorded entry whose parent directory inside the config directory is a link (a
 is left in place and listed as a remaining path, and the run ends as a partial uninstall. Replace that
 link with the real directory or remove it, then run `ocx uninstall` again to finish.
 
-Both commands accept no arguments. Unsupported flags (including `--dry-run` and `--yes`)
-exit with usage status 2 before preflight or teardown; no changes are made.
-For help, run `ocx help uninstall` or `ocx help remove`.
+If a change to a client's config was interrupted and cannot be settled, for example because the client's directory is missing or a newer opencodex version made the change, uninstall keeps the config directory and names the client and the reason. See [Interrupted changes](/guides/integrations/#interrupted-changes) for the safe way to finish each case.
+
+Both commands accept no arguments. Unsupported flags (including `--dry-run` and `--yes`) exit with usage status 2 before preflight or teardown; no changes are made. For help, run `ocx help uninstall` or `ocx help remove`.
 
 ## Status and health
 

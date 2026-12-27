@@ -205,6 +205,8 @@ Cuando `ocx uninstall` se ejecuta como root o desde una terminal Windows elevada
 
 Una entrada registrada cuyo directorio padre dentro de la configuración sea un enlace simbólico o junction se conserva y se informa como ruta pendiente; el resultado es una desinstalación parcial. Sustituye ese enlace por el directorio real o elimínalo, y vuelve a ejecutar `ocx uninstall` para terminar.
 
+Si un cambio en la configuración de un cliente quedó interrumpido y no se puede resolver, por ejemplo porque falta el directorio del cliente o porque lo hizo una versión más reciente de opencodex, la desinstalación conserva el directorio de configuración e indica el cliente y el motivo. Consulta [Cambios interrumpidos](/es/guides/integrations/#interrupted-changes) para terminar cada caso de forma segura.
+
 Ambos comandos no aceptan argumentos. Las banderas no soportadas (incluyendo `--dry-run` y `--yes`) salen con el estado de uso 2 antes del prevuelo o desmontaje; no se realizan cambios. Para obtener ayuda, ejecute `ocx help uninstall` o `ocx help remove`.
 
 <a id="status-and-health"></a>

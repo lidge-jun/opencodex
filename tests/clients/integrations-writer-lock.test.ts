@@ -213,6 +213,21 @@ describe("taking over an abandoned lock", () => {
     expect(readdirSync(root)).toEqual([]);
   });
 
+  test("a lock and its claims left by dead processes are recovered without any waiting time", async () => {
+    let waited = 0;
+    const seams = fastSeams({ waitLeftMs: () => 0, delay: async ms => { waited += ms; } });
+    for (const claims of [0, 1, 2]) {
+      for (let depth = 0; depth <= claims; depth++) plant(record(), 0, lockPath + ".takeover".repeat(depth));
+      expect(await enter(seams), `${claims} claims`).toBe("entered");
+      expect(readdirSync(root), `${claims} claims`).toEqual([]);
+    }
+    expect(waited).toBe(0);
+    // A live holder is still reported at once.
+    plant(record({ pid: process.pid, processStartTime: selfStartIdentity() ?? null }));
+    await expectHeld(seams);
+    expect(waited).toBe(0);
+  });
+
   test("a claim left by a dead contender is recovered like any other lock", async () => {
     plant(record());
     plant(record(), 0, `${lockPath}.takeover`);
