@@ -15,7 +15,7 @@ import { createClineIO, ClineTransactionError } from "./cline-io";
 import { createGithubCopilotAppIO } from "./github-copilot-app-io";
 import { serializeClineDocument, preserveClineSelection } from "./cline-document";
 import { basename, dirname } from "node:path";
-import type { ExportModel, ManagedContribution } from "../clients/config-export";
+import { EXPORT_CLIENTS, type ExportModel, type ManagedContribution } from "../clients/config-export";
 import { shouldInjectApiAuthHeader } from "../codex/inject";
 import { detachedConfigSnapshot } from "../config/admitted-identity";
 import { copyPlainData } from "../lib/plain-data";
@@ -44,7 +44,7 @@ import {
   restoreOwnershipCollision,
   type IntegrationClientId,
 } from "./registry";
-import { declaredIntegrationTarget } from "./target";
+import { declaredIntegrationTarget, type IntegrationTarget } from "./target";
 import { buildIntegrationContribution, exportContextOf, qoderLegacyCatalogConflict } from "./state";
 import type { IntegrationState } from "./state";
 import { serializeDocument, UnserializableValueError } from "./serialize";
@@ -52,9 +52,10 @@ import { ClientPathError } from "../clients/config-export";
 import { hermesRefreshRefusal } from "./hermes-refresh";
 import { supportsAliasModelNames } from "../clients/config-export/model-names";
 import { staleModelNameRefusal } from "./model-name-guard";
-import { matchesOperationResult, newOpId, type JournalEntry } from "./journal";
+import { matchesOperationResult, newOpId, pendingOperationKey, type JournalEntry, type PendingOperationFile } from "./journal";
 import { observeIntegration, restoreStoreDirectoryRefusal, type IntegrationWriteInput, type RefusalReason } from "./mutation-plan";
 import { createIntegrationStateStore, type IntegrationStateStore } from "./store";
+import { settlePendingOperation } from "./recovery";
 import {
   patchYamlFragmentSource,
   sourcePrunableYamlContainers,
@@ -151,15 +152,26 @@ interface CommitArgs {
 }
 
 /**
- * Client file, then ownership record, then journal row.
+ * Pending file, client file, ownership record, journal row, and the pending file goes again.
  *
  * The row is last on purpose: a record without a row is a thin history, while
  * a row without a record would advertise an operation the classifier cannot
  * corroborate. If either bookkeeping step fails we put the file back AND
  * restore the ownership the operation replaced.
+ *
+ * The pending file is for a process that dies between two of these steps:
+ * whoever locks the client file next settles the change from it
+ * (recovery.ts). Cline replaces two files and brings its own marker.
  */
 function commit(args: CommitArgs): WriteOutcome {
   const { io, clientId, configPath } = args;
+  if (!io.beginTransaction) {
+    try {
+      args.store.beginPendingOperation(args);
+    } catch (error) {
+      return refuseUnused(args, `${configPath} was left alone, because the change could not be recorded first: ${messageOf(error)}`);
+    }
+  }
   let transactionStarted = false;
   try {
     if (io.beginTransaction) {
@@ -173,14 +185,15 @@ function commit(args: CommitArgs): WriteOutcome {
     }
   } catch (error) {
     if (transactionStarted) return compensate(args, error, "could not write both Cline files");
+    if (!io.beginTransaction && !endUnwrittenOperation(args)) {
+      return {
+        ...refuse(clientId, "write_failed", args.state,
+          `${messageOf(error)}; ${configPath} may already hold the change. The next change to ${clientId} settles it.`, args.snapshotPath),
+        residual: true,
+      };
+    }
     if (error instanceof IntegrationWriteSizeError && args.snapshotPath) {
-      try {
-        args.store.discardUncommittedSnapshot(clientId, args.entry.opId);
-      } catch (cleanupError) {
-        return refuse(clientId, "write_failed", args.state,
-          `${messageOf(error)}; could not remove the unused backup: ${messageOf(cleanupError)}`, args.snapshotPath);
-      }
-      return refuse(clientId, "write_failed", args.state, messageOf(error));
+      return refuseUnused(args, messageOf(error));
     }
     return refuse(clientId, "write_failed", args.state, messageOf(error), args.snapshotPath);
   }
@@ -195,7 +208,7 @@ function commit(args: CommitArgs): WriteOutcome {
   } catch (error) {
     return compensate(args, error, "could not append the journal row");
   }
-  io.finishTransaction?.();
+  finish(args);
   return {
     ok: true,
     changed: true,
@@ -204,6 +217,38 @@ function commit(args: CommitArgs): WriteOutcome {
     opId: args.entry.opId,
     message: "ok",
   };
+}
+
+/** Refuse a change that never touched the client file, and drop the backup it does not need. */
+function refuseUnused(args: CommitArgs, message: string): WriteRefused {
+  if (args.snapshotPath) {
+    try {
+      args.store.discardUncommittedSnapshot(args.clientId, args.entry.opId);
+    } catch (cleanupError) {
+      return refuse(args.clientId, "write_failed", args.state,
+        `${message}; could not remove the unused backup: ${messageOf(cleanupError)}`, args.snapshotPath);
+    }
+  }
+  return refuse(args.clientId, "write_failed", args.state, message);
+}
+
+/** After a failed write: true when the client file still holds the old text, so nothing is left to recover. */
+function endUnwrittenOperation(args: CommitArgs): boolean {
+  try {
+    const current = args.io.readText(args.configPath);
+    if (current.kind === "failed" || (current.kind === "text" ? current.text : null) !== args.before) return false;
+  } catch {
+    // A guarded IO refuses a directory that was replaced meanwhile. What the file holds is unknown.
+    return false;
+  }
+  finish(args);
+  return true;
+}
+
+/** Nothing is left to recover. A pending file that cannot be removed is recognized as settled by its next reader. */
+function finish(args: CommitArgs): void {
+  if (args.io.beginTransaction) args.io.finishTransaction?.();
+  else try { args.store.endPendingOperation(args.entry); } catch { /* see above */ }
 }
 
 function compensate(args: CommitArgs, cause: unknown, what: string): WriteRefused {
@@ -226,7 +271,7 @@ function compensate(args: CommitArgs, cause: unknown, what: string): WriteRefuse
       message: `${what}, and the change could not be rolled back. The file or its ownership record is in an intermediate state; the backup is at ${args.snapshotPath ?? "(none)"}.`,
     };
   }
-  io.finishTransaction?.();
+  finish(args);
   return refuse(clientId, "write_failed", args.state, `${what}; the change was rolled back. Cause: ${messageOf(cause)}`, args.snapshotPath);
 }
 
@@ -988,45 +1033,72 @@ function currentPaths(frozen: FrozenIntegrationInput): ResolvedIntegrationPaths 
   }
 }
 
-/** Whether "path", taken from an ownership record or a journal row, is still a file this client may write. */
-function isDeclaredTarget(frozen: FrozenIntegrationInput, path: string): boolean {
+/** What "path", taken from an ownership record or a journal row, means to this client. Null when it may not write it. */
+function declaredTarget(frozen: FrozenIntegrationInput, path: string): IntegrationTarget | null {
   try {
     return declaredIntegrationTarget({
       clientId: frozen.clientId, configPath: path, resolvedConfigPath: currentPaths(frozen).configPath,
       env: frozen.env, home: frozen.home, io: frozen.io,
-    }) !== null;
+    });
   } catch (error) {
-    if (error instanceof ClientPathError) return false;
+    if (error instanceof ClientPathError) return null;
     throw error;
   }
+}
+
+/** The client's current provider store, where it has one. */
+function currentStorePath(frozen: FrozenIntegrationInput): string | undefined {
+  try {
+    return currentPaths(frozen).storePath
+      ?? INTEGRATION_CLIENTS[frozen.clientId].currentStore?.path(frozen.env, frozen.home, frozen.io);
+  } catch (error) {
+    // A store path that cannot be resolved names nothing to lock; target resolution reports it on its own.
+    if (!(error instanceof ClientPathError)) throw error;
+    return undefined;
+  }
+}
+
+/** Interrupted changes to files this client may still write: what each of them is about, and the file whose lock covers it. */
+function pendingFiles(
+  frozen: FrozenIntegrationInput,
+): Array<{ file: PendingOperationFile; target: IntegrationTarget; lock: string }> {
+  const pending = frozen.store.listPendingOperations().filter(file => file.clientId === frozen.clientId);
+  if (pending.length === 0) return [];
+  const storePath = currentStorePath(frozen);
+  const known = [currentPaths(frozen).configPath, storePath, frozen.store.readRecords()[frozen.clientId]?.configPath];
+  return pending.flatMap(file => {
+    const path = file.content.kind === "operation" ? file.content.operation.entry.configPath
+      : known.find(candidate => candidate !== undefined && pendingOperationKey(candidate) === file.key);
+    const target = path === undefined ? null : declaredTarget(frozen, path);
+    return target === null ? [] : [{ file, target, lock: target.configPath === storePath ? storeLockFile(frozen, storePath) : target.configPath }];
+  });
+}
+
+/** The file whose lock the writer of the client's store takes for it. */
+function storeLockFile(frozen: FrozenIntegrationInput, storePath: string): string {
+  return INTEGRATION_CLIENTS[frozen.clientId].currentStore?.lockFile?.(storePath) ?? storePath;
 }
 
 /**
  * Every file whose sibling lock this mutation needs, in the one order all operations take them.
  *
  * The resolved config file comes first. The recorded file follows when it is another one this client may still write
- * (Kilo, ZCode), or the journaled file for an undo. The client's current store comes last, under the lock its own
- * writer uses where the registry declares one. A file whose directory does not exist, or accepts no new file, has
- * no lock. The client's writer only ever holds one of these.
+ * (Kilo, ZCode), or the journaled file for an undo, and then the file of an interrupted change. The client's current
+ * store comes last, under the lock its own writer uses where the registry declares one. A file whose directory does
+ * not exist, or accepts no new file, has no lock. The client's writer only ever holds one of these.
  *
  * Keyed by the directory's identity and the file name: two spellings of one file, for example through a linked home,
  * are one lock, and a mutation that took both would wait for itself.
  */
 function lockFiles(frozen: FrozenIntegrationInput, journaledPath?: string): Map<string, string> {
-  const paths = currentPaths(frozen);
-  const { configPath } = paths;
-  const declared = INTEGRATION_CLIENTS[frozen.clientId].currentStore;
-  let storePath: string | undefined;
-  try {
-    storePath = paths.storePath ?? declared?.path(frozen.env, frozen.home, frozen.io);
-  } catch (error) {
-    // A store path that cannot be resolved names nothing to lock; target resolution reports it on its own.
-    if (!(error instanceof ClientPathError)) throw error;
-  }
+  const { configPath } = currentPaths(frozen);
+  const storePath = currentStorePath(frozen);
   const named = journaledPath ?? frozen.store.readRecords()[frozen.clientId]?.configPath;
   const files = [configPath];
-  if (named !== undefined && named !== configPath && named !== storePath && isDeclaredTarget(frozen, named)) files.push(named);
-  if (storePath !== undefined) files.push(declared?.lockFile?.(storePath) ?? storePath);
+  if (named !== undefined && named !== configPath && named !== storePath && declaredTarget(frozen, named) !== null) files.push(named);
+  const storeLock = storePath === undefined ? undefined : storeLockFile(frozen, storePath);
+  files.push(...pendingFiles(frozen).map(({ lock }) => lock).filter(lock => lock !== storeLock));
+  if (storeLock !== undefined) files.push(storeLock);
   const locks = new Map<string, string>();
   for (const file of files) {
     if (!canHoldLock(frozen.io, dirname(file))) continue;
@@ -1043,6 +1115,48 @@ function lockKey(file: string): string {
   } catch {
     return file;
   }
+}
+
+/**
+ * Finish or undo what a dead process left of its last change. Null when nothing is left to settle.
+ *
+ * Runs before the confirmation is validated, so an operator never confirms a state that recovery is about to correct.
+ *
+ * "held" are the lock keys this mutation holds. Which files are in question is read again here, and ZCode's data root
+ * can have changed since the last look at what to lock. A change whose own lock is not held may be somebody's work in
+ * progress, so it waits: the caller looks for missing locks again before it writes, and then starts over. A directory
+ * that accepts no lock accepts no commit either.
+ */
+function settleInterruptedChanges(frozen: FrozenIntegrationInput, held: readonly string[]): WriteRefused | null {
+  const { clientId, store } = frozen;
+  for (const { file, target, lock } of pendingFiles(frozen)) {
+    if (!held.includes(lockKey(lock))) continue;
+    const path = target.configPath;
+    const unsettled = (why: string): WriteRefused => ({
+      ...refuse(clientId, "unsafe", "unsafe",
+        `An earlier change to ${path} was interrupted and could not be settled: ${why}. Nothing was written. Its record is ${file.path}.`),
+      residual: true,
+    });
+    const { content } = file;
+    if (content.kind === "newer") return unsettled("a newer opencodex version wrote it; run that version once to finish it");
+    if (content.kind === "unreadable") return unsettled("its record cannot be read");
+    try {
+      if (content.kind === "damaged") {
+        // Nothing in it can be trusted. The client file is whole either way, and the classifier judges it as it is.
+        store.setAsidePendingOperation(file);
+        console.warn(`[integrations] ${file.path} is damaged and was kept as ${file.path}.corrupt`);
+      } else {
+        settlePendingOperation({
+          operation: content.operation, store,
+          io: clientId === "github-copilot-app" ? createGithubCopilotAppIO(frozen.io, path) : frozen.io,
+          format: target.format, jsonc: EXPORT_CLIENTS[clientId].jsonc,
+        });
+      }
+    } catch (error) {
+      return unsettled(messageOf(error));
+    }
+  }
+  return null;
 }
 
 /** How often one mutation starts over because the directory it was about to lock in came or went. */
@@ -1090,6 +1204,13 @@ function withClientLocks(
     };
     const next = missing();
     if (next !== undefined) return acquire(next);
+    if (pendingFiles(frozen).length > 0) {
+      const unsettled = await settledTransaction(frozen, () =>
+        // A file that appeared while this waited is locked below, and everything starts over from there.
+        missing() ? null : (journaledPath === undefined ? options?.guard : options?.restoreGuard)?.(frozen)
+          ?? settleInterruptedChanges(frozen, held));
+      if (unsettled) return unsettled;
+    }
     const refused = await options?.revalidate?.(frozen);
     if (refused) return refused;
     let appeared: [string, string] | undefined;
@@ -1126,7 +1247,7 @@ async function withClientLocksCreatingDirectory(
   // Only an undo may bring back an absent client home, and only for a file this client may still write.
   const mayCreate = () => journaledPath === undefined ? installed()
     : (!restoreRequiresHome || installed())
-      && isDeclaredTarget(frozen, target()) && restoreStoreDirectoryRefusal(frozen, target(), io) === null;
+      && declaredTarget(frozen, target()) !== null && restoreStoreDirectoryRefusal(frozen, target(), io) === null;
   const needsDirectory = () => mayCreate() && io.statKind(dirname(target())) === "missing";
   const created = new Set<string>();
   try {
@@ -1239,6 +1360,31 @@ export function disableIntegrationCoordinated(
   options?: CoordinatedIntegrationOptions,
 ): Promise<WriteOutcome> {
   return coordinatedWrite(input, disableIntegration, options, "disable");
+}
+
+/**
+ * Settle what a dead process left of its last change to this client, without making another one.
+ *
+ * Null when nothing is left. A client file whose directory is gone or accepts no new file keeps its pending change.
+ */
+export async function recoverIntegrationCoordinated(
+  input: IntegrationWriteInput,
+  options?: CoordinatedIntegrationOptions,
+): Promise<WriteRefused | null> {
+  const prepared = tryFreezeIntegrationInput(input);
+  if (!prepared.ok) return prepared.refusal;
+  const frozen = prepared.value;
+  const outcome = await withClientLocks(frozen, () => {
+    if (frozen.clientId === "cline") {
+      try { createClineIO(frozen.io, frozen.resolvedPaths.configPath, frozen.store, true); }
+      catch (error) {
+        if (!(error instanceof ClineTransactionError)) throw error;
+        return { ...refuse("cline", "unsafe", "unsafe", error.message, error.snapshotPath), residual: true };
+      }
+    }
+    return { ok: true, changed: false, state: "current", clientId: frozen.clientId, message: "nothing left to recover" };
+  }, options);
+  return outcome.ok ? null : outcome;
 }
 
 export async function restoreIntegrationCoordinated(

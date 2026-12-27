@@ -200,6 +200,17 @@ function reportRetainedCodexProviderTable(retained: RetainedCodexProviderTable):
   for (const line of retained.lines) console.log(`      ${line}`);
 }
 
+async function settleInterruptedIntegrations(): Promise<void> {
+  try {
+    const { recoverInterruptedIntegrations } = await import("../integrations/interrupted");
+    for (const { client, reason, away } of await recoverInterruptedIntegrations({ config: loadConfig })) {
+      if (!away) console.error(`⚠️  An interrupted change to the ${client} integration is not settled: ${reason}`);
+    }
+  } catch (error) {
+    console.error(`⚠️  Interrupted integration changes were not checked: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 async function refreshOwnedRaycastCatalog(
   config: ReturnType<typeof loadConfig>,
   port: number,
@@ -768,6 +779,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   if (!startupSync.ran) console.log(startupLeftCodexNativeLine(localClientSkipReason(config), server.port ?? port));
   // #7423: routing an update kept in place for this proxy is ours once the startup sync published.
   if (!siblingStart && startupSync.published) completeUpdateTeardownHandover(pid => isProcessAlive(pid) && isLikelyOcxProcess(pid));
+  await settleInterruptedIntegrations(); // before the refresh below, which only touches what the records name
   await refreshOwnedRaycastCatalog(config, port);
   if (!cleaned && !shuttingDown) healthSentinel = startServiceHealthSentinel(config); // after startup reconciliation; never mid-boot or mid-drain
   // #1046: one warning per startup, after BOTH writes. The server's cache

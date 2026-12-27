@@ -2721,6 +2721,8 @@
 1	a Windows ocx that cannot be contained in a kill-on-close job is refused before it runs
 1	a Windows update kill still fails while the PID refuses the probe or stays the same live process
 1	a Windows update kill whose target exited before taskkill reached it is a completed stop
+1	a ZCode change interrupted in a data root the settings name only later is settled under that file's lock
+1	a ZCode root that changes between the last lock check and recovery does not settle a file somebody else holds
 1	a __proto__ key stays an own property and never becomes the prototype
 1	a background message-thread continuation stays on its upstream subscription at hard reserve
 2	a background request honors a key scoped to $label
@@ -8302,6 +8304,7 @@
 1	ocx restore on an upgraded linked Home with no saved route intent keeps Children on Codex
 1	ocx start recovers records an earlier run of its PID left in the same place
 1	ocx start reports an ownership refusal and, only as a service, waits before exiting 1
+1	ocx start settles a change whose process was killed
 1	ocx start still refuses a same-PID record written somewhere else
 1	ocx status --json and the proxy line name the refusal a start would meet
 1	ocx stop rechecks Link ownership before forced fallback after an unanswered stop
@@ -26239,6 +26242,15 @@
 2	phase + ": an http hostname that resolves publicly is refused and the key is never sent"
 2	phase + ": an http local address literal with allowPrivateNetwork still reaches the pinned address"
 2	phase + ": an http request is refused while a proxy applies, even when local DNS cannot answer"
+# a client file edited between the crash and the restart
+5	`${operation}: a block written by hand after an older version removed ours is never claimed`
+1	a client file deleted after the crash stays deleted
+1	an edit beside our block survives, and the change is recorded or dropped by what the file holds
+1	an edit inside our block survives and stays a conflict the operator decides
+1	an older version that was killed too, a shortened history file or a cleanup does not bring the claim back
+1	another program's temporary file with the same name pattern is left alone
+1	our block edited during a refresh keeps the earlier ownership and a reachable backup
+1	ownership a later operation wrote is kept
 # a client that moved its provider store
 1	a failed store observation cannot write the legacy file
 1	a non-file store is refused rather than treated as an absent store
@@ -26409,6 +26421,15 @@
 1	stops the update when a newer OpenCodex wrote the manifest
 1	stops the update when the manifest cannot be read
 1	stops the update when the manifest is damaged, and says how to repair it
+# a history file that ends in a torn row
+1	a finished change whose pending file stayed does not take back what followed it
+1	a row an earlier version glued to a torn one stays uncertain
+1	a row of a newer version stays in history, and retention keeps its backup
+1	a stored backup without its path is no row
+1	a torn row proves its own operation was not committed
+1	an unknown field named like a tombstone neither hides a row nor retires another
+1	only a complete row counts as the commit, and a damaged line does not hold recovery up
+1	the next row is not swallowed by it
 # a hop is recorded as taken only after its dispatch is admitted
 1	a later target refused by the send budget leaves no taken event
 1	a proactive hop whose first reservation is refused leaves no taken event
@@ -26578,6 +26599,13 @@
 1	an unchanged roster keeps the identity a caller is already holding
 1	changing what the roster depends on retires the snapshot
 1	the snapshot does not share objects with the caller that produced it
+# a process killed inside a client change
+4	`${clientId}: a restart finds an apply complete or absent at every step`
+5	`${operation}: a restart finds the change complete or absent at every step`
+1	a change that keeps the bytes and only takes ownership is finished, because the file already holds it
+1	an undo that removes the file it once created is settled too
+1	recovering twice changes nothing more
+1	the next change to the client recovers without a restart, and says what it did to a recovered state
 # a prototype-shaped model id resolves to no override
 4	%s yields null rather than an inherited function
 1	so the behavior fingerprint stays computable
@@ -38482,6 +38510,11 @@
 1	retries a 502 then returns the 200; failed body is cancelled
 1	returns the 5xx as-is when the caller aborted
 1	the structured codes name the post-send verdicts and the proxy's own refusal
+# fields and versions this opencodex does not know
+8	a damaged file (%s) is kept as evidence and does not decide anything
+1	a newer version is never touched, and only its own client waits for it
+1	an unknown field does not survive only as long as recovery succeeds
+1	unknown fields reach the history row and the ownership record, and stay there through later changes
 # file identity caller stats
 1	detects a numeric identity observation
 32	path
@@ -53976,6 +54009,14 @@
 1	nothing applied: leave both alone
 1	partially applied: roll back to the pre-image
 1	rollback deletes a file the pre-image says should not exist
+# recovery at start
+1	Cline's own two-file marker is settled as well
+1	a change another process is still making is left to it
+1	a client directory that is away keeps its change until it is back
+1	a file this configuration does not name is reported and not touched
+1	every client is settled, and one that cannot be does not stop the others
+1	the GitHub Copilot app database is judged by its rows
+1	without anything interrupted it reads no configuration and creates nothing
 # recovery consumers see the fallback message
 1	a nonblank primary message still wins over a conflicting fallback
 1	encrypted function output rejection behind a blank primary message
@@ -53986,6 +54027,12 @@
 1	the kinds that drive different recoveries do not share one cause
 # recovery limiter wiring is reachable from production (#4701)
 1	a production Responses dispatch records demand in the shared limiter
+# recovery of profile stores
+1	a Hermes profile that was removed is away, not a failure
+1	a damaged pending file of a profile is set aside without a new change
+2	a named Hermes profile is settled in its own store while HERMES_HOME names %s home
+1	an Aside pending file that is a link is refused, and other clients are still settled
+1	an Aside profile is settled in its own store
 # recovery refuses a wrong-family echoed routing header
 6	refuses %s
 # recycling exit flag (#563)
@@ -61750,6 +61797,16 @@
 1	a namespaced helper gets canonical and dotted spellings but no bare alias
 1	a non-helper namespaced tool keeps all three spellings
 1	the namespaced spellings themselves are still admitted
+# the pending file of a change
+1	a change that cannot be written down first does not touch the client file
+1	a recovery that is interrupted itself starts again from the same file
+1	a rollback that failed in the process is settled by the next change
+1	a write that failed after it landed is reported, and the next change settles it
+1	a write that failed before it changed anything leaves nothing to recover
+1	after a cleanup of the backups nothing is claimed, and the change leaves no file behind
+1	an unreadable ownership file stops recovery and the change that asked for it
+1	is on disk before the client file is touched, private, and gone after the row
+1	the marker of a change goes with a pending file that could not be written, and is no backup
 # the pinned Codex binary of the release gate: what is hashed is what runs
 1	a bare name runs the file that was hashed, not another codex on PATH
 1	a file without execute permission is refused (POSIX permissions)
@@ -63144,6 +63201,10 @@
 1	quota history is a protected bounded cached read for stored pool accounts
 1	reset-first round-trips through Codex settings and generic pools, never Anthropic
 1	reset-near-weighted round-trips for Anthropic and Codex
+# uninstall after a crash
+1	a block the crash left without ownership is removed too
+1	a client directory that is away stops the uninstall, because the block comes back with it
+1	an interrupted change that cannot be settled keeps the recovery state
 # uninstall after a full fill
 1	builds, manifest, markers, a stale lock and leftover temps all go, and uninstall ends removed
 # uninstall argument validation
