@@ -112,8 +112,9 @@ OpenCodex package, including packages with build scripts and integration tests.
     [lints.clippy]
     disallowed_methods = "deny"
 
-The selector rejects missing wiring and closer Clippy configurations. The imported
-`goat2/` workspace keeps upstream style and stays outside the port rules. Its license,
+The selector rejects missing wiring and closer Clippy configurations. The family scripts
+generate and verify a separate `goat2/clippy.toml` to stop Clippy inheriting this list
+under `-D warnings`. The imported crates keep upstream style. Their license,
 TLS and import integrity checks still apply.
 
 - Give each task a shutdown owner. Existing spawns name the join handle, guard,

@@ -64,6 +64,12 @@ debug = false
     throw new Error(`Expected a disallowed_methods error in each module, got ${[...rejected]}\n${result.stderr}`);
   }
   console.log("Clippy rejected each control:", names.join(", "));
+  // An imported package must accept the same calls under -D warnings. Copy
+  // the generated config into the probe rather than writing to the import.
+  writeFileSync(join(cwd, "clippy.toml"), readFileSync(join(root, "native/goat2/clippy.toml")));
+  const family = cargo("clippy", "--offline", "--locked", "--all-targets", "--", "-D", "warnings");
+  if (!family.success) throw new Error(family.stderr.toString());
+  console.log("The imported workspace configuration accepted all controls.");
 } finally {
   rmSync(cwd, { recursive: true, force: true });
 }
