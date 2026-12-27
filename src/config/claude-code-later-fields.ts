@@ -33,17 +33,16 @@ const record = (value: unknown): ConfigRecord | undefined =>
 export function withLaterClaudeCodeFields(
   live: OcxClaudeCodeConfig | undefined, baseline: unknown, persisted: unknown, reconcile: Reconcile,
 ): OcxClaudeCodeConfig | undefined {
-  const disk = record(persisted);
+  // A block removed from the file took its later fields with it. A malformed one says nothing about them.
+  const disk = persisted === undefined ? {} : record(persisted);
   if (!live || !disk) return live;
   const before = record(baseline) ?? {};
   const next = structuredClone(live) as ConfigRecord;
   reconcile(next, before, disk, KNOWN_FIELDS);
-  // Held before and gone now is an explicit reset, which clears every tier.
-  if (next.tierModels !== undefined || before.tierModels === undefined) {
-    const tiers = record(next.tierModels) ?? {};
-    reconcile(tiers, record(before.tierModels) ?? {}, record(disk.tierModels) ?? {}, KNOWN_TIERS);
-    if (Object.keys(tiers).length > 0) next.tierModels = tiers;
-    else delete next.tierModels;
-  }
+  // Always merged: clearing the last known tier looks like a reset here, so the save is told of a reset.
+  const tiers = record(next.tierModels) ?? {};
+  reconcile(tiers, record(before.tierModels) ?? {}, record(disk.tierModels) ?? {}, KNOWN_TIERS);
+  if (Object.keys(tiers).length > 0) next.tierModels = tiers;
+  else delete next.tierModels;
   return next as OcxClaudeCodeConfig;
 }

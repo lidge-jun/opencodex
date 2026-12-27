@@ -175,3 +175,37 @@ test("what a later build changes in the file while the server runs survives a Cl
   expect((await put({ tierModels: null })).status).toBe(200);
   expect(onDisk().claudeCode).not.toHaveProperty("tierModels");
 });
+
+test("clearing the last known tier keeps a later build's tier that is only on disk", async () => {
+  start({ opus: "a/old" });
+  editDisk({ opus: "a/old", mythos: "a/later" });
+  expect((await put({ tierModels: { opus: "", sonnet: "", haiku: "", fable: "" } })).status).toBe(200);
+  expect(onDisk().claudeCode?.tierModels).toEqual({ mythos: "a/later" });
+  expect(await served()).toEqual({ mythos: "a/later" });
+});
+
+test.each([[{}], [{ autoContext: false }]])("tierModels: null clears tiers the server never held, with %o", async extra => {
+  start();
+  editDisk({ opus: "a/x", mythos: "a/later" });
+  expect((await put({ tierModels: null, ...extra })).status).toBe(200);
+  expect(onDisk().claudeCode).not.toHaveProperty("tierModels");
+  expect(await served()).toEqual({});
+});
+
+test("a tier edit drops a known tier that is not a string on disk", async () => {
+  start({ opus: "a/old" });
+  editDisk({ opus: 42 as unknown as string, mythos: "a/later" });
+  expect((await put({ tierModelEdits: { sonnet: "a/s" } })).status).toBe(200);
+  expect(onDisk().claudeCode?.tierModels).toEqual({ sonnet: "a/s", mythos: "a/later" });
+  expect(await served()).toEqual({ sonnet: "a/s", mythos: "a/later" });
+});
+
+test("later fields do not return after the whole block was removed from the file", async () => {
+  start({ opus: "a/old", mythos: "a/later" });
+  const config = onDisk() as Record<string, unknown>;
+  delete config.claudeCode;
+  writeFileSync(getConfigPath(), JSON.stringify(config));
+  expect((await put({ autoContext: false })).status).toBe(200);
+  expect(onDisk().claudeCode).toMatchObject({ autoContext: false, tierModels: { opus: "a/old" } });
+  expect(onDisk().claudeCode?.tierModels).not.toHaveProperty("mythos");
+});

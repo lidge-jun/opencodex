@@ -17,7 +17,7 @@ export function applyClaudeTierEdits(current: unknown, edits: ClaudeTierEdits): 
     const edit = edits[tier];
     if (edit !== undefined) next.set(tier, edit);
     const value = next.get(tier);
-    if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) next.delete(tier);
+    if (typeof value !== "string" || value.trim() === "") next.delete(tier);
   }
   return next.size > 0 ? Object.fromEntries(next) as ClaudeTierModels : undefined;
 }

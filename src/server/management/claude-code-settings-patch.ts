@@ -149,9 +149,12 @@ export function prepareClaudeCodePatch(config: OcxConfig, body: Record<string, u
       next.blockedSkills = (body.blockedSkills as string[]).map(s => s.trim());
     }
   }
+  // For the save: the named tiers to change on disk, or null to clear every tier there.
+  let tierEdits: ClaudeTierEdits | null | undefined;
   if (body.tierModels !== undefined) {
     // Family defaults also serve third-party callers that request native tier aliases.
     if (body.tierModels === null) {
+      tierEdits = null;
       delete next.tierModels;
     } else if (!isPlainObject(body.tierModels)) {
       return jsonResponse({ error: "tierModels must be an object with string values, or null" }, 400);
@@ -166,7 +169,6 @@ export function prepareClaudeCodePatch(config: OcxConfig, body: Record<string, u
       else delete next.tierModels;
     }
   }
-  let tierEdits: ClaudeTierEdits | undefined;
   if (body.tierModelEdits !== undefined) {
     // Changes only the named tiers. The caller hands tierEdits to the save, which applies them to
     // the tiers on disk, so a tier another process or request saved meanwhile is kept.

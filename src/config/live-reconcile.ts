@@ -745,9 +745,10 @@ export function rebaseAdoptedProvider(config: OcxConfig, name: string, field?: k
  * saves.
  *
  * `claudeTierEdits` are the tiers of `claudeCode.tierModels` this save is about. They are applied to
- * the tiers on disk under the lock, so every other tier keeps its disk value.
+ * the tiers on disk under the lock, so every other tier keeps its disk value. `null` clears every tier,
+ * also one that only a later build knows.
  */
-export function saveConfigPreservingClaudeCode(config: OcxConfig, claudeTierEdits?: ClaudeTierEdits): void {
+export function saveConfigPreservingClaudeCode(config: OcxConfig, claudeTierEdits?: ClaudeTierEdits | null): void {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
   assertConfigSavable(config);
@@ -865,7 +866,12 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig, claudeTierEdit
         }
       }
     }
-    if (claudeTierEdits && onDisk !== undefined) {
+    if (claudeTierEdits === null) {
+      if (config.claudeCode) {
+        config.claudeCode = { ...config.claudeCode };
+        delete config.claudeCode.tierModels;
+      }
+    } else if (claudeTierEdits && onDisk !== undefined) {
       const tierModels = applyClaudeTierEdits(normalizePersistedClaudeCode(knownConfigBlock(onDisk, "claudeCode"))?.tierModels, claudeTierEdits);
       config.claudeCode = { ...config.claudeCode, tierModels };
       if (!tierModels) delete config.claudeCode.tierModels;
