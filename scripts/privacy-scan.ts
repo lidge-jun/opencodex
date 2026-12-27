@@ -62,6 +62,38 @@ const SPONSORSHIP_CONTACT_FILES = new Set(["SPONSORS.md", "README.md"]);
 const hasRustLines = (file: string): boolean => file.endsWith(".rs") || file.endsWith(".patch");
 
 /**
+ * Says for an offset in the text whether it belongs to Rust code: all of a source, and in a patch the hunks
+ * of Rust files. The headers of a patch and its other hunks get none of the allowances for Rust.
+ */
+function rustCode(file: string, text: string): (offset: number) => boolean {
+  if (!file.endsWith(".patch")) return () => file.endsWith(".rs");
+  const ranges: [number, number][] = [];
+  let names: string[] = [];
+  // Lines of the hunk that are still to come. Without the count a removed "-- a/x.rs" looks like a header.
+  let before = 0;
+  let after = 0;
+  let start = 0;
+  for (const line of text.split("\n")) {
+    const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+    const inside = (before > 0 || after > 0) && !line.startsWith("diff --git ");
+    if (inside) {
+      if (!/^[+\\]/.test(line)) before -= 1;
+      if (!/^[-\\]/.test(line)) after -= 1;
+    } else {
+      before = after = 0;
+      if (hunk) { before = Number(hunk[1] ?? 1); after = Number(hunk[2] ?? 1); }
+      else if (line.startsWith("diff --git ")) names = [];
+      else if (line.startsWith("--- ")) names = [line.slice(4)];
+      else if (line.startsWith("+++ ")) names.push(line.slice(4));
+    }
+    const files = names.map(name => name.split("\t")[0]!.trimEnd()).filter(name => name !== "/dev/null");
+    if ((inside || hunk) && files.length && files.every(name => name.endsWith(".rs"))) ranges.push([start, start + line.length]);
+    start += line.length + 1;
+  }
+  return offset => ranges.some(([from, to]) => from <= offset && offset < to);
+}
+
+/**
  * Made-up secrets in the unchanged copies under native/goat2: the fixtures of a redaction library are
  * strings that look like keys. The file holds the path and the SHA-256 of each value, never the value, and
  * both have to match. So a new value in the same file is a finding, and so is a known value elsewhere.
@@ -87,7 +119,7 @@ export function privacyAllowText(allow: PrivacyAllow): string {
 
 /**
  * Home directory names Rust sources use in examples. Rust keeps unit tests beside the code, so the
- * allowance covers every .rs file, and patches of them. Each entry is a name a human chose as obviously made up, and
+ * allowance covers every .rs file, and the hunks of a patch that change one. Each entry is a name a human chose as obviously made up, and
  * adding one is a reviewed change.
  */
 const RUST_PLACEHOLDER_HOME_USERNAMES = new Set([
@@ -196,9 +228,9 @@ function isGitAttributionContext(line: string): boolean {
     // Requires the 7+ hex SHA, so an arbitrary table of contacts is not covered.
     || (/^\s*\|/.test(line) && /\b[0-9a-f]{7,40}\b/.test(line));
 }
-function isAllowedHomePath(file: string, username: string): boolean {
+function isAllowedHomePath(file: string, username: string, rust: boolean): boolean {
   if (file === DEVLOG_PUBLICATION_PROOF_FILE && username === DEVLOG_PUBLICATION_PROOF_HOME_USERNAME) return true;
-  if (hasRustLines(file) && RUST_PLACEHOLDER_HOME_USERNAMES.has(username)) return true;
+  if (rust && RUST_PLACEHOLDER_HOME_USERNAMES.has(username)) return true;
   if (file.startsWith("tests/") && (username === "example" || username === "test" || username === "x")) {
     return true;
   }
@@ -326,13 +358,14 @@ export function scanText(file: string, source: string, allow: PrivacyAllow = new
   const findings: Finding[] = [];
   // The + or - in front of a changed line is not part of it, and /home counts only where a path starts.
   const text = file.endsWith(".patch") ? source.replace(/^[+-]/gm, " ") : source;
+  const isRust = rustCode(file, source);
   addFindingsForPattern(
     findings,
     file,
     text,
     "home-path",
     hasRustLines(file) ? RUST_HOME_PATH : /\/Users\/([A-Za-z0-9_-]+)\//g,
-    match => isAllowedHomePath(file, match[1] ?? ""),
+    match => isAllowedHomePath(file, match[1] ?? "", isRust(match.index ?? 0)),
   );
   addFindingsForPattern(
     findings,
@@ -342,7 +375,7 @@ export function scanText(file: string, source: string, allow: PrivacyAllow = new
     /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
     match =>
       isAllowedEmail(file, match[0])
-      || (hasRustLines(file) && RUST_PLACEHOLDER_URL_USERINFO.test(text.slice(0, (match.index ?? 0) + match[0].indexOf("@")).slice(-40)))
+      || (isRust(match.index ?? 0) && RUST_PLACEHOLDER_URL_USERINFO.test(text.slice(0, (match.index ?? 0) + match[0].indexOf("@")).slice(-40)))
       || (file.startsWith("devlog/") && isGitAttributionContext(lineAt(text, match.index ?? 0))),
   );
   addFindingsForPattern(

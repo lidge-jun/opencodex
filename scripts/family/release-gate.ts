@@ -4,7 +4,8 @@
  *
  * Refuses a release whose source still carries a patch of native/goat2 that was already pending when the
  * previous stable release came out. release.yml runs it before packaging and again before npm publish, and
- * scripts/release.ts runs the same check before it dispatches.
+ * scripts/release.ts runs the same check before it dispatches. A resumed release skips it, because npm has that
+ * version already and nothing is published there again.
  *
  * It reads the files of the source commit with the code of the trusted revision, uses no network and takes
  * no setting from the environment. Everything it cannot read is a refusal. A source from before native/goat2

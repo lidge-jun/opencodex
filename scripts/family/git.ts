@@ -5,14 +5,14 @@
  * Upstream objects are never borrowed through GIT_ALTERNATE_OBJECT_DIRECTORIES: the result would point to
  * objects that disappear with the cache clone. Files are copied and hashed again instead.
  */
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { withoutGitRepositoryEnv } from "../git-repository-env";
 import { FAMILY_DIR, FamilyError } from "./lock";
 
 export interface Entry { path: string; mode: string; type: string; sha: string }
-interface RunOptions { input?: Uint8Array | string; index?: string; allowFailure?: boolean }
+interface RunOptions { input?: Uint8Array | string; index?: string; allowFailure?: boolean; workTree?: string }
 interface RunResult { ok: boolean; stdout: Buffer; stderr: string }
 
 /** Settings of the person who runs the script must not change bytes or the patch format. */
@@ -37,11 +37,13 @@ export class Git {
     return new Git(resolve(dir), ["--git-dir", "."], "the upstream clone");
   }
 
+  /** workTree is a folder that takes the place of the checked out files. */
   run(args: string[], options: RunOptions = {}): RunResult {
+    const elsewhere = options.workTree === undefined ? {} : { GIT_DIR: this.text(["rev-parse", "--absolute-git-dir"]), GIT_WORK_TREE: options.workTree };
     // An object ID has to mean that object. git replace could put another commit or file in its place.
     const result = Bun.spawnSync(["git", ...this.select, "--no-replace-objects", ...FIXED_CONFIG, "--literal-pathspecs", ...args], {
-      cwd: this.folder,
-      env: { ...withoutGitRepositoryEnv(process.env), LC_ALL: "C", ...(options.index ? { GIT_INDEX_FILE: options.index } : {}) },
+      cwd: options.workTree ?? this.folder,
+      env: { ...withoutGitRepositoryEnv(process.env), LC_ALL: "C", ...(options.index ? { GIT_INDEX_FILE: options.index } : {}), ...elsewhere },
       stdin: options.input === undefined ? "ignore" : Buffer.from(options.input as Uint8Array),
       stdout: "pipe", stderr: "pipe",
     });
@@ -144,8 +146,11 @@ export class FamilyIndex {
   /** Applies a patch to this index. False when it does not apply. A conflict stays in this index only. */
   apply(patch: Uint8Array, options: { reverse?: boolean; threeWay?: boolean; check?: boolean } = {}): { ok: boolean; stderr: string } {
     if (!patch.length) return { ok: true, stderr: "" };
+    // For a file that both sides added git writes the conflict to the working tree, in spite of --cached.
+    const workTree = join(dirname(this.file), "files");
+    mkdirSync(workTree, { recursive: true });
     return this.git.run(["apply", "--cached", ...(options.reverse ? ["--reverse"] : []), ...(options.threeWay ? ["--3way"] : []),
-      ...(options.check ? ["--check"] : []), "-"], { index: this.file, input: patch, allowFailure: true });
+      ...(options.check ? ["--check"] : []), "-"], { index: this.file, input: patch, allowFailure: true, workTree });
   }
 }
 
@@ -157,13 +162,19 @@ export async function withFamilyIndex<T>(git: Git, tree: string, use: (index: Fa
 
 /** Refuses to start on uncommitted changes in native/goat2, which the scripts would overwrite. */
 export function requireCleanFamily(git: Git): void {
+  // Writing the finished index fails while any path of the repository has a conflict.
+  if (git.run(["ls-files", "--unmerged", "-z"]).stdout.length) throw new FamilyError("the index has unresolved conflicts. Settle them first");
   const dirty = git.run(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", FAMILY_DIR]).stdout.toString().split("\0").filter(Boolean);
   if (dirty.length) throw new FamilyError("uncommitted changes in " + FAMILY_DIR + ". Commit or remove them first:\n  " + dirty.join("\n  "));
 }
 
-/** Writes a finished tree to the working tree and the index. git apply changes everything or nothing. */
-export function materialize(git: Git, tree: string): string[] {
-  const before = git.familyTree("HEAD") ?? git.emptyTree();
+/**
+ * Writes a finished tree to the working tree and the index. git apply changes everything or nothing. start is
+ * native/goat2 in the commit that the tree was made from: a commit since then would be undone.
+ */
+export function materialize(git: Git, tree: string, start: string | null): string[] {
+  if (git.familyTree("HEAD") !== start) throw new FamilyError("another commit changed " + FAMILY_DIR + " in the meantime. Run the command again");
+  const before = start ?? git.emptyTree();
   const patch = git.diffTrees(before, tree);
   if (patch.length) git.run(["apply", "--index", "--binary", "--directory=" + FAMILY_DIR, "-"], { input: patch });
   const written = git.familyTree(git.text(["write-tree"]));

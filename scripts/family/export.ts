@@ -7,7 +7,7 @@
  * depends on a change upstream will not see: commit those separately.
  */
 import { parseArgs } from "node:util";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cargoLockfile, type Lockfile } from "./assemble";
 import { checkTree } from "./check";
@@ -19,6 +19,13 @@ import { crateManifests, isVerbatim, patchPath } from "./tree";
 import { renderWorkspace, workspaceProblems } from "./workspace";
 
 export interface ExportOptions { root: string; title: string; name?: string; since?: string; lockfile?: Lockfile }
+
+/** Puts a file in place at once, so a failed write leaves the old one whole. */
+function replaceFile(path: string, content: Uint8Array): void {
+  const temporary = path + "." + process.pid + ".tmp";
+  try { writeFileSync(temporary, content); renameSync(temporary, path); }
+  catch (error) { rmSync(temporary, { force: true }); throw error; }
+}
 
 export async function exportPatch(options: ExportOptions): Promise<{ patch: string; lock: FamilyLock }> {
   const git = Git.checkout(options.root);
@@ -68,7 +75,7 @@ export async function exportPatch(options: ExportOptions): Promise<{ patch: stri
   if (checked.problems.length) throw new FamilyError("the patch does not lead back to upstream's files:\n  " + checked.problems.join("\n  "));
 
   mkdirSync(join(options.root, FAMILY_DIR, PATCH_DIR), { recursive: true });
-  for (const [path, content] of files.set(LOCK_FILE, Buffer.from(serializeLock(next)))) writeFileSync(join(options.root, FAMILY_DIR, path), content);
+  for (const [path, content] of files.set(LOCK_FILE, Buffer.from(serializeLock(next)))) replaceFile(join(options.root, FAMILY_DIR, path), content);
   git.run(["add", "-A", "--", FAMILY_DIR]);
   return { patch, lock: next };
 }

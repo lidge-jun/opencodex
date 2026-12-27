@@ -50,7 +50,7 @@ export async function importFamily(options: ImportOptions): Promise<{ changed: s
     privacyAllow: git.blob(current + ":" + PRIVACY_ALLOW), acceptPrivacyValues: options.acceptPrivacyValues ?? false,
     lockfile: options.lockfile ?? cargoLockfile,
   });
-  return { changed: materialize(git, result.tree), dropped: result.dropped, notes: result.notes, lock: result.lock };
+  return { changed: materialize(git, result.tree, current), dropped: result.dropped, notes: result.notes, lock: result.lock };
 }
 
 if (import.meta.main) {

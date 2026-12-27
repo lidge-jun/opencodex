@@ -84,13 +84,10 @@ export function outsideReferences(crate: string, sources: ReadonlyMap<string, st
   for (const [file, source] of sources) {
     const tokens = tokenize(source);
     const here = posix.dirname(file);
+    for (const path of pathTargets(file, tokens)) need(path, file);
     for (const [index, token] of tokens.entries()) {
       if (token.kind === "string") {
         literals.push({ text: token.text, from: file });
-        // #[path = "..."], also inside cfg_attr.
-        if (tokens[index - 1]?.text === "=" && tokens[index - 2]?.text === "path" && "[,(".includes(tokens[index - 3]?.text ?? " ")) {
-          need(posix.normalize(posix.join(here, token.text)), file);
-        }
         if (token.text === "CARGO_MANIFEST_DIR") {
           searchLiterals = true;
           const { path, complete } = runtimePath(tokens, index, crate);
@@ -259,9 +256,27 @@ export function publicReexports(source: string): Set<string> {
   return found;
 }
 
-/** The files that #[path = "..."] names, relative to the folder of the file. */
-export function pathAttributes(file: string, source: string): string[] {
-  const tokens = tokenize(source);
-  return tokens.flatMap((token, index) => token.kind === "string" && tokens[index - 1]?.text === "=" && tokens[index - 2]?.text === "path" && "[,(".includes(tokens[index - 3]?.text ?? " ")
-    ? [posix.normalize(posix.join(posix.dirname(file), token.text))] : []);
+/** Whether a file is mod.rs or the root of a library, program, test, example or build script. */
+const isRootFile = (file: string): boolean => /(?:^|\/)(?:mod|lib|main|build)\.rs$/.test(file) || /\/src\/bin\/[^/]+\.rs$/.test(file)
+  || (/\/(?:tests|benches|examples)\/[^/]+\.rs$/.test(file) && !file.includes("/src/"));
+
+/**
+ * The files that #[path = "..."] names, also inside cfg_attr. The path starts from the folder of the file. In
+ * an inline module it starts from the folder of that module, which for x.rs is below x/.
+ */
+function pathTargets(file: string, tokens: readonly Token[]): string[] {
+  const found: string[] = [];
+  const here = posix.dirname(file);
+  const own = isRootFile(file) ? here : file.replace(/\.rs$/, "");
+  /** One entry for each open brace: the name of the inline module it opens, or null. */
+  const open: (string | null)[] = [];
+  for (const [index, token] of tokens.entries()) {
+    if (token.kind === "mark" && token.text === "{") open.push(tokens[index - 2]?.text === "mod" ? tokens[index - 1]!.text : null);
+    if (token.kind === "mark" && token.text === "}") open.pop();
+    if (token.kind !== "string" || tokens[index - 1]?.text !== "=" || tokens[index - 2]?.text !== "path" || !"[,(".includes(tokens[index - 3]?.text ?? " ")) continue;
+    const modules = open.filter(name => name !== null);
+    found.push(posix.normalize(posix.join(modules.length ? own : here, ...modules, token.text)));
+  }
+  return found;
 }
+export const pathAttributes = (file: string, source: string): string[] => pathTargets(file, tokenize(source));

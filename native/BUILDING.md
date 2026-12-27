@@ -62,6 +62,10 @@ folder need a clone of the upstream repository outside this checkout:
 
     git clone --bare --single-branch --branch goat2 https://github.com/goat-si/goat "$CACHE"
 
+The scripts read that clone as it is. Bring an older one up to date before an import:
+
+    git --git-dir "$CACHE" fetch origin goat2:goat2
+
 | Task | Command |
 | --- | --- |
 | Compare the committed files, or the staged ones | `bun run family:check`, `bun run family:check --staged` |
@@ -79,7 +83,11 @@ folder need a clone of the upstream repository outside this checkout:
   in a manual run of `rust-crates.yml`. A pull request has no tags and does not check the age.
 - `family:import` stops when a patch conflicts and changes nothing.
 - Test data there contains made-up keys. `privacy-allow.json` holds their hashes, each for one file. A new
-  value fails `bun run privacy:scan`. Look at it, then repeat the command with `--accept-privacy-values`.
+  value fails `bun run privacy:scan`. Look at it first. To accept it, undo what `family:add` or
+  `family:import` staged with `git restore --staged --worktree native/goat2`, and run that command again with
+  `--accept-privacy-values`. When the files are committed already, run
+  `bun run family:import --cache "$CACHE" --to <commit in family.lock> --accept-privacy-values`.
+- `family:add --with` takes a file without the executable bit. For one with it, name its folder.
 - Until a crate can be imported whole, an `ocx-*` crate may hold a part of it. Such a file names its source on
   line 1, stays private to its crate and is listed in `scripts/family/partial-copies.json`. The check finds a
   copy without that line when the file names goat2 or when the crate it comes from is in `goat2/`. It cannot

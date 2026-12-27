@@ -1726,7 +1726,7 @@ jobs:
           fi
           if [ "$RESUME" = true ] && [ -n "$existing_tag_sha" ]; then allow="--allow-existing-tag-at-head"; fi
           git tag --list 'v*' | bun scripts/version-line.ts assert-releasable "$RELEASE_VERSION" ${allow:+"$allow"}
-          bun scripts/family/release-gate.ts --source "$SOURCE_SHA" --before "$RELEASE_VERSION"
+          [ "$RESUME" = true ] || bun scripts/family/release-gate.ts --source "$SOURCE_SHA" --before "$RELEASE_VERSION"
 
       # What the Windows legs recorded about signing (#7207). A failed download leaves no records, and the notes then
       # claim no signature (scripts/release-signing-footer.ts). A record counts only when its digest is the one the

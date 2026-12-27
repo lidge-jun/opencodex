@@ -147,7 +147,11 @@ describe("the release workflow", () => {
     const lines = step.run!.trim().split("\n").map(line => line.trim());
     expect(lines[0]).toBe("set -euo pipefail");
     expect(lines[1]).toBe("git fetch --force --tags origin");
-    expect(lines.at(-1)).toBe(GATE);
+    expect(lines.at(-1)).toBe('[ "$RESUME" = true ] || ' + GATE);
+    // A resume skips it, so nothing on that path may publish to npm.
+    const publish = steps.filter(candidate => /^\s*npm publish\b/m.test(candidate.run ?? ""));
+    expect(publish.map(candidate => candidate.name)).toEqual(["Publish verified npm tarball"]);
+    expect(publish[0]!.run!.replace(/\s+/g, " ")).toMatch(/^set -euo pipefail if \[ "\$RESUME" = true \]; then .*exit 1 fi echo "[^"]*npm publish skipped\." else npm publish [^;]* fi /);
     expect(step.if).toBeUndefined();
     expect(step["continue-on-error"]).toBeUndefined();
     expect(steps.indexOf(step)).toBeLessThan(steps.findIndex(candidate => candidate.name === "Publish verified npm tarball"));
@@ -168,10 +172,10 @@ describe("the release workflow", () => {
       // The step names its scripts relative to the checkout.
       rmSync(fixture.path("scripts"), { recursive: true });
       symlinkSync(repoPath("scripts"), fixture.path("scripts"));
-      const publish = (tag: string) => {
-        fixture.git("--git-dir", remote, "tag", tag, source);
+      const publish = (tag: string, resume = "false") => {
+        fixture.git("--git-dir", remote, "tag", "--force", tag, source);
         const result = Bun.spawnSync(["bash", "-e", "-c", step.run!], {
-          cwd: fixture.root, env: fixtureGitEnv({ SOURCE_SHA: source, RELEASE_VERSION: "1.0.2", RESUME: "false" }), stdout: "pipe", stderr: "pipe",
+          cwd: fixture.root, env: fixtureGitEnv({ SOURCE_SHA: source, RELEASE_VERSION: "1.0.2", RESUME: resume }), stdout: "pipe", stderr: "pipe",
         });
         return { code: result.exitCode, output: result.stdout.toString() + result.stderr.toString() };
       };
@@ -179,6 +183,8 @@ describe("the release workflow", () => {
       const refused = publish("v1.0.1");
       expect(refused.code).not.toBe(0);
       expect(refused.output).toContain("0001-x.patch was written at release 1.0.0, and 1.0.1");
+      // npm has the version of a resumed release already.
+      expect(publish("v1.0.1", "true")).toMatchObject({ code: 0 });
     } finally { fixture.dispose(); }
   });
 

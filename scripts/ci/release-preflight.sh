@@ -105,7 +105,8 @@ if ! git tag --list 'v*' | bun "$repo_root/scripts/version-line.ts" assert-relea
 fi
 
 # Imported crates. The source must not carry a patch that was pending when the previous stable release came out.
-if ! bun "$repo_root/scripts/family/release-gate.ts" --source "$SOURCE_SHA" --before "$RELEASE_VERSION"; then
+# A resume publishes nothing to npm: it completes a version npm has, which a stable release since then cannot stop.
+if [[ "$resume" != "true" ]] && ! bun "$repo_root/scripts/family/release-gate.ts" --source "$SOURCE_SHA" --before "$RELEASE_VERSION"; then
   fail "${SOURCE_SHA} did not pass the check of its patches for native/goat2"
 fi
 

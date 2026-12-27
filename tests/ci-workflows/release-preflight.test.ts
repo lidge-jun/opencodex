@@ -415,6 +415,10 @@ describe.skipIf(process.platform === "win32")("scripts/ci/release-preflight.sh, 
     // The tag of this version, as in a repeated dry run, is not the previous release.
     const repeated = preflight({ tags: ["v0.0.2", `v${OWN_VERSION}`], patchSince: "0.0.2", dryRun: true });
     expect(repeated.status, repeated.output).toBe(0);
+    // A stable release that came out after npm took this version cannot stop its completion.
+    const resumed = preflight({ tags: ["v0.0.1", "v0.0.2"], patchSince: "0.0.1", npm: "present", resume: true });
+    expect(resumed.status, resumed.output).toBe(0);
+    expect(preflight({ tags: ["v0.0.1", "v0.0.2"], patchSince: "0.0.1", resume: true }).status).toBe(1);
   });
 
   test("replays run 35783865160: a higher-core tag refuses the release before packaging", () => {

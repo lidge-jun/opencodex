@@ -14,7 +14,7 @@ import { checkTree } from "./check";
 import { Git, materialize, requireCleanFamily, withFamilyIndex } from "./git";
 import { BRANCH, FAMILY_DIR, FamilyError, LICENSE, NOTICE, PRIVACY_ALLOW, PROVENANCE_SOURCE, REPOSITORY, isPlainPath, isWithin, type FamilyLock } from "./lock";
 import { repositoryRoot, runMain } from "./run";
-import { pristineTree, readLock, readPatch } from "./tree";
+import { isGenerated, pristineTree, readLock, readPatch } from "./tree";
 
 export interface AddOptions {
   root: string;
@@ -56,6 +56,7 @@ export async function addCrates(options: AddOptions): Promise<{ changed: string[
     if (!isPlainPath(path)) throw new FamilyError("unsupported path " + JSON.stringify(path));
     const type = cache.type(commit + ":" + path);
     if (type === null) throw new FamilyError("the upstream commit has no " + path);
+    if (isGenerated(path)) throw new FamilyError(path + " is written by these scripts and cannot be imported");
     if (crates.includes(path) && cache.type(commit + ":" + path + "/Cargo.toml") !== "blob") throw new FamilyError(path + " is not a crate");
     // A whole folder takes the place of single files from it.
     if (type === "tree") lock.files = lock.files.filter(item => !isWithin(item.path, path));
@@ -73,7 +74,7 @@ export async function addCrates(options: AddOptions): Promise<{ changed: string[
     patches: current ? lock.pending.map(pending => ({ pending, bytes: readPatch(git, current, pending) })) : [],
     privacyAllow: current ? git.blob(current + ":" + PRIVACY_ALLOW) : null,
   });
-  return { changed: materialize(git, result.tree), notes: result.notes, lock: result.lock };
+  return { changed: materialize(git, result.tree, current), notes: result.notes, lock: result.lock };
 }
 
 if (import.meta.main) {

@@ -50,12 +50,32 @@ describe("the allowance for upstream test data", () => {
 });
 
 describe("patches", () => {
+  /** One hunk that removes and adds a line, with the headers git writes. */
+  const hunk = (path: string, removed: string, added: string, to = "b/" + path): string =>
+    ["diff --git a/" + path + " b/" + path, "--- a/" + path, "+++ " + to, "@@ -1 +1 @@", "-" + removed, "+" + added, ""].join("\n");
+  const RUST = "crates/goat2-x/src/lib.rs";
+
+  test("the allowance for Rust covers the hunks of Rust files only", () => {
+    const url = "https://" + ["user:pw", "accounts.real-host.org"].join("@");
+    for (const text of [home("alice"), url]) {
+      const kind = text === url ? "email" : "home-path";
+      expect(kinds(PATCH, hunk(RUST, text, text)), kind).toEqual([]);
+      expect(kinds(PATCH, hunk("Cargo.toml", text, "x")), kind).toEqual([kind]);
+      expect(kinds(PATCH, hunk(RUST, text, "x") + hunk("Cargo.toml", "x", text) + hunk(RUST, "x", text)), kind).toEqual([kind]);
+      // A removed line that starts with two dashes looks like the header of a file.
+      expect(kinds(PATCH, hunk("notes.md", "-- a/" + RUST, "++ b/" + RUST) + "@@ -9 +9 @@\n-" + text + "\n+x\n"), kind).toEqual([kind]);
+      expect(kinds(PATCH, text + "\n" + hunk(RUST, "x", "y")), kind).toEqual([kind]);
+      expect(kinds(PATCH, hunk(RUST, "x", "y") + text + "\n"), kind).toEqual([kind]);
+    }
+    expect(kinds(PATCH, hunk(RUST, home("alice"), "", "/dev/null"))).toEqual([]);
+  });
+
   test("a home directory is a finding in a Rust source and in a patch", () => {
     expect(shouldScan(PATCH)).toBe(true);
     for (const file of ["native/goat2/crates/goat2-x/src/lib.rs", PATCH]) {
       expect(kinds(file, '+    let path = "' + home("somebody") + '";'), file).toEqual(["home-path"]);
-      expect(kinds(file, '     let path = "' + home("alice") + '";'), file).toEqual([]);
     }
+    expect(kinds("native/goat2/crates/goat2-x/src/lib.rs", '     let path = "' + home("alice") + '";')).toEqual([]);
     // The sign in front of a line does not hide a path that starts the line.
     for (const sign of ["+", "-", " "]) expect(kinds(PATCH, sign + ["", "home", "somebody", "x"].join("/")), sign).toEqual(["home-path"]);
     expect(kinds(PATCH, "+" + key("a"))).toEqual(["token-looking"]);

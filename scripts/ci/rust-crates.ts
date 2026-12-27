@@ -94,10 +94,11 @@ export function crateInputs(crate: Crate, crates: readonly Crate[]): string[] {
 /** The crates this workflow checks that a change reaches, or all of them when changed is null. */
 export function selectCrates(crates: readonly Crate[], changed: readonly string[] | null): string[] {
   const checked = crates.filter(crate => !CHECKED_BY_CI_YML.includes(crate.dir));
-  if (changed === null || changed.some(path => CHECK_INPUTS.includes(path))) return checked.map(crate => crate.dir);
+  if (changed === null) return checked.map(crate => crate.dir);
+  const every = changed.some(path => CHECK_INPUTS.includes(path));
   const withFamily = changed.some(path => path.startsWith(FAMILY_ROOT + "/")) ? CHECKED_WITH_FAMILY : [];
   return crates.filter(crate => withFamily.includes(crate.dir)
-    || (checked.includes(crate) && crateInputs(crate, crates).some(input => changed.some(path => path.startsWith(input)))))
+    || (checked.includes(crate) && (every || crateInputs(crate, crates).some(input => changed.some(path => path.startsWith(input))))))
     .map(crate => crate.dir);
 }
 

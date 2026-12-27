@@ -60,9 +60,9 @@ export function importFiles(git: Git, cache: Git, commit: string, paths: readonl
 
 /** One file of a patch. A change of the mode alone has no sha, and its header is all there is of it. */
 interface PatchFile { path: string; sha: string | null; oldMode?: string; newMode?: string; text: string }
-/** Splits a patch by file, or null when a file name is quoted. No line of a hunk starts with "diff --git". */
+/** Splits a patch by file, or null when a file name is quoted. No line of a hunk starts with "diff --git", and a lone \r ends no line. */
 function patchFiles(patch: Buffer): PatchFile[] | null {
-  const files = patch.toString("latin1").split(/^(?=diff --git )/m).filter(Boolean).map((text): PatchFile | null => {
+  const files = patch.toString("latin1").split(/(?<![^\n])(?=diff --git )/).filter(Boolean).map((text): PatchFile | null => {
     const match = /^diff --git a\/(.+) b\/\1\n((?:(?:old|new|deleted) [^\n]*\n)*)(?:index [0-9a-f]+\.\.([0-9a-f]+))?/.exec(text);
     if (!match) return null;
     const mode = (name: string): string | undefined => new RegExp("^" + name + " (\\d+)$", "m").exec(match[2]!)?.[1];
@@ -72,21 +72,19 @@ function patchFiles(patch: Buffer): PatchFile[] | null {
 }
 
 /**
- * Whether every file a patch touches already has the content the patch gives it. git cannot merge an added or
- * deleted file that upstream has added or deleted as well.
+ * Whether a file already is exactly what the patch makes of it. git cannot merge an added or deleted file that
+ * upstream has added or deleted as well, so such files are left out of the merge.
  */
-function hasResult(entries: ReadonlyMap<string, Entry>, files: readonly PatchFile[] | null): boolean {
-  return files !== null && files.every(({ path, sha, newMode }) => {
-    const entry = entries.get(path);
-    if (sha !== null && /^0+$/.test(sha)) return !entry;
-    return entry !== undefined && (sha === null || entry.sha === sha) && (newMode === undefined || newMode === entry.mode);
-  });
+function isDone(entries: ReadonlyMap<string, Entry>, { path, sha, newMode }: PatchFile): boolean {
+  const entry = entries.get(path);
+  if (sha !== null && /^0+$/.test(sha)) return !entry;
+  return entry !== undefined && (sha === null || entry.sha === sha) && (newMode === undefined || newMode === entry.mode);
 }
 
-/** Applies one patch with a merge. A change of the mode alone has no content that git could merge. */
+/** Merges the files of a patch, or all of it when files is null. A change of the mode alone has no content that git could merge. */
 function mergePatch(index: FamilyIndex, bytes: Buffer, files: readonly PatchFile[] | null, entries: ReadonlyMap<string, Entry>): { ok: boolean; stderr: string } {
   const modes = (files ?? []).filter(file => file.sha === null);
-  const rest = modes.length ? Buffer.from(files!.filter(file => file.sha !== null).map(file => file.text).join(""), "latin1") : bytes;
+  const rest = files ? Buffer.from(files.filter(file => file.sha !== null).map(file => file.text).join(""), "latin1") : bytes;
   const result = index.apply(rest, { threeWay: true });
   // Without the merge base git falls back to a plain apply, which searches for a similar place.
   if (!result.ok || /lacks the necessary blob/i.test(result.stderr)) return { ok: false, stderr: result.stderr };
@@ -107,9 +105,10 @@ function applyPending(git: Git, index: FamilyIndex, patches: readonly PendingPat
   const dropped: string[] = [];
   for (const { pending, bytes } of patches) {
     const before = index.tree();
-    const files = patchFiles(bytes);
+    const all = patchFiles(bytes);
     const entries = new Map(git.entries(before).map(entry => [entry.path, entry]));
-    if (hasResult(entries, files)) { dropped.push(pending.patch); continue; }
+    const files = all?.filter(file => !isDone(entries, file)) ?? null;
+    if (files?.length === 0) { dropped.push(pending.patch); continue; }
     const result = mergePatch(index, bytes, files, entries);
     if (!result.ok) {
       throw new FamilyError([
@@ -177,6 +176,9 @@ export async function assemble(input: AssembleInput): Promise<Assembled> {
     const mismatches = pinnedProblems(git, clean, lock);
     const extra = git.entries(clean).map(entry => entry.path).filter(path => !isVerbatim(path, lock));
     if (mismatches.length || extra.length) throw new FamilyError("the result is not what upstream has:\n  " + [...mismatches, ...extra].join("\n  "));
+    // family.lock has no modes. The ID of a folder covers those of its files, and the ID of a file does not.
+    const executable = git.entries(clean).filter(entry => entry.mode !== "100644" && lock.files.some(file => file.path === entry.path)).map(entry => entry.path);
+    if (executable.length) throw new FamilyError("a single file cannot be imported with the executable bit. Import its folder: " + executable.join(", "));
     if (!lock.files.some(file => file.path === LICENSE)) throw new FamilyError(LICENSE + " is not recorded");
 
     const { missing, notes } = missingReferences(git, clean, lock, upstream);

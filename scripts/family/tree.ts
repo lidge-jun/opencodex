@@ -14,6 +14,9 @@ const ROOT_FILES = new Set<string>([CARGO_TOML, CARGO_LOCK, "LICENSE", "NOTICE"]
 
 export const isVerbatim = (path: string, lock: Pick<FamilyLock, "trees" | "files">): boolean =>
   lock.trees.some(tree => isWithin(path, tree.path)) || lock.files.some(file => file.path === path);
+/** Whether the scripts write this path in native/goat2 themselves. */
+export const isGenerated = (path: string): boolean =>
+  [LOCK_FILE, CARGO_TOML, ...LOCAL_FILES].includes(path) || isWithin(path, PATCH_DIR);
 export const patchPath = (name: string): string => PATCH_DIR + "/" + name;
 
 export function readLock(git: Git, tree: string): FamilyLock {
@@ -71,7 +74,15 @@ export function missingReferences(git: Git, tree: string, lock: Pick<FamilyLock,
   const missing: string[] = [];
   const notes: string[] = [];
   for (const crate of crateManifests(git, tree, lock).keys()) {
-    const { required, unclear } = outsideReferences(crate, rustSources(git, entries, crate), path => upstream.get(path) ?? null);
+    const sources = rustSources(git, entries, crate);
+    const read = () => outsideReferences(crate, sources, path => upstream.get(path) ?? null);
+    let { required, unclear } = read();
+    // An imported file that the crate includes is part of its code and can name further files.
+    for (let size = -1; size !== sources.size;) {
+      size = sources.size;
+      for (const { path } of required) if (path.endsWith(".rs") && isVerbatim(path, lock)) for (const [file, text] of rustSources(git, entries, path)) sources.set(file, text);
+      if (size !== sources.size) ({ required, unclear } = read());
+    }
     for (const { path, from } of required) {
       if (isVerbatim(path, lock) || ROOT_FILES.has(path)) continue;
       missing.push(from + " reads " + path + (upstream.has(path) ? ", which is not imported (add --with " + path + ")" : ", which the upstream commit does not have"));

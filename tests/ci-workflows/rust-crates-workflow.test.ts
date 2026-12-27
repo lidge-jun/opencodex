@@ -145,6 +145,8 @@ describe("the native/goat2 family", () => {
       expect(select(path), path).toEqual([...members, "native/ocx-acp", "native/ocx-child", "native/ocx-core-wasm"]);
     }
     expect(select("native/goat2-notes.md")).toEqual([]);
+    // Together with a file of the check itself, too. ci.yml does not look at native/goat2.
+    for (const path of CHECK_INPUTS) expect(select(path, "native/goat2/family.lock"), path).toEqual([...checked, "native/ocx-child"].sort());
   });
 
   test("a dependency declared in the workspace manifest selects the members", () => {
