@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createIsolatedHomes } from "./guards";
-import { assertCleanTeardown, launchIsolated } from "./launch";
+import { assertCleanTeardown, launchIsolated, stopAfter } from "./launch";
 import type { ProbeTarget } from "./probe";
 
 const HERE = dirname(import.meta.path);
@@ -19,7 +19,13 @@ export async function runProbe(targets: ProbeTarget[], env: Record<string, strin
       allowOpenEgress: true,
     });
     const output = Promise.all([new Response(probe.stdout).text(), new Response(probe.stderr).text()]);
-    const exit = await probe.exited;
+    // When the guard is lost, neither of the two promises brings a result.
+    output.catch(() => undefined);
+    const exit = await probe.exited.catch(async (error: unknown) => {
+      // The supervisor may still be ending the probe, which uses the folder that is removed below.
+      await stopAfter(probe.stop, error);
+      throw error;
+    });
     const report = await probe.stop();
     const [stdout, stderr] = await output;
     // A probe ends by itself, so only its remaining processes matter here.

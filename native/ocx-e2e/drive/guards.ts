@@ -1,6 +1,6 @@
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, type Stats, symlinkSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, sep } from "node:path";
 
 /** The port of the user's own OpenCodex. The harness must neither listen on it nor connect to it. */
 export const LIVE_PORT = 10100;
@@ -13,19 +13,61 @@ export function assertSafePort(port: number): number {
   return port;
 }
 
-/** The path without symbolic links. Parts that do not exist yet are kept as they are written. */
-function canonicalPath(path: string): string {
-  const absolute = resolve(path);
+const SEPARATORS = process.platform === "win32" ? /[\\/]/ : /\//;
+/** Linux gives up after this many links, too. */
+const MAX_LINKS = 40;
+
+function lstatOrNull(path: string): Stats | null {
   try {
-    return realpathSync.native(absolute);
+    return lstatSync(path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    // ENOTDIR: a part before it is a file, so nothing can be there.
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    throw error;
   }
-  // realpath also reports ENOENT for a link to a missing folder. Following it later could reach a real home.
-  if (lstatSync(absolute, { throwIfNoEntry: false }) !== undefined) {
-    throw new Error("Refusing " + absolute + ": it is a symbolic link to a path that does not exist");
+}
+
+/**
+ * Follows every symbolic link in the order in which the kernel does. ".." after a link leads to the parent of
+ * the link's target, so a path must not be shortened as text before. Parts that do not exist are kept as written.
+ */
+function followLinks(path: string): { target: string; dangling: boolean } {
+  const parts = (text: string) => text.split(SEPARATORS).filter((part) => part !== "" && part !== ".");
+  const absolute = isAbsolute(path) ? path : process.cwd() + sep + path;
+  let target = parse(absolute).root;
+  let pending = parts(absolute.slice(target.length));
+  /** How many of the last pending parts come from the path itself. Those before them come from a link. */
+  let own = pending.length;
+  let links = 0;
+  let dangling = false;
+  while (pending.length > 0) {
+    const fromLink = pending.length > own;
+    const part = pending.shift()!;
+    if (!fromLink) own -= 1;
+    if (part === "..") {
+      target = dirname(target);
+      continue;
+    }
+    const next = join(target, part);
+    const entry = lstatOrNull(next);
+    if (entry?.isSymbolicLink()) {
+      if (++links > MAX_LINKS) throw new Error("Too many symbolic links in " + path);
+      const destination = readlinkSync(next);
+      const { root } = parse(destination);
+      if (isAbsolute(destination)) target = root;
+      pending = [...parts(destination.slice(root.length)), ...pending];
+      continue;
+    }
+    if (entry === null && fromLink) dangling = true;
+    target = next;
   }
-  return join(canonicalPath(dirname(absolute)), basename(absolute));
+  return { target, dangling };
+}
+
+/** The spelling that the file system uses, which matters where upper and lower case are the same. Expects a path without links. */
+function storedSpelling(path: string): string {
+  if (lstatOrNull(path) !== null) return realpathSync.native(path);
+  return join(storedSpelling(dirname(path)), basename(path));
 }
 
 function isInside(parent: string, child: string): boolean {
@@ -41,26 +83,40 @@ function liveStateFolders(): string[] {
   } catch {
     // An account without a passwd entry has no other home.
   }
-  const folders = homes.flatMap((home) => (home ? [join(home, ".opencodex"), join(home, ".codex")] : []));
+  // Not join(): it would shorten a home with ".." as text, before its links are followed.
+  const folders = homes.flatMap((home) => (home ? [home + sep + ".opencodex", home + sep + ".codex"] : []));
   for (const folder of [process.env.OPENCODEX_HOME, process.env.CODEX_HOME]) if (folder) folders.push(folder);
   return folders;
 }
 
-/** Accepts only a folder strictly inside the system's temporary folder that does not overlap the user's own state. */
+/** Where the user's own state is: the folder as it is named, and the place it leads to when it is a link. */
+function livePlaces(folder: string): string[] {
+  const stored = (path: string) => storedSpelling(followLinks(path).target);
+  return [join(stored(dirname(folder)), basename(folder)), stored(folder)];
+}
+
+/**
+ * Accepts only a folder strictly inside the system's temporary folder that does not overlap the user's own state.
+ * Returns the path without links. Use that one, because the path as it was given can lead elsewhere later.
+ */
 export function assertTemporaryHome(path: string): string {
-  const target = canonicalPath(path);
+  // The process that gets the path can have another working folder.
+  if (!isAbsolute(path)) throw new Error("Refusing " + path + " as an engine home: it is not an absolute path");
+  const followed = followLinks(path);
+  if (followed.dangling) throw new Error("Refusing " + path + ": it contains a symbolic link to a path that does not exist");
+  const target = storedSpelling(followed.target);
   for (const folder of liveStateFolders()) {
-    let live: string;
+    let places: string[];
     try {
-      live = canonicalPath(folder);
-    } catch {
-      live = resolve(folder);
+      places = livePlaces(folder);
+    } catch (error) {
+      throw new Error("Refusing " + path + " as an engine home: cannot tell where the user's own state in " + folder + " is", { cause: error });
     }
-    if (target === live || isInside(live, target) || isInside(target, live)) {
+    if (places.some((live) => target === live || isInside(live, target) || isInside(target, live))) {
       throw new Error("Refusing " + path + " as an engine home: it overlaps the user's own state in " + folder);
     }
   }
-  const temporary = canonicalPath(tmpdir());
+  const temporary = storedSpelling(followLinks(tmpdir()).target);
   if (!isInside(temporary, target)) {
     throw new Error("Refusing " + path + " as an engine home: it is not inside the temporary folder " + temporary);
   }
@@ -121,7 +177,14 @@ export function buildIsolatedEnv(homes: IsolatedHomes, extra: Record<string, str
   return { ...base, ...extra };
 }
 
-/** The last check before a process starts: every folder it is given must be a temporary one. */
-export function assertTemporaryHomes(homes: IsolatedHomes): void {
-  for (const path of [homes.root, homes.home, homes.ocxHome, homes.codexHome, homes.tmp]) assertTemporaryHome(path);
+/** The last check before a process starts. Returns the folders with the paths that were checked. */
+export function assertTemporaryHomes(homes: IsolatedHomes): IsolatedHomes {
+  return {
+    root: assertTemporaryHome(homes.root),
+    home: assertTemporaryHome(homes.home),
+    ocxHome: assertTemporaryHome(homes.ocxHome),
+    codexHome: assertTemporaryHome(homes.codexHome),
+    tmp: assertTemporaryHome(homes.tmp),
+    bin: assertTemporaryHome(homes.bin),
+  };
 }

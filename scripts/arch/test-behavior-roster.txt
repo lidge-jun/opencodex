@@ -2951,6 +2951,7 @@
 1	a connected client with its own home starts beside an attested owner on an explicit port
 1	a connected tunnel stops relaying when another PID takes its port
 1	a connection generation whose proof does not bind it to this nonce and key is ignored
+1	a connection probe that loses its guard has ended before its folder is removed
 1	a connection replaced during model fetch stops route writes and withdraws the old receipt digest
 1	a consistently absent login item is disabled only for a verified live Desktop
 1	a consumed manual choice stays consumed across successive policy edits
@@ -62329,6 +62330,11 @@
 1	port 10100 is not used when the kernel offers it as a free port
 1	port 10100 is refused before anything is created
 1	the user's own homes are refused, also through a link
+# the user's own OpenCodex > a home behind a link
+1	is refused when '..' after the link leads into the user's state
+1	is refused when a link of the user leads to it, even if it does not exist yet
+1	is refused when the user's state cannot be located
+1	is started with the path that was checked
 # the version on record is cleared before a check or an update
 1	a check clears it before it asks, and asks nothing when that fails
 1	a check that gets no answer leaves no version on record, also for a link never marked as an ocx-child

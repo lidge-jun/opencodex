@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { checkCustomCa } from "../../native/ocx-e2e/drive/custom-ca";
@@ -20,6 +20,7 @@ import {
   signalProcess,
 } from "../../native/ocx-e2e/drive/process-table";
 import type { TeardownReport } from "../../native/ocx-e2e/drive/protocol";
+import { runProbe } from "../../native/ocx-e2e/drive/run-probe";
 import { rawBytesSchema, recordEventSchema } from "../../native/ocx-e2e/schema";
 import { buildIsolatedConfig, inspectUpstream, releaseUpstreamGate, resetUpstream, sendResponsesRequest, startEngine, startUpstream, validateLoopbackUpstreamUrl } from "../../native/ocx-e2e/verifier/engine-runner";
 import { repoPath } from "../helpers/repo-root";
@@ -187,6 +188,76 @@ describe.skipIf(!POSIX)("the user's own OpenCodex", () => {
     expect(await launchWith({ ocxHome: join(userInfo().homedir, ".opencodex") })).toContain("overlaps the user's own state");
     expect(await launchWith({ home: userInfo().homedir })).toContain("overlaps the user's own state");
     expect(() => buildIsolatedEnv(homes, { HOME: "/root" })).toThrow("cannot be overridden");
+  });
+
+  describe("a home behind a link", () => {
+    /** Two links inside `folder`: safe/link leads to live/child, and user/.opencodex to a folder that does not exist yet. */
+    const layout = (name: string) => {
+      const folder = realpathSync(mkdtempSync(join(scratch, name + "-")));
+      for (const path of ["safe", "user", "live/child"]) mkdirSync(join(folder, path), { recursive: true });
+      symlinkSync(join(folder, "live", "child"), join(folder, "safe", "link"));
+      symlinkSync(join(folder, "missing"), join(folder, "user", ".opencodex"));
+      return folder;
+    };
+    const FIELDS = ["root", "home", "ocxHome", "codexHome", "tmp", "bin"] as const;
+    /** Starts a program that creates a file in OPENCODEX_HOME. */
+    const writeInto = async (changed: Partial<IsolatedHomes>) => {
+      const program = "const { mkdirSync, writeFileSync } = require('node:fs'); const home = process.env.OPENCODEX_HOME; mkdirSync(home, { recursive: true }); writeFileSync(home + '/written', ''); console.log(home);";
+      const proc = await launch([process.execPath, "-e", program], { homes: { ...createIsolatedHomes("ocx-parity-homes", scratch), ...changed } });
+      const output = new Response(proc.stdout).text();
+      await proc.exited;
+      await proc.stop();
+      return (await output).trim();
+    };
+
+    test("is refused when '..' after the link leads into the user's state", async () => {
+      const folder = layout("parent");
+      // Shortened as text this is safe/written. The kernel follows the link first and arrives in live/written.
+      const escape = folder + "/safe/link/../written";
+      await withEnv({ HOME: join(folder, "user"), OPENCODEX_HOME: join(folder, "live") }, async () => {
+        expect(await failureOf(writeInto({ ocxHome: escape }))).toContain("overlaps the user's own state");
+        for (const field of FIELDS) expect(await failureOf(writeInto({ [field]: escape })), field).toContain("overlaps the user's own state");
+      });
+      // The path of the user's state can be written in the same way.
+      await withEnv({ HOME: join(folder, "user"), OPENCODEX_HOME: folder + "/safe/link/../state" }, async () => {
+        expect(await failureOf(writeInto({ ocxHome: join(folder, "live", "state") }))).toContain("overlaps the user's own state");
+      });
+      await withEnv({ HOME: folder + "/safe/link/.." }, async () => {
+        expect(await failureOf(writeInto({ ocxHome: join(folder, "live", ".opencodex") }))).toContain("overlaps the user's own state");
+      });
+      expect(readdirSync(join(folder, "live"))).toEqual(["child"]);
+    });
+
+    test("is started with the path that was checked", async () => {
+      const folder = layout("checked");
+      await withEnv({ HOME: join(folder, "user") }, async () => {
+        expect(await writeInto({ ocxHome: folder + "/safe/link/../written" })).toBe(join(folder, "live", "written"));
+        expect(await failureOf(writeInto({ ocxHome: "relative" }))).toContain("not an absolute path");
+      });
+    });
+
+    test("is refused when a link of the user leads to it, even if it does not exist yet", async () => {
+      const folder = layout("missing");
+      const refused = async (ocxHome: string) => expect(await failureOf(writeInto({ ocxHome })), ocxHome).toContain("overlaps the user's own state");
+      await withEnv({ HOME: join(folder, "user") }, async () => {
+        for (const path of ["missing", "missing/run"]) await refused(join(folder, path));
+        // The folder of the link itself is as good as the state behind it.
+        await refused(join(folder, "user"));
+      });
+      symlinkSync("user/.opencodex", join(folder, "chain"));
+      await withEnv({ HOME: join(folder, "safe"), OPENCODEX_HOME: join(folder, "chain") }, () => refused(join(folder, "missing")));
+      expect(existsSync(join(folder, "missing"))).toBe(false);
+    });
+
+    test("is refused when the user's state cannot be located", async () => {
+      const folder = layout("loop");
+      symlinkSync("loop", join(folder, "loop"));
+      await withEnv({ HOME: join(folder, "user"), OPENCODEX_HOME: join(folder, "loop") }, async () => {
+        expect(await failureOf(writeInto({}))).toContain("cannot tell where the user's own state in " + join(folder, "loop") + " is");
+      });
+      // Nothing can be below a file, so this names no state. Service accounts often have such a home.
+      await withEnv({ HOME: "/dev/null" }, async () => { expect(await writeInto({})).toContain("ocx-parity-homes"); });
+    });
   });
 });
 
@@ -423,6 +494,29 @@ describe.skipIf(!LINUX)("process tree teardown", () => {
     await waitFor(() => processesWith(marker).length === 0 && processesWith(engine).length === 0 && readdirSync(folder).length === 0);
   }, 30_000);
 });
+
+test.skipIf(!LINUX)("a connection probe that loses its guard has ended before its folder is removed", async () => {
+  // It accepts the connection and never answers, so the probe is still waiting when its guard is killed.
+  const server = createTcpServer(() => undefined).listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const url = "https://127.0.0.1:" + (server.address() as AddressInfo).port + "/";
+  try {
+    const failure = failureOf(runProbe([{ type: "https", url }]));
+    await waitFor(() => processesWith(url).length === 1);
+    const probe = processesWith(url)[0]!;
+    const guard = readProcess(readProcess(probe)!.parentPid)!.parentPid;
+    const folder = readFileSync("/proc/" + guard + "/cmdline", "utf8").split(" ").find((argument) => argument.includes("ocx-e2e-probe-"))!;
+    expect(existsSync(folder)).toBe(true);
+    // A stopped process cannot act on SIGTERM, so the shutdown takes its whole limit.
+    process.kill(probe, "SIGSTOP");
+    process.kill(guard, "SIGKILL");
+    expect(await failure).toContain("ended unexpectedly");
+    expect(processesWith(url)).toEqual([]);
+    expect(existsSync(folder)).toBe(false);
+  } finally {
+    server.close();
+  }
+}, 40_000);
 
 test("a stop failure does not hide the failure before it", async () => {
   const stop = () => Promise.reject(new Error("still running"));

@@ -525,7 +525,7 @@ function assertSseSpecParser(): void {
 
   // 14. P0-E2E-8 & P0-E2E-5: R07A/R07B require HTTP 200, text/event-stream, [DONE] immediately after synthetic terminal,
   //     hasTrailingTruncatedFrame===false, terminalSource==="synthetic", and R07B allows at most 1 malformed frame.
-  const makeR07ATrace = (rawSse: string, terminalSource = "synthetic"): ScenarioTrace => ({
+  const makeR07ATrace = (rawSse: string, terminalSource = "synthetic", firstDeltaBeforeRelease: boolean | null = true): ScenarioTrace => ({
     engine: "ts",
     scenario: "R07A",
     turns: [
@@ -538,7 +538,7 @@ function assertSseSpecParser(): void {
         sse: parseSseText(rawSse),
         jsonBody: null,
         rawBodyText: rawSse,
-        firstDeltaBeforeRelease: null,
+        firstDeltaBeforeRelease,
         abortedByClient: false,
         clientAbortedAtMs: null,
         abortPropagationMs: null,
@@ -570,6 +570,12 @@ function assertSseSpecParser(): void {
     validateScenarioInvariants(makeR07ATrace(r07aGoodSse, "upstream")).some((e) => e.includes("synthetic")),
     "R07A with terminalSource !== synthetic must fail",
   );
+  for (const notGated of [false, null]) {
+    assert.ok(
+      validateScenarioInvariants(makeR07ATrace(r07aGoodSse, "synthetic", notGated)).some((e) => e.includes("firstDeltaBeforeRelease")),
+      "R07A whose close was not gated on the client receiving before-reset must fail",
+    );
+  }
 
   const makeR07BTrace = (rawSse: string): ScenarioTrace => ({
     engine: "ts",

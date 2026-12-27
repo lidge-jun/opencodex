@@ -56,12 +56,12 @@ export function errorText(error: unknown): string {
 
 export async function launchIsolated(options: IsolatedProcessOptions): Promise<IsolatedProcess> {
   if (options.listenPort !== null) assertSafePort(options.listenPort);
-  assertTemporaryHomes(options.homes);
+  const homes = assertTemporaryHomes(options.homes);
   if (!options.allowOpenEgress && !isInNamespace()) {
     throw new Error("Refusing to start " + options.argv[0] + ": it could reach the public network");
   }
-  const env = buildIsolatedEnv(options.homes, options.env);
-  const cwd = options.cwd ?? options.homes.root;
+  const env = buildIsolatedEnv(homes, options.env);
+  const cwd = options.cwd ?? homes.root;
   const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
 
   const ready = Promise.withResolvers<ProcessNote>();
@@ -76,9 +76,9 @@ export async function launchIsolated(options: IsolatedProcessOptions): Promise<I
     for (const pending of [ready, started, exited, stopped]) pending.reject(new Error(message));
   };
 
-  const guard = Bun.spawn([process.execPath, GUARD, options.homes.root], {
-    cwd: options.homes.root,
-    env: buildIsolatedEnv(options.homes),
+  const guard = Bun.spawn([process.execPath, GUARD, homes.root], {
+    cwd: homes.root,
+    env: buildIsolatedEnv(homes),
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
