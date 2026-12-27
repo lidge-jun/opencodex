@@ -75,22 +75,28 @@ function isInside(parent: string, child: string): boolean {
   return path !== "" && path.split(sep)[0] !== ".." && !isAbsolute(path);
 }
 
+/** What the engines may make of a path in a variable. JavaScript trims U+FEFF and not U+0085, Rust the other way round. */
+function trimmedSpellings(value: string): string[] {
+  return [value, value.trim(), value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "")].filter((text) => text !== "");
+}
+
 /** The state folders of the user who runs the harness, in every spelling that a program may read them in. */
 function liveStateFolders(): string[] {
   // HOME can be redirected, so the account's own home counts too.
-  const homes = process.env.HOME ? [process.env.HOME] : [];
+  const homes = trimmedSpellings(process.env.HOME ?? "");
   try {
     homes.push(userInfo().homedir);
   } catch {
     // An account without a passwd entry has no other home.
   }
-  const folders = homes.flatMap((home) => [home + sep + ".opencodex", home + sep + ".codex"]);
+  // The last one is the default of the Rust engine.
+  const folders = homes.flatMap((home) => [".opencodex", ".codex", ".opencodex-rust-m1"].map((name) => home + sep + name));
   for (const value of [process.env.OPENCODEX_HOME, process.env.CODEX_HOME]) {
-    const trimmed = value?.trim();
-    if (!value || !trimmed) continue;
-    folders.push(value, trimmed);
-    // OpenCodex accepts both separators here, on every system.
-    if (trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\")) folders.push(...homes.map((home) => home + sep + trimmed.slice(2)));
+    for (const text of trimmedSpellings(value ?? "")) {
+      folders.push(text);
+      // OpenCodex accepts both separators here, on every system.
+      if (text === "~" || text.startsWith("~/") || text.startsWith("~\\")) folders.push(...homes.map((home) => home + sep + text.slice(2)));
+    }
   }
   // OpenCodex shortens ".." as text, other programs leave it to the kernel. After a link the two lead to different folders.
   return [...new Set(folders.flatMap((folder) => [folder, resolve(folder)]))];

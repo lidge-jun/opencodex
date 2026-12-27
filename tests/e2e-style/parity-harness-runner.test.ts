@@ -165,7 +165,7 @@ describe.skipIf(!POSIX)("the user's own OpenCodex", () => {
   test("the user's own homes are refused, also through a link", async () => {
     const account = userInfo().homedir;
     const overlap = "overlaps the user's own state";
-    for (const path of [account, join(account, ".opencodex"), join(account, ".opencodex", "run"), join(account, ".codex")]) {
+    for (const path of [account, join(account, ".opencodex"), join(account, ".opencodex", "run"), join(account, ".codex"), join(account, ".opencodex-rust-m1")]) {
       expect(() => assertTemporaryHome(path)).toThrow(overlap);
     }
     const user = join(scratch, "user");
@@ -174,7 +174,7 @@ describe.skipIf(!POSIX)("the user's own OpenCodex", () => {
     symlinkSync(join(user, "missing"), join(scratch, "dangling"));
     await withEnv({ HOME: user, OPENCODEX_HOME: join(scratch, "custom-state") }, async () => {
       // All of these are inside the temporary folder, so only the comparison with the user's state can refuse them.
-      for (const path of [user, join(user, ".opencodex"), join(scratch, "link", "run"), join(scratch, "custom-state")]) {
+      for (const path of [user, join(user, ".opencodex"), join(user, ".opencodex-rust-m1"), join(scratch, "link", "run"), join(scratch, "custom-state")]) {
         expect(() => assertTemporaryHome(path)).toThrow(overlap);
       }
       expect(() => assertTemporaryHome(join(scratch, "dangling"))).toThrow("symbolic link");
@@ -227,6 +227,14 @@ describe.skipIf(!POSIX)("the user's own OpenCodex", () => {
             expect(await failureOf(writeInto({ ocxHome: join(folder, state) })), name + " " + state).toContain("overlaps the user's own state");
           }
         });
+        // U+0085 is white space for the Rust engine only, and U+FEFF only for the TypeScript one.
+        for (const [before, after] of [["", "\u0085"], ["\u0085", ""], ["\u0085 ", " \u0085"], ["\ufeff", "\ufeff"]]) {
+          await withEnv({ HOME: join(folder, "user"), [name]: before + join(folder, "live") + after }, async () => {
+            for (const state of ["live", "live/run"]) {
+              expect(await failureOf(writeInto({ ocxHome: join(folder, state) })), name + " " + JSON.stringify(before + after)).toContain("overlaps the user's own state");
+            }
+          });
+        }
         for (const value of [" ~/state ", "~\\state", "~"]) {
           await withEnv({ HOME: join(folder, "user"), [name]: value }, async () => {
             expect(await failureOf(writeInto({ ocxHome: join(folder, "user", "state") })), name + " " + value).toContain("overlaps the user's own state");
@@ -874,8 +882,12 @@ describe.skipIf(!LINUX)("public network", () => {
     expect(customCaProblem(refusal, "connected")).toBeNull();
     expect(customCaProblem("connected", "connected")).toContain("accepted without the authority");
     expect(customCaProblem(refusal, refusal)).toContain("refused with the authority");
+    // These are about the certificate and do not say that its issuer is unknown.
+    for (const other of ["UNABLE_TO_GET_CRL", "UNABLE_TO_DECRYPT_CERT_SIGNATURE", "CERT_HAS_EXPIRED"]) {
+      expect(customCaProblem(other, "connected")).toContain("not refused for its unknown issuer without the authority: " + other);
+    }
     for (const transport of ["ECONNREFUSED", "ECONNRESET", "TimeoutError: The operation timed out."]) {
-      expect(customCaProblem(transport, "connected")).toContain("no answer about the certificate without the authority: " + transport);
+      expect(customCaProblem(transport, "connected")).toContain("not refused for its unknown issuer without the authority: " + transport);
       expect(customCaProblem(refusal, transport)).toContain("no answer about the certificate with the authority: " + transport);
     }
   });

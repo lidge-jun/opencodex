@@ -49,14 +49,17 @@ function createCertificates(folder: string): void {
   ]);
 }
 
-const UNKNOWN_ISSUER = /^(?:UNABLE_TO_|SELF_SIGNED_|DEPTH_ZERO_)/;
+const UNKNOWN_ISSUER = [
+  "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT",
+];
 const CERTIFICATE_ERROR = /^(?:UNABLE_TO_|SELF_SIGNED_|DEPTH_ZERO_|CERT_|ERR_TLS_CERT_)/;
 
 /** Compares the attempts without and with the authority. null when only the authority made the difference. */
 export function customCaProblem(without: string, withAuthority: string): string | null {
   if (without === "connected") return "the certificate was accepted without the authority";
-  // A refused connection, for example, would look like a refused certificate.
-  if (!UNKNOWN_ISSUER.test(without)) return "there was no answer about the certificate without the authority: " + without;
+  // Only this refusal can end because of the authority. A refused connection, for example, ends by itself.
+  if (!UNKNOWN_ISSUER.includes(without)) return "the certificate was not refused for its unknown issuer without the authority: " + without;
   if (withAuthority === "connected") return null;
   if (CERTIFICATE_ERROR.test(withAuthority)) return "the certificate was refused with the authority: " + withAuthority;
   return "there was no answer about the certificate with the authority: " + withAuthority;
