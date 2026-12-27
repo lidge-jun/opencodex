@@ -106,7 +106,7 @@ export default function Combos({
   onCountChange?: (count: number) => void;
 }) {
   const t = useT();
-  const cacheKey = `ocx.combos.workspace.v2:${apiBase}`;
+  const cacheKey = `ocx.combos.workspace.v3:${apiBase}`;
   const cached = useMemo(() => seedCombos(cacheKey), [cacheKey]);
 
   /*
@@ -379,7 +379,7 @@ export default function Combos({
           // Enabling images declares text-only members for the Vision Sidecar so the
           // operator never has to hand-edit provider config for a multimodal combo.
           ...(item.imageInput !== "disabled"
-            ? { visionSidecarTargets: comboVisionSidecarTargets(item.targets, capabilityModels) }
+            ? { visionSidecarTargets: comboVisionSidecarTargets(item.targets, capabilityModels, item.capabilityPolicy) }
             : {}),
         })),
       });

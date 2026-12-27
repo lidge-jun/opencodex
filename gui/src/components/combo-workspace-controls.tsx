@@ -72,6 +72,7 @@ export function EffortSelect({
   onChange,
   disabled,
   allowedEfforts,
+  unionEffort,
 }: {
   id: string;
   value: ComboEffort | null;
@@ -79,6 +80,7 @@ export function EffortSelect({
   disabled?: boolean;
   /** When set, only these efforts (plus None) are offered. */
   allowedEfforts?: readonly ComboEffort[];
+  unionEffort?: boolean;
 }) {
   const t = useT();
   const options = allowedEfforts ?? COMBO_EFFORTS;
@@ -98,7 +100,7 @@ export function EffortSelect({
             options.map((effort) => ({ value: effort, label: effort })),
             unsupported && value ? value : "",
             {
-              formatLabel: (effort) => `${effort} (${t("cws.field.defaultEffortUnsupportedOption")})`,
+              formatLabel: (effort) => `${effort} (${t(unionEffort ? "cws.policy.unsupported" : "cws.field.defaultEffortUnsupportedOption")})`,
               placement: "prepend",
             },
           ),
@@ -106,7 +108,7 @@ export function EffortSelect({
       />
       {unsupported ? (
         <p className="muted" style={{ fontSize: 12, margin: "4px 0 0", color: "var(--danger, #b42318)" }}>
-          {t("cws.field.defaultEffortUnsupported")}
+          {t(unionEffort ? "cws.policy.unsupportedHint" : "cws.field.defaultEffortUnsupported")}
         </p>
       ) : null}
     </>
@@ -117,6 +119,7 @@ export function EffortSelect({
 export function ComboCapabilities({
   targets,
   models,
+  capabilityPolicy,
   imageInput,
   reasoningEffortMode,
   visionEnabled,
@@ -125,6 +128,7 @@ export function ComboCapabilities({
 }: {
   targets: ComboTarget[];
   models: ModelOption[];
+  capabilityPolicy?: "intersection" | "union";
   imageInput: "auto" | "disabled";
   reasoningEffortMode: "strict" | "adaptive";
   /** Vision Sidecar enabled state; undefined = unknown, renders no warning. */
@@ -133,11 +137,10 @@ export function ComboCapabilities({
   onChange: (patch: { imageInput?: "auto" | "disabled"; reasoningEffortMode?: "strict" | "adaptive" }) => void;
 }) {
   const t = useT();
-  const imagesSupported = comboImagesSupported(targets, models);
+  const imagesSupported = comboImagesSupported(targets, models, capabilityPolicy);
   const blockedTargets = comboImageBlockedTargets(targets, models);
-  // Default: checked (auto) when supported; force off when any target lacks image.
   const effectiveOn = imagesSupported && imageInput !== "disabled";
-  const sidecarTargets = comboVisionSidecarTargets(targets, models);
+  const sidecarTargets = comboVisionSidecarTargets(targets, models, capabilityPolicy);
   // Enrollment wording only while image input is enabled: a disabled combo is not
   // enrolling anything, so it gets the plain hint instead of save-time promises.
   const imageHint = !imagesSupported
@@ -150,7 +153,7 @@ export function ComboCapabilities({
       ? t("cws.capability.imageInputSidecarHint", {
         models: sidecarTargets.map(({ provider, model }) => `${provider}/${model}`).join(", "),
       })
-      : t("cws.capability.imageInputHint");
+      : t(capabilityPolicy === "union" ? "cws.policy.unionImages" : "cws.capability.imageInputHint");
 
   return (
     <section className="cwi-capabilities" aria-label={t("cws.capabilities")}>
@@ -185,7 +188,7 @@ export function ComboCapabilities({
       <div className="cwi-capability-row">
         <div>
           <span className="cwi-capability-label">{t("cws.capability.adaptiveEffort")}</span>
-          <p className="muted cwi-capability-hint">{t("cws.capability.adaptiveEffortHint")}</p>
+          <p className="muted cwi-capability-hint">{t(capabilityPolicy === "union" ? "cws.policy.unionAdaptive" : "cws.capability.adaptiveEffortHint")}</p>
         </div>
         <Switch
           on={reasoningEffortMode === "adaptive"}

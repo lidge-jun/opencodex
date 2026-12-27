@@ -1,7 +1,16 @@
+import { REPROBE_DEFAULT_MS, tierValues } from "../combo-policies";
 import type { ComboItem, ComboTarget } from "../combo-workspace-data";
 
 function comparable(value: unknown, key: string): string | undefined {
-  if (["allowMeteredTargets", "quotaOnlyFallback", "preserveFallbackModel", "metered"].includes(key)) return JSON.stringify(Boolean(value));
+  if (key === "decisionQuotaTiers") return JSON.stringify(tierValues(value as ComboItem["decisionQuotaTiers"]));
+  if (key === "cooldownReprobe") {
+    const probe = value as ComboItem["cooldownReprobe"];
+    return probe?.enabled ? String(probe.intervalMs ?? REPROBE_DEFAULT_MS) : undefined;
+  }
+  if (key === "contextWindowPolicy") return String(value ?? "min");
+  if (key === "capabilityPolicy") return String(value ?? "intersection");
+  if (key === "jevEffortMode") return String(value ?? "decide");
+  if (["decisionQuotaSignals", "jevSubscriptionFallback", "allowMeteredTargets", "quotaOnlyFallback", "preserveFallbackModel", "metered"].includes(key)) return JSON.stringify(Boolean(value));
   if (key === "speedTiers" && Array.isArray(value)) return JSON.stringify(value.toSorted());
   return JSON.stringify(value);
 }

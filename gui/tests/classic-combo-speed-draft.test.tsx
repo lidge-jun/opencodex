@@ -119,3 +119,68 @@ test("Classic preserves a conflicting draft until the editor chooses which value
   expect(editor.writes[0]?.combo.alias).toBe("local-alias");
   expect(editor.writes[0]?.combo.targets[0]?.speedTiers).toEqual([]);
 });
+
+test("Classic creates a JEV combo with the shared policies and reads the settings back", async () => {
+  const { default: ComboWorkspace } = await import("../classic/src/components/ComboWorkspace");
+  const writes: ReturnType<typeof toPutBody>[] = [];
+  await act(async () => root.render(<LanguageProvider>
+    <ComboWorkspace combos={[]} providers={[{ name: "local" }]} providerQuotaStates={{}}
+      models={[{ provider: "local", id: "gpt-6-astra" }]} adding addIntent="jev-auto"
+      onRefresh={() => {}} onAdd={() => {}} onCloseAdd={() => {}} onCreated={() => {}}
+      onRemove={async () => ({ ok: true })}
+      onSave={async (item, isCreate, _rename, stored) => {
+        expect(isCreate).toBe(true);
+        expect(stored).toBeNull();
+        writes.push(toPutBody(item, { stored }));
+        return { ok: true };
+      }} />
+  </LanguageProvider>));
+  const click = (selector: string) => act(async () => { document.querySelector<HTMLButtonElement>(selector)!.click(); });
+  await click("dialog .cwi-policies summary");
+  await click('dialog .cwi-policies [role=switch][aria-label="Send advisory quota levels to JEV"]');
+  await click("dialog .cwi-modal-actions .btn-primary");
+  expect(writes[0]?.combo.decisionQuotaSignals).toBe(true);
+  const [saved] = parseComboList({ combos: [{ id: writes[0]!.id, ...writes[0]!.combo }] });
+  await createEditor().render(saved!);
+  expect(document.querySelector('.cwi-policies [aria-label="Send advisory quota levels to JEV"]')?.getAttribute("aria-checked")).toBe("true");
+});
+
+test("Classic resets advanced settings without changing the rest of the combo", async () => {
+  const editor = createEditor();
+  await editor.render({
+    ...baseline(["fast"], "my-alias"), strategy: "jev", capabilityPolicy: "union", contextWindowPolicy: "max",
+    decisionQuotaSignals: true, decisionQuotaTiers: { limited: 75 }, jevSubscriptionFallback: true,
+    jevEffortMode: "client", cooldownReprobe: { enabled: true, intervalMs: 1800 },
+  });
+  const strategy = (name: string) => act(async () => {
+    [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(row => row.textContent === name)!.click();
+  });
+  await strategy("Failover");
+  const reset = [...document.querySelectorAll("button")].find(button => button.textContent === "Reset all advanced routing settings")!;
+  await act(async () => { reset.click(); });
+  await strategy("JEV");
+  await act(async () => { editor.save().click(); });
+  expect(editor.writes[0]?.combo).toMatchObject({
+    alias: "my-alias", strategy: "jev", capabilityPolicy: "intersection", contextWindowPolicy: "min",
+    decisionQuotaSignals: null, decisionQuotaTiers: null, jevSubscriptionFallback: null,
+    jevEffortMode: "decide", cooldownReprobe: { enabled: false },
+  });
+});
+
+test("Classic handles a mixed adaptive union without hiding valid images or default effort", async () => {
+  const item: ComboItem = {
+    ...baseline([]), capabilityPolicy: "union", reasoningEffortMode: "adaptive", defaultEffort: "xhigh",
+    targets: [{ provider: "local", model: "photo" }, { provider: "local", model: "audio" }],
+  };
+  await act(async () => root.render(<LanguageProvider>
+    <DetailPanel baseline={item} otherIds={[]} otherAliases={[]} providers={[{ name: "local" }]}
+      providerMap={{ local: {} }} providerQuotaStates={{}} models={[
+        { provider: "local", id: "photo", reasoningEfforts: ["low"], inputModalities: ["image", "text"] },
+        { provider: "local", id: "audio", reasoningEfforts: ["xhigh"], inputModalities: ["audio"] },
+      ]} onSaved={() => {}} onDirtyChange={() => {}} onSave={async () => ({ ok: true })} />
+  </LanguageProvider>));
+  expect(document.querySelector('[aria-label="Image / multimodal"]')?.getAttribute("aria-pressed")).toBe("true");
+  const effort = document.querySelector<HTMLSelectElement>('select[aria-label="Default reasoning"]')!;
+  expect([...effort.options].map(option => option.value)).toEqual(["", "low", "xhigh"]);
+  expect(effort.selectedOptions[0]?.textContent).toBe("xhigh");
+});

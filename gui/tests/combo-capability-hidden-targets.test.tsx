@@ -10,7 +10,7 @@ import { parseComboList } from "../src/combo-workspace-data";
 import { chooseOption, selectOptionValues, selectTrigger, selectValue } from "./helpers/custom-select";
 
 const API_BASE = "http://localhost";
-const CACHE_KEY = `ocx.combos.workspace.v2:${API_BASE}`;
+const CACHE_KEY = `ocx.combos.workspace.v3:${API_BASE}`;
 const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
 let previousGlobals: Record<(typeof globals)[number], unknown>;
 let testWindow: Window;
@@ -451,4 +451,16 @@ test("the add panel retains image and effort metadata after a selected model bec
   expect(selectValue(selectTrigger(dialog, MODEL))).toBe("hidden");
   await act(async () => { dialog.querySelector<HTMLButtonElement>('button[aria-label="Adaptive reasoning ladder"]')!.click(); });
   expect(await effortValues("#cwi-new-effort")).toEqual(["", "low", "medium", "high", "xhigh", "max", "ultra"]);
+});
+
+test("adaptive union offers the combined ladder and lets one image target enable images", async () => {
+  mockCatalog([hiddenImage, { ...audioModel, reasoningEfforts: ["medium", "xhigh"] }],
+    [target(hiddenImage), target(audioModel)], { capabilityPolicy: "union", reasoningEffortMode: "adaptive" });
+  await mount();
+  await openDetail();
+  expectImages(true);
+  expect(await effortValues()).toEqual(["", "low", "medium", "high", "xhigh"]);
+  await chooseOption(selectTrigger(container, "#cwi-edit-capability"), "intersection");
+  expectImages(false);
+  expect(await effortValues()).toEqual([""]);
 });
