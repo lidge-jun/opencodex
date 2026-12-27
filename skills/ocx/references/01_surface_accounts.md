@@ -242,12 +242,13 @@ State-changing: yes. JSON mode: `envelope`.
 |---|---|
 | GET | `/api/pool/settings` |
 | PUT | `/api/pool/settings` |
+| GET | `/api/codex-auth/active` |
 
 | Flag | Value | Meaning |
 |---|---|---|
 | `--json` | boolean | Emit upstreamFailoverThreshold and whether failover is enabled. |
 
-- Omit the value to read it. A write applies to the running proxy at once, is saved, and is confirmed by reading it back. 0 turns failover off; the default is 3.
+- Omit the value to read it. A Remote Link Child can read the Home threshold but cannot change it. A write applies to the running proxy at once, is saved, and is confirmed by reading it back. 0 turns failover off; the default is 3.
 
 ### `ocx account import-orca`
 
@@ -421,7 +422,7 @@ State-changing: yes. JSON mode: `envelope`.
 | `--json` | boolean | Emit the stored threshold and whether it is applied. |
 | `--account` | string | Per-account scope for openai, anthropic or anthropic2; openai resolves main/exact ID/unambiguous alias from the selected runtime. |
 
-- Without --account, OpenAI and generic OAuth use the pool policy. Anthropic requires --account. Account status reports the override and effective threshold. Use on for 80, off for 0, inherit to clear, or threshold N for 0–100.
+- Without --account, OpenAI and generic OAuth use the pool policy. A Remote Link Child can read OpenAI pool status only. Anthropic requires --account. Account status reports the override and effective threshold. Use on for 80, off for 0, inherit to clear, or threshold N for 0–100.
 - New OpenAI policy writes require successful unambiguous roster evidence and never fall back to a raw unresolved selector. These are routing thresholds, not pool enablement or paid-credit permission.
 
 ### `ocx account reset-affinity`

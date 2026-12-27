@@ -1340,13 +1340,13 @@ while still recovering from a rate limit:
 
 That setting survives logging in, adding an account, and reauthenticating.
 
-Generic OAuth providers (Google Antigravity, xAI, Cursor, Kimi, GitHub Copilot, Nous, and any
-other OAuth provider outside the Codex and Anthropic pools) also accept `strategy` and
-`autoSwitchThreshold` on the same key, through `GET`/`PUT /api/pool/settings`
-and the `ocx account pool <provider> --strategy <name>`, `ocx account auto-switch`, `ocx account pool <provider> --sticky <n>` verbs. The response carries
-`"inert"` for those three fields only — `true` while they are stored but not consumed,
-`false` once `pool.kernel` is on and they actually select an account — `enabled` is live and governs the pre-dispatch
-preference. `quotaWindow` is not part of the generic contract. The same endpoint also serves Codex, Anthropic and API-key pools.
+Read policy with `GET /api/pool/settings?provider=<id>`. Send the provider and changed fields in the JSON body of `PUT /api/pool/settings`.
+For example, `{"provider":"openai","strategy":"round-robin","upstreamFailoverThreshold":3}` sets the Codex strategy and transient failure threshold.
+The threshold accepts 0–20 consecutive failures. It defaults to 3, and 0 disables failover.
+
+For generic OAuth, use `ocx account pool <provider> --strategy <name> --sticky <n>` or `ocx account auto-switch <provider> threshold <n>`.
+A JSON `null` clears `strategy`, `stickyLimit` or `autoSwitchThreshold` independently. When `inert` is true, the kernel stores these fields without applying them.
+The `enabled` preference still controls pre-dispatch selection. Only Anthropic pools support `quotaWindow`.
 
 Set `providers.<name>.oauthAccountFailover.sessionAffinity` to `"conversation"` together with
 `enabled: true` to keep a conversation on its admitted account. Session identity uses the client

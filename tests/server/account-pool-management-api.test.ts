@@ -527,6 +527,67 @@ describe("generic OAuth pool-settings contract (#695)", () => {
     if (testDir) removeTreeWithRetry(testDir);
   });
 
+  test.each(["strategy", "stickyLimit", "autoSwitchThreshold"])("explicit null clears a disk-only %s while retaining sibling edits", async field => {
+    const provider = "google-antigravity";
+    const server = startServer(0);
+    try {
+      const url = new URL("/api/pool/settings", server.url);
+      const read = async () => (await fetch(new URL("?provider=" + provider, url))).json();
+      expect((await read())[field]).toBeNull();
+      const disk = loadConfig();
+      const policy = { strategy: "round-robin" as const, stickyLimit: 7, autoSwitchThreshold: 42, enabled: true };
+      disk.providers[provider]!.oauthAccountFailover = policy;
+      saveConfig(disk);
+      const response = await fetch(url, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider, [field]: null }),
+      });
+      expect(response.status).toBe(200);
+      const expected = { ...policy, [field]: null };
+      expect(await response.json()).toMatchObject(expected);
+      expect(await read()).toMatchObject(expected);
+      expect(loadConfig().providers[provider]!.oauthAccountFailover).toEqual(
+        Object.fromEntries(Object.entries(policy).filter(([key]) => key !== field)),
+      );
+    } finally { await server.stop(true); }
+  });
+
+  test("clearing the last live field preserves a sibling added on disk", async () => {
+    const provider = "google-antigravity";
+    const initial = loadConfig();
+    initial.providers[provider]!.oauthAccountFailover = { strategy: "quota" };
+    saveConfig(initial);
+    const server = startServer(0);
+    try {
+      const disk = loadConfig();
+      disk.providers[provider]!.oauthAccountFailover = { strategy: "round-robin", stickyLimit: 4 };
+      saveConfig(disk);
+      const response = await fetch(new URL("/api/pool/settings", server.url), {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider, strategy: null, autoSwitchThreshold: 0 }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ strategy: null, stickyLimit: 4, autoSwitchThreshold: 0 });
+      expect(loadConfig().providers[provider]!.oauthAccountFailover).toEqual({ stickyLimit: 4, autoSwitchThreshold: 0 });
+    } finally { await server.stop(true); }
+  });
+
+  test("a concurrent provider removal refuses a stale pool edit without reviving the provider", async () => {
+    const server = startServer(0);
+    try {
+      const disk = loadConfig();
+      disk.defaultProvider = "deepseek";
+      delete disk.providers["google-antigravity"];
+      saveConfig(disk);
+      const response = await fetch(new URL("/api/pool/settings", server.url), {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "google-antigravity", strategy: null }),
+      });
+      expect(response.status).toBe(409);
+      expect(loadConfig().providers["google-antigravity"]).toBeUndefined();
+    } finally { await server.stop(true); }
+  });
+
   test("GET/PUT round-trip and explicit clearing for a generic OAuth provider", async () => {
     const server = startServer(0);
     try {

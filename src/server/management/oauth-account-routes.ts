@@ -1,5 +1,5 @@
 import { ConfigMutationLockError } from "../../config/mutation-lock";
-import { commitProviderPatch } from "./provider-patch-transaction";
+import { commitPoolPatch } from "./provider-patch-transaction";
 import { rosterCircuits } from "./roster-circuits";
 import { handleProviderKeyRoutes } from "./provider-key-routes";
 export {
@@ -829,8 +829,10 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
         if (saved.status === "failed") return saved.response;
         return jsonResponse({ ...unifiedPoolSettingsDto(config, provider, kind), ...(saved.warning ? { warning: saved.warning } : {}) });
       }
+      const poolChanged = new Error("Pool provider changed before save");
       try {
-        commitProviderPatch(config, () => {
+        commitPoolPatch(config, () => {
+          if (poolSettingsCapability(provider, config.providers[provider]) !== kind) throw poolChanged;
           if (kind === "codex") {
             if (failover !== undefined) config.upstreamFailoverThreshold = failover;
             if (strategy !== undefined) config.accountPoolStrategy = strategy as never;
@@ -856,8 +858,9 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
             if (Object.keys(next).length > 0) prov.oauthAccountFailover = next;
             else delete prov.oauthAccountFailover;
           }
-        }, saveConfigPreservingClaudeCode);
+        });
       } catch (error) {
+        if (error === poolChanged) return jsonResponse({ error: poolChanged.message }, 409);
         if (error instanceof ConfigMutationLockError) {
           return jsonResponse({ error: "Configuration is busy; retry shortly", code: "CONFIG_MUTATION_LOCK_UNAVAILABLE" }, 503);
         }

@@ -258,7 +258,7 @@ Aside 프로필 변경은 이때도 한 가지를 저장합니다. 확인을 보
 | `POST /api/oauth/logout` | 선택된 provider 자격 증명을 제거합니다 | 400 알 수 없는 provider; `oauth_mutation_busy` |
 | `GET, DELETE /api/oauth/accounts` | 마스킹된 계정을 나열하거나 계정 하나를 제거합니다 Kiro 행에는 자동 선택 가능 여부인 `autoSelectable`과 제외 시 닫힌 집합의 `skipReason`이 포함됩니다. 활성 단일 계정은 여전히 요청을 보낼 수 있고 quota 조회는 선택 사항입니다. | 400 잘못된 provider/id; 404 계정 없음; `oauth_mutation_busy` |
 | `PUT /api/oauth/accounts/active` | 활성 OAuth 계정을 선택합니다 | 400 잘못된 provider/account; `oauth_mutation_busy`; 503 `affinity_reset_not_persisted` (Anthropic: `selectionCommitted: true`, `retryable: true`; 계정 선택은 저장됨; 이미 활성 상태여도 동일 요청을 재전송) |
-| `GET, PUT /api/pool/settings` | Codex, Anthropic, 일반 OAuth 및 API 키 풀의 정책을 조회하거나 일부 필드만 변경합니다. Codex 장애 전환은 숫자형 `upstreamFailoverThreshold`(0–20)로 지원 여부를 확인하고 다른 필드는 `supported`에서 확인합니다. | 400 |
+| `GET /api/pool/settings?provider=<id>`, `PUT /api/pool/settings` | 공급자별 풀 정책을 조회합니다. PUT의 JSON 본문에는 `provider`와 변경할 필드만 넣습니다. 예시로 `{"provider":"openai","upstreamFailoverThreshold":3}`를 사용할 수 있습니다. Codex의 `upstreamFailoverThreshold`는 0–20이며 기본값은 3입니다. 0이면 전환을 끕니다. 다른 필드는 `supported`에서 확인합니다. 저장 전에 다른 작업이 공급자를 삭제하거나 풀 유형을 변경한 경우, 또는 Anthropic 설정 저장 여부를 확인할 수 없는 경우 PUT이 409를 반환할 수 있습니다. 구성을 다시 불러오고 GET으로 공급자와 풀 유형, 현재 설정을 확인한 뒤 변경 내용을 조정해 다시 요청하세요. | 400, 409 |
 | `POST /api/oauth/accounts/clear-cooldown` | OAuth 계정 하나의 런타임 cooldown을 지웁니다 | 400 잘못된 provider/account |
 | `PUT /api/oauth/accounts/alias` | OAuth 계정 alias를 설정하거나 지웁니다 | 400 잘못된 provider/account/alias |
 | `PUT /api/oauth/accounts/pause` | Anthropic 또는 일반 OAuth 계정을 정지·재개합니다. Body `{ provider, accountId, paused }`. 활성 계정을 정지하면 사용 가능한 다른 계정이 있을 때 전환합니다. | 400 지원하지 않는 provider 또는 잘못된 body; 404 계정 없음; `oauth_mutation_busy`; 503 `affinity_reset_not_persisted` (Anthropic: `pauseCommitted: true`, `retryable: true`; 일시정지 상태는 저장됨; 계정과 정지 상태를 유지하고 `retryAffinityReset: true`를 추가해 재시도하면 서버 재시작 후에도 초기화를 확인) |
@@ -344,6 +344,7 @@ OpenAI도 같은 규칙을 따르며, 스위치를 켠다고 별도의 922k 모�
 | `PUT /api/codex-auth/accounts/pause` | 계정과 동일한 로그인 정보를 가진 기존 메인/풀 항목을 수동으로 일시 중지하거나 재개합니다. `affectedAccountIds`를 반환합니다 | 400 잘못된 계정/상태; 404 계정 없음; 503 메인 계정의 로그인 정보가 사용 중이거나 읽을 수 없음 |
 | `PUT /api/codex-auth/accounts/pause-exhausted` | quota가 소진된 account를 일시 중지합니다 | mutation-lock 실패는 503이 됩니다 |
 | `POST /api/codex-auth/accounts/clear-cooldown` | account 하나 또는 모든 account의 runtime cooldown을 지웁니다 | 400 잘못된 id |
+| `GET /api/unified-quotas?provider=openai` | Codex 할당량을 통합 API에서 조회합니다. 다른 공급자를 조회하려면 `provider=<id>`를 지정하세요. | — |
 | `GET, PUT /api/codex-auth/active` | 활성 account를 읽거나 선택합니다 | 400 잘못되었거나 누락된 account; 409 paused/legacy-row 충돌 또는 `account_selection_unavailable` |
 | `PUT /api/codex-auth/auto-switch` | `id`를 생략한 `{ threshold }`로 전역 임계값을, `{ id, threshold }`로 계정별 재정의 값을 설정합니다. `id: '__main__'`은 Codex Desktop 계정을 지정합니다. `id`가 지정된 경우 `threshold: null`은 재정의 값을 삭제하고 전역 임계값 상속을 복원합니다 | 400 잘못된 ID/임계값, 404 계정 없음 |
 | `GET /api/codex-auth/reset-credits` | 계정의 reset-credit 자격을 확인합니다 | 400 누락된 account id; upstream 상태 전달; 500 조회 실패 |

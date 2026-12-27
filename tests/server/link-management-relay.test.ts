@@ -752,6 +752,9 @@ describe("Remote Link management relay on the Home", () => {
     const base = await linkBase();
     const refused: Array<[string, string]> = [
       ["PUT", "/v1/link-management/api/settings"],
+      ["PUT", "/v1/link-management/api/pool/settings"],
+      ["GET", "/v1/link-management/api/pool/settings?provider=openai"],
+      ["PUT", "/v1/link-management/api/codex-auth/active"],
       ["POST", "/v1/link-management/api/providers"],
       ["DELETE", "/v1/link-management/api/providers"],
       ["GET", "/v1/link-management/api/logs"],

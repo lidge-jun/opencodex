@@ -1373,6 +1373,10 @@ applies to the running proxy at once, is saved as
 [`upstreamFailoverThreshold`](/reference/configuration/providers/), and is confirmed by reading it back. `0` turns this
 failover off and the default is `3`. `--json` returns `{ ok, provider, upstreamFailoverThreshold, enabled }`.
 
+On a Remote Link Child, `ocx account failover openai status` (also with `status` omitted) and
+`ocx account auto-switch openai status` read the Home’s thresholds through `GET /api/codex-auth/active`.
+Run policy changes on the Home. The Child cannot access `/api/pool/settings` over the relay.
+
 ### `ocx account agy [status|list] [--provider <id>] [--refresh] [--json]`
 
 Shows the Antigravity CLI accounts of the running proxy: each login address and plan when the CLI reports them (masked

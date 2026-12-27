@@ -58,6 +58,25 @@ describe("ocx account quota", () => {
     expect(JSON.parse(printed())).toMatchObject({ ok: false, reason: "unconfirmed" });
   });
 
+  test("invalid disabled flags anywhere in the provider roster stop refresh", async () => {
+    for (const disabled of ["false", 0, null, {}, []]) {
+      for (const name of ["openai", "other"]) {
+        stdout.mockClear();
+        const roster = [{ name, disabled }, ...(name === "openai" ? [] : [{ name: "openai" }])];
+        const f = runtime(key => ({ json: key === "GET /api/providers" ? roster : snapshot }));
+        expect(await cmdAccount(["quota", "openai", "--refresh", "--json"], f.deps)).toBe(1);
+        expect(f.calls).toEqual([{ key: "GET /api/providers" }]);
+        expect(JSON.parse(printed())).toMatchObject({ ok: false, reason: "unconfirmed" });
+      }
+    }
+    for (const disabled of [false, true, undefined]) {
+      stdout.mockClear();
+      const f = runtime(key => ({ json: key === "GET /api/providers" ? [{ name: "openai", disabled }] : snapshot }));
+      expect(await cmdAccount(["quota", "openai", "--refresh", "--json"], f.deps)).toBe(disabled ? 2 : 0);
+      expect(f.calls).toHaveLength(disabled ? 1 : 2);
+    }
+  });
+
   test("rejects an unrelated or malformed snapshot", async () => {
     for (const json of [{}, { ...snapshot, providers: [{ provider: "other" }] }]) {
       stdout.mockClear();

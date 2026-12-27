@@ -43,7 +43,8 @@ export async function showQuota(provider: string | undefined, refresh: boolean, 
     // Refuse a Child refresh before any relay call and pin both reads to one discovery.
     if (refresh) await runtimeBaseUrl(observed);
     const roster = await runtimeRequest<unknown>("/api/providers", { redirect: "error" }, observed);
-    if (!Array.isArray(roster) || roster.some(row => !row || typeof row.name !== "string" || !row.name)) {
+    if (!Array.isArray(roster) || roster.some(row => !row || typeof row.name !== "string" || !row.name
+      || (row.disabled !== undefined && typeof row.disabled !== "boolean"))) {
       throw new Error("Invalid provider roster");
     }
     if (!roster.some(row => row.name === provider && row.disabled !== true)) {

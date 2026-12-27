@@ -1,3 +1,4 @@
+import { findLiveProxy } from "../server/proxy-liveness";
 import { isAnthropicInstanceId } from "../providers/anthropic-instance-id";
 import { MAIN_CODEX_ACCOUNT_ID } from "../codex/account-id";
 import { isValidProviderName } from "../config/provider-name";
@@ -5,7 +6,7 @@ import { resolveCodexAccountTargetFromRows } from "./account-target";
 import { AccountNotFoundError, runAccountAction } from "./account-usage";
 import { runCatalogAction } from "./catalog-command-result";
 import { serializeManagementJson } from "./json-input";
-import { creditAllReceipt, creditReceipt, grantsSchema, parseDto, poolSchema, record,
+import { creditAllReceipt, creditReceipt, failoverThreshold, grantsSchema, parseDto, poolSchema, record,
   rosterSchema, threshold, thresholdReceipt, remainingQuotaReceipt } from "./account-policy-dto";
 import { CliUsageError, printData, runtimeBaseUrl, runtimeRequest, summaryLines,
   takeFlag, takeOptionWithSyntax, type RuntimeApiDeps } from "./runtime-api";
@@ -166,6 +167,19 @@ async function applyPoolPolicy(provider: string, patch: Record<string, unknown>,
   return after;
 }
 
+/** A Link Child can already read the Home's active Codex state. Never relay a pool edit. */
+async function readCodexThresholds(deps: RuntimeApiDeps) {
+  if (!deps.baseUrl) {
+    const live = await (deps.findLiveProxy ?? findLiveProxy)();
+    deps = { ...deps, findLiveProxy: async () => live };
+    if (live?.role === "client") {
+      const active = record(await request("/api/codex-auth/active", deps));
+      return { autoSwitchThreshold: active.autoSwitchThreshold, upstreamFailoverThreshold: active.upstreamFailoverThreshold };
+    }
+  }
+  return applyPoolPolicy("openai", {}, deps);
+}
+
 /** Keep the two task-specific command receipts while sharing the pool read, write and confirmation. */
 export function cmdPoolThreshold(command: "failover" | "auto-switch", args: string[], deps: RuntimeApiDeps): Promise<number> {
   return runAccountAction(command, args, async () => {
@@ -191,30 +205,34 @@ export function cmdPoolThreshold(command: "failover" | "auto-switch", args: stri
     }
     if (rest.length) throw new CliUsageError("Unexpected threshold arguments.", syntax);
     const key = failover ? "upstreamFailoverThreshold" : "autoSwitchThreshold";
-    const dto = await applyPoolPolicy(provider, value === undefined ? {} : { [key]: value }, deps);
-    if (failover) {
-      const n = dto.upstreamFailoverThreshold;
-      if (typeof n !== "number") throw new Error("Missing failover threshold");
-      printData({ ok: true, provider, upstreamFailoverThreshold: n, enabled: n > 0 }, json, [n > 0
-        ? `openai: new sessions fail over after ${n} consecutive transient failure${n === 1 ? "" : "s"}`
-        : "openai: failover after transient failures is off"]);
+    const patch = value === undefined ? {} : { [key]: value };
+    if (provider === "openai") {
+      const dto = value === undefined ? await readCodexThresholds(deps) : await applyPoolPolicy(provider, patch, deps);
+      if (failover) {
+        const n = parseDto(failoverThreshold, dto.upstreamFailoverThreshold);
+        printData({ ok: true, provider, upstreamFailoverThreshold: n, enabled: n > 0 }, json, [n > 0
+          ? `openai: new sessions fail over after ${n} consecutive transient failure${n === 1 ? "" : "s"}`
+          : "openai: failover after transient failures is off"]);
+      } else {
+        if ("supported" in dto && !dto.supported.includes("autoSwitchThreshold")) {
+          throw new CliUsageError("This pool does not support auto-switch.", syntax);
+        }
+        const n = parseDto(threshold, dto.autoSwitchThreshold);
+        printData({ provider, autoSwitchThreshold: n, enabled: n > 0 }, json,
+          [n > 0 ? `auto-switch: on (threshold ${n}%)` : "auto-switch: off"]);
+      }
       return;
     }
+    const dto = await applyPoolPolicy(provider, patch, deps);
     if (dto.kind === "api-key" || !dto.supported.includes("autoSwitchThreshold")) throw new CliUsageError("This pool does not support auto-switch.", syntax);
-    const threshold = dto.autoSwitchThreshold;
-    if (dto.kind === "codex") {
-      if (threshold === null) throw new Error("Missing Codex threshold");
-      printData({ provider, autoSwitchThreshold: threshold, enabled: threshold > 0 }, json,
-        [threshold > 0 ? `auto-switch: on (threshold ${threshold}%)` : "auto-switch: off"]);
-      return;
-    }
+    const stored = dto.autoSwitchThreshold;
     const inert = dto.inert ?? null;
-    const enabled = inert === false && threshold !== null && threshold > 0;
+    const enabled = inert === false && stored !== null && stored > 0;
     const state = inert === null ? "unavailable" : inert ? "inactive" : enabled ? "on" : "off";
     const why = inert === null ? "threshold support is unknown" : inert ? "not applied by this pool"
-      : enabled ? "applied by this pool" : threshold === 0 ? "usage-based switching disabled" : "no threshold stored";
-    printData({ provider, autoSwitchThreshold: threshold, enabled, poolEnabled: dto.enabled, inert }, json,
-      [`auto-switch: ${state} (stored threshold ${threshold === null ? "unset" : threshold + "%"}; ${why})`]);
+      : enabled ? "applied by this pool" : stored === 0 ? "usage-based switching disabled" : "no threshold stored";
+    printData({ provider, autoSwitchThreshold: stored, enabled, poolEnabled: dto.enabled, inert }, json,
+      [`auto-switch: ${state} (stored threshold ${stored === null ? "unset" : stored + "%"}; ${why})`]);
   }, runCatalogAction);
 }
 

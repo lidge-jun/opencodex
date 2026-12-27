@@ -651,7 +651,9 @@ function readPersistedServerBinding(
  * `claudeTierEdits` are the tiers of `claudeCode.tierModels` this save is about. They are applied to
  * the tiers on disk under the lock, so every other tier keeps its disk value.
  */
-export function saveConfigPreservingClaudeCode(config: OcxConfig, claudeTierEdits?: ClaudeTierEdits): void {
+export function saveConfigPreservingClaudeCode(
+  config: OcxConfig, claudeTierEdits?: ClaudeTierEdits, applyRebasedPoolEdit?: () => void,
+): void {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
   let published = false;
@@ -743,6 +745,9 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig, claudeTierEdit
     // replaces only its model after merging, including absent policy fields.
     applyModelCostRowReplacement(config);
     applyPriceMultiplierReplacement(config);
+    // A pool PUT owns only its supplied fields. Apply it after the merge so a null
+    // clears even a disk-only value and an omitted sibling keeps its latest value.
+    applyRebasedPoolEdit?.();
     if (claudeCodeBaseline.has(config)) {
       if (onDisk !== undefined) {
         const baseline = claudeCodeBaseline.get(config);

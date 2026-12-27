@@ -99,10 +99,10 @@ export const ACCOUNT_PROFILE_CAPABILITIES: readonly Capability[] = [
   {
     command: ["account", "failover"],
     summary: "Read or set how many consecutive transient failures move new sessions to another Codex account.",
-    routes: [{ method: "GET", path: "/api/pool/settings" }, { method: "PUT", path: "/api/pool/settings" }], mutates: true, json: "envelope",
+    routes: [{ method: "GET", path: "/api/pool/settings" }, { method: "PUT", path: "/api/pool/settings" }, { method: "GET", path: "/api/codex-auth/active" }], mutates: true, json: "envelope",
     flags: [{ name: "--json", value: "boolean", summary: "Emit upstreamFailoverThreshold and whether failover is enabled." }],
     usage: "ocx account failover openai [status|<0-20>] [--json]",
-    details: ["Omit the value to read it. A write applies to the running proxy at once, is saved, and is confirmed by reading it back. 0 turns failover off; the default is 3."],
+    details: ["Omit the value to read it. A Remote Link Child can read the Home threshold but cannot change it. A write applies to the running proxy at once, is saved, and is confirmed by reading it back. 0 turns failover off; the default is 3."],
   },
   {
     command: ["account","import-orca"],
@@ -181,7 +181,7 @@ export const ACCOUNT_PROFILE_CAPABILITIES: readonly Capability[] = [
     flags: [{"name":"--json","value":"boolean","summary":"Emit the stored threshold and whether it is applied."},{"name":"--account","value":"string","summary":"Per-account scope for openai, anthropic or anthropic2; openai resolves main/exact ID/unambiguous alias from the selected runtime."}],
     mutates: true,
     json: "envelope",
-    details: ["Without --account, OpenAI and generic OAuth use the pool policy. Anthropic requires --account. Account status reports the override and effective threshold. Use on for 80, off for 0, inherit to clear, or threshold N for 0–100.","New OpenAI policy writes require successful unambiguous roster evidence and never fall back to a raw unresolved selector. These are routing thresholds, not pool enablement or paid-credit permission."],
+    details: ["Without --account, OpenAI and generic OAuth use the pool policy. A Remote Link Child can read OpenAI pool status only. Anthropic requires --account. Account status reports the override and effective threshold. Use on for 80, off for 0, inherit to clear, or threshold N for 0–100.","New OpenAI policy writes require successful unambiguous roster evidence and never fall back to a raw unresolved selector. These are routing thresholds, not pool enablement or paid-credit permission."],
     usage: "ocx account auto-switch <provider> <status|on|off|threshold <0-100>|inherit> [--account <id>] [--json]",
   },
 ];

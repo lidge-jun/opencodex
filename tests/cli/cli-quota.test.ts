@@ -1,6 +1,7 @@
 /** `ocx quota`: request shape, table rows and status, and the reading of a Remote Link Child. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
+import { cmdPoolThreshold } from "../../src/cli/account-policy";
 import { cmdAccountObservation } from "../../src/cli/account-observations";
 import { handleQuotaCommand } from "../../src/cli/quota";
 import { quotaLines } from "../../src/cli/quota-table";
@@ -338,6 +339,32 @@ describe("ocx quota on a Remote Link Child", () => {
     const fetchImpl = (async input => { seen.push(new Request(input).url); return Response.json(reply); }) as typeof fetch;
     return { seen, deps: { findLiveProxy: live, linkHome: { fetchImpl } } satisfies RuntimeApiDeps };
   }
+
+  test("Codex threshold status reads only Home active state and policy writes stay local-only", async () => {
+    const { seen, deps } = linked({ autoSwitchThreshold: 0, upstreamFailoverThreshold: 12, private: "not for output" });
+    for (const args of [["openai"], ["openai", "status"]]) {
+      output.mockClear();
+      expect(await cmdPoolThreshold("failover", [...args, "--json"], deps)).toBe(0);
+      expect(JSON.parse(printed())).toEqual({ ok: true, provider: "openai", upstreamFailoverThreshold: 12, enabled: true });
+    }
+    output.mockClear();
+    expect(await cmdPoolThreshold("auto-switch", ["openai", "status", "--json"], deps)).toBe(0);
+    expect(JSON.parse(printed())).toEqual({ provider: "openai", autoSwitchThreshold: 0, enabled: false });
+    expect(await cmdPoolThreshold("auto-switch", ["openai", "on"], deps)).toBe(1);
+    expect(await cmdPoolThreshold("failover", ["openai", "0"], deps)).toBe(1);
+    expect(await cmdPoolThreshold("auto-switch", ["xai", "status"], deps)).toBe(1);
+    expect(seen).toEqual(Array(3).fill("http://127.0.0.1:23458/v1/link-management/api/codex-auth/active"));
+  });
+
+  test("Home threshold status refuses missing and out-of-range evidence", async () => {
+    for (const reply of [{}, { autoSwitchThreshold: 101, upstreamFailoverThreshold: 21 }]) {
+      const { seen, deps } = linked(reply);
+      expect(await cmdPoolThreshold("auto-switch", ["openai", "status"], deps)).toBe(1);
+      expect(await cmdPoolThreshold("failover", ["openai", "status"], deps)).toBe(1);
+      expect(seen).toHaveLength(2);
+      expect(printed()).toBe("");
+    }
+  });
 
   test("the Home answers and the machine column names it", async () => {
     const { seen, deps } = linked(snapshot(provider("openai", { accounts: [account("main", [window("weekly", 5)])] })));

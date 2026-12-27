@@ -240,7 +240,7 @@ Aside 配置档的变更在这种情况下仍会保存一件事：确认之后�
 | `POST /api/oauth/logout` | 移除选定的 provider 凭证 | 400 provider 未知；`oauth_mutation_busy` |
 | `GET, DELETE /api/oauth/accounts` | 列出已脱敏账户或移除一个账户 Kiro 行包含自动选择状态 `autoSelectable`，被排除时还包含封闭集合的 `skipReason`。唯一的活动账户仍可发送请求，配额查询仍为可选。 | 400 provider/id 无效；404 账户缺失；`oauth_mutation_busy` |
 | `PUT /api/oauth/accounts/active` | 选择当前活跃的 OAuth 账户 | 400 provider/账户无效；`oauth_mutation_busy`; 503 `affinity_reset_not_persisted` (Anthropic: `selectionCommitted: true`, `retryable: true`; 账户选择已保存；即使已激活，也请重新发送相同请求) |
-| `GET, PUT /api/pool/settings` | 读取或部分更新 Codex、Anthropic、OAuth 和 API 密钥池的设置。 | 400 |
+| `GET /api/pool/settings?provider=<id>`, `PUT /api/pool/settings` | GET 读取指定提供商的池策略。PUT 的 JSON 请求体包含 `provider` 和要修改的字段，例如 `{"provider":"openai","upstreamFailoverThreshold":3}`。Codex 的 `upstreamFailoverThreshold` 表示触发账户切换的连续临时失败次数，范围为 0–20，默认值为 3，设为 0 可关闭切换。 如果其他操作在保存前删除了提供商或更改了池类型，或者无法确认 Anthropic 设置是否已保存，PUT 可能会返回 409。请重新加载配置，用 GET 核对提供商、池类型和当前设置，再调整并重新提交请求。 | 400, 409 |
 | `POST /api/oauth/accounts/clear-cooldown` | 清除一个 OAuth 账户的运行时冷却 | 400 provider/账户无效 |
 | `PUT /api/oauth/accounts/alias` | 设置或清除 OAuth 账户别名 | 400 provider/账户/别名无效 |
 | `PUT /api/oauth/accounts/pause` | 暂停或恢复 Anthropic 或通用 OAuth 账户。Body `{ provider, accountId, paused }`；暂停活跃账户时，如有其他可用账户则切换过去。 | 400 不支持的 provider 或无效 body；404 账户不存在；`oauth_mutation_busy`; 503 `affinity_reset_not_persisted` (Anthropic: `pauseCommitted: true`, `retryable: true`; 暂停状态已保存；保留账户和暂停状态，添加 `retryAffinityReset: true` 后重试，服务器重启后也会确认重置) |

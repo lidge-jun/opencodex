@@ -245,7 +245,7 @@ Aside 設定檔的變更在這種情況下仍會儲存一件事：確認之後�
 | `DELETE /api/oauth/accounts` | 移除一個帳號 | 400 無效供應商/id；404 帳號缺失；`oauth_mutation_busy` |
 | `PUT /api/oauth/accounts/active` | 選擇現用 OAuth 帳號 | 400 無效供應商／帳號；404 帳號缺失；409 帳號已暫停；`oauth_mutation_busy`; 503 `affinity_reset_not_persisted` (Anthropic: `selectionCommitted: true`, `retryable: true`; 帳戶選擇已儲存；即使已啟用，也請重新傳送相同請求) |
 | `PUT /api/oauth/accounts/pause` | 暫停或恢復一個 Anthropic 或通用 OAuth 帳號。Body `{ provider, accountId, paused }`；若暫停現用帳號，且有可用帳號，會切換至下一個。暫停會持久儲存且不受帳號池開關影響，恢復保留健康狀態與憑證。 | 400 不支援的供應商或無效 body；404 帳號缺失；`oauth_mutation_busy`; 503 `affinity_reset_not_persisted` (Anthropic: `pauseCommitted: true`, `retryable: true`; 暫停狀態已儲存；保留帳號和暫停狀態，加入 `retryAffinityReset: true` 後重試，伺服器重新啟動後也會確認重設) |
-| `GET, PUT /api/pool/settings` | 讀取或部分更新 Codex、Anthropic、OAuth 與 API 金鑰池的設定。 | 400 |
+| `GET /api/pool/settings?provider=<id>`, `PUT /api/pool/settings` | GET 讀取指定供應商的集區原則。PUT 的 JSON 請求本文包含 `provider` 和要修改的欄位，例如 `{"provider":"openai","upstreamFailoverThreshold":3}`。Codex 的 `upstreamFailoverThreshold` 表示觸發帳號切換的連續暫時性失敗次數，範圍為 0–20，預設值為 3，設為 0 可停用切換。 如果其他操作在儲存前刪除了供應商或變更了集區類型，或是無法確認 Anthropic 設定是否已儲存，PUT 可能會傳回 409。請重新載入組態，透過 GET 核對供應商、集區類型和目前設定，再調整並重新送出要求。 | 400, 409 |
 | `POST /api/oauth/accounts/clear-cooldown` | 清除一個 OAuth 帳號的 runtime 冷卻 | 400 無效供應商／帳號 |
 | `PUT /api/oauth/accounts/alias` | 設定或清除 OAuth 帳號別名 | 400 無效供應商／帳號／別名 |
 | `GET, POST, DELETE /api/providers/keys` | 列出遮罩供應商金鑰、新增／啟用一個或移除一個 | 400 無效輸入；404 供應商／金鑰缺失 |

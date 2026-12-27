@@ -39449,6 +39449,7 @@
 # generic OAuth pool-settings contract (#695)
 1	GET/PUT round-trip and explicit clearing for a generic OAuth provider
 1	GET/PUT round-trip for a generic OAuth provider; api-key providers and bad values get 400
+1	a concurrent provider removal refuses a stale pool edit without reviving the provider
 1	a generic pool that reports inert false is live, not unknown
 1	a generic write with a null receipt is unconfirmed
 1	a live generic pool reports a zero threshold as off
@@ -39457,6 +39458,8 @@
 1	an inert zero threshold remains distinct from an unset threshold
 1	api-key providers are still refused before any request
 1	auto-switch on a generic provider writes autoSwitchThreshold through the pool route
+1	clearing the last live field preserves a sibling added on disk
+3	explicit null clears a disk-only %s while retaining sibling edits
 1	generic missing or malformed capability stays unknown rather than enabled
 1	generic status preserves configured pool state without claiming an inert threshold is active
 1	generic writes refuse a threshold the server did not confirm
@@ -47008,6 +47011,7 @@
 # ocx account quota
 1	--json is the stored snapshot, and an empty or malformed one is said plainly
 1	defaults to passive and refresh filters the unified output by provider
+1	invalid disabled flags anywhere in the provider roster stop refresh
 1	prints one row per stored reading, escaped, from one GET
 1	rejects an unrelated or malformed snapshot
 2	unknown provider never requests a quota report (refresh=%s)
@@ -47844,6 +47848,8 @@
 1	provider show rejects unknown flags
 # ocx quota on a Remote Link Child
 1	--refresh is refused with nothing sent
+1	Codex threshold status reads only Home active state and policy writes stay local-only
+1	Home threshold status refuses missing and out-of-range evidence
 1	a standalone proxy that still answers here is not labelled as the Home
 1	the Home answers and the machine column names it
 # ocx quota request

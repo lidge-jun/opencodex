@@ -250,7 +250,7 @@ Aside プロファイルの変更はこの場合でも一つだけ保存しま�
 | `POST /api/oauth/logout` |選択したプロバイダー資格情報を削除します | 400 不明なプロバイダー。 `oauth_mutation_busy` |
 | `GET, DELETE /api/oauth/accounts` | マスクされたアカウントを一覧表示するか、アカウントを 1 つ削除する Kiro の行には自動選択の `autoSelectable` と、除外時には閉じた集合の `skipReason` が含まれます。アクティブな単一アカウントは送信を続けられ、クォータ取得は任意です。 | 400 無効なプロバイダー/ID。 404 アカウントがありません。 `oauth_mutation_busy` |
 | `PUT /api/oauth/accounts/active` |アクティブな OAuth アカウントを選択します | 400 無効なプロバイダー/アカウント。 `oauth_mutation_busy`; 503 `affinity_reset_not_persisted` (Anthropic: `selectionCommitted: true`, `retryable: true`; アカウント選択は保存済み。すでに有効でも同じリクエストを再送信) |
-| `GET, PUT /api/pool/settings` | Codex、Anthropic、OAuth、API キーのプール設定を取得または部分更新します。 | 400 |
+| `GET /api/pool/settings?provider=<id>`, `PUT /api/pool/settings` | GET でプロバイダーのプール設定を取得します。PUT の JSON 本文には `provider` と変更する項目を指定します。例は `{"provider":"openai","upstreamFailoverThreshold":3}` です。Codex の `upstreamFailoverThreshold` は 0–20（既定値 3、0 で切り替えを無効化）です。 保存前に別の処理がプロバイダーを削除したかプールの種類を変更した場合、または Anthropic の保存結果を確認できない場合、PUT は 409 を返すことがあります。設定を再読み込みし、GET でプロバイダー、プールの種類、現在の設定を確認してから、変更内容を見直して再送してください。 | 400, 409 |
 | `POST /api/oauth/accounts/clear-cooldown` | 1 つの OAuth アカウントのランタイム クールダウンをクリアする | 400 無効なプロバイダー/アカウント |
 | `PUT /api/oauth/accounts/alias` | OAuth アカウント エイリアスを設定またはクリアする | 400 無効なプロバイダー/アカウント/エイリアス |
 | `PUT /api/oauth/accounts/pause` | Anthropic または汎用 OAuth アカウントを一時停止・再開。Body `{ provider, accountId, paused }`。アクティブなアカウントを停止すると、利用可能な別のアカウントがあれば切り替えます。 | 400 未対応のプロバイダーまたは無効な body；404 アカウントなし；`oauth_mutation_busy`; 503 `affinity_reset_not_persisted` (Anthropic: `pauseCommitted: true`, `retryable: true`; 一時停止状態は保存済み。同じアカウントと停止状態を維持し、`retryAffinityReset: true` を追加して再送信。サーバー再起動後もリセットを確認) |
