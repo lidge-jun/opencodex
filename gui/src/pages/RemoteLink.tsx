@@ -19,10 +19,14 @@ import { RemoteLinkChildQuota } from "./RemoteLinkChildQuota";
 import { LinkErrorNotice, RemoteLinkSheet, type LinkActionErrorView, type LinkChildStep } from "./RemoteLinkSheet";
 import { getChildJob, jobHoldsLink, type ChildJobView, type ChildOp } from "../remote-link-child-ops-api";
 import { ChildBulkBar, ChildJobProgress, ChildPolicyPanel, ChildRowActions, ChildRowBadges } from "./RemoteLinkChildActions";
+import { RemoteLinkPathControls } from "./RemoteLinkPathControls";
+import { RemoteLinkRecoveryPanel } from "./RemoteLinkRecoveryPanel";
+import { RemoteLinkChildHistory } from "./RemoteLinkChildHistory";
 import "../styles-remote-link.css";
 
 type RemoteLinkRole = "home" | "child";
 type RemoteLinkUiState = "off" | "role-select" | "adding-child" | "confirming-host" | "applying" | "joining" | "restart-waiting" | "connected" | "reconnecting" | "failed";
+export interface ExplicitRouteDraft { enabled: boolean; proxyCommand: string; user: string; port: string; identityFile: string }
 
 export interface RemoteLinkProps {
   apiBase: string;
@@ -220,6 +224,7 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
   const [probe, setProbe] = useState<LinkProbeView | null>(null);
   const [confirmation, setConfirmation] = useState<LinkConfirmHostView | null>(null);
   const [checkedFingerprint, setCheckedFingerprint] = useState(false);
+  const [explicitRoute, setExplicitRoute] = useState<ExplicitRouteDraft>({ enabled: false, proxyCommand: "", user: "", port: "22", identityFile: "" });
   const [busy, setBusy] = useState<"candidates" | "probe" | "confirm" | "apply" | "join" | "remove" | "reconnect" | null>(null);
   // Revision 6: child operations and the policy save never enter `busy`, which RemoteLinkSheet types as a closed union.
   const [childOpBusy, setChildOpBusy] = useState<{ linkId: string | "all"; op: ChildOp } | null>(null);
@@ -351,6 +356,12 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
 
   // Cancelling the sheet abandons the attempt, so late responses cannot recreate its state.
   const closeSheet = () => { cancelLinkAttempt(); setSheetOpen(false); setDiscovery("idle"); setCandidates([]); setProbe(null); setConfirmation(null); setCheckedFingerprint(false); setActionError(null); setFailedAction(null); setBusy(null); setUiState(current => ["failed", "adding-child", "confirming-host", "applying", "joining"].includes(current) ? "adding-child" : current); };
+  const routeFields = (): Record<string, unknown> | null => {
+    if (role !== "home" || !explicitRoute.enabled) return {};
+    const port = Number(explicitRoute.port);
+    if (!explicitRoute.proxyCommand.trim() || !explicitRoute.user.trim() || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return { explicitRoute: { proxyCommand: explicitRoute.proxyCommand.trim(), user: explicitRoute.user.trim(), port, ...(explicitRoute.identityFile.trim() ? { identityFile: explicitRoute.identityFile.trim() } : {}) }, exclusive: true };
+  };
   const standaloneRuntime = isStandaloneRuntime();
   // The server offers the join to this dashboard session only on a standalone runtime that runs
   // on its configured port, the one port the Child runtime can restart on.
@@ -385,9 +396,11 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
     const value = requestedAlias.trim();
     if (!value) return;
     if (discovery === "failed") setDiscovery("idle");
+    const route = routeFields();
+    if (route === null) { setActionError({ key: "remoteLinkParity.errorInvalidExplicitRoute", hint: null }); return; }
     setBusy("probe"); setActionError(null); setProbe(null); setConfirmation(null); setCheckedFingerprint(false); setFailedAction(null); setUiState("adding-child");
     try {
-      const result = await requestLinkJson<unknown>(apiBase, "/api/link/probe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ alias: value }), signal: attempt.controller.signal });
+      const result = await requestLinkJson<unknown>(apiBase, "/api/link/probe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ alias: value, ...route }), signal: attempt.controller.signal });
       if (!isCurrentLinkAttempt(attempt)) return;
       setProbe(parseProbe(result));
     } catch (error) {
@@ -401,10 +414,12 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
     if (!probe || !checkedFingerprint) return;
     const attempt = linkAttemptRef.current;
     if (!attempt) return;
+    const route = routeFields();
+    if (route === null) { setActionError({ key: "remoteLinkParity.errorInvalidExplicitRoute", hint: null }); return; }
     setBusy("confirm"); setActionError(null);
     const confirmBody = role === "home"
-      ? { alias: probe.alias, fingerprint: probe.fingerprint, allowMissing: true }
-      : { alias: probe.alias, fingerprint: probe.fingerprint };
+      ? { alias: probe.alias, fingerprint: probe.fingerprint, allowMissing: true, ...route }
+      : { alias: probe.alias, fingerprint: probe.fingerprint, ...route };
     try {
       const result = await requestLinkJson<unknown>(apiBase, "/api/link/confirm-host", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(confirmBody), signal: attempt.controller.signal });
       if (!isCurrentLinkAttempt(attempt)) return;
@@ -419,8 +434,10 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
   const applyLink = async (attempt = linkAttemptRef.current) => {
     const confirmed = confirmation;
     if (!confirmed || !attempt) return;
+    const route = routeFields();
+    if (route === null) { setActionError({ key: "remoteLinkParity.errorInvalidExplicitRoute", hint: null }); return; }
     setBusy("apply"); setActionError(null); setFailedAction(null); setUiState("applying");
-    const applyBody = confirmed.runtimeKind === "missing" ? { alias: confirmed.alias, plant: true } : { alias: confirmed.alias };
+    const applyBody = confirmed.runtimeKind === "missing" ? { alias: confirmed.alias, plant: true, ...route } : { alias: confirmed.alias, ...route };
     try {
       await requestLinkJson<{ linkId: string }>(apiBase, "/api/link/apply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(applyBody), signal: attempt.controller.signal });
       if (!isCurrentLinkAttempt(attempt)) return;
@@ -707,6 +724,8 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
         probe={probe}
         checkedFingerprint={checkedFingerprint}
         onCheckedFingerprintChange={setCheckedFingerprint}
+        explicitRoute={status?.role === "child" ? undefined : explicitRoute}
+        onExplicitRouteChange={setExplicitRoute}
         confirmation={confirmation}
         busy={busy}
         sheetOpen={sheetOpen}
@@ -720,6 +739,10 @@ export default function RemoteLink({ apiBase, diagnosticsApiBase = apiBase, sess
         onJoinLink={() => void joinLink()}
         onRetryFailedAction={retryFailedAction}
       />
+
+      {status?.role === "home" && <RemoteLinkPathControls apiBase={apiBase} rows={statusRows} />}
+      {showChildOps && <RemoteLinkChildHistory apiBase={apiBase} rows={statusRows} />}
+      {status?.role === "home" && <RemoteLinkRecoveryPanel apiBase={apiBase} />}
 
       <RemoteLinkDisconnectDialog
         confirmRef={confirmRef}
