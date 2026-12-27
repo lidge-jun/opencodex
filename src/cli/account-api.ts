@@ -170,7 +170,8 @@ export async function apiJson(
       ...(options.redirect ? { redirect: options.redirect } : {}),
     });
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    return { status: res.status, json };
+    // FamilyRows uses the presence of errorJson to distinguish failure from an empty roster.
+    return { status: res.status, json: !res.ok && (!json || typeof json !== "object") ? {} : json };
   } catch (error) {
     // status 0 stays the transport sentinel, but keep the cause: callers can now
     // tell the operator why the request never reached the proxy (#2698).

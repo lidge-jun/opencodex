@@ -4608,6 +4608,7 @@
 2	account entitlement 403 fails over and clears sticky eligibility (pool=%s)
 1	account label validation stays linear on adversarial domain labels
 3	account list refuses malformed %s rows in one JSON result
+1	account list rejects incomplete provider discovery before claiming an empty roster
 1	account refresh strips terminal controls from custom window labels
 1	account refresh strips terminal controls from unknown budget labels
 1	account refresh validates pending accounts only for ordinary dashboard sessions

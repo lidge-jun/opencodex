@@ -360,3 +360,22 @@ test.each(["diagnostics", "auto-switch", "pool"])("%s classifies only unknown pr
   expect(await cmdAccount([...args, "--json"], runtime(() => ({ status: 400, json: { error: "unrelated" } })).deps)).toBe(1);
   expect(JSON.parse(printed())).toMatchObject({ ok: false, status: 400, reason: "management_request_failed" });
 });
+
+test("account list rejects incomplete provider discovery before claiming an empty roster", async () => {
+  for (const json of [null, {}, { providers: {} }, { providers: ["xai", null] }, { providers: [""] }, { providers: [42] }]) {
+    for (const args of [["list"], ["list", "--json"]]) {
+      stdout.mockClear(); stderr.mockClear();
+      const f = runtime(key => ({ json: key === "GET /api/oauth/providers" ? json : { accounts: [] } }));
+      f.deps.loadConfigImpl = () => ({ providers: {} }) as never;
+      expect(await cmdAccount(args, f.deps)).toBe(1);
+      expect(f.calls).toEqual([{ key: "GET /api/oauth/providers" }]);
+      if (args.includes("--json")) {
+        expect(JSON.parse(printed())).toMatchObject({ ok: false, reason: "unconfirmed", status: null });
+        expect(errors()).toBe("");
+      } else {
+        expect(errors()).toContain("provider");
+        expect(printed()).toBe("");
+      }
+    }
+  }
+});

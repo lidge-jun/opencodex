@@ -5,6 +5,7 @@ import { cellWidth, padCell } from "./table-cells";
 import { emptyAccountNextAction, recoveryAccountLabel } from "./account-next-actions";
 import { accountJsonFailure, accountUsage, reportAccountSelectorError } from "./account-usage";
 import { CliUsageError } from "./runtime-api";
+import { isValidProviderName } from "../config/provider-name";
 import { loadConfig } from "../config";
 import { codexUsageLimitResetAt } from "../codex/account-credit-use";
 import { isThirtyDayOnlyCodexPlan } from "../codex/plan";
@@ -320,11 +321,11 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
     const providersRes = await apiJson(deps, baseUrl, "GET", "/api/oauth/providers");
     if (providersRes.status === 0) return wantsJson ? accountJsonFailure(null) : proxyUnreachable(providersRes.transportError);
     if (providersRes.status !== 200) return wantsJson ? accountJsonFailure(providersRes.status) : apiError(providersRes.json, "failed to list OAuth providers", providersRes.status);
-    if (Array.isArray(providersRes.json?.providers)) {
-      for (const p of providersRes.json.providers) {
-        if (typeof p === "string") push(p, "live-oauth-list");
-      }
+    const providers = providersRes.json?.providers;
+    if (!Array.isArray(providers) || providers.some(p => typeof p !== "string" || !isValidProviderName(p))) {
+      return wantsJson ? accountJsonFailure(null) : apiError({}, "Malformed OAuth provider list.", providersRes.status);
     }
+    for (const p of providers) push(p, "live-oauth-list");
     for (const n of Object.keys(config.providers ?? {})) push(n, "config");
   }
 
