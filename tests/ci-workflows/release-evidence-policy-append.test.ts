@@ -121,6 +121,15 @@ describe("append-release-evidence-policy", () => {
     refuses("one-line-per-entry", "ci");
   }, SPAWN_BUDGET_MS);
 
+  test("refuses to write an entry without a pin whose file came back", () => {
+    rmSync(join(directory, "scripts/ci/helper.sh"));
+    expect(append("ci", "-scripts/ci/helper.sh").status).toBe(0);
+    write("scripts/ci/helper.sh", "echo one\n");
+    write(CI, "jobs: two\n");
+    refuses("no longer pins an existing file: scripts/ci/helper.sh", "ci");
+    expect(append("ci", "+scripts/ci/helper.sh").status).toBe(0);
+  }, SPAWN_BUDGET_MS);
+
   test("a file that both kinds pin takes one entry of each, in either order", () => {
     const action = ".github/actions/setup-project-bun/action.yml";
     write(action, "runs: one\n");
