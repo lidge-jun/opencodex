@@ -104,6 +104,7 @@ import { deferSupervisedRestart, reportRestartFailure, type RestartSupervisor } 
 import { requestBoundSystemRestart } from "./system-restart-client";
 import { installCrashGuards } from "../lib/crash-guard";
 import { SpendLedgerOwnerError } from "../lib/spend-ledger-owner";
+import { recordStateManifestAtStartup } from "../state/manifest";
 import { redactUrlForLog } from "../lib/redact";
 import { dispatchCommand, decideBusyPreferredPort, decideStartExitTeardown, decideStartWithLiveOwner, startupLeftCodexNativeLine } from "./dispatch";
 import { probeOwnerPastRestartParent, takeRestartHandoffMarkers } from "./restart-handoff";
@@ -629,6 +630,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   const { server, serverModule, port, readinessGate, config } = boundStart;
   const { drainAndShutdown, isRecyclingForExit, noteExplicitShutdownRequested } = serverModule;
   markDelegatedServiceReady();
+  recordStateManifestAtStartup(packageVersion()); // the server holds the spend-ledger owner lock from here on
   // Register the relaunch command the service-child deferral consults on a later takeover.
   recordServingRuntime({ command: currentServingCommand(), version: packageVersion(), servedAt: new Date().toISOString(), readsCompressedUsage: true });
   // Records are visible now; background work may observe this runtime without a gap.

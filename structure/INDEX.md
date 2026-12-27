@@ -26,6 +26,7 @@ Persisted config, the Codex home it writes into, and the model catalog it publis
 | Doc | Scope |
 | --- | --- |
 | [`config.md`](config.md) | Persisted config schema, both injection forms, provider validation, and restore. |
+| [`state-formats.md`](state-formats.md) | The table of on-disk stores with format, kind and rollback rule, state-manifest.json, and the registry check. |
 | [`codex-provider-routing.md`](codex-provider-routing.md) | Explicit provider-ID routing consent, URL-only publication and recovery. |
 | [`codex-home.md`](codex-home.md) | CODEX_HOME resolution, the files opencodex manages there, and Codex-home diagnostics. |
 | [`codex-prompts.md`](codex-prompts.md) | Prompt-layer repair, base import previews and bounded text-probe sources. |
@@ -328,6 +329,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/session-inspector/` | [`session-inspector.md`](session-inspector.md) |
 | `src/sidecar/` | [`providers/anthropic-account-pool.md`](providers/anthropic-account-pool.md)<br>[`ops/service-and-sidecars.md`](ops/service-and-sidecars.md) |
 | `src/stall-timeout.ts` | [`runtime.md`](runtime.md)<br>[`transports/timeouts.md`](transports/timeouts.md) |
+| `src/state/` | [`state-formats.md`](state-formats.md) |
 | `src/storage/` | [`runtime.md`](runtime.md) |
 | `src/telemetry/` | [`telemetry.md`](telemetry.md) |
 | `src/tray/` | [`runtime.md`](runtime.md) |
