@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
-//! Isolated Antigravity CLI ACP (`agy acp`) runtime for OpenCodex.
+//! Isolated Antigravity CLI ACP (`agy acp`) runtime for OpenCodex, with account usage probes for
+//! several providers and a capture-only MCP server.
 //!
 //! Speaks pure newline-delimited JSON-RPC 2.0 on stdio without external ACP protocol
 //! crates or `serde_json/preserve_order`. Delegated turns are admitted by default and a
@@ -9,8 +10,13 @@
 
 pub mod account_pool;
 pub mod binary;
+mod bounded_file;
+pub mod capture_catalog;
+pub mod capture_mcp;
 mod codec;
 pub mod env;
+pub mod grok_sign_in;
+mod http;
 mod idle;
 pub mod launch;
 pub mod options;
@@ -22,12 +28,49 @@ mod registry;
 pub mod session;
 mod session_prep;
 pub mod stderr;
+#[cfg(test)]
+mod test_http;
 mod turn;
 mod turn_io;
 pub mod types;
 pub mod usage_antigravity;
 pub mod usage_antigravity_parse;
+pub mod usage_claude;
+pub mod usage_cli;
+pub mod usage_codex;
+pub mod usage_grok;
+pub mod usage_muse;
 pub mod usage_types;
+mod usage_wire;
+
+// Modules from https://github.com/goat-si/goat (MIT license, Copyright (c) 2026 goat-si contributors).
+// They keep the text they have there, port_seams.rs says why. OpenCodex uses a part of them.
+#[allow(dead_code)]
+mod contracts;
+#[allow(dead_code)]
+mod engine_acp;
+#[allow(dead_code)]
+mod engine_api;
+#[allow(dead_code)]
+mod engine_claude;
+#[allow(dead_code)]
+mod engine_codex;
+#[allow(dead_code)]
+mod engine_sdk;
+#[allow(dead_code)]
+mod port_seams;
+
+extern crate self as goat2_contracts;
+extern crate self as goat2_engine_api;
+
+use contracts::ids::ProviderInstanceId;
+use contracts::probe::{ProviderProbeResult, ServerProviderAuthStatus, ServerProviderState};
+use contracts::usage::{
+    ProviderCreditsSnapshot, ProviderResetCredits, ProviderUsageSnapshot, ProviderUsageStatus,
+    ProviderUsageWindow, ThreadTokenUsageSnapshot, TokenUsageCost, UsageWindowKind,
+};
+use engine_api::{ProbeUsageUpdate, time::parse_rfc3339_ms};
+use port_seams::{engine, items, models, probe, util};
 
 pub use account_pool::{
     DEFAULT_MAX_FAILOVERS, PoolAccount, PoolRequestError, PoolSelectionDecision,
@@ -38,10 +81,15 @@ pub use binary::{
     AGY_ACP_MIN_VERSION, ExecutableIdentity, MAX_AGY_VERSION_OUTPUT_LENGTH, VersionProbeResult,
     parse_agy_version, read_executable_identity, version_at_least,
 };
+pub use capture_catalog::{
+    CaptureTool, CatalogError, MAX_CATALOG_BYTES, load_catalog, parse_catalog,
+};
+pub use capture_mcp::{CaptureServer, MAX_ARGUMENT_BYTES, serve as serve_capture};
 pub use env::{
     DENIED_ENV_KEYS, EgressError, ProxyConfig, agy_acp_network_env, agy_acp_probe_env,
     current_host_env,
 };
+pub use grok_sign_in::{GrokAuthFile, grok_sign_in};
 pub use options::{
     AcpConfigOption, AcpSelectValue, ModelPhase, ModelProof, ModelProofError, current_selection,
     effort_labels, find_selector, match_value, parse_config_options, prove_model,
@@ -77,7 +125,12 @@ pub use usage_antigravity::{
     AGY_USAGE_MIN_VERSION, ANTIGRAVITY_PROVIDER, AntigravityUsageProbe, DEFAULT_USAGE_BUDGET,
 };
 pub use usage_antigravity_parse::{UsageParseError, classify_usage_failure, parse_usage_output};
+pub use usage_claude::{CLAUDE_PROVIDER, ClaudeRateLimits, ClaudeUsageError, ClaudeUsageProbe};
+pub use usage_cli::CliProbeSettings;
+pub use usage_codex::{CODEX_PROVIDER, CodexRateLimits, CodexUsageProbe};
+pub use usage_grok::{GROK_PROVIDER, GrokUsageProbe};
+pub use usage_muse::{MUSE_PROVIDER, MuseUsage, MuseUsageProbe, parse_muse_usage};
 pub use usage_types::{
-    ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
+    AccountRefusal, ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
     UnifiedAccountQuota,
 };
