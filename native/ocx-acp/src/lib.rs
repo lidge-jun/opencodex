@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
-//! Isolated Antigravity CLI ACP (`agy acp`) runtime for OpenCodex.
+//! Isolated Antigravity CLI ACP (`agy acp`) runtime for OpenCodex, with account usage probes for
+//! several providers and a capture-only MCP server.
 //!
 //! Speaks pure newline-delimited JSON-RPC 2.0 on stdio without external ACP protocol
 //! crates or `serde_json/preserve_order`. Delegated turns are admitted by default and a
@@ -28,6 +29,35 @@ pub mod types;
 pub mod usage_antigravity;
 pub mod usage_antigravity_parse;
 pub mod usage_types;
+
+// Modules from https://github.com/goat-si/goat (MIT license, Copyright (c) 2026 goat-si contributors).
+// They keep the text they have there, port_seams.rs says why. OpenCodex uses a part of them.
+#[allow(dead_code)]
+mod contracts;
+#[allow(dead_code)]
+mod engine_acp;
+#[allow(dead_code)]
+mod engine_api;
+#[allow(dead_code)]
+mod engine_claude;
+#[allow(dead_code)]
+mod engine_codex;
+#[allow(dead_code)]
+mod engine_sdk;
+#[allow(dead_code)]
+mod port_seams;
+
+extern crate self as goat2_contracts;
+extern crate self as goat2_engine_api;
+
+use contracts::ids::ProviderInstanceId;
+use contracts::probe::{ProviderProbeResult, ServerProviderAuthStatus, ServerProviderState};
+use contracts::usage::{
+    ProviderCreditsSnapshot, ProviderResetCredits, ProviderUsageSnapshot, ProviderUsageStatus,
+    ProviderUsageWindow, ThreadTokenUsageSnapshot, TokenUsageCost, UsageWindowKind,
+};
+use engine_api::{ProbeUsageUpdate, time::parse_rfc3339_ms};
+use port_seams::{engine, items, models, probe, util};
 
 pub use account_pool::{
     DEFAULT_MAX_FAILOVERS, PoolAccount, PoolRequestError, PoolSelectionDecision,
