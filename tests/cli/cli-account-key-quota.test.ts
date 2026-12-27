@@ -230,13 +230,18 @@ test("actual handler and synthetic probe preserve opt-in cache/refresh and curre
     for (const expected of [2, 2, 4]) {
       expect(await cmdAccount(["list", "openrouter", "--quota", ...(expected === 4 ? ["--refresh"] : []), "--json"], deps)).toBe(0);
       expect(probes).toBe(expected);
-      const accounts = JSON.parse(logs.pop()!).accounts;
+      const result = JSON.parse(logs.pop()!);
+      expect(result.pools).toEqual([{ provider: "openrouter", kind: "api-key", circuitState: "closed",
+        accountCircuitStates: { first: "closed", second: "closed" } }]);
+      const accounts = result.accounts;
       expect(accounts.map((r: { quota: { weeklyPercent: number } }) => r.quota.weeklyPercent)).toEqual([0, 60]);
     }
     expect(JSON.stringify(fixture)).toBe(original);
     race = "remove";
     expect(await cmdAccount(["list", "openrouter", "--quota", "--refresh", "--json"], deps)).toBe(0);
-    expect(JSON.parse(logs.pop()!).accounts.map((r: { id: string }) => r.id)).toEqual(["first"]);
+    const remaining = JSON.parse(logs.pop()!);
+    expect(remaining.accounts.map((r: { id: string }) => r.id)).toEqual(["first"]);
+    expect(remaining.pools[0].accountCircuitStates).toEqual({ first: "closed" });
     race = "replace";
     expect(await cmdAccount(["list", "openrouter", "--quota", "--refresh", "--json"], deps)).toBe(0);
     const output = logs.pop()!;

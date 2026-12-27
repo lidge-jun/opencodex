@@ -216,8 +216,10 @@ describe("Unified multi-account pool contract", () => {
     await markAccountNeedsReauth(provider, a, true);
     const server = startServer(0);
     try {
-      const response = await fetch(new URL("/api/oauth/accounts?provider=" + provider, server.url));
-      const { accounts } = await response.json() as { accounts: Array<{ id: string }> };
+      const response = await fetch(new URL("/api/oauth/accounts?provider=" + provider, server.url),
+        { headers: { "X-OpenCodex-Pool-Circuits": "1" } });
+      const { accounts, pool } = await response.json() as { accounts: Array<{ id: string }>; pool: unknown };
+      expect(pool).toEqual({ provider, kind: "generic", circuitState: "closed", accountCircuitStates: { [b]: "closed" } });
       expect(accounts.find(row => row.id === a)).toMatchObject({ circuitState: expected, health: { status: "reauth_required" } });
     } finally { await server.stop(true); }
   });
@@ -247,9 +249,14 @@ describe("Unified multi-account pool contract", () => {
       expect(before.circuitState).toBe("half-open");
       expect(before.accountCircuitStates).toEqual({ [a]: "open", [b]: "closed" });
 
-      const accountsBefore = await (await fetch(new URL("/api/oauth/accounts?provider=xai", server.url))).json() as {
+      const rosterUrl = new URL("/api/oauth/accounts?provider=xai", server.url);
+      const opted = await fetch(rosterUrl, { headers: { "X-OpenCodex-Pool-Circuits": "1" } });
+      expect((await opted.json()).pool).toEqual({ provider: "xai", kind: "generic",
+        circuitState: before.circuitState, accountCircuitStates: before.accountCircuitStates });
+      const accountsBefore = await (await fetch(rosterUrl)).json() as {
         accounts: Array<{ id: string; circuitState?: string; health?: { status: string } }>;
       };
+      expect(accountsBefore).not.toHaveProperty("pool");
       expect(accountsBefore.accounts.find(row => row.id === a)).toMatchObject({
         circuitState: "open",
         health: { status: "cooldown" },

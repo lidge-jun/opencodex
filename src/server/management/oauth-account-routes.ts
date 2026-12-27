@@ -1,5 +1,6 @@
 import { ConfigMutationLockError } from "../../config/mutation-lock";
 import { commitProviderPatch } from "./provider-patch-transaction";
+import { rosterCircuits } from "./roster-circuits";
 import { handleProviderKeyRoutes } from "./provider-key-routes";
 export {
   issueApiKeyInProcess,
@@ -531,7 +532,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     if (!wantQuota && !passiveQuota) {
       // The Antigravity CLI probe resolves its target through this GET before posting the probe.
       const projected = provider === "google-antigravity" ? runPassiveReadSync(projectAccounts) : projectAccounts();
-      return jsonResponse(projected);
+      return jsonResponse({ ...projected, ...rosterCircuits(req, config, provider, projected.accounts) });
     }
     const forceRefresh = url.searchParams.get("refresh") === "1";
     // Probing may refresh the active credential and mark needsReauth — project health
@@ -543,6 +544,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     const projected = projectAccounts();
     return jsonResponse({
       ...(provider === "anthropic2" ? { provider } : {}), activeAccountId: projected.activeAccountId,
+      ...rosterCircuits(req, config, provider, projected.accounts),
       accounts: projected.accounts.map(account => {
         const row = byId.get(account.id);
         // #8397: a passive provider with no observation for this account yet says so.

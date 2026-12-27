@@ -117,7 +117,7 @@ State-changing: yes. JSON mode: `payload`.
 
 Usage: `ocx account list [provider] [--all] [--quota [--refresh]] [--json]`
 
-List live Codex, OAuth and API-key accounts with per-row circuit state and optional quota observations.
+List live Codex, OAuth and API-key accounts with account and pool circuits and optional quota readings.
 
 State-changing: no. JSON mode: `envelope`.
 
@@ -137,7 +137,7 @@ State-changing: no. JSON mode: `envelope`.
 | `--json` | boolean | Emit the command result as JSON. |
 
 - When reported, circuitState is closed, open or half-open. Missing evidence is unknown.
-- Omitting provider discovers OAuth providers and includes configured families. JSON is {accounts,notes}, not a raw server account array.
+- Omitting provider discovers OAuth providers and includes configured families. JSON includes accounts, notes and optional pools with provider, kind, circuitState and accountCircuitStates. The same roster requests carry the pool observations.
 - Default listing is observational. --quota can probe provider quotas; --refresh is only acted on together with --quota. A refresh observation is not pending-account validation consent.
 
 ### `ocx account agy`

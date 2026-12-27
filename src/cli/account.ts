@@ -2,7 +2,7 @@
 import { apiKeyQuotaText, quotaUnknownReasonText } from "./account-key-quota";
 import { redactSecretArgs } from "./secret-args";
 import { cellWidth, padCell } from "./table-cells";
-import { emptyAccountNextAction, recoveryAccountLabel } from "./account-next-actions";
+import { emptyAccountNextAction, projectListPool, recoveryAccountLabel } from "./account-next-actions";
 import { accountJsonFailure, accountUsage, reportAccountSelectorError } from "./account-usage";
 import { CliUsageError } from "./runtime-api";
 import { isValidProviderName } from "../config/provider-name";
@@ -330,9 +330,11 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
   }
 
   const rows: AccountRow[] = [];
+  const pools = [];
+  const listDeps = { ...deps, includePoolCircuits: true };
   const notes: string[] = [];
   for (const t of targets) {
-    const r = await fetchRows(deps, baseUrl, t.name, t.type, wantsQuota ? { refresh: refreshQuota } : undefined);
+    const r = await fetchRows(listDeps, baseUrl, t.name, t.type, wantsQuota ? { refresh: refreshQuota } : undefined);
     if (r.networkDown) return wantsJson ? accountJsonFailure(null) : proxyUnreachable(r.transportError);
     if (r.errorJson) {
       const failure = () => wantsJson
@@ -356,6 +358,8 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
       if (showAll || name) notes.push(`${t.name}: no stored accounts or keys`, emptyAccountNextAction(t.name, t.type));
       continue;
     }
+    const pool = projectListPool(t.name, t.type, r.rows, r.pool);
+    if (pool) pools.push(pool);
     rows.push(...r.rows);
     if (t.type === "codex") {
       if (r.activeId === null) notes.push("openai: auto (no pin — lowest-usage account is selected per request)");
@@ -370,10 +374,11 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
 
   if (rows.length === 0 && !name) notes.push("No stored accounts or keys.", emptyAccountNextAction());
   if (wantsJson) {
-    console.log(JSON.stringify({ accounts: rows, notes }, null, 2));
+    console.log(JSON.stringify({ accounts: rows, notes, ...(pools.length ? { pools } : {}) }, null, 2));
     return 0;
   }
   if (rows.length > 0) console.log(formatAccountTable(rows, wantsQuota));
+  for (const pool of pools) console.log(`${pool.provider}: pool circuit ${pool.circuitState}`);
   for (const n of notes) console.log(n);
   if (rows.length === 0 && notes.length === 0) console.log("No stored accounts or keys.");
   return 0;

@@ -1068,6 +1068,10 @@ Without a provider, lists the Codex pool, OAuth accounts, and configured API-key
 providers are skipped unless `--all` is present. With a provider, lists only that credential family.
 When reported, the `CIRCUIT` column and JSON `circuitState` show `open` for a cooldown, `half-open` for a recovery hold
 or family restriction, and `closed` for neither. A closed circuit alone does not imply eligibility. A dash or missing field means unknown.
+For each nonempty pool the proxy reports, a separate line shows the pool circuit. In JSON, the optional
+`pools` array lists `provider`, `kind`, the aggregate `circuitState` and `accountCircuitStates` keyed by visible ID.
+Pool membership can exclude paused accounts, accounts that need reauthentication and disabled keys.
+Their own rows can still show a cooldown. Older proxies and relayed reads may omit the pool summary.
 Human output uses `PROVIDER TYPE ID PLAN/LABEL PRIORITY STATUS` and optional circuit and quota columns; a manually chosen Codex row is marked
 `selected`. `PRIORITY` is the signed Codex selection order (`0` when unset) and shows `-` for rows
 where ordering does not apply, such as OAuth accounts and API keys. With two stored Kiro accounts,

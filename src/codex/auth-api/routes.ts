@@ -1,4 +1,5 @@
 import { readManagementJsonBody, readManagementJsonBodyOr, rethrowManagementBodyTooLarge, readManagementJsonFields } from "../../server/management/body";
+import { rosterCircuits } from "../../server/management/roster-circuits";
 import { hasHumanDashboardSession } from "../../server/management/consent-session";
 import { resetSessionCapability } from "../../server/management/reset-session";
 import type { ManagementContext } from "../../server/management/context";
@@ -53,7 +54,8 @@ export async function handleCodexAuthAPI(
   }
   if (url.pathname === "/api/codex-auth/accounts" && req.method === "GET") {
     const forceRefresh = url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true";
-    return jsonResponse({ accounts: await listCodexAuthAccounts(config, forceRefresh) });
+    const accounts = await listCodexAuthAccounts(config, forceRefresh);
+    return jsonResponse({ accounts, ...rosterCircuits(req, getRuntimeConfig(config), "openai", accounts) });
   }
 
   if (url.pathname === "/api/codex-auth/accounts/refresh" && req.method === "POST") {

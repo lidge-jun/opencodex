@@ -27117,6 +27117,10 @@
 1	safe non-rollback recovery has its own explicit POST contract
 # account list circuit state
 3	%s shows each row independently with no extra reads
+# account list pool circuit projection
+1	drops invalid identity, state or map and never infers a row from an aggregate
+1	fan-out keeps identical ids in separate pools without additional requests
+1	opts in on roster GETs only and keeps the aggregate separate from visible account states
 # account listing without a native Codex home
 6	`${method} accounts${suffix}, integration=${integration}: stored pool remains available`
 9	`${method} accounts${suffix}: default home ${kind} only tolerates proven absence`

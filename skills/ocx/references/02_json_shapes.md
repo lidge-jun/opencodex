@@ -116,6 +116,10 @@ appears only under `--quota`.
 
 `paused` and `selected` are independent — a paused-but-selected account still receives requests.
 
+For a local list, optional `pools[]` entries contain `provider`, `kind`, aggregate `circuitState` and
+`accountCircuitStates` keyed by visible ID. Match by provider and ID. A row outside the active pool
+can still carry a cooldown. Older servers and relays may omit this projection.
+
 Each row can carry `circuitState` (`closed`, `open`, `half-open`). Absence means unknown. A closed circuit alone does not guarantee eligibility.
 
 List/current account rows add a validated `health` label and optional `healthAction`

@@ -99,6 +99,8 @@ export interface StageLeaseClock {
 import type { AntigravityRiskSeams } from "../oauth/antigravity-risk";
 
 export interface AccountDeps {
+  /** Only account list asks for a pool projection on the existing roster GETs. */
+  includePoolCircuits?: boolean;
   /** Test seams for the Google Antigravity acknowledgement (agent detection, prompt visibility). */
   antigravityRisk?: AntigravityRiskSeams;
   /** Test injection: skip findLiveProxy and call the API at this base URL. */
@@ -157,14 +159,17 @@ export async function apiJson(
   method: "GET" | "PUT" | "POST" | "DELETE",
   path: string,
   body?: unknown,
-  options: { signal?: AbortSignal; redirect?: RequestRedirect } = {},
+  options: { signal?: AbortSignal; redirect?: RequestRedirect; poolCircuits?: boolean } = {},
 ): Promise<ApiResult> {
   if (baseUrl === LINK_HOME_BASE) return linkHomeApiJson(deps, method, path);
   const fetchImpl = deps.fetchImpl ?? fetch;
   try {
+    const headers = runningProxyUpdateHeaders();
+    if (options.poolCircuits && method === "GET") {
+      headers.set("X-OpenCodex-Pool-Circuits", "1");
+    }
     const res = await fetchImpl(`${baseUrl}${path}`, {
-      method,
-      headers: runningProxyUpdateHeaders(),
+      method, headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: options.signal,
       ...(options.redirect ? { redirect: options.redirect } : {}),
@@ -294,6 +299,8 @@ export function apiError(json: Record<string, unknown>, fallback: string, status
 }
 
 export interface FamilyRows {
+  /** Untrusted optional roster extension, validated by the list command before display. */
+  pool?: unknown;
   rows: AccountRow[];
   activeId: string | null;
   autoSwitchThreshold?: number;
@@ -454,7 +461,7 @@ export async function fetchCodexRows(
   const refreshAction = options.refreshAction === true;
   const accountsPath = `/api/codex-auth/accounts${refreshAction ? "/refresh" : forceRefresh ? "?refresh=1" : ""}`;
   const [accountsRes, activeRes] = await Promise.all([
-    apiJson(deps, baseUrl, refreshAction ? "POST" : "GET", accountsPath),
+    apiJson(deps, baseUrl, refreshAction ? "POST" : "GET", accountsPath, undefined, { poolCircuits: deps.includePoolCircuits }),
     apiJson(deps, baseUrl, "GET", "/api/codex-auth/active"),
   ]);
   if (accountsRes.status !== 0 && accountsRes.status !== 200) {
@@ -523,7 +530,7 @@ export async function fetchCodexRows(
     if (!includeQuota && projectedQuota) cachedStatusQuotas.set(row, projectedQuota);
     return row;
   });
-  return { rows, activeId, autoSwitchThreshold, status: 200 };
+  return { rows, activeId, autoSwitchThreshold, status: 200, pool: accountsRes.json.pool };
 }
 
 function weeklyQuotaConflictsField(value: unknown): { weeklyQuotaConflicts?: WeeklyWindowConflict[] } {
@@ -571,7 +578,7 @@ async function fetchOAuthRows(
   const query = quota
     ? `?provider=${encodeURIComponent(name)}&quota=1${quota.refresh ? "&refresh=1" : ""}`
     : `?provider=${encodeURIComponent(name)}`;
-  const res = await apiJson(deps, baseUrl, "GET", `/api/oauth/accounts${query}`);
+  const res = await apiJson(deps, baseUrl, "GET", `/api/oauth/accounts${query}`, undefined, { poolCircuits: deps.includePoolCircuits });
   if (res.status === 0) {
     return { rows: [], activeId: null, status: 0, networkDown: true, transportError: res.transportError };
   }
@@ -608,7 +615,7 @@ async function fetchOAuthRows(
       ? { quotaFailure: parseQuotaFailureCode(a.quotaFailure) } : {}),
     ...(parseQuotaUnknownReason(a.quotaUnknownReason) ? { quotaUnknownReason: parseQuotaUnknownReason(a.quotaUnknownReason) } : {}),
   }));
-  return { rows, activeId, status: 200 };
+  return { rows, activeId, status: 200, pool: res.json.pool };
 }
 
 interface ApiKeyDto {
@@ -623,13 +630,15 @@ interface ApiKeyDto {
 
 async function fetchKeyRows(deps: AccountDeps, baseUrl: string, name: string, quota?: { refresh?: boolean }): Promise<FamilyRows> {
   const query = `?name=${encodeURIComponent(name)}${quota ? `&quota=1${quota.refresh ? "&refresh=1" : ""}` : ""}`;
-  const res = await apiJson(deps, baseUrl, "GET", `/api/providers/keys${query}`, undefined, quota ? { redirect: "error" } : {});
+  const res = await apiJson(deps, baseUrl, "GET", `/api/providers/keys${query}`, undefined, {
+    poolCircuits: deps.includePoolCircuits, ...(quota ? { redirect: "error" } : {}),
+  });
   if (res.status === 0) {
     return { rows: [], activeId: null, status: 0, networkDown: true, transportError: res.transportError };
   }
   if (res.status !== 200) return { rows: [], activeId: null, status: res.status, errorJson: res.json };
   if (quota) {
-    try { return projectApiKeyQuotaRows(res.json, name); }
+    try { return { ...projectApiKeyQuotaRows(res.json, name), pool: res.json.pool }; }
     catch (error) {
       return { rows: [], activeId: null, status: 200, errorJson: { error: error instanceof Error ? error.message : "Malformed API-key quota response." } };
     }
@@ -649,7 +658,7 @@ async function fetchKeyRows(deps: AccountDeps, baseUrl: string, name: string, qu
     // Unknown display details are dropped defensively; disabled still keeps the key paused.
     pauseDetails: accountPauseDetailsSchema.safeParse(k.pauseDetails).data,
   }));
-  return { rows, activeId, status: 200 };
+  return { rows, activeId, status: 200, pool: res.json.pool };
 }
 
 export function fetchRows(

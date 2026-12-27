@@ -379,3 +379,59 @@ test("account list rejects incomplete provider discovery before claiming an empt
     }
   }
 });
+
+describe("account list pool circuit projection", () => {
+  const pool = { provider: "xai", kind: "generic", circuitState: "half-open",
+    accountCircuitStates: { a: "open", b: "closed", hidden: "open" }, token: "PRIVATE" };
+  const accounts = [{ id: "a" }, { id: "b", active: false }, { id: "paused", paused: true, circuitState: "open" }];
+  test("opts in on roster GETs only and keeps the aggregate separate from visible account states", async () => {
+    const calls: Array<[string, string | null]> = [];
+    const deps: AccountDeps = { baseUrl: "http://127.0.0.1:1", loadConfigImpl: () => ({ providers: {} }) as never,
+      fetchImpl: (async (input, init) => {
+        const req = new Request(input, init);
+        calls.push([new URL(req.url).pathname, req.headers.get("x-opencodex-pool-circuits")]);
+        return Response.json({ accounts, pool, activeAccountId: "b" });
+      }) as typeof fetch };
+    expect(await cmdAccount(["list", "xai", "--json"], deps)).toBe(0);
+    const result = JSON.parse(printed());
+    expect(result.pools).toEqual([{ provider: "xai", kind: "generic", circuitState: "half-open", accountCircuitStates: { a: "open", b: "closed" } }]);
+    expect(result.accounts.map((row: { circuitState?: string }) => row.circuitState)).toEqual(["open", "closed", "open"]);
+    expect(printed()).not.toContain("hidden");
+    expect(printed()).not.toContain("PRIVATE");
+    stdout.mockClear();
+    expect(await cmdAccount(["list", "xai", "--quota"], deps)).toBe(0);
+    expect(printed()).toContain("xai: pool circuit half-open");
+    expect(printed()).toMatch(/\ba\b.*open/);
+    stdout.mockClear();
+    expect(await cmdAccount(["current", "xai", "--json"], deps)).toBe(0);
+    expect(calls).toEqual([["/api/oauth/accounts", "1"], ["/api/oauth/accounts", "1"], ["/api/oauth/accounts", null]]);
+    expect(JSON.parse(printed())).not.toHaveProperty("pools");
+  });
+
+  test("drops invalid identity, state or map and never infers a row from an aggregate", async () => {
+    for (const bad of [undefined, null, { ...pool, kind: "codex" }, { ...pool, provider: "other" },
+      { ...pool, circuitState: "PRIVATE" }, { ...pool, accountCircuitStates: [] }, { ...pool, accountCircuitStates: { a: "PRIVATE" } }]) {
+      stdout.mockClear();
+      const f = runtime(() => ({ json: { accounts, pool: bad } }));
+      expect(await cmdAccount(["list", "xai", "--json"], f.deps)).toBe(0);
+      expect(JSON.parse(printed())).not.toHaveProperty("pools");
+      expect(JSON.parse(printed()).accounts[0]).not.toHaveProperty("circuitState");
+      expect(printed()).not.toContain("PRIVATE");
+    }
+  });
+
+  test("fan-out keeps identical ids in separate pools without additional requests", async () => {
+    const f = runtime(key => {
+      if (key.endsWith("/api/oauth/providers")) return { json: { providers: ["xai"] } };
+      if (key.endsWith("/active")) return { json: { activeCodexAccountId: null } };
+      return { json: { accounts: [{ id: "a" }], pool: key.includes("codex-auth")
+        ? { provider: "openai", kind: "codex", circuitState: "closed", accountCircuitStates: { a: "closed" } } : pool } };
+    });
+    f.deps.loadConfigImpl = () => ({ providers: { openai: { adapter: "codex" } } }) as never;
+    expect(await cmdAccount(["list", "--json"], f.deps)).toBe(0);
+    const result = JSON.parse(printed());
+    expect(result.pools.map((p: typeof pool) => p.provider)).toEqual(["openai", "xai"]);
+    expect(result.accounts.map((row: { circuitState: string }) => row.circuitState)).toEqual(["closed", "open"]);
+    expect(f.calls).toHaveLength(4);
+  });
+});

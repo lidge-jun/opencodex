@@ -228,4 +228,10 @@ test("passive Codex roster reports each slot's own circuit state", async () => {
   recordCodexUpstreamOutcome(config, POOL_ID, 429, { now: Date.now(), retryAfter: "3600" });
   const { accounts } = await listOverHttp();
   expect(accounts.map(row => [row.id, row.circuitState])).toEqual([["__main__", "closed"], [POOL_ID, "open"]]);
+  const url = new URL("http://localhost/api/codex-auth/accounts");
+  const req = new Request(url, { headers: { "X-OpenCodex-Pool-Circuits": "1" } });
+  const response = await runPassiveRead(() => handleCodexAuthAPI(req, url, config));
+  const { unifiedPoolSettingsDto } = await import("../../src/oauth/pool-settings-capability");
+  const { circuitState, accountCircuitStates } = unifiedPoolSettingsDto(config, "openai", "codex");
+  expect((await response!.json()).pool).toEqual({ provider: "openai", kind: "codex", circuitState, accountCircuitStates });
 });

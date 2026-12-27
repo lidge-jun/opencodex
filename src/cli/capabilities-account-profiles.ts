@@ -44,12 +44,12 @@ export const ACCOUNT_PROFILE_CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["account","list"],
-    summary: "List live Codex, OAuth and API-key accounts with per-row circuit state and optional quota observations.",
+    summary: "List live Codex, OAuth and API-key accounts with account and pool circuits and optional quota readings.",
     routes: [{"method":"GET","path":"/api/oauth/providers"},{"method":"GET","path":"/api/codex-auth/accounts"},{"method":"GET","path":"/api/codex-auth/active"},{"method":"GET","path":"/api/oauth/accounts"},{"method":"GET","path":"/api/providers/keys"}],
     flags: [{"name":"--all","value":"boolean","summary":"Include notes for providers with no stored accounts."},{"name":"--quota","value":"boolean","summary":"Include quota observations; OAuth and supported API-key providers may probe upstream."},{"name":"--refresh","value":"boolean","summary":"With --quota, bypass quota cache; otherwise has no effect."},{"name":"--json","value":"boolean","summary":"Emit the command result as JSON."}],
     mutates: false,
     json: "envelope",
-    details: ["When reported, circuitState is closed, open or half-open. Missing evidence is unknown.","Omitting provider discovers OAuth providers and includes configured families. JSON is {accounts,notes}, not a raw server account array.","Default listing is observational. --quota can probe provider quotas; --refresh is only acted on together with --quota. A refresh observation is not pending-account validation consent."],
+    details: ["When reported, circuitState is closed, open or half-open. Missing evidence is unknown.","Omitting provider discovers OAuth providers and includes configured families. JSON includes accounts, notes and optional pools with provider, kind, circuitState and accountCircuitStates. The same roster requests carry the pool observations.","Default listing is observational. --quota can probe provider quotas; --refresh is only acted on together with --quota. A refresh observation is not pending-account validation consent."],
     usage: "ocx account list [provider] [--all] [--quota [--refresh]] [--json]",
   },
   {
