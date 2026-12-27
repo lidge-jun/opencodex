@@ -1,3 +1,5 @@
+import { GuardedResume } from "../v2-accounts/guarded-resume";
+import { confirmAction } from "../../action-dialogs";
 import { anthropicSubscriptionLabel } from "../../../../src/providers/anthropic-subscription";
 import { anthropicInstanceRowShapeMatches, isAnthropicInstanceId } from "../../../../src/providers/anthropic-instance-id";
 import { normalizeCloudCodeAppealText, normalizeCloudCodeAppealUrl } from "../../../../src/lib/cloud-code-appeal-link";
@@ -6,7 +8,7 @@ import { normalizeCloudCodeAppealText, normalizeCloudCodeAppealUrl } from "../..
  * embedding for the workspace Settings tab (WP091). Consumes WP040+WP060
  * handlers via props-down; no internal auth machinery.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT, useI18n } from "../../i18n/shared";
 import { formatAccountPauseTooltip } from "../../account-pause-display";
 import { IconLock, IconRefresh, IconTrash } from "../../icons";
@@ -228,6 +230,21 @@ export default function ProviderAuthPanel({
   const t = useT();
   // The panel's render owns the target for its own import action.
   const renderCapture = useRenderTargetCapture(apiBase, targetKey);
+  const pendingReset = authHandlers?.pendingAffinityResets?.[item.name];
+  const resetOnly = pendingReset?.kind === "reset";
+  const resetDialog = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => { resetDialog.current?.abort(); }, [pendingReset, item.name, renderCapture]);
+  const retryReset = async () => {
+    if (resetOnly) {
+      const dialog = new AbortController();
+      resetDialog.current?.abort();
+      resetDialog.current = dialog;
+      const consent = await confirmAction({ message: t("accountsV2.resetAsk", { provider: item.name }),
+        confirmLabel: t("accountsV2.resetAll"), signal: dialog.signal, tone: "danger" });
+      if (!consent || dialog.signal.aborted || !isApiTargetCaptureCurrent(renderCapture)) return;
+    }
+    await authHandlers?.onRetryAffinityReset?.(item.name);
+  };
   const { locale } = useI18n();
   const [addingKey, setAddingKey] = useState(false);
   const [kiroChooser, setKiroChooser] = useState<{ addAccount: boolean } | null>(null);
@@ -651,7 +668,7 @@ export default function ProviderAuthPanel({
                 <span>{t("prov.affinityResetPending")}</span>
                 {authHandlers.onRetryAffinityReset && <button type="button" className="btn btn-ghost btn-sm"
                   disabled={Boolean(switchingAccountId || pausingAccountId)}
-                  onClick={() => void authHandlers.onRetryAffinityReset?.(item.name)}>{t("common.retry")}</button>}
+                  onClick={() => void retryReset()}>{t(resetOnly ? "accountsV2.resetAll" : "common.retry")}</button>}
               </div>
             )}
             {accountLoadState === "loading" && accounts.length === 0 && (
@@ -752,6 +769,10 @@ export default function ProviderAuthPanel({
                         onClick={() => void authHandlers.onReauth(item.name, account.id)}>
                         {t("pws.reauthenticate")}
                       </button>
+                    )}
+                    {account.paused && isAnthropicPool && authHandlers.onPauseAccount && (
+                      <GuardedResume name={row.account.label} disabled={busy || controlsLocked}
+                        resume={() => authHandlers.onPauseAccount(item.name, account, false, "ifHealthy")} />
                     )}
                     {typeof account.paused === "boolean" && authHandlers.onPauseAccount && (
                       <button type="button" className="btn btn-ghost btn-sm"

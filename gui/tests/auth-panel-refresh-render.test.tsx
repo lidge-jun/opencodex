@@ -12,6 +12,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuthPanel";
 import { LanguageProvider } from "../src/i18n/provider";
+import { acceptActionDialog, dismissActionDialog } from "./helpers/action-dialog";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 
 const domGlobals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -38,11 +39,12 @@ const ACCOUNTS = [
 ];
 
 async function mountPanel(onRefreshQuota?: (name: string) => Promise<boolean>,
-  retryReset?: (name: string) => Promise<void>, accounts = ACCOUNTS): Promise<HTMLElement> {
+  retryReset?: (name: string) => Promise<void>, accounts = ACCOUNTS, resetOnly = false, onPauseAccount?: (...args: unknown[]) => void): Promise<HTMLElement> {
   const host = testWindow.document.createElement("div");
   testWindow.document.body.appendChild(host as never);
   const { createRoot } = await import("react-dom/client");
   const handlers = {
+    onPauseAccount,
     onLogin: async () => {},
     onLogout: async () => {},
     onReauth: async () => {},
@@ -53,7 +55,7 @@ async function mountPanel(onRefreshQuota?: (name: string) => Promise<boolean>,
     onAddApiKey: async () => {},
     onEditAlias: async () => {},
     ...(onRefreshQuota ? { onRefreshQuota } : {}),
-    ...(retryReset ? { pendingAffinityResets: { anthropic: { accountId: "account-2" } }, onRetryAffinityReset: retryReset } : {}),
+    ...(retryReset ? { pendingAffinityResets: { anthropic: { accountId: "account-2", kind: resetOnly ? "reset" : "pause" } }, onRetryAffinityReset: retryReset } : {}),
   } as unknown as Parameters<typeof ProviderAuthPanel>[0]["authHandlers"];
   await act(async () => {
     const root = createRoot(host);
@@ -172,4 +174,29 @@ test("a failed refresh is reported, not swallowed", async () => {
   const host = await mountPanel(async () => false);
   await act(async () => { headButton(host).click(); await flush(); });
   expect(host.querySelector('[role="status"]')?.className).toContain("pws-status-warn");
+});
+
+test("each provider-wide retry discloses newly formed bindings and requires fresh consent", async () => {
+  const calls: string[] = [];
+  const host = await mountPanel(undefined, async provider => { calls.push(provider); }, ACCOUNTS, true);
+  const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+  expect(retry.textContent).toBe("Reset all session bindings");
+  for (const consent of [false, true, false]) {
+    await act(async () => retry.click());
+    expect(document.querySelector("dialog")?.textContent).toContain("including any created since the last attempt");
+    await act(async () => { (consent ? acceptActionDialog : dismissActionDialog)(document); });
+  }
+  expect(calls).toEqual(["anthropic"]);
+});
+
+test("the Anthropic row exposes guarded and manual resume separately only while paused", async () => {
+  const calls: unknown[][] = [];
+  const accounts = ACCOUNTS.map((a, i) => ({ ...a, paused: i === 0 }));
+  const host = await mountPanel(undefined, undefined, accounts, false, (...args) => calls.push(args));
+  const buttons = [...host.querySelectorAll("button")];
+  const guarded = buttons.filter(b => b.textContent === "Resume if healthy");
+  expect(guarded).toHaveLength(1);
+  await act(async () => guarded[0]!.click());
+  await act(async () => buttons.find(b => b.textContent === "Resume")!.click());
+  expect(calls).toEqual([["anthropic", accounts[0], false, "ifHealthy"], ["anthropic", accounts[0], false]]);
 });

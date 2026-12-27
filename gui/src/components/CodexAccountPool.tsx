@@ -1,3 +1,5 @@
+import { QuotaPolicy } from "./v2-accounts/quota-policy";
+import { QuotaDiagnostics } from "./v2-accounts/quota-diagnostics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/shared";
 import { IconPlus } from "../icons";
@@ -109,6 +111,12 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
   }, []);
   const manageMainHardLock = focusHardLockSetting;
   const [reauthId, setReauthId] = useState<string | null>(null);
+  const [resumeNotice, setResumeNotice] = useState<{ id: string; message: string; ok: boolean } | null>(null);
+  useEffect(() => {
+    if (!resumeNotice) return;
+    const timer = setTimeout(() => setResumeNotice(null), 10_000);
+    return () => clearTimeout(timer);
+  }, [resumeNotice]);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [actionFeedbackTone, setActionFeedbackTone] = useState<NoticeTone | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -152,6 +160,7 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
     setUnpinFor(null);
     setActionFeedback(null);
     setActionFeedbackTone(null);
+    setResumeNotice(null);
     // The activation settings and their retry belong to the target that read them.
     setQuotaReadRevision(value => value + 1);
     setQuotaState(null);
@@ -301,7 +310,19 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
     showActionFeedback(t(result.ok ? "prov.aliasSaved" : "prov.aliasSaveFailed"), result.ok ? "ok" : "err");
   };
 
+  const guardedResume = async (account: CodexAccountEntry) => {
+    setResumeNotice(null);
+    const result = await controller.setAccountPaused(account.id, false, true);
+    if (!result.ok && (result.reason === "busy" || result.reason === "stale")) return;
+    const name = account.alias ?? account.email;
+    const message = result.ok
+      ? result.unchanged ? t("accountsV2.unchanged", { name }) : t("codexAuth.resumeSucceeded", { email: name })
+      : t(result.reason === "guard" ? result.message : "accountsV2.unconfirmed", { name });
+    setResumeNotice({ id: account.id, message, ok: result.ok });
+  };
+
   const togglePaused = async (account: CodexAccountEntry) => {
+    setResumeNotice(null);
     const paused = !account.paused;
     const result = await controller.setAccountPaused(account.id, paused);
     if (!result.ok && (result.reason === "busy" || result.reason === "stale")) return;
@@ -476,6 +497,14 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
 
   const { openResetPopup, resetDialog } = useCodexResetCreditPopup(apiBase, renderCapture, targetKey, load, showActionFeedback);
 
+  const quotaScope = JSON.stringify([targetIdentity, apiBase]);
+  const quotaSettings = (account: CodexAccountEntry) => (
+    <>
+      <QuotaPolicy key={JSON.stringify([quotaScope, account.id, account.upstreamAccountKey, account.email])}
+        capture={renderCapture} account={account} reload={load} />
+      {!account.isMain && !showAdd && <QuotaDiagnostics key={quotaScope} capture={renderCapture} account={account} />}
+    </>
+  );
   const main = accounts.find(a => a.isMain);
   const pool = accounts.filter(a => !a.isMain);
   // The rows the global credit switch covers: the main login once it has a credential, then the pool.
@@ -550,6 +579,7 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
               onHardLockChanged={load}
               t={t}
               main={main}
+              quotaSettings={quotaSettings}
               creditsVisible={credits.visible}
               loading={loadState === "loading"}
               isMainActive={isMainActive}
@@ -619,6 +649,9 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
 
             <CodexAccountPoolCards
               pool={pool}
+              quotaSettings={quotaSettings}
+              onGuardedResume={guardedResume}
+              resumeNotice={resumeNotice}
               creditsVisible={credits.visible}
               loading={loadState === "loading"}
               activeId={activeId}
@@ -645,6 +678,7 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
               onCopyDoctor={showDoctorCopy ? copyDoctor : undefined}
               doctorCopyOutcomeFor={showDoctorCopy ? doctorCopy.outcomeFor : undefined}
             />
+            {!showAdd && <QuotaDiagnostics key={quotaScope} capture={renderCapture} accounts={accounts} />}
           </Panel>
             );
           })()}
@@ -665,6 +699,7 @@ export default function CodexAccountPool({ apiBase, targetKey, accountModeState 
         open={advancedOpen}
         onToggle={() => setAdvancedOpen(open => !open)}
       >
+        <QuotaPolicy key={quotaScope} capture={renderCapture} accounts={accounts} reload={load} />
         <CodexQuotaAutoRefreshSetting
           windows={quotaActivationWindows(accounts, quotaAutoRefreshSettings ?? {})}
           ready={quotaAutoRefreshSettings !== null && loadState === "ready"}

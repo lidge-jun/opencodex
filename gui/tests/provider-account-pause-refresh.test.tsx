@@ -899,3 +899,30 @@ test("pauseApiKey pauses active key with ring-order fallback and refreshes roste
   expect(configRefreshes).toBe(1);
   expect(quotaRefreshes).toEqual([true]);
 });
+
+test("guarded OAuth resume distinguishes refusal, no-op and committed affinity debt without replay", async () => {
+  const writes: unknown[] = [];
+  let response = Response.json({ code: "resume_refused", reason: "needs_reauth" }, { status: 409 });
+  respond = async (url, init) => {
+    if (init?.method !== "PUT") return Response.json({ activeAccountId: "a", accounts: [row("b", false, writes.length < 2)] });
+    writes.push([url, JSON.parse(String(init.body))]);
+    return response;
+  };
+  const resume = () => act(async () => { await pools.pauseAccount("fixture", row("b", false, true), false, "ifHealthy"); });
+  await resume();
+  expect(writes).toEqual([["/pause-hook/api/oauth/accounts/pause", { provider: "fixture", accountId: "b", paused: false, ifHealthy: true }]]);
+  expect(notices).toContainEqual({ key: "accountsV2.signIn", ok: false });
+  const result = { provider: "fixture", accountId: "b", paused: false, activeAccountId: "a", activeAccountChanged: false };
+  response = Response.json({ ...result, ok: true, unchanged: true });
+  await resume();
+  expect(notices).toContainEqual({ key: "accountsV2.unchanged", ok: true });
+  response = Response.json({ ...result, code: "affinity_reset_not_persisted", pauseCommitted: true, retryable: true }, { status: 503 });
+  await resume();
+  expect(pools.pendingAffinityResets.fixture).toEqual({ kind: "reset", accountId: "b" });
+  expect(notices).toContainEqual({ key: "prov.affinityResetPending", ok: false });
+  expect(pools.accountSets.fixture.accounts[0]?.paused).toBe(false);
+  response = Response.json({ ok: true, provider: "fixture", affinityResetConfirmed: true });
+  await act(async () => { await pools.retryAffinityReset("fixture"); });
+  expect(writes.slice(3)).toEqual([["/pause-hook/api/oauth/accounts/affinity-reset", { provider: "fixture" }]]);
+  expect(pools.pendingAffinityResets.fixture).toBeUndefined();
+});

@@ -121,8 +121,8 @@ export interface ProviderAuthHandlers {
   onLogout: (provider: string) => void | Promise<void>;
   onReauth: (provider: string, accountId?: string) => void | Promise<void>;
   onSwitchAccount: (provider: string, account: OAuthAccountRow) => void | Promise<void>;
-  onPauseAccount: (provider: string, account: OAuthAccountRow, paused: boolean) => void | Promise<void>;
-  pendingAffinityResets?: Readonly<Record<string, { accountId: string }>>;
+  onPauseAccount: (provider: string, account: OAuthAccountRow, paused: boolean, mode?: "ifHealthy") => void | Promise<void>;
+  pendingAffinityResets?: Readonly<Record<string, { accountId: string; kind?: "active" | "pause" | "reset" }>>;
   onRetryAffinityReset?: (provider: string) => void | Promise<void>;
   onAccountThreshold?: (provider: string, account: OAuthAccountRow, threshold: number | null) => Promise<boolean>;
   onAccountPriority?: (provider: string, account: OAuthAccountRow, priority: number) => Promise<boolean>;

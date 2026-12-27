@@ -1,3 +1,5 @@
+import { confirmedResume, resumeFailure } from "../account-resume";
+import type { TKey } from "../i18n/shared";
 import { parseHardLockOverrides, parseHardLockWindows } from "../main-hard-lock-parse";
 import { readUsageResponseJson, usageSummary30dResourceKey } from "../usage-summary-resource";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -89,6 +91,7 @@ export interface CodexAccountEntry {
    * false switches it out at 100% until the reset, which is the default.
    */
   creditsAfterLimit?: boolean;
+  useRemainingQuota?: boolean;
   hasCredential: boolean;
   quota: AccountQuota | null;
   /** Live weekly windows this account reported in contradiction (#8574); display only. */
@@ -191,7 +194,7 @@ export interface CodexAccountPoolController {
 
   load(refreshQuota?: boolean, options?: { validatePending?: boolean }): Promise<boolean>;
   switchAccount(id: string | null, options?: { expectedPinnedAccountId: string }): Promise<CodexAccountActionResult<{ activeId: string | null }>>;
-  setAccountPaused(id: string, paused: boolean): Promise<CodexAccountActionResult>;
+  setAccountPaused(id: string, paused: boolean, ifHealthy?: boolean): Promise<CodexAccountActionResult<{ unchanged?: boolean }> | { ok: false; reason: "guard"; message: TKey }>;
   /** `null` resets the account to the default order. Accepts the `__main__` sentinel. */
   setAccountPriority(id: string, priority: number | null): Promise<CodexAccountActionResult>;
   /** `null` restores global inheritance. Accepts the `__main__` sentinel. */
@@ -689,7 +692,7 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
     }
   }, [apiBase, captureIsCurrent, load, renderCapture]);
 
-  const setAccountPaused = useCallback(async (id: string, paused: boolean) => {
+  const setAccountPaused = useCallback(async (id: string, paused: boolean, ifHealthy = false) => {
     const capture = renderCapture;
     const epoch = targetEpochRef.current;
     if (epoch !== targetEpoch || !captureIsCurrent(capture)) return { ok: false, reason: "stale" } as const;
@@ -701,15 +704,21 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
       const response = await targetFetch(capture, `${apiBase}/api/codex-auth/accounts/pause`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, paused }),
+        body: JSON.stringify({ id, paused, ...(!paused && ifHealthy ? { ifHealthy: true } : {}) }),
       });
+      const raw = await response.json().catch(() => null);
+      if (targetEpochRef.current !== epoch || !captureIsCurrent(capture)) return { ok: false, reason: "stale" } as const;
+      if (ifHealthy && (!response.ok || !confirmedResume(raw, id))) {
+        void load();
+        return { ok: false, reason: "guard", message: resumeFailure(response.status, raw) } as const;
+      }
       if (!response.ok) return { ok: false, reason: "request" } as const;
-      if (!captureIsCurrent(capture)) return { ok: false, reason: "stale" } as const;
-      const raw = await response.json().catch(() => ({}));
       const result = (raw && typeof raw === "object" ? raw : {}) as { activeCodexAccountId?: string | null };
+      const affected = new Set<string>(Array.isArray(raw?.affectedAccountIds) ? raw.affectedAccountIds : []);
+      affected.add(id);
       setAccounts(current => current.map(account => (
-        account.id === id || (id === "__main__" && account.isMain)
-          ? { ...account, paused }
+        affected.has(account.isMain ? "__main__" : account.id)
+          ? { ...account, paused, ...(!paused ? { pauseDetails: undefined } : {}) }
           : account
       )));
       if (Object.prototype.hasOwnProperty.call(result, "activeCodexAccountId")) {
@@ -726,8 +735,10 @@ export function useCodexAccountPool(apiBase: string, enabled = true, targetKey?:
       // lands last, the client agrees with the server.
       if (paused) setActivePinnedId(current => current === id ? null : current);
       void load();
-      return { ok: true } as const;
+      return { ok: true, ...(ifHealthy && raw.unchanged ? { unchanged: true } : {}) } as const;
     } catch {
+      if (targetEpochRef.current !== epoch || !captureIsCurrent(capture)) return { ok: false, reason: "stale" } as const;
+      if (ifHealthy) void load();
       return { ok: false, reason: "request" } as const;
     } finally {
       if (pauseMutationRef.current === lease) {

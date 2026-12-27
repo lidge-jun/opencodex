@@ -1,3 +1,4 @@
+import { confirmedResume, resumeFailure } from "../account-resume";
 import { parseQuotaFailureCode } from "../../../src/providers/quota-types";
 import type { AccountPauseEvidence } from "../../../src/types/account-auto-pause";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject } from "react";
@@ -657,7 +658,9 @@ export function useProviderAccountPools(deps: {
       apply: (row, value) => ({ ...row, priority: value }),
     });
 
-  const pauseAccount = async (provider: string, account: OAuthAccount, paused: boolean, retryAffinityReset = false) => {
+  const pauseAccount = async (provider: string, account: OAuthAccount, paused: boolean, mode?: "ifHealthy" | "retry") => {
+    const retryAffinityReset = mode === "retry";
+    const guarded = !paused && mode === "ifHealthy";
     const capture = renderCapture;
     // Pausing a shared account also stops the owner row (the Kimi Chat row) from using it: say so first.
     const owner = sharedAccountsOwner(provider);
@@ -681,24 +684,25 @@ export function useProviderAccountPools(deps: {
     const label = accountLabel(provider, account);
     const receipt = beginAffinityResetOperation(serverIdentity, provider);
     let result: { activeAccountId?: string | null; activeAccountChanged?: boolean;
-      code?: string; retryable?: boolean; pauseCommitted?: boolean };
+      provider?: string; accountId?: string; paused?: boolean; unchanged?: boolean; reason?: string; code?: string; retryable?: boolean; pauseCommitted?: boolean };
     try {
       const res = await targetFetch(capture, `${apiBase}/api/oauth/accounts/pause`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider, accountId: account.id, paused, ...(retryAffinityReset ? { retryAffinityReset: true } : {}) }),
+        body: JSON.stringify({ provider, accountId: account.id, paused, ...(guarded ? { ifHealthy: true } : {}), ...(retryAffinityReset ? { retryAffinityReset: true } : {}) }),
       });
-      if (res.ok) {
-        result = await res.json().catch(() => ({})) as typeof result;
-      } else {
-        result = await res.json().catch(() => ({})) as typeof result;
-        if (result.code !== "affinity_reset_not_persisted" || result.retryable !== true || result.pauseCommitted !== true) {
-          if (currentMutation()) notify(t(paused ? "codexAuth.pauseFailed" : "codexAuth.resumeFailed", { email: label }), false);
-          return;
-        }
+      result = await res.json().catch(() => ({})) as typeof result;
+      const committedResetFailure = !res.ok && result?.code === "affinity_reset_not_persisted"
+        && result.retryable === true && result.pauseCommitted === true
+        && (!guarded || (res.status === 503 && result.provider === provider && result.accountId === account.id && result.paused === false));
+      if (!committedResetFailure && (!res.ok || (guarded && !confirmedResume(result, account.id, provider)))) {
+        if (currentMutation()) notify(guarded ? t(resumeFailure(res.status, result), { name: label })
+          : t(paused ? "codexAuth.pauseFailed" : "codexAuth.resumeFailed", { email: label }), false);
+        return;
       }
-      const committedResetFailure = !res.ok;
-      if (committedResetFailure) receipt(() => ({ kind: "pause", accountId: account.id, paused }), true, { kind: "unpersisted", accountId: account.id });
+      // Replaying a guarded resume could undo a later pause. Repair only the reset debt.
+      if (committedResetFailure) receipt(() => guarded ? { kind: "reset", accountId: account.id }
+        : { kind: "pause", accountId: account.id, paused }, true, { kind: "unpersisted", accountId: account.id });
       else if (retryAffinityReset || result.activeAccountChanged) receipt(() => undefined, true, { kind: "confirmed" });
       else receipt(pending => pending?.kind === "pause" && pending.accountId === account.id
         ? { ...pending, paused } : pending);
@@ -721,7 +725,7 @@ export function useProviderAccountPools(deps: {
       }
       selectionMutationsRef.current.delete(key);
     } catch {
-      if (currentMutation()) notify(t(paused ? "codexAuth.pauseFailed" : "codexAuth.resumeFailed", { email: label }), false);
+      if (currentMutation()) notify(guarded ? t("accountsV2.unconfirmed", { name: label }) : t(paused ? "codexAuth.pauseFailed" : "codexAuth.resumeFailed", { email: label }), false);
       return;
     } finally {
       receipt();
@@ -739,7 +743,7 @@ export function useProviderAccountPools(deps: {
     // The server persisted the change. A failed follow-up read is not a failed pause: keep
     // the saved state visible and report only the refresh failure.
     if (!aliveRef.current || !mountedRef.current || serverRef.current !== serverIdentity || !captureIsCurrent(capture)) return;
-    notify(t(paused ? "codexAuth.pauseSucceeded" : "codexAuth.resumeSucceeded", { email: label }), true);
+    notify(guarded && result.unchanged ? t("accountsV2.unchanged", { name: label }) : t(paused ? "codexAuth.pauseSucceeded" : "codexAuth.resumeSucceeded", { email: label }), true);
     try {
       const refreshed = await refreshAccountRosters({ provider, kind: "oauth" });
       if (result.activeAccountChanged) await Promise.all([fetchOauth(), fetchProviderQuotas(true)]);
@@ -820,7 +824,7 @@ export function useProviderAccountPools(deps: {
       return;
     }
     if (pending.kind === "active") await switchAccount(provider, account, true);
-    else await pauseAccount(provider, account, pending.paused, true);
+    else await pauseAccount(provider, account, pending.paused, "retry");
   };
 
   const switchApiKey = async (provider: string, entry: ApiKeyEntry) => {
