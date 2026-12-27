@@ -24386,6 +24386,7 @@
 1	the explicit overwrite flag is per request and retains pinned link identity on both platforms
 # Rust port policy
 1	all owned packages inherit the same rules and upstream packages stay outside the policy
+1	module expectations on upstream copies cannot silently cover new calls
 1	the Unix exception covers only the original callback until its expiry
 1	the configured workflow and native toolchains must both meet the 1.95 floor
 1	the optional port template needs real answers and lists every semantics ID once

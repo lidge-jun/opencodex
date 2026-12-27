@@ -129,6 +129,9 @@ TLS and import integrity checks still apply.
 - Use a narrow `#[expect(clippy::disallowed_methods, reason = "...")]` at the
   boundary. An obsolete expectation fails Clippy. The private upstream ACP
   copies keep the exceptions on their module declarations to preserve their text.
+  The selector checks the contents of those files against the reviewed digests in
+  `scripts/ci/rust-port-policy.ts`. Review all calls before accepting any update
+  to those copies, including their tests.
 - PH-14 permits just the existing Unix `setsid()` callback in
   `ocx-child/src/platform.rs` in `spawn_detached_serve`. The child must detach
   before exec and only async-signal-safe operations are valid there. The exception

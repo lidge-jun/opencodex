@@ -35,6 +35,9 @@ const all = selectCrates(crates, null);
 const checked = all.filter(dir => !CHECKED_BY_CI_YML.includes(dir));
 const select = (...changed: string[]): string[] => selectCrates(crates, changed);
 
+const copies = ["agents/grok_xai_oauth.rs", "agents/grok_xai_oauth_tests.rs", "usage_grok.rs"]
+  .map(name => "native/ocx-acp/src/engine_acp/" + name);
+
 describe("Rust port policy", () => {
   const owned = crates.map(crate => crate.dir).filter(dir => !dir.startsWith("native/goat2/"));
   const check = (files: Record<string, string> = {}) =>
@@ -57,6 +60,17 @@ describe("Rust port policy", () => {
     }
     expect(() => check({ "native/ocx-protocol/Cargo.toml": '[lints.clippy]\ndisallowed_methods = "allow"' })).toThrow("deny");
     expect(() => check({ "native/clippy.toml": "disallowed-methods = []" })).toThrow("tokio::spawn");
+  });
+
+  test("module expectations on upstream copies cannot silently cover new calls", () => {
+    for (const file of copies) {
+      expect(() => checkPortPolicy(tracked.filter(path => path !== file), owned, readRepo)).toThrow("review the Clippy exception");
+      const source = readRepo(file);
+      check({ [file]: source.replace(/\r?\n/g, "\r\n") });
+      for (const call of ["tokio::spawn(async {})", "std::process::exit(1)", 'std::process::Command::new("test")', "cmd.pre_exec(|| Ok(()))"]) {
+        expect(() => check({ [file]: source + `\nfn added() { ${call}; }\n` })).toThrow("review the Clippy exception");
+      }
+    }
   });
 
   test("the Unix exception covers only the original callback until its expiry", () => {
@@ -430,7 +444,7 @@ describe("the selection script on a pull request's merge commit", () => {
     writeFileSync(join(directory, "repo", path), text);
   };
   function outputs(change: () => void, wired = true): Record<string, string> {
-    for (const file of [".github/workflows/rust-crates.yml", "native/clippy.toml"]) write(file, readRepo(file));
+    for (const file of [".github/workflows/rust-crates.yml", "native/clippy.toml", ...copies]) write(file, readRepo(file));
     for (const dir of [...REQUIRED_CRATES, ...CHECKED_BY_CI_YML]) {
       write(dir + "/Cargo.toml", "[package]\nname = \"" + dir.split("/")[1] + "\"\n[lints.clippy]\ndisallowed_methods = \"deny\"\n");
       write(dir + "/src/lib.rs", "// The source of " + dir + ", long enough for git to recognise a renamed copy.\n");

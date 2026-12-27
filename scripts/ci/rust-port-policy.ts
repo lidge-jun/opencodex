@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // Run in the always-on selector. A new crate cannot opt out by omitting the lint table.
 const workflow = ".github/workflows/rust-crates.yml";
 const pin = "native/rust-toolchain.toml";
@@ -8,6 +10,15 @@ const methods = [
   "tokio::spawn", "std::process::exit", "std::env::var", "std::process::Command::new",
   "std::os::unix::process::CommandExt::pre_exec",
 ];
+
+// These partial upstream copies cannot carry local attributes. The expectations
+// on their module declarations cover ONLY these reviewed bytes (ignoring CRLF).
+// Remove the corresponding entry when the copy and its expectation go away.
+const reviewedCopies = {
+  "agents/grok_xai_oauth.rs": "08a542bb5161c8fb57af0723b32b8109d316f2b84c293f5ebd1941da7f4aee05",
+  "agents/grok_xai_oauth_tests.rs": "6434cb0979f46b85498f0149db24dbe9bd4e2d481818e9bc3a5cc783020719e4",
+  "usage_grok.rs": "4b19ed0ccd561184a0c6c1ecaaf8ba77b95492ffad1b2e00dbc355a9a42a6c91",
+};
 
 function requireRust(version: unknown, path: string) {
   const parts = typeof version === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?$/.exec(version);
@@ -51,6 +62,12 @@ export function checkPortPolicy(paths: readonly string[], owned: readonly string
     }
     const shadow = paths.find(path => path !== config && /\/\.?clippy\.toml$/.test(path) && (dir + "/").startsWith(path.slice(0, path.lastIndexOf("/") + 1)));
     if (shadow) throw new Error(`${shadow} shadows ${config}`);
+  }
+  for (const [name, digest] of Object.entries(reviewedCopies)) {
+    const file = "native/ocx-acp/src/engine_acp/" + name;
+    if (!paths.includes(file) || createHash("sha256").update(read(file).replaceAll("\r\n", "\n")).digest("hex") !== digest) {
+      throw new Error(file + " changed under a module-wide expectation. Please review the Clippy exception.");
+    }
   }
   if (paths.includes(platform)) checkPreExec(read(platform));
 }
