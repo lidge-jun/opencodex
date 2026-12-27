@@ -32,6 +32,7 @@ import {
   renameSync,
   rmSync,
   writeFileSync,
+  type Stats,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -256,6 +257,15 @@ function isPrivateDirectory(dir: string, platform: NodeJS.Platform = process.pla
   }
 }
 
+/** File details, or undefined for a file that is missing or in a directory this process cannot read. */
+function statIfReadable(filePath: string): Stats | undefined {
+  try {
+    return lstatSync(filePath);
+  } catch {
+    return undefined;
+  }
+}
+
 function readBoundedRegularJson(filePath: string, platform: NodeJS.Platform = process.platform): Record<string, unknown> | undefined {
   try {
     const stat = lstatSync(filePath, { throwIfNoEntry: false });
@@ -348,7 +358,7 @@ export function readDefaultClaudeAccountUuid(options: {
   const configFile = explicitDir
     ? join(explicitDir, ".claude.json")
     : join(explicitHome || homedir(), ".claude.json");
-  const stat = lstatSync(configFile, { throwIfNoEntry: false });
+  const stat = statIfReadable(configFile);
   if (!stat) return undefined;
   const { mtimeMs, size } = stat;
   if (defaultAccountRead?.file === configFile && defaultAccountRead.mtimeMs === mtimeMs && defaultAccountRead.size === size) {
@@ -1018,7 +1028,7 @@ function buildDefaultProfile(
   };
   const hasLocalCredentials = Boolean(
     localDir
-    && lstatSync(join(localDir, ".credentials.json"), { throwIfNoEntry: false })?.isFile(),
+    && statIfReadable(join(localDir, ".credentials.json"))?.isFile(),
   );
   // `~/.claude.json` can be large, so it is read only when there is another profile to choose from.
   const accountUuid = localIdentity.accountUuid
@@ -1085,8 +1095,6 @@ export function listClaudeCliProfiles(options: ClaudeCliProfileStoreOptions = {}
   const root = resolveRootPath(options);
   const settings = readClaudeCliSettings(configDir);
   const profiles: ClaudeCliAccountProfile[] = [buildDefaultProfile(settings, options)];
-  const rootStat = lstatSync(root, { throwIfNoEntry: false });
-  if (!rootStat) return profiles;
   if (!isPrivateDirectory(root, platform)) return profiles;
   const names = [...existingProfileSlugs(root, platform)].sort();
   for (const name of names) {

@@ -115,3 +115,32 @@ export function readClaudeCliProfileQuota(
 ): ClaudeProfileUsageObservation | null {
   return peekClaudeProfileUsageObservation(profileName, deps);
 }
+
+export interface ClaudeNamedProfileReading {
+  name: string;
+  label?: string;
+  observation: ClaudeProfileUsageObservation;
+}
+
+/**
+ * The selected profile, and the saved usage of every named one for the account signed in to it now.
+ * Reads files only: no Keychain access, process or request, so a profile whose files do not name its
+ * account has no reading.
+ */
+export async function listNamedClaudeProfileReadings(
+  deps: { configDir?: string; statePath?: string } = {},
+): Promise<{ selected: string; readings: ClaudeNamedProfileReading[] }> {
+  const observations = readClaudeCliProfileQuotaMap({ statePath: deps.statePath });
+  const { listClaudeCliProfiles, readClaudeCliSettings } = await import("../../adapters/claude-cli/account-profiles");
+  const { selected } = readClaudeCliSettings(deps.configDir);
+  const readings = listClaudeCliProfiles({ configDir: deps.configDir }).flatMap(profile => {
+    const observation = observations[profile.name];
+    if (profile.isDefault || !profile.accountKey || observation?.identity !== profile.accountKey) return [];
+    return [{
+      name: profile.name,
+      ...(profile.label ? { label: profile.label } : {}),
+      observation,
+    }];
+  });
+  return { selected, readings };
+}

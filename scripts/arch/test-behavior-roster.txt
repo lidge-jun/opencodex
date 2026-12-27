@@ -2634,6 +2634,7 @@
 1	a Child without dd falls through without reading the census (#8359)
 1	a Child's /readyz reports an unusable link as 503 pending with a reason, and /healthz stays live
 1	a Child-initiated link is ready only while its tunnel is connected and the Home answers the key
+1	a Claude folder that cannot be read does not break listing the accounts
 1	a Claude model with a token budget logs what a new level became
 1	a Cloud Code Assist account behind a custom baseUrl pauses on a ban only with the explicit opt-in
 1	a Cloud Code Assist account with no policy is paused by its first Terms of Service ban
@@ -6625,6 +6626,7 @@
 1	every mutator refuses a live permit bound to a different home before temp creation
 1	every mutator refuses a missing or forged permit before temp creation
 1	every mutator refuses leaked and revoked permits before temp creation
+1	every named Claude CLI profile has a row, while its reading is of the signed-in account
 1	every native-capable passthrough executor routes continuations through admission
 1	every non-string TOML type for model_catalog_json is indeterminate
 1	every non-zero orchestrated apply exit has one stderr line naming its code

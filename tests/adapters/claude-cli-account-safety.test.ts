@@ -18,6 +18,7 @@ import {
   createClaudeCliProfile,
   listClaudeCliProfiles,
   readClaudeCliSettings,
+  readLiveClaudeAccountKey,
   removeClaudeCliProfile,
   resolveClaudeCliProfile,
   selectClaudeCliProfile,
@@ -837,6 +838,22 @@ test("least-used counts a window that has reset since it was read as empty", asy
   expect(first()).toBe("default");
   save(profile.name, 90, Date.now() - 1);
   expect(first()).toBe(profile.name);
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a Claude folder that cannot be read does not break listing the accounts", async () => {
+  const profile = await createClaudeCliProfile({}, store);
+  const closed = join(workDir, "closed");
+  mkdirSync(join(closed, "claude"), { recursive: true });
+  chmodSync(closed, 0o000);
+  try {
+    const hostClaudeConfigDir = join(closed, "claude");
+    expect(listClaudeCliProfiles({ ...store, hostClaudeConfigDir }).map(p => [p.name, p.hasLocalCredentials]))
+      .toEqual([["default", false], [profile.name, false]]);
+    expect(readLiveClaudeAccountKey({ isDefault: true, configDir: hostClaudeConfigDir })).toBeUndefined();
+    expect(listClaudeCliProfiles({ ...store, profilesRoot: join(closed, "profiles") }).map(p => p.name)).toEqual(["default"]);
+  } finally {
+    chmodSync(closed, 0o700);
+  }
 });
 
 test("the account list hides a reading of the account signed in before", async () => {

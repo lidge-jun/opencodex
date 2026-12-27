@@ -51,7 +51,8 @@ import {
   supportsPerAccountQuota,
 } from "../quota/account-cache";
 import { refreshHeldClaudeCliReports } from "../quota/vendor-probes-oauth";
-import { claudeSignedInIdentity, peekClaudeUsageObservation } from "../claude-cli-usage-state";
+import { listNamedClaudeProfileReadings } from "../quota/claude-cli";
+import { claudeSignedInIdentity, peekClaudeUsageObservation, type ClaudeUsageObservation } from "../claude-cli-usage-state";
 import {
   collectProviderCircuitStates,
   isApiKeyPoolProvider,
@@ -518,18 +519,11 @@ function projectOAuthAccounts(
   });
 }
 
-function projectClaudeCliAccounts(
-  provider: string,
-  options: UnifiedQuotaProjectionOptions,
+function projectClaudeCliAccount(
+  account: { accountId: string; label: string; active: boolean },
+  observation: ClaudeUsageObservation,
   now: number,
-): UnifiedAccountQuota[] {
-  const signedIn = claudeSignedInIdentity();
-  if (!signedIn) return [];
-  const observation = peekClaudeUsageObservation({
-    ...(options.claudeUsageStatePath ? { statePath: options.claudeUsageStatePath } : {}),
-    identity: signedIn,
-  });
-  if (!observation) return [];
+): UnifiedAccountQuota {
   const windows = observation.quota ? normalizeProviderQuotaWindows(observation.quota) : [];
   if (finite(observation.refusalUntil) && observation.refusalUntil > now) {
     windows.push({
@@ -542,19 +536,39 @@ function projectClaudeCliAccounts(
       rejected: true,
     });
   }
-  // Never emit raw `observation.identity` (which can be SHA-256 of a refresh token):
-  // project an opaque provider-scoped short label instead.
-  const opaqueId = `claude-cli:${oauthAccountLogLabel(observation.identity, provider)}`;
-  return [{
-    accountId: opaqueId,
-    label: provider,
-    active: true,
+  return {
+    ...account,
     paused: false,
     needsReauth: false,
     quotaMode: "passive",
     ...(finite(observation.checkedAt) ? { updatedAt: observation.checkedAt } : {}),
     windows,
-  }];
+  };
+}
+
+/** The default sign-in, then every named profile, each once it has a reading for its current account. */
+async function projectClaudeCliAccounts(
+  provider: string,
+  options: UnifiedQuotaProjectionOptions,
+  now: number,
+): Promise<UnifiedAccountQuota[]> {
+  // The selected profile may have no reading yet, so the selection is not taken from the rows.
+  const { selected, readings } = await listNamedClaudeProfileReadings();
+  const rows = readings.map(profile => projectClaudeCliAccount({
+    accountId: `claude-cli:profile:${profile.name}`,
+    label: profile.label ?? profile.name,
+    active: profile.name === selected,
+  }, profile.observation, now));
+  const signedIn = claudeSignedInIdentity();
+  const observation = signedIn && peekClaudeUsageObservation({
+    ...(options.claudeUsageStatePath ? { statePath: options.claudeUsageStatePath } : {}),
+    identity: signedIn,
+  });
+  if (!observation) return rows;
+  // Never emit raw `observation.identity` (which can be SHA-256 of a refresh token):
+  // project an opaque provider-scoped short label instead.
+  const accountId = `claude-cli:${oauthAccountLogLabel(observation.identity, provider)}`;
+  return [projectClaudeCliAccount({ accountId, label: provider, active: selected === "default" }, observation, now), ...rows];
 }
 
 async function assembleUnifiedQuotas(
@@ -636,7 +650,7 @@ async function assembleUnifiedQuotas(
         windows: dto.quota ? normalizeCodexAccountQuotaWindows(dto.quota as StoredAccountQuota) : [],
       }));
     } else if (cfg.adapter === "claude-cli") {
-      accounts = projectClaudeCliAccounts(name, options, now);
+      accounts = await projectClaudeCliAccounts(name, options, now);
     } else if (supportsPerAccountQuota(name) || hasPassiveAccountQuota(name)) {
       accounts = projectOAuthAccounts(name, cfg, now);
     }

@@ -4,7 +4,16 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import type { OcxConfig } from "../../src/types";
 import { oauthAccountLogLabel } from "../../src/codex/account-label";
-import { recordClaudeSignedInIdentity } from "../../src/providers/claude-cli-usage-state";
+import { createClaudeCliProfile, selectClaudeCliProfile } from "../../src/adapters/claude-cli/account-profiles";
+import { computeCanonicalClaudeIdentityKey } from "../../src/adapters/claude-cli/profile-identity";
+import {
+  claudeProfileUsageStatePath,
+  clearClaudeProfileUsageMemoryForTests,
+  recordClaudeSignedInIdentity,
+  saveClaudeProfileUsageSnapshot,
+  saveClaudeUsageSnapshot,
+  claudeUsageStatePath,
+} from "../../src/providers/claude-cli-usage-state";
 import { clearProviderQuotaCache } from "../../src/providers/quota";
 import {
   captureReportOwner,
@@ -409,6 +418,44 @@ describe("projectUnifiedQuotas", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+test("every named Claude CLI profile has a row, while its reading is of the signed-in account", async () => {
+  const configDir = getConfigDir();
+  const files = ["claude-cli-profiles", "claude-cli-settings.json", "claude-cli-profile-quotas.json", "claude-usage-admission.json"];
+  const cleanUp = () => {
+    recordClaudeSignedInIdentity(null);
+    clearClaudeProfileUsageMemoryForTests();
+    for (const file of files) rmSync(join(configDir, file), { recursive: true, force: true });
+  };
+  cleanUp();
+  try {
+    const now = Date.now();
+    const reading = (account: string, fiveHourPercent: number) => (
+      { identity: computeCanonicalClaudeIdentityKey(account)!, checkedAt: now, quota: { fiveHourPercent, updatedAt: now } }
+    );
+    const profile = await createClaudeCliProfile({ label: "Work" }, { configDir });
+    const signIn = (account: string) => writeFileSync(
+      join(profile.configDir!, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: account } }), { mode: 0o600 },
+    );
+    signIn("acct-work");
+    saveClaudeProfileUsageSnapshot(claudeProfileUsageStatePath(), profile.name, { ...reading("acct-work", 60), status: "ok" });
+    saveClaudeUsageSnapshot(claudeUsageStatePath(), reading("acct-default", 20));
+    recordClaudeSignedInIdentity(reading("acct-default", 20).identity);
+    const config = baseConfig({ "claude-cli": { adapter: "claude-cli", baseUrl: "http://127.0.0.1:0" } });
+    const rows = async () => (await projectUnifiedQuotas(config, { requestLogs: [] })).providers[0]!.accounts
+      .map(account => [account.label, account.active, account.windows[0]?.usedPercent]);
+
+    expect(await rows()).toEqual([["claude-cli", true, 20], ["Work", false, 60]]);
+    selectClaudeCliProfile(profile.name, { configDir });
+    expect(await rows()).toEqual([["claude-cli", false, 20], ["Work", true, 60]]);
+    expect(JSON.stringify(await projectUnifiedQuotas(config, { requestLogs: [] }))).not.toContain(reading("acct-work", 60).identity);
+
+    signIn("acct-other");
+    expect(await rows()).toEqual([["claude-cli", false, 20]]);
+  } finally {
+    cleanUp();
+  }
 });
 
 describe("circuit and sign-in state in the projection", () => {
