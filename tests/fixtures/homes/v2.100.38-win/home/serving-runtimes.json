@@ -1,0 +1,13 @@
+{
+  "runtimes": [
+    {
+      "command": [
+        "C:\\Users\\example\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\node_modules\\@oven\\bun-windows-x64\\bin\\bun.exe",
+        "C:\\Users\\example\\AppData\\Roaming\\npm\\node_modules\\@bitkyc08\\opencodex\\src\\cli\\index.ts"
+      ],
+      "version": "2.100.38",
+      "servedAt": "2026-12-27T15:43:14.682Z",
+      "readsCompressedUsage": true
+    }
+  ]
+}

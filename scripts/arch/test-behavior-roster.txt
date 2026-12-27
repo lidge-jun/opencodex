@@ -26244,8 +26244,6 @@
 1	while dropping parts for the size limit
 6	while restoring: %s %d
 2	while rows keep arriving in the old files: %s, %s %d
-# a create that fails after it made the lock
-2	`${code} is not contention when the lock carries our token`
 # a crate that reads files outside its folder
 1	a crate that depends on one that is not imported is refused
 1	an import that brings such a line stops, too
@@ -26256,6 +26254,8 @@
 1	is refused for the other ways to name a file
 1	is refused when upstream does not have the file
 1	is refused while the file is not named
+# a create that fails after it made the lock
+2	`${code} is not contention when the lock carries our token`
 # a credential hop is settled by whichever layer dispatches its replay
 1	a retry helper's report settles the booking instead of charging again
 1	an adapter that reserves for itself takes the booking over rather than adding to it
@@ -30551,6 +30551,25 @@
 1	the leak check reads binary files and reports no values
 1	the release inherits no variable of the caller
 1	the shutdown shim raises SIGTERM on request and ends the release when the script is gone
+# capture isolation guard
+1	a custom state folder is recognised in every spelling OpenCodex accepts
+1	a custom state folder this environment uses is refused, and so is one that cannot be placed
+1	a link into a real home is refused for both folders
+1	a program kept in a real home's state is refused, and one elsewhere in the profile is not
+1	a real home whose state is behind a link is refused, even when the temp folder is where it leads
+1	a real junction into a home is refused
+1	a rewritten profile environment does not hide the real home
+1	a short 8.3 name is refused without opening what it stands for
+1	a spelling Windows would rewrite is refused
+1	a temp folder placed inside a real home's state is refused
+1	a work folder replaced by a junction stops the capture
+1	another drive is refused, because its letter can stand for any folder
+1	captured processes inherit no key and no real home
+1	the command exits non-zero without isolation and names the reason
+1	the output folder and the work folder must not contain each other
+1	the output folder must be a child of the fixture tree or the temp folder
+1	the real OpenCodex home is refused before any filesystem lookup
+1	the work folder needs an explicit, prefixed, direct child of the temp folder
 # capture refusals
 1	Windows paths compare without case and need a root outside the profile
 1	a real link is resolved before the output is written
@@ -35165,6 +35184,19 @@
 1	cross-wire Chat and Messages paths are the legacy bridge today and IR translations in the target
 1	managed Messages to Messages still replays through internal Responses
 1	the response path runs from upstream to client
+# current build reads the v2.100.38 Windows home
+1	Codex account credentials load, and a refreshed one leaves the other as it was
+1	Windows service state and the CRLF wrapper are read
+1	a stored response continues at the time of the capture
+1	captured account pins are restored, and survive a write and another restart
+1	each database is intact
+1	every usage row loads with its tokens, spend and route, and a new row follows them
+1	process, identity and telemetry records are read
+1	provider logins load, and changing one account leaves the others as they were
+1	the CRLF config loads, and a changed save keeps every other field
+1	the config generation is read, and a save moves it on by one
+1	the serving runtime record is read
+1	the spend ledger replays the captured spend, and new spend adds to it
 # currentTurnWireToolCatalogBody
 1	keeps top-level tools and only the current input suffix
 # cursor blob serve-time integrity (devlog 260826 080)
@@ -61493,6 +61525,8 @@
 # the pool-wide window classifies one physical send
 1	demand is counted, a retry is gated, and a probe is never charged twice
 1	two independent requests draw on one window, not one allowance each
+# the previous stable release
+1	is the newest stable tag below the release
 # the previous version outlives an unproven update
 3	a backup with %s record is still restored
 1	a boot restore that loses the race to another process leaves the restored tree alone
@@ -61520,8 +61554,6 @@
 1	records the way back when both renames fail
 1	reports a double fault even when its marker cannot be written
 1	restores the previous tree and leaves nothing behind
-# the previous stable release
-1	is the newest stable tag below the release
 # the privacy scan selection
 1	no job or step still reads a privacy filter output
 1	runs exactly one scanner for every event and ci scope
@@ -63587,6 +63619,23 @@
 1	a v2-plaintext -> default round trip uses the same recorded-origin contract as other forced modes
 1	keepNativeChatGptOnV1 does not split the v2-plaintext pass
 1	stamps every row v2, ChatGPT-native rows included, and records origins
+# v2.100.38 Windows fixture contents
+1	a home path is found however many times JSON escaped it
+1	a real profile path stops the capture in any spelling, wherever profiles are kept
+1	an account or machine name too short to search for is refused
+1	it keeps the Windows text formats the package and an editor produce
+1	no file carries a real credential, account or home path
+1	the audit finds a planted secret in the file types the repository scan skips
+# v2.100.38 Windows fixture manifest
+1	CRLF turned into LF by a checkout is reported
+1	a changed byte in any fixture file is reported by name
+1	a file beside the captured home is reported, and so is a missing or changed .gitattributes
+1	a file missing from the capture and its manifest alike is reported, for every file
+1	a missing file and an unlisted file are reported
+1	an empty file list does not pass
+1	another package version, name, integrity value or platform is reported
+1	missing capture metadata is reported
+1	the committed fixture matches its manifest
 # valid empty signed thinking blocks
 4	%s between two full runs starts the count again
 3	a run of %i is delivered and replays its opaque content unchanged
